@@ -275,6 +275,58 @@ int kont_metal_vpt_moe_dispatch_full_ffn_multilayer(kont_metal_vpt_moe_ctx_t *ct
                                                     uint64_t gpu_dispatch_epoch,
                                                     double *out_gpu_ms);
 
+/* 6-Bucket WS128-2Bar Concurrent Sparse MoE (`REQ-EMMU-44`, `B = 1..256`):
+ *   Routes `[65..128]` into Bucket 5 (`WS128-2Bar`: 15.36 KiB half-core SRAM,
+ *   2 barriers/K32, `maxTTPG = 1024`) inside ONE `MTLDispatchTypeConcurrent` CB. */
+int kont_metal_vpt_moe_dispatch_ws128_concurrent(kont_metal_vpt_moe_ctx_t *ctx,
+                                                 void *mtl_command_queue_opaque,
+                                                 uint32_t layer_start,
+                                                 uint32_t layer_count,
+                                                 uint32_t batch_tokens,
+                                                 uint32_t top_k,
+                                                 uint32_t hidden_dim,
+                                                 uint32_t ffn_dim,
+                                                 uint32_t act_kind,
+                                                 uint64_t strata_mask,
+                                                 uint32_t hint_gu_dtype,
+                                                 uint32_t hint_dn_dtype,
+                                                 void *buf_x_ping_opaque,
+                                                 void *buf_y_pong_opaque,
+                                                 void *buf_ids_all_layers_opaque,
+                                                 void *buf_wts_all_layers_opaque,
+                                                 void *buf_mid_opaque,
+                                                 uint64_t gpu_dispatch_epoch,
+                                                 double *out_gpu_ms);
+
+/* Concurrent Full-FFN + 6-Bucket WS128-2Bar + Mass-Preserving Dynamic Top-K (`REQ-EMMU-44..45`):
+ *   Overlaps Router || Shared Expert and all 6 Sparse Buckets concurrently via
+ *   `MTLDispatchTypeConcurrent`, governed fail-closed by `kont_emmu_dynamic_topk.h`. */
+int kont_metal_vpt_moe_dispatch_full_ffn_concurrent_dynk(kont_metal_vpt_moe_ctx_t *ctx,
+                                                         void *mtl_command_queue_opaque,
+                                                         uint32_t layer_start,
+                                                         uint32_t layer_count,
+                                                         uint32_t batch_tokens,
+                                                         uint32_t top_k,
+                                                         uint32_t k_min,
+                                                         uint32_t mass_threshold_bps,
+                                                         uint32_t hidden_dim,
+                                                         uint32_t sparse_ffn_dim,
+                                                         uint32_t shared_ffn_dim,
+                                                         uint32_t shared_dtype_code,
+                                                         uint32_t act_kind,
+                                                         uint32_t add_residual,
+                                                         uint64_t strata_mask,
+                                                         uint32_t hint_gu_dtype,
+                                                         uint32_t hint_dn_dtype,
+                                                         const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                         void *buf_x_ping_opaque,
+                                                         void *buf_y_pong_opaque,
+                                                         void *buf_ids_all_layers_opaque,
+                                                         void *buf_wts_all_layers_opaque,
+                                                         void *buf_mid_opaque,
+                                                         uint64_t gpu_dispatch_epoch,
+                                                         double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

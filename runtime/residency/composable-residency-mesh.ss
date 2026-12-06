@@ -50,7 +50,9 @@
         ResidencyHealthGuardProto.
         make-entropy-rss-guard-stage
         WaveAffinityPackerProto.
-        make-speculative-wave-packing-stage)
+        make-speculative-wave-packing-stage
+        DynamicTopKPolicyProto.
+        make-adaptive-topk-policy-stage)
 
 (def +plane-2-scheme-policy+      2)
 (def +plane-3-native-actuator+    3)
@@ -573,3 +575,56 @@
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash-put! plan "contract_verified" #t)
             plan))))
+
+;;; =========================================================================
+;;; 6. Plane-2 Mass-Preserving Dynamic Top-K Policy (`REQ-EMMU-45`)
+;;; =========================================================================
+
+(def DynamicTopKPolicyProto.
+  (.o (:: @ [])
+      k-min: 4
+      k-max: 8
+      mass-threshold-bps: 9000
+      .policy-ok?:
+        (lambda ()
+          (and (>= k-max 1) (<= k-max 16)
+               (>= k-min 1) (<= k-min k-max)
+               (>= mass-threshold-bps 5000) (<= mass-threshold-bps 10000)))
+      .select-k-eff:
+        (lambda (sorted-weights-bps)
+          ;; `sorted-weights-bps` is descending list of integer bps summing to 10000.
+          (unless (.call @ .policy-ok?)
+            (error "Invalid DynamicTopKPolicyProto bounds"))
+          (if (or (= mass-threshold-bps 10000) (= k-min k-max))
+            (hash ("k_eff" k-max)
+                  ("retained_mass_bps" 10000)
+                  ("pruned_count" 0))
+            (let lp ((ws sorted-weights-bps) (idx 1) (cum 0))
+              (if (null? ws)
+                (hash ("k_eff" k-max)
+                      ("retained_mass_bps" cum)
+                      ("pruned_count" 0))
+                (let ((ncum (+ cum (car ws))))
+                  (if (and (>= idx k-min) (>= ncum mass-threshold-bps))
+                    (hash ("k_eff" idx)
+                          ("retained_mass_bps" ncum)
+                          ("pruned_count" (- k-max idx)))
+                    (lp (cdr ws) (+ idx 1) ncum)))))))))
+
+(def (make-adaptive-topk-policy-stage mesh-obj
+                                      policy-proto: (pol DynamicTopKPolicyProto.)
+                                      trigger-every: (every-n 1))
+  (.o name: 'adaptive-dynamic-topk-policy-stage
+      trigger-every: every-n
+      strata-mesh: mesh-obj
+      dynk-policy: pol
+      .should-fire?:
+        (lambda (ctx event-seq)
+          (and (> every-n 0) (= (modulo event-seq every-n) 0)))
+      .decide!:
+        (lambda (sorted-weights-bps)
+          (let ((dec (.call pol .select-k-eff sorted-weights-bps))
+                (cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+            (.call ResidencyBoundaryContract. .validate-command! cmd)
+            (hash-put! dec "contract_verified" #t)
+            dec))))

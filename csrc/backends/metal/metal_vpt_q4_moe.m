@@ -24,10 +24,12 @@
 #include "metal_vpt_msl_gemv_m4.h"
 #include "metal_vpt_msl_router.h"
 #include "metal_vpt_msl_full_ffn.h"
+#include "metal_vpt_msl_ws128.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"
 #include "metal_vpt_moe_full_ffn.h"
+#include "metal_vpt_moe_ws128_concurrent.h"
 
 static int vpt_dispatch_internal(kont_metal_vpt_moe_ctx_t *ctx,
                                  void *mtl_command_queue_opaque,

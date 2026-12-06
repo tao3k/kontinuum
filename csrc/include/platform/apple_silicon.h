@@ -221,6 +221,57 @@ static inline int kont_apple_vpt_sw8_blk32_ok(uint32_t hidden_dim,
     return kont_apple_vpt_gemv_m4_ok(hidden_dim, ffn_dim, KONT_APPLE_VPT_GEMV_SG_PER_TG);
 }
 
+/* Apple Silicon 6-Bucket Weight-Stationary 2-Barrier M128 AMX & Concurrent
+ * Encoder Contract (`REQ-EMMU-44`):
+ *   - Bucket 5 (`count in [65..128]`): 256-thread (8-SG 4M x 2N) Weight-Stationary
+ *     M128 x N32 x K32 (GU) and M128 x N64 x K32 (DN) with stride=40 halves:
+ *       * GU SRAM = (128 + 32 + 32) * 40 * 2 = 15,360 B <= 16,384 B (2 TGs/core!)
+ *       * DN SRAM = (128 + 64)      * 40 * 2 = 15,360 B <= 16,384 B (2 TGs/core!)
+ *       * Exactly 2 threadgroup_barriers per K=32 step (2x weight dequant reuse!).
+ *       * `maxTotalThreadsPerThreadgroup == 1024` (zero register spills!). */
+#define KONT_APPLE_VPT_BUCKET_WS128            5u
+#define KONT_APPLE_VPT_BUCKET6_COUNT           6u
+#define KONT_APPLE_VPT_WS128_M                 128u
+#define KONT_APPLE_VPT_WS128_N_GU              32u
+#define KONT_APPLE_VPT_WS128_N_DN              64u
+#define KONT_APPLE_VPT_WS128_K                 32u
+#define KONT_APPLE_VPT_WS128_STRIDE            40u
+#define KONT_APPLE_VPT_WS128_BARRIERS          2u
+#define KONT_APPLE_VPT_CONCURRENT_MIN_BARRIERS 4u
+
+static inline uint64_t kont_apple_vpt_ws128_gu_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_VPT_WS128_M + 2ULL * (uint64_t)KONT_APPLE_VPT_WS128_N_GU) *
+           (uint64_t)KONT_APPLE_VPT_WS128_STRIDE * 2ULL;
+}
+
+static inline uint64_t kont_apple_vpt_ws128_dn_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_VPT_WS128_M + (uint64_t)KONT_APPLE_VPT_WS128_N_DN) *
+           (uint64_t)KONT_APPLE_VPT_WS128_STRIDE * 2ULL;
+}
+
+static inline uint32_t kont_apple_vpt_bucket6_for_count(uint32_t group_count) {
+    if (group_count == 0u || group_count > KONT_APPLE_VPT_WS128_M) {
+        return KONT_APPLE_VPT_BUCKET6_COUNT;
+    }
+    if (group_count <= KONT_APPLE_AMX_MESH2D_M) {
+        return kont_apple_vpt_bucket_for_count(group_count);
+    }
+    return KONT_APPLE_VPT_BUCKET_WS128;
+}
+
+static inline int kont_apple_vpt_ws128_2bar_ok(uint32_t hidden_dim,
+                                               uint32_t ffn_dim,
+                                               uint32_t m_tile,
+                                               uint32_t barriers_per_k32) {
+    if (m_tile != KONT_APPLE_VPT_WS128_M) return 0;
+    if (barriers_per_k32 != KONT_APPLE_VPT_WS128_BARRIERS) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_VPT_WS128_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_VPT_WS128_K - 1u)) != 0u) return 0;
+    if (kont_apple_vpt_ws128_gu_sram_bytes() > (uint64_t)KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    if (kont_apple_vpt_ws128_dn_sram_bytes() > (uint64_t)KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    return 1;
+}
+
 /* Apple Silicon Mach VM telemetry snapshot (`REQ-EMMU-39`). */
 typedef struct kont_apple_vm_snapshot {
     uint64_t phys_footprint_bytes;
