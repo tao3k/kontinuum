@@ -25,12 +25,14 @@
         compute-safe-radix-entry-cap
         compute-safe-spec-window-cap
         compute-safe-lookahead-prefetch-cap
+        compute-safe-amx-prefill-chunk-cap
         compute-lane-dispatch-bytes
         dispatch-named-lane-actuators!
         make-kv-dram-lane-actuator
         make-cow-prefix-radix-actuator
         make-spec-tree-budget-actuator
-        make-lookahead-prefetch-actuator)
+        make-lookahead-prefetch-actuator
+        make-amx-prefill-chunk-actuator)
 
 (.def (LaneActuatorProto. self [])
   lane-id: 'unnamed-lane
@@ -282,4 +284,53 @@
                         ("prefetch_slabs_cap"  (atomic-fxbox-ref last-slabs-b (memory-order acquire)))
                         ("collapse_count"      (atomic-fxbox-ref collapses-b (memory-order acquire)))
                         ("actuate_count"       (atomic-fxbox-ref updates-b (memory-order acquire))))))
+          LaneActuatorProto.)))
+
+;; Pure zero-div bounded AMX Prefill Chunk Ceiling (`FederatedConsensusAndAdaptiveCadence.lean` Thm 6):
+;;   `max(32, min_chunk) <= cap <= max_chunk`, collapsing immediately to `max(32, min_chunk)` under `host-pressure >= 2`.
+(def (compute-safe-amx-prefill-chunk-cap (lane-bytes : :integer)
+                                         (bytes-per-token : :integer)
+                                         (min-chunk : :integer)
+                                         (max-chunk : :integer)
+                                         (host-pressure : :fixnum))
+  => :integer
+  (let* ((lo  (if (> min-chunk 32) min-chunk 32))
+         (hi  (if (>= max-chunk lo) max-chunk lo))
+         (raw (if (or (fx>= host-pressure 2) (<= lane-bytes 0) (<= bytes-per-token 0))
+                0
+                (quotient lane-bytes bytes-per-token)))
+         (up  (if (> raw lo) raw lo)))
+    (if (< up hi) up hi)))
+
+;; Physical Compute/AMX Prefill Chunk Ceiling Actuator (default lane `'amx-pretrans`):
+;; Completes 5/5 production lane actuation by scaling the live adaptive prefill chunk
+;; ceiling dynamically from `'amx-pretrans` headroom and collapsing immediately to
+;; `min-chunk` under critical host pressure (`>= 2`) via `on-chunk-update!` (`RUNTIME_IMPORTS_SERVER=0`).
+(def (make-amx-prefill-chunk-actuator (bytes-per-token : :integer)
+                                      (on-chunk-update! #f)
+                                      (min-chunk : :integer := 32)
+                                      (max-chunk : :integer := 256)
+                                      (target-lane-id : :symbol := 'amx-pretrans))
+  (let ((last-chk-b  (make-atomic-fxbox (if (fixnum? min-chunk) (fxmax 32 min-chunk) 32)))
+        (updates-b   (make-atomic-fxbox 0))
+        (collapses-b (make-atomic-fxbox 0)))
+    (.mix (.o lane-id: target-lane-id
+              .actuate!:
+                (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
+                  (let* ((cap  (compute-safe-amx-prefill-chunk-cap
+                                 lane-bytes bytes-per-token min-chunk max-chunk host-pressure))
+                         (prev (atomic-fxbox-ref last-chk-b (memory-order acquire))))
+                    (atomic-fxbox-set! last-chk-b (:- cap :fixnum) (memory-order release))
+                    (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
+                    (when (or (fx>= host-pressure 2) (< cap prev))
+                      (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))
+                    (when (procedure? on-chunk-update!)
+                      (on-chunk-update! (:- cap :fixnum)))
+                    cap))
+              .snapshot:
+                (lambda ()
+                  (hash ("lane_id"           (symbol->string target-lane-id))
+                        ("prefill_chunk_cap" (atomic-fxbox-ref last-chk-b (memory-order acquire)))
+                        ("collapse_count"    (atomic-fxbox-ref collapses-b (memory-order acquire)))
+                        ("actuate_count"     (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

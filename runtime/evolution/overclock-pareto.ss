@@ -28,7 +28,9 @@
         calibrate-predicted-tok-s
         shrink-federated-utility-x100
         project-federated-tok-s
+        canonical-lane-weights-key
         pool-peer-evidence-x100
+        pool-peer-evidence-lcb-x100
         compute-adaptive-cadence-period
         wave-latency-sla-allow?
         evolve-overclock-strategy)
@@ -279,6 +281,27 @@
 ;;; Multi-Peer Sybil-Capped Pooled Consensus, Adaptive Cadence & SLA Guard (Phase 37)
 ;;; =========================================================================
 
+;; Deterministic order-independent content key for any N-lane weight alist:
+;; enables content-addressed consensus pooling so same-named strategies with
+;; different physical lane vectors NEVER cross-contaminate each other!
+(def (canonical-lane-weights-key (lw : :list)) => :string
+  (let ((sorted
+         (let lp ((xs lw) (acc '()))
+           (if (null? xs)
+             acc
+             (let* ((item (car xs))
+                    (k    (symbol->string (car item))))
+               (let ins ((ys acc) (pre '()))
+                 (if (or (null? ys) (string<=? k (symbol->string (car (car ys)))))
+                   (lp (cdr xs) (append (reverse pre) (cons item ys)))
+                   (ins (cdr ys) (cons (car ys) pre)))))))))
+    (let lp ((xs sorted) (out ""))
+      (if (null? xs)
+        out
+        (let* ((e   (car xs))
+               (seg (string-append (symbol->string (car e)) "=" (number->string (:- (cdr e) :integer)))))
+          (lp (cdr xs) (if (fx= (string-length out) 0) seg (string-append out "," seg))))))))
+
 ;; Pool `(utility-x100 . evidence-count)` pairs from M distinct peers with per-peer
 ;; Sybil evidence cap (`max-peer-evidence >= 1`, `FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2).
 ;; Returns `(values pooled-u-x100 total-capped-evidence)`.
@@ -294,6 +317,34 @@
                (rn (:- (cdr e) :integer))
                (n  (if (<= rn 0) 0 (if (< rn cap) rn cap))))
           (lp (cdr xs) (+ wsum (* n u)) (+ nsum n)))))))
+
+;; Dispersion-penalized Lower Confidence Bound (LCB) pooled utility
+;; (`FederatedConsensusAndAdaptiveCadence.lean` Thm 5):
+;;   `mad = sum(n_i * |u_i - u_pool|) / sum(n_i)`
+;;   `u_lcb = max(50, u_pool - (clamp(beta, 0, 100) * mad) / 100)`
+;; Zero penalty on unanimous consensus (`mad = 0`); rejects high-variance polarized strategies!
+;; Returns `(values lcb-u-x100 total-capped-evidence weighted-mad)`.
+(def (pool-peer-evidence-lcb-x100 (pairs : :list)
+                                  (max-peer-evidence : :integer := 16)
+                                  (beta-x100 : :integer := 50))
+  (let-values (((u-pool n-pool) (pool-peer-evidence-x100 pairs max-peer-evidence)))
+    (if (<= n-pool 0)
+      (values 100 0 0)
+      (let* ((cap  (if (> max-peer-evidence 0) max-peer-evidence 1))
+             (beta (max 0 (min 100 beta-x100)))
+             (dsum (let lp ((xs pairs) (acc 0))
+                     (if (null? xs)
+                       acc
+                       (let* ((e  (car xs))
+                              (u  (max 50 (min 200 (:- (car e) :integer))))
+                              (rn (:- (cdr e) :integer))
+                              (n  (if (<= rn 0) 0 (if (< rn cap) rn cap)))
+                              (df (if (>= u u-pool) (- u u-pool) (- u-pool u))))
+                         (lp (cdr xs) (+ acc (* n df)))))))
+             (mad  (quotient dsum n-pool))
+             (pen  (quotient (* beta mad) 100))
+             (lcb  (max 50 (- u-pool pen))))
+        (values lcb n-pool mad)))))
 
 ;; Bounded exponential cadence dilation under steady state (`FederatedConsensusAndAdaptiveCadence.lean` Thm 3):
 ;;   - `steady-streak == 0` snaps immediately back to `max(1, base-every)` for zero-lag reaction.

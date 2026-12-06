@@ -309,21 +309,28 @@
     (mutex-unlock! (federated-strategy-inbox-mu inb))
     (reverse ok)))
 
-;; Deduplicate admissible proposals by `(strategy-name, origin-node-id)` (1 vote per peer,
-;; keeping latest epoch) and pool multi-peer evidence with per-peer Sybil cap & conservative
-;; `max(cooldown)` / `max(reserve)` safety envelopes (`FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2).
-(def (pool-admissible-proposals (props : :list) (max-peer-evidence : :integer := 16)) => :list
-  (let ((by-strat (make-hash-table-eq))
-        (order    '()))
+;; Deduplicate admissible proposals by `(strategy-name, canonical-lane-weights-key, origin-node-id)`
+;; (1 vote per peer per distinct content vector, keeping latest epoch) and pool multi-peer evidence
+;; with per-peer Sybil cap, LCB dispersion penalty & conservative `max(cooldown)` / `max(reserve)`
+;; safety envelopes (`FederatedConsensusAndAdaptiveCadence.lean` Thms 1-2, 5, 7).
+(def (pool-admissible-proposals (props : :list)
+                                (max-peer-evidence : :integer := 16)
+                                (beta-x100 : :integer := 50))
+  => :list
+  (let ((by-key (make-hash-table))
+        (order  '()))
     (for-each
       (lambda (p)
-        (let* ((nm  (federated-strategy-proposal-strategy-name p))
-               (org (federated-strategy-proposal-origin-node-id p))
-               (tbl (or (hash-get by-strat nm)
-                        (let ((t (make-hash-table)))
-                          (hash-put! by-strat nm t)
-                          (set! order (cons nm order))
-                          t)))
+        (let* ((nm   (federated-strategy-proposal-strategy-name p))
+               (ckey (string-append (symbol->string nm) "|"
+                                    (canonical-lane-weights-key
+                                      (federated-strategy-proposal-lane-weights p))))
+               (org  (federated-strategy-proposal-origin-node-id p))
+               (tbl  (or (hash-get by-key ckey)
+                         (let ((t (make-hash-table)))
+                           (hash-put! by-key ckey t)
+                           (set! order (cons ckey order))
+                           t)))
                (prev (hash-get tbl org)))
           (when (or (not prev)
                     (>= (federated-strategy-proposal-epoch p)
@@ -332,9 +339,10 @@
       props)
     (let ((out '()))
       (for-each
-        (lambda (nm)
-          (let* ((tbl   (hash-get by-strat nm))
-                 (plist (map (lambda (k) (hash-get tbl k)) (hash-keys tbl))))
+        (lambda (ckey)
+          (let* ((tbl   (hash-get by-key ckey))
+                 (plist (map (lambda (k) (hash-get tbl k)) (hash-keys tbl)))
+                 (nm    (federated-strategy-proposal-strategy-name (car plist))))
             (if (null? (cdr plist))
               (let* ((p  (car plist))
                      (en (federated-strategy-proposal-evidence-count p))
@@ -355,7 +363,7 @@
                             (federated-strategy-proposal-empirical-utility-x100 p)
                             cn)
                           out))))
-              ;; Multi-peer consensus pool: cap each peer's evidence, take conservative max(cd) & max(res)
+              ;; Multi-peer content-addressed consensus pool: Sybil cap + LCB dispersion penalty
               (let* ((pairs  (map (lambda (p)
                                     (cons (federated-strategy-proposal-empirical-utility-x100 p)
                                           (federated-strategy-proposal-evidence-count p)))
@@ -371,7 +379,8 @@
                      (max-cd (apply max (map federated-strategy-proposal-cooldown-epochs plist)))
                      (max-r  (apply max (map federated-strategy-proposal-host-reserve-bytes plist)))
                      (max-t  (apply max (map federated-strategy-proposal-observed-tok-s plist))))
-                (let-values (((pool-u pool-n) (pool-peer-evidence-x100 pairs max-peer-evidence)))
+                (let-values (((lcb-u pool-n _mad)
+                              (pool-peer-evidence-lcb-x100 pairs max-peer-evidence beta-x100)))
                   (set! out
                     (cons (make-federated-strategy-proposal
                             (federated-strategy-proposal-origin-node-id rep)
@@ -383,7 +392,7 @@
                             (:- max-t :integer)
                             #t
                             (federated-strategy-proposal-payload-fnv64 rep)
-                            (:- pool-u :integer)
+                            (:- lcb-u :integer)
                             (:- pool-n :integer))
                           out)))))))
         (reverse order))
@@ -413,7 +422,8 @@
                                     (epoch-fn (lambda () 0))
                                     (mut-name : :symbol := 'federated-shadow-eval)
                                     (prior-weight : :integer := 4)
-                                    (max-peer-evidence : :integer := 16))
+                                    (max-peer-evidence : :integer := 16)
+                                    (lcb-beta-x100 : :integer := 50))
   (.mix (.o name: mut-name
             inbox: inb
             .propose:
@@ -422,7 +432,7 @@
                        (ha     (overclock-telemetry-window-host-avail-bytes win))
                        (ltok   (max 1 (overclock-telemetry-window-tok-s win)))
                        (raw    (inbox-drain-admissible! inb now-ep min-res min-cd))
-                       (props  (pool-admissible-proposals raw max-peer-evidence)))
+                       (props  (pool-admissible-proposals raw max-peer-evidence lcb-beta-x100)))
                   (for-each
                     (lambda (p)
                       (let ((ptok (project-federated-tok-s

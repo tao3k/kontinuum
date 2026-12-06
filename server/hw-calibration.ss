@@ -34,6 +34,8 @@
         estimate-prefill-chunk-ms-raw
         estimate-prefill-chunk-ms
         record-prefill-wave-feedback!
+        set-adaptive-prefill-chunk-cap!
+        adaptive-prefill-chunk-cap
         select-adaptive-prefill-chunk
         current-active-wave-ms
         current-itl-budget-ms
@@ -443,6 +445,21 @@
   (void))
 
 ;; Phase L1 + M2 + ADR-0013 Stage 3A (Quint Specs #16--#17, #23 & Lean Thms 54--55, 59, 77):
+;; Wait-free dynamic AMX prefill chunk ceiling driven by `'amx-pretrans` lane actuator (`0` = unset).
+(def *hw-pf-c-max-override* (make-atomic-fxbox 0))
+
+(def (set-adaptive-prefill-chunk-cap! (cap : :fixnum)) => :void
+  (atomic-fxbox-set! *hw-pf-c-max-override*
+                     (if (fx> cap 0) cap 0)
+                     (memory-order release))
+  (void))
+
+(def (adaptive-prefill-chunk-cap) => :fixnum
+  (let ((ov (atomic-fxbox-ref *hw-pf-c-max-override* (memory-order acquire))))
+    (if (fx> ov 0)
+      (fxmin *hw-pf-c-max* ov)
+      *hw-pf-c-max*)))
+
 ;; ITL-Bounded Adaptive Prefill Chunk Selector with Sub-32 Long-Context Streaming Protection.
 ;; Returns `(values chosen-chunk clamped-by-itl? wide?)`.
 (def (select-adaptive-prefill-chunk (st : server-state) (r-dec : :fixnum)
@@ -458,7 +475,8 @@
              (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
              (long-victim? (and (fx> r-dec 0) (or urgent-dec? stream-dec?) (fx>= mean-ctx 4096)))
              (min-chunk (if long-victim? 4 32))
-             (hard-cap (fxmax min-chunk (fxmin *hw-pf-c-max* (fxmin *hw-pf-gpu-batch* arena-cap))))
+             (eff-c-max (adaptive-prefill-chunk-cap))
+             (hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin *hw-pf-gpu-batch* arena-cap))))
              (itl-lim (cond
                        (urgent-dec? (fl* 0.60 *hw-itl-budget-ms*))
                        (long-victim? (fl* 0.62 *hw-itl-budget-ms*))

@@ -172,4 +172,138 @@ theorem wave_latency_sla_guard_fail_closed (maxWaveUs avgWaveUs : Nat) :
     · simp [hZ]
     · simp [hZ, hLe]
 
+/-- Phase 38: Absolute difference on `Nat`. -/
+def absDiff (a b : Nat) : Nat :=
+  if a ≥ b then a - b else b - a
+
+/-- Weighted absolute deviation sum relative to `center`. -/
+def weightedAbsDevSum (xs : List (Nat × Nat)) (cap center : Nat) : Nat :=
+  match xs with
+  | [] => 0
+  | (u, n) :: rest => cappedEvidence n cap * absDiff (clampUtility u) center + weightedAbsDevSum rest cap center
+
+/-- Weighted Mean Absolute Deviation across peers. -/
+def weightedMad (xs : List (Nat × Nat)) (cap : Nat) : Nat :=
+  let tot := totalCappedEvidence xs cap
+  if tot = 0 then 0 else weightedAbsDevSum xs cap (pooledUtility xs cap) / tot
+
+/-- Dispersion-penalized Lower Confidence Bound (LCB) pooled utility matching `pool-peer-evidence-lcb-x100`. -/
+def lcbPooledUtility (xs : List (Nat × Nat)) (cap beta : Nat) : Nat :=
+  let uPool := pooledUtility xs cap
+  let b := Nat.min 100 beta
+  let pen := (b * weightedMad xs cap) / 100
+  Nat.max 50 (uPool - pen)
+
+theorem weightedAbsDevSum_zero_when_unanimous
+    (xs : List (Nat × Nat)) (cap u0 : Nat)
+    (hUnan : ∀ p ∈ xs, clampUtility p.1 = u0) :
+    weightedAbsDevSum xs cap u0 = 0 := by
+  induction xs with
+  | nil => rfl
+  | cons p rest ih =>
+    rcases p with ⟨u, n⟩
+    have hHead : clampUtility u = u0 := hUnan (u, n) (List.Mem.head rest)
+    have hTail : ∀ q ∈ rest, clampUtility q.1 = u0 := fun q hq => hUnan q (List.Mem.tail _ hq)
+    simp only [weightedAbsDevSum, hHead, absDiff]
+    simp [ih hTail]
+
+theorem weightedUtilitySum_eq_when_unanimous
+    (xs : List (Nat × Nat)) (cap u0 : Nat)
+    (hUnan : ∀ p ∈ xs, clampUtility p.1 = u0) :
+    weightedUtilitySum xs cap = totalCappedEvidence xs cap * u0 := by
+  induction xs with
+  | nil => simp [weightedUtilitySum, totalCappedEvidence]
+  | cons p rest ih =>
+    rcases p with ⟨u, n⟩
+    have hHead : clampUtility u = u0 := hUnan (u, n) (List.Mem.head rest)
+    have hTail : ∀ q ∈ rest, clampUtility q.1 = u0 := fun q hq => hUnan q (List.Mem.tail _ hq)
+    simp only [weightedUtilitySum, totalCappedEvidence, hHead, ih hTail, Nat.add_mul]
+
+theorem pooledUtility_eq_when_unanimous
+    (xs : List (Nat × Nat)) (cap u0 : Nat)
+    (hPos : totalCappedEvidence xs cap > 0)
+    (hUnan : ∀ p ∈ xs, clampUtility p.1 = u0) :
+    pooledUtility xs cap = u0 := by
+  have hSum := weightedUtilitySum_eq_when_unanimous xs cap u0 hUnan
+  unfold pooledUtility
+  dsimp only
+  have hNe : totalCappedEvidence xs cap ≠ 0 := by omega
+  simp only [hNe, ↓reduceIte, hSum]
+  exact Nat.mul_div_cancel_left u0 hPos
+
+/-- Theorem 5 (Dispersion-Penalized LCB Conservatism, Closure & Unanimous Zero-Distortion):
+    1. Strictly closed inside `[50, 200]` and ALWAYS conservative (`lcbPooledUtility ≤ pooledUtility`).
+    2. When `beta = 0`, LCB equals the exact pooled mean.
+    3. Under unanimous peer agreement (`∀ p ∈ xs, clampUtility p.1 = u0`), MAD is 0 and
+       LCB preserves exact unanimous consensus with zero distortion. -/
+theorem lcb_pooled_utility_conservative_and_closed
+    (xs : List (Nat × Nat)) (cap beta : Nat) :
+    50 ≤ lcbPooledUtility xs cap beta ∧
+    lcbPooledUtility xs cap beta ≤ pooledUtility xs cap ∧
+    pooledUtility xs cap ≤ 200 ∧
+    lcbPooledUtility xs cap 0 = pooledUtility xs cap ∧
+    (∀ u0, totalCappedEvidence xs cap > 0 →
+      (∀ p ∈ xs, clampUtility p.1 = u0) →
+      lcbPooledUtility xs cap beta = pooledUtility xs cap) := by
+  have ⟨hLo, hHi, _⟩ := pooled_peer_utility_closed_and_consensus_safe xs cap
+  refine ⟨?_, ?_, hHi, ?_, ?_⟩
+  · unfold lcbPooledUtility; exact Nat.le_max_left 50 _
+  · unfold lcbPooledUtility; dsimp only
+    exact Nat.max_le.mpr ⟨hLo, Nat.sub_le _ _⟩
+  · unfold lcbPooledUtility; dsimp only
+    have h0 : Nat.min 100 0 = 0 := rfl
+    simp only [h0, Nat.zero_mul, Nat.zero_div, Nat.sub_zero]
+    exact Nat.max_eq_right hLo
+  · intro u0 hPos hUnan
+    have hEq : pooledUtility xs cap = u0 := pooledUtility_eq_when_unanimous xs cap u0 hPos hUnan
+    have hMad : weightedMad xs cap = 0 := by
+      unfold weightedMad; dsimp only
+      have hNe : totalCappedEvidence xs cap ≠ 0 := by omega
+      simp only [hNe, ↓reduceIte, hEq, weightedAbsDevSum_zero_when_unanimous xs cap u0 hUnan, Nat.zero_div]
+    unfold lcbPooledUtility; dsimp only
+    simp only [hMad, Nat.mul_zero, Nat.zero_div, Nat.sub_zero]
+    exact Nat.max_eq_right hLo
+
+/-- Phase 38: Bounded AMX prefill chunk ceiling matching `compute-safe-amx-prefill-chunk-cap`. -/
+def safeAmxPrefillChunkCap (laneBytes bytesPerTok minChunk maxChunk hostPressure : Nat) : Nat :=
+  let lo := Nat.max 32 minChunk
+  let hi := Nat.max lo maxChunk
+  let raw := if hostPressure ≥ 2 ∨ bytesPerTok = 0 then 0 else laneBytes / bytesPerTok
+  Nat.min hi (Nat.max lo raw)
+
+/-- Theorem 6 (5th-Lane AMX Prefill Chunk Ceiling Bounds & Critical Pressure Collapse):
+    1. Always bounded inside `[max(32, minChunk), max(max(32, minChunk), maxChunk)]`.
+    2. Collapses immediately to `max(32, minChunk)` under critical host pressure (`hostPressure ≥ 2`). -/
+theorem amx_prefill_chunk_cap_safe_and_crit_yield
+    (laneBytes bytesPerTok minChunk maxChunk hostPressure : Nat) :
+    Nat.max 32 minChunk ≤ safeAmxPrefillChunkCap laneBytes bytesPerTok minChunk maxChunk hostPressure ∧
+    safeAmxPrefillChunkCap laneBytes bytesPerTok minChunk maxChunk hostPressure ≤
+      Nat.max (Nat.max 32 minChunk) maxChunk ∧
+    (hostPressure ≥ 2 →
+      safeAmxPrefillChunkCap laneBytes bytesPerTok minChunk maxChunk hostPressure = Nat.max 32 minChunk) := by
+  unfold safeAmxPrefillChunkCap
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  · exact Nat.le_min.mpr ⟨Nat.le_max_left _ _, Nat.le_max_left _ _⟩
+  · exact Nat.min_le_left _ _
+  · intro hCrit
+    have hCond : hostPressure ≥ 2 ∨ bytesPerTok = 0 := Or.inl hCrit
+    simp only [hCond, ↓reduceIte]
+    have hMax0 : Nat.max (Nat.max 32 minChunk) 0 = Nat.max 32 minChunk := by simp [Nat.max_def]
+    rw [hMax0]
+    exact Nat.min_eq_right (Nat.le_max_left _ _)
+
+/-- Theorem 7 (Content-Addressed Disjoint Pools Independently Preserve LCB & Sybil Invariants):
+    Partitioning proposals into arbitrary disjoint content-addressed pools preserves both
+    the `[50, 200]` LCB closure and per-pool Sybil evidence bound for every pool. -/
+theorem content_key_disjoint_pools_preserve_safety
+    (pools : List (List (Nat × Nat))) (cap beta : Nat) :
+    ∀ pool ∈ pools,
+      50 ≤ lcbPooledUtility pool cap beta ∧
+      lcbPooledUtility pool cap beta ≤ 200 ∧
+      totalCappedEvidence pool cap ≤ pool.length * Nat.max 1 cap := by
+  intro pool _
+  have ⟨hLo, hLe, hHi, _, _⟩ := lcb_pooled_utility_conservative_and_closed pool cap beta
+  exact ⟨hLo, Nat.le_trans hLe hHi, capped_peer_evidence_sybil_bound pool cap⟩
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

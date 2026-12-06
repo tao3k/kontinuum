@@ -44,6 +44,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/hw-calibration
         :tao3k/kontinuum/server/kv-slice-worker
         :tao3k/kontinuum/server/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
@@ -295,7 +296,7 @@
         (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h2" 14 s-con 100 126 6))
         (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "peer-h3" 14 s-con 100 114 2))
         (let* ((raw    (inbox-drain-admissible! inb 14 min-r 1))
-               (pooled (pool-admissible-proposals raw 16))
+               (pooled (pool-admissible-proposals raw 16 0))
                (p-syb  (find (lambda (p) (eq? (federated-strategy-proposal-strategy-name p) 'sybil-strategy)) pooled))
                (p-con  (find (lambda (p) (eq? (federated-strategy-proposal-strategy-name p) 'honest-consensus)) pooled)))
           (check (length pooled) => 2)
@@ -391,4 +392,120 @@
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
-              (c-kont-model-destroy m))))))))
+              (c-kont-model-destroy m))))))
+
+    (test-case "6. Content-Addressed Disjoint Consensus Pools & LCB Dispersion Rejection (Lean 4 Thms 5 & 7)"
+      ;; Unanimous consensus has MAD=0 -> zero distortion
+      (let-values (((u n m) (pool-peer-evidence-lcb-x100 '((120 . 4) (120 . 6)) 16 50)))
+        (check u => 120) (check n => 10) (check m => 0))
+      ;; Polarized disagreement (160 vs 70, naive mean=115, MAD=45) -> LCB=93 < 100 REJECTED!
+      (let-values (((u n m) (pool-peer-evidence-lcb-x100 '((160 . 8) (70 . 8)) 16 50)))
+        (check u => 93) (check n => 16) (check m => 45))
+      ;; Same strategy name `'composite-workload-adapt` with DIFFERENT lane weights stay disjoint!
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (lw-a  '((amx-pretrans . 23) (spec-tree . 25) (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 22)))
+             (lw-b  '((amx-pretrans . 5)  (spec-tree . 35) (cow-prefix . 10) (lookahead-ring . 5)  (kv-paged . 45)))
+             (s-a   (.mix (.o name: 'composite-workload-adapt lane-weights: lw-a cooldown-epochs: 2
+                              host-reserve-bytes: min-r predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (s-b   (.mix (.o name: 'composite-workload-adapt lane-weights: lw-b cooldown-epochs: 2
+                              host-reserve-bytes: min-r predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (inb   (new-federated-strategy-inbox "local-lcb" 5)))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "p1" 20 s-a 200 128 8))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "p2" 20 s-a 200 128 8))
+        ;; Polarized pair on lw-b (160 vs 70) -> separate pool penalized to LCB=93!
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "p3" 20 s-b 200 160 8))
+        (inbox-ingest-proposal! inb (seal-federated-strategy-proposal "p4" 20 s-b 200 70 8))
+        (let* ((raw    (inbox-drain-admissible! inb 20 min-r 1))
+               (pooled (pool-admissible-proposals raw 16 50)))
+          (check (length pooled) => 2)
+          (let ((pa (find (lambda (p) (string=? (canonical-lane-weights-key (federated-strategy-proposal-lane-weights p))
+                                                (canonical-lane-weights-key lw-a))) pooled))
+                (pb (find (lambda (p) (string=? (canonical-lane-weights-key (federated-strategy-proposal-lane-weights p))
+                                                (canonical-lane-weights-key lw-b))) pooled)))
+            (check (federated-strategy-proposal-empirical-utility-x100 pa) => 128)
+            (check (federated-strategy-proposal-empirical-utility-x100 pb) => 93)))))
+
+    (test-case "7. 5th-Lane AMX Prefill Chunk Actuator (5/5 Production Lanes) & CRIT Yield (Lean 4 Thm 6)"
+      (check (compute-safe-amx-prefill-chunk-cap 524288 4096 32 256 0) => 128)
+      (check (compute-safe-amx-prefill-chunk-cap 524288 4096 32 256 2) => 32)
+      (check (compute-safe-amx-prefill-chunk-cap 9999999 4096 32 256 0) => 256)
+      (let-values (((st arena eng bctx radix m) (%make-min-server-state "serve-p38-amx5" 64 4096)))
+        (let* ((mib  1048576)
+               (pr-b (box 0)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 4
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              amx-bytes-per-token: 8192
+                              amx-min-chunk: 32
+                              amx-max-chunk: 256
+                              on-amx-chunk-update!: set-adaptive-prefill-chunk-cap!
+                              usable-bytes-fn: (lambda () (* 48 mib))
+                              floor-bytes-fn:  (lambda () (* 8 mib))
+                              probe-fn:        (lambda () (values (* 7 mib) (unbox pr-b)))
+                              mutators:        '())))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Baseline `amx-pretrans = 35%` of 3 MiB = 1,101,004 B / 8192 = 134 tokens!
+                    (.call orch .observe-wave! 4 8000)
+                    (check (adaptive-prefill-chunk-cap) => 134)
+                    (let* ((snap (:- (.call orch .telemetry-snapshot) :t))
+                           (prom (render-overclock-prometheus-text snap)))
+                      (check (%substr? prom "kontinuum_lane_amx_prefill_chunk_cap 134") => #t))
+                    ;; CRIT host pressure (2) -> immediate collapse to `min-chunk = 32`!
+                    (set-box! pr-b 2)
+                    (.call orch .observe-wave! 4 8000)
+                    (check (adaptive-prefill-chunk-cap) => 32))
+                  (lambda ()
+                    (.call orch .shutdown!)
+                    (set-adaptive-prefill-chunk-cap! 0)))))
+            (lambda ()
+              (c-kont-radix-destroy radix)
+              (c-kont-batch-ctx-destroy bctx)
+              (c-kont-engine-destroy eng)
+              (c-kont-arena-destroy arena)
+              (c-kont-model-destroy m))))))
+
+    (test-case "8. Adversarial Self-Evolution Daemon Exception Resilience (Zero Deadlock)"
+      (let* ((mib    1048576)
+             (min-r  (* 4 mib))
+             (boom-b (box #t))
+             (bad-m  (.mix (.o name: 'adversarial-boom-mutator
+                               .propose:
+                                 (lambda (_inc _win _mr _mc _ex _add!)
+                                   (when (unbox boom-b)
+                                     (error "simulated-third-party-mutator-crash"))))
+                           EvolutionMutatorProto.))
+             (base   (.mix (.o name: 'daemon-resil-base
+                               lane-weights: default-live-server-lane-weights
+                               cooldown-epochs: 2
+                               host-reserve-bytes: min-r
+                               predicted-tok-s: 100
+                               predicted-host-avail-bytes: (* 8 mib))
+                           OverclockStrategyCandidate.))
+             (ctrl   (new-self-evolution-controller base min-r 1 (list bad-m) '()))
+             (dm     (start-self-evolution-daemon! ctrl))
+             (w-ok   (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t)))
+        (dynamic-wind
+          void
+          (lambda ()
+            ;; Tick 1: mutator throws -> MUST surface error immediately (NEVER hang completion-wait!)
+            (let ((caught? (with-catch (lambda (_) #t)
+                             (lambda ()
+                               (trigger-self-evolution-tick! dm w-ok)
+                               #f))))
+              (check caught? => #t))
+            ;; Tick 2: fault cleared -> SAME daemon thread is still alive and serves next tick cleanly!
+            (set-box! boom-b #f)
+            (let ((r2 (trigger-self-evolution-tick! dm w-ok)))
+              (check (self-evolution-step-result-generation r2) => 1)))
+          (lambda () (stop-self-evolution-daemon! dm)))))))

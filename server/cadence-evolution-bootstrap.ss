@@ -32,6 +32,7 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/hw-calibration
         :tao3k/kontinuum/server/kv-slice-worker
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/pareto-kdt-governor
@@ -103,6 +104,10 @@
        lookahead-min-slabs:         (lookahead-min-slabs 8)
        lookahead-max-slabs:         (lookahead-max-slabs 256)
        on-lookahead-slabs-update!:  (on-lookahead-slabs-update! #f)
+       amx-bytes-per-token:         (amx-bytes-per-token #f)
+       amx-min-chunk:               (amx-min-chunk 32)
+       amx-max-chunk:               (amx-max-chunk 256)
+       on-amx-chunk-update!:        (on-amx-chunk-update! #f)
        probe-fn:         (probe-fn #f)
        usable-bytes-fn:  (usable-bytes-fn #f)
        floor-bytes-fn:   (floor-bytes-fn #f)
@@ -153,6 +158,12 @@
                               (lambda ((sl : :fixnum))
                                 (when (kv-async-prefetch-enabled?)
                                   (set-kv-slice-slabs-cap! sl)))))
+           (eff-amx-bpt   (if (and (integer? amx-bytes-per-token) (> amx-bytes-per-token 0))
+                            (:- amx-bytes-per-token :integer)
+                            (max 4096 s.bytes-per-block)))
+           (eff-amx-cb    (or on-amx-chunk-update!
+                              (lambda ((ck : :fixnum))
+                                (set-adaptive-prefill-chunk-cap! ck))))
            (eff-usable   (or usable-bytes-fn
                              (lambda ()
                                (let ((bmb (memory-governor-budget-mb)))
@@ -204,6 +215,8 @@
                            eff-spec-bpt eff-spec-cb spec-min-window spec-max-window 'spec-tree))
            (la-act       (make-lookahead-prefetch-actuator
                            eff-la-bps eff-la-cb lookahead-min-slabs lookahead-max-slabs 'lookahead-ring))
+           (amx-act      (make-amx-prefill-chunk-actuator
+                           eff-amx-bpt eff-amx-cb amx-min-chunk amx-max-chunk 'amx-pretrans))
            (cum-keys     '("kv_dram_hits"
                            "kv_dram_misses"
                            "radix_evicted_total"
@@ -240,7 +253,7 @@
                            apply-fn! eff-cad eff-lin probe-fn #f
                            (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics adapt-ctrl))
            (act-stage    (make-host-lane-actuator-stage
-                           (append (list kv-act radix-act spec-act la-act) extra-actuators)
+                           (append (list kv-act radix-act spec-act la-act amx-act) extra-actuators)
                            eff-usable eff-floor
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))

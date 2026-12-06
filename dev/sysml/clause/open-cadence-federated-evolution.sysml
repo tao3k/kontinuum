@@ -319,6 +319,34 @@ package OpenCadenceFederatedEvolution {
         if maxWaveUs <= 0 ? true else avgWaveUs <= maxWaveUs
     }
 
+    // Dispersion-penalized LCB pooled consensus utility (FederatedConsensusAndAdaptiveCadence Thms 5 & 7).
+    calc def LcbPooledConsensusSafe {
+        in pooledU : Integer;
+        in mad : Integer;
+        in lcbU : Integer;
+        return : Boolean;
+        pooledU >= 50 and pooledU <= 200 and
+        mad >= 0 and
+        lcbU >= 50 and lcbU <= pooledU and
+        (if mad == 0 ? lcbU == pooledU else true)
+    }
+
+    // 5th-lane physical AMX prefill chunk ceiling & CRIT immediate collapse (FederatedConsensusAndAdaptiveCadence Thm 6).
+    calc def AmxPrefillChunkCap {
+        in rawChunk : Integer;
+        in bytesPerTok : Integer;
+        in minChunk : Integer;
+        in maxChunk : Integer;
+        in hostPressure : Integer;
+        return : Integer;
+        if hostPressure >= 2 or bytesPerTok <= 0 ?
+            (if minChunk >= 32 ? minChunk else 32)
+        else
+            (if rawChunk < (if minChunk >= 32 ? minChunk else 32) ?
+                (if minChunk >= 32 ? minChunk else 32)
+             else (if rawChunk > maxChunk ? maxChunk else rawChunk))
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -404,6 +432,14 @@ package OpenCadenceFederatedEvolution {
         // 20. Wave-latency SLA tail guard fails closed on breach (FederatedConsensusAndAdaptiveCadence Thm 4)
         WaveLatencySlaAllow(15000, 12000) and
         not WaveLatencySlaAllow(15000, 25000) and
-        WaveLatencySlaAllow(0, 99999)
+        WaveLatencySlaAllow(0, 99999) and
+        // 21. Dispersion-penalized LCB rejects polarized disagreement while preserving unanimous consensus (Thms 5 & 7)
+        LcbPooledConsensusSafe(122, 4, 120) and
+        LcbPooledConsensusSafe(115, 45, 93) and
+        LcbPooledConsensusSafe(120, 0, 120) and
+        // 22. 5th-lane AMX prefill chunk ceiling bounds & CRIT immediate collapse (Thm 6)
+        AmxPrefillChunkCap(128, 4096, 32, 256, 0) == 128 and
+        AmxPrefillChunkCap(128, 4096, 32, 256, 2) == 32 and
+        AmxPrefillChunkCap(512, 4096, 32, 256, 0) == 256
     }
 }
