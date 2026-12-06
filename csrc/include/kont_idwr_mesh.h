@@ -113,6 +113,38 @@ static inline int32_t kont_idwr_residency_nested_coevo_admitted(uint32_t metal_w
     return 1;
 }
 
+static inline int32_t kont_idwr_sparse_pager_budget_admitted(uint32_t active_big_models,
+                                                             uint32_t virtual_mmap_mb,
+                                                             uint32_t spine_mb,
+                                                             uint32_t hot_expert_cap_mb,
+                                                             uint32_t ple_cap_mb,
+                                                             uint32_t measured_rss_mb,
+                                                             uint32_t target_rss_cap_mb,
+                                                             uint32_t zero_cache_reclaim_enabled) {
+#ifdef MUTANT_IDWR_PAGER_CO_LOAD_TWO_BIG_MOE
+    (void)active_big_models;
+#else
+    if (active_big_models > 1u) return 0;
+#endif
+    if (virtual_mmap_mb == 0u || virtual_mmap_mb < spine_mb) return 0;
+    if (target_rss_cap_mb < 512u || target_rss_cap_mb > 8192u) return 0;
+    if (spine_mb > target_rss_cap_mb) return 0;
+    if ((uint64_t)spine_mb + (uint64_t)hot_expert_cap_mb + (uint64_t)ple_cap_mb > (uint64_t)target_rss_cap_mb) {
+        return 0;
+    }
+#ifdef MUTANT_IDWR_PAGER_PIN_ALL_EXPERTS
+    (void)measured_rss_mb;
+#else
+    if (measured_rss_mb > target_rss_cap_mb) return 0;
+#endif
+#ifdef MUTANT_IDWR_PAGER_DISABLE_MADVISE_RECLAIM
+    (void)zero_cache_reclaim_enabled;
+#else
+    if (virtual_mmap_mb > target_rss_cap_mb && zero_cache_reclaim_enabled != 1u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

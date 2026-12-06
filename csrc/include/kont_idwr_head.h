@@ -430,6 +430,49 @@ int32_t kont_idwr_emmu_scope_generate_tokens(kont_idwr_emmu_scope_t *scope,
                                              int32_t *out_tokens,
                                              uint32_t *out_n_generated);
 
+/* Phase 22: Zero-Copy Sparse-MoE `mmap` On-Demand Expert & Cold-PLE Pager (`REQ-IDWR-19`). */
+typedef struct kont_idwr_sparse_pager kont_idwr_sparse_pager_t;
+
+uint64_t kont_idwr_process_phys_footprint_kb(void);
+kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open(const char *gguf_path,
+                                                      uint32_t hot_expert_cap_mb,
+                                                      uint32_t ple_cap_mb);
+kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_path,
+                                                             const char *kidx_path,
+                                                             uint32_t hot_expert_cap_mb,
+                                                             uint32_t ple_cap_mb,
+                                                             double *out_open_us,
+                                                             uint32_t *out_kidx_hit);
+void kont_idwr_sparse_pager_close(kont_idwr_sparse_pager_t *p);
+int32_t kont_idwr_sparse_pager_get_stats(const kont_idwr_sparse_pager_t *p, uint64_t out10[10]);
+int32_t kont_idwr_sparse_pager_prefetch_experts(kont_idwr_sparse_pager_t *p,
+                                                uint32_t layer_idx,
+                                                const uint32_t *expert_ids,
+                                                uint32_t n_ids);
+int32_t kont_idwr_sparse_pager_radvise_experts(kont_idwr_sparse_pager_t *p,
+                                               uint32_t layer_idx,
+                                               const uint32_t *expert_ids,
+                                               uint32_t n_ids,
+                                               double *out_submit_us);
+int32_t kont_idwr_sparse_pager_touch_expert(kont_idwr_sparse_pager_t *p,
+                                            uint32_t layer_idx,
+                                            uint32_t expert_id,
+                                            uint64_t *out_checksum,
+                                            uint64_t *out_bytes,
+                                            double *out_us);
+int32_t kont_idwr_sparse_pager_stream_cold_expert(kont_idwr_sparse_pager_t *p,
+                                                  uint32_t layer_idx,
+                                                  uint32_t expert_id,
+                                                  uint64_t *out_checksum,
+                                                  uint64_t *out_bytes,
+                                                  double *out_us);
+int32_t kont_idwr_sparse_pager_lookup_ple_row(kont_idwr_sparse_pager_t *p,
+                                              uint64_t row_idx,
+                                              uint32_t row_bytes,
+                                              uint64_t *out_checksum,
+                                              double *out_us);
+int32_t kont_idwr_sparse_pager_evict_cold(kont_idwr_sparse_pager_t *p);
+
 #ifdef __cplusplus
 }
 #endif

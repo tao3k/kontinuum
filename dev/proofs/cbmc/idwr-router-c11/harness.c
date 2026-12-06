@@ -405,5 +405,30 @@ int main(void) {
         assert(kont_idwr_residency_nested_coevo_admitted(25559u, 5120u, 16764u, 2u, 2u, 2u, 3u, 1u) == 0);
     }
 
+    /* 19. REQ-IDWR-19: Single-active-big-MoE zero-cache-pollution sparse pager lean RSS budget */
+    {
+        uint32_t p_ab = nondet_u32();
+        uint32_t p_vm = nondet_u32();
+        uint32_t p_sp = nondet_u32();
+        uint32_t p_he = nondet_u32();
+        uint32_t p_pl = nondet_u32();
+        uint32_t p_rs = nondet_u32();
+        uint32_t p_cp = nondet_u32();
+        uint32_t p_md = nondet_u32();
+        if (kont_idwr_sparse_pager_budget_admitted(p_ab, p_vm, p_sp, p_he, p_pl, p_rs, p_cp, p_md)) {
+            assert(p_ab <= 1u);
+            assert(p_vm >= 1u && p_vm >= p_sp);
+            assert(p_cp >= 512u && p_cp <= 8192u);
+            assert((uint64_t)p_sp + (uint64_t)p_he + (uint64_t)p_pl <= (uint64_t)p_cp);
+            assert(p_rs <= p_cp);
+            if (p_vm > p_cp) assert(p_md == 1u);
+        }
+        assert(kont_idwr_sparse_pager_budget_admitted(1u, 16020u, 3754u, 1024u, 0u, 4500u, 6144u, 1u) == 1);
+        assert(kont_idwr_sparse_pager_budget_admitted(1u, 32802u, 4637u, 1024u, 128u, 5500u, 6144u, 1u) == 1);
+        assert(kont_idwr_sparse_pager_budget_admitted(2u, 46572u, 6141u, 1024u, 128u, 6800u, 8192u, 1u) == 0);
+        assert(kont_idwr_sparse_pager_budget_admitted(1u, 32802u, 4637u, 1024u, 128u, 16384u, 6144u, 1u) == 0);
+        assert(kont_idwr_sparse_pager_budget_admitted(1u, 32802u, 4637u, 1024u, 128u, 5500u, 6144u, 0u) == 0);
+    }
+
     return 0;
 }

@@ -76,6 +76,14 @@
         idwr-multi-oracle-consolidate-admitted?
         idwr-triplane-tx-admitted?
         idwr-residency-nested-coevo-admitted?
+        idwr-sparse-pager-budget-admitted?
+        idwr-process-phys-footprint-kb
+        idwr-sparse-pager-open
+        idwr-sparse-pager-close!
+        idwr-sparse-pager-stats
+        idwr-sparse-pager-prefetch!
+        idwr-sparse-pager-touch-expert!
+        idwr-sparse-pager-evict-cold!
         idwr-packstore-open
         idwr-packstore-close!
         idwr-emmu-scope-park-pack!
@@ -650,6 +658,55 @@
                                              nested-depth sp-after files-exact
                                              files-mutated remote-iso)
        1))
+
+(def (idwr-sparse-pager-budget-admitted? (active-big : :fixnum)
+                                         (vm-mb : :fixnum) (spine-mb : :fixnum)
+                                         (hot-mb : :fixnum) (ple-mb : :fixnum)
+                                         (rss-mb : :fixnum) (cap-mb : :fixnum)
+                                         (reclaim-en : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-sparse-pager-admitted active-big vm-mb spine-mb hot-mb ple-mb rss-mb cap-mb reclaim-en) 1))
+
+(def (idwr-process-phys-footprint-kb)
+  (c-kont-idwr-phys-footprint-kb))
+
+(def (idwr-sparse-pager-open (gguf-path : :string)
+                             hot-expert-cap-mb: (hot-mb 2048)
+                             ple-cap-mb: (ple-mb 256))
+  (let ((p (c-kont-idwr-pager-open gguf-path hot-mb ple-mb)))
+    (unless p (error "kont_idwr_sparse_pager_open failed" gguf-path))
+    p))
+
+(def (idwr-sparse-pager-close! pager)
+  (when pager (c-kont-idwr-pager-close pager)))
+
+(def (idwr-sparse-pager-stats pager)
+  (let ((o (make-u64vector 10 0)))
+    (unless (fx= (c-kont-idwr-pager-stats pager o) 1)
+      (error "kont_idwr_sparse_pager_get_stats failed"))
+    `((file-bytes            . ,(u64vector-ref o 0))
+      (spine-bytes           . ,(u64vector-ref o 1))
+      (expert-bytes          . ,(u64vector-ref o 2))
+      (ple-bytes             . ,(u64vector-ref o 3))
+      (n-tensors             . ,(u64vector-ref o 4))
+      (n-expert-tensors      . ,(u64vector-ref o 5))
+      (max-experts-per-layer . ,(u64vector-ref o 6))
+      (prefetch-bytes-total  . ,(u64vector-ref o 7))
+      (evict-bytes-total     . ,(u64vector-ref o 8))
+      (phys-footprint-kb     . ,(u64vector-ref o 9)))))
+
+(def (idwr-sparse-pager-prefetch! pager (layer-idx : :fixnum) (expert-ids : :u32vector)) => :boolean
+  (fx= (c-kont-idwr-pager-prefetch pager layer-idx expert-ids (u32vector-length expert-ids)) 1))
+
+(def (idwr-sparse-pager-touch-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
+  (let ((ou (make-u64vector 2 0)) (of (make-f64vector 1 0.0)))
+    (unless (fx= (c-kont-idwr-pager-touch pager layer-idx expert-id ou of) 1)
+      (error "kont_idwr_sparse_pager_touch_expert failed" layer-idx expert-id))
+    `((checksum . ,(u64vector-ref ou 0))
+      (bytes    . ,(u64vector-ref ou 1))
+      (us       . ,(f64vector-ref of 0)))))
+
+(def (idwr-sparse-pager-evict-cold! pager) => :boolean
+  (fx= (c-kont-idwr-pager-evict-cold pager) 1))
 
 (def (%unpack-pack-stats (o : :u64vector))
   `((generation        . ,(u64vector-ref o 0))
