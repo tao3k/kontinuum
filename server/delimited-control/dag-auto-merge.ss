@@ -26,12 +26,14 @@
 (export
   idwr-pruned-dag-automerge-admitted?
   idwr-epistemic-judge-admitted?
+  idwr-verified-park-merge-admitted?
   EpistemicBranchJudge.
   make-epistemic-branch-judge
   judge-branch-confidence-milli
   judge-should-prune?
   timeline-multishot-compare-merge!
-  timeline-pruned-multishot-auto-merge!)
+  timeline-pruned-multishot-auto-merge!
+  timeline-verified-multishot-merge!)
 
 (def (idwr-pruned-dag-automerge-admitted? explored pruned saved sigkill-rec
                                           winner-merged done-ok max-ab coord-gpu nan)
@@ -44,6 +46,12 @@
                                      max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-epistemic-judge-admitted
          thresh-milli pruned-conf winner-conf pruned-cnt saved-toks winner-merged
+         max-ab coord-gpu nan)))
+
+(def (idwr-verified-park-merge-admitted? cands-ver failed-pruned park-ab park-reclaim
+                                         winner-ver-mrg all-fail-rej max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-verified-park-merge-admitted
+         cands-ver failed-pruned park-ab park-reclaim winner-ver-mrg all-fail-rej
          max-ab coord-gpu nan)))
 
 (.def (EpistemicBranchJudge. self [EpistemicEngine.])
@@ -275,3 +283,112 @@
                     (merge-ple             . ,(cdr (assq 'merge-ple mrg)))
                     (merge-seal            . ,(cdr (assq 'merge-seal mrg)))
                     (max-active-big        . ,(unbox (.@ plane max-active-big-box)))))))))))))
+
+(def (timeline-verified-multishot-merge! store plane eng session-id source-branch
+                                         target-turn branch-prefix prompt max-toks
+                                         verifier-fn (on-event! #f) (judge #f))
+  ;; Phase 51 (`REQ-IDWR-48`): 4-Effect Algebraic Composition:
+  ;;   1. `with-idwr-control-plane` -> `idwr-eff-tool-suspend!` zero-RAM-parks big MoE
+  ;;      (`active_big = 0`, reclaiming ~523 MiB) WHILE external `verifier-fn` runs!
+  ;;   2. `with-pruned-epistemic-tree` -> COW multi-shot exploration across Gemma & Qwen.
+  ;;   3. `idwr-eff-prune-branch!` -> `abort-current-continuation` discards any branch
+  ;;      failing `verifier-fn` so unverified branches NEVER enter the merge pool.
+  ;;   4. Fail-closed merge: merges ONLY highest-confidence verified survivor into
+  ;;      `source-branch`, or returns `#f` if zero candidates pass verification!
+  (let* ((b-gemma (string-append branch-prefix "-gemma30l"))
+         (b-qwen  (string-append branch-prefix "-qwen40l"))
+         (pf      (timeline-fork-prefix store session-id source-branch target-turn
+                                        (list b-gemma b-qwen)))
+         (j       (or judge (make-epistemic-branch-judge 600))))
+    (if (not pf)
+      #f
+      (let* ((src-name      (cdr (assq 'src-name pf)))
+             (kept          (cdr (assq 'kept pf)))
+             (base-cur      (cdr (assq 'base-cursor pf)))
+             (seed          (prompt->seed-token prompt))
+             (cands         (list (list b-gemma 1 "gemma-4-26b-a4b")
+                                  (list b-qwen  2 "qwen4-35b-a3b")))
+             (verified-cnt  (box 0))
+             (failed-cnt    (box 0))
+             (park-ab-min   (box 99))
+             (park-recl-max (box 0))
+             (survivors     (box '())))
+        (with-idwr-control-plane plane
+          (lambda ()
+            (with-pruned-epistemic-tree eng
+              (lambda ()
+                (let* ((cand  (idwr-eff-branch-choice! eng cands))
+                       (bname (list-ref cand 0))
+                       (slot  (list-ref cand 1))
+                       (mid   (list-ref cand 2))
+                       (res   (idwr-eff-decode! plane prompt slot max-toks 6144 0 base-cur))
+                       ;; Zero-RAM-park big MoE slab (`active_big = 0`) while external Verifier runs!
+                       (vobs
+                         (idwr-eff-tool-suspend! plane
+                           (lambda ()
+                             (let* ((ok?     (not (not (verifier-fn bname slot mid res))))
+                                    (park-ab (unbox (.@ plane tool-park-active-box)))
+                                    (recl-mb (unbox (.@ plane tool-park-reclaim-box))))
+                               (list ok? park-ab recl-mb))))))
+                  (set-box! verified-cnt (+ (unbox verified-cnt) 1))
+                  (set-box! park-ab-min (min (unbox park-ab-min) (list-ref vobs 1)))
+                  (set-box! park-recl-max (max (unbox park-recl-max) (list-ref vobs 2)))
+                  (if (not (list-ref vobs 0))
+                    (begin
+                      (set-box! failed-cnt (+ (unbox failed-cnt) 1))
+                      (when on-event!
+                        (on-event! 'branch-verify-failed
+                                   `((branch . ,bname) (model . ,mid)
+                                     (parked-active-big . ,(list-ref vobs 1))
+                                     (parked-reclaimed-mb . ,(list-ref vobs 2)))))
+                      (idwr-eff-prune-branch! eng max-toks 'external-verifier-rejected))
+                    (let ((cm (judge-branch-confidence-milli j bname slot res 'full)))
+                      (timeline-install-branch-cut!
+                        store session-id src-name target-turn
+                        bname slot mid kept
+                        (cdr (assq 'last-token-id res))
+                        (cdr (assq 'total-tokens res))
+                        (cdr (assq 'total-ple-lookups res))
+                        seed)
+                      (set-box! survivors (cons (list bname slot mid cm) (unbox survivors)))
+                      (when on-event!
+                        (on-event! 'branch-verified
+                                   `((branch . ,bname) (model . ,mid) (conf-milli . ,cm)
+                                     (parked-active-big . ,(list-ref vobs 1))
+                                     (parked-reclaimed-mb . ,(list-ref vobs 2)))))
+                      res)))))))
+        ;; Fail closed if ZERO candidates passed the external Verifier Oracle!
+        (let ((surv (unbox survivors)))
+          (if (null? surv)
+            #f
+            (let* ((best (let lp ((xs (cdr surv)) (w (car surv)))
+                           (if (null? xs)
+                             w
+                             (lp (cdr xs)
+                                 (if (> (list-ref (car xs) 3) (list-ref w 3)) (car xs) w)))))
+                   (win-br  (list-ref best 0))
+                   (win-sl  (list-ref best 1))
+                   (win-mid (list-ref best 2))
+                   (win-cm  (list-ref best 3))
+                   (mrg (timeline-merge! store plane session-id win-br src-name
+                                         win-sl win-mid
+                                         (string-append "Verified auto-merge " win-br ": " prompt)
+                                         max-toks)))
+              (if (not mrg)
+                #f
+                `((session-id          . ,session-id)
+                  (source-branch       . ,src-name)
+                  (candidates-verified . ,(unbox verified-cnt))
+                  (failed-pruned       . ,(unbox failed-cnt))
+                  (parked-active-big   . ,(unbox park-ab-min))
+                  (parked-reclaimed-mb . ,(unbox park-recl-max))
+                  (winner-branch       . ,win-br)
+                  (winner-model        . ,win-mid)
+                  (winner-conf-milli   . ,win-cm)
+                  (winner-verified     . #t)
+                  (merged-into         . ,src-name)
+                  (merge-turn          . ,(cdr (assq 'merge-turn mrg)))
+                  (merge-tokens        . ,(cdr (assq 'merge-tokens mrg)))
+                  (merge-ple           . ,(cdr (assq 'merge-ple mrg)))
+                  (merge-seal          . ,(cdr (assq 'merge-seal mrg)))
+                  (max-active-big      . ,(unbox (.@ plane max-active-big-box))))))))))))

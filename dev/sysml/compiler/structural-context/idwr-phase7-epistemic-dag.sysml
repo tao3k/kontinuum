@@ -108,12 +108,88 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-48'> VerifiedParkAutomergeRequirement {
+        doc /* Phase 51: Zero-RAM-Park Verifier-Guided Multi-Shot DAG Auto-Merge
+             * (`POST /v1/sessions/verified-merge`, `timeline-verified-multishot-merge!`).
+             * Must explore COW multi-shot branches under `active_big <= 1`, suspend via
+             * `idwr-eff-tool-suspend!` parking the big MoE to `parked_active_big == 0`
+             * (reclaiming >= 256 MiB) while running an external Verifier Oracle, abort
+             * failing candidates via `abort-current-continuation`, merge ONLY a verified
+             * survivor into `main`, and fail closed (`400`) when zero candidates verify. */
+    }
+
+    part def VerifiedParkAutomergeContract {
+        attribute candidatesVerified : Integer;
+        attribute failedPrunedCount : Integer;
+        attribute parkedActiveBig : Integer;
+        attribute parkedReclaimedMb : Integer;
+        attribute winnerVerifiedMerged : Integer;
+        attribute allFailRejectedOk : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def VerifiedParkAutomergeAdmitted {
+        in c : VerifiedParkAutomergeContract;
+        return ok : Boolean =
+            c.candidatesVerified >= 2 and c.candidatesVerified <= 64 and
+            c.parkedActiveBig == 0 and
+            c.parkedReclaimedMb >= 256 and
+            c.failedPrunedCount >= 1 and c.failedPrunedCount < c.candidatesVerified and
+            c.allFailRejectedOk == 1 and
+            c.winnerVerifiedMerged == 1 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedZeroParkVerifiedQwenMerge : VerifiedParkAutomergeContract {
+        attribute :>> candidatesVerified = 2; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 523;
+        attribute :>> winnerVerifiedMerged = 1; attribute :>> allFailRejectedOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedTriBranchZeroParkVerified : VerifiedParkAutomergeContract {
+        attribute :>> candidatesVerified = 3; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 520;
+        attribute :>> winnerVerifiedMerged = 1; attribute :>> allFailRejectedOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVparkSkipZeroPark : VerifiedParkAutomergeContract {
+        attribute :>> candidatesVerified = 2; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 1; attribute :>> parkedReclaimedMb = 0;
+        attribute :>> winnerVerifiedMerged = 1; attribute :>> allFailRejectedOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVparkKeepFailedBranch : VerifiedParkAutomergeContract {
+        attribute :>> candidatesVerified = 2; attribute :>> failedPrunedCount = 0;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 523;
+        attribute :>> winnerVerifiedMerged = 1; attribute :>> allFailRejectedOk = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedVparkMergeUnverified : VerifiedParkAutomergeContract {
+        attribute :>> candidatesVerified = 2; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 523;
+        attribute :>> winnerVerifiedMerged = 0; attribute :>> allFailRejectedOk = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
             EpistemicJudgeAutomergeAdmitted(c = admittedCustomPluggableJudge) and
             not EpistemicJudgeAutomergeAdmitted(c = rejectedJudgeIgnoreThreshold) and
             not EpistemicJudgeAutomergeAdmitted(c = rejectedJudgeSkipAdaptivePrune) and
-            not EpistemicJudgeAutomergeAdmitted(c = rejectedJudgePickLoser);
+            not EpistemicJudgeAutomergeAdmitted(c = rejectedJudgePickLoser) and
+            VerifiedParkAutomergeAdmitted(c = admittedZeroParkVerifiedQwenMerge) and
+            VerifiedParkAutomergeAdmitted(c = admittedTriBranchZeroParkVerified) and
+            not VerifiedParkAutomergeAdmitted(c = rejectedVparkSkipZeroPark) and
+            not VerifiedParkAutomergeAdmitted(c = rejectedVparkKeepFailedBranch) and
+            not VerifiedParkAutomergeAdmitted(c = rejectedVparkMergeUnverified);
     }
 }

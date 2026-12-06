@@ -288,6 +288,37 @@ static inline int32_t kont_idwr_epistemic_judge_automerge_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_verified_park_automerge_admitted(
+    uint32_t candidates_verified,
+    uint32_t failed_pruned_count,
+    uint32_t parked_active_big,
+    uint32_t parked_reclaimed_mb,
+    uint32_t winner_verified_merged,
+    uint32_t all_fail_rejected_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (candidates_verified < 2u || candidates_verified > 64u) return 0;
+#ifdef MUTANT_IDWR_VPARK_SKIP_ZERO_PARK
+    (void)parked_active_big; (void)parked_reclaimed_mb;
+#else
+    if (parked_active_big != 0u || parked_reclaimed_mb < 256u) return 0;
+#endif
+#ifdef MUTANT_IDWR_VPARK_KEEP_FAILED_BRANCH
+    (void)failed_pruned_count; (void)all_fail_rejected_ok;
+#else
+    if (failed_pruned_count < 1u || failed_pruned_count >= candidates_verified ||
+        all_fail_rejected_ok != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_VPARK_MERGE_UNVERIFIED
+    (void)winner_verified_merged;
+#else
+    if (winner_verified_merged != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

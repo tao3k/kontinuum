@@ -338,6 +338,8 @@
                 (handle-http-session-merge! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/auto-merge")
                 (handle-http-session-auto-merge! gw conn bd %with-serialized-big-admission!))
+               ((http-str-contains? rl "POST /v1/sessions/verified-merge")
+                (handle-http-session-verified-merge! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/branch")
                 (handle-http-session-branch! gw conn bd %with-serialized-big-admission!))
                ((http-str-contains? rl "POST /v1/sessions/turn")

@@ -28,6 +28,7 @@
   handle-http-session-compare!
   handle-http-session-merge!
   handle-http-session-auto-merge!
+  handle-http-session-verified-merge!
   handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
@@ -298,6 +299,56 @@
                       ("merge_seal" (cdr (assq 'merge-seal res)))
                       ("max_active_big" (cdr (assq 'max-active-big res)))
                       ("coord_gpu_mb" 0))))))))))
+
+(def (handle-http-session-verified-merge! gw conn body with-admission!)
+  (with-admission! gw
+    (lambda ()
+      (let* ((req      (http-parse-json body))
+             (store    (.@ gw timeline-store))
+             (plane    (.@ gw plane))
+             (eng      (.@ gw search-eng))
+             (sid      (http-json-string req "session_id" "default"))
+             (src-br   (http-json-string req "source_branch" "main"))
+             (tgt-turn (http-json-int req "target_turn" 1))
+             (prefix   (http-json-string req "branch_prefix" "ver"))
+             (policy   (http-json-string req "verifier_policy" "require_cold_ple"))
+             (max-toks (max 4 (min 32 (http-json-int req "max_tokens" 8))))
+             (vfn      (cond
+                        ((string=? policy "strict_fail_all")
+                         (lambda (_b _s _m _r) #f))
+                        ((string=? policy "require_min_tokens")
+                         (lambda (_b _s _m r)
+                           (and (>= (cdr (assq 'total-tokens r)) max-toks)
+                                (= (cdr (assq 'total-nan-inf r)) 0))))
+                        (else
+                         (lambda (_b _s _m r)
+                           (and (>= (cdr (assq 'total-ple-lookups r)) max-toks)
+                                (= (cdr (assq 'total-nan-inf r)) 0))))))
+             (res      (timeline-verified-multishot-merge!
+                         store plane eng sid src-br tgt-turn prefix body max-toks vfn)))
+        (if (not res)
+          (http-send-json! conn "400 Bad Request"
+            (hash ("verified_merged" #f)
+                  ("error" "all_candidates_failed_verification")))
+          (http-send-json! conn "200 OK"
+            (hash ("verified_merged" #t)
+                  ("session_id" sid)
+                  ("verifier_policy" policy)
+                  ("candidates_verified" (cdr (assq 'candidates-verified res)))
+                  ("failed_pruned" (cdr (assq 'failed-pruned res)))
+                  ("parked_active_big" (cdr (assq 'parked-active-big res)))
+                  ("parked_reclaimed_mb" (cdr (assq 'parked-reclaimed-mb res)))
+                  ("winner_branch" (cdr (assq 'winner-branch res)))
+                  ("winner_model" (cdr (assq 'winner-model res)))
+                  ("winner_conf_milli" (cdr (assq 'winner-conf-milli res)))
+                  ("winner_verified" #t)
+                  ("merged_into" (cdr (assq 'merged-into res)))
+                  ("merge_turn" (cdr (assq 'merge-turn res)))
+                  ("merge_tokens" (cdr (assq 'merge-tokens res)))
+                  ("merge_ple" (cdr (assq 'merge-ple res)))
+                  ("merge_seal" (cdr (assq 'merge-seal res)))
+                  ("max_active_big" (cdr (assq 'max-active-big res)))
+                  ("coord_gpu_mb" 0))))))))
 
 (def (handle-http-session-tree! gw conn req-line body)
   (let* ((req   (http-parse-json body))

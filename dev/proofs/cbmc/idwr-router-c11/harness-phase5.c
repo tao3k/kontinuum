@@ -247,5 +247,22 @@ int main(void) {
         assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 420u, 910u, 0u, 0u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 420u, 910u, 1u, 8u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 48. REQ-IDWR-48: Zero-RAM-Park Verifier-Guided Multi-Shot DAG Auto-Merge */
+    {
+        uint32_t v_cv = nondet_u32(), v_fp = nondet_u32(), v_pa = nondet_u32();
+        uint32_t v_pr = nondet_u32(), v_wm = nondet_u32(), v_af = nondet_u32();
+        uint32_t v_ab = nondet_u32(), v_cg = nondet_u32(), v_nf = nondet_u32();
+        if (kont_idwr_verified_park_automerge_admitted(v_cv, v_fp, v_pa, v_pr, v_wm, v_af, v_ab, v_cg, v_nf)) {
+            assert(v_cv >= 2u && v_cv <= 64u);
+            assert(v_pa == 0u && v_pr >= 256u);
+            assert(v_fp >= 1u && v_fp < v_cv && v_af == 1u && v_wm == 1u);
+            assert(v_ab <= 1u && v_cg == 0u && v_nf == 0u);
+        }
+        assert(kont_idwr_verified_park_automerge_admitted(2u, 1u, 0u, 523u, 1u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_verified_park_automerge_admitted(2u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_verified_park_automerge_admitted(2u, 0u, 0u, 523u, 1u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_verified_park_automerge_admitted(2u, 1u, 0u, 523u, 0u, 1u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }
