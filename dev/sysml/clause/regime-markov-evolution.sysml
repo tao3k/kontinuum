@@ -252,6 +252,52 @@ package RegimeMarkovEvolution {
         outDonor >= minFloor and outTarget >= target
     }
 
+    // Per-row-key scoped drift isolation thaws ONLY the missed row while keeping unrelated
+    // settled rows strictly locked against contradicting peers (Phase 52 Thm 11).
+    calc def RowScopedDriftIsolationSafe {
+        in settledRow1 : Boolean;
+        in row1Drifting : Boolean;
+        in row1Blocked : Boolean;
+        in settledRow2 : Boolean;
+        in row2Drifting : Boolean;
+        in row2Blocked : Boolean;
+        return : Boolean;
+        (if (settledRow1 and (not row1Drifting)) ? row1Blocked else (not row1Blocked)) and
+        (if (settledRow2 and (not row2Drifting)) ? row2Blocked else (not row2Blocked))
+    }
+
+    // Physical EMMU Expert-VM residency budget actuator preserves pinned backbone,
+    // stays within [minBudget, maxBudget], and collapses immediately under CRIT pressure >= 2 (Phase 52 Thm 12).
+    calc def EmmuVmBudgetActuatorSafe {
+        in pinnedBytes : Integer;
+        in minBudget : Integer;
+        in maxBudget : Integer;
+        in normalOut : Integer;
+        in critPressure : Integer;
+        in critOut : Integer;
+        return : Boolean;
+        minBudget <= maxBudget and pinnedBytes <= maxBudget and
+        normalOut >= pinnedBytes and normalOut >= minBudget and normalOut <= maxBudget and
+        critPressure >= 2 and
+        critOut == (if pinnedBytes >= minBudget ? pinnedBytes else minBudget) and
+        critOut <= normalOut
+    }
+
+    // Phase 52 master closed-loop audit uniting row-scoped isolation, EMMU actuator, and waterfill conservation (Thm 13).
+    calc def Phase52ClosedLoopSafe {
+        in row1Drifting : Boolean;
+        in row2Drifting : Boolean;
+        in peerCap : Integer;
+        in minObs : Integer;
+        in pinnedBytes : Integer;
+        in normalOut : Integer;
+        in critOut : Integer;
+        return : Boolean;
+        row1Drifting and (not row2Drifting) and
+        peerCap >= 2 and peerCap < minObs and
+        normalOut >= pinnedBytes and critOut >= pinnedBytes and critOut <= normalOut
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -325,6 +371,14 @@ package RegimeMarkovEvolution {
         // 52-53. EMMU Expert-VM eviction thrash rule trigger & sum/floor conservation (Thm 9)
         EmmuExpertVmThrashRuleSafe(18, 4, true, 30, 15, 20, 25, 5) and
         EmmuExpertVmThrashRuleSafe(4, 10, false, 30, 15, 30, 15, 5) and
-        EmmuExpertVmThrashRuleSafe(0, 0, false, 30, 15, 30, 15, 5)
+        EmmuExpertVmThrashRuleSafe(0, 0, false, 30, 15, 30, 15, 5) and
+        // 54. Per-row-key scoped drift isolation thaws ONLY missed row & keeps stable row locked (Thm 11)
+        RowScopedDriftIsolationSafe(true, true, false, true, false, true) and
+        RowScopedDriftIsolationSafe(true, false, true, true, false, true) and
+        // 55. EMMU Expert-VM physical budget actuator non-truncation & CRIT collapse (Thm 12)
+        EmmuVmBudgetActuatorSafe(8192, 4096, 24576, 16384, 2, 8192) and
+        EmmuVmBudgetActuatorSafe(2048, 4096, 24576, 16384, 2, 4096) and
+        // 56. Phase 52 master closed-loop safety composition (Thm 13)
+        Phase52ClosedLoopSafe(true, false, 2, 3, 8192, 16384, 8192)
     }
 }

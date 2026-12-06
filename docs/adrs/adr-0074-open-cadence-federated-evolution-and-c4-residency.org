@@ -263,7 +263,7 @@ orthogonal formal engines:
      13. =per_peer_transition_quota_blocks_single_sybil_flooding=
      14. =two_honest_peers_overcome_per_peer_cap=
      15. =order2_markov_backoff_sound_and_resolves_branching=
-   - [[file:../proofs/lean/ContextualMarkovFederatedBounds.lean][ContextualMarkovFederatedBounds.lean]] (=10/10= Theorems, =-DwarningAsError=true=, total =93/93=):
+   - [[file:../proofs/lean/ContextualMarkovFederatedBounds.lean][ContextualMarkovFederatedBounds.lean]] (=13/13= Theorems, =-DwarningAsError=true=, total =96/96=):
      1. =confidence_modulated_alpha_bounded_and_monotone=
      2. =bounded_tx2_eviction_preserves_size_and_memory_bound=
      3. =federated_order2_hint_sybil_safe_and_multi_peer_live=
@@ -274,6 +274,9 @@ orthogonal formal engines:
      8. =drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety=
      9. =emmu_thrash_rule_trigger_and_waterfill_conservation=
      10. =phase51_closed_loop_drift_thaw_and_emmu_safety=
+     11. =per_row_drift_thaw_isolates_stable_rows_and_thaws_drifting_row=
+     12. =emmu_vm_budget_actuator_safe_bounds_and_crit_yield=
+     13. =phase52_emmu_closed_loop_and_row_scoped_isolation=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] + modular [[file:../sysml/clause/regime-markov-evolution.sysml][dev/sysml/clause/regime-markov-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -482,7 +485,7 @@ orthogonal formal engines:
     cluster immunization with persistent anti-flapping suppression cooldown, plus
     online Markov regime transition prediction & proactive convex-blend pre-staging).
   - [[file:../t/integration/server/shadow-prestage-and-federated-markov-e2e-test.ss][t/integration/server/shadow-prestage-and-federated-markov-e2e-test.ss]]
-    (Phases 47–50 zero-actuation shadow prediction probe breaking the =alpha=0=
+    (Phases 47–52 zero-actuation shadow prediction probe breaking the =alpha=0=
     absorbing deadlock and re-awakening on the first periodic hit, FNV-64
     =predicted_next_regime= tamper quarantine & multi-peer transition-hint
     plurality voting, live 2-node encrypted mTLS Anti-Entropy transferring
@@ -491,11 +494,14 @@ orthogonal formal engines:
     per-peer Sybil quota blocking 1-peer flooding while 2-peer corroboration
     unlocks zero-shot cold-node branching pre-staging, confidence-modulated
     pre-staging alpha scaling, LFU-LRU anti-thrashing eviction & full-subsystem
-    =O(1)= memory closure across =tx1=/=tx2=/=champs=, drift-aware self-thawing
-    local-authority heterogeneous conflict shield (locking steady branches while
-    thawing on active local drift with unconditional per-peer Sybil quota),
+    =O(1)= memory closure across =tx1=/=tx2=/=champs=, per-row-key scoped
+    drift self-thawing local-authority heterogeneous conflict shield (thawing
+    ONLY the missed row while keeping unrelated settled branches strictly locked
+    and re-locking on prediction hit, under unconditional per-peer Sybil quota),
     EMMU 32 GiB Expert-VM eviction-thrash open telemetry coupling into
-    ='lookahead-ring=, JSON v4 persistence, and Prometheus telemetry).
+    ='lookahead-ring=, 6/6 open physical =LaneActuatorProto.= including
+    =make-emmu-expert-vm-budget-actuator= pinned-backbone preservation & CRIT
+    pressure collapse, JSON v4 persistence, and Prometheus telemetry).
 
 ** Decision & Requirements (Org-SDD Binding)
 

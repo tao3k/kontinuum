@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
         :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
@@ -616,4 +617,82 @@
           (let ((nlw (cdar cands)))
             (check (apply + (map cdr nlw)) => 100)
             (check (andmap (lambda (e) (>= (cdr e) 5)) nlw) => #t)
-            (check (> (cdr (assq 'lookahead-ring nlw)) 10) => #t)))))))
+            (check (> (cdr (assq 'lookahead-ring nlw)) 10) => #t)))))
+
+    (test-case "9. Phase 52: per-row-key drift isolation & 6th physical EMMU Expert-VM budget actuator"
+      (let* ((mut   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ mut rules) :list))
+             (rm    (make-regime-champion-memory rules 'p52-row-iso 64 8 30 3 75 32 2 16 16 16 6))
+             (lw-a  '((kv-paged . 45) (cow-prefix . 15) (spec-tree . 15) (lookahead-ring . 15) (amx-pretrans . 10)))
+             (lw-b  '((kv-paged . 25) (cow-prefix . 20) (spec-tree . 20) (lookahead-ring . 20) (amx-pretrans . 15)))
+             (lw-e  '((kv-paged . 15) (cow-prefix . 45) (spec-tree . 15) (lookahead-ring . 15) (amx-pretrans . 10)))
+             (st-a  (%make-strat 'p52-a lw-a))
+             (st-b  (%make-strat 'p52-b lw-b))
+             (st-e  (%make-strat 'p52-e lw-e))
+             (ex-a  (hash ("kv_dram_misses" 20) ("kv_dram_hits" 2)))
+             (ex-b  (hash))
+             (ex-e  (hash ("radix_live_entries" 10) ("radix_evicted_total" 4)))
+             (ex-c  (hash ("prefill_chunk_clamped_waves" 5)))
+             (win   (make-overclock-telemetry-window 120 0 0 0 0 0 65536 0 #t)))
+        ;; 1. Settle TWO coexisting 2nd-order branches on the SAME node:
+        ;;    Branch 1: `A->B->E` (`kv-dram-pressure-boost->steady => cow-prefix-reuse-boost`)
+        ;;    Branch 2: `D->B->C` (`spec-tree-reject-boost->steady => amx-prefill-clamp-boost`)
+        (.call rm .record-confirmed! st-a ex-a 140 4096 4)
+        (.call rm .record-confirmed! st-b ex-b 135 4096 4)
+        (.call rm .record-confirmed! st-e ex-e 145 4096 4)
+        (let lp ((i 0))
+          (when (< i 6)
+            (.call rm .record-transition! "steady" "cow-prefix-reuse-boost" "kv-dram-pressure-boost")
+            (.call rm .record-transition! "steady" "amx-prefill-clamp-boost" "spec-tree-reject-boost")
+            (lp (+ i 1))))
+        (check (hash-get (.call rm .snapshot) "drifting_rows_count") => 0)
+        ;; Trigger 1 real local miss ONLY on Branch 1 (`A -> B -> C` instead of `E`):
+        (.call rm .propose st-a win 4096 1 ex-a (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-b (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-c (lambda _ (void)))
+        (check (hash-get (.call rm .snapshot) "drifting_rows_count") => 1)
+        ;; Drifting Branch 1 self-thaws for contradicting peer hint:
+        (check (.call rm .seed-federated-transition! "steady" "kv-dram-pressure-boost=>amx-prefill-clamp-boost" 1 "peer-1") => #t)
+        (check (>= (hash-get (.call rm .snapshot) "fed_shield_thaws_total") 1) => #t)
+        ;; Unrelated settled Branch 2 stays 100% LOCKED despite global alpha damping!
+        (check (.call rm .seed-federated-transition! "steady" "spec-tree-reject-boost=>cow-prefix-reuse-boost" 2 "peer-2") => #f)
+        (check (>= (hash-get (.call rm .snapshot) "fed_conflict_blocks_total") 1) => #t)
+        ;; Subsequent real prediction HIT on Branch 1 (`A -> B -> E`) clears row drift immediately (`drifting_rows_count == 0`),
+        ;; and a 2nd confirming HIT restores local 80% majority (`8/10 = 80%`) to re-lock Branch 1!
+        (.call rm .propose st-a win 4096 1 ex-a (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-b (lambda _ (void)))
+        (.call rm .propose st-e win 4096 1 ex-e (lambda _ (void)))
+        (check (hash-get (.call rm .snapshot) "drifting_rows_count") => 0)
+        (.call rm .propose st-a win 4096 1 ex-a (lambda _ (void)))
+        (.call rm .propose st-b win 4096 1 ex-b (lambda _ (void)))
+        (.call rm .propose st-e win 4096 1 ex-e (lambda _ (void)))
+        (check (.call rm .seed-federated-transition! "steady" "kv-dram-pressure-boost=>amx-prefill-clamp-boost" 1 "peer-3") => #f)
+        ;; 2. 6th physical `LaneActuatorProto.` (`make-emmu-expert-vm-budget-actuator`):
+        ;;    Zero hardcoded GiB floors, never truncates pinned backbone, collapses on CRIT >= 2!
+        (let* ((gib    1073741824)
+               (pin    (* 8 gib))
+               (lo     (* 4 gib))
+               (hi     (* 24 gib))
+               (events '())
+               (emv    (make-emmu-expert-vm-budget-actuator
+                         (lambda () pin)
+                         (lambda (bgt pr) (set! events (cons (cons bgt pr) events)))
+                         lo hi)))
+          (check (.call emv .actuate! (* 16 gib) 0) => (* 16 gib))
+          (check (.call emv .actuate! (* 2 gib) 0) => pin)
+          (check (.call emv .actuate! (* 32 gib) 0) => hi)
+          (check (.call emv .actuate! (* 16 gib) 2) => pin)
+          (let* ((es   (.call emv .snapshot))
+                 (prom (render-overclock-prometheus-text
+                         (hash ("self_evolution" (hash ("regime_memory" (.call rm .snapshot))))
+                               ("lane_actuators" (hash ("emmu-vm" es)))))))
+            (check (hash-get es "lane_id") => "emmu-vm")
+            (check (hash-get es "target_budget_bytes") => pin)
+            (check (hash-get es "pinned_backbone_bytes") => pin)
+            (check (hash-get es "crit_yields_total") => 1)
+            (check (hash-get es "actuate_count") => 4)
+            (check (caar events) => pin)
+            (check (cdar events) => 2)
+            (check (%substr? prom "kontinuum_self_evolution_regime_drifting_rows_count 0") => #t)
+            (check (%substr? prom (string-append "kontinuum_lane_emmu_vm_target_budget_bytes "
+                                                 (number->string pin))) => #t)))))))

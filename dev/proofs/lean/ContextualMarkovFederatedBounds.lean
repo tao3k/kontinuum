@@ -420,4 +420,122 @@ theorem phase51_closed_loop_drift_thaw_and_emmu_safety
   rw [hIsD]
   exact ⟨rfl, hSh.2.1, hSh.1, hSh.2.2.1, hEmmu.2.1⟩
 
+/-- Phase 52: Per-row-key scoped drift shield predicate.
+    Only the specific Markov row key `(prev, from)` or `from` that actually experienced a
+    local prediction miss enters `rowDrifting = true`; unrelated settled rows stay locked. -/
+def rowScopedShieldBlocks
+    (localBest localTot authMinObs localBestId remoteToId : Nat)
+    (rowDrifting : Bool) : Bool :=
+  driftAwareShieldBlocks localBest localTot authMinObs localBestId remoteToId rowDrifting
+
+/-- Theorem 11 (Per-Row-Key Scoped Drift Self-Thawing & Cross-Row Isolation):
+    When two distinct Markov rows `R1` and `R2` are both locally settled, a local prediction
+    miss on `R1` (`rowDrifting1 = true`) self-thaws ONLY `R1` while keeping unrelated row `R2`
+    (`rowDrifting2 = false`) strictly locked against contradicting peers — and even on the
+    thawed row `R1`, single-peer Sybil flooding remains strictly bounded `< minObs` while
+    2 honest peers retain quorum liveness. -/
+theorem per_row_drift_thaw_isolates_stable_rows_and_thaws_drifting_row
+    (best1 tot1 best2 tot2 authMinObs bestId1 conflictId1 bestId2 conflictId2
+     peerCap rawA rawB epochs minObs : Nat)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs)
+    (hSettled1 : 0 < tot1 ∧ authMinObs ≤ tot1 ∧ 80 * tot1 ≤ best1 * 100 ∧ bestId1 ≠ conflictId1)
+    (hSettled2 : 0 < tot2 ∧ authMinObs ≤ tot2 ∧ 80 * tot2 ≤ best2 * 100 ∧ bestId2 ≠ conflictId2) :
+    rowScopedShieldBlocks best1 tot1 authMinObs bestId1 conflictId1 true = false ∧
+    rowScopedShieldBlocks best2 tot2 authMinObs bestId2 conflictId2 false = true ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    seedO2PeerEpochs 0 peerCap rawA 2 + seedO2PeerEpochs 0 peerCap rawB 2 ≥ 3 := by
+  have h1 := drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    best1 tot1 authMinObs bestId1 conflictId1 peerCap rawA rawB epochs minObs hCap hStrict hSettled1
+  have h2 := drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    best2 tot2 authMinObs bestId2 conflictId2 peerCap rawA rawB epochs minObs hCap hStrict hSettled2
+  exact ⟨h1.2.1, h2.1, h1.2.2.1, h1.2.2.2⟩
+
+/-- Phase 52: Physical EMMU Expert-VM residency budget cap calculation matching
+    `compute-safe-emmu-vm-budget-bytes` in `runtime/residency/lane-actuators.ss`. -/
+def computeEmmuVmBudgetCap
+    (laneBytes pinnedBytes minBudget maxBudget hostPressure : Nat) : Nat :=
+  let floor := Nat.max minBudget pinnedBytes
+  let safeHi := Nat.max maxBudget floor
+  let raw := if hostPressure ≥ 2 then floor else laneBytes
+  Nat.min (Nat.max raw floor) safeHi
+
+/-- Theorem 12 (EMMU Expert-VM Physical Budget Actuator Safety & CRIT Collapse):
+    1. Never truncates `pinnedBytes` regardless of `laneBytes` or `hostPressure`.
+    2. Stays strictly within `[minBudget, maxBudget]` whenever `minBudget ≤ maxBudget` and
+       `pinnedBytes ≤ maxBudget`.
+    3. Under critical host pressure (`critPressure ≥ 2`), collapses immediately to
+       `Nat.max minBudget pinnedBytes`, which never exceeds the normal-pressure allocation. -/
+theorem emmu_vm_budget_actuator_safe_bounds_and_crit_yield
+    (laneBytes pinnedBytes minBudget maxBudget normalPressure critPressure : Nat)
+    (hMinMax : minBudget ≤ maxBudget)
+    (hPinMax : pinnedBytes ≤ maxBudget)
+    (hCrit : critPressure ≥ 2) :
+    let normalOut := computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget normalPressure
+    let critOut := computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget critPressure
+    pinnedBytes ≤ normalOut ∧
+    minBudget ≤ normalOut ∧
+    normalOut ≤ maxBudget ∧
+    critOut = Nat.max minBudget pinnedBytes ∧
+    critOut ≤ normalOut := by
+  dsimp only
+  have hFloorLeMax : Nat.max minBudget pinnedBytes ≤ maxBudget :=
+    Nat.max_le.mpr ⟨hMinMax, hPinMax⟩
+  have hSafeHi : Nat.max maxBudget (Nat.max minBudget pinnedBytes) = maxBudget :=
+    Nat.max_eq_left hFloorLeMax
+  have hFloorLeNormal : Nat.max minBudget pinnedBytes ≤
+      computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget normalPressure := by
+    unfold computeEmmuVmBudgetCap
+    dsimp only
+    exact Nat.le_min.mpr ⟨Nat.le_max_right _ _, Nat.le_max_right _ _⟩
+  have hNormalLeMax :
+      computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget normalPressure ≤ maxBudget := by
+    unfold computeEmmuVmBudgetCap
+    dsimp only
+    rw [hSafeHi]
+    exact Nat.min_le_right _ _
+  have hCritEq :
+      computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget critPressure =
+        Nat.max minBudget pinnedBytes := by
+    unfold computeEmmuVmBudgetCap
+    dsimp only
+    simp only [hCrit, ite_true]
+    exact Nat.le_antisymm
+      (Nat.le_trans (Nat.min_le_left _ _) (Nat.max_le.mpr ⟨Nat.le_refl _, Nat.le_refl _⟩))
+      (Nat.le_min.mpr ⟨Nat.le_max_right _ _, Nat.le_max_right _ _⟩)
+  refine ⟨Nat.le_trans (Nat.le_max_right _ _) hFloorLeNormal,
+          Nat.le_trans (Nat.le_max_left _ _) hFloorLeNormal,
+          hNormalLeMax, hCritEq, ?_⟩
+  rw [hCritEq]
+  exact hFloorLeNormal
+
+/-- Theorem 13 (Phase 52 Master Composition — Row-Scoped Drift Isolation + EMMU Closed Loop):
+    Unites per-row-key scoped drift self-thawing (Thm 11), EMMU Expert-VM physical budget
+    actuator non-truncation & CRIT collapse (Thm 12), and EMMU thrash rule waterfill sum/floor
+    conservation (Thm 9) into one closed-loop safety certificate. -/
+theorem phase52_emmu_closed_loop_and_row_scoped_isolation
+    (best1 tot1 best2 tot2 authMinObs bestId1 conflictId1 bestId2 conflictId2
+     peerCap rawA rawB epochs minObs
+     laneBytes pinnedBytes minBudget maxBudget normalPressure critPressure
+     donor target delta minFloor : Nat)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs)
+    (hSettled1 : 0 < tot1 ∧ authMinObs ≤ tot1 ∧ 80 * tot1 ≤ best1 * 100 ∧ bestId1 ≠ conflictId1)
+    (hSettled2 : 0 < tot2 ∧ authMinObs ≤ tot2 ∧ 80 * tot2 ≤ best2 * 100 ∧ bestId2 ≠ conflictId2)
+    (hMinMax : minBudget ≤ maxBudget) (hPinMax : pinnedBytes ≤ maxBudget)
+    (hCrit : critPressure ≥ 2) (hFloor : minFloor ≤ donor) :
+    rowScopedShieldBlocks best1 tot1 authMinObs bestId1 conflictId1 true = false ∧
+    rowScopedShieldBlocks best2 tot2 authMinObs bestId2 conflictId2 false = true ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    pinnedBytes ≤ computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget normalPressure ∧
+    computeEmmuVmBudgetCap laneBytes pinnedBytes minBudget maxBudget critPressure =
+      Nat.max minBudget pinnedBytes ∧
+    (emmuLookaheadTransfer donor target delta minFloor).1 +
+      (emmuLookaheadTransfer donor target delta minFloor).2 = donor + target := by
+  have hIso := per_row_drift_thaw_isolates_stable_rows_and_thaws_drifting_row
+    best1 tot1 best2 tot2 authMinObs bestId1 conflictId1 bestId2 conflictId2
+    peerCap rawA rawB epochs minObs hCap hStrict hSettled1 hSettled2
+  have hAct := emmu_vm_budget_actuator_safe_bounds_and_crit_yield
+    laneBytes pinnedBytes minBudget maxBudget normalPressure critPressure hMinMax hPinMax hCrit
+  have hEmmu := emmu_thrash_rule_trigger_and_waterfill_conservation 18 4 donor target delta minFloor hFloor
+  exact ⟨hIso.1, hIso.2.1, hIso.2.2.1, hAct.1, hAct.2.2.2.1, hEmmu.2.1⟩
+
 end Kontinuum.Adr0074.ContextualMarkovFederatedBounds

@@ -26,13 +26,15 @@
         compute-safe-spec-window-cap
         compute-safe-lookahead-prefetch-cap
         compute-safe-amx-prefill-chunk-cap
+        compute-safe-emmu-vm-budget-bytes
         compute-lane-dispatch-bytes
         dispatch-named-lane-actuators!
         make-kv-dram-lane-actuator
         make-cow-prefix-radix-actuator
         make-spec-tree-budget-actuator
         make-lookahead-prefetch-actuator
-        make-amx-prefill-chunk-actuator)
+        make-amx-prefill-chunk-actuator
+        make-emmu-expert-vm-budget-actuator)
 
 (.def (LaneActuatorProto. self [])
   lane-id: 'unnamed-lane
@@ -333,4 +335,68 @@
                         ("prefill_chunk_cap" (atomic-fxbox-ref last-chk-b (memory-order acquire)))
                         ("collapse_count"    (atomic-fxbox-ref collapses-b (memory-order acquire)))
                         ("actuate_count"     (atomic-fxbox-ref updates-b (memory-order acquire))))))
+          LaneActuatorProto.)))
+
+;; Pure non-truncating EMMU Expert-VM residency budget calculation (Phase 52,
+;; `ContextualMarkovFederatedBounds.lean` Theorem 12):
+;;   - Zero hardcoded GiB floors; bounds come exclusively from caller-emergent physical budgets.
+;;   - Never truncates `pinned-backbone-bytes` (`result >= max(min-budget, pinned-backbone)`).
+;;   - Under critical host pressure (`>= 2`), immediately collapses to `max(min-budget, pinned-backbone)`.
+(def (compute-safe-emmu-vm-budget-bytes (lane-bytes : :integer)
+                                        (pinned-backbone-bytes : :integer)
+                                        (min-budget-bytes : :integer)
+                                        (max-budget-bytes : :integer)
+                                        (host-pressure : :fixnum))
+  => :integer
+  (let* ((lo      (if (> min-budget-bytes 0) min-budget-bytes 0))
+         (hi      (if (>= max-budget-bytes lo) max-budget-bytes lo))
+         (pin     (if (> pinned-backbone-bytes 0) pinned-backbone-bytes 0))
+         (floor   (if (> pin lo) pin lo))
+         (safe-hi (if (>= hi floor) hi floor))
+         (raw     (if (or (fx>= host-pressure 2) (<= lane-bytes 0))
+                    floor
+                    lane-bytes))
+         (up      (if (> raw floor) raw floor)))
+    (if (< up safe-hi) up safe-hi)))
+
+;; Physical EMMU Expert-VM Residency Budget Actuator (6th open `LaneActuatorProto.`,
+;; default lane `'emmu-vm`, Phase 52):
+;;   - Dynamically scales the live EMMU Expert-VM slab residency budget from `'emmu-vm`
+;;     overclock headroom without ever truncating pinned backbone weights.
+;;   - Under critical host pressure (`>= 2`), collapses immediately to `max(min-budget, pinned)`
+;;     and reports exact byte budgets via `on-budget-update!` (`RUNTIME_IMPORTS_SERVER=0`).
+(def (make-emmu-expert-vm-budget-actuator (pinned-backbone-fn #f)
+                                          (on-budget-update! #f)
+                                          (min-budget-bytes : :integer := 0)
+                                          (max-budget-bytes : :integer := 0)
+                                          (target-lane-id : :symbol := 'emmu-vm))
+  (let* ((init-lo    (if (> min-budget-bytes 0) min-budget-bytes 0))
+         (last-bgt-b (make-atomic-box init-lo))
+         (last-pin-b (make-atomic-box 0))
+         (updates-b  (make-atomic-fxbox 0))
+         (yields-b   (make-atomic-fxbox 0)))
+    (.mix (.o lane-id: target-lane-id
+              .actuate!:
+                (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
+                  (let* ((pinned (let ((v (if (procedure? pinned-backbone-fn)
+                                            (pinned-backbone-fn)
+                                            0)))
+                                   (if (and (integer? v) (> v 0)) v 0)))
+                         (budget (compute-safe-emmu-vm-budget-bytes
+                                   lane-bytes pinned min-budget-bytes max-budget-bytes host-pressure)))
+                    (atomic-box-set! last-pin-b pinned (memory-order release))
+                    (atomic-box-set! last-bgt-b budget (memory-order release))
+                    (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
+                    (when (fx>= host-pressure 2)
+                      (atomic-fxbox-fetch-add! yields-b 1 (memory-order relaxed)))
+                    (when (procedure? on-budget-update!)
+                      (on-budget-update! budget host-pressure))
+                    budget))
+              .snapshot:
+                (lambda ()
+                  (hash ("lane_id"               (symbol->string target-lane-id))
+                        ("target_budget_bytes"   (atomic-box-ref last-bgt-b (memory-order acquire)))
+                        ("pinned_backbone_bytes" (atomic-box-ref last-pin-b (memory-order acquire)))
+                        ("crit_yields_total"     (atomic-fxbox-ref yields-b (memory-order acquire)))
+                        ("actuate_count"         (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

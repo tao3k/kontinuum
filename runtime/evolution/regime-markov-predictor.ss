@@ -29,6 +29,11 @@
         markov-record-local!
         markov-seed-federated!
         markov-seed-federated-hint!
+        markov-mark-row-drift!
+        markov-clear-row-drift!
+        markov-row-drifting?
+        markov-drifting-row-count
+        markov-tx2-key
         markov-predict-backoff
         markov-next-gossip-hint!
         markov-export-json
@@ -159,7 +164,7 @@
 
 ;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
 (defstruct regime-markov-table
-  (tx1 tx2 tx1-touch tx2-touch peer-quota row-cap fed-peer-cap max-tx1-rows max-tx2-rows
+  (tx1 tx2 tx1-touch tx2-touch peer-quota drifting-rows row-cap fed-peer-cap max-tx1-rows max-tx2-rows
    local-auth-min-obs touch-seq-b sybil-blocks-b conflict-blocks-b shield-thaws-b
    tx1-evictions-b tx2-evictions-b o2-cursors)
   transparent: #t)
@@ -175,6 +180,7 @@
         (m1 (if (>= max-tx1-rows 2) max-tx1-rows 2))
         (ao (if (>= local-auth-min-obs 2) local-auth-min-obs 6)))
     (make-regime-markov-table (make-hash-table)
+                              (make-hash-table)
                               (make-hash-table)
                               (make-hash-table)
                               (make-hash-table)
@@ -199,6 +205,26 @@
 
 (def (%tx2-key (prev-r : :string) (cur-r : :string)) => :string
   (string-append prev-r "->" cur-r))
+
+(def (markov-tx2-key (prev-r : :string) (cur-r : :string)) => :string
+  (%tx2-key prev-r cur-r))
+
+(def (markov-mark-row-drift! (mt : regime-markov-table) (row-key : :string))
+  (when (and (string? row-key) (> (string-length row-key) 0))
+    (hash-put! (regime-markov-table-drifting-rows mt) row-key #t))
+  (void))
+
+(def (markov-clear-row-drift! (mt : regime-markov-table) (row-key : :string))
+  (when (and (string? row-key) (> (string-length row-key) 0))
+    (hash-remove! (regime-markov-table-drifting-rows mt) row-key))
+  (void))
+
+(def (markov-row-drifting? (mt : regime-markov-table) (row-key : :string)) => :boolean
+  (and (string? row-key)
+       (and (hash-get (regime-markov-table-drifting-rows mt) row-key) #t)))
+
+(def (markov-drifting-row-count (mt : regime-markov-table)) => :integer
+  (:- (hash-length (regime-markov-table-drifting-rows mt)) :integer))
 
 (def (%row-total row) => :integer
   (if (not (hash-table? row))
@@ -235,6 +261,7 @@
         (hash-remove! tbl victim)
         (hash-remove! touch-tbl victim)
         (hash-remove! pq victim)
+        (hash-remove! (regime-markov-table-drifting-rows mt) victim)
         (when clean-o2?
           (hash-remove! (regime-markov-table-o2-cursors mt) victim))
         (set-box! evict-b (+ 1 (:- (unbox evict-b) :integer)))))))
@@ -337,18 +364,18 @@
 (def (%seed-table-with-quota! (mt : regime-markov-table) tbl (row-key : :string)
                               (to-r : :string) (weight : :integer) (origin-id : :string)
                               (is-tx2? : :boolean) (local-drifting? : :boolean := #f))
-  (let ((conflicts? (%local-authority-conflicts? mt tbl row-key to-r)))
-    (if (and conflicts? (not local-drifting?))
+  (let ((conflicts? (%local-authority-conflicts? mt tbl row-key to-r))
+        (eff-drift? (or local-drifting? (markov-row-drifting? mt row-key))))
+    (if (and conflicts? (not eff-drift?))
       (begin
         (set-box! (regime-markov-table-conflict-blocks-b mt)
                   (+ 1 (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer)))
         #f)
       (begin
-        ;; Drift-aware self-thaw (`ContextualMarkovFederatedBounds.lean` Thm 8):
-        ;; when local closed-loop alpha just damped due to real prediction misses, thaw the
-        ;; authority shield so >= 2 corroborated peers accelerate migration while STILL enforcing
-        ;; cross-epoch per-peer Sybil quota (`peerCap < minObs`)!
-        (when (and conflicts? local-drifting?)
+        ;; Per-row-scoped drift self-thaw (`ContextualMarkovFederatedBounds.lean` Thms 8 & 11):
+        ;; thaws ONLY rows that experienced local prediction misses, keeping all other settled
+        ;; rows on the same node 100% locked while strictly enforcing per-peer Sybil quota!
+        (when (and conflicts? eff-drift?)
           (set-box! (regime-markov-table-shield-thaws-b mt)
                     (+ 1 (:- (unbox (regime-markov-table-shield-thaws-b mt)) :integer))))
         (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))

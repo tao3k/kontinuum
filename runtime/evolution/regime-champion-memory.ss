@@ -150,6 +150,7 @@
          (prev2-reg-b  (box ""))
          (last-reg-b   (box "steady"))
          (pend-pred-b  (box #f))
+         (pend-row-b   (box #f))
          (eff-hl       (if (> aging-half-life 0) aging-half-life 64))
          (eff-cd       (if (> suppress-cooldown 0) suppress-cooldown 0))
          (eff-mch      (if (>= max-champions 2) max-champions 2))
@@ -302,21 +303,20 @@
                   (mutex-unlock! mu)
                   (void))
               ;; Anti-Sybil bounded federated Markov transition hint seeding (1st-order `"to"` OR
-              ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thms 3 & 8):
-              ;; automatically thaws the local-authority conflict shield when `cur-pa < max-pa`
-              ;; (active local drift after real misses) while strictly keeping per-peer Sybil quota!
+              ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thms 3, 8 & 11):
+              ;; uses row-scoped drift self-thaw (`drifting-rows`) so ONLY rows that missed locally
+              ;; thaw while unrelated settled rows remain 100% locked behind the authority shield!
               .seed-federated-transition!:
                 (lambda ((from-reg : :string) (hint : :string)
                          (weight : :integer := 1) (origin-id : :string := ""))
-                  (let ((drifting? (and (> max-pa 0) (< (cur-pa) max-pa))))
-                    (mutex-lock! mu)
-                    (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id drifting?)))
-                      (mutex-unlock! mu)
-                      (if granted
-                        (begin
-                          (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
-                          #t)
-                        #f))))
+                  (mutex-lock! mu)
+                  (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id #f)))
+                    (mutex-unlock! mu)
+                    (if granted
+                      (begin
+                        (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
+                        #t)
+                      #f)))
               ;; Round-robin gossip hint selector: 1st-order `"next"` if confident, else 2nd-order `"prev=>next"`.
               .next-gossip-transition-hint:
                 (lambda ((from-reg : :string)
@@ -381,7 +381,13 @@
                   (let ((evicted 0)
                         (nowg    (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
                     (when (eq? (:- (.@ failed-strat name) :symbol) 'predictive-regime-prestage)
-                      (set-box! pend-pred-b #f)
+                      (let ((pr (unbox pend-row-b)))
+                        (set-box! pend-pred-b #f)
+                        (set-box! pend-row-b #f)
+                        (when (string? pr)
+                          (mutex-lock! mu)
+                          (markov-mark-row-drift! markov-tbl pr)
+                          (mutex-unlock! mu)))
                       (feedback-pa! #f))
                     (mutex-lock! mu)
                     (if (hash-table? extra-metrics)
@@ -483,10 +489,17 @@
                         (set-box! prev2-reg-b prev)
                         (set-box! last-reg-b reg)
                         (set! cur-prev prev)
-                        (let ((pp (unbox pend-pred-b)))
+                        (let ((pp (unbox pend-pred-b))
+                              (pr (unbox pend-row-b)))
                           (when (string? pp)
-                            (set-box! pend-pred-b #f)
-                            (feedback-pa! (string=? pp reg)))))
+                            (let ((hit? (string=? pp reg)))
+                              (set-box! pend-pred-b #f)
+                              (set-box! pend-row-b #f)
+                              (when (string? pr)
+                                (if hit?
+                                  (markov-clear-row-drift! markov-tbl pr)
+                                  (markov-mark-row-drift! markov-tbl pr)))
+                              (feedback-pa! hit?)))))
                       (let ((hit   (hash-get champs reg))
                             (cur-a (cur-pa)))
                         (let-values (((pred-reg pred-conf _tot active-ord)
@@ -495,7 +508,11 @@
                                         (values #f 0 0 0))))
                           (when (and pred-reg (= active-ord 2))
                             (atomic-fxbox-fetch-add! o2hits-b 1 (memory-order relaxed)))
-                          (let ((next-hit (and pred-reg (hash-get champs pred-reg))))
+                          (let ((next-hit (and pred-reg (hash-get champs pred-reg)))
+                                (act-row  (and pred-reg
+                                               (if (= active-ord 2)
+                                                 (markov-tx2-key cur-prev reg)
+                                                 reg))))
                             (mutex-unlock! mu)
                             (when (vector? hit)
                               (let* ((ch   (vector-ref hit 0))
@@ -531,6 +548,7 @@
                                            (not (string=? (canonical-lane-weights-key blw)
                                                           (canonical-lane-weights-key ilw))))
                                       (set-box! pend-pred-b pred-reg)
+                                      (set-box! pend-row-b act-row)
                                       (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
                                       (add! 'predictive-regime-prestage
                                             blw ncd nres
@@ -542,6 +560,7 @@
                                            (string? pred-reg)
                                            (not (equal? (unbox pend-pred-b) pred-reg)))
                                       (set-box! pend-pred-b pred-reg)
+                                      (set-box! pend-row-b act-row)
                                       (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))
                                  ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0` (`Thms 10 & 12`):
                                  ;; emits ZERO candidates (zero hardware risk) while arming `pend-pred-b` so a
@@ -549,6 +568,7 @@
                                  ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
                                   (when (not (equal? (unbox pend-pred-b) pred-reg))
                                     (set-box! pend-pred-b pred-reg)
+                                    (set-box! pend-row-b act-row)
                                     (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed)))))))))))))
               ;; Deterministic sorted export of `(regime-sig strat aged-utility-x100 evidence-count)`
               ;; for evidence-weighted Anti-Entropy sync (`Aging/AntiFlap Thms 1 & 3`).
@@ -596,6 +616,7 @@
                           (syb   (markov-sybil-blocks markov-tbl))
                           (confb (markov-conflict-blocks markov-tbl))
                           (thaws (markov-shield-thaws markov-tbl))
+                          (drows (markov-drifting-row-count markov-tbl))
                           (t1r   (markov-tx1-row-count markov-tbl))
                           (t1ev (markov-tx1-evictions markov-tbl))
                           (t2r  (markov-tx2-row-count markov-tbl))
@@ -621,6 +642,7 @@
                             ("fed_tx_sybil_blocks_total"    syb)
                             ("fed_conflict_blocks_total"    confb)
                             ("fed_shield_thaws_total"       thaws)
+                            ("drifting_rows_count"          drows)
                             ("tx1_rows_count"               t1r)
                             ("tx1_evictions_total"          t1ev)
                             ("tx2_rows_count"               t2r)

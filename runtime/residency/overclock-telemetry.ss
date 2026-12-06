@@ -64,6 +64,7 @@
          (sp-a  (and (hash-table? acts) (hash-get acts "spec-tree")))
          (la-a  (and (hash-table? acts) (hash-get acts "lookahead-ring")))
          (amx-a (and (hash-table? acts) (hash-get acts "amx-pretrans")))
+         (emv-a (and (hash-table? acts) (hash-get acts "emmu-vm")))
          (fed   (hash-get snap "federated_gossip"))
          (lines (list
                   (string-append "kontinuum_overclock_usable_bytes "
@@ -128,6 +129,8 @@
                                  (number->string (%hnum regm "fed_conflict_blocks_total")))
                   (string-append "kontinuum_self_evolution_regime_fed_shield_thaws_total "
                                  (number->string (%hnum regm "fed_shield_thaws_total")))
+                  (string-append "kontinuum_self_evolution_regime_drifting_rows_count "
+                                 (number->string (%hnum regm "drifting_rows_count")))
                   (string-append "kontinuum_self_evolution_regime_tx1_rows_count "
                                  (number->string (%hnum regm "tx1_rows_count")))
                   (string-append "kontinuum_self_evolution_regime_tx1_evictions_total "
@@ -152,6 +155,8 @@
                                  (number->string (%hnum la-a "prefetch_slabs_cap")))
                   (string-append "kontinuum_lane_amx_prefill_chunk_cap "
                                  (number->string (%hnum amx-a "prefill_chunk_cap")))
+                  (string-append "kontinuum_lane_emmu_vm_target_budget_bytes "
+                                 (number->string (%hnum emv-a "target_budget_bytes")))
                   (string-append "kontinuum_federated_gossip_published_total "
                                  (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "
