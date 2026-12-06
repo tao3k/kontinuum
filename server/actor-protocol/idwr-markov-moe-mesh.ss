@@ -19,17 +19,21 @@
 
 (export
   idwr-metal-moe-markov-admitted?
+  idwr-slab-fused-multilayer-admitted?
   MarkovExpertTrajectoryPredictor.
   make-markov-expert-predictor
   markov-predictor-observe-wave!
   markov-predictor-predict-layer
   markov-predictor-stats
+  markov-predictor-save-journal!
+  markov-predictor-load-journal!
   ZeroCopyMetalMoeActuator.
   make-zero-copy-metal-moe-actuator
   metal-moe-actuator-open!
   metal-moe-actuator-close!
   metal-moe-actuator-prewarm-regime!
   metal-moe-actuator-run-wave!
+  metal-moe-actuator-run-fused-wave!
   metal-moe-actuator-eval-trajectory!)
 
 (def (idwr-metal-moe-markov-admitted? active-big-models gpu-slot io-slot
@@ -39,6 +43,13 @@
   (= 1 (c-kont-idwr-metal-moe-admitted
          active-big-models gpu-slot io-slot vpt-active vpt-staging
          slot-used-bytes slot-cap-bytes markov-hit-pct nan-inf-count)))
+
+(def (idwr-slab-fused-multilayer-admitted? active-big-models n-strata slab-stratum
+                                           fused-layers cmd-buffers l1-memcpy-bytes
+                                           slab-used slab-cap dom-match seal-ok)
+  (= 1 (c-kont-idwr-slab-fused-admitted
+         active-big-models n-strata slab-stratum fused-layers cmd-buffers
+         l1-memcpy-bytes slab-used slab-cap dom-match seal-ok)))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Open-World Regime-Conditioned Markov Expert Trajectory Predictor (Plane 2)
@@ -125,6 +136,84 @@
     (predictions        . ,(unbox (.@ pred pred-box)))
     (regime-entries     . ,(hash-length (.@ pred regime-tables)))
     (transition-entries . ,(hash-length (.@ pred trans-tables)))))
+
+;;; ----------------------------------------------------------------------------
+;;; 1b. Tenant-Isolated FNV-1a-Sealed Persistent Markov Trajectory Journal
+;;; ----------------------------------------------------------------------------
+
+(def (%fnv64-string str)
+  (let* ((bs (string->bytes str))
+         (n (u8vector-length bs))
+         (mask (- (expt 2 64) 1)))
+    (let lp ((i 0) (h 14695981039346656037))
+      (if (= i n)
+        h
+        (lp (+ i 1)
+            (bitwise-and (* (bitwise-xor h (u8vector-ref bs i)) 1099511628211) mask))))))
+
+(def (%sexp->string obj)
+  (let ((p (open-output-string)))
+    (write obj p)
+    (get-output-string p)))
+
+(def (%table-of-tables->alist outer)
+  (map (lambda (kv)
+         (cons (car kv) (hash->list (cdr kv))))
+       (hash->list outer)))
+
+(def (markov-predictor-save-journal! pred domain-tag path)
+  (let* ((payload `((version     . 1)
+                    (domain      . ,domain-tag)
+                    (decay       . ,(.@ pred decay))
+                    (regimes     . ,(%table-of-tables->alist (.@ pred regime-tables)))
+                    (transitions . ,(%table-of-tables->alist (.@ pred trans-tables)))))
+         (seal (%fnv64-string (%sexp->string payload)))
+         (doc `(markov-journal (seal . ,seal) (payload . ,payload)))
+         (tmp (string-append path ".tmp")))
+    (call-with-output-file tmp (lambda (p) (write doc p) (newline p)))
+    (rename-file tmp path)
+    `((seal . ,seal) (domain . ,domain-tag) (path . ,path))))
+
+(def (markov-predictor-load-journal! pred expected-domain path)
+  (if (not (file-exists? path))
+    (values #f 'missing)
+    (let ((doc (call-with-input-file path read)))
+      (if (not (and (pair? doc) (eq? (car doc) 'markov-journal)))
+        (values #f 'malformed)
+        (let* ((seal-cell (assq 'seal (cdr doc)))
+               (pay-cell  (assq 'payload (cdr doc))))
+          (if (not (and seal-cell pay-cell))
+            (values #f 'malformed)
+            (let* ((seal (cdr seal-cell))
+                   (payload (cdr pay-cell))
+                   (recomp (%fnv64-string (%sexp->string payload)))
+                   (dom-cell (assq 'domain payload)))
+              (cond
+               ((not (= seal recomp))
+                (values #f 'seal-mismatch))
+               ((not (and dom-cell (= (cdr dom-cell) expected-domain)))
+                (values #f 'cross-tenant-rejected))
+               (else
+                (let ((rt (.@ pred regime-tables))
+                      (tt (.@ pred trans-tables))
+                      (regs (cdr (assq 'regimes payload)))
+                      (trans (cdr (assq 'transitions payload))))
+                  (for-each
+                    (lambda (entry)
+                      (let ((h (make-hash-table)))
+                        (for-each (lambda (kv) (hash-put! h (car kv) (cdr kv))) (cdr entry))
+                        (hash-put! rt (car entry) h)))
+                    regs)
+                  (for-each
+                    (lambda (entry)
+                      (let ((h (make-hash-table)))
+                        (for-each (lambda (kv) (hash-put! h (car kv) (cdr kv))) (cdr entry))
+                        (hash-put! tt (car entry) h)))
+                    trans)
+                  (values #t `((seal . ,seal)
+                               (domain . ,expected-domain)
+                               (regimes . ,(length regs))
+                               (transitions . ,(length trans))))))))))))))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 2. Zero-Copy Metal 3 AMX Sparse MoE Actuator (Plane 2 -> Plane 3 Bridge)
@@ -259,6 +348,44 @@
       (ffn-dim      . ,(u64vector-ref u10 8))
       (dtype-flags  . ,(u64vector-ref u10 9))
       (rss-mb       . ,(quotient (c-kont-idwr-phys-footprint-kb) 1024)))))
+
+(def (metal-moe-actuator-run-fused-wave! act layer-expert-lists
+                                         (promote-l1? #t)
+                                         (journal-domain-match? #t)
+                                         (journal-seal-ok? #t))
+  (let* ((ex (unbox (.@ act exec-box)))
+         (nl (length layer-expert-lists))
+         (tk (length (car layer-expert-lists)))
+         (flat (%flatten-layer-lists layer-expert-lists))
+         (f6 (make-f64vector 6 0.0))
+         (u12 (make-u64vector 12 0))
+         (ok (c-kont-idwr-metal-moe-run-fused-wave
+               ex nl flat tk
+               (if promote-l1? 1 0)
+               (if journal-domain-match? 1 0)
+               (if journal-seal-ok? 1 0)
+               f6 u12)))
+    (unless (= ok 1)
+      (error "kont_idwr_metal_moe_exec_run_fused_wave failed" (.@ act model-label)))
+    `((wall-ms             . ,(f64vector-ref f6 0))
+      (gpu-ms              . ,(f64vector-ref f6 1))
+      (io-wait-ms          . ,(f64vector-ref f6 2))
+      (y-l2-norm           . ,(f64vector-ref f6 3))
+      (l1-hit-pct          . ,(f64vector-ref f6 4))
+      (eff-gb-s            . ,(f64vector-ref f6 5))
+      (layers-ran          . ,(u64vector-ref u12 0))
+      (l1-hits             . ,(u64vector-ref u12 1))
+      (l1-misses           . ,(u64vector-ref u12 2))
+      (l1-used-mb          . ,(u64vector-ref u12 3))
+      (l1-evictions        . ,(u64vector-ref u12 4))
+      (nan-inf             . ,(u64vector-ref u12 5))
+      (req22-ok            . ,(= 1 (u64vector-ref u12 6)))
+      (cmd-buffers         . ,(u64vector-ref u12 7))
+      (l1-hit-memcpy-bytes . ,(u64vector-ref u12 8))
+      (slab-used-slots     . ,(u64vector-ref u12 9))
+      (slab-cap-slots      . ,(u64vector-ref u12 10))
+      (fused-layers        . ,(u64vector-ref u12 11))
+      (rss-mb              . ,(quotient (c-kont-idwr-phys-footprint-kb) 1024)))))
 
 (def (metal-moe-actuator-eval-trajectory! act pred steps)
   (let loop ((rest steps) (prev-reg #f) (acc '()))

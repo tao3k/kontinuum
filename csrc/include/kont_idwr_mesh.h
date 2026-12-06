@@ -202,6 +202,39 @@ static inline int32_t kont_idwr_metal_moe_markov_admitted(uint32_t active_big_mo
     return 1;
 }
 
+static inline int32_t kont_idwr_slab_fused_multilayer_admitted(uint32_t active_big_models,
+                                                               uint32_t n_strata,
+                                                               uint32_t l1_slab_stratum_id,
+                                                               uint32_t fused_layers,
+                                                               uint32_t cmd_buffers_used,
+                                                               uint32_t l1_hit_memcpy_bytes,
+                                                               uint32_t slab_used_slots,
+                                                               uint32_t slab_cap_slots,
+                                                               uint32_t journal_domain_match,
+                                                               uint32_t journal_seal_ok) {
+    if (active_big_models > 1u) return 0;
+    if (n_strata < 3u || l1_slab_stratum_id < 2u || l1_slab_stratum_id >= n_strata) return 0;
+    if (fused_layers == 0u || fused_layers > 64u) return 0;
+    if (cmd_buffers_used == 0u || cmd_buffers_used > fused_layers) return 0;
+#ifdef MUTANT_IDWR_L1_HIT_REQUIRES_MEMCPY
+    (void)l1_hit_memcpy_bytes;
+#else
+    if (l1_hit_memcpy_bytes != 0u) return 0;
+#endif
+    if (slab_cap_slots < 16u) return 0;
+#ifdef MUTANT_IDWR_SLAB_SLOT_OVERFLOW
+    (void)slab_used_slots;
+#else
+    if (slab_used_slots > slab_cap_slots) return 0;
+#endif
+#ifdef MUTANT_IDWR_MARKOV_JOURNAL_UNSEALED_OR_CROSS_TENANT
+    (void)journal_domain_match; (void)journal_seal_ok;
+#else
+    if (journal_domain_match != 1u || journal_seal_ok != 1u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

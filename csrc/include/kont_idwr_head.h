@@ -557,6 +557,18 @@ int32_t kont_idwr_metal_moe_exec_run_wave(kont_idwr_metal_moe_exec_t *ex,
                                           double out_f64_6[6],
                                           uint64_t out_u64_10[10]);
 
+/* Phase 25: Zero-Copy Unified L1 Slab (VPT Stratum 2) + Single-CommandBuffer
+ * Fused Multi-Layer Metal 3 AMX Dispatch (`REQ-IDWR-22`). */
+int32_t kont_idwr_metal_moe_exec_run_fused_wave(kont_idwr_metal_moe_exec_t *ex,
+                                                uint32_t n_layers_run,
+                                                const uint32_t *layer_eids_flat,
+                                                uint32_t top_k,
+                                                uint32_t promote_l1,
+                                                uint32_t journal_domain_match,
+                                                uint32_t journal_seal_ok,
+                                                double out_f64_6[6],
+                                                uint64_t out_u64_12[12]);
+
 #ifdef __cplusplus
 }
 #endif

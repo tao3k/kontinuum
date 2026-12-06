@@ -234,12 +234,97 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> nanInfCount = 3; // MUTANT_IDWR_GPU_NAN_OUTPUT_UNCHECKED
     }
 
+    requirement def <'REQ-IDWR-22'> ZeroCopyUnifiedL1SlabAndFusedMultiLayerSoundness {
+        doc /* Zero-Copy Unified L1 Slab (GPU VPT Stratum >= 2) + Single-CommandBuffer Fused Multi-Layer Metal 3 AMX MUST enforce activeBigModels <= 1, zero L1-hit memcpy bytes, strict slab slot bounds, cmdBuffersUsed <= fusedLayers, and FNV-1a-sealed tenant-isolated Markov journal integrity. */
+    }
+
+    part def SlabFusedMultiLayerContract {
+        attribute activeBigModels : Integer;
+        attribute nStrata : Integer;
+        attribute l1SlabStratumId : Integer;
+        attribute fusedLayers : Integer;
+        attribute cmdBuffersUsed : Integer;
+        attribute l1HitMemcpyBytes : Integer;
+        attribute slabUsedSlots : Integer;
+        attribute slabCapSlots : Integer;
+        attribute journalDomainMatch : Integer;
+        attribute journalSealOk : Integer;
+    }
+
+    calc def SlabFusedMultiLayerAdmitted {
+        in c : SlabFusedMultiLayerContract;
+        return ok : Boolean =
+            c.activeBigModels <= 1 and
+            c.nStrata >= 3 and
+            c.l1SlabStratumId >= 2 and c.l1SlabStratumId < c.nStrata and
+            c.fusedLayers >= 1 and c.fusedLayers <= 64 and
+            c.cmdBuffersUsed >= 1 and c.cmdBuffersUsed <= c.fusedLayers and
+            c.l1HitMemcpyBytes == 0 and
+            c.slabCapSlots >= 16 and
+            c.slabUsedSlots >= 0 and c.slabUsedSlots <= c.slabCapSlots and
+            c.journalDomainMatch == 1 and
+            c.journalSealOk == 1;
+    }
+
+    part admittedZeroCopySlabFusedWave : SlabFusedMultiLayerContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> nStrata = 3;
+        attribute :>> l1SlabStratumId = 2;
+        attribute :>> fusedLayers = 8;
+        attribute :>> cmdBuffersUsed = 1;
+        attribute :>> l1HitMemcpyBytes = 0;
+        attribute :>> slabUsedSlots = 64;
+        attribute :>> slabCapSlots = 76;
+        attribute :>> journalDomainMatch = 1;
+        attribute :>> journalSealOk = 1;
+    }
+
+    part rejectedL1HitRequiresMemcpy : SlabFusedMultiLayerContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> nStrata = 3;
+        attribute :>> l1SlabStratumId = 2;
+        attribute :>> fusedLayers = 8;
+        attribute :>> cmdBuffersUsed = 1;
+        attribute :>> l1HitMemcpyBytes = 209715200; // MUTANT_IDWR_L1_HIT_REQUIRES_MEMCPY
+        attribute :>> slabUsedSlots = 64;
+        attribute :>> slabCapSlots = 76;
+        attribute :>> journalDomainMatch = 1;
+        attribute :>> journalSealOk = 1;
+    }
+
+    part rejectedSlabSlotOverflow : SlabFusedMultiLayerContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> nStrata = 3;
+        attribute :>> l1SlabStratumId = 2;
+        attribute :>> fusedLayers = 8;
+        attribute :>> cmdBuffersUsed = 1;
+        attribute :>> l1HitMemcpyBytes = 0;
+        attribute :>> slabUsedSlots = 80; // MUTANT_IDWR_SLAB_SLOT_OVERFLOW
+        attribute :>> slabCapSlots = 76;
+        attribute :>> journalDomainMatch = 1;
+        attribute :>> journalSealOk = 1;
+    }
+
+    part rejectedMarkovJournalUnsealed : SlabFusedMultiLayerContract {
+        attribute :>> activeBigModels = 1;
+        attribute :>> nStrata = 3;
+        attribute :>> l1SlabStratumId = 2;
+        attribute :>> fusedLayers = 8;
+        attribute :>> cmdBuffersUsed = 1;
+        attribute :>> l1HitMemcpyBytes = 0;
+        attribute :>> slabUsedSlots = 64;
+        attribute :>> slabCapSlots = 76;
+        attribute :>> journalDomainMatch = 0; // MUTANT_IDWR_MARKOV_JOURNAL_UNSEALED_OR_CROSS_TENANT
+        attribute :>> journalSealOk = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
             SparsePagerBudgetAdmitted(admittedQwen35bAndOpenJevUltraLean) and
             PingPongLfuAdmitted(admittedPingPongLfuOverlap) and
             MetalMoeMarkovAdmitted(admittedMetalMoeMarkovWave) and
+            SlabFusedMultiLayerAdmitted(admittedZeroCopySlabFusedWave) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
@@ -247,6 +332,9 @@ package KontinuumIdwrPhase4SparsePager {
             not PingPongLfuAdmitted(rejectedLfuExceedL1Cap) and
             not MetalMoeMarkovAdmitted(rejectedVptMutateActiveBank) and
             not MetalMoeMarkovAdmitted(rejectedGpuSlotSpanOverflow) and
-            not MetalMoeMarkovAdmitted(rejectedGpuNanOutput);
+            not MetalMoeMarkovAdmitted(rejectedGpuNanOutput) and
+            not SlabFusedMultiLayerAdmitted(rejectedL1HitRequiresMemcpy) and
+            not SlabFusedMultiLayerAdmitted(rejectedSlabSlotOverflow) and
+            not SlabFusedMultiLayerAdmitted(rejectedMarkovJournalUnsealed);
     }
 }

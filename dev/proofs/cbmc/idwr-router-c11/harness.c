@@ -474,5 +474,32 @@ int main(void) {
         assert(kont_idwr_metal_moe_markov_admitted(1u, 0u, 1u, 0u, 1u, 13631488u, 33554432u, 100u, 3u) == 0);
     }
 
+    /* 22. REQ-IDWR-22: Zero-Copy Unified L1 Slab Stratum 2 + Single-CB Fused Multi-Layer AMX + Sealed Markov Journal */
+    {
+        uint32_t s_ab = nondet_u32();
+        uint32_t s_ns = nondet_u32();
+        uint32_t s_st = nondet_u32();
+        uint32_t s_fl = nondet_u32();
+        uint32_t s_cb = nondet_u32();
+        uint32_t s_mc = nondet_u32();
+        uint32_t s_su = nondet_u32();
+        uint32_t s_sc = nondet_u32();
+        uint32_t s_dm = nondet_u32();
+        uint32_t s_sl = nondet_u32();
+        if (kont_idwr_slab_fused_multilayer_admitted(s_ab, s_ns, s_st, s_fl, s_cb, s_mc, s_su, s_sc, s_dm, s_sl)) {
+            assert(s_ab <= 1u);
+            assert(s_ns >= 3u && s_st >= 2u && s_st < s_ns);
+            assert(s_fl >= 1u && s_fl <= 64u);
+            assert(s_cb >= 1u && s_cb <= s_fl);
+            assert(s_mc == 0u);
+            assert(s_sc >= 16u && s_su <= s_sc);
+            assert(s_dm == 1u && s_sl == 1u);
+        }
+        assert(kont_idwr_slab_fused_multilayer_admitted(1u, 3u, 2u, 8u, 1u, 0u, 64u, 76u, 1u, 1u) == 1);
+        assert(kont_idwr_slab_fused_multilayer_admitted(1u, 3u, 2u, 8u, 1u, 209715200u, 64u, 76u, 1u, 1u) == 0);
+        assert(kont_idwr_slab_fused_multilayer_admitted(1u, 3u, 2u, 8u, 1u, 0u, 80u, 76u, 1u, 1u) == 0);
+        assert(kont_idwr_slab_fused_multilayer_admitted(1u, 3u, 2u, 8u, 1u, 0u, 64u, 76u, 0u, 0u) == 0);
+    }
+
     return 0;
 }
