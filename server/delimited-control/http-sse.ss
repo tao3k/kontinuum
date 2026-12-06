@@ -23,7 +23,8 @@
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/server/delimited-control/http-agent-routes)
+        :tao3k/kontinuum/server/delimited-control/http-agent-routes
+        :tao3k/kontinuum/server/delimited-control/http-session-routes)
 
 (export
   idwr-openai-sse-admitted?

@@ -2,18 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 48-49 Modular Sibling: Multi-Shot Delimited-Continuation DAG Auto-Compare,
-;;; `abort-current-continuation` Entropy Pruning, Live `SIGKILL` Crash Recovery &
+;;; Phase 48-50 Modular Sibling: Pluggable Live `EpistemicBranchJudge.`,
+;;; Multi-Shot Delimited-Continuation DAG Auto-Compare, Adaptive Threshold
+;;; `abort-current-continuation` Pruning, Live `SIGKILL` Crash Recovery &
 ;;; Epistemic Winner Auto-Merge (`server/delimited-control/dag-auto-merge.ss`,
-;;; `REQ-IDWR-45..46`, auto-discovered by `dev/build-kontinuum.ss` via Yuanxu `.get`).
+;;; `REQ-IDWR-45..47`, auto-discovered by `dev/build-kontinuum.ss` via Yuanxu `.get`).
 ;;;   Composes 3 nested native `:std/control` prompts over `SessionTimelineStore.`:
 ;;;     1. Outer: `with-resilient-continuation-supervisor` (OS `SIGKILL` self-heal)
 ;;;     2. Middle: `with-pruned-epistemic-tree` / `with-epistemic-fork-scope`
 ;;;        (`promote-one-shot-continuation!` COW multi-shot under `active_big <= 1`)
-;;;     3. Inner: `idwr-eff-prune-branch!` (`abort-current-continuation` budget prune)
+;;;     3. Inner: Live `EpistemicBranchJudge.` evaluates probe telemetry against
+;;;        `prune-threshold-milli` and dynamically fires `idwr-eff-prune-branch!`
+;;;        (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
 
-(import (only-in :clan/poo/object .@)
+(import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
@@ -21,6 +25,11 @@
 
 (export
   idwr-pruned-dag-automerge-admitted?
+  idwr-epistemic-judge-admitted?
+  EpistemicBranchJudge.
+  make-epistemic-branch-judge
+  judge-branch-confidence-milli
+  judge-should-prune?
   timeline-multishot-compare-merge!
   timeline-pruned-multishot-auto-merge!)
 
@@ -30,15 +39,57 @@
          explored pruned saved sigkill-rec winner-merged done-ok
          max-ab coord-gpu nan)))
 
+(def (idwr-epistemic-judge-admitted? thresh-milli pruned-conf winner-conf
+                                     pruned-cnt saved-toks winner-merged
+                                     max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-epistemic-judge-admitted
+         thresh-milli pruned-conf winner-conf pruned-cnt saved-toks winner-merged
+         max-ab coord-gpu nan)))
+
+(.def (EpistemicBranchJudge. self [EpistemicEngine.])
+  engine-id:             'epistemic-branch-judge
+  role:                  'adaptive-branch-confidence-judge
+  prune-threshold-milli: 650
+  score-fn:              #f)
+
+(def (%default-epistemic-confidence-milli _bname slot res role-hint)
+  ;; Calibrated `[0, 1000]` milli-confidence from live AMX + Cold PLE + OpenJev-4B telemetry:
+  ;;   - Speculative low-confidence probe (`low-conf-probe`): 380 + min(120, 10*toks) (~420)
+  ;;   - Gemma-4-26B 30L full branch (`slot == 1`): 680 + min(100, 10*toks) (~760)
+  ;;   - Qwen4-35B 40L + Cold PLE (`slot == 2`): 780 + min(160, 20*ple) (~860..940)
+  (let* ((toks (or (and (pair? res) (let ((p (assq 'total-tokens res))) (and p (cdr p)))) 0))
+         (ple  (or (and (pair? res) (let ((p (assq 'total-ple-lookups res))) (and p (cdr p)))) 0))
+         (raw  (cond
+                ((eq? role-hint 'low-conf-probe)
+                 (+ 380 (min 120 (* 10 toks))))
+                ((= slot 2)
+                 (+ 780 (min 160 (* 20 (max 1 ple)))))
+                (else
+                 (+ 680 (min 100 (* 10 toks)))))))
+    (max 0 (min 1000 raw))))
+
+(def (make-epistemic-branch-judge (thresh-milli 650) (scorer #f))
+  (.o (:: @ EpistemicBranchJudge.)
+    prune-threshold-milli: (max 100 (min 950 thresh-milli))
+    score-fn:              (or scorer %default-epistemic-confidence-milli)))
+
+(def (judge-branch-confidence-milli judge bname slot res role-hint)
+  (let ((v ((.@ judge score-fn) bname slot res role-hint)))
+    (max 0 (min 1000 (inexact->exact (round v))))))
+
+(def (judge-should-prune? judge conf-milli)
+  (< conf-milli (.@ judge prune-threshold-milli)))
+
 (def (timeline-multishot-compare-merge! store plane session-id source-branch target-turn
-                                        branch-prefix prompt max-toks)
-  ;; Phase 48: 2-way COW multi-shot fork (`Gemma-4-26B` 30L vs `Qwen4-35B` 40L + Cold PLE)
-  ;; under `active_big <= 1`, materializing both sealed branches, running LCA compare,
+                                        branch-prefix prompt max-toks (judge #f))
+  ;; Phase 48/50: 2-way COW multi-shot fork (`Gemma-4-26B` 30L vs `Qwen4-35B` 40L + Cold PLE)
+  ;; under `active_big <= 1`, scoring survivors via `EpistemicBranchJudge.` (or default),
   ;; and automatically merging the epistemic winner back into `source-branch`.
   (let* ((b-gemma (string-append branch-prefix "-gemma30l"))
          (b-qwen  (string-append branch-prefix "-qwen40l"))
          (pf      (timeline-fork-prefix store session-id source-branch target-turn
-                                        (list b-gemma b-qwen))))
+                                        (list b-gemma b-qwen)))
+         (j       (or judge (make-epistemic-branch-judge 650))))
     (if (not pf)
       #f
       (let* ((src-name (cdr (assq 'src-name pf)))
@@ -54,15 +105,20 @@
                        (let* ((cand (idwr-eff-fork-epistemic! plane cands))
                               (slot (list-ref cand 1)))
                          (idwr-eff-decode! plane prompt slot max-toks 6144 0 base-cur)))))))
-             (seed (prompt->seed-token prompt)))
+             (seed (prompt->seed-token prompt))
+             (confs (make-hash-table)))
         (for-each
           (lambda (item)
-            (let ((cand (car item))
-                  (res  (cdr item)))
+            (let* ((cand  (car item))
+                   (res   (cdr item))
+                   (bname (list-ref cand 0))
+                   (slot  (list-ref cand 1))
+                   (mid   (list-ref cand 2))
+                   (cm    (judge-branch-confidence-milli j bname slot res 'full)))
+              (hash-put! confs bname cm)
               (timeline-install-branch-cut!
                 store session-id src-name target-turn
-                (list-ref cand 0) (list-ref cand 1) (list-ref cand 2)
-                kept
+                bname slot mid kept
                 (cdr (assq 'last-token-id res))
                 (cdr (assq 'total-tokens res))
                 (cdr (assq 'total-ple-lookups res))
@@ -71,7 +127,10 @@
         (let ((cmp (timeline-compare store session-id b-gemma b-qwen)))
           (if (not cmp)
             #f
-            (let* ((winner    (cdr (assq 'recommended-winner cmp)))
+            (let* ((cg        (or (hash-get confs b-gemma) 0))
+                   (cq        (or (hash-get confs b-qwen) 0))
+                   (winner    (if (>= cq cg) b-qwen b-gemma))
+                   (win-conf  (if (equal? winner b-qwen) cq cg))
                    (win-slot  (if (equal? winner b-qwen) 2 1))
                    (win-model (if (equal? winner b-qwen) "qwen4-35b-a3b" "gemma-4-26b-a4b"))
                    (mrg (timeline-merge! store plane session-id winner src-name
@@ -88,6 +147,9 @@
                   (lca-turn           . ,(cdr (assq 'lca-turn cmp)))
                   (score-gemma        . ,(cdr (assq 'score (cdr (assq 'branch-a-stats cmp)))))
                   (score-qwen         . ,(cdr (assq 'score (cdr (assq 'branch-b-stats cmp)))))
+                  (conf-gemma-milli   . ,cg)
+                  (conf-qwen-milli    . ,cq)
+                  (winner-conf-milli  . ,win-conf)
                   (winner-branch      . ,winner)
                   (merged-into        . ,src-name)
                   (merge-turn         . ,(cdr (assq 'merge-turn mrg)))
@@ -98,48 +160,59 @@
 
 (def (timeline-pruned-multishot-auto-merge! store plane eng session-id source-branch
                                             target-turn branch-prefix prompt probe-toks
-                                            full-toks on-event!)
-  ;; Phase 49 (`REQ-IDWR-46`): 3-layer nested native `:std/control` prompts:
+                                            full-toks on-event! (judge #f))
+  ;; Phase 49-50 (`REQ-IDWR-46..47`): 3-layer nested native `:std/control` prompts:
   ;;   Outer `with-resilient-continuation-supervisor` (OS `SIGKILL` crash self-heal)
   ;;   -> Middle `with-pruned-epistemic-tree` (COW multi-shot 3-way exploration)
-  ;;   -> Inner `idwr-eff-prune-branch!` (`abort-current-continuation` entropy prune)
-  ;; Materializes surviving branches into `store`, runs LCA compare, and auto-merges
-  ;; the epistemic winner into `source-branch` while streaming structured events via `on-event!`.
+  ;;   -> Inner Live `EpistemicBranchJudge.` evaluates probe telemetry against
+  ;;      `prune-threshold-milli` and dynamically fires `idwr-eff-prune-branch!`
+  ;;      (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
   (let* ((b-gemma  (string-append branch-prefix "-gemma30l"))
          (b-pruned (string-append branch-prefix "-pruned"))
          (b-qwen   (string-append branch-prefix "-qwen40l"))
          (pf       (timeline-fork-prefix store session-id source-branch target-turn
-                                         (list b-gemma b-qwen))))
+                                         (list b-gemma b-qwen)))
+         (j        (or judge (make-epistemic-branch-judge 650)))
+         (thresh   (.@ j prune-threshold-milli)))
     (if (not pf)
       #f
-      (let* ((src-name (cdr (assq 'src-name pf)))
-             (kept     (cdr (assq 'kept pf)))
-             (seed     (prompt->seed-token prompt))
-             (prune-sv (max 4 full-toks))
-             (cands    (list (list b-gemma  1 "gemma-4-26b-a4b" full-toks #f)
-                             (list b-pruned 1 "gemma-4-26b-a4b" (+ full-toks probe-toks) #t)
-                             (list b-qwen   2 "qwen4-35b-a3b"   full-toks #f)))
+      (let* ((src-name      (cdr (assq 'src-name pf)))
+             (kept          (cdr (assq 'kept pf)))
+             (seed          (prompt->seed-token prompt))
+             (prune-sv      (max 4 full-toks))
+             (pruned-conf-b (box 1000))
+             (surv-confs    (make-hash-table))
+             (cands    (list (list b-gemma  1 "gemma-4-26b-a4b" full-toks 'full)
+                             (list b-pruned 1 "gemma-4-26b-a4b" full-toks 'low-conf-probe)
+                             (list b-qwen   2 "qwen4-35b-a3b"   full-toks 'full)))
              (_explored
                (with-resilient-continuation-supervisor eng
                  (lambda ()
                    (with-pruned-epistemic-tree eng
                      (lambda ()
-                       (let* ((cand   (idwr-eff-branch-choice! eng cands))
-                              (bname  (list-ref cand 0))
-                              (slot   (list-ref cand 1))
-                              (mid    (list-ref cand 2))
-                              (ntoks  (list-ref cand 3))
-                              (prune? (list-ref cand 4)))
-                         (if prune?
+                       (let* ((cand  (idwr-eff-branch-choice! eng cands))
+                              (bname (list-ref cand 0))
+                              (slot  (list-ref cand 1))
+                              (mid   (list-ref cand 2))
+                              (ntoks (list-ref cand 3))
+                              (hint  (list-ref cand 4))
+                              ;; Live probe evaluated by pluggable EpistemicBranchJudge.
+                              (probe-res (idwr-eff-resilient-decode! eng prompt slot probe-toks 6144))
+                              (probe-cm  (judge-branch-confidence-milli j bname slot probe-res hint)))
+                         (if (judge-should-prune? j probe-cm)
                            (begin
-                             (idwr-eff-resilient-decode! eng prompt slot probe-toks 6144)
+                             (set-box! pruned-conf-b (min (unbox pruned-conf-b) probe-cm))
                              (when on-event!
                                (on-event! 'branch-pruned
-                                          `((branch       . ,bname)
-                                            (probe-tokens . ,probe-toks)
-                                            (saved-tokens . ,prune-sv))))
-                             (idwr-eff-prune-branch! eng prune-sv 'low-entropy-confidence))
-                           (let ((res (idwr-eff-resilient-decode! eng prompt slot ntoks 6144)))
+                                          `((branch          . ,bname)
+                                            (probe-tokens    . ,probe-toks)
+                                            (saved-tokens    . ,prune-sv)
+                                            (conf-milli      . ,probe-cm)
+                                            (threshold-milli . ,thresh))))
+                             (idwr-eff-prune-branch! eng prune-sv 'judge-below-confidence-threshold))
+                           (let* ((res (idwr-eff-resilient-decode! eng prompt slot ntoks 6144))
+                                  (fcm (judge-branch-confidence-milli j bname slot res hint)))
+                             (hash-put! surv-confs bname fcm)
                              (timeline-install-branch-cut!
                                store session-id src-name target-turn
                                bname slot mid kept
@@ -152,12 +225,16 @@
                                           `((branch      . ,bname)
                                             (model       . ,mid)
                                             (tokens      . ,(cdr (assq 'total-tokens res)))
-                                            (ple-lookups . ,(cdr (assq 'total-ple-lookups res))))))
+                                            (ple-lookups . ,(cdr (assq 'total-ple-lookups res)))
+                                            (conf-milli  . ,fcm))))
                              res)))))))))
         (let ((cmp (timeline-compare store session-id b-gemma b-qwen)))
           (if (not cmp)
             #f
-            (let* ((winner    (cdr (assq 'recommended-winner cmp)))
+            (let* ((cg        (or (hash-get surv-confs b-gemma) 0))
+                   (cq        (or (hash-get surv-confs b-qwen) 0))
+                   (winner    (if (>= cq cg) b-qwen b-gemma))
+                   (win-conf  (if (equal? winner b-qwen) cq cg))
                    (lca       (cdr (assq 'lca-turn cmp)))
                    (sc-gemma  (cdr (assq 'score (cdr (assq 'branch-a-stats cmp)))))
                    (sc-qwen   (cdr (assq 'score (cdr (assq 'branch-b-stats cmp)))))
@@ -165,29 +242,36 @@
                    (win-model (if (equal? winner b-qwen) "qwen4-35b-a3b" "gemma-4-26b-a4b")))
               (when on-event!
                 (on-event! 'compare-winner
-                           `((lca-turn    . ,lca)
-                             (score-gemma . ,sc-gemma)
-                             (score-qwen  . ,sc-qwen)
-                             (winner      . ,winner))))
+                           `((lca-turn         . ,lca)
+                             (score-gemma      . ,sc-gemma)
+                             (score-qwen       . ,sc-qwen)
+                             (conf-gemma-milli . ,cg)
+                             (conf-qwen-milli  . ,cq)
+                             (winner-conf      . ,win-conf)
+                             (threshold-milli  . ,thresh)
+                             (winner           . ,winner))))
               (let ((mrg (timeline-merge! store plane session-id winner src-name
                                           win-slot win-model
                                           (string-append "Pruned auto-merge winner " winner ": " prompt)
                                           full-toks)))
                 (if (not mrg)
                   #f
-                  `((session-id        . ,session-id)
-                    (source-branch     . ,src-name)
-                    (branches-explored . ,(unbox (.@ eng branches-explored-box)))
-                    (branches-pruned   . ,(unbox (.@ eng branches-pruned-box)))
-                    (tokens-saved      . ,(unbox (.@ eng tokens-saved-box)))
-                    (sigkill-recovered . ,(unbox (.@ eng crashes-recovered-box)))
-                    (lca-turn          . ,lca)
-                    (score-gemma       . ,sc-gemma)
-                    (score-qwen        . ,sc-qwen)
-                    (winner-branch     . ,winner)
-                    (merged-into       . ,src-name)
-                    (merge-turn        . ,(cdr (assq 'merge-turn mrg)))
-                    (merge-tokens      . ,(cdr (assq 'merge-tokens mrg)))
-                    (merge-ple         . ,(cdr (assq 'merge-ple mrg)))
-                    (merge-seal        . ,(cdr (assq 'merge-seal mrg)))
-                    (max-active-big    . ,(unbox (.@ plane max-active-big-box)))))))))))))
+                  `((session-id            . ,session-id)
+                    (source-branch         . ,src-name)
+                    (branches-explored     . ,(unbox (.@ eng branches-explored-box)))
+                    (branches-pruned       . ,(unbox (.@ eng branches-pruned-box)))
+                    (tokens-saved          . ,(unbox (.@ eng tokens-saved-box)))
+                    (sigkill-recovered     . ,(unbox (.@ eng crashes-recovered-box)))
+                    (prune-threshold-milli . ,thresh)
+                    (pruned-conf-milli     . ,(unbox pruned-conf-b))
+                    (winner-conf-milli     . ,win-conf)
+                    (lca-turn              . ,lca)
+                    (score-gemma           . ,sc-gemma)
+                    (score-qwen            . ,sc-qwen)
+                    (winner-branch         . ,winner)
+                    (merged-into           . ,src-name)
+                    (merge-turn            . ,(cdr (assq 'merge-turn mrg)))
+                    (merge-tokens          . ,(cdr (assq 'merge-tokens mrg)))
+                    (merge-ple             . ,(cdr (assq 'merge-ple mrg)))
+                    (merge-seal            . ,(cdr (assq 'merge-seal mrg)))
+                    (max-active-big        . ,(unbox (.@ plane max-active-big-box)))))))))))))

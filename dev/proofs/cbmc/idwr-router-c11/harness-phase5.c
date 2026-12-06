@@ -230,5 +230,22 @@ int main(void) {
         assert(kont_idwr_pruned_dag_automerge_admitted(3u, 1u, 8u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_pruned_dag_automerge_admitted(3u, 1u, 8u, 1u, 0u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 47. REQ-IDWR-47: Pluggable Live Epistemic Judge Adaptive Pruning & Winner Auto-Merge */
+    {
+        uint32_t j_th = nondet_u32(), j_pc = nondet_u32(), j_wc = nondet_u32();
+        uint32_t j_ap = nondet_u32(), j_sv = nondet_u32(), j_wm = nondet_u32();
+        uint32_t j_ab = nondet_u32(), j_cg = nondet_u32(), j_nf = nondet_u32();
+        if (kont_idwr_epistemic_judge_automerge_admitted(j_th, j_pc, j_wc, j_ap, j_sv, j_wm, j_ab, j_cg, j_nf)) {
+            assert(j_th >= 100u && j_th <= 950u);
+            assert(j_pc < j_th && j_wc >= j_th && j_wc > j_pc && j_wc <= 1000u);
+            assert(j_ap >= 1u && j_sv >= 4u && j_wm == 1u);
+            assert(j_ab <= 1u && j_cg == 0u && j_nf == 0u);
+        }
+        assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 420u, 910u, 1u, 8u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 720u, 910u, 1u, 8u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 420u, 910u, 0u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_epistemic_judge_automerge_admitted(650u, 420u, 910u, 1u, 8u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

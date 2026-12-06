@@ -255,6 +255,39 @@ static inline int32_t kont_idwr_pruned_dag_automerge_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_epistemic_judge_automerge_admitted(
+    uint32_t prune_threshold_milli,
+    uint32_t pruned_branch_conf_milli,
+    uint32_t winner_branch_conf_milli,
+    uint32_t adaptive_pruned_count,
+    uint32_t tokens_saved_by_judge,
+    uint32_t winner_merged_ok,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (prune_threshold_milli < 100u || prune_threshold_milli > 950u) return 0;
+#ifdef MUTANT_IDWR_JUDGE_IGNORE_THRESHOLD
+    (void)pruned_branch_conf_milli; (void)winner_branch_conf_milli;
+#else
+    if (pruned_branch_conf_milli >= prune_threshold_milli ||
+        winner_branch_conf_milli < prune_threshold_milli ||
+        winner_branch_conf_milli <= pruned_branch_conf_milli ||
+        winner_branch_conf_milli > 1000u) return 0;
+#endif
+#ifdef MUTANT_IDWR_JUDGE_SKIP_ADAPTIVE_PRUNE
+    (void)adaptive_pruned_count; (void)tokens_saved_by_judge;
+#else
+    if (adaptive_pruned_count < 1u || tokens_saved_by_judge < 4u) return 0;
+#endif
+#ifdef MUTANT_IDWR_JUDGE_PICK_LOSER
+    (void)winner_merged_ok;
+#else
+    if (winner_merged_ok != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -15,5 +15,6 @@
         "session-timeline"
         "dag-auto-merge"
         "http-agent-routes"
+        "http-session-routes"
         "http-sse"
         (exe: "cli" bin: "kontinuum"))))
