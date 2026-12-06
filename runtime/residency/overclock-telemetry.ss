@@ -77,6 +77,7 @@
          (amx-a (and (hash-table? acts) (hash-get acts "amx-pretrans")))
          (emv-a (and (hash-table? acts) (hash-get acts "emmu-vm")))
          (stgs  (hash-get snap "stages"))
+         (dlt   (hash-get snap "delta_strata"))
          (fed   (hash-get snap "federated_gossip"))
          (lines (list
                   (string-append "kontinuum_overclock_usable_bytes "
@@ -185,6 +186,18 @@
                                  (number->string (%vpt-stages-sum stgs "hysteresis_blocks_total")))
                   (string-append "kontinuum_vpt_pressure_cooldown_blocks_total "
                                  (number->string (%vpt-stages-sum stgs "cooldown_blocks_total")))
+                  (string-append "kontinuum_delta_strata_active_bank "
+                                 (number->string (%hnum dlt "active_bank")))
+                  (string-append "kontinuum_delta_strata_active_count "
+                                 (number->string (%hnum dlt "active_deltas")))
+                  (string-append "kontinuum_delta_strata_retired_pending "
+                                 (number->string (%hnum dlt "retired_pending")))
+                  (string-append "kontinuum_delta_strata_reclaimed_total "
+                                 (number->string (%hnum dlt "reclaimed_total")))
+                  (string-append "kontinuum_delta_strata_rejected_total "
+                                 (number->string (+ (%hnum dlt "rejected_norm_total")
+                                                    (%hnum dlt "rejected_tenant_total")
+                                                    (%hnum dlt "rejected_qsbr_total"))))
                   (string-append "kontinuum_federated_gossip_published_total "
                                  (number->string (%hnum fed "published_count")))
                   (string-append "kontinuum_cadence_stage_count "

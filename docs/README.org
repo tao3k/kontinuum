@@ -81,6 +81,9 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-bucketed-gemv-rss-guard.org][SRS & Design — 5-Bucket Heterogeneous Indirect GEMV (M1..4) & Active-RSS / Wired-Stratum Residency Circuit-Breaker]] (=KontinuumEmmuBucketedGemvRssGuard=, =REQ-EMMU-38..39=)
 - [[file:designs/epistemic-mmu-sw8-router-async-ring.org][SRS & Design — Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue]] (=KontinuumEmmuSw8RouterAsyncRing=, =REQ-EMMU-40..41=)
 - [[file:designs/epistemic-mmu-full-ffn-wave-packer.org][SRS & Design — Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer]] (=KontinuumEmmuFullFfnWavePacker=, =REQ-EMMU-42..43=)
+- [[file:designs/oopp-and-epistemic-attention-execution.org][SRS & Theoretical Spec — Out-of-Order Pyramidal & Phase-Disaggregated Prefill (OOPP) and Epistemic Next-Gen Attention / Execution]] (=KontinuumOoppAndEpistemicAttention=, =REQ-OOPP-1..6=, =REQ-ATTN-1..4=, =REQ-EXEC-5..7=)
+- [[file:designs/emmu-unified-inference-os-and-post-kv-paradigm.org][SRS & Theoretical Spec — De-KV-ified EMMU Unified Inference OS & Six-Dimension Mainstream Challenge]] (=KontinuumEmmuUnifiedInferenceOs=, =REQ-EOS-1..5=, =REQ-REDLINE-1..4=)
+- [[file:designs/post-oopp-ceilings-executable-profile-and-delta-strata.org][SRS & Theoretical Spec — Post-OOPP Ceilings, Executable C4 Profile Algebra & Unified Quantized Delta-Strata]] (=KontinuumExecutableProfileAndDeltaStrata=, =REQ-CEIL-1..3=, =REQ-PROF-1..3=, =REQ-DELTA-1..4=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -90,7 +93,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 95 ADRs (=adr-0002= through =adr-0096=, including deduplicated
+All 98 ADRs (=adr-0002= through =adr-0099=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

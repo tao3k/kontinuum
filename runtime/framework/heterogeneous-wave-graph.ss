@@ -61,6 +61,11 @@
         reset-het-spillover-signal!
         current-het-spillover-signal
         compile-heterogeneous-split-plan/live
+        make-scoped-het-spillover-slot
+        publish-scoped-het-spillover!
+        reset-scoped-het-spillover!
+        read-scoped-het-spillover
+        compile-heterogeneous-split-plan/slot
         heterogeneous-throughput-ema
         make-heterogeneous-throughput-ema
         heterogeneous-throughput-ema?
@@ -354,6 +359,43 @@
                                             (crit-derate-bps : :fixnum := 5000)
                                             (max-derate-bps : :fixnum := 7500)) => heterogeneous-split-plan
   (let ((w (current-het-spillover-signal)))
+    (if (fx= w 0)
+      (compile-heterogeneous-split-plan total-rows gpu-gops cpu-gops align)
+      (compile-heterogeneous-split-plan/pressure
+        total-rows gpu-gops cpu-gops
+        (unpack-het-spillover-pressure w)
+        (unpack-het-spillover-vpt-bps w)
+        align warn-derate-bps crit-derate-bps max-derate-bps))))
+
+;; Per-domain scoped atomic spillover feedback slots (`ADR-0099` REQ-PROF-2, Thm 5):
+;; Eliminates cross-model spillover bleed when multiple models co-reside in one
+;; process (e.g., a pressured 35B MoE never diverts a co-resident 4B router).
+(def (make-scoped-het-spillover-slot)
+  (make-atomic-fxbox 0))
+
+(def (publish-scoped-het-spillover! slot
+                                    (host-pressure : :fixnum)
+                                    (vpt-demote-bps : :fixnum := 0)) => :fixnum
+  (let ((w (pack-het-spillover-signal host-pressure vpt-demote-bps)))
+    (atomic-fxbox-set! slot w (memory-order release))
+    w))
+
+(def (reset-scoped-het-spillover! slot) => :void
+  (atomic-fxbox-set! slot 0 (memory-order release))
+  (void))
+
+(def (read-scoped-het-spillover slot) => :fixnum
+  (atomic-fxbox-ref slot (memory-order acquire)))
+
+(def (compile-heterogeneous-split-plan/slot slot
+                                            (total-rows : :fixnum)
+                                            (gpu-gops : :flonum)
+                                            (cpu-gops : :flonum)
+                                            (align : :fixnum := 8)
+                                            (warn-derate-bps : :fixnum := 2500)
+                                            (crit-derate-bps : :fixnum := 5000)
+                                            (max-derate-bps : :fixnum := 7500)) => heterogeneous-split-plan
+  (let ((w (read-scoped-het-spillover slot)))
     (if (fx= w 0)
       (compile-heterogeneous-split-plan total-rows gpu-gops cpu-gops align)
       (compile-heterogeneous-split-plan/pressure
