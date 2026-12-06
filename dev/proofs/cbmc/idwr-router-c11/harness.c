@@ -551,5 +551,30 @@ int main(void) {
         assert(kont_idwr_remote_moe_hotswap_admitted(0u, 1u, 1u, 17u, 0u, 1u, 1298u, 6144u, 0u) == 0);
     }
 
+    /* 25. REQ-IDWR-25: Direct mmap(MAP_ANON)/munmap Instant VM Reclaim & Pressure-Adaptive Routing */
+    {
+        uint32_t v_ma = nondet_u32();
+        uint32_t v_rb = nondet_u32();
+        uint32_t v_ra = nondet_u32();
+        uint32_t v_mr = nondet_u32();
+        uint32_t v_dp = nondet_u32();
+        uint32_t v_cm = nondet_u32();
+        uint32_t v_cs = nondet_u32();
+        uint32_t v_ab = nondet_u32();
+        uint32_t v_cg = nondet_u32();
+        uint32_t v_nf = nondet_u32();
+        if (kont_idwr_vm_reclaim_adaptive_route_admitted(v_ma, v_rb, v_ra, v_mr, v_dp, v_cm, v_cs, v_ab, v_cg, v_nf)) {
+            assert(v_ma == 1u && v_ra <= v_rb && (v_rb - v_ra) >= v_mr);
+            assert(v_dp <= 1u && v_cm <= 1u);
+            if (v_dp == 1u) assert(v_cm == 0u && v_cs <= 320u);
+            assert(v_cs >= 128u && v_cs <= 1024u && v_ab <= 1u && v_cg == 0u && v_nf == 0u);
+        }
+        assert(kont_idwr_vm_reclaim_adaptive_route_admitted(1u, 1054u, 290u, 400u, 0u, 1u, 600u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_vm_reclaim_adaptive_route_admitted(1u, 880u, 295u, 400u, 1u, 0u, 288u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_vm_reclaim_adaptive_route_admitted(0u, 1054u, 290u, 400u, 0u, 1u, 600u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_vm_reclaim_adaptive_route_admitted(1u, 1054u, 1050u, 400u, 0u, 1u, 600u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_vm_reclaim_adaptive_route_admitted(1u, 1054u, 290u, 400u, 1u, 1u, 832u, 1u, 0u, 0u) == 0);
+    }
+
     return 0;
 }

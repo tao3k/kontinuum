@@ -228,8 +228,11 @@ kont_idwr_sliding_moe_t *kont_idwr_sliding_moe_open(kont_idwr_sparse_pager_t *pa
     pthread_cond_init(&sm->cv_done, NULL);
 
     for (uint32_t b = 0u; b < 2u; ++b) {
-        void *p = NULL;
-        if (posix_memalign(&p, sm->page_size, sm->bank_bytes) != 0 || !p) {
+        /* Direct anonymous kernel VM mapping (`MAP_ANON`) bypasses Darwin `libmalloc`
+         * magazine caching so `munmap` returns 100% of physical RAM to macOS instantaneously. */
+        void *p = mmap(NULL, sm->bank_bytes, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED || !p) {
             kont_idwr_sliding_moe_close(sm); return NULL;
         }
         sm->bank_mem[b] = (uint8_t *)p;
@@ -317,10 +320,7 @@ void kont_idwr_sliding_moe_close(kont_idwr_sliding_moe_t *sm) {
     if (sm->buf_mid) kont_metal_release_obj(sm->buf_mid);
     for (uint32_t b = 0u; b < 2u; ++b) {
         if (sm->bank_mtl[b]) kont_metal_release_nocopy(sm->bank_mtl[b]);
-        if (sm->bank_mem[b]) {
-            (void)madvise(sm->bank_mem[b], sm->bank_bytes, MADV_DONTNEED);
-            free(sm->bank_mem[b]);
-        }
+        if (sm->bank_mem[b]) (void)munmap(sm->bank_mem[b], sm->bank_bytes);
     }
     if (sm->mtl_queue) kont_metal_release_obj(sm->mtl_queue);
     if (sm->mtl_dev) kont_metal_release_obj(sm->mtl_dev);

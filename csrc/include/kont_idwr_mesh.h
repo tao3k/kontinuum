@@ -303,6 +303,38 @@ static inline int32_t kont_idwr_remote_moe_hotswap_admitted(uint32_t coord_gpu_m
     return 1;
 }
 
+static inline int32_t kont_idwr_vm_reclaim_adaptive_route_admitted(uint32_t mmap_anon_direct,
+                                                                   uint32_t rss_before_unload_mb,
+                                                                   uint32_t rss_after_unload_mb,
+                                                                   uint32_t min_reclaim_mb,
+                                                                   uint32_t desktop_pressure_high,
+                                                                   uint32_t chosen_mode,
+                                                                   uint32_t chosen_slab_mb,
+                                                                   uint32_t worker_active_big_models,
+                                                                   uint32_t coord_gpu_mb,
+                                                                   uint32_t nan_inf_count) {
+#ifdef MUTANT_IDWR_VM_MALLOC_MAGAZINE_LEAK
+    (void)mmap_anon_direct;
+#else
+    if (mmap_anon_direct != 1u) return 0;
+#endif
+    if (rss_after_unload_mb > rss_before_unload_mb) return 0;
+#ifdef MUTANT_IDWR_VM_NO_PHYSICAL_RECLAIM
+    (void)min_reclaim_mb;
+#else
+    if ((rss_before_unload_mb - rss_after_unload_mb) < min_reclaim_mb) return 0;
+#endif
+    if (desktop_pressure_high > 1u || chosen_mode > 1u) return 0;
+#ifdef MUTANT_IDWR_IGNORE_DESKTOP_PRESSURE
+    (void)desktop_pressure_high; (void)chosen_mode; (void)chosen_slab_mb;
+#else
+    if (desktop_pressure_high == 1u && (chosen_mode != 0u || chosen_slab_mb > 320u)) return 0;
+#endif
+    if (chosen_slab_mb < 128u || chosen_slab_mb > 1024u) return 0;
+    if (worker_active_big_models > 1u || coord_gpu_mb != 0u || nan_inf_count != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

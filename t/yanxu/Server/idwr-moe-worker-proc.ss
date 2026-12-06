@@ -40,7 +40,16 @@
              (registry
                (list (cons 1 (list "Gemma-4-26B-A4B" g4-gguf "/tmp/idwr_p24_gemma26b.kidx" 30 832 5 128))
                      (cons 2 (list "Qwen4-35B-A3B"   q4-gguf "/tmp/idwr_p24_qwen35b_s1.kidx" 40 600 8 256))))
-             (host (make-single-active-big-moe-host registry oj-slot))
+             (oj-decide-fn
+               (lambda (task-tok)
+                 (let-values (((ok2? op2 om2 _st2)
+                               (idwr-emmu-scope-decide!
+                                 sc 42 (s32vector (+ 70 task-tok))
+                                 (s32vector 11 12 13 14) (u32vector 2 2) 2)))
+                   (unless ok2? (error "Worker live OpenJev route decide failed"))
+                   (values (u32vector-ref om2 0)
+                           (inexact->exact (round (* 1000.0 (f32vector-ref op2 20))))))))
+             (host (make-single-active-big-moe-host registry oj-slot oj-decide-fn))
              (done-box (box #f))
              (srv (spawn-moe-fast-rpc-server! tcp-port host (lambda () (set-box! done-box #t)))))
         (displayln "MOE_WORKER_READY port=" tcp-port " openjev_slot=" oj-slot)

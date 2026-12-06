@@ -514,6 +514,103 @@ package KontinuumIdwrPhase4SparsePager {
         attribute :>> nanInfCount = 0;
     }
 
+    requirement def <'REQ-IDWR-25'> InstantVmLedgerReclaimAndPressureAdaptiveRoutingSoundness {
+        doc /* Direct mmap(MAP_ANON)/munmap slab allocation MUST return physical pages directly to the OS VM ledger upon hot-swap unload (bypassing libmalloc magazine retention) and OpenJev-4B adaptive routing MUST throttle to ultra-lean sliding window (mode == 0, slab <= 320 MiB) under high desktop memory pressure. */
+    }
+
+    part def VmReclaimAdaptiveRouteContract {
+        attribute mmapAnonDirect : Integer;
+        attribute rssBeforeUnloadMb : Integer;
+        attribute rssAfterUnloadMb : Integer;
+        attribute minReclaimMb : Integer;
+        attribute desktopPressureHigh : Integer;
+        attribute chosenMode : Integer;
+        attribute chosenSlabMb : Integer;
+        attribute workerActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute nanInfCount : Integer;
+    }
+
+    calc def VmReclaimAdaptiveRouteAdmitted {
+        in c : VmReclaimAdaptiveRouteContract;
+        return ok : Boolean =
+            c.mmapAnonDirect == 1 and
+            c.rssAfterUnloadMb <= c.rssBeforeUnloadMb and
+            (c.rssBeforeUnloadMb - c.rssAfterUnloadMb) >= c.minReclaimMb and
+            c.desktopPressureHigh >= 0 and c.desktopPressureHigh <= 1 and
+            c.chosenMode >= 0 and c.chosenMode <= 1 and
+            (c.desktopPressureHigh == 0 or (c.chosenMode == 0 and c.chosenSlabMb <= 320)) and
+            c.chosenSlabMb >= 128 and c.chosenSlabMb <= 1024 and
+            c.workerActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.nanInfCount == 0;
+    }
+
+    part admittedLowPressureFull1cbReclaim : VmReclaimAdaptiveRouteContract {
+        attribute :>> mmapAnonDirect = 1;
+        attribute :>> rssBeforeUnloadMb = 1054;
+        attribute :>> rssAfterUnloadMb = 290;
+        attribute :>> minReclaimMb = 400;
+        attribute :>> desktopPressureHigh = 0;
+        attribute :>> chosenMode = 1;
+        attribute :>> chosenSlabMb = 600;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part admittedHighPressureUltraLean : VmReclaimAdaptiveRouteContract {
+        attribute :>> mmapAnonDirect = 1;
+        attribute :>> rssBeforeUnloadMb = 880;
+        attribute :>> rssAfterUnloadMb = 295;
+        attribute :>> minReclaimMb = 400;
+        attribute :>> desktopPressureHigh = 1;
+        attribute :>> chosenMode = 0;
+        attribute :>> chosenSlabMb = 288;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedMallocMagazineLeak : VmReclaimAdaptiveRouteContract {
+        attribute :>> mmapAnonDirect = 0; // MUTANT_IDWR_VM_MALLOC_MAGAZINE_LEAK
+        attribute :>> rssBeforeUnloadMb = 1054;
+        attribute :>> rssAfterUnloadMb = 290;
+        attribute :>> minReclaimMb = 400;
+        attribute :>> desktopPressureHigh = 0;
+        attribute :>> chosenMode = 1;
+        attribute :>> chosenSlabMb = 600;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedNoPhysicalReclaim : VmReclaimAdaptiveRouteContract {
+        attribute :>> mmapAnonDirect = 1;
+        attribute :>> rssBeforeUnloadMb = 1054;
+        attribute :>> rssAfterUnloadMb = 1050; // MUTANT_IDWR_VM_NO_PHYSICAL_RECLAIM
+        attribute :>> minReclaimMb = 400;
+        attribute :>> desktopPressureHigh = 0;
+        attribute :>> chosenMode = 1;
+        attribute :>> chosenSlabMb = 600;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0;
+        attribute :>> nanInfCount = 0;
+    }
+
+    part rejectedIgnoreDesktopPressure : VmReclaimAdaptiveRouteContract {
+        attribute :>> mmapAnonDirect = 1;
+        attribute :>> rssBeforeUnloadMb = 1054;
+        attribute :>> rssAfterUnloadMb = 290;
+        attribute :>> minReclaimMb = 400;
+        attribute :>> desktopPressureHigh = 1;
+        attribute :>> chosenMode = 1; // MUTANT_IDWR_IGNORE_DESKTOP_PRESSURE
+        attribute :>> chosenSlabMb = 832;
+        attribute :>> workerActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0;
+        attribute :>> nanInfCount = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             SparsePagerBudgetAdmitted(admittedGemma26bAndOpenJevUltraLean) and
@@ -525,6 +622,8 @@ package KontinuumIdwrPhase4SparsePager {
             FullDepthSlidingWindowAdmitted(admittedQwen41lSliding256Mb) and
             RemoteMoeHotSwapAdmitted(admittedRemoteHotSwapGemmaToQwen) and
             RemoteMoeHotSwapAdmitted(admittedRemoteStepFull40l) and
+            VmReclaimAdaptiveRouteAdmitted(admittedLowPressureFull1cbReclaim) and
+            VmReclaimAdaptiveRouteAdmitted(admittedHighPressureUltraLean) and
             not SparsePagerBudgetAdmitted(rejectedCoLoadTwoBigMoe) and
             not SparsePagerBudgetAdmitted(rejectedPagerPinAllExperts) and
             not SparsePagerBudgetAdmitted(rejectedPagerDisableReclaim) and
@@ -541,6 +640,9 @@ package KontinuumIdwrPhase4SparsePager {
             not FullDepthSlidingWindowAdmitted(rejectedSlidingCmdBloat) and
             not RemoteMoeHotSwapAdmitted(rejectedCoordHoldsGpuWeights) and
             not RemoteMoeHotSwapAdmitted(rejectedHotSwapOverlapTwoBig) and
-            not RemoteMoeHotSwapAdmitted(rejectedRpcUnverifiedSeq);
+            not RemoteMoeHotSwapAdmitted(rejectedRpcUnverifiedSeq) and
+            not VmReclaimAdaptiveRouteAdmitted(rejectedMallocMagazineLeak) and
+            not VmReclaimAdaptiveRouteAdmitted(rejectedNoPhysicalReclaim) and
+            not VmReclaimAdaptiveRouteAdmitted(rejectedIgnoreDesktopPressure);
     }
 }

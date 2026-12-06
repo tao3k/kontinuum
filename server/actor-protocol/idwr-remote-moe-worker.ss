@@ -23,11 +23,14 @@
   +op-idwr-moe-swap+
   +op-idwr-moe-stats+
   +op-idwr-moe-shutdown+
+  +op-idwr-moe-route-step+
   idwr-remote-moe-hotswap-admitted?
+  idwr-vm-reclaim-adaptive-route-admitted?
   SingleActiveBigMoeHost.
   make-single-active-big-moe-host
   moe-host-swap!
   moe-host-step!
+  moe-host-route-and-step!
   moe-host-stats
   moe-host-close!
   spawn-moe-fast-rpc-server!
@@ -36,15 +39,17 @@
   make-remote-moe-worker-client
   remote-moe-swap!
   remote-moe-step!
+  remote-moe-route-step!
   remote-moe-stats
   remote-moe-shutdown!)
 
-(def +moe-rpc-magic+       #x4B4D4F45)
-(def +moe-rpc-frame-bytes+ 64)
-(def +op-idwr-moe-step+     17)
-(def +op-idwr-moe-swap+     18)
-(def +op-idwr-moe-stats+    19)
-(def +op-idwr-moe-shutdown+ 20)
+(def +moe-rpc-magic+          #x4B4D4F45)
+(def +moe-rpc-frame-bytes+    64)
+(def +op-idwr-moe-step+       17)
+(def +op-idwr-moe-swap+       18)
+(def +op-idwr-moe-stats+      19)
+(def +op-idwr-moe-shutdown+   20)
+(def +op-idwr-moe-route-step+ 21)
 
 (def (idwr-remote-moe-hotswap-admitted? coord-gpu-mb worker-active-big prev-unloaded
                                         opcode seq-match status-ok
@@ -52,6 +57,13 @@
   (= 1 (c-kont-idwr-remote-hotswap-admitted
          coord-gpu-mb worker-active-big prev-unloaded
          opcode seq-match status-ok worker-rss-mb budget-mb nan-inf)))
+
+(def (idwr-vm-reclaim-adaptive-route-admitted? mmap-anon rss-before rss-after min-reclaim
+                                               pressure-high chosen-mode chosen-slab
+                                               worker-active coord-gpu nan-inf)
+  (= 1 (c-kont-idwr-vm-reclaim-route-admitted
+         mmap-anon rss-before rss-after min-reclaim
+         pressure-high chosen-mode chosen-slab worker-active coord-gpu nan-inf)))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Fixed 64-Byte Binary TCP `fast-rpc` Wire Codec (16 x uint32 little-endian)
@@ -112,6 +124,7 @@
   role:             'moe-worker-host
   profile-registry: '()   ;; alist: (slot-id . (label gguf kidx total-layers slab-mb win-l mod-e))
   openjev-slot:     0
+  openjev-fn:       #f    ;; optional (lambda (task-tok) -> (values dec-slot conf-milli))
   active-slot-box:  #f
   active-spec-box:  #f
   sched-box:        #f
@@ -119,10 +132,11 @@
   step-cnt-box:     #f
   close!:           (lambda () (moe-host-close! self)))
 
-(def (make-single-active-big-moe-host p-registry (p-openjev-slot 0))
+(def (make-single-active-big-moe-host p-registry (p-openjev-slot 0) (p-openjev-fn #f))
   (.o (:: @ SingleActiveBigMoeHost.)
     profile-registry: p-registry
     openjev-slot:     p-openjev-slot
+    openjev-fn:       p-openjev-fn
     active-slot-box:  (box 0)
     active-spec-box:  (box #f)
     sched-box:        (box #f)
@@ -184,6 +198,55 @@
            (r (sliding-moe-run! sc eids (if (eq? mode-sym 'full-1cb) nl winl) mode-sym)))
       (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
       (cons (cons 'active-slot slot) r))))
+
+(def (moe-host-route-and-step! host task-kind pressure-high seed)
+  ;; Phase 28 Closed-Loop OpenJev-4B + Desktop-Pressure Adaptive Policy Router:
+  ;;   1. Evaluates task via live OpenJev-4B Metal GPU decision head when attached.
+  ;;   2. Selects target big MoE profile slot and residency regime:
+  ;;      - pressure-high == 1 -> strictly ultra-lean sliding window (`slab <= 288 MiB`, `mode = 0`)
+  ;;      - pressure-high == 0 -> full-depth 1-CB hot slab (`mode = 1`)
+  ;;   3. Hot-swaps ONLY when `(target-slot != cur-slot)` or `(target-slab != cur-slab)`.
+  (let-values (((oj-slot oj-conf-m)
+                (let ((fn (.@ host openjev-fn)))
+                  (if fn (fn task-kind) (values (.@ host openjev-slot) 950)))))
+    (let* ((reg (.@ host profile-registry))
+           (n-prof (length reg))
+           ;; Combine OpenJev-4B signal with task-kind routing into open profile registry
+           (target-slot (if (assv task-kind reg)
+                          task-kind
+                          (car (list-ref reg (modulo (+ oj-slot task-kind) n-prof)))))
+           (entry (assv target-slot reg))
+           (spec (cdr entry))
+           (full-slab (list-ref spec 4))
+           (win-l (list-ref spec 5))
+           (lean-slab (if (= target-slot 1) 288 256))
+           (chosen-mode (if (= pressure-high 1) 0 1))
+           (chosen-slab (if (= pressure-high 1) lean-slab full-slab))
+           (cur-slot (unbox (.@ host active-slot-box)))
+           (cur-spec (unbox (.@ host active-spec-box)))
+           (cur-slab (if cur-spec (list-ref cur-spec 2) 0))
+           (need-swap? (or (not (= cur-slot target-slot))
+                           (not (= cur-slab chosen-slab))))
+           (rss-now (quotient (c-kont-idwr-phys-footprint-kb) 1024))
+           (sw (if need-swap?
+                 (moe-host-swap! host target-slot chosen-slab win-l)
+                 `((rss-before-mb . ,rss-now)
+                   (rss-unload-mb . ,rss-now)
+                   (rss-after-mb  . ,rss-now)
+                   (swap-us       . 0))))
+           (st (moe-host-step! host chosen-mode win-l seed)))
+      `((chosen-slot   . ,target-slot)
+        (chosen-mode   . ,chosen-mode)
+        (chosen-slab   . ,chosen-slab)
+        (swapped       . ,(if need-swap? 1 0))
+        (rss-before-mb . ,(cdr (assq 'rss-before-mb sw)))
+        (rss-unload-mb . ,(cdr (assq 'rss-unload-mb sw)))
+        (rss-after-mb  . ,(cdr (assq 'rss-mb st)))
+        (wall-us       . ,(inexact->exact (round (* 1000.0 (cdr (assq 'wall-ms st))))))
+        (gpu-us        . ,(inexact->exact (round (* 1000.0 (cdr (assq 'gpu-ms st))))))
+        (tok-s-x100    . ,(inexact->exact (round (* 100.0 (cdr (assq 'moe-tok-s st))))))
+        (nan-inf       . ,(cdr (assq 'nan-inf st)))
+        (openjev-conf  . ,oj-conf-m)))))
 
 (def (moe-host-stats host)
   (let ((slot (unbox (.@ host active-slot-box))))
@@ -253,6 +316,24 @@
                                                       (cdr (assq 'openjev-slot s))
                                                       (cdr (assq 'swap-count s))
                                                       (cdr (assq 'step-count s))))))
+                                           ((= op +op-idwr-moe-route-step+)
+                                            (let ((r (moe-host-route-and-step! host
+                                                       (%get-u32-le req 4)
+                                                       (%get-u32-le req 5)
+                                                       (%get-u32-le req 6))))
+                                              (%encode-frame op seq 1
+                                                (list (cdr (assq 'chosen-slot r))
+                                                      (cdr (assq 'chosen-mode r))
+                                                      (cdr (assq 'chosen-slab r))
+                                                      (cdr (assq 'swapped r))
+                                                      (cdr (assq 'rss-before-mb r))
+                                                      (cdr (assq 'rss-unload-mb r))
+                                                      (cdr (assq 'rss-after-mb r))
+                                                      (cdr (assq 'wall-us r))
+                                                      (cdr (assq 'gpu-us r))
+                                                      (cdr (assq 'tok-s-x100 r))
+                                                      (cdr (assq 'nan-inf r))
+                                                      (cdr (assq 'openjev-conf r))))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
                                             (set-box! run-box #f)
@@ -333,6 +414,33 @@
       (req24-ok     . ,(idwr-remote-moe-hotswap-admitted?
                          0 1 1 +op-idwr-moe-step+ 1 1
                          (%get-u32-le rep 11) 6144 (%get-u32-le rep 10))))))
+
+(def (remote-moe-route-step! client task-kind (pressure-high? #f) (seed 0) (min-reclaim-mb 0))
+  (let* ((ph (if pressure-high? 1 0))
+         (rep (%rpc-call client +op-idwr-moe-route-step+ (list task-kind ph seed)))
+         (c-slot (%get-u32-le rep 4))
+         (c-mode (%get-u32-le rep 5))
+         (c-slab (%get-u32-le rep 6))
+         (swapped (%get-u32-le rep 7))
+         (rss-b (%get-u32-le rep 8))
+         (rss-u (%get-u32-le rep 9))
+         (rss-a (%get-u32-le rep 10))
+         (nan-i (%get-u32-le rep 14)))
+    `((chosen-slot   . ,c-slot)
+      (chosen-mode   . ,c-mode)
+      (chosen-slab   . ,c-slab)
+      (swapped       . ,(= swapped 1))
+      (rss-before-mb . ,rss-b)
+      (rss-unload-mb . ,rss-u)
+      (rss-reclaimed . ,(max 0 (- rss-b rss-u)))
+      (rss-after-mb  . ,rss-a)
+      (wall-ms       . ,(/ (%get-u32-le rep 11) 1000.0))
+      (gpu-ms        . ,(/ (%get-u32-le rep 12) 1000.0))
+      (moe-tok-s     . ,(/ (%get-u32-le rep 13) 100.0))
+      (nan-inf       . ,nan-i)
+      (openjev-conf  . ,(/ (%get-u32-le rep 15) 1000.0))
+      (req25-ok      . ,(idwr-vm-reclaim-adaptive-route-admitted?
+                          1 rss-b rss-u min-reclaim-mb ph c-mode c-slab 1 0 nan-i)))))
 
 (def (remote-moe-stats client)
   (let ((rep (%rpc-call client +op-idwr-moe-stats+ '())))
