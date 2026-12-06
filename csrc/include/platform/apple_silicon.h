@@ -350,6 +350,46 @@ static inline int kont_apple_vpt_ws64_2bar_ok(uint32_t hidden_dim,
     return 1;
 }
 
+/* Apple Silicon Half-Core Split-Stage GDN & Quarter-Core WS16-2Bar (`REQ-EMMU-50..51`):
+ *   - Split-Stage GDN Sweep: `12,800 B <= 16,384 B` half-core SRAM (2+ TGs/core!),
+ *     reading shared L2-resident Gram `A`/`B` computed once per head.
+ *   - Bucket-2 `WS16-2Bar`: `M16 x N32 x K32` GU & `M16 x N64 x K32` DN = `6,400 B`
+ *     (`<= 16 KiB` -> 4 TGs/core!), reading `half4 x_norm_h` directly! */
+#define KONT_APPLE_VPT_WS16_M                  16u
+#define KONT_APPLE_VPT_WS16_N_GU               32u
+#define KONT_APPLE_VPT_WS16_N_DN               64u
+#define KONT_APPLE_VPT_WS16_K                  32u
+#define KONT_APPLE_VPT_WS16_STRIDE             40u
+#define KONT_APPLE_VPT_WS16_BARRIERS           2u
+
+static inline uint64_t kont_apple_gdn_halfcore_sram_bytes(void) {
+    /* P_sh[32*32] + D_sh[32*32] + tile_s[32*36] floats = 3,200 * 4 = 12,800 B <= 16,384 B */
+    return (32ULL * 32ULL + 32ULL * 32ULL + 32ULL * 36ULL) * 4ULL;
+}
+
+static inline uint64_t kont_apple_vpt_ws16_gu_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_VPT_WS16_M + 2ULL * (uint64_t)KONT_APPLE_VPT_WS16_N_GU) *
+           (uint64_t)KONT_APPLE_VPT_WS16_STRIDE * 2ULL; /* 6,400 B <= 16,384 B */
+}
+
+static inline uint64_t kont_apple_vpt_ws16_dn_sram_bytes(void) {
+    return ((uint64_t)KONT_APPLE_VPT_WS16_M + (uint64_t)KONT_APPLE_VPT_WS16_N_DN) *
+           (uint64_t)KONT_APPLE_VPT_WS16_STRIDE * 2ULL; /* 6,400 B <= 16,384 B */
+}
+
+static inline int kont_apple_vpt_ws16_2bar_ok(uint32_t hidden_dim,
+                                              uint32_t ffn_dim,
+                                              uint32_t m_tile,
+                                              uint32_t barriers_per_k32) {
+    if (m_tile != KONT_APPLE_VPT_WS16_M) return 0;
+    if (barriers_per_k32 != KONT_APPLE_VPT_WS16_BARRIERS) return 0;
+    if (hidden_dim == 0u || (hidden_dim & (KONT_APPLE_VPT_WS16_K - 1u)) != 0u) return 0;
+    if (ffn_dim == 0u || (ffn_dim & (KONT_APPLE_VPT_WS16_K - 1u)) != 0u) return 0;
+    if (kont_apple_vpt_ws16_gu_sram_bytes() > (uint64_t)KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    if (kont_apple_vpt_ws16_dn_sram_bytes() > (uint64_t)KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES) return 0;
+    return 1;
+}
+
 /* Apple Silicon Mach VM telemetry snapshot (`REQ-EMMU-39`). */
 typedef struct kont_apple_vm_snapshot {
     uint64_t phys_footprint_bytes;

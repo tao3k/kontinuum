@@ -53,6 +53,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLBuffer>                buf_ffn_sh_gate;
     id<MTLBuffer>                buf_ffn_layers;
     id<MTLBuffer>                buf_ffn_logits;
+    id<MTLBuffer>                buf_gdn_gram;
     size_t                       out_bk_cap;
     size_t                       ffn_xnorm_cap;
     size_t                       ffn_xnorm_h_cap;
@@ -60,6 +61,7 @@ struct kont_metal_vpt_moe_ctx {
     size_t                       ffn_sh_out_cap;
     size_t                       ffn_sh_gate_cap;
     size_t                       ffn_logits_cap;
+    size_t                       gdn_gram_cap;
     id<MTLComputePipelineState>  pso_gpu_coalesce;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucketed;
     id<MTLComputePipelineState>  pso_gpu_coalesce_bucket6;
@@ -69,11 +71,15 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_logits_amx;
     id<MTLComputePipelineState>  pso_router_topk_logits;
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
+    id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;
     id<MTLComputePipelineState>  pso_super32_flash_attn_amx;
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
+    id<MTLComputePipelineState>  pso_gdn_decode_t1;
+    id<MTLComputePipelineState>  pso_gdn_wy_gram;
+    id<MTLComputePipelineState>  pso_gdn_wy_sweep_hc;
     id<MTLComputePipelineState>  pso_sh_gu_sw8;
     id<MTLComputePipelineState>  pso_sh_dn_sw8;
     id<MTLComputePipelineState>  pso_sh_gu_amx;
@@ -97,6 +103,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_amx_fp16_k64_dn_m64[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_fp16_gu_m4[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_fp16_dn_m4[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws16_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_ws16_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws32_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws32_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws64_2bar_gu_h[KONT_VPT_SPEC_SLOTS];

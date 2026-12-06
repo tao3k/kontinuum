@@ -11,6 +11,22 @@
 #define KONT_METAL_VPT_MOE_HYBRID_CB_H
 
 #include "kont_emmu_gpu_gdn_ws64.h"
+#include "kont_emmu_gpu_gdn_fused.h"
+
+typedef struct {
+    uint32_t layer_start;
+    uint32_t n_experts;
+    uint32_t batch_tokens;
+    uint32_t top_k;
+    uint32_t k_min;
+    uint32_t thresh_bps;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;
+    uint32_t group_cap;
+    uint32_t tg_x_gu[6];
+    uint32_t tg_x_dn[6];
+} kont_vpt_fused_dynk_coalesce_params_t;
 
 typedef struct {
     uint32_t n_heads;
@@ -54,17 +70,36 @@ int kont_metal_vpt_dispatch_gdn_wy(kont_metal_vpt_moe_ctx_t *ctx,
 
         id<MTLCommandBuffer> cb = [q commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-        [enc setComputePipelineState:ctx->pso_gdn_chunked_wy];
-        [enc setBuffer:bs offset:0 atIndex:0];
-        [enc setBuffer:bq offset:0 atIndex:1];
-        [enc setBuffer:bk offset:0 atIndex:2];
-        [enc setBuffer:bv offset:0 atIndex:3];
-        [enc setBuffer:ba offset:0 atIndex:4];
-        [enc setBuffer:bb offset:0 atIndex:5];
-        [enc setBuffer:bo offset:0 atIndex:6];
-        [enc setBytes:&gp length:sizeof(gp) atIndex:7];
-        [enc dispatchThreadgroups:MTLSizeMake(desc->n_heads, desc->d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
-            threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
+        if (kont_gpu_gdn_use_t1_fast(desc->chunk_tokens, desc->commit_len, ro_eval)) {
+            [enc setComputePipelineState:ctx->pso_gdn_decode_t1];
+            [enc setBuffer:bs offset:0 atIndex:0]; [enc setBuffer:bq offset:0 atIndex:1];
+            [enc setBuffer:bk offset:0 atIndex:2]; [enc setBuffer:bv offset:0 atIndex:3];
+            [enc setBuffer:ba offset:0 atIndex:4]; [enc setBuffer:bb offset:0 atIndex:5];
+            [enc setBuffer:bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+            [enc dispatchThreadgroups:MTLSizeMake(desc->n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        } else {
+            size_t need_gram = (size_t)kont_gpu_gdn_gram_scratch_bytes(desc->n_heads);
+            if (!ctx->buf_gdn_gram || ctx->gdn_gram_cap < need_gram) {
+                ctx->buf_gdn_gram = [ctx->device newBufferWithLength:need_gram options:MTLResourceStorageModeShared];
+                if (!ctx->buf_gdn_gram) return -5;
+                ctx->gdn_gram_cap = need_gram;
+            }
+            if (!kont_gpu_gdn_split_plan_ok(desc->n_heads, desc->chunk_tokens, desc->commit_len,
+                                            desc->d_k, desc->d_v, ro_eval, (uint64_t)ctx->gdn_gram_cap)) return -1;
+            [enc setComputePipelineState:ctx->pso_gdn_wy_gram];
+            [enc setBuffer:bq offset:0 atIndex:0]; [enc setBuffer:bk offset:0 atIndex:1];
+            [enc setBuffer:ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
+            [enc setBytes:&gp length:sizeof(gp) atIndex:4];
+            [enc dispatchThreadgroups:MTLSizeMake(desc->n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+
+            [enc setComputePipelineState:ctx->pso_gdn_wy_sweep_hc];
+            [enc setBuffer:bs offset:0 atIndex:0]; [enc setBuffer:bq offset:0 atIndex:1];
+            [enc setBuffer:bk offset:0 atIndex:2]; [enc setBuffer:bv offset:0 atIndex:3];
+            [enc setBuffer:bb offset:0 atIndex:4]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:5];
+            [enc setBuffer:bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+            [enc dispatchThreadgroups:MTLSizeMake(desc->n_heads, desc->d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
+                threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
+        }
         [enc endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
@@ -127,6 +162,7 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
 
     if (!kont_gpu_vpt_full_ffn_plan_ok(batch_tokens, st.n_experts, top_k, hidden_dim,
                                        sparse_ffn_dim, shared_ffn_dim, shared_dtype_code)) return -1;
+    if (!kont_apple_vpt_ws16_2bar_ok(hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS16_M, KONT_APPLE_VPT_WS16_BARRIERS)) return -1;
     if (!kont_apple_vpt_ws64_2bar_ok(hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS64_M, KONT_APPLE_VPT_WS64_BARRIERS)) return -1;
     if (!kont_apple_vpt_ws128_2bar_ok(hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS128_M, KONT_APPLE_VPT_WS128_BARRIERS)) return -1;
     if (shared_ffn_dim > 0u && !kont_apple_shared_ws128_ok(hidden_dim, shared_ffn_dim, shared_dtype_code)) return -1;
@@ -189,6 +225,11 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
         if (!ctx->buf_ffn_sh_out || ctx->ffn_sh_out_cap < need_shout) { ctx->buf_ffn_sh_out = [ctx->device newBufferWithLength:need_shout options:MTLResourceStorageModeShared]; ctx->ffn_sh_out_cap = need_shout; }
         if (!ctx->buf_ffn_sh_gate || ctx->ffn_sh_gate_cap < need_shg) { ctx->buf_ffn_sh_gate = [ctx->device newBufferWithLength:need_shg options:MTLResourceStorageModeShared]; ctx->ffn_sh_gate_cap = need_shg; }
         if (!ctx->buf_ffn_logits || ctx->ffn_logits_cap < need_logits) { ctx->buf_ffn_logits = [ctx->device newBufferWithLength:need_logits options:MTLResourceStorageModeShared]; ctx->ffn_logits_cap = need_logits; }
+        if (has_gdn && gdn_desc->chunk_tokens > 1u) {
+            size_t need_gram = (size_t)kont_gpu_gdn_gram_scratch_bytes(gdn_desc->n_heads);
+            if (!ctx->buf_gdn_gram || ctx->gdn_gram_cap < need_gram) { ctx->buf_gdn_gram = [ctx->device newBufferWithLength:need_gram options:MTLResourceStorageModeShared]; ctx->gdn_gram_cap = need_gram; }
+            if (!ctx->buf_gdn_gram) return -5;
+        }
         if (!ctx->buf_ffn_layers) { ctx->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
         if (!ctx->buf_out_bk || !ctx->buf_ffn_xnorm || !ctx->buf_ffn_xnorm_h || !ctx->buf_ffn_sh_mid ||
             !ctx->buf_ffn_sh_out || !ctx->buf_ffn_sh_gate || !ctx->buf_ffn_layers || !ctx->buf_ffn_logits) return -5;
@@ -202,18 +243,18 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
         __unsafe_unretained id<MTLResource> res_list[KONT_GPU_VPT_MAX_STRATA];
         for (uint32_t i = 0u; i < n_strata; ++i) res_list[i] = (__bridge id<MTLResource>)raw_strata[i];
 
-        /* Bucket 3 = WS32-2Bar (7,680 B, 4 TGs/core!), Bucket 4 = WS64-2Bar (10,240 B, 3 TGs/core!) */
-        static const uint32_t kGuRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, 32u, 32u, KONT_APPLE_VPT_WS64_N_GU, KONT_APPLE_VPT_WS128_N_GU };
-        static const uint32_t kDnRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, 32u, 64u, KONT_APPLE_VPT_WS64_N_DN, KONT_APPLE_VPT_WS128_N_DN };
+        /* Bucket 2 = WS16-2Bar (6,400 B), Bucket 3 = WS32-2Bar (7,680 B), Bucket 4 = WS64-2Bar (10,240 B)! */
+        static const uint32_t kGuRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_GU, 32u, KONT_APPLE_VPT_WS64_N_GU, KONT_APPLE_VPT_WS128_N_GU };
+        static const uint32_t kDnRows[6] = { KONT_APPLE_VPT_GEMV_TG_ROWS, 32u, KONT_APPLE_VPT_WS16_N_DN, 64u, KONT_APPLE_VPT_WS64_N_DN, KONT_APPLE_VPT_WS128_N_DN };
         static const uint32_t kBktThr[6] = { 128u, 128u, 128u, 128u, 256u, 256u };
         id<MTLComputePipelineState> pso_gu[6] = {
             ctx->pso_gemv_fp16_gu_m4[gu_slot], ctx->pso_amx_fp16_k64_gu_m8[gu_slot],
-            ctx->pso_amx_fp16_k64_gu_m16[gu_slot], ctx->pso_ws32_2bar_gu_h[gu_slot],
+            ctx->pso_ws16_2bar_gu_h[gu_slot], ctx->pso_ws32_2bar_gu_h[gu_slot],
             ctx->pso_ws64_2bar_gu_h[gu_slot], ctx->pso_ws128_2bar_gu_h[gu_slot]
         };
         id<MTLComputePipelineState> pso_dn[6] = {
             ctx->pso_gemv_fp16_dn_m4[dn_slot], ctx->pso_amx_fp16_k64_dn_m8[dn_slot],
-            ctx->pso_amx_fp16_k64_dn_m16[dn_slot], ctx->pso_ws32_2bar_dn[dn_slot],
+            ctx->pso_ws16_2bar_dn[dn_slot], ctx->pso_ws32_2bar_dn[dn_slot],
             ctx->pso_ws64_2bar_dn[dn_slot], ctx->pso_ws128_2bar_dn[dn_slot]
         };
 
@@ -287,14 +328,32 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
                     threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_SUPER32_ATTN_SG_PER_TG * 32u, 1, 1)];
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
             } else if (has_gdn && ((gdn_layer_mask >> li) & 1ULL) != 0ULL) {
-                [enc setComputePipelineState:ctx->pso_gdn_chunked_wy];
-                [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
-                [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
-                [enc setBuffer:gdn_ba offset:0 atIndex:4]; [enc setBuffer:gdn_bb offset:0 atIndex:5];
-                [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
-                [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, gp.d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
-                    threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
-                [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                uint32_t g_ro = (gp.flags & 1u) ? 1u : 0u;
+                if (kont_gpu_gdn_use_t1_fast(gp.chunk_tokens, gp.commit_len, g_ro)) {
+                    [enc setComputePipelineState:ctx->pso_gdn_decode_t1];
+                    [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
+                    [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
+                    [enc setBuffer:gdn_ba offset:0 atIndex:4]; [enc setBuffer:gdn_bb offset:0 atIndex:5];
+                    [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+                    [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                } else {
+                    [enc setComputePipelineState:ctx->pso_gdn_wy_gram];
+                    [enc setBuffer:gdn_bq offset:0 atIndex:0]; [enc setBuffer:gdn_bk offset:0 atIndex:1];
+                    [enc setBuffer:gdn_ba offset:0 atIndex:2]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:3];
+                    [enc setBytes:&gp length:sizeof(gp) atIndex:4];
+                    [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+
+                    [enc setComputePipelineState:ctx->pso_gdn_wy_sweep_hc];
+                    [enc setBuffer:gdn_bs offset:0 atIndex:0]; [enc setBuffer:gdn_bq offset:0 atIndex:1];
+                    [enc setBuffer:gdn_bk offset:0 atIndex:2]; [enc setBuffer:gdn_bv offset:0 atIndex:3];
+                    [enc setBuffer:gdn_bb offset:0 atIndex:4]; [enc setBuffer:ctx->buf_gdn_gram offset:0 atIndex:5];
+                    [enc setBuffer:gdn_bo offset:0 atIndex:6]; [enc setBytes:&gp length:sizeof(gp) atIndex:7];
+                    [enc dispatchThreadgroups:MTLSizeMake(gp.n_heads, gp.d_v / KONT_APPLE_GDN_WY_COL_STRIP, 1)
+                        threadsPerThreadgroup:MTLSizeMake(KONT_APPLE_GDN_WY_THREADS, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                }
             }
 
             /* Stage 1: Single-Pass RMSNorm + Sigmoid Gate -> FP32 x_norm + FP16 x_norm_h */
@@ -305,7 +364,10 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
             [enc dispatchThreadgroups:MTLSizeMake(batch_tokens, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-            /* Stage 2: Fast Router Logits -> DynK Softmax -> Parallel 256-Thr Coalescer */
+            /* Stage 2: Router Logits -> Single-TG Fused DynK-Softmax + Parallel 6-Bucket Coalescer (-40 Barriers!) */
+            NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
+            NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
+            NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
             if (layer_descs[li].router_gpu_va != 0ULL) {
                 if (batch_tokens <= 4u) {
                     [enc setComputePipelineState:ctx->pso_router_logits_sw8];
@@ -320,25 +382,48 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
                 }
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
-                [enc setComputePipelineState:ctx->pso_router_topk_dynk_logits];
-                [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:0];
-                [enc setBuffer:bids_all offset:ids_off atIndex:1]; [enc setBuffer:bwts_all offset:wts_off atIndex:2];
-                [enc setBytes:&dkp length:sizeof(dkp) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake(batch_tokens, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                if (kont_gpu_fused_dynk_coalesce_ok(batch_tokens, st.n_experts, top_k, k_min, mass_threshold_bps, 256u)) {
+                    kont_vpt_fused_dynk_coalesce_params_t fcp = {
+                        layer_start + li, st.n_experts, batch_tokens, top_k, k_min, mass_threshold_bps,
+                        hidden_dim, sparse_ffn_dim, act_kind, KONT_APPLE_VPT_WS128_M, {0}, {0}
+                    };
+                    for (uint32_t b = 0u; b < 6u; ++b) { fcp.tg_x_gu[b] = cp.tg_x_gu[b]; fcp.tg_x_dn[b] = cp.tg_x_dn[b]; }
+                    [enc setComputePipelineState:ctx->pso_router_dynk_coalesce_fused];
+                    [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:0];
+                    [enc setBuffer:bids_all offset:ids_off atIndex:1]; [enc setBuffer:bwts_all offset:wts_off atIndex:2];
+                    [enc setBuffer:ctx->buf_bucket6_groups offset:l_goff atIndex:3];
+                    [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:4]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:5];
+                    [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:6]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:7];
+                    [enc setBytes:&fcp length:sizeof(fcp) atIndex:8];
+                    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                } else {
+                    [enc setComputePipelineState:ctx->pso_router_topk_dynk_logits];
+                    [enc setBuffer:ctx->buf_ffn_logits offset:0 atIndex:0];
+                    [enc setBuffer:bids_all offset:ids_off atIndex:1]; [enc setBuffer:bwts_all offset:wts_off atIndex:2];
+                    [enc setBytes:&dkp length:sizeof(dkp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake(batch_tokens, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+
+                    kont_vpt_bucket6_coalesce_params_t cp1 = cp; cp1.layer_start = layer_start + li;
+                    [enc setComputePipelineState:ctx->pso_gpu_coalesce_bucket6_par];
+                    [enc setBuffer:bids_all offset:ids_off atIndex:0]; [enc setBuffer:ctx->buf_bucket6_groups offset:l_goff atIndex:1];
+                    [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:2]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:3];
+                    [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:4]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:5];
+                    [enc setBytes:&cp1 length:sizeof(cp1) atIndex:6];
+                    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                }
+            } else {
+                kont_vpt_bucket6_coalesce_params_t cp1 = cp; cp1.layer_start = layer_start + li;
+                [enc setComputePipelineState:ctx->pso_gpu_coalesce_bucket6_par];
+                [enc setBuffer:bids_all offset:ids_off atIndex:0]; [enc setBuffer:ctx->buf_bucket6_groups offset:l_goff atIndex:1];
+                [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:2]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:3];
+                [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:4]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:5];
+                [enc setBytes:&cp1 length:sizeof(cp1) atIndex:6];
+                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
             }
-
-            kont_vpt_bucket6_coalesce_params_t cp1 = cp; cp1.layer_start = layer_start + li;
-            NSUInteger l_goff = (NSUInteger)li * 6u * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t);
-            NSUInteger l_ioff = (NSUInteger)li * 6u * 2u * sizeof(MTLDispatchThreadgroupsIndirectArguments);
-            NSUInteger l_poff = (NSUInteger)li * 6u * sizeof(kont_vpt_moe_params_t);
-            [enc setComputePipelineState:ctx->pso_gpu_coalesce_bucket6_par];
-            [enc setBuffer:bids_all offset:ids_off atIndex:0]; [enc setBuffer:ctx->buf_bucket6_groups offset:l_goff atIndex:1];
-            [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:2]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:3];
-            [enc setBuffer:ctx->buf_bucket6_indirect offset:l_ioff atIndex:4]; [enc setBuffer:ctx->buf_bucket6_params offset:l_poff atIndex:5];
-            [enc setBytes:&cp1 length:sizeof(cp1) atIndex:6];
-            [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
 
             /* Stage 3 (CONCURRENT): Shared Expert GU || ALL 6 Sparse GU Buckets (Bkt4=WS64-2Bar, Bkt5=WS128-2Bar!) */
             if (shared_ffn_dim > 0u) {
@@ -361,7 +446,7 @@ int kont_metal_vpt_dispatch_hybrid_transformer_cb(kont_metal_vpt_moe_ctx_t *ctx,
                 uint32_t slot = li * 6u + b;
                 [enc setComputePipelineState:pso_gu[b]];
                 [enc setBuffer:bvpt offset:0 atIndex:0];
-                [enc setBuffer:((b >= 3u) ? ctx->buf_ffn_xnorm_h : ctx->buf_ffn_xnorm) offset:0 atIndex:1];
+                [enc setBuffer:((b >= 2u) ? ctx->buf_ffn_xnorm_h : ctx->buf_ffn_xnorm) offset:0 atIndex:1];
                 [enc setBuffer:ctx->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
                 [enc setBuffer:ctx->buf_sorted_tok offset:pair_off atIndex:3]; [enc setBuffer:ctx->buf_sorted_bk offset:pair_off atIndex:4];
                 [enc setBuffer:bmid offset:0 atIndex:5]; [enc setBuffer:ctx->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:6];
