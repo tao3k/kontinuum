@@ -301,5 +301,23 @@ int main(void) {
     assert(kont_idwr_symbolic_prune_admitted(4u, 2u, 2u, 0u, 0u, 1u) == 0);
     assert(kont_idwr_symbolic_prune_admitted(4u, 2u, 1u, 0u, 0u, 0u) == 0);
 
+    /* 14. REQ-IDWR-14: True-SMP deterministic fan-out merge & nested epistemic-amb O(1)-VRAM bound */
+    uint32_t aw = nondet_u32();
+    uint32_t ao = nondet_u32();
+    uint32_t ad = nondet_u32();
+    uint32_t al = nondet_u32();
+    uint32_t am = nondet_u32();
+    uint32_t av = nondet_u32();
+    if (kont_idwr_smp_amb_admitted(aw, ao, ad, al, am, av)) {
+        assert(aw >= 1u && aw <= 64u);
+        assert(ao == 1u);
+        assert(ad >= 1u && ad <= 32u);
+        assert(am >= 1u && am <= 2u && al <= am);
+        assert(av == 1u);
+    }
+    assert(kont_idwr_smp_amb_admitted(4u, 1u, 2u, 2u, 2u, 1u) == 1);
+    assert(kont_idwr_smp_amb_admitted(4u, 0u, 2u, 2u, 2u, 1u) == 0);
+    assert(kont_idwr_smp_amb_admitted(4u, 1u, 3u, 3u, 2u, 1u) == 0);
+
     return 0;
 }

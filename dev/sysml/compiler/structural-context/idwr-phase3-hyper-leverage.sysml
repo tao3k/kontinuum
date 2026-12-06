@@ -446,6 +446,57 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> gpuSkipped = 0;
     }
 
+    requirement <'REQ-IDWR-14'> trueSmpDeterministicFanoutAndNestedAmbO1Vram {
+        doc /* True-SMP multi-core parallel engine fan-out MUST merge results in deterministic roster order (`orderedMerge == 1`) with 0-ULP parity; nested first-class Scheme `epistemic-amb` continuation backtracking MUST bound live GPU SSM slots `<= 2` (O(1) VRAM) at arbitrary nesting depth and verify cryptographic `h_spine` on every Tier-3 Cartridge rewind. */
+    }
+
+    part def SmpAmbContract {
+        attribute nWorkers : Integer;
+        attribute orderedMerge : Integer;
+        attribute ambDepth : Integer;
+        attribute liveSsmSlots : Integer;
+        attribute maxSsmBudget : Integer;
+        attribute cartSpineVerified : Integer;
+    }
+
+    calc def SmpAmbAdmitted {
+        in a : SmpAmbContract;
+        return ok : Boolean =
+            a.nWorkers >= 1 and a.nWorkers <= 64 and
+            a.orderedMerge == 1 and
+            a.ambDepth >= 1 and a.ambDepth <= 32 and
+            a.maxSsmBudget >= 1 and a.maxSsmBudget <= 2 and
+            a.liveSsmSlots <= a.maxSsmBudget and
+            a.cartSpineVerified == 1;
+    }
+
+    part admittedSmp4CoreNestedAmb : SmpAmbContract {
+        attribute :>> nWorkers = 4;
+        attribute :>> orderedMerge = 1;
+        attribute :>> ambDepth = 2;
+        attribute :>> liveSsmSlots = 2;
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> cartSpineVerified = 1;
+    }
+
+    part rejectedSmpUnorderedParallelMerge : SmpAmbContract {
+        attribute :>> nWorkers = 4;
+        attribute :>> orderedMerge = 0; // MUTANT_IDWR_SMP_UNORDERED_PARALLEL_MERGE
+        attribute :>> ambDepth = 2;
+        attribute :>> liveSsmSlots = 2;
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> cartSpineVerified = 1;
+    }
+
+    part rejectedAmbExceedO1SsmDepth : SmpAmbContract {
+        attribute :>> nWorkers = 4;
+        attribute :>> orderedMerge = 1;
+        attribute :>> ambDepth = 3;
+        attribute :>> liveSsmSlots = 3; // MUTANT_IDWR_AMB_EXCEED_O1_SSM_DEPTH
+        attribute :>> maxSsmBudget = 2;
+        attribute :>> cartSpineVerified = 1;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -455,6 +506,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             HierarchicalTreeAdmitted(admittedHier512Depth3Beam2) and
             MemTreeAndBacktrackAdmitted(admittedMemTreeAndO1Backtrack) and
             SymbolicPruneAdmitted(admittedSymbolicPruneUniqueZeroGpu) and
+            SmpAmbAdmitted(admittedSmp4CoreNestedAmb) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -472,6 +524,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not MemTreeAndBacktrackAdmitted(rejectedMemTreeCrossTenantLeak) and
             not MemTreeAndBacktrackAdmitted(rejectedBacktrackExceedO1Ssm) and
             not SymbolicPruneAdmitted(rejectedSymbolicPruneSkipGpuAmbiguous) and
-            not SymbolicPruneAdmitted(rejectedSymbolicPruneDropConservation);
+            not SymbolicPruneAdmitted(rejectedSymbolicPruneDropConservation) and
+            not SmpAmbAdmitted(rejectedSmpUnorderedParallelMerge) and
+            not SmpAmbAdmitted(rejectedAmbExceedO1SsmDepth);
     }
 }

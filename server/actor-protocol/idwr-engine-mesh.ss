@@ -144,33 +144,59 @@
     (do ((j 0 (fx+ j 1))) ((fx= j nb) out)
       (s32vector-set! out (fx+ na j) (s32vector-ref b j)))))
 
+;; Deterministic roster-ordered parallel map over Gambit True-SMP OS threads (`-:pN`).
+(def (%smp-ordered-map (parallel? : :boolean) (fn : :procedure) (xs : :list)) => :list
+  (let ((n (length xs)))
+    (if (or (not parallel?) (fx<= n 1))
+      (map fn xs)
+      (let* ((results (make-vector n #f))
+             (errors  (make-vector n #f))
+             (threads
+              (let loop ((rem xs) (i 0) (acc '()))
+                (if (null? rem)
+                  (reverse acc)
+                  (let ((item (car rem)) (idx i))
+                    (let ((th (make-thread
+                                (lambda ()
+                                  (with-catch
+                                    (lambda (e) (vector-set! errors idx e))
+                                    (lambda () (vector-set! results idx (fn item)))))
+                                (list 'idwr-smp-worker idx))))
+                      (thread-start! th)
+                      (loop (cdr rem) (fx+ i 1) (cons th acc))))))))
+        (for-each thread-join! threads)
+        (do ((i 0 (fx+ i 1))) ((fx= i n))
+          (let ((err (vector-ref errors i)))
+            (when err (raise err))))
+        (vector->list results)))))
+
 ;; Merge candidate proposals from 1..N heterogeneous Proposer engines with provenance tracking.
-(def (%merge-proposals proposers scope q-tokens context)
-  (let loop ((ps proposers) (chunks '()) (lens-list '()) (provs '()) (tot-toks 0) (tot-k 0))
-    (if (null? ps)
-      (let ((flat (make-s32vector tot-toks 0))
-            (lens (make-u32vector tot-k 0))
-            (pvec (make-vector tot-k #f)))
-        (let copy-chunks ((cs (reverse chunks)) (ls (reverse lens-list)) (pv (reverse provs))
-                          (toff 0) (koff 0))
-          (if (null? cs)
-            (values flat lens tot-k pvec)
-            (let* ((c (car cs)) (l (car ls)) (meta (car pv))
-                   (cn (s32vector-length c)) (kn (u32vector-length l)))
-              (do ((i 0 (fx+ i 1))) ((fx= i cn))
-                (s32vector-set! flat (fx+ toff i) (s32vector-ref c i)))
-              (do ((j 0 (fx+ j 1))) ((fx= j kn))
-                (u32vector-set! lens (fx+ koff j) (u32vector-ref l j))
-                (vector-set! pvec (fx+ koff j) meta))
-              (copy-chunks (cdr cs) (cdr ls) (cdr pv) (fx+ toff cn) (fx+ koff kn))))))
-      (let ((eng (car ps)))
-        (let-values (((cf cl nk) (.call eng propose scope q-tokens context)))
-          (loop (cdr ps)
-                (cons cf chunks)
-                (cons cl lens-list)
-                (cons (.call eng profile-meta) provs)
-                (fx+ tot-toks (s32vector-length cf))
-                (fx+ tot-k nk)))))))
+(def (%merge-proposals proposers scope q-tokens context (parallel? : :boolean := #f))
+  (let* ((raw-list (%smp-ordered-map
+                     parallel?
+                     (lambda (eng)
+                       (let-values (((cf cl nk) (.call eng propose scope q-tokens context)))
+                         (list cf cl nk (.call eng profile-meta))))
+                     proposers))
+         (tot-toks (let loop ((rs raw-list) (acc 0))
+                     (if (null? rs) acc (loop (cdr rs) (fx+ acc (s32vector-length (caar rs)))))))
+         (tot-k    (let loop ((rs raw-list) (acc 0))
+                     (if (null? rs) acc (loop (cdr rs) (fx+ acc (caddar rs))))))
+         (flat     (make-s32vector tot-toks 0))
+         (lens     (make-u32vector tot-k 0))
+         (pvec     (make-vector tot-k #f)))
+    (let copy-chunks ((rs raw-list) (toff 0) (koff 0))
+      (if (null? rs)
+        (values flat lens tot-k pvec)
+        (let* ((entry (car rs))
+               (c (car entry)) (l (cadr entry)) (meta (cadddr entry))
+               (cn (s32vector-length c)) (kn (u32vector-length l)))
+          (do ((i 0 (fx+ i 1))) ((fx= i cn))
+            (s32vector-set! flat (fx+ toff i) (s32vector-ref c i)))
+          (do ((j 0 (fx+ j 1))) ((fx= j kn))
+            (u32vector-set! lens (fx+ koff j) (u32vector-ref l j))
+            (vector-set! pvec (fx+ koff j) meta))
+          (copy-chunks (cdr rs) (fx+ toff cn) (fx+ koff kn)))))))
 
 ;; Aggregate calibrated probabilities across 0..N Evaluator engines.
 (def (%evaluate-pool evaluators scope dom q-tokens cand-flat cand-lens num-cands)
@@ -192,17 +218,29 @@
             (f32vector-set! acc i (* (f32vector-ref acc i) inv)))))
       acc)))
 
-;; Run 0..N Verifier engines fail-closed; returns (values passed? notes-list).
-(def (%run-verifiers verifiers child ci probs prov)
-  (let loop ((vs verifiers) (notes '()))
-    (if (null? vs)
-      (values #t (reverse notes))
-      (let ((v (car vs)))
-        (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
-          (let ((entry (cons (.@ v engine-id) note)))
-            (if ok?
-              (loop (cdr vs) (cons entry notes))
-              (values #f (reverse (cons entry notes))))))))))
+;; Run 0..N Verifier engines fail-closed (optionally True-SMP parallel with deterministic order).
+(def (%run-verifiers verifiers child ci probs prov (parallel? : :boolean := #f))
+  (if (and parallel? (fx> (length verifiers) 1))
+    (let ((outcomes (%smp-ordered-map
+                      #t
+                      (lambda (v)
+                        (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
+                          (cons ok? (cons (.@ v engine-id) note))))
+                      verifiers)))
+      (let loop ((os outcomes) (all-ok? #t) (notes '()))
+        (if (null? os)
+          (values all-ok? (reverse notes))
+          (let ((o (car os)))
+            (loop (cdr os) (and all-ok? (car o)) (cons (cdr o) notes))))))
+    (let loop ((vs verifiers) (notes '()))
+      (if (null? vs)
+        (values #t (reverse notes))
+        (let ((v (car vs)))
+          (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
+            (let ((entry (cons (.@ v engine-id) note)))
+              (if ok?
+                (loop (cdr vs) (cons entry notes))
+                (values #f (reverse (cons entry notes)))))))))))
 
 ;; Compact candidate token pool to only surviving indices `surv-idxs`.
 (def (%compact-candidates (cand-flat : :s32vector) (cand-lens : :u32vector) (surv-idxs : :list))
@@ -266,6 +304,7 @@
   child-emmu-slot:     1
   max-ssm-slots:       2
   max-backtracks:      3
+  parallel-smp?:       #f
   park-cartridge-path: "/tmp/kont_engine_mesh_parent.emmu"
   engines-by-role:
     (lambda (target-role)
@@ -285,6 +324,7 @@
                (cpath      (.@ self park-cartridge-path))
                (max-ssm    (.@ self max-ssm-slots))
                (max-bt     (.@ self max-backtracks))
+               (par-smp?   (.@ self parallel-smp?))
                (retrievers (.call self engines-by-role 'retriever))
                (proposers  (.call self engines-by-role 'proposer))
                (pruners    (.call self engines-by-role 'pruner))
@@ -300,9 +340,9 @@
           (let* ((recalls (map (lambda (r) (.call r recall parent-scope dom q-tokens memory-spec))
                                retrievers))
                  (ctx `((recalls . ,recalls) (feedback . ()))))
-            ;; Stage 2: 1..N Heterogeneous Proposer engines merge into unified candidate wave.
+            ;; Stage 2: 1..N Heterogeneous Proposer engines merge into unified candidate wave (optional True-SMP).
             (let-values (((cand-flat cand-lens num-cands prov-vec)
-                          (%merge-proposals proposers parent-scope q-tokens ctx)))
+                          (%merge-proposals proposers parent-scope q-tokens ctx par-smp?)))
               ;; Stage 2.5: 0..N Symbolic Pruner engines eliminate illegal candidates pre-GPU (REQ-IDWR-13).
               (let-values (((surv-idxs elim-log) (%run-pruners pruners num-cands prov-vec ctx)))
                 (let* ((k-surv     (length surv-idxs))
@@ -380,7 +420,7 @@
                                 (idwr-emmu-scope-close! child)
                                 (when (file-exists? cpath) (delete-file cpath))
                                 (error "Child CoW delta publish failed" ci))
-                              (let-values (((passed? vnotes) (%run-verifiers verifiers child ci probs prov)))
+                              (let-values (((passed? vnotes) (%run-verifiers verifiers child ci probs prov par-smp?)))
                                 (if passed?
                                   (begin
                                     (when (file-exists? cpath) (delete-file cpath))

@@ -71,6 +71,7 @@
         idwr-memtree-leaf-admitted?
         idwr-backtrack-budget-admitted?
         idwr-symbolic-prune-admitted?
+        idwr-smp-amb-admitted?
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -605,3 +606,8 @@
                                     (n-elim : :fixnum) (n-tainted : :fixnum)
                                     (forced-ok : :fixnum) (gpu-skip : :fixnum)) => :boolean
   (fx= (c-kont-idwr-symbolic-prune-admitted k-raw k-surv n-elim n-tainted forced-ok gpu-skip) 1))
+
+(def (idwr-smp-amb-admitted? (n-workers : :fixnum) (ordered-merge : :fixnum)
+                             (amb-depth : :fixnum) (live-ssm : :fixnum)
+                             (max-ssm : :fixnum) (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-smp-amb-admitted n-workers ordered-merge amb-depth live-ssm max-ssm spine-ok) 1))

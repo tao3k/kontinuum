@@ -746,6 +746,29 @@ static inline int32_t kont_idwr_symbolic_prune_admitted(uint32_t k_raw,
 #endif
 }
 
+static inline int32_t kont_idwr_smp_amb_admitted(uint32_t n_workers,
+                                                 uint32_t ordered_merge,
+                                                 uint32_t amb_depth,
+                                                 uint32_t live_ssm_slots,
+                                                 uint32_t max_ssm_budget,
+                                                 uint32_t cart_spine_verified) {
+    if (n_workers == 0u || n_workers > 64u) return 0;
+#ifdef MUTANT_IDWR_SMP_UNORDERED_PARALLEL_MERGE
+    (void)ordered_merge;
+#else
+    if (ordered_merge != 1u) return 0;
+#endif
+    if (amb_depth == 0u || amb_depth > 32u) return 0;
+#ifdef MUTANT_IDWR_AMB_EXCEED_O1_SSM_DEPTH
+    (void)live_ssm_slots; (void)max_ssm_budget;
+#else
+    if (max_ssm_budget == 0u || max_ssm_budget > 2u) return 0;
+    if (live_ssm_slots > max_ssm_budget) return 0;
+#endif
+    if (cart_spine_verified != 1u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
