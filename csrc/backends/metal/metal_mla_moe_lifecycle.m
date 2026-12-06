@@ -75,8 +75,9 @@ static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev, kont_metal_ctx_t *m
         nbytes      = (size_t)rows * cols * sizeof(float);
         buf = kont_metal_wrap_mmap_or_copy(dev, mc, f32_ptr, nbytes, buf_off_out);
     }
+    const void *src_ptr = (wt && wt->data && wt->byte_len > 0u) ? wt->data : (const void *)f32_ptr;
     if (buf && nbytes > 0u) {
-        const int is_zc = (mc && mc->mmap_weights_buf && buf == mc->mmap_weights_buf) ? 1 : 0;
+        const int is_zc = kont_metal_is_zero_copy_mmap_buf(mc, buf, src_ptr);
         if (is_zc) {
             if (zc_bytes_acc) *zc_bytes_acc += (uint64_t)nbytes;
         } else {

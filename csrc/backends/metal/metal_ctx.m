@@ -183,6 +183,11 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         }
         mc->tok_embed = nil; mc->rms_final = nil; mc->lm_head = nil; mc->dummy_bias = nil;
         mc->mmap_weights_buf = nil;
+        for (uint32_t w = 0u; w < mc->mmap_window_count && w < KONT_METAL_MMAP_MAX_WINDOWS; ++w) {
+            mc->mmap_windows[w] = nil;
+        }
+        mc->mmap_window_count  = 0u;
+        mc->mmap_window_stride = 0ULL;
         mc->slab_buf = nil;
         mc->ssm_slab_buf = nil;
         for (uint32_t i = 0; i < mc->mps_cache_len; ++i) mc->mps_cache[i].mm = nil;

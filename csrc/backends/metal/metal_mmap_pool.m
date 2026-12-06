@@ -25,27 +25,79 @@
 
 void kont_metal_mmap_weights_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
     if (!dev || !mc || !m || !m->mmap_base || m->mmap_size == 0u) return;
-    if (mc->mmap_weights_buf) return;
+    if (mc->mmap_weights_buf || mc->mmap_window_count > 0u) return;
     size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
     if (page_sz < 4096u) page_sz = 4096u;
     if ((((uintptr_t)m->mmap_base) & (page_sz - 1u)) != 0u) return;
     size_t aligned_sz = (m->mmap_size + page_sz - 1u) & ~(page_sz - 1u);
-    if (aligned_sz == 0u || aligned_sz > (size_t)[dev maxBufferLength]) return;
-    id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:m->mmap_base
-                                               length:aligned_sz
-                                              options:MTLResourceStorageModeShared
-                                          deallocator:nil];
-    if (buf) {
-        mc->mmap_weights_buf = buf;
-        mc->mmap_weights_len = aligned_sz;
+    if (aligned_sz == 0u) return;
+    const uint64_t max_buf_len = (uint64_t)[dev maxBufferLength];
+    if ((uint64_t)aligned_sz <= max_buf_len) {
+        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:m->mmap_base
+                                                   length:aligned_sz
+                                                  options:MTLResourceStorageModeShared
+                                              deallocator:nil];
+        if (buf) {
+            mc->mmap_weights_buf = buf;
+            mc->mmap_weights_len = aligned_sz;
+            return;
+        }
     }
+    /* REQ-EMMU-21: Windowed Multi-Buffer Zero-Copy Pool for checkpoints exceeding
+     * `[dev maxBufferLength]` (e.g. 19.11 GiB Qwen4 shard 1 / 29.84 GiB total on
+     * 32 GiB Apple Silicon where `maxBufferLength = 18.72 GiB`). */
+    const uint64_t stride = kont_metal_window_stride(max_buf_len, (uint64_t)page_sz);
+    const uint32_t n_win  = kont_metal_window_count((uint64_t)aligned_sz, stride);
+    if (stride == 0ULL || n_win == 0u || n_win > KONT_METAL_MMAP_MAX_WINDOWS) return;
+    for (uint32_t w = 0u; w < n_win; ++w) {
+        const uint64_t w_off = (uint64_t)w * stride;
+        const uint64_t rem   = (uint64_t)aligned_sz - w_off;
+        const uint64_t w_len = (rem < stride) ? rem : stride;
+        void *w_ptr = (void *)((uint8_t *)m->mmap_base + w_off);
+        id<MTLBuffer> wbuf = [dev newBufferWithBytesNoCopy:w_ptr
+                                                    length:(NSUInteger)w_len
+                                                   options:MTLResourceStorageModeShared
+                                               deallocator:nil];
+        if (!wbuf) {
+            for (uint32_t j = 0u; j < w; ++j) mc->mmap_windows[j] = nil;
+            mc->mmap_window_count  = 0u;
+            mc->mmap_window_stride = 0ULL;
+            return;
+        }
+        mc->mmap_windows[w] = wbuf;
+    }
+    mc->mmap_window_count  = n_win;
+    mc->mmap_window_stride = stride;
+    mc->mmap_weights_len   = aligned_sz;
+}
+
+int kont_metal_is_zero_copy_mmap_buf(const kont_metal_ctx_t *mc,
+                                     id<MTLBuffer> buf,
+                                     const void *src_ptr) {
+    if (!buf) return 0;
+    if (mc) {
+        if (mc->mmap_weights_buf && buf == mc->mmap_weights_buf) return 1;
+        for (uint32_t w = 0u; w < mc->mmap_window_count && w < KONT_METAL_MMAP_MAX_WINDOWS; ++w) {
+            if (mc->mmap_windows[w] && buf == mc->mmap_windows[w]) return 1;
+        }
+    }
+    if (src_ptr && buf.contents) {
+        const uintptr_t b_lo = (uintptr_t)buf.contents;
+        const uintptr_t p    = (uintptr_t)src_ptr;
+        if (p >= b_lo && (p - b_lo) < (uintptr_t)buf.length) return 1;
+    }
+    return 0;
 }
 
 id<MTLBuffer> kont_metal_wrap_mmap_or_copy(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                            const void *ptr, size_t nbytes, uint64_t *off_out) {
     if (off_out) *off_out = 0ULL;
     if (!dev || !ptr || nbytes == 0u) return nil;
-    if (mc && mc->mmap_weights_buf && mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u) {
+    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
+    if (page_sz < 4096u) page_sz = 4096u;
+    const uint64_t max_buf_len = (uint64_t)[dev maxBufferLength];
+
+    if (mc && mc->model && mc->model->mmap_base && mc->model->mmap_size > 0u) {
         uintptr_t base = (uintptr_t)mc->model->mmap_base;
         uintptr_t p    = (uintptr_t)ptr;
         if (p >= base) {
@@ -53,19 +105,50 @@ id<MTLBuffer> kont_metal_wrap_mmap_or_copy(id<MTLDevice> dev, kont_metal_ctx_t *
             if (off <= mc->model->mmap_size &&
                 nbytes <= mc->model->mmap_size - off &&
                 (off & 3u) == 0u) {
-                if (off_out) *off_out = (uint64_t)off;
-                return mc->mmap_weights_buf;
+                if (mc->mmap_weights_buf) {
+                    if (off_out) *off_out = (uint64_t)off;
+                    return mc->mmap_weights_buf;
+                }
+                if (mc->mmap_window_count > 0u && mc->mmap_window_stride > 0ULL) {
+                    uint32_t widx = 0u;
+                    uint64_t rel  = 0ULL;
+                    uint32_t res = kont_metal_window_resolve(
+                        (uint64_t)off, (uint64_t)nbytes, (uint64_t)mc->model->mmap_size,
+                        mc->mmap_window_stride, mc->mmap_window_count, &widx, &rel);
+                    if (res == KONT_METAL_WIN_HIT && widx < mc->mmap_window_count &&
+                        mc->mmap_windows[widx]) {
+                        if (off_out) *off_out = rel;
+                        return mc->mmap_windows[widx];
+                    }
+                }
+                /* Window-straddling or unaligned mmap tensor: downward OS-page rounding
+                 * still achieves 100% zero-copy `newBufferWithBytesNoCopy`! */
+                uint64_t plo = 0ULL, plen = 0ULL, sub_off = 0ULL;
+                if (kont_metal_subpage_nocopy_bounds((uint64_t)p, (uint64_t)nbytes,
+                                                     (uint64_t)page_sz, max_buf_len,
+                                                     &plo, &plen, &sub_off) &&
+                    plo >= (uint64_t)base) {
+                    id<MTLBuffer> sbuf = [dev newBufferWithBytesNoCopy:(void *)(uintptr_t)plo
+                                                                length:(NSUInteger)plen
+                                                               options:MTLResourceStorageModeShared
+                                                           deallocator:nil];
+                    if (sbuf) {
+                        if (off_out) *off_out = sub_off;
+                        return sbuf;
+                    }
+                }
             }
         }
     }
-    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
-    if (page_sz >= 4096u && (((uintptr_t)ptr) & (page_sz - 1u)) == 0u) {
+    if ((((uintptr_t)ptr) & (page_sz - 1u)) == 0u) {
         size_t aligned_len = (nbytes + page_sz - 1u) & ~(page_sz - 1u);
-        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)ptr
-                                                   length:aligned_len
-                                                  options:MTLResourceStorageModeShared
-                                              deallocator:nil];
-        if (buf) return buf;
+        if ((uint64_t)aligned_len <= max_buf_len) {
+            id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)ptr
+                                                       length:aligned_len
+                                                      options:MTLResourceStorageModeShared
+                                                  deallocator:nil];
+            if (buf) return buf;
+        }
     }
     return [dev newBufferWithBytes:ptr length:nbytes options:MTLResourceStorageModeShared];
 }

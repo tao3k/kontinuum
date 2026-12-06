@@ -286,6 +286,9 @@ int32_t       kont_metal_verify_q2t_0ulp(void);
 void          kont_metal_mmap_weights_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 id<MTLBuffer> kont_metal_wrap_mmap_or_copy(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                            const void *ptr, size_t nbytes, uint64_t *off_out);
+int           kont_metal_is_zero_copy_mmap_buf(const kont_metal_ctx_t *mc,
+                                               id<MTLBuffer> buf,
+                                               const void *src_ptr);
 int           kont_metal_ssm_pool_bind(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 int           kont_metal_ssm_pool_sync(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                        const int32_t *ssm_slots, uint32_t B);

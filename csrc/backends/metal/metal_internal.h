@@ -17,6 +17,7 @@
 #import <os/lock.h>
 #include <stdatomic.h>
 
+#include "kont_metal_mmap_window.h"
 #include "kont_internal.h"
 #include "kont_dtype_matrix_gen.h"
 #include "kont_model_spec.h"
@@ -469,6 +470,9 @@ typedef struct kont_metal_ctx {
 
     id<MTLBuffer>       mmap_weights_buf;
     size_t              mmap_weights_len;
+    id<MTLBuffer>       mmap_windows[KONT_METAL_MMAP_MAX_WINDOWS];
+    uint32_t            mmap_window_count;
+    uint64_t            mmap_window_stride;
     id<MTLBuffer>       tok_embed;
     id<MTLBuffer>       rms_final;
     id<MTLBuffer>       lm_head;
