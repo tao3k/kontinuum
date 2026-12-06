@@ -20,10 +20,12 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/policy-spec-tree-bridge
+        :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
         :tao3k/kontinuum/server/delta-strata-http-framing
         :tao3k/kontinuum/server/delta-strata-rest
         :tao3k/kontinuum/server/delta-strata-sse-bridge
         :tao3k/kontinuum/server/delta-strata-dag-sealing
         :tao3k/kontinuum/server/delta-strata-timeline-binding
-        :tao3k/kontinuum/server/delta-strata-dag-effects)
+        :tao3k/kontinuum/server/delta-strata-dag-effects
+        :tao3k/kontinuum/server/delta-strata-proof-audit)
 (export)

@@ -29,6 +29,10 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
         :tao3k/kontinuum/runtime/residency-guard/objects
+        (only-in :tao3k/kontinuum/csrc/ffi-arena
+                 c-kont-hw-ram-mb
+                 c-kont-hw-available-ram-bytes
+                 c-kont-hw-vm-pressure-level)
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/oopp-effect-handlers
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
@@ -36,9 +40,12 @@
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
         os-avail-pct->emmu-pressure
+        hw-memory-sample->emmu-pressure
+        sample-live-host-os-vm-pressure
         make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
         make-os-vm-pressure-kv-tier-handler
+        make-live-host-vm-pressure-kv-tier-handler
         make-fixed-kv-backend-handler
         make-hysteresis-block-migration-handler
         compute-cached-rmsnorm-f32
@@ -164,6 +171,68 @@
                  (avail-pct (if (procedure? avail-pct-src) (avail-pct-src) avail-pct-src))
                  (pressure  (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct)))
             (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
+
+;; Conservative join of live OS available-RAM percentage (`host_statistics64` / `/proc/meminfo`)
+;; and kernel VM pressure level (`sysctl kern.memorystatus_vm_pressure_level` -> `0..2`).
+;;   - Fails CLOSED to pressure `3` (`'extreme`) when `total-mb <= 0` or `avail-bytes < 0`.
+;;   - `avail-pct = clamp(floor(avail-bytes * 100 / (total-mb * 1048576)), 0, 100)`.
+;;   - Returns `max(os-avail-pct->emmu-pressure(avail-pct), clamp(kernel-vm-lvl, 0, 3))` so
+;;     neither reclaimable page lag nor kernel-pressure hysteresis can underestimate pressure.
+(def (hw-memory-sample->emmu-pressure (total-mb : :integer)
+                                      (avail-bytes : :integer)
+                                      (kernel-vm-lvl : :integer)
+                                      extreme-pct: (ext-pct 8)) => :fixnum
+  (let* ((tot-bytes (* total-mb 1048576))
+         (avail-pct (cond
+                     ((or (<= total-mb 0) (< avail-bytes 0)) 0)
+                     (else (min 100 (quotient (* avail-bytes 100) tot-bytes)))))
+         (pct-p     (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct))
+         (kern-p    (max 0 (min 3 kernel-vm-lvl))))
+    (fxmax pct-p kern-p)))
+
+(def (%emmu-pressure-label (p : :fixnum)) => :symbol
+  (cond ((fx<= p 0) 'nominal)
+        ((fx= p 1)  'warn)
+        ((fx= p 2)  'critical)
+        (else       'extreme)))
+
+;; Zero-C live host hardware OS memory & VM pressure probe using existing `csrc/ffi-arena`
+;; bindings (`kont_hw_ram_mb`, `kont_hw_available_ram_bytes`, `kont_hw_vm_pressure_level`).
+(def (sample-live-host-os-vm-pressure extreme-pct: (ext-pct 8))
+  (let* ((tot-mb    (c-kont-hw-ram-mb))
+         (avail-b   (c-kont-hw-available-ram-bytes))
+         (kern-lvl  (c-kont-hw-vm-pressure-level))
+         (tot-b     (* tot-mb 1048576))
+         (avail-pct (if (or (<= tot-mb 0) (< avail-b 0))
+                      0
+                      (min 100 (quotient (* avail-b 100) tot-b))))
+         (pct-p     (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct))
+         (emmu-p    (hw-memory-sample->emmu-pressure tot-mb avail-b kern-lvl
+                                                     extreme-pct: ext-pct)))
+    (hash ("total_ram_mb"    tot-mb)
+          ("avail_ram_bytes" avail-b)
+          ("avail_pct"       avail-pct)
+          ("kernel_vm_level" kern-lvl)
+          ("pct_pressure"    pct-p)
+          ("emmu_pressure"   emmu-p)
+          ("pressure_label"  (%emmu-pressure-label emmu-p)))))
+
+;; Live hardware-backed algebraic effect handler for `'emmu/select-kv-tier`.
+;; Reads real OS VM telemetry on each wave via `sample-live-host-os-vm-pressure` and
+;; optionally reports the telemetry hash to `sample-hook:` (`(lambda (sample-ht) ...)`).
+(def (make-live-host-vm-pressure-kv-tier-handler
+       extreme-pct: (ext-pct 8)
+       recovery-delta-ids-fp16: (rec-fp16 '())
+       recovery-delta-ids-int8: (rec-int8 '())
+       recovery-delta-ids-mixed-q4: (rec-mq4 '())
+       sample-hook: (hook #f))
+  (cons +emmu-effect-select-kv-tier+
+        (lambda (payload ek)
+          (let* ((avail  (list-ref payload 1))
+                 (sample (sample-live-host-os-vm-pressure extreme-pct: ext-pct))
+                 (p      (hash-get sample "emmu_pressure")))
+            (when (procedure? hook) (hook sample))
+            (resume-effect-k! ek (%pick-emmu-kv-tier p avail rec-fp16 rec-int8 rec-mq4))))))
 
 (def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
   (cons +emmu-effect-select-kv-tier+
