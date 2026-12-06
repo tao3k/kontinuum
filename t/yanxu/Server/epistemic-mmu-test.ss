@@ -27,7 +27,8 @@
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-agent-protocol)
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-agent-protocol
+        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-expert-vm)
 
 (export epistemic-mmu-test)
 
@@ -661,4 +662,59 @@
               (emmu-coordinator-close! cq4)
               (emmu-coordinator-close! cg4)
               (when (file-exists? q4-path) (delete-file q4-path))
-              (when (file-exists? g4-path) (delete-file g4-path))))))))))
+              (when (file-exists? g4-path) (delete-file g4-path))))))
+
+    (test-case "REQ-EMMU-17/18: 32GiB Zero-Copy mmap Expert VM Governor & POO Residency Policy"
+      ;; 1. Hardware-adaptive POO residency plan for Qwen4-35B & Gemma-4-26B (zero hardcoded RAM)
+      (let* ((host-ram (emmu-host-phys-mem-bytes))
+             (os-page  (emmu-os-page-bytes))
+             (plan-q4  (emmu-plan-host-residency Qwen4MoeModelProfile. host-ram))
+             (plan-g4  (emmu-plan-host-residency Gemma4Moe26BModelProfile. host-ram))
+             (custom-p (.o (:: @ EmmuMemoryResidencyPolicy.) hot-expert-ratio-pct: 20))
+             (plan-q4c (emmu-plan-host-residency Qwen4MoeModelProfile. host-ram custom-p)))
+        (check (> host-ram 0) => #t)
+        (check (>= os-page 4096) => #t)
+        (check (emmu-residency-plan-fits-in-host-ram? plan-q4) => #t)
+        (check (emmu-residency-plan-fits-in-host-ram? plan-g4) => #t)
+        ;; Qwen4-35B + Gemma-4-26B co-residency fits inside safe host RAM budget!
+        (check (<= (+ (emmu-residency-plan-est-total-rss-bytes plan-q4)
+                      (emmu-residency-plan-est-total-rss-bytes plan-g4))
+                   (emmu-residency-plan-safe-host-budget-bytes plan-q4)) => #t)
+        ;; 2-line POO child override scales hot expert budget cleanly
+        (check (> (emmu-residency-plan-hot-experts-per-layer plan-q4c)
+                  (emmu-residency-plan-hot-experts-per-layer plan-q4)) => #t))
+      ;; 2. Live mmap + Plane-B moe_routing_sketch prefetch + QSBR MADV_DONTNEED + mincore()
+      (let* ((spath  "/tmp/kont-emmu-vm-test.bin")
+             (slab-b (* 64 1024))
+             (arena  (emmu-arena-create 16))
+             (vm     (emmu-vm-create 16 (* 2 slab-b)))) ; strict budget: max 2 resident experts
+        (call-with-output-file spath
+          (lambda (p) (write-u8vector (make-u8vector (* 8 slab-b) #x3C) p)))
+        (try
+          (let* ((sh  (emmu-vm-attach-shard! vm spath))
+                 (s0  (emmu-vm-register-slot! vm sh 0 slab-b 0 0 #t))         ; pinned backbone
+                 (e1  (emmu-vm-register-slot! vm sh slab-b slab-b 0 1 #f))
+                 (e2  (emmu-vm-register-slot! vm sh (* 2 slab-b) slab-b 0 2 #f))
+                 (e3  (emmu-vm-register-slot! vm sh (* 3 slab-b) slab-b 0 3 #f)))
+            ;; Record Plane-B moe_routing_sketch hits for experts 1 and 2, then prefetch by sketch!
+            (check (emmu-vm-record-routing-hit! arena 0 1) => #t)
+            (check (emmu-vm-record-routing-hit! arena 0 2) => #t)
+            (check (emmu-vm-prefetch-by-sketch! vm arena 0 0 10 10) => 2)
+            ;; Fault in e1 & e2, then admit e3 under strict 2-slot budget -> must evict 1 cold expert!
+            (check (emmu-vm-admit-slot! vm e1 10 10 #t) => #t)
+            (check (emmu-vm-admit-slot! vm e2 10 10 #t) => #t)
+            (check (emmu-vm-admit-slot! vm e3 10 10 #t) => #t)
+            (let ((st (emmu-vm-get-stats vm)))
+              (check (<= (emmu-vm-stats-resident-expert-bytes st) (* 2 slab-b)) => #t)
+              (check (>= (emmu-vm-stats-evictions st) 1) => #t)
+              (check (= (emmu-vm-stats-pinned-backbone-bytes st) slab-b) => #t))
+            ;; Explicit QSBR cold reclaim NEVER touches pinned backbone slot s0!
+            (check (> (emmu-vm-reclaim-cold! vm (* 4 slab-b) 20 20) 0) => #t)
+            (let ((st2 (emmu-vm-get-stats vm)))
+              (check (emmu-vm-stats-resident-expert-bytes st2) => 0)
+              (check (= (emmu-vm-stats-pinned-backbone-bytes st2) slab-b) => #t)
+              (check (>= (emmu-vm-slot-mincore-bytes vm s0) 0) => #t)))
+          (finally
+            (emmu-vm-close! vm)
+            (emmu-arena-close! arena)
+            (when (file-exists? spath) (delete-file spath))))))))))
