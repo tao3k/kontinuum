@@ -649,6 +649,7 @@ typedef struct {
     uint32_t        ext_spine_bit_count;
     uint32_t        ring_banks;
     uint32_t        enable_decoupled_shared_dag;
+    uint32_t        enable_parallel_coalesce_zerospill;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,

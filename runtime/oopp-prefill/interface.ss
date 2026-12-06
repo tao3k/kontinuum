@@ -10,7 +10,8 @@
         (prefix-in "objects.ss" impl.)
         (prefix-in "megawave-pyramid.ss" mwp.)
         (prefix-in "tiered-vpt-ring.ss" tvr.)
-        (prefix-in "vpt-migration-dag.ss" vmd.))
+        (prefix-in "vpt-migration-dag.ss" vmd.)
+        (prefix-in "parallel-coalesce-zerospill.ss" pcz.))
 
 (export OoppPrefill)
 
@@ -44,6 +45,7 @@
           plan-megawave-pyramid-schedule: mwp.plan-megawave-pyramid-schedule
           plan-tiered-vpt-ring-execution: tvr.plan-tiered-vpt-ring-execution
           plan-vpt-migration-dag: vmd.plan-vpt-migration-dag
+          plan-parallel-coalesce-zerospill: pcz.plan-parallel-coalesce-zerospill
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -64,6 +66,9 @@
                           megawave-disjoint-ring: tvr.MegawaveDisjointRingPolicy.
                           autonomous-cold-migration: vmd.AutonomousColdMigrationPolicy.
                           decoupled-shared-dag: vmd.DecoupledSharedDagPolicy.
+                          parallel-coalescer: pcz.ParallelCoalescerPolicy.
+                          zerospill-paired-tile: pcz.ZeroSpillPairedTilePolicy.
+                          context-ceiling-governor: pcz.ContextCeilingGovernorPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

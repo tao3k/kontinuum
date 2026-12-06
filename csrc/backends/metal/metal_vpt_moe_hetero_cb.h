@@ -23,6 +23,7 @@
 #include "kont_emmu_megawave_pyramid_radix.h"
 #include "kont_emmu_tiered_vpt_ring.h"
 #include "kont_emmu_vpt_migration_dag.h"
+#include "kont_emmu_parallel_coalesce_zerospill.h"
 
 typedef struct {
     uint32_t prev_tokens; uint32_t next_tokens; uint32_t hidden_dim;
@@ -97,6 +98,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
     uint32_t use_serpentine_slc = 0u;
     uint32_t use_ws_shuf = 0u;
     uint32_t use_decoupled_dag = 0u;
+    uint32_t use_par_zs = 0u;
     if (megawave_cfg != NULL) {
         eff_group_cap = (megawave_cfg->group_cap == KONT_MEGAWAVE_BUCKET_CAP_MULTITILE)
                         ? KONT_MEGAWAVE_BUCKET_CAP_MULTITILE : KONT_MEGAWAVE_BUCKET_CAP_STANDARD;
@@ -104,6 +106,8 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         use_serpentine_slc = (megawave_cfg->enable_serpentine_slc != 0u) ? 1u : 0u;
         use_ws_shuf = (megawave_cfg->enable_ws_shuf != 0u) ? 1u : 0u;
         use_decoupled_dag = (megawave_cfg->enable_decoupled_shared_dag != 0u) ? 1u : 0u;
+        use_par_zs = (megawave_cfg->enable_parallel_coalesce_zerospill != 0u &&
+                      kont_zerospill_paired_eligible(hidden_dim, sparse_ffn_dim, batch_tokens)) ? 1u : 0u;
         uint64_t tot_b = 0ULL, avail_b = 0ULL;
         uint32_t plvl = kont_apple_query_os_pressure_level(&tot_b, &avail_b);
         uint32_t live_avail_mib = (uint32_t)(avail_b >> 20u);
@@ -117,6 +121,10 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         };
         if (!kont_megawave_amortize_plan_ok(&mwp, live_avail_mib, min_head_mib, plvl)) return -4;
         if (hidden_dim < 256u || (hidden_dim & 31u) != 0u || sparse_ffn_dim < 256u || (sparse_ffn_dim & 31u) != 0u) return -1;
+        if (use_par_zs != 0u) {
+            eff_group_cap = KONT_ZEROSPILL_TILE_CAP_STANDARD;
+            n_buckets = 5u;
+        }
     } else {
         if (!kont_superwave_plan_ok(batch_tokens, st.n_experts, top_k, hidden_dim, sparse_ffn_dim, KONT_APPLE_VPT_WS128_M)) return -1;
     }
@@ -224,6 +232,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             ctx->buf_slc_zero_mask = [ctx->device newBufferWithLength:(16u * sizeof(uint32_t)) options:MTLResourceStorageModeShared];
             memset(ctx->buf_slc_zero_mask.contents, 0, 16u * sizeof(uint32_t));
         }
+        if (use_par_zs != 0u) kont_vpt_ensure_par_coalesce_scratch(ctx->device, sb);
         if (!sb->buf_oopp_exfold || sb->oopp_exfold_cap < need_exfold) { sb->buf_oopp_exfold = [ctx->device newBufferWithLength:need_exfold options:MTLResourceStorageModeShared]; sb->oopp_exfold_cap = need_exfold; }
         if (!sb->buf_ffn_layers) { sb->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
         memcpy(sb->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
@@ -269,14 +278,14 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         id<MTLComputePipelineState> pso_gu[7] = {
             ctx->pso_gemv_fp16_gu_m4[gu_slot], ctx->pso_amx_fp16_k64_gu_m8[gu_slot],
             ctx->pso_ws16_2bar_gu_h[gu_slot], ctx->pso_ws32_2bar_gu_h[gu_slot],
-            ctx->pso_ws64_2bar_gu_h[gu_slot],
+            (use_par_zs != 0u) ? ctx->pso_zerospill_paired_gu_h[gu_slot] : ctx->pso_ws64_2bar_gu_h[gu_slot],
             (use_ws_shuf != 0u && ctx->pso_ws_shuf_gu_h[gu_slot] != nil) ? ctx->pso_ws_shuf_gu_h[gu_slot] : ctx->pso_ws128_2bar_gu_h[gu_slot],
             ctx->pso_ws256_2bar_gu_h[gu_slot]
         };
         id<MTLComputePipelineState> pso_dn[7] = {
             ctx->pso_gemv_fp16_dn_m4[dn_slot], ctx->pso_amx_fp16_k64_dn_m8[dn_slot],
             ctx->pso_ws16_2bar_dn[dn_slot], ctx->pso_ws32_2bar_dn[dn_slot],
-            ctx->pso_ws64_2bar_dn[dn_slot],
+            (use_par_zs != 0u) ? ctx->pso_zerospill_paired_dn[dn_slot] : ctx->pso_ws64_2bar_dn[dn_slot],
             (use_ws_shuf != 0u && ctx->pso_ws_shuf_dn[dn_slot] != nil) ? ctx->pso_ws_shuf_dn[dn_slot] : ctx->pso_ws128_2bar_dn[dn_slot],
             ctx->pso_ws256_2bar_dn[dn_slot]
         };
@@ -334,14 +343,15 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 stage1_fused_by_prev = 0;
             }
 
-            uint32_t max_bkt = kont_megawave_adaptive_bucket_index(cur_B, eff_group_cap);
+            uint32_t max_bkt = (use_par_zs != 0u) ? 4u : kont_megawave_adaptive_bucket_index(cur_B, eff_group_cap);
             size_t pair_stride = (pairs_max > KONT_VPT_MAX_WAVE_PAIRS) ? (size_t)pairs_max : (size_t)KONT_VPT_MAX_WAVE_PAIRS;
             NSUInteger pair_off = (NSUInteger)li * pair_stride * sizeof(uint32_t);
             NSUInteger ids_off  = (NSUInteger)li * (NSUInteger)pairs_max * sizeof(uint32_t);
             NSUInteger wts_off  = (NSUInteger)li * (NSUInteger)pairs_max * sizeof(float);
             kont_vpt_full_ffn_params_t fp = { cur_B, top_k, hidden_dim, shared_ffn_dim, act_kind, shared_dtype_code, li, (add_residual != 0u) ? 1u : 0u };
             kont_vpt_router_params_t rp = { cur_B, st.n_experts, top_k, hidden_dim };
-            int use_sh_mt    = kont_shared_expert_multitile_ok(cur_B, shared_ffn_dim, hidden_dim);
+            int use_sh_zsp   = (use_par_zs != 0u && shared_ffn_dim > 0u && kont_zerospill_paired_eligible(hidden_dim, shared_ffn_dim, cur_B)) ? 1 : 0;
+            int use_sh_mt    = (!use_sh_zsp && kont_shared_expert_multitile_ok(cur_B, shared_ffn_dim, hidden_dim)) ? 1 : 0;
             int use_sh_ws128 = (!use_sh_mt && cur_B >= 25u && (shared_ffn_dim & 31u) == 0u) ? 1 : 0;
             int use_sh_amx   = (!use_sh_mt && !use_sh_ws128 && cur_B > 4u && (shared_ffn_dim & 63u) == 0u) ? 1 : 0;
 
@@ -377,7 +387,9 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc dispatchThreadgroups:MTLSizeMake((st.n_experts + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             }
             if (shared_ffn_dim > 0u && !use_decoupled_dag) {
-                if (use_sh_mt) {
+                if (use_sh_zsp) {
+                    kont_vpt_encode_shared_zerospill_gu(ctx, enc, sb, &fp, sizeof(fp), cur_B, shared_ffn_dim);
+                } else if (use_sh_mt) {
                     [enc setComputePipelineState:ctx->pso_sh_gu_multitile];
                     [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                     [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
@@ -414,17 +426,24 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                     {0}, {0}
                 };
                 for (uint32_t b = 0u; b < 7u; ++b) { ecp.tg_x_gu[b] = tg_x_gu[b]; ecp.tg_x_dn[b] = tg_x_dn[b]; }
-                [enc setComputePipelineState:ctx->pso_router_epistemic_coalesce];
-                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
-                [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
-                [enc setBuffer:epist_cur offset:0 atIndex:4];
-                [enc setBuffer:bids_all offset:ids_off atIndex:5]; [enc setBuffer:bwts_all offset:wts_off atIndex:6];
-                [enc setBuffer:sb->buf_bucket6_groups offset:l_goff atIndex:7];
-                [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:8]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:9];
-                [enc setBuffer:sb->buf_bucket6_indirect offset:l_ioff atIndex:10]; [enc setBuffer:sb->buf_bucket6_params offset:l_poff atIndex:11];
-                [enc setBytes:&ecp length:sizeof(ecp) atIndex:12];
-                [enc setBuffer:slc_mask_buf offset:slc_mask_off atIndex:13];
-                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                if (use_par_zs != 0u) {
+                    kont_vpt_encode_par_coalesce_3phase(
+                        ctx, enc, sb, active_exfold_buf, exfold_off, orig_cur, epist_cur,
+                        bids_all, ids_off, bwts_all, wts_off, l_goff, pair_off, l_ioff, l_poff,
+                        slc_mask_buf, slc_mask_off, &ecp, sizeof(ecp), cur_B, top_k);
+                } else {
+                    [enc setComputePipelineState:ctx->pso_router_epistemic_coalesce];
+                    [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
+                    [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
+                    [enc setBuffer:epist_cur offset:0 atIndex:4];
+                    [enc setBuffer:bids_all offset:ids_off atIndex:5]; [enc setBuffer:bwts_all offset:wts_off atIndex:6];
+                    [enc setBuffer:sb->buf_bucket6_groups offset:l_goff atIndex:7];
+                    [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:8]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:9];
+                    [enc setBuffer:sb->buf_bucket6_indirect offset:l_ioff atIndex:10]; [enc setBuffer:sb->buf_bucket6_params offset:l_poff atIndex:11];
+                    [enc setBytes:&ecp length:sizeof(ecp) atIndex:12];
+                    [enc setBuffer:slc_mask_buf offset:slc_mask_off atIndex:13];
+                    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                }
             } else {
                 kont_vpt_fused_b512_coalesce_params_t fbp = {
                     layer_start + li, st.n_experts, cur_B, top_k, k_min, mass_threshold_bps,
@@ -444,8 +463,10 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             }
             if (shared_ffn_dim > 0u) {
                 if (use_decoupled_dag) {
-                    /* REQ-EMMU-73 Decoupled DAG Stage 2: Coalescer (1 TG) || Shared GU (fills 18 idle cores!) */
-                    if (use_sh_mt) {
+                    /* REQ-EMMU-73/75 Decoupled DAG Stage 2: Coalescer || Shared GU */
+                    if (use_sh_zsp) {
+                        kont_vpt_encode_shared_zerospill_gu(ctx, enc, sb, &fp, sizeof(fp), cur_B, shared_ffn_dim);
+                    } else if (use_sh_mt) {
                         [enc setComputePipelineState:ctx->pso_sh_gu_multitile];
                         [enc setBuffer:sb->buf_ffn_xnorm_h offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                         [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
@@ -464,7 +485,9 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                     }
                 } else {
-                    if (use_sh_mt) {
+                    if (use_sh_zsp) {
+                        kont_vpt_encode_shared_zerospill_dn(ctx, enc, sb, &fp, sizeof(fp), cur_B, hidden_dim);
+                    } else if (use_sh_mt) {
                         [enc setComputePipelineState:ctx->pso_sh_dn_multitile];
                         [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                         [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];
@@ -497,8 +520,10 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc dispatchThreadgroupsWithIndirectBuffer:sb->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
             }
             if (shared_ffn_dim > 0u && use_decoupled_dag) {
-                /* REQ-EMMU-73 Decoupled DAG Stage 3: Sparse GU || Shared DN (100% hides Shared DN!) */
-                if (use_sh_mt) {
+                /* REQ-EMMU-73/75 Decoupled DAG Stage 3: Sparse GU || Shared DN */
+                if (use_sh_zsp) {
+                    kont_vpt_encode_shared_zerospill_dn(ctx, enc, sb, &fp, sizeof(fp), cur_B, hidden_dim);
+                } else if (use_sh_mt) {
                     [enc setComputePipelineState:ctx->pso_sh_dn_multitile];
                     [enc setBuffer:sb->buf_ffn_sh_mid offset:0 atIndex:0]; [enc setBuffer:sb->buf_ffn_layers offset:0 atIndex:1];
                     [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:2]; [enc setBytes:&fp length:sizeof(fp) atIndex:3];

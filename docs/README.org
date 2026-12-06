@@ -94,6 +94,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-megawave-pyramid-radix.org][SRS & Design — O(B) Linear-Time Half-Core Radix-Histogram Mega-Wave Pyramidal Compaction & Register-Hoisted Multi-Tile Execution (2.99x GPU / 1.50x over Flat Mega-Wave)]] (=KontinuumEmmuMegawavePyramidRadix=, =REQ-EMMU-68..69=)
 - [[file:designs/epistemic-mmu-tiered-vpt-ring.org][SRS & Design — Tiered Mixed-Precision VPT Strata (On-GPU Q4_K->Q2_EMMU Cold-Tail Requantizer) & Open N-Bank Disjoint Async Overlapped Mega-Wave Ring (4.05x GPU / -39.3% Model RAM)]] (=KontinuumEmmuTieredVptRing=, =REQ-EMMU-70..71=)
 - [[file:designs/epistemic-mmu-vpt-migration-dag.org][SRS & Design — Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap + Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG (4.5 ms Live Migration / 1.14x Q8_0 Speedup)]] (=KontinuumEmmuVptMigrationDag=, =REQ-EMMU-72..73=)
+- [[file:designs/epistemic-mmu-parallel-coalesce-zerospill.org][SRS & Design — All-Core Multi-TG Parallel Epistemic Coalescing, Zero-Spill Full-Occupancy Paired-Block Compute Tiles & Heterogeneous Zero-Penalty Context Ceiling Governor (1.23x-1.26x GPU / 187.8K tok/s / 4.63x vs 4x1024)]] (=KontinuumEmmuParallelCoalesceZeroSpill=, =REQ-EMMU-74..75=)
 
 ** Core RFCs (=docs/rfcs/=)
 

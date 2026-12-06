@@ -52,6 +52,11 @@ typedef struct {
     id<MTLBuffer> buf_oopp_orig_b;
     id<MTLBuffer> buf_oopp_kept_idx;
     id<MTLBuffer> buf_oopp_exfold;
+    id<MTLBuffer> buf_par_counts;
+    id<MTLBuffer> buf_par_prot_cnts;
+    id<MTLBuffer> buf_par_cursors;
+    id<MTLBuffer> buf_par_fold_dst;
+    id<MTLBuffer> buf_par_fold_scale;
     size_t        out_bk_cap;
     size_t        ffn_xnorm_cap;
     size_t        ffn_xnorm_h_cap;
@@ -119,6 +124,9 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
     id<MTLComputePipelineState>  pso_router_dynk_exfold_b512;
     id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
+    id<MTLComputePipelineState>  pso_par_coalesce_topk_hist;
+    id<MTLComputePipelineState>  pso_par_coalesce_exfold_emit;
+    id<MTLComputePipelineState>  pso_par_coalesce_scatter;
     id<MTLComputePipelineState>  pso_slc_hot_ema_update;
     id<MTLComputePipelineState>  pso_online_exfold_centroid;
     id<MTLComputePipelineState>  pso_requant_q4k_to_q2_emmu;
@@ -146,6 +154,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_sh_dn_ws128;
     id<MTLComputePipelineState>  pso_sh_gu_multitile;
     id<MTLComputePipelineState>  pso_sh_dn_multitile;
+    id<MTLComputePipelineState>  pso_sh_gu_zerospill_paired;
+    id<MTLComputePipelineState>  pso_sh_dn_zerospill_paired;
     id<MTLComputePipelineState>  pso_fused_ffn_reduce;
     id<MTLComputePipelineState>  pso_fused_reduce_next_rmsnorm_fp16;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
@@ -177,6 +187,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws_shuf_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws256_2bar_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_gu_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
     kont_vpt_async_scratch_bank_t async_banks[KONT_MEGAWAVE_RING_MAX_BANKS];
