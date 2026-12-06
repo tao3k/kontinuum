@@ -112,6 +112,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_topk_dynk_logits;
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
     id<MTLComputePipelineState>  pso_router_dynk_exfold_b512;
+    id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;

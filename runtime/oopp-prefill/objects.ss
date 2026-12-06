@@ -43,6 +43,9 @@
         OoppPyramidCurve.
         OoppExFoldGpuPolicy.
         OoppPriorityWaveQueue.
+        OoppEpistemicBypassPolicy.
+        select-epistemic-bypass-k
+        compute-adaptive-survival-bps
         OoppSuperwaveHeteroPolicy.
         ProtectedSpineMaskProto.
         make-protected-spine-mask
@@ -475,3 +478,56 @@
           router-tile-m: rtm
           router-tile-k: rtk
           group-cap: gcap))))
+
+;;; Epistemic Shared-Only Bypass (`K_eff = 0`, `OOPP-4`) & Entropy-Adaptive
+;;; Survival Controller (`OOPP-2`, `REQ-EMMU-62..63`):
+;;;   - Protected Spine / Sink / Local-Tail tokens are strictly immune (`k >= k-min-protected >= 1`).
+;;;   - Audit-0ULP (`bypass-tau-bps = 0`) globally disables bypass.
+;;;   - Division-free 8-octant monotone adaptive survival (`>= 1500 bps` hard floor).
+(.def OoppEpistemicBypassPolicy.
+  bypass-tau-bps: 2000
+  k-min-protected: 2
+  k-min-normal: 2
+  k-max: 8
+  min-survival-bps: 2500
+  max-survival-bps: 10000
+  hard-floor-bps: 1500
+  .surprisal-octant:
+    (lambda (surp-bps)
+      (+ (if (>= surp-bps  1250) 1 0)
+         (if (>= surp-bps  2500) 1 0)
+         (if (>= surp-bps  3750) 1 0)
+         (if (>= surp-bps  5000) 1 0)
+         (if (>= surp-bps  6250) 1 0)
+         (if (>= surp-bps  7500) 1 0)
+         (if (>= surp-bps  8750) 1 0)
+         (if (>= surp-bps 10000) 1 0)))
+  .select-k:
+    (lambda (policy is-protected? surprisal-bps)
+      (let* ((km (.@ policy k-max))
+             (bt (.@ policy bypass-tau-bps))
+             (ep (min (max 1 (.@ policy k-min-protected)) km))
+             (en (min (max 1 (.@ policy k-min-normal)) km)))
+        (cond
+         ((<= km 0) 0)
+         (is-protected? ep)
+         ((and (> bt 0) (<= bt 10000) (< surprisal-bps bt)) 0)
+         (else en))))
+  .adaptive-survival-bps:
+    (lambda (policy wave-surprisal-bps)
+      (let* ((hf (.@ policy hard-floor-bps))
+             (lo (min (max (.@ policy min-survival-bps) hf) 10000))
+             (hi (max lo (min (.@ policy max-survival-bps) 10000)))
+             (oct (.call OoppEpistemicBypassPolicy. .surprisal-octant wave-surprisal-bps)))
+        (+ lo (arithmetic-shift (* (- hi lo) oct) -3)))))
+
+(def (select-epistemic-bypass-k (is-protected? : :boolean)
+                                (surprisal-bps : :fixnum)
+                                (policy OoppEpistemicBypassPolicy.))
+  => :fixnum
+  (.call OoppEpistemicBypassPolicy. .select-k policy is-protected? surprisal-bps))
+
+(def (compute-adaptive-survival-bps (wave-surprisal-bps : :fixnum)
+                                    (policy OoppEpistemicBypassPolicy.))
+  => :fixnum
+  (.call OoppEpistemicBypassPolicy. .adaptive-survival-bps policy wave-surprisal-bps))

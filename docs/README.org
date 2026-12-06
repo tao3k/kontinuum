@@ -88,6 +88,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-fused-reduce-attn2.org][SRS & Design — Zero-Barrier Fused Reduce+Next-RMSNorm, Disjoint Stage-0 Overlap, M64 FP16-Input Router, ATTN-2 Intensional Predicate & Live OS VM Pressure Oracle]] (=KontinuumEmmuFusedReduceAttn2=, =REQ-EMMU-56..57=)
 - [[file:designs/epistemic-mmu-superwave-hetero.org][SRS & Design — Parameterized Super-Wave OOPP, Weight-Stationary Router & Heterogeneous CPU-P-Core + GPU-MoE Ping-Pong Engine (5,641 tok/s E2E)]] (=KontinuumEmmuSuperwaveHetero=, =REQ-EMMU-58..59=)
 - [[file:designs/epistemic-mmu-tdp-paced-pipeline.org][SRS & Design — Power-Proportional TDP E-Core Pacing, Multi-Session Live Available-RAM Guard, Zero-Bubble 2-Bank Async CB Pipeline & Semantic POO Kernel-Family Registry (5,681.7 tok/s at ~1.2 W CPU)]] (=KontinuumEmmuTdpPacedPipeline=, =REQ-EMMU-60..61=)
+- [[file:designs/epistemic-mmu-epistemic-bypass-exfold.org][SRS & Design — Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control (1.53x GPU / 1.12x Audit-0ULP)]] (=KontinuumEmmuEpistemicBypassExfold=, =REQ-EMMU-62..63=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -97,7 +98,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 107 ADRs (=adr-0002= through =adr-0108=, including deduplicated
+All 106 ADRs (=adr-0002= through =adr-0107=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

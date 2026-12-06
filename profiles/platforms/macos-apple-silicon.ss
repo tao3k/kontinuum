@@ -295,6 +295,7 @@
       (vpt-hetero-pcore-gpu-pingpong    hidden 32 32 1024 #t #t)
       (vpt-async-cb-overlapped-pipeline hidden 32 32 1024 #t #t)
       (vpt-tdp-ecore-paced-hetero       hidden 32 32 1024 #t #t)
+      (vpt-epistemic-bypass-coalesce    hidden 32 32 1024 #t #t)
       (vpt-gpu-coalesce-indirect        hidden  4  4 64 #t #t)
       (vpt-gpu-coalesce-bucketed        hidden  4  4 64 #t #t)
       (vpt-canonical-reduce             hidden  4  4  8 #t #t))))
@@ -353,6 +354,9 @@
       family-id: 'vpt-chunked-wy-gdn-recurrence tile-m: 32 tile-n: 32 tile-k: 32 max-batch: 32 sram-bytes: 12800)
     (specialize-kernel-family KernelFamilySpec.
       family-id: 'vpt-hetero-tdp-paced-pipeline tile-m: 128 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 12800
+      tdp-qos-tier: 'efficiency-background)
+    (specialize-kernel-family KernelFamilySpec.
+      family-id: 'vpt-router-epistemic-bypass-coalesce tile-m: 256 tile-n: 32 tile-k: 32 max-batch: 1024 sram-bytes: 12376
       tdp-qos-tier: 'efficiency-background)))
 
 (def +kernel-profile-apple8-vpt-amx+

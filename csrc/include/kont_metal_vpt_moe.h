@@ -571,6 +571,45 @@ int kont_metal_vpt_dispatch_oopp_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
 
 int kont_metal_vpt_await_cb(void *mtl_cb_opaque, double *out_gpu_ms);
 
+/* Semantic Epistemic Shared-Only Bypass (`K_eff = 0`) & Wave-Local Hot-Set
+ * ExFold-2 Cold-Tail Consolidation Descriptor (`REQ-EMMU-62..63`). */
+typedef struct {
+    uint32_t     bypass_tau_bps;
+    uint32_t     k_min_protected;
+    uint32_t     cold_tail_max;
+    uint32_t     min_hot_tokens;
+    const float *token_epistemic_scores;
+    uint32_t     score_count;
+} kont_metal_epistemic_bypass_desc_t;
+
+int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *ctx,
+                                                      void *mtl_command_queue_opaque,
+                                                      uint32_t layer_start,
+                                                      uint32_t layer_count,
+                                                      const kont_metal_oopp_pyramid_desc_t *oopp_desc,
+                                                      const kont_metal_epistemic_bypass_desc_t *bypass_desc,
+                                                      uint32_t batch_tokens,
+                                                      uint32_t top_k,
+                                                      uint32_t k_min,
+                                                      uint32_t mass_threshold_bps,
+                                                      uint32_t hidden_dim,
+                                                      uint32_t sparse_ffn_dim,
+                                                      uint32_t shared_ffn_dim,
+                                                      uint32_t shared_dtype_code,
+                                                      uint32_t act_kind,
+                                                      uint32_t add_residual,
+                                                      uint64_t strata_mask,
+                                                      uint32_t hint_gu_dtype,
+                                                      uint32_t hint_dn_dtype,
+                                                      const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                                      void *buf_x_ping_opaque,
+                                                      void *buf_y_pong_opaque,
+                                                      void *buf_ids_all_layers_opaque,
+                                                      void *buf_wts_all_layers_opaque,
+                                                      void *buf_mid_opaque,
+                                                      uint64_t gpu_dispatch_epoch,
+                                                      void **out_mtl_cb_opaque);
+
 #ifdef __cplusplus
 }
 #endif

@@ -43,6 +43,8 @@
         make-super32-attention-spec
         make-chunked-gdn-spec
         make-batched-gdn-spec
+        hot-tail-exfold-eligible?
+        compute-wave-epistemic-surprisal-bps
         plan-head-role-split
         evaluate-epistemic-epilogue
         intensional-token-visible?
@@ -427,3 +429,38 @@
   => :boolean
   (.call IntensionalPredicateAttention. .visible?
          q-dfs-in q-dfs-out q-dusa-mask k-dfs-in k-dfs-out k-dusa-mask))
+
+;;; Wave-Local Hot-Set ExFold-2 Eligibility & Wave Epistemic Surprisal Summary
+;;; (`REQ-EMMU-62..63`, strictly spine-immune and Audit-0ULP safe).
+(def (hot-tail-exfold-eligible? (src-expert : :fixnum)
+                                (dst-hot-expert : :fixnum)
+                                (n-experts : :fixnum)
+                                (src-count : :fixnum)
+                                (src-prot-count : :fixnum)
+                                (cold-tail-max : :fixnum)
+                                (dst-hot-count : :fixnum)
+                                (min-hot-tokens : :fixnum)
+                                (loss-bps : :fixnum)
+                                (tau-fold-bps : :fixnum)
+                                (fanin-used : :fixnum)
+                                (max-fanin : :fixnum))
+  => :boolean
+  (and (> n-experts 0)
+       (>= src-expert 0) (< src-expert n-experts)
+       (>= dst-hot-expert 0) (< dst-hot-expert n-experts)
+       (not (= src-expert dst-hot-expert))
+       (> tau-fold-bps 0) (<= tau-fold-bps 10000)
+       (< loss-bps tau-fold-bps)
+       (= src-prot-count 0)
+       (> cold-tail-max 0) (> src-count 0) (<= src-count cold-tail-max)
+       (> min-hot-tokens cold-tail-max) (>= dst-hot-count min-hot-tokens)
+       (> max-fanin 0) (<= max-fanin 8) (< fanin-used max-fanin)))
+
+(def (compute-wave-epistemic-surprisal-bps (token-scores-bps : :list))
+  => :fixnum
+  (if (null? token-scores-bps)
+    10000
+    (let lp ((xs token-scores-bps) (sum 0) (cnt 0))
+      (if (null? xs)
+        (min 10000 (max 0 (quotient sum cnt)))
+        (lp (cdr xs) (+ sum (min 10000 (max 0 (car xs)))) (+ cnt 1))))))

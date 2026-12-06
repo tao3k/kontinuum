@@ -28,6 +28,8 @@
           plan-head-role-split: impl.plan-head-role-split
           evaluate-epistemic-epilogue: impl.evaluate-epistemic-epilogue
           intensional-token-visible?: impl.intensional-token-visible?
+          hot-tail-exfold-eligible?: impl.hot-tail-exfold-eligible?
+          compute-wave-epistemic-surprisal-bps: impl.compute-wave-epistemic-surprisal-bps
           compute-spectral-replay-horizon: impl.compute-spectral-replay-horizon
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
