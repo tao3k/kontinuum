@@ -109,6 +109,7 @@
         spsc-dispatch-memo-graft-batch-ex!
         spsc-dispatch-prefix-hash-s32!
         spsc-dispatch-h21-compact-batch!
+        spsc-dispatch-sample-logits-f32!
         ensure-default-spsc-pool!
         shutdown-default-spsc-pool!
         m5b-alloc-page-buf!
@@ -637,6 +638,18 @@
                                         batch-size (fxmin max-w +smt-max-draft+) aw
                                         out-toks-u32 out-lens-u32 out-masks-u64)
         :fixnum)))
+
+(def (spsc-dispatch-sample-logits-f32! (p : spsc-worker-pool)
+                                       all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+                                       temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
+                                       seeds-u64 steps-u32 out-toks-s32
+                                       active-w: (aw : :fixnum := 0)) => :boolean
+  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) #f
+    (fx= (c-kont-spsc-dispatch-sample-f32 (%assert-open-spsc p)
+                                          all-logits-f32 n-reqs vocab-size
+                                          temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
+                                          seeds-u64 steps-u32 aw out-toks-s32)
+         1)))
 
 (def (spsc-pool-stats-ex (p : spsc-worker-pool)) => :list
   (let ((out (make-u64vector 6 0)))

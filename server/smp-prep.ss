@@ -34,6 +34,7 @@
         smp-spsc-hash-prefix-packed!
         smp-spsc-hash-prefix-batch!
         smp-spsc-h21-compact-batch!
+        smp-spsc-sample-logits-f32!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-u8-batch!
@@ -348,6 +349,23 @@
     idx model-digest quant-mode tails-4b-u32 forced-toks-u32 forced-lens-u32
     forced-stride batch-size max-w out-toks-u32 out-lens-u32 out-masks-u64
     active-w: aw))
+
+;; Lever M13: Zero-GC single-FFI wait-free 16KiB SPSC parallel NEON batch logits
+;; sampling (`0-ULP` bit-exact with `kont_sample_logits_ex` across w=1/4/8!).
+(def (smp-spsc-sample-logits-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+                                  temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
+                                  seeds-u64 steps-u32 out-toks-s32
+                                  active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) 0
+    (begin
+      (fx-counter-add! *smp-parallel-sample-waves* 1)
+      (if (spsc-dispatch-sample-logits-f32!
+            (ensure-default-spsc-pool! 8 4096)
+            all-logits-f32 n-reqs vocab-size
+            temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
+            seeds-u64 steps-u32 out-toks-s32 active-w: aw)
+        n-reqs
+        0))))
 
 ;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):
 ;; Encodes `R` independent prompt strings in `texts-vec` directly into caller-owned

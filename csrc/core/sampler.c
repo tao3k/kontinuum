@@ -8,11 +8,15 @@
 
 #include "kont_internal.h"
 #include "kont_sampler.h"
+#include "kont_hotpath_kernels.h"
 
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__) && !defined(__CPROVER__)
+#include <arm_neon.h>
+#endif
 
 typedef struct {
     double  val;
@@ -150,6 +154,68 @@ static inline void topk_insert(kont_cand_t *arr, uint32_t *cnt, uint32_t cap,
     arr[pos].id = id;
 }
 
+#if defined(__aarch64__) && !defined(__CPROVER__)
+/* M13: Exact 0-ULP 16-wide ARM64 NEON finite block-skip argmax (Pass 1 fast path).
+ * Skips any 16-lane block ONLY when all 16 lanes are IEEE-754 finite, a finite
+ * `best_tok >= 0` already exists, and `vmaxvq_f32(m16) <= best_f32` (preserving
+ * strict `>` and smallest-token-ID tie-breaking bit-for-bit!). */
+static inline void sampler_neon_pass1_fast(const float *logits, uint32_t vocab_size,
+                                           double *out_max_adj, int32_t *out_best_tok,
+                                           uint32_t *out_allowed_cnt) {
+    const uint32x4_t exp_mask = vdupq_n_u32(0x7F800000u);
+    double max_adj = -DBL_MAX;
+    float  best_f32 = -FLT_MAX;
+    int32_t best_tok = -1;
+    uint32_t allowed = 0u;
+    uint32_t v = 0u;
+    for (; v + 16u <= vocab_size; v += 16u) {
+        float32x4_t a0 = vld1q_f32(logits + v);
+        float32x4_t a1 = vld1q_f32(logits + v + 4u);
+        float32x4_t a2 = vld1q_f32(logits + v + 8u);
+        float32x4_t a3 = vld1q_f32(logits + v + 12u);
+        uint32x4_t f0 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a0), exp_mask), exp_mask);
+        uint32x4_t f1 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a1), exp_mask), exp_mask);
+        uint32x4_t f2 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a2), exp_mask), exp_mask);
+        uint32x4_t f3 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a3), exp_mask), exp_mask);
+        uint32x4_t fall = vandq_u32(vandq_u32(f0, f1), vandq_u32(f2, f3));
+        int32_t all_fin = (vminvq_u32(fall) == 0xFFFFFFFFu) ? 1 : 0;
+        if (all_fin) {
+            float32x4_t m01 = vmaxq_f32(a0, a1);
+            float32x4_t m23 = vmaxq_f32(a2, a3);
+            float bmax = vmaxvq_f32(vmaxq_f32(m01, m23));
+            if (kont_m13_can_skip_argmax_block(1, (best_tok >= 0) ? 1 : 0, (bmax > best_f32) ? 1 : 0)) {
+                allowed += 16u;
+                continue;
+            }
+        }
+        for (uint32_t j = 0u; j < 16u; ++j) {
+            float fv = logits[v + j];
+            if (!isfinite(fv)) continue;
+            double lv = (double)fv;
+            allowed++;
+            if (kont_m13_should_replace_best((best_tok >= 0) ? 1 : 0, (lv > max_adj) ? 1 : 0)) {
+                max_adj = lv;
+                best_f32 = fv;
+                best_tok = (int32_t)(v + j);
+            }
+        }
+    }
+    for (; v < vocab_size; ++v) {
+        float fv = logits[v];
+        if (!isfinite(fv)) continue;
+        double lv = (double)fv;
+        allowed++;
+        if (kont_m13_should_replace_best((best_tok >= 0) ? 1 : 0, (lv > max_adj) ? 1 : 0)) {
+            max_adj = lv;
+            best_tok = (int32_t)v;
+        }
+    }
+    *out_max_adj = max_adj;
+    *out_best_tok = best_tok;
+    *out_allowed_cnt = allowed;
+}
+#endif
+
 int32_t kont_sample_logits_ex(
     const float              *logits,
     uint32_t                  vocab_size,
@@ -252,6 +318,11 @@ int32_t kont_sample_logits_ex(
     uint32_t top_cnt = 0u;
 
     if (!mask) {
+#if defined(__aarch64__) && !defined(__CPROVER__)
+        if (bias_len == 0u && hist_cnt_len == 0u && top_n == 0) {
+            sampler_neon_pass1_fast(logits, vocab_size, &max_adj, &best_tok, &allowed_cnt);
+        } else
+#endif
         for (uint32_t v = 0u; v < vocab_size; ++v) {
             double lv = adjust_active_logit(
                 (double)logits[v], (int32_t)v,
@@ -361,6 +432,42 @@ int32_t kont_sample_logits_ex(
         } while (0)
 
         if (!mask) {
+#if defined(__aarch64__) && !defined(__CPROVER__)
+            if (bias_len == 0u && hist_cnt_len == 0u) {
+                const uint32x4_t exp_mask = vdupq_n_u32(0x7F800000u);
+                const float f_thresh = nextafterf((float)(thresh * temperature), -INFINITY);
+                uint32_t v = 0u;
+                for (; v + 16u <= vocab_size && !oom; v += 16u) {
+                    float32x4_t a0 = vld1q_f32(logits + v);
+                    float32x4_t a1 = vld1q_f32(logits + v + 4u);
+                    float32x4_t a2 = vld1q_f32(logits + v + 8u);
+                    float32x4_t a3 = vld1q_f32(logits + v + 12u);
+                    uint32x4_t f0 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a0), exp_mask), exp_mask);
+                    uint32x4_t f1 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a1), exp_mask), exp_mask);
+                    uint32x4_t f2 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a2), exp_mask), exp_mask);
+                    uint32x4_t f3 = vcltq_u32(vandq_u32(vreinterpretq_u32_f32(a3), exp_mask), exp_mask);
+                    int32_t all_fin = (vminvq_u32(vandq_u32(vandq_u32(f0, f1), vandq_u32(f2, f3))) == 0xFFFFFFFFu) ? 1 : 0;
+                    if (all_fin) {
+                        float bmax = vmaxvq_f32(vmaxq_f32(vmaxq_f32(a0, a1), vmaxq_f32(a2, a3)));
+                        if (kont_m13_can_skip_thresh_block(1, (bmax < f_thresh) ? 1 : 0)) {
+                            continue;
+                        }
+                    }
+                    for (uint32_t j = 0u; j < 16u && !oom; ++j) {
+                        double lv = (double)logits[v + j];
+                        if (!isfinite(lv)) continue;
+                        double sv = lv * inv_temp;
+                        if (sv >= thresh) PUSH_CAND(sv, (int32_t)(v + j));
+                    }
+                }
+                for (; v < vocab_size && !oom; ++v) {
+                    double lv = (double)logits[v];
+                    if (!isfinite(lv)) continue;
+                    double sv = lv * inv_temp;
+                    if (sv >= thresh) PUSH_CAND(sv, (int32_t)v);
+                }
+            } else
+#endif
             for (uint32_t v = 0u; v < vocab_size && !oom; ++v) {
                 double lv = adjust_active_logit(
                     (double)logits[v], (int32_t)v,

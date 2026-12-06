@@ -14,6 +14,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:architecture-rfc.org][RFC 0001 — Continuation-Based Inference Architecture]]
 - [[file:continuation-aware-co-design.org][RFC 0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
 - [[file:adr-0009-multi-os-hardware-backends.org][ADR 0009 — Multi-OS & Multi-Accelerator Hardware Targets]]
+- [[file:adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][*ADR 0077* — Wait-Free Boehm Seqlock Lineage Pool (M12) & 0-ULP 16-Wide ARM64 NEON + Wait-Free SPSC Batch Logits Sampling (M13)]]
 - [[file:kernel-moat-roadmap.org][Kernel Research Roadmap]]
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
@@ -91,6 +92,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][*ADR 0073 (Authoritative Binding Root Architecture)* — Neuro-Symbolic Escape-Velocity Architecture (Scheme True-SMP x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B M2 Pro Verification Architecture]] (see [[file:../dev/architecture/README.org][dev/architecture/README.org]] for complete ADR-0059..0076 index)
 - [[file:../dev/architecture/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][*ADR 0075* — Zero-Copy Off-Heap Actor Transport Fabric, Single-Image OpenSSL 3 ABI Provenance & Multi-Core Audit0ULP (Sealed via H22)]]
 - [[file:../dev/architecture/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][*ADR 0076* — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency (M1--M11) & Byte-DFA x H19 Compaction]]
+- [[file:adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][*ADR 0077* — Wait-Free Boehm Seqlock Lineage Pool (M12) & 0-ULP 16-Wide ARM64 NEON + Wait-Free SPSC Batch Logits Sampling (M13)]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

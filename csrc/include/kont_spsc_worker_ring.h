@@ -36,7 +36,8 @@ extern "C" {
 #define KONT_SPSC_OP_CRC32C_SPAN      3u /* parallel 4-lane hardware CRC32C-64 */
 #define KONT_SPSC_OP_PREFIX_HASH_FNV64 4u /* M7b: canonical chained FNV-64 batch prefix hash */
 #define KONT_SPSC_OP_H21_COMPACT_SLICE 5u /* M7b: fused H19 Boehm-seqlock + H21 DFA wave */
-#define KONT_SPSC_OP_SHUTDOWN         99u
+#define KONT_SPSC_OP_SAMPLE_LOGITS_BATCH 6u /* M13: parallel 0-ULP NEON batch logits sampling */
+#define KONT_SPSC_OP_SHUTDOWN          99u
 
 /* M10 silicon thresholds (Apple M2 Pro empirically calibrated in R15):
  *   < 2,000 ns  -> active_w = 1 (inline caller, 0 helper wakes)
@@ -298,6 +299,16 @@ uint32_t kont_spsc_dispatch_h21_compact_batch(kont_spsc_pool_t *pool,
                                               uint32_t active_w,
                                               uint32_t *out_toks, uint32_t *out_lens,
                                               uint64_t *out_forced_masks);
+
+/* M13: Parallel 0-ULP NEON-accelerated batch logits sampling over packed
+ * `[n_reqs x vocab_size]` FP32 slab in ONE wait-free SPSC FFI call (`0 B` GC). */
+int32_t  kont_spsc_dispatch_sample_logits_f32(kont_spsc_pool_t *pool,
+                                              const float *all_logits,
+                                              uint32_t n_reqs, uint32_t vocab_size,
+                                              const double *temps, const double *top_ps,
+                                              const double *min_ps, const int32_t *top_ks,
+                                              const uint64_t *seeds, const uint32_t *steps,
+                                              uint32_t active_w, int32_t *out_toks);
 
 /* M5b: Native `KONT_PLATFORM_VM_PAGE_BYTES` (`16 KiB`) aligned unified buffer. */
 void    *kont_m5b_alloc_page_buf(uint64_t want_bytes, uint64_t *out_aligned_bytes);

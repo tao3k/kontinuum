@@ -10,6 +10,7 @@
 
 #include "kont_spsc_worker_ring.h"
 #include "kont_abi.h"
+#include "kont_sampler.h"
 #include "kont_silicon_concurrency.h"
 #include "kont_single_host_barrier.h"
 
@@ -78,6 +79,18 @@ typedef struct {
     uint32_t         *out_lens;
     uint64_t         *out_forced_masks;
 } spsc_h21_desc_t;
+
+typedef struct {
+    const float    *all_logits;
+    uint32_t        vocab_size;
+    const double   *temps;
+    const double   *top_ps;
+    const double   *min_ps;
+    const int32_t  *top_ks;
+    const uint64_t *seeds;
+    const uint32_t *steps;
+    int32_t        *out_toks;
+} spsc_sample_desc_t;
 
 typedef struct {
     kont_spsc_pool_t *pool;
@@ -186,6 +199,27 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
             pos += chunk;
         }
         return total_toks;
+    }
+    case KONT_SPSC_OP_SAMPLE_LOGITS_BATCH: {
+        const spsc_sample_desc_t *d = (const spsc_sample_desc_t *)c->ptr0;
+        uint64_t done = 0ULL;
+        for (uint32_t i = c->lo; i < c->hi; ++i) {
+            kont_sampler_cfg_t cfg;
+            memset(&cfg, 0, sizeof(cfg));
+            cfg.temperature = d->temps ? d->temps[i] : 0.0;
+            cfg.top_p = d->top_ps ? d->top_ps[i] : 1.0;
+            cfg.min_p = d->min_ps ? d->min_ps[i] : 0.0;
+            cfg.top_k = d->top_ks ? d->top_ks[i] : 0;
+            cfg.repetition_penalty = 1.0;
+            cfg.seed = d->seeds ? d->seeds[i] : 0ULL;
+            cfg.step = d->steps ? d->steps[i] : 0u;
+            d->out_toks[i] = kont_sample_logits_ex(
+                d->all_logits + (size_t)i * (size_t)d->vocab_size,
+                d->vocab_size, NULL, NULL, 0u, &cfg,
+                NULL, NULL, NULL, NULL);
+            ++done;
+        }
+        return done;
     }
     default:
         return 0ULL;
@@ -536,6 +570,38 @@ uint32_t kont_spsc_dispatch_h21_compact_batch(kont_spsc_pool_t *p,
                                       0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
     pthread_mutex_unlock(&p->call_mu);
     return (uint32_t)r;
+}
+
+int32_t kont_spsc_dispatch_sample_logits_f32(kont_spsc_pool_t *p,
+                                             const float *all_logits,
+                                             uint32_t n_reqs, uint32_t vocab_size,
+                                             const double *temps, const double *top_ps,
+                                             const double *min_ps, const int32_t *top_ks,
+                                             const uint64_t *seeds, const uint32_t *steps,
+                                             uint32_t active_w, int32_t *out_toks) {
+    if (!p || !all_logits || !out_toks || n_reqs == 0u || vocab_size == 0u) {
+        return 0;
+    }
+    uint32_t est_ns = (vocab_size >= 4u) ? (vocab_size / 4u) : 1u;
+    uint32_t aw = (active_w == 0u)
+        ? kont_m10_select_active_workers(n_reqs, est_ns, p->p_cpus_per_l2, p->n_workers)
+        : ((active_w > p->n_workers) ? p->n_workers : active_w);
+    spsc_sample_desc_t desc;
+    desc.all_logits = all_logits;
+    desc.vocab_size = vocab_size;
+    desc.temps = temps;
+    desc.top_ps = top_ps;
+    desc.min_ps = min_ps;
+    desc.top_ks = top_ks;
+    desc.seeds = seeds;
+    desc.steps = steps;
+    desc.out_toks = out_toks;
+
+    pthread_mutex_lock(&p->call_mu);
+    uint64_t r = spsc_dispatch_locked(p, KONT_SPSC_OP_SAMPLE_LOGITS_BATCH, n_reqs, aw,
+                                      0u, 0u, 0ULL, 0ULL, &desc, NULL, NULL, NULL);
+    pthread_mutex_unlock(&p->call_mu);
+    return (r == (uint64_t)n_reqs) ? 1 : 0;
 }
 
 int32_t kont_spsc_pool_stats(const kont_spsc_pool_t *p, uint64_t out4[4]) {
