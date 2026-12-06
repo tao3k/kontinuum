@@ -35,6 +35,7 @@
         markov-restore-json!
         markov-sybil-blocks
         markov-conflict-blocks
+        markov-shield-thaws
         markov-tx1-row-count
         markov-tx1-evictions
         markov-tx2-row-count
@@ -159,7 +160,7 @@
 ;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
 (defstruct regime-markov-table
   (tx1 tx2 tx1-touch tx2-touch peer-quota row-cap fed-peer-cap max-tx1-rows max-tx2-rows
-   local-auth-min-obs touch-seq-b sybil-blocks-b conflict-blocks-b
+   local-auth-min-obs touch-seq-b sybil-blocks-b conflict-blocks-b shield-thaws-b
    tx1-evictions-b tx2-evictions-b o2-cursors)
   transparent: #t)
 
@@ -183,6 +184,7 @@
                               m1
                               m2
                               ao
+                              (box 0)
                               (box 0)
                               (box 0)
                               (box 0)
@@ -334,74 +336,85 @@
 
 (def (%seed-table-with-quota! (mt : regime-markov-table) tbl (row-key : :string)
                               (to-r : :string) (weight : :integer) (origin-id : :string)
-                              (is-tx2? : :boolean))
-  (if (%local-authority-conflicts? mt tbl row-key to-r)
-    (begin
-      (set-box! (regime-markov-table-conflict-blocks-b mt)
-                (+ 1 (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer)))
-      #f)
-    (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
-           (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
-           (pq    (regime-markov-table-peer-quota mt))
-           (ttbl  (if is-tx2? (regime-markov-table-tx2-touch mt) (regime-markov-table-tx1-touch mt)))
-           (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
-                    origin-id
-                    "anonymous"))
-           (prow  (or (hash-get pq row-key)
-                      (let ((h (make-hash-table)))
-                        (hash-put! pq row-key h)
-                        h)))
-           (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
-           (avail (- pcap used)))
-      (if (<= avail 0)
-        (begin
-          (set-box! (regime-markov-table-sybil-blocks-b mt)
-                    (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
-          #f)
-        (let ((grant (min avail (max 1 (min 2 weight)))))
-          (if is-tx2?
-            (%ensure-tx2-capacity! mt row-key)
-            (%ensure-tx1-capacity! mt row-key))
-          (hash-put! prow oid (+ used grant))
-          (let lp ((i 0))
-            (when (< i grant)
-              (%record-row! mt tbl ttbl row-key to-r cap
-                            (lambda () (%halve-hash-values! (hash-get pq row-key))))
-              (lp (+ i 1))))
-          grant)))))
+                              (is-tx2? : :boolean) (local-drifting? : :boolean := #f))
+  (let ((conflicts? (%local-authority-conflicts? mt tbl row-key to-r)))
+    (if (and conflicts? (not local-drifting?))
+      (begin
+        (set-box! (regime-markov-table-conflict-blocks-b mt)
+                  (+ 1 (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer)))
+        #f)
+      (begin
+        ;; Drift-aware self-thaw (`ContextualMarkovFederatedBounds.lean` Thm 8):
+        ;; when local closed-loop alpha just damped due to real prediction misses, thaw the
+        ;; authority shield so >= 2 corroborated peers accelerate migration while STILL enforcing
+        ;; cross-epoch per-peer Sybil quota (`peerCap < minObs`)!
+        (when (and conflicts? local-drifting?)
+          (set-box! (regime-markov-table-shield-thaws-b mt)
+                    (+ 1 (:- (unbox (regime-markov-table-shield-thaws-b mt)) :integer))))
+        (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
+               (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
+               (pq    (regime-markov-table-peer-quota mt))
+               (ttbl  (if is-tx2? (regime-markov-table-tx2-touch mt) (regime-markov-table-tx1-touch mt)))
+               (oid   (if (and (string? origin-id) (> (string-length origin-id) 0))
+                        origin-id
+                        "anonymous"))
+               (prow  (or (hash-get pq row-key)
+                          (let ((h (make-hash-table)))
+                            (hash-put! pq row-key h)
+                            h)))
+               (used  (let ((v (hash-get prow oid))) (if (integer? v) v 0)))
+               (avail (- pcap used)))
+          (if (<= avail 0)
+            (begin
+              (set-box! (regime-markov-table-sybil-blocks-b mt)
+                        (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
+              #f)
+            (let ((grant (min avail (max 1 (min 2 weight)))))
+              (if is-tx2?
+                (%ensure-tx2-capacity! mt row-key)
+                (%ensure-tx1-capacity! mt row-key))
+              (hash-put! prow oid (+ used grant))
+              (let lp ((i 0))
+                (when (< i grant)
+                  (%record-row! mt tbl ttbl row-key to-r cap
+                                (lambda () (%halve-hash-values! (hash-get pq row-key))))
+                  (lp (+ i 1))))
+              grant)))))))
 
 ;; Anti-Sybil bounded federated 1st-order transition seeding (`RegimeMemoryAgingAndAntiFlap.lean` Thms 11, 13–14).
 (def (markov-seed-federated! (mt : regime-markov-table)
                              (from-r : :string)
                              (to-r : :string)
                              (weight : :integer := 1)
-                             (origin-id : :string := ""))
+                             (origin-id : :string := "")
+                             (local-drifting? : :boolean := #f))
   (if (not (and (string? from-r) (string? to-r)
                 (> (string-length from-r) 0)
                 (> (string-length to-r) 0)
                 (not (string=? from-r to-r))))
     #f
-    (%seed-table-with-quota! mt (regime-markov-table-tx1 mt) from-r to-r weight origin-id #f)))
+    (%seed-table-with-quota! mt (regime-markov-table-tx1 mt) from-r to-r weight origin-id #f local-drifting?)))
 
-;; Unified federated transition hint seeder (`ContextualMarkovFederatedBounds.lean` Thm 3):
+;; Unified federated transition hint seeder (`ContextualMarkovFederatedBounds.lean` Thms 3 & 8):
 ;; accepts BOTH 1st-order `"target"` hints AND 2nd-order conditional `"prev=>target"` hints,
-;; enforcing degenerate-edge rejection, cross-epoch per-peer Sybil quota, and `max-tx2-rows` cap!
+;; enforcing degenerate-edge rejection, drift-aware local-authority shield, per-peer Sybil quota & `max-tx2-rows`!
 (def (markov-seed-federated-hint! (mt : regime-markov-table)
                                   (from-r : :string)
                                   (hint : :string)
                                   (weight : :integer := 1)
-                                  (origin-id : :string := ""))
+                                  (origin-id : :string := "")
+                                  (local-drifting? : :boolean := #f))
   (if (not (and (string? from-r) (> (string-length from-r) 0)))
     #f
     (let-values (((prev-r to-r) (parse-transition-hint hint)))
       (cond
        ((or (not prev-r) (not to-r) (string=? from-r to-r)) #f)
        ((= (string-length prev-r) 0)
-        (markov-seed-federated! mt from-r to-r weight origin-id))
+        (markov-seed-federated! mt from-r to-r weight origin-id local-drifting?))
        ((string=? prev-r from-r) #f)
        (else
         (%seed-table-with-quota! mt (regime-markov-table-tx2 mt)
-                                 (%tx2-key prev-r from-r) to-r weight origin-id #t))))))
+                                 (%tx2-key prev-r from-r) to-r weight origin-id #t local-drifting?))))))
 
 ;; Round-robin federated Markov gossip hint selector for `from-r`:
 ;;   1. If 1st-order `from-r -> next` meets `(min-obs, min-conf)`, emits `"next"`.
@@ -526,6 +539,9 @@
 
 (def (markov-conflict-blocks (mt : regime-markov-table)) => :integer
   (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer))
+
+(def (markov-shield-thaws (mt : regime-markov-table)) => :integer
+  (:- (unbox (regime-markov-table-shield-thaws-b mt)) :integer))
 
 (def (markov-tx1-row-count (mt : regime-markov-table)) => :integer
   (:- (hash-length (regime-markov-table-tx1 mt)) :integer))

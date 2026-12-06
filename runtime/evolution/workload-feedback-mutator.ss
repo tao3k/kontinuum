@@ -385,6 +385,21 @@
                 .matches?:
                   (lambda (m)
                     (> (%metric-int m "prefill_chunk_clamped_waves") 0)))
+            WorkloadRuleProto.)
+      ;; 8. EMMU 32 GiB Zero-Copy Expert-VM eviction thrash -> dynamically expand `'lookahead-ring`
+      ;;    prefetch ring via multi-donor water-filling (`ContextualMarkovFederatedBounds.lean` Thm 9)
+      (.mix (.o rule-name: 'emmu-expert-vm-thrash-boost
+                donor-lane: 'auto
+                target-lane: 'lookahead-ring
+                delta-pct: 10
+                min-floor: 5
+                boost-ratio-x100: 111
+                fallback-auto?: #t
+                .matches?:
+                  (lambda (m)
+                    (let ((ev (%metric-int m "emmu_vm_evictions"))
+                          (ph (%metric-int m "emmu_vm_prefetch_hits")))
+                      (and (> ev 0) (> ev ph)))))
             WorkloadRuleProto.))
     mut-name))
 

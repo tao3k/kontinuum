@@ -222,6 +222,36 @@ package RegimeMarkovEvolution {
             (not blocked)
     }
 
+    // Drift-aware self-thawing shield locks when steady & thaws when curAlpha < maxAlpha (Phase 51 Thms 8 & 10).
+    calc def DriftAwareShieldThawSafe {
+        in curAlpha : Integer;
+        in maxAlpha : Integer;
+        in settledConflict : Boolean;
+        in blocked : Boolean;
+        return : Boolean;
+        if (settledConflict and (not (maxAlpha > 0 and curAlpha < maxAlpha))) ?
+            blocked
+        else
+            (not blocked)
+    }
+
+    // EMMU Expert-VM eviction thrash rule triggers iff evictions > 0 & evictions > prefetchHits,
+    // conserving sum & donor floor into lookahead-ring (Phase 51 Thm 9).
+    calc def EmmuExpertVmThrashRuleSafe {
+        in evictions : Integer;
+        in prefetchHits : Integer;
+        in fired : Boolean;
+        in donor : Integer;
+        in target : Integer;
+        in outDonor : Integer;
+        in outTarget : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        (if (evictions > 0 and evictions > prefetchHits) ? fired else (not fired)) and
+        (outDonor + outTarget == donor + target) and
+        outDonor >= minFloor and outTarget >= target
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -287,6 +317,14 @@ package RegimeMarkovEvolution {
         LocalAuthorityConflictShieldSafe(6, 6, 6, false, true) and
         LocalAuthorityConflictShieldSafe(6, 6, 6, true, false) and
         LocalAuthorityConflictShieldSafe(2, 2, 6, false, false) and
-        LocalAuthorityConflictShieldSafe(4, 6, 6, false, false)
+        LocalAuthorityConflictShieldSafe(4, 6, 6, false, false) and
+        // 51. Drift-aware self-thawing shield locks while steady (curAlpha == maxAlpha) & thaws on drift (Thms 8 & 10)
+        DriftAwareShieldThawSafe(30, 30, true, true) and
+        DriftAwareShieldThawSafe(15, 30, true, false) and
+        DriftAwareShieldThawSafe(0, 30, true, false) and
+        // 52-53. EMMU Expert-VM eviction thrash rule trigger & sum/floor conservation (Thm 9)
+        EmmuExpertVmThrashRuleSafe(18, 4, true, 30, 15, 20, 25, 5) and
+        EmmuExpertVmThrashRuleSafe(4, 10, false, 30, 15, 30, 15, 5) and
+        EmmuExpertVmThrashRuleSafe(0, 0, false, 30, 15, 30, 15, 5)
     }
 }

@@ -302,19 +302,21 @@
                   (mutex-unlock! mu)
                   (void))
               ;; Anti-Sybil bounded federated Markov transition hint seeding (1st-order `"to"` OR
-              ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thm 3):
-              ;; rejects degenerate/self-loop edges, clamps weight to [1, 2], enforces per-peer quota & `max-tx2-rows`!
+              ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thms 3 & 8):
+              ;; automatically thaws the local-authority conflict shield when `cur-pa < max-pa`
+              ;; (active local drift after real misses) while strictly keeping per-peer Sybil quota!
               .seed-federated-transition!:
                 (lambda ((from-reg : :string) (hint : :string)
                          (weight : :integer := 1) (origin-id : :string := ""))
-                  (mutex-lock! mu)
-                  (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id)))
-                    (mutex-unlock! mu)
-                    (if granted
-                      (begin
-                        (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
-                        #t)
-                      #f)))
+                  (let ((drifting? (and (> max-pa 0) (< (cur-pa) max-pa))))
+                    (mutex-lock! mu)
+                    (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id drifting?)))
+                      (mutex-unlock! mu)
+                      (if granted
+                        (begin
+                          (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
+                          #t)
+                        #f))))
               ;; Round-robin gossip hint selector: 1st-order `"next"` if confident, else 2nd-order `"prev=>next"`.
               .next-gossip-transition-hint:
                 (lambda ((from-reg : :string)
@@ -591,9 +593,10 @@
                     (mutex-lock! mu)
                     (let ((cnt  (hash-length champs))
                           (regs (hash-keys champs))
-                          (syb  (markov-sybil-blocks markov-tbl))
+                          (syb   (markov-sybil-blocks markov-tbl))
                           (confb (markov-conflict-blocks markov-tbl))
-                          (t1r  (markov-tx1-row-count markov-tbl))
+                          (thaws (markov-shield-thaws markov-tbl))
+                          (t1r   (markov-tx1-row-count markov-tbl))
                           (t1ev (markov-tx1-evictions markov-tbl))
                           (t2r  (markov-tx2-row-count markov-tbl))
                           (t2ev (markov-tx2-evictions markov-tbl)))
@@ -617,6 +620,7 @@
                             ("markov_order2_hits_total"     (atomic-fxbox-ref o2hits-b (memory-order acquire)))
                             ("fed_tx_sybil_blocks_total"    syb)
                             ("fed_conflict_blocks_total"    confb)
+                            ("fed_shield_thaws_total"       thaws)
                             ("tx1_rows_count"               t1r)
                             ("tx1_evictions_total"          t1ev)
                             ("tx2_rows_count"               t2r)

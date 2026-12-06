@@ -15,6 +15,9 @@ accompanying `runtime/evolution/regime-markov-predictor.ss` and
   5. `full_memory_subsystem_strict_o1_bound`
   6. `local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing`
   7. `phase50_unified_convergence_safety_and_boundedness`
+  8. `drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety`
+  9. `emmu_thrash_rule_trigger_and_waterfill_conservation`
+  10. `phase51_closed_loop_drift_thaw_and_emmu_safety`
 -/
 
 namespace Kontinuum.Adr0074.ContextualMarkovFederatedBounds
@@ -324,5 +327,97 @@ theorem phase50_unified_convergence_safety_and_boundedness
     · unfold localAuthorityShieldBlocks; simp
     · exact hCold.2.1 (by omega)
   exact ⟨hConf.1, hFed.2.1.2, hFed.2.2, hLfu.2.1 ⟨rfl, hAge⟩, hSh.1 hSettled, hColdFalse⟩
+
+/-- Phase 51: Drift-aware self-thawing local-authority shield matching `%seed-table-with-quota!`:
+    locks contradicting remote hints while steady (`localDrifting = false`), and self-thaws
+    when closed-loop alpha has damped (`curAlpha < maxAlpha`, `localDrifting = true`). -/
+def driftAwareShieldBlocks
+    (localBest localTot authMinObs localBestId remoteToId : Nat) (localDrifting : Bool) : Bool :=
+  !localDrifting && localAuthorityShieldBlocks localBest localTot authMinObs localBestId remoteToId
+
+/-- Theorem 8 (Drift-Aware Self-Thawing Shield & Unconditional Sybil Safety):
+    1. While steady (`localDrifting = false`), settled contradicting remote hints are strictly blocked.
+    2. While actively drifting (`localDrifting = true`), the shield self-thaws (`false`) to let
+       corroborated cluster peers accelerate regime switchover.
+    3. Even when thawed, cross-epoch per-peer Sybil quota STILL blocks 1 Byzantine peer (`< minObs`)
+       while 2 honest peers achieve `≥ 3`! -/
+theorem drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    (localBest localTot authMinObs localBestId remoteToId peerCap rawA rawB epochs minObs : Nat)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ localBestId ≠ remoteToId) :
+    driftAwareShieldBlocks localBest localTot authMinObs localBestId remoteToId false = true ∧
+    driftAwareShieldBlocks localBest localTot authMinObs localBestId remoteToId true = false ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    seedO2PeerEpochs 0 peerCap rawA 2 + seedO2PeerEpochs 0 peerCap rawB 2 ≥ 3 := by
+  have hBase := (local_authority_shield_preserves_settled_branch_and_admits_cold_or_agreeing
+    localBest localTot authMinObs localBestId remoteToId).1 hSettled
+  have hSteady : driftAwareShieldBlocks localBest localTot authMinObs localBestId remoteToId false = true := by
+    unfold driftAwareShieldBlocks
+    simp [hBase]
+  have hThaw : driftAwareShieldBlocks localBest localTot authMinObs localBestId remoteToId true = false := by
+    unfold driftAwareShieldBlocks
+    simp
+  have hFed := federated_order2_hint_sybil_safe_and_multi_peer_live 1 2 3 peerCap rawA rawB epochs minObs hCap hStrict
+  exact ⟨hSteady, hThaw, hFed.2.1.2, hFed.2.2⟩
+
+/-- Phase 51: EMMU 32 GiB Expert-VM eviction thrash rule predicate matching Rule #8
+    `emmu-expert-vm-thrash-boost` in `runtime/evolution/workload-feedback-mutator.ss`. -/
+def emmuThrashRuleMatches (evictions prefetchHits : Nat) : Bool :=
+  decide (0 < evictions) && decide (prefetchHits < evictions)
+
+/-- Conserving single-step donor-to-lookahead transfer with floor `minFloor`. -/
+def emmuLookaheadTransfer (donor target delta minFloor : Nat) : Nat × Nat :=
+  let avail := if donor > minFloor then donor - minFloor else 0
+  let moved := Nat.min delta avail
+  (donor - moved, target + moved)
+
+/-- Theorem 9 (EMMU Expert-VM Thrash Rule Soundness & Floor/Sum Conservation):
+    1. Rule fires iff `evictions > 0 ∧ evictions > prefetchHits` (never fires on idle or prefetch-dominated waves).
+    2. Whenever fired, reallocation into `'lookahead-ring` strictly conserves sum (`d' + t' = donor + target`),
+       preserves donor floor (`donor ≥ minFloor → d' ≥ minFloor`), and never decreases target (`target ≤ t'`). -/
+theorem emmu_thrash_rule_trigger_and_waterfill_conservation
+    (evictions prefetchHits donor target delta minFloor : Nat)
+    (hFloor : minFloor ≤ donor) :
+    (emmuThrashRuleMatches evictions prefetchHits = true ↔ (0 < evictions ∧ prefetchHits < evictions)) ∧
+    let out := emmuLookaheadTransfer donor target delta minFloor
+    out.1 + out.2 = donor + target ∧
+    minFloor ≤ out.1 ∧
+    target ≤ out.2 := by
+  have hIff : emmuThrashRuleMatches evictions prefetchHits = true ↔ (0 < evictions ∧ prefetchHits < evictions) := by
+    unfold emmuThrashRuleMatches
+    simp [Bool.and_eq_true, decide_eq_true_eq]
+  unfold emmuLookaheadTransfer
+  dsimp only
+  split
+  · have hLe : Nat.min delta (donor - minFloor) ≤ donor - minFloor := Nat.min_le_right _ _
+    exact ⟨hIff, by omega, by omega, by omega⟩
+  · have hM0 : Nat.min delta 0 = 0 := by
+      unfold Nat.min; dsimp only [Min.min]; split <;> omega
+    exact ⟨hIff, by omega, by omega, by omega⟩
+
+/-- Theorem 10 (Phase 51 Master Composition — Closed-Loop Alpha Drift Thaw + EMMU Safety):
+    Couples `curAlpha < maxAlpha` drift detection directly to shield self-thawing while preserving
+    steady-state conflict isolation, anti-Sybil bounds, and EMMU waterfill floor/sum conservation. -/
+theorem phase51_closed_loop_drift_thaw_and_emmu_safety
+    (curAlpha maxAlpha localBest localTot authMinObs bestId conflictId
+     peerCap rawA rawB epochs minObs donor target delta minFloor : Nat)
+    (hMax : 0 < maxAlpha) (hDrift : curAlpha < maxAlpha)
+    (hCap : peerCap ≥ 2) (hStrict : peerCap < minObs) (hFloor : minFloor ≤ donor)
+    (hSettled : 0 < localTot ∧ authMinObs ≤ localTot ∧ 80 * localTot ≤ localBest * 100 ∧ bestId ≠ conflictId) :
+    let isDrifting := decide (0 < maxAlpha) && decide (curAlpha < maxAlpha)
+    isDrifting = true ∧
+    driftAwareShieldBlocks localBest localTot authMinObs bestId conflictId isDrifting = false ∧
+    driftAwareShieldBlocks localBest localTot authMinObs bestId conflictId false = true ∧
+    seedO2PeerEpochs 0 peerCap rawA epochs < minObs ∧
+    (emmuLookaheadTransfer donor target delta minFloor).1 +
+      (emmuLookaheadTransfer donor target delta minFloor).2 = donor + target := by
+  have hIsD : (decide (0 < maxAlpha) && decide (curAlpha < maxAlpha)) = true := by
+    simp [hMax, hDrift]
+  have hSh := drift_aware_shield_blocks_steady_thaws_drifting_and_keeps_sybil_safety
+    localBest localTot authMinObs bestId conflictId peerCap rawA rawB epochs minObs hCap hStrict hSettled
+  have hEmmu := emmu_thrash_rule_trigger_and_waterfill_conservation 10 2 donor target delta minFloor hFloor
+  dsimp only
+  rw [hIsD]
+  exact ⟨rfl, hSh.2.1, hSh.1, hSh.2.2.1, hEmmu.2.1⟩
 
 end Kontinuum.Adr0074.ContextualMarkovFederatedBounds

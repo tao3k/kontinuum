@@ -115,6 +115,7 @@
        mutators:         (mutators (append default-evolution-mutators
                                            (list (make-default-tri-subsystem-mutator))))
        extra-metrics-fn: (extra-metrics-fn #f)
+       emmu-vm-stats-fn: (emmu-vm-stats-fn #f)
        ema-alpha-x100:   (ema-alpha-x100 #f)
        max-wave-us:      (max-wave-us #f)
        adaptive-max-waves: (adaptive-max-waves #f)
@@ -238,16 +239,22 @@
                            "causal_kv_invalidations"
                            "kv_pf_partial_waits"
                            "kv_pf_zero_stall_hits"
-                           "prefill_chunk_clamped_waves"))
+                           "prefill_chunk_clamped_waves"
+                           "emmu_vm_evictions"
+                           "emmu_vm_prefetch_hits"))
            (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
                            (:- ema-alpha-x100 :integer)
                            (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
            (base-xmet    (or extra-metrics-fn
                              (make-delta-metrics-sampler
                                (lambda ()
-                                 (let* ((sm (self-spec-metrics))
-                                        (pf (prefill-coalescer-metrics))
-                                        (rx (:- (.call radix-act .snapshot) :t)))
+                                 (let* ((sm  (self-spec-metrics))
+                                        (pf  (prefill-coalescer-metrics))
+                                        (rx  (:- (.call radix-act .snapshot) :t))
+                                        (em  (and (procedure? emmu-vm-stats-fn)
+                                                  (with-catch (lambda (_) #f) (lambda () (emmu-vm-stats-fn)))))
+                                        (em-ev (if (hash-table? em) (or (hash-get em "emmu_vm_evictions") 0) 0))
+                                        (em-ph (if (hash-table? em) (or (hash-get em "emmu_vm_prefetch_hits") 0) 0)))
                                    (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
                                          ("kv_dram_misses"              (c-kont-arena-dram-pool-misses s.arena))
                                          ("radix_live_entries"          (c-kont-radix-live-entries s.radix))
@@ -261,7 +268,9 @@
                                          ("kv_pf_zero_stall_hits"       (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire)))
                                          ("prefill_chunk_clamped_waves" (or (and (hash-table? pf)
                                                                                  (hash-get pf "adaptive_chunk_waves_clamped"))
-                                                                            0)))))
+                                                                            0))
+                                         ("emmu_vm_evictions"           em-ev)
+                                         ("emmu_vm_prefetch_hits"       em-ph))))
                                cum-keys)))
            (eff-xmetrics (if (< eff-alpha 100)
                            (make-ema-metrics-filter base-xmet eff-alpha cum-keys)
