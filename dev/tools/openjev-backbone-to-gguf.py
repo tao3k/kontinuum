@@ -16,6 +16,7 @@ Kontinuum's hybrid Gated DeltaNet + output-gated GQA runtime (`csrc/formats/gguf
 """
 
 import argparse
+import ctypes
 import json
 import mmap
 import pathlib
@@ -35,6 +36,8 @@ GGUF_TYPE_STRING = 8
 GGML_TYPE_F32 = 0
 GGML_TYPE_Q4_0 = 2
 GGML_TYPE_Q8_0 = 8
+GGML_TYPE_MXFP4 = 39
+GGML_TYPE_PTQ1_0 = 143
 
 
 class SafetensorsReader:
@@ -136,6 +139,67 @@ def pack_q8_0(mat_f32: np.ndarray) -> bytes:
     return bytes(out)
 
 
+def make_native_packer(lib_path: str, kind: str):
+    """Exact Kontinuum C11 packer for MXFP4 (17B/32) or PTQ1_0 (28B/128) via libkontinuum_substrate."""
+    lib = ctypes.CDLL(lib_path)
+    if kind == "mxfp4":
+        fn = lib.kont_mxfp4_quantize_dequant_f32
+        fn.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint8),
+                       ctypes.POINTER(ctypes.c_float), ctypes.c_uint32]
+        fn.restype = ctypes.c_int32
+
+        def _pack(mat_f32: np.ndarray) -> bytes:
+            rows, cols = mat_f32.shape
+            assert cols % 32 == 0, f"MXFP4 cols={cols} must divide 32"
+            nb_row = cols // 32
+            out = bytearray(rows * nb_row * 17)
+            chunk = 1024
+            deq = np.empty(chunk * cols, dtype=np.float32)
+            pkt = np.empty(chunk * nb_row * 17, dtype=np.uint8)
+            for r0 in range(0, rows, chunk):
+                r1 = min(rows, r0 + chunk)
+                n_r = r1 - r0
+                sub = np.ascontiguousarray(mat_f32[r0:r1], dtype=np.float32)
+                nb = n_r * nb_row
+                ok = fn(sub.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                        pkt.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                        deq.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                        nb)
+                assert ok == 1
+                out[r0 * nb_row * 17 : r1 * nb_row * 17] = pkt[: nb * 17].tobytes()
+            return bytes(out)
+
+        return _pack
+
+    fn = lib.kont_ptq1_quantize_dequant_f32
+    fn.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint8),
+                   ctypes.POINTER(ctypes.c_float), ctypes.c_uint32]
+    fn.restype = ctypes.c_int32
+
+    def _pack_ptq1(mat_f32: np.ndarray) -> bytes:
+        rows, cols = mat_f32.shape
+        assert cols % 128 == 0, f"PTQ1_0 cols={cols} must divide 128"
+        nb_row = cols // 128
+        out = bytearray(rows * nb_row * 28)
+        chunk = 1024
+        deq = np.empty(chunk * cols, dtype=np.float32)
+        pkt = np.empty(chunk * nb_row * 28, dtype=np.uint8)
+        for r0 in range(0, rows, chunk):
+            r1 = min(rows, r0 + chunk)
+            n_r = r1 - r0
+            sub = np.ascontiguousarray(mat_f32[r0:r1], dtype=np.float32)
+            ne = n_r * cols
+            ok = fn(sub.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    pkt.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                    deq.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    ne)
+            assert ok == 1
+            out[r0 * nb_row * 28 : r1 * nb_row * 28] = pkt[: n_r * nb_row * 28].tobytes()
+        return bytes(out)
+
+    return _pack_ptq1
+
+
 def encode_str(s: str) -> bytes:
     b = s.encode("utf-8")
     return struct.pack("<Q", len(b)) + b
@@ -160,7 +224,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone-dir", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--dtype", choices=("q4_0", "q8_0"), default="q4_0")
+    ap.add_argument("--dtype", choices=("q4_0", "q8_0", "mxfp4", "ptq1_0"), default="q4_0")
+    ap.add_argument("--native-lib", default=".gerbil/runtime/libkontinuum_substrate.dylib")
     args = ap.parse_args()
 
     t0 = time.perf_counter()
@@ -186,8 +251,16 @@ def main():
     layer_types = cfg["layer_types"]
     kinds_str = "".join("S" if lt == "linear_attention" else "A" for lt in layer_types)
 
-    q_ggml = GGML_TYPE_Q4_0 if args.dtype == "q4_0" else GGML_TYPE_Q8_0
-    pack_mat = pack_q4_0 if args.dtype == "q4_0" else pack_q8_0
+    if args.dtype == "q4_0":
+        q_ggml, grp, bpb, pack_mat = GGML_TYPE_Q4_0, 32, 18, pack_q4_0
+    elif args.dtype == "q8_0":
+        q_ggml, grp, bpb, pack_mat = GGML_TYPE_Q8_0, 32, 34, pack_q8_0
+    elif args.dtype == "mxfp4":
+        q_ggml, grp, bpb, pack_mat = GGML_TYPE_MXFP4, 32, 17, make_native_packer(args.native_lib, "mxfp4")
+    else:
+        q_ggml, grp, bpb, pack_mat = GGML_TYPE_PTQ1_0, 128, 28, make_native_packer(args.native_lib, "ptq1_0")
+    # Keep token_embd at Q4_0 when quantizing projections to PTQ1_0 (standard lookup stability)
+    emb_ggml, emb_grp, emb_bpb, pack_emb = (GGML_TYPE_Q4_0, 32, 18, pack_q4_0) if args.dtype == "ptq1_0" else (q_ggml, grp, bpb, pack_mat)
 
     # Metadata KVs (matching csrc/formats/gguf.c exact keys)
     kvs = [
@@ -216,19 +289,22 @@ def main():
 
     # Build ordered tensor plan: (gguf_name, dims_gguf, ggml_type, nbytes, loader_fn)
     # Note GGUF 2D matrix dims = [cols, rows] (dims[0]=cols, dims[1]=rows).
-    bpb = 18 if q_ggml == GGML_TYPE_Q4_0 else 34
     plan = []
 
     def add_vec(gname: str, length: int, fn):
         plan.append((gname, (length,), GGML_TYPE_F32, length * 4, fn))
 
-    def add_mat(gname: str, rows: int, cols: int, ggml_t: int, fn):
-        nb = (rows * cols * 4) if ggml_t == GGML_TYPE_F32 else (rows * (cols // 32) * bpb)
+    def add_mat(gname: str, rows: int, cols: int, ggml_t: int, fn, m_grp=None, m_bpb=None):
+        g = grp if m_grp is None else m_grp
+        b = bpb if m_bpb is None else m_bpb
+        nb = (rows * cols * 4) if ggml_t == GGML_TYPE_F32 else (rows * (cols // g) * b)
         plan.append((gname, (cols, rows), ggml_t, nb, fn))
 
     reader = SafetensorsReader(bdir)
 
-    add_mat("token_embd.weight", vocab, H, q_ggml, lambda: pack_mat(reader.load_f32("embed_tokens.weight")))
+    add_mat("token_embd.weight", vocab, H, emb_ggml,
+            lambda: pack_emb(reader.load_f32("embed_tokens.weight")),
+            m_grp=emb_grp, m_bpb=emb_bpb)
     add_vec("output_norm.weight", H, lambda: (reader.load_f32("norm.weight") + np.float32(1.0)).tobytes())
 
     D_k = ssm_nk * ssm_dk

@@ -25,13 +25,18 @@
 (export DecisionRouterTransportPolicy.
         EnsembleDecisionRouterPolicy.
         OpenJev4bDecisionProfile.
+        OpenJev4bQ4DecisionProfile.
         OpenJev4bQ2tDecisionProfile.
         openjev-4b-decision-plan-program)
 
 ;; Unified POO deployment topology & calibration policy (Phase 1 default: single-host).
+;; Phase 10 live Apple M2 Pro REQ-IDWR-5 showdown (`openjev-4b`):
+;;   - `mxfp4` (4.25 bpw, 2.251 GB): 5/5 acc, 0.00 mB Brier delta (ADMITTED, 1.08x faster than q4_0)
+;;   - `q4_0`  (4.50 bpw, 2.383 GB): 5/5 acc, 0.00 mB Brier baseline (ADMITTED)
+;;   - `ptq1_0`(1.75 bpw, 1.157 GB): 1/5 acc, +185.58 mB Brier delta > 15 mB (REJECTED fail-closed)
 (def DecisionRouterTransportPolicy.
   (.o mode:                  'single-host-unified
-      openjev-quant:         'q4_0
+      openjev-quant:         'mxfp4
       shared-tokenizer?:     #t
       extra-encoder-stacks:  0
       tau-escape-milli:      550
@@ -66,7 +71,7 @@
       set-layers:            2
       set-heads:             8
       ffn-dim:               2048
-      weight-dtype:          'q4_0
+      weight-dtype:          'mxfp4
       head-weight-dtype:     'f16
       prefix-publish-policy: 'exact-boundary
       tier3-cartridge-mode:  'none
@@ -78,7 +83,14 @@
       writeback-bytes:       96
       early-exit-layer:      20))
 
+;; Certified `Q4_0` baseline profile (2.383 GB, 0.00 mB Brier baseline).
+(def OpenJev4bQ4DecisionProfile.
+  (.o (:: @ OpenJev4bDecisionProfile.)
+      profile-id:   'openjev-4b-decision-q4
+      weight-dtype: 'q4_0))
+
 ;; Optional low-bit `Q2T` profile — admitted ONLY when Brier delta <= 0.015 (REQ-IDWR-5).
+;; Note: uncalibrated PTQ `1.75 bpw` (`PTQ1_0`) failed REQ-IDWR-5 (+185.58 mB > 15 mB).
 (def OpenJev4bQ2tDecisionProfile.
   (.o (:: @ OpenJev4bDecisionProfile.)
       profile-id:   'openjev-4b-decision-q2t

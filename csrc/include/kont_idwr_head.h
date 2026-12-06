@@ -119,6 +119,7 @@ int32_t kont_idwr_extract_normed_hidden(const struct kont_model *model,
 #define KONT_IDWR_WAVE_SHARED_PREFIX_TREE   2u /* Long prefix prefill + K options in ONE zero-clone SpecTree (<= 64 opts) */
 #define KONT_IDWR_WAVE_LARGE_OPT_BATCH      3u /* Phase 9: Unbounded Zero-Clone OptionForest (K<=20, any len, 0 SSM clones, Chunk-16 AMX) */
 #define KONT_IDWR_WAVE_OPTION_FOREST        3u /* Alias for unbounded zero-clone OptionForest */
+#define KONT_IDWR_WAVE_SESSION_SPECTREE     4u /* Phase 10: 1-Weight-Scan Zero-Mutation SpecTree on Persistent Prefix Session */
 
 typedef struct {
     uint32_t path_kind;        /* KONT_IDWR_WAVE_* */
@@ -151,6 +152,47 @@ int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
                                     int32_t deterministic_gemm,
                                     kont_idwr_result_t *out_res,
                                     kont_idwr_wave_stats_t *out_stats);
+
+/* Phase 10: Persistent Cross-Wave Zero-Clone Prefix Session Cache (`idwr_openjev_session.c`).
+ * Prefills long agent `<STATE>` incrementally ONCE and answers arbitrary subsequent
+ * decision waves (`n_question >= 0`, `2 <= K <= 20`) via O(1) COW fork + OptionForest
+ * (`ephemeral_ro_ssm = 1`) with 0 `<STATE>` recomputation and 0 per-option SSM clones. */
+typedef struct kont_idwr_prefix_session kont_idwr_prefix_session_t;
+
+kont_idwr_prefix_session_t *kont_idwr_prefix_session_open(struct kont_engine *eng,
+                                                          const struct kont_model *model,
+                                                          struct kont_arena *arena,
+                                                          struct kont_batch_ctx *bc,
+                                                          kont_metal_openjev_head_t *mhead,
+                                                          const kont_openjev_head_t *cpu_head,
+                                                          uint32_t max_blocks,
+                                                          int32_t deterministic_gemm);
+int32_t  kont_idwr_prefix_session_append(kont_idwr_prefix_session_t *sess,
+                                         const int32_t *tokens,
+                                         uint32_t n_tokens);
+int32_t  kont_idwr_prefix_session_decide_ex(kont_idwr_prefix_session_t *sess,
+                                            const int32_t *question_tokens,
+                                            uint32_t n_question,
+                                            const int32_t *opt_tokens_flat,
+                                            const uint32_t *opt_lens,
+                                            uint32_t num_options,
+                                            uint32_t early_exit_layer,
+                                            uint32_t tau_ee_milli,
+                                            uint32_t tau_margin_milli,
+                                            float temperature,
+                                            kont_idwr_result_t *out_res,
+                                            kont_idwr_wave_stats_t *out_stats);
+int32_t  kont_idwr_prefix_session_decide(kont_idwr_prefix_session_t *sess,
+                                         const int32_t *question_tokens,
+                                         uint32_t n_question,
+                                         const int32_t *opt_tokens_flat,
+                                         const uint32_t *opt_lens,
+                                         uint32_t num_options,
+                                         float temperature,
+                                         kont_idwr_result_t *out_res,
+                                         kont_idwr_wave_stats_t *out_stats);
+uint32_t kont_idwr_prefix_session_len(const kont_idwr_prefix_session_t *sess);
+void     kont_idwr_prefix_session_close(kont_idwr_prefix_session_t *sess);
 
 #ifdef __cplusplus
 }
