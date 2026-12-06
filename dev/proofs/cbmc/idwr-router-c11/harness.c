@@ -382,5 +382,28 @@ int main(void) {
         assert(kont_idwr_triplane_tx_admitted(0u, 0u, 1u, 1u, 0u, 3u, 3u, 1u, 2u) == 0);
     }
 
+    /* 18. REQ-IDWR-18: 32GB Metal working-set residency & nested depth-2+ savepoint unwind */
+    {
+        uint32_t r_ws = nondet_u32();
+        uint32_t r_fl = nondet_u32();
+        uint32_t r_ac = nondet_u32();
+        uint32_t r_dp = nondet_u32();
+        uint32_t r_sa = nondet_u32();
+        uint32_t r_ex = nondet_u32();
+        uint32_t r_mu = nondet_u32();
+        uint32_t r_rp = nondet_u32();
+        if (kont_idwr_residency_nested_coevo_admitted(r_ws, r_fl, r_ac, r_dp, r_sa, r_ex, r_mu, r_rp)) {
+            assert(r_ws >= 4096u && r_fl >= 5120u);
+            assert(r_ac >= 1u && r_ac <= r_ws);
+            assert(r_dp >= 1u && r_dp <= 8u);
+            assert(r_sa < r_dp);
+            assert(r_mu >= 1u && r_mu <= 64u && r_ex == r_mu);
+            assert(r_rp <= 1u);
+        }
+        assert(kont_idwr_residency_nested_coevo_admitted(25559u, 5120u, 16764u, 2u, 0u, 3u, 3u, 1u) == 1);
+        assert(kont_idwr_residency_nested_coevo_admitted(25559u, 5120u, 34044u, 2u, 0u, 3u, 3u, 0u) == 0);
+        assert(kont_idwr_residency_nested_coevo_admitted(25559u, 5120u, 16764u, 2u, 2u, 2u, 3u, 1u) == 0);
+    }
+
     return 0;
 }

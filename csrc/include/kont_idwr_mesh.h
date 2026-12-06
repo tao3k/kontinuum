@@ -86,6 +86,33 @@ static inline int32_t kont_idwr_triplane_tx_admitted(uint32_t tx_committed,
     return 1;
 }
 
+static inline int32_t kont_idwr_residency_nested_coevo_admitted(uint32_t metal_working_set_mb,
+                                                                uint32_t os_floor_mb,
+                                                                uint32_t active_resident_mb,
+                                                                uint32_t nested_depth,
+                                                                uint32_t savepoint_depth_after_unwind,
+                                                                uint32_t cross_layer_files_exact,
+                                                                uint32_t cross_layer_files_mutated,
+                                                                uint32_t remote_rpc_proc_isolated) {
+    if (metal_working_set_mb < 4096u || os_floor_mb < 5120u) return 0;
+    if (remote_rpc_proc_isolated > 1u) return 0;
+#ifdef MUTANT_IDWR_RESIDENCY_OVERFLOW_WORKING_SET
+    (void)active_resident_mb;
+#else
+    if (active_resident_mb == 0u || active_resident_mb > metal_working_set_mb) return 0;
+#endif
+    if (nested_depth == 0u || nested_depth > 8u) return 0;
+    if (cross_layer_files_mutated == 0u || cross_layer_files_mutated > 64u) return 0;
+#ifdef MUTANT_IDWR_NESTED_SAVEPOINT_LEAK
+    (void)savepoint_depth_after_unwind;
+    (void)cross_layer_files_exact;
+#else
+    if (savepoint_depth_after_unwind >= nested_depth) return 0;
+    if (cross_layer_files_exact != cross_layer_files_mutated) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -658,6 +658,66 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> cdclClausesAfter = 2;
     }
 
+    requirement def <'REQ-IDWR-18'> ResidencyAndNestedCoEvoSoundness {
+        doc /* Multi-model residency MUST stay within Metal working-set bounds (5 GB OS floor) and nested depth-2+ spec-code savepoints MUST unwind cleanly without leaking files or frames. */
+    }
+
+    part def ResidencyNestedCoEvoContract {
+        attribute metalWorkingSetMb : Integer;
+        attribute osFloorMb : Integer;
+        attribute activeResidentMb : Integer;
+        attribute nestedDepth : Integer;
+        attribute savepointDepthAfter : Integer;
+        attribute crossLayerFilesExact : Integer;
+        attribute crossLayerFilesMutated : Integer;
+        attribute remoteRpcIsolated : Integer;
+    }
+
+    calc def ResidencyNestedCoEvoAdmitted {
+        in c : ResidencyNestedCoEvoContract;
+        return ok : Boolean =
+            c.metalWorkingSetMb >= 4096 and c.osFloorMb >= 5120 and
+            c.remoteRpcIsolated >= 0 and c.remoteRpcIsolated <= 1 and
+            c.activeResidentMb >= 1 and c.activeResidentMb <= c.metalWorkingSetMb and
+            c.nestedDepth >= 1 and c.nestedDepth <= 8 and
+            c.savepointDepthAfter < c.nestedDepth and
+            c.crossLayerFilesMutated >= 1 and c.crossLayerFilesMutated <= 64 and
+            c.crossLayerFilesExact == c.crossLayerFilesMutated;
+    }
+
+    part admitted32GbCoResidentNestedCoEvo : ResidencyNestedCoEvoContract {
+        attribute :>> metalWorkingSetMb = 25559;
+        attribute :>> osFloorMb = 5120;
+        attribute :>> activeResidentMb = 16764;
+        attribute :>> nestedDepth = 2;
+        attribute :>> savepointDepthAfter = 0;
+        attribute :>> crossLayerFilesExact = 3;
+        attribute :>> crossLayerFilesMutated = 3;
+        attribute :>> remoteRpcIsolated = 1;
+    }
+
+    part rejectedResidencyOverflow32Gb : ResidencyNestedCoEvoContract {
+        attribute :>> metalWorkingSetMb = 25559;
+        attribute :>> osFloorMb = 5120;
+        attribute :>> activeResidentMb = 34044; // MUTANT_IDWR_RESIDENCY_OVERFLOW_WORKING_SET
+        attribute :>> nestedDepth = 2;
+        attribute :>> savepointDepthAfter = 0;
+        attribute :>> crossLayerFilesExact = 3;
+        attribute :>> crossLayerFilesMutated = 3;
+        attribute :>> remoteRpcIsolated = 0;
+    }
+
+    part rejectedNestedSavepointLeak : ResidencyNestedCoEvoContract {
+        attribute :>> metalWorkingSetMb = 25559;
+        attribute :>> osFloorMb = 5120;
+        attribute :>> activeResidentMb = 16764;
+        attribute :>> nestedDepth = 2;
+        attribute :>> savepointDepthAfter = 2; // MUTANT_IDWR_NESTED_SAVEPOINT_LEAK
+        attribute :>> crossLayerFilesExact = 2;
+        attribute :>> crossLayerFilesMutated = 3;
+        attribute :>> remoteRpcIsolated = 1;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -671,6 +731,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             ActorCoalesceAdmitted(admittedActorCoalesce4SameTenant) and
             MultiOracleConsolidateAdmitted(admittedMultiOracleClangCbmcConsolidate) and
             TriPlaneTxAdmitted(admittedTriPlaneAtomicRollback) and
+            ResidencyNestedCoEvoAdmitted(admitted32GbCoResidentNestedCoEvo) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -696,6 +757,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not MultiOracleConsolidateAdmitted(rejectedConsolidateUnverifiedPatch) and
             not MultiOracleConsolidateAdmitted(rejectedConsolidateCrossTenantMem) and
             not TriPlaneTxAdmitted(rejectedTxSplitBrainRollback) and
-            not TriPlaneTxAdmitted(rejectedTxPackRetractedRewind);
+            not TriPlaneTxAdmitted(rejectedTxPackRetractedRewind) and
+            not ResidencyNestedCoEvoAdmitted(rejectedResidencyOverflow32Gb) and
+            not ResidencyNestedCoEvoAdmitted(rejectedNestedSavepointLeak);
     }
 }

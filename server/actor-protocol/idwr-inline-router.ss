@@ -75,6 +75,7 @@
         idwr-actor-coalesce-admitted?
         idwr-multi-oracle-consolidate-admitted?
         idwr-triplane-tx-admitted?
+        idwr-residency-nested-coevo-admitted?
         idwr-packstore-open
         idwr-packstore-close!
         idwr-emmu-scope-park-pack!
@@ -639,6 +640,15 @@
   (fx= (c-kont-idwr-triplane-tx-admitted tx-committed all-oracles pack-syscalls
                                          pack-dom-ok pack-retracted files-mutated
                                          files-exact cdcl-before cdcl-after)
+       1))
+
+(def (idwr-residency-nested-coevo-admitted? (metal-ws-mb : :fixnum) (os-floor-mb : :fixnum)
+                                            (active-mb : :fixnum) (nested-depth : :fixnum)
+                                            (sp-after : :fixnum) (files-exact : :fixnum)
+                                            (files-mutated : :fixnum) (remote-iso : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-residency-coevo-admitted metal-ws-mb os-floor-mb active-mb
+                                             nested-depth sp-after files-exact
+                                             files-mutated remote-iso)
        1))
 
 (def (%unpack-pack-stats (o : :u64vector))
