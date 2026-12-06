@@ -8,12 +8,13 @@
 
 #include "kont_idwr_head.h"
 #include "kont_internal.h"
+#include "kont_backend.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Internal shared view of `kont_idwr_emmu_scope` exposed by `idwr_openjev_session.c`. */
+/* Internal shared views of `kont_idwr_emmu_scope` exposed by `idwr_openjev_session.c`. */
 int32_t kont_idwr_emmu_scope_inspect_internal(const kont_idwr_emmu_scope_t *scope,
                                               const kont_model_t **out_model,
                                               kont_arena_t **out_arena,
@@ -26,6 +27,14 @@ int32_t kont_idwr_emmu_scope_inspect_internal(const kont_idwr_emmu_scope_t *scop
                                               uint8_t out_h_spine[32],
                                               uint8_t out_ghost_sig[16]);
 int32_t kont_idwr_emmu_scope_refresh_cap_internal(kont_idwr_emmu_scope_t *scope);
+int32_t kont_idwr_emmu_scope_exec_handles_internal(kont_idwr_emmu_scope_t *scope,
+                                                   struct kont_engine **out_eng,
+                                                   struct kont_batch_ctx **out_bc,
+                                                   kont_metal_openjev_head_t **out_mhead,
+                                                   const kont_openjev_head_t **out_cpu_head,
+                                                   const float **out_last_h,
+                                                   kont_emmu_virt_cap_t **out_cap,
+                                                   int32_t *out_det);
 
 static inline float codec_f16_to_f32(uint16_t h) {
 #if defined(__aarch64__) || defined(__FLT16_MANT_DIG__)
@@ -335,4 +344,223 @@ int32_t kont_idwr_emmu_scope_ghost_lookup(const kont_emmu_arena_t *emmu,
                                           kont_emmu_ghost_hit_t *out_hit) {
     if (!emmu || !query_sig || !out_hit) return 0;
     return kont_emmu_ghost_scan_top1_neon(emmu, query_sig, req_weaver_domain, max_hamming, out_hit);
+}
+
+int32_t kont_idwr_emmu_scope_park_pack(kont_idwr_emmu_scope_t *scope,
+                                       kont_emmu_packstore_t *pack,
+                                       uint32_t chunk_len,
+                                       const float *parent_heads_f32,
+                                       const uint8_t *parent_h_spine,
+                                       uint32_t verify_and_escape,
+                                       uint32_t nvme_block_id,
+                                       kont_emmu_strat_summary_t *out_strat,
+                                       kont_emmu_pack_stats_t *out_stats) {
+    const kont_model_t *m = NULL;
+    kont_emmu_arena_t *emmu = NULL;
+    uint32_t slot = 0u, domain = 0u, slen = 0u, pub = 0u;
+    uint8_t h_spine[32], ghost_sig[16];
+    if (!pack || !kont_idwr_emmu_scope_inspect_internal(scope, &m, NULL, NULL, &emmu,
+                                                        &slot, &domain, &slen, &pub, h_spine, ghost_sig) || !pub) {
+        return 0;
+    }
+    const uint32_t n_ssm = m->ssm_n_layers;
+    const uint32_t n_heads_tot = n_ssm * m->ssm_n_heads;
+    const uint32_t D_qkv = 2u * kont_model_ssm_n_k_heads(m) * 128u + m->ssm_n_heads * 128u;
+    const uint32_t conv_per_l = ((m->ssm_conv_kernel > 1u) ? (m->ssm_conv_kernel - 1u) : 0u) * D_qkv;
+    const uint32_t conv_tot = n_ssm * conv_per_l;
+    if (n_heads_tot == 0u || conv_tot == 0u) return 0;
+
+    float *heads = (float *)malloc((size_t)n_heads_tot * 16384u * sizeof(float));
+    float *conv  = (float *)malloc((size_t)conv_tot * sizeof(float));
+    uint32_t *rho_milli   = (uint32_t *)calloc(n_heads_tot, sizeof(uint32_t));
+    uint32_t *delta_milli = (uint32_t *)calloc(n_heads_tot, sizeof(uint32_t));
+    uint8_t  *tiers       = (uint8_t *)calloc(n_heads_tot, sizeof(uint8_t));
+    int ok = (heads && conv && rho_milli && delta_milli && tiers);
+
+    if (ok) ok = codec_gdn_pool_xfer(scope, 0, heads, conv);
+    if (ok) {
+        uint32_t eff_chunk = (chunk_len > 0u) ? chunk_len : slen;
+        (void)kont_idwr_emmu_compute_weight_rho_milli(m, eff_chunk, rho_milli);
+        for (uint32_t i = 0u; i < n_heads_tot; ++i) {
+            if (parent_heads_f32) {
+                const float *cur = heads + (size_t)i * 16384u;
+                const float *par = parent_heads_f32 + (size_t)i * 16384u;
+                double d2 = 0.0, p2 = 0.0;
+                for (uint32_t e = 0u; e < 16384u; ++e) {
+                    double diff = (double)cur[e] - (double)par[e];
+                    d2 += diff * diff;
+                    p2 += (double)par[e] * (double)par[e];
+                }
+                uint32_t dm = (uint32_t)llround((sqrt(d2) / (sqrt(p2) + 1e-6)) * 1000.0);
+                delta_milli[i] = (dm > 1000u) ? 1000u : dm;
+            } else {
+                delta_milli[i] = 1000u;
+            }
+        }
+        kont_emmu_strat_summary_t ssum;
+        ok = kont_emmu_plan_gdn_strat(rho_milli, delta_milli, n_heads_tot, eff_chunk,
+                                      (parent_heads_f32 && parent_h_spine) ? 1u : 0u,
+                                      tiers, &ssum);
+        if (ok && out_strat) *out_strat = ssum;
+    }
+    if (ok) {
+        uint8_t zero32[32];
+        memset(zero32, 0, sizeof(zero32));
+        ok = kont_emmu_pack_put(pack, domain, h_spine,
+                                parent_h_spine ? parent_h_spine : zero32,
+                                ghost_sig, tiers, heads, n_heads_tot, 16384u,
+                                conv, conv_tot, out_stats);
+    }
+    if (ok && verify_and_escape) {
+        ok = kont_emmu_ecore_verify_milestone(emmu, slot) &&
+             kont_emmu_ecore_symbolic_escape(emmu, slot, 1u, nvme_block_id);
+    }
+
+    free(heads);
+    free(conv);
+    free(rho_milli);
+    free(delta_milli);
+    free(tiers);
+    return ok ? 1 : 0;
+}
+
+int32_t kont_idwr_emmu_scope_recall_pack(kont_idwr_emmu_scope_t *scope,
+                                         kont_emmu_packstore_t *pack,
+                                         uint32_t req_weaver_domain,
+                                         const float *parent_heads_f32,
+                                         const uint8_t *parent_h_spine,
+                                         kont_emmu_pack_stats_t *out_stats) {
+    const kont_model_t *m = NULL;
+    kont_seq_t *seq = NULL;
+    kont_emmu_arena_t *emmu = NULL;
+    uint32_t slot = 0u, pub = 0u;
+    uint8_t h_spine[32];
+    if (!pack || !kont_idwr_emmu_scope_inspect_internal(scope, &m, NULL, &seq, &emmu,
+                                                        &slot, NULL, NULL, &pub, h_spine, NULL) || !pub) {
+        return 0;
+    }
+    const uint32_t n_ssm = m->ssm_n_layers;
+    const uint32_t n_heads_tot = n_ssm * m->ssm_n_heads;
+    const uint32_t D_qkv = 2u * kont_model_ssm_n_k_heads(m) * 128u + m->ssm_n_heads * 128u;
+    const uint32_t conv_per_l = ((m->ssm_conv_kernel > 1u) ? (m->ssm_conv_kernel - 1u) : 0u) * D_qkv;
+    const uint32_t conv_tot = n_ssm * conv_per_l;
+    if (n_heads_tot == 0u || conv_tot == 0u) return 0;
+
+    float *heads = (float *)malloc((size_t)n_heads_tot * 16384u * sizeof(float));
+    float *conv  = (float *)malloc((size_t)conv_tot * sizeof(float));
+    int ok = (heads && conv);
+    if (ok) {
+        uint8_t zero32[32];
+        memset(zero32, 0, sizeof(zero32));
+        ok = kont_emmu_pack_restore(pack, req_weaver_domain, h_spine,
+                                    parent_h_spine ? parent_h_spine : zero32,
+                                    parent_heads_f32, heads, n_heads_tot, 16384u,
+                                    conv, conv_tot, out_stats);
+    }
+    if (ok) ok = codec_gdn_pool_xfer(scope, 1, heads, conv);
+    if (ok) {
+        uint32_t ssm_sid = (seq->ssm_slot_id >= 0) ? (uint32_t)seq->ssm_slot_id : 0u;
+        ok = kont_emmu_ecore_deterministic_recall(emmu, slot, h_spine, ssm_sid);
+    }
+    if (ok) ok = kont_idwr_emmu_scope_refresh_cap_internal(scope);
+
+    free(heads);
+    free(conv);
+    return ok ? 1 : 0;
+}
+
+int32_t kont_idwr_emmu_scope_pack_retract_and_compact(kont_idwr_emmu_scope_t *scope,
+                                                      kont_emmu_packstore_t *pack,
+                                                      uint32_t req_weaver_domain,
+                                                      kont_emmu_pack_stats_t *out_stats) {
+    uint32_t domain = 0u, pub = 0u;
+    uint8_t h_spine[32];
+    if (!pack || req_weaver_domain == 0u ||
+        !kont_idwr_emmu_scope_inspect_internal(scope, NULL, NULL, NULL, NULL,
+                                               NULL, &domain, NULL, &pub, h_spine, NULL) ||
+        !pub || domain != req_weaver_domain) {
+        return 0;
+    }
+    if (!kont_emmu_pack_dred_retract(pack, req_weaver_domain, h_spine)) return 0;
+    return kont_emmu_pack_compact_atomic(pack, out_stats) ? 1 : 0;
+}
+
+int32_t kont_idwr_emmu_scope_generate_tokens(kont_idwr_emmu_scope_t *scope,
+                                             uint32_t req_weaver_domain,
+                                             const int32_t *prompt_tokens,
+                                             uint32_t n_prompt,
+                                             uint32_t max_new_tokens,
+                                             int32_t eos_token_id,
+                                             int32_t *out_tokens,
+                                             uint32_t *out_n_generated) {
+    const kont_model_t *m = NULL;
+    kont_seq_t *seq = NULL;
+    kont_engine_t *eng = NULL;
+    kont_batch_ctx_t *bc = NULL;
+    uint32_t domain = 0u, slen = 0u, pub = 0u;
+    int32_t det = 1;
+    if (!prompt_tokens || n_prompt == 0u || !out_tokens || max_new_tokens == 0u ||
+        max_new_tokens > 256u || !out_n_generated || req_weaver_domain == 0u) {
+        return 0;
+    }
+    *out_n_generated = 0u;
+    if (!kont_idwr_emmu_scope_inspect_internal(scope, &m, NULL, &seq, NULL,
+                                               NULL, &domain, &slen, &pub, NULL, NULL) ||
+        !pub || domain != req_weaver_domain || !m || !seq) {
+        return 0;
+    }
+    if (!kont_idwr_emmu_scope_exec_handles_internal(scope, &eng, &bc, NULL, NULL, NULL, NULL, &det) ||
+        !eng || !bc) {
+        return 0;
+    }
+    kont_seq_t *gseq = kont_seq_fork(seq);
+    if (!gseq) return 0;
+    int ok = 1;
+    uint32_t tpb = kont_model_tokens_per_block(m);
+    uint32_t need = (slen + n_prompt + max_new_tokens + tpb - 1u) / tpb;
+    if (need == 0u) need = 1u;
+    while (kont_seq_block_count(gseq) < need) {
+        if (kont_seq_append_new_block(gseq) < 0) { ok = 0; break; }
+    }
+    uint32_t cur_pos = slen;
+    uint32_t off = 0u;
+    uint32_t last_row = 0u;
+    while (ok && off < n_prompt) {
+        uint32_t chunk = n_prompt - off;
+        if (chunk > bc->max_batch) chunk = bc->max_batch;
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < chunk; ++i) {
+            int32_t want_l = ((off + i + 1u) == n_prompt) ? 1 : 0;
+            if (kont_batch_push_ex(bc, gseq, cur_pos + i, prompt_tokens[off + i], NULL, want_l) < 0) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) {
+            kont_batch_set_layer_slice_plan(bc, 0u, 0u, 0u);
+            if (kont_engine_batch_exec(eng, bc, det, ((off + chunk) == n_prompt) ? 1 : 0) != (int32_t)chunk) ok = 0;
+        }
+        last_row = chunk - 1u;
+        cur_pos += chunk;
+        off += chunk;
+    }
+    uint32_t n_gen = 0u;
+    if (ok) {
+        int32_t tok = kont_batch_result_token(bc, last_row);
+        out_tokens[n_gen++] = tok;
+        for (uint32_t s = 1u; s < max_new_tokens; ++s) {
+            if (eos_token_id >= 0 && tok == eos_token_id) break;
+            kont_batch_reset(bc);
+            if (kont_batch_push_ex(bc, gseq, cur_pos, tok, NULL, 1) < 0) { ok = 0; break; }
+            kont_batch_set_layer_slice_plan(bc, 0u, 0u, 0u);
+            if (kont_engine_batch_exec(eng, bc, det, 1) != 1) { ok = 0; break; }
+            ++cur_pos;
+            tok = kont_batch_result_token(bc, 0u);
+            out_tokens[n_gen++] = tok;
+        }
+    }
+    kont_seq_release_all(gseq);
+    if (!ok) return 0;
+    *out_n_generated = n_gen;
+    return 1;
 }

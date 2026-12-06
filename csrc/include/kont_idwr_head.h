@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include "kont_idwr.h"
 #include "kont_emmu_cartridge.h"
+#include "kont_emmu_packstore.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -395,6 +396,39 @@ int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
                                           void *verifier_ctx,
                                           kont_idwr_emmu_scope_t **out_verified_scope,
                                           kont_idwr_search_episode_stats_t *out_stats);
+
+/* Phase 20: Single-mmap zero-syscall PackStore Tier-3 park/recall/retract &
+ * universal profile-agnostic live GPU autoregressive token generation. */
+int32_t kont_idwr_emmu_scope_park_pack(kont_idwr_emmu_scope_t *scope,
+                                       kont_emmu_packstore_t *pack,
+                                       uint32_t chunk_len,
+                                       const float *parent_heads_f32,
+                                       const uint8_t *parent_h_spine,
+                                       uint32_t verify_and_escape,
+                                       uint32_t nvme_block_id,
+                                       kont_emmu_strat_summary_t *out_strat,
+                                       kont_emmu_pack_stats_t *out_stats);
+
+int32_t kont_idwr_emmu_scope_recall_pack(kont_idwr_emmu_scope_t *scope,
+                                         kont_emmu_packstore_t *pack,
+                                         uint32_t req_weaver_domain,
+                                         const float *parent_heads_f32,
+                                         const uint8_t *parent_h_spine,
+                                         kont_emmu_pack_stats_t *out_stats);
+
+int32_t kont_idwr_emmu_scope_pack_retract_and_compact(kont_idwr_emmu_scope_t *scope,
+                                                      kont_emmu_packstore_t *pack,
+                                                      uint32_t req_weaver_domain,
+                                                      kont_emmu_pack_stats_t *out_stats);
+
+int32_t kont_idwr_emmu_scope_generate_tokens(kont_idwr_emmu_scope_t *scope,
+                                             uint32_t req_weaver_domain,
+                                             const int32_t *prompt_tokens,
+                                             uint32_t n_prompt,
+                                             uint32_t max_new_tokens,
+                                             int32_t eos_token_id,
+                                             int32_t *out_tokens,
+                                             uint32_t *out_n_generated);
 
 #ifdef __cplusplus
 }

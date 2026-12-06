@@ -55,6 +55,37 @@ static inline int32_t kont_idwr_multi_oracle_consolidate_admitted(uint32_t n_ora
     return 1;
 }
 
+static inline int32_t kont_idwr_triplane_tx_admitted(uint32_t tx_committed,
+                                                     uint32_t all_oracles_passed,
+                                                     uint32_t pack_restore_syscalls,
+                                                     uint32_t pack_domain_matched,
+                                                     uint32_t pack_retracted,
+                                                     uint32_t files_mutated,
+                                                     uint32_t files_digest_exact,
+                                                     uint32_t cdcl_clauses_before,
+                                                     uint32_t cdcl_clauses_after) {
+    if (files_mutated == 0u || files_mutated > 64u) return 0;
+    if (pack_domain_matched != 1u) return 0;
+    if (cdcl_clauses_after < cdcl_clauses_before) return 0;
+#ifdef MUTANT_IDWR_TX_PACK_RETRACTED_REWIND
+    (void)pack_retracted; (void)pack_restore_syscalls;
+#else
+    if (pack_retracted != 0u) return 0;
+    if (tx_committed == 0u && pack_restore_syscalls != 0u) return 0;
+#endif
+    if (tx_committed != 0u) {
+        if (all_oracles_passed != 1u) return 0;
+        if (files_digest_exact != files_mutated) return 0;
+    } else {
+#ifdef MUTANT_IDWR_TX_SPLIT_BRAIN_ROLLBACK
+        (void)files_digest_exact;
+#else
+        if (files_digest_exact != files_mutated) return 0;
+#endif
+    }
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

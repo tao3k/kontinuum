@@ -74,6 +74,13 @@
         idwr-smp-amb-admitted?
         idwr-actor-coalesce-admitted?
         idwr-multi-oracle-consolidate-admitted?
+        idwr-triplane-tx-admitted?
+        idwr-packstore-open
+        idwr-packstore-close!
+        idwr-emmu-scope-park-pack!
+        idwr-emmu-scope-recall-pack!
+        idwr-emmu-scope-pack-retract-compact!
+        idwr-emmu-scope-generate-tokens!
         idwr-emmu-scope-close!)
 
 (def +idwr-profile-stage0-symbolic+  0)
@@ -623,3 +630,71 @@
                                               (req-dom : :fixnum) (tgt-dom : :fixnum)
                                               (sealed : :fixnum) (atomic : :fixnum)) => :boolean
   (fx= (c-kont-idwr-consolidate-admitted n-oracles all-pass req-dom tgt-dom sealed atomic) 1))
+
+(def (idwr-triplane-tx-admitted? (tx-committed : :fixnum) (all-oracles : :fixnum)
+                                 (pack-syscalls : :fixnum) (pack-dom-ok : :fixnum)
+                                 (pack-retracted : :fixnum) (files-mutated : :fixnum)
+                                 (files-exact : :fixnum) (cdcl-before : :fixnum)
+                                 (cdcl-after : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-triplane-tx-admitted tx-committed all-oracles pack-syscalls
+                                         pack-dom-ok pack-retracted files-mutated
+                                         files-exact cdcl-before cdcl-after)
+       1))
+
+(def (%unpack-pack-stats (o : :u64vector))
+  `((generation        . ,(u64vector-ref o 0))
+    (live-entries      . ,(u64vector-ref o 1))
+    (retracted-entries . ,(u64vector-ref o 2))
+    (dedup-hits        . ,(u64vector-ref o 3))
+    (unique-blobs      . ,(u64vector-ref o 4))
+    (restore-syscalls  . ,(u64vector-ref o 5))
+    (dedup-saved-bytes . ,(u64vector-ref o 6))
+    (unique-bytes      . ,(u64vector-ref o 7))
+    (arena-used-bytes  . ,(u64vector-ref o 8))
+    (total-file-bytes  . ,(u64vector-ref o 9))))
+
+(def (idwr-packstore-open (path : :string)
+                          dir-cap: (dir-cap 64)
+                          blob-cap: (blob-cap 4096)
+                          arena-cap-bytes: (arena-cap-bytes (* 128 1024 1024)))
+  (let ((p (c-kont-idwr-pack-open path dir-cap blob-cap arena-cap-bytes)))
+    (unless p (error "kont_emmu_pack_open failed" path))
+    p))
+
+(def (idwr-packstore-close! pack)
+  (when pack (c-kont-idwr-pack-close pack)))
+
+(def (idwr-emmu-scope-park-pack! scope pack verify-and-escape?: (v-esc #t))
+  (let ((out10 (make-u64vector 10 0)))
+    (if (fx= (c-kont-idwr-scope-park-pack scope pack (if v-esc 1 0) out10) 1)
+      (%unpack-pack-stats out10)
+      #f)))
+
+(def (idwr-emmu-scope-recall-pack! scope pack (req-domain : :fixnum))
+  (let ((out10 (make-u64vector 10 0)))
+    (if (fx= (c-kont-idwr-scope-recall-pack scope pack req-domain out10) 1)
+      (%unpack-pack-stats out10)
+      #f)))
+
+(def (idwr-emmu-scope-pack-retract-compact! scope pack (req-domain : :fixnum))
+  (let ((out10 (make-u64vector 10 0)))
+    (if (fx= (c-kont-idwr-scope-pack-retract-compact scope pack req-domain out10) 1)
+      (%unpack-pack-stats out10)
+      #f)))
+
+(def (idwr-emmu-scope-generate-tokens! scope (req-domain : :fixnum)
+                                       (prompt-tokens : :s32vector)
+                                       max-new-tokens: (max-new 8)
+                                       eos-token-id: (eos-id -1))
+  (let* ((out (make-s32vector max-new 0))
+         (n (c-kont-idwr-scope-generate-tokens
+              scope req-domain prompt-tokens (s32vector-length prompt-tokens)
+              max-new eos-id out)))
+    (if (fx< n 0)
+      #f
+      (let ((res (make-s32vector n 0)))
+        (let loop ((i 0))
+          (when (fx< i n)
+            (s32vector-set! res i (s32vector-ref out i))
+            (loop (fx+ i 1))))
+        res))))

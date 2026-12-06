@@ -594,6 +594,70 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> atomicCommit = 1;
     }
 
+    requirement def <'REQ-IDWR-17'> TriPlaneAtomicRewindSoundness {
+        doc /* Tri-plane epistemic-amb transactions MUST keep Neural PackStore (zero-syscall non-retracted), multi-file Disk Workspace (exact commit/rollback digests), and Symbolic CDCL clauses (monotone) strictly coherent. */
+    }
+
+    part def TriPlaneTxContract {
+        attribute txCommitted : Integer;
+        attribute allOraclesPassed : Integer;
+        attribute packRestoreSyscalls : Integer;
+        attribute packDomainMatched : Integer;
+        attribute packRetracted : Integer;
+        attribute filesMutated : Integer;
+        attribute filesDigestExact : Integer;
+        attribute cdclClausesBefore : Integer;
+        attribute cdclClausesAfter : Integer;
+    }
+
+    calc def TriPlaneTxAdmitted {
+        in tx : TriPlaneTxContract;
+        return ok : Boolean =
+            tx.filesMutated >= 1 and tx.filesMutated <= 64 and
+            tx.packDomainMatched == 1 and
+            tx.packRetracted == 0 and
+            tx.cdclClausesAfter >= tx.cdclClausesBefore and
+            tx.filesDigestExact == tx.filesMutated and
+            ((tx.txCommitted == 1 and tx.allOraclesPassed == 1) or
+             (tx.txCommitted == 0 and tx.packRestoreSyscalls == 0));
+    }
+
+    part admittedTriPlaneAtomicRollback : TriPlaneTxContract {
+        attribute :>> txCommitted = 0;
+        attribute :>> allOraclesPassed = 0;
+        attribute :>> packRestoreSyscalls = 0;
+        attribute :>> packDomainMatched = 1;
+        attribute :>> packRetracted = 0;
+        attribute :>> filesMutated = 3;
+        attribute :>> filesDigestExact = 3;
+        attribute :>> cdclClausesBefore = 1;
+        attribute :>> cdclClausesAfter = 2;
+    }
+
+    part rejectedTxSplitBrainRollback : TriPlaneTxContract {
+        attribute :>> txCommitted = 0;
+        attribute :>> allOraclesPassed = 0;
+        attribute :>> packRestoreSyscalls = 0;
+        attribute :>> packDomainMatched = 1;
+        attribute :>> packRetracted = 0;
+        attribute :>> filesMutated = 3;
+        attribute :>> filesDigestExact = 2; // MUTANT_IDWR_TX_SPLIT_BRAIN_ROLLBACK
+        attribute :>> cdclClausesBefore = 1;
+        attribute :>> cdclClausesAfter = 2;
+    }
+
+    part rejectedTxPackRetractedRewind : TriPlaneTxContract {
+        attribute :>> txCommitted = 0;
+        attribute :>> allOraclesPassed = 0;
+        attribute :>> packRestoreSyscalls = 0;
+        attribute :>> packDomainMatched = 1;
+        attribute :>> packRetracted = 1; // MUTANT_IDWR_TX_PACK_RETRACTED_REWIND
+        attribute :>> filesMutated = 3;
+        attribute :>> filesDigestExact = 3;
+        attribute :>> cdclClausesBefore = 1;
+        attribute :>> cdclClausesAfter = 2;
+    }
+
     calc def Audit {
         return ok : Boolean =
             OptionTreeWaveAdmitted(admittedBatched12Opt48NodeWave) and
@@ -606,6 +670,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             SmpAmbAdmitted(admittedSmp4CoreNestedAmb) and
             ActorCoalesceAdmitted(admittedActorCoalesce4SameTenant) and
             MultiOracleConsolidateAdmitted(admittedMultiOracleClangCbmcConsolidate) and
+            TriPlaneTxAdmitted(admittedTriPlaneAtomicRollback) and
             not OptionTreeWaveAdmitted(rejectedTreeCrossOptionLeak) and
             not OptionTreeWaveAdmitted(rejectedTreeExceeds64Nodes) and
             not ParasiticProbeAdmitted(rejectedParasiticLoadsExtraBackbone) and
@@ -629,6 +694,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not ActorCoalesceAdmitted(rejectedActorCoalesceCrossTenant) and
             not ActorCoalesceAdmitted(rejectedActorDropCoalescedReply) and
             not MultiOracleConsolidateAdmitted(rejectedConsolidateUnverifiedPatch) and
-            not MultiOracleConsolidateAdmitted(rejectedConsolidateCrossTenantMem);
+            not MultiOracleConsolidateAdmitted(rejectedConsolidateCrossTenantMem) and
+            not TriPlaneTxAdmitted(rejectedTxSplitBrainRollback) and
+            not TriPlaneTxAdmitted(rejectedTxPackRetractedRewind);
     }
 }

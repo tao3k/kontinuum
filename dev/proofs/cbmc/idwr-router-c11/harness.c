@@ -356,5 +356,31 @@ int main(void) {
         assert(kont_idwr_multi_oracle_consolidate_admitted(2u, 1u, 42u, 999u, 1u, 1u) == 0);
     }
 
+    /* 17. REQ-IDWR-17: Tri-Plane atomic commit/rollback coherence (PackStore + Workspace + CDCL) */
+    {
+        uint32_t tx_c = nondet_u32();
+        uint32_t tx_o = nondet_u32();
+        uint32_t tx_s = nondet_u32();
+        uint32_t tx_d = nondet_u32();
+        uint32_t tx_r = nondet_u32();
+        uint32_t tx_m = nondet_u32();
+        uint32_t tx_e = nondet_u32();
+        uint32_t tx_b = nondet_u32();
+        uint32_t tx_a = nondet_u32();
+        if (kont_idwr_triplane_tx_admitted(tx_c, tx_o, tx_s, tx_d, tx_r, tx_m, tx_e, tx_b, tx_a)) {
+            assert(tx_m >= 1u && tx_m <= 64u);
+            assert(tx_d == 1u && tx_r == 0u);
+            assert(tx_a >= tx_b);
+            assert(tx_e == tx_m);
+            if (tx_c != 0u) assert(tx_o == 1u);
+            else assert(tx_s == 0u);
+        }
+        assert(kont_idwr_triplane_tx_admitted(0u, 0u, 0u, 1u, 0u, 3u, 3u, 1u, 2u) == 1);
+        assert(kont_idwr_triplane_tx_admitted(1u, 1u, 0u, 1u, 0u, 3u, 3u, 2u, 2u) == 1);
+        assert(kont_idwr_triplane_tx_admitted(0u, 0u, 0u, 1u, 0u, 3u, 2u, 1u, 2u) == 0);
+        assert(kont_idwr_triplane_tx_admitted(0u, 0u, 0u, 1u, 1u, 3u, 3u, 1u, 2u) == 0);
+        assert(kont_idwr_triplane_tx_admitted(0u, 0u, 1u, 1u, 0u, 3u, 3u, 1u, 2u) == 0);
+    }
+
     return 0;
 }
