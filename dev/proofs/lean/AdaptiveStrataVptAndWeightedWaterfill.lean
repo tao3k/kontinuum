@@ -168,4 +168,160 @@ theorem phase55_end_to_end_vpt_pressure_and_weighted_waterfill_safety
   exact ⟨hW.2.2.1, hW.2.2.2.1, hW.2.2.2.2.1, hW.2.2.2.2.2,
          hMono.1, hMono.2, hPinEq, hV.2.2.2 hWarnDemote⟩
 
+/-! ## Section 3: Asymmetric Promotion Hysteresis & Per-Expert Cooldown Anti-Ping-Pong (Phase 56) -/
+
+/-- Promotion threshold with asymmetric hysteresis margin clamped to `[0, 10000]`.
+    Matches `vpt-migration-admitted-with-hysteresis` in `composable-residency-mesh.ss`. -/
+def promoHystThreshBps (req promoHyst : Nat) : Nat :=
+  if req + promoHyst ≤ 10000 then req + promoHyst else 10000
+
+/-- Phase 56 VPT migration decision `(admit, dstSid)` with asymmetric promotion hysteresis
+    and per-expert cooldown anti-ping-pong:
+    - `isPinnedHot = true` ALWAYS targets Native Q4 (`0`) and NEVER demotes.
+    - Demotion (`curSid = 0 -> 1`) has ZERO hysteresis; under WARN/CRIT (`hostPressure ≥ 1`)
+      it ALSO bypasses cooldown for instant memory reclamation.
+    - Promotion (`curSid = 1 -> 0`) requires BOTH `elapsedRuns ≥ cooldownRuns` AND
+      `hitBps ≥ promoHystThreshBps req promoHyst`. -/
+def vptMigrationDecisionHyst
+    (hitBps baseBps hostPressure headroomX100 curSid promoHyst elapsedRuns cooldownRuns : Nat)
+    (isPinnedHot : Bool) : Bool × Nat :=
+  let req := adaptiveThreshBps baseBps hostPressure headroomX100
+  let rawDst := if isPinnedHot then 0 else if hitBps ≥ req then 0 else 1
+  if rawDst = curSid then
+    (false, curSid)
+  else if isPinnedHot then
+    (true, 0)
+  else if rawDst > curSid then
+    -- Demotion to compact stratum: zero hysteresis; emergency pressure bypasses cooldown.
+    if hostPressure ≥ 1 ∨ elapsedRuns ≥ cooldownRuns then
+      (true, rawDst)
+    else
+      (false, curSid)
+  else
+    -- Promotion to Native Q4 (`0`): requires cooldown AND asymmetric promotion hysteresis.
+    if elapsedRuns < cooldownRuns then
+      (false, curSid)
+    else if hitBps ≥ promoHystThreshBps req promoHyst then
+      (true, 0)
+    else
+      (false, curSid)
+
+/-- Theorem 4 (#106 — Asymmetric Promotion Hysteresis & Instant Emergency Demotion):
+    1. Emergency WARN/CRIT demotion (`hostPressure ≥ 1`, `hitBps < req`) fires with ZERO
+       hysteresis and ZERO cooldown delay (`(true, 1)` even when `elapsedRuns = 0`).
+    2. Promotion from compact Q2 (`curSid = 1`) inside the hysteresis deadband
+       `req ≤ hitBps < promoHystThreshBps req promoHyst` is strictly blocked (`(false, 1)`),
+       eliminating boundary ping-pong.
+    3. Once `elapsedRuns ≥ cooldownRuns` and `hitBps ≥ promoHystThreshBps req promoHyst`,
+       promotion cleanly recovers Native Q4 (`(true, 0)`). -/
+theorem vpt_asymmetric_hysteresis_blocks_boundary_pingpong_and_keeps_instant_demotion
+    (hitBps baseBps hostPressure headroomX100 promoHyst elapsedRuns cooldownRuns : Nat) :
+    let req := adaptiveThreshBps baseBps hostPressure headroomX100
+    (hostPressure ≥ 1 → hitBps < req →
+      vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 0 promoHyst 0 cooldownRuns false = (true, 1)) ∧
+    (req ≤ hitBps → hitBps < promoHystThreshBps req promoHyst →
+      vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 1 promoHyst elapsedRuns cooldownRuns false = (false, 1)) ∧
+    (elapsedRuns ≥ cooldownRuns → hitBps ≥ promoHystThreshBps req promoHyst →
+      hitBps ≥ req →
+      vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 1 promoHyst elapsedRuns cooldownRuns false = (true, 0)) := by
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  · intro hPr hLt
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    have hNotGe : ¬ (hitBps ≥ adaptiveThreshBps baseBps hostPressure headroomX100) := by omega
+    simp [hNotGe, hPr]
+  · intro hGe hLtHyst
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    simp only [hGe, ite_true, Bool.false_eq_true, ite_false]
+    split
+    · rfl
+    · have hNotHyst : ¬ (hitBps ≥ promoHystThreshBps (adaptiveThreshBps baseBps hostPressure headroomX100) promoHyst) := by omega
+      simp [hNotHyst]
+  · intro hCd hGeHyst hGeReq
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    have hNotLt : ¬ (elapsedRuns < cooldownRuns) := by omega
+    simp [hGeReq, hNotLt, hGeHyst]
+
+/-- Theorem 5 (#107 — Per-Expert Cooldown Anti-Oscillation & Unconditional Pinned Protection):
+    1. Within cooldown (`elapsedRuns < cooldownRuns`), non-emergency promotion from `1 -> 0`
+       and non-emergency voluntary demotion (`hostPressure = 0`, `0 -> 1`) are BOTH blocked,
+       strictly bounding oscillation frequency to at most 1 non-emergency flip per `cooldownRuns`.
+    2. Emergency WARN/CRIT demotion (`hostPressure ≥ 1`) STILL fires during cooldown (`(true, 1)`).
+    3. Pinned hot experts (`isPinnedHot = true`) in Native Q4 (`0`) are NEVER demoted under any
+       pressure, hysteresis, or cooldown setting (`(false, 0)`). -/
+theorem vpt_per_expert_cooldown_bounds_oscillation_frequency_and_preserves_pinned
+    (hitBps baseBps hostPressure headroomX100 promoHyst elapsedRuns cooldownRuns : Nat) :
+    let req := adaptiveThreshBps baseBps hostPressure headroomX100
+    (elapsedRuns < cooldownRuns →
+      vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 1 promoHyst elapsedRuns cooldownRuns false = (false, 1)) ∧
+    (elapsedRuns < cooldownRuns → hitBps < adaptiveThreshBps baseBps 0 headroomX100 →
+      vptMigrationDecisionHyst hitBps baseBps 0 headroomX100 0 promoHyst elapsedRuns cooldownRuns false = (false, 0)) ∧
+    (elapsedRuns < cooldownRuns → hostPressure ≥ 1 → hitBps < req →
+      vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 0 promoHyst elapsedRuns cooldownRuns false = (true, 1)) ∧
+    (vptMigrationDecisionHyst hitBps baseBps hostPressure headroomX100 0 promoHyst elapsedRuns cooldownRuns true = (false, 0)) := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hLtCd
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    by_cases hGe : hitBps ≥ adaptiveThreshBps baseBps hostPressure headroomX100
+    · simp [hGe, hLtCd]
+    · simp [hGe]
+  · intro hLtCd hLtReq
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    have hNotGe : ¬ (hitBps ≥ adaptiveThreshBps baseBps 0 headroomX100) := by omega
+    have hNotCd : ¬ (elapsedRuns ≥ cooldownRuns) := by omega
+    simp [hNotGe, hNotCd]
+  · intro _hLtCd hPr hLtReq
+    unfold vptMigrationDecisionHyst
+    dsimp only
+    have hNotGe : ¬ (hitBps ≥ adaptiveThreshBps baseBps hostPressure headroomX100) := by omega
+    simp [hNotGe, hPr]
+  · unfold vptMigrationDecisionHyst
+    simp
+
+/-- Theorem 6 (#108 — Phase 56 Master Composition: Anti-Ping-Pong Hysteresis + Cooldown + Weighted Waterfill):
+    End-to-end safety composition uniting:
+    - Weighted non-cannibalizing multi-target waterfill exact conservation & floor preservation;
+    - Instant zero-latency emergency WARN demotion bypassing cooldown;
+    - Cooldown anti-oscillation blocking immediate rebound;
+    - Asymmetric hysteresis blocking boundary deadband `[req, req + hyst)` ping-pong;
+    - Clean promotion recovery above `req + hyst` after cooldown;
+    - Unconditional pinned-hot invariance under CRIT pressure. -/
+theorem phase56_anti_pingpong_vpt_hysteresis_master_safety
+    (donor t1 t2 delta w1 w2 minFloor baseBps hr promoHyst cooldownRuns
+     hitDemote hitDeadband hitHot : Nat)
+    (hPos : 0 < w1 + w2) (hFloor : minFloor ≤ donor)
+    (hCdPos : 0 < cooldownRuns)
+    (hWarnDemote : hitDemote < adaptiveThreshBps baseBps 1 hr)
+    (hDeadGe : adaptiveThreshBps baseBps 0 hr ≤ hitDeadband)
+    (hDeadLt : hitDeadband < promoHystThreshBps (adaptiveThreshBps baseBps 0 hr) promoHyst)
+    (hHotGeHyst : promoHystThreshBps (adaptiveThreshBps baseBps 0 hr) promoHyst ≤ hitHot)
+    (hHotGeReq : adaptiveThreshBps baseBps 0 hr ≤ hitHot) :
+    let out := weightedDualWaterfill donor t1 t2 delta w1 w2 minFloor
+    out.1 + out.2.1 + out.2.2 = donor + t1 + t2 ∧
+    minFloor ≤ out.1 ∧
+    vptMigrationDecisionHyst hitDemote baseBps 1 hr 0 promoHyst 0 cooldownRuns false = (true, 1) ∧
+    vptMigrationDecisionHyst hitHot baseBps 0 hr 1 promoHyst 0 cooldownRuns false = (false, 1) ∧
+    vptMigrationDecisionHyst hitDeadband baseBps 0 hr 1 promoHyst cooldownRuns cooldownRuns false = (false, 1) ∧
+    vptMigrationDecisionHyst hitHot baseBps 0 hr 1 promoHyst cooldownRuns cooldownRuns false = (true, 0) ∧
+    vptMigrationDecisionHyst hitDemote baseBps 2 hr 0 promoHyst 0 cooldownRuns true = (false, 0) := by
+  have hW := weighted_apportionment_exact_sum_and_proportional_bounds
+    donor t1 t2 delta w1 w2 minFloor hPos hFloor
+  have hDem := (vpt_asymmetric_hysteresis_blocks_boundary_pingpong_and_keeps_instant_demotion
+    hitDemote baseBps 1 hr promoHyst 0 cooldownRuns).1 (by omega) hWarnDemote
+  have hCdBlk := (vpt_per_expert_cooldown_bounds_oscillation_frequency_and_preserves_pinned
+    hitHot baseBps 0 hr promoHyst 0 cooldownRuns).1 hCdPos
+  have hHystBlk := (vpt_asymmetric_hysteresis_blocks_boundary_pingpong_and_keeps_instant_demotion
+    hitDeadband baseBps 0 hr promoHyst cooldownRuns cooldownRuns).2.1 hDeadGe hDeadLt
+  have hPromo := (vpt_asymmetric_hysteresis_blocks_boundary_pingpong_and_keeps_instant_demotion
+    hitHot baseBps 0 hr promoHyst cooldownRuns cooldownRuns).2.2 (by omega) hHotGeHyst hHotGeReq
+  have hPin := (vpt_per_expert_cooldown_bounds_oscillation_frequency_and_preserves_pinned
+    hitDemote baseBps 2 hr promoHyst 0 cooldownRuns).2.2.2
+  exact ⟨hW.2.2.1, hW.2.2.2.1, hDem, hCdBlk, hHystBlk, hPromo, hPin⟩
+
 end Kontinuum.Adr0074.AdaptiveStrataVptAndWeightedWaterfill

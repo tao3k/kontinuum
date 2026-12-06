@@ -413,6 +413,45 @@ package RegimeMarkovEvolution {
         (share1 + share2 == delta) and pinnedTargetSid == 0 and activeBank >= 1
     }
 
+    // Asymmetric promotion hysteresis blocks deadband [req, req + hyst) ping-pong while keeping zero-latency WARN demotion (Phase 56 Thm #106).
+    calc def VptAsymmetricHysteresisSafe {
+        in reqBps : Integer;
+        in hystBps : Integer;
+        in deadbandHitBps : Integer;
+        in hotHitBps : Integer;
+        in warnDemoteAdmitted : Boolean;
+        in deadbandPromoAdmitted : Boolean;
+        in hotPromoAdmitted : Boolean;
+        return : Boolean;
+        deadbandHitBps >= reqBps and deadbandHitBps < (reqBps + hystBps) and
+        hotHitBps >= (reqBps + hystBps) and
+        warnDemoteAdmitted and (not deadbandPromoAdmitted) and hotPromoAdmitted
+    }
+
+    // Per-expert cooldown blocks non-emergency oscillation while permitting emergency WARN demotion & preserving pinned experts (Phase 56 Thm #107).
+    calc def VptCooldownAntiPingPongSafe {
+        in elapsedRuns : Integer;
+        in cooldownRuns : Integer;
+        in promoBlockedInCd : Boolean;
+        in emergencyDemoteAdmitted : Boolean;
+        in pinnedDemoted : Boolean;
+        return : Boolean;
+        elapsedRuns < cooldownRuns and promoBlockedInCd and
+        emergencyDemoteAdmitted and (not pinnedDemoted)
+    }
+
+    // Phase 56 master anti-ping-pong hysteresis + cooldown + Prometheus observability audit (Thm #108).
+    calc def Phase56AntiPingPongMasterSafe {
+        in hystBlocks : Integer;
+        in cooldownBlocks : Integer;
+        in demotions : Integer;
+        in promotions : Integer;
+        in activeBank : Integer;
+        return : Boolean;
+        demotions >= 1 and cooldownBlocks >= 1 and hystBlocks >= 1 and
+        promotions >= 1 and activeBank >= 2
+    }
+
     calc def RegimeMarkovAudit {
         return : Boolean;
         // 34. Neutral-mean utility aging convex contraction (Thm 1)
@@ -516,6 +555,12 @@ package RegimeMarkovEvolution {
         // 64. Pressure-adaptive VPT migration pinned safety & zero-churn no-op (Thm 2 / #104)
         VptPressureMigrationSafe(0, false, 1, true, false) and
         // 65. Phase 55 end-to-end VPT pressure & weighted waterfill composition (Thm 3 / #105)
-        Phase55VptWeightedClosedLoopSafe(7, 3, 10, 0, 1)
+        Phase55VptWeightedClosedLoopSafe(7, 3, 10, 0, 1) and
+        // 66. Asymmetric promotion hysteresis deadband & zero-latency WARN demotion (Thm 4 / #106)
+        VptAsymmetricHysteresisSafe(2000, 500, 2200, 2600, true, false, true) and
+        // 67. Per-expert cooldown anti-ping-pong & unconditional emergency/pinned safety (Thm 5 / #107)
+        VptCooldownAntiPingPongSafe(1, 2, true, true, false) and
+        // 68. Phase 56 master anti-ping-pong hysteresis + cooldown + Prometheus observability (Thm 6 / #108)
+        Phase56AntiPingPongMasterSafe(1, 1, 1, 1, 2)
     }
 }

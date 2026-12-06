@@ -361,7 +361,8 @@
                            (lambda ()
                              (list (list 0 0 1500 #t 'pte-pin +stratum-native-zero-copy+)
                                    (list 0 1 3000 #f 'pte-warm (unbox exp1-sid-b)
-                                         (lambda (nsid) (set-box! exp1-sid-b nsid))))))))
+                                         (lambda (nsid) (set-box! exp1-sid-b nsid)))))
+                           migrate-cooldown-runs: 0)))
         (let-values (((st arena eng bctx radix m) (%make-live-test-state "p55-vpt" 16 4096)))
           (unwind-protect
             (begin
@@ -410,6 +411,113 @@
                   (check (hash-get vs2 "promotions_to_hot_total") => 1)
                   (check (hash-get vs2 "migrations_total") => 2)
                   (check (hash-get vs2 "active_bank") => 2))))
+            (when vm (c-kont-emmu-vm-free vm))
+            (%destroy-live-test-state! arena eng bctx radix m)
+            (when (file-exists? shard-path) (delete-file shard-path))))))
+
+    (test-case "7. Phase 56: asymmetric VPT promotion hysteresis, cooldown anti-ping-pong, emergency bypass & Prometheus VPT metrics"
+      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+             (slot-bytes (* 4 ps))
+             (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
+             (shard-path (path-expand (string-append "kont-p56-vpt-hyst-" (number->string (getpid)) ".bin")
+                                      tmp-dir))
+             (vm         #f)
+             (pressure-b (box 0))
+             (hit-bps-b  (box 2200))
+             (exp1-sid-b (box +stratum-native-zero-copy+))
+             (bank-cnt-b (box 0))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
+                                   vpt-publish-bank-fn:
+                                     (lambda (_h _cmd _ep)
+                                       (let ((nxt (+ (unbox bank-cnt-b) 1)))
+                                         (set-box! bank-cnt-b nxt)
+                                         nxt)))
+                               ActuatorPortProto.))
+             ;; Custom open stage name proves Prometheus auto-discovers VPT stage without hardcoded names.
+             (vpt-stage  (make-pressure-adaptive-vpt-migration-stage
+                           mesh port
+                           (lambda ()
+                             (list (list 0 0 1200 #t 'pte-pin +stratum-native-zero-copy+)
+                                   (list 0 1 (unbox hit-bps-b) #f 'pte-warm (unbox exp1-sid-b)
+                                         (lambda (nsid) (set-box! exp1-sid-b nsid)))))
+                           promo-hyst-bps: 500
+                           migrate-cooldown-runs: 2
+                           stage-name: 'custom-vpt-hyst-stage)))
+        (let-values (((st arena eng bctx radix m) (%make-live-test-state "p56-hyst" 16 4096)))
+          (unwind-protect
+            (begin
+              (%write-temp-shard! shard-path (* 6 slot-bytes))
+              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+              (check (c-kont-emmu-vm-register-slot vm 0 slot-bytes slot-bytes 0 1 0) => 1)
+              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 8
+                              actuator-every: 1
+                              reserve-bytes: (* 2 slot-bytes)
+                              usable-bytes-fn: (lambda () (* 40 slot-bytes))
+                              floor-bytes-fn: (lambda () (* 2 slot-bytes))
+                              probe-fn: (lambda () (values (* 36 slot-bytes) (unbox pressure-b)))
+                              emmu-vm: vm
+                              emmu-min-budget-bytes: 0
+                              emmu-max-budget-bytes: (* 5 slot-bytes)
+                              vpt-migration-stage: vpt-stage)))
+                ;; Wave 1 (normal p=0, 2200 >= 2000): already in Native Q4 -> zero churn.
+                (.call orch .observe-wave! 4 8000)
+                (check (hash-get (.call vpt-stage .snapshot) "migrations_total") => 0)
+                ;; Wave 2 (WARN p=1, thresh=4000): expert 1 (2200 < 4000) demotes with ZERO latency!
+                (set-box! pressure-b 1)
+                (.call orch .observe-wave! 4 8000)
+                (let ((s2 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-compact-q2+)
+                  (check (hash-get s2 "demotions_to_compact_total") => 1)
+                  (check (hash-get s2 "pinned_protected_total") => 1)
+                  (check (hash-get s2 "active_bank") => 1))
+                ;; Wave 3 (p=0, thresh=2000, elapsed=1 < cooldown=2): blocked by cooldown (zero ping-pong)!
+                (set-box! pressure-b 0)
+                (.call orch .observe-wave! 4 8000)
+                (let ((s3 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-compact-q2+)
+                  (check (hash-get s3 "cooldown_blocks_total") => 1)
+                  (check (hash-get s3 "hysteresis_blocks_total") => 0)
+                  (check (hash-get s3 "active_bank") => 1))
+                ;; Wave 4 (p=0, elapsed=2 >= cooldown=2, hit=2200 in deadband [2000, 2500)): blocked by hysteresis!
+                (.call orch .observe-wave! 4 8000)
+                (let ((s4 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-compact-q2+)
+                  (check (hash-get s4 "hysteresis_blocks_total") => 1)
+                  (check (hash-get s4 "promotions_to_hot_total") => 0)
+                  (check (hash-get s4 "active_bank") => 1))
+                ;; Wave 5 (p=0, hit heats to 2600 >= 2500): promotes cleanly back to Native Q4!
+                (set-box! hit-bps-b 2600)
+                (.call orch .observe-wave! 4 8000)
+                (let ((s5 (.call vpt-stage .snapshot)))
+                  (check (unbox exp1-sid-b) => +stratum-native-zero-copy+)
+                  (check (hash-get s5 "promotions_to_hot_total") => 1)
+                  (check (hash-get s5 "migrations_total") => 2)
+                  (check (hash-get s5 "active_bank") => 2))
+                ;; Wave 6 (emergency WARN p=1 immediately on next wave, elapsed=1 < cooldown=2):
+                ;; emergency demotion BYPASSES cooldown so host safety never stalls!
+                (set-box! pressure-b 1)
+                (.call orch .observe-wave! 4 8000)
+                (let* ((s6   (.call vpt-stage .snapshot))
+                       (snap (.call orch .telemetry-snapshot))
+                       (prom (render-overclock-prometheus-text snap)))
+                  (check (unbox exp1-sid-b) => +stratum-compact-q2+)
+                  (check (hash-get s6 "demotions_to_compact_total") => 2)
+                  (check (hash-get s6 "migrations_total") => 3)
+                  (check (hash-get s6 "active_bank") => 3)
+                  (check (%substr? prom "kontinuum_vpt_pressure_migrations_total 3\n") => #t)
+                  (check (%substr? prom "kontinuum_vpt_pressure_demotions_to_compact_total 2\n") => #t)
+                  (check (%substr? prom "kontinuum_vpt_pressure_promotions_to_hot_total 1\n") => #t)
+                  (check (%substr? prom "kontinuum_vpt_pressure_pinned_protected_total 2\n") => #t)
+                  (check (%substr? prom "kontinuum_vpt_pressure_hysteresis_blocks_total 1\n") => #t)
+                  (check (%substr? prom "kontinuum_vpt_pressure_cooldown_blocks_total 1\n") => #t))))
             (when vm (c-kont-emmu-vm-free vm))
             (%destroy-live-test-state! arena eng bctx radix m)
             (when (file-exists? shard-path) (delete-file shard-path))))))))
