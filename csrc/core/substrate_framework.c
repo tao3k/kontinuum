@@ -55,7 +55,9 @@ static void kont_substrate_probe_isa_once(void) {
                     KONT_SUBSTRATE_CAP_Q4K_I8MM |
                     KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM |
                     KONT_SUBSTRATE_CAP_Q6K_I8MM |
-                    KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH;
+                    KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH |
+                    KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED |
+                    KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD;
     }
 #else
 #if defined(__ARM_FEATURE_DOTPROD)
@@ -66,7 +68,9 @@ static void kont_substrate_probe_isa_once(void) {
                 KONT_SUBSTRATE_CAP_Q4K_I8MM |
                 KONT_SUBSTRATE_CAP_FUSED_GLU_I8MM |
                 KONT_SUBSTRATE_CAP_Q6K_I8MM |
-                KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH;
+                KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH |
+                KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED |
+                KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD;
 #endif
 #endif
 #endif

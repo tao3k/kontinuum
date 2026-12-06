@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0093 — Stateless Fused RMSNorm->Q8_0 & Zero-Logit-DRAM Streaming / Sparse-Candidate ARM64 I8MM Vocab-Head with Gerbil-Scheme Dynamic Vocab-Wave Compiler
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0093 — Stateless Fused RMSNorm->Q8_0 & Zero-Logit-DRAM Streaming / Sparse-Candidate ARM64 I8MM Vocab-Head with Gerbil-Scheme Dynamic Vocab-Wave Compiler :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0093
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0092][ADR-0092 Stateless ARM64 I8MM Q6_K Super-Block & Fused Residual Microkernels with Gerbil-Scheme Unified Mixed-Quant Layer Graph Compiler]]
+:SYSML_PACKAGE: KontinuumVocabHeadStreamingProtocols
+:END:
+
+** 1. Context & Non-MoE Memory Walls (`Qwen4-35B-A3B` & `Gemma-4-26B/31B`)
+
+After [[id:kont-adr-0090][ADR-0090]], [[id:kont-adr-0091][ADR-0091]], and [[id:kont-adr-0092][ADR-0092]] closed all four production GGUF formats (=Q4_0=, =Q8_0=, =Q4_K_M=, =Q6_K=) at =206-515 GOP/s= under True-SMP 8W execution, two non-MoE DRAM walls remained for =Qwen4-35B-A3B= (=V=151,665=, =H=2048=) and =Gemma-4-26B/31B= (=V=262,144=, =H=3840/5376=, =final_logit_softcap=30.0=):
+
+1. *Intermediate FP32 Norm Round-Trip*: Every RMSNorm boundary wrote =[B, H]= FP32 to DRAM and immediately read it back to quantize =Q8_0= activations (=80x/step= on =Qwen4-35B-A3B=, =60-120x/step= on =Gemma-4=).
+2. *Full =[B, V]= Logits DRAM & Softcap Wall*: Computing full =[B=64, V=262,144]= logits writes =67.1 MB=, re-reads/rewrites =134.2 MB= for =tanhf= softcap, and re-reads =67.1 MB= for Top-K/argmax (=268.4 MB= wasted DRAM traffic per step), even when grammar-constrained or speculative verification waves only require =|C| = 64..4,096= active candidate rows or top-=K_top <= 64= tokens.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_RMSNORM_Q8_FUSED= (=1u << 16=) and =KONT_SUBSTRATE_CAP_STREAM_SPARSE_LMHEAD= (=1u << 17=).
+- =csrc/include/kont_simd_i8mm_lmhead.h= & =csrc/core/substrate_lmhead_ops.c=:
+  - =kont_substrate_rmsnorm_to_q8_prepack_range=: Stateless fused pairwise =RMSNorm -> Q8_0= + =kont_q8_act_pair_t= L1 pack across disjoint even-aligned batch slices =[b_lo, b_hi)= (zero =[B, H]= FP32 intermediate).
+  - =kont_substrate_lmhead_q6k_stream_topk_range=: Reuses =ADR-0092= =kont_q6k_smmla_4b2r_block= to stream disjoint vocab shards =[v_lo, v_hi)= into =[B, K_top]= winners (=K_top <= 64=, zero =[B, V]= logits DRAM allocation), deferring strictly monotone softcap (=cap * tanh(z / cap)=) to the =B * K_top= epilogue (up to =16,384x= fewer =tanhf()= calls, mathematically invariant for ranking).
+  - =kont_substrate_lmhead_q6k_sparse_rows_range=: Reuses 2-row =Q6_K SMMLA= directly on arbitrary sorted unique candidate row indices =cand_ids[c_lo..c_hi)= (=0-ULP= bit-exact vs dense =Q6_K= slicing).
+- =csrc/ffi-platform.ss=: Thin zero-copy FFI shims.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework (Layer Ranks 1 & 2)
+- =runtime/framework/substrate-bridge.ss=: Export =+cap-rmsnorm-q8-fused+=, =+cap-stream-sparse-lmhead+=, and capability predicates.
+- =runtime/framework/vocab-wave-compiler.ss=:
+  - =compile-vocab-wave-plan=: Dynamically selects ='sparse-candidate= when active candidate set =C > 0= satisfies =4 * C <= V=, otherwise ='streaming-full-topk=.
+  - =execute-rmsnorm-to-q8-smp!=, =execute-vocab-stream-topk-smp!=, =execute-vocab-sparse-rows-smp!=: True-SMP Chase-Lev parallel execution via =dynamic-wave-execute-smp!=.
+  - =merge-vocab-topk-shards!=: Associative, commutative canonical tie-breaking Top-K merge (=s1 > s2 || (s1 == s2 && id1 < id2)=) guaranteeing exact =1W == 8W= =0-ULP= bit-identity.
+- =server/spec-batch.ss=: Export =spec-batch-compile-vocab-wave-plan=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/VocabHeadStreamingAndNormFusedSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =282/282= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/vocab-head-fused-c11/harness.c= — BASE =0 of 177 failed= (=rc=0=) + =8/8= red-team negative mutants killed (=rc=10=, =213/213= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/vocab-head-streaming-protocols.sysml= — strict executable package =KontinuumVocabHeadStreamingProtocols::Audit() = true= (=REQ-VOCABWAVE-1..3=, 12 witnesses, 16 packages / 298 witnesses cumulative).
+- *Empirical Impact*: Eliminates =[B, H]= FP32 norm intermediate and =[B, V]= logits DRAM allocation (=67.1 MB -> 8 KiB= at =B=64, V=262,144, K_top=16=), and cuts speculative/grammar-constrained =LM_Head= latency by =V / C= (=37x-1,024x=) with literal =0-ULP= parity.

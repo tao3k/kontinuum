@@ -32,12 +32,16 @@
         +cap-fused-glu-i8mm+
         +cap-q6k-i8mm+
         +cap-mixed-layer-graph+
+        +cap-rmsnorm-q8-fused+
+        +cap-stream-sparse-lmhead+
         substrate-has-sdot?
         substrate-has-i8mm?
         substrate-has-q4k-i8mm?
         substrate-has-fused-glu-i8mm?
         substrate-has-q6k-i8mm?
         substrate-has-mixed-layer-graph?
+        substrate-has-rmsnorm-q8-fused?
+        substrate-has-stream-sparse-lmhead?
         substrate-caps
         make-substrate-caps
         substrate-caps?
@@ -79,6 +83,8 @@
 (def +cap-fused-glu-i8mm+         (arithmetic-shift 1 13))
 (def +cap-q6k-i8mm+               (arithmetic-shift 1 14))
 (def +cap-mixed-layer-graph+      (arithmetic-shift 1 15))
+(def +cap-rmsnorm-q8-fused+       (arithmetic-shift 1 16))
+(def +cap-stream-sparse-lmhead+   (arithmetic-shift 1 17))
 
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
@@ -206,6 +212,12 @@
 
 (def (substrate-has-mixed-layer-graph?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-mixed-layer-graph+))
+
+(def (substrate-has-rmsnorm-q8-fused?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-rmsnorm-q8-fused+))
+
+(def (substrate-has-stream-sparse-lmhead?) => :boolean
+  (substrate-caps-has-isa? (active-substrate-caps) +cap-stream-sparse-lmhead+))
 
 (def (substrate-framework-boundary-admissible?) => :boolean
   (let ((caps (active-substrate-caps)))

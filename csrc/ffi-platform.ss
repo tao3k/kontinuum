@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-platform#"
-  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h")
+  (headers "kont_abi.h" "kont_substrate_framework.h" "kont_simd_i8mm.h" "kont_simd_i8mm_q4k_glu.h" "kont_simd_i8mm_q6k.h" "kont_simd_i8mm_lmhead.h")
   (decls
     "extern size_t kont_substrate_q8_prepack_bytes(uint32_t B, uint32_t K);
      extern int32_t kont_substrate_q8_prepack_acts(const float *x, uint32_t B, uint32_t K, int32_t even_odd_for_q4, uint8_t *buf, size_t buf_bytes);
@@ -128,6 +128,53 @@
        return kont_substrate_gemm_q6k_i8mm_prepacked_range(
          acts, pairs, B, ___CAST(const uint8_t*, ___BODY_AS(w_u8, ___tU8VECTOR)),
          M, K, rlo, rhi, mode, res_p, ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
+     }
+     extern int32_t kont_substrate_rmsnorm_to_q8_prepack_range(const float *x, const float *w_norm, uint32_t B, uint32_t K, float eps, uint32_t b_lo, uint32_t b_hi, uint8_t *buf, size_t buf_bytes);
+     extern int32_t kont_substrate_lmhead_q6k_stream_topk_range(const kont_q8_act_block_t *acts, const kont_q8_act_pair_t *pairs, uint32_t B, const uint8_t *w_q6k, uint32_t V, uint32_t K, uint32_t v_lo, uint32_t v_hi, uint32_t k_top, float softcap, uint32_t mode, uint32_t *out_ids, float *out_scores);
+     extern int32_t kont_substrate_lmhead_q6k_sparse_rows_range(const kont_q8_act_block_t *acts, const kont_q8_act_pair_t *pairs, uint32_t B, const uint8_t *w_q6k, uint32_t V, uint32_t K, const uint32_t *cand_ids, uint32_t cand_count, uint32_t c_lo, uint32_t c_hi, float softcap, uint32_t mode, float *out);
+     static int32_t kont_substrate_rmsnorm_to_q8_prepack_shim(___SCMOBJ x_f32, ___SCMOBJ w_f32, uint32_t B, uint32_t K, float eps, uint32_t blo, uint32_t bhi, ___SCMOBJ buf_u8) {
+       if (x_f32 == ___FAL || w_f32 == ___FAL || buf_u8 == ___FAL) return 0;
+       if ((size_t)___F32VECTORSIZE(x_f32) < (size_t)B * (size_t)K) return 0;
+       if ((size_t)___F32VECTORSIZE(w_f32) < (size_t)K) return 0;
+       return kont_substrate_rmsnorm_to_q8_prepack_range(
+         ___CAST(const float*, ___BODY_AS(x_f32, ___tF32VECTOR)),
+         ___CAST(const float*, ___BODY_AS(w_f32, ___tF32VECTOR)),
+         B, K, eps, blo, bhi,
+         ___CAST(uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR)), (size_t)___U8VECTORSIZE(buf_u8));
+     }
+     static int32_t kont_substrate_lmhead_q6k_stream_topk_shim(___SCMOBJ buf_u8, uint32_t B, ___SCMOBJ w_u8, uint32_t V, uint32_t K, uint32_t vlo, uint32_t vhi, uint32_t k_top, float softcap, uint32_t mode, ___SCMOBJ ids_u32, ___SCMOBJ sc_f32) {
+       if (buf_u8 == ___FAL || w_u8 == ___FAL || ids_u32 == ___FAL || sc_f32 == ___FAL) return 0;
+       size_t need = kont_substrate_q8_prepack_bytes(B, K);
+       if (need == 0u || (size_t)___U8VECTORSIZE(buf_u8) < need) return 0;
+       if ((size_t)___U32VECTORSIZE(ids_u32) < (size_t)B * (size_t)k_top) return 0;
+       if ((size_t)___F32VECTORSIZE(sc_f32)  < (size_t)B * (size_t)k_top) return 0;
+       size_t nsb = (size_t)(K >> 8u);
+       if ((size_t)___U8VECTORSIZE(w_u8) < (size_t)V * nsb * 210u) return 0;
+       const uint8_t *bp = ___CAST(const uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR));
+       const kont_q8_act_block_t *acts = (const kont_q8_act_block_t *)bp;
+       const kont_q8_act_pair_t *pairs = (B >= 2u) ? (const kont_q8_act_pair_t *)(acts + (size_t)B * (size_t)(K >> 5u)) : NULL;
+       return kont_substrate_lmhead_q6k_stream_topk_range(
+         acts, pairs, B, ___CAST(const uint8_t*, ___BODY_AS(w_u8, ___tU8VECTOR)),
+         V, K, vlo, vhi, k_top, softcap, mode,
+         ___CAST(uint32_t*, ___BODY_AS(ids_u32, ___tU32VECTOR)),
+         ___CAST(float*, ___BODY_AS(sc_f32, ___tF32VECTOR)));
+     }
+     static int32_t kont_substrate_lmhead_q6k_sparse_rows_shim(___SCMOBJ buf_u8, uint32_t B, ___SCMOBJ w_u8, uint32_t V, uint32_t K, ___SCMOBJ cands_u32, uint32_t c_cnt, uint32_t clo, uint32_t chi, float softcap, uint32_t mode, ___SCMOBJ out_f32) {
+       if (buf_u8 == ___FAL || w_u8 == ___FAL || cands_u32 == ___FAL || out_f32 == ___FAL) return 0;
+       size_t need = kont_substrate_q8_prepack_bytes(B, K);
+       if (need == 0u || (size_t)___U8VECTORSIZE(buf_u8) < need) return 0;
+       if ((size_t)___U32VECTORSIZE(cands_u32) < (size_t)c_cnt) return 0;
+       if ((size_t)___F32VECTORSIZE(out_f32) < (size_t)B * (size_t)c_cnt) return 0;
+       size_t nsb = (size_t)(K >> 8u);
+       if ((size_t)___U8VECTORSIZE(w_u8) < (size_t)V * nsb * 210u) return 0;
+       const uint8_t *bp = ___CAST(const uint8_t*, ___BODY_AS(buf_u8, ___tU8VECTOR));
+       const kont_q8_act_block_t *acts = (const kont_q8_act_block_t *)bp;
+       const kont_q8_act_pair_t *pairs = (B >= 2u) ? (const kont_q8_act_pair_t *)(acts + (size_t)B * (size_t)(K >> 5u)) : NULL;
+       return kont_substrate_lmhead_q6k_sparse_rows_range(
+         acts, pairs, B, ___CAST(const uint8_t*, ___BODY_AS(w_u8, ___tU8VECTOR)),
+         V, K, ___CAST(const uint32_t*, ___BODY_AS(cands_u32, ___tU32VECTOR)),
+         c_cnt, clo, chi, softcap, mode,
+         ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
     ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -169,6 +216,16 @@
     (c-kont-substrate-gemm-q6k-prepacked-range
       (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
       int32 "kont_substrate_gemm_q6k_prepacked_shim")
+    ;; Stateless Fused RMSNorm->Q8_0 & Zero-Logit-DRAM Streaming / Sparse-Candidate Vocab-Head Ops (ADR-0093)
+    (c-kont-substrate-rmsnorm-to-q8-prepack-range
+      (scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32 unsigned-int32 scheme-object)
+      int32 "kont_substrate_rmsnorm_to_q8_prepack_shim")
+    (c-kont-substrate-lmhead-q6k-stream-topk-range
+      (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32 scheme-object scheme-object)
+      int32 "kont_substrate_lmhead_q6k_stream_topk_shim")
+    (c-kont-substrate-lmhead-q6k-sparse-rows-range
+      (scheme-object unsigned-int32 scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32 scheme-object)
+      int32 "kont_substrate_lmhead_q6k_sparse_rows_shim")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")
