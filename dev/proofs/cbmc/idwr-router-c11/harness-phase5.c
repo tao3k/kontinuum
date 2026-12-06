@@ -46,5 +46,20 @@ int main(void) {
         assert(kont_idwr_openai_sse_gateway_admitted(1u, 1u, 1u, 12u, 0u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_openai_sse_gateway_admitted(1u, 1u, 1u, 12u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 36. REQ-IDWR-36: SSE Client-Disconnect Delimited Continuation Abort */
+    {
+        uint32_t x_rq = nondet_u32(), x_cs = nondet_u32(), x_da = nondet_u32();
+        uint32_t x_ts = nondet_u32(), x_sh = nondet_u32(), x_ab = nondet_u32();
+        uint32_t x_cg = nondet_u32(), x_nf = nondet_u32();
+        if (kont_idwr_sse_disconnect_abort_admitted(x_rq, x_cs, x_da, x_ts, x_sh, x_ab, x_cg, x_nf)) {
+            assert(x_rq >= 8u && x_rq <= 4096u && x_cs >= 1u && x_cs < x_rq);
+            assert(x_da == 1u && x_ts >= 4u && x_sh == 1u && x_ab <= 1u && x_cg == 0u && x_nf == 0u);
+        }
+        assert(kont_idwr_sse_disconnect_abort_admitted(24u, 8u, 1u, 16u, 1u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_sse_disconnect_abort_admitted(24u, 8u, 0u, 16u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_sse_disconnect_abort_admitted(24u, 24u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_sse_disconnect_abort_admitted(24u, 8u, 1u, 16u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

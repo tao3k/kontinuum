@@ -637,6 +637,69 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-36'> SseClientDisconnectDelimitedContinuationAbortSoundness {
+        doc /* When an HTTP SSE client closes its TCP socket mid-stream, the gateway MUST detect the broken pipe and immediately abort the delimited continuation (disconnectAbortTriggered == 1), stop before completing all requested tokens saving >= 4 Metal AMX token steps (chunksSentBeforeDisconnect < requestedTokens, tokensSavedByAbort >= 4), remain healthy for subsequent requests (serverHealthyAfterDisconnect == 1), and maintain maxActiveBigModels <= 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def SseDisconnectAbortContract {
+        attribute requestedTokens : Integer;
+        attribute chunksSentBeforeDisconnect : Integer;
+        attribute disconnectAbortTriggered : Integer;
+        attribute tokensSavedByAbort : Integer;
+        attribute serverHealthyAfterDisconnect : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def SseDisconnectAbortAdmitted {
+        in c : SseDisconnectAbortContract;
+        return ok : Boolean =
+            c.requestedTokens >= 8 and c.requestedTokens <= 4096 and
+            c.chunksSentBeforeDisconnect >= 1 and
+            c.disconnectAbortTriggered == 1 and
+            c.chunksSentBeforeDisconnect < c.requestedTokens and
+            c.tokensSavedByAbort >= 4 and
+            c.serverHealthyAfterDisconnect == 1 and
+            c.maxActiveBigModels <= 1 and c.coordGpuMb == 0 and c.totalNanInf == 0;
+    }
+
+    part admittedDisconnAbortQwen24 : SseDisconnectAbortContract {
+        attribute :>> requestedTokens = 24; attribute :>> chunksSentBeforeDisconnect = 8;
+        attribute :>> disconnectAbortTriggered = 1; attribute :>> tokensSavedByAbort = 16;
+        attribute :>> serverHealthyAfterDisconnect = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedDisconnAbortGemma16 : SseDisconnectAbortContract {
+        attribute :>> requestedTokens = 16; attribute :>> chunksSentBeforeDisconnect = 5;
+        attribute :>> disconnectAbortTriggered = 1; attribute :>> tokensSavedByAbort = 11;
+        attribute :>> serverHealthyAfterDisconnect = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDisconnIgnoreBrokenPipe : SseDisconnectAbortContract {
+        attribute :>> requestedTokens = 24; attribute :>> chunksSentBeforeDisconnect = 8;
+        attribute :>> disconnectAbortTriggered = 0; // MUTANT_IDWR_DISCONN_IGNORE_BROKEN_PIPE
+        attribute :>> tokensSavedByAbort = 16; attribute :>> serverHealthyAfterDisconnect = 1;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDisconnNoComputeSaved : SseDisconnectAbortContract {
+        attribute :>> requestedTokens = 24; attribute :>> chunksSentBeforeDisconnect = 24;
+        attribute :>> disconnectAbortTriggered = 1;
+        attribute :>> tokensSavedByAbort = 0; // MUTANT_IDWR_DISCONN_NO_COMPUTE_SAVED
+        attribute :>> serverHealthyAfterDisconnect = 1; attribute :>> maxActiveBigModels = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDisconnCrashServerAfter : SseDisconnectAbortContract {
+        attribute :>> requestedTokens = 24; attribute :>> chunksSentBeforeDisconnect = 8;
+        attribute :>> disconnectAbortTriggered = 1; attribute :>> tokensSavedByAbort = 16;
+        attribute :>> serverHealthyAfterDisconnect = 0; // MUTANT_IDWR_DISCONN_CRASH_SERVER_AFTER
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -683,6 +746,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             OpenAiSseGatewayAdmitted(admittedOpenAiSseGemma8) and
             not OpenAiSseGatewayAdmitted(rejectedSseSkipHealth) and
             not OpenAiSseGatewayAdmitted(rejectedSseMissingDone) and
-            not OpenAiSseGatewayAdmitted(rejectedSseUnarmedBarrier);
+            not OpenAiSseGatewayAdmitted(rejectedSseUnarmedBarrier) and
+            SseDisconnectAbortAdmitted(admittedDisconnAbortQwen24) and
+            SseDisconnectAbortAdmitted(admittedDisconnAbortGemma16) and
+            not SseDisconnectAbortAdmitted(rejectedDisconnIgnoreBrokenPipe) and
+            not SseDisconnectAbortAdmitted(rejectedDisconnNoComputeSaved) and
+            not SseDisconnectAbortAdmitted(rejectedDisconnCrashServerAfter);
     }
 }

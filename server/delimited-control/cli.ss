@@ -20,8 +20,10 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/checkpoint)
+        :tao3k/kontinuum/server/delimited-control/checkpoint
+        :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (export
   idwr-desktop-cli-admitted?
@@ -214,5 +216,26 @@
           (with-catch void (lambda () (session-close! (unbox sess-box)))))))))
 
 (def (main . args)
-  (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
-    (run-idwr-desktop-cli! port #f)))
+  ;; `kontinuum serve [http-port]` launches the OpenAI SSE gateway directly;
+  ;; `kontinuum [worker-port]` launches the interactive desktop control-plane REPL.
+  (if (and (pair? args) (string=? (car args) "serve"))
+    (let* ((hport (if (pair? (cdr args)) (or (string->number (cadr args)) 19440) 19440))
+           (wport (+ hport 1))
+           (tok-g (open-gguf-bpe-tokenizer ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
+           (tok-q (open-gguf-bpe-tokenizer ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+           (sess  (make-desktop-session-controller wport))
+           (plane (make-idwr-delimited-control-plane sess))
+           (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+      (try
+        (session-open-worker! sess)
+        (start-openai-sse-gateway! gw)
+        (displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
+        (force-output)
+        (let wait () (thread-sleep! 1.0) (wait))
+        (finally
+          (stop-openai-sse-gateway! gw)
+          (session-close! sess)
+          (gguf-tok-close! tok-g)
+          (gguf-tok-close! tok-q))))
+    (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
+      (run-idwr-desktop-cli! port #f))))

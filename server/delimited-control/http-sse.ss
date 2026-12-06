@@ -23,6 +23,7 @@
 
 (export
   idwr-openai-sse-admitted?
+  idwr-sse-disconnect-abort-admitted?
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
   start-openai-sse-gateway!
@@ -31,6 +32,11 @@
 (def (idwr-openai-sse-admitted? h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-openai-sse-admitted
          h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)))
+
+(def (idwr-sse-disconnect-abort-admitted? req-toks sent-before abort-trig saved-toks
+                                          healthy-after max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-sse-disconn-abort-admitted
+         req-toks sent-before abort-trig saved-toks healthy-after max-ab coord-gpu nan)))
 
 (def (%json-escape s)
   (let* ((n (string-length s)))
@@ -135,21 +141,27 @@
   tok-qwen:           #f
   srv-box:            #f
   run-box:            #f
-  thread-box:         #f
-  barrier-armed-box:  #f)
+  thread-box:           #f
+  barrier-armed-box:    #f
+  disconnect-aborts-box: #f
+  tokens-saved-box:     #f
+  last-disconn-sent-box: #f)
 
 (def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen)
   (.o (:: @ IdwrOpenAiSseGateway.)
-    http-port:         p-http-port
-    session:           p-session
-    plane:             p-plane
-    streamer:          (make-delimited-token-streamer)
-    tok-gemma:         p-tok-gemma
-    tok-qwen:          p-tok-qwen
-    srv-box:           (box #f)
-    run-box:           (box #f)
-    thread-box:        (box #f)
-    barrier-armed-box: (box 0)))
+    http-port:             p-http-port
+    session:               p-session
+    plane:                 p-plane
+    streamer:              (make-delimited-token-streamer)
+    tok-gemma:             p-tok-gemma
+    tok-qwen:              p-tok-qwen
+    srv-box:               (box #f)
+    run-box:               (box #f)
+    thread-box:            (box #f)
+    barrier-armed-box:     (box 0)
+    disconnect-aborts-box: (box 0)
+    tokens-saved-box:      (box 0)
+    last-disconn-sent-box: (box 0)))
 
 (def (%handle-sse-chat! gw conn body)
   (let* ((is-gemma? (%str-contains? body "gemma"))
@@ -158,35 +170,53 @@
          (tok       (if is-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
          (max-toks  (max 1 (min 64 (%extract-json-int body "max_tokens" 12))))
          (plane     (.@ gw plane))
-         (strm      (.@ gw streamer)))
+         (strm      (.@ gw streamer))
+         (disconn?  (box #f)))
     ;; Flush HTTP SSE headers and IMMEDIATELY arm unbypassable commit barrier!
-    (display (string-append "HTTP/1.1 200 OK\r\n"
-                            "Content-Type: text/event-stream\r\n"
-                            "Cache-Control: no-cache\r\n"
-                            "Connection: close\r\n\r\n")
-             conn)
-    (force-output conn)
-    (set-box! (.@ gw barrier-armed-box) 1)
-    (with-idwr-commit-barrier
+    (with-catch
+      (lambda (_e) (set-box! disconn? #t))
       (lambda ()
-        (with-token-stream-handler
-          strm
-          (lambda (_step _tid piece)
-            (display (string-append
-                       "data: {\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion.chunk\","
-                       "\"model\":\"" model-id "\","
-                       "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                       (%json-escape piece)
-                       "\"},\"finish_reason\":null}]}\n\n")
-                     conn)
-            (force-output conn))
-          (lambda (_step _tid _piece) #f)
+        (display (string-append "HTTP/1.1 200 OK\r\n"
+                                "Content-Type: text/event-stream\r\n"
+                                "Cache-Control: no-cache\r\n"
+                                "Connection: close\r\n\r\n")
+                 conn)
+        (force-output conn)))
+    (set-box! (.@ gw barrier-armed-box) 1)
+    (unless (unbox disconn?)
+      (with-idwr-commit-barrier
+        (lambda ()
+          (with-token-stream-handler
+            strm
+            (lambda (step _tid piece)
+              (with-catch
+                (lambda (_e)
+                  (set-box! disconn? #t)
+                  (set-box! (.@ gw disconnect-aborts-box)
+                            (+ (unbox (.@ gw disconnect-aborts-box)) 1))
+                  (set-box! (.@ gw last-disconn-sent-box) (max 1 step))
+                  (set-box! (.@ gw tokens-saved-box)
+                            (+ (unbox (.@ gw tokens-saved-box))
+                               (max 0 (- max-toks (+ step 1))))))
+                (lambda ()
+                  (display (string-append
+                             "data: {\"id\":\"chatcmpl-kont\",\"object\":\"chat.completion.chunk\","
+                             "\"model\":\"" model-id "\","
+                             "\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                             (%json-escape piece)
+                             "\"},\"finish_reason\":null}]}\n\n")
+                           conn)
+                  (force-output conn))))
+            (lambda (_step _tid _piece) (unbox disconn?))
+            (lambda ()
+              (with-idwr-control-plane plane
+                (lambda ()
+                  (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144)))))))
+      (unless (unbox disconn?)
+        (with-catch void
           (lambda ()
-            (with-idwr-control-plane plane
-              (lambda ()
-                (idwr-eff-stream-decode! plane strm tok body slot max-toks 4 6144)))))))
-    (display "data: [DONE]\n\n" conn)
-    (force-output conn)))
+            (display "data: [DONE]\n\n" conn)
+            (force-output conn)))))))
 
 (def (start-openai-sse-gateway! gw)
   (let* ((port (.@ gw http-port))

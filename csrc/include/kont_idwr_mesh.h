@@ -672,6 +672,35 @@ static inline int32_t kont_idwr_openai_sse_gateway_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_sse_disconnect_abort_admitted(
+    uint32_t requested_tokens,
+    uint32_t chunks_sent_before_disconnect,
+    uint32_t disconnect_abort_triggered,
+    uint32_t tokens_saved_by_abort,
+    uint32_t server_healthy_after_disconnect,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (requested_tokens < 8u || requested_tokens > 4096u || chunks_sent_before_disconnect < 1u) return 0;
+#ifdef MUTANT_IDWR_DISCONN_IGNORE_BROKEN_PIPE
+    (void)disconnect_abort_triggered;
+#else
+    if (disconnect_abort_triggered != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DISCONN_NO_COMPUTE_SAVED
+    (void)tokens_saved_by_abort; (void)chunks_sent_before_disconnect;
+#else
+    if (chunks_sent_before_disconnect >= requested_tokens || tokens_saved_by_abort < 4u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DISCONN_CRASH_SERVER_AFTER
+    (void)server_healthy_after_disconnect;
+#else
+    if (server_healthy_after_disconnect != 1u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
