@@ -18,6 +18,17 @@
 #include "kont_emmu_superwave_hetero.h"
 #include "kont_emmu_tdp_paced_pipeline.h"
 #include "kont_emmu_epistemic_bypass_exfold.h"
+#include "kont_emmu_online_exfold_slc.h"
+
+typedef struct {
+    uint32_t layer_start; uint32_t layer_count; uint32_t n_experts; uint32_t pairs_per_layer;
+    uint32_t max_slc_pinned; uint32_t decay_bps; uint32_t min_ema_promote_q8; uint32_t _pad;
+} kont_vpt_slc_ema_params_t;
+
+typedef struct {
+    uint32_t layer_count; uint32_t n_experts; uint32_t hidden_dim; uint32_t max_slc_pinned;
+    uint32_t min_cos_bps; uint32_t _pad0; uint32_t _pad1; uint32_t _pad2;
+} kont_vpt_online_exfold_params_t;
 
 typedef struct {
     uint32_t layer_idx; uint32_t n_experts; uint32_t batch_tokens; uint32_t top_k;
@@ -98,7 +109,9 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         sink_toks = oopp_desc->sink_tokens; tail_toks = oopp_desc->local_tail_tokens;
         tau_fold_bps = oopp_desc->tau_fold_bps;
         max_fold_fanin = (oopp_desc->max_fold_fanin > 0u) ? oopp_desc->max_fold_fanin : 4u;
-        has_exfold = (oopp_desc->exfold_table_all_layers != NULL && tau_fold_bps > 0u) ? 1 : 0;
+        has_exfold = ((oopp_desc->exfold_table_all_layers != NULL ||
+                       (ctx->online_exfold_ready != 0u && ctx->buf_online_exfold_tbl != nil)) &&
+                      tau_fold_bps > 0u) ? 1 : 0;
     } else {
         for (uint32_t l = 0u; l < layer_count; ++l) l_toks[l] = batch_tokens;
     }
@@ -157,8 +170,13 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
         memset(sb->buf_oopp_spine_bits.contents, 0, 32u * sizeof(uint32_t));
         if (oopp_desc != NULL) {
             memcpy(sb->buf_oopp_spine_bits.contents, oopp_desc->protected_spine_bits, 16u * sizeof(uint32_t));
-            if (has_exfold) memcpy(sb->buf_oopp_exfold.contents, oopp_desc->exfold_table_all_layers, need_exfold);
+            if (oopp_desc->exfold_table_all_layers != NULL && tau_fold_bps > 0u) {
+                memcpy(sb->buf_oopp_exfold.contents, oopp_desc->exfold_table_all_layers, need_exfold);
+            }
         }
+        id<MTLBuffer> active_exfold_buf = (oopp_desc != NULL && oopp_desc->exfold_table_all_layers == NULL &&
+                                           ctx->online_exfold_ready != 0u && ctx->buf_online_exfold_tbl != nil)
+                                          ? ctx->buf_online_exfold_tbl : sb->buf_oopp_exfold;
 
         void *raw_strata[KONT_GPU_VPT_MAX_STRATA]; uint32_t n_strata = 0u;
         int rc_s = (strata_mask != 0ULL)
@@ -287,7 +305,7 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
                 };
                 for (uint32_t b = 0u; b < 6u; ++b) { ecp.tg_x_gu[b] = tg_x_gu[b]; ecp.tg_x_dn[b] = tg_x_dn[b]; }
                 [enc setComputePipelineState:ctx->pso_router_epistemic_coalesce];
-                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_exfold offset:exfold_off atIndex:1];
+                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
                 [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
                 [enc setBuffer:sb->buf_oopp_epistemic offset:0 atIndex:4];
                 [enc setBuffer:bids_all offset:ids_off atIndex:5]; [enc setBuffer:bwts_all offset:wts_off atIndex:6];
@@ -304,7 +322,7 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
                 };
                 for (uint32_t b = 0u; b < 6u; ++b) { fbp.tg_x_gu[b] = tg_x_gu[b]; fbp.tg_x_dn[b] = tg_x_dn[b]; }
                 [enc setComputePipelineState:ctx->pso_router_dynk_exfold_b512];
-                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:sb->buf_oopp_exfold offset:exfold_off atIndex:1];
+                [enc setBuffer:sb->buf_ffn_logits offset:0 atIndex:0]; [enc setBuffer:active_exfold_buf offset:exfold_off atIndex:1];
                 [enc setBuffer:sb->buf_oopp_spine_bits offset:0 atIndex:2]; [enc setBuffer:orig_cur offset:0 atIndex:3];
                 [enc setBuffer:bids_all offset:ids_off atIndex:4]; [enc setBuffer:bwts_all offset:wts_off atIndex:5];
                 [enc setBuffer:sb->buf_bucket6_groups offset:l_goff atIndex:6];
@@ -424,6 +442,97 @@ int kont_metal_vpt_await_cb(void *mtl_cb_opaque, double *out_gpu_ms) {
         id<MTLCommandBuffer> cb = (__bridge_transfer id<MTLCommandBuffer>)mtl_cb_opaque;
         [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return -6;
+        if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        return 0;
+    }
+}
+
+int kont_metal_vpt_online_exfold_slc_update(kont_metal_vpt_moe_ctx_t *ctx,
+                                            void *mtl_command_queue_opaque,
+                                            uint32_t layer_start,
+                                            uint32_t layer_count,
+                                            uint32_t hidden_dim,
+                                            uint32_t pairs_per_layer,
+                                            const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                            void *buf_ids_all_layers_opaque,
+                                            const kont_metal_online_exfold_slc_cfg_t *cfg,
+                                            double *out_gpu_ms) {
+    if (!ctx || !mtl_command_queue_opaque || !layer_descs || !buf_ids_all_layers_opaque || !cfg) return -1;
+    if (layer_count == 0u || layer_count > KONT_VPT_MAX_PIPE_LAYERS || hidden_dim == 0u || (hidden_dim & 3u) != 0u) return -1;
+    if (!kont_slc_hot_set_budget_ok(cfg->max_slc_pinned, cfg->expert_bytes,
+                                    cfg->slc_budget_bytes, cfg->slc_total_bytes, 1u)) return -1;
+    kont_gpu_vpt_stats_t st = {0};
+    if (kont_emmu_gpu_vpt_get_stats(ctx->vpt, &st) != 0) return -2;
+    if (layer_start + layer_count > st.n_layers || st.n_experts == 0u || st.n_experts > KONT_ONLINE_EXFOLD_MAX_EXPERTS) return -2;
+    if (cfg->min_cos_bps == 0u || cfg->min_cos_bps > KONT_ONLINE_EXFOLD_BPS_SCALE) return -1;
+
+    @autoreleasepool {
+        id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)mtl_command_queue_opaque;
+        id<MTLBuffer> bids = (__bridge id<MTLBuffer>)buf_ids_all_layers_opaque;
+        size_t need_ema = (size_t)layer_count * (size_t)st.n_experts * sizeof(uint32_t);
+        size_t need_exf = (size_t)layer_count * (size_t)st.n_experts * sizeof(kont_oopp_exfold_entry_t);
+        if (!ctx->buf_slc_ema_q8 || ctx->slc_ema_cap < need_ema) {
+            ctx->buf_slc_ema_q8   = [ctx->device newBufferWithLength:need_ema options:MTLResourceStorageModeShared];
+            ctx->buf_slc_hot_ids  = [ctx->device newBufferWithLength:(size_t)layer_count * 64u * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            ctx->buf_slc_hot_cnt  = [ctx->device newBufferWithLength:(size_t)layer_count * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            ctx->buf_slc_hot_mask = [ctx->device newBufferWithLength:(size_t)layer_count * 16u * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            memset(ctx->buf_slc_ema_q8.contents, 0, need_ema);
+            memset(ctx->buf_slc_hot_cnt.contents, 0, (size_t)layer_count * sizeof(uint32_t));
+            memset(ctx->buf_slc_hot_mask.contents, 0, (size_t)layer_count * 16u * sizeof(uint32_t));
+            ctx->slc_ema_cap = need_ema;
+        }
+        if (!ctx->buf_online_exfold_tbl || ctx->online_exfold_cap < need_exf) {
+            ctx->buf_online_exfold_tbl = [ctx->device newBufferWithLength:need_exf options:MTLResourceStorageModeShared];
+            memset(ctx->buf_online_exfold_tbl.contents, 0, need_exf);
+            ctx->online_exfold_cap = need_exf;
+        }
+        if (!ctx->buf_ffn_layers) {
+            ctx->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared];
+        }
+        memcpy(ctx->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
+
+        void *raw_strata[KONT_GPU_VPT_MAX_STRATA]; uint32_t n_strata = 0u;
+        if (kont_emmu_gpu_vpt_collect_active_strata(ctx->vpt, raw_strata, KONT_GPU_VPT_MAX_STRATA, &n_strata) != 0 || n_strata == 0u) return -3;
+        __unsafe_unretained id<MTLResource> res_list[KONT_GPU_VPT_MAX_STRATA];
+        for (uint32_t i = 0u; i < n_strata; ++i) res_list[i] = (__bridge id<MTLResource>)raw_strata[i];
+
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        if (!enc) return -4;
+        [enc useResources:res_list count:n_strata usage:MTLResourceUsageRead];
+
+        kont_vpt_slc_ema_params_t ep = {
+            layer_start, layer_count, st.n_experts, pairs_per_layer,
+            cfg->max_slc_pinned, cfg->decay_bps, cfg->min_ema_promote_q8, 0u
+        };
+        [enc setComputePipelineState:ctx->pso_slc_hot_ema_update];
+        [enc setBuffer:bids offset:0 atIndex:0];
+        [enc setBuffer:ctx->buf_slc_ema_q8 offset:0 atIndex:1];
+        [enc setBuffer:ctx->buf_slc_hot_ids offset:0 atIndex:2];
+        [enc setBuffer:ctx->buf_slc_hot_cnt offset:0 atIndex:3];
+        [enc setBuffer:ctx->buf_slc_hot_mask offset:0 atIndex:4];
+        [enc setBytes:&ep length:sizeof(ep) atIndex:5];
+        [enc dispatchThreadgroups:MTLSizeMake(layer_count, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+        if (cfg->refresh_centroid != 0u) {
+            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            kont_vpt_online_exfold_params_t op = {
+                layer_count, st.n_experts, hidden_dim, cfg->max_slc_pinned, cfg->min_cos_bps, 0u, 0u, 0u
+            };
+            [enc setComputePipelineState:ctx->pso_online_exfold_centroid];
+            [enc setBuffer:ctx->buf_ffn_layers offset:0 atIndex:0];
+            [enc setBuffer:ctx->buf_slc_hot_ids offset:0 atIndex:1];
+            [enc setBuffer:ctx->buf_slc_hot_cnt offset:0 atIndex:2];
+            [enc setBuffer:ctx->buf_slc_hot_mask offset:0 atIndex:3];
+            [enc setBuffer:ctx->buf_online_exfold_tbl offset:0 atIndex:4];
+            [enc setBytes:&op length:sizeof(op) atIndex:5];
+            [enc dispatchThreadgroups:MTLSizeMake(st.n_experts, layer_count, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        }
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return -6;
+        if (cfg->refresh_centroid != 0u) ctx->online_exfold_ready = 1u;
         if (out_gpu_ms) *out_gpu_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
         return 0;
     }

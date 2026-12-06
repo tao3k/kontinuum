@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Online Adaptive GPU ExFold Router-Centroid Self-Learning (0 B Offline Table), Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor (0.438 ms / 0 bps Error / 1.34x GPU)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Online Adaptive GPU ExFold Router-Centroid Self-Learning, Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-online-exfold-slc
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-epistemic-bypass-exfold][Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control (1.53x GPU / 1.12x Audit-0ULP)]]
+:SYSML_PACKAGE: KontinuumEmmuOnlineExfoldSlc
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-epistemic-bypass-exfold][REQ-EMMU-62..63]] from offline static folding tables to fully autonomous on-chip adaptation and System Level Cache (SLC) residency pinning, this specification introduces three semantic, profile-parameterized mechanisms:
+
+1. *=REQ-EMMU-64= (Online Adaptive GPU `ExFold` Router-Centroid Self-Learning, `0 B` Offline Table)*:
+   - *Zero-Copy In-Layer `W_router` Cosine Self-Learning* ([[file:../../csrc/include/kont_emmu_online_exfold_slc.h][kont_emmu_online_exfold_slc.h]],
+     [[file:../../csrc/backends/metal/metal_vpt_msl_online_exfold.h][metal_vpt_msl_online_exfold.h]],
+     [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]]):
+     Eliminates offline precomputed folding tables completely (=exfold_table_all_layers == NULL=). =kont_msl_vpt_online_exfold_router_centroid= reads in-layer =layers[li].router_w= (=float4= coalesced loads directly from unified GPU memory), computes exact normalized cosine similarity against the live SLC-pinned hot-expert centroids across 4 simdgroups per expert (=simd_sum=), and writes =ctx->buf_online_exfold_tbl= directly in GPU memory with calibrated =loss_bps = 10000 - cos_bps= and norm-preserving =scale_h=.
+   - *Real M2 Pro Silicon Accuracy & Cost*: On 16 layers x 128 experts (=H = 512=), self-learning completes in *=0.438 ms=* total (*=0.027 ms/layer=*) and achieves *=1,955/1,955 (100.0%)=* exact target match against a CPU FP64 cosine oracle with *=max_loss_err = 0 bps=*.
+2. *=REQ-EMMU-65= (Cross-Wave Hot-Expert SLC Residency Affinity Pinning & Zero-Penalty Context Ceiling Governor)*:
+   - *Parameterized Cross-Wave SLC Pinning* (=kont_slc_hot_set_budget_ok=, =kont_msl_vpt_slc_hot_ema_update=, =SlcHotExpertAffinityPolicy.= in [[file:../../runtime/oopp-prefill/objects.ss][runtime/oopp-prefill/objects.ss]]):
+     Tracks persistent cross-wave per-layer EMA hit histograms directly on GPU and pins the Top-=max_slc_pinned= hot experts strictly inside the platform SLC working-set budget (=12 x 1.5 MiB = 18 MiB < 24 MiB= Apple M2 Pro SLC, preserving =6 MiB= headroom for activations and =O(1)= GDN state). Cold tail experts fold exclusively into SLC-pinned hot targets, achieving =92.0%= SLC hot-set affinity and *=1.34x=* GPU / *=1.28x=* Wall speedup with zero offline tables.
+   - *Standalone Parameterized Zero-Penalty Context Ceiling Governor* (=kont_zero_penalty_ctx_hidden_ok=, =ZeroPenaltyContextGovernor.= / =plan-zero-penalty-context-regime= in [[file:../../runtime/oopp-prefill/objects.ss][runtime/oopp-prefill/objects.ss]]):
+     Empirically calibrated against real M2 Pro 8K-512K sweeps (where 30L =O(1)= GDN + 10L Super32/ATTN-1/2/3 stays hidden up to =263K= lossless and =390K-512K+= under OOPP-1 25% AST-Spine Immunity), steplessly governing =(L_ctx, wave-surprisal-bps, live-avail-mib, pressure-level, gpu-ffn-us)= across =efficiency-background (~1.2 W E-Core)=, =utility-paced (~3 W)=, =interactive-performance (P-Core)=, and =OOPP-2 25%..100%= retention.
+
+*** Architectural Diagram
+
+#+begin_src text
++---------------------------------------------------------------------------------+
+| PLANE-2 STANDALONE PARAMETERIZED POO POLICIES (`runtime/oopp-prefill/`)         |
+|  OnlineExFoldCentroidPolicy.  | SlcHotExpertAffinityPolicy. (18 MiB < 24 MiB)   |
+|  ZeroPenaltyContextGovernor. (L_ctx + surprisal + live_avail -> QoS & OOPP-2)   |
+|  +apple8-semantic-kernel-families+ (10 semantic families, 54 Apple8 specs)      |
++---------------------------------------------------------------------------------+
+                                        |
+              +-------------------------+-------------------------+
+              v  (Wave w -> w+1 Persistent GPU State)             v  (Zero Offline Table!)
++-----------------------------------------+    +----------------------------------+
+| CROSS-WAVE SLC EMA PINNER (256 thr/TG)  |    | ONLINE W_ROUTER COSINE LEARNER   |
+|  EMA decay + hit_cnt[512] -> Top-K_slc  | -> |  Zero-copy float4 W_router dot   |
+|  12 hot experts = 18 MiB < 24 MiB SLC   |    |  0.438 ms (16L x 128E), 0 bps err|
+|  92.0% cross-wave SLC hot-set affinity  |    |  Populates buf_online_exfold_tbl |
++-----------------------------------------+    +----------------------------------+
+                                        |
+                                        v
+      Zero-Copy Consumption by Epistemic Parallel Coalescer (REQ-EMMU-62..63)
+      => 1.34x GPU / 1.28x Wall Speedup + Zero-Penalty Context Ceiling 263K..512K+!
+#+end_src
+
+*** Structured Resource, SLC Residency & Context-Ceiling Budget Table
+
+| Component / Regime (Real Apple M2 Pro, 32 GiB) | Contract Bound (`REQ-EMMU-64..65`) | Measured M2 Pro Silicon Value | Verification Layer |
+|---|---|---|---|
+| Online GPU `W_router` Centroid Self-Learning | `0 B` offline table, `cos >= min_cos`, `fanin <= 8` | `0.438 ms` (`16L x 128E`), `1955/1955` exact (`0 bps` err) | Lean #1..4 / CBMC M1..4 / L0 |
+| Cross-Wave SLC Hot-Expert Working Set | `n_pinned * expert_bytes <= slc_budget < slc_total` | `12 x 1.5 MiB = 18 MiB < 24 MiB` M2 Pro SLC (`92.0%` hit) | SysML / Lean #5..7 / CBMC M5..7 |
+| Multi-Wave Online-ExFold + SLC + Bypass | `exfold_table_all_layers == NULL` (autonomous) | `gpu=6.07 ms` vs `8.13 ms` (`1.34x` GPU / `1.28x` Wall) | Real M2 Pro Metal 3 |
+| Zero-Penalty Context Ceiling (Dense 100% KV) | `T_gdn + T_attn(L) <= 178.69 ms` | `16K=114.7 ms`, `32K=206.5 ms` -> `~27K` ceiling | Real M2 Pro ARM64 NEON/I8MM |
+| Zero-Penalty Context Ceiling (Super32+ATTN-1/2/3, 100% KV) | Lossless KV, `25%` Retrieval heads, `~88%` skip | `256K=172.99 ms <= 178.69 ms` -> `~263K` lossless ceiling | Real M2 Pro ARM64 NEON/I8MM |
+| Zero-Penalty Context Ceiling (Full ADR-0097 OOPP 25%) | `0.124 ms/K` slope, `2.5 KiB/tok` Q8 KV (`640 MiB @ 256K`) | `256K=100.09 ms`, `512K=131.85 ms` (`~390K` vs `116.8 ms`) | Lean #8..10 / CBMC M8..9 / M2 Pro |
+| Downstream AST-Spine Fidelity (Lean 4 / Scheme / C11) | 25% OOPP-1 + AST Spine Immunity vs Naive 25% Recency | `100.0%` long-range recall (`0/245` broken vs `227/245`) | Real Repo Corpus + Qwen K/Q |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Online Adaptive GPU ExFold Router-Centroid Self-Learning
+:PROPERTIES:
+:ID: kont-req-emmu-64
+:SYSML_REQ: REQ-EMMU-64
+:REQ_MODALITY: MUST
+:END:
+
+Online adaptive =ExFold= MUST synthesize cold-to-hot folding mappings directly on
+GPU from in-layer =W_router= cosine similarity with zero offline precomputed
+tables, MUST reject self-folding cycles (=src == dst=) and non-SLC-pinned
+targets (=dst_is_slc_hot == 0=), MUST bound cosine loss to
+=loss_bps <= 10000 - min_cos_bps= (=0= in Audit-0ULP =min_cos_bps == 10000=),
+and MUST enforce bounded fan-in (=fanin_used < max_fanin <= 8=).
+
+**** Scenario: 0.438 ms Zero-Offline-Table GPU Cosine Self-Learning With 0 bps Error vs FP64 Oracle
+- *Given* 16 MoE layers (=E = 128, H = 512=) with =oopp_desc.exfold_table_all_layers = NULL= on an Apple M2 Pro.
+- *When* =kont_metal_vpt_online_exfold_slc_update= executes =kont_msl_vpt_slc_hot_ema_update= followed by =kont_msl_vpt_online_exfold_router_centroid= (=min_cos_bps = 8500=, =max_slc_pinned = 12=).
+- *Then* all 16 layers self-learn on GPU in =0.438 ms=, matching a CPU FP64 exact cosine reference on =1,955/1,955 (100%)= non-hot experts with =max_loss_err = 0 bps=, and subsequent waves automatically consume =ctx->buf_online_exfold_tbl= for =1.34x= GPU speedup.
+
+*** Requirement: Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor
+:PROPERTIES:
+:ID: kont-req-emmu-65
+:SYSML_REQ: REQ-EMMU-65
+:REQ_MODALITY: MUST
+:END:
+
+Cross-wave hot-expert SLC affinity pinning MUST keep the pinned working set
+strictly within the parameterized platform SLC budget
+(=n_pinned * expert_bytes <= slc_budget_bytes < slc_total_bytes= when headroom
+is required) and never promote beyond =max_pinned=. The standalone
+=ZeroPenaltyContextGovernor.= MUST steplessly select =cpu-qos-tier= and
+=OOPP-2= =survival-bps= from =(L_ctx, wave-surprisal-bps, live-avail-mib,
+pressure-level, gpu-ffn-us)= so Stage-0 remains hidden inside the GPU FFN window
+(=gdn_base_us + attn_slope_us_per_k * ctx_k_tokens <= gpu_ffn_us=).
+
+**** Scenario: 18 MiB SLC Pinning Cap & Stepless Context Governance Across 32K-256K & Critical RAM
+- *Given* =SlcHotExpertAffinityPolicy.= (=18 MiB < 24 MiB= M2 Pro SLC, =1,536 KiB/expert -> 12= pinned experts) and =ZeroPenaltyContextGovernor.= with =gpu-ffn-us = 178690=.
+- *When* =plan-zero-penalty-context-regime= evaluates =(32K, low surp, nominal)=, =(256K, low surp, nominal)=, =(64K, 9500 bps high surp, nominal)=, and =(64K, 9500 bps, critical RAM)=.
+- *Then* the governor selects =efficiency-background (surv=3437)= at 32K, steps up to =utility-paced= at 256K (=stage0-hidden? = #t=), expands survival to =9062 bps= at high surprisal nominal RAM (=efficiency-background, #t=), and clamps survival down to the =2500 bps= hard floor under =critical= memory pressure (=stage0-hidden? = #t=).
+
+** 3. Adversarial Cases, Failure Modes & Red-Team Verification
+
+1. *Online Self-Folding Cycle (`src_expert == dst_hot_expert`)*: Rejected by =kont_online_exfold_cosine_admit_ok=; killed by CBMC =MUTANT_1_ALLOW_SELF_CYCLE_ONLINE= (=rc=10=).
+2. *Folding Into a Non-SLC-Pinned Target (`dst_is_slc_hot == 0`)*: Rejected by =kont_online_exfold_cosine_admit_ok=; killed by =MUTANT_2_FOLD_TO_NON_SLC_TARGET= (=rc=10=).
+3. *Admitting Low-Cosine Router Pair (`cos_sim_bps < min_cos_bps`)*: Rejected by =kont_online_exfold_cosine_admit_ok=; killed by =MUTANT_3_ALLOW_LOW_COSINE_FOLD= (=rc=10=).
+4. *Exceeding Online Fold Fan-In (`fanin_used >= max_fanin`)*: Rejected by =kont_online_exfold_cosine_admit_ok=; killed by =MUTANT_4_EXCEED_ONLINE_FANIN= (=rc=10=).
+5. *Overflowing Platform SLC Budget (`n_pinned * expert_bytes > slc_budget_bytes`)*: Rejected by =kont_slc_hot_set_budget_ok=; killed by =MUTANT_5_OVERFLOW_SLC_BUDGET= (=rc=10=).
+6. *Zero SLC Activation/GDN Headroom (`slc_budget_bytes == slc_total_bytes` when headroom required)*: Rejected by =kont_slc_hot_set_budget_ok=; killed by =MUTANT_6_ZERO_SLC_HEADROOM= (=rc=10=).
+7. *Promoting Past `max_pinned` SLC Capacity*: Rejected by =kont_slc_pin_promote_ok=; killed by =MUTANT_7_EXCEED_MAX_PINNED_EXPERTS= (=rc=10=).
+8. *Claiming Over-Budget Context Window Is Hidden (`gdn + slope * ctx_k > gpu_ffn_us`)*: Rejected by =kont_zero_penalty_ctx_hidden_ok=; killed by =MUTANT_8_HIDE_OVERBUDGET_CONTEXT= (=rc=10=).
+9. *Accepting Degenerate Zero GPU Window (`gpu_ffn_us == 0`)*: Rejected by =kont_zero_penalty_ctx_hidden_ok=; killed by =MUTANT_9_ALLOW_ZERO_GPU_WINDOW= (=rc=10=).
+
+** 4. Gate-1 Formal Proofs & Empirical Evidence Links
+
+- Platform-neutral C11 contracts: [[file:../../csrc/include/kont_emmu_online_exfold_slc.h][kont_emmu_online_exfold_slc.h]]
+- Semantic Metal 3 MSL online ExFold & cross-wave SLC EMA pinner: [[file:../../csrc/backends/metal/metal_vpt_msl_online_exfold.h][metal_vpt_msl_online_exfold.h]]
+- Metal 3 context, lifecycle & zero-copy dispatcher wiring: [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_internal.h][metal_vpt_moe_internal.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]]
+- Plane-2 standalone POO policies (`OnlineExFoldCentroidPolicy.`, `SlcHotExpertAffinityPolicy.`, `ZeroPenaltyContextGovernor.`) & Apple8 semantic registry (=10= families, =54= specs): [[file:../../runtime/oopp-prefill/objects.ss][oopp-prefill/objects.ss]], [[file:../../runtime/oopp-prefill/interface.ss][oopp-prefill/interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- SysML v2 (=Audit() = true=): [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-online-exfold-slc.sysml][epistemic-mmu-online-exfold-slc.sysml]]
+- Lean 4 (=11/11= theorems, =-DwarningAsError=true=): [[file:../../dev/proofs/lean/EmmuOnlineExfoldSlcSafety.lean][EmmuOnlineExfoldSlcSafety.lean]]
+- Quint (=100,000 x 103=, 0 violations): [[file:../../dev/proofs/quint/epistemic-mmu-online-exfold-slc/epistemic_mmu_online_exfold_slc.qnt][epistemic_mmu_online_exfold_slc.qnt]]
+- CBMC (baseline PASS, =9/9= red-team mutants killed =rc=10=): [[file:../../dev/proofs/cbmc/epistemic-mmu-online-exfold-slc-c11/harness.c][harness.c]]

@@ -36,6 +36,7 @@
           plan-oopp-hetero-pingpong: impl.plan-oopp-hetero-pingpong
           select-epistemic-bypass-k: impl.select-epistemic-bypass-k
           compute-adaptive-survival-bps: impl.compute-adaptive-survival-bps
+          plan-zero-penalty-context-regime: impl.plan-zero-penalty-context-regime
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -46,6 +47,9 @@
                           priority-wave-queue: impl.OoppPriorityWaveQueue.
                           superwave-hetero-policy: impl.OoppSuperwaveHeteroPolicy.
                           epistemic-bypass-policy: impl.OoppEpistemicBypassPolicy.
+                          online-exfold-centroid: impl.OnlineExFoldCentroidPolicy.
+                          slc-hot-affinity: impl.SlcHotExpertAffinityPolicy.
+                          zero-penalty-ctx-governor: impl.ZeroPenaltyContextGovernor.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

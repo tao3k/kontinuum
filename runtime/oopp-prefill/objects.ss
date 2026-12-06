@@ -46,6 +46,10 @@
         OoppEpistemicBypassPolicy.
         select-epistemic-bypass-k
         compute-adaptive-survival-bps
+        OnlineExFoldCentroidPolicy.
+        SlcHotExpertAffinityPolicy.
+        ZeroPenaltyContextGovernor.
+        plan-zero-penalty-context-regime
         OoppSuperwaveHeteroPolicy.
         ProtectedSpineMaskProto.
         make-protected-spine-mask
@@ -531,3 +535,106 @@
                                     (policy OoppEpistemicBypassPolicy.))
   => :fixnum
   (.call OoppEpistemicBypassPolicy. .adaptive-survival-bps policy wave-surprisal-bps))
+
+;;; Online Adaptive GPU ExFold Router-Centroid Self-Learning (`REQ-EMMU-64`),
+;;; Cross-Wave Hot-Expert SLC Affinity Pinning & Zero-Penalty Context Ceiling
+;;; Governor (`REQ-EMMU-65`):
+;;;   - Parameterized POO policies with zero hardcoded numeric namespaces.
+;;;   - Steplessly governs `(L_ctx, wave-surprisal-bps, live-avail-mib, pressure-level)`
+;;;     across `E-Core (~1.2 W) / Utility (~3 W) / P-Core` and `OOPP-2 25%..100%`.
+(.def OnlineExFoldCentroidPolicy.
+  min-cos-bps: 8500
+  max-fanin: 4
+  .loss-bps:
+    (lambda (cos-sim-bps)
+      (if (>= cos-sim-bps 10000) 0 (- 10000 (max 0 cos-sim-bps))))
+  .admit-fold?:
+    (lambda (policy src dst n-experts cos-sim-bps dst-slc-hot? fanin-used)
+      (let ((mc (.@ policy min-cos-bps))
+            (mf (.@ policy max-fanin)))
+        (and (> n-experts 0) (<= n-experts 512)
+             (>= src 0) (< src n-experts)
+             (>= dst 0) (< dst n-experts)
+             (not (= src dst))
+             dst-slc-hot?
+             (> mc 0) (<= mc 10000)
+             (>= cos-sim-bps mc) (<= cos-sim-bps 10000)
+             (> mf 0) (<= mf 8) (< fanin-used mf)))))
+
+(.def SlcHotExpertAffinityPolicy.
+  slc-total-mib: 24
+  slc-budget-mib: 18
+  expert-kib: 1536
+  require-headroom?: #t
+  .max-pinned-experts:
+    (lambda (policy)
+      (let* ((tot-kib (* (.@ policy slc-total-mib) 1024))
+             (bud-kib (* (.@ policy slc-budget-mib) 1024))
+             (ek (.@ policy expert-kib)))
+        (if (and (> ek 0) (> bud-kib 0) (<= bud-kib tot-kib)
+                 (or (not (.@ policy require-headroom?)) (< bud-kib tot-kib)))
+          (min 512 (quotient bud-kib ek))
+          0)))
+  .budget-ok?:
+    (lambda (policy n-pinned)
+      (let* ((tot-kib (* (.@ policy slc-total-mib) 1024))
+             (bud-kib (* (.@ policy slc-budget-mib) 1024))
+             (ek (.@ policy expert-kib)))
+        (and (> n-pinned 0) (<= n-pinned 512) (> ek 0)
+             (> bud-kib 0) (<= bud-kib tot-kib)
+             (or (not (.@ policy require-headroom?)) (< bud-kib tot-kib))
+             (<= (* n-pinned ek) bud-kib)))))
+
+(.def ZeroPenaltyContextGovernor.
+  gdn-ecore-base-us: 94880
+  gdn-pcore-base-us: 35080
+  attn-ecore-slope-us-per-k: 420
+  attn-pcore-slope-us-per-k: 124
+  kv-kib-per-k-tokens-full: 10240
+  live-avail-kv-share-pct: 20
+  slc-policy: SlcHotExpertAffinityPolicy.
+  bypass-policy: OoppEpistemicBypassPolicy.
+  .plan-regime:
+    (lambda (gov ck wsb lam plvl gfu)
+      (let* ((bp (.@ gov bypass-policy))
+             (sp (.@ gov slc-policy))
+             (raw-surv (.call OoppEpistemicBypassPolicy. .adaptive-survival-bps bp wsb))
+             ;; Clamp survival down cleanly toward 25% hard floor under memory pressure or low live-avail
+             (mem-cap-surv
+               (cond
+                ((eq? plvl 'critical) 2500)
+                ((or (eq? plvl 'warn) (< lam 8192)) (min raw-surv 3750))
+                (else raw-surv)))
+             (eff-surv (max 2500 mem-cap-surv))
+             ;; Scale attention slope linearly with survival ratio vs 25% baseline
+             (surv-mult-q2 (max 1 (quotient eff-surv 2500)))
+             (ecore-us (+ (.@ gov gdn-ecore-base-us)
+                          (* (.@ gov attn-ecore-slope-us-per-k) ck surv-mult-q2)))
+             (pcore-us (+ (.@ gov gdn-pcore-base-us)
+                          (* (.@ gov attn-pcore-slope-us-per-k) ck surv-mult-q2)))
+             (qos-tier
+               (cond
+                ((and (<= ecore-us gfu) (not (eq? plvl 'critical))) 'efficiency-background)
+                ((<= pcore-us gfu) 'utility-paced)
+                (else 'interactive-performance)))
+             (eff-stage0-us (if (eq? qos-tier 'efficiency-background) ecore-us pcore-us))
+             (hidden? (<= eff-stage0-us gfu))
+             (spc (.call SlcHotExpertAffinityPolicy. .max-pinned-experts sp)))
+        (.o ctx-k-tokens: ck
+            survival-bps: eff-surv
+            cpu-qos-tier: qos-tier
+            estimated-stage0-us: eff-stage0-us
+            gpu-ffn-us: gfu
+            stage0-hidden?: hidden?
+            slc-pin-cap: spc))))
+
+(def (plan-zero-penalty-context-regime (ctx-k-tokens : :fixnum)
+                                       (wave-surprisal-bps : :fixnum)
+                                       (live-avail-mib : :fixnum)
+                                       (pressure-level : :symbol)
+                                       (gpu-ffn-us : :fixnum)
+                                       (gov ZeroPenaltyContextGovernor.))
+  (unless (and (> ctx-k-tokens 0) (<= ctx-k-tokens 2048) (> gpu-ffn-us 0))
+    (error "plan-zero-penalty-context-regime: invalid bounds" ctx-k-tokens gpu-ffn-us))
+  (.call ZeroPenaltyContextGovernor. .plan-regime gov
+         ctx-k-tokens wave-surprisal-bps live-avail-mib pressure-level gpu-ffn-us))

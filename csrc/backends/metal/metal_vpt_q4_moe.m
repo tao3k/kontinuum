@@ -33,6 +33,7 @@
 #include "metal_vpt_msl_fused_reduce_r64.h"
 #include "metal_vpt_msl_superwave.h"
 #include "metal_vpt_msl_epistemic_coalesce.h"
+#include "metal_vpt_msl_online_exfold.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"

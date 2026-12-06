@@ -610,6 +610,30 @@ int kont_metal_vpt_dispatch_epistemic_superwave_async(kont_metal_vpt_moe_ctx_t *
                                                       uint64_t gpu_dispatch_epoch,
                                                       void **out_mtl_cb_opaque);
 
+/* Online Adaptive GPU ExFold Router-Centroid Self-Learning & Cross-Wave
+ * Hot-Expert SLC Residency Pinning (`REQ-EMMU-64..65`, zero offline tables). */
+typedef struct {
+    uint32_t max_slc_pinned;
+    uint64_t expert_bytes;
+    uint64_t slc_budget_bytes;
+    uint64_t slc_total_bytes;
+    uint32_t min_cos_bps;
+    uint32_t decay_bps;
+    uint32_t min_ema_promote_q8;
+    uint32_t refresh_centroid;
+} kont_metal_online_exfold_slc_cfg_t;
+
+int kont_metal_vpt_online_exfold_slc_update(kont_metal_vpt_moe_ctx_t *ctx,
+                                            void *mtl_command_queue_opaque,
+                                            uint32_t layer_start,
+                                            uint32_t layer_count,
+                                            uint32_t hidden_dim,
+                                            uint32_t pairs_per_layer,
+                                            const kont_metal_full_ffn_layer_desc_t *layer_descs,
+                                            void *buf_ids_all_layers_opaque,
+                                            const kont_metal_online_exfold_slc_cfg_t *cfg,
+                                            double *out_gpu_ms);
+
 #ifdef __cplusplus
 }
 #endif

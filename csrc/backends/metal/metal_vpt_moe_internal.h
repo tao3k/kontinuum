@@ -113,6 +113,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_dynk_coalesce_fused;
     id<MTLComputePipelineState>  pso_router_dynk_exfold_b512;
     id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
+    id<MTLComputePipelineState>  pso_slc_hot_ema_update;
+    id<MTLComputePipelineState>  pso_online_exfold_centroid;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate;
     id<MTLComputePipelineState>  pso_rmsnorm_shgate_fp16;
     id<MTLComputePipelineState>  pso_super32_flash_attn;
@@ -168,6 +170,15 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_canonical_reduce;
     id<MTLComputePipelineState>  pso_canonical_reduce_vec4;
     kont_vpt_async_scratch_bank_t async_banks[2];
+    /* Persistent cross-wave SLC hot-expert EMA state & online GPU ExFold table (`REQ-EMMU-64..65`) */
+    id<MTLBuffer>                buf_slc_ema_q8;
+    id<MTLBuffer>                buf_slc_hot_ids;
+    id<MTLBuffer>                buf_slc_hot_cnt;
+    id<MTLBuffer>                buf_slc_hot_mask;
+    id<MTLBuffer>                buf_online_exfold_tbl;
+    size_t                       slc_ema_cap;
+    size_t                       online_exfold_cap;
+    uint32_t                     online_exfold_ready;
 };
 
 typedef struct {
