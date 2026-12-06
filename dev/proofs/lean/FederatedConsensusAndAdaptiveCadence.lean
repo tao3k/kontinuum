@@ -306,4 +306,70 @@ theorem content_key_disjoint_pools_preserve_safety
   have ⟨hLo, hLe, hHi, _, _⟩ := lcb_pooled_utility_conservative_and_closed pool cap beta
   exact ⟨hLo, Nat.le_trans hLe hHi, capped_peer_evidence_sybil_bound pool cap⟩
 
+/-- Phase 39: Single-step conservative shift between any dynamic donor `d` and target `t`. -/
+def conservativeDynamicShift (dVal tVal deltaPct minFloor : Nat) : Nat × Nat :=
+  let eff := Nat.min deltaPct (dVal - minFloor)
+  (dVal - eff, tVal + eff)
+
+/-- Theorem 8 (Dynamic Richest-Donor Homeostasis: Sum Conservation, Floor Safety & Strict Recovery Progress):
+    When dynamically selecting ANY non-target donor lane with `dVal > minFloor` and `deltaPct > 0`:
+    1. Exact sum conservation: `d' + t' = dVal + tVal`.
+    2. Donor floor safety: `minFloor ≤ d'`.
+    3. Strict recovery progress: `tVal < t'` (breaking the one-way donor starvation ratchet). -/
+theorem richest_donor_shift_conserves_sum_and_floor
+    (dVal tVal deltaPct minFloor : Nat)
+    (hSurplus : dVal > minFloor)
+    (hDelta : deltaPct > 0) :
+    let res := conservativeDynamicShift dVal tVal deltaPct minFloor
+    res.1 + res.2 = dVal + tVal ∧
+    minFloor ≤ res.1 ∧
+    tVal < res.2 := by
+  unfold conservativeDynamicShift
+  dsimp only
+  have hMin : Nat.min deltaPct (dVal - minFloor) ≤ dVal - minFloor := Nat.min_le_right _ _
+  have hPos : 0 < Nat.min deltaPct (dVal - minFloor) := by
+    simp only [Nat.min_def]
+    split <;> omega
+  omega
+
+/-- Phase 39: Content-addressed taboo lookup matching `%taboo-active?` on `(name, contentKey)`. -/
+def contentTabooActive (bannedName bannedKey candName candKey : Nat) (curGen expiry : Nat) : Bool :=
+  decide (candName = bannedName ∧ candKey = bannedKey ∧ (expiry = 0 ∨ curGen < expiry))
+
+/-- Theorem 9 (Content-Addressed Local Taboo Isolation):
+    1. Exact `(bannedName, bannedKey)` re-selection is strictly blocked while active (`curGen < expiry`).
+    2. Any distinct content vector `candKey ≠ bannedKey` sharing the SAME rule name (`candName = bannedName`)
+       is NEVER falsely banned (`false`), eliminating same-name false-taboo deadlocks. -/
+theorem content_addressed_taboo_isolation
+    (bannedName bannedKey candName candKey curGen expiry : Nat) :
+    (candName = bannedName → candKey = bannedKey → curGen < expiry →
+      contentTabooActive bannedName bannedKey candName candKey curGen expiry = true) ∧
+    (candKey ≠ bannedKey →
+      contentTabooActive bannedName bannedKey candName candKey curGen expiry = false) := by
+  unfold contentTabooActive
+  refine ⟨?_, ?_⟩
+  · intro hN hK hT
+    simp [hN, hK, hT]
+  · intro hNe
+    simp [hNe]
+
+/-- Theorem 10 (Zero-Sum Bidirectional Homeostasis Reversibility):
+    A conservative shift `d -> t` followed by an equal-magnitude reverse shift `t -> d`
+    restores the exact original `(dVal, tVal)` allocation with zero headroom leakage. -/
+theorem zero_sum_homeostasis_reversibility
+    (dVal tVal deltaPct minFloor : Nat)
+    (hD : minFloor ≤ dVal)
+    (hT : minFloor ≤ tVal) :
+    let eff := Nat.min deltaPct (dVal - minFloor)
+    let fwd := (dVal - eff, tVal + eff)
+    let rev := conservativeDynamicShift fwd.2 fwd.1 eff minFloor
+    rev.1 = tVal ∧ rev.2 = dVal := by
+  unfold conservativeDynamicShift
+  dsimp only
+  have hEffLe : Nat.min deltaPct (dVal - minFloor) ≤ dVal - minFloor := Nat.min_le_right _ _
+  have hRevEff : Nat.min (Nat.min deltaPct (dVal - minFloor)) (tVal + Nat.min deltaPct (dVal - minFloor) - minFloor) =
+      Nat.min deltaPct (dVal - minFloor) := Nat.min_eq_left (by omega)
+  rw [hRevEff]
+  omega
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

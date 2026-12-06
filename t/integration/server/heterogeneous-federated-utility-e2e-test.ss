@@ -508,4 +508,95 @@
             (set-box! boom-b #f)
             (let ((r2 (trigger-self-evolution-tick! dm w-ok)))
               (check (self-evolution-step-result-generation r2) => 1)))
-          (lambda () (stop-self-evolution-daemon! dm)))))))
+          (lambda () (stop-self-evolution-daemon! dm)))))
+
+    (test-case "9. Dynamic Richest-Donor Homeostasis & 5th-Lane Prefill-Clamp Recovery (Lean 4 Thms 8 & 10)"
+      ;; Drained `amx-pretrans = 5%`, fat `kv-paged = 50%` -> `'auto` donor dynamically picks `'kv-paged`!
+      (let* ((drained '((amx-pretrans . 5) (spec-tree . 15) (cow-prefix . 20) (lookahead-ring . 10) (kv-paged . 50)))
+             (donor   (pick-richest-donor-lane drained 'amx-pretrans 5))
+             (rebal   (shift-lane-weight-conserving drained 'auto 'amx-pretrans 10 5)))
+        (check donor => 'kv-paged)
+        (check (cdr (assq 'amx-pretrans rebal)) => 15)
+        (check (cdr (assq 'kv-paged rebal)) => 40)
+        (check (apply + (map cdr rebal)) => 100))
+      ;; Live server orchestrator recovers drained `amx-pretrans` on `prefill_chunk_clamped_waves > 0`!
+      (let-values (((st arena eng bctx radix m) (%make-min-server-state "serve-p39-homeostasis" 64 4096)))
+        (let ((mib 1048576))
+          (dynamic-wind
+            void
+            (lambda ()
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves: 2
+                              actuator-every: 1
+                              reserve-bytes: (* 4 mib)
+                              amx-bytes-per-token: 8192
+                              amx-min-chunk: 32
+                              amx-max-chunk: 256
+                              on-amx-chunk-update!: set-adaptive-prefill-chunk-cap!
+                              usable-bytes-fn:  (lambda () (* 48 mib))
+                              floor-bytes-fn:   (lambda () (* 8 mib))
+                              probe-fn:         (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn: (lambda ()
+                                                  (hash ("kv_dram_hits" 20) ("kv_dram_misses" 0)
+                                                        ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                                        ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)
+                                                        ("causal_kv_invalidations" 0)
+                                                        ("kv_pf_partial_waits" 0) ("kv_pf_zero_stall_hits" 0)
+                                                        ("prefill_chunk_clamped_waves" 6)))
+                              mutators:         (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Wave 1: baseline `amx-pretrans = 35%` -> 134 tokens
+                    (.call orch .observe-wave! 4 8000)
+                    (check (adaptive-prefill-chunk-cap) => 134)
+                    ;; Wave 2: `prefill_chunk_clamped_waves = 6` triggers `amx-prefill-clamp-boost`
+                    ;; (`'auto` reclaims 10% from richest non-target lane `kv-paged` or `cow-prefix` -> `amx = 45%` = 172 tokens!)
+                    (.call orch .observe-wave! 4 8000)
+                    (let ((ev (hash-get (.call orch .telemetry-snapshot) "self_evolution")))
+                      (check (hash-get (hash-get ev "active_strategy") "name") => "amx-prefill-clamp-boost")
+                      (check (adaptive-prefill-chunk-cap) => 172)))
+                  (lambda ()
+                    (.call orch .shutdown!)
+                    (set-adaptive-prefill-chunk-cap! 0)))))
+            (lambda ()
+              (c-kont-radix-destroy radix)
+              (c-kont-batch-ctx-destroy bctx)
+              (c-kont-engine-destroy eng)
+              (c-kont-arena-destroy arena)
+              (c-kont-model-destroy m))))))
+
+    (test-case "10. Content-Addressed Local Taboo & Empirical Utility Isolation (Lean 4 Thm 9)"
+      (let* ((mib   1048576)
+             (min-r (* 4 mib))
+             (base  (.mix (.o name: 'p39-base lane-weights: default-live-server-lane-weights
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             ;; Same strategy name `'composite-workload-adapt`, TWO distinct weight vectors!
+             (c-bad (.mix (.o name: 'composite-workload-adapt
+                              lane-weights: '((amx-pretrans . 5) (spec-tree . 35) (cow-prefix . 10)
+                                              (lookahead-ring . 5) (kv-paged . 45))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (c-ok  (.mix (.o name: 'composite-workload-adapt
+                              lane-weights: '((amx-pretrans . 25) (spec-tree . 20) (cow-prefix . 20)
+                                              (lookahead-ring . 10) (kv-paged . 25))
+                              cooldown-epochs: 2 host-reserve-bytes: min-r
+                              predicted-tok-s: 160 predicted-host-avail-bytes: (* 8 mib))
+                          OverclockStrategyCandidate.))
+             (ctrl  (new-self-evolution-controller base min-r 1 '() '() 4 64 40 #t))
+             (w-ok  (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t))
+             (w-bad (make-overclock-telemetry-window 60  0 0 0 0 0 (* 8 mib) 0 #t)))
+        ;; Gen 1: promote c-bad
+        (check (self-evolution-step-result-action (self-evolution-step! ctrl w-ok (list c-bad))) => 'pareto-promoted)
+        ;; Gen 2: c-bad regresses -> rollback + taboo on `(composite-workload-adapt, W_bad)`!
+        (check (self-evolution-step-result-action (self-evolution-step! ctrl w-bad '())) => 'regression-rollback)
+        ;; Gen 3: re-offering exact c-bad is STRICTLY BLOCKED, while c-ok (same name, DIFFERENT weights!) PROMOTES!
+        (let ((r3 (self-evolution-step! ctrl w-ok (list c-bad c-ok))))
+          (check (self-evolution-step-result-action r3) => 'pareto-promoted)
+          (check (canonical-lane-weights-key (strategy-lane-weights (self-evolution-step-result-active-strategy r3)))
+                 => (canonical-lane-weights-key (strategy-lane-weights c-ok))))))))

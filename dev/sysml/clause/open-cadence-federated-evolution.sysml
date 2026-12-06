@@ -347,6 +347,27 @@ package OpenCadenceFederatedEvolution {
              else (if rawChunk > maxChunk ? maxChunk else rawChunk))
     }
 
+    // Dynamic richest-donor homeostasis: exact sum conservation, floor safety & strict recovery (Thms 8 & 10).
+    calc def RichestDonorHomeostasisSafe {
+        in dVal : Integer;
+        in tVal : Integer;
+        in deltaPct : Integer;
+        in minFloor : Integer;
+        return : Boolean;
+        dVal > minFloor and deltaPct > 0 and
+        ((dVal - (if deltaPct < (dVal - minFloor) ? deltaPct else (dVal - minFloor))) >= minFloor) and
+        ((tVal + (if deltaPct < (dVal - minFloor) ? deltaPct else (dVal - minFloor))) > tVal)
+    }
+
+    // Content-addressed local taboo blocks exact (name, key) while freeing distinct key2 != key1 (Thm 9).
+    calc def ContentAddressedTabooIsolationSafe {
+        in sameName : Boolean;
+        in sameKey : Boolean;
+        in activeTtl : Boolean;
+        return : Boolean;
+        (sameName and sameKey and activeTtl) == (if sameKey ? (sameName and activeTtl) else false)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -440,6 +461,12 @@ package OpenCadenceFederatedEvolution {
         // 22. 5th-lane AMX prefill chunk ceiling bounds & CRIT immediate collapse (Thm 6)
         AmxPrefillChunkCap(128, 4096, 32, 256, 0) == 128 and
         AmxPrefillChunkCap(128, 4096, 32, 256, 2) == 32 and
-        AmxPrefillChunkCap(512, 4096, 32, 256, 0) == 256
+        AmxPrefillChunkCap(512, 4096, 32, 256, 0) == 256 and
+        // 23. Dynamic richest-donor homeostasis recovers drained lane cleanly (Thms 8 & 10)
+        RichestDonorHomeostasisSafe(50, 5, 10, 5) and
+        RichestDonorHomeostasisSafe(12, 5, 10, 5) and
+        // 24. Content-addressed local taboo isolates distinct weight vectors sharing a name (Thm 9)
+        ContentAddressedTabooIsolationSafe(true, true, true) and
+        ContentAddressedTabooIsolationSafe(true, false, true)
     }
 }

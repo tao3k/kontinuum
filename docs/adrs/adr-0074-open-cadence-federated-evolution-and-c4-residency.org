@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 55/55 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 58/58 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
@@ -273,16 +273,18 @@ orthogonal formal engines:
   - [[file:../runtime/evolution/self-evolution-loop.ss][runtime/evolution/self-evolution-loop.ss]] (open closed-loop
     self-evolution engine: pluggable =EvolutionMutatorProto.= mutators,
     composable =RegressionGuardProto.= guards over open =extra-metrics=,
-    empirical utility credit-assignment calibration & TTL exponential-backoff
-    anti-oscillation taboo memory, arbitrary N-lane Pareto selection,
-    post-promotion regression watchdog & fail-closed rollback, background SMP
-    actor daemon, and durable =:std/encoding/json= N-lane lineage + empirical
-    utility persistence & warm-start recovery; Lean 4 Theorems 25–30 +
-    =FederatedEvolutionShadowSafety.lean= Theorems 15–16, zero =server/= dependency)
+    content-addressed =(name, canonical-lane-weights-key)= empirical utility
+    credit-assignment calibration & TTL exponential-backoff anti-oscillation
+    taboo memory, arbitrary N-lane Pareto selection, post-promotion regression
+    watchdog & fail-closed rollback, exception-resilient background SMP actor
+    daemon, and durable =:std/encoding/json= N-lane lineage + empirical utility
+    persistence & warm-start recovery; Lean 4 Theorems 25–30 +
+    =FederatedEvolutionShadowSafety.lean= Theorems 15–16 +
+    =FederatedConsensusAndAdaptiveCadence.lean= Theorem 9, zero =server/= dependency)
   - [[file:../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, and integer fixed-point =make-ema-metrics-filter=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14, zero =server/= dependency)
+  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =pick-richest-donor-lane= / dynamic ='auto= zero-sum homeostasis =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14 + =FederatedConsensusAndAdaptiveCadence.lean= Theorems 4, 8 & 10, zero =server/= dependency)
   - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
     proposal sealing/verification via canonical FNV-64 authenticating both
     N-lane weights and empirical utility/evidence counts, content-addressed

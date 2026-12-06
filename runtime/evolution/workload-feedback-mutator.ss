@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
 (export shift-lane-weight-conserving
+        pick-richest-donor-lane
         compose-matching-workload-rules
         compute-monotonic-delta
         make-delta-metrics-sampler
@@ -135,10 +136,28 @@
           (lp (cdr rs) lw cnt max-r)
           (lp (cdr rs) nlw (+ cnt 1) (if (> rx100 max-r) rx100 max-r)))))))
 
+;; Select the highest-headroom non-target lane strictly above `min-floor`
+;; (`FederatedConsensusAndAdaptiveCadence.lean` Thm 8), eliminating fixed-donor ratchet starvation.
+(def (pick-richest-donor-lane (lane-weights : :list)
+                              (target-lane : :symbol)
+                              (min-floor : :integer := 5))
+  (let lp ((xs lane-weights) (best-id #f) (best-val -1))
+    (if (null? xs)
+      best-id
+      (let* ((e   (car xs))
+             (lid (car e))
+             (val (:- (cdr e) :integer)))
+        (if (and (not (eq? lid target-lane))
+                 (> val min-floor)
+                 (> val best-val))
+          (lp (cdr xs) lid val)
+          (lp (cdr xs) best-id best-val))))))
+
 ;; Exact sum-preserving, floor-preserving reallocation across arbitrary N named lanes
-;; (`FederatedEvolutionShadowSafety.lean` Theorem 10):
+;; (`FederatedEvolutionShadowSafety.lean` Theorem 10 & `FederatedConsensusAndAdaptiveCadence.lean` Thm 8):
+;;   - `donor-lane: 'auto` dynamically selects the richest non-target lane above `min-floor`.
 ;;   - `eff-delta = min(max(0, delta-pct), max(0, donor-val - min-floor))`
-;;   - Returns unchanged `lane-weights` if `donor-lane == target-lane`, either lane
+;;   - Returns unchanged `lane-weights` if `eff-donor == target-lane`, either lane
 ;;     is absent, or `eff-delta == 0`.
 (def (shift-lane-weight-conserving (lane-weights : :list)
                                    (donor-lane : :symbol)
@@ -146,26 +165,29 @@
                                    (delta-pct : :integer)
                                    (min-floor : :integer := 5))
   => :list
-  (if (or (eq? donor-lane target-lane) (<= delta-pct 0))
-    lane-weights
-    (let ((dp (assq donor-lane lane-weights))
-          (tp (assq target-lane lane-weights)))
-      (if (not (and dp tp))
-        lane-weights
-        (let* ((dval  (:- (cdr dp) :integer))
-               (avail (- dval min-floor))
-               (eff   (if (<= avail 0)
-                        0
-                        (if (< delta-pct avail) delta-pct avail))))
-          (if (<= eff 0)
-            lane-weights
-            (:- (map (lambda (e)
-                       (cond
-                        ((eq? (car e) donor-lane)  (cons (car e) (- (:- (cdr e) :integer) eff)))
-                        ((eq? (car e) target-lane) (cons (car e) (+ (:- (cdr e) :integer) eff)))
-                        (else e)))
-                     lane-weights)
-                :list)))))))
+  (let ((eff-donor (if (eq? donor-lane 'auto)
+                     (pick-richest-donor-lane lane-weights target-lane min-floor)
+                     donor-lane)))
+    (if (or (not (symbol? eff-donor)) (eq? eff-donor target-lane) (<= delta-pct 0))
+      lane-weights
+      (let ((dp (assq eff-donor lane-weights))
+            (tp (assq target-lane lane-weights)))
+        (if (not (and dp tp))
+          lane-weights
+          (let* ((dval  (:- (cdr dp) :integer))
+                 (avail (- dval min-floor))
+                 (eff   (if (<= avail 0)
+                          0
+                          (if (< delta-pct avail) delta-pct avail))))
+            (if (<= eff 0)
+              lane-weights
+              (:- (map (lambda (e)
+                         (cond
+                          ((eq? (car e) eff-donor)   (cons (car e) (- (:- (cdr e) :integer) eff)))
+                          ((eq? (car e) target-lane) (cons (car e) (+ (:- (cdr e) :integer) eff)))
+                          (else e)))
+                       lane-weights)
+                  :list))))))))
 
 ;; Open declarative workload-adaptation rule prototype.
 (.def (WorkloadRuleProto. self [])
@@ -295,6 +317,18 @@
                 .matches?:
                   (lambda (m)
                     (> (%metric-int m "kv_pf_partial_waits") 0)))
+            WorkloadRuleProto.)
+      ;; 7. Adaptive prefill chunk ITL clamping -> reclaim dynamically from richest lane into `'amx-pretrans`
+      ;; (closes 5/5 bidirectional zero-sum homeostasis — zero one-way donor ratchet trap!)
+      (.mix (.o rule-name: 'amx-prefill-clamp-boost
+                donor-lane: 'auto
+                target-lane: 'amx-pretrans
+                delta-pct: 10
+                min-floor: 5
+                boost-ratio-x100: 110
+                .matches?:
+                  (lambda (m)
+                    (> (%metric-int m "prefill_chunk_clamped_waves") 0)))
             WorkloadRuleProto.))
     mut-name))
 

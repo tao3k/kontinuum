@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/kv-slice-worker
         :tao3k/kontinuum/server/memory-governor
         :tao3k/kontinuum/server/pareto-kdt-governor
+        :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 
@@ -224,7 +225,8 @@
                            "spec_accepted_tokens"
                            "causal_kv_invalidations"
                            "kv_pf_partial_waits"
-                           "kv_pf_zero_stall_hits"))
+                           "kv_pf_zero_stall_hits"
+                           "prefill_chunk_clamped_waves"))
            (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
                            (:- ema-alpha-x100 :integer)
                            (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
@@ -232,18 +234,22 @@
                              (make-delta-metrics-sampler
                                (lambda ()
                                  (let* ((sm (self-spec-metrics))
+                                        (pf (prefill-coalescer-metrics))
                                         (rx (:- (.call radix-act .snapshot) :t)))
-                                   (hash ("kv_dram_hits"            (c-kont-arena-dram-pool-hits s.arena))
-                                         ("kv_dram_misses"          (c-kont-arena-dram-pool-misses s.arena))
-                                         ("radix_live_entries"      (c-kont-radix-live-entries s.radix))
-                                         ("radix_evicted_total"     (or (and (hash-table? rx)
-                                                                             (hash-get rx "evicted_total"))
-                                                                        0))
-                                         ("spec_drafted_tokens"     (or (hash-get sm "drafted_tokens") 0))
-                                         ("spec_accepted_tokens"    (or (hash-get sm "accepted_tokens") 0))
-                                         ("causal_kv_invalidations" (fact-store-selective-invalidations s.facts))
-                                         ("kv_pf_partial_waits"     (atomic-fxbox-ref *kv-pf-partial-waits* (memory-order acquire)))
-                                         ("kv_pf_zero_stall_hits"   (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire))))))
+                                   (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
+                                         ("kv_dram_misses"              (c-kont-arena-dram-pool-misses s.arena))
+                                         ("radix_live_entries"          (c-kont-radix-live-entries s.radix))
+                                         ("radix_evicted_total"         (or (and (hash-table? rx)
+                                                                                 (hash-get rx "evicted_total"))
+                                                                            0))
+                                         ("spec_drafted_tokens"         (or (hash-get sm "drafted_tokens") 0))
+                                         ("spec_accepted_tokens"        (or (hash-get sm "accepted_tokens") 0))
+                                         ("causal_kv_invalidations"     (fact-store-selective-invalidations s.facts))
+                                         ("kv_pf_partial_waits"         (atomic-fxbox-ref *kv-pf-partial-waits* (memory-order acquire)))
+                                         ("kv_pf_zero_stall_hits"       (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire)))
+                                         ("prefill_chunk_clamped_waves" (or (and (hash-table? pf)
+                                                                                 (hash-get pf "adaptive_chunk_waves_clamped"))
+                                                                            0)))))
                                cum-keys)))
            (eff-xmetrics (if (< eff-alpha 100)
                            (make-ema-metrics-filter base-xmet eff-alpha cum-keys)

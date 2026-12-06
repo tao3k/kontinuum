@@ -183,11 +183,13 @@
    (lineage-b          :~ box?)   ;; immutable list of JSON-ready generation hash records
    (mutators-b         :~ box?)   ;; extensible list of `EvolutionMutatorProto.`
    (guards-b           :~ box?)   ;; extensible list of `RegressionGuardProto.`
-   (utility-tbl        : :t)      ;; hash-table-eq: strategy-name -> empirical utility [50..200]
+   (utility-tbl        : :t)      ;; hash-table-eq: strategy-name -> latest empirical utility [50..200]
+   (content-utility-tbl : :t)     ;; hash-table: "name|weights-key" -> exact content empirical utility
    (evidence-tbl       : :t)      ;; hash-table-eq: strategy-name -> confirmed/evaluated sample count
    (taboo-base-ttl     : :fixnum) ;; exponential-backoff base TTL in generations (0 = permanent)
    (taboo-max-ttl      : :fixnum) ;; exponential-backoff cap in generations
-   (utility-alpha-x100 : :fixnum));; integer EMA weight for empirical utility updates
+   (utility-alpha-x100 : :fixnum) ;; integer EMA weight for empirical utility updates
+   (content-addressed? : :boolean));; #t = isolate taboo/utility by `(name, canonical-lane-weights-key)`
   final: #t)
 
 (def (new-self-evolution-controller (initial-strat OverclockStrategyCandidate.)
@@ -197,7 +199,8 @@
                                     (guards : :list := '())
                                     (taboo-base-ttl : :fixnum := 4)
                                     (taboo-max-ttl : :fixnum := 64)
-                                    (utility-alpha-x100 : :fixnum := 40))
+                                    (utility-alpha-x100 : :fixnum := 40)
+                                    (content-addressed? : :boolean := #f))
   => self-evolution-controller
   (make-self-evolution-controller
     (make-mutex 'kont-self-evo-ctrl)
@@ -216,10 +219,12 @@
     (box mutators)
     (box guards)
     (make-hash-table-eq)
+    (make-hash-table)
     (make-hash-table-eq)
     (if (fx>= taboo-base-ttl 0) taboo-base-ttl 0)
     (if (fx> taboo-max-ttl 0) taboo-max-ttl 64)
-    (max 0 (min 100 utility-alpha-x100))))
+    (max 0 (min 100 utility-alpha-x100))
+    (and content-addressed? #t)))
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
   (mutex-lock! (self-evolution-controller-mu ctrl))
@@ -251,24 +256,59 @@
          (>= res min-reserve)
          (>= ha min-reserve))))
 
-(def (%taboo-active? taboo-tbl (nm : :symbol) (cur-gen : :fixnum := 0)) => :boolean
+(def (%taboo-entry-active? entry (cur-gen : :fixnum)) => :boolean
+  (cond
+   ((not entry) #f)
+   ((pair? entry)
+    (let ((exp (:- (car entry) :fixnum)))
+      (or (fx<= exp 0) (fx< cur-gen exp))))
+   (else #t)))
+
+(def (%content-key (nm : :symbol) (lw : :list)) => :string
+  (string-append (symbol->string nm) "|" (canonical-lane-weights-key lw)))
+
+;; Content-addressed taboo predicate (`FederatedConsensusAndAdaptiveCadence.lean` Thm 9):
+;; blocks exact `(name, canonical-lane-weights-key)` re-selection while allowing distinct
+;; content vectors sharing the same rule name to be explored freely!
+(def (%taboo-active? taboo-tbl (nm : :symbol) (cur-gen : :fixnum := 0) (lw #f)) => :boolean
   (if (not (hash-table? taboo-tbl))
     #f
     (let ((v (hash-get taboo-tbl nm)))
       (cond
        ((not v) #f)
-       ((pair? v)
-        (let ((exp (:- (car v) :fixnum)))
-          (or (fx<= exp 0) (fx< cur-gen exp))))
-       (else #t)))))
+       ((hash-table? v)
+        (cond
+         ((%taboo-entry-active? (hash-get v "*") cur-gen) #t)
+         ((pair? lw)
+          (%taboo-entry-active? (hash-get v (canonical-lane-weights-key lw)) cur-gen))
+         (else
+          (let lp ((vals (hash-values v)))
+            (cond
+             ((null? vals) #f)
+             ((%taboo-entry-active? (car vals) cur-gen) #t)
+             (else (lp (cdr vals))))))))
+       (else (%taboo-entry-active? v cur-gen))))))
 
 (def (%active-taboo-names taboo-tbl (cur-gen : :fixnum)) => :list
   (filter (lambda (nm) (%taboo-active? taboo-tbl nm cur-gen))
           (hash-keys taboo-tbl)))
 
-(def (%record-taboo-strike! (ctrl : self-evolution-controller) (nm : :symbol) (gen : :fixnum)) => :void
+(def (%record-taboo-strike! (ctrl : self-evolution-controller)
+                            (nm : :symbol)
+                            (gen : :fixnum)
+                            (lw #f))
+  => :void
   (let* ((tbl     (self-evolution-controller-taboo-tbl ctrl))
-         (old     (hash-get tbl nm))
+         (sub     (let ((cur (hash-get tbl nm)))
+                    (if (hash-table? cur)
+                      cur
+                      (let ((h (make-hash-table)))
+                        (hash-put! tbl nm h)
+                        h))))
+         (ck      (if (and (self-evolution-controller-content-addressed? ctrl) (pair? lw))
+                    (canonical-lane-weights-key lw)
+                    "*"))
+         (old     (hash-get sub ck))
          (prev-st (if (pair? old) (:- (cdr old) :fixnum) 0))
          (strikes (fx+ prev-st 1))
          (ttl     (compute-taboo-backoff-gens
@@ -276,27 +316,33 @@
                     strikes
                     (self-evolution-controller-taboo-max-ttl ctrl)))
          (expiry  (if (fx<= ttl 0) 0 (fx+ gen ttl))))
-    (hash-put! tbl nm (cons expiry strikes))
+    (hash-put! sub ck (cons expiry strikes))
     (void)))
 
 (def (%record-empirical-utility! (ctrl : self-evolution-controller)
                                  (nm : :symbol)
                                  (obs-tok : :integer)
-                                 (base-tok : :integer))
+                                 (base-tok : :integer)
+                                 (lw #f))
   => :integer
-  (let* ((utbl (self-evolution-controller-utility-tbl ctrl))
-         (etbl (self-evolution-controller-evidence-tbl ctrl))
-         (prev (or (hash-get utbl nm) 100))
-         (cnt  (or (hash-get etbl nm) 0))
-         (nxt  (update-empirical-utility-x100
-                 (:- prev :integer) obs-tok base-tok
-                 (self-evolution-controller-utility-alpha-x100 ctrl))))
+  (let* ((utbl  (self-evolution-controller-utility-tbl ctrl))
+         (cutbl (self-evolution-controller-content-utility-tbl ctrl))
+         (etbl  (self-evolution-controller-evidence-tbl ctrl))
+         (ck    (and (pair? lw) (%content-key nm lw)))
+         (prev  (or (and ck (hash-get cutbl ck))
+                    (and (not ck) (hash-get utbl nm))
+                    100))
+         (cnt   (or (hash-get etbl nm) 0))
+         (nxt   (update-empirical-utility-x100
+                  (:- prev :integer) obs-tok base-tok
+                  (self-evolution-controller-utility-alpha-x100 ctrl))))
     (hash-put! utbl nm nxt)
+    (when ck (hash-put! cutbl ck nxt))
     (hash-put! etbl nm (+ (:- cnt :integer) 1))
     nxt))
 
 ;; Invoke all registered `EvolutionMutatorProto.` prototypes to synthesize candidate
-;; strategies over arbitrary N-lane weights and open `extra-metrics` (taboo-filtered).
+;; strategies over arbitrary N-lane weights and open `extra-metrics` (content-taboo-filtered).
 (def (synthesize-evolution-candidates incumbent
                                       (win : overclock-telemetry-window)
                                       (min-reserve : :integer)
@@ -310,11 +356,11 @@
          (cands '())
          (add!
           (lambda (nm raw-lw new-cd new-res pred-t pred-ha)
-            (unless (%taboo-active? taboo-tbl nm current-gen)
-              (let ((nlw (if (and (lane-weights-valid? raw-lw)
-                                  (= (apply + (map cdr raw-lw)) 100))
-                           raw-lw
-                           (normalize-named-lane-weights raw-lw))))
+            (let ((nlw (if (and (lane-weights-valid? raw-lw)
+                                (= (apply + (map cdr raw-lw)) 100))
+                         raw-lw
+                         (normalize-named-lane-weights raw-lw))))
+              (unless (%taboo-active? taboo-tbl nm current-gen nlw)
                 (set! cands
                   (cons (.mix (.o name: nm
                                   lane-weights: nlw
@@ -398,19 +444,22 @@
              (obs-ulp? (overclock-telemetry-window-ulp0-clean? win))
              (taboo    (self-evolution-controller-taboo-tbl ctrl))
              (utbl     (self-evolution-controller-utility-tbl ctrl))
+             (cutbl    (self-evolution-controller-content-utility-tbl ctrl))
+             (caddr?   (self-evolution-controller-content-addressed? ctrl))
              (cur-gen  (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
              (min-res  (self-evolution-controller-min-host-reserve ctrl))
              (min-cd   (self-evolution-controller-min-cooldown ctrl))
              (guards-ok? (%all-guards-pass? guards win base-tok extra-metrics))
              (res
               (cond
-               ;; Phase A1: Core or custom guard breach -> fail-closed rollback + exponential-backoff taboo
+               ;; Phase A1: Core or custom guard breach -> fail-closed rollback + content-addressed backoff taboo
                ((and pending? (or (not obs-ulp?) (fx>= obs-pr 2) (< obs-tok base-tok) (not guards-ok?)))
                 (let* ((failed-name (:- (.@ inc name) :symbol))
+                       (failed-lw   (strategy-lane-weights inc))
                        (gen (fx+ 1 (atomic-fxbox-fetch-add!
                                      (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                  (%record-taboo-strike! ctrl failed-name gen)
-                  (%record-empirical-utility! ctrl failed-name obs-tok base-tok)
+                  (%record-taboo-strike! ctrl failed-name gen failed-lw)
+                  (%record-empirical-utility! ctrl failed-name obs-tok base-tok failed-lw)
                   (set-box! (self-evolution-controller-incumbent-b ctrl) prev)
                   (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
                   (atomic-fxbox-fetch-add! (self-evolution-controller-rollbacks-b ctrl) 1 (memory-order relaxed))
@@ -423,9 +472,10 @@
                ;; Phase A2: Post-promotion window healthy across core + all guards -> confirm baseline & credit utility!
                (pending?
                 (let* ((inc-name (:- (.@ inc name) :symbol))
+                       (inc-lw   (strategy-lane-weights inc))
                        (gen (fx+ 1 (atomic-fxbox-fetch-add!
                                      (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                  (%record-empirical-utility! ctrl inc-name obs-tok base-tok)
+                  (%record-empirical-utility! ctrl inc-name obs-tok base-tok inc-lw)
                   (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
                   (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
                   (%append-lineage! ctrl gen 'promotion-confirmed inc win)
@@ -433,7 +483,7 @@
                     gen 'promotion-confirmed inc-name inc #f #f 0 0
                     (length (%active-taboo-names taboo gen)))))
 
-               ;; Phase B: Synthesize via pluggable mutators + empirical calibration + N-lane Pareto select + actuate
+               ;; Phase B: Synthesize via pluggable mutators + content-addressed calibration + N-lane Pareto select
                (else
                 (let* ((synth  (synthesize-evolution-candidates inc win min-res min-cd taboo muts extra-metrics cur-gen))
                        (all    (append synth extra-candidates))
@@ -441,11 +491,15 @@
                        (rej    0))
                   (for-each
                     (lambda (c)
-                      (let ((nm (:- (.@ c name) :symbol)))
+                      (let ((nm (:- (.@ c name) :symbol))
+                            (clw (strategy-lane-weights c)))
                         (cond
-                         ((%taboo-active? taboo nm cur-gen) (void))
+                         ((%taboo-active? taboo nm cur-gen clw) (void))
                          ((%strategy-valid? c min-res min-cd)
-                          (let* ((u  (hash-get utbl nm))
+                          (let* ((u  (if caddr?
+                                       (or (hash-get cutbl (%content-key nm clw))
+                                           (and (not (hash-key? taboo nm)) (hash-get utbl nm)))
+                                       (hash-get utbl nm)))
                                  (cc (if (and (integer? u) (not (= u 100)))
                                        (.mix (.o predicted-tok-s:
                                                  (calibrate-predicted-tok-s
