@@ -15,13 +15,27 @@
     export: ProfilesSource
     :test-dir "./t"
 
-  ;; ── Continuation-Native True-SMP Execution Plane ──
+  ;; ── Continuation-Native True-SMP Execution Plane (Explicit DI Modules + Features) ──
   :load-modules "./runtime"
-    mode: auto
+    mode: explicit
     mount: Runtime
     export: RuntimeSource
     :profiles (exec.phase0-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
+    (continuation)
+    (concurrency)
+    (thread-scheduler)
+    (fiber-scheduler)
+    (batch-coalescer)
+    (recurrent-state)
+    (inference-engine)
+    (temporal-causality)
+    (evidence)
+    (evolution)
+    (substrate-bridge)
+    (wave-pipeline)
+    (emmu +super32 +strat-gdn +pipeline)
+    (wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"
