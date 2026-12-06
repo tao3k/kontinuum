@@ -9,4 +9,5 @@
       '("epoch-burst-decoder"
         "remote-moe-worker"
         "desktop-session"
-        "gguf-tokenizer")))
+        "gguf-tokenizer"
+        "zerocopy-file-moe")))

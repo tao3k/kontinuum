@@ -212,7 +212,7 @@ kont_idwr_sliding_moe_t *kont_idwr_sliding_moe_open(kont_idwr_sparse_pager_t *pa
                                                     uint32_t slab_cap_mb,
                                                     uint32_t batch_tokens,
                                                     uint32_t top_k) {
-    if (!pager || total_layers < 8u || total_layers > SLIDE_MAX_LAYERS ||
+    if (!pager || total_layers < 1u || total_layers > SLIDE_MAX_LAYERS ||
         slab_cap_mb < 128u || slab_cap_mb > 1024u ||
         batch_tokens == 0u || top_k == 0u || top_k > SLIDE_MAX_TOPK) {
         return NULL;

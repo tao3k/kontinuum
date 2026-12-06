@@ -400,5 +400,22 @@ int main(void) {
         assert(kont_idwr_incremental_dirty_cone_reverify_admitted(2u, 3u, 0u, 0u, 1u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_incremental_dirty_cone_reverify_admitted(2u, 0u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 57. REQ-IDWR-57: Zero-Copy Direct-File Metal 3 AMX MoE Execution */
+    {
+        uint32_t z_as = nondet_u32(), z_cc = nondet_u32(), z_pm = nondet_u32();
+        uint32_t z_mm = nondet_u32(), z_cb = nondet_u32(), z_pp = nondet_u32();
+        uint32_t z_ly = nondet_u32(), z_ab = nondet_u32(), z_nf = nondet_u32();
+        if (kont_idwr_zerocopy_file_moe_admitted(z_as, z_cc, z_pm, z_mm, z_cb, z_pp, z_ly, z_ab, z_nf)) {
+            assert(z_as == 0u && z_cc == 0u);
+            assert(z_pm >= 1u && z_pm <= 384u && z_mm >= 1u && z_mm <= 96u);
+            assert(z_cb == 1u && z_pp <= 100u && z_ly >= 30u && z_ly <= 64u);
+            assert(z_ab <= 1u && z_nf == 0u);
+        }
+        assert(kont_idwr_zerocopy_file_moe_admitted(0u, 0u, 48u, 28u, 1u, 0u, 40u, 1u, 0u) == 1);
+        assert(kont_idwr_zerocopy_file_moe_admitted(600u, 600u, 48u, 28u, 1u, 0u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_zerocopy_file_moe_admitted(0u, 0u, 768u, 512u, 1u, 0u, 40u, 1u, 0u) == 0);
+        assert(kont_idwr_zerocopy_file_moe_admitted(0u, 0u, 48u, 28u, 0u, 500u, 12u, 1u, 0u) == 0);
+    }
     return 0;
 }

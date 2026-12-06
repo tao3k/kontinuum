@@ -504,6 +504,34 @@ int32_t kont_idwr_sparse_pager_copy_expert_tensors_nocache(const kont_idwr_spars
                                                            size_t dst_cap,
                                                            kont_idwr_expert_tensor_layout_t *out_layout);
 
+/* Zero-Copy Direct-File Expert Metadata Locator (`0 B` read/copied). */
+typedef struct {
+    uint64_t gate_file_off;
+    uint64_t up_file_off;
+    uint64_t down_file_off;
+    uint32_t gate_bytes;
+    uint32_t up_bytes;
+    uint32_t down_bytes;
+    uint32_t gate_vpt_dtype;
+    uint32_t up_vpt_dtype;
+    uint32_t down_vpt_dtype;
+    uint32_t hidden_dim;
+    uint32_t ffn_dim;
+    uint32_t act_kind;
+    uint32_t n_experts_layer;
+    uint32_t total_bytes;
+} kont_idwr_expert_file_loc_t;
+
+int32_t kont_idwr_sparse_pager_locate_expert_tensors(const kont_idwr_sparse_pager_t *p,
+                                                     uint32_t layer_idx,
+                                                     uint32_t expert_id,
+                                                     kont_idwr_expert_file_loc_t *out_loc);
+
+int32_t kont_idwr_sparse_pager_file_info(const kont_idwr_sparse_pager_t *p,
+                                         int *out_fd,
+                                         size_t *out_file_bytes,
+                                         size_t *out_page_size);
+
 /* Phase 23: Double-Buffered Zero-Copy Metal `bytesNoCopy` Ping-Pong Ring & Bounded LFU-Zipf L1 Pool (`REQ-IDWR-20`). */
 typedef struct kont_idwr_pingpong_lfu kont_idwr_pingpong_lfu_t;
 
@@ -515,6 +543,7 @@ void    *kont_metal_wrap_bytes_nocopy(void *page_aligned_ptr, size_t len);
 uint64_t kont_metal_nocopy_gpu_addr(void *mtl_buf);
 uint64_t kont_metal_nocopy_verify_fnv64(void *mtl_buf, size_t n_bytes);
 void     kont_metal_release_nocopy(void *mtl_buf);
+uint64_t kont_metal_device_allocated_bytes(void *mtl_dev);
 
 kont_idwr_pingpong_lfu_t *kont_idwr_pingpong_lfu_open(kont_idwr_sparse_pager_t *pager,
                                                       uint32_t l1_cap_mb);
@@ -590,6 +619,29 @@ int32_t kont_idwr_sliding_moe_run(kont_idwr_sliding_moe_t *sm,
 /* Phase 29: Real Darwin Mach/sysctl Kernel Memory Pressure Sensor (`REQ-IDWR-26`).
  * out_u32_5: [0]=total_ram_mb, [1]=avail_ram_mb, [2]=kernel_pressure_level (1/2/4),
  *            [3]=proc_rss_mb, [4]=recommended_throttle_high (0/1). */
+/* Zero-Copy Direct-File Metal 3 AMX MoE Executor (`csrc/core/idwr_zerocopy_file_moe.c`,
+ * `REQ-IDWR-57`): executes full 30L/40L MoE models directly out of `PROT_READ | MAP_SHARED`
+ * `MTLBuffer(bytesNoCopy)` slices over the `.gguf` file on NVMe with `0 B` `MAP_ANON` weight
+ * slabs, `0 B` `pread` weight copies, and `0 B` CPU `memcpy`.
+ *   mode = 0 (`ZC_MICRO_STREAM`): per-layer exact 16 KiB-aligned sub-file `bytesNoCopy` strata
+ *            (`mtlAlloc < 64 MiB`, `phys_footprint < 64 MiB`).
+ *   mode = 1 (`ZC_FULL_FILE_1CB`): 1 GiB + 16 MiB overlapping virtual file strata running
+ *            ALL 30L/40L in ONE single Metal 3 AMX CommandBuffer. */
+typedef struct kont_idwr_zerocopy_file_moe kont_idwr_zerocopy_file_moe_t;
+
+kont_idwr_zerocopy_file_moe_t *kont_idwr_zerocopy_file_moe_open(kont_idwr_sparse_pager_t *pager,
+                                                                uint32_t total_layers,
+                                                                uint32_t batch_tokens,
+                                                                uint32_t top_k,
+                                                                uint32_t mode);
+void kont_idwr_zerocopy_file_moe_close(kont_idwr_zerocopy_file_moe_t *zm);
+int32_t kont_idwr_zerocopy_file_moe_run(kont_idwr_zerocopy_file_moe_t *zm,
+                                        const uint32_t *layer_eids_flat,
+                                        uint32_t top_k,
+                                        uint32_t release_pages_after,
+                                        double out_f64_6[6],
+                                        uint64_t out_u64_12[12]);
+
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
 #ifdef __cplusplus

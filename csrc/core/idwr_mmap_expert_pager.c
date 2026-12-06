@@ -691,3 +691,71 @@ int32_t kont_idwr_sparse_pager_copy_expert_tensors_nocache(const kont_idwr_spars
     out_layout->total_bytes = (uint32_t)wrote;
     return (got_g && got_u && got_d && out_layout->hidden_dim > 0u && out_layout->ffn_dim > 0u) ? 1 : 0;
 }
+
+int32_t kont_idwr_sparse_pager_locate_expert_tensors(const kont_idwr_sparse_pager_t *p,
+                                                     uint32_t layer_idx,
+                                                     uint32_t expert_id,
+                                                     kont_idwr_expert_file_loc_t *out_loc) {
+    if (!p || !out_loc) return 0;
+    memset(out_loc, 0, sizeof(*out_loc));
+    int got_g = 0, got_u = 0, got_d = 0;
+    uint32_t tot = 0u;
+    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
+        const pager_tensor_t *t = &p->tensors[i];
+        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
+        if (expert_id >= t->n_experts || t->role == PAGER_ROLE_OTHER) continue;
+        uint32_t vdt = pager_ggml_to_vpt_dtype(t->ggml_type);
+        if (vdt == 0xFFFFFFFFu) return 0;
+        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
+        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
+        if (eoff + slice > (uint64_t)p->file_bytes) return 0;
+        out_loc->n_experts_layer = t->n_experts;
+        if (t->role == PAGER_ROLE_GATE_UP) {
+            uint32_t half = (uint32_t)(slice / 2u);
+            out_loc->gate_file_off  = eoff;
+            out_loc->gate_bytes     = half;
+            out_loc->gate_vpt_dtype = vdt;
+            out_loc->up_file_off    = eoff + (uint64_t)half;
+            out_loc->up_bytes       = half;
+            out_loc->up_vpt_dtype   = vdt;
+            out_loc->hidden_dim     = t->dim0;
+            out_loc->ffn_dim        = t->dim1 / 2u;
+            out_loc->act_kind       = 1u; /* GEGLU */
+            got_g = 1; got_u = 1;
+        } else if (t->role == PAGER_ROLE_GATE) {
+            out_loc->gate_file_off  = eoff;
+            out_loc->gate_bytes     = (uint32_t)slice;
+            out_loc->gate_vpt_dtype = vdt;
+            out_loc->hidden_dim     = t->dim0;
+            out_loc->ffn_dim        = t->dim1;
+            out_loc->act_kind       = 0u; /* SiLU */
+            got_g = 1;
+        } else if (t->role == PAGER_ROLE_UP) {
+            out_loc->up_file_off    = eoff;
+            out_loc->up_bytes       = (uint32_t)slice;
+            out_loc->up_vpt_dtype   = vdt;
+            got_u = 1;
+        } else if (t->role == PAGER_ROLE_DOWN) {
+            out_loc->down_file_off  = eoff;
+            out_loc->down_bytes     = (uint32_t)slice;
+            out_loc->down_vpt_dtype = vdt;
+            if (out_loc->hidden_dim == 0u) out_loc->hidden_dim = t->dim1;
+            if (out_loc->ffn_dim == 0u) out_loc->ffn_dim = t->dim0;
+            got_d = 1;
+        }
+        tot += (uint32_t)slice;
+    }
+    out_loc->total_bytes = tot;
+    return (got_g && got_u && got_d && out_loc->hidden_dim > 0u && out_loc->ffn_dim > 0u) ? 1 : 0;
+}
+
+int32_t kont_idwr_sparse_pager_file_info(const kont_idwr_sparse_pager_t *p,
+                                         int *out_fd,
+                                         size_t *out_file_bytes,
+                                         size_t *out_page_size) {
+    if (!p || p->fd < 0) return 0;
+    if (out_fd) *out_fd = p->fd;
+    if (out_file_bytes) *out_file_bytes = p->file_bytes;
+    if (out_page_size) *out_page_size = p->page_size;
+    return 1;
+}

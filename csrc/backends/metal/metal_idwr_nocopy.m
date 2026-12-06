@@ -96,3 +96,11 @@ void kont_metal_release_obj(void *obj) {
         (void)o;
     }
 }
+
+uint64_t kont_metal_device_allocated_bytes(void *mtl_dev) {
+    if (!mtl_dev) return 0ULL;
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)mtl_dev;
+        return (uint64_t)[dev currentAllocatedSize];
+    }
+}

@@ -569,6 +569,37 @@ static inline int32_t kont_idwr_incremental_dirty_cone_reverify_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_zerocopy_file_moe_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t cpu_copy_bytes,
+    uint32_t micro_peak_phys_mb,
+    uint32_t micro_peak_mtl_mb,
+    uint32_t full_file_1cb_ok,
+    uint32_t parity_rel_ppm,
+    uint32_t layers_executed,
+    uint32_t max_active_big_models,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_ZCF_SKIP_ZERO_COPY
+    (void)anon_slab_bytes; (void)cpu_copy_bytes;
+#else
+    if (anon_slab_bytes != 0u || cpu_copy_bytes != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZCF_SKIP_MICRO_RAM_CAP
+    (void)micro_peak_phys_mb; (void)micro_peak_mtl_mb;
+#else
+    if (micro_peak_phys_mb == 0u || micro_peak_phys_mb > 384u ||
+        micro_peak_mtl_mb == 0u || micro_peak_mtl_mb > 96u) return 0;
+#endif
+#ifdef MUTANT_IDWR_ZCF_SKIP_PARITY_AND_1CB
+    (void)full_file_1cb_ok; (void)parity_rel_ppm; (void)layers_executed;
+#else
+    if (full_file_1cb_ok != 1u || parity_rel_ppm > 100u ||
+        layers_executed < 30u || layers_executed > 64u) return 0;
+#endif
+    if (max_active_big_models > 1u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
