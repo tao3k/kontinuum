@@ -485,6 +485,37 @@ static inline int32_t kont_idwr_preemptible_handoff_admitted(uint32_t target_tok
     return 1;
 }
 
+static inline int32_t kont_idwr_delimited_control_admitted(uint32_t native_prompt_runtime,
+                                                           uint32_t oneshot_suspends,
+                                                           uint32_t multishot_promoted,
+                                                           uint32_t fork_branches_run,
+                                                           uint32_t max_active_big_models,
+                                                           uint32_t tool_park_active_big,
+                                                           uint32_t tool_park_reclaimed_mb,
+                                                           uint32_t commit_barrier_enforced,
+                                                           uint32_t coord_gpu_mb,
+                                                           uint32_t total_nan_inf) {
+    if (native_prompt_runtime != 1u || oneshot_suspends < 1u) return 0;
+    if (multishot_promoted != 1u || fork_branches_run < 2u || fork_branches_run > 8u) return 0;
+#ifdef MUTANT_IDWR_DELIM_COLOAD_ON_FORK
+    (void)max_active_big_models;
+#else
+    if (max_active_big_models > 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DELIM_SKIP_TOOL_PARK
+    (void)tool_park_active_big; (void)tool_park_reclaimed_mb;
+#else
+    if (tool_park_active_big != 0u || tool_park_reclaimed_mb < 300u) return 0;
+#endif
+#ifdef MUTANT_IDWR_DELIM_BYPASS_COMMIT_BARRIER
+    (void)commit_barrier_enforced;
+#else
+    if (commit_barrier_enforced != 1u) return 0;
+#endif
+    if (coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

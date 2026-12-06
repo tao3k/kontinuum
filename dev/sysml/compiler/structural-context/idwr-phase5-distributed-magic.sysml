@@ -237,6 +237,80 @@ package KontinuumIdwrPhase5DistributedMagic {
         attribute :>> coordGpuMb = 0; attribute :>> activeBigModels = 1; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-30'> DelimitedContinuationAlgebraicControlPlaneSoundness {
+        doc /* Native :std/control delimited continuation inference control plane (one-shot preemption/tool-suspend + on-demand COW multi-shot promotion for cross-model epistemic forking) MUST enforce nativePromptRuntime == 1, oneshotSuspends >= 1, multishotPromoted == 1, forkBranchesRun >= 2, maxActiveBigModels <= 1 even across multi-model branches, toolParkActiveBig == 0 with toolParkReclaimedMb >= 300 during external tool suspension, commitBarrierEnforced == 1, coordGpuMb == 0, and totalNanInf == 0. */
+    }
+
+    part def DelimitedControlPlaneContract {
+        attribute nativePromptRuntime : Integer;
+        attribute oneshotSuspends : Integer;
+        attribute multishotPromoted : Integer;
+        attribute forkBranchesRun : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute toolParkActiveBig : Integer;
+        attribute toolParkReclaimedMb : Integer;
+        attribute commitBarrierEnforced : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def DelimitedControlAdmitted {
+        in c : DelimitedControlPlaneContract;
+        return ok : Boolean =
+            c.nativePromptRuntime == 1 and
+            c.oneshotSuspends >= 1 and
+            c.multishotPromoted == 1 and
+            c.forkBranchesRun >= 2 and c.forkBranchesRun <= 8 and
+            c.maxActiveBigModels <= 1 and
+            c.toolParkActiveBig == 0 and
+            c.toolParkReclaimedMb >= 300 and
+            c.commitBarrierEnforced == 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedDelimControlDualModelFork : DelimitedControlPlaneContract {
+        attribute :>> nativePromptRuntime = 1; attribute :>> oneshotSuspends = 2;
+        attribute :>> multishotPromoted = 1; attribute :>> forkBranchesRun = 2;
+        attribute :>> maxActiveBigModels = 1; attribute :>> toolParkActiveBig = 0;
+        attribute :>> toolParkReclaimedMb = 520; attribute :>> commitBarrierEnforced = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedDelimControlThreeWayFork : DelimitedControlPlaneContract {
+        attribute :>> nativePromptRuntime = 1; attribute :>> oneshotSuspends = 3;
+        attribute :>> multishotPromoted = 1; attribute :>> forkBranchesRun = 3;
+        attribute :>> maxActiveBigModels = 1; attribute :>> toolParkActiveBig = 0;
+        attribute :>> toolParkReclaimedMb = 768; attribute :>> commitBarrierEnforced = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDelimColoadOnFork : DelimitedControlPlaneContract {
+        attribute :>> nativePromptRuntime = 1; attribute :>> oneshotSuspends = 2;
+        attribute :>> multishotPromoted = 1; attribute :>> forkBranchesRun = 2;
+        attribute :>> maxActiveBigModels = 2; // MUTANT_IDWR_DELIM_COLOAD_ON_FORK
+        attribute :>> toolParkActiveBig = 0; attribute :>> toolParkReclaimedMb = 520;
+        attribute :>> commitBarrierEnforced = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDelimSkipToolPark : DelimitedControlPlaneContract {
+        attribute :>> nativePromptRuntime = 1; attribute :>> oneshotSuspends = 2;
+        attribute :>> multishotPromoted = 1; attribute :>> forkBranchesRun = 2;
+        attribute :>> maxActiveBigModels = 1;
+        attribute :>> toolParkActiveBig = 1; // MUTANT_IDWR_DELIM_SKIP_TOOL_PARK
+        attribute :>> toolParkReclaimedMb = 0; attribute :>> commitBarrierEnforced = 1;
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDelimBypassCommitBarrier : DelimitedControlPlaneContract {
+        attribute :>> nativePromptRuntime = 1; attribute :>> oneshotSuspends = 2;
+        attribute :>> multishotPromoted = 1; attribute :>> forkBranchesRun = 2;
+        attribute :>> maxActiveBigModels = 1; attribute :>> toolParkActiveBig = 0;
+        attribute :>> toolParkReclaimedMb = 520;
+        attribute :>> commitBarrierEnforced = 0; // MUTANT_IDWR_DELIM_BYPASS_COMMIT_BARRIER
+        attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             UnifiedE2EPipelineAdmitted(admittedGemma30lE2ETurn) and
@@ -253,6 +327,11 @@ package KontinuumIdwrPhase5DistributedMagic {
             PreemptibleHandoffAdmitted(admittedPreemptedQwenHandoff) and
             not PreemptibleHandoffAdmitted(rejectedHandoffDropTokens) and
             not PreemptibleHandoffAdmitted(rejectedHandoffBrokenCursor) and
-            not PreemptibleHandoffAdmitted(rejectedHandoffSkipDownshift);
+            not PreemptibleHandoffAdmitted(rejectedHandoffSkipDownshift) and
+            DelimitedControlAdmitted(admittedDelimControlDualModelFork) and
+            DelimitedControlAdmitted(admittedDelimControlThreeWayFork) and
+            not DelimitedControlAdmitted(rejectedDelimColoadOnFork) and
+            not DelimitedControlAdmitted(rejectedDelimSkipToolPark) and
+            not DelimitedControlAdmitted(rejectedDelimBypassCommitBarrier);
     }
 }

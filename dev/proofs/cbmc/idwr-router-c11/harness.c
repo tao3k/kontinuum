@@ -688,5 +688,28 @@ int main(void) {
         assert(kont_idwr_preemptible_handoff_admitted(12u, 4u, 8u, 1u, 1u, 1u, 1u, 600u, 0u, 0u, 1u, 0u) == 0);
     }
 
+    /* 30. REQ-IDWR-30: Delimited-Continuation Algebraic Inference Control Plane Soundness */
+    {
+        uint32_t d_np = nondet_u32();
+        uint32_t d_os = nondet_u32();
+        uint32_t d_mp = nondet_u32();
+        uint32_t d_fb = nondet_u32();
+        uint32_t d_ab = nondet_u32();
+        uint32_t d_pa = nondet_u32();
+        uint32_t d_pr = nondet_u32();
+        uint32_t d_cb = nondet_u32();
+        uint32_t d_cg = nondet_u32();
+        uint32_t d_nf = nondet_u32();
+        if (kont_idwr_delimited_control_admitted(d_np, d_os, d_mp, d_fb, d_ab, d_pa, d_pr, d_cb, d_cg, d_nf)) {
+            assert(d_np == 1u && d_os >= 1u && d_mp == 1u && d_fb >= 2u && d_fb <= 8u);
+            assert(d_ab <= 1u && d_pa == 0u && d_pr >= 300u && d_cb == 1u && d_cg == 0u && d_nf == 0u);
+        }
+        assert(kont_idwr_delimited_control_admitted(1u, 2u, 1u, 2u, 1u, 0u, 520u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_delimited_control_admitted(1u, 3u, 1u, 3u, 1u, 0u, 768u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_delimited_control_admitted(1u, 2u, 1u, 2u, 2u, 0u, 520u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_delimited_control_admitted(1u, 2u, 1u, 2u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_delimited_control_admitted(1u, 2u, 1u, 2u, 1u, 0u, 520u, 0u, 0u, 0u) == 0);
+    }
+
     return 0;
 }
