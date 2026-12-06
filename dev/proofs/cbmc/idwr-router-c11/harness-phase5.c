@@ -281,5 +281,23 @@ int main(void) {
         assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 1u, 1u, 1u, 0u, 1u, 1u, 0u, 0u) == 0);
         assert(kont_idwr_formal_oracle_verified_merge_admitted(2u, 1u, 1u, 0u, 769u, 0u, 1u, 0u, 0u) == 0);
     }
+
+    /* 50. REQ-IDWR-50: Dual Formal Engine (SysML v2 -strict + CBMC --z3) Zero-Park Verified Merge */
+    {
+        uint32_t d_sy = nondet_u32(), d_cb = nondet_u32(), d_dp = nondet_u32();
+        uint32_t d_fp = nondet_u32(), d_pa = nondet_u32(), d_pr = nondet_u32();
+        uint32_t d_ab = nondet_u32(), d_cg = nondet_u32(), d_nf = nondet_u32();
+        if (kont_idwr_dual_formal_oracle_merge_admitted(d_sy, d_cb, d_dp, d_fp, d_pa, d_pr, d_ab, d_cg, d_nf)) {
+            assert(d_dp >= 1u && d_dp <= 64u && d_fp >= 1u && d_fp <= 64u);
+            assert(d_sy >= 2u && d_sy <= 64u && (d_dp + d_fp) <= d_sy);
+            assert(d_cb >= 2u && d_cb <= 64u && (d_dp + d_fp) <= d_cb);
+            assert(d_pa == 0u && d_pr >= 256u);
+            assert(d_ab <= 1u && d_cg == 0u && d_nf == 0u);
+        }
+        assert(kont_idwr_dual_formal_oracle_merge_admitted(2u, 2u, 1u, 1u, 0u, 769u, 1u, 0u, 0u) == 1);
+        assert(kont_idwr_dual_formal_oracle_merge_admitted(0u, 2u, 1u, 1u, 0u, 769u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_dual_formal_oracle_merge_admitted(2u, 0u, 1u, 1u, 0u, 769u, 1u, 0u, 0u) == 0);
+        assert(kont_idwr_dual_formal_oracle_merge_admitted(2u, 2u, 1u, 1u, 1u, 0u, 1u, 0u, 0u) == 0);
+    }
     return 0;
 }

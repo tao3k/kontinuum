@@ -350,6 +350,39 @@ static inline int32_t kont_idwr_formal_oracle_verified_merge_admitted(
     return 1;
 }
 
+static inline int32_t kont_idwr_dual_formal_oracle_merge_admitted(
+    uint32_t sysml_subprocs_run,
+    uint32_t cbmc_subprocs_run,
+    uint32_t dual_passed_count,
+    uint32_t failed_pruned_count,
+    uint32_t parked_active_big,
+    uint32_t parked_reclaimed_mb,
+    uint32_t max_active_big_models,
+    uint32_t coord_gpu_mb,
+    uint32_t total_nan_inf) {
+    if (dual_passed_count < 1u || dual_passed_count > 64u ||
+        failed_pruned_count < 1u || failed_pruned_count > 64u) return 0;
+#ifdef MUTANT_IDWR_DUAL_ORACLE_SKIP_SYSML
+    (void)sysml_subprocs_run;
+#else
+    if (sysml_subprocs_run < 2u || sysml_subprocs_run > 64u ||
+        (dual_passed_count + failed_pruned_count) > sysml_subprocs_run) return 0;
+#endif
+#ifdef MUTANT_IDWR_DUAL_ORACLE_SKIP_CBMC
+    (void)cbmc_subprocs_run;
+#else
+    if (cbmc_subprocs_run < 2u || cbmc_subprocs_run > 64u ||
+        (dual_passed_count + failed_pruned_count) > cbmc_subprocs_run) return 0;
+#endif
+#ifdef MUTANT_IDWR_DUAL_ORACLE_SKIP_ZERO_PARK
+    (void)parked_active_big; (void)parked_reclaimed_mb;
+#else
+    if (parked_active_big != 0u || parked_reclaimed_mb < 256u) return 0;
+#endif
+    if (max_active_big_models > 1u || coord_gpu_mb != 0u || total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

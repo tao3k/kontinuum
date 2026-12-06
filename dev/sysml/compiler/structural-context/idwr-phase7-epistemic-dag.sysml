@@ -252,6 +252,77 @@ package KontinuumIdwrPhase7EpistemicDag {
         attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
     }
 
+    requirement def <'REQ-IDWR-50'> DualFormalOracleMergeRequirement {
+        doc /* Dual formal engine (SysML v2 -strict AND CBMC --z3) conjunctive
+             * proof-gated multi-shot DAG auto-merge must park activeBig to 0
+             * (reclaiming >= 256 MiB), execute both formal engines per candidate,
+             * prune failing branches via abort-current-continuation, and merge
+             * only dual-verified winners under Single-Active-Big-MoE. */
+    }
+
+    part def DualFormalOracleMergeContract {
+        attribute sysmlSubprocsRun : Integer;
+        attribute cbmcSubprocsRun : Integer;
+        attribute dualPassedCount : Integer;
+        attribute failedPrunedCount : Integer;
+        attribute parkedActiveBig : Integer;
+        attribute parkedReclaimedMb : Integer;
+        attribute maxActiveBigModels : Integer;
+        attribute coordGpuMb : Integer;
+        attribute totalNanInf : Integer;
+    }
+
+    calc def DualFormalOracleMergeAdmitted {
+        in c : DualFormalOracleMergeContract;
+        return ok : Boolean =
+            c.dualPassedCount >= 1 and c.dualPassedCount <= 64 and
+            c.failedPrunedCount >= 1 and c.failedPrunedCount <= 64 and
+            c.sysmlSubprocsRun >= 2 and c.sysmlSubprocsRun <= 64 and
+            (c.dualPassedCount + c.failedPrunedCount) <= c.sysmlSubprocsRun and
+            c.cbmcSubprocsRun >= 2 and c.cbmcSubprocsRun <= 64 and
+            (c.dualPassedCount + c.failedPrunedCount) <= c.cbmcSubprocsRun and
+            c.parkedActiveBig == 0 and
+            c.parkedReclaimedMb >= 256 and
+            c.maxActiveBigModels <= 1 and
+            c.coordGpuMb == 0 and
+            c.totalNanInf == 0;
+    }
+
+    part admittedDualSysmlCbmcMerge : DualFormalOracleMergeContract {
+        attribute :>> sysmlSubprocsRun = 2; attribute :>> cbmcSubprocsRun = 2;
+        attribute :>> dualPassedCount = 1; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 769;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part admittedTriDualFormalMerge : DualFormalOracleMergeContract {
+        attribute :>> sysmlSubprocsRun = 3; attribute :>> cbmcSubprocsRun = 3;
+        attribute :>> dualPassedCount = 2; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 524;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDualOracleSkipSysml : DualFormalOracleMergeContract {
+        attribute :>> sysmlSubprocsRun = 0; attribute :>> cbmcSubprocsRun = 2;
+        attribute :>> dualPassedCount = 1; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 769;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDualOracleSkipCbmc : DualFormalOracleMergeContract {
+        attribute :>> sysmlSubprocsRun = 2; attribute :>> cbmcSubprocsRun = 0;
+        attribute :>> dualPassedCount = 1; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 0; attribute :>> parkedReclaimedMb = 769;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
+    part rejectedDualOracleSkipZeroPark : DualFormalOracleMergeContract {
+        attribute :>> sysmlSubprocsRun = 2; attribute :>> cbmcSubprocsRun = 2;
+        attribute :>> dualPassedCount = 1; attribute :>> failedPrunedCount = 1;
+        attribute :>> parkedActiveBig = 1; attribute :>> parkedReclaimedMb = 0;
+        attribute :>> maxActiveBigModels = 1; attribute :>> coordGpuMb = 0; attribute :>> totalNanInf = 0;
+    }
+
     calc def Audit {
         return ok : Boolean =
             EpistemicJudgeAutomergeAdmitted(c = admittedStrictJudgeQwenWinner) and
@@ -268,6 +339,11 @@ package KontinuumIdwrPhase7EpistemicDag {
             FormalOracleVerifiedMergeAdmitted(c = admittedMultiSubprocOracleMerge) and
             not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleSkipSubproc) and
             not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleSkipZeroPark) and
-            not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleBypassAllowlist);
+            not FormalOracleVerifiedMergeAdmitted(c = rejectedOracleBypassAllowlist) and
+            DualFormalOracleMergeAdmitted(c = admittedDualSysmlCbmcMerge) and
+            DualFormalOracleMergeAdmitted(c = admittedTriDualFormalMerge) and
+            not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipSysml) and
+            not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipCbmc) and
+            not DualFormalOracleMergeAdmitted(c = rejectedDualOracleSkipZeroPark);
     }
 }

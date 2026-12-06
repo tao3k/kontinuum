@@ -28,8 +28,11 @@
   idwr-epistemic-judge-admitted?
   idwr-verified-park-merge-admitted?
   idwr-formal-oracle-merge-admitted?
+  idwr-dual-formal-oracle-admitted?
   formal-oracle-policy-allowed?
   make-formal-sysml-oracle-verifier
+  make-formal-cbmc-oracle-verifier
+  make-formal-dual-oracle-verifier
   EpistemicBranchJudge.
   make-epistemic-branch-judge
   judge-branch-confidence-milli
@@ -64,6 +67,12 @@
          subprocs-run exit0-passed rej-pruned park-ab park-reclaim allowlist-ok
          max-ab coord-gpu nan)))
 
+(def (idwr-dual-formal-oracle-admitted? sysml-run cbmc-run dual-passed fail-pruned
+                                        park-ab park-reclaim max-ab coord-gpu nan)
+  (= 1 (c-kont-idwr-dual-formal-oracle-admitted
+         sysml-run cbmc-run dual-passed fail-pruned park-ab park-reclaim
+         max-ab coord-gpu nan)))
+
 (def (%sub-contains? hay needle)
   (let ((hn (string-length hay)) (nn (string-length needle)))
     (if (> nn hn) #f
@@ -75,6 +84,8 @@
 (def (formal-oracle-policy-allowed? policy)
   (and (string? policy)
        (or (string=? policy "formal_sysml_oracle")
+           (string=? policy "formal_cbmc_oracle")
+           (string=? policy "formal_dual_oracle")
            (string=? policy "require_cold_ple")
            (string=? policy "require_min_tokens")
            (string=? policy "strict_fail_all"))))
@@ -121,12 +132,88 @@
                              (lp (cons (string-append ln "\n") acc))))))
                  (st   (process-status proc)))
             (with-catch void (lambda () (close-port proc)))
-            `((passed     . ,(and (= st 0) (%sub-contains? out "= true")))
-              (subprocess . #t)
-              (exit-code  . ,st)
-              (oracle-bin . "/opt/homebrew/bin/sysml")))
+            `((passed         . ,(and (= st 0) (%sub-contains? out "= true")))
+              (subprocess     . #t)
+              (sysml-subprocs . 1)
+              (cbmc-subprocs  . 0)
+              (exit-code      . ,st)
+              (oracle-bin     . "/opt/homebrew/bin/sysml")))
           (finally
             (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))
+
+(def (make-formal-cbmc-oracle-verifier min-ple-required)
+  ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle:
+  ;; generates a candidate-bound C11 proof obligation and runs real
+  ;; `/opt/homebrew/bin/cbmc --z3` via `open-process` argv list (NO shell!)
+  ;; while big MoE is parked at `active_big = 0`.
+  (let ((seq-box (box 0)))
+    (lambda (_bname slot _mid res)
+      (let* ((seq   (+ (unbox seq-box) 1))
+             (_     (set-box! seq-box seq))
+             (toks  (cdr (assq 'total-tokens res)))
+             (ple   (cdr (assq 'total-ple-lookups res)))
+             (nan   (cdr (assq 'total-nan-inf res)))
+             (path  (string-append "/tmp/kont_cbmc_oracle_"
+                                   (number->string (##os-getpid)) "_"
+                                   (number->string seq) ".c"))
+             (c-src
+               (string-append
+                 "#include <assert.h>\n"
+                 "#include <stdint.h>\n"
+                 "int main(void) {\n"
+                 "    uint32_t slot = " (number->string slot) "u;\n"
+                 "    uint32_t toks = " (number->string toks) "u;\n"
+                 "    uint32_t ple  = " (number->string ple) "u;\n"
+                 "    uint32_t nan  = " (number->string nan) "u;\n"
+                 "    uint32_t req  = " (number->string min-ple-required) "u;\n"
+                 "    assert(slot >= 1u && slot <= 2u);\n"
+                 "    assert(toks >= req && ple >= req && nan == 0u);\n"
+                 "    return 0;\n"
+                 "}\n")))
+        (try
+          (call-with-output-file (list path: path truncate: #t)
+            (lambda (p) (display c-src p)))
+          (let* ((proc (open-process
+                         (list path: "/opt/homebrew/bin/cbmc"
+                               arguments: (list "--z3" path)
+                               stdin-redirection: #f
+                               stdout-redirection: #t
+                               stderr-redirection: #t)))
+                 (out  (let lp ((acc '()))
+                         (let ((ln (read-line proc)))
+                           (if (eof-object? ln)
+                             (apply string-append (reverse acc))
+                             (lp (cons (string-append ln "\n") acc))))))
+                 (st   (process-status proc)))
+            (with-catch void (lambda () (close-port proc)))
+            `((passed         . ,(and (= st 0) (%sub-contains? out "VERIFICATION SUCCESSFUL")))
+              (subprocess     . #t)
+              (sysml-subprocs . 0)
+              (cbmc-subprocs  . 1)
+              (exit-code      . ,st)
+              (oracle-bin     . "/opt/homebrew/bin/cbmc")))
+          (finally
+            (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))
+
+(def (make-formal-dual-oracle-verifier min-ple-required)
+  ;; Phase 53 (`REQ-IDWR-50`): Conjunctive Dual Formal Engine Oracle.
+  ;; Executes BOTH real `/opt/homebrew/bin/sysml -strict` AND real
+  ;; `/opt/homebrew/bin/cbmc --z3` while big MoE is zero-RAM-parked (`active_big = 0`).
+  ;; A candidate branch is admitted iff BOTH formal engines prove it sound!
+  (let ((sysml-fn (make-formal-sysml-oracle-verifier min-ple-required))
+        (cbmc-fn  (make-formal-cbmc-oracle-verifier min-ple-required)))
+    (lambda (bname slot mid res)
+      (let* ((s-res (sysml-fn bname slot mid res))
+             (c-res (cbmc-fn  bname slot mid res))
+             (s-ok  (not (not (cdr (assq 'passed s-res)))))
+             (c-ok  (not (not (cdr (assq 'passed c-res))))))
+        `((passed         . ,(and s-ok c-ok))
+          (subprocess     . #t)
+          (sysml-subprocs . 1)
+          (cbmc-subprocs  . 1)
+          (sysml-passed   . ,s-ok)
+          (cbmc-passed    . ,c-ok)
+          (oracle-bin     . "/opt/homebrew/bin/sysml+/opt/homebrew/bin/cbmc"))))))
 
 (.def (EpistemicBranchJudge. self [EpistemicEngine.])
   engine-id:             'epistemic-branch-judge
@@ -385,6 +472,8 @@
              (verified-cnt  (box 0))
              (failed-cnt    (box 0))
              (subproc-cnt   (box 0))
+             (sysml-cnt     (box 0))
+             (cbmc-cnt      (box 0))
              (subproc-ok    (box 0))
              (oracle-bin-b  (box "inline"))
              (park-ab-min   (box 99))
@@ -408,13 +497,18 @@
                                                (not (not (cdr (assq 'passed raw))))
                                                (not (not raw))))
                                     (sub?    (and (pair? raw) (let ((p (assq 'subprocess raw))) (and p (cdr p)))))
+                                    (sy-n    (or (and (pair? raw) (let ((p (assq 'sysml-subprocs raw))) (and p (cdr p)))) 0))
+                                    (cb-n    (or (and (pair? raw) (let ((p (assq 'cbmc-subprocs raw))) (and p (cdr p)))) 0))
                                     (obin    (and (pair? raw) (let ((p (assq 'oracle-bin raw))) (and p (cdr p)))))
                                     (park-ab (unbox (.@ plane tool-park-active-box)))
                                     (recl-mb (unbox (.@ plane tool-park-reclaim-box))))
-                               (list ok? park-ab recl-mb sub? obin))))))
+                               (list ok? park-ab recl-mb sub? obin sy-n cb-n))))))
                   (set-box! verified-cnt (+ (unbox verified-cnt) 1))
                   (when (list-ref vobs 3)
-                    (set-box! subproc-cnt (+ (unbox subproc-cnt) 1))
+                    (let ((n-run (max 1 (+ (list-ref vobs 5) (list-ref vobs 6)))))
+                      (set-box! subproc-cnt (+ (unbox subproc-cnt) n-run)))
+                    (set-box! sysml-cnt (+ (unbox sysml-cnt) (list-ref vobs 5)))
+                    (set-box! cbmc-cnt  (+ (unbox cbmc-cnt)  (list-ref vobs 6)))
                     (when (list-ref vobs 0)
                       (set-box! subproc-ok (+ (unbox subproc-ok) 1))))
                   (when (list-ref vobs 4)
@@ -469,6 +563,8 @@
                   (candidates-verified    . ,(unbox verified-cnt))
                   (failed-pruned          . ,(unbox failed-cnt))
                   (subprocess-oracles-run . ,(unbox subproc-cnt))
+                  (sysml-subprocs-run     . ,(unbox sysml-cnt))
+                  (cbmc-subprocs-run      . ,(unbox cbmc-cnt))
                   (oracle-exit0-passed    . ,(unbox subproc-ok))
                   (oracle-bin             . ,(unbox oracle-bin-b))
                   (parked-active-big      . ,(unbox park-ab-min))
