@@ -56,6 +56,8 @@
 ;; Render Prometheus exposition text from any overclock/evolution telemetry hash.
 (def (render-overclock-prometheus-text (snap :~ hash-table?)) => :string
   (let* ((evo   (hash-get snap "self_evolution"))
+         (adp   (and (hash-table? evo) (hash-get evo "adaptive_cadence")))
+         (regm  (and (hash-table? evo) (hash-get evo "regime_memory")))
          (acts  (hash-get snap "lane_actuators"))
          (kv-a  (and (hash-table? acts) (hash-get acts "kv-paged")))
          (rx-a  (and (hash-table? acts) (hash-get acts "cow-prefix")))
@@ -90,6 +92,14 @@
                                  (number->string (%hnum evo "active_taboo_count")))
                   (string-append "kontinuum_self_evolution_learned_strategies "
                                  (number->string (%hnum evo "learned_strategies_count")))
+                  (string-append "kontinuum_self_evolution_adaptive_period_waves "
+                                 (number->string (%hnum adp "current_period")))
+                  (string-append "kontinuum_self_evolution_steady_streak "
+                                 (number->string (%hnum adp "steady_streak")))
+                  (string-append "kontinuum_self_evolution_regime_champions_count "
+                                 (number->string (%hnum regm "champions_count")))
+                  (string-append "kontinuum_self_evolution_regime_recalls_total "
+                                 (number->string (%hnum regm "recalls_total")))
                   (string-append "kontinuum_lane_kv_dram_cap_blocks "
                                  (number->string (%hnum kv-a "dram_cap_blocks")))
                   (string-append "kontinuum_lane_kv_dram_live_blocks "

@@ -460,4 +460,76 @@ theorem five_lane_full_actuation_budget_conservation
     have h0 := dispatchResidualLoop_sum_le wants 0
     omega
 
+/-- Phase 41: Contextual Regime Champion Memory update matching `.record-confirmed!`.
+    Clamps empirical utility into `[50, 200]`, rejects any unsafe candidate (`!ulp0Clean`,
+    `reserve < minReserve`, or invalid lane weights), and updates monotonically iff `u ≥ oldU`. -/
+def clampRegimeUtility (u : Nat) : Nat := Nat.max 50 (Nat.min 200 u)
+
+def updateRegimeChampion
+    (oldU oldRes : Nat) (oldSafe : Bool)
+    (candU candRes minReserve : Nat) (candUlp0 candWeightsValid : Bool) : Nat × Nat × Bool :=
+  let u := clampRegimeUtility candU
+  if candUlp0 && decide (minReserve ≤ candRes) && candWeightsValid then
+    if oldU ≤ u then (u, candRes, true) else (oldU, oldRes, oldSafe)
+  else
+    (oldU, oldRes, oldSafe)
+
+/-- Theorem 13 (Contextual Regime Champion Monotonicity & Safety Preservation):
+    Recording a confirmed strategy into any open workload-regime slot NEVER lowers the
+    stored champion utility, ALWAYS stays bounded in `≤ 200`, and NEVER stores a champion
+    whose host reserve falls below `minReserve`. -/
+theorem regime_champion_update_monotonic_and_safe
+    (oldU oldRes : Nat) (oldSafe : Bool)
+    (candU candRes minReserve : Nat) (candUlp0 candWeightsValid : Bool)
+    (hOldRes : oldSafe = true → minReserve ≤ oldRes)
+    (hOldU : oldU ≤ 200) :
+    let res := updateRegimeChampion oldU oldRes oldSafe candU candRes minReserve candUlp0 candWeightsValid
+    oldU ≤ res.1 ∧
+    res.1 ≤ 200 ∧
+    (res.2.2 = true → minReserve ≤ res.2.1) := by
+  unfold updateRegimeChampion clampRegimeUtility
+  dsimp only
+  by_cases hAdm : (candUlp0 && decide (minReserve ≤ candRes) && candWeightsValid) = true
+  · simp only [hAdm, ↓reduceIte]
+    have hRes : minReserve ≤ candRes := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+      exact hAdm.1.2
+    by_cases hUp : oldU ≤ Nat.max 50 (Nat.min 200 candU)
+    · simp only [hUp, ↓reduceIte]
+      have hMin : Nat.min 200 candU ≤ 200 := Nat.min_le_left 200 candU
+      have hMax : Nat.max 50 (Nat.min 200 candU) ≤ 200 := Nat.max_le.mpr ⟨by omega, hMin⟩
+      exact ⟨trivial, hMax, fun _ => hRes⟩
+    · simp only [hUp, ↓reduceIte]
+      exact ⟨Nat.le_refl oldU, hOldU, hOldRes⟩
+  · simp only [hAdm]
+    exact ⟨Nat.le_refl oldU, hOldU, hOldRes⟩
+
+/-- Phase 41: Contextual Regime Champion Recall admission predicate matching `.propose`. -/
+def regimeRecallAdmissible
+    (champUlp0 champWeightsValid sameAsIncumbent : Bool)
+    (champRes minReserve champCd minCd : Nat) : Bool :=
+  champUlp0 &&
+  decide (minReserve ≤ champRes) &&
+  decide (minCd ≤ champCd) &&
+  champWeightsValid &&
+  (!sameAsIncumbent)
+
+/-- Theorem 14 (Contextual Regime Recall Fail-Closed Admission & Anti-Noop Gate):
+    Any recalled regime champion emitted by `make-regime-champion-memory` is guaranteed to be
+    0-ULP clean, satisfy current `minReserve` and `minCd`, have valid lane weights, and differ
+    from the currently active incumbent (preventing vacuous self-recall churn). -/
+theorem regime_recall_preserves_safety_gate
+    (champUlp0 champWeightsValid sameAsIncumbent : Bool)
+    (champRes minReserve champCd minCd : Nat)
+    (hAdm : regimeRecallAdmissible champUlp0 champWeightsValid sameAsIncumbent
+              champRes minReserve champCd minCd = true) :
+    champUlp0 = true ∧
+    minReserve ≤ champRes ∧
+    minCd ≤ champCd ∧
+    champWeightsValid = true ∧
+    sameAsIncumbent = false := by
+  unfold regimeRecallAdmissible at hAdm
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdm
+  exact ⟨hAdm.1.1.1.1, hAdm.1.1.1.2, hAdm.1.1.2, hAdm.1.2, hAdm.2⟩
+
 end Kontinuum.Adr0074.FederatedConsensusAndAdaptiveCadence

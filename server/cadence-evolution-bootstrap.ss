@@ -118,6 +118,7 @@
        ema-alpha-x100:   (ema-alpha-x100 #f)
        max-wave-us:      (max-wave-us #f)
        adaptive-max-waves: (adaptive-max-waves #f)
+       regime-memory?:   (regime-memory? #t)
        guards:           (guards '())
        extra-actuators:  (extra-actuators '())
        peer-dids:        (peer-dids '())
@@ -198,7 +199,18 @@
                            (:- (%env-pos-int "KONTINUUM_EVOLUTION_ADAPTIVE_MAX_WAVES" 0) :fixnum)))
            (adapt-ctrl   (and (fx> eff-ad-max eff-cad)
                               (make-adaptive-cadence-controller eff-cad eff-ad-max)))
-           (ctrl         (new-self-evolution-controller init-strat min-res 1 mutators eff-guards))
+           (reg-rules    (let lp ((ms mutators))
+                           (cond
+                            ((null? ms) '())
+                            ((pair? (with-catch (lambda (_) #f) (lambda () (.@ (car ms) rules))))
+                             (:- (.@ (car ms) rules) :list))
+                            (else (lp (cdr ms))))))
+           (regime-mem   (and regime-memory? (pair? reg-rules)
+                              (make-regime-champion-memory reg-rules)))
+           (eff-mutators (if regime-mem
+                           (append mutators (list regime-mem))
+                           mutators))
+           (ctrl         (new-self-evolution-controller init-strat min-res 1 eff-mutators eff-guards))
            (apply-fn!    (lambda (strat)
                            (let ((nr (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
                                  (lw (strategy-lane-weights strat)))
@@ -257,7 +269,7 @@
            (evo-stage    (make-controller-evolution-stage
                            ctrl (:- (.@ wm-stage meter) wave-window-meter)
                            apply-fn! eff-cad eff-lin probe-fn #f
-                           (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics adapt-ctrl))
+                           (lambda () s.linear-0ulp?) 'self-evolution #f eff-xmetrics adapt-ctrl regime-mem))
            (act-stage    (make-host-lane-actuator-stage
                            (append (list kv-act radix-act spec-act la-act amx-act) extra-actuators)
                            eff-usable eff-floor

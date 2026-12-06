@@ -333,7 +333,8 @@
                                       (stage-name : :symbol := 'self-evolution)
                                       (trigger-pred #f)
                                       (extra-metrics-fn #f)
-                                      (adaptive-ctrl #f))
+                                      (adaptive-ctrl #f)
+                                      (regime-mem #f))
   (let* ((warm?  (if (string? persist-path)
                    (self-evolution-restore-lineage! ctrl persist-path apply-fn!)
                    #f))
@@ -384,6 +385,17 @@
                         (set-box! last-b res)
                         (when adaptive-ctrl
                           (.call adaptive-ctrl .record-action! (self-evolution-step-result-action res)))
+                        (when (and regime-mem
+                                   (eq? (self-evolution-step-result-action res) 'promotion-confirmed))
+                          (let* ((st   (self-evolution-step-result-active-strategy res))
+                                 (sn   (self-evolution-controller-snapshot ctrl))
+                                 (umap (hash-get sn "empirical_utility"))
+                                 (nms  (symbol->string (:- (.@ st name) :symbol)))
+                                 (cak  (string-append nms "@" (canonical-lane-weights-key (strategy-lane-weights st))))
+                                 (u    (let ((v (and (hash-table? umap)
+                                                     (or (hash-get umap cak) (hash-get umap nms)))))
+                                         (if (integer? v) (:- v :integer) 100))))
+                            (.call regime-mem .record-confirmed! st mets u 0)))
                         (when (and (string? persist-path)
                                    (memq (self-evolution-step-result-action res)
                                          '(pareto-promoted promotion-confirmed regression-rollback)))
@@ -395,6 +407,8 @@
                     (hash-put! sn "warm_started" warm?)
                     (when adaptive-ctrl
                       (hash-put! sn "adaptive_cadence" (.call adaptive-ctrl .snapshot)))
+                    (when regime-mem
+                      (hash-put! sn "regime_memory" (.call regime-mem .snapshot)))
                     sn))
               .shutdown!:
                 (lambda ()

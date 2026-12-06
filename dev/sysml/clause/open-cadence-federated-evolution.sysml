@@ -393,6 +393,35 @@ package OpenCadenceFederatedEvolution {
         (if hostPressure >= 2 ? sumDispatched == 0 else true)
     }
 
+    // Contextual regime champion memory monotonic utility update & safety preservation (Thm 13).
+    calc def RegimeChampionUpdateSafe {
+        in oldU : Integer;
+        in candU : Integer;
+        in candRes : Integer;
+        in minReserve : Integer;
+        in ulp0Clean : Boolean;
+        in newU : Integer;
+        return : Boolean;
+        oldU >= 0 and oldU <= 200 and
+        newU >= oldU and newU <= 200 and
+        (if (ulp0Clean and candRes >= minReserve and candU >= oldU) ?
+            newU == (if candU > 200 ? 200 else (if candU < 50 ? 50 else candU))
+         else
+            newU == oldU)
+    }
+
+    // Contextual regime recall fail-closed admission & anti-noop gate (Thm 14).
+    calc def RegimeRecallAdmissionSafe {
+        in ulp0Clean : Boolean;
+        in champRes : Integer;
+        in minReserve : Integer;
+        in champCd : Integer;
+        in minCd : Integer;
+        in sameAsIncumbent : Boolean;
+        return : Boolean;
+        ulp0Clean and champRes >= minReserve and champCd >= minCd and (not sameAsIncumbent)
+    }
+
     calc def Audit {
         return : Boolean;
         // 1. Emergent physical headroom yields immediately under CRIT pressure or low host RAM
@@ -498,6 +527,16 @@ package OpenCadenceFederatedEvolution {
         WaterfillMultiDonorSafe(10, 14, 20, 5, 7, 5) and
         // 26. 5/5 production actuator residual conservation & CRIT total yield (Thm 12)
         FiveLaneActuationConservationSafe(3145728, 0, 3145728) and
-        FiveLaneActuationConservationSafe(3145728, 2, 0)
+        FiveLaneActuationConservationSafe(3145728, 2, 0) and
+        // 27. Contextual regime champion update monotonicity & safety preservation (Thm 13)
+        RegimeChampionUpdateSafe(100, 125, 4096, 4096, true, 125) and
+        RegimeChampionUpdateSafe(125, 95, 4096, 4096, true, 125) and
+        RegimeChampionUpdateSafe(100, 180, 2048, 4096, true, 100) and
+        RegimeChampionUpdateSafe(100, 180, 4096, 4096, false, 100) and
+        // 28. Contextual regime recall fail-closed admission & anti-noop gate (Thm 14)
+        RegimeRecallAdmissionSafe(true, 4096, 4096, 2, 1, false) and
+        not RegimeRecallAdmissionSafe(true, 2048, 4096, 2, 1, false) and
+        not RegimeRecallAdmissionSafe(false, 4096, 4096, 2, 1, false) and
+        not RegimeRecallAdmissionSafe(true, 4096, 4096, 2, 1, true)
     }
 }

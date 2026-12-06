@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0074: Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter
 #+DATE: 2026-12-05
-#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 60/60 Theorems + CBMC 5/5 Mutants)
+#+STATUS: AUTHORITATIVE ARCHITECTURE — Formally Verified (SysML v2 OpenCadenceFederatedEvolution::Audit() + Quint 6/6 Mutants + Lean 4 62/62 Theorems + CBMC 5/5 Mutants)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
@@ -207,7 +207,7 @@ orthogonal formal engines:
      28. =warm_start_lineage_recovery_safety_invariant=
      29. =n_lane_budget_conservation_and_safety=
      30. =composable_guard_conjunction_fail_closed=
-   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=13/13= Theorems, =-DwarningAsError=true=):
+   - [[file:../proofs/lean/FederatedEvolutionShadowSafety.lean][FederatedEvolutionShadowSafety.lean]] (=18/18= Theorems, =-DwarningAsError=true=):
      1. =federated_peer_envelope_integrity_and_freshness=
      2. =shadow_eval_non_interference_and_bounded_adoption=
      3. =federated_poisoning_quarantine_and_taboo_convergence=
@@ -221,6 +221,26 @@ orthogonal formal engines:
      11. =delta_metrics_sampler_non_negative_telescoping_and_reset_safe=
      12. =conserving_shift_fold_preserves_sum=
      13. =ema_fixed_point_convex_bounds_and_idempotence=
+     14. =conserving_shift_fold_preserves_floor=
+     15. =taboo_exponential_backoff_bounded_and_finite_recovery=
+     16. =empirical_utility_bounded_and_monotone_calibration=
+     17. =federated_utility_bayesian_shrinkage_bounds_and_anti_poisoning=
+     18. =lookahead_prefetch_actuator_bounds_and_pressure_collapse=
+   - [[file:../proofs/lean/FederatedConsensusAndAdaptiveCadence.lean][FederatedConsensusAndAdaptiveCadence.lean]] (=14/14= Theorems, =-DwarningAsError=true=):
+     1. =per_origin_evidence_cap_bounds_sybil_weight=
+     2. =pooled_peer_evidence_bounds_and_neutral_shrinkage=
+     3. =adaptive_cadence_period_bounds_and_zero_lag_reset=
+     4. =wave_latency_sla_guard_fail_closed=
+     5. =lcb_pooled_utility_bounds_and_strict_dispersion_penalty=
+     6. =amx_prefill_chunk_actuator_bounds_and_pressure_collapse=
+     7. =content_addressed_lcb_consensus_separates_distinct_weights=
+     8. =richest_donor_homeostasis_conserves_sum_and_floor=
+     9. =content_addressed_local_taboo_isolates_distinct_weights=
+     10. =richest_donor_strictly_recovers_drained_lane=
+     11. =waterfill_multi_donor_conserves_sum_and_all_floors=
+     12. =five_lane_full_actuation_budget_conservation=
+     13. =regime_champion_update_monotonic_and_safe=
+     14. =regime_recall_preserves_safety_gate=
    - Executable SysML v2 Architecture & Verification Model:
      - [[file:../sysml/clause/open-cadence-federated-evolution.sysml][dev/sysml/clause/open-cadence-federated-evolution.sysml]] (=OpenCadenceFederatedEvolution::Audit() = true=)
      - [[file:../sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]] (=REQ-OPEN-CADENCE-FEDERATED-EVOLUTION=)
@@ -284,7 +304,7 @@ orthogonal formal engines:
   - [[file:../runtime/evolution/wave-window-meter.ss][runtime/evolution/wave-window-meter.ss]] (Phase 25 lock-free SRFI-230 atomic
     sliding-window wave meter computing real =measured_tok_s= and lossless C11
     counter deltas without manual throughput injection; Lean 4 Theorem 27)
-  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =make-workload-feedback-mutator=, =pick-richest-donor-lane=, full-graph multi-donor water-filling =shift-lane-weight-waterfill= / =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14 + =FederatedConsensusAndAdaptiveCadence.lean= Theorems 4, 8 & 10–12, zero =server/= dependency)
+  - [[file:../runtime/evolution/workload-feedback-mutator.ss][runtime/evolution/workload-feedback-mutator.ss]] (open =WorkloadRuleProto.=, =classify-workload-regime=, contextual O(1) =make-regime-champion-memory=, =make-workload-feedback-mutator=, =pick-richest-donor-lane=, full-graph multi-donor water-filling =shift-lane-weight-waterfill= / =shift-lane-weight-conserving=, multi-objective =compose-matching-workload-rules=, reset-safe sliding-window =make-delta-metrics-sampler=, integer fixed-point =make-ema-metrics-filter=, 5/5 bidirectional subsystem feedback rules including ='amx-prefill-clamp-boost=, and =make-wave-latency-sla-guard=; =FederatedEvolutionShadowSafety.lean= Theorems 10–14 + =FederatedConsensusAndAdaptiveCadence.lean= Theorems 4, 8 & 10–14, zero =server/= dependency)
   - [[file:../runtime/evolution/federated-strategy-gossip.ss][runtime/evolution/federated-strategy-gossip.ss]] (open federated strategy
     proposal sealing/verification via canonical FNV-64 authenticating both
     N-lane weights and empirical utility/evidence counts, content-addressed
@@ -410,10 +430,12 @@ orthogonal formal engines:
     encrypted mTLS federated strategy convergence & Byzantine quarantine, and
     live HTTP =/metrics= JSON exposition).
   - [[file:../t/integration/server/heterogeneous-federated-utility-e2e-test.ss][t/integration/server/heterogeneous-federated-utility-e2e-test.ss]]
-    (hardware-normalized Bayesian federated utility transfer across slow/fast
-    heterogeneous mTLS nodes, fast-host degrading strategy anti-poisoning,
-    FNV-64 utility tamper quarantine, and live ='lookahead-ring= physical async
-    prefetch slice budget scaling & critical-pressure collapse).
+    (hardware-normalized Bayesian federated utility transfer & dispersion-penalized
+    LCB multi-peer consensus across slow/fast heterogeneous mTLS nodes, fast-host
+    degrading strategy anti-poisoning, FNV-64 utility tamper quarantine, live
+    ='lookahead-ring= & ='amx-pretrans= 5/5 physical lane actuation, full-graph
+    multi-donor water-filling, content-addressed local taboo isolation, contextual
+    O(1) regime champion recall, and adaptive-cadence/regime Prometheus telemetry).
 
 ** Decision & Requirements (Org-SDD Binding)
 

@@ -18,6 +18,7 @@
 ;;;     eviction/occupancy, and live speculative draft/accept telemetry.
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
 
@@ -30,6 +31,8 @@
         ema-smooth-int
         make-ema-metrics-filter
         WorkloadRuleProto.
+        classify-workload-regime
+        make-regime-champion-memory
         make-workload-feedback-mutator
         make-default-tri-subsystem-mutator
         make-wave-latency-sla-guard)
@@ -234,6 +237,103 @@
   boost-ratio-x100: 108
   fallback-auto?: #f
   .matches?: (lambda (_extra-metrics) #f))
+
+;; Derive an open, canonical, order-independent workload-regime fingerprint directly from
+;; ANY list of `WorkloadRuleProto.` instances (ZERO hardcoded regime tables or enums!).
+(def (classify-workload-regime (rule-list : :list) extra-metrics) => :string
+  (if (not (hash-table? extra-metrics))
+    "steady"
+    (let ((names '()))
+      (for-each
+        (lambda (r)
+          (when (.call r .matches? extra-metrics)
+            (set! names (cons (symbol->string (:- (.@ r rule-name) :symbol)) names))))
+        rule-list)
+      (if (null? names)
+        "steady"
+        (let ((sorted
+               (let lp ((xs names) (acc '()))
+                 (if (null? xs)
+                   acc
+                   (let ((s (car xs)))
+                     (let ins ((ys acc) (pre '()))
+                       (if (or (null? ys) (string<=? s (car ys)))
+                         (lp (cdr xs) (append (reverse pre) (cons s ys)))
+                         (ins (cdr ys) (cons (car ys) pre)))))))))
+          (let lp ((xs (cdr sorted)) (out (car sorted)))
+            (if (null? xs)
+              out
+              (lp (cdr xs) (string-append out "+" (car xs))))))))))
+
+;; Contextual Regime Champion Memory (`EvolutionMutatorProto.`, Lean 4 Consensus Thms 13-14):
+;; Remembers the highest-utility confirmed champion per open workload regime signature and
+;; proposes O(1) instant recall when a previously-seen regime returns (fail-closed gated by
+;; current `min-reserve`, `min-cooldown`, `0-ULP`, Pareto frontier, and regression watchdog!).
+(def (make-regime-champion-memory (rule-list : :list)
+                                  (mut-name : :symbol := 'regime-champion-recall))
+  (let ((mu         (make-mutex 'kont-regime-champ))
+        (champs     (make-hash-table))
+        (recalls-b  (make-atomic-fxbox 0))
+        (last-reg-b (box "steady")))
+    (.mix (.o name: mut-name
+              rules: rule-list
+              .record-confirmed!:
+                (lambda (strat extra-metrics (utility-x100 : :integer := 100) (min-res : :integer := 0))
+                  (let* ((reg  (classify-workload-regime rule-list extra-metrics))
+                         (lw   (strategy-lane-weights strat))
+                         (res  (:- (.@ strat host-reserve-bytes) :integer))
+                         (ulp? (:- (.@ strat ulp0-clean?) :boolean))
+                         (u    (max 50 (min 200 utility-x100))))
+                    (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
+                      #f
+                      (begin
+                        (mutex-lock! mu)
+                        (let* ((old   (hash-get champs reg))
+                               (old-u (if (pair? old) (:- (cdr old) :integer) 0))
+                               (keep? (or (not old) (>= u old-u))))
+                          (when keep?
+                            (hash-put! champs reg (cons strat u)))
+                          (mutex-unlock! mu)
+                          keep?)))))
+              .propose:
+                (lambda (inc win min-res min-cd extra add!)
+                  (let ((reg (classify-workload-regime rule-list extra)))
+                    (set-box! last-reg-b reg)
+                    (mutex-lock! mu)
+                    (let ((hit (hash-get champs reg)))
+                      (mutex-unlock! mu)
+                      (when (pair? hit)
+                        (let* ((ch   (car hit))
+                               (cu   (:- (cdr hit) :integer))
+                               (clw  (strategy-lane-weights ch))
+                               (ilw  (strategy-lane-weights inc))
+                               (ccd  (:- (.@ ch cooldown-epochs) :fixnum))
+                               (cres (:- (.@ ch host-reserve-bytes) :integer))
+                               (culp (:- (.@ ch ulp0-clean?) :boolean))
+                               (tok  (max 1 (overclock-telemetry-window-tok-s win)))
+                               (ha   (overclock-telemetry-window-host-avail-bytes win)))
+                          (when (and culp
+                                     (>= cres min-res)
+                                     (>= ccd min-cd)
+                                     (lane-weights-valid? clw)
+                                     (not (string=? (canonical-lane-weights-key clw)
+                                                    (canonical-lane-weights-key ilw))))
+                            (atomic-fxbox-fetch-add! recalls-b 1 (memory-order relaxed))
+                            (add! (:- (.@ ch name) :symbol)
+                                  clw ccd cres
+                                  (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
+                                  ha)))))))
+              .snapshot:
+                (lambda ()
+                  (mutex-lock! mu)
+                  (let ((cnt  (hash-length champs))
+                        (regs (hash-keys champs)))
+                    (mutex-unlock! mu)
+                    (hash ("champions_count" cnt)
+                          ("recalls_total"   (atomic-fxbox-ref recalls-b (memory-order acquire)))
+                          ("last_regime"     (unbox last-reg-b))
+                          ("regimes"         regs)))))
+          EvolutionMutatorProto.)))
 
 ;; Compose ANY open list of `WorkloadRuleProto.` instances into an `EvolutionMutatorProto.`.
 (def (make-workload-feedback-mutator (rule-list : :list)

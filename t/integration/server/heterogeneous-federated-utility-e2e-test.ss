@@ -615,4 +615,155 @@
              (sat (shift-lane-weight-waterfill lw0 'amx-pretrans 'kv-paged 99 5)))
         (check (cdr (assq 'kv-paged sat)) => 80)
         (check (apply + (map cdr sat)) => 100)
-        (check (andmap (lambda (e) (>= (cdr e) 5)) sat) => #t)))))
+        (check (andmap (lambda (e) (>= (cdr e) 5)) sat) => #t)))
+
+    (test-case "12. Contextual Regime Champion Memory O(1) Recall, Fail-Closed Gate & Prometheus (Lean 4 Thms 13-14)"
+      (let* ((mut   (make-default-tri-subsystem-mutator))
+             (rules (:- (.@ mut rules) :list))
+             (m-st  (hash ("kv_dram_hits" 20) ("kv_dram_misses" 0) ("prefill_chunk_clamped_waves" 0)))
+             (m-a   (hash ("kv_dram_hits" 2)  ("kv_dram_misses" 12) ("prefill_chunk_clamped_waves" 0)))
+             (m-b   (hash ("kv_dram_hits" 20) ("kv_dram_misses" 0) ("prefill_chunk_clamped_waves" 6)))
+             (m-ab  (hash ("kv_dram_hits" 2)  ("kv_dram_misses" 12) ("prefill_chunk_clamped_waves" 6))))
+        ;; 12a. Open rule-derived regime classification is deterministic & order-independent (zero hardcoded enums!)
+        (check (classify-workload-regime rules m-st) => "steady")
+        (check (classify-workload-regime rules m-a)  => "kv-dram-pressure-boost")
+        (check (classify-workload-regime rules m-b)  => "amx-prefill-clamp-boost")
+        (check (classify-workload-regime rules m-ab) => "amx-prefill-clamp-boost+kv-dram-pressure-boost")
+        (check (classify-workload-regime (reverse rules) m-ab)
+               => (classify-workload-regime rules m-ab))
+        ;; 12b. Monotonic utility update & fail-closed admission on record + recall (Lean 4 Thms 13-14)
+        (let* ((mib   1048576)
+               (min-r (* 4 mib))
+               (mem   (make-regime-champion-memory rules))
+               (s-ok  (.mix (.o name: 'reg-a-champ-1
+                                lane-weights: '((amx-pretrans . 23) (spec-tree . 15) (cow-prefix . 15)
+                                                (lookahead-ring . 10) (kv-paged . 37))
+                                cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #t
+                                predicted-tok-s: 120 predicted-host-avail-bytes: (* 8 mib))
+                            OverclockStrategyCandidate.))
+               (s-hi  (.mix (.o name: 'reg-a-champ-2
+                                lane-weights: '((amx-pretrans . 20) (spec-tree . 15) (cow-prefix . 15)
+                                                (lookahead-ring . 10) (kv-paged . 40))
+                                cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #t
+                                predicted-tok-s: 130 predicted-host-avail-bytes: (* 8 mib))
+                            OverclockStrategyCandidate.))
+               (s-bad (.mix (.o name: 'reg-a-unsafe
+                                lane-weights: '((amx-pretrans . 20) (spec-tree . 15) (cow-prefix . 15)
+                                                (lookahead-ring . 10) (kv-paged . 40))
+                                cooldown-epochs: 2 host-reserve-bytes: (* 2 mib) ulp0-clean?: #t
+                                predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                            OverclockStrategyCandidate.))
+               (s-ulp (.mix (.o name: 'reg-a-ulp-dirty
+                                lane-weights: '((amx-pretrans . 20) (spec-tree . 15) (cow-prefix . 15)
+                                                (lookahead-ring . 10) (kv-paged . 40))
+                                cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #f
+                                predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
+                            OverclockStrategyCandidate.))
+               (inc   (.mix (.o name: 'base lane-weights: default-live-server-lane-weights
+                                cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #t
+                                predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
+                            OverclockStrategyCandidate.))
+               (win   (make-overclock-telemetry-window 100 0 0 0 0 0 (* 8 mib) 0 #t))
+               (emitted '()))
+          ;; Unsafe reserve & dirty ULP rejected fail-closed
+          (check (.call mem .record-confirmed! s-bad m-a 190 min-r) => #f)
+          (check (.call mem .record-confirmed! s-ulp m-a 190 min-r) => #f)
+          (check (hash-get (.call mem .snapshot) "champions_count") => 0)
+          ;; Monotonic acceptance: 110 accepted, 95 ignored, 130 upgrades
+          (check (.call mem .record-confirmed! s-ok m-a 110 min-r) => #t)
+          (check (.call mem .record-confirmed! s-hi m-a 95  min-r) => #f)
+          (check (.call mem .record-confirmed! s-hi m-a 130 min-r) => #t)
+          ;; Fail-closed recall when current min-res rises above champion's reserve (`8 MiB > 4 MiB`)
+          (.call mem .propose inc win (* 8 mib) 1 m-a (lambda (nm . _) (set! emitted (cons nm emitted))))
+          (check (null? emitted) => #t)
+          ;; Allowed recall when current min-res <= champion's reserve -> emits upgraded `'reg-a-champ-2`!
+          (.call mem .propose inc win min-r 1 m-a (lambda (nm . _) (set! emitted (cons nm emitted))))
+          (check emitted => '(reg-a-champ-2))
+          (check (hash-get (.call mem .snapshot) "recalls_total") => 1)))
+      ;; 12c. Live production orchestrator: learn Regime A -> confirm -> switch Regime B -> confirm ->
+      ;;      return to Regime A -> O(1) instant recall of Regime A champion + Prometheus gauges!
+      (let-values (((st arena eng bctx radix m) (%make-min-server-state "serve-p41-regime" 64 4096)))
+        (let ((mib  1048576)
+              (mode (box 'regime-a)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (set-adaptive-prefill-chunk-cap! 0)
+              (let-values (((orch _ctrl)
+                            (build-live-server-cadence-orchestrator
+                              st #f
+                              cadence-waves:      1
+                              actuator-every:     1
+                              reserve-bytes:      (* 4 mib)
+                              adaptive-max-waves: 8
+                              regime-memory?:     #t
+                              usable-bytes-fn:    (lambda () (* 48 mib))
+                              floor-bytes-fn:     (lambda () (* 8 mib))
+                              probe-fn:           (lambda () (values (* 7 mib) 0))
+                              extra-metrics-fn:   (lambda ()
+                                                    (case (unbox mode)
+                                                      ((regime-a)
+                                                       (hash ("kv_dram_hits" 2) ("kv_dram_misses" 12)
+                                                             ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                                             ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)
+                                                             ("causal_kv_invalidations" 0)
+                                                             ("kv_pf_partial_waits" 0) ("kv_pf_zero_stall_hits" 0)
+                                                             ("prefill_chunk_clamped_waves" 0)))
+                                                      ((regime-b)
+                                                       (hash ("kv_dram_hits" 20) ("kv_dram_misses" 0)
+                                                             ("radix_live_entries" 0) ("radix_evicted_total" 0)
+                                                             ("spec_drafted_tokens" 0) ("spec_accepted_tokens" 0)
+                                                             ("causal_kv_invalidations" 0)
+                                                             ("kv_pf_partial_waits" 0) ("kv_pf_zero_stall_hits" 0)
+                                                             ("prefill_chunk_clamped_waves" 6)))
+                                                      (else
+                                                       (hash ("kv_dram_hits" 20) ("kv_dram_misses" 0)
+                                                             ("prefill_chunk_clamped_waves" 0)))))
+                              mutators:           (list (make-default-tri-subsystem-mutator)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    ;; Wave 1 (Regime A): promote `kv-dram-pressure-boost` (`kv: 25 -> 37`, `amx: 35 -> 23`)
+                    (.call orch .observe-wave! 4 8000)
+                    ;; Wave 2 (Regime A): confirm -> records Regime A champion (`kv=37, amx=23`)!
+                    (.call orch .observe-wave! 4 8000)
+                    (let* ((ev1  (hash-get (.call orch .telemetry-snapshot) "self_evolution"))
+                           (rm1  (hash-get ev1 "regime_memory"))
+                           (reg-a-key (canonical-lane-weights-key
+                                        (map (lambda (kv) (cons (string->symbol (car kv)) (cdr kv)))
+                                             (hash->list (hash-get (hash-get ev1 "active_strategy") "lane_weights"))))))
+                      (check (hash-get rm1 "champions_count") => 1)
+                      ;; Switch to Regime B: Wave 3 promotes, Wave 4 confirms (`champions_count == 2`)
+                      (set-box! mode 'regime-b)
+                      (.call orch .observe-wave! 4 8000)
+                      (.call orch .observe-wave! 4 8000)
+                      (let* ((ev2 (hash-get (.call orch .telemetry-snapshot) "self_evolution"))
+                             (rm2 (hash-get ev2 "regime_memory")))
+                        (check (hash-get rm2 "champions_count") => 2)
+                        (check (hash-get (hash-get ev2 "active_strategy") "name") => "amx-prefill-clamp-boost"))
+                      ;; Switch BACK to Regime A: Wave 5 triggers O(1) contextual champion recall!
+                      (set-box! mode 'regime-a)
+                      (.call orch .observe-wave! 4 8000)
+                      (let* ((snap (.call orch .telemetry-snapshot))
+                             (ev3  (hash-get snap "self_evolution"))
+                             (rm3  (hash-get ev3 "regime_memory"))
+                             (lw3-key (canonical-lane-weights-key
+                                        (map (lambda (kv) (cons (string->symbol (car kv)) (cdr kv)))
+                                             (hash->list (hash-get (hash-get ev3 "active_strategy") "lane_weights")))))
+                             (prom (render-overclock-prometheus-text snap)))
+                        (check (>= (hash-get rm3 "recalls_total") 1) => #t)
+                        ;; Restored EXACT Regime A champion weights in O(1), NOT incremental step!
+                        (check lw3-key => reg-a-key)
+                        ;; Prometheus exposition includes all Phase 41 adaptive & regime gauges!
+                        (check (%substr? prom "kontinuum_self_evolution_adaptive_period_waves 1") => #t)
+                        (check (%substr? prom "kontinuum_self_evolution_regime_champions_count 2") => #t)
+                        (check (%substr? prom "kontinuum_self_evolution_regime_recalls_total 1") => #t))))
+                  (lambda ()
+                    (.call orch .shutdown!)
+                    (set-adaptive-prefill-chunk-cap! 0)))))
+            (lambda ()
+              (c-kont-radix-destroy radix)
+              (c-kont-batch-ctx-destroy bctx)
+              (c-kont-engine-destroy eng)
+              (c-kont-arena-destroy arena)
+              (c-kont-model-destroy m))))))))
