@@ -9,7 +9,7 @@
 ;;; Strict Zero-C & Plane-2 Guarantees:
 ;;;   - ZERO new C / Metal / CUDA lines; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
 ;;;   - Eliminates triple-residency memory bloat (`4 + 2 + 1 = 7 B/elem`) when
-;;;     switching backends via `'attention/select-kv-backend`: holds strictly ONE
+;;;     switching tiers via `'emmu/select-kv-tier`: holds strictly ONE
 ;;;     active precision slab at rest (`'fp32` 4B, `'fp16` 2B, or `'int8` 1B + scale).
 ;;;   - Monotone lossy demotion only (`'fp32 -> 'fp16 -> 'int8` or `'fp32 -> 'int8`);
 ;;;     upward promotion is rejected fail-closed (`'irreversible-lossy-promotion-denied`)

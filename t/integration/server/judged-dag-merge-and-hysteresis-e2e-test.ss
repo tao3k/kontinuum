@@ -17,7 +17,7 @@
 ;;;        with live C4 diamond LoRA dedup (`a+b` U `b+c` -> `a+b+c`) + materialized head!
 ;;;   3. Live HTTP/1.1 `POST /v1/timelines/merge` with `"materialize": true` followed immediately
 ;;;      by `POST /v1/timelines/record` continuing on the merged session head.
-;;;   4. Live 5-stage SSE-guarded OOPP wave running `'attention/migrate-block-tiers` (ADR-0104
+;;;   4. Live 5-stage SSE-guarded OOPP wave running `'emmu/migrate-block-tiers` (ADR-0104
 ;;;      `decide-emmu-block-tier-migration` + real C11 Seqlock `migrate-emmu-block-tier!`):
 ;;;      - Enforces deadband anti-thrash NOOP, cooldown NOOP, RT-1 sink/local anchor immunity,
 ;;;        `max-hot-interior` budget cap (`<= 1`), and real C11 Seqlock `+4` commit (`seq: 8 -> 12 -> 16`)!
@@ -323,7 +323,7 @@
               (check (hash-get jr "turn_idx") => 3)))
           (stop-delta-strata-loopback-server! srv))))
 
-    (test-case "4. Live 5-stage OOPP wave with 'attention/migrate-block-tiers hysteresis & real C11 Seqlock"
+    (test-case "4. Live 5-stage OOPP wave with 'emmu/migrate-block-tiers hysteresis & real C11 Seqlock"
       (let* ((pool (create-worker-slab-pool 9))
              (mode (if (substrate-has-i8mm?) +i8mm-mode-smmla+ +i8mm-mode-scalar+))
              (nh 8) (T 4) (dk 32) (dv 32)

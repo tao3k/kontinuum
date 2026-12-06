@@ -26,7 +26,7 @@
 ;;;      - Single verified survivor with `prune-failed-policy?: #t` keeps ONLY verified
 ;;;        `"qwen4:good"` policy (never tainted by failed `"qwen4:bad"` adapter!)
 ;;;   5. Live `epi-attn` `hot_blocks`/`warm_blocks`/`kv_bytes` telemetry refresh in
-;;;      `execute-unified-hybrid-oopp-wave/sse-guarded!` after `'attention/migrate-block-tiers`.
+;;;      `execute-unified-hybrid-oopp-wave/sse-guarded!` after `'emmu/migrate-block-tiers`.
 
 (import :std/test
         :std/os/pid

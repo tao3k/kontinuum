@@ -10,7 +10,7 @@
 ;;;   2. Standalone `'mixed-q4` demotion without Plane-A `blk_dom`/`blk_seq` (1-block
 ;;;      `O(bt*hd)` scratch -> real C11 `quantize-emmu-q4-kv-slab!`) + direct `fp32 -> mixed-q4`.
 ;;;   3. Live 5-stage SSE-guarded hybrid OOPP wave driven across ALL 4 real C11 backends
-;;;      (`pressure = 0, 1, 2, 3`) via `'attention/select-kv-backend` + persistent
+;;;      (`pressure = 0, 1, 2, 3`) via `'emmu/select-kv-tier` + persistent
 ;;;      `quant-recovery` LoRA when pressure drops back to `0` from `'mixed-q4`.
 ;;;   4. `O(1)` cached bundle weight fingerprint (hashed ONCE per load/swap across 50
 ;;;      policy queries) + non-destructive DAG `.fork-branch!` + dual-parent `.merge-branches!`:

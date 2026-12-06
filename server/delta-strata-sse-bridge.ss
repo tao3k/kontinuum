@@ -28,17 +28,44 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
+        :tao3k/kontinuum/runtime/residency-guard/objects
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/oopp-effect-handlers
         :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
 
-(export make-sse-disconnect-abort-handler
+(export +emmu-effect-select-kv-tier+
+        +emmu-effect-migrate-block-tiers+
+        os-avail-pct->emmu-pressure
+        make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
+        make-os-vm-pressure-kv-tier-handler
         make-fixed-kv-backend-handler
         make-hysteresis-block-migration-handler
         compute-cached-rmsnorm-f32
         execute-unified-hybrid-oopp-wave/sse-guarded!
         execute-adapted-model-sparse-vocab!)
+
+;; Canonical unified EMMU KV-tiering algebraic effect tags (ADR-0066 x ADR-0081 x ADR-0097):
+;; Attention is demoted to a 25% EMMU payload subtype inside the unified OOPP wave graph,
+;; so slab tier selection and block hysteresis migration live strictly under `'emmu/*`.
+(def +emmu-effect-select-kv-tier+     'emmu/select-kv-tier)
+(def +emmu-effect-migrate-block-tiers+ 'emmu/migrate-block-tiers)
+
+;; Maps live OS available-memory percentage (`0..100`) to EMMU 4-tier pressure (`0..3`)
+;; via upstream `REQ-EMMU-57` `classify-os-pressure-from-avail-pct`:
+;;   - `>= 25%` (`'nominal`)           -> 0 (`fp32-batched-super32`)
+;;   - `15..24%` (`'warn`)             -> 1 (`fp16-kv-2d-super32`)
+;;   - `extreme-pct..14%` (`'critical`)-> 2 (`int8-i8mm-kv-2d-super32`)
+;;   - `< extreme-pct` (`'extreme`)    -> 3 (`mixed-q8-q4-kv-2d-super32`, default `extreme-pct = 8`)
+(def (os-avail-pct->emmu-pressure (avail-pct : :fixnum)
+                                  extreme-pct: (ext-pct 8)) => :fixnum
+  (let ((lvl (classify-os-pressure-from-avail-pct avail-pct))
+        (ec  (fxmax 0 (fxmin 15 ext-pct))))
+    (cond
+     ((eq? lvl 'nominal) 0)
+     ((eq? lvl 'warn)    1)
+     ((fx< avail-pct ec) 3)
+     (else               2))))
 
 ;; Compute post-RMSNorm FP32 activations ONCE so both base sparse `lm_head` LoRA
 ;; and on-demand Episodic-TTT re-scoring share the exact same buffer (zero duplicate scan).
@@ -85,8 +112,8 @@
                       ("trace"             trace)))
               (resume-effect-k! ek 'alive))))))
 
-;; Algebraic effect handler for `'attention/select-kv-backend` (ADR-0096 / 0101 / 0102 / 0103):
-;; Dynamically selects real C11 EMMU Plane-B KV backend from live host memory pressure
+;; Algebraic effect handler for `'emmu/select-kv-tier` (ADR-0081 / 0096 / 0101..0103):
+;; Dynamically selects real C11 EMMU Plane-B KV tier from live host memory pressure
 ;; and co-dispatches `quant-recovery` LoRA deltas whenever KV is compressed (`p >= 1`):
 ;;   - `pressure = 0` (NOMINAL)  -> `'fp32-batched-super32` (4B/elem, no extra delta)
 ;;   - `pressure = 1` (WARN)     -> `'fp16-kv-2d-super32` (2B/elem, 2x DRAM cut, ADR-0101)
@@ -94,35 +121,52 @@
 ;;   - `pressure >= 3` (EXTREME) -> `'mixed-q8-q4-kv-2d-super32` (Q8 hot + Q4 warm, ADR-0103)
 ;; Preserves `quant-recovery` when host pressure recovers after an irreversible demotion.
 ;; Resumes with `(list backend-symbol extra-recovery-delta-ids)`.
+(def (%pick-emmu-kv-tier (pressure : :fixnum) (avail : :list)
+                         rec-fp16 rec-int8 rec-mq4)
+  (cond
+   ((and (>= pressure 3) (memq 'mixed-q8-q4-kv-2d-super32 avail))
+    (list 'mixed-q8-q4-kv-2d-super32 rec-mq4))
+   ((and (>= pressure 2) (memq 'int8-i8mm-kv-2d-super32 avail))
+    (list 'int8-i8mm-kv-2d-super32 rec-int8))
+   ((and (>= pressure 1) (memq 'fp16-kv-2d-super32 avail))
+    (list 'fp16-kv-2d-super32 rec-fp16))
+   ((memq 'fp32-batched-super32 avail)
+    (list 'fp32-batched-super32 '()))
+   (else
+    (let ((fallback (car avail)))
+      (list fallback
+            (cond ((eq? fallback 'mixed-q8-q4-kv-2d-super32) rec-mq4)
+                  ((eq? fallback 'int8-i8mm-kv-2d-super32)   rec-int8)
+                  ((eq? fallback 'fp16-kv-2d-super32)        rec-fp16)
+                  (else '())))))))
+
 (def (make-pressure-adaptive-kv-backend-handler
        recovery-delta-ids-fp16: (rec-fp16 '())
        recovery-delta-ids-int8: (rec-int8 '())
        recovery-delta-ids-mixed-q4: (rec-mq4 '()))
-  (cons 'attention/select-kv-backend
+  (cons +emmu-effect-select-kv-tier+
         (lambda (payload ek)
           (let ((pressure (list-ref payload 0))
                 (avail    (list-ref payload 1)))
-            (cond
-             ((and (>= pressure 3) (memq 'mixed-q8-q4-kv-2d-super32 avail))
-              (resume-effect-k! ek (list 'mixed-q8-q4-kv-2d-super32 rec-mq4)))
-             ((and (>= pressure 2) (memq 'int8-i8mm-kv-2d-super32 avail))
-              (resume-effect-k! ek (list 'int8-i8mm-kv-2d-super32 rec-int8)))
-             ((and (>= pressure 1) (memq 'fp16-kv-2d-super32 avail))
-              (resume-effect-k! ek (list 'fp16-kv-2d-super32 rec-fp16)))
-             ((memq 'fp32-batched-super32 avail)
-              (resume-effect-k! ek (list 'fp32-batched-super32 '())))
-             (else
-              (let ((fallback (car avail)))
-                (resume-effect-k!
-                  ek
-                  (list fallback
-                        (cond ((eq? fallback 'mixed-q8-q4-kv-2d-super32) rec-mq4)
-                              ((eq? fallback 'int8-i8mm-kv-2d-super32)   rec-int8)
-                              ((eq? fallback 'fp16-kv-2d-super32)        rec-fp16)
-                              (else '())))))))))))
+            (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
+
+;; Live OS VM pressure oracle bridge (`REQ-EMMU-57` `classify-os-pressure-from-avail-pct`)
+;; for `'emmu/select-kv-tier`. `avail-pct-src` may be a 0-arg thunk or fixnum percentage.
+(def (make-os-vm-pressure-kv-tier-handler
+       avail-pct-src
+       extreme-pct: (ext-pct 8)
+       recovery-delta-ids-fp16: (rec-fp16 '())
+       recovery-delta-ids-int8: (rec-int8 '())
+       recovery-delta-ids-mixed-q4: (rec-mq4 '()))
+  (cons +emmu-effect-select-kv-tier+
+        (lambda (payload ek)
+          (let* ((avail     (list-ref payload 1))
+                 (avail-pct (if (procedure? avail-pct-src) (avail-pct-src) avail-pct-src))
+                 (pressure  (os-avail-pct->emmu-pressure avail-pct extreme-pct: ext-pct)))
+            (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
 
 (def (make-fixed-kv-backend-handler (backend : :symbol) (extra-delta-ids : :list := '()))
-  (cons 'attention/select-kv-backend
+  (cons +emmu-effect-select-kv-tier+
         (lambda (_payload ek)
           (resume-effect-k! ek (list backend extra-delta-ids)))))
 
@@ -138,14 +182,14 @@
                  (hot?    (fx= (u8vector-ref btier (fx+ (fx* kh nb) b)) +emmu-kv-tier-q8-hot+)))
             (b-lp (fx+ b 1) (if (and (not anchor?) hot?) (fx+ c 1) c))))))))
 
-;; Algebraic effect handler for `'attention/migrate-block-tiers` (ADR-0066 x ADR-0104):
+;; Algebraic effect handler for `'emmu/migrate-block-tiers` (ADR-0066 x ADR-0081 x ADR-0104):
 ;; Applies formally proved `decide-emmu-block-tier-migration` hysteresis rules
 ;; (deadband, cooldown, hot-interior budget, RT-1 sink/local anchor immunity) and
 ;; invokes real C11 Seqlock `(.call gov .migrate-block-tier! ...)` (`+4` seq commit!).
 ;; Payload: `(list gov wave-domain probes)` where each probe is
 ;; `(list kv-head blk attn-mass-bps elapsed-waves)`.
 (def (make-hysteresis-block-migration-handler (policy : emmu-tier-hysteresis-policy))
-  (cons 'attention/migrate-block-tiers
+  (cons +emmu-effect-migrate-block-tiers+
         (lambda (payload ek)
           (let* ((gov    (list-ref payload 0))
                  (wdom   (list-ref payload 1))
@@ -301,14 +345,15 @@
     (hash-put! trace "gdn_eval_ran" #t)
     (perform! 'sse/check-alive (list 1 'after-gdn-eval trace))
 
-    ;; Stage 2: Tri-tier EMMU Super32 sparse attention (FP32 / FP16 ADR-0101 /
-    ;; Q8_0 INT8 I8MM ADR-0102) selected via `'attention/select-kv-backend` + `o_proj` LoRA.
+    ;; Stage 2: Quad-tier EMMU Super32 sequence-mixing slab (FP32 / FP16 ADR-0101 /
+    ;; Q8_0 INT8 I8MM ADR-0102 / mixed Q8+Q4 ADR-0103) selected via `'emmu/select-kv-tier`
+    ;; + `o_proj` LoRA inside the unified OOPP hybrid wave.
     ;; When `"kv_slab_governor"` is supplied, lazily demotes the single active slab
     ;; on demand (zero triple-residency bloat!) and retires the prior slab via GPU QSBR.
     (let* ((gov      (hash-get cfg "kv_slab_governor"))
            (wepoch   (or (hash-get cfg "wave_epoch") 1))
            (sel      (if kv-eff?
-                       (perform! 'attention/select-kv-backend
+                       (perform! +emmu-effect-select-kv-tier+
                                  (list host-press (%available-kv-backends cfg)))
                        (list (if gov (slab-tier->attn-backend (.call gov .active-tier)) 'fp32-batched-super32)
                              '())))
@@ -333,7 +378,7 @@
            (kmax-use (or (and gov-pa (hash-get gov-pa "k_max_u16")) (hash-get cfg "attn_k_max_u16")))
            (bdom-use (or (and gov-pa (hash-get gov-pa "blk_dom_u32")) (hash-get cfg "attn_blk_dom_u32")))
            (bseq-use (or (and gov-pa (hash-get gov-pa "blk_seq_u32")) (hash-get cfg "attn_blk_seq_u32")))
-           (epi-attn
+           (mix-epilogue
              (cond
               ((eq? backend 'mixed-q8-q4-kv-2d-super32)
                (let ((pmq   (hash-get cfg "attn_mixed_q4_plan"))
@@ -412,12 +457,12 @@
                          ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))
                          ("quant_recovery_applied" (pair? rec-ids)))))))))
       (when gov-snap
-        (hash-put! epi-attn "demotion_status" dem-stat)
-        (hash-put! epi-attn "active_slabs" (hash-get gov-snap "active_slabs"))
-        (hash-put! epi-attn "retired_slabs" (hash-get gov-snap "retired_slabs"))
-        (hash-put! epi-attn "resident_bytes" (hash-get gov-snap "resident_bytes"))
-        (hash-put! epi-attn "retired_bytes" (hash-get gov-snap "retired_bytes"))
-        (hash-put! epi-attn "triple_residency_bytes" (hash-get gov-snap "triple_residency_bytes"))
+        (hash-put! mix-epilogue "demotion_status" dem-stat)
+        (hash-put! mix-epilogue "active_slabs" (hash-get gov-snap "active_slabs"))
+        (hash-put! mix-epilogue "retired_slabs" (hash-get gov-snap "retired_slabs"))
+        (hash-put! mix-epilogue "resident_bytes" (hash-get gov-snap "resident_bytes"))
+        (hash-put! mix-epilogue "retired_bytes" (hash-get gov-snap "retired_bytes"))
+        (hash-put! mix-epilogue "triple_residency_bytes" (hash-get gov-snap "triple_residency_bytes"))
         (hash-put! trace "demotion_status" dem-stat)
         (hash-put! trace "resident_bytes" (hash-get gov-snap "resident_bytes"))
         (hash-put! trace "backing_buffer_bytes" (hash-get gov-snap "backing_buffer_bytes"))
@@ -428,14 +473,14 @@
           (apply-composed-deltas-batch-f32! ds attn-q attn-out B-attn)))
       (let ((mig-probes (hash-get cfg "block_migration_probes")))
         (when (and gov (eq? (.call gov .active-tier) 'mixed-q4) (pair? mig-probes))
-          (let ((msum (perform! 'attention/migrate-block-tiers (list gov dtag mig-probes))))
-            (hash-put! epi-attn "block_migrations" msum)
+          (let ((msum (perform! +emmu-effect-migrate-block-tiers+ (list gov dtag mig-probes))))
+            (hash-put! mix-epilogue "block_migrations" msum)
             (hash-put! trace "block_migrations" msum))))
       (hash-put! trace "super32_ran" #t)
       (hash-put! trace "attn_backend" backend)
-      (hash-put! trace "attn_kv_bytes" (hash-get epi-attn "kv_bytes"))
+      (hash-put! trace "attn_kv_bytes" (hash-get mix-epilogue "kv_bytes"))
       (hash-put! trace "quant_recovery_applied" (pair? rec-ids))
-      (perform! 'epistemic/attention-epilogue epi-attn)
+      (perform! 'epistemic/attention-epilogue mix-epilogue)
       (perform! 'sse/check-alive (list 2 'after-super32 trace)))
 
     ;; Stage 3: OOPP-3 MoE ExFold + real C11 Q4_K_M I8MM FFN + `gate_proj` PEFT LoRA

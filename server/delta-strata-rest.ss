@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
+        :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/server/delta-strata-http-framing)
 
@@ -36,118 +37,6 @@
         dispatch-delta-strata-route
         start-delta-strata-loopback-server!
         stop-delta-strata-loopback-server!)
-
-(def (%fnv64-hex (v : :integer)) => :string
-  (let* ((s   (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
-
-;; Exact IEEE-754 binary32 weight-bit FNV-1a digest so even a 1-ULP LoRA weight
-;; swap with identical `(bundle_id, rank, scale_bps, norm_bps)` mutates the seal!
-(def (%fnv64-f32vec-mix (h0 : :integer) vec) => :integer
-  (if (not (f32vector? vec))
-    h0
-    (let ((n (f32vector-length vec))
-          (prime #x100000001B3)
-          (mask  #xFFFFFFFFFFFFFFFF))
-      (let lp ((i 0) (h h0))
-        (if (fx>= i n)
-          h
-          (let* ((w  (flonum->f32-bits (f32vector-ref vec i)))
-                 (h1 (bitwise-and (* (bitwise-xor h  (bitwise-and w #xFF)) prime) mask))
-                 (h2 (bitwise-and (* (bitwise-xor h1 (bitwise-and (arithmetic-shift w -8) #xFF)) prime) mask))
-                 (h3 (bitwise-and (* (bitwise-xor h2 (bitwise-and (arithmetic-shift w -16) #xFF)) prime) mask))
-                 (h4 (bitwise-and (* (bitwise-xor h3 (bitwise-and (arithmetic-shift w -24) #xFF)) prime) mask)))
-            (lp (fx+ i 1) h4)))))))
-
-(def (%sort-by-id (ds : :list)) => :list
-  (let lp ((rest ds) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? (symbol->string (.@ x id))
-                               (symbol->string (.@ (car ys) id)))
-                     (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
-
-(def (%delta-weight-fnv64-hex d) => :string
-  (let* ((wh0 #xCBF29CE484222325)
-         (wh1 (%fnv64-f32vec-mix wh0 (.@ d a-f32)))
-         (wh2 (%fnv64-f32vec-mix wh1 (.@ d b-f32))))
-    (%fnv64-hex wh2)))
-
-;; Name-free canonical layer-delta signature (omits `id`/`bundle-id` so two adapters
-;; with identical active deltas — or empty deltas — on shallow layers `0..k-1` share
-;; identical `layer_prefix_seals[0..k-1]`, while even 1-ULP changes diverge strictly!).
-(def (%delta-layer-content-sig d) => :string
-  (string-append
-    (symbol->string (.@ d role)) "|"
-    (symbol->string (.@ d dtype)) "|"
-    (number->string (.@ d layer)) "|"
-    (symbol->string (.@ d target-module)) "|"
-    (number->string (.@ d rank)) "|"
-    (number->string (.@ d d-in)) "|"
-    (number->string (.@ d d-out)) "|"
-    (number->string (.@ d scale-bps)) "|"
-    (number->string (.@ d norm-bps)) "|"
-    (%delta-weight-fnv64-hex d)))
-
-(def (%sort-strings (xs : :list))
-  (let lp ((rest xs) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? x (car ys)) (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
-
-;; Partition a bundle's deltas ONCE into `#(pre-sigs layer-ht lm-head-sigs)`:
-;;   - `layer == -1 && target == 'lm_head` -> post-backbone `lm-head-sigs`
-;;   - `layer < 0` (anything else, e.g. `embed_tokens`) -> fail-closed `pre-sigs`
-;;   - `layer >= 0` -> `layer-ht[layer]` (sorted canonically per layer)
-(def (%bundle-layer-sigs bdl)
-  (let ((ds       (.call bdl .all-deltas))
-        (pre-acc  '())
-        (lm-acc   '())
-        (layer-ht (make-hash-table-eq)))
-    (for-each
-      (lambda (d)
-        (let ((lyr (.@ d layer))
-              (tmd (.@ d target-module))
-              (sig (%delta-layer-content-sig d)))
-          (cond
-           ((and (= lyr -1) (eq? tmd 'lm_head))
-            (set! lm-acc (cons sig lm-acc)))
-           ((< lyr 0)
-            (set! pre-acc (cons sig pre-acc)))
-           (else
-            (hash-put! layer-ht lyr (cons sig (or (hash-get layer-ht lyr) '())))))))
-      ds)
-    (for-each
-      (lambda (lyr)
-        (hash-put! layer-ht lyr (%sort-strings (hash-get layer-ht lyr))))
-      (hash-keys layer-ht))
-    (vector (%sort-strings pre-acc) layer-ht (%sort-strings lm-acc))))
-
-(def (%bundle-content-fnv64 bdl) => :string
-  (let* ((ds (%sort-by-id (.call bdl .all-deltas)))
-         (parts
-           (map (lambda (d)
-                  (string-append (symbol->string (.@ d id)) "|" (%delta-layer-content-sig d)))
-                ds)))
-    (%fnv64-hex
-      (fnv64-string
-        (apply string-append
-               (cons (string-append "bdl-v1|"
-                                    (symbol->string (.@ bdl bundle-id)) "|"
-                                    (number->string (.@ bdl domain-tag)) "|"
-                                    (number->string (.@ bdl total-norm-bps)))
-                     (map (lambda (s) (string-append ";" s)) parts)))))))
 
 (def %rest-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -231,8 +120,8 @@
       (mutex-lock! mtx)
       (unwind-protect (thunk) (mutex-unlock! mtx)))
     (def (cache-bundle-fp! bid bdl)
-      (let ((dig  (%bundle-content-fnv64 bdl))
-            (lsig (%bundle-layer-sigs bdl)))
+      (let ((dig  (bundle-content-fnv64 bdl))
+            (lsig (bundle-layer-sigs bdl)))
         (hash-put! bundle-fp-ht bid dig)
         (hash-put! bundle-lsig-ht bid lsig)
         (set-box! fp-comp-b (+ (unbox fp-comp-b) 1))
@@ -468,7 +357,7 @@
                                           ("epoch"        (unbox epoch-b))
                                           ("active_bank"  (hash-get rs "active_bank"))
                                           ("bundle_seals" ordered)
-                                          ("policy_seal"  (%fnv64-hex (fnv64-string payload))))))
+                                          ("policy_seal"  (fnv64-hex (fnv64-string payload))))))
                           (let* ((bid (car xs))
                                  (bdl (hash-get bundles-ht bid)))
                             (cond
@@ -486,7 +375,10 @@
           ;; `0..n-layers-1`. Upper-layer-only and `lm_head`-only LoRAs produce identical
           ;; `layer_prefix_seals` on untouched shallow layers while strictly isolating
           ;; divergent layers (including 1-ULP weight-only swaps!).
-          (lambda ((model-spec : :string) (req-domain : :integer) (n-layers : :fixnum))
+          ;; When `sublayer-kv-split?: #t`, splits pre-KV vs post-KV (`o_proj`/`MLP`)
+          ;; deltas so post-KV-only LoRAs at layer `L` also share layer `L`'s KV/GDN cache.
+          (lambda ((model-spec : :string) (req-domain : :integer) (n-layers : :fixnum)
+                   sublayer-kv-split?: (sublayer? #f))
             (with-lock
               (lambda ()
                 (cond
@@ -501,37 +393,63 @@
                       (let ((pre-all  '())
                             (lm-all   '())
                             (comb-ht  (make-hash-table-eq))
+                            (prekv-ht (make-hash-table-eq))
+                            (pstkv-ht (make-hash-table-eq))
                             (post-cnt 0))
                         (let lp ((xs bids) (bseals '()))
                           (if (null? xs)
-                            (let-values (((pvec pre-seal lm-seal)
-                                          (compute-layer-causal-prefix-seals
-                                            base req-domain pre-all comb-ht lm-all n-layers)))
-                              (let* ((ordered (reverse bseals))
-                                     (payload (apply string-append
-                                                     (cons (string-append "pol-v1|" base "|"
-                                                                          (number->string req-domain))
-                                                           (map (lambda (e)
-                                                                  (string-append ";" (hash-get e "bundle_id")
-                                                                                 "=" (hash-get e "content_fnv64")))
-                                                                ordered))))
-                                     (act-lyrs (let slp ((l 0) (acc '()))
-                                                 (if (fx>= l n-layers)
-                                                   (reverse acc)
-                                                   (slp (fx+ l 1)
-                                                        (if (hash-key? comb-ht l) (cons l acc) acc))))))
-                                (values #t 200
-                                        (hash ("base_model"               base)
-                                              ("model_spec"               model-spec)
-                                              ("domain_tag"               req-domain)
-                                              ("n_layers"                 n-layers)
-                                              ("layer_prefix_seals"       pvec)
-                                              ("pre_backbone_seal"        pre-seal)
-                                              ("lm_head_seal"             lm-seal)
-                                              ("full_policy_seal"         (%fnv64-hex (fnv64-string payload)))
-                                              ("active_delta_layers"      act-lyrs)
-                                              ("post_backbone_delta_count" post-cnt)
-                                              ("bundle_seals"             ordered)))))
+                            (let* ((ordered (reverse bseals))
+                                   (payload (apply string-append
+                                                   (cons (string-append "pol-v1|" base "|"
+                                                                        (number->string req-domain))
+                                                         (map (lambda (e)
+                                                                (string-append ";" (hash-get e "bundle_id")
+                                                                               "=" (hash-get e "content_fnv64")))
+                                                              ordered))))
+                                   (list-lyrs (lambda (ht)
+                                                (let slp ((l 0) (acc '()))
+                                                  (if (fx>= l n-layers)
+                                                    (reverse acc)
+                                                    (slp (fx+ l 1)
+                                                         (if (hash-key? ht l) (cons l acc) acc))))))
+                                   (act-lyrs  (list-lyrs comb-ht))
+                                   (full-seal (fnv64-hex (fnv64-string payload))))
+                              (if sublayer?
+                                (let-values (((kv-vec ex-vec pre-seal lm-seal)
+                                              (compute-sublayer-causal-prefix-seals
+                                                base req-domain pre-all prekv-ht pstkv-ht lm-all n-layers)))
+                                  (values #t 200
+                                          (hash ("base_model"                base)
+                                                ("model_spec"                model-spec)
+                                                ("domain_tag"                req-domain)
+                                                ("n_layers"                  n-layers)
+                                                ("sublayer_kv_split"         #t)
+                                                ("layer_prefix_seals"        kv-vec)
+                                                ("layer_exit_seals"          ex-vec)
+                                                ("pre_backbone_seal"         pre-seal)
+                                                ("lm_head_seal"              lm-seal)
+                                                ("full_policy_seal"          full-seal)
+                                                ("active_delta_layers"       act-lyrs)
+                                                ("active_pre_kv_layers"      (list-lyrs prekv-ht))
+                                                ("active_post_kv_layers"     (list-lyrs pstkv-ht))
+                                                ("post_backbone_delta_count" post-cnt)
+                                                ("bundle_seals"              ordered))))
+                                (let-values (((pvec pre-seal lm-seal)
+                                              (compute-layer-causal-prefix-seals
+                                                base req-domain pre-all comb-ht lm-all n-layers)))
+                                  (values #t 200
+                                          (hash ("base_model"                base)
+                                                ("model_spec"                model-spec)
+                                                ("domain_tag"                req-domain)
+                                                ("n_layers"                  n-layers)
+                                                ("sublayer_kv_split"         #f)
+                                                ("layer_prefix_seals"        pvec)
+                                                ("pre_backbone_seal"         pre-seal)
+                                                ("lm_head_seal"              lm-seal)
+                                                ("full_policy_seal"          full-seal)
+                                                ("active_delta_layers"       act-lyrs)
+                                                ("post_backbone_delta_count" post-cnt)
+                                                ("bundle_seals"              ordered))))))
                             (let* ((bid (car xs))
                                    (bdl (hash-get bundles-ht bid)))
                               (cond
@@ -539,11 +457,13 @@
                                ((not (= (.@ bdl domain-tag) req-domain))
                                 (values #f 403 'cross-tenant-denied))
                                (else
-                                (let* ((cfp  (lookup-bundle-fp! bid bdl))
-                                       (lsig (lookup-bundle-lsig! bid bdl))
-                                       (bpre (vector-ref lsig 0))
-                                       (blht (vector-ref lsig 1))
-                                       (blm  (vector-ref lsig 2)))
+                                (let* ((cfp   (lookup-bundle-fp! bid bdl))
+                                       (lsig  (lookup-bundle-lsig! bid bdl))
+                                       (bpre  (vector-ref lsig 0))
+                                       (blht  (vector-ref lsig 1))
+                                       (blm   (vector-ref lsig 2))
+                                       (bpreh (vector-ref lsig 3))
+                                       (bpsth (vector-ref lsig 4)))
                                   (set! pre-all (append pre-all bpre))
                                   (set! lm-all  (append lm-all blm))
                                   (for-each
@@ -554,6 +474,20 @@
                                                      (append (or (hash-get comb-ht lyr) '()) ss))
                                           (set! post-cnt (fx+ post-cnt (length ss))))))
                                     (hash-keys blht))
+                                  (for-each
+                                    (lambda (lyr)
+                                      (when (fx< lyr n-layers)
+                                        (hash-put! prekv-ht lyr
+                                                   (append (or (hash-get prekv-ht lyr) '())
+                                                           (hash-get bpreh lyr)))))
+                                    (hash-keys bpreh))
+                                  (for-each
+                                    (lambda (lyr)
+                                      (when (fx< lyr n-layers)
+                                        (hash-put! pstkv-ht lyr
+                                                   (append (or (hash-get pstkv-ht lyr) '())
+                                                           (hash-get bpsth lyr)))))
+                                    (hash-keys bpsth))
                                   (lp (cdr xs)
                                       (cons (hash ("bundle_id"      (symbol->string bid))
                                                   ("content_fnv64"  cfp)

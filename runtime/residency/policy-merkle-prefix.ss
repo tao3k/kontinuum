@@ -31,6 +31,7 @@
         seal-and-dedup-policy-merkle-subgroups!
         seal-and-dedup-policy-merkle-radix!
         compute-layer-causal-prefix-seals
+        compute-sublayer-causal-prefix-seals
         seal-and-dedup-layer-causal-radix!
         verify-phys-slot-map-isolation
         verify-phys-slot-map-prefix-soundness)
@@ -426,11 +427,89 @@
           (lp (fx+ l 1) cur))))
     (values out pre-seal lm-seal)))
 
+;; Sub-layer causal cumulative FNV-64 prefix seals splitting pre-KV vs post-KV deltas:
+;;   - `kv[L]   = fnv64("L" L "|KV|" exit[L-1] "|" join(pre-kv[L]))`
+;;   - `exit[L] = fnv64("L" L "|EX|" kv[L]     "|" join(post-kv[L]))`
+;; Post-KV deltas (`o_proj`/`out_proj`/`gate_proj`/`up_proj`/`down_proj`/MLP) execute
+;; strictly AFTER layer `L`'s KV/GDN cache write, so two branches differing only in
+;; post-KV deltas at layer `L` share layer `L`'s KV cache too (diverging at `L + 1`,
+;; or sharing 100% of backbone KV when `L = n-layers - 1`). Unknown targets fail closed
+;; in `pre-kv-ht`. Returns `(values kv-seals-vec exit-seals-vec pre-seal lm-seal)`.
+(def (compute-sublayer-causal-prefix-seals (base-model : :string)
+                                           (dtag : :integer)
+                                           (pre-sigs : :list)
+                                           pre-kv-ht
+                                           post-kv-ht
+                                           (lm-head-sigs : :list)
+                                           (n-layers : :fixnum))
+  (unless (and (string? base-model) (> (string-length base-model) 0)
+               (integer? dtag) (> dtag 0)
+               (fixnum? n-layers) (fx>= n-layers 1) (fx<= n-layers 256))
+    (error "compute-sublayer-causal-prefix-seals: invalid arguments" base-model dtag n-layers))
+  (let* ((join-sigs (lambda (xs)
+                      (if (null? xs)
+                        "none"
+                        (apply string-append
+                               (cons (car xs)
+                                     (map (lambda (s) (string-append ";" s)) (cdr xs)))))))
+         (pre-seal  (%pm-hex64
+                      (fnv64-string
+                        (string-append "lcp-pre-v1|" base-model "|"
+                                       (number->string dtag) "|"
+                                       (join-sigs pre-sigs)))))
+         (lm-seal   (%pm-hex64
+                      (fnv64-string
+                        (string-append "lcp-lm-v1|" base-model "|"
+                                       (number->string dtag) "|"
+                                       (join-sigs lm-head-sigs)))))
+         (kv-out    (make-vector n-layers ""))
+         (ex-out    (make-vector n-layers "")))
+    (let lp ((l 0) (prev-ex pre-seal))
+      (when (fx< l n-layers)
+        (let* ((pres (or (and (hash-table? pre-kv-ht)  (hash-get pre-kv-ht  l)) '()))
+               (post (or (and (hash-table? post-kv-ht) (hash-get post-kv-ht l)) '()))
+               (kvs  (%pm-hex64
+                       (fnv64-string
+                         (string-append "L" (number->string l) "|KV|" prev-ex "|" (join-sigs pres)))))
+               (exs  (%pm-hex64
+                       (fnv64-string
+                         (string-append "L" (number->string l) "|EX|" kvs "|" (join-sigs post))))))
+          (vector-set! kv-out l kvs)
+          (vector-set! ex-out l exs)
+          (lp (fx+ l 1) exs))))
+    (values kv-out ex-out pre-seal lm-seal)))
+
+;; Canonical equivalence-class numbering for `((domain[b], seal[b]))_{b=0..B-1}`
+;; so two layers inducing the exact same tenant x policy partition share the exact
+;; same canonical radix `phys_slot_map` (with `verify-exact-tokens?: #t`).
+(def (%canonical-cohort-partition-key (lkind : :fixnum)
+                                      (branch-domains : :u32vector)
+                                      (lseals : :list)
+                                      (batch-size : :fixnum))
+  (let ((cmap   (make-hash-table))
+        (next-c 0)
+        (svec   (list->vector lseals))
+        (parts  (list (string-append (number->string lkind) ":"))))
+    (let lp ((b 0) (acc parts))
+      (if (fx>= b batch-size)
+        (apply string-append (reverse acc))
+        (let* ((k   (policy-merkle-key (u32vector-ref branch-domains b) (vector-ref svec b)))
+               (cid (or (hash-get cmap k)
+                        (let ((c next-c))
+                          (set! next-c (fx+ next-c 1))
+                          (hash-put! cmap k c)
+                          c))))
+          (lp (fx+ b 1) (cons (string-append (number->string cid) ",") acc)))))))
+
 ;; Multi-layer hybrid-schedule causal Merkle radix deduplication.
 ;; `branch-layer-seals`: list of `B` vectors (each length `n-layers`) from
-;; `compute-layer-causal-prefix-seals` / `(.call cp .layer-prefix-fingerprints ...)`.
-;; Caches identical `(layer-kind, layer-seals-at-L)` tuples to skip redundant C11 calls
-;; across consecutive homogeneous shallow layers while keeping per-layer receipts exact.
+;; `compute-layer-causal-prefix-seals` / `compute-sublayer-causal-prefix-seals`.
+;;   - `reuse-by-partition?: #f` (default): caches only on exact `(layer-kind, lseals)`
+;;     so every layer carries its own exact C11 domain-bound `hashes`.
+;;   - `reuse-by-partition?: #t`: requires `verify-exact-tokens?: #t`; caches on
+;;     canonical `(layer-kind, equivalence-partition)` to eliminate redundant C11 calls
+;;     across homogeneous shallow layers (`O(#partitions)` instead of `O(n_layers)`),
+;;     honestly marking reused receipts `"hashes_layer_exact" #f` (never spoofing hashes!).
 (def (seal-and-dedup-layer-causal-radix! (tok-ids-u32 : :u32vector)
                                          (branch-domains : :u32vector)
                                          (branch-layer-seals : :list)
@@ -438,16 +517,18 @@
                                          (n-blocks : :fixnum)
                                          (blk-tokens : :fixnum)
                                          (layer-kinds : :u8vector)
-                                         verify-exact-tokens?: (verify-exact? #t))
+                                         verify-exact-tokens?: (verify-exact? #t)
+                                         reuse-by-partition?: (reuse-part? #f))
   (let ((nl (u8vector-length layer-kinds)))
     (unless (and (fx>= nl 1) (fx<= nl 256)
                  (= (length branch-layer-seals) batch-size)
+                 (or (not reuse-part?) verify-exact?)
                  (let lp ((xs branch-layer-seals))
                    (or (null? xs)
                        (and (vector? (car xs)) (fx= (vector-length (car xs)) nl)
                             (lp (cdr xs))))))
-      (error "seal-and-dedup-layer-causal-radix!: invalid branch-layer-seals or layer-kinds"
-             batch-size nl))
+      (error "seal-and-dedup-layer-causal-radix!: invalid arguments or partition reuse without exact token check"
+             batch-size nl reuse-part? verify-exact?))
     (let ((receipts   (make-vector nl #f))
           (rcache     (make-hash-table))
           (tot-naive  0)
@@ -462,16 +543,27 @@
           (let* ((lkind  (u8vector-ref layer-kinds l))
                  (lseals (map (lambda (v) (vector-ref v l)) branch-layer-seals))
                  (same?  (%all-same-cohort? branch-domains lseals batch-size))
-                 (ckey   (apply string-append
-                                (cons (string-append (number->string lkind) ":")
-                                      (map (lambda (s) (string-append s "|")) lseals))))
+                 (ckey   (if reuse-part?
+                           (%canonical-cohort-partition-key lkind branch-domains lseals batch-size)
+                           (apply string-append
+                                  (cons (string-append (number->string lkind) ":")
+                                        (map (lambda (s) (string-append s "|")) lseals)))))
                  (cached (hash-get rcache ckey))
                  (lrec   (if cached
-                           (begin (set! reused (fx+ reused 1)) cached)
+                           (begin
+                             (set! reused (fx+ reused 1))
+                             (if reuse-part?
+                               (let ((copy (hash-copy cached)))
+                                 (hash-put! copy "hashes_layer_exact" #f)
+                                 (hash-put! copy "partition_reused" #t)
+                                 copy)
+                               cached))
                            (let ((r (seal-and-dedup-policy-merkle-radix!
                                       tok-ids-u32 branch-domains lseals
                                       batch-size n-blocks blk-tokens lkind
                                       verify-exact-tokens?: verify-exact?)))
+                             (hash-put! r "hashes_layer_exact" #t)
+                             (hash-put! r "partition_reused" #f)
                              (set! c11-calls (fx+ c11-calls 1))
                              (hash-put! rcache ckey r)
                              r))))
@@ -492,6 +584,8 @@
             ("first_divergent_layer" first-div)
             ("c11_seal_calls"        c11-calls)
             ("cache_reused_layers"   reused)
+            ("reuse_by_partition"    reuse-part?)
+            ("hashes_layer_exact"    (or (not reuse-part?) (fx= reused 0)))
             ("layer_receipts"        receipts)))))
 
 ;; Exhaustive prefix-chain soundness auditor: verifies that whenever two logical
