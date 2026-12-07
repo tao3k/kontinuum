@@ -103,6 +103,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
     uint32_t use_compact_act = 0u;
     uint32_t conv_tau_bps = 0u, conv_max_streak = 2u;
     uint32_t graded_ceil = 0u, graded_floor = 0u, dn_mass_bps = 0u, dn_min_blk = 1u, use_graded_sp = 0u, use_blk_sp_dn = 0u;
+    uint32_t use_active_sh = 0u, use_spine_pure = 0u, use_req80 = 0u;
     if (megawave_cfg != NULL) {
         eff_group_cap = (megawave_cfg->group_cap == KONT_MEGAWAVE_BUCKET_CAP_MULTITILE)
                         ? KONT_MEGAWAVE_BUCKET_CAP_MULTITILE : KONT_MEGAWAVE_BUCKET_CAP_STANDARD;
@@ -121,6 +122,9 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         }
         if (kont_vpt_validate_graded_blk_sparse_cfg(megawave_cfg, top_k, conv_tau_bps, sparse_ffn_dim, use_compact_act,
                 &graded_ceil, &graded_floor, &dn_mass_bps, &dn_min_blk, &use_graded_sp, &use_blk_sp_dn) != 0) return -1;
+        if (kont_vpt_validate_active_shared_cfg(megawave_cfg, batch_tokens, top_k, mass_threshold_bps,
+                eff_group_cap, use_compact_act, &use_active_sh, &use_spine_pure) != 0) return -1;
+        use_req80 = (use_active_sh != 0u || use_spine_pure != 0u) ? 1u : 0u;
         uint64_t tot_b = 0ULL, avail_b = 0ULL;
         uint32_t plvl = kont_apple_query_os_pressure_level(&tot_b, &avail_b);
         uint32_t live_avail_mib = (uint32_t)(avail_b >> 20u);
@@ -248,6 +252,10 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         if (use_par_zs != 0u) kont_vpt_ensure_par_coalesce_scratch(ctx->device, sb);
         if (use_compact_act != 0u) kont_vpt_ensure_conv_compact_scratch(ctx->device, sb, batch_tokens);
         if (use_graded_sp != 0u) kont_vpt_ensure_blk_sparse_scratch(ctx->device, sb);
+        if (use_req80 != 0u) {
+            kont_vpt_ensure_active_sh_scratch(ctx->device, sb, batch_tokens);
+            memset(sb->buf_active_sh_cnt.contents, 0, 16u * sizeof(uint32_t));
+        }
         if (!sb->buf_oopp_exfold || sb->oopp_exfold_cap < need_exfold) { sb->buf_oopp_exfold = [ctx->device newBufferWithLength:need_exfold options:MTLResourceStorageModeShared]; sb->oopp_exfold_cap = need_exfold; }
         if (!sb->buf_ffn_layers) { sb->buf_ffn_layers = [ctx->device newBufferWithLength:(NSUInteger)(KONT_VPT_MAX_PIPE_LAYERS * sizeof(kont_metal_full_ffn_layer_desc_t)) options:MTLResourceStorageModeShared]; }
         memcpy(sb->buf_ffn_layers.contents, layer_descs, (size_t)layer_count * sizeof(kont_metal_full_ffn_layer_desc_t));
@@ -293,7 +301,8 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         id<MTLComputePipelineState> pso_gu[7] = {
             (use_compact_act != 0u) ? ctx->pso_gemv_compact_gu_small[gu_slot] : ctx->pso_gemv_fp16_gu_m4[gu_slot],
             (use_compact_act != 0u) ? ctx->pso_amx_compact_gu_medium[gu_slot] : ctx->pso_amx_fp16_k64_gu_m8[gu_slot],
-            ctx->pso_ws16_2bar_gu_h[gu_slot], ctx->pso_ws32_2bar_gu_h[gu_slot],
+            ctx->pso_ws16_2bar_gu_h[gu_slot],
+            (use_req80 != 0u && use_blk_sp_dn != 0u) ? ctx->pso_zerospill_paired_m32_gu_energy_h[gu_slot] : ctx->pso_ws32_2bar_gu_h[gu_slot],
             (use_blk_sp_dn != 0u) ? ctx->pso_zerospill_paired_gu_energy_h[gu_slot]
                 : ((use_par_zs != 0u) ? ctx->pso_zerospill_paired_gu_h[gu_slot] : ctx->pso_ws64_2bar_gu_h[gu_slot]),
             (use_ws_shuf != 0u && ctx->pso_ws_shuf_gu_h[gu_slot] != nil) ? ctx->pso_ws_shuf_gu_h[gu_slot] : ctx->pso_ws128_2bar_gu_h[gu_slot],
@@ -301,7 +310,8 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
         };
         id<MTLComputePipelineState> pso_dn[7] = {
             ctx->pso_gemv_fp16_dn_m4[dn_slot], ctx->pso_amx_fp16_k64_dn_m8[dn_slot],
-            ctx->pso_ws16_2bar_dn[dn_slot], ctx->pso_ws32_2bar_dn[dn_slot],
+            ctx->pso_ws16_2bar_dn[dn_slot],
+            (use_req80 != 0u && use_blk_sp_dn != 0u) ? ctx->pso_zerospill_paired_m32_dn_sparse[dn_slot] : ctx->pso_ws32_2bar_dn[dn_slot],
             (use_blk_sp_dn != 0u) ? ctx->pso_zerospill_paired_dn_sparse[dn_slot]
                 : ((use_par_zs != 0u) ? ctx->pso_zerospill_paired_dn[dn_slot] : ctx->pso_ws64_2bar_dn[dn_slot]),
             (use_ws_shuf != 0u && ctx->pso_ws_shuf_dn[dn_slot] != nil) ? ctx->pso_ws_shuf_dn[dn_slot] : ctx->pso_ws128_2bar_dn[dn_slot],
@@ -369,6 +379,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
             kont_vpt_full_ffn_params_t fp = { cur_B, top_k, hidden_dim, shared_ffn_dim, act_kind, shared_dtype_code, li, (add_residual != 0u) ? 1u : 0u };
             kont_vpt_router_params_t rp = { cur_B, st.n_experts, top_k, hidden_dim };
             int use_sh_zsp   = (use_par_zs != 0u && shared_ffn_dim > 0u && kont_zerospill_paired_eligible(hidden_dim, shared_ffn_dim, cur_B)) ? 1 : 0;
+            uint32_t eff_active_sh = (use_active_sh != 0u && use_decoupled_dag != 0u && use_sh_zsp != 0) ? 1u : 0u;
             int use_sh_mt    = (!use_sh_zsp && kont_shared_expert_multitile_ok(cur_B, shared_ffn_dim, hidden_dim)) ? 1 : 0;
             int use_sh_ws128 = (!use_sh_mt && cur_B >= 25u && (shared_ffn_dim & 31u) == 0u) ? 1 : 0;
             int use_sh_amx   = (!use_sh_mt && !use_sh_ws128 && cur_B > 4u && (shared_ffn_dim & 63u) == 0u) ? 1 : 0;
@@ -444,7 +455,15 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                     {0}, {0}
                 };
                 for (uint32_t b = 0u; b < 7u; ++b) { ecp.tg_x_gu[b] = tg_x_gu[b]; ecp.tg_x_dn[b] = tg_x_dn[b]; }
-                if (use_graded_sp != 0u) {
+                if (use_req80 != 0u) {
+                    kont_vpt_active_sh_extra_t ax = {
+                        conv_tau_bps, conv_max_streak, 1u, li, graded_ceil, graded_floor,
+                        sb->blk_energy_words, eff_active_sh, use_spine_pure, shared_ffn_dim, 0u, 0u
+                    };
+                    kont_vpt_encode_active_sh_coalesce_and_sh_gu(ctx, enc, sb, active_exfold_buf, exfold_off, orig_cur, epist_cur,
+                        bids_all, ids_off, bwts_all, wts_off, l_goff, pair_off, l_ioff, l_poff, slc_mask_buf, slc_mask_off,
+                        &ecp, sizeof(ecp), &ax, &fp, sizeof(fp), cur_B, top_k, shared_ffn_dim, eff_active_sh);
+                } else if (use_graded_sp != 0u) {
                     kont_vpt_graded_coalesce_extra_t gx = { conv_tau_bps, conv_max_streak, 1u, li, graded_ceil, graded_floor, sb->blk_energy_words, 0u };
                     kont_vpt_encode_graded_par_coalesce_3phase(ctx, enc, sb, active_exfold_buf, exfold_off, orig_cur, epist_cur,
                         bids_all, ids_off, bwts_all, wts_off, l_goff, pair_off, l_ioff, l_poff, slc_mask_buf, slc_mask_off, &ecp, sizeof(ecp), &gx, cur_B, top_k);
@@ -489,7 +508,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBytes:&fbp length:sizeof(fbp) atIndex:11];
                 [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
-            if (shared_ffn_dim > 0u) {
+            if (shared_ffn_dim > 0u && eff_active_sh == 0u) {
                 if (use_decoupled_dag) {
                     /* REQ-EMMU-73/75 Decoupled DAG Stage 2: Coalescer || Shared GU */
                     if (use_sh_zsp) {
@@ -545,12 +564,14 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:sb->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
                 [enc setBuffer:sb->buf_sorted_tok offset:pair_off atIndex:3]; [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:4];
                 [enc setBuffer:bmid offset:0 atIndex:5]; [enc setBuffer:sb->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:6];
-                if (use_blk_sp_dn != 0u && b == 4u) [enc setBuffer:sb->buf_blk_energy offset:0 atIndex:7];
+                if (use_blk_sp_dn != 0u && (b == 4u || (use_req80 != 0u && b == 3u))) [enc setBuffer:sb->buf_blk_energy offset:0 atIndex:7];
                 [enc dispatchThreadgroupsWithIndirectBuffer:sb->buf_bucket6_indirect indirectBufferOffset:(NSUInteger)(slot * 2u) * sizeof(MTLDispatchThreadgroupsIndirectArguments) threadsPerThreadgroup:MTLSizeMake(kBktThr[b], 1, 1)];
             }
             if (shared_ffn_dim > 0u && use_decoupled_dag) {
-                /* REQ-EMMU-73/75 Decoupled DAG Stage 3: Sparse GU || Shared DN */
-                if (use_sh_zsp) {
+                /* REQ-EMMU-73/75/80 Decoupled DAG Stage 3: Sparse GU || Shared DN */
+                if (eff_active_sh != 0u) {
+                    kont_vpt_encode_shared_zerospill_active_dn(ctx, enc, sb, &fp, sizeof(fp));
+                } else if (use_sh_zsp) {
                     kont_vpt_encode_shared_zerospill_dn(ctx, enc, sb, &fp, sizeof(fp), cur_B, hidden_dim);
                 } else if (use_sh_mt) {
                     [enc setComputePipelineState:ctx->pso_sh_dn_multitile];
@@ -580,7 +601,7 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 [enc setBuffer:sb->buf_bucket6_groups offset:(NSUInteger)slot * KONT_VPT_MAX_WAVE_GROUPS * sizeof(kont_vpt_group_desc_t) atIndex:2];
                 [enc setBuffer:sb->buf_sorted_bk offset:pair_off atIndex:3]; [enc setBuffer:sb->buf_out_bk offset:0 atIndex:4];
                 [enc setBuffer:sb->buf_bucket6_params offset:(NSUInteger)slot * sizeof(kont_vpt_moe_params_t) atIndex:5];
-                if (use_blk_sp_dn != 0u && b == 4u) {
+                if (use_blk_sp_dn != 0u && (b == 4u || (use_req80 != 0u && b == 3u))) {
                     kont_vpt_dn_blk_sparse_params_t ds = { dn_mass_bps, dn_min_blk, 0u, KONT_BLK_SPARSE_MAX_BLOCKS };
                     [enc setBuffer:sb->buf_blk_energy offset:0 atIndex:6]; [enc setBytes:&ds length:sizeof(ds) atIndex:7];
                 }
@@ -590,7 +611,9 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
 
             int can_fuse_next = ((li + 1u < layer_count) && cur_B == l_toks[li + 1u] && hidden_dim >= 256u && hidden_dim <= 4096u && (hidden_dim & 31u) == 0u) ? 1 : 0;
             if (can_fuse_next) {
-                if (use_compact_act != 0u) {
+                if (eff_active_sh != 0u) {
+                    kont_vpt_encode_fused_reduce_active_sh_conv(ctx, enc, sb, bwts_all, wts_off, cur_in, cur_out, orig_cur, &fp, sizeof(fp), cur_B);
+                } else if (use_compact_act != 0u) {
                     kont_vpt_encode_fused_reduce_compact_conv(ctx, enc, sb, bwts_all, wts_off, cur_in, cur_out, orig_cur, &fp, sizeof(fp), cur_B);
                 } else {
                     [enc setComputePipelineState:ctx->pso_fused_reduce_next_rmsnorm_fp16];
@@ -604,12 +627,16 @@ int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,
                 }
                 stage1_fused_by_prev = 1;
             } else {
-                [enc setComputePipelineState:ctx->pso_fused_ffn_reduce];
-                [enc setBuffer:sb->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
-                [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:3];
-                [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
-                [enc setBytes:&fp length:sizeof(fp) atIndex:6];
-                [enc dispatchThreads:MTLSizeMake(hidden_dim >> 2u, cur_B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                if (eff_active_sh != 0u) {
+                    kont_vpt_encode_fused_reduce_active_sh_last(ctx, enc, sb, bwts_all, wts_off, cur_in, cur_out, &fp, sizeof(fp), cur_B, hidden_dim);
+                } else {
+                    [enc setComputePipelineState:ctx->pso_fused_ffn_reduce];
+                    [enc setBuffer:sb->buf_out_bk offset:0 atIndex:0]; [enc setBuffer:bwts_all offset:wts_off atIndex:1];
+                    [enc setBuffer:cur_in offset:0 atIndex:2]; [enc setBuffer:sb->buf_ffn_sh_out offset:0 atIndex:3];
+                    [enc setBuffer:sb->buf_ffn_sh_gate offset:0 atIndex:4]; [enc setBuffer:cur_out offset:0 atIndex:5];
+                    [enc setBytes:&fp length:sizeof(fp) atIndex:6];
+                    [enc dispatchThreads:MTLSizeMake(hidden_dim >> 2u, cur_B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                }
                 stage1_fused_by_prev = 0;
             }
             if (li + 1u < layer_count) [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];

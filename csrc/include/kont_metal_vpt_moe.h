@@ -657,6 +657,8 @@ typedef struct {
     uint32_t        graded_k_floor;
     uint32_t        dn_block_energy_mass_bps;
     uint32_t        dn_min_active_blocks;
+    uint32_t        enable_active_shared_compaction;
+    uint32_t        enable_spine_pure_partition;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,

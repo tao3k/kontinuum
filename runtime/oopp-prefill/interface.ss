@@ -13,7 +13,8 @@
         (prefix-in "vpt-migration-dag.ss" vmd.)
         (prefix-in "parallel-coalesce-zerospill.ss" pcz.)
         (prefix-in "convergence-skip-compact-act.ss" csc.)
-        (prefix-in "graded-k-block-sparse.ss" gkb.))
+        (prefix-in "graded-k-block-sparse.ss" gkb.)
+        (prefix-in "active-shared-ctx-governor.ss" asg.))
 
 (export OoppPrefill)
 
@@ -50,6 +51,8 @@
           plan-parallel-coalesce-zerospill: pcz.plan-parallel-coalesce-zerospill
           plan-convergence-skip-compact-act: csc.plan-convergence-skip-compact-act
           plan-graded-k-block-sparse: gkb.plan-graded-k-block-sparse
+          plan-active-shared-spine-pure: asg.plan-active-shared-spine-pure
+          evaluate-zero-penalty-ctx-governor: asg.evaluate-zero-penalty-ctx-governor
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -77,6 +80,8 @@
                           compact-activation-pipe: csc.CompactActivationPipePolicy.
                           graded-k-budget: gkb.GradedKBudgetPolicy.
                           block-sparse-down-proj: gkb.BlockSparseDownProjPolicy.
+                          active-shared-spine-pure: asg.ActiveSharedSpinePurePolicy.
+                          zero-penalty-ctx-ceiling-governor: asg.ZeroPenaltyCtxCeilingGovernor.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

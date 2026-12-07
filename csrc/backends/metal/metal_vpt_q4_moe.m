@@ -41,6 +41,7 @@
 #include "metal_vpt_msl_zerospill_paired.h"
 #include "metal_vpt_msl_conv_compact_act.h"
 #include "metal_vpt_msl_graded_k_block_sparse.h"
+#include "metal_vpt_msl_active_shared_spine_pure.h"
 #include "metal_vpt_moe_lifecycle.h"
 #include "metal_vpt_moe_bucketed.h"
 #include "metal_vpt_moe_async.h"
@@ -52,6 +53,7 @@
 #include "metal_vpt_moe_par_coalesce_dispatch.h"
 #include "metal_vpt_moe_conv_dispatch.h"
 #include "metal_vpt_moe_graded_sparse_dispatch.h"
+#include "metal_vpt_moe_active_shared_dispatch.h"
 #include "metal_vpt_moe_hetero_cb.h"
 #include "metal_vpt_moe_tiered_ring.h"
 
