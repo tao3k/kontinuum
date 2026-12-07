@@ -40,7 +40,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer
-        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router)
+        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
+        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -127,6 +128,7 @@
          (ub    (open-universal-spectral-basis!))
          (cm    (open-cross-model-emmu-transfer!))
          (cr    (open-spectral-cluster-router!))
+         (pb    (open-paged-multiturn-bank!))
          (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                   qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
          (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
@@ -145,6 +147,7 @@
         universal-basis: ub
         cross-transfer:  cm
         cluster-router:  cr
+        paged-bank:      pb
         qwen-slot:       qslot
         gemma-slot:     gslot
         gpu-mutex:      (make-mutex 'unified-8d-gpu)
@@ -172,6 +175,7 @@
 
 (def (close-mesh-gateway! gw)
   (stop-mesh-gateway-http! gw)
+  (close-paged-multiturn-bank! (.@ gw paged-bank))
   (close-spectral-cluster-router! (.@ gw cluster-router))
   (close-cross-model-emmu-transfer! (.@ gw cross-transfer))
   (close-universal-spectral-basis! (.@ gw universal-basis))
@@ -191,6 +195,7 @@
          (ut (universal-basis-telemetry-alist (.@ gw universal-basis)))
          (ct (cross-model-transfer-telemetry-alist (.@ gw cross-transfer)))
          (mt (spectral-cluster-telemetry-alist (.@ gw cluster-router)))
+         (pt2 (paged-multiturn-telemetry-alist (.@ gw paged-bank)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -212,14 +217,15 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft xt wt pt ut ct mt)))
+      et ft xt wt pt ut ct mt pt2)))
 
 (def (%select-slot gw model-str)
   (if (http-str-find-sub (string-downcase model-str) "gemma" 0)
     (.@ gw gemma-slot)
     (.@ gw qwen-slot)))
 
-(def (%run-8d-request! gw model-str prompt-text max-tokens session-id tenant-dom stream-cb)
+(def (%run-8d-request! gw model-str prompt-text max-tokens session-id tenant-dom stream-cb
+                       paged-bank?: (p-paged? #f) k-max-cap: (p-kcap 2))
   (let ((mtx (.@ gw gpu-mutex)))
     (mutex-lock! mtx)
     (let ((res
@@ -256,15 +262,26 @@
                                       (pin-layer-spine! (.@ slot spine-wf) L (vector-ref top2 L))
                                       (lp (+ L 1))))
                                   (set-box! (.@ slot pinned-box) #t))))
-                      ;; 4. Native EMMU Cache Turn Publish + Online `V_24` Basis + ENDOGENOUS SELF-GATE
-                      (ec-res (emmu-cache-publish-turn! (.@ gw emmu-cache) session-id tenant-dom
-                                                        (.@ slot id) wemb wave H prompt-text))
-                      (sb     (%alist-ref ec-res 'spectral-bank))
-                      (eg     (endogenous-self-gate! sb wemb wts wave k-max
-                                escape-thresh-milli: 500 risk-thresh-milli: 600 exit-conf-thresh-milli: 500))
-                      (dmask  (.@ eg dirty-mask-u32))
-                      (ndirt  (.@ eg n-dirty-flagged))
-                      (econf  (.@ eg endo-conf-milli))
+                      ;; 4. Native EMMU Cache Turn Publish (or Bounded-K_max Paged Multi-Turn Bank) + ENDOGENOUS SELF-GATE
+                      (pb-res (if p-paged?
+                                (paged-multiturn-step! (.@ gw paged-bank) (.@ gw emmu-cache)
+                                                       session-id tenant-dom (.@ slot id)
+                                                       wemb wts wave k-max H prompt-text p-kcap)
+                                #f))
+                      (ec-res (if p-paged?
+                                #f
+                                (emmu-cache-publish-turn! (.@ gw emmu-cache) session-id tenant-dom
+                                                          (.@ slot id) wemb wave H prompt-text)))
+                      (eg     (if p-paged?
+                                #f
+                                (endogenous-self-gate! (%alist-ref ec-res 'spectral-bank) wemb wts wave k-max
+                                  escape-thresh-milli: 500 risk-thresh-milli: 600 exit-conf-thresh-milli: 500)))
+                      (dmask  (if p-paged? (%alist-ref pb-res 'dirty-mask) (.@ eg dirty-mask-u32)))
+                      (ndirt  (if p-paged? (%alist-ref pb-res 'ood-flagged) (.@ eg n-dirty-flagged)))
+                      (econf  (if p-paged? (%alist-ref pb-res 'endo-conf) (.@ eg endo-conf-milli)))
+                      (eg-us  (if p-paged? (%alist-ref pb-res 'wall-us) (.@ eg wall-us)))
+                      (eg-nan (if p-paged? (%alist-ref pb-res 'nan-inf) (.@ eg nan-inf)))
+                      (eg-anb (if p-paged? 0 (.@ eg anon-slab-bytes)))
                       ;; 5. 4D Depth-Gated Early-Exit driven by endogenous self-gate:
                       ;;    - `ndirt == 0`         -> Path B: pure 4D Early-Exit (0 tail layers!)
                       ;;    - `0 < ndirt < wave`   -> Path C: park @ early-layer + 6D CEGAR surgical tail on OOD slots!
@@ -328,15 +345,15 @@
                  (vector-set! st 12 (+ (vector-ref st 12)
                                        (%alist-ref em 'anon-weight-slab-bytes)
                                        (%alist-ref lm 'anon-weight-slab-bytes)
-                                       (.@ eg anon-slab-bytes)))
-                 (vector-set! st 13 (+ (vector-ref st 13) (.@ eg nan-inf)))
+                                       eg-anb))
+                 (vector-set! st 13 (+ (vector-ref st 13) eg-nan))
                  (when (= (%alist-ref lm 'neon-used) 1) (vector-set! st 14 1))
-                 (vector-set! st 15 (inexact->exact (round (.@ eg wall-us))))
+                 (vector-set! st 15 (inexact->exact (round eg-us)))
                  `((model        . ,(.@ slot id))
                    (text         . ,(apply string-append pieces))
                    (n-tokens     . ,nemit)
                    (wall-ms      . ,(/ (round (* wall-ms 10.0)) 10.0))
-                   (endo-us      . ,(inexact->exact (round (.@ eg wall-us))))
+                   (endo-us      . ,(inexact->exact (round eg-us)))
                    (endo-conf    . ,econf)
                    (ood-flagged  . ,ndirt)
                    (path         . ,(cond (escalated? "cegar-surgical-tail")
@@ -345,11 +362,18 @@
                    (phys-mb      . ,phys)
                    (mtl-mb       . ,mtl)
                    (headroom-mb  . ,hr)
-                   (emmu-slot    . ,(%alist-ref ec-res 'slot-idx))
-                   (emmu-epoch   . ,(%alist-ref ec-res 'epoch-gen))
-                   (emmu-ghost   . ,(%alist-ref ec-res 'ghost-hit))
-                   (emmu-hspine  . ,(%alist-ref ec-res 'h-spine-hex))
-                   (emmu-phase   . ,(%alist-ref ec-res 'phase))))))))
+                   (emmu-slot    . ,(if p-paged? (%alist-ref pb-res 'emmu-slot) (%alist-ref ec-res 'slot-idx)))
+                   (emmu-epoch   . ,(if p-paged? (%alist-ref pb-res 'emmu-epoch) (%alist-ref ec-res 'epoch-gen)))
+                   (emmu-ghost   . ,(if p-paged? (%alist-ref pb-res 'emmu-ghost) (%alist-ref ec-res 'ghost-hit)))
+                   (emmu-hspine  . ,(if p-paged? (%alist-ref pb-res 'emmu-hspine) (%alist-ref ec-res 'h-spine-hex)))
+                   (emmu-phase   . ,(if p-paged? (%alist-ref pb-res 'emmu-phase) (%alist-ref ec-res 'phase)))
+                   (paged-active . ,(if p-paged? (%alist-ref pb-res 'paged-active-clusters) 0))
+                   (paged-total  . ,(if p-paged? (%alist-ref pb-res 'paged-total-clusters) 0))
+                   (paged-parked . ,(if p-paged? (%alist-ref pb-res 'paged-cold-parked) 0))
+                   (paged-uniq   . ,(if p-paged? (%alist-ref pb-res 'paged-unique-subwords) 0))
+                   (paged-recall . ,(if p-paged? (%alist-ref pb-res 'paged-recalled) 0))
+                   (paged-rsys   . ,(if p-paged? (%alist-ref pb-res 'paged-recall-syscalls) 0))
+                   (paged-ham    . ,(if p-paged? (%alist-ref pb-res 'paged-ghost-hamming) 0))))))))
       (mutex-unlock! mtx)
       res)))
 
@@ -365,7 +389,14 @@
       ("ood_flagged"            . ,(%alist-ref res 'ood-flagged))
       ("aux_router_ram_mb"      . 0)
       ("phys_mb"                . ,(%alist-ref res 'phys-mb))
-      ("mtl_mb"                 . ,(%alist-ref res 'mtl-mb)))))
+      ("mtl_mb"                 . ,(%alist-ref res 'mtl-mb))
+      ("paged_active_clusters"  . ,(%alist-ref res 'paged-active))
+      ("paged_total_clusters"   . ,(%alist-ref res 'paged-total))
+      ("paged_cold_parked"      . ,(%alist-ref res 'paged-parked))
+      ("paged_unique_subwords"  . ,(%alist-ref res 'paged-uniq))
+      ("paged_recalled"         . ,(%alist-ref res 'paged-recall))
+      ("paged_recall_syscalls"  . ,(%alist-ref res 'paged-rsys))
+      ("paged_ghost_hamming"    . ,(%alist-ref res 'paged-ham)))))
 
 (def (%err-hash res)
   (list->hash-table `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))
@@ -537,7 +568,9 @@
                      (max-tok (http-json-extract-int obj "max_tokens" 6))
                      (stream? (http-json-extract-bool obj "stream" #t))
                      (sess    (http-json-extract-str obj "session_id" "default-8d-session"))
-                     (dom     (http-json-extract-int obj "tenant_domain" 1001)))
+                     (dom     (http-json-extract-int obj "tenant_domain" 1001))
+                     (paged?  (http-json-extract-bool obj "paged_bank" #f))
+                     (k-cap   (http-json-extract-int obj "k_max" 2)))
                 (if stream?
                   (begin
                     (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
@@ -555,7 +588,8 @@
                                                                           ("delta" . ,(list->hash-table `(("content" . ,piece)))))))))))
                                             conn)
                                    (display "\n\n" conn)
-                                   (force-output conn)))))
+                                   (force-output conn))
+                                 paged-bank?: paged? k-max-cap: k-cap)))
                       (display "data: " conn)
                       (display (http-json-encode
                                  (list->hash-table
@@ -570,7 +604,8 @@
                                conn)
                       (display "\n\ndata: [DONE]\n\n" conn)
                       (force-output conn)))
-                  (let ((res (%run-8d-request! gw model prompt max-tok sess dom #f)))
+                  (let ((res (%run-8d-request! gw model prompt max-tok sess dom #f
+                                               paged-bank?: paged? k-max-cap: k-cap)))
                     (http-write-json-response conn "200 OK"
                       (list->hash-table
                         `(("id"           . "chatcmpl-sync")
@@ -595,7 +630,8 @@
                               (predictive-try-http-route! gw rl mdl prm)
                               (universal-basis-try-http-route! gw rl body sid dom)
                               (cross-model-transfer-try-http-route! gw rl body sid dom)
-                              (spectral-cluster-try-http-route! gw rl body sid dom))))
+                              (spectral-cluster-try-http-route! gw rl body sid dom)
+                              (paged-multiturn-try-http-route! gw rl))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"

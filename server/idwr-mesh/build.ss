@@ -32,5 +32,6 @@
         "universal-spectral-basis"
         "cross-model-emmu-transfer"
         "spectral-cluster-router"
+        "paged-multiturn-bank"
         "mesh-gateway"
         "idwr-mesh-serve")))

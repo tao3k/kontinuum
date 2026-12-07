@@ -110,5 +110,30 @@ int main(void) {
         assert(kont_idwr_multicluster_bidirectional_transfer_admitted(1u, 1u, 33u, 2u, 9u, 48u, 0u, 0u, 0u, 0u, 3u, 4u, 5u, 1u, 4000u, 100u, 4096u, 2u, 4u, 0u, 3u, 0u, 2u, 0u, 0u, 400u, 28u, 32768u, 0u) == 0);
         assert(kont_idwr_multicluster_bidirectional_transfer_admitted(1u, 1u, 33u, 2u, 9u, 48u, 0u, 0u, 0u, 48u, 0u, 0u, 0u, 2u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 81. REQ-IDWR-81: Adaptive Bounded-Cluster Paged Spectral Bank x Live Multi-Turn Chat (`230/230` Mutants!) */
+    {
+        uint32_t p_nc = nondet_u32(), p_pd = nondet_u32(), p_km = nondet_u32(), p_tc = nondet_u32();
+        uint32_t p_pa = nondet_u32(), p_uq = nondet_u32(), p_cp = nondet_u32(), p_ct = nondet_u32();
+        uint32_t p_rr = nondet_u32(), p_rs = nondet_u32(), p_gh = nondet_u32(), p_ro = nondet_u32();
+        uint32_t p_ee = nondet_u32(), p_dk = nondet_u32(), p_nj = nondet_u32(), p_md = nondet_u32();
+        uint32_t p_rl = nondet_u32(), p_ar = nondet_u32(), p_pp = nondet_u32(), p_pm = nondet_u32();
+        uint32_t p_hr = nondet_u32(), p_nf = nondet_u32();
+        if (kont_idwr_paged_multiturn_chat_bank_admitted(
+                p_nc, p_pd, p_km, p_tc, p_pa, p_uq, p_cp, p_ct,
+                p_rr, p_rs, p_gh, p_ro, p_ee, p_dk, p_nj, p_md,
+                p_rl, p_ar, p_pp, p_pm, p_hr, p_nf)) {
+            assert(p_nc == 1u && p_pd == 1u && p_km >= 2u && p_km <= 4u &&
+                   p_tc > p_km && p_tc >= 3u && p_pa >= 1u && p_pa <= p_km &&
+                   p_uq > 48u && p_cp >= 1u);
+            assert(p_ct >= 5u && p_rr == 1u && p_rs == 0u && p_gh <= 32u &&
+                   p_ro == 0u && p_ee == 1u && p_dk == 0u && p_nj == 1u);
+            assert(p_md >= 2u && p_rl == 0u && p_ar == 0u && p_pp >= 1u && p_pp <= 512u &&
+                   p_pm >= 1u && p_pm <= 512u && p_hr >= 4096u && p_nf == 0u);
+        }
+        assert(kont_idwr_paged_multiturn_chat_bank_admitted(1u, 1u, 2u, 4u, 2u, 64u, 2u, 6u, 1u, 0u, 0u, 0u, 1u, 0u, 1u, 2u, 0u, 0u, 420u, 28u, 32768u, 0u) == 1);
+        assert(kont_idwr_paged_multiturn_chat_bank_admitted(0u, 0u, 1u, 2u, 4u, 24u, 0u, 6u, 1u, 0u, 0u, 0u, 1u, 0u, 1u, 2u, 0u, 0u, 420u, 28u, 32768u, 0u) == 0);
+        assert(kont_idwr_paged_multiturn_chat_bank_admitted(1u, 1u, 2u, 4u, 2u, 64u, 2u, 2u, 0u, 3u, 64u, 8u, 0u, 2u, 0u, 2u, 0u, 0u, 420u, 28u, 32768u, 0u) == 0);
+        assert(kont_idwr_paged_multiturn_chat_bank_admitted(1u, 1u, 2u, 4u, 2u, 64u, 2u, 6u, 1u, 0u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

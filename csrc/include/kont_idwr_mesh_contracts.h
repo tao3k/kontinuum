@@ -221,6 +221,55 @@ static inline int32_t kont_idwr_multicluster_bidirectional_transfer_admitted(
     return 1;
 }
 
+/* REQ-IDWR-81: Adaptive Bounded-Cluster Paged Spectral Bank (K_max Shadow-Pricing
+ * Eviction + 0-Syscall Ghost-Resonance PackStore Recall) x Live Multi-Turn
+ * POST /v1/chat/completions Closed Loop (230-Mutant Milestone). */
+static inline int32_t kont_idwr_paged_multiturn_chat_bank_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t k_max_cap,
+    uint32_t total_clusters_created,
+    uint32_t peak_active_ram_clusters,
+    uint32_t total_unique_subwords,
+    uint32_t cold_clusters_parked,
+    uint32_t chat_turns_completed,
+    uint32_t revisit_recall_triggered,
+    uint32_t revisit_recall_syscalls,
+    uint32_t revisit_ghost_hamming,
+    uint32_t revisit_ood_after,
+    uint32_t revisit_early_exit,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_PM81_SKIP_BOUNDED_EVICTION_AND_SUBWORDS
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (k_max_cap < 2u || k_max_cap > 4u) return 0;
+    if (total_clusters_created <= k_max_cap || total_clusters_created < 3u) return 0;
+    if (peak_active_ram_clusters == 0u || peak_active_ram_clusters > k_max_cap) return 0;
+    if (total_unique_subwords <= 48u || cold_clusters_parked == 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PM81_SKIP_LIVE_CHAT_RECALL_AND_ZERO_OOD
+    if (chat_turns_completed < 5u || revisit_recall_triggered != 1u) return 0;
+    if (revisit_recall_syscalls != 0u || revisit_ghost_hamming > 32u) return 0;
+    if (revisit_ood_after != 0u || revisit_early_exit != 1u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PM81_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

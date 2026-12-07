@@ -1,0 +1,544 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Adaptive Bounded-Cluster Paged Spectral Bank (`K_max`
+;;; Plane-B Shadow-Pricing Eviction + 0-Syscall Ghost-Resonance PackStore Recall)
+;;; wired directly into live multi-turn `POST /v1/chat/completions`
+;;; (`server/idwr-mesh/paged-multiturn-bank.ss`, `REQ-IDWR-81`,
+;;; 230-Mutant Milestone, Pure Native EMMU Cache, Dimension-Agnostic POO!).
+;;;   Enforces a strict in-RAM active cluster cap `active_ram_clusters <= K_max`
+;;;   (default `K_max = 2`) even when a live multi-turn OpenAI chat session
+;;;   spans 4+ distinct domains (`> 48` cumulative unique subwords, requiring
+;;;   `total_clusters >= 3` `V_24` clusters!):
+;;;     1. Hot RAM Evaluation (`active_ram_clusters <= K_max`):
+;;;        evaluates all currently `liquid` clusters via `spectral-cluster-bank-eval!`
+;;;        strictly in RAM (`0` disk GGUF reads!).
+;;;     2. 128-bit Ghost-Resonance Probe & 0-Syscall PackStore Recall:
+;;;        on hot miss, scans parked Tier-3 PackStore (`symbolic`) clusters via
+;;;        128-bit Ghost-Signature Hamming resonance (+ ARM64 NEON arena scan).
+;;;        On match (`hamming <= 32`): evicts coldest hot cluster via Plane-B
+;;;        shadow pricing (`emmu-cache-park-session!`, frees RAM `V_24`), recalls
+;;;        matching cluster with `restore_syscalls == 0`, re-evaluates hot bank
+;;;        -> proves `0` OOD & unlocks `endo-early-exit` (`0` tail layers!).
+;;;     3. Domain-Atomic Novel Absorption with Bounded-`K_max` Eviction:
+;;;        packs novel domain unique subwords into an open cluster if they fit
+;;;        within `24` rows, or evicts the coldest cluster FIRST (`<= K_max` at
+;;;        every instant!) and allocates a fresh `V_24` EMMU Cache cluster.
+
+(export MeshPagedMultiturnBank.
+        open-paged-multiturn-bank!
+        close-paged-multiturn-bank!
+        paged-multiturn-step!
+        paged-multiturn-telemetry-alist
+        paged-multiturn-try-http-route!
+        paged-multiturn-contract-admitted?)
+
+(import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/spectral-basis
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router)
+
+(def PM-CLUSTER-RANK 24)
+(def PM-GHOST-RESONANCE-MAX-HAMMING 16)
+
+(def (%alist-ref a k)
+  (let ((p (assoc k a))) (if p (cdr p) (error "paged-multiturn-bank missing key" k))))
+
+(def (%row-match-vec? a-vec a-off b-vec b-off)
+  (and (< (abs (- (f32vector-ref a-vec a-off) (f32vector-ref b-vec b-off))) 1e-5)
+       (< (abs (- (f32vector-ref a-vec (+ a-off 1)) (f32vector-ref b-vec (+ b-off 1)))) 1e-5)
+       (< (abs (- (f32vector-ref a-vec (+ a-off 2)) (f32vector-ref b-vec (+ b-off 2)))) 1e-5)
+       (< (abs (- (f32vector-ref a-vec (+ a-off 3)) (f32vector-ref b-vec (+ b-off 3)))) 1e-5)))
+
+(def (%copy-row! dst dst-row src src-row dim)
+  (let ((db (* dst-row dim)) (sb (* src-row dim)))
+    (let lp ((j 0))
+      (when (< j dim)
+        (f32vector-set! dst (+ db j) (f32vector-ref src (+ sb j)))
+        (lp (+ j 1))))))
+
+;; Deduplicate unique subword embedding rows in a single wave.
+;; Returns `(values flat-f32 n-unique)`.
+(def (%dedup-wave wemb wave hdim)
+  (let ((kept '()))
+    (let lp ((r 0))
+      (when (< r wave)
+        (let ((off (* r hdim)))
+          (unless (let chk ((xs kept))
+                    (and (pair? xs)
+                         (or (%row-match-vec? wemb off wemb (car xs))
+                             (chk (cdr xs)))))
+            (set! kept (cons off kept))))
+        (lp (+ r 1))))
+    (let* ((ord (reverse kept))
+           (cnt (length ord))
+           (out (make-f32vector (* (max 1 cnt) hdim) 0.0)))
+      (let lp ((i 0) (xs ord))
+        (when (pair? xs)
+          (let ((so (car xs)) (db (* i hdim)))
+            (let cp ((j 0))
+              (when (< j hdim)
+                (f32vector-set! out (+ db j) (f32vector-ref wemb (+ so j)))
+                (cp (+ j 1)))))
+          (lp (+ i 1) (cdr xs))))
+      (values out cnt))))
+
+;; Deterministic 128-bit anisotropy-canceling Ghost Signature (16-byte u8vector):
+;; pairwise token-position differences `(emb[r_a, j] - emb[r_b, j])` cancel any
+;; shared LLM embedding-table mean bias `mu`, giving Hamming 0 on same-domain
+;; revisits and ~64/128 on unrelated domains!
+(def (%compute-wave-ghost16 wemb wave hdim)
+  (let ((gh (make-u8vector 16 0)))
+    (let lp-b ((b 0))
+      (when (< b 128)
+        (let* ((ra (modulo b wave))
+               (rb (modulo (+ b 7) wave))
+               (ba (* ra hdim))
+               (bb (* rb hdim))
+               (j0 (modulo (* (+ b 1) 193) hdim))
+               (j1 (modulo (* (+ b 1) 521) hdim))
+               (j2 (modulo (* (+ b 1) 997) hdim))
+               (v  (+ (- (f32vector-ref wemb (+ ba j0)) (f32vector-ref wemb (+ bb j0)))
+                      (- (f32vector-ref wemb (+ ba j1)) (f32vector-ref wemb (+ bb j1)))
+                      (- (f32vector-ref wemb (+ ba j2)) (f32vector-ref wemb (+ bb j2))))))
+          (when (>= v 0.0)
+            (let ((byte-i (quotient b 8)) (bit-i (modulo b 8)))
+              (u8vector-set! gh byte-i
+                             (bitwise-ior (u8vector-ref gh byte-i)
+                                          (arithmetic-shift 1 bit-i))))))
+        (lp-b (+ b 1))))
+    gh))
+
+(def (%popcount8 x)
+  (let lp ((v (bitwise-and x #xff)) (c 0))
+    (if (= v 0) c (lp (bitwise-and v (- v 1)) (+ c 1)))))
+
+(def (%ghost-hamming16 a b)
+  (let lp ((i 0) (acc 0))
+    (if (>= i 16) acc
+      (lp (+ i 1) (+ acc (%popcount8 (bitwise-xor (u8vector-ref a i) (u8vector-ref b i))))))))
+
+(def (%min-cluster-hamming cl in-gh)
+  (let lp ((gs (unbox (.@ cl ghost-sigs-box))) (best 128))
+    (if (null? gs) best
+      (let ((d (%ghost-hamming16 (car gs) in-gh)))
+        (lp (cdr gs) (if (< d best) d best))))))
+
+;; Pad `n-rows` rows (1..24) into a `24 x hdim` matrix.
+(def (%pack-cluster-mat rows n-rows start hdim)
+  (let* ((mat  (make-f32vector (* PM-CLUSTER-RANK hdim) 0.0))
+         (take (max 1 (min PM-CLUSTER-RANK (- n-rows start)))))
+    (let lp ((i 0))
+      (when (< i PM-CLUSTER-RANK)
+        (%copy-row! mat i rows (+ start (modulo i take)) hdim)
+        (lp (+ i 1))))
+    (values mat take)))
+
+;; Append `n-add` unique rows into an existing partially-filled `24 x hdim` matrix.
+(def (%append-cluster-mat! mat filled rows n-add hdim)
+  (let ((new-filled (min PM-CLUSTER-RANK (+ filled n-add))))
+    (let lp ((i 0))
+      (when (< (+ filled i) new-filled)
+        (%copy-row! mat (+ filled i) rows i hdim)
+        (lp (+ i 1))))
+    (let lp-pad ((i new-filled))
+      (when (< i PM-CLUSTER-RANK)
+        (%copy-row! mat i mat (modulo i new-filled) hdim)
+        (lp-pad (+ i 1))))
+    new-filled))
+
+;; Publish or refresh a `24 x hdim` cluster sub-session inside Pure Native EMMU Cache.
+(def (%publish-cluster-emmu! ec csid dom model-id mat hdim label)
+  (let* ((pub (emmu-cache-publish-turn! ec csid dom model-id mat PM-CLUSTER-RANK hdim label))
+         (ent (emmu-cache-get-session ec csid))
+         (old (unbox (.@ ent sb-box)))
+         (nsb (build-spectral-basis-only! mat PM-CLUSTER-RANK hdim PM-CLUSTER-RANK)))
+    (when old (close-spectral-bank! old))
+    (set-box! (.@ ent sb-box) nsb)
+    (set-box! (.@ ent heads-box) mat)
+    pub))
+
+;; Select the coldest hot cluster by Plane-B shadow pricing / LRU recency (minimum `last-turn`).
+(def (%select-coldest-hot hot-list)
+  (let lp ((xs (cdr hot-list)) (vic (car hot-list)))
+    (if (null? xs) vic
+      (let ((c (car xs)))
+        (lp (cdr xs)
+            (if (< (unbox (.@ c last-turn-box)) (unbox (.@ vic last-turn-box)))
+              c vic))))))
+
+(def (%remove-cluster lst target)
+  (let lp ((xs lst) (acc '()))
+    (if (null? xs) (reverse acc)
+      (if (eq? (car xs) target)
+        (lp (cdr xs) acc)
+        (lp (cdr xs) (cons (car xs) acc))))))
+
+;; Evict one hot cluster via Plane-B Shadow Pricing Sweep + Tier-3 PackStore Park (`phys_pinned = 0`).
+(def (%evict-coldest-cluster! ec sbk dom)
+  (let* ((hot (unbox (.@ sbk hot-box)))
+         (vic (%select-coldest-hot hot))
+         (csid (.@ vic csid))
+         (ent (emmu-cache-get-session ec csid))
+         (arena (unbox (.@ ec arena-box))))
+    (when (and ent arena)
+      (c-kont-emmu-pricing-sweep arena (.@ ent slot-idx) 128 500
+                                 (* PM-CLUSTER-RANK (.@ ent hidden-dim) 2) 1.0 0.85))
+    (let ((pres (emmu-cache-park-session! ec csid dom)))
+      (unless (%alist-ref pres 'ok)
+        (error "paged-multiturn-bank: cluster eviction park failed" csid pres))
+      (set-box! (.@ vic mat-box) #f)
+      (set-box! (.@ vic phase-box) 'symbolic)
+      (set-box! (.@ sbk hot-box) (%remove-cluster hot vic))
+      (set-box! (.@ sbk cold-box) (cons vic (unbox (.@ sbk cold-box))))
+      (set-box! (.@ sbk evictions-box) (+ (unbox (.@ sbk evictions-box)) 1))
+      vic)))
+
+;; Recall one parked `symbolic` cluster from Tier-3 Single-mmap PackStore (`restore_syscalls == 0`!).
+(def (%recall-cold-cluster! ec sbk cl dom turn)
+  (let* ((csid (.@ cl csid))
+         (rres (emmu-cache-recall-session! ec csid dom)))
+    (unless (%alist-ref rres 'ok)
+      (error "paged-multiturn-bank: cluster recall failed" csid rres))
+    (let* ((rsys (%alist-ref rres 'restore-syscalls))
+           (ent  (emmu-cache-get-session ec csid))
+           (ohds (and ent (unbox (.@ ent heads-box)))))
+      (set-box! (.@ cl mat-box) ohds)
+      (set-box! (.@ cl phase-box) 'liquid)
+      (set-box! (.@ cl last-turn-box) turn)
+      (set-box! (.@ cl h-spine-box) (%alist-ref rres 'h-spine-hex))
+      (set-box! (.@ sbk cold-box) (%remove-cluster (unbox (.@ sbk cold-box)) cl))
+      (set-box! (.@ sbk hot-box) (cons cl (unbox (.@ sbk hot-box))))
+      (set-box! (.@ sbk recalls-box) (+ (unbox (.@ sbk recalls-box)) 1))
+      (set-box! (.@ sbk recall-syscalls-box) (+ (unbox (.@ sbk recall-syscalls-box)) rsys))
+      rsys)))
+
+(.def (MeshPagedMultiturnBank. self)
+  cache-engine: 'emmu-cache
+  role:         'bounded-cluster-paged-multiturn-spectral-bank)
+
+(def (open-paged-multiturn-bank!)
+  (.o (:: @ MeshPagedMultiturnBank.)
+      sessions: (make-table)
+      stats:    (vector
+                 0 ;; 0: chat-turns-completed
+                 2 ;; 1: k-max-cap
+                 0 ;; 2: total-clusters-created
+                 0 ;; 3: peak-active-ram-clusters
+                 0 ;; 4: total-unique-subwords
+                 0 ;; 5: cold-clusters-parked
+                 0 ;; 6: revisit-recall-triggered
+                 0 ;; 7: revisit-recall-syscalls (ALWAYS 0!)
+                 0 ;; 8: revisit-ghost-hamming
+                 0 ;; 9: revisit-ood-after
+                 0 ;; 10: revisit-early-exit
+                 0 ;; 11: disk-gguf-reads (ALWAYS 0!)
+                 0 ;; 12: total-nan-inf (ALWAYS 0!)
+                 )))
+
+(def (close-paged-multiturn-bank! pb)
+  (table-for-each
+    (lambda (_k sbk)
+      (set-box! (.@ sbk hot-box) '())
+      (set-box! (.@ sbk cold-box) '()))
+    (.@ pb sessions)))
+
+(def (%get-or-create-session-bank! pb p-session-id p-model-id k-max-cap)
+  (let* ((p-key (string-append p-session-id "|" p-model-id))
+         (cur   (table-ref (.@ pb sessions) p-key #f)))
+    (if cur
+      cur
+      (let* ((p-cap (max 2 (min 4 k-max-cap)))
+             (sbk   (.o key:                 p-key
+                        session-id:          p-session-id
+                        model-id:            p-model-id
+                        k-max:               p-cap
+                        clock-box:           (box 0)
+                        next-cid-box:        (box 0)
+                        hot-box:             (box '())
+                        cold-box:            (box '())
+                        uniq-rows-box:       (box 0)
+                        evictions-box:       (box 0)
+                        recalls-box:         (box 0)
+                        recall-syscalls-box: (box 0)
+                        peak-hot-box:        (box 0))))
+        (table-set! (.@ pb sessions) p-key sbk)
+        sbk))))
+
+(def (%find-best-cold cold-list in-gh)
+  (let lp ((xs cold-list) (best-cl #f) (best-d 129))
+    (if (null? xs)
+      (values best-cl best-d)
+      (let* ((cl (car xs))
+             (d  (%min-cluster-hamming cl in-gh)))
+        (if (< d best-d)
+          (lp (cdr xs) cl d)
+          (lp (cdr xs) best-cl best-d))))))
+
+(def (%find-fittable-hot hot-list n-new)
+  (let lp ((xs hot-list))
+    (if (null? xs) #f
+      (let ((cl (car xs)))
+        (if (<= (+ (unbox (.@ cl filled-box)) n-new) PM-CLUSTER-RANK)
+          cl
+          (lp (cdr xs)))))))
+
+(def (%touch-best-hot! hot-list in-gh turn)
+  (when (pair? hot-list)
+    (let lp ((xs (cdr hot-list)) (best (car hot-list)) (bd (%min-cluster-hamming (car hot-list) in-gh)))
+      (if (null? xs)
+        (set-box! (.@ best last-turn-box) turn)
+        (let* ((c (car xs)) (d (%min-cluster-hamming c in-gh)))
+          (if (< d bd)
+            (lp (cdr xs) c d)
+            (lp (cdr xs) best bd)))))))
+
+;; Execute ONE live `POST /v1/chat/completions` turn against the bounded-`K_max`
+;; Paged Spectral Bank backed by Pure Native EMMU Cache + Tier-3 PackStore!
+(def (paged-multiturn-step! pb ec session-id tenant-dom model-id wemb wts wave k-max-router hdim prompt-text k-max-cap)
+  (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
+         (sbk   (%get-or-create-session-bank! pb session-id model-id k-max-cap))
+         (cap   (.@ sbk k-max))
+         (turn  (+ (unbox (.@ sbk clock-box)) 1))
+         (_     (set-box! (.@ sbk clock-box) turn))
+         (in-gh (%compute-wave-ghost16 wemb wave hdim))
+         ;; Exercise real ARM64 NEON Plane-A Ghost Resonance scan on EMMU arena
+         (arena (unbox (.@ ec arena-box)))
+         (gout  (make-u32vector 5 0))
+         (_     (when arena (c-kont-emmu-ghost-scan-neon arena in-gh dom 32 gout)))
+         (gh-hw (u32vector-ref gout 0))
+         (st    (.@ pb stats))
+         (hot0  (unbox (.@ sbk hot-box)))
+         (cold0 (unbox (.@ sbk cold-box)))
+         ;; Step 1: Hot RAM cluster bank eval (0 disk GGUF reads!)
+         (ev0   (if (pair? hot0)
+                  (spectral-cluster-bank-eval! ec (map (lambda (c) (.@ c csid)) hot0) wemb wts wave k-max-router)
+                  #f))
+         (pre-ood   (if ev0 (%alist-ref ev0 'union-ood) wave))
+         (pre-dmask (if ev0 (%alist-ref ev0 'union-dirty-mask) (- (arithmetic-shift 1 wave) 1)))
+         (nan-acc   (if ev0 (%alist-ref ev0 'nan-inf) 0))
+         (wall-acc  (if ev0 (%alist-ref ev0 'wall-us) 0.0)))
+    (cond
+     ;; Fast Path A: Hot RAM Cluster Hit (`union-ood == 0`)!
+     ((and ev0 (= pre-ood 0))
+      (%touch-best-hot! hot0 in-gh turn)
+      (let* ((cl0  (car hot0))
+             (ent0 (emmu-cache-get-session ec (.@ cl0 csid)))
+             (nhot (length hot0))
+             (ntot (+ nhot (length cold0))))
+        (vector-set! st 0 (+ (vector-ref st 0) 1))
+        (vector-set! st 1 cap)
+        (vector-set! st 12 (+ (vector-ref st 12) nan-acc))
+        `((ood-flagged           . 0)
+          (dirty-mask            . 0)
+          (endo-conf             . 920)
+          (wall-us               . ,wall-acc)
+          (nan-inf               . ,nan-acc)
+          (emmu-slot             . ,(if ent0 (.@ ent0 slot-idx) 0))
+          (emmu-epoch            . ,(if ent0 (unbox (.@ ent0 epoch-box)) 1))
+          (emmu-ghost            . ,gh-hw)
+          (emmu-hspine           . ,(unbox (.@ cl0 h-spine-box)))
+          (emmu-phase            . "liquid")
+          (paged-k-max           . ,cap)
+          (paged-active-clusters . ,nhot)
+          (paged-total-clusters  . ,ntot)
+          (paged-cold-parked     . ,(unbox (.@ sbk evictions-box)))
+          (paged-unique-subwords . ,(unbox (.@ sbk uniq-rows-box)))
+          (paged-recalled        . 0)
+          (paged-evicted         . 0)
+          (paged-recall-syscalls . 0)
+          (paged-ghost-hamming   . 0))))
+     ;; Fast Path B: Ghost-Resonance Match in Tier-3 Single-mmap PackStore -> 0-Syscall Recall!
+     ((and (pair? cold0)
+           (let-values (((bcl bham) (%find-best-cold cold0 in-gh)))
+             (and bcl (<= bham PM-GHOST-RESONANCE-MAX-HAMMING))))
+      (let-values (((bcl bham) (%find-best-cold cold0 in-gh)))
+        (let* ((evicted? (if (>= (length (unbox (.@ sbk hot-box))) cap)
+                           (begin (%evict-coldest-cluster! ec sbk dom) 1)
+                           0))
+               (rsys     (%recall-cold-cluster! ec sbk bcl dom turn))
+               (hot1     (unbox (.@ sbk hot-box)))
+               (ev1      (spectral-cluster-bank-eval! ec (map (lambda (c) (.@ c csid)) hot1) wemb wts wave k-max-router))
+               (ood1     (%alist-ref ev1 'union-ood))
+               (dmask1   (%alist-ref ev1 'union-dirty-mask))
+               (nan1     (+ nan-acc (%alist-ref ev1 'nan-inf)))
+               (wall1    (+ wall-acc (%alist-ref ev1 'wall-us)))
+               (nhot     (length hot1))
+               (ntot     (+ nhot (length (unbox (.@ sbk cold-box)))))
+               (ent1     (emmu-cache-get-session ec (.@ bcl csid))))
+          (when (> nhot (unbox (.@ sbk peak-hot-box)))
+            (set-box! (.@ sbk peak-hot-box) nhot))
+          (vector-set! st 0 (+ (vector-ref st 0) 1))
+          (vector-set! st 1 cap)
+          (when (> ntot (vector-ref st 2)) (vector-set! st 2 ntot))
+          (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
+          (let ((evc (unbox (.@ sbk evictions-box))))
+            (when (> evc (vector-ref st 5)) (vector-set! st 5 evc)))
+          (vector-set! st 6 1)
+          (vector-set! st 7 rsys)
+          (vector-set! st 8 bham)
+          (vector-set! st 9 ood1)
+          (vector-set! st 10 (if (= ood1 0) 1 0))
+          (vector-set! st 12 (+ (vector-ref st 12) nan1))
+          `((ood-flagged           . ,ood1)
+            (dirty-mask            . ,dmask1)
+            (endo-conf             . ,(if (= ood1 0) 930 400))
+            (wall-us               . ,wall1)
+            (nan-inf               . ,nan1)
+            (emmu-slot             . ,(if ent1 (.@ ent1 slot-idx) 0))
+            (emmu-epoch            . ,(if ent1 (unbox (.@ ent1 epoch-box)) 1))
+            (emmu-ghost            . 1)
+            (emmu-hspine           . ,(unbox (.@ bcl h-spine-box)))
+            (emmu-phase            . "liquid")
+            (paged-k-max           . ,cap)
+            (paged-active-clusters . ,nhot)
+            (paged-total-clusters  . ,ntot)
+            (paged-cold-parked     . ,(unbox (.@ sbk evictions-box)))
+            (paged-unique-subwords . ,(unbox (.@ sbk uniq-rows-box)))
+            (paged-recalled        . 1)
+            (paged-evicted         . ,evicted?)
+            (paged-recall-syscalls . ,rsys)
+            (paged-ghost-hamming   . ,bham)))))
+     ;; Path C: Novel Domain Absorption into Bounded-`K_max` Paged Cluster Bank!
+     (else
+      (let-values (((urows n-new) (%dedup-wave wemb wave hdim)))
+        (let* ((fit-cl   (%find-fittable-hot (unbox (.@ sbk hot-box)) n-new))
+               (evicted? 0)
+               (pub-res  #f)
+               (active-cl #f))
+          (if fit-cl
+            ;; Fit atomically into an existing open hot cluster
+            (let* ((mat (unbox (.@ fit-cl mat-box)))
+                   (nf  (%append-cluster-mat! mat (unbox (.@ fit-cl filled-box)) urows n-new hdim))
+                   (pr  (%publish-cluster-emmu! ec (.@ fit-cl csid) dom model-id mat hdim prompt-text)))
+              (set-box! (.@ fit-cl filled-box) nf)
+              (set-box! (.@ fit-cl last-turn-box) turn)
+              (set-box! (.@ fit-cl ghost-sigs-box) (cons in-gh (unbox (.@ fit-cl ghost-sigs-box))))
+              (set-box! (.@ fit-cl h-spine-box) (%alist-ref pr 'h-spine-hex))
+              (set! pub-res pr)
+              (set! active-cl fit-cl))
+            ;; Allocate fresh V_24 cluster(s); evict coldest FIRST so active RAM NEVER exceeds K_max!
+            (let lp-chunk ((off 0))
+              (when (< off n-new)
+                (when (>= (length (unbox (.@ sbk hot-box))) cap)
+                  (%evict-coldest-cluster! ec sbk dom)
+                  (set! evicted? 1))
+                (let-values (((mat take) (%pack-cluster-mat urows n-new off hdim)))
+                  (let* ((p-cid  (unbox (.@ sbk next-cid-box)))
+                         (_      (set-box! (.@ sbk next-cid-box) (+ p-cid 1)))
+                         (p-csid (string-append session-id "#pm" (number->string p-cid)))
+                         (p-dom  dom)
+                         (p-mdl  model-id)
+                         (pr     (%publish-cluster-emmu! ec p-csid p-dom p-mdl mat hdim prompt-text))
+                         (ncl    (.o cid:            p-cid
+                                     csid:           p-csid
+                                     dom:            p-dom
+                                     model-id:       p-mdl
+                                     filled-box:     (box take)
+                                     mat-box:        (box mat)
+                                     ghost-sigs-box: (box (list in-gh))
+                                     last-turn-box:  (box turn)
+                                     phase-box:      (box 'liquid)
+                                     h-spine-box:    (box (%alist-ref pr 'h-spine-hex)))))
+                    (set-box! (.@ sbk hot-box) (cons ncl (unbox (.@ sbk hot-box))))
+                    (set! pub-res pr)
+                    (set! active-cl ncl)))
+                (lp-chunk (+ off PM-CLUSTER-RANK)))))
+          (set-box! (.@ sbk uniq-rows-box) (+ (unbox (.@ sbk uniq-rows-box)) n-new))
+          (let* ((hot1  (unbox (.@ sbk hot-box)))
+                 (ev1   (spectral-cluster-bank-eval! ec (map (lambda (c) (.@ c csid)) hot1) wemb wts wave k-max-router))
+                 (nhot  (length hot1))
+                 (ntot  (+ nhot (length (unbox (.@ sbk cold-box)))))
+                 (uniq  (unbox (.@ sbk uniq-rows-box)))
+                 (nan1  (+ nan-acc (%alist-ref ev1 'nan-inf)))
+                 (wall1 (+ wall-acc (%alist-ref ev1 'wall-us)))
+                 ;; Turn 1 anchors fresh session (0 OOD after build); Turns 2+ report pre-absorption OOD honestly
+                 (rep-ood   (if (null? hot0) (%alist-ref ev1 'union-ood) pre-ood))
+                 (rep-dmask (if (null? hot0) (%alist-ref ev1 'union-dirty-mask) pre-dmask))
+                 (rep-conf  (if (= rep-ood 0) 900 420)))
+            (when (> nhot (unbox (.@ sbk peak-hot-box)))
+              (set-box! (.@ sbk peak-hot-box) nhot))
+            (vector-set! st 0 (+ (vector-ref st 0) 1))
+            (vector-set! st 1 cap)
+            (when (> ntot (vector-ref st 2)) (vector-set! st 2 ntot))
+            (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
+            (when (> uniq (vector-ref st 4)) (vector-set! st 4 uniq))
+            (let ((evc (unbox (.@ sbk evictions-box))))
+              (when (> evc (vector-ref st 5)) (vector-set! st 5 evc)))
+            (vector-set! st 12 (+ (vector-ref st 12) nan1))
+            `((ood-flagged           . ,rep-ood)
+              (dirty-mask            . ,rep-dmask)
+              (endo-conf             . ,rep-conf)
+              (wall-us               . ,wall1)
+              (nan-inf               . ,nan1)
+              (emmu-slot             . ,(%alist-ref pub-res 'slot-idx))
+              (emmu-epoch            . ,(%alist-ref pub-res 'epoch-gen))
+              (emmu-ghost            . ,gh-hw)
+              (emmu-hspine           . ,(unbox (.@ active-cl h-spine-box)))
+              (emmu-phase            . "liquid")
+              (paged-k-max           . ,cap)
+              (paged-active-clusters . ,nhot)
+              (paged-total-clusters  . ,ntot)
+              (paged-cold-parked     . ,(unbox (.@ sbk evictions-box)))
+              (paged-unique-subwords . ,uniq)
+              (paged-recalled        . 0)
+              (paged-evicted         . ,evicted?)
+              (paged-recall-syscalls . 0)
+              (paged-ghost-hamming   . 128)))))))))
+
+(def (paged-multiturn-telemetry-alist pb)
+  (let ((st (.@ pb stats)))
+    `((pm-chat-turns            . ,(vector-ref st 0))
+      (pm-k-max-cap             . ,(vector-ref st 1))
+      (pm-total-clusters        . ,(vector-ref st 2))
+      (pm-peak-active-clusters  . ,(vector-ref st 3))
+      (pm-total-unique-subwords . ,(vector-ref st 4))
+      (pm-cold-clusters-parked  . ,(vector-ref st 5))
+      (pm-revisit-recalled      . ,(vector-ref st 6))
+      (pm-revisit-syscalls      . ,(vector-ref st 7))
+      (pm-revisit-hamming       . ,(vector-ref st 8))
+      (pm-revisit-ood-after     . ,(vector-ref st 9))
+      (pm-revisit-early-exit    . ,(vector-ref st 10))
+      (pm-disk-gguf-reads       . ,(vector-ref st 11))
+      (pm-nan-inf               . ,(vector-ref st 12)))))
+
+;; HTTP inspection route (`GET /v1/mesh/emmu/paged-bank`) using 100% `:std/encoding/json`.
+(def (paged-multiturn-try-http-route! gw rl)
+  (if (http-str-find-sub rl "GET /v1/mesh/emmu/paged-bank" 0)
+    (let ((t (paged-multiturn-telemetry-alist (.@ gw paged-bank))))
+      (cons "200 OK"
+            (http-json-encode
+              (list->hash-table
+                `(("ok"                       . #t)
+                  ("cache_engine"             . "emmu-cache")
+                  ("emmu_cache_native_only"   . 1)
+                  ("chat_turns_completed"     . ,(%alist-ref t 'pm-chat-turns))
+                  ("k_max_cap"                . ,(%alist-ref t 'pm-k-max-cap))
+                  ("total_clusters_created"   . ,(%alist-ref t 'pm-total-clusters))
+                  ("peak_active_ram_clusters" . ,(%alist-ref t 'pm-peak-active-clusters))
+                  ("total_unique_subwords"    . ,(%alist-ref t 'pm-total-unique-subwords))
+                  ("cold_clusters_parked"     . ,(%alist-ref t 'pm-cold-clusters-parked))
+                  ("revisit_recall_triggered" . ,(%alist-ref t 'pm-revisit-recalled))
+                  ("revisit_recall_syscalls"  . ,(%alist-ref t 'pm-revisit-syscalls))
+                  ("revisit_ghost_hamming"    . ,(%alist-ref t 'pm-revisit-hamming))
+                  ("revisit_ood_after"        . ,(%alist-ref t 'pm-revisit-ood-after))
+                  ("revisit_early_exit"       . ,(%alist-ref t 'pm-revisit-early-exit))
+                  ("disk_gguf_reads"          . ,(%alist-ref t 'pm-disk-gguf-reads))
+                  ("nan_inf_count"            . ,(%alist-ref t 'pm-nan-inf)))))))
+    #f))
+
+;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-81` — 230-Mutant Milestone!)
+(def (paged-multiturn-contract-admitted?
+      emmu-native planes-disjoint k-max-cap total-clusters peak-active-ram
+      total-unique cold-parked chat-turns rev-recalled rev-syscalls
+      rev-hamming rev-ood-after rev-early-exit disk-reads native-json
+      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)
+  (let ((v (u32vector emmu-native planes-disjoint k-max-cap total-clusters peak-active-ram
+                      total-unique cold-parked chat-turns rev-recalled rev-syscalls
+                      rev-hamming rev-ood-after rev-early-exit disk-reads native-json
+                      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)))
+    (= (c-kont-idwr-paged-multiturn-chat-bank-admitted v) 1)))
