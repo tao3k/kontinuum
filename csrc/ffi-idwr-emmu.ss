@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-idwr-emmu#"
-  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_cegar_cbf.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_endogenous_gate.h" "kont_idwr_mesh_contracts.h" "<stdlib.h>" "<string.h>" "<stdio.h>" "<fcntl.h>" "<sys/file.h>" "<unistd.h>")
+  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_cegar_cbf.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_endogenous_gate.h" "kont_idwr_mesh_contracts.h" "<stdlib.h>" "<string.h>" "<stdio.h>" "<fcntl.h>" "<sys/file.h>" "<unistd.h>" "<signal.h>")
   (ptr-types kont_idwr_emmu_rt_t kont_idwr_emmu_scope_t kont_emmu_packstore_t kont_idwr_sparse_pager_t kont_idwr_pingpong_lfu_t kont_idwr_metal_moe_exec_t kont_idwr_sliding_moe_t kont_idwr_zerocopy_file_moe_t kont_idwr_elastic_wavefront_t kont_idwr_spine_lda_wavefront_t kont_idwr_zc_embd_head_t kont_idwr_zc_dense_router_t kont_idwr_bitplane_pager_t kont_idwr_spectral_bank_t kont_tokenizer_t)
   (decls
     "typedef struct kont_idwr_emmu_rt { kont_model_t *m; kont_arena_t *arena; kont_engine_t *eng; kont_batch_ctx_t *bc; kont_metal_openjev_head_t *mhead; kont_openjev_head_t *chead; kont_emmu_arena_t *emmu; } kont_idwr_emmu_rt_t;"
@@ -89,6 +89,13 @@
     "static int32_t kont_idwr_dl87_admitted_shim(___SCMOBJ v_u32_26) { if ((size_t)___U32VECTORSIZE(v_u32_26) < 26u) return 0; const uint32_t *a = ___CAST(const uint32_t*, ___BODY_AS(v_u32_26, ___tU32VECTOR)); return kont_idwr_packstore_daemon_lifecycle_admitted(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18], a[19], a[20], a[21], a[22], a[23], a[24], a[25]); }"
     "static int32_t kont_idwr_pack_lock_try_acquire_shim(const char *path) { if (!path || !path[0]) return -1; int fd = open(path, O_CREAT | O_RDWR, 0644); if (fd < 0) return -1; if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return -1; } (void)ftruncate(fd, 0); char buf[64]; int n = snprintf(buf, sizeof(buf), \"{\\\"pid\\\":%ld}\\n\", (long)getpid()); if (n > 0) { ssize_t _w = write(fd, buf, (size_t)n); (void)_w; } return (int32_t)fd; }"
     "static void kont_idwr_pack_lock_release_shim(int32_t fd) { if (fd >= 0) { (void)flock((int)fd, LOCK_UN); (void)close((int)fd); } }"
+    "static int32_t kont_idwr_cd88_admitted_shim(___SCMOBJ v28) { if ((size_t)___U32VECTORSIZE(v28) < 28u) return 0; const uint32_t *v = ___CAST(const uint32_t*, ___BODY_AS(v28, ___tU32VECTOR)); return kont_idwr_packstore_cloud_daemon_admitted(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16],v[17],v[18],v[19],v[20],v[21],v[22],v[23],v[24],v[25],v[26],v[27]); }"
+    "static volatile sig_atomic_t g_kont_idwr_stop_sig = 0;"
+    "static void kont_idwr_stop_sig_handler(int sig) { g_kont_idwr_stop_sig = (sig_atomic_t)sig; }"
+    "static int32_t kont_idwr_signal_install_stop_handlers_shim(void) { g_kont_idwr_stop_sig = 0; struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = kont_idwr_stop_sig_handler; sigemptyset(&sa.sa_mask); sa.sa_flags = 0; int r1 = sigaction(SIGTERM, &sa, NULL); int r2 = sigaction(SIGINT, &sa, NULL); return (r1 == 0 && r2 == 0) ? 1 : 0; }"
+    "static int32_t kont_idwr_signal_stop_requested_shim(void) { return (int32_t)g_kont_idwr_stop_sig; }"
+    "static void kont_idwr_signal_reset_shim(void) { g_kont_idwr_stop_sig = 0; }"
+    "static int32_t kont_idwr_signal_raise_self_shim(int32_t sig) { return (kill(getpid(), (int)sig) == 0) ? 1 : 0; }"
     "static int32_t kont_idwr_darwin_vm_probe_shim(uint32_t min_headroom_mb, ___SCMOBJ out_u32_5) { if ((size_t)___U32VECTORSIZE(out_u32_5) < 5u) return 0; return kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, ___CAST(uint32_t*, ___BODY_AS(out_u32_5, ___tU32VECTOR))); }"
     "static int32_t kont_idwr_mem_audit_4m_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t min_hr, ___SCMOBJ out_u64_6) { if ((size_t)___U64VECTORSIZE(out_u64_6) < 6u) return 0; return kont_idwr_memory_audit_4metric(ew, min_hr, ___CAST(uint64_t*, ___BODY_AS(out_u64_6, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_spine_breathe_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t target_s, ___SCMOBJ eids_u32, uint32_t stride, ___SCMOBJ out_u64_4) { if (!ew || (size_t)___U64VECTORSIZE(out_u64_4) < 4u) return 0; const uint32_t *ep = (stride > 0u && (size_t)___U32VECTORSIZE(eids_u32) >= (size_t)stride) ? ___CAST(const uint32_t*, ___BODY_AS(eids_u32, ___tU32VECTOR)) : NULL; return kont_idwr_spine_lda_breathe_slots(ew, target_s, ep, stride, ___CAST(uint64_t*, ___BODY_AS(out_u64_4, ___tU64VECTOR))); }"
@@ -262,6 +269,11 @@
     (c-kont-idwr-packstore-daemon-lifecycle-admitted         (scheme-object) int32 "kont_idwr_dl87_admitted_shim")
     (c-kont-idwr-pack-lock-try-acquire                       (nonnull-char-string) int32 "kont_idwr_pack_lock_try_acquire_shim")
     (c-kont-idwr-pack-lock-release                           (int32) void "kont_idwr_pack_lock_release_shim")
+    (c-kont-idwr-packstore-cloud-daemon-admitted             (scheme-object) int32 "kont_idwr_cd88_admitted_shim")
+    (c-kont-idwr-signal-install-stop-handlers                () int32 "kont_idwr_signal_install_stop_handlers_shim")
+    (c-kont-idwr-signal-stop-requested                       () int32 "kont_idwr_signal_stop_requested_shim")
+    (c-kont-idwr-signal-reset                                () void "kont_idwr_signal_reset_shim")
+    (c-kont-idwr-signal-raise-self                           (int32) int32 "kont_idwr_signal_raise_self_shim")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

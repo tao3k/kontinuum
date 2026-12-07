@@ -597,6 +597,62 @@ static inline int32_t kont_idwr_packstore_daemon_lifecycle_admitted(
     return 1;
 }
 
+/* REQ-IDWR-88: Cloud-Native Production Daemon Readiness: OS Signal-Driven
+ * Zero-Drop Graceful Shutdown (SIGTERM/SIGINT), Separated Liveness/Readiness
+ * Probes (/healthz vs /readyz) & Automatic PackStore Compaction Threshold
+ * (--auto-compact-retracted-threshold N) Under Dual-Model (42.66 GiB)
+ * Co-Residency (251-Mutant / 35th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_cloud_daemon_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t signal_handler_installed,
+    uint32_t sigterm_caught,
+    uint32_t healthz_live_during_drain_200,
+    uint32_t readyz_normal_200,
+    uint32_t readyz_drain_503,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t auto_compactions,
+    uint32_t retracted_after_compact,
+    uint32_t pack_gen_advanced,
+    uint32_t inflight_drained_on_sigterm,
+    uint32_t inflight_remaining,
+    uint32_t exit_checkpoint_after_sigterm_ok,
+    uint32_t post_sigterm_rehydrate_clusters,
+    uint32_t post_sigterm_recalls,
+    uint32_t post_sigterm_recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_CD88_SKIP_SIGNAL_AND_PROBES
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (signal_handler_installed != 1u || sigterm_caught != 1u) return 0;
+    if (healthz_live_during_drain_200 != 1u || readyz_normal_200 != 1u || readyz_drain_503 != 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_CD88_SKIP_AUTOCOMPACT_AND_DRAIN
+    if (auto_compactions < 1u || retracted_after_compact != 0u || pack_gen_advanced != 1u) return 0;
+    if (inflight_drained_on_sigterm < 1u || inflight_remaining != 0u || exit_checkpoint_after_sigterm_ok != 1u) return 0;
+    if (post_sigterm_rehydrate_clusters < 4u || post_sigterm_recalls < 2u || post_sigterm_recall_syscalls != 0u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_CD88_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -43,7 +43,8 @@
         :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -433,18 +434,27 @@
       (let ((req (http-read-request conn))
             (lc  (.@ gw lifecycle)))
         (when req
-          (if (not (gateway-lifecycle-enter-request! lc))
-            (http-write-json-response conn "503 Service Unavailable"
-              (list->hash-table
-                '(("ok"           . #f)
-                  ("error"        . "gateway_draining")
-                  ("cache_engine" . "emmu-cache"))))
-            (dynamic-wind
-              (lambda () #f)
-              (lambda ()
-                (let* ((rl   (car req))
-                       (body (cadr req))
-                       (obj  (http-json-parse body)))
+          (let ((rl0 (car req)))
+            (cond
+             ((http-str-find-sub rl0 "GET /healthz" 0)
+              (let ((hz (cloud-daemon-healthz-response gw)))
+                (http-write-json-response conn (car hz) (cdr hz))))
+             ((http-str-find-sub rl0 "GET /readyz" 0)
+              (let ((rz (cloud-daemon-readyz-response gw)))
+                (http-write-json-response conn (car rz) (cdr rz))))
+             ((not (gateway-lifecycle-enter-request! lc))
+              (http-write-json-response conn "503 Service Unavailable"
+                (list->hash-table
+                  '(("ok"           . #f)
+                    ("error"        . "gateway_draining")
+                    ("cache_engine" . "emmu-cache")))))
+             (else
+              (dynamic-wind
+                (lambda () #f)
+                (lambda ()
+                  (let* ((rl   rl0)
+                         (body (cadr req))
+                         (obj  (http-json-parse body)))
             (cond
              ((http-str-find-sub rl "GET /health" 0)
               (http-write-json-response conn "200 OK"
@@ -678,12 +688,13 @@
                               (cross-model-transfer-try-http-route! gw rl body sid dom)
                               (spectral-cluster-try-http-route! gw rl body sid dom)
                               (paged-multiturn-try-http-route! gw rl body)
-                              (packstore-restart-try-http-route! gw rl body))))
+                              (packstore-restart-try-http-route! gw rl body)
+                              (cloud-daemon-try-http-route! gw rl body))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"
                     (list->hash-table '(("error" . "not_found"))))))))))
-              (lambda () (gateway-lifecycle-leave-request! lc))))))
+                (lambda () (gateway-lifecycle-leave-request! lc))))))))
       (close-port conn))))
 
 (def (start-mesh-gateway-http! gw)

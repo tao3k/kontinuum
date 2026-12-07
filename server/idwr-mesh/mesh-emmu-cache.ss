@@ -25,6 +25,8 @@
         emmu-cache-park-session!
         emmu-cache-recall-session!
         emmu-cache-compact-session!
+        emmu-cache-retract-session-only!
+        emmu-cache-compact-pack-now!
         emmu-cache-rehydrate-symbolic-entry!
         emmu-cache-pack-stats-alist
         emmu-cache-get-session
@@ -551,6 +553,58 @@
               (live-entries . ,(u64vector-ref pstat 1))
               (retracted-entries . ,(u64vector-ref pstat 2))))
           `((ok . #f) (status . 500) (error . "dred_retract_or_compact_failed"))))))))
+
+;; DRed Retraction WITHOUT immediate compaction (accumulates tombstones for
+;; threshold-driven `--auto-compact-retracted-threshold N` compaction).
+(def (emmu-cache-retract-session-only! ec retract-sid tenant-domain)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (pack  (unbox (.@ ec pack-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (ent   (table-ref (.@ ec sessions) retract-sid #f)))
+    (cond
+     ((not ent) `((ok . #f) (status . 404) (error . "session_not_found")))
+     ((not (= (.@ ent domain) dom))
+      (vector-set! st 14 (+ (vector-ref st 14) 1))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
+     (else
+      (let* ((ep  (+ (unbox (.@ ec dred-epoch-box)) 1))
+             (_   (set-box! (.@ ec dred-epoch-box) ep))
+             (_   (c-kont-emmu-dred-invalidate arena (.@ ent slot-idx) ep))
+             (_   (set-box! (.@ ent packed-hsp-box) #f))
+             (rok (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box)))))
+        (if (= rok 1)
+          (let ((sb (unbox (.@ ent sb-box)))
+                (ps (emmu-cache-pack-stats-alist ec)))
+            (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f))
+            (set-box! (.@ ent heads-box) #f)
+            (set-box! (.@ ent seam-box) #f)
+            (set-box! (.@ ent phase-box) 'retracted)
+            (vector-set! st 12 (cdr (assoc 'generation ps)))
+            (vector-set! st 13 (cdr (assoc 'retracted-entries ps)))
+            (%recount-phases! ec)
+            `((ok . #t) (status . 200) (retracted-session . ,retract-sid)
+              (generation . ,(cdr (assoc 'generation ps)))
+              (live-entries . ,(cdr (assoc 'live-entries ps)))
+              (retracted-entries . ,(cdr (assoc 'retracted-entries ps)))))
+          `((ok . #f) (status . 500) (error . "dred_retract_failed"))))))))
+
+;; Crash-atomic generational PackStore compaction (`generation += 1`, `retracted == 0`).
+(def (emmu-cache-compact-pack-now! ec)
+  (let* ((pack  (unbox (.@ ec pack-box)))
+         (st    (.@ ec stats))
+         (pstat (make-u64vector 10 0))
+         (cok   (if pack (c-kont-emmu-pack-compact pack pstat) 0)))
+    (if (= cok 1)
+      (begin
+        (vector-set! st 11 (+ (vector-ref st 11) 1))
+        (vector-set! st 12 (u64vector-ref pstat 0))
+        (vector-set! st 13 (u64vector-ref pstat 2))
+        `((ok . #t) (status . 200)
+          (generation . ,(u64vector-ref pstat 0))
+          (live-entries . ,(u64vector-ref pstat 1))
+          (retracted-entries . ,(u64vector-ref pstat 2))))
+      `((ok . #f) (status . 500) (error . "pack_compact_failed")))))
 
 (def (emmu-cache-telemetry-alist ec)
   (let ((st (.@ ec stats)))

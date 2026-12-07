@@ -11,7 +11,7 @@
 ;;;         [--max-seconds 0] [--qwen-gguf PATH] [--gemma-gguf PATH]
 ;;;         [--qwen-kidx PATH] [--gemma-kidx PATH] [--pack-path PATH]
 ;;;         [--manifest-path PATH] [--auto-rehydrate] [--checkpoint-on-exit]
-;;;         [--checkpoint-interval-sec N]
+;;;         [--checkpoint-interval-sec N] [--auto-compact-retracted-threshold N]
 
 (export IdwrMeshServer.
         parse-idwr-mesh-serve-args
@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 
 (def DEFAULT-PORT 19480)
@@ -72,54 +73,58 @@
            (p-auto-reh? #f)
            (p-ckpt-exit? #f)
            (p-ckpt-int 0)
+           (p-ac-thresh 0)
            (p-self-check? #f)
            (p-max-sec 0)
            (p-help? #f))
     (if (null? xs)
       (.o (:: @ IdwrMeshServer.)
-          port:                    p-port
-          qwen-gguf:               p-q-gguf
-          qwen-kidx:               p-q-kidx
-          gemma-gguf:              p-g-gguf
-          gemma-kidx:              p-g-kidx
-          pack-path:               p-pack
-          manifest-path:           p-manifest
-          auto-rehydrate?:         p-auto-reh?
-          checkpoint-on-exit?:     p-ckpt-exit?
-          checkpoint-interval-sec: p-ckpt-int
-          self-check?:             p-self-check?
-          max-seconds:             p-max-sec
-          help?:                   p-help?)
+          port:                            p-port
+          qwen-gguf:                       p-q-gguf
+          qwen-kidx:                       p-q-kidx
+          gemma-gguf:                      p-g-gguf
+          gemma-kidx:                      p-g-kidx
+          pack-path:                       p-pack
+          manifest-path:                   p-manifest
+          auto-rehydrate?:                 p-auto-reh?
+          checkpoint-on-exit?:             p-ckpt-exit?
+          checkpoint-interval-sec:         p-ckpt-int
+          auto-compact-retracted-threshold: p-ac-thresh
+          self-check?:                     p-self-check?
+          max-seconds:                     p-max-sec
+          help?:                           p-help?)
       (let ((a (car xs)) (rest (cdr xs)))
         (cond
          ((or (string=? a "--help") (string=? a "-h"))
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec #t))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec #t))
          ((string=? a "--self-check")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int #t p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh #t p-max-sec p-help?))
          ((string=? a "--auto-rehydrate")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest #t p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest #t p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((string=? a "--checkpoint-on-exit")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? #t p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? #t p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--checkpoint-interval-sec") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? (or (string->number (car rest)) 0) p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? (or (string->number (car rest)) 0) p-ac-thresh p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--auto-compact-retracted-threshold") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int (or (string->number (car rest)) 0) p-self-check? p-max-sec p-help?))
          ((and (string=? a "--port") (pair? rest))
-          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--max-seconds") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? (or (string->number (car rest)) 0) p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? (or (string->number (car rest)) 0) p-help?))
          ((and (string=? a "--qwen-gguf") (pair? rest))
-          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--qwen-kidx") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--gemma-gguf") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--gemma-kidx") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--pack-path") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          ((and (string=? a "--manifest-path") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
          (else
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-self-check? p-max-sec p-help?)))))))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?)))))))
 
 (def (%http-extract-body raw)
   (let ((p (http-str-find-sub raw "\r\n\r\n" 0)))
@@ -168,8 +173,10 @@
                  " | pack_gen=" (cdr (assoc 'pack-generation ck))))))
 
 (def (%graceful-shutdown! gw cfg)
-  (let* ((ps (stop-periodic-checkpoint-scheduler! gw))
-         (dr (gateway-lifecycle-begin-drain-and-wait! gw)))
+  (let* ((lc (.@ gw lifecycle))
+         (_  (gateway-lifecycle-begin-drain! lc))
+         (ps (stop-periodic-checkpoint-scheduler! gw))
+         (dr (gateway-lifecycle-wait-drain! lc)))
     (displayln "IDWR-MESH-GRACEFUL-DRAIN | drained=" (cdr (assoc 'drained dr))
                " | inflight_rem=" (cdr (assoc 'inflight-remaining dr))
                " | drain_503=" (cdr (assoc 'drain-503-rejects dr))
@@ -191,15 +198,19 @@
         (displayln "  --pack-path PATH             EMMU Tier-3 PackStore path")
         (displayln "  --manifest-path PATH         Durable sealed manifest JSON path (default <pack-path>.manifest.json)")
         (displayln "  --auto-rehydrate             Reopen existing PackStore & verify/rehydrate sealed manifest on startup")
-        (displayln "  --checkpoint-on-exit         Park all hot clusters & atomically seal/rotate manifest on clean exit")
-        (displayln "  --checkpoint-interval-sec N  Periodic background checkpoint interval in seconds (0 = disabled)"))
+        (displayln "  --checkpoint-on-exit                 Park all hot clusters & atomically seal/rotate manifest on clean exit")
+        (displayln "  --checkpoint-interval-sec N          Periodic background checkpoint interval in seconds (0 = disabled)")
+        (displayln "  --auto-compact-retracted-threshold N Auto-compact PackStore once retracted tombstones >= N (0 = disabled)"))
       (let* ((auto-reh? (.@ cfg auto-rehydrate?))
+             (ac-thresh (.@ cfg auto-compact-retracted-threshold))
+             (_         (cloud-daemon-install-signal-handlers!))
              (gw (open-mesh-gateway!
                    (.@ cfg qwen-gguf) (.@ cfg qwen-kidx)
                    (.@ cfg gemma-gguf) (.@ cfg gemma-kidx)
                    port: (.@ cfg port) wave: 32 k-max: 4
                    pack-path: (.@ cfg pack-path)
                    fresh-pack?: (not auto-reh?))))
+        (set-box! (.@ (.@ gw lifecycle) auto-compact-thresh-box) ac-thresh)
         (when auto-reh?
           (let* ((ar (packstore-auto-rehydrate-startup! gw manifest-path: (.@ cfg manifest-path)))
                  (fb (let ((p (assoc 'fallback-used ar))) (if p (cdr p) 0)))
@@ -212,11 +223,15 @@
         (when (> (.@ cfg checkpoint-interval-sec) 0)
           (start-periodic-checkpoint-scheduler!
             gw (.@ cfg checkpoint-interval-sec)
-            manifest-path: (.@ cfg manifest-path)))
+            manifest-path: (.@ cfg manifest-path)
+            on-tick-fn: (if (> ac-thresh 0)
+                          (lambda (g) (cloud-daemon-maybe-auto-compact! g ac-thresh))
+                          #f)))
         (start-mesh-gateway-http! gw)
         (thread-sleep! 0.1)
         (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
                    " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
+        (force-output)
         (cond
          ((.@ cfg self-check?)
           (let ((sc (run-idwr-mesh-serve-self-check! gw)))
@@ -229,11 +244,15 @@
                          " | t200=" (cdr (assoc 'telemetry-200 sc)))
               (unless ok (exit 1)))))
          ((> (.@ cfg max-seconds) 0)
-          (thread-sleep! (.@ cfg max-seconds))
-          (%graceful-shutdown! gw cfg)
-          (displayln "IDWR-MESH-SERVE-STOPPED | max_seconds=" (.@ cfg max-seconds)))
+          (let ((sig (cloud-daemon-wait-until-signal! gw max-seconds: (.@ cfg max-seconds))))
+            (when (> sig 0)
+              (displayln "IDWR-MESH-SIGNAL-SHUTDOWN | signal=" sig))
+            (%graceful-shutdown! gw cfg)
+            (displayln "IDWR-MESH-SERVE-STOPPED | max_seconds=" (.@ cfg max-seconds)
+                       " | signal=" sig)))
          (else
-          (let lp ()
-            (thread-sleep! 1.0)
-            (when (unbox (.@ gw running-box)) (lp)))
-          (%graceful-shutdown! gw cfg)))))))
+          (let ((sig (cloud-daemon-wait-until-signal! gw max-seconds: 0)))
+            (when (> sig 0)
+              (displayln "IDWR-MESH-SIGNAL-SHUTDOWN | signal=" sig))
+            (%graceful-shutdown! gw cfg)
+            (displayln "IDWR-MESH-SERVE-STOPPED | signal=" sig))))))))

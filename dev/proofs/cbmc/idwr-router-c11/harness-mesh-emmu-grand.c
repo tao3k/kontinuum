@@ -291,5 +291,32 @@ int main(void) {
         assert(kont_idwr_packstore_daemon_lifecycle_admitted(1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u, 2u, 0u, 0u, 2u, 1u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_daemon_lifecycle_admitted(1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 8u, 2u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 88. REQ-IDWR-88: Cloud-Native Production Daemon Readiness — OS SIGTERM/SIGINT Graceful Shutdown, Separated /healthz vs /readyz Probes & Auto-Compaction Threshold (`251/251` Mutants!) */
+    {
+        uint32_t c_nc = nondet_u32(), c_pd = nondet_u32(), c_si = nondet_u32(), c_sc = nondet_u32();
+        uint32_t c_hz = nondet_u32(), c_rn = nondet_u32(), c_rd = nondet_u32(), c_cr = nondet_u32();
+        uint32_t c_dl = nondet_u32();
+        uint32_t c_ac = nondet_u32(), c_ra = nondet_u32(), c_ga = nondet_u32(), c_id = nondet_u32();
+        uint32_t c_ir = nondet_u32(), c_ec = nondet_u32(), c_rh = nondet_u32(), c_rc = nondet_u32();
+        uint32_t c_rs = nondet_u32(), c_dk = nondet_u32(), c_nj = nondet_u32(), c_cl = nondet_u32();
+        uint32_t c_md = nondet_u32(), c_rl = nondet_u32(), c_ax = nondet_u32(), c_pp = nondet_u32();
+        uint32_t c_pm = nondet_u32(), c_hr = nondet_u32(), c_nf = nondet_u32();
+        if (kont_idwr_packstore_cloud_daemon_admitted(
+                c_nc, c_pd, c_si, c_sc, c_hz, c_rn, c_rd, c_cr, c_dl,
+                c_ac, c_ra, c_ga, c_id, c_ir, c_ec, c_rh, c_rc, c_rs, c_dk, c_nj, c_cl,
+                c_md, c_rl, c_ax, c_pp, c_pm, c_hr, c_nf)) {
+            assert(c_nc == 1u && c_pd == 1u && c_si == 1u && c_sc == 1u &&
+                   c_hz == 1u && c_rn == 1u && c_rd == 1u && c_cr == 0u && c_dl == 0u);
+            assert(c_ac >= 1u && c_ra == 0u && c_ga == 1u && c_id >= 1u && c_ir == 0u &&
+                   c_ec == 1u && c_rh >= 4u && c_rc >= 2u && c_rs == 0u &&
+                   c_dk == 0u && c_nj == 1u && c_cl == 1u);
+            assert(c_md >= 2u && c_rl == 0u && c_ax == 0u && c_pp >= 1u && c_pp <= 512u &&
+                   c_pm >= 1u && c_pm <= 512u && c_hr >= 4096u && c_nf == 0u);
+        }
+        assert(kont_idwr_packstore_cloud_daemon_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 1u, 1u, 0u, 1u, 6u, 2u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_cloud_daemon_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 0u, 1u, 1u, 0u, 1u, 6u, 2u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_cloud_daemon_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 0u, 0u, 2u, 0u, 2u, 1u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_cloud_daemon_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 1u, 1u, 0u, 1u, 6u, 2u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

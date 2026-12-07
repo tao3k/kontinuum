@@ -65,7 +65,9 @@
       periodic-thread-box:  (box #f)
       periodic-ckpts-box:   (box 0)
       periodic-rots-box:    (box 0)
-      periodic-errors-box:  (box 0)))
+      periodic-errors-box:  (box 0)
+      auto-compact-thresh-box: (box 0)
+      auto-compactions-box: (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -131,7 +133,9 @@
           (thread-sleep! (min 0.05 (max 0.005 rem)))
           (lp))))))
 
-(def (start-periodic-checkpoint-scheduler! gw interval-sec manifest-path: (p-mpath #f))
+(def (start-periodic-checkpoint-scheduler! gw interval-sec
+                                           manifest-path: (p-mpath #f)
+                                           on-tick-fn: (p-on-tick #f))
   (let ((lc (.@ gw lifecycle)))
     (when (and (number? interval-sec) (> interval-sec 0)
                (not (unbox (.@ lc periodic-running-box))))
@@ -152,6 +156,7 @@
                                      (ck  (dynamic-wind
                                             (lambda () (mutex-lock! mtx))
                                             (lambda ()
+                                              (when p-on-tick (p-on-tick gw))
                                               (packstore-checkpoint-paged-bank! gw manifest-path: p-mpath))
                                             (lambda () (mutex-unlock! mtx)))))
                                 (when (cdr (assoc 'ok ck))
@@ -186,7 +191,9 @@
     (drain-503-rejects     . ,(unbox (.@ lc drain-503-box)))
     (periodic-checkpoints  . ,(unbox (.@ lc periodic-ckpts-box)))
     (periodic-ab-rotations . ,(unbox (.@ lc periodic-rots-box)))
-    (periodic-errors       . ,(unbox (.@ lc periodic-errors-box)))))
+    (periodic-errors       . ,(unbox (.@ lc periodic-errors-box)))
+    (auto-compact-thresh   . ,(unbox (.@ lc auto-compact-thresh-box)))
+    (auto-compactions      . ,(unbox (.@ lc auto-compactions-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks
