@@ -34,5 +34,6 @@
         "spectral-cluster-router"
         "paged-multiturn-bank"
         "multitenant-paged-stress"
+        "online-compaction-stress"
         "mesh-gateway"
         "idwr-mesh-serve")))

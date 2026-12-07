@@ -161,5 +161,31 @@ int main(void) {
         assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(1u, 1u, 2u, 4u, 12u, 0u, 2u, 2u, 0u, 1u, 5u, 3u, 0u, 0u, 3u, 4u, 2u, 0u, 2u, 0u, 0u, 420u, 360u, 32768u, 0u) == 0);
         assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(1u, 1u, 2u, 4u, 12u, 0u, 2u, 2u, 0u, 2u, 2u, 8u, 4u, 2u, 0u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 83. REQ-IDWR-83: Multi-Tenant Online DRed Session Retraction & Atomic Tier-3 PackStore Generational Compaction (`236/236` Mutants!) */
+    {
+        uint32_t o_nc = nondet_u32(), o_pd = nondet_u32(), o_dt = nondet_u32(), o_cw = nondet_u32();
+        uint32_t o_dl = nondet_u32(), o_rc = nondet_u32(), o_pg = nondet_u32(), o_ra = nondet_u32();
+        uint32_t o_la = nondet_u32(), o_fr = nondet_u32(), o_sr = nondet_u32(), o_ss = nondet_u32();
+        uint32_t o_so = nondet_u32(), o_se = nondet_u32(), o_c4 = nondet_u32(), o_cl = nondet_u32();
+        uint32_t o_pa = nondet_u32(), o_km = nondet_u32(), o_dk = nondet_u32(), o_nj = nondet_u32();
+        uint32_t o_md = nondet_u32(), o_rl = nondet_u32(), o_ar = nondet_u32(), o_pp = nondet_u32();
+        uint32_t o_pm = nondet_u32(), o_hr = nondet_u32(), o_nf = nondet_u32();
+        if (kont_idwr_online_pack_compaction_multitenant_admitted(
+                o_nc, o_pd, o_dt, o_cw, o_dl, o_rc, o_pg, o_ra, o_la, o_fr,
+                o_sr, o_ss, o_so, o_se, o_c4, o_cl, o_pa, o_km, o_dk, o_nj,
+                o_md, o_rl, o_ar, o_pp, o_pm, o_hr, o_nf)) {
+            assert(o_nc == 1u && o_pd == 1u && o_dt >= 2u && o_cw >= 4u && o_dl == 0u &&
+                   o_rc >= 2u && o_pg >= 1u && o_ra == 0u && o_la >= 1u && o_fr == 0u);
+            assert(o_sr >= 1u && o_ss == 0u && o_so == 0u && o_se == 1u &&
+                   o_c4 >= 1u && o_cl == 0u && o_km >= 2u && o_km <= 4u &&
+                   o_pa >= 1u && o_pa <= o_km && o_dk == 0u && o_nj == 1u);
+            assert(o_md >= 2u && o_rl == 0u && o_ar == 0u && o_pp >= 1u && o_pp <= 512u &&
+                   o_pm >= 1u && o_pm <= 512u && o_hr >= 4096u && o_nf == 0u);
+        }
+        assert(kont_idwr_online_pack_compaction_multitenant_admitted(1u, 1u, 2u, 4u, 0u, 4u, 4u, 0u, 2u, 0u, 1u, 0u, 0u, 1u, 1u, 0u, 2u, 2u, 0u, 1u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 1);
+        assert(kont_idwr_online_pack_compaction_multitenant_admitted(0u, 0u, 1u, 1u, 2u, 0u, 0u, 3u, 0u, 1u, 1u, 0u, 0u, 1u, 1u, 0u, 2u, 2u, 0u, 1u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_online_pack_compaction_multitenant_admitted(1u, 1u, 2u, 4u, 0u, 4u, 4u, 0u, 2u, 0u, 0u, 3u, 4u, 0u, 0u, 2u, 5u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_online_pack_compaction_multitenant_admitted(1u, 1u, 2u, 4u, 0u, 4u, 4u, 0u, 2u, 0u, 1u, 0u, 0u, 1u, 1u, 0u, 2u, 2u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

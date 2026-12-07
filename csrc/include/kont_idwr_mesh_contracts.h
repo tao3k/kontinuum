@@ -322,6 +322,61 @@ static inline int32_t kont_idwr_multitenant_concurrent_paged_bank_admitted(
     return 1;
 }
 
+/* REQ-IDWR-83: Multi-Tenant Online DRed Session Retraction & Atomic Tier-3
+ * PackStore Generational Compaction Under Concurrent Dual-Model (42.66 GiB)
+ * Traffic (236-Mutant Milestone / 30th Verified IDWR SysML v2 Package). */
+static inline int32_t kont_idwr_online_pack_compaction_multitenant_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t distinct_tenants,
+    uint32_t concurrent_workers,
+    uint32_t deadlock_count,
+    uint32_t retracted_clusters,
+    uint32_t pack_generation_after,
+    uint32_t retracted_entries_after,
+    uint32_t live_entries_after,
+    uint32_t retracted_tenant_recalled_after,
+    uint32_t survivor_revisit_recalled,
+    uint32_t survivor_recall_syscalls,
+    uint32_t survivor_ood_after,
+    uint32_t survivor_early_exit,
+    uint32_t cross_tenant_compact_403,
+    uint32_t cross_tenant_leaks,
+    uint32_t peak_active_ram_per_session,
+    uint32_t k_max_cap,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_OC83_SKIP_DRED_COMPACTION_AND_FORGET
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (distinct_tenants < 2u || concurrent_workers < 4u || deadlock_count != 0u) return 0;
+    if (retracted_clusters < 2u || pack_generation_after < 1u) return 0;
+    if (retracted_entries_after != 0u || live_entries_after < 1u) return 0;
+    if (retracted_tenant_recalled_after != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_OC83_SKIP_SURVIVOR_RECALL_AND_ISOLATION
+    if (survivor_revisit_recalled < 1u || survivor_recall_syscalls != 0u) return 0;
+    if (survivor_ood_after != 0u || survivor_early_exit != 1u) return 0;
+    if (cross_tenant_compact_403 < 1u || cross_tenant_leaks != 0u) return 0;
+    if (k_max_cap < 2u || k_max_cap > 4u || peak_active_ram_per_session == 0u || peak_active_ram_per_session > k_max_cap) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_OC83_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -648,7 +648,7 @@
                               (universal-basis-try-http-route! gw rl body sid dom)
                               (cross-model-transfer-try-http-route! gw rl body sid dom)
                               (spectral-cluster-try-http-route! gw rl body sid dom)
-                              (paged-multiturn-try-http-route! gw rl))))
+                              (paged-multiturn-try-http-route! gw rl body))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"

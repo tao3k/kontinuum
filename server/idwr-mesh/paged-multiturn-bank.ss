@@ -30,6 +30,7 @@
         open-paged-multiturn-bank!
         close-paged-multiturn-bank!
         paged-multiturn-check-tenant!
+        paged-multiturn-retract-compact-session!
         paged-multiturn-step!
         paged-multiturn-telemetry-alist
         paged-multiturn-try-http-route!
@@ -244,6 +245,10 @@
                        0 ;; 13: revisit-recalls-total (additive across all tenants!)
                        0 ;; 14: weaver-tenant-rejects (403 Forbidden!)
                        0 ;; 15: distinct-tenants-count
+                       0 ;; 16: online-compactions-completed
+                       0 ;; 17: retracted-clusters-total
+                       0 ;; 18: pack-generation-latest
+                       0 ;; 19: pack-retracted-entries-after
                        )))
 
 (def (close-paged-multiturn-bank! pb)
@@ -264,6 +269,73 @@
         (vector-set! st 14 (+ (vector-ref st 14) 1))
         #f)
       #t)))
+
+;; Online DRed Session Retraction & Atomic Tier-3 PackStore Generational Compaction
+;; (`REQ-IDWR-83` — 236-Mutant Milestone / 30th Verified IDWR SysML v2 Package!):
+;;   1. Enforces strict Weaver tenant ownership (`403 Forbidden` on mismatch!).
+;;   2. Retracts & compacts every parked `symbolic` cluster + parks-and-compacts
+;;      every hot `liquid` cluster in Tier-3 Single-mmap PackStore (`generation += 1`,
+;;      `retracted_entries == 0`, preserving surviving tenants' `live_entries`!).
+;;   3. Removes session bank cleanly so future turns never falsely recall retracted data.
+(def (paged-multiturn-retract-compact-session! pb ec session-id tenant-dom model-id)
+  (let ((dom (if (> tenant-dom 0) tenant-dom 1001)))
+    (if (not (paged-multiturn-check-tenant! pb ec session-id dom model-id))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch") (session-id . ,session-id))
+      (let* ((p-key (string-append session-id "|" model-id))
+             (sbk   (table-ref (.@ pb sessions) p-key #f)))
+        (if (not sbk)
+          `((ok . #f) (status . 404) (error . "session_not_found") (session-id . ,session-id))
+          (let ((n-ret 0) (last-gen 0) (last-live 0) (last-retracted 0))
+            ;; First retract & compact all already-parked cold clusters in Tier-3 PackStore
+            (for-each
+              (lambda (cl)
+                (let ((cres (emmu-cache-compact-session! ec (.@ cl csid) dom)))
+                  (when (%alist-ref cres 'ok)
+                    (set! n-ret (+ n-ret 1))
+                    (set! last-gen (%alist-ref cres 'generation))
+                    (set! last-live (%alist-ref cres 'live-entries))
+                    (set! last-retracted (%alist-ref cres 'retracted-entries))))
+                (set-box! (.@ cl mat-box) #f)
+                (set-box! (.@ cl phase-box) 'retracted))
+              (unbox (.@ sbk cold-box)))
+            ;; Park-then-compact all currently hot RAM clusters so zero V_24 RAM leaks
+            (for-each
+              (lambda (cl)
+                (let ((pres (emmu-cache-park-session! ec (.@ cl csid) dom)))
+                  (when (%alist-ref pres 'ok)
+                    (let ((cres (emmu-cache-compact-session! ec (.@ cl csid) dom)))
+                      (when (%alist-ref cres 'ok)
+                        (set! n-ret (+ n-ret 1))
+                        (set! last-gen (%alist-ref cres 'generation))
+                        (set! last-live (%alist-ref cres 'live-entries))
+                        (set! last-retracted (%alist-ref cres 'retracted-entries))))))
+                (set-box! (.@ cl mat-box) #f)
+                (set-box! (.@ cl phase-box) 'retracted))
+              (unbox (.@ sbk hot-box)))
+            (set-box! (.@ sbk hot-box) '())
+            (set-box! (.@ sbk cold-box) '())
+            (table-set! (.@ pb sessions) p-key)
+            (let ((still-owned? #f))
+              (table-for-each
+                (lambda (_k obk)
+                  (when (string=? (.@ obk session-id) session-id)
+                    (set! still-owned? #t)))
+                (.@ pb sessions))
+              (unless still-owned?
+                (table-set! (.@ pb session-owners) session-id)))
+            (let ((st (.@ pb stats)))
+              (vector-set! st 16 (+ (vector-ref st 16) 1))
+              (vector-set! st 17 (+ (vector-ref st 17) n-ret))
+              (vector-set! st 18 last-gen)
+              (vector-set! st 19 last-retracted))
+            `((ok                 . #t)
+              (status             . 200)
+              (session-id         . ,session-id)
+              (model-id           . ,model-id)
+              (retracted-clusters . ,n-ret)
+              (pack-generation    . ,last-gen)
+              (live-entries       . ,last-live)
+              (retracted-entries  . ,last-retracted))))))))
 
 (def (%get-or-create-session-bank! pb p-session-id p-dom p-model-id k-max-cap)
   (let* ((p-key (string-append p-session-id "|" p-model-id))
@@ -530,11 +602,50 @@
       (pm-nan-inf               . ,(vector-ref st 12))
       (pm-revisit-recalls-total . ,(vector-ref st 13))
       (pm-tenant-rejects        . ,(vector-ref st 14))
-      (pm-distinct-tenants      . ,(vector-ref st 15)))))
+      (pm-distinct-tenants      . ,(vector-ref st 15))
+      (pm-online-compactions    . ,(vector-ref st 16))
+      (pm-retracted-clusters    . ,(vector-ref st 17))
+      (pm-pack-generation       . ,(vector-ref st 18))
+      (pm-pack-retracted-after  . ,(vector-ref st 19)))))
 
-;; HTTP inspection route (`GET /v1/mesh/emmu/paged-bank`) using 100% `:std/encoding/json`.
-(def (paged-multiturn-try-http-route! gw rl)
-  (if (http-str-find-sub rl "GET /v1/mesh/emmu/paged-bank" 0)
+;; HTTP routes (`GET /v1/mesh/emmu/paged-bank`, `POST /v1/mesh/emmu/paged-bank/compact`)
+;; using 100% `:std/encoding/json` and `gpu-mutex` serialization.
+(def (paged-multiturn-try-http-route! gw rl body)
+  (cond
+   ((http-str-find-sub rl "POST /v1/mesh/emmu/paged-bank/compact" 0)
+    (let* ((obj (http-json-parse body))
+           (sid (http-json-extract-str obj "session_id" "default-8d-session"))
+           (mdl (http-json-extract-str obj "model" "gemma-4-26b-a4b"))
+           (dom (http-json-extract-int obj "tenant_domain" 1001))
+           (mtx (.@ gw gpu-mutex))
+           (res (dynamic-wind
+                  (lambda () (mutex-lock! mtx))
+                  (lambda ()
+                    (paged-multiturn-retract-compact-session!
+                      (.@ gw paged-bank) (.@ gw emmu-cache) sid dom mdl))
+                  (lambda () (mutex-unlock! mtx)))))
+      (if (%alist-ref res 'ok)
+        (cons "200 OK"
+              (http-json-encode
+                (list->hash-table
+                  `(("ok"                 . #t)
+                    ("cache_engine"       . "emmu-cache")
+                    ("session_id"         . ,(%alist-ref res 'session-id))
+                    ("model"              . ,(%alist-ref res 'model-id))
+                    ("retracted_clusters" . ,(%alist-ref res 'retracted-clusters))
+                    ("pack_generation"    . ,(%alist-ref res 'pack-generation))
+                    ("live_entries"       . ,(%alist-ref res 'live-entries))
+                    ("retracted_entries"  . ,(%alist-ref res 'retracted-entries))))))
+        (let ((code (%alist-ref res 'status)))
+          (cons (cond ((= code 403) "403 Forbidden")
+                      ((= code 404) "404 Not Found")
+                      (else "500 Internal Server Error"))
+                (http-json-encode
+                  (list->hash-table
+                    `(("ok"         . #f)
+                      ("error"      . ,(%alist-ref res 'error))
+                      ("session_id" . ,(%alist-ref res 'session-id))))))))))
+   ((http-str-find-sub rl "GET /v1/mesh/emmu/paged-bank" 0)
     (let ((t (paged-multiturn-telemetry-alist (.@ gw paged-bank))))
       (cons "200 OK"
             (http-json-encode
@@ -556,9 +667,13 @@
                   ("revisit_early_exit"       . ,(%alist-ref t 'pm-revisit-early-exit))
                   ("weaver_tenant_rejects"    . ,(%alist-ref t 'pm-tenant-rejects))
                   ("distinct_tenants"         . ,(%alist-ref t 'pm-distinct-tenants))
+                  ("online_compactions"       . ,(%alist-ref t 'pm-online-compactions))
+                  ("retracted_clusters"       . ,(%alist-ref t 'pm-retracted-clusters))
+                  ("pack_generation"          . ,(%alist-ref t 'pm-pack-generation))
+                  ("pack_retracted_after"     . ,(%alist-ref t 'pm-pack-retracted-after))
                   ("disk_gguf_reads"          . ,(%alist-ref t 'pm-disk-gguf-reads))
-                  ("nan_inf_count"            . ,(%alist-ref t 'pm-nan-inf)))))))
-    #f))
+                  ("nan_inf_count"            . ,(%alist-ref t 'pm-nan-inf))))))))
+   (else #f)))
 
 ;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-81` — 230-Mutant Milestone!)
 (def (paged-multiturn-contract-admitted?

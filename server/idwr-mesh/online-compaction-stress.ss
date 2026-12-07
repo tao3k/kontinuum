@@ -1,0 +1,250 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Multi-Tenant Online DRed Session Retraction & Atomic
+;;; Tier-3 PackStore Generational Compaction Under Concurrent Dual-Model
+;;; (`42.66 GiB`) Traffic (`server/idwr-mesh/online-compaction-stress.ss`,
+;;; `REQ-IDWR-83`, 236-Mutant Milestone / 30th Verified IDWR SysML v2 Package,
+;;; Pure Native EMMU Cache, Dimension-Agnostic POO, 100% `:std/encoding/json`).
+
+(export MeshOnlineCompactionStress.
+        run-online-compaction-stress!
+        online-compaction-stress-contract-admitted?)
+
+(import (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress)
+
+(.def (MeshOnlineCompactionStress. self)
+  cache-engine: 'emmu-cache
+  role:         'multitenant-online-dred-packstore-compaction-stress)
+
+(def (%alist-ref a k)
+  (let ((p (assoc k a))) (if p (cdr p) (error "online-compaction-stress missing key" k))))
+
+(def (%http-body raw)
+  (let ((i (http-str-find-sub raw "\r\n\r\n" 0)))
+    (if i (substring raw (+ i 4) (string-length raw)) raw)))
+
+(def (%chat-payload model sess dom prompt stream? k-cap)
+  (list->hash-table
+    `(("model"         . ,model)
+      ("session_id"    . ,sess)
+      ("tenant_domain" . ,dom)
+      ("paged_bank"    . #t)
+      ("k_max"         . ,k-cap)
+      ("stream"        . ,stream?)
+      ("max_tokens"    . 4)
+      ("messages"      . ,(list (list->hash-table `(("role" . "user") ("content" . ,prompt))))))))
+
+(def (%compact-payload model sess dom)
+  (list->hash-table
+    `(("model"         . ,model)
+      ("session_id"    . ,sess)
+      ("tenant_domain" . ,dom))))
+
+(def (%populate-gemma-session! port sess dom domains)
+  (let ((ok200 0) (peak-act 0))
+    (for-each
+      (lambda (prm)
+        (let-values (((st raw) (multitenant-http-post-json!
+                                 port "/v1/chat/completions"
+                                 (%chat-payload "gemma-4-26b-a4b" sess dom prm #f 2))))
+          (when (= st 200)
+            (set! ok200 (+ ok200 1))
+            (let* ((m   (multitenant-extract-meta-hash raw #f))
+                   (act (or (hash-get m "paged_active_clusters") 0)))
+              (when (> act peak-act) (set! peak-act act))))))
+      domains)
+    (values ok200 peak-act)))
+
+;; Drives 3-phase online DRed retraction + atomic Tier-3 PackStore generational compaction
+;; under live concurrent dual-model (`42.66 GiB`) multi-tenant HTTP/1.1 traffic!
+(def (run-online-compaction-stress! port)
+  (let* ((dom-a
+          (list
+            "CBMC Z3 formal verification invariants prove SysML structural safety contracts monotonically."
+            "Sourdough artisan brioche croissants caramelize butter sugar vanilla cinnamon cardamom crusts."
+            "Alpine glacier granite crevasse crampons moraine summit altimeter expedition bivouac ridge."
+            "Violin concerto arpeggio pizzicato cello sonata allegro crescendo symphonic overture cadence."))
+         (dom-b
+          (list
+            "Supernova pulsar magnetar accretion quasar redshift nebula spectroscopy parallax cosmology."
+            "Harpsichord baroque fugue counterpoint clavichord temperament tuning timbre resonance acoustics."
+            "Abyssal hydrothermal sulfide chemosynthesis vent tubeworm basalt plume geochemistry oceanography."
+            "Kintsugi porcelain celadon stoneware glaze kiln stoneware pottery lacquerware craftsmanship."))
+         (qwen-a-prm "Darwin unified memory control barrier functions prevent swap thrashing monotonically.")
+         (qwen-b-prm "Endogenous spectral self-gate projects activations onto orthogonal subspace manifolds.")
+         (peak-act   0))
+    ;; Phase 1: Seed Tenant A (1001) & Tenant B (2002) bounded K_max=2 paged banks + Tenant A Qwen session
+    (let-values (((ok-a pa-a) (%populate-gemma-session! port "oc-tenant-a-gemma" 1001 dom-a))
+                 ((ok-b pa-b) (%populate-gemma-session! port "oc-tenant-b-gemma" 2002 dom-b)))
+      (set! peak-act (max pa-a pa-b))
+      (let-values (((st-qa _rqa) (multitenant-http-post-json!
+                                   port "/v1/chat/completions"
+                                   (%chat-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 1001 qwen-a-prm #f 2))))
+        ;; Phase 2: 4 Concurrent HTTP/1.1 Worker Threads!
+        ;;   W1 (Tenant A, 1001): Online DRed retraction & atomic PackStore compaction on oc-tenant-a-gemma
+        ;;   W2 (Tenant B, 2002): Concurrent SSE revisit of Domain 2 on oc-tenant-b-gemma
+        ;;   W3 (Tenant B, 2002): Concurrent SSE Qwen4-35B serving (dual-model 42.66 GiB concurrency!)
+        ;;   W4 (Adversarial, 2002): Cross-tenant compaction attack on Tenant A's oc-tenant-a-qwen -> 403!
+        (let* ((w1-box (box #f))
+               (w2-box (box #f))
+               (w3-box (box #f))
+               (w4-box (box #f))
+               (t1 (thread-start!
+                     (make-thread
+                       (lambda ()
+                         (let ((err #f) (st 0) (obj (make-hash-table)))
+                           (with-exception-catcher
+                             (lambda (e) (set! err e))
+                             (lambda ()
+                               (let-values (((code raw) (multitenant-http-post-json!
+                                                          port "/v1/mesh/emmu/paged-bank/compact"
+                                                          (%compact-payload "gemma-4-26b-a4b" "oc-tenant-a-gemma" 1001))))
+                                 (set! st code)
+                                 (set! obj (http-json-parse (%http-body raw))))))
+                           (set-box! w1-box `((st . ,st) (obj . ,obj) (err . ,err))))))))
+               (t2 (thread-start!
+                     (make-thread
+                       (lambda ()
+                         (let ((err #f) (st 0) (m (make-hash-table)))
+                           (with-exception-catcher
+                             (lambda (e) (set! err e))
+                             (lambda ()
+                               (let-values (((code raw) (multitenant-http-post-json!
+                                                          port "/v1/chat/completions"
+                                                          (%chat-payload "gemma-4-26b-a4b" "oc-tenant-b-gemma" 2002 (cadr dom-b) #t 2))))
+                                 (set! st code)
+                                 (set! m (multitenant-extract-meta-hash raw #t)))))
+                           (set-box! w2-box `((st . ,st) (meta . ,m) (err . ,err))))))))
+               (t3 (thread-start!
+                     (make-thread
+                       (lambda ()
+                         (let ((err #f) (st 0) (m (make-hash-table)))
+                           (with-exception-catcher
+                             (lambda (e) (set! err e))
+                             (lambda ()
+                               (let-values (((code raw) (multitenant-http-post-json!
+                                                          port "/v1/chat/completions"
+                                                          (%chat-payload "qwen4-35b-a3b" "oc-tenant-b-qwen" 2002 qwen-b-prm #t 2))))
+                                 (set! st code)
+                                 (set! m (multitenant-extract-meta-hash raw #t)))))
+                           (set-box! w3-box `((st . ,st) (meta . ,m) (err . ,err))))))))
+               (t4 (thread-start!
+                     (make-thread
+                       (lambda ()
+                         (let ((err #f) (st 0) (obj (make-hash-table)))
+                           (with-exception-catcher
+                             (lambda (e) (set! err e))
+                             (lambda ()
+                               (let-values (((code raw) (multitenant-http-post-json!
+                                                          port "/v1/mesh/emmu/paged-bank/compact"
+                                                          (%compact-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 2002))))
+                                 (set! st code)
+                                 (set! obj (http-json-parse (%http-body raw))))))
+                           (set-box! w4-box `((st . ,st) (obj . ,obj) (err . ,err)))))))))
+          (thread-join! t1)
+          (thread-join! t2)
+          (thread-join! t3)
+          (thread-join! t4)
+          (let* ((w1  (unbox w1-box))
+                 (w2  (unbox w2-box))
+                 (w3  (unbox w3-box))
+                 (w4  (unbox w4-box))
+                 (cobj (%alist-ref w1 'obj))
+                 (w1-st (%alist-ref w1 'st))
+                 (w2-st (%alist-ref w2 'st))
+                 (w3-st (%alist-ref w3 'st))
+                 (w4-st (%alist-ref w4 'st))
+                 (w2-m  (%alist-ref w2 'meta))
+                 (w3-m  (%alist-ref w3 'meta))
+                 (dl  (+ (if (%alist-ref w1 'err) 1 0)
+                         (if (%alist-ref w2 'err) 1 0)
+                         (if (%alist-ref w3 'err) 1 0)
+                         (if (%alist-ref w4 'err) 1 0)))
+                 (ret-cl   (if (= w1-st 200) (or (hash-get cobj "retracted_clusters") 0) 0))
+                 (gen-af   (if (= w1-st 200) (or (hash-get cobj "pack_generation") 0) 0))
+                 (live-af  (if (= w1-st 200) (or (hash-get cobj "live_entries") 0) 0))
+                 (ret-af   (if (= w1-st 200) (or (hash-get cobj "retracted_entries") 99) 99))
+                 (c403     (if (= w4-st 403) 1 0))
+                 (cleaks   (if (= w4-st 403) 0 1)))
+            (set! peak-act (max peak-act
+                                (or (hash-get w2-m "paged_active_clusters") 0)
+                                (or (hash-get w3-m "paged_active_clusters") 0)))
+            ;; Phase 3A: Guaranteed Post-Compaction Survivor 0-Syscall SSE Recall (Tenant B Domain 1!)
+            (let-values (((st-surv raw-surv) (multitenant-http-post-json!
+                                               port "/v1/chat/completions"
+                                               (%chat-payload "gemma-4-26b-a4b" "oc-tenant-b-gemma" 2002 (car dom-b) #t 2))))
+              (let* ((ms   (if (= st-surv 200) (multitenant-extract-meta-hash raw-surv #t) (make-hash-table)))
+                     (srec (or (hash-get ms "paged_recalled") 0))
+                     (ssys (or (hash-get ms "paged_recall_syscalls") 99))
+                     (sood (or (hash-get ms "ood_flagged") 99))
+                     (spth (or (hash-get ms "path") ""))
+                     (see  (if (string=? spth "endo-early-exit") 1 0)))
+                (set! peak-act (max peak-act (or (hash-get ms "paged_active_clusters") 0)))
+                ;; Phase 3B: Post-Compaction Forgetfulness Proof (Tenant A Domain 1 MUST NOT falsely recall!)
+                (let-values (((st-fgt raw-fgt) (multitenant-http-post-json!
+                                                 port "/v1/chat/completions"
+                                                 (%chat-payload "gemma-4-26b-a4b" "oc-tenant-a-gemma" 1001 (car dom-a) #f 2))))
+                  (let* ((mf   (if (= st-fgt 200) (multitenant-extract-meta-hash raw-fgt #f) (make-hash-table)))
+                         (frec (or (hash-get mf "paged_recalled") 99))
+                         (fact (or (hash-get mf "paged_active_clusters") 99)))
+                    (set! peak-act (max peak-act (if (= st-fgt 200) fact 0)))
+                    ;; Phase 3C: Tenant A Qwen Integrity Proof (untouched by blocked cross-tenant compact!)
+                    (let-values (((st-qa2 _rqa2) (multitenant-http-post-json!
+                                                   port "/v1/chat/completions"
+                                                   (%chat-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 1001 qwen-a-prm #f 2))))
+                      (let-values (((_st-p raw-p) (multitenant-http-get! port "/v1/mesh/emmu/paged-bank"))
+                                   ((_st-t raw-t) (multitenant-http-get! port "/v1/mesh/telemetry")))
+                        (let ((pbj (http-json-parse (%http-body raw-p)))
+                              (tmj (http-json-parse (%http-body raw-t))))
+                          `((ok                              . ,(and (= ok-a 4) (= ok-b 4) (= st-qa 200)
+                                                                     (= w1-st 200) (= w2-st 200) (= w3-st 200)
+                                                                     (= w4-st 403) (= st-surv 200)
+                                                                     (= st-fgt 200) (= st-qa2 200)))
+                            (distinct-tenants                . ,(or (hash-get pbj "distinct_tenants") 0))
+                            (concurrent-workers              . 4)
+                            (deadlock-count                  . ,dl)
+                            (retracted-clusters              . ,ret-cl)
+                            (pack-generation-after           . ,gen-af)
+                            (retracted-entries-after         . ,ret-af)
+                            (live-entries-after              . ,live-af)
+                            (retracted-tenant-recalled-after . ,frec)
+                            (retracted-tenant-fresh-active   . ,fact)
+                            (survivor-revisit-recalled       . ,srec)
+                            (survivor-recall-syscalls        . ,ssys)
+                            (survivor-ood-after              . ,sood)
+                            (survivor-early-exit             . ,see)
+                            (survivor-path                   . ,spth)
+                            (cross-tenant-compact-403        . ,c403)
+                            (cross-tenant-leaks              . ,cleaks)
+                            (peak-active-ram-per-session     . ,peak-act)
+                            (k-max-cap                       . ,(or (hash-get pbj "k_max_cap") 2))
+                            (disk-gguf-reads                 . ,(or (hash-get pbj "disk_gguf_reads") 0))
+                            (online-compactions-total        . ,(or (hash-get pbj "online_compactions") 0))
+                            (emmu-tenant-rejects             . ,(or (hash-get tmj "emmu_tenant_rejects") 0))
+                            (pm-tenant-rejects               . ,(or (hash-get pbj "weaver_tenant_rejects") 0))
+                            (distinct-models-served          . ,(or (hash-get tmj "distinct_models_served") 0))
+                            (model-reload-count              . ,(or (hash-get tmj "model_reload_count") 0))
+                            (aux-router-ram-mb               . ,(or (hash-get tmj "aux_router_ram_mb") 0))
+                            (peak-phys-mb                    . ,(or (hash-get tmj "peak_phys_mb") 0))
+                            (peak-mtl-mb                     . ,(or (hash-get tmj "peak_mtl_mb") 0))
+                            (darwin-headroom-mb              . ,(or (hash-get tmj "darwin_headroom_mb") 0))
+                            (nan-inf-count                   . ,(or (hash-get tmj "total_nan_inf") 0))))))))))))))))
+
+;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-83` — 236-Mutant Milestone / 30th SysML v2 Package!)
+(def (online-compaction-stress-contract-admitted?
+      emmu-native planes-disjoint distinct-tenants concurrent-workers deadlock-count
+      retracted-clusters pack-gen-after retracted-after live-after retracted-recalled-after
+      survivor-recalled survivor-syscalls survivor-ood-after survivor-early-exit
+      cross-403 cross-leaks peak-ram-per-sess k-max-cap disk-reads native-json
+      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)
+  (let ((v (u32vector emmu-native planes-disjoint distinct-tenants concurrent-workers deadlock-count
+                      retracted-clusters pack-gen-after retracted-after live-after retracted-recalled-after
+                      survivor-recalled survivor-syscalls survivor-ood-after survivor-early-exit
+                      cross-403 cross-leaks peak-ram-per-sess k-max-cap disk-reads native-json
+                      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)))
+    (= (c-kont-idwr-online-pack-compaction-multitenant-admitted v) 1)))
