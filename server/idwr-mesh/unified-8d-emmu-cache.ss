@@ -1,0 +1,511 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Native EMMU Cache Engine for Production 8D Dual-Model
+;;; (`42.66 GiB`) Serving Gateway (`server/idwr-mesh/unified-8d-emmu-cache.ss`,
+;;; `REQ-IDWR-73`, 206-Mutant Milestone!).
+;;;   Pure Native Kontinuum Epistemic MMU Cache (`emmu_cache_native_only == 1`):
+;;;     - 128B-disjoint Dual-Plane EMMU Arena (Plane A P-core Seqlock Read +
+;;;       Plane B E-core Control, Shadow Pricing, DRed & Thermodynamic Phase)
+;;;     - FIPS 180-4 SHA-256 Split-Merkle `H_spine[32]` session identity
+;;;     - ARM64 NEON 128-bit Ghost-Resonance Scanner over Plane A
+;;;     - SRFI-226 16-byte Virtual Capability O(1) Session Fork (0 GPU ptrs)
+;;;     - Tier-3 Single-mmap Content-Addressed PackStore (Phase-4 Symbolic
+;;;       Escape Park, tenant-scoped blob dedup, 0-syscall deterministic recall,
+;;;       DRed tombstone retraction & crash-atomic generational compaction)
+;;;     - Online Session-Context `V_24` Spectral Basis rebuilt directly from
+;;;       EMMU Cache spectral heads (`0` disk GGUF reads!).
+
+(export Unified8dEmmuCache.
+        open-unified-8d-emmu-cache!
+        close-unified-8d-emmu-cache!
+        emmu-cache-publish-turn!
+        emmu-cache-fork-session!
+        emmu-cache-park-session!
+        emmu-cache-recall-session!
+        emmu-cache-compact-session!
+        emmu-cache-telemetry-alist
+        unified-8d-emmu-cache-contract-admitted?)
+
+(import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
+
+(def EMMU-CACHE-N-HEADS 24)
+(def EMMU-CACHE-SEAM-ELEMS 64)
+(def EMMU-CACHE-TIER-SLOW-FP16 4)
+(def EMMU-CACHE-GHOST-MAX-HAMMING 32)
+(def EMMU-CACHE-SPEC-RANK 24)
+
+(def (%str->u8 s)
+  (let* ((n (string-length s))
+         (v (make-u8vector n 0)))
+    (let lp ((i 0))
+      (when (< i n)
+        (u8vector-set! v i (bitwise-and (char->integer (string-ref s i)) 255))
+        (lp (+ i 1))))
+    v))
+
+(def (%u8->hex v max-bytes)
+  (let* ((hex "0123456789abcdef")
+         (n (min max-bytes (u8vector-length v)))
+         (out (open-output-string)))
+    (let lp ((i 0))
+      (when (< i n)
+        (let ((b (u8vector-ref v i)))
+          (write-char (string-ref hex (arithmetic-shift b -4)) out)
+          (write-char (string-ref hex (bitwise-and b 15)) out))
+        (lp (+ i 1))))
+    (get-output-string out)))
+
+(def (%compute-ghost-sig16 wemb wave hdim)
+  (let ((gh (make-u8vector 16 0))
+        (tcnt (min wave EMMU-CACHE-N-HEADS)))
+    (let lp-byte ((bi 0))
+      (when (< bi 16)
+        (let lp-bit ((k 0) (acc 0))
+          (if (>= k 8)
+            (begin
+              (u8vector-set! gh bi acc)
+              (lp-byte (+ bi 1)))
+            (let* ((bit-idx (+ (* bi 8) k))
+                   (col (modulo (* bit-idx 13) hdim))
+                   (s (let lp-t ((t 0) (sum 0.0))
+                        (if (>= t tcnt)
+                          sum
+                          (lp-t (+ t 1) (+ sum (f32vector-ref wemb (+ (* t hdim) col)))))))
+                   (bval (if (>= s 0.0) (arithmetic-shift 1 k) 0)))
+              (lp-bit (+ k 1) (bitwise-ior acc bval)))))))
+    gh))
+
+(def (%extract-emmu-heads-and-seam wemb wave hdim)
+  (let* ((nh EMMU-CACHE-N-HEADS)
+         (heads (make-f32vector (* nh hdim) 0.0))
+         (seam  (make-f32vector EMMU-CACHE-SEAM-ELEMS 0.0)))
+    (let lp-h ((h 0))
+      (when (< h nh)
+        (let ((src-t (modulo h wave)))
+          (let lp-j ((j 0))
+            (when (< j hdim)
+              (f32vector-set! heads (+ (* h hdim) j)
+                              (f32vector-ref wemb (+ (* src-t hdim) j)))
+              (lp-j (+ j 1)))))
+        (lp-h (+ h 1))))
+    (let lp-s ((i 0))
+      (when (< i EMMU-CACHE-SEAM-ELEMS)
+        (f32vector-set! seam i (f32vector-ref heads (modulo (* i 29) (* nh hdim))))
+        (lp-s (+ i 1))))
+    (values heads seam)))
+
+(def (%copy-f32 v)
+  (let* ((n (f32vector-length v))
+         (out (make-f32vector n 0.0)))
+    (let lp ((i 0))
+      (when (< i n)
+        (f32vector-set! out i (f32vector-ref v i))
+        (lp (+ i 1))))
+    out))
+
+(def (%copy-u8 v)
+  (let* ((n (u8vector-length v))
+         (out (make-u8vector n 0)))
+    (let lp ((i 0))
+      (when (< i n)
+        (u8vector-set! out i (u8vector-ref v i))
+        (lp (+ i 1))))
+    out))
+
+(.def (Unified8dEmmuCache. self)
+  cache-engine: 'emmu-cache
+  role:         'dual-plane-arena-plus-tier3-packstore-native-emmu-cache)
+
+(def (open-unified-8d-emmu-cache! pack-path
+                                  arena-cap: (p-cap 64)
+                                  pack-bytes: (p-pack-bytes (* 16 1024 1024))
+                                  fresh?: (p-fresh? #t))
+  (when (and p-fresh? (file-exists? pack-path))
+    (with-exception-catcher (lambda (_) #f) (lambda () (delete-file pack-path))))
+  (let* ((arena (c-kont-emmu-arena-create p-cap))
+         (_     (unless arena (error "EMMU Cache: arena create failed")))
+         (disj  (c-kont-emmu-planes-disjoint arena))
+         (_     (unless (= disj 1) (error "EMMU Cache: Plane A/B not 128B-disjoint")))
+         (pack  (c-kont-emmu-pack-open pack-path 64 128 p-pack-bytes))
+         (_     (unless pack
+                  (c-kont-emmu-arena-free arena)
+                  (error "EMMU Cache: PackStore open failed" pack-path))))
+    (.o (:: @ Unified8dEmmuCache.)
+        pack-path:      pack-path
+        arena-cap:      p-cap
+        arena-box:      (box arena)
+        pack-box:       (box pack)
+        next-slot-box:  (box 0)
+        dred-epoch-box: (box 1)
+        sessions:       (make-table)
+        stats:          (vector
+                         1    ;; 0: emmu-cache-native-only (1 = pure EMMU Cache)
+                         disj ;; 1: planes-disjoint (1)
+                         0    ;; 2: emmu-publishes
+                         0    ;; 3: emmu-ghost-scans
+                         0    ;; 4: emmu-ghost-hits
+                         0    ;; 5: emmu-forks
+                         0    ;; 6: emmu-parks
+                         0    ;; 7: emmu-recalls
+                         0    ;; 8: pack-dedup-hits
+                         0    ;; 9: pack-dedup-saved-bytes
+                         0    ;; 10: pack-restore-syscalls (ALWAYS 0!)
+                         0    ;; 11: pack-compacts
+                         1    ;; 12: pack-generation
+                         0    ;; 13: pack-retracted-after
+                         0    ;; 14: tenant-rejects
+                         0    ;; 15: active-liquid-scopes
+                         0    ;; 16: parked-symbolic-scopes
+                         ))))
+
+(def (close-unified-8d-emmu-cache! ec)
+  (table-for-each
+    (lambda (_k ent)
+      (let ((sb (unbox (.@ ent sb-box))))
+        (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f))))
+    (.@ ec sessions))
+  (let ((p (unbox (.@ ec pack-box))))
+    (when p (c-kont-emmu-pack-close p) (set-box! (.@ ec pack-box) #f)))
+  (let ((a (unbox (.@ ec arena-box))))
+    (when a (c-kont-emmu-arena-free a) (set-box! (.@ ec arena-box) #f))))
+
+(def (%alloc-slot! ec)
+  (let ((s (unbox (.@ ec next-slot-box))))
+    (when (>= s (.@ ec arena-cap))
+      (error "EMMU Cache: arena capacity exhausted" s))
+    (set-box! (.@ ec next-slot-box) (+ s 1))
+    s))
+
+(def (%recount-phases! ec)
+  (let ((liq 0) (sym 0))
+    (table-for-each
+      (lambda (_k ent)
+        (let ((ph (unbox (.@ ent phase-box))))
+          (cond ((eq? ph 'liquid)   (set! liq (+ liq 1)))
+                ((eq? ph 'symbolic) (set! sym (+ sym 1))))))
+      (.@ ec sessions))
+    (vector-set! (.@ ec stats) 15 liq)
+    (vector-set! (.@ ec stats) 16 sym)))
+
+(def (%make-entry p-sid p-dom p-model p-hdim p-slot p-gen p-hsp p-phsp p-gh p-heads p-seam p-sb)
+  (.o session-id:     p-sid
+      domain:         p-dom
+      model-id:       p-model
+      hidden-dim:     p-hdim
+      slot-idx:       p-slot
+      epoch-box:      (box p-gen)
+      phase-box:      (box 'liquid)
+      turn-box:       (box 1)
+      h-spine-box:    (box p-hsp)
+      parent-sp-box:  (box p-phsp)
+      ghost-box:      (box p-gh)
+      heads-box:      (box p-heads)
+      seam-box:       (box p-seam)
+      sb-box:         (box p-sb)))
+
+;; Publish or update a live 8D turn in EMMU Cache (auto-recalls if parked!).
+;; Returns alist: (spectral-bank, slot-idx, epoch-gen, h-spine-hex, ghost-hit, phase, emmu-native).
+(def (emmu-cache-publish-turn! ec session-id tenant-domain model-id wemb wave hdim prompt-text)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (ent0  (table-ref (.@ ec sessions) session-id #f)))
+    ;; Auto-recall if previously parked in Tier-3 PackStore!
+    (when (and ent0 (eq? (unbox (.@ ent0 phase-box)) 'symbolic))
+      (let ((rr (emmu-cache-recall-session! ec session-id dom)))
+        (unless (cdr (assoc 'ok rr))
+          (error "EMMU Cache: auto-recall denied" session-id dom))))
+    ;; 1. Compute 128-bit Ghost Signature + ARM64 NEON Plane-A Ghost Resonance Scan
+    (let* ((gh     (%compute-ghost-sig16 wemb wave hdim))
+           (gout   (make-u32vector 5 0))
+           (_      (c-kont-emmu-ghost-scan-neon arena gh dom EMMU-CACHE-GHOST-MAX-HAMMING gout))
+           (gh-hit (u32vector-ref gout 0))
+           (gh-ham (u32vector-ref gout 2)))
+      (vector-set! st 3 (+ (vector-ref st 3) 1))
+      (when (= gh-hit 1) (vector-set! st 4 (+ (vector-ref st 4) 1)))
+      (let-values (((heads seam) (%extract-emmu-heads-and-seam wemb wave hdim)))
+        (if ent0
+          ;; Existing live session: reuse stable V_24 spectral basis for OOD detection,
+          ;; bump Split-Merkle publish + Plane-B shadow pricing sweep + P-core read check.
+          (let* ((turn (+ (unbox (.@ ent0 turn-box)) 1))
+                 (slot (.@ ent0 slot-idx))
+                 (sig  (%str->u8 (string-append session-id ":" model-id ":t" (number->string turn))))
+                 (bdy  (%str->u8 prompt-text))
+                 (hsp  (make-u8vector 32 0))
+                 (hdr  (make-u8vector 32 0))
+                 (_    (c-kont-emmu-split-merkle dom sig (u8vector-length sig)
+                                                 bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
+                 (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
+                 (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
+                 (rsp  (make-u8vector 32 0))
+                 (rm4  (make-u32vector 4 0))
+                 (rok  (c-kont-emmu-pcore-read arena slot dom 8 rsp rm4)))
+            (unless (and (> gen 0) (= rok 1))
+              (error "EMMU Cache: turn publish/pcore-read failed" session-id))
+            (set-box! (.@ ent0 turn-box) turn)
+            (set-box! (.@ ent0 epoch-box) gen)
+            (set-box! (.@ ent0 h-spine-box) hsp)
+            (set-box! (.@ ent0 ghost-box) gh)
+            (set-box! (.@ ent0 heads-box) heads)
+            (set-box! (.@ ent0 seam-box) seam)
+            (vector-set! st 2 (+ (vector-ref st 2) 1))
+            (let ((sb (unbox (.@ ent0 sb-box))))
+              (unless sb
+                (set! sb (build-spectral-basis-only! wemb wave hdim EMMU-CACHE-SPEC-RANK))
+                (set-box! (.@ ent0 sb-box) sb))
+              `((spectral-bank . ,sb)
+                (slot-idx      . ,slot)
+                (epoch-gen     . ,gen)
+                (h-spine-hex   . ,(%u8->hex hsp 8))
+                (ghost-hit     . ,gh-hit)
+                (ghost-hamming . ,gh-ham)
+                (phase         . "liquid")
+                (emmu-native   . 1))))
+          ;; Fresh session: allocate EMMU slot, Split-Merkle publish, build online V_24 from wavefront!
+          (let* ((slot (%alloc-slot! ec))
+                 (sig  (%str->u8 (string-append session-id ":" model-id ":t1")))
+                 (bdy  (%str->u8 prompt-text))
+                 (hsp  (make-u8vector 32 0))
+                 (hdr  (make-u8vector 32 0))
+                 (_    (c-kont-emmu-split-merkle dom sig (u8vector-length sig)
+                                                 bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
+                 (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
+                 (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
+                 (rsp  (make-u8vector 32 0))
+                 (rm4  (make-u32vector 4 0))
+                 (rok  (c-kont-emmu-pcore-read arena slot dom 8 rsp rm4))
+                 (sb   (build-spectral-basis-only! wemb wave hdim EMMU-CACHE-SPEC-RANK))
+                 (ent  (%make-entry session-id dom model-id hdim slot gen hsp (make-u8vector 0)
+                                    gh heads seam sb)))
+            (unless (and (> gen 0) (= rok 1))
+              (error "EMMU Cache: fresh publish/pcore-read failed" session-id))
+            (table-set! (.@ ec sessions) session-id ent)
+            (vector-set! st 2 (+ (vector-ref st 2) 1))
+            (%recount-phases! ec)
+            `((spectral-bank . ,sb)
+              (slot-idx      . ,slot)
+              (epoch-gen     . ,gen)
+              (h-spine-hex   . ,(%u8->hex hsp 8))
+              (ghost-hit     . ,gh-hit)
+              (ghost-hamming . ,gh-ham)
+              (phase         . "liquid")
+              (emmu-native   . 1))))))))
+
+;; O(1) SRFI-226 Virtual Capability Session Fork (0 raw GPU pointers, native EMMU Cache!).
+(def (emmu-cache-fork-session! ec parent-sid child-sid tenant-domain)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (pent  (table-ref (.@ ec sessions) parent-sid #f)))
+    (cond
+     ((not pent) `((ok . #f) (status . 404) (error . "parent_session_not_found")))
+     ((not (= (.@ pent domain) dom))
+      (vector-set! st 14 (+ (vector-ref st 14) 1))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
+     ((not (eq? (unbox (.@ pent phase-box)) 'liquid))
+      `((ok . #f) (status . 409) (error . "parent_not_liquid")))
+     (else
+      (let* ((cap3 (make-u32vector 3 0))
+             (sok  (c-kont-emmu-cap-suspend arena (.@ pent slot-idx) cap3))
+             (rph  (if (= sok 1)
+                     (c-kont-emmu-cap-resume arena (u32vector-ref cap3 0)
+                                                   (u32vector-ref cap3 1) dom)
+                     -1)))
+        (if (< rph 0)
+          (begin
+            (vector-set! st 14 (+ (vector-ref st 14) 1))
+            `((ok . #f) (status . 403) (error . "cap_resume_denied")))
+          (let* ((cslot  (%alloc-slot! ec))
+                 (phsp   (%copy-u8 (unbox (.@ pent h-spine-box))))
+                 (cgh    (%copy-u8 (unbox (.@ pent ghost-box))))
+                 (csig   (%str->u8 (string-append child-sid ":fork-of:" parent-sid)))
+                 (cbdy   (%str->u8 (string-append "cap-gen:" (number->string (u32vector-ref cap3 1)))))
+                 (chsp   (make-u8vector 32 0))
+                 (chdr   (make-u8vector 32 0))
+                 (_      (c-kont-emmu-split-merkle dom csig (u8vector-length csig)
+                                                   cbdy (u8vector-length cbdy) phsp 1 chsp chdr))
+                 (cgen   (c-kont-emmu-publish arena cslot chsp cgh dom 64 2000 1 (+ cslot 1) (+ cslot 100)))
+                 (cheads (%copy-f32 (unbox (.@ pent heads-box))))
+                 (cseam  (%copy-f32 (unbox (.@ pent seam-box))))
+                 (csb    (build-spectral-basis-only! cheads EMMU-CACHE-N-HEADS
+                                                     (.@ pent hidden-dim) EMMU-CACHE-SPEC-RANK))
+                 (cent   (%make-entry child-sid dom (.@ pent model-id) (.@ pent hidden-dim)
+                                      cslot cgen chsp phsp cgh cheads cseam csb)))
+            (table-set! (.@ ec sessions) child-sid cent)
+            (vector-set! st 2 (+ (vector-ref st 2) 1))
+            (vector-set! st 5 (+ (vector-ref st 5) 1))
+            (%recount-phases! ec)
+            `((ok . #t) (status . 200) (child-session . ,child-sid)
+              (slot-idx . ,cslot) (epoch-gen . ,cgen)
+              (parent-cap-gen . ,(u32vector-ref cap3 1))
+              (h-spine-hex . ,(%u8->hex chsp 8))))))))))
+
+;; Verified Phase-4 Symbolic Escape: Park session heads into Tier-3 Single-mmap PackStore
+;; (content-addressed tenant-scoped dedup + CRC32C) and free live in-RAM spectral bank!
+(def (emmu-cache-park-session! ec session-id tenant-domain)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (pack  (unbox (.@ ec pack-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (ent   (table-ref (.@ ec sessions) session-id #f)))
+    (cond
+     ((not ent) `((ok . #f) (status . 404) (error . "session_not_found")))
+     ((not (= (.@ ent domain) dom))
+      (vector-set! st 14 (+ (vector-ref st 14) 1))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
+     ((not (eq? (unbox (.@ ent phase-box)) 'liquid))
+      `((ok . #f) (status . 409) (error . "session_not_liquid")))
+     (else
+      (let* ((slot  (.@ ent slot-idx))
+             (hdim  (.@ ent hidden-dim))
+             (tiers (make-u8vector EMMU-CACHE-N-HEADS EMMU-CACHE-TIER-SLOW-FP16))
+             (pstat (make-u64vector 10 0))
+             (vok   (c-kont-emmu-verify-milestone arena slot))
+             (pok   (c-kont-emmu-pack-put pack dom
+                                          (unbox (.@ ent h-spine-box))
+                                          (unbox (.@ ent parent-sp-box))
+                                          (unbox (.@ ent ghost-box))
+                                          tiers
+                                          (unbox (.@ ent heads-box))
+                                          EMMU-CACHE-N-HEADS hdim
+                                          (unbox (.@ ent seam-box))
+                                          EMMU-CACHE-SEAM-ELEMS pstat))
+             (eok   (if (and (= vok 1) (= pok 1))
+                      (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000))
+                      0)))
+        (if (= eok 1)
+          (begin
+            ;; Free live RAM spectral basis & heads (phys_pinned = 0!)
+            (let ((sb (unbox (.@ ent sb-box))))
+              (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f)))
+            (set-box! (.@ ent heads-box) #f)
+            (set-box! (.@ ent seam-box) #f)
+            (set-box! (.@ ent phase-box) 'symbolic)
+            (vector-set! st 6 (+ (vector-ref st 6) 1))
+            (vector-set! st 8 (u64vector-ref pstat 3))
+            (vector-set! st 9 (u64vector-ref pstat 6))
+            (vector-set! st 12 (u64vector-ref pstat 0))
+            (%recount-phases! ec)
+            `((ok . #t) (status . 200) (session-id . ,session-id) (phase . "symbolic")
+              (live-entries . ,(u64vector-ref pstat 1))
+              (dedup-hits . ,(u64vector-ref pstat 3))
+              (dedup-saved-bytes . ,(u64vector-ref pstat 6))
+              (unique-blobs . ,(u64vector-ref pstat 4))))
+          `((ok . #f) (status . 500) (error . "symbolic_escape_or_pack_put_failed"))))))))
+
+;; Zero-syscall (`restore_syscalls == 0`) deterministic H_spine recall from Tier-3 PackStore!
+(def (emmu-cache-recall-session! ec session-id tenant-domain)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (pack  (unbox (.@ ec pack-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (ent   (table-ref (.@ ec sessions) session-id #f)))
+    (cond
+     ((not ent) `((ok . #f) (status . 404) (error . "session_not_found")))
+     ((not (= (.@ ent domain) dom))
+      (vector-set! st 14 (+ (vector-ref st 14) 1))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
+     ((not (eq? (unbox (.@ ent phase-box)) 'symbolic))
+      `((ok . #f) (status . 409) (error . "session_not_symbolic")))
+     (else
+      (let* ((slot  (.@ ent slot-idx))
+             (hdim  (.@ ent hidden-dim))
+             (ohds  (make-f32vector (* EMMU-CACHE-N-HEADS hdim) 0.0))
+             (oseam (make-f32vector EMMU-CACHE-SEAM-ELEMS 0.0))
+             (pstat (make-u64vector 10 0))
+             (rok   (c-kont-emmu-pack-restore pack dom
+                                              (unbox (.@ ent h-spine-box))
+                                              (make-u8vector 0)
+                                              (make-f32vector 0)
+                                              ohds EMMU-CACHE-N-HEADS hdim
+                                              oseam EMMU-CACHE-SEAM-ELEMS pstat))
+             (dok   (if (= rok 1)
+                      (c-kont-emmu-deterministic-recall arena slot
+                                                        (unbox (.@ ent h-spine-box)) (+ slot 1))
+                      0)))
+        (if (= dok 1)
+          (let ((sb (build-spectral-basis-only! ohds EMMU-CACHE-N-HEADS hdim EMMU-CACHE-SPEC-RANK)))
+            (set-box! (.@ ent heads-box) ohds)
+            (set-box! (.@ ent seam-box) oseam)
+            (set-box! (.@ ent sb-box) sb)
+            (set-box! (.@ ent phase-box) 'liquid)
+            (vector-set! st 7 (+ (vector-ref st 7) 1))
+            (vector-set! st 10 (+ (vector-ref st 10) (u64vector-ref pstat 5)))
+            (%recount-phases! ec)
+            `((ok . #t) (status . 200) (session-id . ,session-id) (phase . "liquid")
+              (restore-syscalls . ,(u64vector-ref pstat 5))
+              (h-spine-hex . ,(%u8->hex (unbox (.@ ent h-spine-box)) 8))))
+          (begin
+            (vector-set! st 14 (+ (vector-ref st 14) 1))
+            `((ok . #f) (status . 403) (error . "pack_restore_denied")))))))))
+
+;; DRed Retraction + Crash-Atomic Generational Compaction (`generation += 1`, `retracted == 0`).
+(def (emmu-cache-compact-session! ec retract-sid tenant-domain)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (pack  (unbox (.@ ec pack-box)))
+         (st    (.@ ec stats))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (ent   (table-ref (.@ ec sessions) retract-sid #f)))
+    (cond
+     ((not ent) `((ok . #f) (status . 404) (error . "session_not_found")))
+     ((not (= (.@ ent domain) dom))
+      (vector-set! st 14 (+ (vector-ref st 14) 1))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
+     (else
+      (let* ((ep    (+ (unbox (.@ ec dred-epoch-box)) 1))
+             (_     (set-box! (.@ ec dred-epoch-box) ep))
+             (_     (c-kont-emmu-dred-invalidate arena (.@ ent slot-idx) ep))
+             (rok   (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box))))
+             (pstat (make-u64vector 10 0))
+             (cok   (if (= rok 1) (c-kont-emmu-pack-compact pack pstat) 0)))
+        (if (= cok 1)
+          (begin
+            (let ((sb (unbox (.@ ent sb-box))))
+              (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f)))
+            (set-box! (.@ ent heads-box) #f)
+            (set-box! (.@ ent seam-box) #f)
+            (set-box! (.@ ent phase-box) 'retracted)
+            (vector-set! st 11 (+ (vector-ref st 11) 1))
+            (vector-set! st 12 (u64vector-ref pstat 0))
+            (vector-set! st 13 (u64vector-ref pstat 2))
+            (%recount-phases! ec)
+            `((ok . #t) (status . 200) (retracted-session . ,retract-sid)
+              (generation . ,(u64vector-ref pstat 0))
+              (live-entries . ,(u64vector-ref pstat 1))
+              (retracted-entries . ,(u64vector-ref pstat 2))))
+          `((ok . #f) (status . 500) (error . "dred_retract_or_compact_failed"))))))))
+
+(def (emmu-cache-telemetry-alist ec)
+  (let ((st (.@ ec stats)))
+    `((cache-engine           . "emmu-cache")
+      (emmu-cache-native-only . ,(vector-ref st 0))
+      (planes-disjoint        . ,(vector-ref st 1))
+      (emmu-publishes         . ,(vector-ref st 2))
+      (emmu-ghost-scans       . ,(vector-ref st 3))
+      (emmu-ghost-hits        . ,(vector-ref st 4))
+      (emmu-forks             . ,(vector-ref st 5))
+      (emmu-parks             . ,(vector-ref st 6))
+      (emmu-recalls           . ,(vector-ref st 7))
+      (pack-dedup-hits        . ,(vector-ref st 8))
+      (pack-dedup-saved-bytes . ,(vector-ref st 9))
+      (pack-restore-syscalls  . ,(vector-ref st 10))
+      (pack-compacts          . ,(vector-ref st 11))
+      (pack-generation        . ,(vector-ref st 12))
+      (pack-retracted-after   . ,(vector-ref st 13))
+      (tenant-rejects         . ,(vector-ref st 14))
+      (active-liquid-scopes   . ,(vector-ref st 15))
+      (parked-symbolic-scopes . ,(vector-ref st 16)))))
+
+(def (unified-8d-emmu-cache-contract-admitted?
+      native-only planes-disj publishes ghost-hits forks parks recalls
+      dedup-hits restore-syscalls compacts pack-gen retracted-after tenant-rejects
+      conc-clients distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)
+  (let ((v (u32vector native-only planes-disj publishes ghost-hits forks parks recalls
+                      dedup-hits restore-syscalls compacts pack-gen retracted-after tenant-rejects
+                      conc-clients distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)))
+    (= (c-kont-idwr-unified-8d-emmu-cache-admitted v) 1)))

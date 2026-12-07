@@ -686,5 +686,27 @@ int main(void) {
         assert(kont_idwr_unified_8d_gateway_admitted(1u, 1u, 1u, 4u, 18u, 1u, 1u, 1u, 1u, 2u, 64u, 2500u, 2048u, 2048u, 512u, 4u, 1u, 1u, 0u) == 0);
         assert(kont_idwr_unified_8d_gateway_admitted(1u, 1u, 1u, 4u, 18u, 1u, 1u, 2u, 2u, 0u, 0u, 0u, 310u, 286u, 32768u, 0u, 0u, 0u, 0u) == 0);
     }
+
+    /* 73. REQ-IDWR-73: Production 8D Dual-Model 42.66 GiB Gateway × Native EMMU Cache (`206/206` Mutants!) */
+    {
+        uint32_t e_nc = nondet_u32(), e_pd = nondet_u32(), e_pb = nondet_u32(), e_gh = nondet_u32();
+        uint32_t e_fk = nondet_u32(), e_pk = nondet_u32(), e_rc = nondet_u32(), e_dd = nondet_u32();
+        uint32_t e_rs = nondet_u32(), e_cp = nondet_u32(), e_gn = nondet_u32(), e_ra = nondet_u32();
+        uint32_t e_tr = nondet_u32(), e_cc = nondet_u32(), e_dm = nondet_u32(), e_rl = nondet_u32();
+        uint32_t e_ar = nondet_u32(), e_pp = nondet_u32(), e_pm = nondet_u32(), e_hr = nondet_u32();
+        if (kont_idwr_unified_8d_emmu_cache_admitted(e_nc, e_pd, e_pb, e_gh, e_fk, e_pk, e_rc, e_dd,
+                                                     e_rs, e_cp, e_gn, e_ra, e_tr, e_cc, e_dm, e_rl,
+                                                     e_ar, e_pp, e_pm, e_hr)) {
+            assert(e_nc == 1u && e_pd == 1u && e_pb >= 2u && e_gh >= 1u && e_fk >= 1u);
+            assert(e_pk >= 2u && e_rc >= 1u && e_dd >= 1u && e_rs == 0u &&
+                   e_cp >= 1u && e_gn >= 2u && e_ra == 0u && e_tr >= 1u);
+            assert(e_cc >= 2u && e_dm >= 2u && e_rl == 0u && e_ar == 0u &&
+                   e_pp >= 1u && e_pp <= 512u && e_pm >= 1u && e_pm <= 512u && e_hr >= 4096u);
+        }
+        assert(kont_idwr_unified_8d_emmu_cache_admitted(1u, 1u, 3u, 1u, 1u, 2u, 1u, 1u, 0u, 1u, 2u, 0u, 1u, 2u, 2u, 0u, 0u, 310u, 290u, 32768u) == 1);
+        assert(kont_idwr_unified_8d_emmu_cache_admitted(0u, 0u, 0u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 2u, 0u, 1u, 2u, 2u, 0u, 0u, 310u, 290u, 32768u) == 0);
+        assert(kont_idwr_unified_8d_emmu_cache_admitted(1u, 1u, 3u, 1u, 1u, 0u, 0u, 0u, 4u, 0u, 1u, 2u, 0u, 2u, 2u, 0u, 0u, 310u, 290u, 32768u) == 0);
+        assert(kont_idwr_unified_8d_emmu_cache_admitted(1u, 1u, 3u, 1u, 1u, 2u, 1u, 1u, 0u, 1u, 2u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u) == 0);
+    }
     return 0;
 }

@@ -420,6 +420,60 @@ static inline int32_t kont_idwr_unified_8d_gateway_admitted(
     return 1;
 }
 
+/* REQ-IDWR-73: Production 8D Dual-Model (`42.66 GiB`) Serving Gateway × Native
+ * EMMU Cache Grand Integration Contract (206-Mutant Milestone, Pure EMMU Cache!). */
+static inline int32_t kont_idwr_unified_8d_emmu_cache_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t emmu_publishes,
+    uint32_t emmu_ghost_hits,
+    uint32_t emmu_forks,
+    uint32_t emmu_parks,
+    uint32_t emmu_recalls,
+    uint32_t pack_dedup_hits,
+    uint32_t pack_restore_syscalls,
+    uint32_t pack_compacts,
+    uint32_t pack_generation,
+    uint32_t pack_retracted_after,
+    uint32_t tenant_rejects,
+    uint32_t concurrent_clients_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb) {
+#ifdef MUTANT_IDWR_U8E_SKIP_NATIVE_EMMU_ARENA_OR_FORK
+    (void)emmu_cache_native_only; (void)planes_disjoint;
+    (void)emmu_publishes; (void)emmu_ghost_hits; (void)emmu_forks;
+#else
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u ||
+        emmu_publishes < 2u || emmu_ghost_hits < 1u || emmu_forks < 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8E_SKIP_PACK_PARK_RECALL_DEDUP
+    (void)emmu_parks; (void)emmu_recalls; (void)pack_dedup_hits;
+    (void)pack_restore_syscalls; (void)pack_compacts;
+    (void)pack_generation; (void)pack_retracted_after; (void)tenant_rejects;
+#else
+    if (emmu_parks < 2u || emmu_recalls < 1u || pack_dedup_hits < 1u ||
+        pack_restore_syscalls != 0u || pack_compacts < 1u ||
+        pack_generation < 2u || pack_retracted_after != 0u ||
+        tenant_rejects < 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8E_SKIP_CONCURRENT_42G_CBF
+    (void)concurrent_clients_ok; (void)distinct_models_served;
+    (void)model_reload_count; (void)aux_router_ram_mb;
+    (void)peak_phys_mb; (void)peak_mtl_mb; (void)darwin_headroom_mb;
+#else
+    if (concurrent_clients_ok < 2u || distinct_models_served < 2u ||
+        model_reload_count != 0u || aux_router_ram_mb != 0u ||
+        peak_phys_mb == 0u || peak_phys_mb > 512u ||
+        peak_mtl_mb == 0u || peak_mtl_mb > 512u ||
+        darwin_headroom_mb < 4096u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
