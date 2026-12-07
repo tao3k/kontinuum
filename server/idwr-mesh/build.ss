@@ -50,6 +50,7 @@
         "cluster-membership-drain"
         "cluster-health-rebalance"
         "cluster-traffic-governance"
+        "cluster-rollout-orchestrator"
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"

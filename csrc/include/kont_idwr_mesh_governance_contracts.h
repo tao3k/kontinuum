@@ -552,6 +552,71 @@ static inline int32_t kont_idwr_cluster_traffic_governance_admitted(
     return 1;
 }
 
+/* REQ-IDWR-100: Declarative Strong-Typed POO Record json-proto Cluster-Wide
+ * Zero-Loss Rolling Upgrade Orchestrator (Canary Auto-Promotion, Health-Gate
+ * Automatic Rollback & Coordinated register -> canary -> health-gate -> drain
+ * -> deregister Closed Loop; 287-Mutant / 47th SysML v2 Milestone). */
+static inline int32_t kont_idwr_cluster_rollout_orchestrator_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t ro_proto_loaded,
+    uint32_t ro_proto_inherit_ok,
+    uint32_t iface_has_ro,
+    uint32_t proto_override_200,
+    uint32_t proto_bad_400,
+    uint32_t non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t auto_register_ok,
+    uint32_t concurrent_409,
+    uint32_t auto_rollback_200,
+    uint32_t post_rollback_baseline_200,
+    uint32_t canary_split_hits,
+    uint32_t stable_split_hits,
+    uint32_t affinity_pinned_ok,
+    uint32_t step_advance_200,
+    uint32_t promote_200,
+    uint32_t evacuated_states,
+    uint32_t baseline_deregistered,
+    uint32_t post_promote_sync_200,
+    uint32_t post_promote_xm_sse_200,
+    uint32_t post_promote_xm_bridge_ok,
+    uint32_t post_promote_sse_deltas,
+    uint32_t post_promote_sse_done,
+    uint32_t xtenant_404,
+    uint32_t metrics_ro_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_RO100_SKIP_PROTO_AUTH_IFACE
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (ro_proto_loaded != 1u || ro_proto_inherit_ok != 1u || iface_has_ro != 1u) return 0;
+    if (proto_override_200 < 1u || proto_bad_400 < 1u || non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RO100_SKIP_ROLLBACK_PROMOTE_ZERO_LOSS
+    if (auto_register_ok != 1u || concurrent_409 < 1u) return 0;
+    if (auto_rollback_200 < 1u || post_rollback_baseline_200 < 1u) return 0;
+    if (canary_split_hits < 1u || stable_split_hits < 1u || affinity_pinned_ok < 1u) return 0;
+    if (step_advance_200 < 1u || promote_200 < 1u || evacuated_states < 1u || baseline_deregistered != 1u) return 0;
+    if (post_promote_sync_200 < 1u || post_promote_xm_sse_200 < 1u) return 0;
+    if (post_promote_xm_bridge_ok != 1u || post_promote_sse_deltas < 1u || post_promote_sse_done != 1u) return 0;
+    if (xtenant_404 < 1u || metrics_ro_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RO100_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

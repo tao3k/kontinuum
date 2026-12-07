@@ -29,7 +29,8 @@
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator)
 
 (.def (ClusterRouterEpp. self)
   cache-engine: 'emmu-cache
@@ -590,7 +591,8 @@
       "# TYPE epp_router_node_deregistrations_total counter\n"
       "epp_router_node_deregistrations_total " (g 'node-deregistrations) "\n"
       (cluster-health-rebalance-format-metrics r)
-      (cluster-traffic-governance-format-metrics r))))
+      (cluster-traffic-governance-format-metrics r)
+      (cluster-rollout-orchestrator-format-metrics r))))
 
 (def (%handle-proxy-passthrough! r conn method path bearer-tok)
   (let* ((policy  (unbox (.@ r policy-box)))
@@ -638,7 +640,7 @@
                       (list->hash-table `(("ok" . #t) ("policy_version" . ,(unbox (.@ r policy-version-box)))
                                           ("policy" . ,(cluster-router-policy->json policy)))))))
                  ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
-                  (cluster-traffic-governance-handle-interface! r conn bearer))
+                  (cluster-rollout-orchestrator-handle-interface! r conn bearer))
                  ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
                   (%handle-admin-nodes! r conn bearer))
                  ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
@@ -651,6 +653,9 @@
                   #t)
                  ((cluster-traffic-governance-try-http-route! r conn method path body bearer
                     (%admin-authorized? r bearer))
+                  #t)
+                 ((cluster-rollout-orchestrator-try-http-route! r conn method path body bearer
+                    (%admin-authorized? r bearer) %probe-all-backends %update-health-snapshot!)
                   #t)
                  ((and (string=? method "POST") (string=? path "/v1/responses"))
                   (%handle-responses-post! r conn req body bearer))
@@ -688,6 +693,7 @@
         membership-proto-box:  (box (cluster-membership-proto-default))
         health-rebalance-state:(make-cluster-health-rebalance-state)
         traffic-gov-state:     (make-cluster-traffic-governance-state)
+        rollout-state:         (make-cluster-rollout-orchestrator-state)
         draining-map:          (make-hash-table)
         drained-map:         (make-hash-table)
         evacuations-box:     (box 0)

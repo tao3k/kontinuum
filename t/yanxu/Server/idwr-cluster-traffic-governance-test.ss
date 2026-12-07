@@ -326,7 +326,7 @@
                                     (http-json-encode
                                       (list->hash-table
                                         '(("tenant_cluster_burst" . 2)
-                                          ("tenant_cluster_max_rpm" . 60)
+                                          ("tenant_cluster_max_rpm" . 6)
                                           ("sheddable_max_cluster_inflight" . 1)
                                           ("reset_buckets" . #t))))
                                     ADMIN-TOK))

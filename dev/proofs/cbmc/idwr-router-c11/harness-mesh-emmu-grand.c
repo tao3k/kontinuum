@@ -630,5 +630,37 @@ int main(void) {
         assert(kont_idwr_cluster_traffic_governance_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_cluster_traffic_governance_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 2u, 2u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 100. REQ-IDWR-100: Declarative Strong-Typed POO Record JSON-Proto Cluster-Wide Zero-Loss Rolling Upgrade Orchestrator (`287/287` Mutants!) */
+    {
+        uint32_t o_nc = nondet_u32(), o_pd = nondet_u32(), o_rl = nondet_u32(), o_ri = nondet_u32();
+        uint32_t o_ir = nondet_u32(), o_ov = nondet_u32(), o_b4 = nondet_u32(), o_n3 = nondet_u32();
+        uint32_t o_cs = nondet_u32(), o_dl = nondet_u32();
+        uint32_t o_ar = nondet_u32(), o_c9 = nondet_u32(), o_rb = nondet_u32(), o_pb = nondet_u32();
+        uint32_t o_ch = nondet_u32(), o_sh = nondet_u32(), o_ap = nondet_u32(), o_st = nondet_u32();
+        uint32_t o_pr = nondet_u32(), o_ev = nondet_u32(), o_bd = nondet_u32(), o_ps = nondet_u32();
+        uint32_t o_xs = nondet_u32(), o_xb = nondet_u32(), o_sd = nondet_u32(), o_sn = nondet_u32();
+        uint32_t o_x4 = nondet_u32(), o_mk = nondet_u32(), o_rs = nondet_u32();
+        uint32_t o_md = nondet_u32(), o_mr = nondet_u32(), o_pp = nondet_u32(), o_pm = nondet_u32();
+        uint32_t o_dh = nondet_u32(), o_nf = nondet_u32();
+        if (kont_idwr_cluster_rollout_orchestrator_admitted(
+                o_nc, o_pd, o_rl, o_ri, o_ir, o_ov, o_b4, o_n3, o_cs, o_dl,
+                o_ar, o_c9, o_rb, o_pb, o_ch, o_sh, o_ap, o_st, o_pr, o_ev,
+                o_bd, o_ps, o_xs, o_xb, o_sd, o_sn, o_x4, o_mk, o_rs,
+                o_md, o_mr, o_pp, o_pm, o_dh, o_nf)) {
+            assert(o_nc == 1u && o_pd == 1u && o_rl == 1u && o_ri == 1u && o_ir == 1u &&
+                   o_ov >= 1u && o_b4 >= 1u && o_n3 >= 1u && o_cs == 0u && o_dl == 0u);
+            assert(o_ar == 1u && o_c9 >= 1u && o_rb >= 1u && o_pb >= 1u &&
+                   o_ch >= 1u && o_sh >= 1u && o_ap >= 1u && o_st >= 1u &&
+                   o_pr >= 1u && o_ev >= 1u && o_bd == 1u && o_ps >= 1u &&
+                   o_xs >= 1u && o_xb == 1u && o_sd >= 1u && o_sn == 1u &&
+                   o_x4 >= 1u && o_mk == 1u && o_rs == 0u);
+            assert(o_md >= 2u && o_mr == 0u && o_pp >= 1u && o_pp <= 512u &&
+                   o_pm >= 1u && o_pm <= 512u && o_dh >= 4096u && o_nf == 0u);
+        }
+        assert(kont_idwr_cluster_rollout_orchestrator_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 2u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 0u, 2u, 0u, 470u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_cluster_rollout_orchestrator_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 2u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 0u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_rollout_orchestrator_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_rollout_orchestrator_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 2u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }
