@@ -11,7 +11,8 @@
 ;;; same-host multi-process disaggregated P/D KV handoff (`> 20-100+ GB/s`).
 ;;; Grounded in `ActorFastRpcAndShmArenaSafety.lean` (Thms 5-9) and CBMC 6.11.0.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
@@ -391,7 +392,7 @@
 
 (def (shm-par-choose-workers (count : :fixnum) (byte-len : :fixnum)
                              (pressure-pct : :fixnum) (max-workers : :fixnum := 8)) => :fixnum
-  (:- (c-kont-oh-par-choose-workers count byte-len pressure-pct max-workers) :fixnum))
+  (:- (oh-par-choose-workers-pure count byte-len pressure-pct max-workers) :fixnum))
 
 (def (shm-ring-fill-seal-batch-adaptive! (r : shm-slab-ring) (count : :fixnum)
                                          (seed-base : :fixnum) (byte-len : :fixnum)
@@ -430,7 +431,7 @@
 ;; --- Lever H14a: Bi-Temporal Causal Merkle KV-Prefix C11 Primitives ---
 
 (def (merkle-kv-should-probe? (prompt-tokens : :fixnum)) => :boolean
-  (fx= (c-kont-mkv-should-probe prompt-tokens) 1))
+  (fx= (mkv-should-probe-pure prompt-tokens) 1))
 
 (def (merkle-kv-compute-chain model-digest (quant-mode : :fixnum)
                               zones-u32 digests-u64
@@ -446,12 +447,12 @@
   (let* ((na (fxquotient (u8vector-length chain-a) 32))
          (nb (fxquotient (u8vector-length chain-b) 32))
          (n  (if (fx< cnt 0) (fxmin na nb) cnt)))
-    (:- (c-kont-mkv-first-divergence chain-a chain-b n) :fixnum)))
+    (:- (mkv-first-divergence-pure chain-a chain-b n) :fixnum)))
 
 (def (merkle-kv-valid-prefix-len fact-kts-u64 zones-u32 max-valid-kt dirty-zone-mask
                                  count: (cnt : :fixnum := -1)) => :fixnum
   (let ((n (if (fx< cnt 0) (u64vector-length fact-kts-u64) cnt)))
-    (:- (c-kont-mkv-valid-prefix-len fact-kts-u64 zones-u32 n max-valid-kt dirty-zone-mask) :fixnum)))
+    (:- (mkv-valid-prefix-len-pure fact-kts-u64 zones-u32 n max-valid-kt dirty-zone-mask) :fixnum)))
 
 ;; --- Lever H14b & H15: Suffix Planning, Peer Select & Wait-Free Branch Lease Table ---
 
@@ -472,13 +473,13 @@
 
 (def (merkle-kv-plan-suffix (total-blocks : :fixnum) (match-len : :fixnum))
   (let ((out (make-u32vector 2)))
-    (c-kont-bs-plan-suffix total-blocks match-len out)
+    (bs-plan-suffix-pure! total-blocks match-len out)
     (values (:- (u32vector-ref out 0) :fixnum)
             (:- (u32vector-ref out 1) :fixnum))))
 
 (def (merkle-kv-select-best-peer-idx (n : :fixnum) (live-u8 : :u8vector)
                                      (retracted-u8 : :u8vector) match-u32) => :fixnum
-  (:- (c-kont-bs-select-best-peer n live-u8 retracted-u8 match-u32) :fixnum))
+  (:- (bs-select-best-peer-pure n live-u8 retracted-u8 match-u32) :fixnum))
 
 (defstruct branch-lease-table
   ((ptr      : :t)
@@ -651,7 +652,7 @@
 (def (shm-ring-four-domain-reclaimable? (r : shm-slab-ring) (slot-idx : :fixnum)
                                         retire-ep cpu-safe gpu-fence min-parked) => :boolean
   (let ((w (c-kont-shm-ring-slot-word (%assert-open-ring r) slot-idx)))
-    (fx= (c-kont-shm-four-domain-reclaimable retire-ep cpu-safe gpu-fence min-parked w) 1)))
+    (fx= (shm-four-domain-reclaimable-pure retire-ep cpu-safe gpu-fence min-parked w) 1)))
 
 (def (shm-ring-stats (r : shm-slab-ring)) => :list
   (let ((out (make-u64vector 6)))

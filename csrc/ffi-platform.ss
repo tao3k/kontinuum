@@ -465,38 +465,6 @@
          ___CAST(float*, ___BODY_AS(v4s_f32, ___tF32VECTOR)),
          kvh, blk, nkv, nb, bt, hd, wdom, nsink, nloc, tgt);
      }
-     extern int32_t kont_substrate_emmu_merkle_seal_wave(const uint32_t *tok_ids, const uint32_t *branch_domains, uint32_t B, uint32_t n_blocks, uint32_t blk_tokens, uint32_t layer_kind, uint64_t *out_hashes, uint32_t *out_lcp);
-     static int32_t kont_substrate_emmu_merkle_seal_wave_shim(___SCMOBJ toks_u32, ___SCMOBJ doms_u32, uint32_t B, uint32_t nb, uint32_t bt, uint32_t lkind, ___SCMOBJ hashes_u64, ___SCMOBJ lcp_out_u32) {
-       if (toks_u32 == ___FAL || doms_u32 == ___FAL || hashes_u64 == ___FAL) return 0;
-       size_t h_need = (size_t)B * (size_t)nb;
-       if ((size_t)___U32VECTORSIZE(doms_u32) < (size_t)B || (size_t)___U64VECTORSIZE(hashes_u64) < h_need) return 0;
-       if ((size_t)___U32VECTORSIZE(toks_u32) < h_need * (size_t)bt) return 0;
-       uint32_t *lcp_p = NULL;
-       if (lcp_out_u32 != ___FAL) {
-         if ((size_t)___U32VECTORSIZE(lcp_out_u32) < 1u) return 0;
-         lcp_p = ___CAST(uint32_t*, ___BODY_AS(lcp_out_u32, ___tU32VECTOR));
-       }
-       return kont_substrate_emmu_merkle_seal_wave(
-         ___CAST(const uint32_t*, ___BODY_AS(toks_u32, ___tU32VECTOR)),
-         ___CAST(const uint32_t*, ___BODY_AS(doms_u32, ___tU32VECTOR)),
-         B, nb, bt, lkind,
-         ___CAST(uint64_t*, ___BODY_AS(hashes_u64, ___tU64VECTOR)), lcp_p);
-     }
-     extern int32_t kont_substrate_emmu_spec_tree_verify_prefix(const uint32_t *parent, const uint16_t *ancestor_mask, const uint32_t *draft_tok, const uint32_t *target_tok, uint32_t K, uint32_t weaver_domain, uint32_t expected_domain, uint32_t *out_accept_path, uint32_t *out_accept_len, uint32_t *out_bonus_tok);
-     static int32_t kont_substrate_emmu_spec_tree_verify_shim(___SCMOBJ par_u32, ___SCMOBJ mask_u16, ___SCMOBJ draft_u32, ___SCMOBJ tgt_u32, uint32_t K, uint32_t wdom, uint32_t edom, ___SCMOBJ path_u32, ___SCMOBJ res_u32) {
-       if (par_u32 == ___FAL || mask_u16 == ___FAL || draft_u32 == ___FAL || tgt_u32 == ___FAL || path_u32 == ___FAL || res_u32 == ___FAL) return 0;
-       if ((size_t)___U32VECTORSIZE(par_u32) < (size_t)K || (size_t)___U16VECTORSIZE(mask_u16) < (size_t)K ||
-           (size_t)___U32VECTORSIZE(draft_u32) < (size_t)K || (size_t)___U32VECTORSIZE(tgt_u32) < (size_t)K ||
-           (size_t)___U32VECTORSIZE(path_u32) < (size_t)K || (size_t)___U32VECTORSIZE(res_u32) < 2u) return 0;
-       uint32_t *rp = ___CAST(uint32_t*, ___BODY_AS(res_u32, ___tU32VECTOR));
-       return kont_substrate_emmu_spec_tree_verify_prefix(
-         ___CAST(const uint32_t*, ___BODY_AS(par_u32, ___tU32VECTOR)),
-         ___CAST(const uint16_t*, ___BODY_AS(mask_u16, ___tU16VECTOR)),
-         ___CAST(const uint32_t*, ___BODY_AS(draft_u32, ___tU32VECTOR)),
-         ___CAST(const uint32_t*, ___BODY_AS(tgt_u32, ___tU32VECTOR)),
-         K, wdom, edom,
-         ___CAST(uint32_t*, ___BODY_AS(path_u32, ___tU32VECTOR)), &rp[0], &rp[1]);
-     }
      extern int32_t kont_substrate_emmu_gdn_q8_quantize_state(const float *state_f32, uint32_t n_heads, uint32_t dv, uint32_t dk, int8_t *state_i8, float *state_scales);
      static int32_t kont_substrate_emmu_gdn_q8_quantize_shim(___SCMOBJ s_f32, uint32_t nh, uint32_t dv, uint32_t dk, ___SCMOBJ s_u8, ___SCMOBJ sc_f32) {
        if (s_f32 == ___FAL || s_u8 == ___FAL || sc_f32 == ___FAL) return 0;
@@ -689,12 +657,6 @@
     (c-kont-substrate-emmu-migrate-block-tier
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
       int32 "kont_substrate_emmu_migrate_block_tier_shim")
-    (c-kont-substrate-emmu-merkle-seal-wave
-      (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
-      int32 "kont_substrate_emmu_merkle_seal_wave_shim")
-    (c-kont-substrate-emmu-spec-tree-verify-prefix
-      (scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
-      int32 "kont_substrate_emmu_spec_tree_verify_shim")
     (c-kont-substrate-emmu-gdn-q8-quantize-state
       (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_gdn_q8_quantize_shim")
@@ -712,8 +674,6 @@
     (c-kont-substrate-emmu-metal-ffn-await
       (unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32)
       int32 "kont_substrate_emmu_metal_ffn_await_shim")
-    (c-kont-substrate-emmu-batched-tree-ext-caps
-      () unsigned-int32 "kont_substrate_emmu_batched_tree_ext_caps")
     (c-kont-substrate-emmu-s32-8q-smmla-mixed-kv-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 float32 float32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_8q_gqa_shim")

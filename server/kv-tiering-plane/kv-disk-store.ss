@@ -7,7 +7,8 @@
 ;;; Wraps `csrc/core/arena_disk.c` with model/backend/dtype-fenced domain keys,
 ;;; strictly typed u32 token marshalling, and atomic metrics counters.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/concurrency/atomic
@@ -152,8 +153,8 @@
             (set! *disk-engine-prefix*
                   (string-append s.model-name "|"
                                  (c-kont-engine-backend-name s.engine) "|"
-                                 (c-kont-dtype-name (c-kont-model-weight-dtype s.model)) "|"
-                                 (c-kont-dtype-name kv-dt) "|"
+                                 (dtype-name-pure (c-kont-model-weight-dtype s.model)) "|"
+                                 (dtype-name-pure kv-dt) "|"
                                  s.linear-mode "|"
                                  (if s.linear-0ulp? "0ulp" "non0ulp") "|"
                                  (if ssm-dec?

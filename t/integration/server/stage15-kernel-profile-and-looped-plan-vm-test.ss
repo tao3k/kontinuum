@@ -20,7 +20,8 @@
 ;;;   4. `server/actor-protocol/tree-repair-actor.ss` algebraic-effect runtime coverage
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :std/os/pid
         :std/misc/ports
         :std/sync/atomic
@@ -201,7 +202,7 @@
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)
         (let* ((gguf-path (string-append "/tmp/kont-s15-ptq1-model-" (number->string (getpid)) ".gguf"))
-               (ptq1-dt (c-kont-dtype-parse "ptq1_0"))
+               (ptq1-dt (dtype-parse-pure "ptq1_0"))
                (m-src (c-kont-model-create-hybrid-ssm 4 128 4 2 1 4 32 32 4 "SSSA" 0 0 0 256 64 16 15201))
                (m-ptq #f)
                (arena #f)

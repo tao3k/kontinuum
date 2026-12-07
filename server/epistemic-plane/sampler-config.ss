@@ -12,7 +12,8 @@
 ;;;   OpenAI `choices[k].logprobs` payloads.
 ;;; Strictly ZERO `Any` / `:t` types and ZERO Metal coupling.
 
-(import :tao3k/kontinuum/csrc/ffi-engine
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json)
 
 (export (struct-out sampling-params)
@@ -69,7 +70,7 @@
   (using (p sp :- sampling-params)
     (if (fx= choice-idx 0)
       p
-      (let ((sub-seed (c-kont-sampler-choice-seed p.seed choice-idx)))
+      (let ((sub-seed (sampler-choice-seed-pure p.seed choice-idx)))
         (make-sampling-params
           p.temperature p.top-p p.min-p p.top-k
           p.repetition-penalty p.presence-penalty p.frequency-penalty

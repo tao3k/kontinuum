@@ -29,7 +29,8 @@
         emmu-feedback-telemetry-alist
         mesh-emmu-feedback-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
@@ -205,7 +206,7 @@
                                                  "+" (number->string n-nov))))
                  (hsp   (make-u8vector 32 0))
                  (hdr   (make-u8vector 32 0))
-                 (_     (c-kont-emmu-split-merkle dom sig (u8vector-length sig)
+                 (_     (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                   bdy (u8vector-length bdy)
                                                   (unbox (.@ ent h-spine-box)) 1 hsp hdr))
                  (gen   (c-kont-emmu-publish arena slot hsp (unbox (.@ ent ghost-box))

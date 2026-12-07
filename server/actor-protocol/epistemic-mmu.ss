@@ -10,7 +10,8 @@
 ;;;   Zero `Any` types, `< 220L`, backed directly by single-source C11
 ;;;   `csrc/core/emmu.c` (`kont_emmu.h`) verified by Lean 4 + Quint + CBMC 22/22.
 
-(import :tao3k/kontinuum/csrc/ffi-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        :tao3k/kontinuum/csrc/ffi-emmu
         (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
 
 (export (struct-out emmu-arena)
@@ -115,7 +116,7 @@
             (error "emmu-split-merkle: child dirty digest must be 32-byte u8vector" idx))
           (subu8vector-move! d 0 32 ch-buf (* idx 32))
           (loop (cdr xs) (+ idx 1)))))
-    (let ((ok (c-kont-emmu-split-merkle
+    (let ((ok (emmu-split-merkle-pure!
                domain-tag sig-b (u8vector-length sig-b)
                body-b (u8vector-length body-b)
                ch-buf nch out-sp out-dr)))
@@ -149,7 +150,7 @@
 (def (emmu-shadow-price (prefill-flops-k : :fixnum) (verified-work-us : :fixnum)
                         (bytes : :fixnum) (graph-decay-sum : :flonum)
                         (gamma : :flonum := 10.0)) => :flonum
-  (c-kont-emmu-shadow-price prefill-flops-k verified-work-us bytes graph-decay-sum gamma))
+  (emmu-shadow-price-pure prefill-flops-k verified-work-us bytes graph-decay-sum gamma))
 
 (def (emmu-pricing-sweep! (a : emmu-arena) (slot-idx : :fixnum)
                           (prefill-flops-k : :fixnum) (verified-work-us : :fixnum)
@@ -276,7 +277,7 @@
   (let* ((nh (u32vector-length rhos-u32))
          (tiers (make-u8vector nh 0))
          (sum8  (make-u64vector 8 0))
-         (ok    (c-kont-emmu-plan-gdn-strat rhos-u32 deltas-u32 nh chunk-len
+         (ok    (emmu-plan-gdn-strat-pure! rhos-u32 deltas-u32 nh chunk-len
                                             (if parent-immutable? 1 0) tiers sum8)))
     (unless (= ok 1) (error "emmu-plan-gdn-strat failed" nh))
     (make-emmu-strat-summary

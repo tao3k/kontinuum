@@ -12,7 +12,8 @@
 ;;;   - `:tao3k/kontinuum/runtime/evolution/self-evolution-loop` (Pluggable Self-Evolution)
 ;;; ZERO HTTP/SSE/server coupling and ZERO hardcoded lane-count limits!
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
@@ -42,7 +43,7 @@
                                        (host-reserve-bytes : :integer)
                                        (vm-pressure-level : :fixnum))
   => :integer
-  (:- (c-kont-lazy-host-safe-headroom
+  (:- (lazy-host-safe-headroom-pure
         usable-bytes floor-bytes host-avail-bytes host-reserve-bytes vm-pressure-level)
       :integer))
 

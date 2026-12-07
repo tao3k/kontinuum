@@ -10,7 +10,8 @@
 ;;;   5. CUDA Split-8 Bounded-SMEM Flash-MLA Partition + Split-SoA `Q8_0` GDN State +
 ;;;      Scheme DAG Bits 25--26 & Unknown Bit 27 Rejection (40 cases).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -55,7 +56,7 @@
                       (when (< i len)
                         (u8vector-set! buf i (modulo (+ seed (* i step)) 256))
                         (lp (+ i 1))))
-                    (and (= (c-kont-sha256-hash-u8 buf len c-out) 1)
+                    (and (= (sha256-hash-u8-pure! buf len c-out) 1)
                          (%u8vec-eq? c-out (oracle-sha256-u8vector buf len)))))
                 (%tuple-spec 3) name: 'sha256-c11-vs-scheme-oracle cases: 40 seed: 20260901)))
         (require-passed rep)))

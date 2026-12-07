@@ -46,11 +46,6 @@
       int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
       return kont_tok_encode_into(tok, text, strlen(text), ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, eff_cap);
     }"
-    "static uint32_t kont_bpe_decode_utf8_cp_u8_shim(___SCMOBJ u8vec, uint32_t len) {
-      size_t vec_len = (size_t)___U8VECTORSIZE(u8vec);
-      uint32_t eff_len = ((size_t)len > vec_len) ? (uint32_t)vec_len : len;
-      return kont_bpe_decode_utf8_cp_packed(___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR)), eff_len);
-    }"
     "static int32_t kont_tok_encode_u8_s32vec_off_shim(const kont_tokenizer_t *tok, ___SCMOBJ u8vec, uint32_t byte_off, uint32_t byte_len, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
       if (!tok || cap <= 0) return 0;
       size_t u8_len = (size_t)___U8VECTORSIZE(u8vec), vec_len = (size_t)___S32VECTORSIZE(s32vec);
@@ -59,7 +54,6 @@
       int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
       return kont_tok_encode_into(tok, ___CAST(const char *, ___BODY_AS(u8vec, ___tU8VECTOR)) + byte_off, (size_t)byte_len, ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, eff_cap);
     }"
-    "static uint64_t kont_format_fnv64_span_u8_shim(___SCMOBJ u8vec, uint64_t off, uint64_t len) { return kont_format_fnv64_span(___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR)), (uint64_t)___U8VECTORSIZE(u8vec), off, len); }"
     "static int32_t kont_container_check_gguf_align_u64_shim(uint64_t pos, uint64_t alignment, uint64_t file_size, ___SCMOBJ out_u64) { uint64_t res = 0ULL; int32_t ok = kont_container_check_gguf_align(pos, alignment, file_size, &res); if (___U64VECTORSIZE(out_u64) >= 1) ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = res; return ok; }"
     "static int32_t kont_container_check_fp8_block_size_u32_shim(const char *cfg_json, ___SCMOBJ out_u32) { uint32_t br = 0u, bc = 0u; int32_t ok = kont_container_check_fp8_block_size(cfg_json, &br, &bc); if (___U32VECTORSIZE(out_u32) >= 2) { uint32_t *op = ___CAST(uint32_t *, ___BODY_AS(out_u32, ___tU32VECTOR)); op[0] = br; op[1] = bc; } return ok; }"
     "static int32_t kont_lineage_build_plan_flat_shim(___SCMOBJ pt_s32, ___SCMOBJ pos_u32, uint32_t B, uint32_t max_blks, uint32_t tpb, ___SCMOBJ out_rows_u32, ___SCMOBJ out_sh_u32, ___SCMOBJ meta_u64) {
@@ -126,14 +120,11 @@
     (c-kont-fwht-f32                        (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim")
     (c-kont-looped-cd-hidden-eval-f32       (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim")
     (c-kont-sample-logits-ex-f32            (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim")
-    (c-kont-tok-create-synthetic-bpe        () kont_tokenizer_t* "kont_tok_create_synthetic_bpe")
     (c-kont-tok-encode-into-s32-off         (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim")
     (c-kont-tok-encode-u8-into-s32-off      (kont_tokenizer_t* scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_tok_encode_u8_s32vec_off_shim")
-    (c-kont-bpe-decode-utf8-cp              (scheme-object unsigned-int32) unsigned-int32 "kont_bpe_decode_utf8_cp_u8_shim")
     (c-kont-st-hdr-bounds-valid             (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_st_hdr_bounds_valid")
     (c-kont-st-shard-filename-safe          (nonnull-char-string) int32 "kont_st_shard_filename_safe")
     (c-kont-gguf-align-up-checked           (unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_gguf_align_up_checked")
-    (c-kont-format-fnv64-span-u8            (scheme-object unsigned-int64 unsigned-int64) unsigned-int64 "kont_format_fnv64_span_u8_shim")
     (c-kont-container-check-st-header       (unsigned-int64 unsigned-int64) int32 "kont_container_check_st_header")
     (c-kont-container-check-st-shard-name   (UTF-8-string) int32 "kont_container_check_st_shard_name")
     (c-kont-container-check-gguf-align      (unsigned-int64 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_container_check_gguf_align_u64_shim")
@@ -141,8 +132,6 @@
     (c-kont-container-check-mxfp4-pair      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32) int32 "kont_container_check_mxfp4_pair")
     (c-kont-lineage-build-plan-flat         (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_lineage_build_plan_flat_shim")
     (c-kont-plas-step-arrays                (unsigned-int32 scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_plas_step_arrays_shim")
-    (c-kont-dtype-matrix-bytes              (int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_dtype_matrix_bytes_u64")
-    (c-kont-dtype-supports-0ulp             (int32) int32 "___return((___arg1 < 0 || ___arg1 >= (int32_t)KONT_DTYPE_COUNT) ? 0 : kont_dtype_supports_0ulp((kont_dtype_t)___arg1));")
     (c-kont-dtype-quant-mxfp4-rows-f32      (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_quant_mxfp4_rows_f32_shim")
     (c-kont-dtype-dequant-rows-f32          (int32 scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_dequant_rows_f32_shim")
     ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles

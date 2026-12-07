@@ -12,7 +12,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorOffheapBioAndShmBatchSafety.lean` (8/8)
 ;;; and CBMC `6.11.0 --z3` (`0/113`, `3/3` negative mutants).
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
@@ -128,7 +129,7 @@
   (c-kont-oh-aead-version-num))
 
 (def (offheap-hkdf-selftest?) => :boolean
-  (fx= (c-kont-oh-hkdf-selftest) 1))
+  (fx= (oh-hkdf-selftest-pure) 1))
 
 (def (offheap-random-bytes (len : :fixnum)) => :u8vector
   (when (fx< len 0) (error "negative random length" len))
@@ -140,7 +141,7 @@
 (def (offheap-hkdf-sha256 (salt : :u8vector) (ikm : :u8vector)
                           (info : :u8vector) (okm-len : :fixnum)) => :u8vector
   (let ((okm (make-u8vector okm-len)))
-    (unless (fx= (c-kont-oh-hkdf-sha256 salt ikm info okm okm-len) 1)
+    (unless (fx= (oh-hkdf-sha256-pure! salt ikm info okm okm-len) 1)
       (error "kont_oh_hkdf_sha256 failed" okm-len))
     okm))
 
@@ -150,7 +151,7 @@
                                  (client-nonce : :u8vector) (server-nonce : :u8vector))
   => :u8vector
   (let ((k (make-u8vector 32)))
-    (unless (fx= (c-kont-oh-derive-session-key shared-secret rekey-epoch
+    (unless (fx= (oh-derive-session-key-pure! shared-secret rekey-epoch
                                                client-did server-did
                                                client-nonce server-nonce k) 1)
       (error "kont_oh_derive_session_key failed" rekey-epoch client-did server-did))
@@ -161,7 +162,7 @@
                                     (oh-aead? : :boolean) (mtls-ok? : :boolean)
                                     (require-aead? : :boolean) (payload-bytes : :fixnum)
                                     (slab-count : :fixnum := 1)) => :symbol
-  (let ((code (c-kont-oh-select-tier (if shm-ok? 1 0) (if oh-ok? 1 0)
+  (let ((code (oh-select-tier-pure (if shm-ok? 1 0) (if oh-ok? 1 0)
                                      (if oh-aead? 1 0) (if mtls-ok? 1 0)
                                      (if require-aead? 1 0) payload-bytes slab-count)))
     (cond ((fx= code 1) 'shm-batch)
@@ -292,14 +293,14 @@
 
 (def (single-flight-decode-flags (audit-0ulp? : :boolean) (deterministic? : :boolean)
                                  (temp-bits16 : :fixnum := 0)) => :fixnum
-  (:- (c-kont-sf-make-decode-flags (if audit-0ulp? 1 0) (if deterministic? 1 0) temp-bits16)
+  (:- (sf-make-decode-flags-pure (if audit-0ulp? 1 0) (if deterministic? 1 0) temp-bits16)
       :fixnum))
 
 (def (single-flight-eligible? (opaque-top? : :boolean) (deterministic? : :boolean)) => :boolean
-  (fx= (c-kont-sf-eligible (if opaque-top? 1 0) (if deterministic? 1 0)) 1))
+  (fx= (sf-eligible-pure (if opaque-top? 1 0) (if deterministic? 1 0)) 1))
 
 (def (single-flight-valid-retraction? zone-mask fact-kt dirty-mask max-valid-kt) => :boolean
-  (fx= (c-kont-sf-valid-retraction zone-mask fact-kt dirty-mask max-valid-kt) 1))
+  (fx= (sf-valid-retraction-pure zone-mask fact-kt dirty-mask max-valid-kt) 1))
 
 (def (single-flight-compute-key (zone-root32 : :u8vector) edb-digest model-digest
                                 (quant-mode : :fixnum)
@@ -420,18 +421,18 @@
                                  (is-moe? : :boolean) b-shared b-expert
                                  (uniq-exp : :fixnum) (k-exp : :fixnum)
                                  (exp-accept : :fixnum)) => :fixnum
-  (:- (c-kont-smt-choose-draft-len req-w avail (if is-moe? 1 0) b-shared b-expert
+  (:- (smt-choose-draft-len-pure req-w avail (if is-moe? 1 0) b-shared b-expert
                                    uniq-exp k-exp exp-accept)
       :fixnum))
 
 (def (spec-memo-verify-greedy-count draft-u32 target-u32 (len : :fixnum := -1)) => :fixnum
   (let ((n (if (fx< len 0) (fxmin (u32vector-length draft-u32) (u32vector-length target-u32)) len)))
-    (:- (c-kont-smt-verify-greedy draft-u32 target-u32 n) :fixnum)))
+    (:- (smt-verify-greedy-pure draft-u32 target-u32 n) :fixnum)))
 
 (def (kv-plan-sink-paging (total : :fixnum) (want-sink : :fixnum)
                           (want-tail : :fixnum) (audit-0ulp? : :boolean))
   (let ((out (make-u32vector 4)))
-    (c-kont-kv-plan-sink-paging total want-sink want-tail (if audit-0ulp? 1 0) out)
+    (kv-plan-sink-paging-pure! total want-sink want-tail (if audit-0ulp? 1 0) out)
     (values (:- (u32vector-ref out 0) :fixnum)
             (:- (u32vector-ref out 1) :fixnum)
             (:- (u32vector-ref out 2) :fixnum)
@@ -453,7 +454,7 @@
   (:- (c-kont-platform-name) :string))
 
 (def (silicon-align-up n align-pow2)
-  (c-kont-silicon-align-up n align-pow2))
+  (silicon-align-up-pure n align-pow2))
 
 (def (silicon-probe-topo-u64)
   (let ((v (make-u64vector 12 0)))
@@ -463,7 +464,7 @@
 
 (def (silicon-choose-lane-workers-u64 topo12 (lane-kind : :fixnum)
                                       (want-tasks : :fixnum) working-bytes) => :fixnum
-  (:- (c-kont-silicon-choose-workers topo12 lane-kind want-tasks working-bytes) :fixnum))
+  (:- (silicon-choose-workers-pure topo12 lane-kind want-tasks working-bytes) :fixnum))
 
 (def (silicon-apply-lane-qos! (lane-kind : :fixnum)) => :boolean
   (fx= (c-kont-silicon-apply-lane-qos lane-kind) 1))
@@ -475,7 +476,7 @@
                              (max-w : :fixnum) out-wave-u32 meta4-u64)
   (let ((fv (or forced-u32 (make-u32vector 0)))
         (mv (or memo-u32   (make-u32vector 0))))
-    (unless (fx= (c-kont-h21-compact-draft fv nf mv nm max-w out-wave-u32 meta4-u64) 1)
+    (unless (fx= (h21-compact-draft-pure! fv nf mv nm max-w out-wave-u32 meta4-u64) 1)
       (error "kont_h21_compact_draft failed" nf nm max-w))
     (values (:- (u64vector-ref meta4-u64 0) :fixnum)
             (:- (u64vector-ref meta4-u64 1) :fixnum)
@@ -483,13 +484,13 @@
             (u64vector-ref meta4-u64 3))))
 
 (def (h21-verify-compacted-count wave-u32 target-u32 (wave-len : :fixnum)) => :fixnum
-  (:- (c-kont-h21-verify-compacted wave-u32 target-u32 wave-len) :fixnum))
+  (:- (h21-verify-compacted-pure wave-u32 target-u32 wave-len) :fixnum))
 
 (def (h22-select-cascade-stage (sf-eligible? : :boolean) (sf-hit? : :boolean)
                                (memo-avail : :fixnum) (prompt-tokens : :fixnum)
                                (peer-match-blocks : :fixnum)
                                (victim-queue-depth : :fixnum)) => :fixnum
-  (:- (c-kont-h22-select-cascade-stage (if sf-eligible? 1 0) (if sf-hit? 1 0)
+  (:- (h22-select-cascade-stage-pure (if sf-eligible? 1 0) (if sf-hit? 1 0)
                                        memo-avail prompt-tokens
                                        peer-match-blocks victim-queue-depth)
       :fixnum))
@@ -497,7 +498,7 @@
 ;; M6a: Single-fixnum zero-`##values`-boxing compaction into caller buffers.
 (def (h21-compact-into! forced-u32 (nf : :fixnum) memo-u32 (nm : :fixnum)
                         (max-w : :fixnum) out-wave-u32 meta4-u64) => :fixnum
-  (unless (fx= (c-kont-h21-compact-draft forced-u32 nf memo-u32 nm max-w out-wave-u32 meta4-u64) 1)
+  (unless (fx= (h21-compact-draft-pure! forced-u32 nf memo-u32 nm max-w out-wave-u32 meta4-u64) 1)
     (error "kont_h21_compact_draft failed" nf nm max-w))
   (:- (u64vector-ref meta4-u64 0) :fixnum))
 
@@ -512,7 +513,7 @@
 (def (m4-partition-dual-cluster (count : :fixnum) (workers : :fixnum)
                                 (cpus-per-l2 : :fixnum := 4))
   (let ((out (make-u32vector 4 0)))
-    (c-kont-m4-partition-dual-cluster count workers cpus-per-l2 out)
+    (m4-partition-dual-cluster-pure! count workers cpus-per-l2 out)
     (values (:- (u32vector-ref out 0) :fixnum)
             (:- (u32vector-ref out 1) :fixnum)
             (:- (u32vector-ref out 2) :fixnum)
@@ -520,13 +521,13 @@
 
 (def (m4-pick-cluster-cursor (my-cluster : :fixnum) (c0-rem : :fixnum)
                              (c1-rem : :fixnum)) => :fixnum
-  (:- (c-kont-m4-pick-cluster-cursor my-cluster c0-rem c1-rem) :fixnum))
+  (:- (m4-pick-cluster-cursor-pure my-cluster c0-rem c1-rem) :fixnum))
 
 (def (m5-bytes-nocopy-eligible? addr byte-len hw-page-bytes) => :boolean
-  (fx= (c-kont-m5-bytes-nocopy-eligible addr byte-len hw-page-bytes) 1))
+  (fx= (m5-bytes-nocopy-eligible-pure addr byte-len hw-page-bytes) 1))
 
 (def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
-  (c-kont-m8-triple-overlap-ns gpu-ns pcore-ns ecore-ns))
+  (m8-triple-overlap-ns-pure gpu-ns pcore-ns ecore-ns))
 
 ;; --- Levers M7 (`16 KiB` Wait-Free SPSC Pool), M5b & M8 ---
 
@@ -595,13 +596,13 @@
   (void))
 
 (def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)
-  (c-kont-m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns))
+  (m8-overlap-saved-ns-pure gpu-ns pcore-ns ecore-ns))
 
 ;; --- Levers M10 (Dynamic Sub-Wake), M7b (Prefix/H21 SPSC) & M11 Staging ---
 
 (def (m10-select-active-workers (work-units : :fixnum) (est-ns : :fixnum)
                                 (p-cpus-per-l2 : :fixnum) (max-workers : :fixnum)) => :fixnum
-  (:- (c-kont-m10-select-active-workers work-units est-ns p-cpus-per-l2 max-workers) :fixnum))
+  (:- (m10-select-active-workers-pure work-units est-ns p-cpus-per-l2 max-workers) :fixnum))
 
 (def (spsc-dispatch-noop-subwake! (p : spsc-worker-pool) (active-w : :fixnum)) => :boolean
   (fx= (c-kont-spsc-dispatch-noop-subwake (%assert-open-spsc p) active-w) 1))
@@ -701,10 +702,10 @@
       (saved-wakes . ,(u64vector-ref out 5)))))
 
 (def (m11-staging-slot wave-id) => :fixnum
-  (:- (c-kont-m11-staging-slot wave-id) :fixnum))
+  (:- (m11-staging-slot-pure wave-id) :fixnum))
 
 (def (m11-slots-disjoint? gpu-wave pcore-wave) => :boolean
-  (fx= (c-kont-m11-slots-disjoint gpu-wave pcore-wave) 1))
+  (fx= (m11-slots-disjoint-pure gpu-wave pcore-wave) 1))
 
 ;; Process-global lazy default SPSC pool (`n-workers: 8`, M10 auto sub-wakes 1/4/8!).
 (def *default-spsc-pool-mu* (make-mutex 'kont-default-spsc-pool))

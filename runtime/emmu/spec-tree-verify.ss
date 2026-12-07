@@ -10,7 +10,8 @@
 ;;; Scheme parameters — zero hardcoded model names or layer counts.
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph)
@@ -108,7 +109,7 @@
     (let* ((K    t.k)
            (path (make-u32vector K 0))
            (res  (make-u32vector 2 0))
-           (ok   (c-kont-substrate-emmu-spec-tree-verify-prefix
+           (ok   (emmu-spec-tree-verify-prefix-pure!
                    t.parent t.ancestor-mask draft-toks target-toks
                    K weaver-domain expected-domain path res)))
       (unless (fx= ok 1)

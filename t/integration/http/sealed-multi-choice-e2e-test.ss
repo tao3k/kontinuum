@@ -20,7 +20,8 @@
 ;;;      - Fail-closed 400 validation errors (`n=0`, `n=17`, out-of-range penalties/bias)
 ;;;      - Clean SIGTERM drain with `live_cow_slabs=0, dram_live_slabs=0`.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi
@@ -161,7 +162,7 @@
                 ;; Exact Choice-Isolation 0-ULP Parity: verify choice 0 AND choice 2 match standalone n=1!
                 (for-each
                   (lambda (k)
-                    (let* ((sk (c-kont-sampler-choice-seed base-seed k))
+                    (let* ((sk (sampler-choice-seed-pure base-seed k))
                            (solo-req
                             (hash ("messages" msgs)
                                   ("n" 1)

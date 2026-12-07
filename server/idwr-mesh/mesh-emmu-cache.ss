@@ -35,7 +35,8 @@
         emmu-cache-telemetry-alist
         mesh-emmu-cache-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
@@ -304,7 +305,7 @@
                  (bdy  (%str->u8 prompt-text))
                  (hsp  (make-u8vector 32 0))
                  (hdr  (make-u8vector 32 0))
-                 (_    (c-kont-emmu-split-merkle dom sig (u8vector-length sig)
+                 (_    (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                  bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
                  (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
                  (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
@@ -338,7 +339,7 @@
                  (bdy  (%str->u8 prompt-text))
                  (hsp  (make-u8vector 32 0))
                  (hdr  (make-u8vector 32 0))
-                 (_    (c-kont-emmu-split-merkle dom sig (u8vector-length sig)
+                 (_    (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                  bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
                  (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
                  (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
@@ -393,7 +394,7 @@
                  (cbdy   (%str->u8 (string-append "cap-gen:" (number->string (u32vector-ref cap3 1)))))
                  (chsp   (make-u8vector 32 0))
                  (chdr   (make-u8vector 32 0))
-                 (_      (c-kont-emmu-split-merkle dom csig (u8vector-length csig)
+                 (_      (emmu-split-merkle-pure! dom csig (u8vector-length csig)
                                                    cbdy (u8vector-length cbdy) phsp 1 chsp chdr))
                  (cgen   (c-kont-emmu-publish arena cslot chsp cgh dom 64 2000 1 (+ cslot 1) (+ cslot 100)))
                  (cheads (%copy-f32 (unbox (.@ pent heads-box))))

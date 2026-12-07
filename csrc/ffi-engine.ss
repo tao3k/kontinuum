@@ -27,7 +27,7 @@
   (ptr-types kont_arena_t kont_seq_t kont_model_t kont_decode_ctx_t
              kont_bitset_t kont_dfa_t kont_batch_ctx_t kont_engine_t
              kont_tokenizer_t kont_spec_wave_t kont_lineage_pool_t
-             kont_lazy_overclock_t)
+            )
   (types (kont_exec_ticket (struct "kont_exec_ticket")))
   (decls
     "static int32_t kont_tok_decode_piece_u8_shim(const kont_tokenizer_t *tok, int32_t id, ___SCMOBJ dst_u8) {
@@ -131,12 +131,6 @@
     "static int32_t kont_lineage_pool_propose_tree_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32) {
       return kont_lineage_pool_propose_tree(p, key, ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)), hlen, max_w, min_n, max_b, ___CAST(int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR)), NULL);
     }"
-    "static int32_t kont_lazy_load_expert_virtual_shim(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert) {
-      return kont_lazy_load_expert(ctx, layer, expert, -1, NULL, 0ULL);
-    }"
-    "static int32_t kont_lazy_complete_drain_qsbr_virtual_shim(kont_lazy_overclock_t *ctx, uint32_t layer, uint32_t expert, uint64_t cpu_ep, uint64_t gpu_ep, uint64_t min_pk, int32_t to_warm) {
-      return kont_lazy_complete_drain_qsbr(ctx, layer, expert, cpu_ep, gpu_ep, min_pk, to_warm, NULL, 0ULL);
-    }"
     "static int32_t kont_model_moe_strata_stats_u64_shim(const kont_model_t *m, ___SCMOBJ out_u64) {
       if (___U64VECTORSIZE(out_u64) < 15) return 0;
       return kont_model_moe_strata_stats_flat(m, ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR)));
@@ -159,10 +153,6 @@
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
   (fns
     ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
-    (c-kont-dtype-name             (int32) nonnull-char-string "___return((char *)kont_dtype_name((kont_dtype_t)___arg1));")
-    (c-kont-dtype-parse            (nonnull-char-string) int32 "kont_dtype_parse")
-    (c-kont-dtype-is-quantized     (int32) int32 "kont_dtype_is_quantized")
-    (c-kont-dtype-supports-0ulp    (int32) int32 "kont_dtype_supports_0ulp")
     (c-kont-format-probe           (nonnull-char-string) int32 "kont_format_probe")
     (c-kont-format-parse           (nonnull-char-string) int32 "kont_format_parse")
     (c-kont-format-name            (int32) nonnull-char-string "___return((char *)kont_format_name((kont_format_kind_t)___arg1));")
@@ -315,24 +305,9 @@
     (c-kont-lineage-pool-hits      (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_hits")
     (c-kont-lineage-pool-appends   (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_appends")
     (c-kont-lineage-pool-active-lineages (kont_lineage_pool_t*) unsigned-int32 "kont_lineage_pool_active_lineages")
-    (c-kont-sampler-uniform        (unsigned-int64 unsigned-int32) double "kont_sampler_uniform")
-    (c-kont-sampler-choice-seed    (unsigned-int64 unsigned-int32) unsigned-int64 "kont_sampler_choice_seed")
     (c-kont-sample-logits-f32      (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_f32_shim")
     (c-kont-engine-sample-row-ex-s32 (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_s32_shim")
     ;; ADR-0074: 5 GiB Floor, Headroom Overclocking & C4-Linearized 6-State Lazy Expert Loader
-    (c-kont-lazy-overclock-create   (unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) kont_lazy_overclock_t* "kont_lazy_overclock_create")
-    (c-kont-lazy-overclock-destroy  (kont_lazy_overclock_t*) void "kont_lazy_overclock_destroy")
-    (c-kont-lazy-advance-epoch      (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_advance_epoch")
-    (c-kont-lazy-set-c4-rank        (kont_lazy_overclock_t* unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_lazy_set_c4_rank")
-    (c-kont-lazy-alloc-overclock    (kont_lazy_overclock_t* unsigned-int32 unsigned-int64) int32 "kont_lazy_alloc_overclock")
-    (c-kont-lazy-shed-overclock     (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_shed_overclock")
-    (c-kont-lazy-load-expert        (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_load_expert_virtual_shim")
-    (c-kont-lazy-pin-expert         (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_pin_expert")
-    (c-kont-lazy-unpin-expert       (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) int32 "kont_lazy_unpin_expert")
-    (c-kont-lazy-begin-drain-c4-packed (kont_lazy_overclock_t* int32) int64 "kont_lazy_begin_drain_c4_packed")
-    (c-kont-lazy-complete-drain-qsbr (kont_lazy_overclock_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 int32) int32 "kont_lazy_complete_drain_qsbr_virtual_shim")
-    (c-kont-lazy-slot-word          (kont_lazy_overclock_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_lazy_slot_word")
-    (c-kont-lazy-overclock-stat-field (kont_lazy_overclock_t* unsigned-int32) unsigned-int64 "kont_lazy_overclock_stat_field")
     ;; Phase 16: Live model emergent physical floor & real mmap (`F_RDADVISE` / `MADV_DONTNEED`) C4 Lazy Loader
     (c-kont-model-physical-floor-field   (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_physical_floor_field")
     (c-kont-model-attach-lazy-overclock  (kont_model_t* unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_model_attach_lazy_overclock")
@@ -359,13 +334,8 @@
     (c-kont-model-lazy-sync-hot-pool     (kont_model_t*) int32 "kont_model_lazy_sync_hot_pool")
     (c-kont-model-lazy-hot-pool-verify-0ulp (kont_model_t*) int32 "kont_model_lazy_hot_pool_verify_0ulp")
     ;; Phase 20: Host-Coexistence Safe Overclock Headroom Calculator
-    (c-kont-lazy-host-safe-headroom      (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32) unsigned-int64 "kont_lazy_host_safe_headroom")
     ;; Phase 21: Cluster Host-Yield Offload Gate & Federated Safe Overclock Pool
-    (c-kont-lazy-cluster-peer-can-accept-offload (unsigned-int64 unsigned-int32 unsigned-int64) int32 "kont_lazy_cluster_peer_can_accept_offload")
-    (c-kont-lazy-cluster-total-safe-headroom     (unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_total_safe_headroom")
     ;; Phase 22: Heartbeat Freshness, Zero-Copy Contiguous Slab Transfer & 0-ULP Import
-    (c-kont-lazy-cluster-peer-heartbeat-fresh        (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_peer_heartbeat_fresh")
-    (c-kont-lazy-cluster-effective-peer-safe-headroom (unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_effective_peer_safe_headroom")
     (c-kont-model-lazy-expert-slab-bytes             (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_slab_bytes")
     (c-kont-model-lazy-export-expert-to-addr         (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_model_lazy_export_expert_to_addr_u64_shim")
     (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")
@@ -374,9 +344,6 @@
     (c-kont-model-lazy-import-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_slab_u8_shim")
     (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")
     ;; Phase 24: Transport-Adaptive 3-Tier Carrier Selector & Live Self-Evolution Cooldown Tuning
-    (c-kont-lazy-cluster-select-transport            (unsigned-int32 unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64) unsigned-int32 "kont_lazy_cluster_select_transport")
-    (c-kont-lazy-set-cooldown-epochs                 (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_set_cooldown_epochs")
-    (c-kont-lazy-get-cooldown-epochs                 (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_get_cooldown_epochs")
     (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
     (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")))
 

@@ -10,7 +10,8 @@
 ;;; 8.91 MiB MXFP4), comparing `W=1` serial vs `W=4` persistent Gambit-SMP pool
 ;;; across 7 interleaved ABBA trials with 100% bit-exact checksum verification.
 
-(import :tao3k/kontinuum/server/smp-plane/smp-pool
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-quant
         :tao3k/kontinuum/csrc/ffi)
 (export main)
@@ -62,7 +63,7 @@
   (let* ((rows 4096)
          (cols 4096)
          (n-elems (fx* rows cols))
-         (n-mxfp4 (c-kont-dtype-matrix-bytes 10 rows cols))
+         (n-mxfp4 (dtype-matrix-bytes-pure 10 rows cols))
          (trials 7)
          (src (make-f32vector n-elems 0.0))
          (q1  (make-u8vector n-mxfp4 0))
@@ -76,8 +77,8 @@
            (ok-q4 (smp-parallel-quant-mxfp4-rows! src q4 rows cols 4))
            (ok-d1 (smp-parallel-dequant-rows-f32! 10 q1 d1 rows cols 1))
            (ok-d4 (smp-parallel-dequant-rows-f32! 10 q4 d4 rows cols 4))
-           (hq1   (c-kont-format-fnv64-span-u8 q1 0 n-mxfp4))
-           (hq4   (c-kont-format-fnv64-span-u8 q4 0 n-mxfp4))
+           (hq1   (format-fnv64-span-u8-pure q1 0 n-mxfp4))
+           (hq4   (format-fnv64-span-u8-pure q4 0 n-mxfp4))
            (cd1   (f32-sample-checksum d1 n-elems))
            (cd4   (f32-sample-checksum d4 n-elems))
            (exact? (and (fx= ok-q1 1) (fx= ok-q4 1) (fx= ok-d1 1) (fx= ok-d4 1)

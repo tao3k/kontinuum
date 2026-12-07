@@ -13,7 +13,8 @@
 ;;; Strictly Typed AOT module compiling identically
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/server/smp-plane/smp-executor
         :tao3k/kontinuum/csrc/ffi-verify)
 
@@ -78,7 +79,7 @@
           (fx= dtype-int 2)
           (fx= dtype-int 9))
     0
-    (let* ((need-u8  (c-kont-dtype-matrix-bytes dtype-int rows cols))
+    (let* ((need-u8  (dtype-matrix-bytes-pure dtype-int rows cols))
            (need-f32 (* rows cols)))
       (if (or (= need-u8 0)
               (< (u8vector-length src-u8) need-u8)

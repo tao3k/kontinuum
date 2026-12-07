@@ -6,7 +6,8 @@
 ;;; Table FFI Parity, Fail-Closed Rejection & Live Zero-C-Edit Model Onboarding
 ;;; across BOTH GGUF and HuggingFace Safetensors (`Dense GQA` + `Hybrid DeltaNet SSM`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
@@ -169,7 +170,7 @@
              (gguf-p  (string-append pfx ".gguf"))
              (st-dir  (string-append pfx "-st"))
              (st-bin  (string-append st-dir "/model.safetensors"))
-             (f32-dt  (c-kont-dtype-parse "f32"))
+             (f32-dt  (dtype-parse-pure "f32"))
              (m-base  (c-kont-model-create 2 64 4 2 128 64 4 7071)))
         (dynamic-wind
           void
@@ -236,7 +237,7 @@
              (gguf-p  (string-append pfx ".gguf"))
              (st-dir  (string-append pfx "-st"))
              (st-bin  (string-append st-dir "/model.safetensors"))
-             (f32-dt  (c-kont-dtype-parse "f32"))
+             (f32-dt  (dtype-parse-pure "f32"))
              (m-base  (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 64 4 9042)))
         (dynamic-wind
           void

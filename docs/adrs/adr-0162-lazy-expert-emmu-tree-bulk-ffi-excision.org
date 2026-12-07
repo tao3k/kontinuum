@@ -1,0 +1,92 @@
+#+TITLE: ADR-0162: Comprehensive 964-FFI Repo Audit & Bulk Wave-2 Excision (-96 FFI -> 868): Pure-Scheme Lazy Expert State-Machine, EMMU Tree & Super-Wave Planners, Native Stdlib Crypto, and Duplicate Elimination
+#+DATE: 2026-12-07
+#+STARTUP: showall
+
+* ADR-0162: Bulk Pure-Logic, Lazy-Expert & EMMU-Tree FFI Excision (-96 FFI)
+:PROPERTIES:
+:ID: kont-adr-0162
+:SDD_KIND: adr
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0159
+:END:
+
+** Context
+
+Following =ADR-0159= (72 FFI excised, =1,085 -> 1,013=) and upstream
+=REQ-IDWR-110= + =ADR-0158= (=1,013 -> 964=), a comprehensive automated
+repository-wide audit of all 964 remaining FFI bindings across 22
+=csrc/ffi-*.ss= modules revealed that >60% of remaining FFI bindings were NOT
+native platform syscalls (=darwin-mach-vm=, =posix-zerocopy-io=,
+=metal-objc-gpu=, =arm64-simd-neon=). Instead, five major non-platform
+categories accounted for the bulk of FFI bloat:
+
+1. *Exact Duplicate FFI Bindings (19)*: 17 =c-kont-emmu-*= bindings duplicated
+   verbatim between =csrc/ffi-shm.ss= and =csrc/ffi-emmu.ss=, plus 2 bindings
+   duplicated between =csrc/ffi-verify.ss= and =csrc/ffi-engine.ss=.
+2. *Standalone Lazy Expert Residency & Overclock State-Machine (15 FFI)* +
+   *Cluster Headroom & Transport Planners (6 FFI)* in =csrc/ffi-engine.ss=:
+   entirely in-memory C4 rank / headroom / QSBR / hysteresis / cluster-offload
+   state machines with zero OS syscalls.
+3. *EMMU Tree, Split-Merkle, Stratified GDN & Super-Wave Compaction (15 FFI)*
+   across =csrc/ffi-superwave.ss= (9), =csrc/ffi-platform.ss= (3), and
+   =csrc/ffi-emmu.ss= (3): pure FNV-64/SHA-256 hashing, causal tree prefix
+   verification, radix Merkle compaction, =subf32vector-move!= gather/scatter,
+   and shadow-price arithmetic.
+4. *Off-Heap Data Lane Pure Policy, Planner & Custom-C Crypto (30 FFI)* in
+   =csrc/ffi-shm.ss=: 3-tier transport selection, adaptive worker budgeting,
+   bi-temporal Merkle divergence/prefix helpers, single-flight/memo-tree/sink
+   paging planners, H21/H22 cascade, M4/M5/M8/M10/M11 integer helpers, and
+   custom-C RFC 5869 HKDF-SHA256.
+5. *Universal 12-DType Traits, SplitMix64 Sampler PRNG, FNV-64 Span, UTF-8 BPE,
+   SSM Ring Guard & C SHA-256 (11 FFI)* across =csrc/ffi-engine.ss= (6),
+   =csrc/ffi-verify.ss= (3), =csrc/ffi-arena.ss= (1), and =csrc/ffi-looped.ss= (1).
+
+** Decision
+
+Introduce four strictly zero-FFI pure Gerbil-Scheme modules under
+=runtime/emmu-kv/= (reusing Gerbil's native standard library:
+=:std/crypto/digest=, =:std/crypto/hmac=, =:std/vector/u8vector=, native
+=make-hash-table=, and Gambit native =subf32vector-move!= / =fx= / =u64vector=
+arithmetic — zero wheel-reinvention) and excise all 96 FFI bindings + 34 dead
+static C shims across 8 =csrc/ffi-*.ss= files with zero new FFI:
+
+1. =runtime/emmu-kv/pure-lazy-overclock.ss= (0 FFI): thread-safe pure-Scheme
+   C4-linearized 6-state lazy expert residency & overclock state-machine
+   replacing all 15 standalone =c-kont-lazy-*= bindings in =csrc/ffi-engine.ss=.
+2. =runtime/emmu-kv/offheap-lane-planners.ss= (0 FFI): 30 pure-Scheme off-heap
+   planners, verifiers, and native =:std/crypto/digest= RFC 5869 HKDF-SHA256
+   replacing 30 bindings in =csrc/ffi-shm.ss= (plus removing 17 duplicate EMMU
+   bindings from =csrc/ffi-shm.ss= -> =-47= FFI in =ffi-shm.ss= alone).
+3. =runtime/emmu-kv/superwave-pure-ops.ss= (0 FFI): exact 0-ULP radix Merkle
+   super-wave compactor, =subf32vector-move!= gather/scatter, super-wave
+   contracts, EMMU Merkle wave seal, speculative tree causal prefix verifier,
+   native =:std/crypto/digest= Split-Merkle, GDN head stratification planner,
+   and shadow pricing replacing 15 bindings across =ffi-superwave.ss= (9,
+   slashing =13 -> 4=), =ffi-platform.ss= (3), and =ffi-emmu.ss= (3).
+4. =runtime/emmu-kv/pure-dtype-cluster-sampler.ss= (0 FFI): universal 12-dtype
+   traits table, cluster headroom/heartbeat/transport planners, bit-exact
+   SplitMix64 sampler PRNG, FNV-64 span hash, UTF-8 BPE codepoint decoder,
+   SSM ring budget guard, and native =:std/crypto/digest= SHA-256 replacing 17
+   bindings across =ffi-engine.ss= (12), =ffi-verify.ss= (3 + 2 dups),
+   =ffi-arena.ss= (1), and =ffi-looped.ss= (1).
+
+Net FFI surface drops from =964 -> 868= (=-96= FFI, =-10.0%=; cumulative
+=-217= FFI / =-20.0%= from the =1,085= baseline) with =0= new FFI.
+
+** Verification & Empirical Evidence
+
+- *Gate 1 (Formal Models)*:
+  - Lean 4: [[file:../../dev/proofs/lean/LazyExpertTreeAndBulkFfiExcisionSafety.lean][LazyExpertTreeAndBulkFfiExcisionSafety.lean]]
+    (27 standalone zero-import theorems, =-DwarningAsError=true=, 0 =sorry=, 0 ASCII digits).
+  - SysML v2 Strict (54th session package):
+    [[file:../../dev/sysml/compiler/structural-context/lazy-expert-tree-bulk-ffi-excision-protocols.sysml][lazy-expert-tree-bulk-ffi-excision-protocols.sysml]]
+    (=Audit() = true=, 13 witnesses, 0 validation errors).
+- *Gate 2 (Real Apple M2 Pro True-SMP Silicon)*:
+  - Single-bundle =just build-serve= succeeds cleanly across all 444 targets;
+    =dev/check-actuator-boundary.ss= v3 passes (=BOUNDARY_V3_OK=, 0 leaks,
+    =metal_files=67=).
+  - Affected True-SMP =--no-cache= test suites across lazy-expert C4 loader,
+    super-wave unification, off-heap data lane & HKDF-SHA256, EMMU tree/Merkle,
+    spec-tree verify, dtype/sampler/substrate, and cluster gossip all pass
+    (=HARNESS-OK=).

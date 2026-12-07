@@ -8,7 +8,8 @@
 ;;; 100% Model-Agnostic & Parameterized (`B`, `n-q-heads`, `n-kv-heads`, `head-dim`,
 ;;; `B-req`, `n-gdn-heads`, `K-tree`). Layer Rank 2.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify)
@@ -32,7 +33,7 @@
 
 (def (emmu-has-batched-tree-8q-smmla?) => :boolean
   (let ((caps (active-substrate-caps))
-        (ext  (:- (c-kont-substrate-emmu-batched-tree-ext-caps) :fixnum)))
+        (ext  (:- (emmu-batched-tree-ext-caps-pure) :fixnum)))
     (and (substrate-caps-valid? caps)
          (fx= (substrate-caps-policy-bits caps) 0)
          (fx= (fxand ext 3) 3))))

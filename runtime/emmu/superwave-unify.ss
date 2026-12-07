@@ -19,6 +19,8 @@
 
 (import :clan/poo/object
         :tao3k/kontinuum/csrc/ffi-superwave
+        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/metal-async-ffn)
@@ -69,7 +71,7 @@
 (def +superwave-cap-metal-2bank-bridge+    8)
 
 (def (emmu-superwave-unify-caps) => :fixnum
-  (:- (c-kont-substrate-superwave-unify-caps) :fixnum))
+  (superwave-unify-caps-pure))
 
 (def (emmu-has-superwave-unify?) => :boolean
   (let ((c (emmu-superwave-unify-caps)))
@@ -81,7 +83,7 @@
 
 ;; Returns `(values avail-mib total-mib avail-pct pressure-sym)` from live kernel VM stats.
 (def (probe-live-host-ram-headroom)
-  (let* ((total-b (c-kont-substrate-host-total-ram))
+  (let* ((total-b (c-kont-substrate-host-total-ram-bytes))
          (avail-b (c-kont-substrate-live-avail-ram))
          (p2      (make-u32vector 2 0))
          (ok      (c-kont-substrate-live-os-pressure p2)))
@@ -101,12 +103,14 @@
   (if (or (fx<= model-mib 0) (fx<= min-headroom-mib 0))
     #f
     (let-values (((avail-mb _total _pct psym) (probe-live-host-ram-headroom)))
-      (and (not (eq? psym 'critical))
-           (fx< min-headroom-mib avail-mb)
-           (fx<= (fx+ model-mib min-headroom-mib) avail-mb)
-           (fx= (c-kont-substrate-tdp-live-ram-admit
-                  (* model-mib 1048576) (* min-headroom-mib 1048576))
-                1)))))
+      (let* ((avail-b (c-kont-substrate-live-avail-ram))
+             (plvl    (cond ((eq? psym 'nominal) 0) ((eq? psym 'warn) 1) (else 2))))
+        (and (not (eq? psym 'critical))
+             (fx< min-headroom-mib avail-mb)
+             (fx<= (fx+ model-mib min-headroom-mib) avail-mb)
+             (fx= (tdp-live-ram-admit-pure
+                    (* model-mib 1048576) avail-b (* min-headroom-mib 1048576) plvl)
+                  1))))))
 
 ;; ============================================================================
 ;; 2. Exact 0-ULP Subgroup/Tree Radix Merkle Super-Wave Compaction
@@ -142,7 +146,7 @@
            (smap   (make-u32vector b-log 0))
            (hashes (make-u64vector b-log 0))
            (stats2 (make-u32vector 2 0))
-           (ok     (c-kont-substrate-emmu-merkle-compact-sw
+           (ok     (emmu-merkle-compact-sw-pure!
                      tok-ids req-domains policy-hashes64 n-reqs seq-len
                      gidx smap hashes stats2)))
       (unless (fx= ok 1)
@@ -157,7 +161,7 @@
                             (hidden-dim : :fixnum)
                             (x-unique : :f32vector)) => :void
   (using (c comp :- emmu-superwave-compaction)
-    (let ((ok (c-kont-substrate-emmu-sw-gather-f32
+    (let ((ok (emmu-sw-gather-f32-pure!
                 x-logical c.gather-idx c.b-logical c.b-unique hidden-dim x-unique)))
       (unless (fx= ok 1)
         (error "superwave-gather-f32!: gather failed" c.b-logical c.b-unique hidden-dim)))))
@@ -167,7 +171,7 @@
                              (hidden-dim : :fixnum)
                              (y-logical : :f32vector)) => :void
   (using (c comp :- emmu-superwave-compaction)
-    (let ((ok (c-kont-substrate-emmu-sw-scatter-f32
+    (let ((ok (emmu-sw-scatter-f32-pure!
                 y-unique c.scatter-map c.b-logical c.b-unique hidden-dim y-logical)))
       (unless (fx= ok 1)
         (error "superwave-scatter-f32!: scatter failed" c.b-logical c.b-unique hidden-dim)))))
@@ -291,9 +295,9 @@
            (max-p (if (and sw-policy (object? sw-policy)) (.@ sw-policy max-superwave-pairs) 8192))
            (gslot (modulo wave-epoch n-slots))
            (cslot (modulo (fx+ wave-epoch 1) n-slots))
-           (sw-ok (c-kont-substrate-superwave-plan-valid
+           (sw-ok (superwave-plan-valid-pure
                     b-unique n-experts top-k hidden-dim ffn-dim gcap))
-           (cb-ok (c-kont-substrate-async-cb-overlap-valid
+           (cb-ok (async-cb-overlap-valid-pure
                     (fx+ wave-epoch 1) wave-epoch n-slots)))
       (unless (and (fx>= n-slots 2) (fx<= n-slots 8)
                    (not (fx= gslot cslot))
@@ -311,7 +315,7 @@
       ;; 4. Power-Proportional TDP QoS Tier Selection (`REQ-EMMU-60`)
       (let* ((res-p (if (and tdp-policy (object? tdp-policy)) (.@ tdp-policy p-cores-reserved-for-os) 8))
              (ecw   (if (and tdp-policy (object? tdp-policy)) (.@ tdp-policy e-core-workers) 4))
-             (qos-c (c-kont-substrate-tdp-select-qos-tier cpu-ecore-est-us gpu-ffn-est-us res-p))
+             (qos-c (tdp-select-qos-tier-pure cpu-ecore-est-us gpu-ffn-est-us res-p))
              (qos-sym (cond ((fx= qos-c 0) 'efficiency-background)
                             ((fx= qos-c 1) 'utility-paced)
                             (else 'interactive-performance))))

@@ -136,7 +136,6 @@
     (c-kont-kernel-dispatch-active-generation () unsigned-int32 "kont_kernel_dispatch_active_generation")
     (c-kont-kernel-dispatch-active-rule-count () unsigned-int32 "kont_kernel_dispatch_active_rule_count")
     (c-kont-kernel-dispatch-reset            () void "kont_kernel_dispatch_reset")
-    (c-kont-ssm-ring-max-rows-checked        (unsigned-int32 unsigned-int32) unsigned-int32 "kont_ssm_ring_max_rows_checked")
     ;; Unified Atomic Profile Bundle (WBT + Plan + KDT + RuntimePolicy + O(1) Rollback)
     (c-kont-profile-bundle-install-atomic-u32 (scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_profile_bundle_install_atomic_u32_shim")
     (c-kont-profile-bundle-rollback          () int32 "kont_profile_bundle_rollback")

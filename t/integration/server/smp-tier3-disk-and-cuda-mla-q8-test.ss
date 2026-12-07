@@ -7,7 +7,8 @@
 ;;; Parallel Persist/Hydrate (Zero-Leak Speculative Cutoff + O_NOFOLLOW), and
 ;;; Scheme Compute DAG Bits 25--26 (CUDA Split-8 Flash-MLA & Q8_0 GDN State).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -110,7 +111,7 @@
               (when (fx< i n)
                 (u8vector-set! buf i (modulo (+ (* i 37) 13) 256))
                 (lp (fx+ i 1))))
-            (check (c-kont-sha256-hash-u8 buf n c-out) => 1)
+            (check (sha256-hash-u8-pure! buf n c-out) => 1)
             (check (%u8vec=? c-out (oracle-sha256-u8vector buf n)) => #t)))
         '(0 1 3 55 56 63 64 65 127 128 129 257)))
 

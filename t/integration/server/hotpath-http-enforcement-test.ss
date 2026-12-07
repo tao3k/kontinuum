@@ -17,7 +17,8 @@
 ;;;   4. `INV-UNIFIED-LINEAR-DISPATCH`: live Metal `B=1` Hybrid-SSM `OpenJEV-4B`
 ;;;      Q4_0 throughput gate (`>= 25 tok/s`) + `Audit0ULP` custody sanity check.
 
-(import (only-in :clan/poo/object .o .@ .+ .call .mix)
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        (only-in :clan/poo/object .o .@ .+ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
@@ -235,7 +236,7 @@
     (must m "openjev-4b q4_0 model load")
     (c-kont-model-set-weight-mem-mode m 1)
     (c-kont-model-set-ssm-pool-config m 2 1)
-    (c-kont-model-set-kv-dtype m (c-kont-dtype-parse "q8_0"))
+    (c-kont-model-set-kv-dtype m (dtype-parse-pure "q8_0"))
     (let* ((a   (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
            (_   (c-kont-arena-attach-ssm-pool a 4 (c-kont-model-ssm-pool-slot-bytes m)))
            (eng (c-kont-engine-create "metal" m a 16 1024))

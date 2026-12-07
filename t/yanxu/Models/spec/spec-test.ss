@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         (only-in :clan/poo/object .get .cc)
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -410,7 +411,7 @@
                               ((fx= mode 2) (fxior #xE0 (fxand raw0 #x0F)))
                               (else         (fxior #xF0 (fxand raw0 #x07)))))
                          (buf (u8vector b0 b1 b2 b3))
-                         (packed (c-kont-bpe-decode-utf8-cp buf len))
+                         (packed (bpe-decode-utf8-cp-pure buf len))
                          (c-cp (fxarithmetic-shift-right packed 3))
                          (c-adv (fxand packed 7)))
                     (let-values (((o-cp o-adv) (oracle-utf8-decode-cp buf len)))
@@ -593,7 +594,7 @@
                     (smp-parallel-hash-tensor-spans! buf spans h1 1)
                     (smp-parallel-hash-tensor-spans! buf spans h4 4)
                     ;; Also verify OOB span returns 0 fail-closed
-                    (let* ((oob-ok (and (= (c-kont-format-fnv64-span-u8 buf tot 1) 0)
+                    (let* ((oob-ok (and (= (format-fnv64-span-u8-pure buf tot 1) 0)
                                         (= (oracle-format-fnv64-span-u8 buf tot 1) 0)))
                            (span-ok
                             (let chk ((k 0))
@@ -787,13 +788,13 @@
                          (r  (list-ref tup 1))
                          (c  (list-ref tup 2))
                          (sd (list-ref tup 3))
-                         (c-bytes (c-kont-dtype-matrix-bytes dt r c))
+                         (c-bytes (dtype-matrix-bytes-pure dt r c))
                          (o-bytes (oracle-dtype-matrix-bytes dt r c))
                          ;; Concrete 64-bit overflow F32: 0xFFFFFFFF x 0xFFFFFFFF x 4 > UINT64_MAX -> 0
-                         (ov-ok (= (c-kont-dtype-matrix-bytes 0 #xffffffff #xffffffff) 0))
+                         (ov-ok (= (dtype-matrix-bytes-pure 0 #xffffffff #xffffffff) 0))
                          ;; Audit0ULP custody: AWQ_INT4 (9) MUST NOT advertise 0-ULP support
-                         (awq-ok (= (c-kont-dtype-supports-0ulp 9) 0))
-                         (mxfp4-ok (= (c-kont-dtype-supports-0ulp 10) 1))
+                         (awq-ok (= (dtype-supports-0ulp-pure 9) 0))
+                         (mxfp4-ok (= (dtype-supports-0ulp-pure 10) 1))
                          ;; Subnormal MXFP4 guard: 1.0e-45f -> E8M0 code == 0 (never 255 NaN), finite dequant
                          (sub-src (make-f32vector 32 1.0e-45))
                          (sub-dst (make-u8vector 17 255))
@@ -861,8 +862,8 @@
                            ;; Reject AWQ_INT4 (9) & split-SoA Q4_0 (2) fail-closed
                            (rej-awq (= (smp-parallel-dequant-rows-f32! 9 q1 d1 rows cols 4) 0))
                            (rej-q4  (= (smp-parallel-dequant-rows-f32! 2 q1 d1 rows cols 4) 0))
-                           (hq1 (c-kont-format-fnv64-span-u8 q1 0 n-u8))
-                           (hq4 (c-kont-format-fnv64-span-u8 q4 0 n-u8)))
+                           (hq1 (format-fnv64-span-u8-pure q1 0 n-u8))
+                           (hq4 (format-fnv64-span-u8-pure q4 0 n-u8)))
                       (and (= rq1 1) (= rq4 1) (= rd1 1) (= rd4 1)
                            rej-awq rej-q4
                            (= hq1 hq4)

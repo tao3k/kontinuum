@@ -23,7 +23,8 @@
         packstore-manifest-verify-doc
         packstore-integrity-guard-contract-admitted?)
 
-(import (only-in :clan/poo/object .def)
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        (only-in :clan/poo/object .def)
         :std/encoding/json
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
@@ -144,7 +145,7 @@
          (body (packstore-manifest-canonical-bytes doc))
          (hsp  (make-u8vector 32 0))
          (hdr  (make-u8vector 32 0)))
-    (c-kont-emmu-split-merkle 0 sig (u8vector-length sig)
+    (emmu-split-merkle-pure! 0 sig (u8vector-length sig)
                               body (u8vector-length body)
                               (make-u8vector 0) 0 hsp hdr)
     (%u8->full-hex hdr)))

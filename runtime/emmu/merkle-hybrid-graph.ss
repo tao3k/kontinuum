@@ -10,7 +10,8 @@
 ;;; are strictly runtime Scheme parameters — zero hardcoded model names or layer counts.
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator)
@@ -102,7 +103,7 @@
   (let* ((total  (fx* batch-size n-blocks))
          (hashes (make-u64vector total 0))
          (lcp-v  (make-u32vector 1 0))
-         (ok     (c-kont-substrate-emmu-merkle-seal-wave
+         (ok     (emmu-merkle-seal-wave-pure!
                    tok-ids-u32 branch-domains batch-size n-blocks blk-tokens layer-kind hashes lcp-v)))
     (unless (fx= ok 1)
       (error "seal-and-dedup-emmu-merkle-prefix!: fail-closed Merkle sealing rejected (zero domain or size)"

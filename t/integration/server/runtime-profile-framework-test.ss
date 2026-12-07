@@ -6,7 +6,8 @@
 ;;; Band-5 Monotonic Governance Floor, Live Self-Tuning Hot-Swap &
 ;;; Fail-Closed Kernel Dispatch Selection (`server/scheduler-plane/runtime-profile.ss`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -207,7 +208,7 @@
         ;; Requesting FastCommodity (regime=1) while enforcing Audit0ULP (req0=1) MUST NOT return 101!
         (check (c-kont-kernel-dispatch-active-select 2 1 1 5 17408 1 0) => 0)
         ;; C11 overflow-free 27B SSM ring budget guard matches Scheme (`512 MiB / 42.75 MiB == 11`)!
-        (check (c-kont-ssm-ring-max-rows-checked 512 44826624) => 11)
+        (check (ssm-ring-max-rows-checked-pure 512 44826624) => 11)
         ;; ADR-0073 C1: Hybrid-SSM + 256E MoE geometry auto-derives `spec-hybrid-ssm-moe` (max-w <= 6)!
         (let ((q4-pol (derive-spec-policy-from-geometry #t 11534336 256 0 256)))
           (check (spec-policy-desc-id q4-pol) => 'spec-hybrid-ssm-moe)

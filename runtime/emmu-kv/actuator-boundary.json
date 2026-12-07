@@ -25,7 +25,11 @@
     "metal-objc-gpu-five-cap-sidecar-dispatch",
     "resumable-silicon-bank-pure-scheme-planner",
     "streaming-silicon-fabric-pure-scheme-planner",
-    "coalesced-uint-q6k-and-hoisted-iq4xs-cast"
+    "coalesced-uint-q6k-and-hoisted-iq4xs-cast",
+    "offheap-lane-planners-and-native-stdlib-hkdf-sha256",
+    "superwave-merkle-compaction-and-spec-tree-verify",
+    "universal-dtype-cluster-headroom-and-splitmix-sampler",
+    "c4-lazy-expert-overclock-pure-scheme-state-machine"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_mtl_store_",
