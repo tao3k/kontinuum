@@ -8,10 +8,12 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
 
 (export ZeroCopyEmbdHead.
         open-zerocopy-embd-head!
+        open-zerocopy-embd-head-from-index!
         close-zerocopy-embd-head!
         zerocopy-embd-lookup-wave!
         zerocopy-lm-head-tile-argmax!
@@ -28,12 +30,18 @@
   handle-box: #f
   gguf-path:  "")
 
-(def (open-zerocopy-embd-head! p-path)
-  (let ((h (c-kont-idwr-zc-embd-head-open p-path)))
-    (unless h (error "Failed to open ZeroCopyEmbdHead" p-path))
+;; REQ-IDWR-103: Open from a shared AOT Scheme GGUF index (ZERO C GGUF parsing!).
+(def (open-zerocopy-embd-head-from-index! gidx)
+  (let ((h (gguf-index->embd-head-open gidx)))
     (.o (:: @ ZeroCopyEmbdHead.)
         handle-box: (box h)
-        gguf-path:  p-path)))
+        gguf-path:  (gguf-index-path gidx))))
+
+(def (open-zerocopy-embd-head! p-path)
+  (let ((gidx (if (string? p-path)
+                (gguf-parse-header-scheme p-path)
+                p-path)))
+    (open-zerocopy-embd-head-from-index! gidx)))
 
 (def (close-zerocopy-embd-head! zh)
   (when zh

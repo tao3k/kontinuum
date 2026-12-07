@@ -15,12 +15,14 @@
 
 (export ZeroCopyDenseRouter.
         open-zerocopy-dense-router!
+        open-zerocopy-dense-router-from-index!
         close-zerocopy-dense-router!
         run-zerocopy-dense-router-all!
         idwr-zc-dense-router-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (.def (ZeroCopyDenseRouter. self)
   engine-id:  'zerocopy-dense-router
@@ -29,14 +31,19 @@
   model-id:   "unknown"
   layers:     0)
 
-(def (open-zerocopy-dense-router! p-gguf-path p-model-id p-layers)
-  (let ((h (c-kont-idwr-zc-dense-router-open p-gguf-path p-layers)))
-    (unless h
-      (error "Failed to open ZeroCopyDenseRouter" p-model-id p-gguf-path p-layers))
+;; REQ-IDWR-103: Open from a shared AOT Scheme GGUF index (ZERO C GGUF parsing!).
+(def (open-zerocopy-dense-router-from-index! gidx p-model-id p-layers)
+  (let ((h (gguf-index->dense-router-open gidx p-layers)))
     (.o (:: @ ZeroCopyDenseRouter.)
         handle-box: (box h)
         model-id:   p-model-id
         layers:     p-layers)))
+
+(def (open-zerocopy-dense-router! p-gguf-path p-model-id p-layers)
+  (let ((gidx (if (string? p-gguf-path)
+                (gguf-parse-header-scheme p-gguf-path)
+                p-gguf-path)))
+    (open-zerocopy-dense-router-from-index! gidx p-model-id p-layers)))
 
 (def (close-zerocopy-dense-router! dr)
   (when dr

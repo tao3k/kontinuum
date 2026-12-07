@@ -6,7 +6,12 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("epoch-burst-decoder"
+      '("protocol-json-proto"
+        "scheme-tensor-abi"
+        "scheme-gguf-index"
+        "scheme-expert-planner"
+        "scheme-core-schedulers"
+        "epoch-burst-decoder"
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"
@@ -43,7 +48,6 @@
         "packstore-observability-quota"
         "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
-        "protocol-json-proto"
         "controlplane-protocol-base"
         "protocol-registry"
         "cluster-router-policy"
@@ -53,10 +57,6 @@
         "cluster-traffic-governance"
         "cluster-rollout-orchestrator"
         "cluster-state-snapshot"
-        "scheme-tensor-abi"
-        "scheme-gguf-index"
-        "scheme-expert-planner"
-        "scheme-core-schedulers"
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"

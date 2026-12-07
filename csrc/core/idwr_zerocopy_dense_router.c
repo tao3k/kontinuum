@@ -94,36 +94,27 @@ static uint64_t zdr_tensor_bytes(uint32_t dt, uint64_t ne) {
     }
 }
 
-static int zdr_pread_exact(int fd, void *buf, size_t n, uint64_t *pos) {
-    if (pread(fd, buf, n, (off_t)(*pos)) != (ssize_t)n) return 0;
-    *pos += (uint64_t)n;
-    return 1;
-}
-
-static int zdr_read_str(int fd, uint64_t *pos, char *out, size_t cap) {
-    uint64_t len = 0ULL;
-    if (!zdr_pread_exact(fd, &len, 8u, pos)) return 0;
-    if (out && cap > 0u) {
-        size_t tk = (len < (uint64_t)(cap - 1u)) ? (size_t)len : (cap - 1u);
-        if (tk > 0u && pread(fd, out, tk, (off_t)(*pos)) != (ssize_t)tk) return 0;
-        out[tk] = '\0';
+static void zdr_legacy_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
+                          uint32_t dt, uint64_t rel_off, void *ctx) {
+    kont_idwr_zc_dense_router_t *dr = (kont_idwr_zc_dense_router_t *)ctx;
+    if (strncmp(tname, "blk.", 4u) != 0 || strstr(tname, "_exps.") != NULL) return;
+    unsigned L = 0u; char suffix[64];
+    if (sscanf(tname, "blk.%u.%63s", &L, suffix) != 2 || L >= dr->total_layers) return;
+    uint64_t ne = 1ULL;
+    for (uint32_t d = 0u; d < nd; ++d) ne *= dims[d];
+    uint64_t nb = zdr_tensor_bytes(dt, ne);
+    dr->layers[L].layer_dense_bytes += nb;
+    dr->total_dense_bytes += nb;
+    zdr_tloc_t *dst = NULL;
+    if (strcmp(suffix, "ffn_gate_inp.weight") == 0) dst = &dr->layers[L].router;
+    else if (strcmp(suffix, "ffn_gate_shexp.weight") == 0 || strcmp(suffix, "ffn_gate.weight") == 0) dst = &dr->layers[L].sh_gate;
+    else if (strcmp(suffix, "ffn_up_shexp.weight") == 0   || strcmp(suffix, "ffn_up.weight") == 0)   dst = &dr->layers[L].sh_up;
+    else if (strcmp(suffix, "ffn_down_shexp.weight") == 0 || strcmp(suffix, "ffn_down.weight") == 0) dst = &dr->layers[L].sh_down;
+    if (dst && nd == 2u) {
+        dst->file_off = rel_off; dst->byte_len = nb;
+        dst->dim0 = (uint32_t)dims[0]; dst->dim1 = (uint32_t)dims[1];
+        dst->dtype = dt; dst->present = 1u;
     }
-    *pos += len;
-    return 1;
-}
-
-static int zdr_skip_val(int fd, uint32_t vt, uint64_t *pos) {
-    static const uint8_t sz[13] = {1,1,2,2,4,4,4,1,0,0,8,8,8};
-    if (vt < 13u && sz[vt] > 0u) { *pos += (uint64_t)sz[vt]; return 1; }
-    if (vt == 8u) return zdr_read_str(fd, pos, NULL, 0u);
-    if (vt == 9u) {
-        uint32_t et = 0u; uint64_t cnt = 0ULL;
-        if (!zdr_pread_exact(fd, &et, 4u, pos) || !zdr_pread_exact(fd, &cnt, 8u, pos)) return 0;
-        if (et < 13u && sz[et] > 0u) { *pos += cnt * (uint64_t)sz[et]; return 1; }
-        for (uint64_t i = 0ULL; i < cnt; ++i) if (!zdr_skip_val(fd, et, pos)) return 0;
-        return 1;
-    }
-    return 0;
 }
 
 kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open(const char *gguf_path,
@@ -133,26 +124,6 @@ kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open(const char *gguf_pat
     if (fd < 0) return NULL;
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < 64) { close(fd); return NULL; }
-
-    uint64_t pos = 0ULL;
-    char magic[4]; uint32_t ver = 0u; uint64_t nt = 0ULL, nkv = 0ULL;
-    if (!zdr_pread_exact(fd, magic, 4u, &pos) || memcmp(magic, "GGUF", 4u) != 0 ||
-        !zdr_pread_exact(fd, &ver, 4u, &pos) || !zdr_pread_exact(fd, &nt, 8u, &pos) ||
-        !zdr_pread_exact(fd, &nkv, 8u, &pos)) { close(fd); return NULL; }
-
-    uint64_t align = 32ULL;
-    for (uint64_t i = 0ULL; i < nkv; ++i) {
-        char kbuf[64]; uint32_t vt = 0u;
-        if (!zdr_read_str(fd, &pos, kbuf, sizeof(kbuf)) || !zdr_pread_exact(fd, &vt, 4u, &pos)) {
-            close(fd); return NULL;
-        }
-        if (strcmp(kbuf, "general.alignment") == 0 && vt == 4u) {
-            uint32_t a32 = 32u;
-            if (!zdr_pread_exact(fd, &a32, 4u, &pos)) { close(fd); return NULL; }
-            if (a32 > 0u) align = (uint64_t)a32;
-        } else if (!zdr_skip_val(fd, vt, &pos)) { close(fd); return NULL; }
-    }
-
     kont_idwr_zc_dense_router_t *dr = (kont_idwr_zc_dense_router_t *)calloc(1u, sizeof(*dr));
     if (!dr) { close(fd); return NULL; }
     dr->fd = fd;
@@ -160,43 +131,9 @@ kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open(const char *gguf_pat
     long ps = sysconf(_SC_PAGESIZE);
     dr->page_size = (ps > 0) ? (size_t)ps : 16384u;
     dr->total_layers = total_layers;
-
-    for (uint64_t i = 0ULL; i < nt; ++i) {
-        char tname[96]; uint32_t nd = 0u; uint64_t dims[4] = {0,0,0,0};
-        uint32_t dt = 0u; uint64_t rel_off = 0ULL;
-        if (!zdr_read_str(fd, &pos, tname, sizeof(tname)) ||
-            !zdr_pread_exact(fd, &nd, 4u, &pos) || nd == 0u || nd > 4u) {
-            kont_idwr_zc_dense_router_close(dr); return NULL;
-        }
-        uint64_t ne = 1ULL;
-        for (uint32_t d = 0u; d < nd; ++d) {
-            if (!zdr_pread_exact(fd, &dims[d], 8u, &pos)) { kont_idwr_zc_dense_router_close(dr); return NULL; }
-            ne *= dims[d];
-        }
-        if (!zdr_pread_exact(fd, &dt, 4u, &pos) || !zdr_pread_exact(fd, &rel_off, 8u, &pos)) {
-            kont_idwr_zc_dense_router_close(dr); return NULL;
-        }
-        if (strncmp(tname, "blk.", 4u) == 0 && strstr(tname, "_exps.") == NULL) {
-            unsigned L = 0u; char suffix[64];
-            if (sscanf(tname, "blk.%u.%63s", &L, suffix) == 2 && L < total_layers) {
-                uint64_t nb = zdr_tensor_bytes(dt, ne);
-                dr->layers[L].layer_dense_bytes += nb;
-                dr->total_dense_bytes += nb;
-                zdr_tloc_t *dst = NULL;
-                if (strcmp(suffix, "ffn_gate_inp.weight") == 0) dst = &dr->layers[L].router;
-                else if (strcmp(suffix, "ffn_gate_shexp.weight") == 0 || strcmp(suffix, "ffn_gate.weight") == 0) dst = &dr->layers[L].sh_gate;
-                else if (strcmp(suffix, "ffn_up_shexp.weight") == 0   || strcmp(suffix, "ffn_up.weight") == 0)   dst = &dr->layers[L].sh_up;
-                else if (strcmp(suffix, "ffn_down_shexp.weight") == 0 || strcmp(suffix, "ffn_down.weight") == 0) dst = &dr->layers[L].sh_down;
-                if (dst && nd == 2u) {
-                    dst->file_off = rel_off; dst->byte_len = nb;
-                    dst->dim0 = (uint32_t)dims[0]; dst->dim1 = (uint32_t)dims[1];
-                    dst->dtype = dt; dst->present = 1u;
-                }
-            }
-        }
+    if (!idwr_gguf_legacy_scan_fd(fd, zdr_legacy_cb, dr, &dr->data_base)) {
+        kont_idwr_zc_dense_router_close(dr); return NULL;
     }
-
-    dr->data_base = ((pos + align - 1ULL) / align) * align;
     for (uint32_t L = 0u; L < total_layers; ++L) {
         zdr_layer_t *ly = &dr->layers[L];
         if (!ly->router.present || ly->router.dtype != ZDR_GGML_F32) {

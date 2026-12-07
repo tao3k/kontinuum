@@ -9,6 +9,7 @@
 
 (export SpectralBank.
         build-spectral-bank!
+        build-spectral-bank-from-index!
         build-spectral-bank-from-context!
         build-spectral-basis-only!
         close-spectral-bank!
@@ -17,7 +18,8 @@
         spectral-8d-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (.def (SpectralBank. self)
   engine-id:       'spectral-basis
@@ -26,12 +28,11 @@
   rank-r:          0
   rows-per-expert: 0)
 
-(def (build-spectral-bank! gguf-path router-tensor exps-tensor rank-r n-experts rows-per-expert)
-  (let* ((f4 (make-f64vector 4 0.0))
-         (u6 (make-u64vector 6 0))
-         (h  (c-kont-idwr-spectral-bank-build
-              gguf-path router-tensor exps-tensor rank-r n-experts rows-per-expert f4 u6)))
-    (unless h (error "kont_idwr_spectral_bank_build failed" router-tensor exps-tensor))
+;; REQ-IDWR-103: Build SpectralBank from a pre-parsed Scheme GGUF index (ZERO C GGUF parsing!).
+(def (build-spectral-bank-from-index! gidx router-tensor exps-tensor rank-r n-experts rows-per-expert)
+  (let-values (((h f4 u6)
+                (gguf-index->spectral-bank-build gidx router-tensor exps-tensor
+                                                 rank-r n-experts rows-per-expert)))
     (.o (:: @ SpectralBank.)
         handle-box:          (box h)
         rank-r:              (u64vector-ref u6 0)
@@ -44,6 +45,12 @@
         ortho-max-err:       (f64vector-ref f4 1)
         basis-energy-pct:    (f64vector-ref f4 2)
         coeff-compression-x: (f64vector-ref f4 3))))
+
+(def (build-spectral-bank! gguf-path router-tensor exps-tensor rank-r n-experts rows-per-expert)
+  (let ((gidx (if (string? gguf-path)
+                (gguf-parse-header-scheme gguf-path)
+                gguf-path)))
+    (build-spectral-bank-from-index! gidx router-tensor exps-tensor rank-r n-experts rows-per-expert)))
 
 (def (build-spectral-bank-from-context! gguf-path exps-tensor ctx-x-f32 n-ctx-tokens
                                         rank-r n-experts rows-per-expert)

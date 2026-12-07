@@ -720,6 +720,44 @@ static inline int32_t kont_idwr_scheme_abi_core_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-103: Live Production Scheme-Planned MoE Wavefront Cutover &
+ *               Single-Parse Dual-Model C-Kernel Slimming
+ *               (3 orthogonal CBMC Z3 mutants -> 296/296 / 50th SysML v2!)
+ * ========================================================================= */
+static inline int32_t kont_idwr_scheme_cutover_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t c_planner_bypassed_on_scheme_path,
+    uint32_t single_parse_models_opened,
+    uint32_t actuators_per_parse,
+    uint32_t preplanned_layers_executed,
+    uint32_t preplanned_cos_milli,
+    uint32_t preplanned_exact_counts_parity,
+    uint32_t scheme_plan_overhead_bps,
+    uint32_t fiber_hds_live_ok,
+    uint32_t c_lines_deduped_net,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SC103_ALLOW_C_PLANNER_FALLBACK
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (c_planner_bypassed_on_scheme_path != 1u || c_lines_deduped_net < 150u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SC103_SKIP_DUAL_MODEL_PARITY
+    if (single_parse_models_opened < 2u || actuators_per_parse < 4u) return 0;
+    if (preplanned_layers_executed < 70u || preplanned_cos_milli < 999u) return 0;
+    if (preplanned_exact_counts_parity != 1u || fiber_hds_live_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SC103_ALLOW_OVERHEAD_OR_MEM_DRIFT
+    if (scheme_plan_overhead_bps > 1500u) return 0; /* <= 15.0% of Metal GPU wave */
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 256u) return 0;
+    if (darwin_headroom_mb < 4096u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

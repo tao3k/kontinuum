@@ -713,5 +713,23 @@ int main(void) {
         assert(kont_idwr_scheme_abi_core_admitted(1u, 1u, 0u, 29u, 0u, 1u, 3u, 0u, 1u, 1u, 2u, 1u, 1u, 1u, 450u, 16384u, 0u) == 0);
         assert(kont_idwr_scheme_abi_core_admitted(1u, 1u, 0u, 30u, 1u, 2u, 5u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 1024u, 1024u, 1u) == 0);
     }
+    /* 103. REQ-IDWR-103: Live Production Scheme-Planned MoE Wavefront Cutover & Single-Parse Dual-Model C-Kernel Slimming (`296/296` Mutants / 50th SysML v2!) */
+    {
+        uint32_t c_nc = nondet_u32(), c_cd = nondet_u32(), c_bp = nondet_u32();
+        uint32_t c_sm = nondet_u32(), c_ap = nondet_u32(), c_pl = nondet_u32(), c_cs = nondet_u32();
+        uint32_t c_ec = nondet_u32(), c_ov = nondet_u32(), c_fh = nondet_u32(), c_dl = nondet_u32();
+        uint32_t c_pp = nondet_u32(), c_pm = nondet_u32(), c_dh = nondet_u32(), c_nf = nondet_u32();
+        if (kont_idwr_scheme_cutover_admitted(
+                c_nc, c_cd, c_bp, c_sm, c_ap, c_pl, c_cs, c_ec,
+                c_ov, c_fh, c_dl, c_pp, c_pm, c_dh, c_nf)) {
+            assert(c_nc == 1u && c_cd == 1u && c_bp == 1u && c_dl >= 150u);
+            assert(c_sm >= 2u && c_ap >= 4u && c_pl >= 70u && c_cs >= 999u && c_ec == 1u && c_fh == 1u);
+            assert(c_ov <= 1500u && c_pp >= 1u && c_pp <= 512u && c_pm <= 256u && c_dh >= 4096u && c_nf == 0u);
+        }
+        assert(kont_idwr_scheme_cutover_admitted(1u, 1u, 1u, 2u, 4u, 70u, 1000u, 1u, 120u, 1u, 243u, 380u, 162u, 32768u, 0u) == 1);
+        assert(kont_idwr_scheme_cutover_admitted(1u, 0u, 0u, 2u, 4u, 70u, 1000u, 1u, 120u, 1u, 20u,  380u, 162u, 32768u, 0u) == 0);
+        assert(kont_idwr_scheme_cutover_admitted(1u, 1u, 1u, 1u, 2u, 30u, 950u,  0u, 120u, 0u, 243u, 380u, 162u, 32768u, 0u) == 0);
+        assert(kont_idwr_scheme_cutover_admitted(1u, 1u, 1u, 2u, 4u, 70u, 1000u, 1u, 2500u, 1u, 243u, 1024u, 512u, 1024u, 1u) == 0);
+    }
     return 0;
 }

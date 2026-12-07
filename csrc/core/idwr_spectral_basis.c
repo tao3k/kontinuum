@@ -8,6 +8,7 @@
 
 #include "kont_idwr_spectral_basis.h"
 #include "kont_idwr_scheme_abi.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -46,29 +47,7 @@ static double sb8_now_ms(void) {
     return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
 }
 
-static inline float sb8_fp16_to_f32(uint16_t h) {
-    uint32_t s = ((uint32_t)(h & 0x8000u)) << 16;
-    uint32_t e = (h >> 10) & 0x1Fu;
-    uint32_t m = h & 0x03FFu;
-    uint32_t u = 0u;
-    if (e == 0u) {
-        if (m != 0u) {
-            e = 127u - 14u;
-            while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
-            m &= 0x03FFu;
-            u = s | (e << 23) | (m << 13);
-        } else {
-            u = s;
-        }
-    } else if (e == 31u) {
-        u = s | 0x7F800000u | (m << 13);
-    } else {
-        u = s | ((e + (127u - 15u)) << 23) | (m << 13);
-    }
-    float f = 0.0f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
-}
+#define sb8_fp16_to_f32 zch_fp16_to_f32_inline
 
 static inline float sb8_dot_f32(const float *a, const float *b, uint32_t n) {
 #if SB8_HAS_NEON
@@ -108,33 +87,6 @@ static inline float sb8_dot_q4_0_row(const uint8_t *q4_row, const float *x, uint
     return sum;
 }
 
-/* =========================================================================
- * Lightweight Zero-Copy GGUF Tensor Locator
- * ========================================================================= */
-typedef struct { FILE *fp; int ok; } sb8_r_t;
-static void sb8_rd(sb8_r_t *r, void *b, size_t n) { if (r->ok && fread(b, 1u, n, r->fp) != n) r->ok = 0; }
-static uint32_t sb8_u32(sb8_r_t *r) { uint32_t v = 0u; sb8_rd(r, &v, 4u); return v; }
-static uint64_t sb8_u64(sb8_r_t *r) { uint64_t v = 0ULL; sb8_rd(r, &v, 8u); return v; }
-static size_t sb8_sc_sz(uint32_t t) {
-    switch (t) {
-        case 0u: case 1u: case 7u: return 1u;
-        case 2u: case 3u: return 2u;
-        case 4u: case 5u: case 6u: return 4u;
-        case 10u: case 11u: case 12u: return 8u;
-        default: return 0u;
-    }
-}
-static void sb8_skip_val(sb8_r_t *r, uint32_t t) {
-    size_t s = sb8_sc_sz(t);
-    if (s > 0u) { if (r->ok && fseeko(r->fp, (off_t)s, SEEK_CUR) != 0) r->ok = 0; }
-    else if (t == 8u) { uint64_t n = sb8_u64(r); if (r->ok && fseeko(r->fp, (off_t)n, SEEK_CUR) != 0) r->ok = 0; }
-    else if (t == 9u) {
-        uint32_t et = sb8_u32(r); uint64_t ln = sb8_u64(r); size_t es = sb8_sc_sz(et);
-        if (es > 0u) { if (r->ok && fseeko(r->fp, (off_t)(ln * (uint64_t)es), SEEK_CUR) != 0) r->ok = 0; }
-        else { for (uint64_t i = 0ULL; i < ln && r->ok; ++i) sb8_skip_val(r, et); }
-    } else r->ok = 0;
-}
-
 typedef struct {
     int      found;
     uint32_t dtype;
@@ -143,56 +95,35 @@ typedef struct {
     uint64_t file_off;
 } sb8_tinfo_t;
 
+typedef struct {
+    const char  *na, *nb;
+    sb8_tinfo_t *oa, *ob;
+} sb8_pair_ctx_t;
+
+static void sb8_pair_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
+                        uint32_t dt, uint64_t rel_off, void *vctx) {
+    sb8_pair_ctx_t *c = (sb8_pair_ctx_t *)vctx;
+    if (c->na && strcmp(tname, c->na) == 0) {
+        c->oa->found = 1; c->oa->dtype = dt; c->oa->ndims = nd;
+        memcpy(c->oa->dims, dims, sizeof(c->oa->dims)); c->oa->file_off = rel_off;
+    }
+    if (c->nb && c->ob && strcmp(tname, c->nb) == 0) {
+        c->ob->found = 1; c->ob->dtype = dt; c->ob->ndims = nd;
+        memcpy(c->ob->dims, dims, sizeof(c->ob->dims)); c->ob->file_off = rel_off;
+    }
+}
+
 static int sb8_locate_pair(const char *gguf_path, const char *name_a, const char *name_b,
                            sb8_tinfo_t *out_a, sb8_tinfo_t *out_b) {
     memset(out_a, 0, sizeof(*out_a));
     if (out_b) memset(out_b, 0, sizeof(*out_b));
-    FILE *fp = fopen(gguf_path, "rb");
-    if (!fp) return 0;
-    sb8_r_t r = {fp, 1};
-    uint32_t magic = sb8_u32(&r), ver = sb8_u32(&r);
-    if (!r.ok || magic != 0x46554747u || ver < 2u || ver > 3u) { fclose(fp); return 0; }
-    uint64_t nt = sb8_u64(&r), nkv = sb8_u64(&r), align = 32ULL;
-
-    for (uint64_t i = 0ULL; i < nkv && r.ok; ++i) {
-        uint64_t kl = sb8_u64(&r);
-        char kb[64];
-        int is_a = 0;
-        if (kl < sizeof(kb)) {
-            sb8_rd(&r, kb, (size_t)kl); kb[kl] = '\0';
-            if (strcmp(kb, "general.alignment") == 0) is_a = 1;
-        } else if (fseeko(fp, (off_t)kl, SEEK_CUR) != 0) r.ok = 0;
-        uint32_t vt = sb8_u32(&r);
-        if (is_a && vt == 4u) { uint32_t a = sb8_u32(&r); if (a >= 32u) align = (uint64_t)a; }
-        else sb8_skip_val(&r, vt);
-    }
-
-    size_t la = name_a ? strlen(name_a) : 0u;
-    size_t lb = name_b ? strlen(name_b) : 0u;
-    for (uint64_t i = 0ULL; i < nt && r.ok; ++i) {
-        uint64_t nl = sb8_u64(&r);
-        int ma = 0, mb = 0;
-        if (nl < 128ULL && (nl == la || nl == lb)) {
-            char nb[128];
-            sb8_rd(&r, nb, (size_t)nl); nb[nl] = '\0';
-            if (name_a && strcmp(nb, name_a) == 0) ma = 1;
-            if (name_b && strcmp(nb, name_b) == 0) mb = 1;
-        } else if (fseeko(fp, (off_t)nl, SEEK_CUR) != 0) r.ok = 0;
-        uint32_t nd = sb8_u32(&r);
-        uint64_t ds[4] = {1, 1, 1, 1};
-        for (uint32_t d = 0u; d < nd && r.ok; ++d) {
-            uint64_t v = sb8_u64(&r);
-            if (d < 4u) ds[d] = v;
-        }
-        uint32_t tt = sb8_u32(&r);
-        uint64_t off = sb8_u64(&r);
-        if (ma) { out_a->found = 1; out_a->dtype = tt; out_a->ndims = nd; memcpy(out_a->dims, ds, sizeof(ds)); out_a->file_off = off; }
-        if (mb && out_b) { out_b->found = 1; out_b->dtype = tt; out_b->ndims = nd; memcpy(out_b->dims, ds, sizeof(ds)); out_b->file_off = off; }
-    }
-    off_t hdr_end = ftello(fp);
-    fclose(fp);
-    if (!r.ok) return 0;
-    uint64_t base = (((uint64_t)hdr_end + align - 1ULL) / align) * align;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return 0;
+    sb8_pair_ctx_t ctx = {name_a, name_b, out_a, out_b};
+    uint64_t base = 0ULL;
+    int ok = idwr_gguf_legacy_scan_fd(fd, sb8_pair_cb, &ctx, &base);
+    close(fd);
+    if (!ok) return 0;
     if (out_a->found) out_a->file_off += base;
     if (out_b && out_b->found) out_b->file_off += base;
     return out_a->found && (!out_b || out_b->found);

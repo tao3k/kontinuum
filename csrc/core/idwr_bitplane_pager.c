@@ -12,6 +12,7 @@
 
 #include "kont_idwr_bitplane.h"
 #include "kont_idwr_scheme_abi.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -65,149 +66,38 @@ static double kbp_now_ms(void) {
     return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
 }
 
-static inline float kbp_fp16_to_f32(uint16_t h) {
-    uint32_t s = ((uint32_t)(h & 0x8000u)) << 16;
-    uint32_t e = (h >> 10) & 0x1Fu;
-    uint32_t m = h & 0x03FFu;
-    uint32_t u = 0u;
-    if (e == 0u) {
-        if (m != 0u) {
-            e = 127u - 14u;
-            while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
-            m &= 0x03FFu;
-            u = s | (e << 23) | (m << 13);
-        } else {
-            u = s;
-        }
-    } else if (e == 31u) {
-        u = s | 0x7F800000u | (m << 13);
-    } else {
-        u = s | ((e + (127u - 15u)) << 23) | (m << 13);
-    }
-    float f = 0.0f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
-}
+#define kbp_fp16_to_f32 zch_fp16_to_f32_inline
 
-/* =========================================================================
- * Lightweight Zero-Copy GGUF Tensor Locator (finds any Q4_0 tensor offset)
- * ========================================================================= */
 typedef struct {
-    FILE *fp;
-    int   ok;
-} kbp_gguf_r_t;
+    const char *want;
+    int         found;
+    uint32_t    ttype;
+    uint64_t    cols, rows, rel_off;
+} kbp_scan_ctx_t;
 
-static void kbp_rd(kbp_gguf_r_t *r, void *buf, size_t n) {
-    if (!r->ok) return;
-    if (fread(buf, 1u, n, r->fp) != n) r->ok = 0;
-}
-static uint32_t kbp_u32(kbp_gguf_r_t *r) { uint32_t v = 0u; kbp_rd(r, &v, 4u); return v; }
-static uint64_t kbp_u64(kbp_gguf_r_t *r) { uint64_t v = 0ULL; kbp_rd(r, &v, 8u); return v; }
-
-static void kbp_skip_str(kbp_gguf_r_t *r) {
-    uint64_t n = kbp_u64(r);
-    if (r->ok && fseeko(r->fp, (off_t)n, SEEK_CUR) != 0) r->ok = 0;
-}
-
-static size_t kbp_scalar_sz(uint32_t t) {
-    switch (t) {
-        case 0u: case 1u: case 7u: return 1u;
-        case 2u: case 3u: return 2u;
-        case 4u: case 5u: case 6u: return 4u;
-        case 10u: case 11u: case 12u: return 8u;
-        default: return 0u;
-    }
-}
-
-static void kbp_skip_val(kbp_gguf_r_t *r, uint32_t t) {
-    size_t s = kbp_scalar_sz(t);
-    if (s > 0u) {
-        if (r->ok && fseeko(r->fp, (off_t)s, SEEK_CUR) != 0) r->ok = 0;
-    } else if (t == 8u) {
-        kbp_skip_str(r);
-    } else if (t == 9u) {
-        uint32_t et = kbp_u32(r);
-        uint64_t ln = kbp_u64(r);
-        size_t es = kbp_scalar_sz(et);
-        if (es > 0u) {
-            if (r->ok && fseeko(r->fp, (off_t)(ln * (uint64_t)es), SEEK_CUR) != 0) r->ok = 0;
-        } else {
-            for (uint64_t i = 0ULL; i < ln && r->ok; ++i) kbp_skip_val(r, et);
-        }
-    } else {
-        r->ok = 0;
-    }
+static void kbp_scan_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
+                        uint32_t dt, uint64_t rel_off, void *vctx) {
+    kbp_scan_ctx_t *c = (kbp_scan_ctx_t *)vctx;
+    if (strcmp(tname, c->want) != 0) return;
+    uint64_t prod = 1ULL;
+    for (uint32_t d = 1u; d < nd; ++d) prod *= dims[d];
+    c->found = 1; c->ttype = dt; c->cols = dims[0]; c->rows = prod; c->rel_off = rel_off;
 }
 
 static int kbp_locate_gguf_q4_0(const char *gguf_path, const char *tensor_name,
                                 uint64_t *out_file_off, uint64_t *out_n_rows,
                                 uint64_t *out_n_cols, uint64_t *out_bytes) {
-    FILE *fp = fopen(gguf_path, "rb");
-    if (!fp) return 0;
-    kbp_gguf_r_t r = {fp, 1};
-    uint32_t magic = kbp_u32(&r);
-    uint32_t ver   = kbp_u32(&r);
-    if (!r.ok || magic != 0x46554747u || ver < 2u || ver > 3u) { fclose(fp); return 0; }
-    uint64_t n_tensors = kbp_u64(&r);
-    uint64_t n_kv      = kbp_u64(&r);
-    uint64_t align     = 32ULL;
-
-    for (uint64_t i = 0ULL; i < n_kv && r.ok; ++i) {
-        uint64_t klen = kbp_u64(&r);
-        char kbuf[64];
-        int is_align = 0;
-        if (klen < sizeof(kbuf)) {
-            kbp_rd(&r, kbuf, (size_t)klen);
-            kbuf[klen] = '\0';
-            if (strcmp(kbuf, "general.alignment") == 0) is_align = 1;
-        } else {
-            if (fseeko(fp, (off_t)klen, SEEK_CUR) != 0) r.ok = 0;
-        }
-        uint32_t vt = kbp_u32(&r);
-        if (is_align && vt == 4u) {
-            uint32_t a = kbp_u32(&r);
-            if (a >= 32u) align = (uint64_t)a;
-        } else {
-            kbp_skip_val(&r, vt);
-        }
-    }
-
-    int found = 0;
-    uint64_t t_rel_off = 0ULL, t_cols = 0ULL, t_rows = 0ULL;
-    uint32_t t_type = 0u;
-    size_t want_len = strlen(tensor_name);
-    for (uint64_t i = 0ULL; i < n_tensors && r.ok; ++i) {
-        uint64_t nlen = kbp_u64(&r);
-        int match = 0;
-        if (nlen == (uint64_t)want_len && nlen < 128ULL) {
-            char nbuf[128];
-            kbp_rd(&r, nbuf, (size_t)nlen);
-            nbuf[nlen] = '\0';
-            if (strcmp(nbuf, tensor_name) == 0) match = 1;
-        } else {
-            if (fseeko(fp, (off_t)nlen, SEEK_CUR) != 0) r.ok = 0;
-        }
-        uint32_t nd = kbp_u32(&r);
-        uint64_t d0 = 1ULL, prod_rest = 1ULL;
-        for (uint32_t d = 0u; d < nd && r.ok; ++d) {
-            uint64_t dv = kbp_u64(&r);
-            if (d == 0u) d0 = dv; else prod_rest *= dv;
-        }
-        uint32_t tt = kbp_u32(&r);
-        uint64_t off = kbp_u64(&r);
-        if (match) {
-            found = 1; t_cols = d0; t_rows = prod_rest; t_type = tt; t_rel_off = off;
-        }
-    }
-    off_t hdr_end = ftello(fp);
-    fclose(fp);
-    if (!r.ok || !found || t_type != KBP_GGML_Q4_0 || (t_cols % 32ULL) != 0ULL) return 0;
-
-    uint64_t data_base = (((uint64_t)hdr_end + align - 1ULL) / align) * align;
-    *out_file_off = data_base + t_rel_off;
-    *out_n_rows   = t_rows;
-    *out_n_cols   = t_cols;
-    *out_bytes    = t_rows * (t_cols / 32ULL) * 18ULL;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return 0;
+    kbp_scan_ctx_t c = {tensor_name, 0, 0u, 0ULL, 0ULL, 0ULL};
+    uint64_t base = 0ULL;
+    int ok = idwr_gguf_legacy_scan_fd(fd, kbp_scan_cb, &c, &base);
+    close(fd);
+    if (!ok || !c.found || c.ttype != KBP_GGML_Q4_0 || (c.cols % 32ULL) != 0ULL) return 0;
+    *out_file_off = base + c.rel_off;
+    *out_n_rows   = c.rows;
+    *out_n_cols   = c.cols;
+    *out_bytes    = c.rows * (c.cols / 32ULL) * 18ULL;
     return 1;
 }
 

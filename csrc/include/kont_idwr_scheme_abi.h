@@ -102,6 +102,24 @@ int32_t kont_qwen4_config_from_wire(const uint32_t u32_25[KONT_IDWR_QWEN4_WIRE_U
                                     uint32_t layer_is_qsa_len,
                                     kont_qwen4_config_t *out);
 
+/* REQ-IDWR-103: Pure-actuator pre-planned MoE Wavefront executor driven by AOT Scheme
+ * (`scheme-expert-planner.ss`). Bypasses C `slda_plan_layer` 100%:
+ *   `plan_meta_u32` has `total_layers * KONT_IDWR_PREPLAN_LAYER_WORDS` (13) words:
+ *     [0]=k_disp, [1]=n_spine, [2]=n_cold, [3..6]=spine_slots[4], [7..12]=cold_eids[6].
+ *   `packed_ids_u32` and `packed_wts_f32` have `total_layers * wave_tokens * k_max` entries,
+ *   with each layer L packed at contiguous stride `k_disp` starting at `L * wave_tokens * k_max`. */
+int32_t kont_idwr_spine_lda_run_preplanned(kont_idwr_spine_lda_wavefront_t *ew,
+                                           uint32_t k_max,
+                                           uint32_t release_cold_after,
+                                           const uint32_t *plan_meta_u32,
+                                           const uint32_t *packed_ids_u32,
+                                           const float *packed_wts_f32,
+                                           uint64_t pruned_slots,
+                                           float *out_act_f32,
+                                           uint32_t out_act_cap,
+                                           double out_f64_6[6],
+                                           uint64_t out_u64_14[14]);
+
 #ifdef __cplusplus
 }
 #endif

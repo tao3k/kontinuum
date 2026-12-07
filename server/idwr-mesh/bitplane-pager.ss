@@ -8,6 +8,7 @@
 
 (export BitplanePager.
         bitplane-split-gguf-tensor!
+        bitplane-split-from-index!
         open-bitplane-pager!
         close-bitplane-pager!
         bitplane-matmul-plane0!
@@ -16,7 +17,8 @@
         bitplane-5d-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (.def (BitplanePager. self)
   engine-id:  'bitplane-pager
@@ -24,10 +26,9 @@
   handle-box: #f
   kbp-path:   "")
 
-(def (bitplane-split-gguf-tensor! gguf-path tensor-name kbp-path)
-  (let ((u8 (make-u64vector 8 0)))
-    (unless (= (c-kont-idwr-bitplane-split gguf-path tensor-name kbp-path u8) 1)
-      (error "kont_idwr_bitplane_split_gguf_tensor failed" gguf-path tensor-name))
+;; REQ-IDWR-103: Split Q4_0 tensor using a pre-parsed Scheme GGUF index (ZERO C GGUF parsing!).
+(def (bitplane-split-from-index! gidx tensor-name kbp-path)
+  (let ((u8 (gguf-index->bitplane-split gidx tensor-name kbp-path)))
     (.o n-rows:         (u64vector-ref u8 0)
         n-cols:         (u64vector-ref u8 1)
         src-q4-0-bytes: (u64vector-ref u8 2)
@@ -36,6 +37,12 @@
         plane1-off:     (u64vector-ref u8 5)
         plane1-bytes:   (u64vector-ref u8 6)
         os-page-size:   (u64vector-ref u8 7))))
+
+(def (bitplane-split-gguf-tensor! gguf-path tensor-name kbp-path)
+  (let ((gidx (if (string? gguf-path)
+                (gguf-parse-header-scheme gguf-path)
+                gguf-path)))
+    (bitplane-split-from-index! gidx tensor-name kbp-path)))
 
 (def (open-bitplane-pager! kbp-path)
   (let ((h (c-kont-idwr-bitplane-open kbp-path)))

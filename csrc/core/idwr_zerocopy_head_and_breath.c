@@ -195,40 +195,22 @@ static size_t zch_row_bytes(uint32_t dtype, uint32_t hidden_dim) {
     return 0u;
 }
 
-/* Minimal safe GGUF v2/v3 header reader for locating `token_embd.weight` & `output.weight`. */
-static int zch_read_exact(int fd, void *buf, size_t n, uint64_t *pos) {
-    ssize_t r = pread(fd, buf, n, (off_t)(*pos));
-    if (r != (ssize_t)n) return 0;
-    *pos += (uint64_t)n;
-    return 1;
-}
-
-static int zch_skip_gguf_str(int fd, uint64_t *pos, char *out, size_t cap) {
-    uint64_t len = 0ULL;
-    if (!zch_read_exact(fd, &len, 8u, pos)) return 0;
-    if (out && cap > 0u) {
-        size_t take = (len < (uint64_t)(cap - 1u)) ? (size_t)len : (cap - 1u);
-        if (take > 0u && pread(fd, out, take, (off_t)(*pos)) != (ssize_t)take) return 0;
-        out[take] = '\0';
+static void zch_legacy_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
+                          uint32_t dt, uint64_t rel_off, void *ctx) {
+    kont_idwr_zc_embd_head_t *zh = (kont_idwr_zc_embd_head_t *)ctx;
+    zch_tensor_t *dst = NULL;
+    if (strcmp(tname, "token_embd.weight") == 0) dst = &zh->embd;
+    else if (strcmp(tname, "output.weight") == 0) dst = &zh->head;
+    if (dst && nd == 2u) {
+        size_t rb = zch_row_bytes(dt, (uint32_t)dims[0]);
+        dst->data_off    = rel_off;
+        dst->hidden_dim  = (uint32_t)dims[0];
+        dst->vocab_size  = (uint32_t)dims[1];
+        dst->dtype       = dt;
+        dst->row_bytes   = rb;
+        dst->total_bytes = (uint64_t)rb * dims[1];
+        dst->present     = (rb > 0u) ? 1u : 0u;
     }
-    *pos += len;
-    return 1;
-}
-
-static int zch_skip_gguf_val(int fd, uint32_t vtype, uint64_t *pos) {
-    static const uint8_t sz[13] = {1,1,2,2,4,4,4,1,0,0,8,8,8};
-    if (vtype < 13u && sz[vtype] > 0u) { *pos += (uint64_t)sz[vtype]; return 1; }
-    if (vtype == 8u) return zch_skip_gguf_str(fd, pos, NULL, 0u);
-    if (vtype == 9u) {
-        uint32_t et = 0u; uint64_t cnt = 0ULL;
-        if (!zch_read_exact(fd, &et, 4u, pos) || !zch_read_exact(fd, &cnt, 8u, pos)) return 0;
-        if (et < 13u && sz[et] > 0u) { *pos += cnt * (uint64_t)sz[et]; return 1; }
-        for (uint64_t i = 0ULL; i < cnt; ++i) {
-            if (!zch_skip_gguf_val(fd, et, pos)) return 0;
-        }
-        return 1;
-    }
-    return 0;
 }
 
 kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path) {
@@ -237,64 +219,15 @@ kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path) {
     if (fd < 0) return NULL;
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < 64) { close(fd); return NULL; }
-
-    uint64_t pos = 0ULL;
-    char magic[4]; uint32_t ver = 0u; uint64_t nt = 0ULL, nkv = 0ULL;
-    if (!zch_read_exact(fd, magic, 4u, &pos) || memcmp(magic, "GGUF", 4u) != 0 ||
-        !zch_read_exact(fd, &ver, 4u, &pos) || !zch_read_exact(fd, &nt, 8u, &pos) ||
-        !zch_read_exact(fd, &nkv, 8u, &pos)) {
-        close(fd); return NULL;
-    }
-    uint64_t align = 32ULL;
-    for (uint64_t i = 0ULL; i < nkv; ++i) {
-        char kbuf[64]; uint32_t vt = 0u;
-        if (!zch_skip_gguf_str(fd, &pos, kbuf, sizeof(kbuf)) ||
-            !zch_read_exact(fd, &vt, 4u, &pos)) { close(fd); return NULL; }
-        if (strcmp(kbuf, "general.alignment") == 0 && vt == 4u) {
-            uint32_t a32 = 32u;
-            if (!zch_read_exact(fd, &a32, 4u, &pos)) { close(fd); return NULL; }
-            if (a32 > 0u) align = (uint64_t)a32;
-        } else if (!zch_skip_gguf_val(fd, vt, &pos)) {
-            close(fd); return NULL;
-        }
-    }
-
     kont_idwr_zc_embd_head_t *zh = (kont_idwr_zc_embd_head_t *)calloc(1u, sizeof(*zh));
     if (!zh) { close(fd); return NULL; }
     zh->fd = fd;
     zh->file_bytes = (size_t)st.st_size;
     long ps = sysconf(_SC_PAGESIZE);
     zh->page_size = (ps > 0) ? (size_t)ps : 16384u;
-
-    for (uint64_t i = 0ULL; i < nt; ++i) {
-        char tname[96]; uint32_t nd = 0u; uint64_t dims[4] = {0,0,0,0};
-        uint32_t dt = 0u; uint64_t rel_off = 0ULL;
-        if (!zch_skip_gguf_str(fd, &pos, tname, sizeof(tname)) ||
-            !zch_read_exact(fd, &nd, 4u, &pos) || nd == 0u || nd > 4u) {
-            kont_idwr_zc_embd_head_close(zh); return NULL;
-        }
-        for (uint32_t d = 0u; d < nd; ++d) {
-            if (!zch_read_exact(fd, &dims[d], 8u, &pos)) { kont_idwr_zc_embd_head_close(zh); return NULL; }
-        }
-        if (!zch_read_exact(fd, &dt, 4u, &pos) || !zch_read_exact(fd, &rel_off, 8u, &pos)) {
-            kont_idwr_zc_embd_head_close(zh); return NULL;
-        }
-        zch_tensor_t *dst = NULL;
-        if (strcmp(tname, "token_embd.weight") == 0) dst = &zh->embd;
-        else if (strcmp(tname, "output.weight") == 0) dst = &zh->head;
-        if (dst && nd == 2u) {
-            size_t rb = zch_row_bytes(dt, (uint32_t)dims[0]);
-            dst->data_off    = rel_off;
-            dst->hidden_dim  = (uint32_t)dims[0];
-            dst->vocab_size  = (uint32_t)dims[1];
-            dst->dtype       = dt;
-            dst->row_bytes   = rb;
-            dst->total_bytes = (uint64_t)rb * dims[1];
-            dst->present     = (rb > 0u) ? 1u : 0u;
-        }
+    if (!idwr_gguf_legacy_scan_fd(fd, zch_legacy_cb, zh, &zh->data_base)) {
+        kont_idwr_zc_embd_head_close(zh); return NULL;
     }
-
-    zh->data_base = ((pos + align - 1ULL) / align) * align;
     if (zh->embd.present) zh->embd.data_off += zh->data_base;
     if (zh->head.present) {
         zh->head.data_off += zh->data_base;
