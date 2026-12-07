@@ -1,0 +1,11 @@
+{
+  "id": "spec-hybrid-ssm-27b",
+  "ssm-stride-low": 4,
+  "ssm-stride-high": 8,
+  "ssm-ring-write-ms-per-mb": 0.024,
+  "ssm-rollback-ms-per-mb": 0.08,
+  "ssm-sync-ms": 10.0,
+  "cohort-gate-pct": 50,
+  "allow-hetero-hijack?": false,
+  "max-verify-rows": 128
+}

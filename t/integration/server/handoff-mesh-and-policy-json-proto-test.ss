@@ -194,14 +194,15 @@
 
     (test-case "REQ-JPROTO-21: Table-driven ADR-0139 + ADR-0141 distributed bridge & handoff mesh"
       (let ((sum (proto-protocol-bridge-surface-summary)))
-        (check (hash-get sum "manifest_entries") => 10)
-        (check (hash-get sum "primary_count") => 7)
+        (check (hash-get sum "manifest_entries") => 15)
+        (check (hash-get sum "primary_count") => 12)
         (check (hash-get sum "handoff_count") => 4)
+        (check (hash-get sum "quorum_count") => 5)
         (check (hash-get sum "fallback_count") => 3)
-        (check (hash-get sum "post_count") => 6)
-        (check (hash-get sum "get_count") => 4)
-        (check (hash-get sum "total_live_routes") => 10)
-        (check (hash-get sum "order_constraint_count") => 6)
+        (check (hash-get sum "post_count") => 10)
+        (check (hash-get sum "get_count") => 5)
+        (check (hash-get sum "total_live_routes") => 15)
+        (check (hash-get sum "order_constraint_count") => 11)
         (check (hash-get sum "order_constraints_ok") => #t))
       ;; O(1) handoff vs protocol path predicates & strict single-segment anti-smuggling
       (for-each
@@ -291,12 +292,13 @@
                    (sh  (hash-get (hash-get j "cluster_state_handoff") "summary"))
                    (ver (hash-get j "verification")))
               (check (hash-get j "total_manifest_entries") => 64)
-              (check (hash-get pb "manifest_entries") => 10)
-              (check (hash-get pb "primary_count") => 7)
+              (check (hash-get pb "manifest_entries") => 15)
+              (check (hash-get pb "primary_count") => 12)
               (check (hash-get pb "handoff_count") => 4)
-              (check (hash-get pb "order_constraint_count") => 6)
-              (check (hash-get cr "manifest_entries") => 22)
-              (check (hash-get cr "total_live_routes") => 23)
+              (check (hash-get pb "quorum_count") => 5)
+              (check (hash-get pb "order_constraint_count") => 11)
+              (check (hash-get cr "manifest_entries") => 27)
+              (check (hash-get cr "total_live_routes") => 28)
               (check (hash-get sh "manifest_entries") => 6)
               (check (hash-get sh "total_live_routes") => 6)
               (check (hash-get ver "disjoint") => #t)
@@ -307,11 +309,11 @@
     (test-case "REQ-JPROTO-22: REQ-IDWR-98 & REQ-IDWR-99 router & state-handoff cross-parity"
       (let ((cr (proto-cluster-router-surface-summary))
             (sh (proto-cluster-state-handoff-surface-summary)))
-        (check (hash-get cr "manifest_entries") => 22)
-        (check (hash-get cr "post_count") => 12)
-        (check (hash-get cr "get_count") => 10)
+        (check (hash-get cr "manifest_entries") => 27)
+        (check (hash-get cr "post_count") => 16)
+        (check (hash-get cr "get_count") => 11)
         (check (hash-get cr "delete_count") => 1)
-        (check (hash-get cr "total_live_routes") => 23)
+        (check (hash-get cr "total_live_routes") => 28)
         (check (hash-get cr "order_constraint_count") => 2)
         (check (hash-get cr "order_constraints_ok") => #t)
         (check (hash-get sh "manifest_entries") => 6)
@@ -348,8 +350,8 @@
              (ext-router (.call ClusterRouterSurfaceProfile. .extend ov-datum)))
         (check (.call ext-router .lookup "POST" "/admin/cluster/custom/probe") => 'admin-bearer)
         (check (.call ext-router .lookup "GET" "/healthz") => 'none)
-        (check (hash-get (.call ext-router .summary) "manifest_entries") => 23)
-        (check (hash-get (.call ClusterRouterSurfaceProfile. .summary) "manifest_entries") => 22))
+        (check (hash-get (.call ext-router .summary) "manifest_entries") => 28)
+        (check (hash-get (.call ClusterRouterSurfaceProfile. .summary) "manifest_entries") => 27))
       ;; REQ-IDWR-99 protocol JSON cross-parity
       (let ((tg (%read-json-file "server/idwr-mesh/protocols/cluster-traffic-governance.json")))
         (for-each
@@ -518,7 +520,8 @@
              (g-js  (%scan-file-json-protos "profiles/inference/gemma-family.ss"))
              (h-js  (%scan-file-json-protos "profiles/inference/headroom-overclock.ss"))
              (cc-js (%scan-file-json-protos "profiles/inference/concurrency-core.ss"))
-             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js))
+             (sp-js (%scan-file-json-protos "profiles/inference/spec-profile.ss"))
+             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js sp-js))
              (on-disk (string->number
                         (%run-shell-trimmed "fd -e json . runtime/residency/manifests profiles | wc -l")))
              (prof-rt (string->number
@@ -537,14 +540,15 @@
              (max-loc    (string->number
                            (%run-shell-trimmed
                              "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (check (length m-js) => 12)
+        (check (length m-js) => 14)
         (check (+ (length c-js) (length a-js)) => 6)
         (check (length h-js) => 4)
         (check (length cc-js) => 4)
-        (check (length all) => 50)
-        (check on-disk => 50)
+        (check (length sp-js) => 4)
+        (check (length all) => 56)
+        (check on-disk => 56)
         (for-each (lambda (f) (check (file-exists? f) => #t)) all)
-        (displayln "ADR-0144-MODULARITY-GATE | canonical_jsons=50 | prof_imp_rt=" prof-rt
+        (displayln "ADR-0144-MODULARITY-GATE | canonical_jsons=56 | prof_imp_rt=" prof-rt
                    " | rt_srv=" rt-srv
                    " | exec_digits=" exec-digits
                    " | json_digits=" json-digits

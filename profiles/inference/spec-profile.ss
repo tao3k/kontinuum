@@ -14,7 +14,9 @@
 ;;;   4. Wire-exact FNV-64 digest & u32 serializer matching `csrc/core/spec_policy.c`.
 ;;;   5. Zero-alloc hot-path lookup helpers for `mode-selector.ss` & `spec-batch.ss`.
 
-(import (for-syntax :tao3k/kontinuum/compiler/abi/spec-tables))
+(import (for-syntax :tao3k/kontinuum/compiler/abi/spec-tables)
+        (only-in :clan/poo/object .call .def .ref)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (defsyntax (define-spec-limits-from-abi stx)
   (syntax-case stx ()
@@ -31,6 +33,12 @@
 (define-spec-limits-from-abi)
 
 (export (struct-out spec-policy-desc)
+        SpecPolicyPresetContract
+        SpecPolicyGqaCodeEditProfile.
+        SpecPolicyHybridSsmProfile.
+        SpecPolicyHybridSsmMoeProfile.
+        SpecPolicyTightMemProfile.
+        spec-policy-preset-proto->desc
         overlay-spec-policy
         spec-policy-stride-for-w
         spec-policy-ckpts-for-w
@@ -257,64 +265,113 @@
     #t))
 
 ;;; =========================================================================
-;;; Canonical Composable Speculation Profiles (Zero Hardcoded Model Switches)
+;;; Canonical 3-Level Delta POO JSON Speculation Profiles (`ADR-0146`, `REQ-JPROTO-29`)
 ;;; =========================================================================
 
-(def +default-conf-caps+   '#(0 0 4 8 16 24 32 32 63))
-(def +default-self-priors+ (f64vector 0.0 0.0 0.26 0.45 0.72 0.86 0.92 0.92 0.965 0.965 0.965 0.965 0.985))
-(def +default-pool-priors+ (f64vector 0.0 0.0 0.55 0.74 0.85 0.92 0.94 0.94 0.965 0.965 0.965 0.965 0.985))
-(def +default-w-cands+     '(2 4 6 10 15 24 32 48 63))
+(def (%sp->flonum v) => :flonum
+  (:- (if (flonum? v) v (exact->inexact v)) :flonum))
 
-;; Base Pure GQA / MLA Profile (zero SSM rollback overhead, full W<=63 CopySpec!).
+(def (%sp-list->f64vector xs (expected-len : :fixnum) (label : :string)) => :f64vector
+  (let ((n (length xs)))
+    (unless (fx= n expected-len)
+      (error "SpeculationProfile json-proto length mismatch" label n expected-len))
+    (let ((fv (make-f64vector n 0.0)))
+      (let lp ((ys xs) (i 0))
+        (if (null? ys)
+          fv
+          (begin
+            (f64vector-set! fv i (%sp->flonum (car ys)))
+            (lp (cdr ys) (fx+ i 1))))))))
+
+(def SpecPolicyPresetContract
+  (ProtoRecord
+    (list
+      (list 'id                       ProtoSymbol             'spec-gqa-code-edit)
+      (list 'max-w                    ProtoInteger            +spec-alloc-max-w+)
+      (list 'max-ngram                ProtoInteger            +spec-alloc-max-ngram+)
+      (list 'min-ngram                ProtoInteger            2)
+      (list 'hash-probes              ProtoInteger            +spec-alloc-hash-probes+)
+      (list 'own-scans                ProtoInteger            +spec-alloc-own-scans+)
+      (list 'ssm-stride-low           ProtoInteger            1)
+      (list 'ssm-stride-high          ProtoInteger            1)
+      (list 'ssm-stride-thresh        ProtoInteger            32)
+      (list 'ssm-ring-max-mib         ProtoInteger            512)
+      (list 'ssm-ring-write-ms-per-mb ProtoReal               0.0)
+      (list 'ssm-rollback-ms-per-mb   ProtoReal               0.0)
+      (list 'ssm-sync-ms              ProtoReal               0.0)
+      (list 'cohort-gate-pct          ProtoInteger            0)
+      (list 'cohort-hi-prob           ProtoReal               0.7)
+      (list 'allow-hetero-hijack?     ProtoBool               #t)
+      (list 'conf-caps                (ProtoList ProtoInteger) '())
+      (list 'self-priors              (ProtoList ProtoReal)   '())
+      (list 'pool-priors              (ProtoList ProtoReal)   '())
+      (list 'w-candidates             (ProtoList ProtoInteger) '())
+      (list 'deep-mlen-thresh         ProtoInteger            8)
+      (list 'deep-prior-weight        ProtoReal               0.85)
+      (list 'normal-prior-weight      ProtoReal               0.6)
+      (list 'max-verify-rows          ProtoInteger            +spec-verify-rows-gqa+)
+      (list 'fair-share-concurrent?   ProtoBool               #t))))
+
+(def (spec-policy-preset-proto->desc p) => spec-policy-desc
+  (let* ((cc-xs (.ref p 'conf-caps))
+         (_     (unless (fx= (length cc-xs) 9)
+                  (error "SpeculationProfile json-proto length mismatch" "conf-caps" (length cc-xs) 9)))
+         (d     (make-spec-policy-desc
+                  (:- (.ref p 'id)                      :symbol)
+                  (:- (.ref p 'max-w)                   :fixnum)
+                  (:- (.ref p 'max-ngram)               :fixnum)
+                  (:- (.ref p 'min-ngram)               :fixnum)
+                  (:- (.ref p 'hash-probes)             :fixnum)
+                  (:- (.ref p 'own-scans)               :fixnum)
+                  (:- (.ref p 'ssm-stride-low)          :fixnum)
+                  (:- (.ref p 'ssm-stride-high)         :fixnum)
+                  (:- (.ref p 'ssm-stride-thresh)       :fixnum)
+                  (:- (.ref p 'ssm-ring-max-mib)        :fixnum)
+                  (%sp->flonum (.ref p 'ssm-ring-write-ms-per-mb))
+                  (%sp->flonum (.ref p 'ssm-rollback-ms-per-mb))
+                  (%sp->flonum (.ref p 'ssm-sync-ms))
+                  (:- (.ref p 'cohort-gate-pct)         :fixnum)
+                  (%sp->flonum (.ref p 'cohort-hi-prob))
+                  (:- (.ref p 'allow-hetero-hijack?)    :boolean)
+                  (list->vector cc-xs)
+                  (%sp-list->f64vector (.ref p 'self-priors) 13 "self-priors")
+                  (%sp-list->f64vector (.ref p 'pool-priors) 13 "pool-priors")
+                  (:- (.ref p 'w-candidates)            :list)
+                  (:- (.ref p 'deep-mlen-thresh)        :fixnum)
+                  (%sp->flonum (.ref p 'deep-prior-weight))
+                  (%sp->flonum (.ref p 'normal-prior-weight))
+                  (:- (.ref p 'max-verify-rows)         :fixnum)
+                  (:- (.ref p 'fair-share-concurrent?)  :boolean))))
+    (validate-spec-policy! d)
+    d))
+
+;; 3-level delta inheritance: base (25 fields) -> hybrid-ssm (9) -> {moe, tight-mem} (5 each).
+(def SpecPolicyGqaCodeEditJson
+  (json-proto SpecPolicyPresetContract "./specs/spec-policy-gqa-code-edit.json"))
+(def SpecPolicyHybridSsmJson
+  (json-proto SpecPolicyPresetContract "./specs/spec-policy-hybrid-ssm.json"))
+(def SpecPolicyHybridSsmMoeJson
+  (json-proto SpecPolicyPresetContract "./specs/spec-policy-hybrid-ssm-moe.json"))
+(def SpecPolicyTightMemJson
+  (json-proto SpecPolicyPresetContract "./specs/spec-policy-tight-mem.json"))
+
+(.def (SpecPolicyGqaCodeEditProfile. self [SpecPolicyGqaCodeEditJson])
+  .to-desc: (lambda () (spec-policy-preset-proto->desc self))
+  .to-json: (lambda () (proto->json-hash SpecPolicyPresetContract self))
+  .extend:  (lambda (layer) (proto-compose layer self)))
+
+(.def (SpecPolicyHybridSsmProfile.    @ [SpecPolicyHybridSsmJson    SpecPolicyGqaCodeEditProfile.]))
+(.def (SpecPolicyHybridSsmMoeProfile. @ [SpecPolicyHybridSsmMoeJson SpecPolicyHybridSsmProfile.]))
+(.def (SpecPolicyTightMemProfile.     @ [SpecPolicyTightMemJson     SpecPolicyHybridSsmProfile.]))
+
 (def +spec-policy-gqa-code-edit+
-  (make-spec-policy-desc
-    'spec-gqa-code-edit
-    +spec-alloc-max-w+ +spec-alloc-max-ngram+ 2
-    +spec-alloc-hash-probes+ +spec-alloc-own-scans+
-    1 1 32 512
-    0.0 0.0 0.0
-    0 0.70 #t
-    +default-conf-caps+ +default-self-priors+ +default-pool-priors+
-    +default-w-cands+ 8 0.85 0.60
-    +spec-verify-rows-gqa+ #t))
-
-;; Composed Large-Slab Decoupled Hybrid-SSM Profile (Adaptive Stride 4/8 + Cohort Gate).
+  (:- (.call SpecPolicyGqaCodeEditProfile. .to-desc) spec-policy-desc))
 (def +spec-policy-hybrid-ssm-27b+
-  (overlay-spec-policy
-    +spec-policy-gqa-code-edit+
-    'spec-hybrid-ssm-27b
-    ssm-stride-low: 4
-    ssm-stride-high: 8
-    ssm-stride-thresh: 32
-    ssm-ring-max-mib: 512
-    ssm-ring-write-ms-per-mb: 0.024
-    ssm-rollback-ms-per-mb: 0.080
-    ssm-sync-ms: 10.0
-    cohort-gate-pct: 50
-    cohort-hi-prob: 0.70
-    allow-hetero-hijack?: 'false
-    max-verify-rows: +spec-verify-rows-ssm+))
-
-;; Composed Hybrid-SSM + Sparse MoE Profile (ADR-0073 C1: Qwen4-35B-A3B 256E + PLE,
-;; bounds W* <= 6 per unique-expert DRAM break-even & PLE prefetch queue cap).
+  (:- (.call SpecPolicyHybridSsmProfile. .to-desc) spec-policy-desc))
 (def +spec-policy-hybrid-ssm-moe+
-  (overlay-spec-policy
-    +spec-policy-hybrid-ssm-27b+
-    'spec-hybrid-ssm-moe
-    max-w: 6
-    ssm-ring-max-mib: 256
-    w-candidates: '(2 4 6)
-    max-verify-rows: 64))
-
-;; Composed Tight-Memory 4.5 GB Hybrid-SSM Profile (caps W<=15 & ring<=256 MiB).
+  (:- (.call SpecPolicyHybridSsmMoeProfile. .to-desc) spec-policy-desc))
 (def +spec-policy-tight-4gb+
-  (overlay-spec-policy
-    +spec-policy-hybrid-ssm-27b+
-    'spec-tight-4gb
-    max-w: 15
-    ssm-ring-max-mib: 256
-    w-candidates: '(2 4 6 10 15)
-    max-verify-rows: 64))
+  (:- (.call SpecPolicyTightMemProfile. .to-desc) spec-policy-desc))
 
 ;;; Structural geometry derivation (ZERO `arch_name` string switches!).
 (def (derive-spec-policy-from-geometry (decoupled-ssm? : :boolean)

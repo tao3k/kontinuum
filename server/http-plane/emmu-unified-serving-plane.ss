@@ -18,6 +18,7 @@
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-handoff-path?
+                 proto-protocol-bridge-quorum-path?
                  proto-protocol-bridge-protocol-path?)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
@@ -688,12 +689,8 @@
     (dispatch-emmu-distributed-handoff-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0143: Cluster Quorum Lease Arbitration, Circuit Breaker & Idempotent 2PC Failover
-   ((or (string=? path "/v1/protocols/quorum/telemetry")
-        (string=? path "/v1/protocols/quorum/lease")
-        (string=? path "/v1/protocols/quorum/circuit/step")
-        (string=? path "/v1/protocols/quorum/tx/step")
-        (string=? path "/v1/protocols/quorum/failover-orchestrate"))
+   ;; ADR-0143 / ADR-0146: Table-driven L1 json-proto Cluster Quorum Failover (child overlay)
+   ((proto-protocol-bridge-quorum-path? path)
     (dispatch-emmu-cluster-quorum-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))

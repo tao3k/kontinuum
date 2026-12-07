@@ -1,0 +1,40 @@
+#+TITLE: ADR-0146: Lossless Multi-Level POO Overlay Accumulation, REQ-IDWR-100 / ADR-0143 Child Delta Overlays, Island-2/3 Lazy POO Lift & Plane-1 Speculation Policy Convergence
+#+DATE: 2026-12-07
+#+STATUS: Accepted (Implemented & Verified; Pending Git Commit Authorization)
+#+REQUIREMENTS: REQ-JPROTO-26, REQ-JPROTO-27, REQ-JPROTO-28, REQ-JPROTO-29, REQ-JPROTO-30
+
+* Context
+
+Following ~ADR-0144~ (~c2090161~, 33rd rebase onto ~df681324~, 50 canonical zero-digit L1 ~json-proto~ files, 3-in-1 unified ~json-proto-codec.ss~ across all 4 mounts ~Profiles < Runtime < Models < Server~), two upstream commits added new HTTP surfaces while two further POO objectification gaps remained:
+
+1. Upstream ~bf053500~ (~REQ-IDWR-100~) added 5 ~admin-bearer~ rolling upgrade orchestrator endpoints (~GET /admin/cluster/rollout/status~, ~POST /admin/cluster/rollout/{start,step,abort,load}~) on the standalone cluster router surface.
+2. Upstream ~df681324~ (~ADR-0143~) added 5 cluster quorum failover endpoints (~GET /v1/protocols/quorum/telemetry~, ~POST /v1/protocols/quorum/{lease,circuit/step,tx/step,failover-orchestrate}~), leaving temporary hardcoded route lists in ~microkernel-serving.ss~, ~unified-http-listener.ss~, and ~emmu-unified-serving-plane.ss~.
+3. ~ServingIslandBase.~ ~.extend~ called raw ~proto-compose~, so extending a prototype that already held ~extra-routes~ / ~extra-order-constraints~ / ~extra-reserved-namespaces~ silently shadowed and dropped the intermediate overlay layer.
+4. Island 2 and Island 3 dispatch tables in ~runtime/residency/serving-manifest-proto.ss~ still expanded via module-global ~defvalues~ (~6~ and ~18~ bindings) rather than inheritable lazy POO subtype slots.
+5. ~profiles/inference/spec-profile.ss~ still hardcoded its 4 canonical speculation presets (~+spec-policy-gqa-code-edit+~, ~+spec-policy-hybrid-ssm-27b+~, ~+spec-policy-hybrid-ssm-moe+~, ~+spec-policy-tight-4gb+~) and repeated default lookup tables in Scheme instead of using 3-level delta POO JSON prototypes; ~profiles/inference/concurrency-core.ss~ still duplicated numeric min/max bounds between ~*-slot-schema-specs~ and ~validate-*-desc~.
+
+* Decision
+
+Keep ~profiles/inference/json-proto-codec.ss~ as the sole canonical L1 codec (strict ~IDWR_MESH=0~, ~C=0~, ~README=0~) and exploit POO prototype inheritance & extension across five requirements:
+
+- *REQ-JPROTO-26 — Lossless Multi-Level POO Overlay Accumulation*: Introduce ~compose-island-overlay~ in ~runtime/residency/serving-manifest-proto.ss~ accumulating ~extra-routes~, ~extra-sub-routes~, ~extra-order-constraints~, and ~extra-reserved-namespaces~ across arbitrary inheritance depth (resetting ~extra-*~ only when a child explicitly replaces the corresponding base slot). Route both ~ServingIslandBase.~ ~.extend~ and ~validate-island-manifest-extension~ through it so returned composed prototypes retain every intermediate layer.
+- *REQ-JPROTO-27 — Child Delta Overlay JSONs for REQ-IDWR-100 & ADR-0143*: Keep flat parent manifests ~cluster-router-surface.json~ (~22~ entries) and ~distributed-protocol-bridge.json~ (~10~ entries) completely unmodified. Layer two zero-digit child delta overlays:
+  - ~runtime/residency/manifests/cluster-router-rollout-overlay.json~ (~5~ ~extra-routes~ -> ~ClusterRouterSurfaceProfile.~ ~27~ entries, ~16~ POST, ~11~ GET, ~1~ DELETE, ~28~ live routes, ~2~ order constraints ~#t~; ~ClusterRouterBaseProfile.~ preserved at ~22~).
+  - ~runtime/residency/manifests/protocol-bridge-quorum-overlay.json~ (~5~ ~extra-routes~ + ~5~ ~extra-order-constraints~ -> ~DistributedProtocolBridgeProfile.~ ~15~ entries, ~12~ primary incl. ~4~ handoff + ~5~ quorum, ~3~ fallback, ~10~ POST, ~5~ GET, ~15~ live routes, ~11~ order constraints ~#t~; ~DistributedProtocolBridgeBaseProfile.~ preserved at ~10~). Override ~.effective-routes~ via ~%bridge-ordered-routes~ so primary overlay routes always precede fallback/prefix entries. Add ~.quorum-path?~ / ~proto-protocol-bridge-quorum-path?~ and delete all 3 temporary ~ADR-0143~ hardcoded branches across ~microkernel-serving.ss~ (~-7L~), ~unified-http-listener.ss~ (~-8L~), and ~emmu-unified-serving-plane.ss~ (~-3L~).
+- *REQ-JPROTO-28 — Lazy POO Subtype Lift for Island 2 & Island 3*: Replace module-global ~+i2-*+~ (6-var ~defvalues~) and ~+i3-*+~ (18-var ~defvalues~) with lazy computed slots ~compiled-island-two~ (on ~IslandEmmuCoreProfile.~) and ~compiled-island-three~ (on ~IslandMeshCoreProfile.~) plus inheritable ~.lookup~, ~.role~, ~.managed-path?~, ~.allowed?~, ~.deprecated?~, ~.successor~, and ~.routes-by-adr~ methods; unify all ~prefix-item~ scans onto ~%match-prefix-items~. Net reduction in ~serving-manifest-proto.ss~: ~-62L~ (~1245L -> 1183L~).
+- *REQ-JPROTO-29 — Plane-1 3-Level Delta Speculation Policy JSONs & Single-Source Range Validation*: Back ~profiles/inference/spec-profile.ss~ on ~SpecPolicyPresetContract~ and 4 zero-digit L1 JSON prototypes (~spec-policy-gqa-code-edit.json~ ~25~ fields -> ~spec-policy-hybrid-ssm.json~ ~9~-field delta -> ~spec-policy-hybrid-ssm-moe.json~ ~5~-field delta & ~spec-policy-tight-mem.json~ ~5~-field delta, ~44~ vs ~100~ fields, saving ~56~ duplicated fields!), retaining explicit ~(:- (.call ... .to-desc) spec-policy-desc)~ static type annotations so downstream typed consumers (e.g. ~server/scheduler-plane/runtime-profile.ss~) preserve exact return-type verification. Derive numeric min/max checks in ~profiles/inference/concurrency-core.ss~ directly from ~*-slot-schema-specs~ via ~%slot-out-of-range?~.
+- *REQ-JPROTO-30 — Canonical Zero-Digit Formal Trinity & Modularity Gate*: Reach ~56~ canonical zero-digit L1 JSON prototypes (~14~ manifests + ~6~ platform + ~36~ inference = ~56~, ~0~ orphans, ~0~ digits, ~0~ ~poo~ filename substring), keeping ~PROFILES_IMPORTS_RUNTIME=0~, ~RUNTIME_IMPORTS_SERVER=0~, ~TOP_LEVEL_SERVER_SS=0~, ~TOP_LEVEL_BIN_EXISTS=0~, ~EXE_BUILD_SLOTS=1~, ~EXEC_SS_DIGITS=0~, ~IDWR_MESH=0~, ~C=0~, ~README=0~, and all ~server/*.ss < 800L~.
+
+* Formal Verification Artifacts
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/multi-level-overlay-and-spec-policy-json-proto.sysml][multi-level-overlay-and-spec-policy-json-proto.sysml]]
+- Quint: [[file:../../dev/proofs/quint/multi-level-overlay-and-spec-policy-json-proto/multi_level_overlay_and_spec_policy_json_proto.qnt][multi_level_overlay_and_spec_policy_json_proto.qnt]]
+- Lean 4: [[file:../../dev/proofs/lean/MultiLevelOverlayAndSpecPolicyJsonProtoSafety.lean][MultiLevelOverlayAndSpecPolicyJsonProtoSafety.lean]] (30 public theorems, 0 private, 0 sorry/axiom/admit, 0 digits in theorem names; cumulative 813 authored public Lean 4 theorems)
+- True-SMP E2E test: [[file:../../t/integration/server/multi-level-overlay-and-spec-policy-json-proto-test.ss][multi-level-overlay-and-spec-policy-json-proto-test.ss]]
+
+* Consequences
+
+- Parent manifest JSONs stay stable and immutable when upstream features arrive; new HTTP route families compose as small delta JSON overlays without mutating base arrays or losing intermediate layers under subsequent ~.extend~ calls.
+- Both ~IslandEmmuProfile.~ and ~IslandMeshProfile.~ support isolated dynamic ~.extend~ overlays with lazy per-instance dispatch index memoization.
+- Explicit ~(:- ... struct)~ annotations are mandatory whenever exported Plane-1 typed descriptor constants are lowered via dynamic POO ~.call~ methods.
+- Open read-only audit items ~F24~ and ~F25~ in ~server/idwr-mesh/cluster-router-epp.ss~ remain unmodified pending explicit authorization for ~server/idwr-mesh/~.

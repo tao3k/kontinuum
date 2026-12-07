@@ -19,7 +19,7 @@
 ;;; `validate-island-manifest-extension` (schema + duplicate `(method, path)`
 ;;; + cross-island prefix disjointness + intra-island strict order constraints).
 
-(import (only-in :clan/poo/object .call .def .ref .slot? object?)
+(import (only-in :clan/poo/object .call .def .o .ref .slot? object?)
         :tao3k/kontinuum/runtime/residency/json-proto-codec)
 
 (export
@@ -41,11 +41,14 @@
   CliMeshFlagsProfile.
   CliServeFlagsProfile.
   CliRouterFlagsProfile.
+  ClusterRouterBaseProfile.
   ClusterRouterSurfaceProfile.
+  DistributedProtocolBridgeBaseProfile.
   DistributedProtocolBridgeProfile.
   ClusterStateHandoffSurfaceProfile.
   GovernanceDefaultsProfile.
   ;; Prototype Composition Helpers
+  compose-island-overlay
   island-effective-routes
   island-effective-sub-routes
   island-effective-order-constraints
@@ -107,6 +110,7 @@
   proto-protocol-bridge-routes
   proto-protocol-bridge-primary-route?
   proto-protocol-bridge-handoff-path?
+  proto-protocol-bridge-quorum-path?
   proto-protocol-bridge-protocol-path?
   proto-protocol-bridge-route-lookup
   proto-protocol-bridge-surface-summary
@@ -225,6 +229,7 @@
   summary-include-delete?:   #t
   summary-include-orders?:   #t
   compiled-surface:          (%compile-surface-index self)
+  .effective-routes:         (lambda () (island-effective-routes self))
   .routes:                   (lambda () (%surface-routes self))
   .lookup:                   (lambda (method raw-path)
                                (%surface-index-lookup (.ref self 'compiled-surface) method raw-path))
@@ -232,11 +237,7 @@
   .summary:                  (lambda () (%surface-index-summary self))
   .to-json:                  (lambda () (proto->json-hash ServingIslandContract self))
   .extend:                   (lambda (layer-or-datum)
-                               (proto-compose
-                                 (if (object? layer-or-datum)
-                                   layer-or-datum
-                                   (json-proto-datum ServingIslandContract layer-or-datum))
-                                 self)))
+                               (compose-island-overlay layer-or-datum self)))
 
 (.def (CliSubcommandBase. self [])
   subcommand:       "kontinuum"
@@ -263,6 +264,34 @@
   default-spawn-overhead-us:   25
   ctx-max-span-tokens:         262144)
 
+;; Lossless multi-level POO overlay composer (`ADR-0146`, `REQ-JPROTO-26`):
+;; accumulates `extra-{routes,sub-routes,order-constraints,reserved-namespaces}`
+;; across arbitrary inheritance depth so extending an already-extended island
+;; prototype never drops intermediate delta layers (unless the child replaces
+;; the corresponding base slot explicitly).
+(def (%merge-extra-slot layer parent base-slot extra-slot)
+  (let ((add (if (.slot? layer extra-slot) (.ref layer extra-slot) '())))
+    (if (.slot? layer base-slot)
+      add
+      (append (.ref parent extra-slot) add))))
+
+(def (compose-island-overlay layer-or-datum parent-proto
+                             source: (source "<overlay>"))
+  (let* ((layer (if (object? layer-or-datum)
+                  layer-or-datum
+                  (json-proto-datum ServingIslandContract layer-or-datum source: source)))
+         (base  (proto-compose layer parent-proto))
+         (er    (%merge-extra-slot layer parent-proto 'routes 'extra-routes))
+         (es    (%merge-extra-slot layer parent-proto 'sub-routes 'extra-sub-routes))
+         (eo    (%merge-extra-slot layer parent-proto 'order-constraints 'extra-order-constraints))
+         (en    (%merge-extra-slot layer parent-proto 'reserved-namespaces 'extra-reserved-namespaces)))
+    (proto-compose
+      (.o extra-routes: er
+          extra-sub-routes: es
+          extra-order-constraints: eo
+          extra-reserved-namespaces: en)
+      base)))
+
 ;; Compile-time embedded L1 JSON prototypes composed via POO inheritance.
 (def IslandMicrokernelJson
   (json-proto ServingIslandContract "./manifests/island-microkernel.json"))
@@ -270,7 +299,11 @@
 
 (def IslandEmmuCoreJson
   (json-proto ServingIslandContract "./manifests/island-emmu-core.json"))
-(.def (IslandEmmuCoreProfile. @ [IslandEmmuCoreJson ServingIslandBase.]))
+(.def (IslandEmmuCoreProfile. self [IslandEmmuCoreJson ServingIslandBase.])
+  compiled-island-two: (%compile-island-two-index self)
+  .routes-by-adr:      (lambda (adr) (%island-routes-by-adr self adr))
+  .lookup:             (lambda (method path)
+                         (%island-two-lookup (.ref self 'compiled-island-two) method path)))
 
 (def IslandEmmuObservabilityJson
   (json-proto ServingIslandContract "./manifests/island-emmu-observability.json"))
@@ -278,7 +311,19 @@
 
 (def IslandMeshCoreJson
   (json-proto ServingIslandContract "./manifests/island-mesh-core.json"))
-(.def (IslandMeshCoreProfile. @ [IslandMeshCoreJson ServingIslandBase.]))
+(.def (IslandMeshCoreProfile. self [IslandMeshCoreJson ServingIslandBase.])
+  compiled-island-three: (%compile-island-three-index self)
+  .managed-path?:        (lambda (path) (%island-three-managed-path? (.ref self 'compiled-island-three) path))
+  .lookup:               (lambda (method raw-path)
+                           (%island-three-lookup (.ref self 'compiled-island-three) method raw-path 13 2 #f))
+  .role:                 (lambda (method raw-path)
+                           (%island-three-lookup (.ref self 'compiled-island-three) method raw-path 14 3 'rejected))
+  .allowed?:             (lambda (method path)
+                           (if (.call self .managed-path? path)
+                             (and (.call self .lookup method path) #t)
+                             #t))
+  .deprecated?:          (lambda (raw-path) (%island-three-deprecated? (.ref self 'compiled-island-three) raw-path))
+  .successor:            (lambda (raw-path) (%island-three-successor (.ref self 'compiled-island-three) raw-path)))
 
 (def IslandMeshStandardJson
   (json-proto ServingIslandContract "./manifests/island-mesh-standard.json"))
@@ -298,28 +343,38 @@
   (json-proto CliSubcommandContract "./manifests/cli-router-flags.json"))
 (.def (CliRouterFlagsProfile. @ [CliRouterFlagsJson CliSubcommandBase.]))
 
-;; Standalone REQ-IDWR-95..99 cluster router EPP surface inherits `.routes`,
-;; `.lookup` (strict single-segment `prefix-item`), `.summary`, `.to-json`, `.extend`.
+;; Standalone cluster router EPP surface: `REQ-IDWR-95..99` 22-entry parent kept
+;; immutable; `REQ-IDWR-100` rolling upgrade routes layered via child delta overlay (`ADR-0146`).
 (def ClusterRouterSurfaceJson
   (json-proto ServingIslandContract "./manifests/cluster-router-surface.json"))
-(.def (ClusterRouterSurfaceProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
+(def ClusterRouterRolloutOverlayJson
+  (json-proto ServingIslandContract "./manifests/cluster-router-rollout-overlay.json"))
+(.def (ClusterRouterBaseProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
+(def ClusterRouterSurfaceProfile.
+  (compose-island-overlay ClusterRouterRolloutOverlayJson ClusterRouterBaseProfile.))
 
-;; ADR-0139 + ADR-0141 distributed protocol bridge & handoff mesh overrides
-;; `.lookup` (with `idwr-present?` fallback) and `.summary` while inheriting
-;; `.routes`, `.order-constraints-ok?`, `.to-json`, `.extend` from `ServingIslandBase.`.
+;; Distributed protocol bridge: `ADR-0139 + ADR-0141` 10-entry base kept immutable;
+;; `ADR-0143` cluster quorum failover routes layered via child delta overlay (`ADR-0146`).
 (def DistributedProtocolBridgeJson
   (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
-(.def (DistributedProtocolBridgeProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
-  compiled-bridge: (%compile-bridge-index self)
-  .primary-route?: (lambda (method raw-path)
-                     (%bridge-primary-route? (.ref self 'compiled-bridge) method raw-path))
-  .handoff-path?:  (lambda (raw-path)
-                     (%bridge-handoff-path? (.ref self 'compiled-bridge) raw-path))
-  .protocol-path?: (lambda (raw-path)
-                     (%bridge-protocol-path? (.ref self 'compiled-bridge) raw-path))
-  .lookup:         (lambda (method raw-path idwr-present?)
-                     (%bridge-index-lookup (.ref self 'compiled-bridge) method raw-path idwr-present?))
-  .summary:        (lambda () (%bridge-index-summary self)))
+(def ProtocolBridgeQuorumOverlayJson
+  (json-proto ServingIslandContract "./manifests/protocol-bridge-quorum-overlay.json"))
+(.def (DistributedProtocolBridgeBaseProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
+  compiled-bridge:   (%compile-bridge-index self)
+  .effective-routes: (lambda () (%bridge-ordered-routes self))
+  .primary-route?:   (lambda (method raw-path)
+                       (%bridge-primary-route? (.ref self 'compiled-bridge) method raw-path))
+  .handoff-path?:    (lambda (raw-path)
+                       (%bridge-path-in-tbl? (.ref self 'compiled-bridge) 3 raw-path))
+  .quorum-path?:     (lambda (raw-path)
+                       (%bridge-path-in-tbl? (.ref self 'compiled-bridge) 4 raw-path))
+  .protocol-path?:   (lambda (raw-path)
+                       (%bridge-protocol-path? (.ref self 'compiled-bridge) raw-path))
+  .lookup:           (lambda (method raw-path idwr-present?)
+                       (%bridge-index-lookup (.ref self 'compiled-bridge) method raw-path idwr-present?))
+  .summary:          (lambda () (%bridge-index-summary self)))
+(def DistributedProtocolBridgeProfile.
+  (compose-island-overlay ProtocolBridgeQuorumOverlayJson DistributedProtocolBridgeBaseProfile.))
 
 ;; REQ-IDWR-96..98 stateful handoff surface inherits all behavior from `ServingIslandBase.`.
 (def ClusterStateHandoffSurfaceJson
@@ -461,38 +516,28 @@
 (def +island-three-count+ (length (island-effective-routes IslandMeshProfile.)))
 (def +total-count+ (+ +island-one-count+ +island-two-count+ +island-three-count+))
 
-;; Expand Island-2 entries (handling `exact+stream` -> base + `/stream`).
-(def (%expand-island-two-tables)
-  (let ((tenant-posts '())
-        (reaper-posts '())
-        (gets         '())
-        (sse-posts    '())
-        (query-gets   '())
-        (exact-tbl    (make-hash-table)))
+;; Lazy Island-2 index compiler inherited by `IslandEmmuCoreProfile.` & overlays (`ADR-0146`).
+(def (%compile-island-two-index proto)
+  (let ((tenant-posts '()) (reaper-posts '()) (gets '())
+        (sse-posts '()) (query-gets '()) (exact-tbl (make-hash-table)))
     (for-each
       (lambda (e)
-        (let ((p     (.ref e 'path))
-              (m     (.ref e 'match))
-              (meths (.ref e 'methods))
-              (seal  (.ref e 'tenant-seal))
-              (sse?  (.ref e 'sse)))
+        (let ((p (.ref e 'path)) (m (.ref e 'match)) (meths (.ref e 'methods))
+              (seal (.ref e 'tenant-seal)) (sse? (.ref e 'sse)))
           (when (member "POST" meths)
-            (let ((tag (if (string=? seal "operator-reaper") 'reaper-post 'tenant-post)))
-              (hash-put! exact-tbl (%mp-key "POST" p) tag)
-              (if (eq? tag 'reaper-post)
-                (set! reaper-posts (cons p reaper-posts))
-                (set! tenant-posts (cons p tenant-posts)))
+            (let* ((tag  (if (string=? seal "operator-reaper") 'reaper-post 'tenant-post))
+                   (add! (lambda (rp)
+                           (hash-put! exact-tbl (%mp-key "POST" rp) tag)
+                           (if (eq? tag 'reaper-post)
+                             (set! reaper-posts (cons rp reaper-posts))
+                             (set! tenant-posts (cons rp tenant-posts))))))
+              (add! p)
               (cond
                ((string=? m "exact+stream")
                 (let ((sp (string-append p "/stream")))
-                  (hash-put! exact-tbl (%mp-key "POST" sp) tag)
-                  (if (eq? tag 'reaper-post)
-                    (set! reaper-posts (cons sp reaper-posts))
-                    (set! tenant-posts (cons sp tenant-posts)))
-                  (when sse?
-                    (set! sse-posts (cons sp sse-posts)))))
-               (sse?
-                (set! sse-posts (cons p sse-posts))))))
+                  (add! sp)
+                  (when sse? (set! sse-posts (cons sp sse-posts)))))
+               (sse? (set! sse-posts (cons p sse-posts))))))
           (when (member "GET" meths)
             (set! gets (cons p gets))
             (if (string=? m "exact+query")
@@ -500,47 +545,41 @@
                 (hash-put! exact-tbl (%mp-key "GET" p) 'get-query)
                 (set! query-gets (cons (string-append p "?") query-gets)))
               (hash-put! exact-tbl (%mp-key "GET" p) 'get-exact)))))
-      (island-effective-routes IslandEmmuProfile.))
-    (values (reverse tenant-posts)
-            (reverse reaper-posts)
-            (reverse gets)
-            (reverse sse-posts)
-            (reverse query-gets)
-            exact-tbl)))
+      (island-effective-routes proto))
+    (vector (reverse tenant-posts) (reverse reaper-posts) (reverse gets)
+            (reverse sse-posts) (reverse query-gets) exact-tbl)))
 
-(defvalues (+i2-tenant-posts+ +i2-reaper-posts+ +i2-gets+ +i2-sse-posts+ +i2-query-pfxs+ +i2-exact-tbl+)
-  (%expand-island-two-tables))
+(def (%island-routes-by-adr proto (adr : :string))
+  (let lp ((xs (island-effective-routes proto)) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (lp (cdr xs)
+          (if (string=? (.ref (car xs) 'adr) adr)
+            (cons (.ref (car xs) 'path) acc)
+            acc)))))
 
-;; Expand Island-3 core + standard top-level + legacy sub-routes.
-(def (%expand-island-three-tables)
-  (let ((emmu-exact       '())
-        (pack-adm-post    '())
-        (prefix-get       '())
-        (probe-get        '())
-        (pack-tenant-post '())
-        (operator-post    '())
-        (admin-leg-post   '())
-        (admin-leg-get    '())
-        (std-post         '())
-        (std-get          '())
-        (std-delete       '())
-        (opt-u32-post     '())
-        (req-u32-post     '())
-        (exact-seal-tbl   (make-hash-table))
-        (exact-role-tbl   (make-hash-table))
-        (item-entries     '())
-        (managed-exact    (make-hash-table))
-        (dep-tbl          (make-hash-table)))
+(def (%island-two-lookup idx method path)
+  (and (string? method) (string? path)
+       (or (hash-get (vector-ref idx 5) (%mp-key method path))
+           (and (string=? method "GET")
+                (let lp ((ps (vector-ref idx 4)))
+                  (cond ((null? ps) #f)
+                        ((%has-prefix? (car ps) path) 'get-query)
+                        (else (lp (cdr ps)))))))))
+
+;; Lazy Island-3 index compiler inherited by `IslandMeshCoreProfile.` & overlays (`ADR-0146`).
+(def (%compile-island-three-index proto)
+  (let ((emmu-exact '()) (pack-adm-post '()) (prefix-get '()) (probe-get '())
+        (pack-tenant-post '()) (operator-post '()) (admin-leg-post '()) (admin-leg-get '())
+        (std-post '()) (std-get '()) (std-delete '()) (opt-u32-post '()) (req-u32-post '())
+        (exact-seal-tbl (make-hash-table)) (exact-role-tbl (make-hash-table))
+        (item-entries '()) (managed-exact (make-hash-table)) (dep-tbl (make-hash-table)))
     (def (record-meta! e)
-      (let ((p (.ref e 'path)))
-        (when (.ref e 'deprecated)
-          (hash-put! dep-tbl p (.ref e 'successor)))))
+      (when (.ref e 'deprecated)
+        (hash-put! dep-tbl (.ref e 'path) (.ref e 'successor))))
     (def (record-dispatch! e)
-      (let ((p     (.ref e 'path))
-            (m     (.ref e 'match))
-            (meths (.ref e 'methods))
-            (seal  (%seal->sym (.ref e 'tenant-seal)))
-            (role  (%role->sym (.ref e 'role))))
+      (let ((p (.ref e 'path)) (m (.ref e 'match)) (meths (.ref e 'methods))
+            (seal (%seal->sym (.ref e 'tenant-seal))) (role (%role->sym (.ref e 'role))))
         (record-meta! e)
         (cond
          ((string=? m "exact")
@@ -552,12 +591,10 @@
                 (hash-put! exact-role-tbl k role)))
             meths)
           (when (member "POST" meths)
-            (cond
-             ((eq? seal 'required-u32) (set! req-u32-post (cons p req-u32-post)))
-             ((eq? seal 'optional-u32) (set! opt-u32-post (cons p opt-u32-post))))))
+            (cond ((eq? seal 'required-u32) (set! req-u32-post (cons p req-u32-post)))
+                  ((eq? seal 'optional-u32) (set! opt-u32-post (cons p opt-u32-post))))))
          ((string=? m "prefix-item")
           (set! item-entries (cons (vector p meths seal role) item-entries))))))
-    ;; Core top-level routes (skip `prefix` containers `/v1/8d/` & `/v1/mesh/` from exact dispatch).
     (for-each
       (lambda (e)
         (record-meta! e)
@@ -565,92 +602,75 @@
           (record-dispatch! e)
           (when (string=? (.ref e 'role) "probe-get")
             (set! probe-get (cons (.ref e 'path) probe-get)))))
-      (.ref IslandMeshCoreProfile. 'routes))
-    ;; Core prefix-hosted exact sub-routes (20 POST + 5 GET = 25).
+      (.ref proto 'routes))
     (for-each
       (lambda (e)
         (record-dispatch! e)
-        (let ((p (.ref e 'path))
-              (r (.ref e 'role))
-              (ms (.ref e 'methods)))
+        (let ((p (.ref e 'path)) (r (.ref e 'role)) (ms (.ref e 'methods)))
           (when (member "POST" ms)
             (cond
-             ((string=? r "tenant-emmu-post")
-              (set! emmu-exact (cons p emmu-exact)))
-             ((string=? r "tenant-packstore-post")
-              (set! pack-adm-post (cons p pack-adm-post))
-              (set! pack-tenant-post (cons p pack-tenant-post)))
-             ((string=? r "operator-post")
-              (set! pack-adm-post (cons p pack-adm-post))
-              (set! operator-post (cons p operator-post)))
-             ((string=? r "admin-bearer-post")
-              (set! pack-adm-post (cons p pack-adm-post))
-              (set! admin-leg-post (cons p admin-leg-post)))))
+             ((string=? r "tenant-emmu-post")      (set! emmu-exact (cons p emmu-exact)))
+             ((string=? r "tenant-packstore-post") (set! pack-adm-post (cons p pack-adm-post)) (set! pack-tenant-post (cons p pack-tenant-post)))
+             ((string=? r "operator-post")         (set! pack-adm-post (cons p pack-adm-post)) (set! operator-post (cons p operator-post)))
+             ((string=? r "admin-bearer-post")     (set! pack-adm-post (cons p pack-adm-post)) (set! admin-leg-post (cons p admin-leg-post)))))
           (when (member "GET" ms)
             (set! prefix-get (cons p prefix-get))
-            (when (string=? r "admin-bearer-get")
-              (set! admin-leg-get (cons p admin-leg-get))))))
-      (island-effective-sub-routes IslandMeshProfile.))
-    ;; Standard extended routes (`REQ-IDWR-93..94`, inherited via `extra-routes`).
+            (when (string=? r "admin-bearer-get") (set! admin-leg-get (cons p admin-leg-get))))))
+      (island-effective-sub-routes proto))
     (for-each
       (lambda (e)
         (record-dispatch! e)
-        (let ((p (.ref e 'path))
-              (ms (.ref e 'methods)))
+        (let ((p (.ref e 'path)) (ms (.ref e 'methods)))
           (when (member "POST" ms)   (set! std-post   (cons p std-post)))
           (when (member "GET" ms)    (set! std-get    (cons p std-get)))
           (when (member "DELETE" ms) (set! std-delete (cons p std-delete)))))
-      (.ref IslandMeshProfile. 'extra-routes))
-    (values (reverse emmu-exact)
-            (reverse pack-adm-post)
-            (reverse prefix-get)
-            (reverse probe-get)
-            (reverse pack-tenant-post)
-            (reverse operator-post)
-            (reverse admin-leg-post)
-            (reverse admin-leg-get)
-            (reverse std-post)
-            (reverse std-get)
-            (reverse std-delete)
-            (reverse opt-u32-post)
-            (reverse req-u32-post)
-            exact-seal-tbl
-            exact-role-tbl
-            (reverse item-entries)
-            managed-exact
-            dep-tbl)))
-
-(defvalues (+i3-emmu-exact+
-            +i3-pack-adm-post+
-            +i3-prefix-get+
-            +i3-probe-get+
-            +i3-pack-tenant-post+
-            +i3-operator-post+
-            +i3-admin-leg-post+
-            +i3-admin-leg-get+
-            +i3-std-post+
-            +i3-std-get+
-            +i3-std-delete+
-            +i3-opt-u32-post+
-            +i3-req-u32-post+
-            +i3-exact-seal-tbl+
-            +i3-exact-role-tbl+
-            +i3-item-entries+
-            +i3-managed-exact+
-            +i3-dep-tbl+)
-  (%expand-island-three-tables))
-
-(def +i3-prefix-post+ (append +i3-emmu-exact+ +i3-pack-adm-post+))
-(def +i3-total-post-count+ (+ (length +i3-prefix-post+) 1 (length +i3-std-post+)))
-(def +i3-total-get-count+  (+ (length +i3-prefix-get+) (length +i3-probe-get+) (length +i3-std-get+)))
-(def +i3-total-del-count+  (length +i3-std-delete+))
-(def +i3-total-live-count+ (+ +i3-total-post-count+ +i3-total-get-count+ +i3-total-del-count+))
+      (.ref proto 'extra-routes))
+    (let* ((em (reverse emmu-exact)) (pa (reverse pack-adm-post))
+           (pg (reverse prefix-get)) (pr (reverse probe-get))
+           (sp (reverse std-post))   (sg (reverse std-get)) (sd (reverse std-delete))
+           (pp (append em pa)))
+      (vector em pa pg pr (reverse pack-tenant-post) (reverse operator-post)
+              (reverse admin-leg-post) (reverse admin-leg-get) sp sg sd
+              (reverse opt-u32-post) (reverse req-u32-post)
+              exact-seal-tbl exact-role-tbl (reverse item-entries) managed-exact dep-tbl
+              pp (+ (length pp) 1 (length sp)) (+ (length pg) (length pr) (length sg)) (length sd)))))
 
 (def +i3-managed-prefixes+
   '("/v1/8d/" "/v1/mesh/" "/admin/" "/v1/responses/" "/v1/protocols/" "/v1/routing/"))
 
+(def (%island-three-managed-path? idx path)
+  (and (string? path)
+       (let ((clean (proto-strip-query path)))
+         (or (and (hash-get (vector-ref idx 16) clean) #t)
+             (let lp ((ps +i3-managed-prefixes+))
+               (and (pair? ps) (or (%has-prefix? (car ps) clean) (lp (cdr ps)))))))))
+
+(def (%island-three-lookup idx method raw-path tbl-slot val-slot default)
+  (if (and (string? method) (string? raw-path))
+    (let ((clean (proto-strip-query raw-path)))
+      (or (hash-get (vector-ref idx tbl-slot) (%mp-key method clean))
+          (%match-prefix-items (vector-ref idx 15) method clean val-slot)
+          default))
+    default))
+
+(def (%island-three-deprecated? idx raw-path)
+  (and (string? raw-path)
+       (let ((clean (proto-strip-query raw-path)))
+         (or (and (hash-get (vector-ref idx 17) clean) #t)
+             (%has-prefix? "/v1/8d/" clean)))))
+
+(def (%island-three-successor idx raw-path)
+  (if (not (string? raw-path))
+    ""
+    (let ((clean (proto-strip-query raw-path)))
+      (or (hash-get (vector-ref idx 17) clean)
+          (if (%has-prefix? "/v1/8d/" clean) "/v1/responses" "")))))
+
+(def (%i2-slot i) (vector-ref (:- (.ref IslandEmmuProfile. 'compiled-island-two) :vector) i))
+(def (%i3-slot i) (vector-ref (:- (.ref IslandMeshProfile. 'compiled-island-three) :vector) i))
+
 ;;; =========================================================================
-;;; 5. Public Accessors & O(1) Dispatch Lookups
+;;; 5. Public Accessors & 1-Line O(1) POO Dispatch Delegations
 ;;; =========================================================================
 
 (def (proto-serving-route-manifest) +compiled-manifest+)
@@ -673,118 +693,38 @@
 
 (def (proto-total-manifest-count) +total-count+)
 
-(def (proto-island-two-tenant-post-routes) +i2-tenant-posts+)
-(def (proto-island-two-reaper-post-routes) +i2-reaper-posts+)
-(def (proto-island-two-post-routes)        (append +i2-tenant-posts+ +i2-reaper-posts+))
-(def (proto-island-two-get-routes)         +i2-gets+)
-(def (proto-island-two-sse-stream-routes)  +i2-sse-posts+)
+(def (proto-island-two-tenant-post-routes) (%i2-slot 0))
+(def (proto-island-two-reaper-post-routes) (%i2-slot 1))
+(def (proto-island-two-post-routes)        (append (%i2-slot 0) (%i2-slot 1)))
+(def (proto-island-two-get-routes)         (%i2-slot 2))
+(def (proto-island-two-sse-stream-routes)  (%i2-slot 3))
+(def (proto-island-two-routes-by-adr (adr : :string)) (.call IslandEmmuProfile. .routes-by-adr adr))
+(def (proto-island-two-route-lookup method path)      (.call IslandEmmuProfile. .lookup method path))
 
-(def (proto-island-two-routes-by-adr (adr : :string))
-  (let lp ((xs (island-effective-routes IslandEmmuProfile.)) (acc '()))
-    (if (null? xs)
-      (reverse acc)
-      (lp (cdr xs)
-          (if (string=? (.ref (car xs) 'adr) adr)
-            (cons (.ref (car xs) 'path) acc)
-            acc)))))
-
-;; O(1) Island-2 route lookup returning:
-;;   'get-exact | 'get-query | 'reaper-post | 'tenant-post | #f
-(def (proto-island-two-route-lookup method path)
-  (and (string? method)
-       (string? path)
-       (or (hash-get +i2-exact-tbl+ (%mp-key method path))
-           (and (string=? method "GET")
-                (let lp ((ps +i2-query-pfxs+))
-                  (cond
-                   ((null? ps) #f)
-                   ((%has-prefix? (car ps) path) 'get-query)
-                   (else (lp (cdr ps)))))))))
-
-(def (proto-idwr-emmu-exact-routes)                    +i3-emmu-exact+)
-(def (proto-island-three-packstore-admin-post-routes)  +i3-pack-adm-post+)
-(def (proto-island-three-prefix-post-routes)           +i3-prefix-post+)
-(def (proto-island-three-prefix-get-routes)            +i3-prefix-get+)
-(def (proto-island-three-probe-get-routes)             +i3-probe-get+)
-(def (proto-island-three-packstore-tenant-post-routes) +i3-pack-tenant-post+)
-(def (proto-island-three-operator-post-routes)         +i3-operator-post+)
-(def (proto-island-three-admin-legacy-post-routes)     +i3-admin-leg-post+)
-(def (proto-island-three-admin-legacy-get-routes)      +i3-admin-leg-get+)
-(def (proto-island-three-standard-post-routes)         +i3-std-post+)
-(def (proto-island-three-standard-get-routes)          +i3-std-get+)
-(def (proto-island-three-standard-delete-routes)       +i3-std-delete+)
-(def (proto-island-three-optional-u32-post-routes)     +i3-opt-u32-post+)
-(def (proto-island-three-required-u32-post-routes)     +i3-req-u32-post+)
-(def (proto-island-three-total-post-count)             +i3-total-post-count+)
-(def (proto-island-three-total-get-count)              +i3-total-get-count+)
-(def (proto-island-three-total-delete-count)           +i3-total-del-count+)
-(def (proto-island-three-total-live-count)             +i3-total-live-count+)
-
-(def (proto-island-three-managed-path? path)
-  (and (string? path)
-       (let ((clean (proto-strip-query path)))
-         (or (and (hash-get +i3-managed-exact+ clean) #t)
-             (let lp ((ps +i3-managed-prefixes+))
-               (cond
-                ((null? ps) #f)
-                ((%has-prefix? (car ps) clean) #t)
-                (else (lp (cdr ps)))))))))
-
-;; O(1) exact + bounded prefix-item Island-3 lookup.
-;; Strips `?query` for matching so `POST /sleep?level=2` and
-;; `GET /admin/audit/tail?limit=10` route cleanly while retaining strict
-;; tenant-seal classification (`'required-u32` | `'optional-u32` | `'admin-bearer`
-;; | `'operator-reaper` | `'none` | `#f`).
-(def (proto-island-three-route-lookup method raw-path)
-  (and (string? method)
-       (string? raw-path)
-       (let* ((clean (proto-strip-query raw-path))
-              (hit   (hash-get +i3-exact-seal-tbl+ (%mp-key method clean))))
-         (if hit
-           hit
-           (let lp ((items +i3-item-entries+))
-             (cond
-              ((null? items) #f)
-              ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
-                    (member method (vector-ref (car items) 1)))
-               (vector-ref (car items) 2))
-              (else (lp (cdr items)))))))))
-
-(def (proto-island-three-route-role method raw-path)
-  (if (or (not (string? method)) (not (string? raw-path)))
-    'rejected
-    (let* ((clean (proto-strip-query raw-path))
-           (hit   (hash-get +i3-exact-role-tbl+ (%mp-key method clean))))
-      (if hit
-        hit
-        (let lp ((items +i3-item-entries+))
-          (cond
-           ((null? items) 'rejected)
-           ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
-                 (member method (vector-ref (car items) 1)))
-            (vector-ref (car items) 3))
-           (else (lp (cdr items)))))))))
-
-;; Method-aware allowlist gate for `unified-http-listener.ss`:
-;; Returns `#t` for non-Island-3 paths so Island 1 & Island 2 dispatch unaffected;
-;; strictly validates method + exact/single-segment-item match for all Island-3 paths.
-(def (proto-island-three-route-allowed? method path)
-  (if (proto-island-three-managed-path? path)
-    (and (proto-island-three-route-lookup method path) #t)
-    #t))
-
-(def (proto-island-three-route-deprecated? raw-path)
-  (and (string? raw-path)
-       (let ((clean (proto-strip-query raw-path)))
-         (or (and (hash-get +i3-dep-tbl+ clean) #t)
-             (%has-prefix? "/v1/8d/" clean)))))
-
-(def (proto-island-three-route-successor raw-path)
-  (if (not (string? raw-path))
-    ""
-    (let* ((clean (proto-strip-query raw-path))
-           (hit   (hash-get +i3-dep-tbl+ clean)))
-      (or hit (if (%has-prefix? "/v1/8d/" clean) "/v1/responses" "")))))
+(def (proto-idwr-emmu-exact-routes)                    (%i3-slot 0))
+(def (proto-island-three-packstore-admin-post-routes)  (%i3-slot 1))
+(def (proto-island-three-prefix-post-routes)           (%i3-slot 18))
+(def (proto-island-three-prefix-get-routes)            (%i3-slot 2))
+(def (proto-island-three-probe-get-routes)             (%i3-slot 3))
+(def (proto-island-three-packstore-tenant-post-routes) (%i3-slot 4))
+(def (proto-island-three-operator-post-routes)         (%i3-slot 5))
+(def (proto-island-three-admin-legacy-post-routes)     (%i3-slot 6))
+(def (proto-island-three-admin-legacy-get-routes)      (%i3-slot 7))
+(def (proto-island-three-standard-post-routes)         (%i3-slot 8))
+(def (proto-island-three-standard-get-routes)          (%i3-slot 9))
+(def (proto-island-three-standard-delete-routes)       (%i3-slot 10))
+(def (proto-island-three-optional-u32-post-routes)     (%i3-slot 11))
+(def (proto-island-three-required-u32-post-routes)     (%i3-slot 12))
+(def (proto-island-three-total-post-count)             (%i3-slot 19))
+(def (proto-island-three-total-get-count)              (%i3-slot 20))
+(def (proto-island-three-total-delete-count)           (%i3-slot 21))
+(def (proto-island-three-total-live-count)             (+ (%i3-slot 19) (%i3-slot 20) (%i3-slot 21)))
+(def (proto-island-three-managed-path? path)           (.call IslandMeshProfile. .managed-path? path))
+(def (proto-island-three-route-lookup method raw-path) (.call IslandMeshProfile. .lookup method raw-path))
+(def (proto-island-three-route-role method raw-path)   (.call IslandMeshProfile. .role method raw-path))
+(def (proto-island-three-route-allowed? method path)   (.call IslandMeshProfile. .allowed? method path))
+(def (proto-island-three-route-deprecated? raw-path)   (.call IslandMeshProfile. .deprecated? raw-path))
+(def (proto-island-three-route-successor raw-path)     (.call IslandMeshProfile. .successor raw-path))
 
 ;;; =========================================================================
 ;;; 6. Inheritable POO Method Implementations & 1-Line Procedural Delegations
@@ -832,19 +772,19 @@
     (%wrap-flag-tokens pfx ind toks (.ref cli-proto 'usage-per-line))))
 
 ;; Shared strict single-segment `prefix-item` matcher for all surfaces.
-(def (%match-prefix-items items method clean)
+(def (%match-prefix-items items method clean (val-slot 2))
   (let lp ((xs items))
     (cond
      ((null? xs) #f)
      ((and (proto-prefix-item-match? (vector-ref (car xs) 0) clean)
            (or (not method) (member method (vector-ref (car xs) 1))))
-      (vector-ref (car xs) 2))
+      (vector-ref (car xs) val-slot))
      (else (lp (cdr xs))))))
 
 (def (%surface-routes proto)
   (let ((nm (.ref proto 'island-name)))
     (map (lambda (e) (%route-entry->manifest-hash nm e))
-         (island-effective-routes proto))))
+         (.call proto .effective-routes))))
 
 (def (%surface-order-pairs proto)
   (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
@@ -902,25 +842,38 @@
         (hash-put! out "order_constraints_ok" (%surface-order-ok? proto))))
     out))
 
-;; Specialized primary/handoff/fallback index compiler for `DistributedProtocolBridgeProfile.`.
+;; Partition protocol-bridge routes so primary overlays always precede fallback entries.
+(def (%bridge-ordered-routes proto)
+  (let lp ((xs (island-effective-routes proto)) (prim '()) (fall '()))
+    (if (null? xs)
+      (append (reverse prim) (reverse fall))
+      (let ((e (car xs)))
+        (if (%has-prefix? "bridge-primary-" (.ref e 'role))
+          (lp (cdr xs) (cons e prim) fall)
+          (lp (cdr xs) prim (cons e fall)))))))
+
+;; Specialized primary/handoff/quorum/fallback index compiler for `DistributedProtocolBridgeProfile.`.
 (def (%compile-bridge-index proto)
   (let ((ptbl (make-hash-table)) (ftbl (make-hash-table))
-        (htbl (make-hash-table)) (prtbl (make-hash-table))
-        (items '()) (pric 0) (hofc 0) (falc 0) (pc 0) (gc 0))
+        (htbl (make-hash-table)) (qtbl (make-hash-table)) (prtbl (make-hash-table))
+        (items '()) (pric 0) (hofc 0) (quoc 0) (falc 0) (pc 0) (gc 0))
     (for-each
       (lambda (e)
         (let* ((p (.ref e 'path)) (m (.ref e 'match)) (meths (.ref e 'methods))
                (role (.ref e 'role))
                (prim? (%has-prefix? "bridge-primary-" role))
                (hoff? (%has-prefix? "bridge-primary-handoff-" role))
+               (quor? (%has-prefix? "bridge-primary-quorum-" role))
                (seal (%seal->sym (.ref e 'tenant-seal))))
           (when hoff? (hash-put! htbl p #t))
-          (when (and (not hoff?) (not (string=? m "prefix-item")))
+          (when quor? (hash-put! qtbl p #t))
+          (when (and (not hoff?) (not quor?) (not (string=? m "prefix-item")))
             (hash-put! prtbl p #t))
           (for-each
             (lambda (meth)
               (if prim? (set! pric (fx+ pric 1)) (set! falc (fx+ falc 1)))
               (when hoff? (set! hofc (fx+ hofc 1)))
+              (when quor? (set! quoc (fx+ quoc 1)))
               (cond ((string=? meth "POST") (set! pc (fx+ pc 1)))
                     ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
             meths)
@@ -928,20 +881,20 @@
            (prim? (for-each (lambda (meth) (hash-put! ptbl (%mp-key meth p) seal)) meths))
            ((string=? m "prefix-item") (set! items (cons (vector p meths seal) items)))
            (else  (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
-      (island-effective-routes proto))
-    (vector ptbl ftbl (reverse items) htbl prtbl pric hofc falc pc gc)))
+      (%bridge-ordered-routes proto))
+    (vector ptbl ftbl (reverse items) htbl qtbl prtbl pric hofc quoc falc pc gc)))
 
 (def (%bridge-primary-route? idx method raw-path)
   (and (string? method) (string? raw-path)
        (and (hash-get (vector-ref idx 0) (%mp-key method (proto-strip-query raw-path))) #t)))
 
-(def (%bridge-handoff-path? idx raw-path)
-  (and (string? raw-path) (hash-get (vector-ref idx 3) (proto-strip-query raw-path)) #t))
+(def (%bridge-path-in-tbl? idx tbl-slot raw-path)
+  (and (string? raw-path) (hash-get (vector-ref idx tbl-slot) (proto-strip-query raw-path)) #t))
 
 (def (%bridge-protocol-path? idx raw-path)
   (and (string? raw-path)
        (let ((clean (proto-strip-query raw-path)))
-         (or (and (hash-get (vector-ref idx 4) clean) #t)
+         (or (and (hash-get (vector-ref idx 5) clean) #t)
              (and (%match-prefix-items (vector-ref idx 2) #f clean) #t)))))
 
 (def (%bridge-index-lookup idx method raw-path idwr-present?)
@@ -957,13 +910,14 @@
 
 (def (%bridge-index-summary proto)
   (let* ((idx (:- (.ref proto 'compiled-bridge) :vector))
-         (pc  (vector-ref idx 8))
-         (gc  (vector-ref idx 9))
+         (pc  (vector-ref idx 10))
+         (gc  (vector-ref idx 11))
          (cs  (%surface-order-pairs proto)))
     (hash ("manifest_entries" (length (%surface-routes proto)))
-          ("primary_count" (vector-ref idx 5))
-          ("handoff_count" (vector-ref idx 6))
-          ("fallback_count" (vector-ref idx 7))
+          ("primary_count" (vector-ref idx 6))
+          ("handoff_count" (vector-ref idx 7))
+          ("quorum_count" (vector-ref idx 8))
+          ("fallback_count" (vector-ref idx 9))
           ("post_count" pc)
           ("get_count" gc)
           ("total_live_routes" (+ pc gc))
@@ -985,6 +939,7 @@
 (def (proto-protocol-bridge-routes)            (.call DistributedProtocolBridgeProfile. .routes))
 (def (proto-protocol-bridge-primary-route? m p) (.call DistributedProtocolBridgeProfile. .primary-route? m p))
 (def (proto-protocol-bridge-handoff-path? p)   (.call DistributedProtocolBridgeProfile. .handoff-path? p))
+(def (proto-protocol-bridge-quorum-path? p)    (.call DistributedProtocolBridgeProfile. .quorum-path? p))
 (def (proto-protocol-bridge-protocol-path? p)  (.call DistributedProtocolBridgeProfile. .protocol-path? p))
 (def (proto-protocol-bridge-route-lookup m p i) (.call DistributedProtocolBridgeProfile. .lookup m p i))
 (def (proto-protocol-bridge-surface-summary)   (.call DistributedProtocolBridgeProfile. .summary))
@@ -1128,36 +1083,19 @@
                           ("error" "json-proto-schema-error")
                           ("detail" (error-message e)))))
     (lambda ()
-      (let* ((layer     (json-proto-datum ServingIslandContract json-datum source: source))
-             (composed  (proto-compose layer parent-proto))
+      (let* ((composed  (compose-island-overlay json-datum parent-proto source: source))
              (target-nm (.ref parent-proto 'island-name)))
         (if (not (string=? (.ref composed 'island-name) target-nm))
           (values #f #f (hash ("ok" #f)
                               ("error" "island-name-mismatch")
                               ("expected" target-nm)
                               ("got" (.ref composed 'island-name))))
-          (let* ((base-routes (island-effective-routes parent-proto))
-                 (add-routes  (if (.slot? layer 'extra-routes) (.ref layer 'extra-routes) '()))
-                 (new-routes  (if (.slot? layer 'routes)
-                                (append (.ref layer 'routes) add-routes)
-                                (append base-routes add-routes)))
-                 (base-ord    (island-effective-order-constraints parent-proto))
-                 (add-ord     (if (.slot? layer 'extra-order-constraints)
-                                (.ref layer 'extra-order-constraints)
-                                '()))
-                 (new-ord     (if (.slot? layer 'order-constraints)
-                                (append (.ref layer 'order-constraints) add-ord)
-                                (append base-ord add-ord)))
-                 (base-ns     (island-effective-reserved-namespaces parent-proto))
-                 (add-ns      (if (.slot? layer 'extra-reserved-namespaces)
-                                (.ref layer 'extra-reserved-namespaces)
-                                '()))
-                 (new-ns      (if (.slot? layer 'reserved-namespaces)
-                                (append (.ref layer 'reserved-namespaces) add-ns)
-                                (append base-ns add-ns)))
-                 (other-isls  (filter (lambda (isl)
-                                        (not (string=? (.ref isl 'island-name) target-nm)))
-                                      +active-island-profiles+))
+          (let* ((new-routes (island-effective-routes composed))
+                 (new-ord    (island-effective-order-constraints composed))
+                 (new-ns     (island-effective-reserved-namespaces composed))
+                 (other-isls (filter (lambda (isl)
+                                       (not (string=? (.ref isl 'island-name) target-nm)))
+                                     +active-island-profiles+))
                  (ext-man     (append
                                 (%build-manifest-list other-isls)
                                 (map (lambda (e) (%route-entry->manifest-hash target-nm e))
@@ -1200,24 +1138,24 @@
                ("emmu" +island-two-count+)
                ("idwr" +island-three-count+)))
         ("island_two_surface"
-         (hash ("tenant_post" (length +i2-tenant-posts+))
-               ("reaper_post" (length +i2-reaper-posts+))
-               ("total_post" (+ (length +i2-tenant-posts+) (length +i2-reaper-posts+)))
-               ("total_get" (length +i2-gets+))
-               ("sse_stream" (length +i2-sse-posts+))))
+         (hash ("tenant_post" (length (%i2-slot 0)))
+               ("reaper_post" (length (%i2-slot 1)))
+               ("total_post" (+ (length (%i2-slot 0)) (length (%i2-slot 1))))
+               ("total_get" (length (%i2-slot 2)))
+               ("sse_stream" (length (%i2-slot 3)))))
         ("island_three_surface"
-         (hash ("prefix_post" (length +i3-prefix-post+))
-               ("prefix_get" (length +i3-prefix-get+))
-               ("probe_get" (length +i3-probe-get+))
-               ("standard_post" (length +i3-std-post+))
-               ("standard_get" (length +i3-std-get+))
-               ("standard_delete" (length +i3-std-delete+))
-               ("required_u32_post" (length +i3-req-u32-post+))
-               ("optional_u32_post" (length +i3-opt-u32-post+))
-               ("total_post" +i3-total-post-count+)
-               ("total_get" +i3-total-get-count+)
-               ("total_delete" +i3-total-del-count+)
-               ("total_live_routes" +i3-total-live-count+)))
+         (hash ("prefix_post" (length (%i3-slot 18)))
+               ("prefix_get" (length (%i3-slot 2)))
+               ("probe_get" (length (%i3-slot 3)))
+               ("standard_post" (length (%i3-slot 8)))
+               ("standard_get" (length (%i3-slot 9)))
+               ("standard_delete" (length (%i3-slot 10)))
+               ("required_u32_post" (length (%i3-slot 12)))
+               ("optional_u32_post" (length (%i3-slot 11)))
+               ("total_post" (%i3-slot 19))
+               ("total_get" (%i3-slot 20))
+               ("total_delete" (%i3-slot 21))
+               ("total_live_routes" (proto-island-three-total-live-count))))
         ("reserved_namespaces"
          (hash ("microkernel" (proto-island-reserved-namespaces "microkernel"))
                ("emmu"        (proto-island-reserved-namespaces "emmu"))

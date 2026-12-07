@@ -249,14 +249,15 @@
 
     (test-case "REQ-JPROTO-18: Table-driven ADR-0139 distributed protocol bridge & anti-smuggling"
       (let ((sum (proto-protocol-bridge-surface-summary)))
-        (check (hash-get sum "manifest_entries") => 10)
-        (check (hash-get sum "primary_count") => 7)
+        (check (hash-get sum "manifest_entries") => 15)
+        (check (hash-get sum "primary_count") => 12)
         (check (hash-get sum "handoff_count") => 4)
+        (check (hash-get sum "quorum_count") => 5)
         (check (hash-get sum "fallback_count") => 3)
-        (check (hash-get sum "post_count") => 6)
-        (check (hash-get sum "get_count") => 4)
-        (check (hash-get sum "total_live_routes") => 10)
-        (check (hash-get sum "order_constraint_count") => 6)
+        (check (hash-get sum "post_count") => 10)
+        (check (hash-get sum "get_count") => 5)
+        (check (hash-get sum "total_live_routes") => 15)
+        (check (hash-get sum "order_constraint_count") => 11)
         (check (hash-get sum "order_constraints_ok") => #t))
       ;; Zero hardcoded `/v1/protocols/negotiate` literals left in microkernel-serving or listener
       (let ((ms (call-with-input-file "server/delta-strata/microkernel-serving.ss" (lambda (p) (read-line p #f))))
@@ -320,11 +321,11 @@
     (test-case "REQ-JPROTO-19: REQ-IDWR-97 cluster-router, REQ-IDWR-96 state-handoff & live /v1/serving/protos"
       (let ((cr (proto-cluster-router-surface-summary))
             (sh (proto-cluster-state-handoff-surface-summary)))
-        (check (hash-get cr "manifest_entries") => 22)
-        (check (hash-get cr "post_count") => 12)
-        (check (hash-get cr "get_count") => 10)
+        (check (hash-get cr "manifest_entries") => 27)
+        (check (hash-get cr "post_count") => 16)
+        (check (hash-get cr "get_count") => 11)
         (check (hash-get cr "delete_count") => 1)
-        (check (hash-get cr "total_live_routes") => 23)
+        (check (hash-get cr "total_live_routes") => 28)
         (check (hash-get cr "order_constraints_ok") => #t)
         (check (hash-get sh "manifest_entries") => 6)
         (check (hash-get sh "post_count") => 4)
@@ -362,8 +363,8 @@
             (let ((j (tl-parse-json body)))
               (check (hash-get j "ok") => #t)
               (check (hash-get j "total_manifest_entries") => 64)
-              (check (hash-get (hash-get (hash-get j "cluster_router") "summary") "total_live_routes") => 23)
-              (check (hash-get (hash-get (hash-get j "protocol_bridge") "summary") "total_live_routes") => 10)
+              (check (hash-get (hash-get (hash-get j "cluster_router") "summary") "total_live_routes") => 28)
+              (check (hash-get (hash-get (hash-get j "protocol_bridge") "summary") "total_live_routes") => 15)
               (check (hash-get (hash-get (hash-get j "cluster_state_handoff") "summary") "total_live_routes") => 6)
               (check (hash-get (hash-get j "verification") "namespaces_isolated") => #t)))
           (let-values (((code _h _b) (%tcp-roundtrip port "POST" "/v1/protocols/negotiate" "{\"tenant_domain\":7}")))
@@ -386,7 +387,8 @@
              (g-js  (%scan-file-json-protos "profiles/inference/gemma-family.ss"))
              (h-js  (%scan-file-json-protos "profiles/inference/headroom-overclock.ss"))
              (cc-js (%scan-file-json-protos "profiles/inference/concurrency-core.ss"))
-             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js))
+             (sp-js (%scan-file-json-protos "profiles/inference/spec-profile.ss"))
+             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js sp-js))
              (on-disk (string->number
                         (%run-shell-trimmed "fd -e json . runtime/residency/manifests profiles | wc -l")))
              (prof-rt (string->number
@@ -405,12 +407,13 @@
              (max-loc    (string->number
                            (%run-shell-trimmed
                              "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (check (length m-js) => 12)
+        (check (length m-js) => 14)
         (check (length h-js) => 4)
         (check (length cc-js) => 4)
-        (check (length all) => 50)
-        (check on-disk => 50)
-        (displayln "ADR-0142-MODULARITY-GATE | canonical_jsons=50 | prof_imp_rt=" prof-rt
+        (check (length sp-js) => 4)
+        (check (length all) => 56)
+        (check on-disk => 56)
+        (displayln "ADR-0142-MODULARITY-GATE | canonical_jsons=56 | prof_imp_rt=" prof-rt
                    " | rt_srv=" rt-srv
                    " | exec_digits=" exec-digits
                    " | json_digits=" json-digits

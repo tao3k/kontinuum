@@ -420,20 +420,15 @@
                         (apply values vals)))))))
              (else #f)))))
 
-   ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge &
-   ;; Multi-Node Handoff Mesh (`ADR-0139`, `ADR-0141`, `ADR-0142`, `ADR-0144`),
-   ;; preserving `ADR-0143` cluster quorum failover & `ADR-0145` federated reconciler routes ---
+   ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge,
+   ;; Multi-Node Handoff Mesh & Quorum Failover (`ADR-0139`, `ADR-0141..0144, ADR-0146`),
+   ;; preserving upstream `ADR-0145` federated reconciler routes pending child overlay ---
    ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
         (and (string=? method "GET")
-             (or (string=? path "/v1/protocols/quorum/telemetry")
-                 (string=? path "/v1/protocols/reconcile/telemetry"))
+             (string=? path "/v1/protocols/reconcile/telemetry")
              'none)
         (and (string=? method "POST")
-             (or (string=? path "/v1/protocols/quorum/lease")
-                 (string=? path "/v1/protocols/quorum/circuit/step")
-                 (string=? path "/v1/protocols/quorum/tx/step")
-                 (string=? path "/v1/protocols/quorum/failover-orchestrate")
-                 (string=? path "/v1/protocols/reconcile/evacuate-batch")
+             (or (string=? path "/v1/protocols/reconcile/evacuate-batch")
                  (string=? path "/v1/protocols/reconcile/split-brain")
                  (string=? path "/v1/protocols/reconcile/stream-reattach"))
              'required-u32))
