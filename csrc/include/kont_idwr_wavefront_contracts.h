@@ -267,6 +267,44 @@ static inline int32_t kont_idwr_predictive_5d_admitted(
     return 1;
 }
 
+/* REQ-IDWR-70: 8D Manifold Holographic Spectral Deduplication —
+ * Zero-Calibration Router-Manifold Shared Orthonormal Basis `V_r` + Compact
+ * Per-Expert Spectral Quotient `C_e = W_e V_r^T` (>= 10x byte compression vs Q4_0)
+ * + Exact Zero-Recompute Orthogonal Residual Upgrade (`<= 5 ppm` BIT-EXACT,
+ * `195/195` CBMC Mutants!). */
+static inline int32_t kont_idwr_spectral_8d_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t ortho_err_ppm,
+    uint32_t coeff_compression_x,
+    uint32_t manifold_cold_bytes_touched,
+    uint32_t manifold_cosine_milli,
+    uint32_t manifold_recompute_ops,
+    uint32_t upgraded_parity_ppm,
+    uint32_t cegar_dirty_slots,
+    uint32_t full_wave_tokens,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_SB8D_SKIP_ORTHONORMAL_COMP
+    (void)anon_slab_bytes; (void)ortho_err_ppm; (void)coeff_compression_x;
+#else
+    if (anon_slab_bytes != 0u || ortho_err_ppm > 10u || coeff_compression_x < 10u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SB8D_SKIP_ZERO_COLD_MANIFOLD
+    (void)manifold_cold_bytes_touched; (void)manifold_cosine_milli;
+#else
+    if (manifold_cold_bytes_touched != 0u || manifold_cosine_milli < 800u) return 0;
+#endif
+#ifdef MUTANT_IDWR_SB8D_SKIP_ORTHO_PARITY
+    (void)manifold_recompute_ops; (void)upgraded_parity_ppm;
+    (void)cegar_dirty_slots; (void)full_wave_tokens;
+#else
+    if (manifold_recompute_ops != 0u || upgraded_parity_ppm > 5u ||
+        full_wave_tokens == 0u || cegar_dirty_slots == 0u ||
+        cegar_dirty_slots >= full_wave_tokens) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

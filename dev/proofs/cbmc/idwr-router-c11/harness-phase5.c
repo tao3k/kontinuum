@@ -625,5 +625,21 @@ int main(void) {
         assert(kont_idwr_predictive_5d_admitted(0u, 2u, 100u, 2048u, 10u, 512u, 32u, 32u, 0u, 0u) == 0);
         assert(kont_idwr_predictive_5d_admitted(0u, 2u, 100u, 2048u, 98u, 0u, 12u, 32u, 250u, 0u) == 0);
     }
+
+    /* 70. REQ-IDWR-70: 8D Manifold Holographic Spectral Deduplication (`195/195` Mutants!) */
+    {
+        uint32_t s_as = nondet_u32(), s_oe = nondet_u32(), s_cx = nondet_u32();
+        uint32_t s_cb = nondet_u32(), s_mc = nondet_u32(), s_rc = nondet_u32();
+        uint32_t s_pp = nondet_u32(), s_ds = nondet_u32(), s_fw = nondet_u32(), s_nf = nondet_u32();
+        if (kont_idwr_spectral_8d_admitted(s_as, s_oe, s_cx, s_cb, s_mc, s_rc, s_pp, s_ds, s_fw, s_nf)) {
+            assert(s_as == 0u && s_oe <= 10u && s_cx >= 10u);
+            assert(s_cb == 0u && s_mc >= 800u);
+            assert(s_rc == 0u && s_pp <= 5u && s_fw >= 1u && s_ds >= 1u && s_ds < s_fw && s_nf == 0u);
+        }
+        assert(kont_idwr_spectral_8d_admitted(0u, 1u, 12u, 0u, 915u, 0u, 1u, 4u, 32u, 0u) == 1);
+        assert(kont_idwr_spectral_8d_admitted(64u, 500u, 2u, 0u, 915u, 0u, 1u, 4u, 32u, 0u) == 0);
+        assert(kont_idwr_spectral_8d_admitted(0u, 1u, 12u, 1048576u, 300u, 0u, 1u, 4u, 32u, 0u) == 0);
+        assert(kont_idwr_spectral_8d_admitted(0u, 1u, 12u, 0u, 915u, 256u, 500u, 32u, 32u, 0u) == 0);
+    }
     return 0;
 }

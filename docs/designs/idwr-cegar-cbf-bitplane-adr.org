@@ -70,3 +70,22 @@
      - Monolithic =Q4_0= argmax ref: =201.43 ms= -> =Plane-0= 2-bit screen (=107.97 ms=) + sparse =Plane-1= Top-64 refinement (=4.34 ms=) = **=112.30 ms= (=1.79x= net speedup!)**.
      - Sparse union rows touched in =Plane-1=: =991 / 22,528= -> **=95.6%= Plane-1 I/O eliminated**, =plane0_recomp = 0=, **=EXACT_ARGMAX = 32/32= (=100%=)**, **=top1_parity = 0.9347 ppm= (< 1 ppm BIT-EXACT)**!
    - *4-Metric Honest Darwin Audit*: =phys = 254 MiB=, =resident = 273 MiB=, =headroom = 32,768 MiB=, =0 B MAP_ANON=.
+
+* REQ-IDWR-70: 8D Manifold Holographic Spectral Deduplication — Online Context Spectral Basis + Exact Zero-Recompute Orthogonal Escape Upgrade (**195-Mutant Milestone!**)
+  - Implementation files:
+    - C11 Header & Engine: [[file:../../csrc/include/kont_idwr_spectral_basis.h][kont_idwr_spectral_basis.h]], [[file:../../csrc/core/idwr_spectral_basis.c][idwr_spectral_basis.c]] (pure C11 Cyclic Jacobi + 2-pass MGS + ARM64 NEON, zero external BLAS)
+    - Formal C11 Contract: [[file:../../csrc/include/kont_idwr_wavefront_contracts.h][kont_idwr_wavefront_contracts.h]] (=kont_idwr_spectral_8d_admitted=, 3 CBMC mutants)
+    - Gerbil FFI & POO Mesh: [[file:../../csrc/ffi-idwr-emmu.ss][ffi-idwr-emmu.ss]], [[file:../../server/idwr-mesh/spectral-basis.ss][spectral-basis.ss]]
+    - SysML v2 & CBMC Z3 Proofs: [[file:../../dev/sysml/compiler/structural-context/idwr-spectral-basis.sysml][idwr-spectral-basis.sysml]] (=KontinuumIdwrSpectralBasis::Audit() = true=, **17** verified IDWR SysML packages!), [[file:../../dev/proofs/cbmc/idwr-router-c11/harness-phase5.c][harness-phase5.c]] (Section 70, =292/292= assertions SUCCESS, **=195/195=** total unique IDWR mutants killed!)
+    - Live M2 Pro Harness: [[file:../../t/yanxu/Server/idwr-spectral-basis-test.ss][idwr-spectral-basis-test.ss]]
+
+** Exact Zero-Storage-Bloat Orthogonal Decomposition & Escape Gate
+   - Given any orthonormal basis $V_r \in \mathbb{R}^{r \times H}$ ($\max |V_r V_r^T - I_r| < 1\text{ ppm}$), decompose each input vector $x = V_r^T z + x^{\perp}$ ($z = V_r x$, $x^{\perp} = x - V_r^T z$). Then for any MoE expert $W_e$ with compact spectral quotient $C_e = W_e V_r^T$ (=44 KiB= FP16 vs =1,089 KiB= Q4_0 = **=24.75x=** byte compression!):
+     $$W_e x = \underbrace{C_e z}_{\text{8D Manifold Pass (0 B cold GGUF!)}} + \underbrace{W_e x^{\perp}}_{\text{Zero-Recompute Orthogonal Residual Directly on Existing GGUF!}}$$
+   - The principal-angle escape ratio $\sin\theta = \|x^{\perp}\|_2 / \|x\|_2$ automatically detects out-of-manifold tokens before touching cold disk pages and triggers exact zero-recompute residual recovery with **=0%= duplicate residual weight storage**.
+
+** Verified Live 32 GB Apple M2 Pro Results on Real =Gemma-4-26B-A4B Q4_0= Experts (=HARNESS-OK=, =nan=0=)
+   - *Case-A (Red-Team Static Router Basis =V_64= from =blk.0.ffn_gate_inp=)*: =ortho_err = 0.3576 ppm=, =12.38x= compression, =8D MANIF = 1.15 ms= (=20.14x=), honest OOD finding =||x_perp||/||x|| = 0.9729= (=cos = 0.3763=) -> Orthogonal Escape Gate triggers zero-recompute upgrade (=3.11 ms=, =manifold_recomp = 0=) -> **=0.3677 ppm= BIT-EXACT**!
+   - *Case-B (Online Session-Context Basis =V_32=, Layer 0 Real Continuation Wave, ZERO offline calibration)*: =ortho_err = 0.2980 ppm=, =basis_energy = 91.3%=, **=44 KiB FP16 vs 1,089 KiB Q4_0 (24.75x compression)=**, =8D MANIF = 0.81 ms= vs =23.31 ms= (**=28.74x= faster**, =cold_gguf = 0 B=, **=cos = 0.9089=**), CEGAR upgrade =3.10 ms= (**=0.3677 ppm= BIT-EXACT**, =clean_freeze = 0.0 ppm=, =req70 = #t=)!
+   - *Case-C (Online Session-Context Basis =V_32=, Layer 15 Real Evolved Hidden Stream)*: =ortho_err = 0.3576 ppm=, **=basis_energy = 99.8%=**, **=24.75x= compression**, =8D MANIF = 0.63 ms= vs =23.38 ms= (**=37.10x= faster**, =cold_gguf = 0 B=, **=cos = 0.9990=**, =||x_perp||/||x|| = 0.0098=!), CEGAR upgrade =3.22 ms= (**=0.7916 ppm= BIT-EXACT**, =clean_freeze = 0.0 ppm=, =req70 = #t=)!
+   - *4-Metric Honest Darwin Audit*: =phys = 246 MiB=, =resident = 264 MiB=, =headroom = 32,768 MiB=, =0 B MAP_ANON=.

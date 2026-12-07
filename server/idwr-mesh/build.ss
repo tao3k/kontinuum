@@ -20,4 +20,5 @@
         "zerocopy-dense-router"
         "cegar-microslice-cbf"
         "bitplane-pager"
-        "predictive-pager")))
+        "predictive-pager"
+        "spectral-basis")))
