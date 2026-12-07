@@ -482,5 +482,33 @@ int main(void) {
         assert(kont_idwr_json_proto_distributed_serving_admitted(1u, 1u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_json_proto_distributed_serving_admitted(1u, 1u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 95. REQ-IDWR-95: JSON-Proto-Driven Multi-Node Distributed EMMU Cluster Router / Kubernetes GIE EPP Coordinator (`272/272` Mutants!) */
+    {
+        uint32_t e_nc = nondet_u32(), e_pd = nondet_u32(), e_pl = nondet_u32(), e_pi = nondet_u32();
+        uint32_t e_r2 = nondet_u32(), e_b4 = nondet_u32(), e_n3 = nondet_u32(), e_hb = nondet_u32();
+        uint32_t e_cs = nondet_u32(), e_dl = nondet_u32();
+        uint32_t e_sh = nondet_u32(), e_sb = nondet_u32(), e_sr = nondet_u32(), e_sd = nondet_u32();
+        uint32_t e_sn = nondet_u32(), e_f2 = nondet_u32(), e_fh = nondet_u32(), e_wk = nondet_u32();
+        uint32_t e_xt = nondet_u32(), e_mk = nondet_u32(), e_rs = nondet_u32();
+        uint32_t e_md = nondet_u32(), e_mr = nondet_u32(), e_au = nondet_u32(), e_pp = nondet_u32();
+        uint32_t e_pm = nondet_u32(), e_dh = nondet_u32(), e_nf = nondet_u32();
+        if (kont_idwr_cluster_router_epp_admitted(
+                e_nc, e_pd, e_pl, e_pi, e_r2, e_b4, e_n3, e_hb, e_cs, e_dl,
+                e_sh, e_sb, e_sr, e_sd, e_sn, e_f2, e_fh, e_wk, e_xt, e_mk, e_rs,
+                e_md, e_mr, e_au, e_pp, e_pm, e_dh, e_nf)) {
+            assert(e_nc == 1u && e_pd == 1u && e_pl == 1u && e_pi == 1u &&
+                   e_r2 >= 1u && e_b4 >= 1u && e_n3 >= 1u && e_hb >= 2u &&
+                   e_cs == 0u && e_dl == 0u);
+            assert(e_sh >= 1u && e_sb >= 1u && e_sr >= 1u && e_sd >= 1u &&
+                   e_sn == 1u && e_f2 >= 1u && e_fh == 1u && e_wk >= 1u &&
+                   e_xt >= 1u && e_mk == 1u && e_rs == 0u);
+            assert(e_md >= 2u && e_mr == 0u && e_au == 0u && e_pp >= 1u && e_pp <= 512u &&
+                   e_pm >= 1u && e_pm <= 512u && e_dh >= 4096u && e_nf == 0u);
+        }
+        assert(kont_idwr_cluster_router_epp_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 2u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_cluster_router_epp_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 2u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_router_epp_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_router_epp_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 2u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

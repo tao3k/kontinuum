@@ -253,7 +253,7 @@
                           (let ((s (+ (unbox (.@ lc responses-seq-box)) 1)))
                             (set-box! (.@ lc responses-seq-box) s) s))
                         (lambda () (mutex-unlock! mtx))))
-                 (rid (string-append "resp_" (number->string seq)))
+                 (rid (string-append "resp_" (gateway-node-id gw) "_" (number->string seq)))
                  (created-at (inexact->exact (floor (time->seconds (current-time)))))
                  (cross-model? (and parent
                                     (not (string=? (%model-family (%aref parent 'model ""))

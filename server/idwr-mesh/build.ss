@@ -48,4 +48,7 @@
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"
-        "idwr-mesh-serve")))
+        "idwr-mesh-serve"
+        "cluster-router-policy"
+        "cluster-router-epp"
+        "idwr-cluster-router")))
