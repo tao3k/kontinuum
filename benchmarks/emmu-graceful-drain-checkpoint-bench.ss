@@ -98,19 +98,19 @@
     (displayln "=== ADR-0133 Live Apple Silicon Graceful Drain & Live Handoff Benchmark ===")
     (displayln "hardware_gdc_caps=" (graceful-drain-checkpoint-caps))
 
-    ;; [0] Pure-C11 FIPS 180-4 SHA-256 Handoff Ticket Seal + Verify (1000x)
-    (let* ((ddig (c-kont-gdc-directory-digest bdir))
-           (buf  (make-u8vector 65 0))
+    ;; [0] Pure Gerbil-Scheme `:std/crypto/digest` FIPS 180-4 Ticket Seal + Verify (1000x)
+    (let* ((ddig (graceful-drain-directory-digest bdir))
+           (raw-t (GracefulHandoffTicket 4242 'sealed 10 11 3 1 0 0 0 ddig 123456789 ""))
            (t0   (%now-ms)))
       (let lp ((i 0))
         (when (< i 1000)
-          (c-kont-gdc-seal-ticket 4242 2 10 11 3 1 0 0 0 ddig 123456789 buf)
-          (let ((hex (bytes->string (subu8vector buf 0 64))))
-            (c-kont-gdc-verify-ticket 4242 2 10 11 3 1 0 0 0 ddig 123456789 hex 1 11 ddig 3))
+          (let* ((hex (graceful-drain-seal-ticket raw-t))
+                 (st  (GracefulHandoffTicket 4242 'sealed 10 11 3 1 0 0 0 ddig 123456789 hex)))
+            (graceful-drain-verify-ticket-pure st #t 11 ddig 3))
           (lp (+ i 1))))
       (let* ((dt-ms (- (%now-ms) t0))
              (us-op (* dt-ms 1.0)))
-        (displayln "[0] Pure-C11 FIPS 180-4 Ticket Seal+Verify (1000x): total_ms=" dt-ms
+        (displayln "[0] Pure-Scheme stdlib SHA-256 Ticket Seal+Verify (1000x): total_ms=" dt-ms
                    " us_per_seal_verify=" us-op)))
 
     ;; [1] Real POSIX Kernel flock Acquire + Contend-409 + Release (500x)

@@ -46,7 +46,7 @@ We introduce =Runtime.emmu +observability-quota-drain= across all three planes w
 
 - *Gate 1 Formal Trinity*:
   - Lean 4 (=18/18= standalone zero-import theorems, =-DwarningAsError=true=, =0 sorry=): [[file:../../dev/proofs/lean/EmmuObservabilityQuotaDrainSafety.lean][EmmuObservabilityQuotaDrainSafety.lean]]
-  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-observability-quota-drain/harness.c][harness.c]]
+  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): =harness.c= (pure probe/quota math migrated to Gerbil-Scheme & slimmed to minimal POSIX =sigaction= leaf in [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]])
   - SysML v2 Strict #42 (=KontinuumEmmuObservabilityQuotaDrainProtocols::Audit() = true=, 12 witnesses): [[file:../../dev/sysml/compiler/structural-context/emmu-observability-quota-drain-protocols.sysml][emmu-observability-quota-drain-protocols.sysml]]
 - *Gate 2 Real Apple M2 Pro Silicon Proof*:
   - Live Apple Silicon (Metal 3 + ARM64 I8MM) + Loopback TCP/HTTP1.1 + Real POSIX =raise(SIGTERM)= Auto-Drain + Per-Tenant =429= Backpressure + Prometheus 0.0.4 + 8-Thread True-SMP Test: [[file:../../t/integration/server/emmu-observability-quota-drain-test.ss][emmu-observability-quota-drain-test.ss]]

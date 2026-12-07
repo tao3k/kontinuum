@@ -2,15 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0136:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0136 (slimmed in ADR-0156):
 ;;;   EMMU Tamper-Evident FIPS 180-4 SHA-256 Hash-Chained Operational Audit
 ;;;   Trail & Async-Signal-Safe POSIX SIGHUP Zero-Downtime Policy Hot-Reload
 ;;;   (`Runtime.emmu +audit-chain-policy-reload`).
 ;;;
-;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
-;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
+;;; Minimal-POSIX FFI Boundary: ONLY `sigaction(SIGHUP)` & `raise(SIGHUP)` live
+;;; in C; ALL SHA-256 chaining (`:std/crypto/digest` & `:std/encoding/hex`),
+;;; verification, atomic `.1` rotation planning & policy hot-reload validation
+;;; run in pure Gerbil-Scheme.
 
-(import :tao3k/kontinuum/csrc/ffi-audit-chain-policy-reload
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
+        :tao3k/kontinuum/csrc/ffi-audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain)
 
 (export audit-chain-policy-reload-caps
@@ -45,36 +49,41 @@
 (def +acpr-default-max-bytes+ (* 64 1024 1024))
 (def +acpr-default-max-tokens+ 16384)
 (def +acpr-default-max-audit-bytes+ (* 4 1024 1024))
-(def +acpr-hex-chars+ "0123456789abcdef")
+(def +acpr-min-audit-bytes+ 256)
+(def +acpr-max-sessions-cap+ 1048576)
+(def +acpr-max-bytes-cap+ (arithmetic-shift 1 50))
+(def +acpr-max-tokens-cap+ (arithmetic-shift 1 40))
+(def +acpr-max-audit-bytes-cap+ (arithmetic-shift 1 40))
+(def +acpr-u64-max+ 18446744073709551615)
+(def +acpr-domain-tag+ (string->utf8 "KONT-EMMU-AUDIT-CHAIN-V1"))
 
 (def (audit-chain-policy-reload-caps)
-  (c-kont-acpr-caps))
+  +acpr-caps-all+)
 
 (def (emmu-has-audit-chain-policy-reload?)
   (= (audit-chain-policy-reload-caps) +acpr-caps-all+))
 
-(def (%read-u32-le (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior
-    (u8vector-ref buf off)
-    (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
-    (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
-    (arithmetic-shift (u8vector-ref buf (+ off 3)) 24)))
+(def (%acpr-put-le32! buf off v)
+  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
+  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
 
-(def (%read-u64-le (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior
-    (%read-u32-le buf off)
-    (arithmetic-shift (%read-u32-le buf (+ off 4)) 32)))
+(def (%acpr-put-le64! buf off v)
+  (%acpr-put-le32! buf off (bitwise-and v #xFFFFFFFF))
+  (%acpr-put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+
+(def (%acpr-ct-eq32? a b)
+  (if (and (u8vector? a) (u8vector? b)
+           (= (u8vector-length a) 32) (= (u8vector-length b) 32))
+    (let lp ((i 0) (diff 0))
+      (if (= i 32)
+        (= diff 0)
+        (lp (+ i 1) (bitwise-ior diff (bitwise-xor (u8vector-ref a i) (u8vector-ref b i))))))
+    #f))
 
 (def (%u8vec->hex (u : :u8vector))
-  (let* ((n (u8vector-length u))
-         (out (make-string (* 2 n) #\0)))
-    (let loop ((i 0))
-      (if (>= i n)
-        out
-        (let ((b (u8vector-ref u i)))
-          (string-set! out (* 2 i) (string-ref +acpr-hex-chars+ (arithmetic-shift b -4)))
-          (string-set! out (+ (* 2 i) 1) (string-ref +acpr-hex-chars+ (bitwise-and b 15)))
-          (loop (+ i 1)))))))
+  (hex-encode u))
 
 (def (%hex-nibble (ch : :char))
   (let ((c (char->integer ch)))
@@ -103,10 +112,74 @@
   (make-u8vector 32 0))
 
 (def (%sha256-string (s : :string))
-  (let ((in  (string->bytes s))
-        (out (make-u8vector 32 0)))
-    (c-kont-acpr-sha256-bytes in out)
-    out))
+  (sha256 (string->utf8 s)))
+
+(def (%acpr-compute-entry-hash prev-hash seq policy-epoch tenant-domain
+                               event-kind http-status payload-digest)
+  (if (or (not (u8vector? prev-hash)) (not (= (u8vector-length prev-hash) 32))
+          (not (u8vector? payload-digest)) (not (= (u8vector-length payload-digest) 32))
+          (<= seq 0))
+    #f
+    (let ((meta (make-u8vector 28 0)))
+      (%acpr-put-le64! meta 0  seq)
+      (%acpr-put-le64! meta 8  policy-epoch)
+      (%acpr-put-le32! meta 16 tenant-domain)
+      (%acpr-put-le32! meta 20 event-kind)
+      (%acpr-put-le32! meta 24 http-status)
+      (sha256 (u8vector-append +acpr-domain-tag+ prev-hash meta payload-digest)))))
+
+(def (%acpr-verify-chain-link exp-seq exp-prev ent-seq ent-prev
+                              policy-epoch tenant-domain event-kind http-status
+                              payload-digest claimed-hash)
+  (cond
+   ((or (not (u8vector? exp-prev)) (not (u8vector? ent-prev))
+        (not (u8vector? payload-digest)) (not (u8vector? claimed-hash))
+        (<= exp-seq 0) (< event-kind 1) (> event-kind 6))
+    (values #f 'invalid 422 exp-seq))
+   ((not (= ent-seq exp-seq))
+    (values #f 'seq-gap 422 exp-seq))
+   ((not (%acpr-ct-eq32? ent-prev exp-prev))
+    (values #f 'prev-mismatch 422 exp-seq))
+   (else
+    (let ((recomputed (%acpr-compute-entry-hash
+                        ent-prev ent-seq policy-epoch tenant-domain
+                        event-kind http-status payload-digest)))
+      (cond
+       ((not recomputed) (values #f 'invalid 422 exp-seq))
+       ((not (%acpr-ct-eq32? recomputed claimed-hash))
+        (values #f 'hash-tamper 422 exp-seq))
+       (else
+        (values #t 'ok 200 (if (< exp-seq +acpr-u64-max+) (+ exp-seq 1) +acpr-u64-max+))))))))
+
+(def (%acpr-plan-audit-rotation cur-bytes entry-bytes max-audit-bytes cur-rotations)
+  (cond
+   ((or (<= entry-bytes 0) (< max-audit-bytes +acpr-min-audit-bytes+))
+    (values #f cur-bytes cur-rotations))
+   ((and (> cur-bytes 0)
+         (or (> cur-bytes max-audit-bytes)
+             (> entry-bytes (- max-audit-bytes cur-bytes))))
+    (values #t entry-bytes
+            (if (< cur-rotations +acpr-u64-max+) (+ cur-rotations 1) +acpr-u64-max+)))
+   (else
+    (values #f (min (+ cur-bytes entry-bytes) +acpr-u64-max+) cur-rotations))))
+
+(def (%acpr-validate-policy-reload cur-ep new-ep cur-ms cur-mb cur-mt cur-ma
+                                   new-ms new-mb new-mt new-ma)
+  (cond
+   ((or (<= new-ms 0) (> new-ms +acpr-max-sessions-cap+)
+        (<= new-mb 0) (> new-mb +acpr-max-bytes-cap+)
+        (<= new-mt 0) (> new-mt +acpr-max-tokens-cap+)
+        (< new-ma +acpr-min-audit-bytes+) (> new-ma +acpr-max-audit-bytes-cap+))
+    (values #f 'invalid-limits 400 cur-ep cur-ms cur-mb cur-mt cur-ma))
+   ((<= new-ep cur-ep)
+    (values #f 'stale-epoch 409 cur-ep cur-ms cur-mb cur-mt cur-ma))
+   (else
+    (values #t 'applied 200 new-ep new-ms new-mb new-mt new-ma))))
+
+(def (%acpr-classify-sighup-latch prev-seen cur-sig)
+  (if (> cur-sig prev-seen)
+    (values #t cur-sig (- cur-sig prev-seen))
+    (values #f prev-seen 0)))
 
 (def (%event-kind->code sym)
   (cond
@@ -369,67 +442,62 @@
            (seq         (+ (AuditChainPolicyController-last-seq ctrl) 1))
            (epoch       (AuditChainPolicyController-policy-epoch ctrl))
            (prev-hash   (AuditChainPolicyController-tail-hash ctrl))
-           (entry-hash  (make-u8vector 32 0))
-           (ok-hash     (c-kont-acpr-compute-entry-hash
+           (entry-hash  (%acpr-compute-entry-hash
                           prev-hash seq epoch tenant-domain
-                          kind-code http-status payload-dig entry-hash)))
-      (unless (= ok-hash 1)
-        (error "Plane-1 SHA-256 chain computation failed"))
+                          kind-code http-status payload-dig)))
+      (unless entry-hash
+        (error "Pure Gerbil-Scheme SHA-256 chain computation failed"))
       (let* ((prev-hex   (%u8vec->hex prev-hash))
              (entry-hex  (%u8vec->hex entry-hash))
              (pdig-hex   (%u8vec->hex payload-dig))
              (line       (%format-audit-jsonl
                            seq epoch tenant-domain (%code->event-kind kind-code)
                            http-status pdig-hex prev-hex entry-hex detail))
-             (line-bytes (u8vector-length (string->bytes line)))
-             (rot-buf    (make-u8vector 32 0))
-             (_rot-rc    (c-kont-acpr-plan-audit-rotation
-                           (AuditChainPolicyController-cur-file-bytes ctrl)
-                           line-bytes
-                           (AuditChainPolicyController-max-audit-bytes ctrl)
-                           (AuditChainPolicyController-rotations-total ctrl)
-                           rot-buf))
-             (should-rot (= (%read-u32-le rot-buf 0) 1))
-             (next-bytes (%read-u64-le rot-buf 16))
-             (next-rots  (%read-u64-le rot-buf 24))
-             (dir        (AuditChainPolicyController-audit-dir ctrl))
-             (active-p   (%active-audit-path dir))
-             (rot-p      (%rotated-audit-path dir)))
-        (%ensure-dir! dir)
-        (when should-rot
-          (when (file-exists? rot-p)
-            (delete-file rot-p))
-          (when (file-exists? active-p)
-            (rename-file active-p rot-p))
-          ;; Carry rotated archive anchor from previous active anchor, and advance
-          ;; new active anchor to the rotated entry's `(seq, prev-hash)`.
-          (set! (AuditChainPolicyController-rotated-start-seq ctrl)
-                (AuditChainPolicyController-active-start-seq ctrl))
-          (set! (AuditChainPolicyController-rotated-start-prev-hash ctrl)
-                (AuditChainPolicyController-active-start-prev-hash ctrl))
-          (set! (AuditChainPolicyController-active-start-seq ctrl) seq)
-          (set! (AuditChainPolicyController-active-start-prev-hash ctrl) prev-hash))
-        (call-with-output-file [path: active-p create: 'maybe append: #t]
-          (lambda (port)
-            (display line port)
-            (force-output port)))
-        (set! (AuditChainPolicyController-cur-file-bytes ctrl) next-bytes)
-        (set! (AuditChainPolicyController-rotations-total ctrl) next-rots)
-        (set! (AuditChainPolicyController-entries-total ctrl)
-              (+ (AuditChainPolicyController-entries-total ctrl) 1))
-        (set! (AuditChainPolicyController-last-seq ctrl) seq)
-        (set! (AuditChainPolicyController-tail-hash ctrl) entry-hash)
-        `((seq . ,seq)
-          (policy-epoch . ,epoch)
-          (tenant-domain . ,tenant-domain)
-          (event-kind . ,(%code->event-kind kind-code))
-          (http-status . ,http-status)
-          (payload-digest . ,pdig-hex)
-          (prev-hash . ,prev-hex)
-          (entry-hash . ,entry-hex)
-          (rotated? . ,should-rot)
-          (rotations-total . ,next-rots)
-          (file-bytes . ,next-bytes))))))
+             (line-bytes (u8vector-length (string->bytes line))))
+        (let-values (((should-rot next-bytes next-rots)
+                      (%acpr-plan-audit-rotation
+                        (AuditChainPolicyController-cur-file-bytes ctrl)
+                        line-bytes
+                        (AuditChainPolicyController-max-audit-bytes ctrl)
+                        (AuditChainPolicyController-rotations-total ctrl))))
+          (let* ((dir        (AuditChainPolicyController-audit-dir ctrl))
+                 (active-p   (%active-audit-path dir))
+                 (rot-p      (%rotated-audit-path dir)))
+            (%ensure-dir! dir)
+            (when should-rot
+              (when (file-exists? rot-p)
+                (delete-file rot-p))
+              (when (file-exists? active-p)
+                (rename-file active-p rot-p))
+              ;; Carry rotated archive anchor from previous active anchor, and advance
+              ;; new active anchor to the rotated entry's `(seq, prev-hash)`.
+              (set! (AuditChainPolicyController-rotated-start-seq ctrl)
+                    (AuditChainPolicyController-active-start-seq ctrl))
+              (set! (AuditChainPolicyController-rotated-start-prev-hash ctrl)
+                    (AuditChainPolicyController-active-start-prev-hash ctrl))
+              (set! (AuditChainPolicyController-active-start-seq ctrl) seq)
+              (set! (AuditChainPolicyController-active-start-prev-hash ctrl) prev-hash))
+            (call-with-output-file [path: active-p create: 'maybe append: #t]
+              (lambda (port)
+                (display line port)
+                (force-output port)))
+            (set! (AuditChainPolicyController-cur-file-bytes ctrl) next-bytes)
+            (set! (AuditChainPolicyController-rotations-total ctrl) next-rots)
+            (set! (AuditChainPolicyController-entries-total ctrl)
+                  (+ (AuditChainPolicyController-entries-total ctrl) 1))
+            (set! (AuditChainPolicyController-last-seq ctrl) seq)
+            (set! (AuditChainPolicyController-tail-hash ctrl) entry-hash)
+            `((seq . ,seq)
+              (policy-epoch . ,epoch)
+              (tenant-domain . ,tenant-domain)
+              (event-kind . ,(%code->event-kind kind-code))
+              (http-status . ,http-status)
+              (payload-digest . ,pdig-hex)
+              (prev-hash . ,prev-hex)
+              (entry-hash . ,entry-hex)
+              (rotated? . ,should-rot)
+              (rotations-total . ,next-rots)
+              (file-bytes . ,next-bytes))))))))
 
 (def (append-emmu-audit-entry! (ctrl : AuditChainPolicyController)
                                (tenant-domain : :integer)
@@ -522,25 +590,21 @@
                           (entries-verified . ,verified)
                           (failed-seq . ,ent-seq)
                           (tail-hash . ,(%u8vec->hex exp-prev))))
-                      (begin
-                        (c-kont-acpr-verify-chain-link
-                          exp-seq exp-prev ent-seq ent-prev
-                          ent-ep ent-ten ent-kind ent-hst
-                          ent-pdig ent-hash vbuf)
-                        (let ((ok?  (= (%read-u32-le vbuf 0) 1))
-                              (st   (%verify-code->sym (%read-u32-le vbuf 4)))
-                              (hst  (%read-u32-le vbuf 8))
-                              (nseq (%read-u64-le vbuf 16)))
-                          (if (not ok?)
-                            (begin
-                              (mutex-unlock! mu)
-                              `((valid? . #f)
-                                (status . ,st)
-                                (http-status . ,hst)
-                                (entries-verified . ,verified)
-                                (failed-seq . ,ent-seq)
-                                (tail-hash . ,(%u8vec->hex exp-prev))))
-                            (loop (cdr rest) nseq ent-hash (+ verified 1)))))))))))))))))
+                      (let-values (((ok? st hst nseq)
+                                    (%acpr-verify-chain-link
+                                      exp-seq exp-prev ent-seq ent-prev
+                                      ent-ep ent-ten ent-kind ent-hst
+                                      ent-pdig ent-hash)))
+                        (if (not ok?)
+                          (begin
+                            (mutex-unlock! mu)
+                            `((valid? . #f)
+                              (status . ,st)
+                              (http-status . ,hst)
+                              (entries-verified . ,verified)
+                              (failed-seq . ,ent-seq)
+                              (tail-hash . ,(%u8vec->hex exp-prev))))
+                          (loop (cdr rest) nseq ent-hash (+ verified 1))))))))))))))))
 
 (def (apply-emmu-policy-reload! (ctrl : AuditChainPolicyController)
                                 (tenant-domain : :integer)
@@ -557,67 +621,58 @@
     (with-catch
       (lambda (e) (mutex-unlock! mu) (raise e))
       (lambda ()
-        (let* ((out (make-u8vector 56 0))
-               (cur-ep (AuditChainPolicyController-policy-epoch ctrl))
+        (let* ((cur-ep (AuditChainPolicyController-policy-epoch ctrl))
                (cur-ms (AuditChainPolicyController-max-sessions ctrl))
                (cur-mb (AuditChainPolicyController-max-bytes ctrl))
                (cur-mt (AuditChainPolicyController-max-tokens ctrl))
-               (cur-ma (AuditChainPolicyController-max-audit-bytes ctrl))
-               (_rc (c-kont-acpr-validate-policy-reload
-                      cur-ep new-epoch
-                      cur-ms cur-mb cur-mt cur-ma
-                      new-max-sessions new-max-bytes new-max-tokens new-max-audit-bytes
-                      out))
-               (applied? (= (%read-u32-le out 0) 1))
-               (st-sym   (%reload-code->sym (%read-u32-le out 4)))
-               (http-st  (%read-u32-le out 8))
-               (eff-ep   (%read-u64-le out 16))
-               (eff-ms   (%read-u64-le out 24))
-               (eff-mb   (%read-u64-le out 32))
-               (eff-mt   (%read-u64-le out 40))
-               (eff-ma   (%read-u64-le out 48)))
-          (if applied?
-            (begin
-              (set! (AuditChainPolicyController-policy-epoch ctrl) eff-ep)
-              (set! (AuditChainPolicyController-max-sessions ctrl) eff-ms)
-              (set! (AuditChainPolicyController-max-bytes ctrl) eff-mb)
-              (set! (AuditChainPolicyController-max-tokens ctrl) eff-mt)
-              (set! (AuditChainPolicyController-max-audit-bytes ctrl) eff-ma)
-              (set! (AuditChainPolicyController-reloads-applied ctrl)
-                    (+ (AuditChainPolicyController-reloads-applied ctrl) 1))
-              (when (ObservabilityQuotaController? quota-ctrl)
-                (configure-tenant-quota-limits!
-                  quota-ctrl eff-ms eff-mb eff-mt))
-              (let ((audit-rec
-                      (%append-unlocked! ctrl tenant-domain event-kind http-st detail)))
-                (mutex-unlock! mu)
-                `((applied? . #t)
-                  (status . ,st-sym)
-                  (http-status . ,http-st)
-                  (policy-epoch . ,eff-ep)
-                  (max-sessions . ,eff-ms)
-                  (max-bytes . ,eff-mb)
-                  (max-tokens . ,eff-mt)
-                  (max-audit-bytes . ,eff-ma)
-                  (audit-seq . ,(cdr (assq 'seq audit-rec)))
-                  (audit-hash . ,(cdr (assq 'entry-hash audit-rec))))))
-            (begin
-              (set! (AuditChainPolicyController-reloads-rejected ctrl)
-                    (+ (AuditChainPolicyController-reloads-rejected ctrl) 1))
-              (let ((audit-rec
-                      (%append-unlocked! ctrl tenant-domain event-kind http-st
-                                         (string-append detail ":" (symbol->string st-sym)))))
-                (mutex-unlock! mu)
-                `((applied? . #f)
-                  (status . ,st-sym)
-                  (http-status . ,http-st)
-                  (policy-epoch . ,eff-ep)
-                  (max-sessions . ,eff-ms)
-                  (max-bytes . ,eff-mb)
-                  (max-tokens . ,eff-mt)
-                  (max-audit-bytes . ,eff-ma)
-                  (audit-seq . ,(cdr (assq 'seq audit-rec)))
-                  (audit-hash . ,(cdr (assq 'entry-hash audit-rec))))))))))))
+               (cur-ma (AuditChainPolicyController-max-audit-bytes ctrl)))
+          (let-values (((applied? st-sym http-st eff-ep eff-ms eff-mb eff-mt eff-ma)
+                        (%acpr-validate-policy-reload
+                          cur-ep new-epoch
+                          cur-ms cur-mb cur-mt cur-ma
+                          new-max-sessions new-max-bytes new-max-tokens new-max-audit-bytes)))
+            (if applied?
+              (begin
+                (set! (AuditChainPolicyController-policy-epoch ctrl) eff-ep)
+                (set! (AuditChainPolicyController-max-sessions ctrl) eff-ms)
+                (set! (AuditChainPolicyController-max-bytes ctrl) eff-mb)
+                (set! (AuditChainPolicyController-max-tokens ctrl) eff-mt)
+                (set! (AuditChainPolicyController-max-audit-bytes ctrl) eff-ma)
+                (set! (AuditChainPolicyController-reloads-applied ctrl)
+                      (+ (AuditChainPolicyController-reloads-applied ctrl) 1))
+                (when (ObservabilityQuotaController? quota-ctrl)
+                  (configure-tenant-quota-limits!
+                    quota-ctrl eff-ms eff-mb eff-mt))
+                (let ((audit-rec
+                        (%append-unlocked! ctrl tenant-domain event-kind http-st detail)))
+                  (mutex-unlock! mu)
+                  `((applied? . #t)
+                    (status . ,st-sym)
+                    (http-status . ,http-st)
+                    (policy-epoch . ,eff-ep)
+                    (max-sessions . ,eff-ms)
+                    (max-bytes . ,eff-mb)
+                    (max-tokens . ,eff-mt)
+                    (max-audit-bytes . ,eff-ma)
+                    (audit-seq . ,(cdr (assq 'seq audit-rec)))
+                    (audit-hash . ,(cdr (assq 'entry-hash audit-rec))))))
+              (begin
+                (set! (AuditChainPolicyController-reloads-rejected ctrl)
+                      (+ (AuditChainPolicyController-reloads-rejected ctrl) 1))
+                (let ((audit-rec
+                        (%append-unlocked! ctrl tenant-domain event-kind http-st
+                                           (string-append detail ":" (symbol->string st-sym)))))
+                  (mutex-unlock! mu)
+                  `((applied? . #f)
+                    (status . ,st-sym)
+                    (http-status . ,http-st)
+                    (policy-epoch . ,eff-ep)
+                    (max-sessions . ,eff-ms)
+                    (max-bytes . ,eff-mb)
+                    (max-tokens . ,eff-mt)
+                    (max-audit-bytes . ,eff-ma)
+                    (audit-seq . ,(cdr (assq 'seq audit-rec)))
+                    (audit-hash . ,(cdr (assq 'entry-hash audit-rec)))))))))))))
 
 (def (poll-and-apply-sighup-policy-reload! (ctrl : AuditChainPolicyController)
                                            (tenant-domain : :integer)
@@ -625,35 +680,32 @@
   (let* ((cur-sig (c-kont-acpr-poll-sighup-count))
          (mu      (AuditChainPolicyController-mu ctrl)))
     (mutex-lock! mu)
-    (let* ((prev-seen (AuditChainPolicyController-sighup-seen-count ctrl))
-           (cls-buf   (make-u8vector 24 0))
-           (_rc       (c-kont-acpr-classify-sighup-latch prev-seen cur-sig cls-buf))
-           (pending?  (= (%read-u32-le cls-buf 0) 1))
-           (next-seen (%read-u64-le cls-buf 8))
-           (delta     (%read-u64-le cls-buf 16))
-           (staged    (AuditChainPolicyController-pending-policy ctrl))
-           (cur-ep    (AuditChainPolicyController-policy-epoch ctrl))
-           (ms        (if staged (list-ref staged 0) (AuditChainPolicyController-max-sessions ctrl)))
-           (mb        (if staged (list-ref staged 1) (AuditChainPolicyController-max-bytes ctrl)))
-           (mt        (if staged (list-ref staged 2) (AuditChainPolicyController-max-tokens ctrl)))
-           (ma        (if staged (list-ref staged 3) (AuditChainPolicyController-max-audit-bytes ctrl))))
-      (when pending?
-        (set! (AuditChainPolicyController-sighup-seen-count ctrl) next-seen)
-        (set! (AuditChainPolicyController-pending-policy ctrl) #f))
-      (mutex-unlock! mu)
-      (if (not pending?)
-        `((triggered? . #f)
-          (delta-signals . 0)
-          (sighup-count . ,cur-sig)
-          (policy-epoch . ,cur-ep))
-        (let ((res (apply-emmu-policy-reload!
-                     ctrl tenant-domain (+ cur-ep 1) ms mb mt ma
-                     quota-ctrl: quota-ctrl
-                     event-kind: 'sighup-reload
-                     detail: (string-append "posix-sighup-reload:delta=" (number->string delta)))))
-          (cons (cons 'triggered? #t)
-                (cons (cons 'delta-signals delta)
-                      (cons (cons 'sighup-count cur-sig) res))))))))
+    (let ((prev-seen (AuditChainPolicyController-sighup-seen-count ctrl)))
+      (let-values (((pending? next-seen delta)
+                    (%acpr-classify-sighup-latch prev-seen cur-sig)))
+        (let* ((staged (AuditChainPolicyController-pending-policy ctrl))
+               (cur-ep (AuditChainPolicyController-policy-epoch ctrl))
+               (ms     (if staged (list-ref staged 0) (AuditChainPolicyController-max-sessions ctrl)))
+               (mb     (if staged (list-ref staged 1) (AuditChainPolicyController-max-bytes ctrl)))
+               (mt     (if staged (list-ref staged 2) (AuditChainPolicyController-max-tokens ctrl)))
+               (ma     (if staged (list-ref staged 3) (AuditChainPolicyController-max-audit-bytes ctrl))))
+          (when pending?
+            (set! (AuditChainPolicyController-sighup-seen-count ctrl) next-seen)
+            (set! (AuditChainPolicyController-pending-policy ctrl) #f))
+          (mutex-unlock! mu)
+          (if (not pending?)
+            `((triggered? . #f)
+              (delta-signals . 0)
+              (sighup-count . ,cur-sig)
+              (policy-epoch . ,cur-ep))
+            (let ((res (apply-emmu-policy-reload!
+                         ctrl tenant-domain (+ cur-ep 1) ms mb mt ma
+                         quota-ctrl: quota-ctrl
+                         event-kind: 'sighup-reload
+                         detail: (string-append "posix-sighup-reload:delta=" (number->string delta)))))
+              (cons (cons 'triggered? #t)
+                    (cons (cons 'delta-signals delta)
+                          (cons (cons 'sighup-count cur-sig) res))))))))))
 
 (def (audit-chain-policy-telemetry (ctrl : AuditChainPolicyController))
   (let ((mu (AuditChainPolicyController-mu ctrl)))

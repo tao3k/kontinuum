@@ -2,20 +2,27 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0133:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0133 (slimmed in ADR-0156):
 ;;;   Single-Writer Kernel-Locked Graceful Drain & Live Checkpoint Handoff
 ;;;   Engine (`Runtime.emmu +graceful-drain-checkpoint`).
 ;;;
-;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
-;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
+;;; Minimal-POSIX FFI Boundary: ONLY `open`/`flock`/`close`/`getpid` live in C;
+;;; ALL Drain FSM, Admission, Zombie Write Guard, Directory Digest & 72-Byte
+;;; Handoff Ticket SHA-256 Sealing/Verification run in pure Gerbil-Scheme via
+;;; `:std/crypto/digest` & `:std/encoding/hex`.
 
-(import :tao3k/kontinuum/csrc/ffi-graceful-drain-checkpoint
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
+        :tao3k/kontinuum/csrc/ffi-graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank)
 
 (export graceful-drain-checkpoint-caps
         emmu-has-graceful-drain-checkpoint?
+        graceful-drain-directory-digest
+        graceful-drain-seal-ticket
+        graceful-drain-verify-ticket-pure
         GracefulHandoffTicket
         GracefulHandoffTicket?
         GracefulHandoffTicket-source-pid
@@ -47,16 +54,162 @@
         accept-graceful-handoff!
         graceful-drain-telemetry)
 
+(def +gdc-caps-all+       31)
+(def +gdc-ticket-magic+   #x4B474443)
+(def +gdc-ticket-version+ 1)
+(def +gdc-dir-domain+     (string->utf8 "KONTINUUM_EMMU_GDC_DIR_V1:"))
+(def +gdc-ticket-domain+  (string->utf8 "KONTINUUM_EMMU_GDC_TICKET_V1:"))
 (def +gdc-state-active+   0)
 (def +gdc-state-draining+ 1)
 (def +gdc-state-sealed+   2)
 (def +gdc-state-stopped+  3)
 
 (def (graceful-drain-checkpoint-caps)
-  (c-kont-gdc-caps))
+  +gdc-caps-all+)
 
 (def (emmu-has-graceful-drain-checkpoint?)
-  (= (c-kont-gdc-caps) 31))
+  (= (graceful-drain-checkpoint-caps) +gdc-caps-all+))
+
+(def (%gdc-put-le32! buf off v)
+  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
+  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+
+(def (%gdc-put-le64! buf off v)
+  (%gdc-put-le32! buf off (bitwise-and v #xFFFFFFFF))
+  (%gdc-put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+
+(def (%gdc-load-le64 u)
+  (let lp ((i 7) (acc 0))
+    (if (< i 0) acc (lp (- i 1) (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref u i))))))
+
+(def (%gdc-hex-nibble ch)
+  (let ((c (char->integer ch)))
+    (cond ((and (>= c 48) (<= c 57)) (- c 48))
+          ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
+          ((and (>= c 65) (<= c 70)) (+ 10 (- c 65)))
+          (else #f))))
+
+(def (%gdc-hex->u8-32 s)
+  (if (or (not (string? s)) (not (= (string-length s) 64)))
+    #f
+    (let ((out (make-u8vector 32 0)))
+      (let lp ((i 0))
+        (if (= i 32)
+          out
+          (let ((hi (%gdc-hex-nibble (string-ref s (* i 2))))
+                (lo (%gdc-hex-nibble (string-ref s (+ (* i 2) 1)))))
+            (if (and hi lo)
+              (begin (u8vector-set! out i (+ (* hi 16) lo)) (lp (+ i 1)))
+              #f)))))))
+
+(def (graceful-drain-directory-digest dir-path)
+  (let* ((pbytes (if (string? dir-path) (string->utf8 dir-path) (u8vector)))
+         (v      (%gdc-load-le64 (sha256 (u8vector-append +gdc-dir-domain+ pbytes)))))
+    (if (= v 0) 1 v)))
+
+(defstruct GracefulHandoffTicket
+  (source-pid
+   source-drain-state
+   source-fence-epoch
+   target-min-epoch
+   sealed-sessions-count
+   quarantined-sessions-count
+   remaining-active-slots
+   remaining-open-handles
+   remaining-inflight-waves
+   directory-digest
+   sessions-merkle-root
+   seal-sha256)
+  final: #t)
+
+(def (%gdc-ticket-hash-u8 (t : GracefulHandoffTicket))
+  (let ((buf (make-u8vector 72 0)))
+    (%gdc-put-le32! buf 0  +gdc-ticket-magic+)
+    (%gdc-put-le32! buf 4  +gdc-ticket-version+)
+    (%gdc-put-le32! buf 8  (GracefulHandoffTicket-source-pid t))
+    (%gdc-put-le32! buf 12 (%sym->state-code (GracefulHandoffTicket-source-drain-state t)))
+    (%gdc-put-le64! buf 16 (GracefulHandoffTicket-source-fence-epoch t))
+    (%gdc-put-le64! buf 24 (GracefulHandoffTicket-target-min-epoch t))
+    (%gdc-put-le32! buf 32 (GracefulHandoffTicket-sealed-sessions-count t))
+    (%gdc-put-le32! buf 36 (GracefulHandoffTicket-quarantined-sessions-count t))
+    (%gdc-put-le32! buf 40 (GracefulHandoffTicket-remaining-active-slots t))
+    (%gdc-put-le32! buf 44 (GracefulHandoffTicket-remaining-open-handles t))
+    (%gdc-put-le32! buf 48 (GracefulHandoffTicket-remaining-inflight-waves t))
+    (%gdc-put-le32! buf 52 0)
+    (%gdc-put-le64! buf 56 (GracefulHandoffTicket-directory-digest t))
+    (%gdc-put-le64! buf 64 (GracefulHandoffTicket-sessions-merkle-root t))
+    (sha256 (u8vector-append +gdc-ticket-domain+ buf))))
+
+(def (graceful-drain-seal-ticket (t : GracefulHandoffTicket))
+  (hex-encode (%gdc-ticket-hash-u8 t)))
+
+(def (graceful-drain-verify-ticket-pure (t : GracefulHandoffTicket)
+                                        target-lock-held? target-fence-epoch
+                                        expected-dir-digest rehydrated-count)
+  (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
+        (src-ep  (GracefulHandoffTicket-source-fence-epoch t))
+        (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
+        (sealed  (GracefulHandoffTicket-sealed-sessions-count t))
+        (quar    (GracefulHandoffTicket-quarantined-sessions-count t)))
+    (cond
+     ((not claimed) (values #f 'seal-mismatch 422))
+     ((not (eq? (GracefulHandoffTicket-source-drain-state t) 'sealed))
+      (values #f 'state-not-sealed 409))
+     ((or (not (= (GracefulHandoffTicket-remaining-active-slots t) 0))
+          (not (= (GracefulHandoffTicket-remaining-open-handles t) 0))
+          (not (= (GracefulHandoffTicket-remaining-inflight-waves t) 0)))
+      (values #f 'leaked-handles 409))
+     ((> quar sealed) (values #f 'invalid 422))
+     ((not (= (GracefulHandoffTicket-directory-digest t) expected-dir-digest))
+      (values #f 'dir-mismatch 409))
+     ((or (not target-lock-held?) (= src-ep 0)
+          (<= tmin-ep src-ep) (<= target-fence-epoch src-ep)
+          (< target-fence-epoch tmin-ep))
+      (values #f 'stale-epoch 409))
+     ((not (dsc-ct-eq-u8? claimed (%gdc-ticket-hash-u8 t)))
+      (values #f 'seal-mismatch 422))
+     ((< rehydrated-count sealed)
+      (values #f 'unsealed-sessions 409))
+     (else (values #t 'ok 200)))))
+
+(def (%gdc-admit-request-pure state-sym lock-held? writer-ep is-new-start? req-ep)
+  (cond
+   ((or (eq? state-sym 'sealed) (eq? state-sym 'stopped))
+    (values #f 'reject-stopped 503))
+   ((not (or (eq? state-sym 'active) (eq? state-sym 'draining)))
+    (values #f 'reject-invalid-state 400))
+   ((not lock-held?)
+    (values #f 'reject-lock-not-held 409))
+   ((or (= writer-ep 0) (and (not (= req-ep 0)) (not (= req-ep writer-ep))))
+    (values #f 'reject-stale-epoch 409))
+   ((and (eq? state-sym 'draining) is-new-start?)
+    (values #f 'reject-draining 503))
+   (else (values #t 'ok 200))))
+
+(def (%gdc-step-fsm-pure cur-state lock-held? writer-ep inf slots handles target-state)
+  (cond
+   ((and (eq? cur-state 'active) (eq? target-state 'draining))
+    (cond
+     ((not lock-held?) (values #f cur-state 409))
+     ((= writer-ep 0)  (values #f cur-state 409))
+     (else             (values #t 'draining 200))))
+   ((and (eq? cur-state 'draining) (eq? target-state 'sealed))
+    (cond
+     ((not lock-held?) (values #f cur-state 409))
+     ((= writer-ep 0)  (values #f cur-state 409))
+     ((or (not (= inf 0)) (not (= slots 0)) (not (= handles 0)))
+      (values #f cur-state 409))
+     (else             (values #t 'sealed 200))))
+   ((and (eq? cur-state 'sealed) (eq? target-state 'stopped))
+    (if lock-held?
+      (values #f cur-state 409)
+      (values #t 'stopped 200)))
+   (else (values #f cur-state 409))))
+
+(def (%gdc-allow-fenced-write-pure lock-held? writer-ep committed-ep)
+  (and lock-held? (> writer-ep 0) (>= writer-ep committed-ep)))
 
 (def (%state-code->sym c)
   (cond ((= c +gdc-state-active+)   'active)
@@ -93,21 +246,6 @@
 (def (%unpack-admitted v) (fxand v #xFF))
 (def (%unpack-code v)     (fxand (fxarithmetic-shift-right v 8) #xFF))
 (def (%unpack-http v)     (fxand (fxarithmetic-shift-right v 16) #xFFF))
-
-(defstruct GracefulHandoffTicket
-  (source-pid
-   source-drain-state
-   source-fence-epoch
-   target-min-epoch
-   sealed-sessions-count
-   quarantined-sessions-count
-   remaining-active-slots
-   remaining-open-handles
-   remaining-inflight-waves
-   directory-digest
-   sessions-merkle-root
-   seal-sha256)
-  final: #t)
 
 (def (handoff-ticket->hash (t : GracefulHandoffTicket))
   (hash
@@ -208,23 +346,7 @@
     (rename-file tmp epoch-path)))
 
 (def (%seal-ticket-bytes (t : GracefulHandoffTicket))
-  (let* ((buf (make-u8vector 65 0))
-         (rc  (c-kont-gdc-seal-ticket
-                (GracefulHandoffTicket-source-pid t)
-                (%sym->state-code (GracefulHandoffTicket-source-drain-state t))
-                (GracefulHandoffTicket-source-fence-epoch t)
-                (GracefulHandoffTicket-target-min-epoch t)
-                (GracefulHandoffTicket-sealed-sessions-count t)
-                (GracefulHandoffTicket-quarantined-sessions-count t)
-                (GracefulHandoffTicket-remaining-active-slots t)
-                (GracefulHandoffTicket-remaining-open-handles t)
-                (GracefulHandoffTicket-remaining-inflight-waves t)
-                (GracefulHandoffTicket-directory-digest t)
-                (GracefulHandoffTicket-sessions-merkle-root t)
-                buf)))
-    (if (= rc 0)
-      (bytes->string (subu8vector buf 0 64))
-      "")))
+  (graceful-drain-seal-ticket t))
 
 (def (%insert-sorted-entry e acc)
   (cond
@@ -276,7 +398,7 @@
       (let* ((prev-epoch (%read-committed-epoch epath))
              (next-epoch (+ prev-epoch 1))
              (pid        (c-kont-gdc-current-pid))
-             (ddig       (c-kont-gdc-directory-digest checkpoint-dir)))
+             (ddig       (graceful-drain-directory-digest checkpoint-dir)))
         (%write-committed-epoch! epath next-epoch)
         (values #t 200
                 (make-GracefulDrainCoordinator
@@ -296,10 +418,10 @@
 (def (graceful-drain-allow-fenced-write? (coord : GracefulDrainCoordinator))
   (%with-gdc-lock coord
     (lambda ()
-      (let* ((held  (if (>= (GracefulDrainCoordinator-lock-fd coord) 0) 1 0))
+      (let* ((held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
              (my-ep (GracefulDrainCoordinator-writer-fence-epoch coord))
              (cm-ep (%read-committed-epoch (GracefulDrainCoordinator-epoch-path coord))))
-        (= (c-kont-gdc-allow-fenced-write held my-ep cm-ep) 1)))))
+        (%gdc-allow-fenced-write-pure held? my-ep cm-ep)))))
 
 (def (graceful-drain-admit-request!
        (coord : GracefulDrainCoordinator)
@@ -307,39 +429,37 @@
        req-fence-epoch: (req-ep 0))
   (%with-gdc-lock coord
     (lambda ()
-      (let* ((sc    (%sym->state-code (GracefulDrainCoordinator-drain-state coord)))
-             (held  (if (>= (GracefulDrainCoordinator-lock-fd coord) 0) 1 0))
+      (let* ((st    (GracefulDrainCoordinator-drain-state coord))
+             (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
              (my-ep (GracefulDrainCoordinator-writer-fence-epoch coord))
              (cm-ep (%read-committed-epoch (GracefulDrainCoordinator-epoch-path coord)))
              ;; Also guard against zombie epoch even if caller passed 0
-             (eff-req (if (and (= req-ep 0) (> cm-ep my-ep)) cm-ep req-ep))
-             (pk    (c-kont-gdc-admit-request sc held my-ep (if is-new-start? 1 0) eff-req))
-             (ok?   (= (%unpack-admitted pk) 1))
-             (code  (%admit-code->sym (%unpack-code pk)))
-             (http  (%unpack-http pk)))
-        (if ok?
-          (begin
-            (set! (GracefulDrainCoordinator-inflight-waves coord)
-                  (+ (GracefulDrainCoordinator-inflight-waves coord) 1))
-            (values #t 200 `((admission . ok)
-                             (writer-fence-epoch . ,my-ep)
-                             (drain-state . ,(GracefulDrainCoordinator-drain-state coord)))))
-          (begin
-            (cond
-             ((or (eq? code 'reject-draining) (eq? code 'reject-stopped))
-              (set! (GracefulDrainCoordinator-rejected-draining-count coord)
-                    (+ (GracefulDrainCoordinator-rejected-draining-count coord) 1)))
-             ((eq? code 'reject-lock-not-held)
-              (set! (GracefulDrainCoordinator-rejected-lock-count coord)
-                    (+ (GracefulDrainCoordinator-rejected-lock-count coord) 1)))
-             ((eq? code 'reject-stale-epoch)
-              (set! (GracefulDrainCoordinator-rejected-stale-epoch-count coord)
-                    (+ (GracefulDrainCoordinator-rejected-stale-epoch-count coord) 1))))
-            (values #f http `((error . ,(symbol->string code))
-                              (admission . ,code)
-                              (writer-fence-epoch . ,my-ep)
-                              (committed-dir-epoch . ,cm-ep)
-                              (drain-state . ,(GracefulDrainCoordinator-drain-state coord))))))))))
+             (eff-req (if (and (= req-ep 0) (> cm-ep my-ep)) cm-ep req-ep)))
+        (let-values (((ok? code http)
+                      (%gdc-admit-request-pure st held? my-ep is-new-start? eff-req)))
+          (if ok?
+            (begin
+              (set! (GracefulDrainCoordinator-inflight-waves coord)
+                    (+ (GracefulDrainCoordinator-inflight-waves coord) 1))
+              (values #t 200 `((admission . ok)
+                               (writer-fence-epoch . ,my-ep)
+                               (drain-state . ,st))))
+            (begin
+              (cond
+               ((or (eq? code 'reject-draining) (eq? code 'reject-stopped))
+                (set! (GracefulDrainCoordinator-rejected-draining-count coord)
+                      (+ (GracefulDrainCoordinator-rejected-draining-count coord) 1)))
+               ((eq? code 'reject-lock-not-held)
+                (set! (GracefulDrainCoordinator-rejected-lock-count coord)
+                      (+ (GracefulDrainCoordinator-rejected-lock-count coord) 1)))
+               ((eq? code 'reject-stale-epoch)
+                (set! (GracefulDrainCoordinator-rejected-stale-epoch-count coord)
+                      (+ (GracefulDrainCoordinator-rejected-stale-epoch-count coord) 1))))
+              (values #f http `((error . ,(symbol->string code))
+                                (admission . ,code)
+                                (writer-fence-epoch . ,my-ep)
+                                (committed-dir-epoch . ,cm-ep)
+                                (drain-state . ,st))))))))))
 
 (def (graceful-drain-leave-request! (coord : GracefulDrainCoordinator))
   (%with-gdc-lock coord
@@ -362,18 +482,19 @@
   (let-values (((d-ok? d-code d-err)
                 (%with-gdc-lock coord
                   (lambda ()
-                    (let* ((sc   (%sym->state-code (GracefulDrainCoordinator-drain-state coord)))
-                           (held (if (>= (GracefulDrainCoordinator-lock-fd coord) 0) 1 0))
-                           (ep   (GracefulDrainCoordinator-writer-fence-epoch coord))
-                           (inf  (GracefulDrainCoordinator-inflight-waves coord))
-                           (pk   (c-kont-gdc-step-drain-fsm sc held ep inf 0 0 +gdc-state-draining+)))
-                      (if (= (%unpack-admitted pk) 1)
-                        (begin
-                          (set! (GracefulDrainCoordinator-drain-state coord) 'draining)
-                          (values #t 200 #f))
-                        (values #f (%unpack-http pk)
-                                `((error . "cannot-begin-drain")
-                                  (drain-state . ,(GracefulDrainCoordinator-drain-state coord))))))))))
+                    (let* ((st    (GracefulDrainCoordinator-drain-state coord))
+                           (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+                           (ep    (GracefulDrainCoordinator-writer-fence-epoch coord))
+                           (inf   (GracefulDrainCoordinator-inflight-waves coord)))
+                      (let-values (((ok? _ns http)
+                                    (%gdc-step-fsm-pure st held? ep inf 0 0 'draining)))
+                        (if ok?
+                          (begin
+                            (set! (GracefulDrainCoordinator-drain-state coord) 'draining)
+                            (values #t 200 #f))
+                          (values #f http
+                                  `((error . "cannot-begin-drain")
+                                    (drain-state . ,st))))))))))
     (if (not d-ok?)
       (values #f d-code d-err)
       (let* ((live-entries
@@ -429,62 +550,63 @@
                (mroot       (%compute-sessions-merkle-root sealed-pairs)))
           (%with-gdc-lock coord
             (lambda ()
-              (let* ((sc   (%sym->state-code (GracefulDrainCoordinator-drain-state coord)))
-                     (held (if (>= (GracefulDrainCoordinator-lock-fd coord) 0) 1 0))
-                     (ep   (GracefulDrainCoordinator-writer-fence-epoch coord))
-                     (inf  (GracefulDrainCoordinator-inflight-waves coord))
-                     (pk1  (c-kont-gdc-step-drain-fsm sc held ep inf rem-slots rem-handles +gdc-state-sealed+)))
-                (if (not (= (%unpack-admitted pk1) 1))
-                  (values #f (%unpack-http pk1)
-                          `((error . "drain-seal-precondition-failed")
-                            (remaining-inflight-waves . ,inf)
-                            (remaining-active-slots . ,rem-slots)
-                            (remaining-open-handles . ,rem-handles)))
-                  (let* ((_st1 (set! (GracefulDrainCoordinator-drain-state coord) 'sealed))
-                         (raw-ticket
-                          (make-GracefulHandoffTicket
-                            (GracefulDrainCoordinator-owner-pid coord)
-                            'sealed
-                            ep
-                            (+ ep 1)
-                            sealed-n
-                            quar-n
-                            rem-slots
-                            rem-handles
-                            inf
-                            (GracefulDrainCoordinator-directory-digest coord)
-                            mroot
-                            ""))
-                         (seal-hex (%seal-ticket-bytes raw-ticket))
-                         (signed-ticket
-                          (make-GracefulHandoffTicket
-                            (GracefulHandoffTicket-source-pid raw-ticket)
-                            'sealed ep (+ ep 1) sealed-n quar-n
-                            rem-slots rem-handles inf
-                            (GracefulHandoffTicket-directory-digest raw-ticket)
-                            mroot seal-hex)))
-                    ;; Release POSIX kernel flock BEFORE transitioning SEALED -> STOPPED
-                    (let ((fd (GracefulDrainCoordinator-lock-fd coord)))
-                      (when (>= fd 0)
-                        (c-kont-gdc-release-lock fd)
-                        (set! (GracefulDrainCoordinator-lock-fd coord) -1)))
-                    (let ((pk2 (c-kont-gdc-step-drain-fsm
-                                 +gdc-state-sealed+ 0 ep inf rem-slots rem-handles +gdc-state-stopped+)))
-                      (when (= (%unpack-admitted pk2) 1)
-                        (set! (GracefulDrainCoordinator-drain-state coord) 'stopped))
-                      (set! (GracefulDrainCoordinator-sealed-on-drain-count coord)
-                            (+ (GracefulDrainCoordinator-sealed-on-drain-count coord) sealed-n))
-                      (set! (GracefulDrainCoordinator-last-handoff-ticket coord) signed-ticket)
-                      (values #t 200
-                              `((drain-state . ,(GracefulDrainCoordinator-drain-state coord))
-                                (lock-held? . #f)
-                                (source-fence-epoch . ,ep)
-                                (target-min-epoch . ,(+ ep 1))
-                                (sealed-sessions-count . ,sealed-n)
-                                (quarantined-sessions-count . ,quar-n)
-                                (remaining-active-slots . ,rem-slots)
-                                (remaining-open-handles . ,rem-handles)
-                                (ticket . ,signed-ticket))))))))))))))
+              (let* ((st    (GracefulDrainCoordinator-drain-state coord))
+                     (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+                     (ep    (GracefulDrainCoordinator-writer-fence-epoch coord))
+                     (inf   (GracefulDrainCoordinator-inflight-waves coord)))
+                (let-values (((ok1? _ns1 http1)
+                              (%gdc-step-fsm-pure st held? ep inf rem-slots rem-handles 'sealed)))
+                  (if (not ok1?)
+                    (values #f http1
+                            `((error . "drain-seal-precondition-failed")
+                              (remaining-inflight-waves . ,inf)
+                              (remaining-active-slots . ,rem-slots)
+                              (remaining-open-handles . ,rem-handles)))
+                    (let* ((_st1 (set! (GracefulDrainCoordinator-drain-state coord) 'sealed))
+                           (raw-ticket
+                            (make-GracefulHandoffTicket
+                              (GracefulDrainCoordinator-owner-pid coord)
+                              'sealed
+                              ep
+                              (+ ep 1)
+                              sealed-n
+                              quar-n
+                              rem-slots
+                              rem-handles
+                              inf
+                              (GracefulDrainCoordinator-directory-digest coord)
+                              mroot
+                              ""))
+                           (seal-hex (%seal-ticket-bytes raw-ticket))
+                           (signed-ticket
+                            (make-GracefulHandoffTicket
+                              (GracefulHandoffTicket-source-pid raw-ticket)
+                              'sealed ep (+ ep 1) sealed-n quar-n
+                              rem-slots rem-handles inf
+                              (GracefulHandoffTicket-directory-digest raw-ticket)
+                              mroot seal-hex)))
+                      ;; Release POSIX kernel flock BEFORE transitioning SEALED -> STOPPED
+                      (let ((fd (GracefulDrainCoordinator-lock-fd coord)))
+                        (when (>= fd 0)
+                          (c-kont-gdc-release-lock fd)
+                          (set! (GracefulDrainCoordinator-lock-fd coord) -1)))
+                      (let-values (((ok2? _ns2 _h2)
+                                    (%gdc-step-fsm-pure 'sealed #f ep inf rem-slots rem-handles 'stopped)))
+                        (when ok2?
+                          (set! (GracefulDrainCoordinator-drain-state coord) 'stopped))
+                        (set! (GracefulDrainCoordinator-sealed-on-drain-count coord)
+                              (+ (GracefulDrainCoordinator-sealed-on-drain-count coord) sealed-n))
+                        (set! (GracefulDrainCoordinator-last-handoff-ticket coord) signed-ticket)
+                        (values #t 200
+                                `((drain-state . ,(GracefulDrainCoordinator-drain-state coord))
+                                  (lock-held? . #f)
+                                  (source-fence-epoch . ,ep)
+                                  (target-min-epoch . ,(+ ep 1))
+                                  (sealed-sessions-count . ,sealed-n)
+                                  (quarantined-sessions-count . ,quar-n)
+                                  (remaining-active-slots . ,rem-slots)
+                                  (remaining-open-handles . ,rem-handles)
+                                  (ticket . ,signed-ticket)))))))))))))))
 
 (def (%verify-and-rehydrate-all-tenants! (target-store : DurableCheckpointStore))
   (let* ((dir     (DurableCheckpointStore-store-dir target-store))
@@ -533,57 +655,40 @@
   (let ((rehyd-n (%verify-and-rehydrate-all-tenants! target-store)))
     (%with-gdc-lock target-coord
       (lambda ()
-        (let* ((held  (if (>= (GracefulDrainCoordinator-lock-fd target-coord) 0) 1 0))
+        (let* ((held? (>= (GracefulDrainCoordinator-lock-fd target-coord) 0))
                (t-ep  (GracefulDrainCoordinator-writer-fence-epoch target-coord))
-               (t-dig (GracefulDrainCoordinator-directory-digest target-coord))
-               (pk    (c-kont-gdc-verify-ticket
-                        (GracefulHandoffTicket-source-pid ticket)
-                        (%sym->state-code (GracefulHandoffTicket-source-drain-state ticket))
-                        (GracefulHandoffTicket-source-fence-epoch ticket)
-                        (GracefulHandoffTicket-target-min-epoch ticket)
-                        (GracefulHandoffTicket-sealed-sessions-count ticket)
-                        (GracefulHandoffTicket-quarantined-sessions-count ticket)
-                        (GracefulHandoffTicket-remaining-active-slots ticket)
-                        (GracefulHandoffTicket-remaining-open-handles ticket)
-                        (GracefulHandoffTicket-remaining-inflight-waves ticket)
-                        (GracefulHandoffTicket-directory-digest ticket)
-                        (GracefulHandoffTicket-sessions-merkle-root ticket)
-                        (GracefulHandoffTicket-seal-sha256 ticket)
-                        held
-                        t-ep
-                        t-dig
-                        rehyd-n))
-               (ok?   (= (%unpack-admitted pk) 1))
-               (st    (%handoff-code->sym (%unpack-code pk)))
-               (http  (%unpack-http pk)))
-          (if ok?
-            (begin
-              (set! (GracefulDrainCoordinator-handoffs-completed target-coord)
-                    (+ (GracefulDrainCoordinator-handoffs-completed target-coord) 1))
-              (set! (GracefulDrainCoordinator-last-handoff-ticket target-coord) ticket)
-              (values #t 200
-                      `((handoff-status . ok)
-                        (source-fence-epoch . ,(GracefulHandoffTicket-source-fence-epoch ticket))
-                        (target-fence-epoch . ,t-ep)
-                        (lock-held? . #t)
-                        (drain-state . ,(GracefulDrainCoordinator-drain-state target-coord))
-                        (sealed-sessions-count . ,(GracefulHandoffTicket-sealed-sessions-count ticket))
-                        (rehydrated-count . ,rehyd-n)
-                        (quarantined-sessions-count . ,(GracefulHandoffTicket-quarantined-sessions-count ticket)))))
-            (begin
-              (set! (GracefulDrainCoordinator-handoffs-rejected target-coord)
-                    (+ (GracefulDrainCoordinator-handoffs-rejected target-coord) 1))
-              (values #f http
-                      `((error . ,(string-append "handoff-" (symbol->string st)))
-                        (handoff-status . ,st)
-                        (source-fence-epoch . ,(GracefulHandoffTicket-source-fence-epoch ticket))
-                        (target-fence-epoch . ,t-ep)
-                        (rehydrated-count . ,rehyd-n))))))))))
+               (t-dig (GracefulDrainCoordinator-directory-digest target-coord)))
+          (let-values (((ok? st http)
+                        (graceful-drain-verify-ticket-pure
+                          ticket held? t-ep t-dig rehyd-n)))
+            (if ok?
+              (begin
+                (set! (GracefulDrainCoordinator-handoffs-completed target-coord)
+                      (+ (GracefulDrainCoordinator-handoffs-completed target-coord) 1))
+                (set! (GracefulDrainCoordinator-last-handoff-ticket target-coord) ticket)
+                (values #t 200
+                        `((handoff-status . ok)
+                          (source-fence-epoch . ,(GracefulHandoffTicket-source-fence-epoch ticket))
+                          (target-fence-epoch . ,t-ep)
+                          (lock-held? . #t)
+                          (drain-state . ,(GracefulDrainCoordinator-drain-state target-coord))
+                          (sealed-sessions-count . ,(GracefulHandoffTicket-sealed-sessions-count ticket))
+                          (rehydrated-count . ,rehyd-n)
+                          (quarantined-sessions-count . ,(GracefulHandoffTicket-quarantined-sessions-count ticket)))))
+              (begin
+                (set! (GracefulDrainCoordinator-handoffs-rejected target-coord)
+                      (+ (GracefulDrainCoordinator-handoffs-rejected target-coord) 1))
+                (values #f http
+                        `((error . ,(string-append "handoff-" (symbol->string st)))
+                          (handoff-status . ,st)
+                          (source-fence-epoch . ,(GracefulHandoffTicket-source-fence-epoch ticket))
+                          (target-fence-epoch . ,t-ep)
+                          (rehydrated-count . ,rehyd-n)))))))))))
 
 (def (graceful-drain-telemetry (coord : GracefulDrainCoordinator))
   (%with-gdc-lock coord
     (lambda ()
-      `((caps . ,(c-kont-gdc-caps))
+      `((caps . ,(graceful-drain-checkpoint-caps))
         (checkpoint-dir . ,(GracefulDrainCoordinator-checkpoint-dir coord))
         (lock-held? . ,(>= (GracefulDrainCoordinator-lock-fd coord) 0))
         (owner-pid . ,(GracefulDrainCoordinator-owner-pid coord))

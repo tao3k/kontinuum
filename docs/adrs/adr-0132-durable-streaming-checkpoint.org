@@ -48,8 +48,9 @@ linkage, zero new Metal/CUDA shaders, zero =getenv()=, zero digits in non-ADR fi
 formal identifiers, zero =Any= in POO types):
 
 1. *Plane-1 Pure-C11 Single-Source Contract & FIPS 180-4 SHA-256 Seal*
-   ([[file:../../csrc/include/kont_emmu_durable_streaming_checkpoint.h][kont_emmu_durable_streaming_checkpoint.h]],
-   [[file:../../csrc/core/substrate_durable_streaming_checkpoint.c][substrate_durable_streaming_checkpoint.c]]):
+   (=kont_emmu_durable_streaming_checkpoint.h= & =substrate_durable_streaming_checkpoint.c=
+   — migrated to 100% pure Gerbil-Scheme + =:std/crypto/digest= & deleted in
+   [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]]):
    - Deterministic 88-byte little-endian canonical serialization (=kont_dsc_canonical_serialize=)
      sealed with pure-C11 FIPS 180-4 SHA-256 ([[file:../../csrc/core/kont_sha256.h][kont_sha256.h]])
      and constant-time 32-byte digest comparison (=kont_dsc_ct_eq_seal=).
@@ -64,7 +65,8 @@ formal identifiers, zero =Any= in POO types):
      forces =effective_audit_exact = 1=, =force_full_restore = 1=, =allow_escape_compaction = 0=.
 
 2. *Plane-2 Hexagonal Yuanxu DI & Durable Dual-Slot Store*
-   ([[file:../../csrc/ffi-durable-streaming-checkpoint.ss][ffi-durable-streaming-checkpoint.ss]],
+   (=ffi-durable-streaming-checkpoint.ss= migrated to pure Gerbil-Scheme & deleted in
+   [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]],
    [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]],
    [[file:../../runtime/emmu/durable-streaming-checkpoint.ss][durable-streaming-checkpoint.ss]],
    [[file:../../runtime/emmu/features/durable-streaming-checkpoint/interface.ss][interface.ss]]):
@@ -89,7 +91,7 @@ formal identifiers, zero =Any= in POO types):
 
 - *Lean 4* ([[file:../../dev/proofs/lean/EmmuDurableStreamingCheckpointSafety.lean][EmmuDurableStreamingCheckpointSafety.lean]]):
   =18/18= standalone zero-import theorems (=-DwarningAsError=true=, =0 sorry=).
-- *CBMC 6.11.0* ([[file:../../dev/proofs/cbmc/emmu-durable-streaming-checkpoint/harness.c][harness.c]]):
+- *CBMC 6.11.0* (=harness.c= superseded by pure-Scheme Lean 4 + SysML v2 & deleted in [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]]):
   =BASE + 10/10= Red-Team mutants killed under Native C11 =proc_pidinfo= FunFlow OOM Guard
   (=cbmc_cap=2=, =rss_cap=1536MB=).
 - *SysML v2 Strict #40* ([[file:../../dev/sysml/compiler/structural-context/emmu-durable-streaming-checkpoint-protocols.sysml][emmu-durable-streaming-checkpoint-protocols.sysml]]):

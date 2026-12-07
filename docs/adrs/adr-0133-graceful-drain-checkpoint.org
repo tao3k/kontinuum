@@ -45,7 +45,7 @@ We introduce =Runtime.emmu +graceful-drain-checkpoint= across all three architec
 
 - *Gate 1 Formal Trinity*:
   - Lean 4: [[file:../../dev/proofs/lean/EmmuGracefulDrainCheckpointSafety.lean][EmmuGracefulDrainCheckpointSafety.lean]] (`18/18` standalone zero-import theorems, `-DwarningAsError=true`, `0 sorry`, zero digits).
-  - CBMC 6.11.0 (Native C11 `proc_pidinfo` × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-graceful-drain-checkpoint/harness.c][harness.c]] (`BASE + 10/10` red-team mutants killed).
+  - CBMC 6.11.0 (Native C11 `proc_pidinfo` × FunFlow OOM Guard): =harness.c= (pure math migrated to Gerbil-Scheme & slimmed to minimal POSIX `flock` leaf in [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]]; `BASE + 10/10` red-team mutants killed).
   - SysML v2 Strict #41: [[file:../../dev/sysml/compiler/structural-context/emmu-graceful-drain-checkpoint-protocols.sysml][emmu-graceful-drain-checkpoint-protocols.sysml]] (`KontinuumEmmuGracefulDrainCheckpointProtocols::Audit() = true`, `12` witnesses).
 - *Gate 2 Real Apple Silicon Proof*:
   - Integration Suite: [[file:../../t/integration/server/emmu-graceful-drain-checkpoint-test.ss][emmu-graceful-drain-checkpoint-test.ss]] (real OS `flock` split-brain `409`, draining `503` new-start rejection + `200` in-flight resume, zero-leak drain & signed handoff to standby daemon, bit-flip ticket tamper `422`, zombie fence-epoch `409`, preserved firewall quarantine latch across handoff, and 8-thread True-SMP stress).

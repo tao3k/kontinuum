@@ -2,12 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Codec & FIPS 180-4 SHA-256 Seal Helpers for ADR-0132:
-;;;   Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Silicon
-;;;   Checkpoints (`runtime/emmu/durable-checkpoint-codec.ss`).
+;;; Pure Gerbil-Scheme Hexagonal Codec, FIPS 180-4 SHA-256 Sealing (`:std/crypto/digest`
+;;; & `:std/encoding/hex`), Dual-Slot A/B Recovery Arbitration & Poison-Proof
+;;; Rotation Guard for ADR-0132 (fully De-C'd in ADR-0156).
+;;;
+;;; Strictly ZERO `csrc/ffi-*` imports, ZERO custom C, ZERO OpenSSL linkage on
+;;; `kontinuum`, `continuation-frame-opaque? = #f`.
 
 (import :std/encoding/json
-        :tao3k/kontinuum/csrc/ffi-durable-streaming-checkpoint)
+        (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode))
 
 (export +dsc-cap-all+
         +dsc-format-tag+
@@ -34,6 +38,10 @@
         compute-dsc-geometry-digest
         compute-dsc-session-key-hash
         seal-durable-checkpoint-record
+        dsc-validate-structural?
+        dsc-ct-eq-u8?
+        dsc-check-rotation-pure
+        dsc-verify-and-plan-recovery-pure
         dsc-now-ms
         dsc-exact-nonneg-int?
         dsc-u64-safe
@@ -52,6 +60,17 @@
 (def +dsc-cap-all+        31)
 (def +dsc-format-tag+     "kontinuum-durable-stream-checkpoint")
 (def +dsc-default-ttl-ms+ 300000)
+(def +dsc-magic+          #x4B445343)
+(def +dsc-schema-version+ 1)
+(def +dsc-max-total-toks+ 65536)
+(def +dsc-max-chunk-toks+ 256)
+(def +dsc-u32-max+        4294967295)
+(def +dsc-u64-max+        18446744073709551615)
+
+(def +dsc-domain-tag+
+  (u8vector-append (string->utf8 "KONT_DSC_STREAM_CKPT_V1") (u8vector 0)))
+(def +dsc-geom-tag+ (string->utf8 "KONT_DSC_GEOM_V1_TAG"))
+(def +dsc-sess-tag+ (string->utf8 "KONT_DSC_SESS_V1_TAG"))
 
 (def %dsc-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -69,10 +88,26 @@
   (and (integer? x) (exact? x) (>= x 0)))
 
 (def (%u32-safe x)
-  (if (dsc-exact-nonneg-int? x) (min x 4294967295) 0))
+  (if (dsc-exact-nonneg-int? x) (min x +dsc-u32-max+) 0))
 
 (def (dsc-u64-safe x)
-  (if (dsc-exact-nonneg-int? x) (min x 18446744073709551615) 0))
+  (if (dsc-exact-nonneg-int? x) (min x +dsc-u64-max+) 0))
+
+(def (%put-le32! buf off v)
+  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
+  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+
+(def (%put-le64! buf off v)
+  (%put-le32! buf off (bitwise-and v #xFFFFFFFF))
+  (%put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+
+(def (%load-le64 u)
+  (let lp ((i 7) (acc 0))
+    (if (< i 0)
+      acc
+      (lp (- i 1) (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref u i))))))
 
 (def (%str->ascii-u8 s)
   (let* ((n (string-length s))
@@ -82,18 +117,6 @@
         (u8vector-set! v i (bitwise-and (char->integer (string-ref s i)) 255))
         (lp (+ i 1))))
     v))
-
-(def (%u8->hex v)
-  (let* ((digits "0123456789abcdef")
-         (n (u8vector-length v))
-         (out (open-output-string)))
-    (let lp ((i 0))
-      (when (< i n)
-        (let ((b (u8vector-ref v i)))
-          (write-char (string-ref digits (arithmetic-shift b -4)) out)
-          (write-char (string-ref digits (bitwise-and b 15)) out))
-        (lp (+ i 1))))
-    (get-output-string out)))
 
 (def (%hex-val ch)
   (let ((c (char->integer ch)))
@@ -114,6 +137,16 @@
             (if (and hi lo)
               (begin (u8vector-set! out i (+ (* hi 16) lo)) (lp (+ i 1)))
               #f)))))))
+
+;; Constant-time 32-byte digest comparison (no early-exit timing leak).
+(def (dsc-ct-eq-u8? a b)
+  (if (and (u8vector? a) (u8vector? b)
+           (= (u8vector-length a) 32) (= (u8vector-length b) 32))
+    (let lp ((i 0) (diff 0))
+      (if (= i 32)
+        (= diff 0)
+        (lp (+ i 1) (bitwise-ior diff (bitwise-xor (u8vector-ref a i) (u8vector-ref b i))))))
+    #f))
 
 (def (dsc-safe-filename-key sid)
   (let* ((n (string-length sid))
@@ -178,7 +211,7 @@
     ((2) 'skip-poisoned) (else 'reject-regress)))
 
 (def (durable-streaming-checkpoint-caps)
-  (c-kont-dsc-caps))
+  +dsc-cap-all+)
 
 (def (emmu-has-durable-streaming-checkpoint?)
   (= (bitwise-and (durable-streaming-checkpoint-caps) +dsc-cap-all+)
@@ -186,16 +219,63 @@
 
 (def (compute-dsc-geometry-digest n-layers n-experts hidden-dim shared-ffn
                                   expert-ffn vocab-size top-k)
-  (c-kont-dsc-geometry-digest
-    (u32vector (%u32-safe n-layers) (%u32-safe n-experts)
-               (%u32-safe hidden-dim) (%u32-safe shared-ffn)
-               (%u32-safe expert-ffn) (%u32-safe vocab-size)
-               (%u32-safe top-k))))
+  (let ((buf (make-u8vector 28 0)))
+    (%put-le32! buf 0  (%u32-safe n-layers))
+    (%put-le32! buf 4  (%u32-safe n-experts))
+    (%put-le32! buf 8  (%u32-safe hidden-dim))
+    (%put-le32! buf 12 (%u32-safe shared-ffn))
+    (%put-le32! buf 16 (%u32-safe expert-ffn))
+    (%put-le32! buf 20 (%u32-safe vocab-size))
+    (%put-le32! buf 24 (%u32-safe top-k))
+    (let ((v (%load-le64 (sha256 (u8vector-append +dsc-geom-tag+ buf)))))
+      (if (= v 0) 1 v))))
 
 (def (compute-dsc-session-key-hash sid)
   (if (and (string? sid) (> (string-length sid) 0))
-    (c-kont-dsc-session-key-hash (%str->ascii-u8 sid))
+    (let* ((sb  (%str->ascii-u8 sid))
+           (lb  (make-u8vector 4 0)))
+      (%put-le32! lb 0 (u8vector-length sb))
+      (let ((v (%load-le64 (sha256 (u8vector-append +dsc-sess-tag+ lb sb)))))
+        (if (= v 0) 1 v)))
     0))
+
+(def (dsc-validate-structural? rec)
+  (and (DurableCheckpointRecord? rec)
+       (let ((ten  (DurableCheckpointRecord-tenant-domain rec))
+             (skh  (DurableCheckpointRecord-session-key-hash rec))
+             (epg  (DurableCheckpointRecord-epoch-gen rec))
+             (tot  (DurableCheckpointRecord-total-tokens rec))
+             (cseq (DurableCheckpointRecord-committed-seq rec))
+             (ctok (DurableCheckpointRecord-chunk-tokens rec))
+             (ttl  (DurableCheckpointRecord-ttl-ms rec))
+             (gd   (DurableCheckpointRecord-geometry-digest rec)))
+         (and (dsc-exact-nonneg-int? ten) (> ten 0) (<= ten +dsc-u32-max+)
+              (dsc-exact-nonneg-int? skh) (> skh 0) (<= skh +dsc-u64-max+)
+              (dsc-exact-nonneg-int? epg) (> epg 0) (<= epg +dsc-u64-max+)
+              (dsc-exact-nonneg-int? tot) (> tot 0) (<= tot +dsc-max-total-toks+)
+              (dsc-exact-nonneg-int? cseq) (<= cseq tot)
+              (dsc-exact-nonneg-int? ctok) (> ctok 0) (<= ctok +dsc-max-chunk-toks+)
+              (dsc-exact-nonneg-int? ttl) (> ttl 0) (<= ttl +dsc-u64-max+)
+              (dsc-exact-nonneg-int? gd) (> gd 0) (<= gd +dsc-u64-max+)))))
+
+(def (%dsc-compute-seal-u8 (rec : DurableCheckpointRecord))
+  (let* ((canon (make-u8vector 88 0))
+         (flags (bitwise-ior (if (DurableCheckpointRecord-quarantine-latched? rec) 1 0)
+                             (if (DurableCheckpointRecord-audit-exact? rec) 2 0))))
+    (%put-le32! canon 0  +dsc-magic+)
+    (%put-le32! canon 4  +dsc-schema-version+)
+    (%put-le32! canon 8  (%u32-safe (DurableCheckpointRecord-tenant-domain rec)))
+    (%put-le32! canon 12 flags)
+    (%put-le64! canon 16 (dsc-u64-safe (DurableCheckpointRecord-session-key-hash rec)))
+    (%put-le64! canon 24 (dsc-u64-safe (DurableCheckpointRecord-epoch-gen rec)))
+    (%put-le64! canon 32 (dsc-u64-safe (DurableCheckpointRecord-total-tokens rec)))
+    (%put-le64! canon 40 (dsc-u64-safe (DurableCheckpointRecord-committed-seq rec)))
+    (%put-le64! canon 48 (dsc-u64-safe (DurableCheckpointRecord-chunk-tokens rec)))
+    (%put-le64! canon 56 (dsc-u64-safe (DurableCheckpointRecord-slot-bytes rec)))
+    (%put-le64! canon 64 (dsc-u64-safe (DurableCheckpointRecord-created-ms rec)))
+    (%put-le64! canon 72 (dsc-u64-safe (DurableCheckpointRecord-ttl-ms rec)))
+    (%put-le64! canon 80 (dsc-u64-safe (DurableCheckpointRecord-geometry-digest rec)))
+    (sha256 (u8vector-append +dsc-domain-tag+ canon))))
 
 (def (dsc-record->params-u64 (rec : DurableCheckpointRecord))
   (u64vector
@@ -213,11 +293,132 @@
     (dsc-u64-safe (DurableCheckpointRecord-geometry-digest rec))))
 
 (def (seal-durable-checkpoint-record (rec : DurableCheckpointRecord))
-  (let ((params (dsc-record->params-u64 rec))
-        (seal   (make-u8vector 32 0)))
-    (if (= (c-kont-dsc-seal-record params seal) 0)
-      (values #t (%u8->hex seal))
-      (values #f ""))))
+  (if (not (dsc-validate-structural? rec))
+    (values #f "")
+    (values #t (hex-encode (%dsc-compute-seal-u8 rec)))))
+
+(def (%dsc-validate-cursor committed-seq resume-cursor total-tokens chunk-tokens)
+  (cond
+   ((or (= total-tokens 0) (> total-tokens +dsc-max-total-toks+)
+        (= chunk-tokens 0) (> chunk-tokens +dsc-max-chunk-toks+)
+        (> committed-seq total-tokens))
+    (values 'invalid committed-seq committed-seq 0))
+   ((< resume-cursor committed-seq)
+    (values 'replay committed-seq committed-seq 0))
+   ((> resume-cursor committed-seq)
+    (values 'ahead committed-seq committed-seq 0))
+   ((= committed-seq total-tokens)
+    (values 'done total-tokens total-tokens 0))
+   (else
+    (let* ((rem  (- total-tokens committed-seq))
+           (step (min rem chunk-tokens)))
+      (values 'ok committed-seq (+ committed-seq step) step)))))
+
+(def (%dsc-evaluate-slot present? parse-ok? rec seal-u8 req-tenant exp-skh exp-geom now-ms)
+  (cond
+   ((not present?) 'absent)
+   ((or (not parse-ok?) (not (DurableCheckpointRecord? rec)) (not (u8vector? seal-u8)))
+    'corrupt)
+   ((not (dsc-ct-eq-u8? (%dsc-compute-seal-u8 rec) seal-u8)) 'tampered)
+   ((not (dsc-validate-structural? rec)) 'invalid-schema)
+   ((or (= exp-skh 0) (not (= (DurableCheckpointRecord-session-key-hash rec) exp-skh)))
+    'tampered)
+   ((or (= req-tenant 0) (not (= (DurableCheckpointRecord-tenant-domain rec) req-tenant)))
+    'tenant-mismatch)
+   ((or (= exp-geom 0) (not (= (DurableCheckpointRecord-geometry-digest rec) exp-geom)))
+    'geometry-mismatch)
+   ((or (< now-ms (DurableCheckpointRecord-created-ms rec))
+        (> (- now-ms (DurableCheckpointRecord-created-ms rec))
+           (DurableCheckpointRecord-ttl-ms rec)))
+    'expired)
+   (else 'valid)))
+
+;; Pure Gerbil-Scheme poison-proof Dual-Slot A/B rotation guard.
+;; Returns (values allow-write? rotate-to-prev? rotation-action-sym http-status).
+(def (dsc-check-rotation-pure primary-present? primary-parse-ok? old-rec old-seal-u8 new-rec)
+  (cond
+   ((not (dsc-validate-structural? new-rec))
+    (values #f #f 'reject-regress 409))
+   ((not primary-present?)
+    (values #t #f 'skip-absent 200))
+   ((or (not primary-parse-ok?)
+        (not (DurableCheckpointRecord? old-rec))
+        (not (u8vector? old-seal-u8))
+        (not (dsc-ct-eq-u8? (%dsc-compute-seal-u8 old-rec) old-seal-u8))
+        (not (dsc-validate-structural? old-rec)))
+    (values #t #f 'skip-poisoned 200))
+   ((or (not (= (DurableCheckpointRecord-tenant-domain old-rec)
+                (DurableCheckpointRecord-tenant-domain new-rec)))
+        (not (= (DurableCheckpointRecord-session-key-hash old-rec)
+                (DurableCheckpointRecord-session-key-hash new-rec)))
+        (not (= (DurableCheckpointRecord-geometry-digest old-rec)
+                (DurableCheckpointRecord-geometry-digest new-rec)))
+        (<= (DurableCheckpointRecord-epoch-gen new-rec)
+            (DurableCheckpointRecord-epoch-gen old-rec))
+        (< (DurableCheckpointRecord-committed-seq new-rec)
+           (DurableCheckpointRecord-committed-seq old-rec))
+        (and (DurableCheckpointRecord-quarantine-latched? old-rec)
+             (not (DurableCheckpointRecord-quarantine-latched? new-rec))))
+    (values #f #f 'reject-regress 409))
+   (else
+    (values #t #t 'promote 200))))
+
+;; Pure Gerbil-Scheme Dual-Slot A/B cryptographic arbitration & recovery planner.
+(def (dsc-verify-and-plan-recovery-pure
+       a-present? a-parse-ok? a-rec a-seal-u8
+       b-present? b-parse-ok? b-rec b-seal-u8
+       req-tenant exp-skh exp-geom now-ms client-cursor live-fw?)
+  (let ((ten (if (and (dsc-exact-nonneg-int? req-tenant) (<= req-tenant +dsc-u32-max+))
+               req-tenant 0)))
+    (if (= ten 0)
+      `((admitted? . #f) (http-status . 403) (recovery-status . tenant-denied)
+        (origin . none) (slot-a-status . absent) (slot-b-status . absent))
+      (let* ((sa (%dsc-evaluate-slot a-present? a-parse-ok? a-rec a-seal-u8 ten exp-skh exp-geom now-ms))
+             (sb (%dsc-evaluate-slot b-present? b-parse-ok? b-rec b-seal-u8 ten exp-skh exp-geom now-ms))
+             (a-ok? (eq? sa 'valid))
+             (b-ok? (eq? sb 'valid)))
+        (cond
+         ((and (not a-ok?) (not b-ok?))
+          (let-values (((hcode rstat)
+                        (cond
+                         ((or (eq? sa 'tenant-mismatch) (eq? sb 'tenant-mismatch))
+                          (values 403 'tenant-denied))
+                         ((or (eq? sa 'expired) (eq? sb 'expired))
+                          (values 410 'expired))
+                         ((or (eq? sa 'geometry-mismatch) (eq? sb 'geometry-mismatch))
+                          (values 409 'geometry-mismatch))
+                         (else (values 409 'both-rejected)))))
+            `((admitted? . #f) (http-status . ,hcode) (recovery-status . ,rstat)
+              (origin . none) (slot-a-status . ,sa) (slot-b-status . ,sb))))
+         (else
+          (let* ((pick-b? (or (not a-ok?)
+                              (and b-ok? (> (DurableCheckpointRecord-epoch-gen b-rec)
+                                            (DurableCheckpointRecord-epoch-gen a-rec)))))
+                 (winner  (if pick-b? b-rec a-rec))
+                 (origin  (if pick-b? 'previous 'primary))
+                 (fb?     pick-b?)
+                 (heal?   pick-b?)
+                 (eff-q?  (or (DurableCheckpointRecord-quarantine-latched? winner) (if live-fw? #t #f)))
+                 (eff-a?  (or (DurableCheckpointRecord-audit-exact? winner) eff-q?))
+                 (cseq    (DurableCheckpointRecord-committed-seq winner))
+                 (tot     (DurableCheckpointRecord-total-tokens winner))
+                 (ctok    (DurableCheckpointRecord-chunk-tokens winner))
+                 (epg     (DurableCheckpointRecord-epoch-gen winner))
+                 (cur-u64 (if (dsc-exact-nonneg-int? client-cursor) client-cursor (+ +dsc-u32-max+ 1))))
+            (let-values (((cst emit-s emit-e _ec)
+                          (%dsc-validate-cursor cseq (min cur-u64 +dsc-u32-max+) tot ctok)))
+              (if (or (not (or (eq? cst 'ok) (eq? cst 'done)))
+                      (> cur-u64 +dsc-u32-max+))
+                `((admitted? . #f) (http-status . 409) (recovery-status . cursor-conflict)
+                  (origin . ,origin) (slot-a-status . ,sa) (slot-b-status . ,sb))
+                (let ((done? (or (eq? cst 'done) (>= emit-e tot)))
+                      (nxt-ep (if (< epg +dsc-u64-max+) (+ epg 1) +dsc-u64-max+)))
+                  `((admitted? . #t) (http-status . 200) (recovery-status . ok)
+                    (origin . ,origin) (slot-a-status . ,sa) (slot-b-status . ,sb)
+                    (fallback-used? . ,fb?) (self-heal-primary? . ,heal?)
+                    (effective-quarantine? . ,eff-q?) (effective-audit-exact? . ,eff-a?)
+                    (is-done? . ,done?) (recovered-epoch-gen . ,epg) (next-epoch-gen . ,nxt-ep)
+                    (emit-start . ,emit-s) (emit-end . ,emit-e))))))))))))
 
 (def (dsc-record->json-string (rec : DurableCheckpointRecord) geom-alist escape-alist)
   (json->string
@@ -290,7 +491,7 @@
                  (dr (hash-get doc "delta_ready")))
             (if (and (equal? fmt +dsc-format-tag+)
                      (string? sid) (> (string-length sid) 0)
-                     (dsc-exact-nonneg-int? ten) (<= ten 4294967295)
+                     (dsc-exact-nonneg-int? ten) (<= ten +dsc-u32-max+)
                      skh epg tot cseq ctok sby cms tms gd
                      (boolean? ql) (boolean? ae) su8
                      (dsc-exact-nonneg-int? nl) (dsc-exact-nonneg-int? ne)

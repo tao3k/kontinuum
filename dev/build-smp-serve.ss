@@ -107,7 +107,6 @@
     "csrc/ffi-escape-residency-wave"
     "csrc/ffi-resumable-silicon-bank"
     "csrc/ffi-streaming-silicon-fabric"
-    "csrc/ffi-durable-streaming-checkpoint"
     "csrc/ffi-graceful-drain-checkpoint"
     "csrc/ffi-observability-quota-drain"
     "csrc/ffi-audit-chain-policy-reload"

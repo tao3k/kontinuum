@@ -43,7 +43,13 @@
                       "csrc/backends/metal/metal_vpt_moe_hybrid_cb.h"
                       "csrc/backends/metal/metal_vpt_moe_oopp_cb.h"
                       "csrc/backends/metal/metal_vpt_moe_unified_layer.h"
-                      "csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h"))
+                      "csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h"
+                      "csrc/core/substrate_distributed_protocol_bridge.c"
+                      "csrc/core/substrate_distributed_handoff_mesh.c"
+                      "csrc/core/substrate_cluster_quorum_failover.c"
+                      "csrc/core/substrate_federated_quorum_reconciler.c"
+                      "csrc/core/substrate_topology_governor.c"
+                      "csrc/core/substrate_durable_streaming_checkpoint.c"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_mtl_graph.h"

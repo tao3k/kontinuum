@@ -54,10 +54,51 @@
 (def +oqd-default-max-tokens+ 16384)
 
 (def (observability-quota-drain-caps)
-  (c-kont-oqd-caps))
+  +oqd-caps-all+)
 
 (def (emmu-has-observability-quota-drain?)
   (= (observability-quota-drain-caps) +oqd-caps-all+))
+
+(def (%oqd-add-exceeds? cur req max-val)
+  (or (> req max-val) (> cur (- max-val req))))
+
+(def (%oqd-evaluate-probes-pure alive? sig-code drain-code lock-held? bank-ok?)
+  (cond
+   ((not alive?) (values #f 503 #f 503 'not-ready-degraded #f))
+   ((not (= sig-code 0))
+    (values #t 200 #f 503 'not-ready-signal (= drain-code 0)))
+   ((not (= drain-code 0))
+    (values #t 200 #f 503 'not-ready-draining #f))
+   ((not lock-held?)
+    (values #t 200 #f 503 'not-ready-unlocked #f))
+   ((not bank-ok?)
+    (values #t 200 #f 503 'not-ready-degraded #f))
+   (else
+    (values #t 200 #t 200 'ready #f))))
+
+(def (%oqd-admit-quota-pure ten drain-code sig-code lock-held?
+                            cur-s rs max-s cur-b rb max-b cur-t rt max-t)
+  (cond
+   ((= ten 0)
+    (values #f 'reject-tenant 403 0 cur-s cur-b cur-t))
+   ((or (= max-s 0) (= max-b 0) (= max-t 0) (= rs 0))
+    (values #f 'reject-invalid 400 0 cur-s cur-b cur-t))
+   ((or (not (= sig-code 0)) (not (= drain-code 0)) (not lock-held?))
+    (values #f 'reject-draining 503 5 cur-s cur-b cur-t))
+   ((%oqd-add-exceeds? cur-s rs max-s)
+    (values #f 'reject-sessions 429 2 cur-s cur-b cur-t))
+   ((%oqd-add-exceeds? cur-b rb max-b)
+    (values #f 'reject-bytes 429 3 cur-s cur-b cur-t))
+   ((%oqd-add-exceeds? cur-t rt max-t)
+    (values #f 'reject-tokens 429 1 cur-s cur-b cur-t))
+   (else
+    (values #t 'admit 200 0 (+ cur-s rs) (+ cur-b rb) (+ cur-t rt)))))
+
+(def (%oqd-release-quota-pure cur-s rs cur-b rb cur-t rt)
+  (let* ((cs? (> rs cur-s)) (ns (if cs? 0 (- cur-s rs)))
+         (cb? (> rb cur-b)) (nb (if cb? 0 (- cur-b rb)))
+         (ct? (> rt cur-t)) (nt (if ct? 0 (- cur-t rt))))
+    (values (or cs? cb? ct?) ns nb nt)))
 
 (def (%read-u32-le (buf : :u8vector) (off : :fixnum))
   (bitwise-ior
@@ -227,44 +268,32 @@
          (drain-code (if has-coord? (%drain-sym->code drain-sym) 3))
          (lock-held? (and has-coord? (GracefulDrainCoordinator-lock-held? coord)))
          (btel (if (DualSiliconBank? bank) (dual-silicon-bank-telemetry bank) #f))
-         (bank-ok? (if btel (if (cdr (assq 'conservation-ok? btel)) #t #f) #t))
-         (out-buf (make-u8vector 16 0))
-         (ready-flag (c-kont-oqd-evaluate-probes
-                       1
-                       sig-code
-                       drain-code
-                       (if lock-held? 1 0)
-                       (if bank-ok? 1 0)
-                       out-buf))
-         (liveness-http  (%read-u32-le out-buf 0))
-         (readiness-http (%read-u32-le out-buf 4))
-         (probe-stat     (%probe-code->sym (%read-u32-le out-buf 8)))
-         (should-drain?  (not (= (%read-u32-le out-buf 12) 0)))
-         (ready?         (not (= ready-flag 0)))
-         (live?          (= liveness-http 200)))
-    (%with-oqd-lock ctrl
-      (lambda ()
-        (cond
-         ((eq? probe-kind 'healthz)
-          (set! (ObservabilityQuotaController-healthz-probes-total ctrl)
-                (+ (ObservabilityQuotaController-healthz-probes-total ctrl) 1)))
-         (else
-          (if ready?
-            (set! (ObservabilityQuotaController-readyz-ok-total ctrl)
-                  (+ (ObservabilityQuotaController-readyz-ok-total ctrl) 1))
-            (set! (ObservabilityQuotaController-readyz-unavailable-total ctrl)
-                  (+ (ObservabilityQuotaController-readyz-unavailable-total ctrl) 1)))))))
-    `((liveness-ok? . ,live?)
-      (liveness-http . ,liveness-http)
-      (readiness-ok? . ,ready?)
-      (readiness-http . ,readiness-http)
-      (probe-status . ,probe-stat)
-      (should-trigger-auto-drain? . ,should-drain?)
-      (signal-state . ,(%signal-code->sym sig-code))
-      (signal-count . ,sig-cnt)
-      (drain-state . ,drain-sym)
-      (lock-held? . ,lock-held?)
-      (bank-conservation-ok? . ,bank-ok?))))
+         (bank-ok? (if btel (if (cdr (assq 'conservation-ok? btel)) #t #f) #t)))
+    (let-values (((live? liveness-http ready? readiness-http probe-stat should-drain?)
+                  (%oqd-evaluate-probes-pure #t sig-code drain-code lock-held? bank-ok?)))
+      (%with-oqd-lock ctrl
+        (lambda ()
+          (cond
+           ((eq? probe-kind 'healthz)
+            (set! (ObservabilityQuotaController-healthz-probes-total ctrl)
+                  (+ (ObservabilityQuotaController-healthz-probes-total ctrl) 1)))
+           (else
+            (if ready?
+              (set! (ObservabilityQuotaController-readyz-ok-total ctrl)
+                    (+ (ObservabilityQuotaController-readyz-ok-total ctrl) 1))
+              (set! (ObservabilityQuotaController-readyz-unavailable-total ctrl)
+                    (+ (ObservabilityQuotaController-readyz-unavailable-total ctrl) 1)))))))
+      `((liveness-ok? . ,live?)
+        (liveness-http . ,liveness-http)
+        (readiness-ok? . ,ready?)
+        (readiness-http . ,readiness-http)
+        (probe-status . ,probe-stat)
+        (should-trigger-auto-drain? . ,should-drain?)
+        (signal-state . ,(%signal-code->sym sig-code))
+        (signal-count . ,sig-cnt)
+        (drain-state . ,drain-sym)
+        (lock-held? . ,lock-held?)
+        (bank-conservation-ok? . ,bank-ok?)))))
 
 (def (admit-tenant-silicon-quota! (ctrl : ObservabilityQuotaController)
                                   coord
@@ -289,59 +318,49 @@
                (usage (if (> ten-u32 0) (%get-or-init-tenant-usage! ctrl ten-u32) #f))
                (cur-s (if usage (TenantQuotaUsage-active-sessions usage) 0))
                (cur-b (if usage (TenantQuotaUsage-used-bytes usage) 0))
-               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0))
-               (out-buf (make-u8vector 40 0))
-               (admitted-u32 (c-kont-oqd-admit-tenant-quota
-                               ten-u32 drain-code sig-code lock-u32
-                               cur-s rs max-s
-                               cur-b rb max-b
-                               cur-t rt max-t
-                               out-buf))
-               (stat-sym (%quota-code->sym (%read-u32-le out-buf 0)))
-               (http-st  (%read-u32-le out-buf 4))
-               (retry-s  (%read-u32-le out-buf 8))
-               (admitted? (not (= admitted-u32 0)))
-               (next-s   (%read-u64-le out-buf 16))
-               (next-b   (%read-u64-le out-buf 24))
-               (next-t   (%read-u64-le out-buf 32)))
-          (cond
-           (admitted?
-            (set! (TenantQuotaUsage-active-sessions usage) next-s)
-            (set! (TenantQuotaUsage-used-bytes usage) next-b)
-            (set! (TenantQuotaUsage-used-tokens usage) next-t)
-            (set! (TenantQuotaUsage-admits-total usage)
-                  (+ (TenantQuotaUsage-admits-total usage) 1))
-            (set! (ObservabilityQuotaController-quota-admits-total ctrl)
-                  (+ (ObservabilityQuotaController-quota-admits-total ctrl) 1)))
-           ((= http-st 429)
-            (when usage
-              (set! (TenantQuotaUsage-rejects-quota-total usage)
-                    (+ (TenantQuotaUsage-rejects-quota-total usage) 1)))
-            (set! (ObservabilityQuotaController-quota-reject-quota-total ctrl)
-                  (+ (ObservabilityQuotaController-quota-reject-quota-total ctrl) 1)))
-           ((= http-st 503)
-            (when usage
-              (set! (TenantQuotaUsage-rejects-drain-total usage)
-                    (+ (TenantQuotaUsage-rejects-drain-total usage) 1)))
-            (set! (ObservabilityQuotaController-quota-reject-drain-total ctrl)
-                  (+ (ObservabilityQuotaController-quota-reject-drain-total ctrl) 1)))
-           ((= http-st 403)
-            (set! (ObservabilityQuotaController-quota-reject-tenant-total ctrl)
-                  (+ (ObservabilityQuotaController-quota-reject-tenant-total ctrl) 1))))
-          (values
-            admitted?
-            http-st
-            `((admitted? . ,admitted?)
-              (status . ,stat-sym)
-              (http-status . ,http-st)
-              (retry-after-secs . ,retry-s)
-              (tenant-domain . ,ten-u32)
-              (active-sessions . ,next-s)
-              (used-bytes . ,next-b)
-              (used-tokens . ,next-t)
-              (max-sessions . ,max-s)
-              (max-bytes . ,max-b)
-              (max-tokens . ,max-t))))))))
+               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0)))
+          (let-values (((admitted? stat-sym http-st retry-s next-s next-b next-t)
+                        (%oqd-admit-quota-pure
+                          ten-u32 drain-code sig-code (not (= lock-u32 0))
+                          cur-s rs max-s cur-b rb max-b cur-t rt max-t)))
+            (cond
+             (admitted?
+              (set! (TenantQuotaUsage-active-sessions usage) next-s)
+              (set! (TenantQuotaUsage-used-bytes usage) next-b)
+              (set! (TenantQuotaUsage-used-tokens usage) next-t)
+              (set! (TenantQuotaUsage-admits-total usage)
+                    (+ (TenantQuotaUsage-admits-total usage) 1))
+              (set! (ObservabilityQuotaController-quota-admits-total ctrl)
+                    (+ (ObservabilityQuotaController-quota-admits-total ctrl) 1)))
+             ((= http-st 429)
+              (when usage
+                (set! (TenantQuotaUsage-rejects-quota-total usage)
+                      (+ (TenantQuotaUsage-rejects-quota-total usage) 1)))
+              (set! (ObservabilityQuotaController-quota-reject-quota-total ctrl)
+                    (+ (ObservabilityQuotaController-quota-reject-quota-total ctrl) 1)))
+             ((= http-st 503)
+              (when usage
+                (set! (TenantQuotaUsage-rejects-drain-total usage)
+                      (+ (TenantQuotaUsage-rejects-drain-total usage) 1)))
+              (set! (ObservabilityQuotaController-quota-reject-drain-total ctrl)
+                    (+ (ObservabilityQuotaController-quota-reject-drain-total ctrl) 1)))
+             ((= http-st 403)
+              (set! (ObservabilityQuotaController-quota-reject-tenant-total ctrl)
+                    (+ (ObservabilityQuotaController-quota-reject-tenant-total ctrl) 1))))
+            (values
+              admitted?
+              http-st
+              `((admitted? . ,admitted?)
+                (status . ,stat-sym)
+                (http-status . ,http-st)
+                (retry-after-secs . ,retry-s)
+                (tenant-domain . ,ten-u32)
+                (active-sessions . ,next-s)
+                (used-bytes . ,next-b)
+                (used-tokens . ,next-t)
+                (max-sessions . ,max-s)
+                (max-bytes . ,max-b)
+                (max-tokens . ,max-t)))))))))
 
 (def (release-tenant-silicon-quota! (ctrl : ObservabilityQuotaController)
                                     tenant
@@ -356,25 +375,22 @@
         (let* ((usage (hash-get (ObservabilityQuotaController-tenants ctrl) tenant))
                (cur-s (if usage (TenantQuotaUsage-active-sessions usage) 0))
                (cur-b (if usage (TenantQuotaUsage-used-bytes usage) 0))
-               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0))
-               (out-buf (make-u8vector 24 0))
-               (clamped-u32 (c-kont-oqd-release-tenant-quota cur-s rs cur-b rb cur-t rt out-buf))
-               (next-s (%read-u64-le out-buf 0))
-               (next-b (%read-u64-le out-buf 8))
-               (next-t (%read-u64-le out-buf 16)))
-          (when usage
-            (set! (TenantQuotaUsage-active-sessions usage) next-s)
-            (set! (TenantQuotaUsage-used-bytes usage) next-b)
-            (set! (TenantQuotaUsage-used-tokens usage) next-t)
-            (set! (TenantQuotaUsage-releases-total usage)
-                  (+ (TenantQuotaUsage-releases-total usage) 1)))
-          (set! (ObservabilityQuotaController-quota-releases-total ctrl)
-                (+ (ObservabilityQuotaController-quota-releases-total ctrl) 1))
-          `((tenant-domain . ,tenant)
-            (active-sessions . ,next-s)
-            (used-bytes . ,next-b)
-            (used-tokens . ,next-t)
-            (underflow-clamped? . ,(not (= clamped-u32 0)))))))))
+               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0)))
+          (let-values (((clamped? next-s next-b next-t)
+                        (%oqd-release-quota-pure cur-s rs cur-b rb cur-t rt)))
+            (when usage
+              (set! (TenantQuotaUsage-active-sessions usage) next-s)
+              (set! (TenantQuotaUsage-used-bytes usage) next-b)
+              (set! (TenantQuotaUsage-used-tokens usage) next-t)
+              (set! (TenantQuotaUsage-releases-total usage)
+                    (+ (TenantQuotaUsage-releases-total usage) 1)))
+            (set! (ObservabilityQuotaController-quota-releases-total ctrl)
+                  (+ (ObservabilityQuotaController-quota-releases-total ctrl) 1))
+            `((tenant-domain . ,tenant)
+              (active-sessions . ,next-s)
+              (used-bytes . ,next-b)
+              (used-tokens . ,next-t)
+              (underflow-clamped? . ,clamped?))))))))
 
 (def (trigger-signal-auto-drain! (ctrl : ObservabilityQuotaController)
                                  coord

@@ -24,6 +24,7 @@
         "emmu-federated-reconciler-serving"
         "emmu-topology-governor-serving"
         "emmu-federated-bloom-serving"
+        "emmu-certified-continuation-orchestrator"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

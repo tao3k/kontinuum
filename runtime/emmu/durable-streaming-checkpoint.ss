@@ -2,15 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0132:
+;;; Pure Gerbil-Scheme Hexagonal Runtime Feature for ADR-0132 (De-C'd in ADR-0156):
 ;;;   Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Silicon
 ;;;   Checkpoints (`Runtime.emmu +durable-streaming-checkpoint`).
 ;;;
-;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
-;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
+;;; Strictly ZERO `csrc/ffi-durable-streaming-checkpoint` imports, ZERO sibling
+;;; static imports outside `runtime/emmu/*`, ZERO server imports, ZERO hardcoded
+;;; model names, ZERO env-var reads, ZERO OpenSSL linkage on `kontinuum`.
 
-(import :tao3k/kontinuum/csrc/ffi-durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
+(import :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric)
 
@@ -87,42 +87,37 @@
                  (mpath (durable-checkpoint-primary-path store (DurableCheckpointRecord-session-id rec)))
                  (ppath (durable-checkpoint-prev-path store (DurableCheckpointRecord-session-id rec)))
                  (raw-old (dsc-read-file-string mpath))
-                 (pres (if raw-old 1 0)))
-            (let-values (((pok? old-p old-s _or _og _oe)
+                 (pres?   (and raw-old #t)))
+            (let-values (((pok? _old-p old-s old-rec _og _oe)
                           (if raw-old
                             (dsc-parse-checkpoint-json raw-old)
-                            (values #f (make-u64vector 12 0) (make-u8vector 32 0) #f #f #f))))
-              (let ((out32 (make-u32vector 4 0))
-                    (new-p (dsc-record->params-u64 sealed-rec)))
-                (c-kont-dsc-check-rotation old-p old-s new-p pres (if pok? 1 0) out32)
-                (let ((allow?  (= (u32vector-ref out32 0) 1))
-                      (rotate? (= (u32vector-ref out32 1) 1))
-                      (r-act   (dsc-decode-rotation-action (u32vector-ref out32 2)))
-                      (hcode   (u32vector-ref out32 3)))
-                  (if (not allow?)
-                    (values #f hcode `((error . "checkpoint-regression-rejected")
-                                       (rotation-action . ,r-act)))
-                    (begin
-                      (when rotate?
-                        (dsc-write-atomic-string! ppath raw-old)
-                        (DurableCheckpointStore-rotations-promoted-set!
-                          store (+ (DurableCheckpointStore-rotations-promoted store) 1)))
-                      (when (eq? r-act 'skip-poisoned)
-                        (DurableCheckpointStore-rotations-blocked-poison-set!
-                          store (+ (DurableCheckpointStore-rotations-blocked-poison store) 1)))
-                      (let ((payload (dsc-record->json-string sealed-rec geom-alist escape-alist)))
-                        (dsc-write-atomic-string! mpath payload)
-                        (DurableCheckpointStore-seals-written-set!
-                          store (+ (DurableCheckpointStore-seals-written store) 1))
-                        (values #t 200
-                                `((session-id . ,(DurableCheckpointRecord-session-id sealed-rec))
-                                  (epoch-gen . ,(DurableCheckpointRecord-epoch-gen sealed-rec))
-                                  (committed-seq . ,(DurableCheckpointRecord-committed-seq sealed-rec))
-                                  (seal-sha256 . ,seal-hex)
-                                  (rotated-to-prev? . ,rotate?)
-                                  (rotation-action . ,r-act)
-                                  (primary-path . ,mpath)
-                                  (prev-path . ,ppath)))))))))))))))
+                            (values #f #f #f #f #f #f))))
+              (let-values (((allow? rotate? r-act hcode)
+                            (dsc-check-rotation-pure pres? pok? old-rec old-s sealed-rec)))
+                (if (not allow?)
+                  (values #f hcode `((error . "checkpoint-regression-rejected")
+                                     (rotation-action . ,r-act)))
+                  (begin
+                    (when rotate?
+                      (dsc-write-atomic-string! ppath raw-old)
+                      (DurableCheckpointStore-rotations-promoted-set!
+                        store (+ (DurableCheckpointStore-rotations-promoted store) 1)))
+                    (when (eq? r-act 'skip-poisoned)
+                      (DurableCheckpointStore-rotations-blocked-poison-set!
+                        store (+ (DurableCheckpointStore-rotations-blocked-poison store) 1)))
+                    (let ((payload (dsc-record->json-string sealed-rec geom-alist escape-alist)))
+                      (dsc-write-atomic-string! mpath payload)
+                      (DurableCheckpointStore-seals-written-set!
+                        store (+ (DurableCheckpointStore-seals-written store) 1))
+                      (values #t 200
+                              `((session-id . ,(DurableCheckpointRecord-session-id sealed-rec))
+                                (epoch-gen . ,(DurableCheckpointRecord-epoch-gen sealed-rec))
+                                (committed-seq . ,(DurableCheckpointRecord-committed-seq sealed-rec))
+                                (seal-sha256 . ,seal-hex)
+                                (rotated-to-prev? . ,rotate?)
+                                (rotation-action . ,r-act)
+                                (primary-path . ,mpath)
+                                (prev-path . ,ppath))))))))))))))
 
 ;; Dual-Slot A/B cryptographic recovery + primary self-heal + cursor validation.
 (def (recover-durable-checkpoint! (store : DurableCheckpointStore)
@@ -138,97 +133,88 @@
              (raw-b (dsc-read-file-string ppath))
              (skh   (compute-dsc-session-key-hash sid))
              (now   (or now-override (dsc-now-ms))))
-        (let-values (((pa-ok? a-p a-s a-rec a-geom a-esc)
+        (let-values (((pa-ok? _a-p a-s a-rec a-geom a-esc)
                       (if raw-a (dsc-parse-checkpoint-json raw-a)
-                          (values #f (make-u64vector 12 0) (make-u8vector 32 0) #f #f #f)))
-                     ((pb-ok? b-p b-s b-rec b-geom b-esc)
+                          (values #f #f #f #f #f #f)))
+                     ((pb-ok? _b-p b-s b-rec b-geom b-esc)
                       (if raw-b (dsc-parse-checkpoint-json raw-b)
-                          (values #f (make-u64vector 12 0) (make-u8vector 32 0) #f #f #f))))
-          (let* ((sa-fl (+ (if raw-a 1 0) (if pa-ok? 2 0)))
-                 (sb-fl (+ (if raw-b 1 0) (if pb-ok? 2 0)))
-                 (req64 (u64vector
-                          (if (and (dsc-exact-nonneg-int? req-tenant) (<= req-tenant 4294967295))
-                            req-tenant 0)
-                          (dsc-u64-safe skh)
-                          (dsc-u64-safe expected-geom-digest)
-                          (dsc-u64-safe now)
-                          (dsc-u64-safe client-cursor)
-                          (if live-fw? 1 0) sa-fl sb-fl))
-                 (out64 (make-u64vector 16 0)))
-            (c-kont-dsc-verify-and-plan a-p a-s b-p b-s req64 out64)
-            (let* ((admit?  (= (u64vector-ref out64 0) 1))
-                   (hcode   (u64vector-ref out64 1))
-                   (rstat   (dsc-decode-recovery-status (u64vector-ref out64 2)))
-                   (origin  (dsc-decode-origin (u64vector-ref out64 3)))
-                   (sa-st   (dsc-decode-slot-status (u64vector-ref out64 4)))
-                   (sb-st   (dsc-decode-slot-status (u64vector-ref out64 5)))
-                   (fb?     (= (u64vector-ref out64 6) 1))
-                   (heal?   (= (u64vector-ref out64 7) 1))
-                   (eff-q?  (= (u64vector-ref out64 8) 1))
-                   (eff-a?  (= (u64vector-ref out64 9) 1))
-                   (done?   (= (u64vector-ref out64 11) 1))
-                   (rec-ep  (u64vector-ref out64 12))
-                   (nxt-ep  (u64vector-ref out64 13))
-                   (emit-s  (u64vector-ref out64 14))
-                   (emit-e  (u64vector-ref out64 15))
-                   (winner-rec  (if (eq? origin 'previous) b-rec a-rec))
-                   (winner-geom (if (eq? origin 'previous) b-geom a-geom))
-                   (winner-esc  (if (eq? origin 'previous) b-esc a-esc))
-                   (healed-ok?  #f))
-              (if (not admit?)
-                (begin
-                  (cond
-                   ((eq? rstat 'tenant-denied)
-                    (DurableCheckpointStore-tenant-rejections-set!
-                      store (+ (DurableCheckpointStore-tenant-rejections store) 1)))
-                   ((eq? rstat 'expired)
-                    (DurableCheckpointStore-expiry-rejections-set!
-                      store (+ (DurableCheckpointStore-expiry-rejections store) 1)))
-                   ((eq? rstat 'geometry-mismatch)
-                    (DurableCheckpointStore-geometry-rejections-set!
-                      store (+ (DurableCheckpointStore-geometry-rejections store) 1)))
-                   ((eq? rstat 'cursor-conflict)
-                    (DurableCheckpointStore-cursor-rejections-set!
-                      store (+ (DurableCheckpointStore-cursor-rejections store) 1)))
-                   (else
-                    (DurableCheckpointStore-tamper-rejections-set!
-                      store (+ (DurableCheckpointStore-tamper-rejections store) 1))))
-                  (values #f hcode
-                          `((error . ,(symbol->string rstat))
-                            (recovery-status . ,rstat)
-                            (slot-a-status . ,sa-st)
-                            (slot-b-status . ,sb-st))))
-                (begin
-                  (if fb?
-                    (DurableCheckpointStore-recoveries-fallback-set!
-                      store (+ (DurableCheckpointStore-recoveries-fallback store) 1))
-                    (DurableCheckpointStore-recoveries-primary-set!
-                      store (+ (DurableCheckpointStore-recoveries-primary store) 1)))
-                  (when (and heal? raw-b)
-                    (dsc-write-atomic-string! mpath raw-b)
-                    (set! healed-ok? #t)
-                    (DurableCheckpointStore-primary-self-heals-set!
-                      store (+ (DurableCheckpointStore-primary-self-heals store) 1)))
-                  (when eff-q?
-                    (DurableCheckpointStore-quarantine-latches-preserved-set!
-                      store (+ (DurableCheckpointStore-quarantine-latches-preserved store) 1)))
-                  (values #t 200
-                          `((record . ,winner-rec)
-                            (geom-alist . ,winner-geom)
-                            (escape-alist . ,winner-esc)
-                            (origin . ,origin)
-                            (slot-a-status . ,sa-st)
-                            (slot-b-status . ,sb-st)
-                            (fallback-used? . ,fb?)
-                            (self-healed-primary? . ,healed-ok?)
-                            (effective-quarantine? . ,eff-q?)
-                            (effective-audit-exact? . ,eff-a?)
-                            (is-done? . ,done?)
-                            (recovered-epoch-gen . ,rec-ep)
-                            (next-epoch-gen . ,nxt-ep)
-                            (emit-start . ,emit-s)
-                            (emit-end . ,emit-e)
-                            (emit-count . ,(- emit-e emit-s)))))))))))))
+                          (values #f #f #f #f #f #f))))
+          (let* ((plan   (dsc-verify-and-plan-recovery-pure
+                           (and raw-a #t) pa-ok? a-rec a-s
+                           (and raw-b #t) pb-ok? b-rec b-s
+                           req-tenant skh expected-geom-digest now client-cursor live-fw?))
+                 (admit? (cdr (assq 'admitted? plan)))
+                 (hcode  (cdr (assq 'http-status plan)))
+                 (rstat  (cdr (assq 'recovery-status plan)))
+                 (origin (cdr (assq 'origin plan)))
+                 (sa-st  (cdr (assq 'slot-a-status plan)))
+                 (sb-st  (cdr (assq 'slot-b-status plan))))
+            (if (not admit?)
+              (begin
+                (cond
+                 ((eq? rstat 'tenant-denied)
+                  (DurableCheckpointStore-tenant-rejections-set!
+                    store (+ (DurableCheckpointStore-tenant-rejections store) 1)))
+                 ((eq? rstat 'expired)
+                  (DurableCheckpointStore-expiry-rejections-set!
+                    store (+ (DurableCheckpointStore-expiry-rejections store) 1)))
+                 ((eq? rstat 'geometry-mismatch)
+                  (DurableCheckpointStore-geometry-rejections-set!
+                    store (+ (DurableCheckpointStore-geometry-rejections store) 1)))
+                 ((eq? rstat 'cursor-conflict)
+                  (DurableCheckpointStore-cursor-rejections-set!
+                    store (+ (DurableCheckpointStore-cursor-rejections store) 1)))
+                 (else
+                  (DurableCheckpointStore-tamper-rejections-set!
+                    store (+ (DurableCheckpointStore-tamper-rejections store) 1))))
+                (values #f hcode
+                        `((error . ,(symbol->string rstat))
+                          (recovery-status . ,rstat)
+                          (slot-a-status . ,sa-st)
+                          (slot-b-status . ,sb-st))))
+              (let* ((fb?         (cdr (assq 'fallback-used? plan)))
+                     (heal?       (cdr (assq 'self-heal-primary? plan)))
+                     (eff-q?      (cdr (assq 'effective-quarantine? plan)))
+                     (eff-a?      (cdr (assq 'effective-audit-exact? plan)))
+                     (done?       (cdr (assq 'is-done? plan)))
+                     (rec-ep      (cdr (assq 'recovered-epoch-gen plan)))
+                     (nxt-ep      (cdr (assq 'next-epoch-gen plan)))
+                     (emit-s      (cdr (assq 'emit-start plan)))
+                     (emit-e      (cdr (assq 'emit-end plan)))
+                     (winner-rec  (if (eq? origin 'previous) b-rec a-rec))
+                     (winner-geom (if (eq? origin 'previous) b-geom a-geom))
+                     (winner-esc  (if (eq? origin 'previous) b-esc a-esc))
+                     (healed-ok?  #f))
+                (if fb?
+                  (DurableCheckpointStore-recoveries-fallback-set!
+                    store (+ (DurableCheckpointStore-recoveries-fallback store) 1))
+                  (DurableCheckpointStore-recoveries-primary-set!
+                    store (+ (DurableCheckpointStore-recoveries-primary store) 1)))
+                (when (and heal? raw-b)
+                  (dsc-write-atomic-string! mpath raw-b)
+                  (set! healed-ok? #t)
+                  (DurableCheckpointStore-primary-self-heals-set!
+                    store (+ (DurableCheckpointStore-primary-self-heals store) 1)))
+                (when eff-q?
+                  (DurableCheckpointStore-quarantine-latches-preserved-set!
+                    store (+ (DurableCheckpointStore-quarantine-latches-preserved store) 1)))
+                (values #t 200
+                        `((record . ,winner-rec)
+                          (geom-alist . ,winner-geom)
+                          (escape-alist . ,winner-esc)
+                          (origin . ,origin)
+                          (slot-a-status . ,sa-st)
+                          (slot-b-status . ,sb-st)
+                          (fallback-used? . ,fb?)
+                          (self-healed-primary? . ,healed-ok?)
+                          (effective-quarantine? . ,eff-q?)
+                          (effective-audit-exact? . ,eff-a?)
+                          (is-done? . ,done?)
+                          (recovered-epoch-gen . ,rec-ep)
+                          (next-epoch-gen . ,nxt-ep)
+                          (emit-start . ,emit-s)
+                          (emit-end . ,emit-e)
+                          (emit-count . ,(- emit-e emit-s))))))))))))
 
 ;; Execute one real Dual-Substrate Metal 3 + ARM64 I8MM wave chunk and return
 ;; strict RFC SSE payload + telemetry alist.

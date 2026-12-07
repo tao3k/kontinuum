@@ -44,7 +44,7 @@ We introduce =Runtime.emmu +audit-chain-policy-reload= across all three planes w
 
 - *Gate 1 Formal Trinity*:
   - Lean 4 (=18/18= standalone zero-import theorems, =-DwarningAsError=true=, =0 sorry=): [[file:../../dev/proofs/lean/EmmuAuditChainPolicyReloadSafety.lean][EmmuAuditChainPolicyReloadSafety.lean]]
-  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-audit-chain-policy-reload/harness.c][harness.c]]
+  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): =harness.c= (pure SHA-256 chain & policy reload migrated to Gerbil-Scheme + =:std/crypto/digest= & slimmed to minimal POSIX =SIGHUP= leaf in [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]])
   - SysML v2 Strict #43 (=KontinuumEmmuAuditChainPolicyReloadProtocols::Audit() = true=, 12 witnesses): [[file:../../dev/sysml/compiler/structural-context/emmu-audit-chain-policy-reload-protocols.sysml][emmu-audit-chain-policy-reload-protocols.sysml]]
 - *Gate 2 Real Apple M2 Pro Silicon Proof*:
   - Live Loopback TCP/HTTP1.1 + Real POSIX =raise(SIGHUP)= Zero-Downtime Policy Hot-Reload (=429 -> 200=) + Atomic =.1= Rotation + Red-Team 1-Bit Tamper (=422=) + 8-Thread True-SMP Concurrent Chain Integrity Test: [[file:../../t/integration/server/emmu-audit-chain-policy-reload-test.ss][emmu-audit-chain-policy-reload-test.ss]]

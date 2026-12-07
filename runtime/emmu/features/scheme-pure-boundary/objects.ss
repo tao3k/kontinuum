@@ -23,7 +23,9 @@
         (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
                  topology-governor-caps)
         (only-in :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-                 substrate-federated-bloom-capabilities))
+                 substrate-federated-bloom-capabilities)
+        (only-in :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
+                 durable-streaming-checkpoint-caps))
 
 (export +scheme-pure-boundary-caps-all+
         +emmu-scheme-pure-domains+
@@ -44,7 +46,8 @@
     cluster-quorum-failover
     federated-quorum-reconciler
     topology-governor
-    federated-bloom-inventory))
+    federated-bloom-inventory
+    durable-streaming-checkpoint))
 
 (def +emmu-minimal-c-syscall-domains+
   '(uma-headroom-probe
@@ -64,7 +67,8 @@
            (= (cluster-quorum-failover-caps) 31)
            (= (federated-quorum-reconciler-caps) 31)
            (= (topology-governor-caps) 31)
-           (= (substrate-federated-bloom-capabilities) 31))
+           (= (substrate-federated-bloom-capabilities) 31)
+           (= (durable-streaming-checkpoint-caps) 31))
     +scheme-pure-boundary-caps-all+
     0))
 

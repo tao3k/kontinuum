@@ -33,7 +33,7 @@
         (check ((.get sb scheme-pure-boundary-available?)) => #t)
         (check (cdr (assq 'policy-bits tel)) => 0)
         (check (cdr (assq 'crypto-provider tel)) => 'std-crypto-digest)
-        (check (cdr (assq 'pure-scheme-domain-count tel)) => 6)
+        (check (cdr (assq 'pure-scheme-domain-count tel)) => 7)
         (check (cdr (assq 'pure-scheme-ffi-imports tel)) => 0)
         (check (cdr (assq 'pure-scheme-c-files tel)) => 0)
         (check (cdr (assq 'continuation-frame-opaque? tel)) => #f)
@@ -45,7 +45,8 @@
             cluster-quorum-failover
             federated-quorum-reconciler
             topology-governor
-            federated-bloom-inventory))
+            federated-bloom-inventory
+            durable-streaming-checkpoint))
         (check ((.get sb scheme-pure-domain-transparent?) 'uma-headroom-probe) => #f)
         (check ((.get sb scheme-pure-domain-transparent?) 'metal-uma-command-encoder) => #f)))
 
@@ -75,7 +76,10 @@
           "csrc/ffi-federated-quorum-reconciler.ss"
           "csrc/include/kont_emmu_topology_governor.h"
           "csrc/core/substrate_topology_governor.c"
-          "csrc/ffi-topology-governor.ss")))
+          "csrc/ffi-topology-governor.ss"
+          "csrc/include/kont_emmu_durable_streaming_checkpoint.h"
+          "csrc/core/substrate_durable_streaming_checkpoint.c"
+          "csrc/ffi-durable-streaming-checkpoint.ss")))
 
     (test-case "End-to-end pure-Scheme parity across all 6 distributed EMMU domains"
       ;; 1. Protocol Bridge fingerprint & affinity
