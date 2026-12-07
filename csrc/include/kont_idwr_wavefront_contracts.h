@@ -146,6 +146,52 @@ static inline int32_t kont_idwr_zc_dense_router_admitted(
     return 1;
 }
 
+/* REQ-IDWR-67: CEGAR Counterexample Micro-Slice Surgical Tail Escalation +
+ * Async Parked Continuation Frame + Discrete Lyapunov Contraction Gate +
+ * Control-Barrier Function (CBF) Dynamic Multi-Model Co-Residency (lifting
+ * static `active_big <= 1` safely under formal `h(x) = B_safe - sum(W_i) >= 0`). */
+static inline int32_t kont_idwr_cegar_cbf_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t full_wave_tokens,
+    uint32_t cegar_dirty_slots,
+    uint32_t clean_freeze_ppm,
+    uint32_t dirty_parity_ppm,
+    uint32_t cold_load_reduction_pct,
+    uint32_t lyapunov_gate_checked,
+    uint32_t co_resident_big_models,
+    uint32_t cbf_barrier_limit_mb,
+    uint32_t dual_mtl_alloc_mb,
+    uint32_t dual_phys_footprint_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_CBF_SKIP_CEGAR_MICROSLICE
+    (void)anon_slab_bytes; (void)full_wave_tokens; (void)cegar_dirty_slots;
+    (void)clean_freeze_ppm; (void)dirty_parity_ppm; (void)cold_load_reduction_pct;
+#else
+    if (anon_slab_bytes != 0u || full_wave_tokens == 0u ||
+        cegar_dirty_slots == 0u || cegar_dirty_slots >= full_wave_tokens ||
+        clean_freeze_ppm != 0u || dirty_parity_ppm > 10u ||
+        cold_load_reduction_pct < 50u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CBF_SKIP_LYAPUNOV_GATE
+    (void)lyapunov_gate_checked;
+#else
+    if (lyapunov_gate_checked != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_CBF_SKIP_DUAL_BARRIER
+    (void)co_resident_big_models; (void)cbf_barrier_limit_mb;
+    (void)dual_mtl_alloc_mb; (void)dual_phys_footprint_mb; (void)darwin_headroom_mb;
+#else
+    if (co_resident_big_models < 2u || cbf_barrier_limit_mb == 0u ||
+        cbf_barrier_limit_mb > 1024u ||
+        dual_mtl_alloc_mb == 0u || dual_mtl_alloc_mb > cbf_barrier_limit_mb ||
+        dual_phys_footprint_mb == 0u || dual_phys_footprint_mb > cbf_barrier_limit_mb ||
+        darwin_headroom_mb < 4096u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

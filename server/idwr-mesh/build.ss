@@ -17,4 +17,5 @@
         "depth-width-wavefront"
         "zerocopy-head-and-breath"
         "epistemic-4d-pipeline"
-        "zerocopy-dense-router")))
+        "zerocopy-dense-router"
+        "cegar-microslice-cbf")))

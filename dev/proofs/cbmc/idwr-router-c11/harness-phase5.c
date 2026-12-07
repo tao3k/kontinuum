@@ -571,5 +571,26 @@ int main(void) {
         assert(kont_idwr_zc_dense_router_admitted(0u, 100u, 79u, 20u, 0u, 0u, 255u, 1u, 0u) == 0);
         assert(kont_idwr_zc_dense_router_admitted(0u, 1613u, 79u, 20u, 40u, 1u, 2048u, 1u, 0u) == 0);
     }
+
+    /* 67. REQ-IDWR-67: CEGAR Micro-Slice Surgical Tail Escalation + Lyapunov Gate + CBF Dual-Model 42.66 GiB Co-Residency */
+    {
+        uint32_t c_as = nondet_u32(), c_fw = nondet_u32(), c_ds = nondet_u32();
+        uint32_t c_cf = nondet_u32(), c_dp = nondet_u32(), c_cr = nondet_u32();
+        uint32_t c_lg = nondet_u32(), c_co = nondet_u32(), c_bl = nondet_u32();
+        uint32_t c_dm = nondet_u32(), c_df = nondet_u32(), c_hr = nondet_u32(), c_nf = nondet_u32();
+        if (kont_idwr_cegar_cbf_admitted(c_as, c_fw, c_ds, c_cf, c_dp, c_cr, c_lg,
+                                         c_co, c_bl, c_dm, c_df, c_hr, c_nf)) {
+            assert(c_as == 0u && c_fw >= 1u && c_ds >= 1u && c_ds < c_fw);
+            assert(c_cf == 0u && c_dp <= 10u && c_cr >= 50u);
+            assert(c_lg == 1u);
+            assert(c_co >= 2u && c_bl >= 1u && c_bl <= 1024u);
+            assert(c_dm >= 1u && c_dm <= c_bl && c_df >= 1u && c_df <= c_bl && c_hr >= 4096u);
+            assert(c_nf == 0u);
+        }
+        assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 4u, 0u, 0u, 65u, 1u, 2u, 512u, 305u, 290u, 16384u, 0u) == 1);
+        assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 32u, 120u, 500u, 0u, 1u, 2u, 512u, 305u, 290u, 16384u, 0u) == 0);
+        assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 4u, 0u, 0u, 65u, 0u, 2u, 512u, 305u, 290u, 16384u, 0u) == 0);
+        assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 4u, 0u, 0u, 65u, 1u, 1u, 512u, 2048u, 2048u, 512u, 0u) == 0);
+    }
     return 0;
 }
