@@ -21,7 +21,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/profiles/inference/headroom-overclock
-        :tao3k/kontinuum/server/c4-lazy-expert-loader)
+        :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)
 
 (export c4-physical-floor-mmap-overclock-test)
 

@@ -7,7 +7,7 @@
 ;;;      `Qwen4MoeMxfp4ModelProfile.`, `Qwen4MoeSpecProfile.`, zero redundant
 ;;;      `inference-profiles` namespace) + `+spec-policy-hybrid-ssm-moe+`
 ;;;      derivation (`max-w <= 6`) via `profiles/inference/spec-profile.ss`.
-;;;   2. `server/runtime-profile.ss` frontier lookahead hook registration
+;;;   2. `server/scheduler-plane/runtime-profile.ss` frontier lookahead hook registration
 ;;;      (`register-frontier-lookahead-hook!`) firing cleanly on live frontier
 ;;;      proposals without breaking architectural boundaries.
 ;;;   3. Live main-engine `qwen4_moe` GGUF (`Q4_0`/`MXFP4`) + Safetensors
@@ -44,16 +44,16 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/reasoning/ascent-think/deduction
         :tao3k/kontinuum/reasoning/ascent-think/stream
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/spec-tree-actors
-        :tao3k/kontinuum/server/draft-provider
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/runtime-profile
-        :tao3k/kontinuum/server/effect-handlers)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
+        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export qwen4-moe-serve-and-reasoning-e2e-test)
 
@@ -204,7 +204,7 @@
         (check (validate-spec-policy! low-s (.@ q4 ssm-slot-bytes)) => #t)
         (check (> (spec-policy-digest-fnv64 derived 22 1) 0) => #t)))
 
-    (test-case "2. server/runtime-profile.ss frontier lookahead hook fires cleanly"
+    (test-case "2. server/scheduler-plane/runtime-profile.ss frontier lookahead hook fires cleanly"
       (reset-server-runtime-profile!)
       (reset-draft-provider-metrics!)
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-moe-hook-env)))

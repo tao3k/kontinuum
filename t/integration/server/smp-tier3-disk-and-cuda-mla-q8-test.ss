@@ -12,8 +12,8 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/frontier-tier3-and-cuda-oracles
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/kv-disk-store)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store)
 
 (export smp-tier3-disk-and-cuda-mla-q8-test)
 

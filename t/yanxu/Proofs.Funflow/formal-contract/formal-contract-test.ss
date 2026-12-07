@@ -51,7 +51,7 @@
         (check ((.get ff-radix matches-paths?) '("csrc/core/scheduler.c")) => #t)
         (check ((.get ff-radix matches-paths?) '("csrc/core/arena_dram.c")) => #f)
         (check ((.get ff-tier  matches-paths?) '("csrc/core/arena_dram.c")) => #t)
-        (check ((.get ff-pool  matches-paths?) '("server/smp-pool.ss")) => #t)
+        (check ((.get ff-pool  matches-paths?) '("server/smp-plane/smp-pool.ss")) => #t)
         (check ((.get ff-prep  matches-paths?) '("csrc/core/lineage_pool.c")) => #t)
         ;; Deterministic DAG digest across pure invocations (4+4+4+6 = 18 atomic nodes)
         (check (= (length (.ref dag1 'topological-order)) 18) => #t)
@@ -67,7 +67,7 @@
              (units    (vector ff-radix ff-tier ff-pool ff-prep))
              (paths    (vector "csrc/core/scheduler.c"
                                "csrc/core/arena_dram.c"
-                               "server/smp-pool.ss"
+                               "server/smp-plane/smp-pool.ss"
                                "csrc/core/lineage_pool.c"
                                "models/oracles/core-oracles.ss"
                                "README.org"

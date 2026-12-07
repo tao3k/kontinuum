@@ -20,11 +20,11 @@
 ;; required by `bin/kontinuum-serve.ss`, while automatically excluding build-time-only
 ;; Metal/CUDA shader codegen bundles.
 (def server-library-roots
-  '("scheduler-core"
+  '("scheduler-plane/scheduler-core"
     "actor-protocol/serve-ensemble"
     "actor-protocol/cluster-router"
-    "causal-dispatch"
-    "smp-quant"))
+    "scheduler-plane/causal-dispatch"
+    "smp-plane/smp-quant"))
 
 (def server-forbidden-imports
   '(":tao3k/kontinuum/csrc/ffi"

@@ -27,14 +27,14 @@
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/runtime-profile
-        :tao3k/kontinuum/server/online-profile-tuner
-        :tao3k/kontinuum/server/kernel-staging)
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
+        :tao3k/kontinuum/server/smp-plane/kernel-staging)
 
 (export plan-vm-and-cross-backend-ast-test)
 

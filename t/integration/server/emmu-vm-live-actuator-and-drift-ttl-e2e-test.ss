@@ -29,11 +29,11 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/spec-batch
-        :tao3k/kontinuum/server/cadence-evolution-bootstrap)
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/speculative-plane/spec-batch
+        :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap)
 
 (export emmu-vm-live-actuator-and-drift-ttl-e2e-test)
 

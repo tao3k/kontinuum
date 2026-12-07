@@ -16,10 +16,10 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/continuation-demand-ascent
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/continuation-vm-branches)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
 
 (export continuation-vm-retraction-test)
 

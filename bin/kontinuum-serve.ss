@@ -21,39 +21,39 @@
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/sampler-config
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/kv-disk-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/agent-context-shield
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/kv-tiering
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/self-spec
-        :tao3k/kontinuum/server/mode-selector
-        :tao3k/kontinuum/server/hw-calibration
-        :tao3k/kontinuum/server/dfa-tools
-        :tao3k/kontinuum/server/multi-choice
-        :tao3k/kontinuum/server/causal-dispatch
-        :tao3k/kontinuum/server/online-cut-policy
-        :tao3k/kontinuum/server/runtime-profile
-        :tao3k/kontinuum/server/dag-compiler
-        :tao3k/kontinuum/server/kernel-staging
-        :tao3k/kontinuum/server/dual-slot-pipeline
-        :tao3k/kontinuum/server/pareto-kdt-governor
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/external-draft
-        :tao3k/kontinuum/server/continuation-vm
-        :tao3k/kontinuum/server/metrics-routes
-        :tao3k/kontinuum/server/scheduler-core
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/cadence-evolution-bootstrap
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/http-plane/agent-context-shield
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/speculative-plane/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/epistemic-plane/multi-choice
+        :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
+        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/smp-plane/kernel-staging
+        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
+        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/speculative-plane/external-draft
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm
+        :tao3k/kontinuum/server/http-plane/metrics-routes
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-core
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler

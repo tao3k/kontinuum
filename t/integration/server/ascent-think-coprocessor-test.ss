@@ -16,11 +16,11 @@
 
 (import :std/test
         :std/sync/completion
-        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/reasoning/ascent-think/objects
-        :tao3k/kontinuum/server/draft-provider
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/dfa-tools)
+        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export ascent-think-coprocessor-test)
 

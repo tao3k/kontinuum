@@ -13,7 +13,7 @@
 ;;;   3. Zero cross-tenant leakage (`lineage_key` isolation).
 
 (import :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export main)
 

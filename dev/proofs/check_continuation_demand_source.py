@@ -49,7 +49,7 @@ def require(condition, reason):
 
 
 def read_cut():
-    vm = parse((ROOT / "server/continuation-vm.ss").read_text())
+    vm = parse((ROOT / "server/continuation-plane/continuation-vm.ss").read_text())
     ir = parse((ROOT / "compiler/program-ir/core.ss").read_text())
     budget = definition(ir, "program-budget-admit-step?")
     require(budget[-1] == loads("""(using (b bud :- program-budget)

@@ -4,22 +4,22 @@
 ;;;
 ;;; True-SMP Server Unit Suite: Route-1 Continuation-Native Programmable
 ;;; Inference-Time Compute VM, Async SMP Verifiers & 0-ULP RLVR/GRPO Rollouts
-;;; (`compiler/program-ir/core.ss`, `server/program-verifiers.ss`,
-;;; `server/continuation-vm.ss`, `server/route-contract.ss`).
+;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
+;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
 
 (import :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/server/route-contract
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/program-verifiers
-        :tao3k/kontinuum/server/continuation-vm)
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/epistemic-plane/program-verifiers
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm)
 
 (export continuation-vm-test)
 

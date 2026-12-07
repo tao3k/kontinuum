@@ -27,7 +27,7 @@
                    "csrc/tokenizers/hf_bpe_encode.c"
                    "csrc/tokenizers/gguf_vocab.c"
                    "models/oracles/spec-batch-oracles.ss"
-                   "server/smp-prep.ss")
+                   "server/smp-plane/smp-prep.ss")
     quint-spec: "dev/proofs/quint/bpe-tokenizer-utf8-and-smp/bpe_tokenizer_utf8_and_smp.qnt"
     quint-adversarial: "dev/proofs/quint/bpe-tokenizer-utf8-and-smp/bpe_tokenizer_utf8_and_smp_adversarial.qnt"
     quint-invariant: "invAll"

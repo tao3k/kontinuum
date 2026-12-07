@@ -41,12 +41,12 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/hw-calibration
-        :tao3k/kontinuum/server/kv-slice-worker
-        :tao3k/kontinuum/server/cadence-evolution-bootstrap
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)

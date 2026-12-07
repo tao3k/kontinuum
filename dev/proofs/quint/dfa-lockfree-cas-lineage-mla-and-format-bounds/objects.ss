@@ -33,7 +33,7 @@
                    "csrc/backends/cuda/cuda_exec.cuh"
                    "csrc/include/kont_dag_desc.h"
                    "compiler/graph-ir/dag-lowerer.ss"
-                   "server/dfa-tools.ss"
+                   "server/epistemic-plane/dfa-tools.ss"
                    "models/oracles/dfa-and-lineage-mla-oracles.ss")
     quint-spec: "dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa_lockfree_cas_lineage_mla_and_format_bounds.qnt"
     quint-adversarial: "dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial.qnt"

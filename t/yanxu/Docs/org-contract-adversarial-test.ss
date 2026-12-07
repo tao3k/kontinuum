@@ -127,7 +127,7 @@
     "** Architecture & Module Budget\n\n"
     "| Module | Max Lines |\n"
     "|--------+-----------|\n"
-    "| server/smp-pool.ss | 450L |\n\n"
+    "| server/smp-plane/smp-pool.ss | 450L |\n\n"
     "** Requirements & Scenarios\n\n"
     "*** Requirement: Wait-Free 16 KiB SPSC Ring\n"
     ":PROPERTIES:\n"

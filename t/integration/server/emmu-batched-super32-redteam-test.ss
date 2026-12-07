@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/wave-executor
-        :tao3k/kontinuum/server/spec-batch)
+        :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export emmu-batched-super32-redteam-test)
 

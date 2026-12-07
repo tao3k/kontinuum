@@ -12,15 +12,15 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/effect-syntax
-        :tao3k/kontinuum/server/continuation-demand-ascent
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/layer-slice-continuation
-        :tao3k/kontinuum/server/checkpoint-protocol
-        :tao3k/kontinuum/server/continuation-vm-branches)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
 
 (export continuation-epoch-runtime-test)
 

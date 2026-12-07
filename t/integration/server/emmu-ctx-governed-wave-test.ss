@@ -10,14 +10,14 @@
         :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
         :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-cartridge-plane
-        :tao3k/kontinuum/server/delta-strata-trap-syscall
-        :tao3k/kontinuum/server/delta-strata-lookahead-plane
-        :tao3k/kontinuum/server/delta-strata-epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata-async-microkernel-wave
-        :tao3k/kontinuum/server/emmu-unified-serving-plane
-        :tao3k/kontinuum/server/delta-strata-microkernel-serving)
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
+        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
+        :tao3k/kontinuum/server/delta-strata/microkernel-serving)
 
 (export emmu-ctx-governed-wave-test)
 

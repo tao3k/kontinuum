@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/server/pareto-kdt-governor)
+        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor)
 
 (export autonomous-cadence-orchestrator-test)
 

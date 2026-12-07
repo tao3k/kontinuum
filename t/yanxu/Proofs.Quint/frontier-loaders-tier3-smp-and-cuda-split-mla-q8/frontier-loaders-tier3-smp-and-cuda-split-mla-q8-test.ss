@@ -27,5 +27,5 @@
       (check (length ((.get ff node-specs))) => 6)
       (check ((.get ff matches-paths?) '("csrc/formats/safetensors_mxfp4.c")) => #t)
       (check ((.get ff matches-paths?) '("csrc/backends/cuda/cuda_splitk_mla.cuh")) => #t)
-      (check ((.get ff matches-paths?) '("server/kv-disk-store.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/kv-tiering-plane/kv-disk-store.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

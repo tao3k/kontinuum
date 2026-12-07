@@ -7,7 +7,7 @@
 ;;;      256-anchor M9a batch graft with `active-w = 0 (M10 auto -> 4)` vs
 ;;;      forced `active-w = 8` (proves M10 avoids cross-L2 coherency overhead
 ;;;      and saves 4 helper wakes/wave with 0 GC!).
-;;;   2. M7b Live `server/smp-prep.ss` Prefix-Block FNV-64 Hashing (`R = 32, 64`
+;;;   2. M7b Live `server/smp-plane/smp-prep.ss` Prefix-Block FNV-64 Hashing (`R = 32, 64`
 ;;;      prompts x `2048` tokens, `tpb=16`): `smp-spsc-hash-prefix-packed!`
 ;;;      (1 FFI, 0 B GC) vs legacy mutex `smp-pool-hash-prefix-blocks!`.
 ;;;   3. M7b Fused `H19 x H21` 256-Request Wave Compaction (`1 FFI`, `0 B` GC).
@@ -15,8 +15,8 @@
 ;;;      vs Serial Execution (10 waves).
 
 (import :std/time/time
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)

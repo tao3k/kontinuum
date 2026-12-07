@@ -10,7 +10,7 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/server/spec-wave-cascade)
+        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export main)
 

@@ -21,16 +21,16 @@
         :std/sync/threads
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/lineage-pool
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
-        :tao3k/kontinuum/server/continuation-vm-spec
-        :tao3k/kontinuum/server/continuation-vm)
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm)
 
 (export continuation-vm-spec-and-fork-test)
 

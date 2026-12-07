@@ -13,8 +13,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/kernel-staging)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/smp-plane/kernel-staging)
 
 (export main)
 

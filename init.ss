@@ -104,8 +104,14 @@
     (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune +continuation-checkpoint +streaming-emit +http-sse)
     (idwr-mesh +sparse-pager +metal-amx +darwin-governor +epoch-burst +gguf-tokenizer)
     (actor-protocol)
+    (delta-strata)
     (scheduler-plane +delta-strata +oopp-hybrid-wave +sse-zero-rollback)
     (kv-tiering-plane)
+    (continuation-plane)
+    (speculative-plane)
+    (smp-plane)
+    (epistemic-plane)
+    (http-plane)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"

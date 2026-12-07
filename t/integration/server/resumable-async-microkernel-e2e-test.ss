@@ -15,12 +15,12 @@
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-cartridge-plane
-        :tao3k/kontinuum/server/delta-strata-trap-syscall
-        :tao3k/kontinuum/server/delta-strata-lookahead-plane
-        :tao3k/kontinuum/server/delta-strata-epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata-async-microkernel-wave)
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
+        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave)
 
 (export resumable-async-microkernel-e2e-test)
 

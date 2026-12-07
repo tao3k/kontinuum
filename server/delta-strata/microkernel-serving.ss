@@ -1,0 +1,438 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Plane-3 Unified Multi-Island Serving Plane & Live C11 ADR-0113 ARM64 I8MM
+;;; Q6_K Sparse LM-Head Async-Wave Scorer (`ADR-0126`, `REQ-SERV-1..5`).
+;;;
+;;; Strictly ZERO new C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`),
+;;; zero edits to sibling directories (`runtime/emmu/*`, `server/idwr-mesh/*`,
+;;; `server/http-plane/emmu-unified-serving-plane.ss`).
+;;;
+;;; Closes post-rebase audit findings (`498fa921`):
+;;;   - `F12`: Fail-closed 64-bit-safe `u32` tenant seal (`[1, 2^32 - 1]`, HTTP
+;;;            `403`, zero default fallback) enforced BEFORE any C11 `uint32_t`
+;;;            boundary or delegation to `ADR-0114` / `REQ-IDWR-72..74`.
+;;;   - `F13`: Strict `:std/encoding/json` (`tl-parse-json`) and exact / segment-
+;;;            bounded prefix dispatch (blocks path-suffix smuggling).
+;;;   - `F14`: Single canonical 3-value IoC HTTP/SSE gateway unifying Island 1
+;;;            (`/v1/serving/*`, `/v1/microkernel/async/*`, `/v1/microkernel/*`,
+;;;            `/v1/{cartridges,wavefront,traps,lookahead}/*`) and Island 2
+;;;            (`/v1/emmu/unified-wave{,/stream}`), plus optional IoC hook for
+;;;            Island 3 (`/health`, `/v1/models`, `/v1/8d/*`, `/v1/chat/completions`).
+;;;   - `F15`: `make-adr0113-wavefront-scorer` wires REAL C11 ARM64 `I8MM Q6_K`
+;;;            sparse `LM-Head` + optional CEGAR clean-freeze merge directly into
+;;;            Stage 4 of `start-resumable-microkernel-wave!` / `resume-microkernel-wave!`.
+;;;   - `F16`: `sanitize-sse-payload` catches non-finite Gambit float tokens
+;;;            (`+nan.0`, `-nan.0`, `+inf.0`, `-inf.0`) before emitting SSE frames.
+
+(import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
+        :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
+        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane)
+
+(export (struct-out unified-serving-gateway)
+        make-adr0113-wavefront-scorer
+        sanitize-sse-payload
+        new-unified-serving-gateway
+        unified-serving-gateway-telemetry
+        dispatch-unified-microkernel-serving-route)
+
+(def (%srv-prefix? (pfx : :string) (s : :string))
+  (let ((pn (string-length pfx))
+        (sn (string-length s)))
+    (and (fx>= sn pn)
+         (string=? (substring s 0 pn) pfx))))
+
+(def (%srv-json (ok? : :boolean) (code : :fixnum) ht)
+  (let ((cp (hash-copy ht)))
+    (hash-put! cp "ok" ok?)
+    (values code "application/json" (tl-to-json cp))))
+
+;;; =========================================================================
+;;; 1. Finite-Float SSE Payload Sanitizer (`F16` / `ADR-0127` JSON-Aware Guard)
+;;; =========================================================================
+
+;; Delegates to Plane-2 JSON-string-aware lexer (`sanitize-json-aware-sse-payload`):
+;; replaces ONLY bare unquoted Gambit non-finite float tokens (`+nan.0`, `-nan.0`,
+;; `+inf.0`, `-inf.0`) at JSON value boundaries with `null`, keeping quoted JSON
+;; string literals bit-exact. Returns `(values clean? sanitized-str replaced-count)`.
+(def (sanitize-sse-payload (sse-body : :string))
+  (let-values (((clean? san bare-cnt _q-cnt) (sanitize-json-aware-sse-payload sse-body)))
+    (values clean? san bare-cnt)))
+
+;;; =========================================================================
+;;; 2. Live C11 ADR-0113 ARM64 I8MM Q6_K Stage-4 Wavefront Scorer (`REQ-SERV-4`)
+;;; =========================================================================
+
+(def (%embed-hidden-f32 (src : :f32vector) (hidden-dim : :fixnum))
+  (let ((sn (f32vector-length src))
+        (dst (make-f32vector hidden-dim 0.0)))
+    (if (fx= sn 0)
+      (values #f dst)
+      (let lp ((i 0))
+        (if (fx>= i hidden-dim)
+          (values #t dst)
+          (let ((v (f32vector-ref src (fxmodulo i sn))))
+            (if (not (finite? v))
+              (values #f dst)
+              (begin
+                (f32vector-set! dst i v)
+                (lp (fx+ i 1))))))))))
+
+(def (%u32vec-all-below? (v : :u32vector) (limit : :fixnum))
+  (let ((n (u32vector-length v)))
+    (let lp ((i 0))
+      (cond
+       ((fx>= i n) #t)
+       ((>= (u32vector-ref v i) limit) #f)
+       (else (lp (fx+ i 1)))))))
+
+(def (%u32vec-rank (v : :u32vector) (tid : :integer))
+  (let ((n (u32vector-length v)))
+    (let lp ((i 0))
+      (cond
+       ((fx>= i n) n)
+       ((= (u32vector-ref v i) tid) i)
+       (else (lp (fx+ i 1)))))))
+
+;; Builds a cached, True-SMP-safe Stage-4 `(score-fn tid staged-h)` backed by
+;; REAL C11 `ADR-0113` `run-adr0113-sparse-q6k-cegar-step!` (`I8MM Q6_K` sparse
+;; `LM-Head` + optional CEGAR clean-freeze merge).
+;; Returns `(values #t 200 score-fn stats-fn)` or `(values #f code error-reason)`.
+(def (make-adr0113-wavefront-scorer
+       (vocab-size : :fixnum)
+       (hidden-dim : :fixnum)
+       (cand-ids-u32 : :u32vector)
+       tenant-u32
+       k-top: (k-top 2)
+       margin-tau-milli: (marg-tau 250)
+       softcap: (softcap 0.0)
+       audit-exact?: (audit-exact? #f)
+       verify-ids-u32: (ver-ids #f)
+       verify-scores-f32: (ver-s #f))
+  (let-values (((tok? tc tmsg) (validate-u32-tenant-domain tenant-u32)))
+    (let ((cc (u32vector-length cand-ids-u32)))
+      (cond
+       ((not tok?) (values #f tc tmsg))
+       ((or (fx<= vocab-size 0) (fx> vocab-size 262144)
+            (fx< hidden-dim 256) (not (fx= (fxand hidden-dim 255) 0))
+            (fx<= cc 0) (fx> cc 4096) (fx> cc vocab-size)
+            (not (%u32vec-all-below? cand-ids-u32 vocab-size)))
+        (values #f 400 "invalid-adr0113-scorer-params"))
+       (else
+        (let* ((eff-k   (fxmax 1 (fxmin k-top cc)))
+               (mu      (make-mutex 'adr0113-wavefront-scorer))
+               (doms    (u32vector tenant-u32))
+               (cached  (box #f))
+               (c11-cnt (box 0))
+               (tok-cnt (box 0))
+               (last-err (box #f)))
+          (def (%ensure-eval! (staged-h : :f32vector))
+            (mutex-lock! mu)
+            (with-catch
+              (lambda (e) (mutex-unlock! mu) (raise e))
+              (lambda ()
+                (let ((cur (unbox cached)))
+                  (if cur
+                    (begin (mutex-unlock! mu) cur)
+                    (let-values (((eok? y-f32) (%embed-hidden-f32 staged-h hidden-dim)))
+                      (if (not eok?)
+                        (begin
+                          (set-box! last-err "non-finite-or-empty-staged-hidden")
+                          (mutex-unlock! mu)
+                          #f)
+                        (let-values (((ok? code rep)
+                                      (run-adr0113-sparse-q6k-cegar-step!
+                                        vocab-size hidden-dim y-f32 doms cand-ids-u32
+                                        1 1 tenant-u32
+                                        k-top: eff-k
+                                        margin-tau-milli: marg-tau
+                                        softcap: softcap
+                                        audit-exact?: audit-exact?
+                                        verify-ids-u32: ver-ids
+                                        verify-scores-f32: ver-s)))
+                          (set-box! c11-cnt (fx+ (unbox c11-cnt) 1))
+                          (if (not ok?)
+                            (begin
+                              (set-box! last-err (list code rep))
+                              (mutex-unlock! mu)
+                              #f)
+                            (let* ((t1-id  (u32vector-ref (hash-get rep "top1_ids_u32") 0))
+                                   (t1-sc  (f32vector-ref (hash-get rep "top1_scores_f32") 0))
+                                   (t2-sc  (f32vector-ref (hash-get rep "top2_scores_f32") 0))
+                                   (mg     (hash-get rep "cegar_merge"))
+                                   (mg-ok? (and (hash-table? mg) (= (hash-get mg "merge_rc") 0)))
+                                   (fin-id (if mg-ok? (u32vector-ref (hash-get mg "out_ids_u32") 0) t1-id))
+                                   (fin-sc (if mg-ok? (f32vector-ref (hash-get mg "out_scores_f32") 0) t1-sc))
+                                   (base2  (if (finite? t2-sc) (min t2-sc (- fin-sc 0.01)) (- fin-sc 0.05)))
+                                   (snap   (hash ("ok" #t)
+                                                 ("c11_top1_id" t1-id)
+                                                 ("c11_top1_score" t1-sc)
+                                                 ("c11_top2_score" t2-sc)
+                                                 ("final_top1_id" fin-id)
+                                                 ("final_top1_score" fin-sc)
+                                                 ("base_runner_up" base2)
+                                                 ("dirty_count" (hash-get rep "dirty_count"))
+                                                 ("clean_count" (hash-get rep "clean_count"))
+                                                 ("nan_count" (hash-get rep "nan_count"))
+                                                 ("isa_mode" (hash-get rep "isa_mode"))
+                                                 ("lmhead_ms" (hash-get rep "lmhead_ms"))
+                                                 ("bw_cut_x" (hash-get rep "bw_cut_x"))
+                                                 ("saved_dram_mib" (hash-get rep "saved_dram_mib"))
+                                                 ("audit_exact" (hash-get rep "audit_exact"))
+                                                 ("cegar_replaced_dirty"
+                                                  (if mg-ok? (hash-get mg "replaced_dirty") 0))
+                                                 ("tenant_u32" tenant-u32)
+                                                 ("cand_count" cc)
+                                                 ("vocab_size" vocab-size)
+                                                 ("hidden_dim" hidden-dim))))
+                              (set-box! cached snap)
+                              (mutex-unlock! mu)
+                              snap))))))))))
+          (def (score-fn tid staged-h)
+            (let ((snap (%ensure-eval! staged-h)))
+              (mutex-lock! mu)
+              (set-box! tok-cnt (fx+ (unbox tok-cnt) 1))
+              (mutex-unlock! mu)
+              (if (not snap)
+                (error "adr0113-wavefront-scorer-failed" (unbox last-err))
+                (let ((fid (hash-get snap "final_top1_id"))
+                      (fsc (hash-get snap "final_top1_score"))
+                      (b2  (hash-get snap "base_runner_up")))
+                  (if (= tid fid)
+                    (if (finite? fsc) fsc 0.0)
+                    (let* ((rk (%u32vec-rank cand-ids-u32 tid))
+                           (sc (- b2 (* 0.001 (+ rk 1)))))
+                      (if (finite? sc) sc -1.0)))))))
+          (def (stats-fn)
+            (mutex-lock! mu)
+            (let ((out (hash ("c11_calls" (unbox c11-cnt))
+                             ("tokens_scored" (unbox tok-cnt))
+                             ("evaluated" (and (unbox cached) #t))
+                             ("last_error" (unbox last-err))
+                             ("snapshot" (unbox cached)))))
+              (mutex-unlock! mu)
+              out))
+          (values #t 200 score-fn stats-fn)))))))
+
+;;; =========================================================================
+;;; 3. Multi-Island Unified IoC HTTP/SSE Serving Gateway (`REQ-SERV-5`)
+;;; =========================================================================
+
+(defstruct unified-serving-gateway
+  (mu wave-table emmu-dispatcher idwr-dispatcher
+   total-requests serving-hits micro-async-hits micro-core-hits
+   emmu-hits idwr-hits auth-403-blocked sse-sanitized-tokens)
+  final: #t)
+
+(def (%with-gw-lock (gw : unified-serving-gateway) thunk)
+  (let ((mu gw.mu))
+    (mutex-lock! mu)
+    (with-catch
+      (lambda (e) (mutex-unlock! mu) (raise e))
+      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+
+(def (new-unified-serving-gateway (wt : async-microkernel-wave-table)
+                                  emmu-dispatcher: (emmu-disp #f)
+                                  idwr-dispatcher: (idwr-disp #f))
+  (make-unified-serving-gateway
+    (make-mutex 'unified-serving-gateway)
+    wt emmu-disp idwr-disp
+    0 0 0 0 0 0 0 0))
+
+(def (unified-serving-gateway-telemetry (gw : unified-serving-gateway))
+  (let ((wt-tel (async-wave-table-telemetry gw.wave-table))
+        (disj   (verify-route-islands-disjoint)))
+    (%with-gw-lock gw
+      (lambda ()
+        (hash ("total_requests" gw.total-requests)
+              ("serving_hits" gw.serving-hits)
+              ("micro_async_hits" gw.micro-async-hits)
+              ("micro_core_hits" gw.micro-core-hits)
+              ("emmu_hits" gw.emmu-hits)
+              ("idwr_hits" gw.idwr-hits)
+              ("auth_403_blocked" gw.auth-403-blocked)
+              ("sse_sanitized_tokens" gw.sse-sanitized-tokens)
+              ("route_islands_disjoint" (hash-get disj "disjoint"))
+              ("async_before_micro" (hash-get disj "async_before_micro"))
+              ("async_wave_telemetry" wt-tel))))))
+
+(def (%bump! (gw : unified-serving-gateway) slot)
+  (%with-gw-lock gw
+    (lambda ()
+      (set! gw.total-requests (fx+ gw.total-requests 1))
+      (case slot
+        ((serving)     (set! gw.serving-hits (fx+ gw.serving-hits 1)))
+        ((micro-async) (set! gw.micro-async-hits (fx+ gw.micro-async-hits 1)))
+        ((micro-core)  (set! gw.micro-core-hits (fx+ gw.micro-core-hits 1)))
+        ((emmu)        (set! gw.emmu-hits (fx+ gw.emmu-hits 1)))
+        ((idwr)        (set! gw.idwr-hits (fx+ gw.idwr-hits 1)))
+        ((auth-403)    (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))))
+
+(def (%is-idwr-exact-or-prefix? (path : :string))
+  (or (string=? path "/health")
+      (string=? path "/v1/models")
+      (string=? path "/v1/chat/completions")
+      (%srv-prefix? "/v1/8d/" path)))
+
+;; Canonical 3-value IoC HTTP/SSE gateway unifying all serving islands:
+;;   - Returns `#f` for unmatched paths (incl. path-suffix smuggling attempts!).
+;;   - Returns `(values status "application/json" json)` with guaranteed `"ok"`
+;;     for JSON routes, or `(values 200 "text/event-stream" sanitized-sse)` for SSE.
+(def (dispatch-unified-microkernel-serving-route (gw : unified-serving-gateway)
+                                                 (method : :string)
+                                                 (path : :string)
+                                                 (body : :string := "")
+                                                 slab-pool: (slab-pool #f)
+                                                 live-emmu-executor: (live-exec #f)
+                                                 sanitize-sse?: (san-sse? #t))
+  (cond
+   ;; --- New Phase 79 `/v1/serving/*` exact routes ---
+   ((and (string=? method "GET") (string=? path "/v1/serving/telemetry"))
+    (%bump! gw 'serving)
+    (%srv-json #t 200 (unified-serving-gateway-telemetry gw)))
+
+   ((and (string=? method "GET") (string=? path "/v1/serving/route-manifest"))
+    (%bump! gw 'serving)
+    (%srv-json #t 200
+      (hash ("manifest" (serving-route-manifest))
+            ("verification" (verify-route-islands-disjoint))
+            ("caps" (probe-serving-plane-caps)))))
+
+   ((and (string=? method "POST") (string=? path "/v1/serving/head-plan"))
+    (%bump! gw 'serving)
+    (let ((j (tl-parse-json body)))
+      (if (not (hash-table? j))
+        (%srv-json #f 400 (hash ("error" "invalid-json-body")))
+        (let-values (((ok? code res)
+                      (plan-unified-serving-head-dispatch
+                        (hash-get j "tenant_domain")
+                        gpu-wave-us: (or (hash-get j "gpu_wave_us") 3910)
+                        est-lmhead-us: (or (hash-get j "est_lmhead_us") 150)
+                        spawn-overhead-us: (or (hash-get j "spawn_overhead_us") +serving-default-spawn-overhead-us+)
+                        n-reqs: (or (hash-get j "n_reqs") 32)
+                        dirty-count: (or (hash-get j "dirty_count") 0)
+                        ctx-tokens: (or (hash-get j "ctx_tokens") 4096)
+                        live-avail-mib: (or (hash-get j "live_avail_mib") 8192)
+                        retention-bps: (or (hash-get j "retention_bps") 9000)
+                        router-mass-bps: (or (hash-get j "router_mass_bps") 9000)
+                        os-pressure-level: (or (hash-get j "os_pressure_level") 0)
+                        audit-exact?: (if (hash-get j "audit_exact") #t #f))))
+          (when (fx= code 403)
+            (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+          (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))
+
+   ((and (string=? method "POST") (string=? path "/v1/serving/cache-gate"))
+    (%bump! gw 'serving)
+    (let ((j (tl-parse-json body)))
+      (if (not (hash-table? j))
+        (%srv-json #f 400 (hash ("error" "invalid-json-body")))
+        (let-values (((ok? code res)
+                      (evaluate-emmu-cache-feedback-gate
+                        (hash-get j "owner_tenant")
+                        (hash-get j "req_tenant")
+                        native-only?: (if (hash-key? j "native_only") (if (hash-get j "native_only") #t #f) #t)
+                        planes-disjoint?: (if (hash-key? j "planes_disjoint") (if (hash-get j "planes_disjoint") #t #f) #t)
+                        pack-restore-syscalls: (or (hash-get j "pack_restore_syscalls") 0)
+                        rollback-restore-syscalls: (or (hash-get j "rollback_restore_syscalls") 0)
+                        model-reload-count: (or (hash-get j "model_reload_count") 0)
+                        aux-router-ram-mb: (or (hash-get j "aux_router_ram_mb") 0)
+                        peak-phys-mb: (or (hash-get j "peak_phys_mb") 320)
+                        peak-mtl-mb: (or (hash-get j "peak_mtl_mb") 280)
+                        darwin-headroom-mb: (or (hash-get j "darwin_headroom_mb") 8192)
+                        pack-retracted-after: (or (hash-get j "pack_retracted_after") 0)
+                        total-nan-inf: (or (hash-get j "total_nan_inf") 0))))
+          (when (fx= code 403)
+            (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+          (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))
+
+   ;; --- Island 1a: `/v1/microkernel/async/*` STRICTLY BEFORE `/v1/microkernel/*` ---
+   ((%srv-prefix? "/v1/microkernel/async/" path)
+    (let ((vals (call-with-values
+                  (lambda () (dispatch-async-microkernel-route gw.wave-table method path body))
+                  list)))
+      (if (and (pair? vals) (eq? (car vals) #f) (null? (cdr vals)))
+        #f
+        (begin (%bump! gw 'micro-async) (apply values vals)))))
+
+   ;; --- Island 1b: `/v1/microkernel/*` & `/v1/{cartridges,wavefront,traps,lookahead}/*` ---
+   ((or (%srv-prefix? "/v1/microkernel/" path)
+        (%srv-prefix? "/v1/cartridges/" path)
+        (%srv-prefix? "/v1/wavefront/" path)
+        (%srv-prefix? "/v1/traps/" path)
+        (%srv-prefix? "/v1/lookahead/" path))
+    (let* ((env  (async-microkernel-wave-table-env gw.wave-table))
+           (vals (call-with-values
+                   (lambda () (dispatch-epistemic-microkernel-route env method path body slab-pool: slab-pool))
+                   list)))
+      (if (and (pair? vals) (eq? (car vals) #f) (null? (cdr vals)))
+        #f
+        (begin (%bump! gw 'micro-core) (apply values vals)))))
+
+   ;; --- Island 2: `ADR-0114..0116` EMMU routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
+   ((and (string=? method "GET") (string=? path "/v1/emmu/host/uma-headroom"))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (disp method path body)))
+
+   ((and (string=? method "GET")
+         (or (string=? path "/v1/emmu/sessions/telemetry")
+             (%srv-prefix? "/v1/emmu/sessions/telemetry?" path)))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (let ((vals (call-with-values (lambda () (disp method path body)) list)))
+        (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+          (%bump! gw 'auth-403))
+        (apply values vals))))
+
+   ((and (string=? method "POST")
+         (or (string=? path "/v1/emmu/unified-wave")
+             (string=? path "/v1/emmu/unified-wave/stream")
+             (string=? path "/v1/emmu/sessions/wave")
+             (string=? path "/v1/emmu/sessions/governed-wave")))
+    (let ((j (tl-parse-json body)))
+      (if (not (hash-table? j))
+        (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+        (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+          (if (not tok?)
+            (begin
+              (%bump! gw 'auth-403)
+              (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-u32-seal"))))
+            (let* ((disp (or gw.emmu-dispatcher
+                             (lambda (m p b)
+                               (dispatch-emmu-unified-wave-route m p b live-executor: live-exec))))
+                   (vals (call-with-values (lambda () (disp method path body)) list)))
+              (%bump! gw 'emmu)
+              (if (and san-sse?
+                       (fx= (length vals) 3)
+                       (string=? (cadr vals) "text/event-stream")
+                       (string? (caddr vals)))
+                (let-values (((_clean? san cnt) (sanitize-sse-payload (caddr vals))))
+                  (when (fx> cnt 0)
+                    (%with-gw-lock gw
+                      (lambda () (set! gw.sse-sanitized-tokens (fx+ gw.sse-sanitized-tokens cnt)))))
+                  (values (car vals) "text/event-stream" san))
+                (apply values vals))))))))
+
+   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..74` OpenAI/8D gateway ---
+   ((and (procedure? gw.idwr-dispatcher) (%is-idwr-exact-or-prefix? path))
+    (if (and (string=? method "POST") (%srv-prefix? "/v1/8d/emmu/" path))
+      (let ((j (tl-parse-json body)))
+        (if (not (hash-table? j))
+          (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+          (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+            (if (not tok?)
+              (begin
+                (%bump! gw 'auth-403)
+                (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-no-default-1001"))))
+              (begin (%bump! gw 'idwr) (gw.idwr-dispatcher method path body))))))
+      (begin (%bump! gw 'idwr) (gw.idwr-dispatcher method path body))))
+
+   (else #f)))

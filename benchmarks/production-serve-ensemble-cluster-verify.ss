@@ -44,7 +44,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         :std/ensemble/network
-        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)

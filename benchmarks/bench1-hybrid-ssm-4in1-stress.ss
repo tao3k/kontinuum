@@ -24,10 +24,10 @@
 
 (import :std/os/pid
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/sampler-config
-        :tao3k/kontinuum/server/dfa-tools
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-spec-verify)
+        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
 
 (export main)
 

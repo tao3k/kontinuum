@@ -18,8 +18,8 @@
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
-        :tao3k/kontinuum/server/dag-compiler
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export dag-compiler-test)
 

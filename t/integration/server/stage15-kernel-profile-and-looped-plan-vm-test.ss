@@ -32,13 +32,13 @@
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/layer-slice-continuation
-        :tao3k/kontinuum/server/kernel-staging
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/smp-plane/kernel-staging
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
 (export stage15-kernel-profile-and-looped-plan-vm-test)

@@ -34,7 +34,7 @@
       (check ((.get ff matches-paths?) '("profiles/inference/configs.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/weight_binding.c")) => #t)
       (check ((.get ff matches-paths?) '("models/profile/objects.ss")) => #t)
-      (check ((.get ff matches-paths?) '("server/runtime-profile.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/scheduler-plane/runtime-profile.ss")) => #t)
       (check ((.get ff matches-paths?) '("project.sysml")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))
 

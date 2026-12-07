@@ -4,7 +4,7 @@
 ;;;
 ;;; Stage XII True-SMP Integration Suite (`stage12-closed-loop-slice-tuner-test.ss`):
 ;;;   End-to-end closed-loop linkage between:
-;;;     1. POO Online Self-Tuning (`server/online-profile-tuner.ss`) under 4G & 5G
+;;;     1. POO Online Self-Tuning (`server/scheduler-plane/online-profile-tuner.ss`) under 4G & 5G
 ;;;        envelopes: `normal -> soft(80%) -> hard(92%) -> normal` automatically
 ;;;        activating, widening, and deactivating `rolling-cold-layers`.
 ;;;     2. Adaptive multi-window rolling cold cuts (`compute-adaptive-rolling-cuts`):
@@ -22,16 +22,16 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/runtime-profile
-        :tao3k/kontinuum/server/online-profile-tuner
-        :tao3k/kontinuum/server/layer-slice-continuation)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
+        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
 (export stage12-closed-loop-slice-tuner-test)
 

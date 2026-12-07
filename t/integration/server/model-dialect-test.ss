@@ -10,8 +10,8 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/serve-types)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
 (export model-dialect-test)
 

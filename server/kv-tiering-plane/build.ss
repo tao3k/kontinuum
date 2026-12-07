@@ -6,4 +6,15 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("plane-roots")))
+      '("kv-scope"
+        "kv-tiering"
+        "kv-disk-store"
+        "kv-offload"
+        "kv-slice-worker"
+        "graph-kv-serve"
+        "memory-governor"
+        "checkpoint-protocol"
+        "moe-strata-cache"
+        "prompt-prefix-cache"
+        "lineage-pool"
+        "lazy-expert-loader")))

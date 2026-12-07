@@ -15,13 +15,13 @@
         :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-cartridge-plane
-        :tao3k/kontinuum/server/delta-strata-trap-syscall
-        :tao3k/kontinuum/server/delta-strata-lookahead-plane
-        :tao3k/kontinuum/server/delta-strata-epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata-async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata-microkernel-serving)
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
+        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
+        :tao3k/kontinuum/server/delta-strata/microkernel-serving)
 
 (export unified-serving-and-live-i8mm-async-wave-e2e-test)
 

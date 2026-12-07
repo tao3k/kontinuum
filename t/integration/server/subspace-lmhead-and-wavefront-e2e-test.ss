@@ -25,9 +25,9 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-subspace-wavefront)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/subspace-wavefront)
 
 (export subspace-lmhead-and-wavefront-e2e-test)
 

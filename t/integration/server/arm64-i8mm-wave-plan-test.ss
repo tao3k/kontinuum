@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
-        :tao3k/kontinuum/server/spec-batch)
+        :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export arm64-i8mm-wave-plan-test)
 

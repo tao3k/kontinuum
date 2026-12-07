@@ -28,19 +28,19 @@
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/topic-directory
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/kv-slice-worker
-        :tao3k/kontinuum/server/kv-disk-store
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/scheduler-credit
-        :tao3k/kontinuum/server/scheduler-core
-        :tao3k/kontinuum/server/metrics-routes
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-core
+        :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane

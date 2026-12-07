@@ -22,10 +22,10 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-cartridge-plane)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane)
 
 (export gdn-algebraic-cartridge-e2e-test)
 

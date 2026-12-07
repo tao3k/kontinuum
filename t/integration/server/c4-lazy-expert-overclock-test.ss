@@ -26,7 +26,7 @@
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/profiles/inference/gemma4
         :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/server/c4-lazy-expert-loader)
+        :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)
 
 (export c4-lazy-expert-overclock-test)
 

@@ -27,5 +27,5 @@
       (check (length ((.get ff node-specs))) => 6)
       (check ((.get ff matches-paths?) '("csrc/core/dfa.c")) => #t)
       (check ((.get ff matches-paths?) '("csrc/backends/cuda/cuda_lineage_mla.cuh")) => #t)
-      (check ((.get ff matches-paths?) '("server/dfa-tools.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/epistemic-plane/dfa-tools.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

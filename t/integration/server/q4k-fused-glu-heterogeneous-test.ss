@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
-        :tao3k/kontinuum/server/spec-batch)
+        :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export q4k-fused-glu-heterogeneous-test)
 

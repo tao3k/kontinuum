@@ -24,14 +24,14 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
         :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        (prefix-in :tao3k/kontinuum/server/delta-strata-pressure-policy pp-)
-        :tao3k/kontinuum/server/delta-strata-sse-bridge
-        :tao3k/kontinuum/server/delta-strata-rest
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-timeline-binding
-        :tao3k/kontinuum/server/delta-strata-incremental-witness)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        (prefix-in :tao3k/kontinuum/server/delta-strata/pressure-policy pp-)
+        :tao3k/kontinuum/server/delta-strata/sse-bridge
+        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/delta-strata/incremental-witness)
 
 (export batched-tree-epistemic-oom-e2e-test)
 

@@ -29,8 +29,8 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/metrics-routes
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)

@@ -25,5 +25,5 @@
       (check (.get ff identity) => 'smp-persistent-worker-pool)
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check (length ((.get ff node-specs))) => 4)
-      (check ((.get ff matches-paths?) '("server/smp-pool.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/smp-plane/smp-pool.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

@@ -10,7 +10,7 @@
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
-        :tao3k/kontinuum/server/runtime-profile)
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 
 (export model-profile-binding-loader-test)
 

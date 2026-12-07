@@ -14,9 +14,9 @@
 ;;;      between C11 `c-kont-spec-wave-exec-ex-s32` and Scheme `smp-exec-spec-wave-core!`.
 
 (import :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
-        :tao3k/kontinuum/server/dag-compiler
-        :tao3k/kontinuum/server/smp-spec-verify
-        :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
+        :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

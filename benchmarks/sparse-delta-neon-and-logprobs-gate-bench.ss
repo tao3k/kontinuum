@@ -10,8 +10,8 @@
 ;;;     3. `M14c` `smp-spsc-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — 1 FFI call, 0 GC!)
 ;;;   Verifies 100% bit-exact (`0-ULP`) parity and `gc=0` across 5 trials.
 
-(import :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/server/smp-pool)
+(import :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-pool)
 
 (export main)
 

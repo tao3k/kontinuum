@@ -16,7 +16,7 @@
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane

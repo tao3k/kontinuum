@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
-        :tao3k/kontinuum/server/spec-batch)
+        :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export emmu-fp16-kv-2d-redteam-test)
 

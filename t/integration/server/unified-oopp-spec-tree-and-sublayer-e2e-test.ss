@@ -38,12 +38,12 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/policy-spec-tree-bridge
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata-rest
-        :tao3k/kontinuum/server/delta-strata-sse-bridge
-        :tao3k/kontinuum/server/delta-strata-timeline-binding
-        :tao3k/kontinuum/server/delta-strata-dag-effects)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/delta-strata/sse-bridge
+        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/delta-strata/dag-effects)
 
 (export unified-oopp-spec-tree-and-sublayer-e2e-test)
 

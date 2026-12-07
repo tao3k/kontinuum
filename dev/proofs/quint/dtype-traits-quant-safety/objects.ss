@@ -25,7 +25,7 @@
     scope-paths: '("csrc/core/dtype_traits.c"
                    "csrc/core/kont_internal.h"
                    "models/oracles/spec-batch-oracles.ss"
-                   "server/smp-quant.ss")
+                   "server/smp-plane/smp-quant.ss")
     quint-spec: "dev/proofs/quint/dtype-traits-quant-safety/dtype_traits_quant_safety.qnt"
     quint-adversarial: "dev/proofs/quint/dtype-traits-quant-safety/dtype_traits_quant_safety_adversarial.qnt"
     quint-invariant: "invAll"

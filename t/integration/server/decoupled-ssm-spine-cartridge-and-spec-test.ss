@@ -9,12 +9,12 @@
 ;;;      SSM state (literal 0-ULP parity vs `w=0` serial over subsequent steps)
 ;;;      with zero peak-slot inflation and zero leaked KV/SSM slabs.
 ;;;   2. Exact-boundary mid-prefill decoupled-SSM HBM Global Spine & Single-Flight
-;;;      sharing (`server/serve-types.ss`, `server/prefill-coalescer.ss`):
+;;;      sharing (`server/scheduler-plane/serve-types.ss`, `server/scheduler-plane/prefill-coalescer.ss`):
 ;;;      verifies chunk clamping at Stratum-0/1 boundaries, exact 0-ULP follow-up
 ;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
 ;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
 ;;;   3. Tier-3 FIPS 180-4 SHA-256 Disk KV+SSM Cartridges (`arena_disk.c` `.kssm`,
-;;;      `server/kv-disk-store.ss`, `server/continuation-vm-prefill.ss`):
+;;;      `server/kv-tiering-plane/kv-disk-store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
 ;;;      verifies cold-restart hydration of BOTH GQA KV slabs and decoupled SSM
 ;;;      slot (`disk_restored = #t`, immediate HBM re-pin, literal 0-ULP parity vs
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
@@ -24,21 +24,21 @@
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/kv-disk-store
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/prefill-coalescer
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/scheduler-core
-        :tao3k/kontinuum/server/smp-spec-verify
-        :tao3k/kontinuum/server/self-spec
-        :tao3k/kontinuum/server/self-spec-coalesced
-        :tao3k/kontinuum/server/lineage-pool
-        :tao3k/kontinuum/server/continuation-vm-prefill)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-core
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
+        :tao3k/kontinuum/server/speculative-plane/self-spec
+        :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
+        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)
 

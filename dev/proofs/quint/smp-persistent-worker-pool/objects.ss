@@ -21,9 +21,9 @@
 (def SmpPersistentWorkerPoolFunflow
   (make-formal-proof-funflow
     identity: 'smp-persistent-worker-pool
-    scope-paths: '("server/smp-pool.ss"
-                   "server/smp-prep.ss"
-                   "server/spec-batch.ss")
+    scope-paths: '("server/smp-plane/smp-pool.ss"
+                   "server/smp-plane/smp-prep.ss"
+                   "server/speculative-plane/spec-batch.ss")
     quint-spec: "dev/proofs/quint/smp-persistent-worker-pool/smp_persistent_worker_pool.qnt"
     quint-adversarial: "dev/proofs/quint/smp-persistent-worker-pool/smp_persistent_worker_pool_adversarial.qnt"
     quint-invariant: "invAll"

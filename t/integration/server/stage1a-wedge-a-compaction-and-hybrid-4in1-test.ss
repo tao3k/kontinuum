@@ -3,10 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True-SMP Server Unit Suite: ADR-0052 Stage I-A — Wedge A Foundation
-;;;   1. Live `server/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
+;;;   1. Live `server/kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
 ;;;      fail-closed Spine-drop rejection (mutex-deadlock-free), exact
 ;;;      `prefix_char_reuse_pct` & `tail_compactions` telemetry.
-;;;   2. Live `server/route-contract.ss` ingress validation of `compact_tail` /
+;;;   2. Live `server/http-plane/route-contract.ss` ingress validation of `compact_tail` /
 ;;;      `compact_drop_ids`.
 ;;;   3. Live Tier-3 SHA-256 KV-Cartridge Spine Pin & Cold-Restart Hydration
 ;;;      (`smp-parallel-disk-persist-prefix!` / `smp-parallel-disk-hydrate-prefix!`)
@@ -17,13 +17,13 @@
 (import :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/route-contract
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/kv-disk-store
-        :tao3k/kontinuum/server/dfa-tools
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-spec-verify)
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
 
 (export stage1a-wedge-a-compaction-and-hybrid-4in1-test)
 

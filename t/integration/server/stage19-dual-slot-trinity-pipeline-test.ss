@@ -4,11 +4,11 @@
 ;;;
 ;;; Stage XIX-1 (ADR-0070) End-to-End True-SMP Trinity Integration Suite:
 ;;; Composes ALL THREE Beyond-PolyStrata runtime subsystems live across Gambit True-SMP:
-;;;   1. SRFI-230 Lock-Free Packed CAS Dual-Slot Async Pipeline (`server/dual-slot-pipeline.ss`)
+;;;   1. SRFI-230 Lock-Free Packed CAS Dual-Slot Async Pipeline (`server/scheduler-plane/dual-slot-pipeline.ss`)
 ;;;      + Supervised Lane-A GPU Actor & Lane-B Prep/Retire Actor
-;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/moe-strata-cache.ss`)
+;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/kv-tiering-plane/moe-strata-cache.ss`)
 ;;;      + `MoE-Lookahead-Actor`
-;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/spec-tree-actors.ss`)
+;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/speculative-plane/spec-tree-actors.ss`)
 ;;;      + 4-Worker `Spec-Tree-Actor-Pool` + SRFI-226 Deep Algebraic Effects
 
 (import :std/test
@@ -16,12 +16,12 @@
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/moe-strata-cache
-        :tao3k/kontinuum/server/spec-tree-actors
-        :tao3k/kontinuum/server/draft-provider
-        :tao3k/kontinuum/server/external-draft
-        :tao3k/kontinuum/server/dual-slot-pipeline)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
+        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/speculative-plane/external-draft
+        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)
 

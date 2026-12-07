@@ -24,8 +24,8 @@
   (make-formal-proof-funflow
     identity: 'smp-concurrent-prep-and-arena-spec
     scope-paths: '("models/oracles/core-oracles.ss"
-                   "server/smp-prep.ss"
-                   "server/spec-batch.ss"
+                   "server/smp-plane/smp-prep.ss"
+                   "server/speculative-plane/spec-batch.ss"
                    "csrc/core/arena.c"
                    "csrc/core/speculative.c"
                    "csrc/core/lineage_pool.c")

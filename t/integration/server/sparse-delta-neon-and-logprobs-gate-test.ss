@@ -10,7 +10,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-verify
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export sparse-delta-neon-and-logprobs-gate-test)
 

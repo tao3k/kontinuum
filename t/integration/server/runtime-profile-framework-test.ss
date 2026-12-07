@@ -4,7 +4,7 @@
 ;;;
 ;;; True-SMP Server Unit Suite: POO-lowered AOT Runtime Profile Controller,
 ;;; Band-5 Monotonic Governance Floor, Live Self-Tuning Hot-Swap &
-;;; Fail-Closed Kernel Dispatch Selection (`server/runtime-profile.ss`).
+;;; Fail-Closed Kernel Dispatch Selection (`server/scheduler-plane/runtime-profile.ss`).
 
 (import :std/test
         :std/os/pid
@@ -14,11 +14,11 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/runtime-profile)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 
 (export runtime-profile-framework-test)
 

@@ -6,7 +6,7 @@
 ;;;   - M10: Silicon-aware dynamic SPSC sub-wake (`1 / 4 / 8`) & per-worker
 ;;;     independent `cmd_seq` preservation across mixed `w=1 -> w=4 -> w=8 -> w=4`
 ;;;     waves on ONE persistent 8-worker pool (verifying `subwake-waves`, `saved-wakes`).
-;;;   - M7b: Live `server/smp-prep.ss` `smp-spsc-hash-prefix-batch!` &
+;;;   - M7b: Live `server/smp-plane/smp-prep.ss` `smp-spsc-hash-prefix-batch!` &
 ;;;     `smp-spsc-hash-prefix-packed!` 100% bit-exact (`equal?`) parity vs
 ;;;     `smp-parallel-hash-prefix-batch!` across `active-w = 1, 4, 8, 0(auto)`.
 ;;;   - M7b: Single-FFI fused parallel `H19` Boehm-seqlock + `H21` Byte-DFA
@@ -20,8 +20,8 @@
 ;;; and CBMC `adaptive-subwake-and-staging-c11/harness.c` (8/8 -> 83/83).
 
 (import :std/test
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)

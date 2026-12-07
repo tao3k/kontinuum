@@ -20,8 +20,8 @@
 (import :std/test
         :std/sync/threads
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export seqlock-lineage-and-simd-sampler-test)
 

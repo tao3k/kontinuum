@@ -8,7 +8,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("scheduler-core"
+      '("scheduler-plane/scheduler-core"
         "actor-protocol/serve-ensemble"
         "actor-protocol/cluster-router"
         "actor-protocol/shm-slab-lane"
@@ -32,7 +32,7 @@
         "actor-protocol/expert-mesh-directory"
         "actor-protocol/expert-raw-slab-lane"
         "actor-protocol/residency-mesh-bridge"
-        "cadence-evolution-bootstrap"
-        "causal-dispatch"
-        "smp-quant"
-        "c4-lazy-expert-loader")))
+        "scheduler-plane/cadence-evolution-bootstrap"
+        "scheduler-plane/causal-dispatch"
+        "smp-plane/smp-quant"
+        "kv-tiering-plane/lazy-expert-loader")))

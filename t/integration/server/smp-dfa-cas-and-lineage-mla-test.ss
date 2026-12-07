@@ -12,8 +12,8 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/dfa-tools)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export smp-dfa-cas-and-lineage-mla-test)
 

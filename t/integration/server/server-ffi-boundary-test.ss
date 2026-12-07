@@ -12,13 +12,13 @@
 ;;;      C11 <-> Scheme `activeShaderDigest == generatedAstDigest` bit-exact parity.
 ;;;   3. `REQ-NO-UNWIRED-HOTPATH-SILOS`: `pareto-kdt-governor`, `dual-slot-pipeline`,
 ;;;      and `moe-strata-cache` are wired into BOTH `bin/kontinuum-serve.ss` AND
-;;;      `server/scheduler-core.ss` and pass live lifecycle/wave smoke verification.
+;;;      `server/scheduler-plane/scheduler-core.ss` and pass live lifecycle/wave smoke verification.
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/server/pareto-kdt-governor
-        :tao3k/kontinuum/server/dual-slot-pipeline
-        :tao3k/kontinuum/server/moe-strata-cache)
+        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
 (export server-ffi-boundary-test)
 
 (def (%strip-comment (line : :string)) => :string
@@ -123,7 +123,7 @@
                                 (directory-files "csrc/include"))))
         (check (> (length srv-files) 40) => #t)
         (check offenders => '())
-        (check (%file-has-exact-import? "server/smp-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
+        (check (%file-has-exact-import? "server/smp-plane/smp-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
         ;; Domain FFI fanout budgets (preventing future umbrella re-coupling):
         (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
         (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-verify") 5) => #t)
@@ -201,10 +201,10 @@
       (for-each
         (lambda (mod)
           (check (%file-has-exact-import? "bin/kontinuum-serve.ss" mod) => #t)
-          (check (%file-has-exact-import? "server/scheduler-core.ss" mod) => #t))
-        '(":tao3k/kontinuum/server/pareto-kdt-governor"
-          ":tao3k/kontinuum/server/dual-slot-pipeline"
-          ":tao3k/kontinuum/server/moe-strata-cache"))
+          (check (%file-has-exact-import? "server/scheduler-plane/scheduler-core.ss" mod) => #t))
+        '(":tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor"
+          ":tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline"
+          ":tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache"))
       ;; Live lifecycle & wave execution smoke test for all 3 controllers:
       (install-live-pareto-kdt-governor! "metal" #f)
       (check (> (live-pareto-kdt-observe-wave! 16 1570) 0) => #t)

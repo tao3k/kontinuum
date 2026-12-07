@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/http-json.ss`:
+;;; Pure-Scheme Unit Tests for `server/http-plane/http-json.ss`:
 ;;;   - Sealed 5-route canonical OpenAI entrypoint guard (`canonical-client-route?`,
 ;;;     `admitted-server-route?`, `assert-admitted-server-route!`)
 ;;;   - Stop-sequence parsing (max 4, empty filtering), earliest-match indexing & trimming
@@ -11,7 +11,7 @@
 ;;;   - Canonical OpenAI + ADR-0014 bi-temporal request envelope validation
 
 (import :std/test
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-plane/http-json)
 
 (export http-json-test)
 

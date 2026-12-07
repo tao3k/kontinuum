@@ -10,8 +10,8 @@
 ;;; Workload: 64 concurrent 4,096-token prompts x 20 waves (5.24M tokens / 327,680 KV blocks)
 ;;; with 100% bit-exact checksum parity (`W=1 == W=4`).
 
-(import :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
+(import :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/models/oracles/spec-batch-oracles
         :tao3k/kontinuum/csrc/ffi)
 (export main)
@@ -24,7 +24,7 @@
         (lp (fx+ i 1))))
     v))
 
-;; Legacy boxed Scheme bignum FNV-1a over a prompt (matches server/http-json.ss:159).
+;; Legacy boxed Scheme bignum FNV-1a over a prompt (matches server/http-plane/http-json.ss:159).
 (def (scheme-bignum-fnv1a-s32 (tv :~ s32vector?) (salt : :integer))
   (let ((n (s32vector-length tv)))
     (let lp ((i 0) (h salt))

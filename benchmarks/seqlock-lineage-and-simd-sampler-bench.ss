@@ -15,8 +15,8 @@
 (import :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export main)
 

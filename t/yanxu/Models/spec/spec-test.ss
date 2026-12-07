@@ -11,9 +11,9 @@
         "../../../../models/spec/types.ss"
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/spec-batch-oracles
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/server/smp-quant
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-quant
         :tao3k/kontinuum/csrc/ffi)
 (export models-spec-test)
 

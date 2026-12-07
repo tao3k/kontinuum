@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True-SMP Integration Suite: ADR-0059 Stage XI-A Closed-Loop POO Online
-;;; Self-Tuning Controller (`server/online-profile-tuner.ss`) & Live SRFI-226
+;;; Self-Tuning Controller (`server/scheduler-plane/online-profile-tuner.ss`) & Live SRFI-226
 ;;; Hard-Watermark (92%) Delimited-Continuation Request Preemption & Resume.
 
 (import :std/test
@@ -11,16 +11,16 @@
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/runtime-core
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/graph-kv-serve
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/kv-slice-worker
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/runtime-profile
-        :tao3k/kontinuum/server/online-profile-tuner)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
 
 (export online-tuner-and-preemption-test)
 

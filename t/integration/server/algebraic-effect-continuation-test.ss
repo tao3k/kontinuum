@@ -17,12 +17,12 @@
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/smp-executor
-        :tao3k/kontinuum/server/memory-governor
-        :tao3k/kontinuum/server/layer-slice-continuation
-        :tao3k/kontinuum/server/checkpoint-protocol
-        :tao3k/kontinuum/server/continuation-vm-spec)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec)
 
 (export algebraic-effect-continuation-test)
 

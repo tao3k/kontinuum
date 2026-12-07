@@ -42,8 +42,8 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/oopp-hybrid-wave-effects)
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/oopp-hybrid-wave-effects)
 
 (export unified-hybrid-oopp-peft-wave-e2e-test)
 

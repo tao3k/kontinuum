@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme True-SMP unit suite for Tier-3 Content-Addressed Persistent
-;;; Disk KV Store (`server/kv-disk-store.ss` + `csrc/core/arena_disk.c`).
+;;; Disk KV Store (`server/kv-tiering-plane/kv-disk-store.ss` + `csrc/core/arena_disk.c`).
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/kv-disk-store)
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store)
 
 (export kv-disk-store-test)
 

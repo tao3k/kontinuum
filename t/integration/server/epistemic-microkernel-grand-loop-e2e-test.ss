@@ -15,12 +15,12 @@
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-cartridge-plane
-        :tao3k/kontinuum/server/delta-strata-trap-syscall
-        :tao3k/kontinuum/server/delta-strata-lookahead-plane
-        :tao3k/kontinuum/server/delta-strata-epistemic-microkernel)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel)
 
 (export epistemic-microkernel-grand-loop-e2e-test)
 

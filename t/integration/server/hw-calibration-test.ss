@@ -2,16 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/hw-calibration.ss` and transparent
-;;; re-export parity via `server/mode-selector.ss`:
+;;; Pure-Scheme Unit Tests for `server/scheduler-plane/hw-calibration.ss` and transparent
+;;; re-export parity via `server/scheduler-plane/mode-selector.ss`:
 ;;;   - Piecewise-linear `estimate-wave-ms` monotonicity & extrapolation
 ;;;   - Phase M2 closed-loop prefill EWMA bounds `[0.65, 2.50]` (Lean Thm 59)
 ;;;   - Phase N1 minimum-envelope ITL self-healing monotonicity & `[55, 220]` bounds (Lean Thm 60)
 ;;;   - Sub-32 long-context 8-row KV-tile prefill estimation (ADR-0013 Stage 3A)
 
 (import :std/test
-        :tao3k/kontinuum/server/hw-calibration
-        :tao3k/kontinuum/server/mode-selector)
+        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/scheduler-plane/mode-selector)
 
 (export hw-calibration-test)
 

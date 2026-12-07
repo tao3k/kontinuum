@@ -9,7 +9,7 @@
 ;;; `262,144` tokens per wave, `tpb=16`, 9 trials x 40 waves) with 100%
 ;;; bit-exact `u64vector` checksum parity.
 
-(import :tao3k/kontinuum/server/smp-pool)
+(import :tao3k/kontinuum/server/smp-plane/smp-pool)
 (export main)
 
 (def (now-ms) => :number

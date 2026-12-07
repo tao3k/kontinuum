@@ -37,8 +37,8 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/topic-directory
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane

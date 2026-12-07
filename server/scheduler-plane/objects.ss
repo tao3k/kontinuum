@@ -6,4 +6,10 @@
 
 (def module-name 'scheduler-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("scheduler-core" "spec-batch" "continuation-vm" "effect-handlers" "http-json" "causal-dispatch"))
+(def library-roots
+  '("scheduler-core"
+    "causal-dispatch"
+    "dual-slot-pipeline"
+    "pareto-kdt-governor"
+    "runtime-profile"
+    "cadence-evolution-bootstrap"))

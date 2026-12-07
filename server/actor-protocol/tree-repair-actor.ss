@@ -16,7 +16,7 @@
 ;;;
 ;;; Architecture:
 ;;;   1. Single Shared-Prefix Prefill (`prompt-prefills = 1`, `reprefilled-prompt-tokens = 0`)
-;;;      followed by a Unified Checkpoint (`server/checkpoint-protocol.ss`) and
+;;;      followed by a Unified Checkpoint (`server/kv-tiering-plane/checkpoint-protocol.ss`) and
 ;;;      zero-KV-copy COW fork (`O(prefix_blocks)` block-ID/refcount metadata copy)
 ;;;      into K concurrent branches.
 ;;;   2. All active branches execute together in ONE GPU batch wave (`B = active_branches`).
@@ -35,12 +35,12 @@
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/effect-syntax
-        :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/checkpoint-protocol
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 

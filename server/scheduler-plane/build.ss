@@ -6,4 +6,19 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("plane-roots")))
+      '("serve-types-records"
+        "serve-types"
+        "scheduler-admission"
+        "scheduler-credit"
+        "scheduler-core"
+        "causal-dispatch"
+        "dual-slot-pipeline"
+        "prefill-coalescer"
+        "mode-selector"
+        "online-cut-policy"
+        "online-profile-tuner"
+        "pareto-kdt-governor"
+        "runtime-profile"
+        "hw-calibration"
+        "cadence-evolution-bootstrap"
+        "plane-roots")))

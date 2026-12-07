@@ -26,7 +26,7 @@
                    "csrc/formats/safetensors.c"
                    "csrc/formats/safetensors_common.c"
                    "models/oracles/spec-batch-oracles.ss"
-                   "server/smp-prep.ss")
+                   "server/smp-plane/smp-prep.ss")
     quint-spec: "dev/proofs/quint/format-mmap-parser-safety/format_mmap_parser_safety.qnt"
     quint-adversarial: "dev/proofs/quint/format-mmap-parser-safety/format_mmap_parser_safety_adversarial.qnt"
     quint-invariant: "invAll"

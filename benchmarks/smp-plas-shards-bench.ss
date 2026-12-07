@@ -9,8 +9,8 @@
 ;;; trials), comparing `W=1` serial vs `W=4` persistent Gambit-SMP pool and
 ;;; verifying 100% bit-exact pick-order checksum parity + PLAS vs FIFO p95 gain.
 
-(import :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
+(import :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

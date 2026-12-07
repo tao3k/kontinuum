@@ -9,7 +9,7 @@
 ;;;      Audit0ULP / scratch-aliasing / digest-tamper rejection, and LIVE CPU +
 ;;;      Apple Metal bit-exact (`fnv64`) forward execution parity vs legacy ModelSpec.
 ;;;   2. Pillar 2: Homoiconic Scheme -> Apple Metal MSL Staging Compiler
-;;;      (`kernel/tile-pipeline/msl-staging.ss` + `server/kernel-staging.ss` +
+;;;      (`kernel/tile-pipeline/msl-staging.ss` + `server/smp-plane/kernel-staging.ss` +
 ;;;      `runtime/evolution/engine.ss`), CAS cache persistence & hits, isolated OS
 ;;;      subprocess 0-ULP qualification (`kontinuum-metal-eval-worker`), atomic live
 ;;;      PSO promotion (`rmsnorm_f32`, `residual_rmsnorm_f32`, `flash_gqa_s8_merge`),
@@ -23,8 +23,8 @@
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/server/dag-compiler
-        :tao3k/kontinuum/server/kernel-staging)
+        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/smp-plane/kernel-staging)
 
 (export plan-bytecode-and-msl-staging-test)
 

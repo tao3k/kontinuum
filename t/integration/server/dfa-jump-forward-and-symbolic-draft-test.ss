@@ -19,10 +19,10 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/dfa-tools
-        :tao3k/kontinuum/server/spec-tree-actors
-        :tao3k/kontinuum/server/draft-provider
-        :tao3k/kontinuum/server/smp-spec-verify)
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
+        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
 
 (export dfa-jump-forward-and-symbolic-draft-test)
 

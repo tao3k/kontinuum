@@ -4,15 +4,15 @@
 ;;;
 ;;; ADR-0043 Direct Head-to-Head Benchmark on Synced M16 `gerbil-smp-kontinuum`:
 ;;;   Serial (`W=1`) vs Ephemeral `:std/sync/nursery` (`W=4`) vs Persistent
-;;;   Zero-Allocation Channel Pool (`server/smp-pool.ss`, `W=4`) across 20 waves
+;;;   Zero-Allocation Channel Pool (`server/smp-plane/smp-pool.ss`, `W=4`) across 20 waves
 ;;;   of 64 requests x 4,096-token suffix scans (`262,144` tokens/wave).
 ;;;
 ;;; Reports median AND max/p95 tail latency across 9 trials and asserts 100%
 ;;; bit-exact draft checksum parity (`serial == nursery == persistent_pool`).
 
 (import :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export main)
 

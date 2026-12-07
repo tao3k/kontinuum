@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0127 — Resident Subspace Head-Handle Bank, JSON-String-Aware SSE Sanitizer, Hardened HTTP/1.1 Loopback & Zero-Digit Yuanxu Server Modularization
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0127 — Resident Subspace Head-Handle Bank & Zero-Digit Yuanxu Server Plane :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0127
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0126][ADR-0126 Unified Multi-Island Serving Plane & Live I8MM Async Wave]]
+:SYSML_PACKAGE: KontinuumResidentSubspaceHeadBank
+:END:
+
+** 1. Context: Post-Rebase Audit (=a9f0d89e= / =8d8d9059=), Phase 79 Reflections & Server Modularization
+
+Rebasing Phase 79 (=ADR-0126=, pushed as =8d8d9059= over parent =a9f0d89e=, 19th consecutive
+zero-conflict rebase, =OVERLAP=NONE=) integrated upstream commit =a9f0d89e= (=REQ-IDWR-75=: EMMU
+Escape Velocity, Causal Firewall circuit-breaker and 5D Bit-Plane zero-recompute upgrade).
+
+Zero-touch audit of =a9f0d89e= confirmed zero new =F7*= uncoerced return-type defects,
+=RUNTIME_IMPORTS_SERVER=0=, =LEGACY_ATTENTION_EFFECT_TAGS=0=, and 5 remaining ADR slots
+(=0115..0119=) between upstream =ADR-0114= and our =ADR-0120..0127= block, while recording:
+
+- *=F12-ext= (=a9f0d89e=, P1 Security — Zero-Touch Documented & Gateway-Guarded)*:
+  =server/idwr-mesh/unified-8d-emmu-escape.ss= adds three fail-open default-tenant =1001= fallbacks
+  (=L159=, =L186=, =L227=), and =server/idwr-mesh/unified-8d-gateway.ss:731= defaults missing
+  =tenant_domain= to =1001=. Our unified gateway guards =POST /v1/8d/emmu/*= with HTTP =403= prior
+  to delegation.
+- *=F13-ext= (=a9f0d89e=, P1 Correctness — Suffix Smuggling & LOC Watch)*:
+  =unified-8d-emmu-escape.ss:322,340,356= adds =POST /v1/8d/emmu/{escape,firewall-drill,bitplane-upgrade}=
+  via substring match (=has?=), allowing suffix smuggling (e.g. =/v1/8d/emmu/escape-evil=).
+  =server/idwr-mesh/unified-8d-gateway.ss= reached =772L= (approaching =800L=).
+
+In addition, Phase 79 reflections and explicit architectural review established four deliverables:
+1. *Per-wave C11 =Q6_K= head open/close churn*: =kont_substrate_e2e_head_open= allocates and fills
+   =w_q6k= plus mutable per-handle scratch buffers (=tail_buf=, =q8_acts=, =q8_pairs=, =sparse_out=,
+   =ref_ids=, =ref_scores=) and caps =hidden_dim <= 8192=. Reuse under True-SMP requires strict
+   *exclusive single-owner leases* and strict =u32= tenant partitioning.
+2. *String-blind SSE non-finite float sanitizer (=F16-v2=)*: plain substring replacement corrupted
+   quoted JSON string literals containing Scheme tokens such as ="+nan.0"= or ="\"+inf.0\""=.
+3. *Live loopback TCP/HTTP1.1 + SSE adapter & RFC 9112 smuggling guards*: add live socket serving
+   and reject malformed request lines (=< 2= tokens), duplicate =Content-Length=, and
+   =Transfer-Encoding= framing headers with HTTP =400=.
+4. *Complete zero-digit Yuanxu server modularization*: eliminate all =87= flat top-level
+   =server/*.ss= logic files (retaining only root Yuanxu descriptors =build.ss=, =interface.ss=,
+   =objects.ss=, =types.ss=), organizing every module into cohesive Yuanxu subpackages with
+   *zero digits* in migrated filenames and module namespaces (stripping digits from
+   =c4-lazy-expert-loader= -> =kv-tiering-plane/lazy-expert-loader= and
+   =delta-strata-i8mm-head-bank= -> =delta-strata/subspace-head-bank=) so POO extensibility and
+   feature mental models remain unpolluted.
+
+** 2. Decision (Zero-C Boundary, Full Zero-Digit Server Subpackages)
+
+1. Plane-2 pure policy module =runtime/residency/subspace-head-bank-policy.ss=
+   (=RUNTIME_IMPORTS_SERVER=0=): shape/key validation (=hidden_dim in [256, 8192]= aligned to =256=),
+   =Q6_K= byte estimator, same-tenant capacity-covering predicate, LRU idle selector, TTL expiry,
+   conservation predicate, JSON-string-aware SSE lexer (=sanitize-json-aware-sse-payload=), RFC 9112
+   HTTP target validator, and exact 9-route Island-3 =/v1/8d/emmu/*= allowlist.
+2. Plane-3 resident C11 handle bank =server/delta-strata/subspace-head-bank.ss=: bounded
+   exclusive-lease bank executing C11 open/close strictly outside =bank.mu= via ='opening= slot
+   reservation, idempotent generation-checked release, idle-only LRU eviction & TTL reaping,
+   graceful drain, =run-resident-adr0113-sparse-q6k-cegar-step!=, and
+   =make-resident-adr0113-wavefront-scorer=.
+3. Plane-3 live loopback TCP/HTTP1.1 + SSE adapter =server/delta-strata/unified-http-listener.ss=:
+   reuses =server/delta-strata/http-framing.ss= (hardened with =400= on malformed request line,
+   duplicate =Content-Length=, and =Transfer-Encoding=, plus SSE =Cache-Control: no-cache=),
+   exposes =GET /v1/serving/head-bank/telemetry= and =POST /v1/serving/head-bank/reap=, enforces
+   target traversal/control-char rejection (=400=), Island-3 exact allowlist (=404=), and optional
+   strict fail-closed SSE mode (=502=).
+4. Upgraded =sanitize-sse-payload= in =server/delta-strata/microkernel-serving.ss= to delegate to
+   =sanitize-json-aware-sse-payload= with optional =sanitize-sse?:= toggle for single-pass listener
+   accounting.
+5. Migrated all =87= standalone =server/*.ss= files into =8= zero-digit Yuanxu subpackages mounted
+   explicitly in =init.ss= (alongside untouched =actor-protocol=, =delimited-control=, =idwr-mesh=):
+   - =server/delta-strata/= (=19= modules: =DeltaStrata=)
+   - =server/scheduler-plane/= (=15= modules + runtime-residency =plane-roots=: =SchedulerPlane=)
+   - =server/kv-tiering-plane/= (=12= modules, incl. =lazy-expert-loader=: =KvTieringPlane=)
+   - =server/continuation-plane/= (=11= modules: =ContinuationPlane=)
+   - =server/speculative-plane/= (=9= modules: =SpeculativePlane=)
+   - =server/smp-plane/= (=9= modules: =SmpPlane=)
+   - =server/epistemic-plane/= (=7= modules: =EpistemicPlane=)
+   - =server/http-plane/= (=5= modules, incl. =emmu-unified-serving-plane=: =HttpPlane=)
+
+** 3. Formal Requirements (=REQ-BANK-1..5=)
+
+*** Requirement: Tenant-Isolated Shape-Validated Resident Head Keys (=REQ-BANK-1=)
+:PROPERTIES:
+:ID: kont-adr-0127-req-1
+:REQ_ID: REQ-BANK-1
+:SYSML_REQ: REQ-BANK-1
+:END:
+Every resident =Q6_K= head slot SHALL be keyed strictly by valid =u32=
+=tenant_u32 in [1, 4294967295]=, =vocab_size in [1, 262144]=, and =hidden_dim in [256, 8192]=
+aligned to =256=. Cross-tenant reuse SHALL be forbidden; invalid tenants fail closed with HTTP =403=.
+
+*** Requirement: Exclusive Single-Owner Lease, Idle-Only Eviction & Handle Conservation (=REQ-BANK-2=)
+:PROPERTIES:
+:ID: kont-adr-0127-req-2
+:REQ_ID: REQ-BANK-2
+:SYSML_REQ: REQ-BANK-2
+:END:
+Each slot holds at most one active lease (=in_use in {0, 1}=). LRU eviction and TTL reaping target
+only idle slots; full-active saturation or draining fails closed with HTTP =503=. At every quiescent
+instant, =opened == active + idle + closed= and =active + opening + idle <= max_slots=; after full
+drain, =active == 0=, =idle == 0=, and =opened == closed=.
+
+*** Requirement: JSON-String-Aware SSE Finite-Float Sanitizer (=REQ-BANK-3=)
+:PROPERTIES:
+:ID: kont-adr-0127-req-3
+:REQ_ID: REQ-BANK-3
+:SYSML_REQ: REQ-BANK-3
+:END:
+The SSE sanitizer SHALL track JSON double-quoted string state and backslash escape parity (=\\= vs
+=\"=), resetting on raw unescaped newlines (RFC 8259). Bare unquoted non-finite Gambit float tokens
+at JSON value boundaries map to =null=; identical substrings inside quoted strings stay bit-exact.
+
+*** Requirement: Hardened Live Loopback HTTP/1.1 + SSE Adapter (=REQ-BANK-4=)
+:PROPERTIES:
+:ID: kont-adr-0127-req-4
+:REQ_ID: REQ-BANK-4
+:SYSML_REQ: REQ-BANK-4
+:END:
+The live loopback HTTP/1.1 listener SHALL enforce exact byte framing, header/body caps (=413=),
+socket timeouts (=408=), connection limits (=503=), malformed request-line and RFC 9112
+=Content-Length= / =Transfer-Encoding= rejection (=400=), traversal/control-char rejection (=400=),
+and exact Island-3 =/v1/8d/emmu/*= allowlisting (=404= on suffix smuggling).
+
+*** Requirement: Multi-Wave Live Reuse, True-SMP Contention & Zero-Digit Server Subpackages (=REQ-BANK-5=)
+:PROPERTIES:
+:ID: kont-adr-0127-req-5
+:REQ_ID: REQ-BANK-5
+:SYSML_REQ: REQ-BANK-5
+:END:
+=W >= 2= sequential resumed async waves for one tenant and covered shape open exactly =1= resident
+C11 handle (=hits >= W - 1=). Under =8=-thread True-SMP spin-barrier contention on =max_slots=2=,
+zero double-leases and zero leaked handles occur. All =87= standalone =server/*.ss= modules live
+inside zero-digit Yuanxu subpackages with =0= top-level logic files remaining.
+
+** 4. Verification & Evidence
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/resident-subspace-head-bank-http-sse.sysml][resident-subspace-head-bank-http-sse.sysml]] (=Audit() = true=, pure integer).
+- Quint =0.33.0=: [[file:../../dev/proofs/quint/resident-subspace-head-serving/resident_subspace_head_serving.qnt][resident_subspace_head_serving.qnt]] (=50,000 x 60= adversarial traces, =10= invariants, =0= violations).
+- Lean 4: [[file:../../dev/proofs/lean/ResidentSubspaceHeadServingSafety.lean][ResidentSubspaceHeadServingSafety.lean]] (=30= public theorems, =0= private, =-DwarningAsError=true=, =483= cumulative authored public theorems).
+- Runtime & Server: [[file:../../runtime/residency/subspace-head-bank-policy.ss][subspace-head-bank-policy.ss]], [[file:../../server/delta-strata/subspace-head-bank.ss][subspace-head-bank.ss]], [[file:../../server/delta-strata/unified-http-listener.ss][unified-http-listener.ss]], [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]], [[file:../../server/delta-strata/http-framing.ss][http-framing.ss]], [[file:../../init.ss][init.ss]].
+- Real-Hardware E2E: [[file:../../t/integration/server/resident-subspace-head-bank-http-sse-test.ss][resident-subspace-head-bank-http-sse-test.ss]].

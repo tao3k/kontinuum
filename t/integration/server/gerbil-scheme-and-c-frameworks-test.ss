@@ -14,7 +14,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/server/spec-wave-cascade)
+        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export gerbil-scheme-and-c-frameworks-test)
 

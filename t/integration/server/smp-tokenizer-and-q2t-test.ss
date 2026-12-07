@@ -21,9 +21,9 @@
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/tokenizer-and-q2t-oracles
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/server/dag-compiler)
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/epistemic-plane/dag-compiler)
 
 (export smp-tokenizer-and-q2t-test)
 

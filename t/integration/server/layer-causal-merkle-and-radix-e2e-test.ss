@@ -46,11 +46,11 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata-rest
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-timeline-binding
-        :tao3k/kontinuum/server/delta-strata-dag-effects)
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/delta-strata/dag-effects)
 
 (export layer-causal-merkle-and-radix-e2e-test)
 

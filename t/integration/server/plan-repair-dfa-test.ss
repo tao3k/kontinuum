@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/plan-repair.ss` and `server/dfa-tools.ss`:
+;;; Pure-Scheme Unit Tests for `server/epistemic-plane/plan-repair.ss` and `server/epistemic-plane/dfa-tools.ss`:
 ;;;   - `clause-boundary-piece?` & `extract-quote-ids`
 ;;;   - `build-repair-receipt-obj` keep vs replay token savings & immutable write policy
 ;;;   - Axis-5 `canonical-contract-digest` isolation across unconstrained,
@@ -12,8 +12,8 @@
 (import :std/test
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
-        :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/dfa-tools)
+        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export plan-repair-dfa-test)
 

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme + Native C11 Arena unit tests for state-aware UnifiedCheckpointProtocol
-;;; (`server/checkpoint-protocol.ss`):
+;;; (`server/kv-tiering-plane/checkpoint-protocol.ss`):
 ;;;   - `model-state-kind->symbol` ABI mapping (`0 -> 'paged-kv`, `1 -> 'mla-latent`,
 ;;;     `2 -> 'ssm-snapshot`, fail-closed on unknown code).
 ;;;   - Cross-state-kind restore rejection (`'state-kind-mismatch`).
@@ -15,7 +15,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/checkpoint-protocol)
+        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)
 
 (export checkpoint-protocol-test)
 

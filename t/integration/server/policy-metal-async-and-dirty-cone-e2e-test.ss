@@ -31,13 +31,13 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata-rest
-        :tao3k/kontinuum/server/delta-strata-sse-bridge
-        :tao3k/kontinuum/server/delta-strata-dag-sealing
-        :tao3k/kontinuum/server/delta-strata-timeline-binding
-        :tao3k/kontinuum/server/delta-strata-proof-audit)
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/delta-strata/sse-bridge
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/delta-strata/proof-audit)
 
 (export policy-metal-async-and-dirty-cone-e2e-test)
 

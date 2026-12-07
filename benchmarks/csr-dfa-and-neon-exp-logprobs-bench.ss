@@ -12,8 +12,8 @@
 (import :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-verify
-        :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/server/smp-pool)
+        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-pool)
 
 (export main)
 

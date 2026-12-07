@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/sampler-config.ss` and
-;;; `server/online-cut-policy.ss`:
+;;; Pure-Scheme Unit Tests for `server/epistemic-plane/sampler-config.ss` and
+;;; `server/scheduler-plane/online-cut-policy.ss`:
 ;;;   - OpenAI sampling parameter strict fail-closed validation (temperature,
 ;;;     top_p, top_k, repetition_penalty, seed, logprobs, top_logprobs)
 ;;;   - `parse-sampling-params` 64-bit seed masking, defaults & fast-path gate
@@ -13,10 +13,10 @@
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
-        :tao3k/kontinuum/server/sampler-config
-        :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/online-cut-policy)
+        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
 
 (export sampler-config-test)
 

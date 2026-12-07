@@ -8,7 +8,7 @@
 
 (import :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/server/smp-prep)
+        :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export main)
 

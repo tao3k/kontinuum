@@ -1,0 +1,302 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Sealed Canonical OpenAI Entrypoint & Envelope Contract (`server/http-plane/route-contract.ss`):
+;;; enforces the closed 5-route HTTP surface (`/health`, `/v1/models`, `/metrics`,
+;;; `/v1/chat/completions`, `/v1/completions`) and fail-closed inference request
+;;; payload validation. Gateway routing, Cedar policy evaluation, authorization,
+;;; and agent orchestration belong strictly outside Kontinuum (Weaver).
+
+(import :tao3k/kontinuum/compiler/program-ir/core)
+
+(export +canonical-client-routes+
+        +admitted-server-routes+
+        canonical-client-route?
+        admitted-server-route?
+        assert-admitted-server-route!
+        validate-canonical-generate-request)
+
+(def (%rc-get obj (key : :string))
+  (and (hash-table? obj) (hash-key? obj key) (hash-ref obj key)))
+
+(def +canonical-client-routes+
+  '("/v1/chat/completions" "/v1/completions"))
+
+(def +admitted-server-routes+
+  '("/health" "/v1/models" "/metrics"
+    "/v1/chat/completions" "/v1/completions"))
+
+(def (canonical-client-route? (path : :string))
+  => :boolean
+  (if (member path +canonical-client-routes+) #t #f))
+
+(def (admitted-server-route? (path : :string))
+  => :boolean
+  (if (member path +admitted-server-routes+) #t #f))
+
+(def (assert-admitted-server-route! (path : :string))
+  => :string
+  (unless (admitted-server-route? path)
+    (error "HTTP route violates sealed Kontinuum canonical entrypoint contract" path))
+  path)
+
+(def (%opt-bool? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (boolean? (hash-get obj key))
+    #t))
+
+(def (%opt-exact-int? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (let ((v (hash-get obj key)))
+      (and (integer? v) (exact? v)))
+    #t))
+
+(def (%producer-digest-hash? pd)
+  => :boolean
+  (and (hash-table? pd)
+       (%opt-exact-int? pd "weights_id")
+       (%opt-exact-int? pd "prefix_layer")
+       (%opt-exact-int? pd "numeric_mode")
+       (%opt-exact-int? pd "kv_layout")))
+
+(def (%opt-str? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (let ((v (hash-get obj key)))
+      (and (string? v) (fx> (string-length v) 0)))
+    #t))
+
+(def (%opt-str-list? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (let ((xs (hash-get obj key)))
+      (and (list? xs)
+           (let lp ((rs xs))
+             => :boolean
+             (cond ((null? rs) #t)
+                   ((and (string? (car rs)) (fx> (string-length (car rs)) 0)) (lp (cdr rs)))
+                   (else #f)))))
+    #t))
+
+(def (%derivation-item? d)
+  => :boolean
+  (cond
+   ((and (string? d) (fx> (string-length d) 0)) #t)
+   ((hash-table? d)
+    (let ((c (hash-get d "conclusion"))
+          (ps (hash-get d "premises")))
+      (and (string? c) (fx> (string-length c) 0)
+           (list? ps)
+           (let lp ((rs ps))
+             => :boolean
+             (cond ((null? rs) #t)
+                   ((and (string? (car rs)) (fx> (string-length (car rs)) 0)) (lp (cdr rs)))
+                   (else #f))))))
+   (else #f)))
+
+(def (%fact-update-item? it)
+  => :boolean
+  (and (hash-table? it)
+       (let ((fid (or (%rc-get it "id") (%rc-get it "subject_key"))))
+         (or (and (string? fid) (fx> (string-length fid) 0))
+             (and (integer? fid) (exact? fid))))
+       (%opt-bool? it "valid")
+       (%opt-bool? it "retract")
+       (%opt-bool? it "auto_abort_continuations")
+       (%opt-exact-int? it "valid_time")
+       (%opt-exact-int? it "knowledge_time")
+       (%opt-str? it "valid_time_domain")
+       (%opt-str? it "knowledge_time_domain")
+       (%opt-str? it "modality")
+       (%opt-str? it "supersedes")
+       (%opt-str-list? it "derived_from")
+       (if (hash-key? it "derivations")
+         (let ((ds (hash-get it "derivations")))
+           (and (list? ds)
+                (let lp ((rs ds))
+                  => :boolean
+                  (cond ((null? rs) #t)
+                        ((%derivation-item? (car rs)) (lp (cdr rs)))
+                        (else #f)))))
+         #t)))
+
+(def (%kv-scope-obj? s)
+  => :boolean
+  (and (hash-table? s)
+       (%opt-str? s "domain")
+       (%opt-str? s "principal")
+       (%opt-str? s "restriction_digest")))
+
+(def (%agent-shield-obj? a)
+  => :boolean
+  (and (hash-table? a)
+       (%opt-bool? a "enabled")
+       (%opt-bool? a "relocate_volatile")
+       (%opt-bool? a "sort_tools")
+       (%opt-bool? a "preserve_compaction")))
+
+(def (%kv-cartridge-obj? c)
+  => :boolean
+  (and (hash-table? c)
+       (let ((cid (%rc-get c "id")))
+         (and (string? cid) (fx> (string-length cid) 0)))
+       (%opt-bool? c "pin")
+       (if (hash-key? c "ttl_ms")
+         (let ((t (hash-get c "ttl_ms")))
+           (and (integer? t) (exact? t) (> t 0)))
+         #t)))
+
+(def (%context-graph-obj? g)
+  => :boolean
+  (if (and (hash-table? g)
+           (let ((rid (%rc-get g "root_id")))
+             (and (string? rid) (fx> (string-length rid) 0)))
+           (if (hash-key? g "nodes") (list? (hash-get g "nodes")) #t)
+           (if (hash-key? g "wire_format")
+             (let ((wf (hash-get g "wire_format")))
+               (and (string? wf)
+                    (if (member wf '("compact-canonical" "sorted-json" "canonical-sexpr")) #t #f)))
+             #t)
+           (if (hash-key? g "producer_digest")
+             (%producer-digest-hash? (hash-get g "producer_digest"))
+             #t)
+           (if (hash-key? g "kv_scope")
+             (%kv-scope-obj? (hash-get g "kv_scope"))
+             #t)
+           (if (hash-key? g "mutated_ids")
+             (let ((ms (hash-get g "mutated_ids")))
+               (and (list? ms)
+                    (let lp ((xs ms))
+                      (cond ((null? xs) #t)
+                            ((string? (car xs)) (lp (cdr xs)))
+                            (else #f)))))
+             #t)
+           (%opt-bool? g "compact_tail")
+           (%opt-str-list? g "compact_drop_ids"))
+    #t #f))
+
+(def (%causal-context-obj? cc)
+  => :boolean
+  (if (and (hash-table? cc)
+           (let ((qd (%rc-get cc "query_digest"))
+                 (qc (%rc-get cc "query_cut"))
+                 (dk (%rc-get cc "dep_keys")))
+             (and (integer? qd) (exact? qd)
+                  (hash-table? qc)
+                  (integer? (%rc-get qc "valid_time")) (exact? (%rc-get qc "valid_time"))
+                  (integer? (%rc-get qc "knowledge_time")) (exact? (%rc-get qc "knowledge_time"))
+                  (%opt-str? qc "valid_time_domain")
+                  (%opt-str? qc "knowledge_time_domain")
+                  (%opt-str? qc "modality")
+                  (if (hash-key? cc "dep_keys")
+                    (and (list? dk)
+                         (let lp ((xs dk))
+                           (cond ((null? xs) #t)
+                                 ((or (string? (car xs))
+                                      (and (integer? (car xs)) (exact? (car xs))))
+                                  (lp (cdr xs)))
+                                 (else #f))))
+                    #t)
+                  (if (hash-key? cc "producer_digest")
+                    (%producer-digest-hash? (hash-get cc "producer_digest"))
+                    #t)
+                  (%opt-bool? cc "policy_authorized")
+                  (%opt-bool? cc "taint_clean")
+                  (%opt-str? cc "origin_role")
+                  (%opt-str? cc "origin_trust")
+                  (%opt-bool? cc "quarantine")
+                  (%opt-bool? cc "reject_quarantined")
+                  (%opt-str? cc "proposer")
+                  (%opt-str? cc "endorser")
+                  (%opt-str? cc "endorsement_bound_cut")
+                  (%opt-str? cc "endorsement_content_digest")
+                  (%opt-str-list? cc "open_defeaters")
+                  (%opt-bool? cc "llm_claimed_pass")
+                  (%opt-bool? cc "self_claimed_success")
+                  (if (hash-key? cc "endorsement")
+                    (hash-table? (hash-get cc "endorsement"))
+                    #t)
+                  (if (hash-key? cc "calibration")
+                    (hash-table? (hash-get cc "calibration"))
+                    #t))))
+    #t #f))
+
+(def (%valid-stop-field? v)
+  => :boolean
+  (cond
+   ((or (not v) (void? v)) #t)
+   ((string? v) #t)
+   ((list? v)
+    (and (fx<= (length v) 4)
+         (let lp ((xs v :- :list))
+           => :boolean
+           (or (null? xs) (and (string? (car xs)) (lp (cdr xs)))))))
+   (else #f)))
+
+;;; Returns `#f` when `obj` conforms to the sealed canonical OpenAI inference
+;;; request contract, or an error detail string when a contract check fails.
+(def (validate-canonical-generate-request obj)
+  (cond
+   ((not (hash-table? obj))
+    "request body must be a JSON object")
+   ((and (hash-key? obj "n")
+         (let ((nv (hash-get obj "n")))
+           (and (not (void? nv))
+                (not (and (integer? nv) (exact? nv) (>= nv 1) (<= nv 16))))))
+    "invalid n: expected exact integer in [1, 16]")
+   ((and (hash-key? obj "n")
+         (let ((nv (hash-get obj "n")))
+           (and (integer? nv) (exact? nv) (> nv 1)
+                (or (hash-table? (%rc-get obj "causal_context"))
+                    (hash-table? (%rc-get obj "plan_contract"))))))
+    "invalid n: n > 1 is not supported with causal_context or plan_contract")
+   ((and (hash-key? obj "stop") (not (%valid-stop-field? (hash-get obj "stop"))))
+    "invalid stop: expected string or list of up to 4 strings")
+   ((and (hash-key? obj "stream_options")
+         (let ((so (hash-get obj "stream_options")))
+           (not (or (void? so) (not so)
+                    (and (hash-table? so) (%opt-bool? so "include_usage"))))))
+    "invalid stream_options: expected object with optional boolean include_usage")
+   ((and (hash-key? obj "fact_updates")
+         (let ((fu (hash-get obj "fact_updates")))
+           (not (and (list? fu)
+                     (let lp ((xs fu))
+                       (or (null? xs) (and (%fact-update-item? (car xs)) (lp (cdr xs)))))))))
+    "invalid fact_updates: expected list of typed bi-temporal fact update objects")
+   ((and (hash-key? obj "context_graph")
+         (not (%context-graph-obj? (hash-get obj "context_graph"))))
+    "invalid context_graph: requires non-empty root_id, optional nodes/wire_format/producer_digest/kv_scope")
+   ((and (hash-key? obj "causal_context")
+         (not (%causal-context-obj? (hash-get obj "causal_context"))))
+    "invalid causal_context: requires integer query_digest, exact integer query_cut(valid_time,knowledge_time), typed dep_keys")
+   ((and (hash-key? obj "kv_scope")
+         (not (%kv-scope-obj? (hash-get obj "kv_scope"))))
+    "invalid kv_scope: expected object with optional non-empty string domain/principal/restriction_digest")
+   ((and (hash-key? obj "c4_shield")
+         (not (boolean? (hash-get obj "c4_shield"))))
+    "invalid c4_shield: expected boolean")
+   ((and (hash-key? obj "agent_shield")
+         (not (%agent-shield-obj? (hash-get obj "agent_shield"))))
+    "invalid agent_shield: expected object with optional boolean enabled/relocate_volatile/sort_tools/preserve_compaction")
+   ((and (hash-key? obj "kv_cartridge")
+         (not (%kv-cartridge-obj? (hash-get obj "kv_cartridge"))))
+    "invalid kv_cartridge: expected object with non-empty string id and optional pin/ttl_ms")
+   ((and (hash-key? obj "inference_program")
+         (validate-inference-program-obj (hash-get obj "inference_program")))
+    => (lambda (err) err))
+   ((and (hash-key? obj "rlvr_rollout")
+         (validate-rlvr-rollout-obj (hash-get obj "rlvr_rollout")))
+    => (lambda (err) err))
+   ((and (hash-table? (%rc-get obj "inference_program"))
+         (hash-table? (%rc-get obj "rlvr_rollout")))
+    "invalid request: inference_program and rlvr_rollout are mutually exclusive")
+   ((and (or (hash-table? (%rc-get obj "inference_program"))
+             (hash-table? (%rc-get obj "rlvr_rollout")))
+         (or (eq? (%rc-get obj "stream") #t)
+             (hash-table? (%rc-get obj "causal_context"))
+             (hash-table? (%rc-get obj "plan_contract"))))
+    "invalid request: inference_program/rlvr_rollout require stream=false and cannot combine with causal_context or plan_contract")
+   (else #f)))

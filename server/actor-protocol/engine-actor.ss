@@ -24,15 +24,15 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/effect-handlers
-        :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/sampler-config
-        :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/kv-disk-store
-        :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/scheduler-credit
-        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory

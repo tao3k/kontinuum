@@ -10,8 +10,8 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/sampler-config
-        :tao3k/kontinuum/server/smp-spec-verify)
+        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
 
 (export neon-activations-qsa-and-par-wave-test)
 

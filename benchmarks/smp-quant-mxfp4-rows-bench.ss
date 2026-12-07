@@ -10,8 +10,8 @@
 ;;; 8.91 MiB MXFP4), comparing `W=1` serial vs `W=4` persistent Gambit-SMP pool
 ;;; across 7 interleaved ABBA trials with 100% bit-exact checksum verification.
 
-(import :tao3k/kontinuum/server/smp-pool
-        :tao3k/kontinuum/server/smp-quant
+(import :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/smp-plane/smp-quant
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

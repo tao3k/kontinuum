@@ -14,7 +14,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
-        :tao3k/kontinuum/server/spec-batch)
+        :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export vocab-head-streaming-and-norm-test)
 
