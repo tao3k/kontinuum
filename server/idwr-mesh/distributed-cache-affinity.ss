@@ -323,13 +323,13 @@
               '())))))
 
 (def (distributed-try-http-route! gw rl path body auth)
-  (let ((get?  (and (>= (string-length rl) 4) (string=? (substring rl 0 4) "GET ")))
-        (post? (and (>= (string-length rl) 5) (string=? (substring rl 0 5) "POST "))))
+  (let ((get?  (string-prefix? "GET " rl))
+        (post? (string-prefix? "POST " rl)))
     (cond
      ((and get? (string=? path "/v1/protocols"))
       (list "200 OK" (protocol-registry-discovery-json (gateway-protocol-registry gw)) '()))
      ((and get? (> (string-length path) 14)
-           (string=? (substring path 0 14) "/v1/protocols/"))
+           (string-prefix? "/v1/protocols/" path))
       (let* ((pid  (substring path 14 (string-length path)))
              (item (protocol-registry-item-json (gateway-protocol-registry gw) pid)))
         (if item

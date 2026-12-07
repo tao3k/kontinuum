@@ -61,6 +61,23 @@
               fallback-bytes: +ssf-default-fallback-bytes+)))
       (mutex-unlock! *ssf-serving-mu*))))
 
+(def +ssf-max-force-evict+ 1024)
+(def +ssf-max-u32+ #xffffffff)
+(def +ssf-max-ts-ms+ #xfffffffffffffff)
+
+;; Fail-closed exact integer extractor for JSON request fields (`F19`, ADR-0161).
+;; Returns `'invalid` when `key` is present with a non-exact-integer or out-of-range value.
+(def (%ssf-opt-int j key default min-v max-v)
+  (if (not (hash-key? j key))
+    default
+    (let ((v (hash-get j key)))
+      (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
+        v
+        'invalid))))
+
+(def (%ssf-any-invalid? xs)
+  (ormap (lambda (v) (eq? v 'invalid)) xs))
+
 (def (%ssf-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
     (hash-put! cp "ok" ok?)
@@ -129,39 +146,45 @@
                 ("bank" (%ssf-bank-tel->hash btel))
                 ("streaming" (%ssf-tel->hash stel))))))
 
-     ;; POST /v1/emmu/sessions/streaming-fabric/reap
+     ;; POST /v1/emmu/sessions/streaming-fabric/reap (`F19` fail-closed exact integer validation)
      ((and (equal? method "POST")
            (string=? path "/v1/emmu/sessions/streaming-fabric/reap"))
       (let ((j (if (= (string-length body) 0) (hash) (tl-parse-json body))))
         (if (not (hash-table? j))
             (%ssf-json #f 400 (hash ("error" "invalid-json-body")))
-            (let* ((ov-uma? (if (hash-get j "override_uma") #t #f))
-                   (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                   (ov-press (or (hash-get j "override_pressure_level") 0))
-                   (ov-pok? (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
-                   (now-ms (hash-get j "now_ms"))
-                   (btel (dual-silicon-bank-telemetry bk))
-                   (idle-now (cdr (assq 'idle-slots btel)))
-                   (plan (plan-streaming-segment-start 1
-                           override-uma?: ov-uma?
-                           override-avail-mib: ov-avail
-                           override-pressure-level: ov-press
-                           override-probe-ok?: ov-pok?
-                           idle-slots: idle-now))
-                   (ev-want (or (hash-get j "force_evict_count")
-                                (cdr (assq 'evict-idle-slots-target plan))))
-                   (ev-now (if (> ev-want 0)
-                               (dual-silicon-bank-evict-under-pressure! bk ev-want)
-                               0))
-                   (reaped (reap-streaming-silicon-sessions! reg now-ms: now-ms)))
-              (%ssf-json #t 200
-                (hash ("evicted_idle_slots" ev-now)
-                      ("reaped_expired_sessions" reaped)
-                      ("effective_byte_budget" (cdr (assq 'effective-byte-budget plan)))
-                      ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
-                      ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
-                      ("bank" (%ssf-bank-tel->hash (dual-silicon-bank-telemetry bk)))
-                      ("streaming" (%ssf-tel->hash (streaming-silicon-fabric-telemetry reg)))))))))
+            (let* ((ov-uma?  (if (hash-get j "override_uma") #t #f))
+                   (ov-avail (%ssf-opt-int j "override_avail_mib" 16384 0 +ssf-max-u32+))
+                   (ov-press (%ssf-opt-int j "override_pressure_level" 0 0 16))
+                   (ov-pok?  (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
+                   (now-ms   (%ssf-opt-int j "now_ms" #f 0 +ssf-max-ts-ms+))
+                   (req-ev   (%ssf-opt-int j "force_evict_count" #f 0 +ssf-max-force-evict+)))
+              (cond
+               ((eq? req-ev 'invalid)
+                (%ssf-json #f 400 (hash ("error" "invalid-force-evict-count"))))
+               ((%ssf-any-invalid? (list ov-avail ov-press now-ms))
+                (%ssf-json #f 400 (hash ("error" "invalid-reap-parameter"))))
+               (else
+                (let* ((btel     (dual-silicon-bank-telemetry bk))
+                       (idle-now (cdr (assq 'idle-slots btel)))
+                       (plan     (plan-streaming-segment-start 1
+                                   override-uma?: ov-uma?
+                                   override-avail-mib: ov-avail
+                                   override-pressure-level: ov-press
+                                   override-probe-ok?: ov-pok?
+                                   idle-slots: idle-now))
+                       (ev-want  (or req-ev (cdr (assq 'evict-idle-slots-target plan))))
+                       (ev-now   (if (and (integer? ev-want) (> ev-want 0))
+                                     (dual-silicon-bank-evict-under-pressure! bk ev-want)
+                                     0))
+                       (reaped   (reap-streaming-silicon-sessions! reg now-ms: now-ms)))
+                  (%ssf-json #t 200
+                    (hash ("evicted_idle_slots" ev-now)
+                          ("reaped_expired_sessions" reaped)
+                          ("effective_byte_budget" (cdr (assq 'effective-byte-budget plan)))
+                          ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
+                          ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
+                          ("bank" (%ssf-bank-tel->hash (dual-silicon-bank-telemetry bk)))
+                          ("streaming" (%ssf-tel->hash (streaming-silicon-fabric-telemetry reg))))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave/stream
      ((and (equal? method "POST")

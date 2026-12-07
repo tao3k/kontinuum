@@ -16,7 +16,7 @@
 ;;;     wire tables for ALL 5 zero-string C hardware actuators!
 
 (import (only-in :clan/poo/object .o .ref .+)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
 
 (export GgufTensorTaxonomyContract

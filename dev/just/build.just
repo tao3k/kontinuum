@@ -182,9 +182,8 @@ build-native-lib: generate-metal-shaders
 # Build the modular audited C11 + pluggable backend engine substrate library & Gerbil FFI.
 [group('build')]
 build-substrate: build-native-lib
-    KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ gerbil_path }}/lib" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ gerbil_path }}/host-ffi-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="" \
-      GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gxi dev/build-smp-serve.ss --ffi-only
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi build.ss --ffi
 
 # Verify strictly portable POSIX C11 substrate (ZERO Metal/Accelerate) + native SIMD, scalar, CUDA CI & accelerator backends.
 # Single unified gate invoked identically locally and from GitHub Actions CI (parallel compile + parallel verifier wave).
@@ -307,12 +306,11 @@ build-smp-ffi: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     @if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ] && [ "{{ smp_gsc_bin }}" -nt "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ]; then \
       echo "[build-smp-ffi] Toolchain updated; refreshing {{ smp_lib_dir }} for ABI parity ..."; \
-      rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/smp-serve-build-deps"; \
+      rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/kontinuum-build-deps" "{{ smp_gerbil_path }}/kontinuum-build-deps"; \
       mkdir -p "{{ smp_lib_dir }}"; \
     fi
-    KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-ffi-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="{{ smp_rpath }}" \
-      GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" dev/build-smp-serve.ss --ffi-only
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" build.ss --ffi --libdir "{{ smp_lib_dir }}"
 
 # Incrementally compile local upstream `gerbil-poo` + `gebril-yuanxu` + `gerbil-ascent` + `tao3k/agentic-ai-lab`
 # inference-boundary modules (`temporal-causality` + physical 4-tuple `kv-prefix-admit`) under True-SMP Gerbil into `smp_gerbil_path/lib`.

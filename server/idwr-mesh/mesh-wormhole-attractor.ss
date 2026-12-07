@@ -39,11 +39,7 @@
   (let ((p (assoc k a))) (if p (cdr p) (error "wormhole-attractor missing key" k))))
 
 (def (%str-has? hay sub)
-  (let ((hn (string-length hay)) (sn (string-length sub)))
-    (let lp ((i 0))
-      (cond ((> (+ i sn) hn) #f)
-            ((string=? (substring hay i (+ i sn)) sub) #t)
-            (else (lp (+ i 1)))))))
+  (and (string-contains hay sub) #t))
 
 (def (%extract-top2-per-layer eids-u32 layers wave k-max n-experts)
   (let ((out (make-vector layers #f))

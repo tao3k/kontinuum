@@ -283,17 +283,19 @@
           ("GET"  "/v1/protocols/telemetry"           "")))
       (check (dispatch-emmu-unified-wave-route "GET" "/v1/protocols/inventory/unknown" "") => #f))
 
-    (test-case "REQ-JPROTO-48: Purged MTL & residency codec forwarding shims & 15-module DAG"
+    (test-case "REQ-JPROTO-48: Purged codec forwarding shims & live Yuanxu Server topological DAG"
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (let* ((libs (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (let* ((libs (sexp-resolve-server-lib-order))
              (i-rc (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
              (i-vr (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-verify")) libs)))
              (i-ix (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-index")) libs)))
              (i-sm (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-proto")) libs))))
-        (check (length libs) => 15)
+        (check (fx> (length libs) 100) => #t)
         (check (member "runtime/residency/json-proto-codec" libs) => #f)
         (check (member "models/mtl-graph/json-proto" libs) => #f)
+        (check (member "server/idwr-mesh/protocol-json-proto" libs) => #f)
         (check (and i-rc i-vr i-ix i-sm (fx< i-rc i-vr) (fx< i-vr i-ix) (fx< i-ix i-sm)) => #t))
       ;; Zero stale imports of deleted `models/mtl-graph/json-proto` across all source roots
       (let ((stale-sym (string->symbol (string-append ":tao3k/kontinuum/models/mtl-graph/" "json-proto"))))

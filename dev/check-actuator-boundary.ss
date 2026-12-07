@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Build-Time Scheme/C Actuator & Zero-Legacy Metal Boundary Gate
-;;; (`dev/check-actuator-boundary.ss`, invoked by `dev/build-smp-serve.ss`).
+;;; (`dev/check-actuator-boundary.ss`, invoked by root `build.ss --server`).
 ;;;
 ;;; Enforces (aligned with `runtime/emmu-kv/actuator-boundary.json`, Lean Thms 16–17,
 ;;; Quint INV-15..16):
@@ -13,25 +13,33 @@
 ;;;   - Strictly `<= 67` files in `csrc/backends/metal/`
 ;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
 
-(export assert-pure-scheme-control-plane-boundary!)
+(export assert-pure-scheme-control-plane-boundary!
+        assert-no-server-umbrella-ffi-imports!)
+
+(def (%str-eq-at? (hay : :string) (off : :fixnum) (pat : :string)) => :boolean
+  (let ((hn (string-length hay)) (pn (string-length pat)))
+    (and (fx>= off 0)
+         (fx<= (fx+ off pn) hn)
+         (let lp ((i 0))
+           (cond ((fx>= i pn) #t)
+                 ((char=? (string-ref hay (fx+ off i)) (string-ref pat i)) (lp (fx+ i 1)))
+                 (else #f))))))
 
 (def (%sub-contains? (hay : :string) (needle : :string)) => :boolean
   (let ((hlen (string-length hay)) (nlen (string-length needle)))
-    (if (or (= nlen 0) (> nlen hlen))
+    (if (or (fx= nlen 0) (fx> nlen hlen))
       #f
-      (let lp ((i 0))
-        (cond ((> (+ i nlen) hlen) #f)
-              ((string=? (substring hay i (+ i nlen)) needle) #t)
-              (else (lp (+ i 1))))))))
+      (let ((limit (fx- hlen nlen)))
+        (let lp ((i 0))
+          (cond ((fx> i limit) #f)
+                ((%str-eq-at? hay i needle) #t)
+                (else (lp (fx+ i 1)))))))))
 
 (def (%str-pfx? (pfx : :string) (s : :string)) => :boolean
-  (let ((pl (string-length pfx)))
-    (and (>= (string-length s) pl)
-         (string=? (substring s 0 pl) pfx))))
+  (%str-eq-at? s 0 pfx))
 
 (def (%str-sfx? (sfx : :string) (s : :string)) => :boolean
-  (let ((sl (string-length sfx)) (n (string-length s)))
-    (and (>= n sl) (string=? (substring s (- n sl) n) sfx))))
+  (string-suffix? sfx s))
 
 (def (%strip-comment (ln : :string))
   (let ((n (string-length ln)))
@@ -251,3 +259,18 @@
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))
   (void))
+
+(def (assert-no-server-umbrella-ffi-imports! (raw-spec : :list)) => :void
+  (let ((mods (filter-map (lambda (e)
+                            (cond ((string? e) e)
+                                  ((and (pair? e) (memq (car e) '(gxc gxc:))
+                                        (pair? (cdr e)) (string? (cadr e)))
+                                   (cadr e))
+                                  (else #f)))
+                          raw-spec)))
+    (when (member "csrc/ffi" mods)
+      (error "BUILD CONTRACT VIOLATION (Lever E): Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi"))
+    (let ((leaks (filter (lambda (m) (%str-pfx? "kernel/tile-pipeline/shader-bundle" m)) mods)))
+      (unless (null? leaks)
+        (error "BUILD CONTRACT VIOLATION (Lever E): Yuanxu Server __std-make-spec MUST NOT pull build-time shader-bundle codegen modules"
+               leaks)))))

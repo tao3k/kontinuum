@@ -21,7 +21,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router

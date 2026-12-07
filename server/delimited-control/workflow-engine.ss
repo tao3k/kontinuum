@@ -30,11 +30,7 @@
         (nlen (string-length needle)))
     (if (= nlen 0)
       #t
-      (let lp ((i 0))
-        (cond
-         ((> (+ i nlen) hlen) #f)
-         ((string=? (substring hay i (+ i nlen)) needle) #t)
-         (else (lp (+ i 1))))))))
+      (and (string-contains hay needle) #t))))
 
 (def (%send-posix-sigkill! pid)
   ;; Deterministic POSIX `SIGKILL` via strict `/bin/kill` allowlist (zero shell).

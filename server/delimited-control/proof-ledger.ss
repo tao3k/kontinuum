@@ -274,8 +274,7 @@
   ;; path into a full `timeline-merkle-audit` without mutating `store`.
   (if (or (not (string? src)) (= (string-length src) 0))
     #f
-    (if (and (>= (string-length src) 8)
-             (string=? (substring src 0 8) "session:"))
+    (if (string-prefix? "session:" src)
       (and store (timeline-merkle-audit store (substring src 8 (string-length src))))
       (let* ((tmp (make-session-timeline-store))
              (ld  (timeline-load-disk! tmp src "__diff_snap__")))

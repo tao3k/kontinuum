@@ -297,7 +297,7 @@
                                     (when (string=? cl "data: [DONE]")
                                       (set! done-ok? #t))
                                     (when (and (> (string-length cl) 6)
-                                               (string=? (substring cl 0 6) "data: ")
+                                               (string-prefix? "data: " cl)
                                                (not (string=? cl "data: [DONE]")))
                                       (let* ((ev   (http-json-parse (substring cl 6 (string-length cl))))
                                              (robj (hash-get ev "response"))

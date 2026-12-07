@@ -20,7 +20,7 @@
 ;;;   5. Live Co-Resident `42.66 GiB` Dual-Model HTTP Gateway + 3-in-1 `json-proto` Roundtrip!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront

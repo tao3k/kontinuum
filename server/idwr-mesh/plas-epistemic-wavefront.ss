@@ -64,7 +64,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` roundtrip capable).
 (def PlasEpistemicConfig

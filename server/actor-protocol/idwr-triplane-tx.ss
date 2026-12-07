@@ -237,10 +237,7 @@
   (let ((hl (string-length hay)) (nl (string-length needle)))
     (if (fx= nl 0)
       #t
-      (let lp ((i 0))
-        (cond ((fx> (fx+ i nl) hl) #f)
-              ((string=? (substring hay i (fx+ i nl)) needle) #t)
-              (else (lp (fx+ i 1))))))))
+      (and (string-contains hay needle) #t))))
 
 (def (%read-all-str port)
   (let lp ((acc '()))

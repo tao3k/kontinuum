@@ -107,8 +107,7 @@
                     ((string=? hl "") len)
                     (else
                      (let ((low (string-downcase hl)))
-                       (if (and (>= (string-length low) 15)
-                                (string=? (substring low 0 15) "content-length:"))
+                       (if (string-prefix? "content-length:" low)
                          (let* ((rest (substring low 15 (string-length low)))
                                 (v (let d ((i 0) (acc 0))
                                      (if (>= i (string-length rest))

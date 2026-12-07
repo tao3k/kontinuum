@@ -18,7 +18,7 @@
 ;;;             + canonical 64-bit FNV-64 digest matching `csrc/core/plan_bytecode.c`.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss`.
+;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server`.
 
 (export (struct-out plan-op)
         (struct-out compiled-plan)

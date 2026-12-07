@@ -234,8 +234,8 @@
         (check (str-has-prefix? m-ep "/v1/cluster/") => #t)))
 
     (test-case "REQ-JPROTO-15: Build ordering, 40 canonical JSON protos (0 orphans), layering & zero-digit gate"
-      ;; Verify `dev/build-kontinuum.ss` places `json-proto-codec` strictly before `openjev-compact` (AST list order)
-      (let* ((libs    (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+      ;; Verify live Yuanxu Server topological closure places `json-proto-codec` before `openjev-compact`
+      (let* ((libs    (sexp-resolve-server-lib-order))
              (i-codec (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
              (i-ojev  (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/openjev-compact")) libs))))
         (check (and i-codec i-ojev (fx< i-codec i-ojev)) => #t))

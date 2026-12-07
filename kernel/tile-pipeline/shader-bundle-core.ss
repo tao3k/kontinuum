@@ -71,7 +71,7 @@
 (def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
   (let ((pl (string-length pfx)))
     (and (fx>= (string-length s) pl)
-         (string=? (substring s 0 pl) pfx))))
+         (string-prefix? pfx s))))
 
 (def (%excluded-cst? (node : c-node) (excludes : :list)) => :boolean
   (if (null? excludes)

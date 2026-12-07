@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
   +sidecar-domain-darwin-mach-vm+
@@ -236,26 +236,11 @@
     ""))
 
 (def (%string-contains? hay needle)
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
-    (if (= nlen 0)
-      #t
-      (let lp ((i 0))
-        (cond
-         ((> (+ i nlen) hlen) #f)
-         ((string=? (substring hay i (+ i nlen)) needle) #t)
-         (else (lp (+ i 1))))))))
+  (or (= (string-length needle) 0)
+      (not (not (string-contains hay needle)))))
 
 (def (%count-ffi-fns ffi-text)
-  (let ((len (string-length ffi-text)))
-    (let lp ((i 0) (cnt 0))
-      (if (>= i len)
-        cnt
-        (if (and (char=? (string-ref ffi-text i) #\()
-                 (<= (+ i 8) len)
-                 (string=? (substring ffi-text i (+ i 8)) "(c-kont-"))
-          (lp (+ i 8) (+ cnt 1))
-          (lp (+ i 1) cnt))))))
+  (%count-substring ffi-text "(c-kont-"))
 
 (def (audit-sidecar-capability-boundary (repo-root "."))
   (let* ((ffi-path     (string-append repo-root "/csrc/ffi-idwr-emmu.ss"))
@@ -358,15 +343,14 @@
        (= nan-inf 0)))
 
 (def (%count-substring hay needle)
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
-    (if (= nlen 0)
+  (let ((nlen (string-length needle)))
+    (if (fx= nlen 0)
       0
       (let lp ((i 0) (cnt 0))
-        (cond
-         ((> (+ i nlen) hlen) cnt)
-         ((string=? (substring hay i (+ i nlen)) needle) (lp (+ i nlen) (+ cnt 1)))
-         (else (lp (+ i 1) cnt)))))))
+        (let ((pos (string-contains hay needle i)))
+          (if (fixnum? pos)
+            (lp (fx+ pos nlen) (fx+ cnt 1))
+            cnt))))))
 
 (def (audit-ffi-surface-convergence (repo-root "."))
   (let* ((ffi-txt     (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))

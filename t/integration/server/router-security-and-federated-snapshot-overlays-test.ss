@@ -390,8 +390,8 @@
         '("server/delta-strata/microkernel-serving.ss"
           "server/delta-strata/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
-      ;; Standalone `dev/build-kontinuum.ss` DAG includes `serving-manifest-proto` (AST list order)
-      (let* ((libs (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+      ;; Live Yuanxu Server topological closure includes `serving-manifest-proto`
+      (let* ((libs (sexp-resolve-server-lib-order))
              (i-rc (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
              (i-sm (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-proto")) libs))))
         (check (and i-rc i-sm (fx< i-rc i-sm)) => #t))
@@ -438,13 +438,13 @@
 
     (test-case "REQ-JPROTO-34..35: 58 canonical zero-digit JSON prototypes (0 orphans) & modularity gate"
       ;; S-exp import check: zero `:clan/poo/mop` across canonical lean codec & manifest modules
+      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
           "profiles/inference/spec-profile.ss"
           "profiles/inference/concurrency-core.ss"
           "runtime/residency/serving-manifest-proto.ss"
-          "server/idwr-mesh/protocol-json-proto.ss"
           "server/idwr-mesh/cluster-router-epp.ss"))
       ;; Comment-invariant AST scan across all canonical owners (0 orphans)
       (let-values (((m-js p-js i-js all) (sexp-scan-canonical-json-protos)))

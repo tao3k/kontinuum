@@ -38,7 +38,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
@@ -184,13 +184,13 @@
 (def (%valid-http-url? url)
   (and (string? url)
        (> (string-length url) 8)
-       (string=? (substring url 0 7) "http://")))
+       (string-prefix? "http://" url)))
 
 (def (%string-ends-with? s suf)
   (let ((ls (string-length s))
         (lf (string-length suf)))
     (and (>= ls lf)
-         (string=? (substring s (- ls lf) ls) suf))))
+         (string-suffix? suf s))))
 
 (def (%rewire-owner-map-for-rid! r rid src-idx dst-idx)
   (%with-router-lock r

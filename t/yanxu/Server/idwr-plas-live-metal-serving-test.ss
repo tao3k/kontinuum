@@ -16,7 +16,7 @@
 ;;;      `<= 512 MiB` physical RAM & Metal allocations, and `0` NaN/Inf!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router)

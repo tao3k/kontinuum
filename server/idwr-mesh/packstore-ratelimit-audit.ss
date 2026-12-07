@@ -349,25 +349,13 @@
                   (rate-limit-burst . ,(inexact->exact (round cap))))))))
         (lambda () (mutex-unlock! mtx))))))
 
-(def (%parse-limit-query rl)
-  (let ((p (http-str-find-sub rl "limit=" 0)))
-    (if (not p)
-      20
-      (let* ((start (+ p 6))
-             (n     (string-length rl)))
-        (let lp ((i start))
-          (if (and (< i n) (char-numeric? (string-ref rl i)))
-            (lp (+ i 1))
-            (let ((v (and (> i start) (string->number (substring rl start i)))))
-              (if (and v (integer? v)) (min 100 (max 1 (inexact->exact v))) 20))))))))
-
 (def (ratelimit-audit-try-http-route! gw rl)
   (cond
-   ((or (http-str-find-sub rl "GET /admin/audit/tail" 0)
-        (http-str-find-sub rl "GET /v1/8d/admin/audit-tail" 0))
+   ((or (http-rl-match? rl "GET" "/admin/audit/tail")
+        (http-rl-match? rl "GET" "/v1/8d/admin/audit-tail"))
     (let* ((lc     (.@ gw lifecycle))
            (path   (or (unbox (.@ lc audit-log-path-box)) ""))
-           (lim    (%parse-limit-query rl))
+           (lim    (http-rl-query-param-int rl "limit" 20 1 100))
            (events (audit-trail-read-tail gw lim)))
       (cons "200 OK"
             (list->hash-table
@@ -379,8 +367,8 @@
                 ("chain_seq"    . ,(unbox (.@ lc audit-seq-box)))
                 ("returned"     . ,(length events))
                 ("events"       . ,events))))))
-   ((or (http-str-find-sub rl "GET /admin/audit/verify" 0)
-        (http-str-find-sub rl "GET /v1/8d/admin/audit-verify" 0))
+   ((or (http-rl-match? rl "GET" "/admin/audit/verify")
+        (http-rl-match? rl "GET" "/v1/8d/admin/audit-verify"))
     (let ((vr (audit-trail-verify-chain! gw)))
       (if (cdr (assoc 'verified vr))
         (cons "200 OK"

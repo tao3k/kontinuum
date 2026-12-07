@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (.def (ControlPlaneProtocolBase. self)
   cache-engine: 'emmu-cache

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
-        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
 

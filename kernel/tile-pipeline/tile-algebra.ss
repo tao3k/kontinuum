@@ -26,7 +26,7 @@
 ;;;      verified to compile cleanly on live Apple Metal (`MTLDevice`).
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;; AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
+;;; AOT True-SMP `kontinuum-serve` via `build.ss --server` AND is wrapped
 ;;; by open POO C4 prototypes in `kernel/tile-pipeline/objects.ss`.
 
 (import "./msl-staging.ss")

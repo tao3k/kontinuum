@@ -30,7 +30,6 @@
         :std/encoding/json
         (only-in :clan/poo/object .@ .call .def .o .ref .slot?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (prefix-in :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto srvjp.)
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
@@ -364,17 +363,18 @@
              => #t))
 
     (test-case "REQ-JPROTO-25: 50 canonical zero-digit JSON prototypes, zero mop & modularity gates"
-      ;; Deleted legacy forwarding shims (`ADR-0152`, `ADR-0155`); single canonical Plane-1 codec
+      ;; All 3 legacy forwarding shims purged (`ADR-0152`, `ADR-0155`, `ADR-0161`); sole canonical Plane-1 codec
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (check (eq? json-proto-datum srvjp.json-proto-datum) => #t)
-      (check (eq? proto-compose    srvjp.proto-compose) => #t)
-      (check (eq? proto->json-hash srvjp.proto->json-hash) => #t)
+      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (procedure? record-defaults) => #t)
+      (check (procedure? record-extend) => #t)
+      (check (procedure? json-proto-file) => #t)
+      (check (procedure? json-proto-decode) => #t)
       ;; Zero `:clan/poo/mop` imports across active codec surfaces & lean core modules
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
-          "server/idwr-mesh/protocol-json-proto.ss"
           "profiles/inference/headroom-overclock.ss"
           "profiles/inference/concurrency-core.ss"
           "runtime/residency/serving-manifest-proto.ss"))

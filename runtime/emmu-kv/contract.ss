@@ -72,8 +72,7 @@
             (else #f))))))
 
 (def (%str-suffix? (sfx : :string) (s : :string)) => :boolean
-  (let ((sl (string-length sfx)) (n (string-length s)))
-    (and (>= n sl) (string=? (substring s (- n sl) n) sfx))))
+  (string-suffix? sfx s))
 
 (def (%strip-scheme-comment (ln : :string))
   (let ((n (string-length ln)))

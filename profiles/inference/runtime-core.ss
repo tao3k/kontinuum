@@ -11,7 +11,7 @@
 ;;;   `dev/proofs/quint/profile-driven-model-kernel-framework/` bit-for-bit.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
+;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server` AND is wrapped
 ;;;   by the open C4 self-tuning config system in `configs.ss`.
 
 (import "profile-records.ss")

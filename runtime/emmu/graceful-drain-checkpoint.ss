@@ -619,9 +619,9 @@
       (lambda (fname)
         (let ((n (string-length fname)))
           (cond
-           ((and (> n 10) (string=? (substring fname (- n 10) n) ".ckpt.prev"))
+           ((and (> n 10) (string-suffix? ".ckpt.prev" fname))
             (hash-put! seen (substring fname 0 (- n 10)) #t))
-           ((and (> n 5) (string=? (substring fname (- n 5) n) ".ckpt"))
+           ((and (> n 5) (string-suffix? ".ckpt" fname))
             (hash-put! seen (substring fname 0 (- n 5)) #t)))))
       entries)
     (for-each

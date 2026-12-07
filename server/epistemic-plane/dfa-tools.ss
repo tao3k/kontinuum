@@ -381,10 +381,10 @@
     (cond
      ((fx= rem-len 0) 'matching)
      ((fx>= rem-len tag-len)
-      (if (string=? (substring s i (fx+ i tag-len)) %auto-tool-open-tag)
+      (if (let match-tag ((k 0)) (or (fx>= k tag-len) (and (char=? (string-ref s (fx+ i k)) (string-ref %auto-tool-open-tag k)) (match-tag (fx+ k 1)))))
         'tool
         'prose))
-     ((string=? (substring s i n) (substring %auto-tool-open-tag 0 rem-len))
+     ((let match-tail ((k 0)) (or (fx>= k rem-len) (and (char=? (string-ref s (fx+ i k)) (string-ref %auto-tool-open-tag k)) (match-tail (fx+ k 1)))))
       'matching)
      (else 'prose))))
 

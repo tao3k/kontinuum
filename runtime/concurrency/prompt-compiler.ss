@@ -360,8 +360,7 @@
 (def (%sym-starts-with-ckont? s) => :boolean
   (and (symbol? s)
        (let ((txt (symbol->string s)))
-         (and (fx>= (string-length txt) 7)
-              (string=? (substring txt 0 7) "c-kont-")))))
+         (string-prefix? "c-kont-" txt))))
 
 ;;; Analyze `body-forms` conservatively:
 ;;;   - Collects literal fact read keys & optional `(key . pos)` entries from

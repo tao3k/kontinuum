@@ -13,7 +13,7 @@
 ;;; stays a razor-thin `mmap` + Metal/NEON actuator.
 
 (import (only-in :clan/poo/object .o .ref .+)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export ExpertPlannerPolicyContract
         +default-expert-planner-policy+

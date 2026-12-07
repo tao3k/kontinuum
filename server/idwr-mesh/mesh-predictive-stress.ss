@@ -25,11 +25,7 @@
   (let ((p (assoc k a))) (if p (cdr p) (error "predictive-stress missing key" k))))
 
 (def (%str-has? hay sub)
-  (let ((hn (string-length hay)) (sn (string-length sub)))
-    (let lp ((i 0))
-      (cond ((> (+ i sn) hn) #f)
-            ((string=? (substring hay i (+ i sn)) sub) #t)
-            (else (lp (+ i 1)))))))
+  (and (string-contains hay sub) #t))
 
 (.def (UnifiedMeshPredictivePager. self)
   cache-engine: 'emmu-cache

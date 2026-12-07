@@ -52,10 +52,7 @@
         (nn (string-length needle)))
     (if (> nn hn)
       #f
-      (let lp ((i 0))
-        (cond ((> (+ i nn) hn) #f)
-              ((string=? (substring hay i (+ i nn)) needle) #t)
-              (else (lp (+ i 1))))))))
+      (and (string-contains hay needle) #t))))
 
 (def (http-parse-json body)
   (with-catch

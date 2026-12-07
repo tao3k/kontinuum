@@ -18,6 +18,7 @@
         "silicon-concurrency"
         "cluster-request-cascade"
         "triple-overlap-scheduler"
+        "idwr-scheme-emmu-scope"
         "idwr-inline-router"
         "epistemic-mmu"
         "epistemic-mmu-cst"

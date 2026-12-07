@@ -6,7 +6,7 @@
 ;;; Multi-Shot Delimited-Continuation DAG Auto-Compare, Adaptive Threshold
 ;;; `abort-current-continuation` Pruning, Live `SIGKILL` Crash Recovery &
 ;;; Epistemic Winner Auto-Merge (`server/delimited-control/dag-auto-merge.ss`,
-;;; `REQ-IDWR-45..47`, auto-discovered by `dev/build-kontinuum.ss` via Yuanxu `.get`).
+;;; `REQ-IDWR-45..47`, auto-discovered by `build.ss --server` via Yuanxu `.get`).
 ;;;   Composes 3 nested native `:std/control` prompts over `SessionTimelineStore.`:
 ;;;     1. Outer: `with-resilient-continuation-supervisor` (OS `SIGKILL` self-heal)
 ;;;     2. Middle: `with-pruned-epistemic-tree` / `with-epistemic-fork-scope`
@@ -84,10 +84,7 @@
 (def (%sub-contains? hay needle)
   (let ((hn (string-length hay)) (nn (string-length needle)))
     (if (> nn hn) #f
-      (let lp ((i 0))
-        (cond ((> (+ i nn) hn) #f)
-              ((string=? (substring hay i (+ i nn)) needle) #t)
-              (else (lp (+ i 1))))))))
+      (and (string-contains hay needle) #t))))
 
 (def (formal-oracle-policy-allowed? policy)
   (and (string? policy)

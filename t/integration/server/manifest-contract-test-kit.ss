@@ -45,6 +45,7 @@
   sexp-file-def-quoted-list
   sexp-file-contains-pkg-dep?
   sexp-file-build-exe-count
+  sexp-resolve-server-lib-order
   ;; Filesystem, list, JSON, shell & loopback HTTP helpers
   read-file-text
   count-file-lines
@@ -397,6 +398,71 @@
     (for-each walk (read-file-sexps path))
     cnt))
 
+;; Pure in-process DFS post-order topological closure of `Server` library modules
+;; derived directly from declarative `server/*/build.ss` Yuanxu specs (zero subprocesses,
+;; zero hardcoded module lists).
+(def (sexp-resolve-server-lib-order)
+  (let ((roots   '())
+        (visited (make-hash-table))
+        (order   '())
+        (pkg-pfx ":tao3k/kontinuum/"))
+    (def (strip-ss s)
+      (if (str-has-suffix? s ".ss") (substring s 0 (fx- (string-length s) 3)) s))
+    (def (collect-spec! subdir expr)
+      (cond
+       ((string? expr)
+        (set! roots (cons (string-append "server/" subdir "/" expr) roots)))
+       ((and (pair? expr) (memq (car expr) '(quote quasiquote)) (pair? (cdr expr)))
+        (collect-spec! subdir (cadr expr)))
+       ((and (pair? expr) (%keyword-named? (car expr) "gxc") (pair? (cdr expr)) (string? (cadr expr)))
+        (set! roots (cons (string-append "server/" subdir "/" (cadr expr)) roots)))
+       ((and (pair? expr) (%keyword-named? (car expr) "exe")) #f)
+       ((pair? expr)
+        (for-each (lambda (x) (collect-spec! subdir x)) expr))))
+    (def (walk-build! subdir form)
+      (when (pair? form)
+        (if (and (%keyword-named? (car form) "spec") (pair? (cdr form)))
+          (collect-spec! subdir (cadr form))
+          (begin (walk-build! subdir (car form)) (walk-build! subdir (cdr form))))))
+    (for-each
+      (lambda (bf)
+        (when (str-has-suffix? bf "/build.ss")
+          (let* ((rest (substring bf 7 (fx- (string-length bf) 9))))
+            (for-each (lambda (f) (walk-build! rest f)) (read-file-sexps bf)))))
+      (list-sort string<? (list-files-recursive "server" "build.ss")))
+    (def (file-local-deps src)
+      (let ((deps '())
+            (sdir (path-directory src)))
+        (def (rec! d)
+          (cond
+           ((symbol? d)
+            (let ((txt (symbol->string d)))
+              (when (str-has-prefix? txt pkg-pfx)
+                (set! deps (cons (strip-ss (substring txt (string-length pkg-pfx) (string-length txt))) deps)))))
+           ((string? d)
+            (let ((cand (string-append sdir "/" (strip-ss d) ".ss")))
+              (when (file-exists? cand)
+                (let* ((norm (path-normalize cand))
+                       (cwd  (let ((c (path-normalize (current-directory))))
+                               (if (str-has-suffix? c "/") c (string-append c "/")))))
+                  (when (str-has-prefix? norm cwd)
+                    (set! deps (cons (strip-ss (substring norm (string-length cwd) (string-length norm))) deps)))))))
+           ((pair? d) (for-each rec! d))))
+        (for-each (lambda (f)
+                    (when (and (pair? f) (eq? (car f) 'import))
+                      (for-each rec! (cdr f))))
+                  (read-file-sexps src))
+        (reverse deps)))
+    (def (visit! m)
+      (unless (hash-get visited m)
+        (let ((src (string-append m ".ss")))
+          (when (file-exists? src)
+            (hash-put! visited m #t)
+            (for-each visit! (file-local-deps src))
+            (set! order (cons m order))))))
+    (for-each visit! (reverse roots))
+    (reverse order)))
+
 ;;; =========================================================================
 ;;; 3. Filesystem, List, JSON, Shell & Loopback HTTP Helpers
 ;;; =========================================================================
@@ -441,7 +507,8 @@
 ;; Exact upstream standard-encoding filename allowlist (ADR-0154 `cabc3137` added UTF-8).
 ;; Keeps `exec_digits` fail-closed (`0`) against any new phase/version digit in executable `.ss` paths.
 (def +upstream-encoding-ss-allowlist+
-  '("runtime/decode/utf8-bpe-normalizer.ss"))
+  '("runtime/decode/utf8-bpe-normalizer.ss"
+    "runtime/decode/c4-diamond-salvage.ss"))
 
 ;; Pure in-process modularity, layering & zero-digit hygiene audit (zero `/bin/sh` forks,
 ;; comment-invariant S-exp AST import & `build.ss` `(exe: ...)` checks).

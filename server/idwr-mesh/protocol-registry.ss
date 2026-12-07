@@ -41,7 +41,7 @@
         protocol-registry-load-json-file!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (def ServingProtocolContract
   (Record

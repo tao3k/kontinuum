@@ -177,12 +177,8 @@
         (nl (string-length needle)))
     (if (or (fx= nl 0) (fx> (fx+ from nl) hl))
       #f
-      (let ((lim (fx- hl nl)))
-        (let lp ((i from :- :fixnum))
-          (cond
-           ((fx> i lim) #f)
-           ((string=? (substring hay i (fx+ i nl)) needle) i)
-           (else (lp (fx+ i 1)))))))))
+      (let ((pos (string-contains hay needle from)))
+        (and (fixnum? pos) pos)))))
 
 (def (%trim-ws (s : :string))
   => :string

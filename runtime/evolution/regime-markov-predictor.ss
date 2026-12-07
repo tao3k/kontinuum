@@ -126,11 +126,8 @@
         (plen (string-length pat)))
     (if (or (= plen 0) (< slen plen))
       #f
-      (let lp ((i 0))
-        (cond
-         ((> (+ i plen) slen) #f)
-         ((string=? (substring s i (+ i plen)) pat) i)
-         (else (lp (+ i 1))))))))
+      (let ((pos (string-contains s pat)))
+        (and (fixnum? pos) pos)))))
 
 (def (%sort-str-pairs (xs : :list)) => :list
   (let lp ((rem xs) (acc '()))
@@ -498,7 +495,7 @@
             (lambda (k2)
               (let ((klen (string-length k2)))
                 (when (and (> klen suflen)
-                           (string=? (substring k2 (- klen suflen) klen) suffix))
+                           (string-suffix? suffix k2))
                   (let ((prev-r (substring k2 0 (- klen suflen))))
                     (when (and (> (string-length prev-r) 0) (not (string=? prev-r from-r)))
                       (let-values (((p2 _c2 _t2) (%predict-row tx2 k2 min-obs min-conf)))

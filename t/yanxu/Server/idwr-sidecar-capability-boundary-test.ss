@@ -19,7 +19,7 @@
 ;;;   4. Gated by 100% pure-Scheme `sidecar-capability-boundary-admitted?` (ZERO C FFI shim!).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router

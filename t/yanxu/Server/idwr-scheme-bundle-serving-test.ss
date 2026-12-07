@@ -24,7 +24,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront

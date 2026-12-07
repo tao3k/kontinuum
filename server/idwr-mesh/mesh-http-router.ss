@@ -9,12 +9,19 @@
 ;;;   `JSONReadOptions`) — ZERO hand-rolled `string-append` JSON assembly!
 
 (export http-str-find-sub
+        http-str-prefix?
+        http-str-suffix?
+        http-rl-valid-target?
+        http-rl-match?
+        http-rl-prefix?
+        http-rl-query-param-int
         http-json-parse
         http-json-encode
         http-json-escape
         http-json-extract-str
         http-json-extract-last-content
         http-json-extract-int
+        http-json-extract-valid-tenant
         http-json-extract-bool
         http-read-request
         http-req-bearer-token
@@ -31,14 +38,141 @@
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-http-router missing key" k))))
 
+(def (%str-eq-at? hay off pat)
+  (let ((hn (string-length hay)) (pn (string-length pat)))
+    (and (fx>= off 0)
+         (fx<= (fx+ off pn) hn)
+         (let lp ((i 0))
+           (cond ((fx>= i pn) #t)
+                 ((char=? (string-ref hay (fx+ off i)) (string-ref pat i)) (lp (fx+ i 1)))
+                 (else #f))))))
+
+(def (http-str-prefix? pfx s)
+  (and (string? pfx) (string? s) (%str-eq-at? s 0 pfx)))
+
+(def (http-str-suffix? sfx s)
+  (and (string? sfx) (string? s)
+       (%str-eq-at? s (fx- (string-length s) (string-length sfx)) sfx)))
+
 (def (http-str-find-sub hay needle start)
   (let ((hn (string-length hay)) (nn (string-length needle)))
-    (if (or (= nn 0) (> (+ start nn) hn))
+    (if (or (fx= nn 0) (fx< start 0) (fx> (fx+ start nn) hn))
       #f
-      (let lp ((i start))
-        (cond ((> (+ i nn) hn) #f)
-              ((string=? (substring hay i (+ i nn)) needle) i)
-              (else (lp (+ i 1))))))))
+      (let ((limit (fx- hn nn)))
+        (let lp ((i start))
+          (cond ((fx> i limit) #f)
+                ((%str-eq-at? hay i needle) i)
+                (else (lp (fx+ i 1)))))))))
+
+(def (%hex-val ch)
+  (let ((cp (char->integer ch)))
+    (cond ((and (fx>= cp 48) (fx<= cp 57))  (fx- cp 48))
+          ((and (fx>= cp 65) (fx<= cp 70))  (fx- cp 55))
+          ((and (fx>= cp 97) (fx<= cp 102)) (fx- cp 87))
+          (else #f))))
+
+;; Zero-allocation HTTP/1.1 request-line parser & fail-closed target validator (`F21`/`F23`).
+;; Returns `(values meth-end tgt-start path-end tgt-end)` or `(values #f #f #f #f)`.
+;; Rejects non-origin targets, control bytes, `\`, `#`, `..` path segments, and
+;; malformed or `%00`/`%2e`/`%2f`/`%5c` percent-encoded traversal in the path.
+(def (%rl-target-bounds rl)
+  (if (not (string? rl))
+    (values #f #f #f #f)
+    (let ((n (string-length rl)))
+      (let find-sp ((i 0))
+        (cond
+         ((fx>= i n) (values #f #f #f #f))
+         ((char=? (string-ref rl i) #\space)
+          (let ((ts (fx+ i 1)))
+            (if (or (fx= i 0) (fx>= ts n) (not (char=? (string-ref rl ts) #\/)))
+              (values #f #f #f #f)
+              (let scan ((j ts) (pe #f) (seg-start (fx+ ts 1)))
+                (if (or (fx>= j n)
+                        (let ((c (string-ref rl j)))
+                          (or (char=? c #\space) (char=? c #\return) (char=? c #\newline))))
+                  (let* ((path-end (or pe j))
+                         (seg-len  (fx- path-end seg-start)))
+                    (if (and (not pe) (fx= seg-len 2)
+                             (char=? (string-ref rl seg-start) #\.)
+                             (char=? (string-ref rl (fx+ seg-start 1)) #\.))
+                      (values #f #f #f #f)
+                      (values i ts path-end j)))
+                  (let* ((c  (string-ref rl j))
+                         (cp (char->integer c)))
+                    (cond
+                     ((or (fx< cp 32) (fx= cp 127) (char=? c #\\) (char=? c #\#))
+                      (values #f #f #f #f))
+                     ((and (not pe) (char=? c #\?))
+                      (if (and (fx= (fx- j seg-start) 2)
+                               (char=? (string-ref rl seg-start) #\.)
+                               (char=? (string-ref rl (fx+ seg-start 1)) #\.))
+                        (values #f #f #f #f)
+                        (scan (fx+ j 1) j seg-start)))
+                     ((and (not pe) (char=? c #\/))
+                      (if (and (fx= (fx- j seg-start) 2)
+                               (char=? (string-ref rl seg-start) #\.)
+                               (char=? (string-ref rl (fx+ seg-start 1)) #\.))
+                        (values #f #f #f #f)
+                        (scan (fx+ j 1) #f (fx+ j 1))))
+                     ((and (not pe) (char=? c #\%))
+                      (let ((h1 (and (fx< (fx+ j 2) n) (%hex-val (string-ref rl (fx+ j 1)))))
+                            (h2 (and (fx< (fx+ j 2) n) (%hex-val (string-ref rl (fx+ j 2))))))
+                        (if (and h1 h2)
+                          (let ((b (fx+ (fx* h1 16) h2)))
+                            (if (or (fx= b 0) (fx= b #x2e) (fx= b #x2f) (fx= b #x5c))
+                              (values #f #f #f #f)
+                              (scan (fx+ j 3) #f seg-start)))
+                          (values #f #f #f #f))))
+                     (else (scan (fx+ j 1) pe seg-start)))))))))
+         (else
+          (let ((cp (char->integer (string-ref rl i))))
+            (if (and (fx>= cp 65) (fx<= cp 90))
+              (find-sp (fx+ i 1))
+              (values #f #f #f #f)))))))))
+
+(def (http-rl-valid-target? rl)
+  (let-values (((me _ts _pe _te) (%rl-target-bounds rl)))
+    (and me #t)))
+
+(def (http-rl-match? rl method exact-path)
+  (let-values (((me ts pe _te) (%rl-target-bounds rl)))
+    (and me
+         (fx= me (string-length method))
+         (%str-eq-at? rl 0 method)
+         (fx= (fx- pe ts) (string-length exact-path))
+         (%str-eq-at? rl ts exact-path))))
+
+(def (http-rl-prefix? rl method path-prefix)
+  (let-values (((me ts pe _te) (%rl-target-bounds rl)))
+    (and me
+         (fx= me (string-length method))
+         (%str-eq-at? rl 0 method)
+         (fx>= (fx- pe ts) (string-length path-prefix))
+         (%str-eq-at? rl ts path-prefix))))
+
+;; Strictly parse an integer query parameter `key=<digits>` after `?` in the request target.
+(def (http-rl-query-param-int rl key default-val min-val max-val)
+  (let-values (((me _ts pe te) (%rl-target-bounds rl)))
+    (if (or (not me) (fx>= (fx+ pe 1) te))
+      default-val
+      (let ((klen (string-length key))
+            (q0   (fx+ pe 1)))
+        (let lp ((i q0))
+          (cond
+           ((fx> (fx+ i klen 1) te) default-val)
+           ((and (or (fx= i q0) (char=? (string-ref rl (fx- i 1)) #\&))
+                 (%str-eq-at? rl i key)
+                 (char=? (string-ref rl (fx+ i klen)) #\=))
+            (let ((ds (fx+ i klen 1)))
+              (let dig ((j ds) (acc 0))
+                (if (and (fx< j te) (char-numeric? (string-ref rl j)))
+                  (let ((d (fx- (char->integer (string-ref rl j)) 48)))
+                    (dig (fx+ j 1) (if (> acc max-val) acc (+ (* acc 10) d))))
+                  (if (and (fx> j ds)
+                           (or (fx= j te) (char=? (string-ref rl j) #\&)))
+                    (min max-val (max min-val acc))
+                    default-val)))))
+           (else (lp (fx+ i 1)))))))))
 
 (def (http-json-parse body)
   (with-exception-catcher
@@ -77,9 +211,17 @@
 (def (http-json-extract-int body key default-val)
   (let* ((obj (if (hash-table? body) body (http-json-parse body)))
          (v   (hash-get obj key)))
-    (cond ((integer? v) (inexact->exact v))
-          ((number? v)  (inexact->exact (round v)))
+    (cond ((and (integer? v) (finite? v)) (inexact->exact v))
+          ((and (number? v) (finite? v))  (inexact->exact (round v)))
           (else default-val))))
+
+;; Strict positive u32 tenant-domain extractor (zero implicit `1001` default; closes `F21`/`F23`).
+(def (http-json-extract-valid-tenant body)
+  (let* ((obj (if (hash-table? body) body (http-json-parse body))))
+    (and (hash-table? obj)
+         (hash-key? obj "tenant_domain")
+         (let ((v (hash-get obj "tenant_domain")))
+           (and (integer? v) (exact? v) (>= v 1) (<= v #xffffffff) v)))))
 
 (def (http-json-extract-bool body key default-val)
   (let* ((obj (if (hash-table? body) body (http-json-parse body)))
@@ -139,8 +281,7 @@
                                  (kv (%split-header-pair h))
                                  (nxt-ha (if kv (cons kv halist) halist)))
                             (cond
-                             ((and (>= (string-length lo) 15)
-                                   (string=? (substring lo 0 15) "content-length:"))
+                             ((http-str-prefix? "content-length:" lo)
                               (let ((v (let d ((i 15) (a 0))
                                          (if (>= i (string-length lo)) a
                                            (let ((c (string-ref lo i)))
@@ -148,12 +289,10 @@
                                                (d (+ i 1) (+ (* a 10) (- (char->integer c) 48)))
                                                (d (+ i 1) a)))))))
                                 (lp v bearer nxt-ha)))
-                             ((and (>= (string-length lo) 14)
-                                   (string=? (substring lo 0 14) "authorization:"))
+                             ((http-str-prefix? "authorization:" lo)
                               (let* ((raw (%trim-header-val (substring h 14 (string-length h))))
                                      (rlo (string-downcase raw))
-                                     (tok (if (and (>= (string-length rlo) 7)
-                                                   (string=? (substring rlo 0 7) "bearer "))
+                                     (tok (if (http-str-prefix? "bearer " rlo)
                                             (let ((t (%trim-header-val (substring raw 7 (string-length raw)))))
                                               (if (> (string-length t) 0) t #f))
                                             #f)))

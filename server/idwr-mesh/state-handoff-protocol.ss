@@ -36,7 +36,7 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -513,8 +513,8 @@
               '())))))
 
 (def (state-handoff-try-http-route! gw reg rl path body)
-  (let ((get?  (and (>= (string-length rl) 4) (string=? (substring rl 0 4) "GET ")))
-        (post? (and (>= (string-length rl) 5) (string=? (substring rl 0 5) "POST "))))
+  (let ((get?  (string-prefix? "GET " rl))
+        (post? (string-prefix? "POST " rl)))
     (cond
      ((and get? (string=? path "/v1/cluster/interface"))
       (list "200 OK" (state-handoff-unified-interface-json gw reg) '()))

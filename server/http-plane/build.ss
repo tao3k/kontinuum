@@ -4,11 +4,32 @@
 
 ;;; Declarative Yuanxu Build role for `Server.http-plane`.
 ;;; Declares the SOLE unified `kontinuum` binary via the Gerbil `exe:` slot
-;;; (`serve | gateway | mesh | desktop` subcommands; zero top-level `bin/`).
+;;; (`serve | gateway | mesh | desktop` subcommands; zero top-level `bin/`),
+;;; including its own `-cc-options` / `-ld-options` C-sidecar link flags.
+(import (only-in :clan/poo/object .def .o)
+        (only-in :std/source this-source-path))
+
+(def %repo-root
+  (path-normalize (this-source-path this-source-path "../..")))
+
+;; Resolve native C-sidecar directory from standard `(gerbil-path)` (zero hardcoded `.gerbil/runtime`).
+(def %runtime-dir
+  (let* ((gp (gerbil-path))
+         (d  (path-expand "runtime" gp)))
+    (if (file-exists? d) d (path-normalize (path-expand "../runtime" gp)))))
+
+(def %exe-cc-opts
+  (string-append "-I" (path-expand "csrc/include" %repo-root) " -D___SINGLE_HOST_LIMIT=512"))
+
+(def %exe-ld-opts
+  (string-append "-L" %runtime-dir " -lkontinuum_substrate"
+                 (cond-expand (darwin " -Wl,-rpath,@loader_path/../runtime")
+                              (else   " -Wl,-rpath,$ORIGIN/../runtime"))))
+
 (.def Build
   defbuild-script:
   (.o spec:
-      '("http-json"
+      `("http-json"
         "route-contract"
         "metrics-routes"
         "agent-context-shield"
@@ -27,4 +48,6 @@
         "emmu-certified-continuation-orchestrator"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
-        (exe: "kontinuum" bin: "kontinuum"))))
+        (exe: "kontinuum" bin: "kontinuum"
+              "-cc-options" ,%exe-cc-opts
+              "-ld-options" ,%exe-ld-opts))))

@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 50 Modular Sibling: Session DAG HTTP/REST & Streaming SSE Routes
 ;;; (`server/delimited-control/http-session-routes.ss`, auto-discovered by
-;;; `dev/build-kontinuum.ss` via `server/delimited-control/build.ss` Yuanxu `.get`).
+;;; `build.ss --server` via `server/delimited-control/build.ss` Yuanxu `.get`).
 ;;;   Split cleanly from `http-agent-routes.ss` (`766L -> ~390L`) using native
 ;;;   Gerbil `:std/encoding/json`. Owns all `/v1/sessions/*` endpoints:
 ;;;     - `GET  /v1/sessions/list`       - `GET  /v1/sessions/tree`
@@ -445,7 +445,7 @@
                     (let lp ((i 0))
                       (cond
                        ((> (+ i pn) rn) "default")
-                       ((string=? (substring rl i (+ i pn)) pat)
+                       ((let cmp ((k 0)) (or (fx>= k pn) (and (char=? (string-ref rl (fx+ i k)) (string-ref pat k)) (cmp (fx+ k 1)))))
                         (let scan ((j (+ i pn)))
                           (if (or (>= j rn)
                                   (char=? (string-ref rl j) #\space)

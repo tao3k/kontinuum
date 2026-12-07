@@ -166,32 +166,35 @@
 
 (def (cloud-daemon-try-http-route! gw rl body)
   (cond
-   ((http-str-find-sub rl "POST /v1/8d/packstore/retract-lazy" 0)
+   ((http-rl-match? rl "POST" "/v1/8d/packstore/retract-lazy")
     (let* ((obj (http-json-parse body))
            (sid (http-json-extract-str obj "retract_session_id" ""))
-           (dom (http-json-extract-int obj "tenant_domain" 1001))
-           (mtx (.@ gw gpu-mutex))
-           (res (dynamic-wind
-                  (lambda () (mutex-lock! mtx))
-                  (lambda () (cloud-daemon-retract-lazy! gw sid dom))
-                  (lambda () (mutex-unlock! mtx))))
-           (st  (cdr (assoc 'status res))))
-      (if (cdr (assoc 'ok res))
-        (cons "200 OK"
-              (list->hash-table
-                `(("ok"                . #t)
-                  ("cache_engine"      . "emmu-cache")
-                  ("retracted_session" . ,(cdr (assoc 'retracted-session res)))
-                  ("generation"        . ,(cdr (assoc 'generation res)))
-                  ("live_entries"      . ,(cdr (assoc 'live-entries res)))
-                  ("retracted_entries" . ,(cdr (assoc 'retracted-entries res))))))
-        (cons (cond ((= st 403) "403 Forbidden")
-                    ((= st 404) "404 Not Found")
-                    (else "400 Bad Request"))
-              (list->hash-table
-                `(("ok"    . #f)
-                  ("error" . ,(cdr (assoc 'error res)))))))))
-   ((http-str-find-sub rl "POST /v1/8d/packstore/auto-compact" 0)
+           (dom (http-json-extract-valid-tenant obj)))
+      (if (not dom)
+        (cons "403 Forbidden"
+              (list->hash-table '(("ok" . #f) ("error" . "invalid_or_missing_tenant_domain"))))
+        (let* ((mtx (.@ gw gpu-mutex))
+               (res (dynamic-wind
+                      (lambda () (mutex-lock! mtx))
+                      (lambda () (cloud-daemon-retract-lazy! gw sid dom))
+                      (lambda () (mutex-unlock! mtx))))
+               (st  (cdr (assoc 'status res))))
+          (if (cdr (assoc 'ok res))
+            (cons "200 OK"
+                  (list->hash-table
+                    `(("ok"                . #t)
+                      ("cache_engine"      . "emmu-cache")
+                      ("retracted_session" . ,(cdr (assoc 'retracted-session res)))
+                      ("generation"        . ,(cdr (assoc 'generation res)))
+                      ("live_entries"      . ,(cdr (assoc 'live-entries res)))
+                      ("retracted_entries" . ,(cdr (assoc 'retracted-entries res))))))
+            (cons (cond ((= st 403) "403 Forbidden")
+                        ((= st 404) "404 Not Found")
+                        (else "400 Bad Request"))
+                  (list->hash-table
+                    `(("ok"    . #f)
+                      ("error" . ,(cdr (assoc 'error res)))))))))))
+   ((http-rl-match? rl "POST" "/v1/8d/packstore/auto-compact")
     (let* ((obj (http-json-parse body))
            (def-t (unbox (.@ (.@ gw lifecycle) auto-compact-thresh-box)))
            (th  (http-json-extract-int obj "threshold" (if (> def-t 0) def-t 1)))

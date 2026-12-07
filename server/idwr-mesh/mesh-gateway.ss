@@ -423,13 +423,16 @@
         (when req
           (let ((rl0 (car req)))
             (cond
-             ((http-str-find-sub rl0 "GET /healthz" 0)
+             ((not (http-rl-valid-target? rl0))
+              (http-write-json-response conn "400 Bad Request"
+                (list->hash-table '(("ok" . #f) ("error" . "invalid_request_target")))))
+             ((http-rl-match? rl0 "GET" "/healthz")
               (let ((hz (cloud-daemon-healthz-response gw)))
                 (http-write-json-response conn (car hz) (cdr hz))))
-             ((http-str-find-sub rl0 "GET /readyz" 0)
+             ((http-rl-match? rl0 "GET" "/readyz")
               (let ((rz (cloud-daemon-readyz-response gw)))
                 (http-write-json-response conn (car rz) (cdr rz))))
-             ((http-str-find-sub rl0 "GET /metrics" 0)
+             ((http-rl-match? rl0 "GET" "/metrics")
               (http-write-text-response conn "200 OK"
                 "text/plain; version=0.0.4; charset=utf-8"
                 (observability-format-prometheus-metrics gw (mesh-gateway-telemetry-alist gw))))
@@ -467,7 +470,7 @@
                         (cond
                          ((eq? sp 'streamed) #t)
                          (sp (http-write-json-response conn (car sp) (cadr sp) extra-headers: (caddr sp)))
-                         ((http-str-find-sub rl "GET /health" 0)
+                         ((http-rl-match? rl "GET" "/health")
               (http-write-json-response conn "200 OK"
                 (list->hash-table
                   '(("status"             . "ok")
@@ -475,18 +478,18 @@
                     ("co_resident_models" . 2)
                     ("co_resident_gb"     . 42.66)
                     ("aux_router_ram_mb"  . 0)))))
-             ((http-str-find-sub rl "GET /v1/models" 0)
+             ((http-rl-match? rl "GET" "/v1/models")
               (http-write-json-response conn "200 OK"
                 (list->hash-table
                   `(("object" . "list")
                     ("data"   . ,(list
                                    (list->hash-table '(("id" . "qwen4-35b-a3b") ("object" . "model") ("size_gb" . 29.23) ("layers" . 40) ("vocab" . 248320)))
                                    (list->hash-table '(("id" . "gemma-4-26b-a4b") ("object" . "model") ("size_gb" . 13.43) ("layers" . 30) ("vocab" . 262144)))))))))
-             ((http-str-find-sub rl "GET /v1/8d/telemetry" 0)
+             ((http-rl-match? rl "GET" "/v1/8d/telemetry")
               (http-write-json-response conn "200 OK"
                 (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))
                 extra-headers: (standard-deprecation-headers rl)))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/fork" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/fork")
               (let* ((psid (http-json-extract-str obj "parent_session_id" "default-8d-session"))
                      (csid (http-json-extract-str obj "child_session_id" "fork-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
@@ -507,7 +510,7 @@
                         ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
                         ("emmu_cache_native_only" . 1))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/park" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/park")
               (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
@@ -526,7 +529,7 @@
                         ("live_entries"           . ,(%alist-ref res 'live-entries))
                         ("emmu_cache_native_only" . 1))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/recall" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/recall")
               (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
@@ -544,7 +547,7 @@
                         ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
                         ("emmu_cache_native_only" . 1))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/compact" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/compact")
               (let* ((sid  (http-json-extract-str obj "retract_session_id" "fork-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
@@ -561,7 +564,7 @@
                         ("live_entries"      . ,(%alist-ref res 'live-entries))
                         ("retracted_entries" . ,(%alist-ref res 'retracted-entries)))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/feedback" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/feedback")
               (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (vrd  (http-json-extract-str obj "verdict" "absorb"))
@@ -595,7 +598,7 @@
                           ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
                           ("emmu_cache_native_only" . 1)))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/8d/emmu/super32-prune" 0)
+             ((http-rl-match? rl "POST" "/v1/8d/emmu/super32-prune")
               (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
@@ -617,7 +620,7 @@
                         ("neon_scalar_parity"     . ,(%alist-ref res 'neon-scalar-parity))
                         ("emmu_cache_native_only" . 1))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
-             ((http-str-find-sub rl "POST /v1/chat/completions" 0)
+             ((http-rl-match? rl "POST" "/v1/chat/completions")
               (let ((slp (standard-sleep-check-503! gw)))
                 (if slp
                   (http-write-json-response conn (car slp) (cadr slp) extra-headers: (caddr slp))

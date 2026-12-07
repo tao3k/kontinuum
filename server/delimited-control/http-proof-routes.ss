@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 57 Modular Sibling: Proof-Ledger, SCC Scheduler & Autonomous Verified
 ;;; Workflow HTTP/SSE Routes (`server/delimited-control/http-proof-routes.ss`,
-;;; auto-discovered by `dev/build-kontinuum.ss` via Yuanxu `.get`).
+;;; auto-discovered by `build.ss --server` via Yuanxu `.get`).
 ;;;   Uses native Gerbil `:std/encoding/json` exclusively and owns:
 ;;;     - `GET  /v1/sessions/audit`              - `POST /v1/sessions/rollback-verified`
 ;;;     - `POST /v1/proof-cache/save`            - `POST /v1/proof-cache/load`
@@ -40,7 +40,7 @@
         (let lp ((i 0))
           (cond
            ((> (+ i pn) rn) "default")
-           ((string=? (substring req-line i (+ i pn)) pat)
+           ((let cmp ((k 0)) (or (fx>= k pn) (and (char=? (string-ref req-line (fx+ i k)) (string-ref pat k)) (cmp (fx+ k 1)))))
             (let scan ((j (+ i pn)))
               (if (or (>= j rn)
                       (char=? (string-ref req-line j) #\space)

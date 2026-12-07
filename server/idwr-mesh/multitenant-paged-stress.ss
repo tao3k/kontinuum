@@ -76,7 +76,7 @@
                                    i (lp (- i 1)))))
                            (le (or (http-str-find-sub bdy "\n" p) (string-length bdy)))
                            (js (if (and (>= (- le ls) 6)
-                                        (string=? (substring bdy ls (+ ls 6)) "data: "))
+                                        (let cmp ((k 0)) (or (fx>= k 6) (and (char=? (string-ref bdy (fx+ ls k)) (string-ref "data: " k)) (cmp (fx+ k 1))))))
                                  (+ ls 6) ls)))
                       (http-json-parse (substring bdy js le)))
                     (make-hash-table)))

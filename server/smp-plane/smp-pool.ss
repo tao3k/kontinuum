@@ -18,7 +18,7 @@
 ;;;      fail-closed rejection after idempotent `smp-worker-pool-close!`.
 ;;;
 ;;; Typed AOT module: compiles cleanly into BOTH Yuanxu tests and
-;;; AOT True-SMP `dev/build-smp-serve.ss`.
+;;; AOT True-SMP `build.ss --server`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/csrc/ffi-engine

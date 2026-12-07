@@ -303,7 +303,7 @@
              (pro-loc (count-file-lines "runtime/residency/serving-manifest-proto.ss"))
              (max-res (hash-get hyg "max_residency_loc"))
              (max-srv (hash-get hyg "max_server_loc"))
-             (libs    (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+             (libs    (sexp-resolve-server-lib-order))
              (i-rc    (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
              (i-ix    (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-index")) libs)))
              (i-sm    (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-proto")) libs)))

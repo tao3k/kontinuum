@@ -6,8 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("protocol-json-proto"
-        "native-sidecar-capabilities"
+      '("native-sidecar-capabilities"
         "scheme-tensor-abi"
         "scheme-gguf-index"
         "scheme-expert-planner"

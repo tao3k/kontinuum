@@ -53,24 +53,17 @@
   (let ((hl (string-length haystack))
         (nl (string-length needle)))
     (if (fx> nl hl) #f
-      (let outer ((i 0 :- :fixnum))
-        => :boolean
-        (cond
-         ((fx> (fx+ i nl) hl) #f)
-         ((string=? (substring haystack i (fx+ i nl)) needle) #t)
-         (else (outer (fx+ i 1))))))))
+      (and (string-contains haystack needle) #t))))
 
 (def (%pv-str-prefix? (s : :string) (pre : :string))
   => :boolean
-  (and (fx>= (string-length s) (string-length pre))
-       (string=? (substring s 0 (string-length pre)) pre)))
+  (string-prefix? pre s))
 
 (def (%pv-str-suffix? (s : :string) (suf : :string))
   => :boolean
   (let ((sl (string-length s))
         (fl (string-length suf)))
-    (and (fx>= sl fl)
-         (string=? (substring s (fx- sl fl) sl) suf))))
+    (string-suffix? suf s)))
 
 (def (%pv-ascii-downcase (s : :string))
   => :string
@@ -193,7 +186,7 @@
       => :boolean
       (let ((kl (string-length key)))
         (and (fx<= (fx+ i kl) n)
-             (string=? (substring low i (fx+ i kl)) key))))
+             (let cmp ((k 0 :- :fixnum)) (or (fx>= k kl) (and (char=? (string-ref low (fx+ i k)) (string-ref key k)) (cmp (fx+ k 1))))))))
     (let lp ((i 0 :- :fixnum) (acc '() :- :list))
       => :list
       (if (fx>= i n)
@@ -226,7 +219,7 @@
       => :boolean
       (let ((kl (string-length key)))
         (and (fx<= (fx+ i kl) n)
-             (string=? (substring low i (fx+ i kl)) key))))
+             (let cmp ((k 0 :- :fixnum)) (or (fx>= k kl) (and (char=? (string-ref low (fx+ i k)) (string-ref key k)) (cmp (fx+ k 1))))))))
     (let lp ((i 0 :- :fixnum) (acc '() :- :list))
       => :list
       (if (fx>= i n)

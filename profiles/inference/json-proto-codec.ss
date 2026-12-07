@@ -66,10 +66,16 @@
         ProtoList
         ProtoRecord
         define-proto-struct
+        record-defaults
+        record-extend
         json-proto
         json-proto-at
+        json-proto-file
         json-proto-datum
         json-proto-text
+        json-proto-decode
+        scan-json-proto!
+        invalidate-stale-json-protos!
         proto-compose
         proto->json-hash)
 
@@ -410,6 +416,98 @@
 
 (def (proto-compose child-layer parent)
   (.+ parent child-layer))
+
+;; Derive default POO prototype directly from a `Record` / `ProtoRecord`
+;; contract's declared slot `default:` values (eliminating duplicate `*Base.`).
+(def (record-defaults type)
+  (let ((slots (.ref type 'effective-slots)))
+    (make-object
+     slots: (let lp ((names (.all-slots slots)) (rows '()))
+              (cond
+               ((null? names) (reverse rows))
+               ((let ((desc (.ref slots (car names))))
+                  (and (.slot? desc 'default) (not (void? (.ref desc 'default)))))
+                (lp (cdr names)
+                    (cons (cons (car names)
+                                ($constant-slot-spec (.ref (.ref slots (car names)) 'default)))
+                          rows)))
+               (else (lp (cdr names) rows))))
+     supers: '() defaults: '())))
+
+;; Incremental POO `Record` contract extension via `(.+ ...)`.
+(def (record-extend parent-contract extra-contract)
+  (.o kind: 'record
+      proto: #t
+      effective-slots: (.+ (.ref parent-contract 'effective-slots)
+                           (.ref extra-contract 'effective-slots))))
+
+(def (json-proto-file contract (path : :string))
+  (let ((dir (path-directory path))
+        (fn  (path-strip-directory path)))
+    (json-proto-at contract fn (if (string=? dir "") "." dir))))
+
+;; Unified 3-in-1 runtime decoder (hash datum, JSON text, or `file?: #t`).
+(def (json-proto-decode contract input
+                        base: (base #f)
+                        file?: (file? #f)
+                        source: (source "<decode>"))
+  (let* ((parent (or base (record-defaults contract)))
+         (layer  (cond
+                  ((and file? (string? input)) (json-proto-file contract input))
+                  ((hash-table? input) (json-proto-datum contract input source: source))
+                  ((string? input)
+                   (if (fx= (string-length input) 0)
+                     (make-object slots: '() supers: '() defaults: '())
+                     (json-proto-text contract input source: source)))
+                  (else (error "json-proto-decode: expected hash-table, JSON text, or file path" input)))))
+    (.+ parent layer)))
+
+;; Compile-time `(json-proto Contract "rel.json")` dependency scanner (owned beside the macro).
+(def (scan-json-proto! expr src-dir acc-box)
+  (when (pair? expr)
+    (if (and (eq? (car expr) 'json-proto)
+             (pair? (cdr expr))
+             (pair? (cddr expr))
+             (string? (caddr expr)))
+      (set-box! acc-box (cons (path-expand (caddr expr) src-dir) (unbox acc-box)))
+      (begin
+        (scan-json-proto! (car expr) src-dir acc-box)
+        (scan-json-proto! (cdr expr) src-dir acc-box)))))
+
+(def (%jp-file-mtime (p : :string))
+  (and (file-exists? p)
+       (time->seconds (file-info-last-modification-time (file-info p)))))
+
+;; Delete a module's `.ssi` when any embedded `(json-proto ...)` JSON file is newer,
+;; so standard `:std/make` / `defbuild-script` rebuilds it automatically.
+(def (invalidate-stale-json-protos! (spec : :list) (srcdir : :string) (libdir : :string))
+  (for-each
+    (lambda (entry)
+      (let ((m (cond ((string? entry) entry)
+                     ((and (pair? entry) (memq (car entry) '(gxc gxc:))
+                           (pair? (cdr entry)) (string? (cadr entry)))
+                      (cadr entry))
+                     (else #f))))
+        (when m
+          (let* ((src   (path-expand (string-append m ".ss") srcdir))
+                 (ssi   (path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir))
+                 (ssi-t (%jp-file-mtime ssi)))
+            (when (and ssi-t (file-exists? src))
+              (let ((incs (box '()))
+                    (sdir (path-directory src)))
+                (with-catch void
+                  (lambda ()
+                    (call-with-input-file src
+                      (lambda (p)
+                        (let lp ()
+                          (let ((form (read p)))
+                            (unless (eof-object? form)
+                              (scan-json-proto! form sdir incs)
+                              (lp))))))))
+                (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
+                             (unbox incs))
+                  (with-catch void (lambda () (delete-file ssi))))))))))
+    spec))
 
 (def (%encode-slot-val type val)
   (let ((et (%list-elem-type type)))

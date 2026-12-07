@@ -12,7 +12,7 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .o .ref .slot? .+)
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
 
 (export OpenJevHeadContract

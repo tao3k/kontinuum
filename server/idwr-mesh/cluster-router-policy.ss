@@ -6,7 +6,7 @@
 ;;; HTTP/1.1 Backend Client Utilities
 ;;; (`server/idwr-mesh/cluster-router-policy.ss`, `REQ-IDWR-95`).
 ;;;
-;;; Zero `:clan/poo/type` bloat — uses `protocol-json-proto.ss` + `:clan/poo/object`
+;;; Zero `:clan/poo/type` bloat — uses `profiles/inference/json-proto-codec.ss` + `:clan/poo/object`
 ;;; and Gambit's built-in `open-tcp-client` only.
 
 (export ClusterRouterPolicyContract
@@ -30,7 +30,7 @@
 
 (import (only-in :clan/poo/object .def .o .ref .+ .call)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
 
 (def RoutingStrategyType
@@ -115,9 +115,9 @@
    ((string? spec)
     (let* ((s0   (router-trim-ws spec))
            (s1   (cond
-                  ((and (>= (string-length s0) 7) (string=? (substring s0 0 7) "http://"))
+                  ((string-prefix? "http://" s0)
                    (substring s0 7 (string-length s0)))
-                  ((and (>= (string-length s0) 8) (string=? (substring s0 0 8) "https://"))
+                  ((string-prefix? "https://" s0)
                    (substring s0 8 (string-length s0)))
                   (else s0)))
            (sl   (http-str-find-sub s1 "/" 0))

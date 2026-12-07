@@ -3,15 +3,42 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .call)
+(import :std/cli/getopt
         (only-in :std/build-script defbuild-script)
-        (only-in "./init.ss" tao3k/kontinuum.init.exports))
+        (only-in :clan/poo/object .call .get)
+        (only-in "./init.ss" tao3k/kontinuum.init.exports Server)
+        (only-in "./csrc/build.ss" ffi-sidecar-spec attach-ffi-sidecar-flags)
+        (only-in "./dev/check-actuator-boundary.ss"
+                 assert-no-server-umbrella-ffi-imports!
+                 assert-pure-scheme-control-plane-boundary!))
 
-;; Exclude the `Proofs.*` dev mount plane and the True-SMP `Server` mount
-;; via native Yuanxu dotted mount-scope pruning (excluded mounts stay 100% cold).
-(def build-spec
-  (.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs Server)))
+(def %cli
+  (getopt (flag 'ffi "--ffi")
+          (flag 'server-libs "--server-libs")
+          (flag 'server "--server")
+          (option 'libdir "--libdir" default: #f)
+          (option 'bindir "--bindir" default: #f)
+          (rest-arguments 'rest)))
 
-(cond-expand
-  (darwin (defbuild-script build-spec optimize: #f))
-  (else   (defbuild-script build-spec)))
+(def (main . args)
+  (let* ((opt     (getopt-parse %cli args))
+         (rest    (or (hash-get opt 'rest) '()))
+         (srv?    (or (hash-get opt 'server-libs) (hash-get opt 'server)))
+         (spec    (cond
+                   ((hash-get opt 'ffi) (ffi-sidecar-spec))
+                   (srv? (let ((raw (.get Server __std-make-spec)))
+                           (assert-no-server-umbrella-ffi-imports! raw)
+                           (assert-pure-scheme-control-plane-boundary! ".")
+                           (attach-ffi-sidecar-flags raw (and (hash-get opt 'server) #t))))
+                   (else (.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs Server))))))
+    (when (and srv? (not (member rest '(("spec") ("meta")))))
+      ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!))
+                     invalidate-stale-json-protos!))
+       spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path)))))
+    (let ()
+      (defbuild-script spec
+        libdir: (hash-get opt 'libdir)
+        bindir: (hash-get opt 'bindir)
+        optimize: (cond-expand (darwin (and (or (hash-get opt 'ffi) srv?) #t)) (else #t))
+        parallelize: #t)
+      (apply main rest))))

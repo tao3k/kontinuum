@@ -139,10 +139,10 @@
            (l2 (string-length pfx2))
            (rn (string-length ref-str)))
       (cond
-       ((and (fx> rn l1) (string=? (substring ref-str 0 l1) pfx1))
+       ((and (fx> rn l1) (string-prefix? pfx1 ref-str))
         (let ((defs (%hget root "$defs")))
           (and (hash-table? defs) (%hget defs (substring ref-str l1 rn)))))
-       ((and (fx> rn l2) (string=? (substring ref-str 0 l2) pfx2))
+       ((and (fx> rn l2) (string-prefix? pfx2 ref-str))
         (let ((defs (%hget root "definitions")))
           (and (hash-table? defs) (%hget defs (substring ref-str l2 rn)))))
        (else #f)))

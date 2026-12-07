@@ -69,7 +69,7 @@
   (let* ((pfx (string-append act ":"))
          (plen (string-length pfx))
          (klen (string-length key)))
-    (if (and (> klen plen) (string=? (substring key 0 plen) pfx))
+    (if (and (> klen plen) (string-prefix? pfx key))
       (string->number (substring key plen klen))
       #f)))
 
