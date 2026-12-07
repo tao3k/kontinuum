@@ -12,6 +12,7 @@
 ;;;   gxi t/yanxu/Server/idwr-zerocopy-dense-router-test.ss gemma26b
 
 (import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -59,12 +60,11 @@
   (displayln "===================================================================")
   (displayln "REQ-IDWR-66 Live Zero-Copy Dense Skeleton + Real Router: " model-id " (" layers "L, B=" wave ", k=" k-max ")")
   (let* (;; 1. Real GGUF BPE Encode
-         (tok  (c-kont-idwr-tok-load gguf-path))
-         (_    (unless tok (error "Failed to open GGUF tokenizer" gguf-path)))
+         (tok  (open-gguf-bpe-tokenizer gguf-path))
          (prompt "Explain zero-copy sparse MoE routing on unified memory Apple Silicon.")
          (tbuf (make-s32vector 64 0))
-         (ntok (c-kont-idwr-tok-encode tok prompt tbuf 64))
-         (_    (c-kont-idwr-tok-destroy tok))
+         (ntok (gguf-tok-encode-into! tok prompt tbuf 64))
+         (_    (gguf-tok-close! tok))
          (_    (unless (> ntok 0) (error "BPE encode returned 0 tokens" model-id)))
          (tids (make-u32vector wave 0))
          (_    (let loop ((i 0))

@@ -375,6 +375,52 @@ static inline int32_t kont_idwr_zero_c_gguf_parser_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-112 (Wave-7): Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer &
+ *               Sub-50 Hardware-Only FFI Milestone (`217 -> 55 -> 49` FFI,
+ *               `-6` Wave-7 / `-168` cumulative `-77.4%`, `0` `c-kont-idwr-tok-*`
+ *               FFI, `0` `kont_abi.h` / `kont_tokenizer_t` in `ffi-idwr-emmu.ss`,
+ *               `:std/io` + `:std/vector/u8vector` + native `make-hash-table` /
+ *               `make-hash-table-eqv` + `utf8->string` across BPE + GGUF/Safetensors
+ *               indexers, 100% token-ID/decode parity on Qwen4-35B + Gemma-4-26B).
+ *               Evaluated natively in pure Scheme at runtime; verified offline
+ *               by CBMC 6.11 --z3 (3 orthogonal mutants -> 323/323 / 59th SysML v2!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_scheme_bpe_tokenizer_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t wave7_ffi_excised,
+    uint32_t tok_ffi_count,
+    uint32_t zero_kont_abi_hdr,
+    uint32_t zero_tok_shims,
+    uint32_t stdlib_codec_ok,
+    uint32_t bpe_parity_pct,
+    uint32_t utf8_native_ok,
+    uint32_t new_per_comp_ffi,
+    uint32_t dual_models_hot,
+    uint32_t min_hw_speedup_x1000,
+    uint32_t token_parity_pct,
+    uint32_t max_drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SBPE112_ALLOW_TOK_FFI_OR_OVER_FIFTY
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 50u) return 0;
+    if (wave7_ffi_excised < 6u || tok_ffi_count != 0u) return 0;
+    if (zero_kont_abi_hdr != 1u || zero_tok_shims != 1u || new_per_comp_ffi != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SBPE112_SKIP_STDLIB_OR_BPE_PARITY
+    if (stdlib_codec_ok != 1u || bpe_parity_pct != 100u || utf8_native_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SBPE112_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM
+    if (dual_models_hot < 2u || min_hw_speedup_x1000 < 1500u) return 0;
+    if (token_parity_pct != 100u || max_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

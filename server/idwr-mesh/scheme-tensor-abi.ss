@@ -11,6 +11,7 @@
 ;;;      (replaces static C string catalog & `str_eq_ci` in `platform_catalog.c`/`registry.c`).
 
 (import :std/encoding/json
+        :std/vector/u8vector
         (only-in :clan/poo/object .o .ref .slot? .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
@@ -87,16 +88,6 @@
                                (cdar xs))
                          a)))))))))
 
-(def (%read-u64-le-from-u8 (buf : :u8vector) (off : :fixnum))
-  (+ (u8vector-ref buf off)
-     (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
-     (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
-     (arithmetic-shift (u8vector-ref buf (+ off 3)) 24)
-     (arithmetic-shift (u8vector-ref buf (+ off 4)) 32)
-     (arithmetic-shift (u8vector-ref buf (+ off 5)) 40)
-     (arithmetic-shift (u8vector-ref buf (+ off 6)) 48)
-     (arithmetic-shift (u8vector-ref buf (+ off 7)) 56)))
-
 ;; Read `.safetensors` 8-byte LE header length + UTF-8 JSON object in one pass.
 ;; Returns `(values data-base-off header-hash)`.
 (def (safetensors-read-header (path : :string))
@@ -106,7 +97,7 @@
       (let ((n0 (read-subu8vector len-buf 0 8 p)))
         (unless (= n0 8)
           (error "safetensors: truncated header length" path))
-        (let* ((hdr-len (%read-u64-le-from-u8 len-buf 0)))
+        (let* ((hdr-len (u8vector-u64-native-ref len-buf 0)))
           (when (or (<= hdr-len 0) (> hdr-len (* 64 1024 1024)))
             (error "safetensors: invalid header length" path hdr-len))
           (let* ((hdr-bytes (make-u8vector hdr-len 0))

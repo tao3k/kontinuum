@@ -26,6 +26,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -104,7 +105,7 @@
                       (tok       (unbox (.@ slot tok-box)))
                       ;; 1. Native GGUF BPE Encode + 1D Zero-Copy Embedding + Dense Router
                       (tbuf      (make-s32vector 128 0))
-                      (ntok      (max 1 (c-kont-idwr-tok-encode tok prompt-text tbuf 128)))
+                      (ntok      (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
                       (wtids     (make-u32vector wave 0))
                       (_         (let lp ((i 0))
                                    (when (< i wave)

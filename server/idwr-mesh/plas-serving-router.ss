@@ -39,6 +39,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
@@ -415,7 +416,7 @@
          (d-cnt     (min n-actors (max 4 decode-count)))
          ;; 1. Real GGUF BPE tokenization + REAL `token_embd` float32 row lookup for all `n-actors`!
          (tbuf      (make-s32vector 64 0))
-         (ntok      (max 1 (c-kont-idwr-tok-encode tok prompt tbuf 64)))
+         (ntok      (max 1 (gguf-tok-encode-into! tok prompt tbuf 64)))
          (tids      (make-u32vector n-actors 0))
          (_         (let tlp ((a 0))
                       (when (< a n-actors)
@@ -523,7 +524,7 @@
                         (plp (+ a 1))))
                     (let* ((par-pct  (quotient (* exact-m 100) d-cnt))
                            (samp-id  (u32vector-ref ids-c 0))
-                           (samp-txt (or (c-kont-idwr-tok-decode-piece tok samp-id) ""))
+                           (samp-txt (or (gguf-tok-decode-piece tok samp-id) ""))
                            (cold-red (if (> n-cold 0)
                                        (inexact->exact (round (* 100.0 (/ (exact->inexact (- n-cold c-cold))
                                                                           (exact->inexact n-cold)))))
@@ -711,6 +712,10 @@
      ((http-str-find-sub rl "GET /v1/plas/zero-c-gguf/audit" 0)
       (let ((rep (audit-zero-c-gguf-parser ".")))
         (cons "200 OK" (proto->json-hash ZeroCGgufParserReport. rep))))
+
+     ((http-str-find-sub rl "GET /v1/plas/scheme-bpe/audit" 0)
+      (let ((rep (audit-scheme-bpe-tokenizer ".")))
+        (cons "200 OK" (proto->json-hash SchemeBpeTokenizerReport. rep))))
 
      (else #f))))
 

@@ -43,6 +43,7 @@
   FfiSurfaceConvergenceReport.
   EmmuFfiEradicationReport.
   ZeroCGgufParserReport.
+  SchemeBpeTokenizerReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
@@ -63,7 +64,10 @@
   emmu-ffi-eradication-report->json
   zero-c-gguf-parser-admitted?
   audit-zero-c-gguf-parser
-  zero-c-gguf-parser-report->json)
+  zero-c-gguf-parser-report->json
+  scheme-bpe-tokenizer-admitted?
+  audit-scheme-bpe-tokenizer
+  scheme-bpe-tokenizer-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -559,3 +563,67 @@
   (call-with-output-string
     (lambda (p)
       (write-json p (proto->json-hash ZeroCGgufParserReport. rep)))))
+
+;; ----------------------------------------------------------------------------
+;; REQ-IDWR-112 (Wave-7): Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer (< 50 FFI!)
+;; ----------------------------------------------------------------------------
+(def SchemeBpeTokenizerReport.
+  (Record
+    total-ffi-count:        [Integer]
+    wave-seven-ffi-excised: [Integer]
+    cumulative-ffi-excised: [Integer]
+    tokenizer-ffi-count:    [Integer]
+    zero-kont-abi-header:   [Bool]
+    zero-tok-shims:         [Bool]
+    stdlib-codec-ready:     [Bool]
+    new-per-component-ffi:  [Integer]))
+
+(def (scheme-bpe-tokenizer-admitted?
+       abi-check-ok total-ffi wave-seven-excised tok-ffi zero-kont-abi-hdr
+       zero-tok-shims stdlib-codec-ok bpe-parity-pct utf8-native-ok new-per-comp
+       dual-models-hot min-hw-speedup-x1000 token-parity-pct max-drift-ppm
+       reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 50)
+       (>= wave-seven-excised 6)
+       (= tok-ffi 0) (= zero-kont-abi-hdr 1) (= zero-tok-shims 1) (= new-per-comp 0)
+       (= stdlib-codec-ok 1) (= bpe-parity-pct 100) (= utf8-native-ok 1)
+       (>= dual-models-hot 2) (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100) (= max-drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (audit-scheme-bpe-tokenizer (repo-root "."))
+  (let* ((ffi-txt   (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (tok-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/gguf-tokenizer.ss")))
+         (idx-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/scheme-gguf-index.ss")))
+         (tab-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/scheme-tensor-abi.ss")))
+         (tot-ffi   (%count-ffi-fns ffi-txt))
+         (tok-ffi   (%count-substring ffi-txt "(c-kont-idwr-tok-"))
+         (zero-abi? (and (not (%string-contains? ffi-txt "\"kont_abi.h\""))
+                         (not (%string-contains? ffi-txt "kont_tokenizer_t"))))
+         (zero-shm? (and (not (%string-contains? ffi-txt "kont_idwr_tok_encode_shim"))
+                         (not (%string-contains? ffi-txt "kont_idwr_tok_decode_shim"))))
+         (stdlib?   (and (%string-contains? tok-txt ":std/io")
+                         (%string-contains? tok-txt ":std/vector/u8vector")
+                         (%string-contains? tok-txt "make-hash-table-eqv")
+                         (%string-contains? tok-txt "utf8->string")
+                         (not (%string-contains? tok-txt "ffi-idwr-emmu"))
+                         (%string-contains? idx-txt ":std/vector/u8vector")
+                         (%string-contains? idx-txt "u8vector-float-native-ref")
+                         (%string-contains? tab-txt "u8vector-u64-native-ref")))
+         (new-pc    (if (%string-contains? ffi-txt "scheme-bpe") 1 0)))
+    (.o (:: @ SchemeBpeTokenizerReport.)
+        total-ffi-count:        tot-ffi
+        wave-seven-ffi-excised: (max 0 (- 55 tot-ffi))
+        cumulative-ffi-excised: (max 0 (- 217 tot-ffi))
+        tokenizer-ffi-count:    tok-ffi
+        zero-kont-abi-header:   zero-abi?
+        zero-tok-shims:         zero-shm?
+        stdlib-codec-ready:     stdlib?
+        new-per-component-ffi:  new-pc)))
+
+(def (scheme-bpe-tokenizer-report->json rep)
+  (call-with-output-string
+    (lambda (p)
+      (write-json p (proto->json-hash SchemeBpeTokenizerReport. rep)))))

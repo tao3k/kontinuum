@@ -16,6 +16,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/ascent-spine-migration
@@ -44,10 +45,9 @@
   ctrl-box:    #f)
 
 (def (open-epistemic-pipeline! p-model-id gguf-path kidx-path p-layers p-experts p-k-max p-wave p-min-exit)
-  (let* ((tok   (c-kont-idwr-tok-load gguf-path))
-         (_     (unless tok (error "Failed to load GGUF native BPE tokenizer" gguf-path)))
+  (let* ((tok   (open-gguf-bpe-tokenizer gguf-path))
          (pager (let-values (((p _us _hit) (gguf-open-sparse-pager-cached gguf-path kidx-path 512 16))) p))
-         (_     (unless pager (c-kont-idwr-tok-destroy tok) (error "Failed to open sparse pager" gguf-path)))
+         (_     (unless pager (gguf-tok-close! tok) (error "Failed to open sparse pager" gguf-path)))
          (zh    (open-zerocopy-embd-head! gguf-path))
          (sw    (open-spine-lda-wavefront! pager p-model-id p-layers p-wave p-k-max 2))
          (ctrl  (make-depth-width-controller sw p-layers p-min-exit 850)))
@@ -73,7 +73,7 @@
     (let ((pg (unbox (.@ pipe pager-box))))
       (when pg (c-kont-idwr-pager-close pg) (set-box! (.@ pipe pager-box) #f)))
     (let ((tk (unbox (.@ pipe tok-box))))
-      (when tk (c-kont-idwr-tok-destroy tk) (set-box! (.@ pipe tok-box) #f)))))
+      (when tk (gguf-tok-close! tk) (set-box! (.@ pipe tok-box) #f)))))
 
 (def (%rms-norm-wave! act-f32 wave-toks H)
   ;; Standard transformer final RMSNorm (`output_norm`) per token row -> unit RMS!
@@ -122,7 +122,7 @@
          (wave     (.@ pipe wave-toks))
          ;; Stage 1: Real GGUF Native BPE Encode
          (s32-ids  (make-s32vector 128 0))
-         (n-enc    (c-kont-idwr-tok-encode tok prompt-str s32-ids 128))
+         (n-enc    (gguf-tok-encode-into! tok prompt-str s32-ids 128))
          (_        (unless (> n-enc 0) (error "GGUF BPE encode failed" prompt-str)))
          (wave-ids (make-u32vector wave 0)))
     (do ((b 0 (fx+ b 1))) ((fx= b wave))
@@ -168,12 +168,12 @@
                           (if (fx= b (min 8 wave))
                             (reverse acc)
                             (lp (fx+ b 1)
-                                (cons (c-kont-idwr-tok-decode-piece tok (u32vector-ref out-ids b)) acc)))))
+                                (cons (gguf-tok-decode-piece tok (u32vector-ref out-ids b)) acc)))))
                (nonemp  (let lp ((ps pieces) (c 0))
                           (if (null? ps) c
                             (lp (cdr ps) (if (> (string-length (car ps)) 0) (+ c 1) c)))))
                (audEnd  (memory-audit-4metric sw)))
-          `((vocab-size        . ,(c-kont-idwr-tok-vocab-size tok))
+          `((vocab-size        . ,(gguf-tok-vocab-size tok))
             (prompt-tokens     . ,n-enc)
             (embd-window-kb    . ,(cdr (assq 'peak-window-kb re)))
             (embd-ms           . ,(cdr (assq 'wall-ms re)))

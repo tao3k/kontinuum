@@ -13,6 +13,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
@@ -27,10 +28,10 @@
 (def (fmt4 x) (/ (round (* x 10000.0)) 10000.0))
 
 (def (prepare-real-emb-and-routes! model-id gguf-path layers wave k-max prompt)
-  (let* ((tok  (c-kont-idwr-tok-load gguf-path))
+  (let* ((tok  (open-gguf-bpe-tokenizer gguf-path))
          (tbuf (make-s32vector 64 0))
-         (ntok (c-kont-idwr-tok-encode tok prompt tbuf 64))
-         (_    (c-kont-idwr-tok-destroy tok))
+         (ntok (gguf-tok-encode-into! tok prompt tbuf 64))
+         (_    (gguf-tok-close! tok))
          (tids (make-u32vector wave 0))
          (_    (let loop ((i 0))
                  (when (< i wave)

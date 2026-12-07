@@ -37,6 +37,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
@@ -119,9 +120,8 @@
          (t-p0  (%now-ms))
          (gidx  (gguf-parse-header-scheme p-gguf))
          (parse-ms (- (%now-ms) t-p0))
-         ;; 2. Native GGUF BPE tokenizer
-         (tok   (c-kont-idwr-tok-load p-gguf))
-         (_     (unless tok (error "scheme-model-bundle: kont_tok_load failed" p-gguf)))
+         ;; 2. Pure-Scheme GGUF BPE tokenizer (ZERO C tokenizer FFI!)
+         (tok   (open-gguf-bpe-tokenizer p-gguf))
          ;; 3. Actuator #1: Zero-Copy Row `token_embd` + Tiled LM-Head from parsed index
          (eh    (open-zerocopy-embd-head-from-index! gidx))
          (e0    (zerocopy-embd-lookup-wave! eh (u32vector 1)))
@@ -150,7 +150,7 @@
         anchor-slots:     p-anchors
         hysteresis-cd:    p-cd
         hidden-dim:       hdim
-        vocab-size:       (c-kont-idwr-tok-vocab-size tok)
+        vocab-size:       (gguf-tok-vocab-size tok)
         gguf-index:       gidx
         scheme-parse-ms:  parse-ms
         total-open-ms:    open-ms
@@ -172,7 +172,7 @@
     (close-zerocopy-dense-router! (.@ b dense-router))
     (close-zerocopy-embd-head! (.@ b embd-head))
     (let ((t (unbox (.@ b tok-box))))
-      (when t (c-kont-idwr-tok-destroy t) (set-box! (.@ b tok-box) #f)))
+      (when t (gguf-tok-close! t) (set-box! (.@ b tok-box) #f)))
     (set-box! (.@ b spine-ring-box) #f)))
 
 ;; Pin initial Tier-0 Hot-Spine per layer AND initialize Scheme's AnchorFloor+Hysteresis ring.

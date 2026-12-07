@@ -11,6 +11,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
@@ -56,11 +57,10 @@
     out))
 
 (def (prepare-real-routes! model-id gguf-path layers wave k-max prompt)
-  (let* ((tok  (c-kont-idwr-tok-load gguf-path))
-         (_    (unless tok (error "tok load failed" gguf-path)))
+  (let* ((tok  (open-gguf-bpe-tokenizer gguf-path))
          (tbuf (make-s32vector 64 0))
-         (ntok (c-kont-idwr-tok-encode tok prompt tbuf 64))
-         (_    (c-kont-idwr-tok-destroy tok))
+         (ntok (gguf-tok-encode-into! tok prompt tbuf 64))
+         (_    (gguf-tok-close! tok))
          (tids (make-u32vector wave 0))
          (_    (let loop ((i 0))
                  (when (< i wave)

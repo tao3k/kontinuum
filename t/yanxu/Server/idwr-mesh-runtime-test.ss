@@ -9,6 +9,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
@@ -101,14 +102,14 @@
          (g-gguf ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
          (g-kidx "/tmp/idwr_p24_gemma26b.kidx")
          ;; --- 1. Prepare REAL Gemma-4-26B session prefix (64 tok) + mixed continuation wave (28 in-session + 4 novel OOD) ---
-         (gtok  (c-kont-idwr-tok-load g-gguf))
+         (gtok  (open-gguf-bpe-tokenizer g-gguf))
          (p-ctx "In Kontinuum IDWR, zero-copy mmap strata and formal CBMC Z3 contracts govern sparse MoE experts across Apple Silicon unified memory. When CEGAR identifies dirty counterexample slots, the continuation frame resumes tail layers without prefix recomputation while the control-barrier function enforces safe co-residency.")
          (p-in  "In Kontinuum IDWR, sparse MoE experts and CEGAR counterexample slots resume under the control-barrier function on Apple Silicon unified memory.")
          (p-ood "Superconducting quantum chromodynamics saxophone symphony caramel espresso volcano.")
-         (cbuf  (make-s32vector 128 0)) (nc (c-kont-idwr-tok-encode gtok p-ctx cbuf 128))
-         (ibuf  (make-s32vector 128 0)) (ni (c-kont-idwr-tok-encode gtok p-in  ibuf 128))
-         (obuf  (make-s32vector 128 0)) (no (c-kont-idwr-tok-encode gtok p-ood obuf 128))
-         (_     (c-kont-idwr-tok-destroy gtok))
+         (cbuf  (make-s32vector 128 0)) (nc (gguf-tok-encode-into! gtok p-ctx cbuf 128))
+         (ibuf  (make-s32vector 128 0)) (ni (gguf-tok-encode-into! gtok p-in  ibuf 128))
+         (obuf  (make-s32vector 128 0)) (no (gguf-tok-encode-into! gtok p-ood obuf 128))
+         (_     (gguf-tok-close! gtok))
          (ctids (make-u32vector n-ctx 0))
          (_     (let lp ((i 0)) (when (< i n-ctx) (u32vector-set! ctids i (max 0 (s32vector-ref cbuf (modulo i nc)))) (lp (+ i 1)))))
          ;; Slots 0..3 = novel OOD tokens, Slots 4..31 = in-session tokens!
@@ -186,10 +187,10 @@
          (_     (displayln "[DIM-5 BIT-PLANE TOP-K] Plane-1 saved=" (fmt2 (.@ btk plane1-io-saving-pct)) "%"
                            " | EXACT_ARGMAX=" b-am "/" wave " | top1_parity=" (fmt4 b-ppm) " ppm"))
          ;; --- 4. Prepare Qwen4-35B (29.23 GiB) + 7D Predictive Pager + CBF Dual-Model 42.66 GiB + 6D Endogenous CEGAR ---
-         (qtok  (c-kont-idwr-tok-load q-gguf))
+         (qtok  (open-gguf-bpe-tokenizer q-gguf))
          (qbuf  (make-s32vector 64 0))
-         (nq    (c-kont-idwr-tok-encode qtok p-in qbuf 64))
-         (_     (c-kont-idwr-tok-destroy qtok))
+         (nq    (gguf-tok-encode-into! qtok p-in qbuf 64))
+         (_     (gguf-tok-close! qtok))
          (qtids (make-u32vector wave 0))
          (_     (let lp ((i 0)) (when (< i wave) (u32vector-set! qtids i (max 0 (s32vector-ref qbuf (modulo i nq)))) (lp (+ i 1)))))
          (qeh   (open-zerocopy-embd-head! q-gguf))

@@ -25,6 +25,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
@@ -240,7 +241,7 @@
                       (tok    (unbox (.@ slot tok-box)))
                       ;; 1. Native GGUF BPE Encode
                       (tbuf   (make-s32vector 128 0))
-                      (ntok   (max 1 (c-kont-idwr-tok-encode tok prompt-text tbuf 128)))
+                      (ntok   (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
                       (wtids  (make-u32vector wave 0))
                       (_      (let lp ((i 0))
                                 (when (< i wave)
@@ -329,7 +330,7 @@
                             (reverse acc)
                             (let* ((pos (modulo (+ (- ntok 1) k) wave))
                                    (tid (u32vector-ref aids pos))
-                                   (raw (c-kont-idwr-tok-decode-piece tok tid))
+                                   (raw (gguf-tok-decode-piece tok tid))
                                    (pc  (if (> (string-length raw) 0) raw " ")))
                               (when stream-cb (stream-cb pc k))
                               (lp (+ k 1) (cons pc acc))))))

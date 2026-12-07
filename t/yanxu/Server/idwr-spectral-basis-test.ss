@@ -15,6 +15,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
@@ -102,14 +103,14 @@
   (let* ((gguf ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
          (n-ctx 64) (wave 32) (dirty-mask #x0000000F)
          ;; Encode a realistic multi-sentence session prompt + continuation from the same domain
-         (tok  (c-kont-idwr-tok-load gguf))
+         (tok  (open-gguf-bpe-tokenizer gguf))
          (p-ctx "In Kontinuum IDWR, zero-copy mmap strata and formal CBMC Z3 contracts govern sparse MoE experts across Apple Silicon unified memory. When CEGAR identifies dirty counterexample slots, the continuation frame resumes tail layers without prefix recomputation while the control-barrier function enforces safe co-residency.")
          (p-qry "In Kontinuum IDWR, sparse MoE experts and CEGAR counterexample slots resume under the control-barrier function on Apple Silicon unified memory with CBMC Z3 contracts.")
          (cbuf (make-s32vector 128 0))
-         (nc   (c-kont-idwr-tok-encode tok p-ctx cbuf 128))
+         (nc   (gguf-tok-encode-into! tok p-ctx cbuf 128))
          (qbuf (make-s32vector 128 0))
-         (nq   (c-kont-idwr-tok-encode tok p-qry qbuf 128))
-         (_    (c-kont-idwr-tok-destroy tok))
+         (nq   (gguf-tok-encode-into! tok p-qry qbuf 128))
+         (_    (gguf-tok-close! tok))
          (ctids (make-u32vector n-ctx 0))
          (_    (let loop ((i 0))
                  (when (< i n-ctx)

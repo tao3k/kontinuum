@@ -10,6 +10,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)
 
@@ -113,10 +114,10 @@
          (wave 32)
          (dirty-mask #x0000000F) ;; 4 CEGAR counterexample slots out of 32
          ;; Prepare REAL Gemma-4-26B BPE + Zero-Copy Row Embeddings (`32 x 2816`)
-         (tok  (c-kont-idwr-tok-load gguf))
+         (tok  (open-gguf-bpe-tokenizer gguf))
          (tbuf (make-s32vector 64 0))
-         (ntok (c-kont-idwr-tok-encode tok "Prove 5D bit-plane bilinear zero-recompute equivalence on Gemma-4-26B." tbuf 64))
-         (_    (c-kont-idwr-tok-destroy tok))
+         (ntok (gguf-tok-encode-into! tok "Prove 5D bit-plane bilinear zero-recompute equivalence on Gemma-4-26B." tbuf 64))
+         (_    (gguf-tok-close! tok))
          (tids (make-u32vector wave 0))
          (_    (let loop ((i 0))
                  (when (< i wave)

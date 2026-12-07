@@ -318,5 +318,48 @@ int main(void) {
             1u, 55u, 4u, 0u, 0u, 0u, 0u, 2u, 730u, 1u, 1u, 0u,
             1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 112. REQ-IDWR-112: Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer & Sub-50
+     *      Hardware-Only FFI Milestone (217 -> 55 -> 49 FFI, 0 c-kont-idwr-tok-*
+     *      FFI, 0 kont_abi.h / kont_tokenizer_t, :std/io + :std/vector/u8vector
+     *      + native hash-table + utf8->string, 100% BPE parity on Qwen4+Gemma4;
+     *      3 orthogonal Z3 mutants -> 323/323 / 59th SysML v2!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), w7 = nondet_u32(), tk = nondet_u32();
+        uint32_t zk = nondet_u32(), zs = nondet_u32(), sc = nondet_u32(), bp = nondet_u32();
+        uint32_t u8 = nondet_u32(), np = nondet_u32(), dm = nondet_u32(), sp = nondet_u32();
+        uint32_t tp = nondet_u32(), dr = nondet_u32(), rl = nondet_u32(), pp = nondet_u32();
+        uint32_t pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_scheme_bpe_tokenizer_admitted(
+                ab, tf, w7, tk, zk, zs, sc, bp, u8, np,
+                dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 50u && w7 >= 6u && tk == 0u);
+            assert(zk == 1u && zs == 1u && np == 0u);
+            assert(sc == 1u && bp == 100u && u8 == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 49 FFI (<50!), 6 excised in Wave-7, 0 tok FFI, 100% BPE & dual-model parity */
+        assert(kont_idwr_scheme_bpe_tokenizer_admitted(
+            1u, 49u, 6u, 0u, 1u, 1u, 1u, 100u, 1u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 470u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_SBPE112_ALLOW_TOK_FFI_OR_OVER_FIFTY) */
+        assert(kont_idwr_scheme_bpe_tokenizer_admitted(
+            0u, 55u, 0u, 6u, 0u, 0u, 1u, 100u, 1u, 1u,
+            2u, 2200u, 100u, 0u, 0u, 470u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_SBPE112_SKIP_STDLIB_OR_BPE_PARITY) */
+        assert(kont_idwr_scheme_bpe_tokenizer_admitted(
+            1u, 49u, 6u, 0u, 1u, 1u, 0u, 80u, 0u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 470u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_SBPE112_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_scheme_bpe_tokenizer_admitted(
+            1u, 49u, 6u, 0u, 1u, 1u, 1u, 100u, 1u, 0u,
+            1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

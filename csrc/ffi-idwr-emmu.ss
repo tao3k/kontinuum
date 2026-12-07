@@ -2,20 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Hardware-Only 4-Domain Native Sidecar FFI (`REQ-IDWR-108..111`):
+;;; Hardware-Only 4-Domain Native Sidecar FFI (`REQ-IDWR-108..112`):
 ;;;   Gerbil/Gambit Scheme is the sole Tier-0 foundation (Actors + SRFI-226
 ;;;   delimited continuations + POO contracts + pure-Scheme GGUF/Safetensors/EMMU
-;;;   + pure-Scheme Jacobi PCA / Endogenous Self-Gate / 4-Metric Memory Audit).
+;;;   + pure-Scheme Jacobi PCA / Endogenous Self-Gate / 4-Metric Memory Audit
+;;;   + pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer).
 ;;;   ZERO EMMU/Scope/PackStore C FFI, ZERO runtime contract C FFI shims,
 ;;;   ZERO ref C FFI, ZERO C GGUF string parsers, ZERO C Jacobi/Gate FFI,
-;;;   ZERO C 4-metric audit FFI — strictly 55 hardware/OS/SIMD primitives!
+;;;   ZERO C 4-metric audit FFI, ZERO C tokenizer FFI (`kont_abi.h` excised!)
+;;;   — strictly 49 hardware/OS/SIMD primitives across the 4 native domains!
 
 (import :std/crypto/digest
         :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-idwr-emmu#"
-  (headers "kont_abi.h" "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_scheme_abi.h")
-  (ptr-types kont_idwr_sparse_pager_t kont_idwr_os_nocopy_pair_t kont_idwr_zerocopy_file_moe_t kont_idwr_spine_lda_wavefront_t kont_idwr_zc_embd_head_t kont_idwr_zc_dense_router_t kont_idwr_bitplane_pager_t kont_idwr_spectral_bank_t kont_tokenizer_t kont_openjev_head_t)
+  (headers "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_scheme_abi.h")
+  (ptr-types kont_idwr_sparse_pager_t kont_idwr_os_nocopy_pair_t kont_idwr_zerocopy_file_moe_t kont_idwr_spine_lda_wavefront_t kont_idwr_zc_embd_head_t kont_idwr_zc_dense_router_t kont_idwr_bitplane_pager_t kont_idwr_spectral_bank_t kont_openjev_head_t)
   (decls
     "static int32_t kont_idwr_pager_stats_shim(kont_idwr_sparse_pager_t *pg, ___SCMOBJ out10) { if (!pg || (size_t)___U64VECTORSIZE(out10) < 10u) return 0; return kont_idwr_sparse_pager_get_stats(pg, ___CAST(uint64_t*, ___BODY_AS(out10, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_zerocopy_file_moe_run_shim(kont_idwr_zerocopy_file_moe_t *zm, ___SCMOBJ eids_flat_u32, uint32_t topk, uint32_t rel_pages, ___SCMOBJ out_f64_6, ___SCMOBJ out_u64_12) { if (!zm || topk == 0u || (size_t)___F64VECTORSIZE(out_f64_6) < 6u || (size_t)___U64VECTORSIZE(out_u64_12) < 12u) return 0; return kont_idwr_zerocopy_file_moe_run(zm, ___CAST(const uint32_t*, ___BODY_AS(eids_flat_u32, ___tU32VECTOR)), topk, rel_pages, ___CAST(double*, ___BODY_AS(out_f64_6, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_12, ___tU64VECTOR))); }"
@@ -47,9 +49,7 @@
     "static int32_t kont_idwr_zc_embd_lookup_shim(kont_idwr_zc_embd_head_t *zh, ___SCMOBJ tids_u32, uint32_t ntoks, ___SCMOBJ out_f32, uint32_t cap, ___SCMOBJ out_f64_3, ___SCMOBJ out_u64_6) { if (!zh || ntoks == 0u || (size_t)ntoks > (size_t)___U32VECTORSIZE(tids_u32) || (size_t)___F64VECTORSIZE(out_f64_3) < 3u || (size_t)___U64VECTORSIZE(out_u64_6) < 6u) return 0; float *fp = (cap > 0u && (size_t)___F32VECTORSIZE(out_f32) >= (size_t)cap) ? ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)) : NULL; return kont_idwr_zc_embd_lookup_wave(zh, ___CAST(const uint32_t*, ___BODY_AS(tids_u32, ___tU32VECTOR)), ntoks, fp, fp ? cap : 0u, ___CAST(double*, ___BODY_AS(out_f64_3, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_6, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_zc_lm_head_shim(kont_idwr_zc_embd_head_t *zh, ___SCMOBJ h_f32, uint32_t hlen, uint32_t tile_mb, uint32_t nthr, ___SCMOBJ out_f64_4, ___SCMOBJ out_u64_8) { if (!zh || hlen == 0u || (size_t)hlen > (size_t)___F32VECTORSIZE(h_f32) || (size_t)___F64VECTORSIZE(out_f64_4) < 4u || (size_t)___U64VECTORSIZE(out_u64_8) < 8u) return 0; return kont_idwr_zc_lm_head_tile_argmax(zh, ___CAST(const float*, ___BODY_AS(h_f32, ___tF32VECTOR)), hlen, tile_mb, nthr, ___CAST(double*, ___BODY_AS(out_f64_4, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_8, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_zc_lm_head_neon_wave_shim(kont_idwr_zc_embd_head_t *zh, ___SCMOBJ hw_f32, uint32_t wtoks, uint32_t tile_mb, uint32_t nthr, ___SCMOBJ out_ids_u32, ___SCMOBJ out_lg_f32, ___SCMOBJ out_f64_4, ___SCMOBJ out_u64_8) { if (!zh || wtoks == 0u || (size_t)wtoks > (size_t)___U32VECTORSIZE(out_ids_u32) || (size_t)wtoks > (size_t)___F32VECTORSIZE(out_lg_f32) || (size_t)___F64VECTORSIZE(out_f64_4) < 4u || (size_t)___U64VECTORSIZE(out_u64_8) < 8u) return 0; return kont_idwr_zc_lm_head_neon_wave(zh, ___CAST(const float*, ___BODY_AS(hw_f32, ___tF32VECTOR)), wtoks, tile_mb, nthr, ___CAST(uint32_t*, ___BODY_AS(out_ids_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_lg_f32, ___tF32VECTOR)), ___CAST(double*, ___BODY_AS(out_f64_4, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_8, ___tU64VECTOR))); }"
-    "static int32_t kont_idwr_zc_lm_head_short_neon_shim(kont_idwr_zc_embd_head_t *zh, ___SCMOBJ hw_f32, uint32_t wtoks, uint32_t s_start, uint32_t s_cnt, uint32_t nthr, ___SCMOBJ out_ids_u32, ___SCMOBJ out_lg_f32, ___SCMOBJ out_f64_4, ___SCMOBJ out_u64_8) { if (!zh || wtoks == 0u || (size_t)wtoks > (size_t)___U32VECTORSIZE(out_ids_u32) || (size_t)wtoks > (size_t)___F32VECTORSIZE(out_lg_f32) || (size_t)___F64VECTORSIZE(out_f64_4) < 4u || (size_t)___U64VECTORSIZE(out_u64_8) < 8u) return 0; return kont_idwr_zc_lm_head_shortlist_neon(zh, ___CAST(const float*, ___BODY_AS(hw_f32, ___tF32VECTOR)), wtoks, s_start, s_cnt, nthr, ___CAST(uint32_t*, ___BODY_AS(out_ids_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_lg_f32, ___tF32VECTOR)), ___CAST(double*, ___BODY_AS(out_f64_4, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_8, ___tU64VECTOR))); }"
-    "static int32_t kont_idwr_tok_encode_shim(kont_tokenizer_t *tok, const char *text, ___SCMOBJ out_s32, uint32_t max_ids) { if (!tok || !text || max_ids == 0u || (size_t)max_ids > (size_t)___S32VECTORSIZE(out_s32)) return -1; return kont_tok_encode(tok, text, ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)), max_ids); }"
-    "static char *kont_idwr_tok_decode_shim(kont_tokenizer_t *tok, int32_t tid) { const char *s = tok ? kont_tok_decode_piece(tok, tid) : NULL; return (char *)(s ? s : \"\"); }")
+    "static int32_t kont_idwr_zc_lm_head_short_neon_shim(kont_idwr_zc_embd_head_t *zh, ___SCMOBJ hw_f32, uint32_t wtoks, uint32_t s_start, uint32_t s_cnt, uint32_t nthr, ___SCMOBJ out_ids_u32, ___SCMOBJ out_lg_f32, ___SCMOBJ out_f64_4, ___SCMOBJ out_u64_8) { if (!zh || wtoks == 0u || (size_t)wtoks > (size_t)___U32VECTORSIZE(out_ids_u32) || (size_t)wtoks > (size_t)___F32VECTORSIZE(out_lg_f32) || (size_t)___F64VECTORSIZE(out_f64_4) < 4u || (size_t)___U64VECTORSIZE(out_u64_8) < 8u) return 0; return kont_idwr_zc_lm_head_shortlist_neon(zh, ___CAST(const float*, ___BODY_AS(hw_f32, ___tF32VECTOR)), wtoks, s_start, s_cnt, nthr, ___CAST(uint32_t*, ___BODY_AS(out_ids_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_lg_f32, ___tF32VECTOR)), ___CAST(double*, ___BODY_AS(out_f64_4, ___tF64VECTOR)), ___CAST(uint64_t*, ___BODY_AS(out_u64_8, ___tU64VECTOR))); }")
   (fns
     ;; Domain 1 & 2: Darwin Mach VM + POSIX Zero-Copy OS Sidecar (11 primitives)
     (c-kont-idwr-sidecar-cap-query         (unsigned-int32 unsigned-int32 unsigned-int64 scheme-object) int32 "kont_idwr_sidecar_cap_query_shim")
@@ -102,14 +102,7 @@
     (c-kont-idwr-spectral-bank-build-at-offsets (nonnull-char-string scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) kont_idwr_spectral_bank_t* "kont_idwr_sb_build_off_shim")
     (c-kont-idwr-spectral-bank-close       (kont_idwr_spectral_bank_t*) void "kont_idwr_spectral_bank_close")
     (c-kont-idwr-spectral-manifold-forward (kont_idwr_spectral_bank_t* unsigned-int32 scheme-object unsigned-int32 scheme-object scheme-object scheme-object scheme-object) int32 "kont_idwr_sb_fwd_shim")
-    (c-kont-idwr-spectral-ortho-upgrade    (kont_idwr_spectral_bank_t* nonnull-char-string unsigned-int32 scheme-object scheme-object unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_idwr_sb_upg_shim")
-    ;; GGUF 248K/262K BPE Tokenizer (6 primitives)
-    (c-kont-idwr-tok-load                  (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
-    (c-kont-idwr-tok-destroy               (kont_tokenizer_t*) void "kont_tok_destroy")
-    (c-kont-idwr-tok-vocab-size            (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")
-    (c-kont-idwr-tok-eos-id                (kont_tokenizer_t*) int32 "kont_tok_eos_id")
-    (c-kont-idwr-tok-encode                (kont_tokenizer_t* nonnull-char-string scheme-object unsigned-int32) int32 "kont_idwr_tok_encode_shim")
-    (c-kont-idwr-tok-decode-piece          (kont_tokenizer_t* int32) char-string "kont_idwr_tok_decode_shim")))
+    (c-kont-idwr-spectral-ortho-upgrade    (kont_idwr_spectral_bank_t* nonnull-char-string unsigned-int32 scheme-object scheme-object unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_idwr_sb_upg_shim")))
 
 ;; Pure-Scheme runtime governance contracts & stdlib/capability-sidecar adapters
 (include "idwr-scheme-contracts-core.ss")
