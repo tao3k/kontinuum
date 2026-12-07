@@ -38,6 +38,7 @@
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
         :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
+        :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/dag-sealing
@@ -154,13 +155,14 @@
   (wave-id trap-id domain-tag policy-seal state pin-mode deadline-tick
    s-target-f32 staged-s-f32 h-out-target-f32 staged-h-f32
    target-layer graft-adapter gov-plan fk-box dp-box
-   s1-res s2-pred s2-disp)
+   s1-res s2-pred s2-disp suspend-mode resume-frame)
   final: #t)
 
 (defstruct async-microkernel-wave-table
   (mu env next-wave-id slots-ht
    issued suspended committed aborted expired active-pins
-   auth-reject-403 replay-409 tamper-422 wf-forked wf-disposed)
+   auth-reject-403 replay-409 tamper-422 wf-forked wf-disposed
+   explicit-issued explicit-settled)
   final: #t)
 
 (def (%with-wt-lock (wt : async-microkernel-wave-table) thunk)
@@ -173,7 +175,121 @@
 (def (new-async-microkernel-wave-table (env : epistemic-microkernel-env))
   (make-async-microkernel-wave-table
     (make-mutex 'async-microkernel-waves) env 1 (make-hash-table-eq)
-    0 0 0 0 0 0 0 0 0 0 0))
+    0 0 0 0 0 0 0 0 0 0 0 0 0))
+
+(def (%release-explicit-frame-locked! (wt : async-microkernel-wave-table)
+                                      (sl : async-wave-slot))
+  (when (eq? sl.suspend-mode 'explicit-frame)
+    (let ((fbox sl.resume-frame))
+      (when (box? fbox)
+        (set-box! fbox #f)
+        (set! sl.resume-frame #f)
+        (set! wt.explicit-settled (fx+ wt.explicit-settled 1))))))
+
+(def (%count-leaked-explicit-frames-locked (wt : async-microkernel-wave-table))
+  (let ((leaked 0))
+    (hash-for-each
+      (lambda (_wid sl)
+        (when (and (eq? (async-wave-slot-suspend-mode sl) 'explicit-frame)
+                   (not (eq? (async-wave-slot-state sl) 'suspended))
+                   (not (eq? (async-wave-slot-state sl) 'resuming))
+                   (async-wave-slot-resume-frame sl))
+          (set! leaked (fx+ leaked 1))))
+      wt.slots-ht)
+    leaked))
+
+(def (%run-async-stage-four vocab-size scope-ids deny-ids named-oracles
+                            wf-dispatch fk-box dp-box syntax-ids eff-w
+                            score-fn staged-h gov-plan resume-val)
+  (let* ((s4-branch-fn
+           (lambda (b-in)
+             (let ((b-out (hash-copy b-in)))
+               (hash-put! b-out "resumed_from_trap" #t)
+               (hash-put! b-out "trap_resume_val" (and (hash-table? resume-val) #t))
+               (hash-put! b-out "graded_k" (hash-get gov-plan "effective_graded_k"))
+               (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
+               b-out)))
+         (s4-hdls
+           (list (make-subspace-narrow-effect-handler
+                   vocab-size scope-ids: scope-ids deny-ids: deny-ids)
+                 (if (eq? wf-dispatch 'tail-direct)
+                   (make-tail-wavefront-fork-handler
+                     named-oracles branch-fn: s4-branch-fn)
+                   (make-multishot-wavefront-fork-handler
+                     named-oracles
+                     forked-count-box: fk-box
+                     disposed-count-box: dp-box)))))
+    (with-oopp-effect-policy
+      s4-hdls
+      (lambda ()
+        (let ((rn (perform! +emmu-effect-subspace-narrow+ (list syntax-ids))))
+          (if (not (and (hash-table? rn) (hash-get rn "ok")))
+            (hash ("ok" #f) ("status" (or (hash-get rn "status") 422))
+                  ("stage" "subspace-narrow") ("detail" rn))
+            (let* ((capped (%u32-or-list->first-n (hash-get rn "cand_ids") eff-w))
+                   (scored (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped)))
+              (if (eq? wf-dispatch 'tail-direct)
+                (perform! +emmu-effect-wavefront-fork+ scored)
+                (s4-branch-fn (perform! +emmu-effect-wavefront-fork+ scored))))))))))
+
+(def (%resume-explicit-frame-capsule! (env : epistemic-microkernel-env)
+                                      (sl : async-wave-slot)
+                                      (capsule-u8 : :u8vector)
+                                      (h-base-f32 : :f32vector)
+                                      req-domain
+                                      (req-policy : :string)
+                                      alpha
+                                      max-norm)
+  (let ((exp-dom  (async-wave-slot-domain-tag sl))
+        (exp-pol  (async-wave-slot-policy-seal sl))
+        (src-mod  (epistemic-microkernel-env-src-model env))
+        (dst-mod  (epistemic-microkernel-env-dst-model env))
+        (adp      (async-wave-slot-graft-adapter sl))
+        (staged-h (async-wave-slot-staged-h-f32 sl)))
+    (let-values (((uok ucode cap-or-err)
+                  (unpack-latent-capsule-u8 capsule-u8 exp-dom src-mod dst-mod exp-pol)))
+      (if (not uok)
+        (let ((e (if (hash-table? cap-or-err) (hash-copy cap-or-err) (hash ("error" cap-or-err)))))
+          (hash-put! e "trap_id" #f)
+          (hash-put! e "resumed" #f)
+          (list #f ucode e))
+        (let-values (((pok pcode prep)
+                      (project-and-graft-latent-batch!
+                        adp cap-or-err h-base-f32 staged-h req-domain req-policy
+                        alpha: alpha max-norm: max-norm)))
+          (if (not pok)
+            (let ((e (if (hash-table? prep) (hash-copy prep) (hash ("error" prep)))))
+              (hash-put! e "trap_id" #f)
+              (hash-put! e "resumed" #f)
+              (list #f pcode e))
+            (let* ((fbox (async-wave-slot-resume-frame sl))
+                   (fn   (and (box? fbox) (unbox fbox))))
+              (if (not (procedure? fn))
+                (list #f 409 (hash ("error" "explicit-frame-already-settled")
+                                   ("trap_id" #f) ("resumed" #f)))
+                (begin
+                  (set-box! fbox #f)
+                  (let* ((was-watch? (eq? (async-wave-slot-pin-mode sl) 'watch-only))
+                         (rval (hash ("trap_id" #f)
+                                     ("h_grafted" staged-h)
+                                     ("graft_report" prep)
+                                     ("reattached_pin" was-watch?)
+                                     ("suspend_mode" "explicit-frame")
+                                     ("json_bytes_emitted" 0)
+                                     ("reprefill_tokens" 0)))
+                         (exn-box (box #f))
+                         (k-res (with-catch
+                                  (lambda (e) (set-box! exn-box e) '%frame-resume-exn)
+                                  (lambda () (fn rval)))))
+                    (if (eq? k-res '%frame-resume-exn)
+                      (list #f 500 (hash ("error" "explicit-frame-continuation-raised")
+                                         ("message" (error-message (unbox exn-box)))
+                                         ("trap_id" #f) ("resumed" #f)))
+                      (list #t 200 (hash ("trap_id" #f)
+                                         ("resumed" #t)
+                                         ("reattached_pin" was-watch?)
+                                         ("suspend_mode" "explicit-frame")
+                                         ("result" k-res))))))))))))))
 
 (def (%u32-or-list->first-n xs (n : :fixnum))
   (if (u32vector? xs)
@@ -219,10 +335,16 @@
        async-warmup?: (async? #t)
        epoch: (ep 1)
        slab-pool: (slab-pool #f)
-       wavefront-dispatch: (wf-dispatch 'multishot))
-  (let-values (((mok? mcode mval) (validate-wavefront-dispatch-mode wf-dispatch)))
-    (if (not mok?)
-      (values #f mcode (hash ("ok" #f) ("status" mcode) ("error" mval)))
+       wavefront-dispatch: (wf-dispatch 'multishot)
+       suspend-mode: (suspend-mode 'srfi226))
+  (let-values (((mok? mcode mval) (validate-wavefront-dispatch-mode wf-dispatch))
+               ((sok? scode sval) (validate-async-suspend-mode suspend-mode)))
+    (cond
+     ((not mok?)
+      (values #f mcode (hash ("ok" #f) ("status" mcode) ("error" mval))))
+     ((not sok?)
+      (values #f scode (hash ("ok" #f) ("status" scode) ("error" sval))))
+     (else
       (let ((env wt.env))
     (let-values (((id-ok? id-code id-reason)
                   (verify-microkernel-wave-identity
@@ -241,101 +363,96 @@
                         mincore-bps: mc-bps)))
           (if (not gok?)
             (values #f gcode (hash ("ok" #f) ("status" gcode) ("error" gov-plan)))
-            (let* ((sn       (f32vector-length s-f32))
-                   (hn       (f32vector-length h-out-f32))
-                   (staged-s (make-f32vector sn 0.0))
-                   (staged-h (make-f32vector hn 0.0))
-                   (spec-ok? (hash-get gov-plan "spec_lookahead_admitted"))
-                   (eff-w    (hash-get gov-plan "effective_wavefront_width"))
-                   (src-mod  (epistemic-microkernel-env-src-model env))
-                   (trap-tbl (epistemic-microkernel-env-trap-table env))
-                   (fk-box   (box 0))
-                   (dp-box   (box 0))
-                   (s1-box   (box #f))
-                   (s2p-box  (box #f))
-                   (s2d-box  (box #f))
-                   (handlers (make-microkernel-effect-handlers
-                               env req-domain req-policy graft-adapter vocab-size named-oracles
-                               slab-pool: slab-pool async-warmup?: async?
-                               scope-ids: scope-ids deny-ids: deny-ids
-                               forked-box: fk-box disposed-box: dp-box)))
+            (let* ((sn        (f32vector-length s-f32))
+                   (hn        (f32vector-length h-out-f32))
+                   (staged-s  (make-f32vector sn 0.0))
+                   (staged-h  (make-f32vector hn 0.0))
+                   (spec-ok?  (hash-get gov-plan "spec_lookahead_admitted"))
+                   (eff-w     (hash-get gov-plan "effective_wavefront_width"))
+                   (src-mod   (epistemic-microkernel-env-src-model env))
+                   (trap-tbl  (epistemic-microkernel-env-trap-table env))
+                   (explicit? (eq? suspend-mode 'explicit-frame))
+                   (fk-box    (box 0))
+                   (dp-box    (box 0))
+                   (s1-box    (box #f))
+                   (s2p-box   (box #f))
+                   (s2d-box   (box #f))
+                   (handlers  (make-microkernel-effect-handlers
+                                env req-domain req-policy graft-adapter vocab-size named-oracles
+                                slab-pool: slab-pool async-warmup?: async?
+                                scope-ids: scope-ids deny-ids: deny-ids
+                                forked-box: fk-box disposed-box: dp-box
+                                wavefront-dispatch: (if explicit? 'tail-direct wf-dispatch)
+                                include-trap-suspend?: (not explicit?)))
+                   (s4-thunk
+                     (lambda (resume-val)
+                       (%run-async-stage-four
+                         vocab-size scope-ids deny-ids named-oracles
+                         wf-dispatch fk-box dp-box syntax-ids eff-w
+                         score-fn staged-h gov-plan resume-val)))
+                   (run-phase-a
+                     (lambda (on-ready)
+                       (let ((r1 (perform! +emmu-effect-mount-cartridge+
+                                           (list module-ids staged-s req-domain req-policy #t))))
+                         (set-box! s1-box r1)
+                         (if (not (and (hash-table? r1) (hash-get r1 "ok")))
+                           (hash ("status" 'error) ("code" (or (hash-get r1 "status") 400)) ("detail" r1))
+                           (let ((rp (perform! +emmu-effect-lookahead-predict+
+                                               (list probe h-res-f32 k-pre
+                                                     req-domain req-policy src-mod min-conf-bps))))
+                             (set-box! s2p-box rp)
+                             (if (not (and (hash-table? rp) (hash-get rp "ok")))
+                               (hash ("status" 'error) ("code" (or (hash-get rp "status") 422)) ("detail" rp))
+                               (begin
+                                 (when spec-ok?
+                                   (set-box! s2d-box
+                                     (perform! +emmu-effect-lookahead-dispatch+
+                                               (list (residual-lookahead-probe-src-layer probe)
+                                                     (residual-lookahead-probe-delta probe)
+                                                     (hash-get (hash-get rp "result") "candidates")
+                                                     req-domain req-policy src-mod))))
+                                 (on-ready)))))))))
               (subf32vector-move! s-f32 0 sn staged-s 0)
               (subf32vector-move! h-out-f32 0 hn staged-h 0)
-              ;; Capture live SRFI-226 continuation on a CLEAN Gambit worker thread (zero
-              ;; outer `unwind-protect`!) so Phase B can migrate & resume cross-thread!
-              (let* ((cap-th
-                       (thread-start!
-                         (make-thread
-                           (lambda ()
-                             (with-epistemic-microkernel-effects
-                               handlers
-                               (lambda ()
-                                 ;; Stage 1: Mount algebraic GDN cartridge onto `staged-s`.
-                                 (let ((r1 (perform! +emmu-effect-mount-cartridge+
-                                                     (list module-ids staged-s req-domain req-policy #t))))
-                                   (set-box! s1-box r1)
-                                   (if (not (and (hash-table? r1) (hash-get r1 "ok")))
-                                     (hash ("status" 'error) ("code" (or (hash-get r1 "status") 400)) ("detail" r1))
-                                     ;; Stage 2: Residual lookahead predict + async warmup dispatch.
-                                     (let ((rp (perform! +emmu-effect-lookahead-predict+
-                                                         (list probe h-res-f32 k-pre
-                                                               req-domain req-policy src-mod min-conf-bps))))
-                                       (set-box! s2p-box rp)
-                                       (if (not (and (hash-table? rp) (hash-get rp "ok")))
-                                         (hash ("status" 'error) ("code" (or (hash-get rp "status") 422)) ("detail" rp))
-                                         (begin
-                                           (when spec-ok?
-                                             (set-box! s2d-box
-                                               (perform! +emmu-effect-lookahead-dispatch+
-                                                         (list (residual-lookahead-probe-src-layer probe)
-                                                               (residual-lookahead-probe-delta probe)
-                                                               (hash-get (hash-get rp "result") "candidates")
-                                                               req-domain req-policy src-mod))))
-                                           ;; Mid-wave suspension (`WATCH-ONLY` auto-detach if wait-ms > 10)!
-                                           (let ((resume-val
-                                                   (perform! +emmu-effect-trap-suspend+
-                                                             (hash ("tool" tool-name)
-                                                                   ("expected_wait_ms" wait-ms)
-                                                                   ("ttl_ticks" ttl-ticks)))))
-                                             ;; === RESUMED INSIDE PHASE B (CROSS-THREAD!) ===
-                                             (let* ((s4-branch-fn
-                                                      (lambda (b-in)
-                                                        (let ((b-out (hash-copy b-in)))
-                                                          (hash-put! b-out "resumed_from_trap" #t)
-                                                          (hash-put! b-out "trap_resume_val" (and (hash-table? resume-val) #t))
-                                                          (hash-put! b-out "graded_k" (hash-get gov-plan "effective_graded_k"))
-                                                          (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
-                                                          b-out)))
-                                                    (s4-hdls
-                                                      (list (make-subspace-narrow-effect-handler
-                                                              vocab-size scope-ids: scope-ids deny-ids: deny-ids)
-                                                            (if (eq? wf-dispatch 'tail-direct)
-                                                              (make-tail-wavefront-fork-handler
-                                                                named-oracles branch-fn: s4-branch-fn)
-                                                              (make-multishot-wavefront-fork-handler
-                                                                named-oracles
-                                                                forked-count-box: fk-box
-                                                                disposed-count-box: dp-box)))))
-                                               (with-oopp-effect-policy
-                                                 s4-hdls
-                                                 (lambda ()
-                                                   (let ((rn (perform! +emmu-effect-subspace-narrow+ (list syntax-ids))))
-                                                     (if (not (and (hash-table? rn) (hash-get rn "ok")))
-                                                       (hash ("ok" #f) ("status" (or (hash-get rn "status") 422))
-                                                             ("stage" "subspace-narrow") ("detail" rn))
-                                                       (let* ((capped (%u32-or-list->first-n (hash-get rn "cand_ids") eff-w))
-                                                              (scored (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped)))
-                                                         (if (eq? wf-dispatch 'tail-direct)
-                                                           (perform! +emmu-effect-wavefront-fork+ scored)
-                                                           (s4-branch-fn (perform! +emmu-effect-wavefront-fork+ scored))))))))))))))))
-                               epoch: ep trap-table: trap-tbl))
-                           'async-wave-phase-a)))
-                     (cap-res (thread-join! cap-th)))
+              (let ((cap-res
+                      (if explicit?
+                        ;; Zero-capture stackless explicit frame (`ADR-0130`, `REQ-FRAME-2`):
+                        ;; 100% tail-resumptive Phase A, zero prompt installs, zero thread spawn.
+                        (with-epistemic-microkernel-effects
+                          handlers
+                          (lambda ()
+                            (run-phase-a
+                              (lambda ()
+                                (let* ((ttl (if (and (fixnum? ttl-ticks) (fx> ttl-ticks 0)) ttl-ticks 10))
+                                       (now (trap-syscall-table-now-tick trap-tbl)))
+                                  (hash ("status" 'trapped)
+                                        ("trap_id" #f)
+                                        ("pin_mode" (compute-frame-pin-mode wait-ms))
+                                        ("deadline_tick" (+ now ttl)))))))
+                          epoch: ep trap-table: #f)
+                        ;; Default SRFI-226 continuation capture on clean worker thread (`ADR-0125`).
+                        (thread-join!
+                          (thread-start!
+                            (make-thread
+                              (lambda ()
+                                (with-epistemic-microkernel-effects
+                                  handlers
+                                  (lambda ()
+                                    (run-phase-a
+                                      (lambda ()
+                                        (s4-thunk
+                                          (perform! +emmu-effect-trap-suspend+
+                                                    (hash ("tool" tool-name)
+                                                          ("expected_wait_ms" wait-ms)
+                                                          ("ttl_ticks" ttl-ticks)))))))
+                                  epoch: ep trap-table: trap-tbl))
+                              'async-wave-phase-a))))))
                 (if (not (and (hash-table? cap-res) (eq? (hash-get cap-res "status") 'trapped)))
                   (values #f (or (and (hash-table? cap-res) (hash-get cap-res "code")) 422) cap-res)
                   (let* ((tid   (hash-get cap-res "trap_id"))
                          (pmode (hash-get cap-res "pin_mode"))
                          (dl    (hash-get cap-res "deadline_tick"))
+                         (fbox  (and explicit? (box s4-thunk)))
                          (wid   (%with-wt-lock wt
                                   (lambda ()
                                     (let* ((id wt.next-wave-id)
@@ -344,11 +461,14 @@
                                                  s-f32 staged-s h-out-f32 staged-h
                                                  (residual-lookahead-probe-target-layer probe)
                                                  graft-adapter gov-plan fk-box dp-box
-                                                 (unbox s1-box) (unbox s2p-box) (unbox s2d-box))))
+                                                 (unbox s1-box) (unbox s2p-box) (unbox s2d-box)
+                                                 suspend-mode fbox)))
                                       (set! wt.next-wave-id (fx+ id 1))
                                       (hash-put! wt.slots-ht id sl)
                                       (set! wt.issued (fx+ wt.issued 1))
                                       (set! wt.suspended (fx+ wt.suspended 1))
+                                      (when explicit?
+                                        (set! wt.explicit-issued (fx+ wt.explicit-issued 1)))
                                       (when (eq? pmode 'pinned)
                                         (set! wt.active-pins (fx+ wt.active-pins 1)))
                                       id)))))
@@ -361,8 +481,9 @@
                                   ("state_committed" #f)
                                   ("governance_8d" gov-plan)
                                   ("wavefront_dispatch" (symbol->string wf-dispatch))
+                                  ("suspend_mode" (symbol->string suspend-mode))
                                   ("s0_seal_hex"
-                                   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32)))))))))))))))))
+                                   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32))))))))))))))))))
 
 (def (%drop-pin-locked! (wt : async-microkernel-wave-table) (sl : async-wave-slot))
   (when (eq? sl.pin-mode 'pinned)
@@ -403,6 +524,7 @@
                    (set! wt.suspended (fx- wt.suspended 1))
                    (set! wt.expired (fx+ wt.expired 1))
                    (%drop-pin-locked! wt sl)
+                   (%release-explicit-frame-locked! wt sl)
                    (set! wt.replay-409 (fx+ wt.replay-409 1))
                    (list 'expired (async-wave-slot-trap-id sl)))
                   (else
@@ -422,48 +544,55 @@
      ((eq? (car claim) 'err)
       (values #f (cadr claim) (hash ("ok" #f) ("status" (cadr claim)) ("error" (caddr claim)))))
      ((eq? (car claim) 'expired)
-      (trap-abort! trap-tbl (cadr claim))
+      (when (integer? (cadr claim))
+        (trap-abort! trap-tbl (cadr claim)))
       (values #f 409 (hash ("ok" #f) ("status" 409) ("error" "wave-ttl-expired") ("state_committed" #f))))
      (else
       (let* ((sl (cadr claim))
-             (res-th
-               (thread-start!
-                 (make-thread
-                   (lambda ()
-                     (let-values (((ok? code rep)
-                                   (trap-resume-with-capsule!
-                                     trap-tbl
-                                     (async-wave-slot-trap-id sl)
-                                     (async-wave-slot-graft-adapter sl)
-                                     capsule-u8
-                                     h-base-f32
-                                     (async-wave-slot-staged-h-f32 sl)
-                                     req-domain req-policy
-                                     alpha: alpha max-norm: max-norm
-                                     abort-on-error?: abort-on-err?)))
-                       (list ok? code rep)))
-                   'async-wave-phase-b)))
-             (tr-out (thread-join! res-th))
+             (smode (async-wave-slot-suspend-mode sl))
+             (tr-out
+               (if (eq? smode 'explicit-frame)
+                 (%resume-explicit-frame-capsule!
+                   env sl capsule-u8 h-base-f32 req-domain req-policy alpha max-norm)
+                 (thread-join!
+                   (thread-start!
+                     (make-thread
+                       (lambda ()
+                         (let-values (((ok? code rep)
+                                       (trap-resume-with-capsule!
+                                         trap-tbl
+                                         (async-wave-slot-trap-id sl)
+                                         (async-wave-slot-graft-adapter sl)
+                                         capsule-u8
+                                         h-base-f32
+                                         (async-wave-slot-staged-h-f32 sl)
+                                         req-domain req-policy
+                                         alpha: alpha max-norm: max-norm
+                                         abort-on-error?: abort-on-err?)))
+                           (list ok? code rep)))
+                       'async-wave-phase-b)))))
              (tok?   (list-ref tr-out 0))
              (tcode  (list-ref tr-out 1))
              (trep   (list-ref tr-out 2)))
         (if (not tok?)
-          (begin
+          (let ((drop-slot? (or abort-on-err? (fx= tcode 409) (fx= tcode 500))))
             (%with-wt-lock wt
               (lambda ()
                 (when (fx= tcode 422) (set! wt.tamper-422 (fx+ wt.tamper-422 1)))
                 (when (fx= tcode 409) (set! wt.replay-409 (fx+ wt.replay-409 1)))
-                (if (or abort-on-err? (fx= tcode 409))
+                (if drop-slot?
                   (begin
                     (set! (async-wave-slot-state sl) 'aborted)
                     (set! wt.suspended (fx- wt.suspended 1))
                     (set! wt.aborted (fx+ wt.aborted 1))
-                    (%drop-pin-locked! wt sl))
+                    (%drop-pin-locked! wt sl)
+                    (%release-explicit-frame-locked! wt sl))
                   ;; Anti-DoS: restore live `'suspended` state when capsule failed without abort flag!
                   (set! (async-wave-slot-state sl) 'suspended))))
             (values #f tcode
                     (hash ("ok" #f) ("status" tcode) ("state_committed" #f)
-                          ("still_suspended" (and (not abort-on-err?) (not (fx= tcode 409))))
+                          ("suspend_mode" (symbol->string smode))
+                          ("still_suspended" (not drop-slot?))
                           ("detail" trep))))
           ;; Resumed cleanly: reconcile lookahead & publish staged `S_0` strictly iff ok + commit?!
           (begin
@@ -495,6 +624,7 @@
                       (set! wt.committed (fx+ wt.committed 1))
                       (set! wt.aborted (fx+ wt.aborted 1)))
                     (%drop-pin-locked! wt sl)
+                    (%release-explicit-frame-locked! wt sl)
                     (set! wt.wf-forked (+ wt.wf-forked fk))
                     (set! wt.wf-disposed (+ wt.wf-disposed dp))))
                 (values all-ok? status
@@ -503,6 +633,7 @@
                               ("wave_id" wave-id)
                               ("state" (if do-comm? "committed" "aborted"))
                               ("state_committed" do-comm?)
+                              ("suspend_mode" (symbol->string smode))
                               ("reattached_pin" (hash-get trep "reattached_pin"))
                               ("wavefront" k-res)
                               ("lookahead_reconcile" rrep)
@@ -512,7 +643,7 @@
                                (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-tgt))))))))))))))
 
 (def (abort-resumable-microkernel-wave! (wt : async-microkernel-wave-table) (wave-id : :integer))
-  (let ((tid (%with-wt-lock wt
+  (let ((res (%with-wt-lock wt
                (lambda ()
                  (let ((sl (hash-get wt.slots-ht wave-id)))
                    (if (and sl (eq? (async-wave-slot-state sl) 'suspended))
@@ -521,12 +652,14 @@
                        (set! wt.suspended (fx- wt.suspended 1))
                        (set! wt.aborted (fx+ wt.aborted 1))
                        (%drop-pin-locked! wt sl)
-                       (async-wave-slot-trap-id sl))
+                       (%release-explicit-frame-locked! wt sl)
+                       (cons #t (async-wave-slot-trap-id sl)))
                      #f))))))
-    (if (not tid)
+    (if (not res)
       (values #f 409 "wave-not-suspended")
       (begin
-        (trap-abort! (epistemic-microkernel-env-trap-table wt.env) tid)
+        (when (integer? (cdr res))
+          (trap-abort! (epistemic-microkernel-env-trap-table wt.env) (cdr res)))
         (values #t 200 (hash ("wave_id" wave-id) ("state" "aborted") ("state_committed" #f)))))))
 
 (def (reap-expired-microkernel-waves! (wt : async-microkernel-wave-table)
@@ -544,6 +677,7 @@
                                (set! wt.suspended (fx- wt.suspended 1))
                                (set! wt.expired (fx+ wt.expired 1))
                                (%drop-pin-locked! wt sl)
+                               (%release-explicit-frame-locked! wt sl)
                                (set! ids (cons (cons wid (async-wave-slot-trap-id sl)) ids))))
                            wt.slots-ht)
                          ids)))))
@@ -557,9 +691,14 @@
     (%with-wt-lock wt
       (lambda ()
         (let* ((lk (or (hash-get tt "leaked_k") 0))
+               (ef-leak (%count-leaked-explicit-frames-locked wt))
                (ch (verify-async-wave-conservation
                      wt.issued wt.suspended wt.committed wt.aborted wt.expired
-                     wt.active-pins lk)))
+                     wt.active-pins lk))
+               (ef-ok? (explicit-frame-conservation-ok?
+                         wt.issued wt.suspended wt.committed wt.aborted wt.expired
+                         wt.active-pins lk wt.wf-forked wt.wf-disposed
+                         wt.explicit-issued wt.explicit-settled ef-leak)))
           (hash ("issued" wt.issued)
                 ("suspended" wt.suspended)
                 ("committed" wt.committed)
@@ -567,13 +706,16 @@
                 ("expired" wt.expired)
                 ("active_pins" wt.active-pins)
                 ("leaked_k" lk)
+                ("explicit_issued" wt.explicit-issued)
+                ("explicit_settled" wt.explicit-settled)
+                ("explicit_active" (fx- wt.explicit-issued wt.explicit-settled))
+                ("explicit_leaked_frames" ef-leak)
                 ("auth_reject_403" wt.auth-reject-403)
                 ("replay_409" wt.replay-409)
                 ("tamper_422" wt.tamper-422)
                 ("wf_forked" wt.wf-forked)
                 ("wf_disposed" wt.wf-disposed)
-                ("conservation_ok" (and (hash-get ch "conservation_ok")
-                                        (= wt.wf-forked wt.wf-disposed)))
+                ("conservation_ok" (and (hash-get ch "conservation_ok") ef-ok?))
                 ("conservation" ch)))))))
 
 ;;; =========================================================================

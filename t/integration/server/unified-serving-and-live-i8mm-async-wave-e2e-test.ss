@@ -380,7 +380,7 @@
             (check (hash-get v "collision_count") => 0)
             (check (hash-get v "async_before_micro") => #t)
             (check (hash-get v "island_count") => 3)
-            (check (hash-get v "entry_count") => 19)))
+            (check (hash-get v "entry_count") => 23)))
         ;; 2) `/v1/serving/head-plan` & `/v1/serving/cache-gate` enforce fail-closed u32 seal
         (let-values (((ch1 jh1) (%expect-json-3vals
                                   (lambda () (dispatch-unified-microkernel-serving-route
