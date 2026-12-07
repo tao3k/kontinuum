@@ -123,6 +123,65 @@ static inline int32_t kont_idwr_packstore_audit_hashchain_rotate_admitted(
     return 1;
 }
 
+/* REQ-IDWR-93: Standard Serving Protocol Convergence — OpenAI Responses API
+ * (/v1/responses, /v1/responses/{id}, same-model + cross-model stateful
+ * continuation, branching/forking, cross-tenant 404 isolation), vLLM/SGLang
+ * Control Plane (/sleep, /wake_up, /is_sleeping, /reset_prefix_cache,
+ * /flush_cache, /get_model_info, /get_server_info), K8s Gateway API Inference
+ * Extension (GIE/EPP) Metrics & Per-Tenant max_inflight Backpressure (503),
+ * Zero-8D Admin Plane (/admin/tenants) & RFC 8594 Deprecation Headers on
+ * Deprecated /v1/8d/... Routes Under Dual-Model (42.66 GiB) Co-Residency
+ * (266-Mutant / 40th SysML v2 Milestone). */
+static inline int32_t kont_idwr_standard_serving_protocol_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t responses_crud_ok,
+    uint32_t same_model_continuation_hit,
+    uint32_t cross_model_continuation_transfer,
+    uint32_t fork_branches_created,
+    uint32_t cross_tenant_response_404,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t vllm_sleep_wake_200,
+    uint32_t sleeping_inference_503,
+    uint32_t sglang_control_200,
+    uint32_t control_non_admin_403,
+    uint32_t gie_epp_metrics_present,
+    uint32_t tenant_concurrency_503,
+    uint32_t admin_tenants_200,
+    uint32_t rfc8594_deprecation_hdr,
+    uint32_t recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SP93_SKIP_OPENAI_RESPONSES_AND_CROSS_MODEL
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (responses_crud_ok != 1u || same_model_continuation_hit < 1u) return 0;
+    if (cross_model_continuation_transfer < 1u || fork_branches_created < 2u) return 0;
+    if (cross_tenant_response_404 < 1u || crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SP93_SKIP_VLLM_SGLANG_GIE_AND_DEPRECATION
+    if (vllm_sleep_wake_200 < 2u || sleeping_inference_503 < 1u) return 0;
+    if (sglang_control_200 < 2u || control_non_admin_403 < 1u) return 0;
+    if (gie_epp_metrics_present != 1u || tenant_concurrency_503 < 1u) return 0;
+    if (admin_tenants_200 < 1u || rfc8594_deprecation_hdr != 1u) return 0;
+    if (recall_syscalls != 0u || disk_gguf_reads != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SP93_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

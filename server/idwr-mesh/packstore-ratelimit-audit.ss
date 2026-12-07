@@ -363,7 +363,8 @@
 
 (def (ratelimit-audit-try-http-route! gw rl)
   (cond
-   ((http-str-find-sub rl "GET /v1/8d/admin/audit-tail" 0)
+   ((or (http-str-find-sub rl "GET /admin/audit/tail" 0)
+        (http-str-find-sub rl "GET /v1/8d/admin/audit-tail" 0))
     (let* ((lc     (.@ gw lifecycle))
            (path   (or (unbox (.@ lc audit-log-path-box)) ""))
            (lim    (%parse-limit-query rl))
@@ -378,7 +379,8 @@
                 ("chain_seq"    . ,(unbox (.@ lc audit-seq-box)))
                 ("returned"     . ,(length events))
                 ("events"       . ,events))))))
-   ((http-str-find-sub rl "GET /v1/8d/admin/audit-verify" 0)
+   ((or (http-str-find-sub rl "GET /admin/audit/verify" 0)
+        (http-str-find-sub rl "GET /v1/8d/admin/audit-verify" 0))
     (let ((vr (audit-trail-verify-chain! gw)))
       (if (cdr (assoc 'verified vr))
         (cons "200 OK"

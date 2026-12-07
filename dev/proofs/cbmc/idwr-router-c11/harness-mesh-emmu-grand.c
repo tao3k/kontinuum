@@ -427,5 +427,32 @@ int main(void) {
         assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(1u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(1u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 93. REQ-IDWR-93: Standard Serving Protocol Convergence — OpenAI Responses API (/v1/responses + Cross-Model Stateful Continuation + Fork + Tenant 404), vLLM/SGLang Control Plane (/sleep, /wake_up, /is_sleeping, /flush_cache, /reset_prefix_cache, /get_server_info), K8s GIE/EPP Metrics, Per-Tenant max_inflight (503), Zero-8D /admin/tenants & RFC 8594 Deprecation Headers (`266/266` Mutants!) */
+    {
+        uint32_t s_nc = nondet_u32(), s_pd = nondet_u32(), s_cr = nondet_u32(), s_sh = nondet_u32();
+        uint32_t s_xm = nondet_u32(), s_fk = nondet_u32(), s_xt = nondet_u32(), s_cs = nondet_u32();
+        uint32_t s_dl = nondet_u32();
+        uint32_t s_sw = nondet_u32(), s_s5 = nondet_u32(), s_sg = nondet_u32(), s_na = nondet_u32();
+        uint32_t s_gm = nondet_u32(), s_c5 = nondet_u32(), s_at = nondet_u32(), s_dp = nondet_u32();
+        uint32_t s_rs = nondet_u32(), s_dk = nondet_u32();
+        uint32_t s_md = nondet_u32(), s_mr = nondet_u32(), s_ax = nondet_u32(), s_pp = nondet_u32();
+        uint32_t s_pm = nondet_u32(), s_dh = nondet_u32(), s_nf = nondet_u32();
+        if (kont_idwr_standard_serving_protocol_admitted(
+                s_nc, s_pd, s_cr, s_sh, s_xm, s_fk, s_xt, s_cs, s_dl,
+                s_sw, s_s5, s_sg, s_na, s_gm, s_c5, s_at, s_dp, s_rs, s_dk,
+                s_md, s_mr, s_ax, s_pp, s_pm, s_dh, s_nf)) {
+            assert(s_nc == 1u && s_pd == 1u && s_cr == 1u && s_sh >= 1u &&
+                   s_xm >= 1u && s_fk >= 2u && s_xt >= 1u && s_cs == 0u && s_dl == 0u);
+            assert(s_sw >= 2u && s_s5 >= 1u && s_sg >= 2u && s_na >= 1u &&
+                   s_gm == 1u && s_c5 >= 1u && s_at >= 1u && s_dp == 1u &&
+                   s_rs == 0u && s_dk == 0u);
+            assert(s_md >= 2u && s_mr == 0u && s_ax == 0u && s_pp >= 1u && s_pp <= 512u &&
+                   s_pm >= 1u && s_pm <= 512u && s_dh >= 4096u && s_nf == 0u);
+        }
+        assert(kont_idwr_standard_serving_protocol_admitted(1u, 1u, 1u, 1u, 1u, 2u, 1u, 0u, 0u, 2u, 1u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_standard_serving_protocol_admitted(0u, 0u, 0u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 1u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_standard_serving_protocol_admitted(1u, 1u, 1u, 1u, 1u, 2u, 1u, 0u, 0u, 1u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_standard_serving_protocol_admitted(1u, 1u, 1u, 1u, 1u, 2u, 1u, 0u, 0u, 2u, 1u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

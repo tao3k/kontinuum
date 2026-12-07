@@ -47,7 +47,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -479,9 +480,19 @@
                   (observability-status-line (%alist-ref auth 'status))
                   (observability-error-hash auth)
                   extra-headers: (if ra (list (cons "Retry-After" (cdr ra))) '())))
-              (let ((eff-quota (%alist-ref auth 'effective-quota)))
-            (cond
-             ((http-str-find-sub rl "GET /health" 0)
+              (let ((conc (standard-concurrency-try-enter! gw rl auth)))
+                (if (not (%alist-ref conc 'ok))
+                  (http-write-json-response conn "503 Service Unavailable" (observability-error-hash conc)
+                    extra-headers: '(("Retry-After" . "1")))
+                  (dynamic-wind (lambda () #f)
+                    (lambda ()
+                      (let* ((eff-quota (%alist-ref auth 'effective-quota))
+                             (sp (standard-protocol-try-http-route! gw rl body auth
+                                   (lambda (m p mt s d q) (%run-8d-request! gw m p mt s d #f paged-bank?: #t k-max-cap: 2 max-clusters-per-tenant: q))
+                                   (lambda () (mesh-gateway-telemetry-alist gw)))))
+                        (cond
+                         (sp (http-write-json-response conn (car sp) (cadr sp) extra-headers: (caddr sp)))
+                         ((http-str-find-sub rl "GET /health" 0)
               (http-write-json-response conn "200 OK"
                 (list->hash-table
                   '(("status"             . "ok")
@@ -498,7 +509,8 @@
                                    (list->hash-table '(("id" . "gemma-4-26b-a4b") ("object" . "model") ("size_gb" . 13.43) ("layers" . 30) ("vocab" . 262144)))))))))
              ((http-str-find-sub rl "GET /v1/8d/telemetry" 0)
               (http-write-json-response conn "200 OK"
-                (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))))
+                (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))
+                extra-headers: (standard-deprecation-headers rl)))
              ((http-str-find-sub rl "POST /v1/8d/emmu/fork" 0)
               (let* ((psid (http-json-extract-str obj "parent_session_id" "default-8d-session"))
                      (csid (http-json-extract-str obj "child_session_id" "fork-8d-session"))
@@ -631,7 +643,10 @@
                         ("emmu_cache_native_only" . 1))))
                   (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
              ((http-str-find-sub rl "POST /v1/chat/completions" 0)
-              (let* ((model   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+              (let ((slp (standard-sleep-check-503! gw)))
+                (if slp
+                  (http-write-json-response conn (car slp) (cadr slp) extra-headers: (caddr slp))
+                  (let* ((model   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
                      (prompt  (http-json-extract-last-content obj "Kontinuum unified runtime."))
                      (max-tok (http-json-extract-int obj "max_tokens" 6))
                      (stream? (http-json-extract-bool obj "stream" #t))
@@ -704,7 +719,7 @@
                                                                                `(("role"    . "assistant")
                                                                                  ("content" . ,(%alist-ref res 'text)))))
                                                          ("finish_reason" . "stop")))))
-                            ("x_idwr_8d_meta" . ,(%meta-hash res))))))))))
+                            ("x_idwr_8d_meta" . ,(%meta-hash res))))))))))))
              (else
               (let* ((sid (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom (http-json-extract-int obj "tenant_domain" 1001))
@@ -725,9 +740,11 @@
                               (tenant-auth-try-http-route! gw rl body)
                               (ratelimit-audit-try-http-route! gw rl))))
                 (if er
-                  (http-write-json-response conn (car er) (cdr er))
+                  (http-write-json-response conn (car er) (cdr er)
+                    extra-headers: (standard-deprecation-headers rl))
                   (http-write-json-response conn "404 Not Found"
-                    (list->hash-table '(("error" . "not_found"))))))))))))
+                    (list->hash-table '(("error" . "not_found"))))))))))
+                    (lambda () (standard-concurrency-leave! gw conc))))))))
                 (lambda () (gateway-lifecycle-leave-request! lc))))))))
       (close-port conn))))
 

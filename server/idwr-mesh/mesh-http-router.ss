@@ -168,24 +168,26 @@
       (get-output-string out))))
 
 (def (http-write-json-response conn status-str payload extra-headers: (p-extra '()))
-  (let ((json-body (if (string? payload) payload (json->string payload))))
+  (let* ((json-body (if (string? payload) payload (json->string payload)))
+         (byte-len  (u8vector-length (string->utf8 json-body))))
     (display (string-append "HTTP/1.1 " status-str "\r\n"
                             "Content-Type: application/json\r\n"
                             (%format-extra-headers p-extra)
-                            "Content-Length: " (number->string (string-length json-body)) "\r\n"
+                            "Content-Length: " (number->string byte-len) "\r\n"
                             "Connection: close\r\n\r\n"
                             json-body)
              conn)
     (force-output conn)))
 
 (def (http-write-text-response conn status-str content-type body-str)
-  (display (string-append "HTTP/1.1 " status-str "\r\n"
-                          "Content-Type: " content-type "\r\n"
-                          "Content-Length: " (number->string (string-length body-str)) "\r\n"
-                          "Connection: close\r\n\r\n"
-                          body-str)
-           conn)
-  (force-output conn))
+  (let ((byte-len (u8vector-length (string->utf8 body-str))))
+    (display (string-append "HTTP/1.1 " status-str "\r\n"
+                            "Content-Type: " content-type "\r\n"
+                            "Content-Length: " (number->string byte-len) "\r\n"
+                            "Connection: close\r\n\r\n"
+                            body-str)
+             conn)
+    (force-output conn)))
 
 (def (http-format-mesh-telemetry-json t)
   (json->string

@@ -43,5 +43,6 @@
         "packstore-observability-quota"
         "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
+        "standard-serving-protocol"
         "mesh-gateway"
         "idwr-mesh-serve")))

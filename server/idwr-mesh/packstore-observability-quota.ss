@@ -182,6 +182,36 @@
       (%prom-metric "kontinuum_idwr_audit_tamper_detected_total" "counter"
                     "Total audit hash-chain verification failures returning HTTP 409"
                     (%aref t 'audit-tamper-detected 0))
+      (%prom-metric "kontinuum_idwr_server_sleeping" "gauge"
+                    "Whether the server is in vLLM-compatible sleep state (1/0)"
+                    (%aref t 'server-sleeping 0))
+      (%prom-metric "kontinuum_idwr_tenant_concurrency_503_total" "counter"
+                    "Total HTTP 503 rejections due to per-tenant max_inflight concurrency cap"
+                    (%aref t 'tenant-concurrency-503 0))
+      (%prom-metric "kontinuum_idwr_responses_cross_model_transfers_total" "counter"
+                    "Total OpenAI /v1/responses cross-model spectral EMMU state transfers"
+                    (%aref t 'responses-cross-model 0))
+      ;; Kubernetes Gateway API Inference Extension (GIE / EPP), vLLM & SGLang standard metrics
+      (%prom-metric "vllm:num_requests_running" "gauge"
+                    "Number of requests currently running on the server (GIE/EPP standard)"
+                    (%aref t 'inflight-requests 0))
+      (%prom-metric "vllm:num_requests_waiting" "gauge"
+                    "Number of requests waiting in queue (GIE/EPP standard)"
+                    0)
+      (%prom-metric "vllm:gpu_cache_usage_perc" "gauge"
+                    "GPU unified cache allocation ratio relative to 512 MiB budget (GIE/EPP standard)"
+                    (/ (exact->inexact (min 512 (%aref t 'peak-mtl-mb 0))) 512.0))
+      (let* ((hits   (%aref t 'responses-cache-hits 0))
+             (misses (%aref t 'responses-cache-misses 0))
+             (tot    (+ hits misses))
+             (ratio  (if (> tot 0) (/ (exact->inexact hits) (exact->inexact tot)) 0.0)))
+        (string-append
+          (%prom-metric "vllm:prefix_cache_hit_rate" "gauge"
+                        "EMMU/PackStore stateful cache hit rate across /v1/responses (vLLM standard)"
+                        ratio)
+          (%prom-metric "sglang:cache_hit_rate" "gauge"
+                        "EMMU/PackStore stateful cache hit rate across /v1/responses (SGLang standard)"
+                        ratio)))
       (%prom-tenant-lines tcs))))
 
 ;; Runtime online diagnostics snapshot (`GET /v1/8d/diagnostics`, 100% `:std/encoding/json`).
