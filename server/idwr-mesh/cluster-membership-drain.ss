@@ -35,16 +35,13 @@
         cluster-membership-try-http-route!
         cluster-membership-drain-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
-
-(.def (ClusterMembershipDrain. self)
-  cache-engine: 'emmu-cache
-  role:         'dynamic-pool-membership-and-proactive-drain)
 
 (def PoolControlModeType
   (Union (Exactly "dynamic-membership-proactive-drain")
@@ -75,75 +72,51 @@
     require-envelope-seal:             [(Exactly #t)               default: #t]
     emmu-native-only:                  [(Exactly #t)               default: #t]))
 
-(.def (ClusterMembershipDrainBase. self)
-  schema-version:                    "1.0"
-  membership-id:                     "k8s-gie-dynamic-pool-drain-base"
-  extends:                           "kontinuum-emmu-v1"
-  pool-control-mode:                 "dynamic-membership-proactive-drain"
-  inventory-endpoint:                "/v1/cluster/state/inventory"
-  register-endpoint:                 "/admin/cluster/nodes/register"
-  drain-endpoint:                    "/admin/cluster/nodes/drain"
-  deregister-endpoint:               "/admin/cluster/nodes/deregister"
-  require-readyz-on-register:        #t
-  forbid-drain-last-healthy:         #t
-  require-drained-before-deregister: #t
-  proactive-evacuate-before-sleep:   #t
-  sleep-after-drain:                 #t
-  sleep-level:                       1
-  evacuation-target-policy:          "least-inflight-round-robin"
-  max-evacuate-per-drain:            256
-  require-envelope-seal:             #t
-  emmu-native-only:                  #t)
+;; True `object` incremental inheritance derived from `Record` defaults (zero field duplication!).
+(def ClusterMembershipDrainBase.
+  (.+ (record-defaults ClusterMembershipDrainContract)
+      (.o membership-id: "k8s-gie-dynamic-pool-drain-base")))
 
 (def DynamicPoolDrainProto.
   (proto-compose
     (json-proto ClusterMembershipDrainContract "./protocols/cluster-membership-drain.json")
     ClusterMembershipDrainBase.))
 
-;; Nested strong-typed POO Record Contract unifying Serving Router Policy,
-;; Mooncake EMMU State Handoff, and Dynamic Membership / Proactive Drain under ONE contract.
+;; True incremental extension of `ClusterInterfaceContract` & `ClusterInterfaceBase.`.
 (def ClusterRouterInterfaceContract
-  (Record
-    schema-version:     [String                         default: "1.0"]
-    interface-id:       [String                         default: "kontinuum-unified-cluster-interface-v1"]
-    role:               [(Exactly "cluster-router-epp") default: "cluster-router-epp"]
-    cache-engine:       [(Exactly "emmu-cache")         default: "emmu-cache"]
-    emmu-native-only:   [(Exactly #t)                   default: #t]
-    policy-version:     [Integer                        default: 1]
-    pool-version:       [Integer                        default: 1]
-    router-policy:      [ClusterRouterPolicyContract    default: ClusterRouterPolicyBase.]
-    state-handoff:      [StateHandoffContract           default: StateHandoffBase.]
-    cluster-membership: [ClusterMembershipDrainContract default: ClusterMembershipDrainBase.]))
+  (record-extend ClusterInterfaceContract
+    (Record
+      role:               [(Exactly "cluster-router-epp") default: "cluster-router-epp"]
+      policy-version:     [Integer                        default: 1]
+      pool-version:       [Integer                        default: 1]
+      cluster-membership: [ClusterMembershipDrainContract default: ClusterMembershipDrainBase.])))
 
-(.def (ClusterRouterInterfaceBase. self)
-  schema-version:     "1.0"
-  interface-id:       "kontinuum-unified-cluster-interface-v1"
+(.def (ClusterRouterInterfaceBase. self [ClusterInterfaceBase.])
   role:               "cluster-router-epp"
-  cache-engine:       "emmu-cache"
-  emmu-native-only:   #t
   policy-version:     1
   pool-version:       1
-  router-policy:      (cluster-router-policy-default)
-  state-handoff:      (state-handoff-proto-default)
   cluster-membership: DynamicPoolDrainProto.)
 
 ;; Strong-typed POO Record Contracts for admin membership control-plane payloads.
-(def NodeRegisterRequestContract
-  (Record
-    url: [String default: ""]))
+(def NodeRegisterRequestContract (Record url: [String default: ""]))
+(def NodeDrainRequestContract (Record url: [String default: ""] node_id: [String default: ""] node-id: [String default: ""]))
+(def NodeDeregisterRequestContract (Record url: [String default: ""] node_id: [String default: ""] node-id: [String default: ""] force: [Bool default: #f]))
 
-(def NodeDrainRequestContract
-  (Record
-    url:     [String default: ""]
-    node_id: [String default: ""]
-    node-id: [String default: ""]))
+(def (%validate-membership-invariants proto)
+  (let ((sl (.ref proto 'sleep-level)) (me (.ref proto 'max-evacuate-per-drain)))
+    (unless (and (integer? sl) (>= sl 1) (<= sl 2))
+      (error "cluster-membership: sleep-level out of range [1, 2]" sl))
+    (unless (and (integer? me) (>= me 1) (<= me 4096))
+      (error "cluster-membership: max-evacuate-per-drain out of range [1, 4096]" me)))
+  proto)
 
-(def NodeDeregisterRequestContract
-  (Record
-    url:     [String default: ""]
-    node_id: [String default: ""]
-    node-id: [String default: ""]
-    force:   [Bool   default: #f]))
+(.def (ClusterMembershipDrain. self [ControlPlaneProtocolBase.])
+  role:          'dynamic-pool-membership-and-proactive-drain
+  contract:      ClusterMembershipDrainContract
+  base-proto:    ClusterMembershipDrainBase.
+  default-layer: (json-proto ClusterMembershipDrainContract "./protocols/cluster-membership-drain.json")
+  id-slot:       'membership-id
+  validate!:     %validate-membership-invariants)
 
 (def (cluster-router-unified-interface-json rpolicy hproto mproto policy-ver pool-ver backend-protocols-hash)
   (let* ((iface (proto-compose
@@ -175,47 +148,20 @@
           ("metrics"             . "/metrics"))))
     out))
 
-(def (%validate-membership-invariants proto)
-  (unless (.ref proto 'emmu-native-only)
-    (error "cluster-membership: emmu-native-only must remain true"))
-  (unless (.ref proto 'require-readyz-on-register)
-    (error "cluster-membership: require-readyz-on-register must remain true"))
-  (unless (.ref proto 'forbid-drain-last-healthy)
-    (error "cluster-membership: forbid-drain-last-healthy must remain true"))
-  (unless (.ref proto 'proactive-evacuate-before-sleep)
-    (error "cluster-membership: proactive-evacuate-before-sleep must remain true"))
-  (unless (.ref proto 'require-envelope-seal)
-    (error "cluster-membership: require-envelope-seal must remain true"))
-  (let ((sl (.ref proto 'sleep-level))
-        (me (.ref proto 'max-evacuate-per-drain)))
-    (unless (and (integer? sl) (>= sl 1) (<= sl 2))
-      (error "cluster-membership: sleep-level out of range [1, 2]" sl))
-    (unless (and (integer? me) (>= me 1) (<= me 4096))
-      (error "cluster-membership: max-evacuate-per-drain out of range [1, 4096]" me)))
-  proto)
-
 (def (cluster-membership-proto-default)
-  DynamicPoolDrainProto.)
+  (.call ClusterMembershipDrain. default-proto))
 
-(def (cluster-membership-proto-load-file path (base DynamicPoolDrainProto.))
-  (let* ((dir   (path-directory path))
-         (fname (path-strip-directory path))
-         (layer (json-proto-at ClusterMembershipDrainContract fname (if (string=? dir "") "." dir))))
-    (%validate-membership-invariants (proto-compose layer base))))
+(def (cluster-membership-proto-load-file path (base #f))
+  (.call ClusterMembershipDrain. load-file path base))
 
-(def (cluster-membership-proto-load-datum datum (base DynamicPoolDrainProto.) source: (source "<datum>"))
-  (let ((layer (json-proto-datum ClusterMembershipDrainContract datum source: source)))
-    (%validate-membership-invariants (proto-compose layer base))))
+(def (cluster-membership-proto-load-datum datum (base #f) source: (source "<datum>"))
+  (.call ClusterMembershipDrain. load-datum datum base source))
 
 (def (cluster-membership-proto->json proto)
-  (proto->json-hash ClusterMembershipDrainContract proto))
+  (.call ClusterMembershipDrain. ->json proto))
 
 (def (%with-router-lock r thunk)
-  (let ((mtx (.@ r mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      thunk
-      (lambda () (mutex-unlock! mtx)))))
+  (.call ClusterMembershipDrain. with-lock r thunk))
 
 (def (cluster-router-backends r)
   (%with-router-lock r (lambda () (unbox (.@ r backends-box)))))

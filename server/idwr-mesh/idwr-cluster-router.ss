@@ -11,7 +11,8 @@
 ;;;     --host 127.0.0.1 --port 19590 \
 ;;;     --backends http://127.0.0.1:19591,http://127.0.0.1:19592 \
 ;;;     [--router-policy-file /path/to/policy.json] \
-;;;     [--admin-token SECRET]
+;;;     [--admin-token SECRET] \
+;;;     [--state-file /path/to/cluster-state.json]
 
 (export main)
 
@@ -37,22 +38,25 @@
            (port 19590)
            (backends '())
            (policy-file #f)
-           (admin-token #f))
+           (admin-token #f)
+           (state-file #f))
     (cond
      ((null? xs)
       `((host . ,host) (port . ,port) (backends . ,backends)
-        (policy-file . ,policy-file) (admin-token . ,admin-token)))
+        (policy-file . ,policy-file) (admin-token . ,admin-token) (state-file . ,state-file)))
      ((and (string=? (car xs) "--host") (pair? (cdr xs)))
-      (lp (cddr xs) (cadr xs) port backends policy-file admin-token))
+      (lp (cddr xs) (cadr xs) port backends policy-file admin-token state-file))
      ((and (string=? (car xs) "--port") (pair? (cdr xs)))
-      (lp (cddr xs) host (or (string->number (cadr xs)) port) backends policy-file admin-token))
+      (lp (cddr xs) host (or (string->number (cadr xs)) port) backends policy-file admin-token state-file))
      ((and (string=? (car xs) "--backends") (pair? (cdr xs)))
-      (lp (cddr xs) host port (append backends (%split-csv (cadr xs))) policy-file admin-token))
+      (lp (cddr xs) host port (append backends (%split-csv (cadr xs))) policy-file admin-token state-file))
      ((and (string=? (car xs) "--router-policy-file") (pair? (cdr xs)))
-      (lp (cddr xs) host port backends (cadr xs) admin-token))
+      (lp (cddr xs) host port backends (cadr xs) admin-token state-file))
      ((and (string=? (car xs) "--admin-token") (pair? (cdr xs)))
-      (lp (cddr xs) host port backends policy-file (cadr xs)))
-     (else (lp (cdr xs) host port backends policy-file admin-token)))))
+      (lp (cddr xs) host port backends policy-file (cadr xs) state-file))
+     ((and (string=? (car xs) "--state-file") (pair? (cdr xs)))
+      (lp (cddr xs) host port backends policy-file admin-token (cadr xs)))
+     (else (lp (cdr xs) host port backends policy-file admin-token state-file)))))
 
 (def (main . args)
   (let* ((cfg         (%parse-cli-args args))
@@ -60,7 +64,8 @@
          (port        (cdr (assoc 'port cfg)))
          (backends    (cdr (assoc 'backends cfg)))
          (policy-file (cdr (assoc 'policy-file cfg)))
-         (admin-token (cdr (assoc 'admin-token cfg))))
+         (admin-token (cdr (assoc 'admin-token cfg)))
+         (state-file  (cdr (assoc 'state-file cfg))))
     (when (null? backends)
       (displayln "ERROR: --backends URL1,URL2 is required")
       (exit 2))
@@ -70,7 +75,8 @@
                     port:        port
                     backends:    backends
                     policy-file: policy-file
-                    admin-token: admin-token)))
+                    admin-token: admin-token
+                    state-file:  state-file)))
       (cluster-router-start! router)
       (displayln (http-json-encode
                    (list->hash-table

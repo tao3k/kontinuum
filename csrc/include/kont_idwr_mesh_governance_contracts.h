@@ -617,6 +617,70 @@ static inline int32_t kont_idwr_cluster_rollout_orchestrator_admitted(
     return 1;
 }
 
+/* REQ-IDWR-101: Declarative Strong-Typed POO Record json-proto Durable Cluster
+ * Control-Plane State Persistence, SHA-256-Sealed A/B Checkpoint & Zero-Loss
+ * EPP Router Crash-Restart Recovery (K8s GIE / Envoy HA Persistence Aligned;
+ * 290-Mutant / 48th SysML v2 Milestone). */
+static inline int32_t kont_idwr_cluster_state_snapshot_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t ss_proto_loaded,
+    uint32_t ss_proto_inherit_ok,
+    uint32_t iface_has_ss,
+    uint32_t proto_override_200,
+    uint32_t proto_bad_400,
+    uint32_t non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t checkpoint_gen1_200,
+    uint32_t checkpoint_gen2_200,
+    uint32_t verify_intact_200,
+    uint32_t restart_autorestore_ok,
+    uint32_t restored_backends_count,
+    uint32_t restored_owners_count,
+    uint32_t restored_canary_weight,
+    uint32_t post_restart_sync_200,
+    uint32_t post_restart_xm_sse_200,
+    uint32_t post_restart_xm_bridge_ok,
+    uint32_t post_restart_sse_deltas,
+    uint32_t post_restart_sse_done,
+    uint32_t tamper_verify_409,
+    uint32_t backup_fallback_ok,
+    uint32_t dual_tamper_409,
+    uint32_t post_fallback_sync_200,
+    uint32_t xtenant_404,
+    uint32_t metrics_ss_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SS101_SKIP_PROTO_AUTH_IFACE
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (ss_proto_loaded != 1u || ss_proto_inherit_ok != 1u || iface_has_ss != 1u) return 0;
+    if (proto_override_200 < 1u || proto_bad_400 < 1u || non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SS101_SKIP_CHECKPOINT_RESTORE_TAMPER_FALLBACK
+    if (checkpoint_gen1_200 < 1u || checkpoint_gen2_200 < 1u || verify_intact_200 < 1u) return 0;
+    if (restart_autorestore_ok != 1u || restored_backends_count < 2u || restored_owners_count < 2u) return 0;
+    if (restored_canary_weight < 1u || post_restart_sync_200 < 1u || post_restart_xm_sse_200 < 1u) return 0;
+    if (post_restart_xm_bridge_ok != 1u || post_restart_sse_deltas < 1u || post_restart_sse_done != 1u) return 0;
+    if (tamper_verify_409 < 1u || backup_fallback_ok != 1u || dual_tamper_409 < 1u || post_fallback_sync_200 < 1u) return 0;
+    if (xtenant_404 < 1u || metrics_ss_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SS101_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

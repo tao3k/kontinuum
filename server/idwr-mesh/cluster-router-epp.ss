@@ -30,7 +30,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
+        :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot)
 
 (.def (ClusterRouterEpp. self)
   cache-engine: 'emmu-cache
@@ -592,7 +593,8 @@
       "epp_router_node_deregistrations_total " (g 'node-deregistrations) "\n"
       (cluster-health-rebalance-format-metrics r)
       (cluster-traffic-governance-format-metrics r)
-      (cluster-rollout-orchestrator-format-metrics r))))
+      (cluster-rollout-orchestrator-format-metrics r)
+      (cluster-state-snapshot-format-metrics r))))
 
 (def (%handle-proxy-passthrough! r conn method path bearer-tok)
   (let* ((policy  (unbox (.@ r policy-box)))
@@ -640,7 +642,7 @@
                       (list->hash-table `(("ok" . #t) ("policy_version" . ,(unbox (.@ r policy-version-box)))
                                           ("policy" . ,(cluster-router-policy->json policy)))))))
                  ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
-                  (cluster-rollout-orchestrator-handle-interface! r conn bearer))
+                  (cluster-state-snapshot-handle-interface! r conn bearer))
                  ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
                   (%handle-admin-nodes! r conn bearer))
                  ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
@@ -656,6 +658,8 @@
                   #t)
                  ((cluster-rollout-orchestrator-try-http-route! r conn method path body bearer
                     (%admin-authorized? r bearer) %probe-all-backends %update-health-snapshot!)
+                  #t)
+                 ((cluster-state-snapshot-try-http-route! r conn method path body bearer (%admin-authorized? r bearer))
                   #t)
                  ((and (string=? method "POST") (string=? path "/v1/responses"))
                   (%handle-responses-post! r conn req body bearer))
@@ -677,7 +681,8 @@
        host:        (p-host "127.0.0.1")
        backends:    (p-backends '())
        policy-file: (p-policy-file #f)
-       admin-token: (p-admin-token #f))
+       admin-token: (p-admin-token #f)
+       state-file:  (p-state-file #f))
   (let* ((base   (cluster-router-policy-default))
          (policy (if (and (string? p-policy-file) (> (string-length p-policy-file) 0))
                    (cluster-router-policy-load-file p-policy-file base)
@@ -694,6 +699,7 @@
         health-rebalance-state:(make-cluster-health-rebalance-state)
         traffic-gov-state:     (make-cluster-traffic-governance-state)
         rollout-state:         (make-cluster-rollout-orchestrator-state)
+        snapshot-state:        (make-cluster-state-snapshot-state p-state-file)
         draining-map:          (make-hash-table)
         drained-map:         (make-hash-table)
         evacuations-box:     (box 0)
@@ -735,6 +741,7 @@
                         (when c
                           (thread-start! (make-thread (lambda () (%handle-client! r c))))
                           (lp)))))))))
+    (cluster-state-snapshot-on-start! r)
     (set-box! (.@ r srv-port-box) srv)
     (set-box! (.@ r running-box) #t)
     (set-box! (.@ r srv-thread-box) th)
@@ -745,6 +752,7 @@
 (def (cluster-router-stop! r)
   (set-box! (.@ r running-box) #f)
   (cluster-health-watch-stop! r)
+  (cluster-state-snapshot-on-stop! r)
   (let ((srv (unbox (.@ r srv-port-box))))
     (when srv
       (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))

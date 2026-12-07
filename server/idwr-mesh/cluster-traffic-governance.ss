@@ -37,18 +37,15 @@
         cluster-traffic-governance-try-http-route!
         cluster-traffic-governance-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance)
-
-(.def (ClusterTrafficGovernance. self)
-  cache-engine: 'emmu-cache
-  role:         'cluster-traffic-fairness-priority-and-canary-governance)
 
 (def TrafficSplitModeType
   (Union (Exactly "weighted-canary-affinity")
@@ -74,105 +71,39 @@
     forbid-shed-critical:                 [(Exactly #t)         default: #t]
     emmu-native-only:                     [(Exactly #t)         default: #t]))
 
-(.def (ClusterTrafficGovernanceBase. self)
-  schema-version:                       "1.0"
-  governance-id:                        "k8s-gie-traffic-fairness-canary-base"
-  extends:                              "kontinuum-emmu-v1"
-  traffic-split-mode:                   "weighted-canary-affinity"
-  canary-endpoint:                      "/admin/cluster/traffic/canary"
-  fairness-endpoint:                    "/admin/cluster/traffic/fairness"
-  governance-load-endpoint:             "/admin/cluster/traffic/load"
-  canary-header:                        "X-Router-Traffic-Lane"
-  priority-header:                      "X-Inference-Priority"
-  load-shed-header:                     "X-Router-Load-Shed"
-  sheddable-max-cluster-inflight:       8
-  tenant-cluster-max-rpm:               6000
-  tenant-cluster-burst:                 100
-  canary-weight-percent:                0
-  preserve-sticky-affinity-over-canary: #t
-  forbid-shed-critical:                 #t
-  emmu-native-only:                     #t)
+;; True `object` incremental inheritance derived from `Record` defaults (zero field duplication!).
+(def ClusterTrafficGovernanceBase.
+  (.+ (record-defaults ClusterTrafficGovernanceContract)
+      (.o governance-id: "k8s-gie-traffic-fairness-canary-base")))
 
 (def TrafficGovernanceProto.
   (proto-compose
     (json-proto ClusterTrafficGovernanceContract "./protocols/cluster-traffic-governance.json")
     ClusterTrafficGovernanceBase.))
 
-;; Five-way nested strong-typed POO Record Contract unifying ALL FIVE
-;; distributed control-plane protocols on `GET /v1/cluster/interface`.
+;; True incremental extension of 4-way `ClusterUnifiedControlInterfaceContract` into 5-way!
 (def ClusterGovernanceInterfaceContract
-  (Record
-    schema-version:     [String                           default: "1.0"]
-    interface-id:       [String                           default: "kontinuum-unified-cluster-interface-v1"]
-    role:               [(Exactly "cluster-router-epp")   default: "cluster-router-epp"]
-    cache-engine:       [(Exactly "emmu-cache")           default: "emmu-cache"]
-    emmu-native-only:   [(Exactly #t)                     default: #t]
-    policy-version:     [Integer                          default: 1]
-    pool-version:       [Integer                          default: 1]
-    router-policy:      [ClusterRouterPolicyContract      default: ClusterRouterPolicyBase.]
-    state-handoff:      [StateHandoffContract             default: StateHandoffBase.]
-    cluster-membership: [ClusterMembershipDrainContract   default: ClusterMembershipDrainBase.]
-    health-rebalance:   [ClusterHealthRebalanceContract   default: ClusterHealthRebalanceBase.]
-    traffic-governance: [ClusterTrafficGovernanceContract default: ClusterTrafficGovernanceBase.]))
+  (record-extend ClusterUnifiedControlInterfaceContract
+    (Record traffic-governance: [ClusterTrafficGovernanceContract default: ClusterTrafficGovernanceBase.])))
 
-(.def (ClusterGovernanceInterfaceBase. self)
-  schema-version:     "1.0"
-  interface-id:       "kontinuum-unified-cluster-interface-v1"
-  role:               "cluster-router-epp"
-  cache-engine:       "emmu-cache"
-  emmu-native-only:   #t
-  policy-version:     1
-  pool-version:       1
-  router-policy:      ClusterRouterPolicyBase.
-  state-handoff:      StateHandoffBase.
-  cluster-membership: ClusterMembershipDrainBase.
-  health-rebalance:   ClusterHealthRebalanceBase.
+(.def (ClusterGovernanceInterfaceBase. self [ClusterUnifiedControlInterfaceBase.])
   traffic-governance: ClusterTrafficGovernanceBase.)
 
-;; Strong-typed POO Record Contracts for HTTP admin control-plane payloads.
+;; Strong-typed HTTP admin request Contracts hydrated via 3-in-1 `json-proto-decode`.
 (def CanarySplitRequestContract
-  (Record
-    canary_node_id: [String  default: ""]
-    canary-node-id: [String  default: ""]
-    canary_url:     [String  default: ""]
-    canary-url:     [String  default: ""]
-    weight_percent: [Integer default: -1]
-    weight-percent: [Integer default: -1]))
-
-(.def (CanarySplitRequestBase. self)
-  canary_node_id: ""
-  canary-node-id: ""
-  canary_url:     ""
-  canary-url:     ""
-  weight_percent: -1
-  weight-percent: -1)
+  (Record canary_node_id: [String default: ""] canary-node-id: [String default: ""]
+          canary_url:     [String default: ""] canary-url:     [String default: ""]
+          weight_percent: [Integer default: -1] weight-percent: [Integer default: -1]))
 
 (def FairnessPolicyRequestContract
-  (Record
-    sheddable_max_cluster_inflight: [Integer default: -1]
-    sheddable-max-cluster-inflight: [Integer default: -1]
-    tenant_cluster_max_rpm:         [Integer default: -1]
-    tenant-cluster-max-rpm:         [Integer default: -1]
-    tenant_cluster_burst:           [Integer default: -1]
-    tenant-cluster-burst:           [Integer default: -1]
-    reset_buckets:                  [Bool    default: #f]
-    reset-buckets:                  [Bool    default: #f]))
-
-(.def (FairnessPolicyRequestBase. self)
-  sheddable_max_cluster_inflight: -1
-  sheddable-max-cluster-inflight: -1
-  tenant_cluster_max_rpm:         -1
-  tenant-cluster-max-rpm:         -1
-  tenant_cluster_burst:           -1
-  tenant-cluster-burst:           -1
-  reset_buckets:                  #f
-  reset-buckets:                  #f)
+  (Record sheddable_max_cluster_inflight: [Integer default: -1] sheddable-max-cluster-inflight: [Integer default: -1]
+          tenant_cluster_max_rpm:         [Integer default: -1] tenant-cluster-max-rpm:         [Integer default: -1]
+          tenant_cluster_burst:           [Integer default: -1] tenant-cluster-burst:           [Integer default: -1]
+          reset_buckets:                  [Bool    default: #f] reset-buckets:                  [Bool    default: #f]))
 
 (def (%validate-traffic-governance-bounds! p)
-  (let ((w   (.ref p 'canary-weight-percent))
-        (smi (.ref p 'sheddable-max-cluster-inflight))
-        (rpm (.ref p 'tenant-cluster-max-rpm))
-        (bst (.ref p 'tenant-cluster-burst)))
+  (let ((w (.ref p 'canary-weight-percent)) (smi (.ref p 'sheddable-max-cluster-inflight))
+        (rpm (.ref p 'tenant-cluster-max-rpm)) (bst (.ref p 'tenant-cluster-burst)))
     (unless (and (integer? w) (>= w 0) (<= w 100))
       (error "cluster-traffic-governance: canary-weight-percent must be in [0, 100]" w))
     (unless (and (integer? smi) (>= smi 0) (<= smi 1024))
@@ -183,79 +114,49 @@
       (error "cluster-traffic-governance: tenant-cluster-burst must be in [1, 10000]" bst))
     p))
 
+;; True POO Prototype Method Inheritance with `(next-method)` override on `reload!` to sync `canary-weight-box`!
+(.def (ClusterTrafficGovernance. self [ControlPlaneProtocolBase.])
+  role:          'cluster-traffic-fairness-priority-and-canary-governance
+  contract:      ClusterTrafficGovernanceContract
+  base-proto:    ClusterTrafficGovernanceBase.
+  default-layer: (json-proto ClusterTrafficGovernanceContract "./protocols/cluster-traffic-governance.json")
+  state-slot:    'traffic-gov-state
+  id-slot:       'governance-id
+  id-key:        "governance_id"
+  proto-key:     "traffic_governance"
+  reload-error:  "invalid_governance"
+  validate!:     %validate-traffic-governance-bounds!
+  reload!:       => (lambda (super-reload)
+                      (lambda (r path datum)
+                        (let ((res (super-reload r path datum)))
+                          (when (router-aref res 'ok #f)
+                            (let ((st (.@ r traffic-gov-state)))
+                              (set-box! (.@ st canary-weight-box) (.ref (unbox (.@ st proto-box)) 'canary-weight-percent))))
+                          res))))
+
 (def (cluster-traffic-governance-proto-default)
-  (%validate-traffic-governance-bounds! TrafficGovernanceProto.))
+  (.call ClusterTrafficGovernance. default-proto))
 
-(def (cluster-traffic-governance-proto-load-file path (base (cluster-traffic-governance-proto-default)))
-  (let* ((dir   (path-directory path))
-         (fname (path-strip-directory path))
-         (layer (json-proto-at ClusterTrafficGovernanceContract fname (if (string=? dir "") "." dir))))
-    (%validate-traffic-governance-bounds! (proto-compose layer base))))
+(def (cluster-traffic-governance-proto-load-file path (base #f))
+  (.call ClusterTrafficGovernance. load-file path base))
 
-(def (cluster-traffic-governance-proto-load-datum datum (base (cluster-traffic-governance-proto-default))
-                                                 source: (src "inline"))
-  (%validate-traffic-governance-bounds!
-    (proto-compose (json-proto-datum ClusterTrafficGovernanceContract datum source: src) base)))
+(def (cluster-traffic-governance-proto-load-datum datum (base #f) source: (src "inline"))
+  (.call ClusterTrafficGovernance. load-datum datum base src))
 
 (def (cluster-traffic-governance-proto->json p)
-  (list->hash-table
-    `(("schema-version"                       . ,(.ref p 'schema-version))
-      ("governance-id"                        . ,(.ref p 'governance-id))
-      ("extends"                              . ,(.ref p 'extends))
-      ("traffic-split-mode"                   . ,(.ref p 'traffic-split-mode))
-      ("canary-endpoint"                      . ,(.ref p 'canary-endpoint))
-      ("fairness-endpoint"                    . ,(.ref p 'fairness-endpoint))
-      ("governance-load-endpoint"             . ,(.ref p 'governance-load-endpoint))
-      ("canary-header"                        . ,(.ref p 'canary-header))
-      ("priority-header"                      . ,(.ref p 'priority-header))
-      ("load-shed-header"                     . ,(.ref p 'load-shed-header))
-      ("sheddable-max-cluster-inflight"       . ,(.ref p 'sheddable-max-cluster-inflight))
-      ("tenant-cluster-max-rpm"               . ,(.ref p 'tenant-cluster-max-rpm))
-      ("tenant-cluster-burst"                 . ,(.ref p 'tenant-cluster-burst))
-      ("canary-weight-percent"                . ,(.ref p 'canary-weight-percent))
-      ("preserve-sticky-affinity-over-canary" . ,(.ref p 'preserve-sticky-affinity-over-canary))
-      ("forbid-shed-critical"                 . ,(.ref p 'forbid-shed-critical))
-      ("emmu-native-only"                     . ,(.ref p 'emmu-native-only)))))
+  (.call ClusterTrafficGovernance. ->json p))
 
+;; Incremental 5-way interface projection extending 4-way `cluster-health-rebalance-unified-interface-json`.
 (def (cluster-traffic-governance-unified-interface-json
        policy hproto mproto hrproto tgproto policy-ver pool-ver backend-proto)
-  (let* ((composed
-           (proto-compose
-             (.o policy-version:     policy-ver
-                 pool-version:       pool-ver
-                 router-policy:      policy
-                 state-handoff:      hproto
-                 cluster-membership: mproto
-                 health-rebalance:   hrproto
-                 traffic-governance: tgproto)
-             ClusterGovernanceInterfaceBase.))
-         (out (proto->json-hash ClusterGovernanceInterfaceContract composed)))
-    (hash-put! out "ok" #t)
-    (when (hash-table? backend-proto)
-      (hash-put! out "serving_protocols" backend-proto))
-    (hash-put! out "endpoints"
-      (list->hash-table
-        `(("responses"               . "/v1/responses")
-          ("protocols"               . "/v1/protocols")
-          ("cluster_interface"       . ,(.ref hproto 'interface-endpoint))
-          ("cluster_policy"          . "/v1/cluster/policy")
-          ("cache_affinity"          . ,(.ref policy 'probe-endpoint))
-          ("state_export"            . ,(.ref hproto 'export-endpoint))
-          ("state_import"            . ,(.ref hproto 'import-endpoint))
-          ("state_evict"             . ,(.ref hrproto 'evict-endpoint))
-          ("state_inventory"         . ,(.ref mproto 'inventory-endpoint))
-          ("state_handoff_load"      . "/admin/cluster/state-handoff/load")
-          ("nodes_register"          . ,(.ref mproto 'register-endpoint))
-          ("nodes_drain"             . ,(.ref mproto 'drain-endpoint))
-          ("nodes_deregister"        . ,(.ref mproto 'deregister-endpoint))
-          ("membership_load"         . "/admin/cluster/membership/load")
-          ("health_sweep"            . ,(.ref hrproto 'sweep-endpoint))
-          ("rebalance"               . ,(.ref hrproto 'rebalance-endpoint))
-          ("health_rebalance_load"   . ,(.ref hrproto 'watch-load-endpoint))
-          ("traffic_canary"          . ,(.ref tgproto 'canary-endpoint))
-          ("traffic_fairness"        . ,(.ref tgproto 'fairness-endpoint))
-          ("traffic_governance_load" . ,(.ref tgproto 'governance-load-endpoint))
-          ("metrics"                 . "/metrics"))))
+  (let* ((out (cluster-health-rebalance-unified-interface-json
+                policy hproto mproto hrproto policy-ver pool-ver backend-proto))
+         (eps (hash-get out "endpoints")))
+    (hash-put! out "traffic-governance" (.call ClusterTrafficGovernance. ->json tgproto))
+    (when (hash-table? eps)
+      (hash-put! eps "traffic_canary"          (.ref tgproto 'canary-endpoint))
+      (hash-put! eps "traffic_fairness"        (.ref tgproto 'fairness-endpoint))
+      (hash-put! eps "traffic_governance_load" (.ref tgproto 'governance-load-endpoint)))
     out))
 
 (def (cluster-traffic-governance-handle-interface! r conn bearer)
@@ -491,9 +392,7 @@
     (with-exception-catcher
       (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
       (lambda ()
-        (let* ((raw (http-json-parse body))
-               (req (proto-compose (json-proto-datum CanarySplitRequestContract raw source: "admin-canary")
-                                   CanarySplitRequestBase.))
+        (let* ((req (.call ClusterTrafficGovernance. decode-req CanarySplitRequestContract body "admin-canary"))
                (nid (let ((s (.ref req 'canary_node_id)))
                       (if (> (string-length s) 0) s (.ref req 'canary-node-id))))
                (url (let ((s (.ref req 'canary_url)))
@@ -520,9 +419,7 @@
     (with-exception-catcher
       (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
       (lambda ()
-        (let* ((raw  (http-json-parse body))
-               (req  (proto-compose (json-proto-datum FairnessPolicyRequestContract raw source: "admin-fairness")
-                                    FairnessPolicyRequestBase.))
+        (let* ((req  (.call ClusterTrafficGovernance. decode-req FairnessPolicyRequestContract body "admin-fairness"))
                (smi1 (.ref req 'sheddable_max_cluster_inflight))
                (smi  (if (>= smi1 0) smi1 (.ref req 'sheddable-max-cluster-inflight)))
                (rpm1 (.ref req 'tenant_cluster_max_rpm))
@@ -549,27 +446,7 @@
               (proto-json . ,(cluster-traffic-governance-proto->json nxt)))))))))
 
 (def (cluster-traffic-governance-reload-proto! r path: (p #f) datum: (d #f))
-  (let ((mtx (.@ r mtx))
-        (st  (.@ r traffic-gov-state)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (with-exception-catcher
-          (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
-          (lambda ()
-            (let* ((base (unbox (.@ st proto-box)))
-                   (nxt  (cond
-                          ((and (string? p) (> (string-length p) 0))
-                           (cluster-traffic-governance-proto-load-file p base))
-                          ((hash-table? d)
-                           (cluster-traffic-governance-proto-load-datum d base source: "admin-http"))
-                          (else (error "missing_path_or_spec")))))
-              (set-box! (.@ st proto-box) nxt)
-              (set-box! (.@ st canary-weight-box) (.ref nxt 'canary-weight-percent))
-              `((ok . #t) (status . 200)
-                (governance-id . ,(.ref nxt 'governance-id))
-                (proto-json . ,(cluster-traffic-governance-proto->json nxt)))))))
-      (lambda () (mutex-unlock! mtx)))))
+  (.call ClusterTrafficGovernance. reload! r p d))
 
 (def (cluster-traffic-governance-stats-alist r)
   (let ((st (.@ r traffic-gov-state)))
@@ -585,80 +462,39 @@
       (active-inflight       . ,(unbox (.@ st inflight-box))))))
 
 (def (cluster-traffic-governance-format-metrics r)
-  (let* ((st (cluster-traffic-governance-stats-alist r))
-         (g  (lambda (k) (number->string (router-aref st k 0)))))
-    (string-append
-      "# TYPE epp_router_canary_weight_percent gauge\n"
-      "epp_router_canary_weight_percent " (g 'canary-weight-percent) "\n"
-      "# TYPE epp_router_canary_routes_total counter\n"
-      "epp_router_canary_routes_total " (g 'canary-routes) "\n"
-      "# TYPE epp_router_stable_routes_total counter\n"
-      "epp_router_stable_routes_total " (g 'stable-routes) "\n"
-      "# TYPE epp_router_affinity_pinned_over_canary_total counter\n"
-      "epp_router_affinity_pinned_over_canary_total " (g 'affinity-pinned) "\n"
-      "# TYPE epp_router_canary_fallbacks_total counter\n"
-      "epp_router_canary_fallbacks_total " (g 'canary-fallbacks) "\n"
-      "# TYPE epp_router_cluster_ratelimit_429_total counter\n"
-      "epp_router_cluster_ratelimit_429_total " (g 'ratelimit-429) "\n"
-      "# TYPE epp_router_priority_shed_503_total counter\n"
-      "epp_router_priority_shed_503_total " (g 'priority-shed-503) "\n")))
+  (let ((st (cluster-traffic-governance-stats-alist r)))
+    (.call ClusterTrafficGovernance. format-metrics
+      `(("epp_router_canary_weight_percent"              "gauge"   ,(router-aref st 'canary-weight-percent 0))
+        ("epp_router_canary_routes_total"                "counter" ,(router-aref st 'canary-routes 0))
+        ("epp_router_stable_routes_total"                "counter" ,(router-aref st 'stable-routes 0))
+        ("epp_router_affinity_pinned_over_canary_total"  "counter" ,(router-aref st 'affinity-pinned 0))
+        ("epp_router_canary_fallbacks_total"             "counter" ,(router-aref st 'canary-fallbacks 0))
+        ("epp_router_cluster_ratelimit_429_total"        "counter" ,(router-aref st 'ratelimit-429 0))
+        ("epp_router_priority_shed_503_total"            "counter" ,(router-aref st 'priority-shed-503 0))))))
 
-(def (cluster-traffic-governance-try-http-route! r conn method path body bearer admin?)
-  (let* ((st        (.@ r traffic-gov-state))
-         (proto     (unbox (.@ st proto-box)))
-         (ep-canary (.ref proto 'canary-endpoint))
-         (ep-fair   (.ref proto 'fairness-endpoint))
-         (ep-load   (.ref proto 'governance-load-endpoint)))
+(def (cluster-traffic-governance-try-http-route! r conn method path body _bearer admin?)
+  (let* ((proto (unbox (.@ (.@ r traffic-gov-state) proto-box)))
+         (resp! (lambda (code pairs) (.call ClusterTrafficGovernance. json-resp conn code pairs))))
     (cond
-     ((and (string=? method "POST") (string=? path ep-canary))
-      (if (not admin?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
+     ((and (string=? method "POST") (string=? path (.ref proto 'canary-endpoint)))
+      (if (not admin?) (resp! 403 '(("ok" . #f) ("error" . "admin_required")))
         (let ((res (cluster-traffic-governance-set-canary! r body)))
           (if (router-aref res 'ok #f)
-            (http-write-json-response conn "200 OK"
-              (list->hash-table
-                `(("ok"             . #t)
-                  ("cache_engine"   . "emmu-cache")
-                  ("canary_target"  . ,(router-aref res 'canary-target ""))
-                  ("weight_percent" . ,(router-aref res 'weight-percent 0)))))
-            (http-write-json-response conn "400 Bad Request"
-              (list->hash-table `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_canary"))))))))
+            (resp! 200 `(("ok" . #t) ("cache_engine" . "emmu-cache")
+                         ("canary_target" . ,(router-aref res 'canary-target ""))
+                         ("weight_percent" . ,(router-aref res 'weight-percent 0))))
+            (resp! 400 `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_canary")))))))
       #t)
-     ((and (string=? method "POST") (string=? path ep-fair))
-      (if (not admin?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
+     ((and (string=? method "POST") (string=? path (.ref proto 'fairness-endpoint)))
+      (if (not admin?) (resp! 403 '(("ok" . #f) ("error" . "admin_required")))
         (let ((res (cluster-traffic-governance-set-fairness! r body)))
           (if (router-aref res 'ok #f)
-            (http-write-json-response conn "200 OK"
-              (list->hash-table
-                `(("ok"                 . #t)
-                  ("cache_engine"       . "emmu-cache")
-                  ("traffic_governance" . ,(router-aref res 'proto-json (make-hash-table))))))
-            (http-write-json-response conn "400 Bad Request"
-              (list->hash-table `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_fairness"))))))))
+            (resp! 200 `(("ok" . #t) ("cache_engine" . "emmu-cache")
+                         ("traffic_governance" . ,(router-aref res 'proto-json (make-hash-table)))))
+            (resp! 400 `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_fairness")))))))
       #t)
-     ((and (string=? method "POST") (string=? path ep-load))
-      (if (not admin?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-        (let* ((obj  (http-json-parse body))
-               (p    (http-json-extract-str obj "path" ""))
-               (spec (hash-get obj "spec"))
-               (res  (cond
-                      ((> (string-length p) 0) (cluster-traffic-governance-reload-proto! r path: p))
-                      ((hash-table? spec)      (cluster-traffic-governance-reload-proto! r datum: spec))
-                      (else '((ok . #f) (status . 400) (error . "missing_path_or_spec"))))))
-          (if (router-aref res 'ok #f)
-            (http-write-json-response conn "200 OK"
-              (list->hash-table
-                `(("ok"                 . #t)
-                  ("cache_engine"       . "emmu-cache")
-                  ("governance_id"      . ,(router-aref res 'governance-id ""))
-                  ("traffic_governance" . ,(router-aref res 'proto-json (make-hash-table))))))
-            (http-write-json-response conn "400 Bad Request"
-              (list->hash-table `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_governance"))))))))
+     ((and (string=? method "POST") (string=? path (.ref proto 'governance-load-endpoint)))
+      (.call ClusterTrafficGovernance. handle-reload-http! r conn body admin?)
       #t)
      (else #f))))
 

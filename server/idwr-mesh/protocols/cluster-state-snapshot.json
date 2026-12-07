@@ -1,0 +1,16 @@
+{
+  "schema-version": "1.0",
+  "snapshot-id": "k8s-gie-controlplane-snapshot-v1",
+  "extends": "kontinuum-emmu-v1",
+  "persistence-mode": "atomic-ab-sealed",
+  "checkpoint-endpoint": "/admin/cluster/state/checkpoint",
+  "restore-endpoint": "/admin/cluster/state/restore",
+  "verify-endpoint": "/admin/cluster/state/verify",
+  "load-endpoint": "/admin/cluster/state/snapshot-load",
+  "require-integrity-seal": true,
+  "keep-backup-generation": true,
+  "auto-restore-on-startup": true,
+  "auto-checkpoint-on-stop": true,
+  "auto-fallback-to-prev-on-corrupt": true,
+  "emmu-native-only": true
+}

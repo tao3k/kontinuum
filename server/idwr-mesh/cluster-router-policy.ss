@@ -28,9 +28,10 @@
         router-filter-proxy-headers
         router-member-int?)
 
-(import (only-in :clan/poo/object .def .o .ref)
+(import (only-in :clan/poo/object .def .o .ref .+ .call)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
+        :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
 
 (def RoutingStrategyType
   (Union (Exactly "cache-affinity-load-aware")
@@ -58,43 +59,30 @@
     routing-reason-header:       [String              default: "X-Router-Decision"]
     emmu-native-only:            [(Exactly #t)        default: #t]))
 
-(.def (ClusterRouterPolicyBase. self)
-  policy-id:                   "kontinuum-epp-cluster-router-base"
-  extends:                     ""
-  standard-family:             "kubernetes-gie-epp"
-  routing-strategy:            "cache-affinity-load-aware"
-  probe-endpoint:              "/v1/routing/cache-affinity"
-  health-endpoint:             "/readyz"
-  protocol-discovery-endpoint: "/v1/protocols"
-  same-model-weight:           1.0
-  spectral-bridge-weight:      0.85
-  inflight-penalty:            0.1
-  failover-on-status:          '(503 502 504)
-  max-failover-attempts:       2
-  forward-auth-header:         #t
-  sticky-header:               "X-Cache-Affinity-Key"
-  routed-node-header:          "X-Routed-Node-ID"
-  failover-header:             "X-Router-Failover"
-  routing-reason-header:       "X-Router-Decision"
-  emmu-native-only:            #t)
+;; True `object` incremental inheritance derived from `Record` defaults (zero field duplication!).
+(def ClusterRouterPolicyBase.
+  (.+ (record-defaults ClusterRouterPolicyContract)
+      (.o policy-id: "kontinuum-epp-cluster-router-base"
+          extends:   "")))
 
-(def %default-router-policy-layer
-  (json-proto ClusterRouterPolicyContract "./protocols/cluster-router-policy.json"))
+(.def (ClusterRouterPolicy. self [ControlPlaneProtocolBase.])
+  role:          'cluster-router-policy
+  contract:      ClusterRouterPolicyContract
+  base-proto:    ClusterRouterPolicyBase.
+  default-layer: (json-proto ClusterRouterPolicyContract "./protocols/cluster-router-policy.json")
+  id-slot:       'policy-id)
 
 (def (cluster-router-policy-default)
-  (proto-compose %default-router-policy-layer ClusterRouterPolicyBase.))
+  (.call ClusterRouterPolicy. default-proto))
 
-(def (cluster-router-policy-load-file path (base (cluster-router-policy-default)))
-  (let* ((dir   (path-directory path))
-         (layer (json-proto-at ClusterRouterPolicyContract path (if (> (string-length dir) 0) dir "."))))
-    (proto-compose layer base)))
+(def (cluster-router-policy-load-file path (base #f))
+  (.call ClusterRouterPolicy. load-file path base))
 
-(def (cluster-router-policy-load-datum datum (base (cluster-router-policy-default)) source: (src "<inline>"))
-  (let ((layer (json-proto-datum ClusterRouterPolicyContract datum source: src)))
-    (proto-compose layer base)))
+(def (cluster-router-policy-load-datum datum (base #f) source: (src "<inline>"))
+  (.call ClusterRouterPolicy. load-datum datum base src))
 
 (def (cluster-router-policy->json policy)
-  (proto->json-hash ClusterRouterPolicyContract policy))
+  (.call ClusterRouterPolicy. ->json policy))
 
 (def (router-aref a k dflt)
   (let ((p (assoc k a))) (if p (cdr p) dflt)))

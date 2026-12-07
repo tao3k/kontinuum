@@ -32,18 +32,15 @@
         state-handoff-try-http-route!
         state-handoff-unified-proto-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
-
-(.def (MeshStateHandoffProtocol. self)
-  cache-engine: 'emmu-cache
-  role:         'unified-json-proto-interface-and-state-handoff)
 
 (def (%aref a k dflt)
   (let ((p (assoc k a))) (if p (cdr p) dflt)))
@@ -76,32 +73,16 @@
     max-envelope-bytes:            [Integer           default: 65536]
     emmu-native-only:              [(Exactly #t)      default: #t]))
 
-(.def (StateHandoffBase. self)
-  schema-version:                "1.0"
-  handoff-id:                    "mooncake-emmu-state-handoff-base"
-  extends:                       "kontinuum-emmu-v1"
-  transport-mode:                "packstore-spectral-envelope"
-  export-endpoint:               "/v1/cluster/state/export"
-  import-endpoint:               "/v1/cluster/state/import"
-  interface-endpoint:            "/v1/cluster/interface"
-  state-migrated-header:         "X-EMMU-State-Migrated"
-  source-node-header:            "X-EMMU-Source-Node-ID"
-  envelope-seal-header:          "X-EMMU-Envelope-SHA256"
-  require-envelope-seal:         #t
-  allow-export-while-sleeping:   #t
-  allow-cross-model-rehydrate:   #t
-  strict-tenant-domain-match:    #t
-  strip-credentials-and-secrets: #t
-  max-envelope-bytes:            65536
-  emmu-native-only:              #t)
+;; True `object` incremental inheritance derived from `Record` defaults (zero field duplication!).
+(def StateHandoffBase.
+  (.+ (record-defaults StateHandoffContract)
+      (.o handoff-id: "mooncake-emmu-state-handoff-base")))
 
 (def MooncakeStateHandoff.
   (proto-compose
     (json-proto StateHandoffContract "./protocols/mooncake-state-handoff.json")
     StateHandoffBase.))
 
-;; Nested-record unified cluster interface contract aligning Serving Protocols,
-;; Cluster Router Policy, and Mooncake EMMU State Handoff under ONE `json-proto`.
 (def ClusterInterfaceContract
   (Record
     schema-version:   [String                      default: "1.0"]
@@ -112,44 +93,36 @@
     router-policy:    [ClusterRouterPolicyContract default: ClusterRouterPolicyBase.]
     state-handoff:    [StateHandoffContract        default: StateHandoffBase.]))
 
-(.def (ClusterInterfaceBase. self)
-  schema-version:   "1.0"
-  interface-id:     "kontinuum-unified-cluster-interface-v1"
-  role:             "serving-node"
-  cache-engine:     "emmu-cache"
-  emmu-native-only: #t
-  router-policy:    (cluster-router-policy-default)
-  state-handoff:    MooncakeStateHandoff.)
+(def ClusterInterfaceBase.
+  (.+ (record-defaults ClusterInterfaceContract)
+      (.o router-policy: (cluster-router-policy-default)
+          state-handoff: MooncakeStateHandoff.)))
 
 (def (%validate-handoff-invariants proto)
-  (unless (.ref proto 'emmu-native-only)
-    (error "state-handoff: emmu-native-only must remain true"))
-  (unless (.ref proto 'require-envelope-seal)
-    (error "state-handoff: require-envelope-seal must remain true"))
-  (unless (.ref proto 'strict-tenant-domain-match)
-    (error "state-handoff: strict-tenant-domain-match must remain true"))
-  (unless (.ref proto 'strip-credentials-and-secrets)
-    (error "state-handoff: strip-credentials-and-secrets must remain true"))
   (let ((mb (.ref proto 'max-envelope-bytes)))
     (unless (and (integer? mb) (>= mb 512) (<= mb 1048576))
       (error "state-handoff: max-envelope-bytes out of range [512, 1048576]" mb)))
   proto)
 
+(.def (MeshStateHandoffProtocol. self [ControlPlaneProtocolBase.])
+  role:          'unified-json-proto-interface-and-state-handoff
+  contract:      StateHandoffContract
+  base-proto:    StateHandoffBase.
+  default-layer: (json-proto StateHandoffContract "./protocols/mooncake-state-handoff.json")
+  id-slot:       'handoff-id
+  validate!:     %validate-handoff-invariants)
+
 (def (state-handoff-proto-default)
-  MooncakeStateHandoff.)
+  (.call MeshStateHandoffProtocol. default-proto))
 
-(def (state-handoff-proto-load-file path (base MooncakeStateHandoff.))
-  (let* ((dir   (path-directory path))
-         (fname (path-strip-directory path))
-         (layer (json-proto-at StateHandoffContract fname (if (string=? dir "") "." dir))))
-    (%validate-handoff-invariants (proto-compose layer base))))
+(def (state-handoff-proto-load-file path (base #f))
+  (.call MeshStateHandoffProtocol. load-file path base))
 
-(def (state-handoff-proto-load-datum datum (base MooncakeStateHandoff.) source: (source "<datum>"))
-  (let ((layer (json-proto-datum StateHandoffContract datum source: source)))
-    (%validate-handoff-invariants (proto-compose layer base))))
+(def (state-handoff-proto-load-datum datum (base #f) source: (source "<datum>"))
+  (.call MeshStateHandoffProtocol. load-datum datum base source))
 
 (def (state-handoff-proto->json proto)
-  (proto->json-hash StateHandoffContract proto))
+  (.call MeshStateHandoffProtocol. ->json proto))
 
 (def (gateway-state-handoff-proto gw)
   (let* ((lc  (.@ gw lifecycle))

@@ -36,17 +36,14 @@
         cluster-health-rebalance-try-http-route!
         cluster-health-rebalance-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain)
-
-(.def (ClusterHealthRebalance. self)
-  cache-engine: 'emmu-cache
-  role:         'background-health-watch-quarantine-and-rebalance)
 
 (def RebalanceStrategyType
   (Union (Exactly "skew-aware-least-loaded")
@@ -71,93 +68,31 @@
     require-envelope-seal:          [(Exactly #t)          default: #t]
     emmu-native-only:               [(Exactly #t)          default: #t]))
 
-(.def (ClusterHealthRebalanceBase. self)
-  schema-version:                 "1.0"
-  watch-id:                       "k8s-gie-health-rebalance-base"
-  extends:                        "kontinuum-emmu-v1"
-  rebalance-strategy:             "skew-aware-least-loaded"
-  sweep-endpoint:                 "/admin/cluster/health/sweep"
-  rebalance-endpoint:             "/admin/cluster/rebalance"
-  watch-load-endpoint:            "/admin/cluster/health-rebalance/load"
-  evict-endpoint:                 "/v1/cluster/state/evict"
-  watch-interval-ms:              5000
-  unhealthy-threshold:            2
-  recovery-threshold:             1
-  skew-threshold:                 2
-  max-rebalance-moves:            64
-  forbid-quarantine-last-healthy: #t
-  require-envelope-seal:          #t
-  emmu-native-only:               #t)
+;; True `object` incremental inheritance derived from `Record` defaults (zero field duplication!).
+(def ClusterHealthRebalanceBase.
+  (.+ (record-defaults ClusterHealthRebalanceContract)
+      (.o watch-id: "k8s-gie-health-rebalance-base")))
 
 (def HealthRebalanceProto.
   (proto-compose
     (json-proto ClusterHealthRebalanceContract "./protocols/cluster-health-rebalance.json")
     ClusterHealthRebalanceBase.))
 
-;; Nested strong-typed POO Record Contract unifying ALL FOUR distributed
-;; control-plane protocols (router-policy, state-handoff, cluster-membership,
-;; health-rebalance) under ONE schema-checked Record Contract.
+;; True incremental extension of 3-way `ClusterRouterInterfaceContract` into 4-way!
 (def ClusterUnifiedControlInterfaceContract
-  (Record
-    schema-version:     [String                         default: "1.0"]
-    interface-id:       [String                         default: "kontinuum-unified-cluster-interface-v1"]
-    role:               [(Exactly "cluster-router-epp") default: "cluster-router-epp"]
-    cache-engine:       [(Exactly "emmu-cache")         default: "emmu-cache"]
-    emmu-native-only:   [(Exactly #t)                   default: #t]
-    policy-version:     [Integer                        default: 1]
-    pool-version:       [Integer                        default: 1]
-    router-policy:      [ClusterRouterPolicyContract    default: ClusterRouterPolicyBase.]
-    state-handoff:      [StateHandoffContract           default: StateHandoffBase.]
-    cluster-membership: [ClusterMembershipDrainContract default: ClusterMembershipDrainBase.]
-    health-rebalance:   [ClusterHealthRebalanceContract default: ClusterHealthRebalanceBase.]))
+  (record-extend ClusterRouterInterfaceContract
+    (Record health-rebalance: [ClusterHealthRebalanceContract default: ClusterHealthRebalanceBase.])))
 
-(.def (ClusterUnifiedControlInterfaceBase. self)
-  schema-version:     "1.0"
-  interface-id:       "kontinuum-unified-cluster-interface-v1"
-  role:               "cluster-router-epp"
-  cache-engine:       "emmu-cache"
-  emmu-native-only:   #t
-  policy-version:     1
-  pool-version:       1
-  router-policy:      (cluster-router-policy-default)
-  state-handoff:      (state-handoff-proto-default)
-  cluster-membership: (cluster-membership-proto-default)
-  health-rebalance:   HealthRebalanceProto.)
+(.def (ClusterUnifiedControlInterfaceBase. self [ClusterRouterInterfaceBase.])
+  health-rebalance: HealthRebalanceProto.)
 
-;; Strong-typed POO Record Contracts for HTTP admin health-watch & rebalance payloads.
-(def HealthSweepRequestContract
-  (Record
-    cycles: [Integer default: 1]))
-
+(def HealthSweepRequestContract (Record cycles: [Integer default: 1]))
 (def RebalanceTriggerRequestContract
-  (Record
-    max_moves: [Integer default: 0]
-    max-moves: [Integer default: 0]
-    dry_run:   [Bool    default: #f]
-    dry-run:   [Bool    default: #f]))
-
-(def (make-cluster-health-rebalance-state)
-  (.o proto-box:            (box HealthRebalanceProto.)
-      quarantined-map:      (make-hash-table)
-      fail-counts:          (make-hash-table)
-      ok-counts:            (make-hash-table)
-      sweeps-box:           (box 0)
-      auto-quarantines-box: (box 0)
-      auto-recoveries-box:  (box 0)
-      rebalance-moves-box:  (box 0)
-      watch-thread-box:     (box #f)))
+  (Record max_moves: [Integer default: 0] max-moves: [Integer default: 0] dry_run: [Bool default: #f] dry-run: [Bool default: #f]))
 
 (def (%validate-hr-invariants proto)
-  (unless (.ref proto 'emmu-native-only)
-    (error "cluster-health-rebalance: emmu-native-only must remain true"))
-  (unless (.ref proto 'forbid-quarantine-last-healthy)
-    (error "cluster-health-rebalance: forbid-quarantine-last-healthy must remain true"))
-  (unless (.ref proto 'require-envelope-seal)
-    (error "cluster-health-rebalance: require-envelope-seal must remain true"))
-  (let ((wi (.ref proto 'watch-interval-ms))
-        (ut (.ref proto 'unhealthy-threshold))
-        (rt (.ref proto 'recovery-threshold))
-        (st (.ref proto 'skew-threshold))
+  (let ((wi (.ref proto 'watch-interval-ms)) (ut (.ref proto 'unhealthy-threshold))
+        (rt (.ref proto 'recovery-threshold)) (st (.ref proto 'skew-threshold))
         (mm (.ref proto 'max-rebalance-moves)))
     (unless (and (integer? wi) (>= wi 100) (<= wi 300000))
       (error "cluster-health-rebalance: watch-interval-ms out of range [100, 300000]" wi))
@@ -171,63 +106,55 @@
       (error "cluster-health-rebalance: max-rebalance-moves out of range [1, 4096]" mm)))
   proto)
 
+(.def (ClusterHealthRebalance. self [ControlPlaneProtocolBase.])
+  role:          'background-health-watch-quarantine-and-rebalance
+  contract:      ClusterHealthRebalanceContract
+  base-proto:    ClusterHealthRebalanceBase.
+  default-layer: (json-proto ClusterHealthRebalanceContract "./protocols/cluster-health-rebalance.json")
+  state-slot:    'health-rebalance-state
+  id-slot:       'watch-id
+  id-key:        "watch_id"
+  proto-key:     "health_rebalance"
+  reload-error:  "invalid_health_rebalance_proto"
+  validate!:     %validate-hr-invariants)
+
+(def (make-cluster-health-rebalance-state)
+  (.o proto-box:            (box (.call ClusterHealthRebalance. default-proto))
+      quarantined-map:      (make-hash-table)
+      fail-counts:          (make-hash-table)
+      ok-counts:            (make-hash-table)
+      sweeps-box:           (box 0)
+      auto-quarantines-box: (box 0)
+      auto-recoveries-box:  (box 0)
+      rebalance-moves-box:  (box 0)
+      watch-thread-box:     (box #f)))
+
 (def (cluster-health-rebalance-proto-default)
-  HealthRebalanceProto.)
+  (.call ClusterHealthRebalance. default-proto))
 
-(def (cluster-health-rebalance-proto-load-file path (base HealthRebalanceProto.))
-  (let* ((dir   (path-directory path))
-         (fname (path-strip-directory path))
-         (layer (json-proto-at ClusterHealthRebalanceContract fname (if (string=? dir "") "." dir))))
-    (%validate-hr-invariants (proto-compose layer base))))
+(def (cluster-health-rebalance-proto-load-file path (base #f))
+  (.call ClusterHealthRebalance. load-file path base))
 
-(def (cluster-health-rebalance-proto-load-datum datum (base HealthRebalanceProto.) source: (source "<datum>"))
-  (let ((layer (json-proto-datum ClusterHealthRebalanceContract datum source: source)))
-    (%validate-hr-invariants (proto-compose layer base))))
+(def (cluster-health-rebalance-proto-load-datum datum (base #f) source: (source "<datum>"))
+  (.call ClusterHealthRebalance. load-datum datum base source))
 
 (def (cluster-health-rebalance-proto->json proto)
-  (proto->json-hash ClusterHealthRebalanceContract proto))
+  (.call ClusterHealthRebalance. ->json proto))
 
+;; Incremental 4-way interface projection extending 3-way `cluster-router-unified-interface-json`.
 (def (cluster-health-rebalance-unified-interface-json rpolicy hproto mproto hrproto policy-ver pool-ver backend-protocols-hash)
-  (let* ((iface (proto-compose
-                  (.o policy-version:     policy-ver
-                      pool-version:       pool-ver
-                      router-policy:      rpolicy
-                      state-handoff:      hproto
-                      cluster-membership: mproto
-                      health-rebalance:   hrproto)
-                  ClusterUnifiedControlInterfaceBase.))
-         (out   (proto->json-hash ClusterUnifiedControlInterfaceContract iface)))
-    (hash-put! out "ok" #t)
-    (when (hash-table? backend-protocols-hash)
-      (hash-put! out "serving_protocols" backend-protocols-hash))
-    (hash-put! out "endpoints"
-      (list->hash-table
-        `(("responses"             . "/v1/responses")
-          ("protocols"             . "/v1/protocols")
-          ("cluster_interface"     . ,(.ref hproto 'interface-endpoint))
-          ("cluster_policy"        . "/v1/cluster/policy")
-          ("cache_affinity"        . ,(.ref rpolicy 'probe-endpoint))
-          ("state_export"          . ,(.ref hproto 'export-endpoint))
-          ("state_import"          . ,(.ref hproto 'import-endpoint))
-          ("state_evict"           . ,(.ref hrproto 'evict-endpoint))
-          ("state_inventory"       . ,(.ref mproto 'inventory-endpoint))
-          ("state_handoff_load"    . "/admin/cluster/state-handoff/load")
-          ("nodes_register"        . ,(.ref mproto 'register-endpoint))
-          ("nodes_drain"           . ,(.ref mproto 'drain-endpoint))
-          ("nodes_deregister"      . ,(.ref mproto 'deregister-endpoint))
-          ("membership_load"       . "/admin/cluster/membership/load")
-          ("health_sweep"          . ,(.ref hrproto 'sweep-endpoint))
-          ("rebalance"             . ,(.ref hrproto 'rebalance-endpoint))
-          ("health_rebalance_load" . ,(.ref hrproto 'watch-load-endpoint))
-          ("metrics"               . "/metrics"))))
+  (let* ((out (cluster-router-unified-interface-json rpolicy hproto mproto policy-ver pool-ver backend-protocols-hash))
+         (eps (hash-get out "endpoints")))
+    (hash-put! out "health-rebalance" (.call ClusterHealthRebalance. ->json hrproto))
+    (when (hash-table? eps)
+      (hash-put! eps "state_evict"           (.ref hrproto 'evict-endpoint))
+      (hash-put! eps "health_sweep"          (.ref hrproto 'sweep-endpoint))
+      (hash-put! eps "rebalance"             (.ref hrproto 'rebalance-endpoint))
+      (hash-put! eps "health_rebalance_load" (.ref hrproto 'watch-load-endpoint)))
     out))
 
 (def (%hr-with-lock r thunk)
-  (let ((mtx (.@ r mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      thunk
-      (lambda () (mutex-unlock! mtx)))))
+  (.call ClusterHealthRebalance. with-lock r thunk))
 
 (def (%hr-state r) (.@ r health-rebalance-state))
 
@@ -553,23 +480,12 @@
                               (pool-version . ,pver))))))))))))))))
 
 (def (cluster-router-reload-health-rebalance-proto! r path: (p #f) datum: (d #f))
-  (%hr-with-lock r
-    (lambda ()
-      (with-exception-catcher
-        (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
-        (lambda ()
-          (let* ((hr   (%hr-state r))
-                 (base (unbox (.@ hr proto-box)))
-                 (nxt  (cond
-                        ((and (string? p) (> (string-length p) 0))
-                         (cluster-health-rebalance-proto-load-file p base))
-                        ((hash-table? d)
-                         (cluster-health-rebalance-proto-load-datum d base source: "admin-http"))
-                        (else (error "missing_path_or_spec")))))
-            (set-box! (.@ hr proto-box) nxt)
-            `((ok . #t) (status . 200)
-              (watch-id . ,(.ref nxt 'watch-id))
-              (health-rebalance-json . ,(cluster-health-rebalance-proto->json nxt)))))))))
+  (let ((res (.call ClusterHealthRebalance. reload! r p d)))
+    (if (router-aref res 'ok #f)
+      `((ok . #t) (status . 200)
+        (watch-id . ,(router-aref res 'proto-id ""))
+        (health-rebalance-json . ,(router-aref res 'proto-json (make-hash-table))))
+      res)))
 
 (def (cluster-health-rebalance-stats-alist r)
   (let ((hr (%hr-state r)))
@@ -580,115 +496,56 @@
       (rebalance-moves      . ,(unbox (.@ hr rebalance-moves-box))))))
 
 (def (cluster-health-rebalance-format-metrics r)
-  (let* ((st (cluster-health-rebalance-stats-alist r))
-         (g  (lambda (k) (number->string (router-aref st k 0)))))
-    (string-append
-      "# TYPE epp_router_quarantined_backends gauge\n"
-      "epp_router_quarantined_backends " (g 'quarantined-backends) "\n"
-      "# TYPE epp_router_health_sweeps_total counter\n"
-      "epp_router_health_sweeps_total " (g 'health-sweeps) "\n"
-      "# TYPE epp_router_auto_quarantines_total counter\n"
-      "epp_router_auto_quarantines_total " (g 'auto-quarantines) "\n"
-      "# TYPE epp_router_auto_recoveries_total counter\n"
-      "epp_router_auto_recoveries_total " (g 'auto-recoveries) "\n"
-      "# TYPE epp_router_rebalance_moves_total counter\n"
-      "epp_router_rebalance_moves_total " (g 'rebalance-moves) "\n")))
+  (let ((st (cluster-health-rebalance-stats-alist r)))
+    (.call ClusterHealthRebalance. format-metrics
+      `(("epp_router_quarantined_backends"      "gauge"   ,(router-aref st 'quarantined-backends 0))
+        ("epp_router_health_sweeps_total"       "counter" ,(router-aref st 'health-sweeps 0))
+        ("epp_router_auto_quarantines_total"    "counter" ,(router-aref st 'auto-quarantines 0))
+        ("epp_router_auto_recoveries_total"     "counter" ,(router-aref st 'auto-recoveries 0))
+        ("epp_router_rebalance_moves_total"     "counter" ,(router-aref st 'rebalance-moves 0))))))
 
-(def (%hr-status-str code)
-  (case code
-    ((200) "200 OK")
-    ((400) "400 Bad Request")
-    ((403) "403 Forbidden")
-    ((502) "502 Bad Gateway")
-    (else  "500 Internal Server Error")))
-
-(def (%hr-decode-req contract body)
-  (with-exception-catcher
-    (lambda (e) `((ok . #f) (error . ,(with-output-to-string (lambda () (display e))))))
-    (lambda ()
-      (let* ((raw   (if (and (string? body) (> (string-length body) 0)) body "{}"))
-             (obj   (http-json-parse raw))
-             (proto (json-proto-datum contract obj source: "admin-http")))
-        `((ok . #t) (proto . ,proto))))))
-
-(def (%hr-slot proto k dflt)
-  (with-exception-catcher (lambda (_e) dflt) (lambda () (.ref proto k))))
-
-(def (cluster-health-rebalance-try-http-route! r conn method path body bearer-tok admin-ok? probe-fn update-snap-fn)
-  (let ((post? (string=? method "POST")))
+(def (cluster-health-rebalance-try-http-route! r conn method path body _bearer admin-ok? probe-fn update-snap-fn)
+  (let ((post? (string=? method "POST"))
+        (resp! (lambda (code pairs) (.call ClusterHealthRebalance. json-resp conn code pairs))))
     (cond
      ((and post? (string=? path "/admin/cluster/health/sweep"))
-      (if (not admin-ok?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-        (let ((dec (%hr-decode-req HealthSweepRequestContract body)))
-          (if (not (router-aref dec 'ok #f))
-            (http-write-json-response conn "400 Bad Request"
-              (list->hash-table `(("ok" . #f) ("error" . ,(router-aref dec 'error "invalid_sweep_payload")))))
-            (let* ((p      (router-aref dec 'proto #f))
-                   (cycles (%hr-slot p 'cycles 1))
-                   (res    (cluster-router-health-sweep! r cycles)))
-              (http-write-json-response conn "200 OK"
-                (list->hash-table
-                  `(("ok"                         . #t)
-                    ("cache_engine"               . "emmu-cache")
-                    ("sweeps"                     . ,(router-aref res 'sweeps 0))
-                    ("healthy_backends"           . ,(router-aref res 'healthy-backends 0))
-                    ("quarantined_backends"       . ,(router-aref res 'quarantined-backends 0))
-                    ("newly_quarantined"          . ,(router-aref res 'newly-quarantined 0))
-                    ("newly_recovered"            . ,(router-aref res 'newly-recovered 0))
-                    ("last_healthy_guard_blocked" . ,(router-aref res 'last-healthy-guard-blocked 0))
-                    ("pool_version"               . ,(router-aref res 'pool-version 1)))))))))
+      (if (not admin-ok?) (resp! 403 '(("ok" . #f) ("error" . "admin_required")))
+        (with-exception-catcher
+          (lambda (e) (resp! 400 `(("ok" . #f) ("error" . ,(with-output-to-string (lambda () (display e)))))))
+          (lambda ()
+            (let* ((p   (.call ClusterHealthRebalance. decode-req HealthSweepRequestContract body "admin-http"))
+                   (res (cluster-router-health-sweep! r (.ref p 'cycles))))
+              (resp! 200
+                `(("ok" . #t) ("cache_engine" . "emmu-cache")
+                  ("sweeps" . ,(router-aref res 'sweeps 0))
+                  ("healthy_backends" . ,(router-aref res 'healthy-backends 0))
+                  ("quarantined_backends" . ,(router-aref res 'quarantined-backends 0))
+                  ("newly_quarantined" . ,(router-aref res 'newly-quarantined 0))
+                  ("newly_recovered" . ,(router-aref res 'newly-recovered 0))
+                  ("last_healthy_guard_blocked" . ,(router-aref res 'last-healthy-guard-blocked 0))
+                  ("pool_version" . ,(router-aref res 'pool-version 1))))))))
       #t)
      ((and post? (string=? path "/admin/cluster/rebalance"))
-      (if (not admin-ok?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-        (let ((dec (%hr-decode-req RebalanceTriggerRequestContract body)))
-          (if (not (router-aref dec 'ok #f))
-            (http-write-json-response conn "400 Bad Request"
-              (list->hash-table `(("ok" . #f) ("error" . ,(router-aref dec 'error "invalid_rebalance_payload")))))
-            (let* ((p      (router-aref dec 'proto #f))
-                   (m1     (%hr-slot p 'max_moves 0))
-                   (m2     (%hr-slot p 'max-moves 0))
-                   (mm     (if (> m1 0) m1 m2))
-                   (dry?   (or (%hr-slot p 'dry_run #f) (%hr-slot p 'dry-run #f)))
-                   (res    (cluster-router-rebalance-cluster! r mm dry? probe-fn update-snap-fn))
-                   (st     (router-aref res 'status 200)))
-              (http-write-json-response conn (%hr-status-str st)
-                (list->hash-table
-                  `(("ok"             . ,(router-aref res 'ok #f))
-                    ("cache_engine"   . "emmu-cache")
-                    ("rebalanced"     . ,(router-aref res 'rebalanced #f))
-                    ("dry_run"        . ,(router-aref res 'dry-run #f))
-                    ("reason"         . ,(router-aref res 'reason ""))
-                    ("skew_before"    . ,(router-aref res 'skew-before 0))
-                    ("skew_after"     . ,(router-aref res 'skew-after 0))
-                    ("planned_moves"  . ,(router-aref res 'planned-moves 0))
-                    ("moves_executed" . ,(router-aref res 'moves-executed 0))
-                    ("plan"           . ,(router-aref res 'plan '()))
-                    ("pool_version"   . ,(router-aref res 'pool-version 1)))))))))
+      (if (not admin-ok?) (resp! 403 '(("ok" . #f) ("error" . "admin_required")))
+        (with-exception-catcher
+          (lambda (e) (resp! 400 `(("ok" . #f) ("error" . ,(with-output-to-string (lambda () (display e)))))))
+          (lambda ()
+            (let* ((p    (.call ClusterHealthRebalance. decode-req RebalanceTriggerRequestContract body "admin-http"))
+                   (mm   (if (> (.ref p 'max_moves) 0) (.ref p 'max_moves) (.ref p 'max-moves)))
+                   (dry? (or (.ref p 'dry_run) (.ref p 'dry-run)))
+                   (res  (cluster-router-rebalance-cluster! r mm dry? probe-fn update-snap-fn)))
+              (resp! (router-aref res 'status 200)
+                `(("ok" . ,(router-aref res 'ok #f)) ("cache_engine" . "emmu-cache")
+                  ("rebalanced" . ,(router-aref res 'rebalanced #f)) ("dry_run" . ,(router-aref res 'dry-run #f))
+                  ("reason" . ,(router-aref res 'reason ""))
+                  ("skew_before" . ,(router-aref res 'skew-before 0)) ("skew_after" . ,(router-aref res 'skew-after 0))
+                  ("planned_moves" . ,(router-aref res 'planned-moves 0))
+                  ("moves_executed" . ,(router-aref res 'moves-executed 0))
+                  ("plan" . ,(router-aref res 'plan '()))
+                  ("pool_version" . ,(router-aref res 'pool-version 1))))))))
       #t)
      ((and post? (string=? path "/admin/cluster/health-rebalance/load"))
-      (if (not admin-ok?)
-        (http-write-json-response conn "403 Forbidden"
-          (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-        (let* ((obj  (http-json-parse body))
-               (pstr (http-json-extract-str obj "path" ""))
-               (spec (hash-get obj "spec"))
-               (res  (cond
-                      ((> (string-length pstr) 0) (cluster-router-reload-health-rebalance-proto! r path: pstr))
-                      ((hash-table? spec)         (cluster-router-reload-health-rebalance-proto! r datum: spec))
-                      (else '((ok . #f) (status . 400) (error . "missing_path_or_spec"))))))
-          (http-write-json-response conn (%hr-status-str (router-aref res 'status 400))
-            (if (router-aref res 'ok #f)
-              (list->hash-table
-                `(("ok"               . #t)
-                  ("cache_engine"     . "emmu-cache")
-                  ("watch_id"         . ,(router-aref res 'watch-id ""))
-                  ("health_rebalance" . ,(router-aref res 'health-rebalance-json (make-hash-table)))))
-              (list->hash-table
-                `(("ok" . #f) ("error" . ,(router-aref res 'error "invalid_health_rebalance_proto"))))))))
+      (.call ClusterHealthRebalance. handle-reload-http! r conn body admin-ok?)
       #t)
      (else #f))))
 
