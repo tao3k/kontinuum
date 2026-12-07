@@ -32,26 +32,31 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
 
+(def RoutingStrategyType
+  (Union (Exactly "cache-affinity-load-aware")
+         (Exactly "prefix-affinity-strict")
+         (Exactly "least-inflight")))
+
 (def ClusterRouterPolicyContract
-  (ProtoRecord
-    `((policy-id                   ,ProtoString               "kontinuum-epp-cluster-router-v1")
-      (extends                     ,ProtoString               "kubernetes-gie-epp-v1")
-      (standard-family             ,ProtoString               "kubernetes-gie-epp")
-      (routing-strategy            ,ProtoString               "cache-affinity-load-aware")
-      (probe-endpoint              ,ProtoString               "/v1/routing/cache-affinity")
-      (health-endpoint             ,ProtoString               "/readyz")
-      (protocol-discovery-endpoint ,ProtoString               "/v1/protocols")
-      (same-model-weight           ,ProtoReal                 1.0)
-      (spectral-bridge-weight      ,ProtoReal                 0.85)
-      (inflight-penalty            ,ProtoReal                 0.1)
-      (failover-on-status          ,(ProtoList ProtoInteger)  (503 502 504))
-      (max-failover-attempts       ,ProtoInteger              2)
-      (forward-auth-header         ,ProtoBool                 #t)
-      (sticky-header               ,ProtoString               "X-Cache-Affinity-Key")
-      (routed-node-header          ,ProtoString               "X-Routed-Node-ID")
-      (failover-header             ,ProtoString               "X-Router-Failover")
-      (routing-reason-header       ,ProtoString               "X-Router-Decision")
-      (emmu-native-only            ,ProtoBool                 #t))))
+  (Record
+    policy-id:                   [String              default: "kontinuum-epp-cluster-router-v1"]
+    extends:                     [String              default: "kubernetes-gie-epp-v1"]
+    standard-family:             [String              default: "kubernetes-gie-epp"]
+    routing-strategy:            [RoutingStrategyType default: "cache-affinity-load-aware"]
+    probe-endpoint:              [String              default: "/v1/routing/cache-affinity"]
+    health-endpoint:             [String              default: "/readyz"]
+    protocol-discovery-endpoint: [String              default: "/v1/protocols"]
+    same-model-weight:           [Real                default: 1.0]
+    spectral-bridge-weight:      [Real                default: 0.85]
+    inflight-penalty:            [Real                default: 0.1]
+    failover-on-status:          [(List Integer)      default: '(503 502 504)]
+    max-failover-attempts:       [Integer             default: 2]
+    forward-auth-header:         [Bool                default: #t]
+    sticky-header:               [String              default: "X-Cache-Affinity-Key"]
+    routed-node-header:          [String              default: "X-Routed-Node-ID"]
+    failover-header:             [String              default: "X-Router-Failover"]
+    routing-reason-header:       [String              default: "X-Router-Decision"]
+    emmu-native-only:            [(Exactly #t)        default: #t]))
 
 (.def (ClusterRouterPolicyBase. self)
   policy-id:                   "kontinuum-epp-cluster-router-base"
@@ -179,7 +184,7 @@
     (lambda ()
       (let* ((host (router-aref backend 'host "127.0.0.1"))
              (port (router-aref backend 'port 80))
-             (p    (open-tcp-client (list server-address: host port-number: port)))
+             (p    (open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
              (blen (u8vector-length (string->utf8 body))))
         (dynamic-wind
           (lambda () #t)

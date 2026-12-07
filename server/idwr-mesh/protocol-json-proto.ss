@@ -2,38 +2,54 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu-compatible `json-proto` L1 JSON -> Partial POO Prototype Decoder &
-;;; Typed Serializer for Distributed Serving Protocols
-;;; (`server/idwr-mesh/protocol-json-proto.ss`, `REQ-IDWR-94`).
+;;; Canonical Yuanxu-compatible `json-proto` L1 JSON <-> POO Record Contract
+;;; Decoder & Typed Serializer (`server/idwr-mesh/protocol-json-proto.ss`,
+;;; upgraded via `tao3k/gerbil-poo#25` to real `:clan/poo/type` Contracts
+;;; WITHOUT importing `:clan/poo/mop` CLOS overhead).
 ;;;
-;;; Uses ONLY `:std/encoding/json` and `:clan/poo/object` (already resident in
-;;; every `server/idwr-mesh` process, adding 0 MiB of extra module bloat while
-;;; preserving 100% Yuanxu `json-proto` / `models/mtl-graph/json-proto.ss`
-;;; semantics):
-;;;   - Decodes a JSON object into a partial POO prototype over a `ProtoRecord`
-;;;     Contract's `effective-slots` and slot Types (`decode` + `validate`).
+;;; Semantics:
+;;;   - Uses real `:clan/poo/type` `Record`, `String`, `Bool`, `List`, `Union`,
+;;;     `Exactly`, `OrFalse`, `validate`, `element?`, `<-json`, `json<-` and
+;;;     `:clan/poo/number` `Integer`, `Real` — zero `:clan/poo/mop` CLOS bloat!
+;;;   - Decodes a JSON object into a partial POO prototype over a `Record`
+;;;     Contract's `effective-slots` and slot Types (`(validate type (<-json type val))`).
 ;;;   - Absent keys define NO slot, so values inherit cleanly via ordinary POO
-;;;     prototype composition `(.def (Child. @ [JsonLayer Parent.]))` or runtime
-;;;     `(proto-compose JsonLayer Parent.)`!
-;;;   - `(json-proto Contract "./protocols/openai-responses.json")` embeds L1
-;;;     JSON at expand time so `gxi` and AOT binaries behave identically.
+;;;     prototype composition (`proto-compose` / `.+`).
+;;;   - `(json-proto Contract "./protocols/foo.json")` embeds L1 JSON at expand
+;;;     time so `gxi` and AOT binaries behave identically.
 ;;;   - `(json-proto-at Contract path dir)` loads external cloud-platform / user
-;;;     JSON extension files at runtime with strict schema validation.
+;;;     JSON extension files at runtime with strict algebraic Type validation.
 ;;;   - `(proto->json-hash Contract proto)` projects any composed POO prototype
-;;;     back to a `:std/encoding/json`-serializable hash-table for HTTP discovery.
+;;;     back through `json<-` into a `:std/encoding/json`-serializable hash table.
 
 (import :std/encoding/json
         (only-in :clan/poo/object
                  object? .+ .o .ref .slot? .all-slots make-object
                  $constant-slot-spec $computed-slot-spec
-                 NoApplicableMethod? NoApplicableMethod-slot))
+                 NoApplicableMethod? NoApplicableMethod-slot)
+        (only-in :clan/poo/type
+                 Record String Bool List Union Exactly OrFalse Enum
+                 validate element? TypeError?
+                 <-json json<- sexp<- :sexp)
+        (only-in :clan/poo/number Integer Real))
 
-(export ProtoString
-        ProtoBool
-        ProtoInteger
-        ProtoReal
-        ProtoList
-        ProtoRecord
+(export Record
+        String
+        Bool
+        Integer
+        Real
+        List
+        Union
+        Exactly
+        OrFalse
+        Enum
+        validate
+        element?
+        TypeError?
+        <-json
+        json<-
+        sexp<-
+        :sexp
         json-proto
         json-proto-at
         json-proto-datum
@@ -43,50 +59,6 @@
 
 (def %jp-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-
-(def ProtoString
-  (.o kind: 'string
-      validate: (lambda (v)
-                  (if (string? v) v (error "json-proto: expected string" v)))))
-
-(def ProtoBool
-  (.o kind: 'bool
-      validate: (lambda (v)
-                  (if (boolean? v) v (error "json-proto: expected bool" v)))))
-
-(def ProtoInteger
-  (.o kind: 'integer
-      validate: (lambda (v)
-                  (if (and (integer? v) (exact? v)) v
-                    (error "json-proto: expected integer" v)))))
-
-(def ProtoReal
-  (.o kind: 'real
-      validate: (lambda (v)
-                  (if (real? v) v (error "json-proto: expected real" v)))))
-
-(def (ProtoList elem-type)
-  (let ((ev (.ref elem-type 'validate)))
-    (.o kind: 'list
-        elem: elem-type
-        validate: (lambda (v)
-                    (unless (list? v)
-                      (error "json-proto: expected JSON array" v))
-                    (map ev v)))))
-
-;; Build a POO Record Contract with `effective-slots` (matching `:clan/poo/type` Record).
-;; `specs` is a list of `(slot-symbol type default-val)`.
-(def (ProtoRecord specs)
-  (let ((slot-objs
-          (map (lambda (sp)
-                 (let ((name (car sp))
-                       (typ  (cadr sp))
-                       (dflt (caddr sp)))
-                   (cons name ($constant-slot-spec (.o type: typ default: dflt)))))
-               specs)))
-    (.o kind: 'record
-        proto: #t
-        effective-slots: (make-object slots: slot-objs supers: '() defaults: '()))))
 
 (def (%record-type? type)
   (and (object? type) (.slot? type 'effective-slots) (.slot? type 'proto)))
@@ -112,9 +84,9 @@
      supers: '() defaults: '())))
 
 (def (%decode-leaf type val source slot)
-  (try ((.ref type 'validate) val)
+  (try (validate type (<-json type val))
        (catch (e)
-         (error "json-proto: value does not satisfy slot Type"
+         (error "json-proto: value does not satisfy Contract Type"
                 (list 'source source) (list 'slot slot) (list 'value val) (list 'cause e)))))
 
 (def (%slot-spec type datum source slot)
@@ -185,6 +157,11 @@
    ((list? val)
     (map (lambda (it) (if (symbol? it) (symbol->string it) it)) val))
    ((symbol? val) (symbol->string val))
+   ((and (object? type) (.slot? type '.json<-))
+    (let ((j (json<- type val)))
+      (if (or (string? j) (number? j) (boolean? j) (list? j) (hash-table? j))
+        j
+        val)))
    (else val)))
 
 (def (proto->json-hash contract proto)

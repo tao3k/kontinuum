@@ -45,10 +45,11 @@
         "packstore-tenant-auth-policy"
         "protocol-json-proto"
         "protocol-registry"
+        "cluster-router-policy"
+        "state-handoff-protocol"
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"
         "idwr-mesh-serve"
-        "cluster-router-policy"
         "cluster-router-epp"
         "idwr-cluster-router")))

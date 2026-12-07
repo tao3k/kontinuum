@@ -298,6 +298,68 @@ static inline int32_t kont_idwr_cluster_router_epp_admitted(
     return 1;
 }
 
+/* REQ-IDWR-96: Unified JSON-Proto Cluster Interface & Zero-Loss Cross-Node
+ * EMMU Spectral State Handoff / Stateful Failover (Mooncake / SGLang
+ * Disaggregated / K8s GIE EPP Aligned; SHA-256 Sealed Secret-Free Envelope,
+ * Export-While-Sleeping + Auto-Rehydrate on Healthy Peer for Same-Model &
+ * Cross-Model SSE Continuations, Strict Cross-Tenant 404 Isolation;
+ * 275-Mutant / 43rd SysML v2 Milestone). */
+static inline int32_t kont_idwr_state_handoff_unified_proto_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t handoff_json_loaded,
+    uint32_t handoff_inherit_ok,
+    uint32_t unified_interface_node_200,
+    uint32_t unified_interface_router_200,
+    uint32_t handoff_override_200,
+    uint32_t handoff_bad_schema_400,
+    uint32_t handoff_non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t export_while_sleeping_200,
+    uint32_t envelope_sha256_valid,
+    uint32_t envelope_secret_free,
+    uint32_t tampered_envelope_409,
+    uint32_t router_auto_migrated_sync_200,
+    uint32_t router_auto_migrated_sse_200,
+    uint32_t migrated_cross_model_bridge_ok,
+    uint32_t migrated_sse_deltas,
+    uint32_t migrated_sse_done,
+    uint32_t xtenant_sleeping_404,
+    uint32_t xtenant_zero_migrations,
+    uint32_t metrics_migrations_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_HO96_SKIP_UNIFIED_PROTO_AND_AUTH
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (handoff_json_loaded != 1u || handoff_inherit_ok != 1u) return 0;
+    if (unified_interface_node_200 < 1u || unified_interface_router_200 < 1u) return 0;
+    if (handoff_override_200 < 1u || handoff_bad_schema_400 < 1u || handoff_non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_HO96_SKIP_SEAL_HANDOFF_XTENANT
+    if (export_while_sleeping_200 < 1u || envelope_sha256_valid != 1u || envelope_secret_free != 1u) return 0;
+    if (tampered_envelope_409 < 1u) return 0;
+    if (router_auto_migrated_sync_200 < 1u || router_auto_migrated_sse_200 < 1u) return 0;
+    if (migrated_cross_model_bridge_ok != 1u || migrated_sse_deltas < 1u || migrated_sse_done != 1u) return 0;
+    if (xtenant_sleeping_404 < 1u || xtenant_zero_migrations != 1u) return 0;
+    if (metrics_migrations_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_HO96_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

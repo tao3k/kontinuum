@@ -101,7 +101,11 @@
       protocol-registry-box:       (box #f)
       node-id-box:                 (box #f)
       responses-sse-count-box:     (box 0)
-      affinity-probes-box:         (box 0)))
+      affinity-probes-box:         (box 0)
+      state-handoff-proto-box:     (box #f)
+      state-exports-box:           (box 0)
+      state-imports-box:           (box 0)
+      state-tamper-409-box:        (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -254,7 +258,10 @@
     (responses-cross-model   . ,(unbox (.@ lc responses-cross-model-box)))
     (tenant-concurrency-503  . ,(unbox (.@ lc tenant-inflight-503-box)))
     (responses-sse-streams   . ,(unbox (.@ lc responses-sse-count-box)))
-    (affinity-probes-total   . ,(unbox (.@ lc affinity-probes-box)))))
+    (affinity-probes-total   . ,(unbox (.@ lc affinity-probes-box)))
+    (state-handoff-exports   . ,(unbox (.@ lc state-exports-box)))
+    (state-handoff-imports   . ,(unbox (.@ lc state-imports-box)))
+    (state-tamper-409        . ,(unbox (.@ lc state-tamper-409-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks

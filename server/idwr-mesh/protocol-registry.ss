@@ -38,32 +38,31 @@
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto)
 
 (def ServingProtocolContract
-  (ProtoRecord
-    (list
-      (list 'protocol-id                 ProtoString             "")
-      (list 'extends                     ProtoString             "")
-      (list 'standard-family             ProtoString             "custom")
-      (list 'spec-version                ProtoString             "1.0")
-      (list 'vendor                      ProtoString             "kontinuum")
-      (list 'base-path                   ProtoString             "/")
-      (list 'routes                      (ProtoList ProtoString) '())
-      (list 'sse-streaming               ProtoBool               #f)
-      (list 'sse-events                  (ProtoList ProtoString) '())
-      (list 'sse-done-sentinel           ProtoString             "[DONE]")
-      (list 'stateful-continuation       ProtoBool               #f)
-      (list 'branching-fork              ProtoBool               #f)
-      (list 'cross-model-spectral-bridge ProtoBool               #f)
-      (list 'cache-affinity-routing      ProtoBool               #f)
-      (list 'cache-affinity-header       ProtoString             "X-Cache-Affinity-Key")
-      (list 'cache-node-header           ProtoString             "X-Cache-Node-ID")
-      (list 'cache-cluster-header        ProtoString             "X-EMMU-Cluster-Fingerprint")
-      (list 'tenant-isolation            ProtoString             "strict-404")
-      (list 'admin-gated                 ProtoBool               #f)
-      (list 'sleep-mode-levels           (ProtoList ProtoInteger) '())
-      (list 'backpressure-status         ProtoInteger            503)
-      (list 'metrics-namespace           ProtoString             "")
-      (list 'prometheus-metrics          (ProtoList ProtoString) '())
-      (list 'extension-capabilities      (ProtoList ProtoString) '()))))
+  (Record
+    protocol-id:                 [String         default: ""]
+    extends:                     [String         default: ""]
+    standard-family:             [String         default: "custom"]
+    spec-version:                [String         default: "1.0"]
+    vendor:                      [String         default: "kontinuum"]
+    base-path:                   [String         default: "/"]
+    routes:                      [(List String)  default: '()]
+    sse-streaming:               [Bool           default: #f]
+    sse-events:                  [(List String)  default: '()]
+    sse-done-sentinel:           [String         default: "[DONE]"]
+    stateful-continuation:       [Bool           default: #f]
+    branching-fork:              [Bool           default: #f]
+    cross-model-spectral-bridge: [Bool           default: #f]
+    cache-affinity-routing:      [Bool           default: #f]
+    cache-affinity-header:       [String         default: "X-Cache-Affinity-Key"]
+    cache-node-header:           [String         default: "X-Cache-Node-ID"]
+    cache-cluster-header:        [String         default: "X-EMMU-Cluster-Fingerprint"]
+    tenant-isolation:            [(Union (Exactly "strict-404") (Exactly "strict-403")) default: "strict-404"]
+    admin-gated:                 [Bool           default: #f]
+    sleep-mode-levels:           [(List Integer) default: '()]
+    backpressure-status:         [Integer        default: 503]
+    metrics-namespace:           [String         default: ""]
+    prometheus-metrics:          [(List String)  default: '()]
+    extension-capabilities:      [(List String)  default: '()]))
 
 (.def ServingProtocolBase.
   protocol-id:                "serving-protocol-base"

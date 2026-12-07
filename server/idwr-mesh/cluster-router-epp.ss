@@ -25,7 +25,8 @@
 (import (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
 
 (.def (ClusterRouterEpp. self)
   cache-engine: 'emmu-cache
@@ -106,17 +107,23 @@
                   (nid (http-json-extract-str obj "node_id"
                          (string-append "node-" (number->string (router-aref b 'idx 0)))))
                   (slp (if ok? (http-json-extract-bool obj "is_sleeping" #f) #f))
+                  (res? (if ok? (http-json-extract-bool obj "resident" #f) #f))
+                  (he? (if ok? (http-json-extract-bool obj "handoff_eligible" #f) #f))
+                  (dom (if ok? (http-json-extract-int obj "tenant_domain" 0) 0))
                   (loc (if ok? (http-json-extract-str obj "locality" "cold_miss") "unreachable"))
                   (inf (if ok? (http-json-extract-int obj "active_inflight" 0) 999)))
-             `((backend  . ,b)
-               (idx      . ,(router-aref b 'idx 0))
-               (status   . ,st)
-               (ok       . ,ok?)
-               (healthy  . ,(and ok? (not slp)))
-               (sleeping . ,slp)
-               (node-id  . ,nid)
-               (locality . ,loc)
-               (inflight . ,inf))))
+             `((backend          . ,b)
+               (idx              . ,(router-aref b 'idx 0))
+               (status           . ,st)
+               (ok               . ,ok?)
+               (healthy          . ,(and ok? (not slp)))
+               (sleeping         . ,slp)
+               (resident         . ,res?)
+               (handoff-eligible . ,he?)
+               (tenant-domain    . ,dom)
+               (node-id          . ,nid)
+               (locality         . ,loc)
+               (inflight         . ,inf))))
          (.@ r backends))))
 
 (def (%score-probe policy pr)
@@ -163,7 +170,43 @@
           (set-box! (.@ r last-sleeping-box) sleeping))
         (lambda () (mutex-unlock! mtx))))))
 
-(def (%proxy-sse-request! r policy conn backend node-id body bearer-tok failover? decision)
+(def (%try-migrate-sleeping-state! r hproto src-pr dst-pr prev-id bearer-tok)
+  (let* ((src-b   (router-aref src-pr 'backend #f))
+         (dst-b   (router-aref dst-pr 'backend #f))
+         (src-nid (router-aref src-pr 'node-id ""))
+         (dst-idx (router-aref dst-pr 'idx 0))
+         (src-dom (router-aref src-pr 'tenant-domain 0))
+         (adm-tok (.@ r admin-token))
+         (exp-ep  (.ref hproto 'export-endpoint))
+         (imp-ep  (.ref hproto 'import-endpoint))
+         (exp-req (http-json-encode
+                    (list->hash-table
+                      `(("response_id"            . ,prev-id)
+                        ("expected_tenant_domain" . ,src-dom)))))
+         (exp-res (router-backend-http-request src-b "POST" exp-ep exp-req adm-tok)))
+    (if (not (and (router-aref exp-res 'ok #f) (= (router-aref exp-res 'status 502) 200)))
+      (begin
+        (%bump! r 'state-migration-failures-box 1)
+        '((ok . #f)))
+      (let* ((exp-obj (http-json-parse (router-aref exp-res 'body "")))
+             (env     (hash-get exp-obj "envelope"))
+             (seal    (http-json-extract-str exp-obj "envelope_sha256" "")))
+        (if (not (hash-table? env))
+          (begin
+            (%bump! r 'state-migration-failures-box 1)
+            '((ok . #f)))
+          (let* ((imp-req (http-json-encode (list->hash-table `(("envelope" . ,env)))))
+                 (imp-res (router-backend-http-request dst-b "POST" imp-ep imp-req adm-tok)))
+            (if (and (router-aref imp-res 'ok #f) (= (router-aref imp-res 'status 502) 200))
+              (begin
+                (%record-owner! r bearer-tok prev-id dst-idx)
+                (%bump! r 'state-migrations-box 1)
+                `((ok . #t) (source-node-id . ,src-nid) (envelope-sha256 . ,seal)))
+              (begin
+                (%bump! r 'state-migration-failures-box 1)
+                '((ok . #f))))))))))
+
+(def (%proxy-sse-request! r policy conn backend node-id body bearer-tok failover? decision extra-mig-hdrs)
   (with-exception-catcher
     (lambda (_e) `((ok . #f) (status . 502) (streamed . #f)))
     (lambda ()
@@ -171,7 +214,7 @@
              (port    (router-aref backend 'port 80))
              (bidx    (router-aref backend 'idx 0))
              (fwd-tok (if (.ref policy 'forward-auth-header) bearer-tok #f))
-             (p       (open-tcp-client (list server-address: host port-number: port)))
+             (p       (open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
              (blen    (u8vector-length (string->utf8 body))))
         (dynamic-wind
           (lambda () #t)
@@ -199,6 +242,7 @@
                   (if (router-member-int? code fail-st)
                     `((ok . #f) (status . ,code) (streamed . #f))
                     (let* ((extra (append (router-filter-proxy-headers bhdrs)
+                                          extra-mig-hdrs
                                           `((,(.ref policy 'routed-node-header)    . ,node-id)
                                             (,(.ref policy 'failover-header)       . ,(if failover? "true" "false"))
                                             (,(.ref policy 'routing-reason-header) . ,decision)
@@ -281,6 +325,26 @@
             (list->hash-table '(("ok" . #f) ("error" . "no_healthy_backends") ("cache_engine" . "emmu-cache"))))
           (let* ((top-loc   (router-aref (car ranked) 'locality "cold_miss"))
                  (_         (when (string=? top-loc "cold_miss") (%next-rr-cursor! r)))
+                 (hproto    (unbox (.@ r handoff-proto-box)))
+                 (any-h-res (let lp ((xs healthy))
+                              (cond ((null? xs) #f)
+                                    ((router-aref (car xs) 'resident #f) #t)
+                                    (else (lp (cdr xs))))))
+                 (mig-src   (and (> (string-length prev-id) 0)
+                                 (not any-h-res)
+                                 (let lp ((xs probes))
+                                   (cond ((null? xs) #f)
+                                         ((router-aref (car xs) 'handoff-eligible #f) (car xs))
+                                         (else (lp (cdr xs)))))))
+                 (mig-res   (if mig-src
+                              (%try-migrate-sleeping-state! r hproto mig-src (car ranked) prev-id bearer-tok)
+                              '((ok . #f))))
+                 (migrated? (router-aref mig-res 'ok #f))
+                 (mig-hdrs  (if migrated?
+                              `((,(.ref hproto 'state-migrated-header) . "true")
+                                (,(.ref hproto 'source-node-header)    . ,(router-aref mig-res 'source-node-id ""))
+                                (,(.ref hproto 'envelope-seal-header)  . ,(router-aref mig-res 'envelope-sha256 "")))
+                              '()))
                  (max-tries (+ 1 (.ref policy 'max-failover-attempts)))
                  (fail-st   (.ref policy 'failover-on-status)))
             (let try-lp ((cands ranked) (attempt 0))
@@ -292,15 +356,17 @@
                        (bidx      (router-aref pr 'idx 0))
                        (nid       (router-aref pr 'node-id "node-0"))
                        (loc       (router-aref pr 'locality "cold_miss"))
-                       (failover? (or (> attempt 0) pref-down?))
+                       (failover? (or (> attempt 0) pref-down? migrated?))
                        (decision  (cond
                                    ((> attempt 0) "failover_503_retry")
+                                   (migrated? "failover_state_migrated")
                                    (pref-down? "failover_primary_sleeping")
                                    ((string=? loc "hot_emmu_resident") "hot_emmu_resident")
                                    ((string=? loc "cross_model_spectral_bridge") "cross_model_spectral_bridge")
                                    (else "cold_load_balanced"))))
                   (if stream?
-                    (let ((sr (%proxy-sse-request! r policy conn b nid body bearer-tok failover? decision)))
+                    (let ((sr (%proxy-sse-request! r policy conn b nid body bearer-tok failover? decision
+                                                   (if (= attempt 0) mig-hdrs '()))))
                       (if (router-aref sr 'ok #f)
                         (begin
                           (when (string=? loc "hot_emmu_resident") (%bump! r 'affinity-hits-box 1))
@@ -317,6 +383,7 @@
                         (let* ((bbody (router-aref res 'body ""))
                                (bhdrs (router-aref res 'headers '()))
                                (extra (append (router-filter-proxy-headers bhdrs)
+                                              (if (= attempt 0) mig-hdrs '())
                                               `((,(.ref policy 'routed-node-header)    . ,nid)
                                                 (,(.ref policy 'failover-header)       . ,(if failover? "true" "false"))
                                                 (,(.ref policy 'routing-reason-header) . ,decision)
@@ -461,7 +528,11 @@
       "# TYPE epp_router_sleeping_backends gauge\n"
       "epp_router_sleeping_backends " (g 'sleeping-backends) "\n"
       "# TYPE epp_router_policy_version gauge\n"
-      "epp_router_policy_version " (g 'policy-version) "\n")))
+      "epp_router_policy_version " (g 'policy-version) "\n"
+      "# TYPE epp_router_state_migrations_total counter\n"
+      "epp_router_state_migrations_total " (g 'state-migrations) "\n"
+      "# TYPE epp_router_state_migration_failures_total counter\n"
+      "epp_router_state_migration_failures_total " (g 'state-migration-failures) "\n")))
 
 (def (%handle-proxy-passthrough! r conn method path bearer-tok)
   (let* ((policy  (unbox (.@ r policy-box)))
@@ -508,6 +579,19 @@
                     (http-write-json-response conn "200 OK"
                       (list->hash-table `(("ok" . #t) ("policy_version" . ,(unbox (.@ r policy-version-box)))
                                           ("policy" . ,(cluster-router-policy->json policy)))))))
+                 ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
+                  (let* ((policy (unbox (.@ r policy-box)))
+                         (hproto (unbox (.@ r handoff-proto-box)))
+                         (ver    (unbox (.@ r policy-version-box)))
+                         (bproto (let lp ((xs (.@ r backends)))
+                                   (if (null? xs) #f
+                                     (let ((res (router-backend-http-request (car xs) "GET" "/v1/protocols" ""
+                                                                             (or bearer (.@ r admin-token)))))
+                                       (if (and (router-aref res 'ok #f) (= (router-aref res 'status 502) 200))
+                                         (http-json-parse (router-aref res 'body ""))
+                                         (lp (cdr xs))))))))
+                    (http-write-json-response conn "200 OK"
+                      (state-handoff-router-interface-json policy hproto ver bproto))))
                  ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
                   (%handle-admin-nodes! r conn bearer))
                  ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
@@ -548,25 +632,29 @@
         running-box:         (box #f)
         srv-port-box:        (box #f)
         srv-thread-box:      (box #f)
-        policy-box:          (box policy)
-        policy-version-box:  (box 1)
-        rr-cursor-box:       (box 0)
-        owner-map:           (make-hash-table)
-        requests-box:        (box 0)
-        affinity-hits-box:   (box 0)
-        spectral-routes-box: (box 0)
-        sse-streams-box:     (box 0)
-        sse-deltas-box:      (box 0)
-        sse-done-box:        (box 0)
-        failovers-box:       (box 0)
-        xtenant-rejects-box: (box 0)
-        last-healthy-box:    (box (length parsed))
-        last-sleeping-box:   (box 0))))
+        policy-box:                   (box policy)
+        policy-version-box:           (box 1)
+        handoff-proto-box:            (box (state-handoff-proto-default))
+        rr-cursor-box:                (box 0)
+        owner-map:                    (make-hash-table)
+        requests-box:                 (box 0)
+        affinity-hits-box:            (box 0)
+        spectral-routes-box:          (box 0)
+        sse-streams-box:              (box 0)
+        sse-deltas-box:               (box 0)
+        sse-done-box:                 (box 0)
+        failovers-box:                (box 0)
+        xtenant-rejects-box:          (box 0)
+        state-migrations-box:         (box 0)
+        state-migration-failures-box: (box 0)
+        last-healthy-box:             (box (length parsed))
+        last-sleeping-box:            (box 0))))
 
 (def (cluster-router-start! r)
   (let* ((srv (open-tcp-server (list port-number: (.@ r port)
                                      server-address: (.@ r host)
-                                     reuse-address: #t)))
+                                     reuse-address: #t
+                                     char-encoding: 'UTF-8)))
          (th  (make-thread
                 (lambda ()
                   (let lp ()
@@ -601,8 +689,10 @@
     (sse-deltas        . ,(unbox (.@ r sse-deltas-box)))
     (sse-done          . ,(unbox (.@ r sse-done-box)))
     (failovers         . ,(unbox (.@ r failovers-box)))
-    (xtenant-rejects   . ,(unbox (.@ r xtenant-rejects-box)))
-    (healthy-backends  . ,(unbox (.@ r last-healthy-box)))
+    (xtenant-rejects          . ,(unbox (.@ r xtenant-rejects-box)))
+    (state-migrations         . ,(unbox (.@ r state-migrations-box)))
+    (state-migration-failures . ,(unbox (.@ r state-migration-failures-box)))
+    (healthy-backends         . ,(unbox (.@ r last-healthy-box)))
     (sleeping-backends . ,(unbox (.@ r last-sleeping-box)))
     (policy-version    . ,(unbox (.@ r policy-version-box)))
     (policy-id         . ,(.ref (unbox (.@ r policy-box)) 'policy-id))))

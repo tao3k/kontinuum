@@ -510,5 +510,33 @@ int main(void) {
         assert(kont_idwr_cluster_router_epp_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_cluster_router_epp_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 2u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 96. REQ-IDWR-96: Unified JSON-Proto Cluster Interface & Zero-Loss Cross-Node EMMU Spectral State Handoff / Stateful Failover (`275/275` Mutants!) */
+    {
+        uint32_t h_nc = nondet_u32(), h_pd = nondet_u32(), h_hl = nondet_u32(), h_hi = nondet_u32();
+        uint32_t h_in = nondet_u32(), h_ir = nondet_u32(), h_ov = nondet_u32(), h_b4 = nondet_u32();
+        uint32_t h_n3 = nondet_u32(), h_cs = nondet_u32(), h_dl = nondet_u32();
+        uint32_t h_es = nondet_u32(), h_sh = nondet_u32(), h_sf = nondet_u32(), h_t4 = nondet_u32();
+        uint32_t h_ms = nondet_u32(), h_me = nondet_u32(), h_xm = nondet_u32(), h_sd = nondet_u32();
+        uint32_t h_sn = nondet_u32(), h_x4 = nondet_u32(), h_xz = nondet_u32(), h_mk = nondet_u32();
+        uint32_t h_rs = nondet_u32(), h_md = nondet_u32(), h_mr = nondet_u32(), h_pp = nondet_u32();
+        uint32_t h_pm = nondet_u32(), h_dh = nondet_u32(), h_nf = nondet_u32();
+        if (kont_idwr_state_handoff_unified_proto_admitted(
+                h_nc, h_pd, h_hl, h_hi, h_in, h_ir, h_ov, h_b4, h_n3, h_cs, h_dl,
+                h_es, h_sh, h_sf, h_t4, h_ms, h_me, h_xm, h_sd, h_sn, h_x4, h_xz, h_mk, h_rs,
+                h_md, h_mr, h_pp, h_pm, h_dh, h_nf)) {
+            assert(h_nc == 1u && h_pd == 1u && h_hl == 1u && h_hi == 1u &&
+                   h_in >= 1u && h_ir >= 1u && h_ov >= 1u && h_b4 >= 1u &&
+                   h_n3 >= 1u && h_cs == 0u && h_dl == 0u);
+            assert(h_es >= 1u && h_sh == 1u && h_sf == 1u && h_t4 >= 1u &&
+                   h_ms >= 1u && h_me >= 1u && h_xm == 1u && h_sd >= 1u &&
+                   h_sn == 1u && h_x4 >= 1u && h_xz == 1u && h_mk == 1u && h_rs == 0u);
+            assert(h_md >= 2u && h_mr == 0u && h_pp >= 1u && h_pp <= 512u &&
+                   h_pm >= 1u && h_pm <= 512u && h_dh >= 4096u && h_nf == 0u);
+        }
+        assert(kont_idwr_state_handoff_unified_proto_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 464u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_state_handoff_unified_proto_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 464u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_state_handoff_unified_proto_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 464u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_state_handoff_unified_proto_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

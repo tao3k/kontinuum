@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
 
 (.def (MeshDistributedCacheAffinity. self)
@@ -52,16 +53,8 @@
   (if (string=? (%model-family s) "gemma") "gemma-4-26b-a4b" "qwen4-35b-a3b"))
 
 (def (%sha256-prefix16 text)
-  (let* ((buf (make-u8vector 65 0))
-         (rc  (c-kont-idwr-sha256-hex text buf)))
-    (if (= rc 0)
-      (let ((out (make-string 16 #\0)))
-        (let lp ((i 0))
-          (when (< i 16)
-            (string-set! out i (integer->char (u8vector-ref buf i)))
-            (lp (+ i 1))))
-        out)
-      "0000000000000000")))
+  (let ((h (audit-sha256-hex text)))
+    (if (>= (string-length h) 16) (substring h 0 16) "0000000000000000")))
 
 (def (gateway-protocol-registry gw)
   (let* ((lc  (.@ gw lifecycle))
@@ -289,7 +282,9 @@
                 ("cluster_fingerprint" . ,fp)
                 ("pack_generation"     . ,(%aref ps 'generation 0))
                 ("active_inflight"     . ,inflight)
-                ("is_sleeping"         . ,sleeping?)))
+                ("is_sleeping"         . ,sleeping?)
+                ("handoff_eligible"    . ,(and resident? sleeping?))
+                ("tenant_domain"       . ,(if rec (%aref rec 'tenant-domain 0) 0))))
             hdrs))))
 
 (def (%handle-admin-protocol-load! gw rl body)
@@ -352,7 +347,8 @@
       (%handle-admin-protocol-load! gw rl body))
      ((and post? (string=? path "/v1/routing/cache-affinity"))
       (%handle-cache-affinity-probe! gw body auth))
-     (else #f))))
+     (else
+      (state-handoff-try-http-route! gw (gateway-protocol-registry gw) rl path body)))))
 
 (def (json-proto-distributed-serving-contract-admitted?
       native-only planes-disjoint builtin-protos inherit-ok disc-200 item-200
