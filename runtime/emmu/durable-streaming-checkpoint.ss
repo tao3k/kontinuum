@@ -17,6 +17,8 @@
 (export (import: :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec)
         DurableCheckpointStore
         DurableCheckpointStore?
+        DurableCheckpointStore-store-dir
+        DurableCheckpointStore-live-sessions
         make-durable-checkpoint-store
         durable-checkpoint-primary-path
         durable-checkpoint-prev-path

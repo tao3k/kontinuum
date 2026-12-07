@@ -1,0 +1,52 @@
+# -*- mode: org; coding: utf-8 -*-
+#+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: ADR 0133 — Single-Writer Kernel-Locked Graceful Drain & Live Checkpoint Handoff Engine (Runtime.emmu +graceful-drain-checkpoint)
+#+STARTUP: showall
+
+* ADR 0133 — Single-Writer Kernel-Locked Graceful Drain & Live Checkpoint Handoff Engine (Runtime.emmu +graceful-drain-checkpoint) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0133
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0132
+:SDD_SCOPE: plane-1-c11, plane-2-yuanxu-emmu, plane-3-http-sse
+:END:
+
+** Context & Problem Statement
+
+[[file:adr-0132-durable-streaming-checkpoint.org][ADR-0132]] delivered Dual-Slot A/B FIPS 180-4 SHA-256 crash-resumable streaming checkpoints over live Apple Silicon Metal 3 + ARM64 I8MM dual-substrate handles (`3.88 µs/seal`, `50.02×` warm speedup, bit-flip self-heal, and monotonic cross-restart quarantine latching). However, operating multi-daemon rolling upgrades and graceful shutdowns on a shared checkpoint directory still exposed four production hazards:
+
+1. *Split-brain dual-writer races*: Two `kontinuum` processes sharing one checkpoint directory could race on `.ckpt.tmp -> .ckpt` and `.ckpt.prev` rotations.
+2. *Abrupt shutdown handle leaks & dropped SSE waves*: Stopping a daemon without a Drain FSM either leaks resident Metal 3 / ARM64 I8MM handles (`DualSiliconBank`) or accepts new `/start` waves during shutdown.
+3. *Zombie old-writer resurrection*: Without a strictly monotonic fencing epoch (`writer_fence_epoch`), a paused old writer holding stale in-memory state could overwrite a newer standby daemon's checkpoints.
+4. *Uncertified rolling handoff*: Standby daemon takeover lacked a cryptographically-sealed handoff manifest proving zero leaked slots/handles, zero in-flight waves, and complete Dual-Slot A/B sealing before releasing the kernel lock.
+
+** Decision — Whole-Layer Multiplicative 3-Plane Architecture
+
+We introduce =Runtime.emmu +graceful-drain-checkpoint= across all three architectural planes while preserving Extreme Separation of Gerbil-Scheme and C Frameworks (`policy_bits == 0`, zero OpenSSL, zero new Objective-C/Metal shaders, zero `getenv()`, zero digits in non-ADR filenames/namespaces, and strictly zero `Any` in POO types):
+
+1. *Plane-1 Pure C11 Single-Source Contract & Actuator*:
+   - [[file:../../csrc/include/kont_emmu_graceful_drain_checkpoint.h][kont_emmu_graceful_drain_checkpoint.h]] & [[file:../../csrc/core/substrate_graceful_drain_checkpoint.c][substrate_graceful_drain_checkpoint.c]]
+   - Non-blocking exclusive POSIX kernel lock (`flock(LOCK_EX | LOCK_NB)`) returning `-1` (`HTTP 409 writer-lock-contended`) on split-brain contention.
+   - Strictly monotone 4-state Drain Lifecycle FSM (`ACTIVE -> DRAINING -> SEALED -> STOPPED`): rejects new `/start` fail-closed `503` during `DRAINING` while permitting in-flight `/resume` waves to complete and seal; forbids `DRAINING -> SEALED` unless `inflight_waves == 0 && active_bank_slots == 0 && open_silicon_handles == 0`; forbids `SEALED -> STOPPED` until `flock` is released (`lock_held == 0`).
+   - Deterministic `72`-byte little-endian `GracefulHandoffTicket` sealed with the repository's zero-OpenSSL pure-C11 FIPS 180-4 SHA-256 (`kont_sha256.h`) and verified in constant time (`kont_dsc_ct_eq_seal`), enforcing `target_fence_epoch > source_fence_epoch`, `directory_digest` match, zero leaked handles/slots, and `rehydrated_sessions_count >= sealed_sessions_count`.
+2. *Plane-2 Explicit Yuanxu DI (`Runtime.emmu +graceful-drain-checkpoint`)*:
+   - [[file:../../csrc/ffi-graceful-drain-checkpoint.ss][ffi-graceful-drain-checkpoint.ss]] (Lever-E isolated FFI), [[file:../../runtime/emmu/graceful-drain-checkpoint.ss][graceful-drain-checkpoint.ss]], and [[file:../../runtime/emmu/features/graceful-drain-checkpoint/types.ss][types.ss]] / [[file:../../runtime/emmu/features/graceful-drain-checkpoint/objects.ss][objects.ss]] / [[file:../../runtime/emmu/features/graceful-drain-checkpoint/interface.ss][interface.ss]] mounted explicitly in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]] and [[file:../../init.ss][init.ss]].
+   - Explicit sealed POO types (`GracefulHandoffTicketType`, `GracefulDrainCoordinatorType`) and enum types (`DrainLifecycleStateType`, `WriterLockStatusType`, `HandoffAdmissionStatusType`), zero `Any`, zero sibling static imports outside `runtime/emmu/*`.
+3. *Plane-3 Modular Live Loopback TCP/HTTP1.1 Strict SSE IoC Adapter*:
+   - [[file:../../server/http-plane/emmu-graceful-drain-serving.ss][emmu-graceful-drain-serving.ss]] registered in [[file:../../server/http-plane/build.ss][server/http-plane/build.ss]], routed via [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]] and Island-2 of [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]] (with `F12` u32 tenant guard & `F16` SSE sanitizer):
+     - `POST /v1/emmu/sessions/durable-stream/drain/begin`
+     - `POST /v1/emmu/sessions/durable-stream/drain/handoff`
+     - `POST /v1/emmu/sessions/durable-stream/drain/admit`
+     - `GET  /v1/emmu/sessions/durable-stream/drain/telemetry`
+
+** Verification & Gate Compliance
+
+- *Gate 1 Formal Trinity*:
+  - Lean 4: [[file:../../dev/proofs/lean/EmmuGracefulDrainCheckpointSafety.lean][EmmuGracefulDrainCheckpointSafety.lean]] (`18/18` standalone zero-import theorems, `-DwarningAsError=true`, `0 sorry`, zero digits).
+  - CBMC 6.11.0 (Native C11 `proc_pidinfo` × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-graceful-drain-checkpoint/harness.c][harness.c]] (`BASE + 10/10` red-team mutants killed).
+  - SysML v2 Strict #41: [[file:../../dev/sysml/compiler/structural-context/emmu-graceful-drain-checkpoint-protocols.sysml][emmu-graceful-drain-checkpoint-protocols.sysml]] (`KontinuumEmmuGracefulDrainCheckpointProtocols::Audit() = true`, `12` witnesses).
+- *Gate 2 Real Apple Silicon Proof*:
+  - Integration Suite: [[file:../../t/integration/server/emmu-graceful-drain-checkpoint-test.ss][emmu-graceful-drain-checkpoint-test.ss]] (real OS `flock` split-brain `409`, draining `503` new-start rejection + `200` in-flight resume, zero-leak drain & signed handoff to standby daemon, bit-flip ticket tamper `422`, zombie fence-epoch `409`, preserved firewall quarantine latch across handoff, and 8-thread True-SMP stress).
+  - Live Apple M2 Pro Benchmark: [[file:../../benchmarks/emmu-graceful-drain-checkpoint-bench.ss][emmu-graceful-drain-checkpoint-bench.ss]].

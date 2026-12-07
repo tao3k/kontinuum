@@ -47,4 +47,5 @@
               escape-residency-wave
               resumable-silicon-bank
               streaming-silicon-fabric
-              durable-streaming-checkpoint))
+              durable-streaming-checkpoint
+              graceful-drain-checkpoint))
