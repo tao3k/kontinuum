@@ -143,10 +143,12 @@ int32_t kont_mtl_graph_step(kont_mtl_graph_t *g,
                             uint64_t rng_seed,
                             uint32_t out_u32_4[4]);
 
-/* Execute a batched multi-token forward pass (`1 <= n_tokens <= 32`) in ONE
+/* Execute a batched multi-token forward pass (`1 <= n_tokens <= 64`) in ONE
  * Metal command buffer with weight reuse and GPU expert-coalesced MoE.
- * `active_topk == 0` uses the model's exact full Top-K (lossless);
- * `active_topk > 0` caps routed experts per token (for ultra-fast Self-Draft).
+ * `active_topk` packs `(eff_topk & 0xFF) | ((expert_budget & 0xFF) << 8)`:
+ *   - `eff_topk == 0` uses the model's exact full Top-K (lossless);
+ *   - `expert_budget == 0` disables batch expert capping (lossless);
+ *   - `expert_budget > 0` caps unique MoE experts per layer (opt-in TurboGradedK).
  * Writes `out_next_tokens[0..n_tokens-1]` when `run_lmhead != 0`.
  * Writes `out_u32_4 = [nan_inf_flag, step_us, new_pos, unique_experts_avg_x100]`. */
 int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
@@ -158,7 +160,7 @@ int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
                                      uint32_t out_u32_4[4]);
 
 /* Exact lossless speculative verification of `[cur_token, draft_0, ..., draft_{k-1}]`
- * (`n_tokens = 1 + k`, `1 <= n_tokens <= 32`) in ONE batched Metal command buffer!
+ * (`n_tokens = 1 + k`, `1 <= n_tokens <= 64`) in ONE batched Metal command buffer!
  * - Saves recurrent state (if any) before running full exact Top-K target verification.
  * - Accepts longest exact-matching prefix + 1 target bonus/correction token.
  * - Rolls back KV `pos` (O(1)) and recurrent state (exact) on partial acceptance.
@@ -171,6 +173,52 @@ int32_t kont_mtl_graph_verify_batch(kont_mtl_graph_t *g,
                                     uint64_t rng_seed,
                                     int32_t *out_accepted,
                                     uint32_t out_u32_4[4]);
+
+/* Causal speculative TREE verification (`1 <= n_nodes <= 64`) via EMMU KV Tree!
+ * - `tokens[0..n_nodes-1]` are tree node token IDs in topological order (root at 0).
+ * - `parent_idx[0] == -1`; for `i > 0`, `0 <= parent_idx[i] < i`.
+ * - `ascent_masks_opt` (optional `uint64_t[n_nodes]`): ASCENT-certified ancestor masks.
+ * - `active_topk_and_budget == 0` is 100% lossless bit-exact target verification;
+ *   non-zero packs `(eff_topk & 0xFF) | ((expert_budget & 0xFF) << 8)` for opt-in TurboGradedK.
+ * - Delegates tree staging, path commit, and race-free KV compaction plan to EMMU
+ *   (`kont_emmu_kv_tree.h`), executing KV compaction in 1 CB only when non-contiguous.
+ * Writes `out_u32_4 = [n_accepted, nan_inf_flag, verify_us, new_pos]`. */
+int32_t kont_mtl_graph_verify_tree(kont_mtl_graph_t *g,
+                                   const int32_t *tokens,
+                                   const int32_t *parent_idx,
+                                   uint32_t n_nodes,
+                                   uint32_t active_topk_and_budget,
+                                   float temperature,
+                                   uint64_t rng_seed,
+                                   int32_t *out_accepted,
+                                   uint32_t out_u32_4[4]);
+
+int32_t kont_mtl_graph_verify_tree_emmu_kv(kont_mtl_graph_t *g,
+                                           const int32_t *tokens,
+                                           const int32_t *parent_idx,
+                                           const uint64_t *ascent_masks_opt,
+                                           uint32_t n_nodes,
+                                           uint32_t active_topk_and_budget,
+                                           float temperature,
+                                           uint64_t rng_seed,
+                                           int32_t *out_accepted,
+                                           uint32_t out_u32_4[4]);
+
+/* Install Temporal-Causality ASCENT's certified 512-bit active expert mask
+ * (`causal_active ∪ must_pin`) and budget into the graph's EMMU-KV tree manager. */
+int32_t kont_mtl_graph_set_emmu_kv_causal_experts(kont_mtl_graph_t *g,
+                                                  const uint64_t mask_u64_8[8],
+                                                  uint32_t mask_active,
+                                                  uint32_t expert_budget);
+
+/* Register a Scheme-synthesized AMX Metal kernel PSO (`kernel/tile-pipeline/graph-amx-algebra.ss`)
+ * into `spec_psos[slot_kind][ggml_type]` (`slot_kind`: 0=qmm32, 2=lmhead32, 4=moe_dn32, 5=qmm64, 6=lmhead64).
+ * Compiles once via `MTLDevice newLibraryWithSource:` and replaces built-in fallback. */
+int32_t kont_mtl_graph_register_amx_pso(kont_mtl_graph_t *g,
+                                        uint32_t slot_kind,
+                                        uint32_t ggml_type,
+                                        const char *msl_src,
+                                        const char *fn_name);
 
 /* Lightweight zero-extra-RAM Self-Draft rollout (`1 <= n_draft <= 16`) using
  * capped `draft_topk` (e.g. 2 experts instead of 8) on the SAME resident weights.

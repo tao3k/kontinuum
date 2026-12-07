@@ -37,5 +37,10 @@
   model-session-vocab-size
   model-session-op-count
   model-session-arch
+  model-session-graph
+  model-session-eos-ids
+  model-session-next-input-tok
+  model-session-last-prompt-ids
+  model-session-decode-token->utf8!
   model-session-begin-chat!
   model-session-next-piece!)

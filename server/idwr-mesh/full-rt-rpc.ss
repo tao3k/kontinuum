@@ -13,23 +13,34 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/models/mtl-graph/registry)
+        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/runtime/decode/types
+        :tao3k/kontinuum/runtime/decode/engine)
 
 (export
   +op-idwr-full-prefill+
   +op-idwr-full-step+
+  +op-idwr-full-stream+
   make-full-rt-worker-state
   full-rt-worker-close!
   full-rt-worker-active?
   full-rt-worker-handle-prefill!
   full-rt-worker-handle-step!
+  full-rt-worker-handle-stream!
   remote-moe-full-prefill!
-  remote-moe-full-step!)
+  remote-moe-full-step!
+  remote-moe-full-stream!
+  open-remote-moe-full-stream!
+  remote-moe-full-stream-next!
+  remote-moe-full-stream-close!)
 
 (def +full-rpc-magic+       #x4B4D4F45)
 (def +full-rpc-frame-bytes+ 64)
 (def +op-idwr-full-prefill+ 25)
 (def +op-idwr-full-step+    26)
+(def +op-idwr-full-stream+  27)
+(def +stream-status-token+  10)
+(def +stream-status-done+   11)
 
 (def (%put-u32! buf idx val)
   (let ((off (* idx 4))
@@ -58,6 +69,15 @@
         (lp (cdr xs) (+ i 1))))
     buf))
 
+(def (%write-frame+payload! conn hdr payload plen)
+  ;; Single coalesced TCP write (zero Nagle / macOS Delayed-ACK 100ms stalls!)
+  (if (or (not payload) (<= plen 0))
+    (write-subu8vector hdr 0 64 conn)
+    (let ((pkt (make-u8vector (+ 64 plen) 0)))
+      (subu8vector-move! hdr 0 64 pkt 0)
+      (subu8vector-move! payload 0 plen pkt 64)
+      (write-subu8vector pkt 0 (+ 64 plen) conn))))
+
 (def (%read-exact-bytes port n)
   (let ((buf (make-u8vector n 0)))
     (let lp ((got 0))
@@ -69,8 +89,8 @@
 (def (%now-us)
   (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
 
-;; Worker-side state: #(rt-ptr active-slot)
-(def (make-full-rt-worker-state) (vector #f 0))
+;; Worker-side state: #(rt-ptr active-slot decode-backend)
+(def (make-full-rt-worker-state) (vector #f 0 #f))
 
 (def (full-rt-worker-active? st)
   (and (vector? st) (not (not (vector-ref st 0)))))
@@ -79,7 +99,8 @@
   (when (and (vector? st) (vector-ref st 0))
     (model-session-close! (vector-ref st 0))
     (vector-set! st 0 #f)
-    (vector-set! st 1 0)))
+    (vector-set! st 1 0)
+    (vector-set! st 2 #f)))
 
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch
@@ -112,6 +133,7 @@
                 (unless new-rt (error "open-model-session failed" gguf))
                 (vector-set! st 0 new-rt)
                 (vector-set! st 1 slot)
+                (vector-set! st 2 #f)
                 (set-box! (.@ host active-slot-box) slot)
                 (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))
             (let* ((rt (vector-ref st 0))
@@ -163,10 +185,139 @@
                                  plen
                                  rss))))
                 (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
-                (write-subu8vector hdr 0 64 conn)
-                (when (> plen 0)
-                  (write-subu8vector out-u8 0 plen conn))
+                (%write-frame+payload! conn hdr out-u8 plen)
                 (force-output conn)))))))))
+
+;; Opcode 27 (`+op-idwr-full-stream+`): Zero-Bubble Persistent Single-TCP Burst Stream!
+;; Runs `runtime/decode/` (Scheme AMX + EMMU-KV + Temporal-Causality ASCENT + Suffix Tree)
+;; strictly inside the Worker OS process and streams sanitized UTF-8 pieces over ONE socket!
+(def (full-rt-worker-handle-stream! host st conn req seq close-moe-fn)
+  (with-catch
+    (lambda (e)
+      (display "[full-rt-worker] stream error: " (current-error-port))
+      (display-exception e (current-error-port))
+      (with-catch void (lambda ()
+        (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+        (force-output conn))))
+    (lambda ()
+      (let* ((slot      (max 1 (%get-u32 req 4)))
+             (tlen      (%get-u32 req 5))
+             (max-toks  (max 1 (min 2048 (%get-u32 req 6))))
+             (temp      (exact->inexact (/ (%get-u32 req 7) 1000.0)))
+             (seed      (max 1 (%get-u32 req 8)))
+             (slen      (%get-u32 req 9))
+             (tbuf      (if (> tlen 0) (%read-exact-bytes conn tlen) (make-u8vector 0)))
+             (sbuf      (if (> slen 0) (%read-exact-bytes conn slen) (make-u8vector 0)))
+             (turns-str (if tbuf (utf8->string tbuf) ""))
+             (strat-nm  (if (and sbuf (> slen 0)) (utf8->string sbuf) "lossless-spec"))
+             (entry     (assv slot (.@ host profile-registry))))
+        (if (not entry)
+          (begin
+            (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+            (force-output conn))
+          (let* ((t0 (%now-us))
+                 (cur-slot (vector-ref st 1))
+                 (cur-rt   (vector-ref st 0))
+                 (gguf     (list-ref (cdr entry) 1)))
+            (when (or (not cur-rt) (not (= cur-slot slot)))
+              (close-moe-fn)
+              (let ((new-rt (open-model-session gguf 2048)))
+                (unless new-rt (error "open-model-session failed" gguf))
+                (vector-set! st 0 new-rt)
+                (vector-set! st 1 slot)
+                (vector-set! st 2 #f)
+                (set-box! (.@ host active-slot-box) slot)
+                (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))
+            (let* ((rt    (vector-ref st 0))
+                   (ntoks (model-session-begin-chat! rt turns-str))
+                   (vs    (model-session-vocab-size rt))
+                   (dt    (max 1 (- (%now-us) t0)))
+                   (rss0  (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+              (if (<= ntoks 0)
+                (begin
+                  (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+                  (force-output conn))
+                (let* ((strat (with-catch (lambda (_) (resolve-decode-strategy "lossless-spec"))
+                                          (lambda () (resolve-decode-strategy strat-nm))))
+                       (bk    (or (vector-ref st 2)
+                                  (let ((b (make-metal-graph-decode-backend
+                                             (model-session-graph rt)
+                                             (model-session-eos-ids rt)
+                                             #f
+                                             (.@ strat use-scheme-amx?))))
+                                    (vector-set! st 2 b)
+                                    b)))
+                       (eng   (make-decode-engine strat bk))
+                       (out-u8 (make-u8vector 256 0))
+                       ;; Pre-allocated wave buffer: flushes 1..64 accepted tokens in ONE TCP write!
+                       (wave-buf (make-u8vector 24576 0))
+                       (wave-pos (box 0))
+                       (wave-rss (box rss0))
+                       (step-box (box 0))
+                       (broken?  (box #f))
+                       (flush-wave!
+                         (lambda ()
+                           (let ((wlen (unbox wave-pos)))
+                             (when (and (> wlen 0) (not (unbox broken?)))
+                               (set-box! wave-pos 0)
+                               (with-catch
+                                 (lambda (_) (set-box! broken? #t))
+                                 (lambda ()
+                                   (write-subu8vector wave-buf 0 wlen conn)
+                                   (force-output conn))))))))
+                  ;; 1. Send initial prefill ACK frame on the single open TCP stream
+                  (write-subu8vector
+                    (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
+                    0 64 conn)
+                  (force-output conn)
+                  ;; 2. Run modular speculative decode engine & stream accepted UTF-8 pieces
+                  (let* ((tel (decode-engine-run!
+                                eng
+                                (model-session-next-input-tok rt)
+                                (model-session-last-prompt-ids rt)
+                                max-toks temp seed
+                                (lambda (tok-id)
+                                  (unless (unbox broken?)
+                                    (let* ((st-i (unbox step-box))
+                                           (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
+                                           (need (+ 64 plen))
+                                           (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
+                                                   (list tok-id st-i plen (unbox wave-rss)))))
+                                      (set-box! step-box (+ st-i 1))
+                                      (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
+                                      (when (> (+ (unbox wave-pos) need) 24576)
+                                        (flush-wave!))
+                                      (unless (unbox broken?)
+                                        (let ((off (unbox wave-pos)))
+                                          (subu8vector-move! hdr 0 64 wave-buf off)
+                                          (when (> plen 0)
+                                            (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
+                                          (set-box! wave-pos (+ off need)))))))
+                                flush-wave!))
+                         ;; 3. Flush any pending trailing UTF-8 bytes at EOS
+                         (eos-len (if (unbox broken?) 0
+                                      (model-session-decode-token->utf8! rt 0 #t out-u8)))
+                         (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                    (flush-wave!)
+                    (unless (unbox broken?)
+                      (when (> eos-len 0)
+                        (with-catch void (lambda ()
+                          (%write-frame+payload! conn
+                            (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
+                              (list 0 (unbox step-box) eos-len rss-end))
+                            out-u8 eos-len))))
+                      (let ((tau-x100 (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0))))
+                            (el-ms    (inexact->exact (round (decode-telemetry-elapsed-ms tel)))))
+                        (with-catch void (lambda ()
+                          (write-subu8vector
+                            (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
+                              (list (decode-telemetry-tokens-emitted tel)
+                                    (decode-telemetry-waves tel)
+                                    (decode-telemetry-draft-proposed tel)
+                                    (decode-telemetry-draft-accepted tel)
+                                    tau-x100 el-ms rss-end 0))
+                            0 64 conn)
+                          (force-output conn)))))))))))))))
 
 ;; Coordinator-side RPC clients (0 MB GPU in Coordinator!)
 (def (remote-moe-full-prefill! client slot turns-str)
@@ -176,10 +327,10 @@
          (plen (u8vector-length pbytes))
          (hdr (%enc-frame +op-idwr-full-prefill+ seq 0 (list slot plen)))
          (conn (open-tcp-client (list server-address: (.@ client host-addr)
-                                      port-number: (.@ client tcp-port)))))
+                                      port-number: (.@ client tcp-port)
+                                      coalesce: #f))))
     (try
-      (write-subu8vector hdr 0 64 conn)
-      (when (> plen 0) (write-subu8vector pbytes 0 plen conn))
+      (%write-frame+payload! conn hdr pbytes plen)
       (force-output conn)
       (let ((rep (%read-exact-bytes conn 64)))
         (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+)
@@ -199,7 +350,8 @@
          (tm (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (hdr (%enc-frame +op-idwr-full-step+ seq 0 (list tm (max 1 seed))))
          (conn (open-tcp-client (list server-address: (.@ client host-addr)
-                                      port-number: (.@ client tcp-port)))))
+                                      port-number: (.@ client tcp-port)
+                                      coalesce: #f))))
     (try
       (write-subu8vector hdr 0 64 conn)
       (force-output conn)
@@ -218,3 +370,102 @@
             (rss-mb  . ,(%get-u32 rep 9))
             (piece   . ,piece))))
       (finally (with-catch void (lambda () (close-port conn)))))))
+
+;; Barrier-free persistent single-TCP stream cursor (`rpcReconnects == 0`) so
+;; callers inside `:std/control` delimited continuations can safely capture!
+;; Handle layout: #(conn seq vs nprompt emitted last-rss closed?)
+(def (open-remote-moe-full-stream! client slot turns-str max-tokens
+                                   (temperature 0.0) (seed 42)
+                                   (strategy-name "lossless-spec"))
+  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
+         (_ (set-box! (.@ client seq-box) seq))
+         (tbytes (string->utf8 turns-str))
+         (tlen   (u8vector-length tbytes))
+         (sbytes (string->utf8 (if (string? strategy-name) strategy-name "lossless-spec")))
+         (slen   (u8vector-length sbytes))
+         (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
+         (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
+                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen)))
+         (conn   (open-tcp-client (list server-address: (.@ client host-addr)
+                                        port-number: (.@ client tcp-port)
+                                        coalesce: #f))))
+    (let ((pkt (make-u8vector (+ 64 tlen slen) 0)))
+      (subu8vector-move! hdr 0 64 pkt 0)
+      (when (> tlen 0) (subu8vector-move! tbytes 0 tlen pkt 64))
+      (when (> slen 0) (subu8vector-move! sbytes 0 slen pkt (+ 64 tlen)))
+      (write-subu8vector pkt 0 (+ 64 tlen slen) conn)
+      (force-output conn))
+    (let ((ack (%read-exact-bytes conn 64)))
+      (unless (and ack (= (%get-u32 ack 0) +full-rpc-magic+)
+                   (= (%get-u32 ack 1) +op-idwr-full-stream+)
+                   (= (%get-u32 ack 2) seq) (= (%get-u32 ack 3) 1))
+        (with-catch void (lambda () (close-port conn)))
+        (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot))
+      (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
+
+(def (remote-moe-full-stream-close! h)
+  (when (and (vector? h) (not (vector-ref h 6)))
+    (vector-set! h 6 #t)
+    (with-catch void (lambda () (close-port (vector-ref h 0))))))
+
+;; Reads next event from the persistent TCP stream without dynamic-wind barriers:
+;;   - returns `(list 'token step tid piece)`
+;;   - or `(cons 'done summary-alist)` (and closes the TCP socket)
+(def (remote-moe-full-stream-next! h)
+  (let* ((conn    (vector-ref h 0))
+         (vs      (vector-ref h 2))
+         (nprompt (vector-ref h 3))
+         (emitted (vector-ref h 4))
+         (last-rss (vector-ref h 5))
+         (frm     (%read-exact-bytes conn 64)))
+    (if (or (not frm) (not (= (%get-u32 frm 0) +full-rpc-magic+)))
+      (begin
+        (remote-moe-full-stream-close! h)
+        (cons 'done
+              `((vocab-size            . ,vs)
+                (prompt-tokens-encoded . ,nprompt)
+                (tokens-generated      . ,emitted)
+                (end-rss-mb            . ,last-rss)
+                (total-nan-inf         . 0))))
+      (let ((st (%get-u32 frm 3)))
+        (cond
+         ((= st +stream-status-token+)
+          (let* ((tid   (%get-u32 frm 4))
+                 (step  (%get-u32 frm 5))
+                 (plen  (%get-u32 frm 6))
+                 (rss   (%get-u32 frm 7))
+                 (pbuf  (if (> plen 0) (%read-exact-bytes conn plen) (make-u8vector 0)))
+                 (piece (if pbuf (utf8->string pbuf) "")))
+            (vector-set! h 4 (+ emitted 1))
+            (vector-set! h 5 rss)
+            (list 'token step tid piece)))
+         ((= st +stream-status-done+)
+          (remote-moe-full-stream-close! h)
+          (cons 'done
+                `((vocab-size            . ,vs)
+                  (prompt-tokens-encoded . ,nprompt)
+                  (tokens-generated      . ,(%get-u32 frm 4))
+                  (waves                 . ,(%get-u32 frm 5))
+                  (draft-proposed        . ,(%get-u32 frm 6))
+                  (draft-accepted        . ,(%get-u32 frm 7))
+                  (avg-tau               . ,(/ (%get-u32 frm 8) 100.0))
+                  (elapsed-ms            . ,(%get-u32 frm 9))
+                  (end-rss-mb            . ,(%get-u32 frm 10))
+                  (total-nan-inf         . ,(%get-u32 frm 11)))))
+         (else
+          (remote-moe-full-stream-close! h)
+          (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
+
+;; Convenience wrapper for non-continuation callers.
+(def (remote-moe-full-stream! client slot turns-str max-tokens
+                              (temperature 0.0) (seed 42)
+                              (strategy-name "lossless-spec")
+                              (on-piece-fn #f))
+  (let ((h (open-remote-moe-full-stream! client slot turns-str max-tokens temperature seed strategy-name)))
+    (let lp ()
+      (let ((ev (remote-moe-full-stream-next! h)))
+        (if (eq? (car ev) 'token)
+          (begin
+            (when on-piece-fn (on-piece-fn (cadr ev) (caddr ev) (cadddr ev)))
+            (lp))
+          (cdr ev))))))

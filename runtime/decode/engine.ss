@@ -21,9 +21,11 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/models/mtl-graph/json-proto
         :tao3k/kontinuum/csrc/ffi-mtl-graph
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
         "types.ss"
         "roofline.ss"
-        "suffix.ss")
+        "suffix.ss"
+        "causal-spec.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -70,6 +72,9 @@
   enable-tree?:       #f
   tree-branch:        2
   graded-topk:        0
+  expert-budget:      0
+  use-ascent-causal?: #t
+  use-scheme-amx?:    #t
   verify-bw-gbps:     165.0
   persistent-rpc?:    #t
   description:        "Base prototype for Kontinuum model-blind decode strategies")
@@ -95,8 +100,8 @@
   (let ((nm (.@ proto name))
         (mb (.@ proto max-batch))
         (mg (.@ proto max-gamma)))
-    (when (or (< mb 1) (> mb 32))
-      (error "register-decode-strategy!: max-batch must be in [1..32]" nm mb))
+    (when (or (< mb 1) (> mb 64))
+      (error "register-decode-strategy!: max-batch must be in [1..64]" nm mb))
     (when (or (< mg 0) (>= mg mb))
       (error "register-decode-strategy!: max-gamma must satisfy 0 <= max-gamma < max-batch" nm mg mb))
     (hash-put! +decode-strategy-registry+ nm proto)
@@ -154,16 +159,20 @@
 ;; -------------------------------------------------------------------------
 
 ;; All backend callbacks operate purely on int32 token IDs (zero model-specific logic):
-;;   - step-fn:         (tok temp seed) -> (values next-tok nan-flag)
-;;   - verify-batch-fn: (toks-s32 n temp seed out-s32) -> (values n-acc nan-flag)
-;;   - mtp-draft-fn:    #f or (cur-tok max-n) -> list of draft token IDs
-;;   - self-draft-fn:   #f or (cur-tok max-n topk eos-id) -> list of draft token IDs
-;;   - pos-fn:          () -> current kv pos
-;;   - max-seq-fn:      () -> max sequence length
-;;   - eos-ids:         list of stop token IDs
+;;   - step-fn:               (tok temp seed) -> (values next-tok nan-flag)
+;;   - verify-batch-fn:       (toks-s32 n temp seed out-s32) -> (values n-acc nan-flag)
+;;   - verify-tree-fn:        #f or (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32) -> (values n-acc nan-flag)
+;;   - set-causal-experts-fn: #f or (mask-u64-8 active? budget) -> void
+;;   - mtp-draft-fn:          #f or (cur-tok max-n) -> list of draft token IDs
+;;   - self-draft-fn:         #f or (cur-tok max-n topk eos-id) -> list of draft token IDs
+;;   - pos-fn:                () -> current kv pos
+;;   - max-seq-fn:            () -> max sequence length
+;;   - eos-ids:               list of stop token IDs
 (defstruct decode-backend
   (step-fn
    verify-batch-fn
+   verify-tree-fn
+   set-causal-experts-fn
    mtp-draft-fn
    self-draft-fn
    pos-fn
@@ -173,7 +182,10 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
-(def (make-metal-graph-decode-backend graph eos-ids (mtp-draft-fn #f))
+(def (make-metal-graph-decode-backend graph eos-ids (mtp-draft-fn #f) (use-scheme-amx? #t))
+  ;; Pillar 1: Dynamically synthesize & register Scheme-configured AMX PSOs (`BM=32/64`)
+  (when use-scheme-amx?
+    (stage-graph-amx-suite! graph '(q4_0 q8_0 q4_k q5_k q6_k iq4_xs) 'apple8-m2pro #t))
   (let ((meta4 (make-u32vector 4 0))
         (sd-out (make-s32vector 16 0)))
     (make-decode-backend
@@ -189,6 +201,19 @@
          (if (= rc 0)
            (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
            (values 0 1))))
+     ;; verify-tree-fn (Pillar 2+3: ASCENT-certified EMMU-KV tree verification + 1-CB compaction)
+     (lambda (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32)
+       (let ((rc (if masks-u64-opt
+                   (c-kont-mtl-graph-verify-tree-emmu-kv graph toks-s32 pars-s32 masks-u64-opt n akb
+                                                         (exact->inexact temp) seed out-s32 meta4)
+                   (c-kont-mtl-graph-verify-tree graph toks-s32 pars-s32 n akb
+                                                 (exact->inexact temp) seed out-s32 meta4))))
+         (if (= rc 0)
+           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
+           (values 0 1))))
+     ;; set-causal-experts-fn (Pillar 3: Temporal-Causality ASCENT -> EMMU-KV expert mask)
+     (lambda (mask-u64-8 active? budget)
+       (c-kont-mtl-graph-set-emmu-kv-causal-experts graph mask-u64-8 (if active? 1 0) budget))
      ;; mtp-draft-fn (optional native blk.40 MTP predictor)
      mtp-draft-fn
      ;; self-draft-fn (optional reduced-K Metal self-draft)
@@ -217,6 +242,7 @@
    suffix
    (gamma       : :fixnum)
    toks-in
+   pars-in
    toks-out)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
@@ -238,6 +264,7 @@
                            (make-suffix-drafter smin smax 8192)
                            ig
                            (make-s32vector (max 1 mb) 0)
+                           (make-s32vector (max 1 mb) -1)
                            (make-s32vector (max 1 mb) 0)))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
@@ -290,24 +317,34 @@
                          (max-tokens : :fixnum)
                          (temp 0.0)
                          (seed 42)
-                         (on-token-fn #f))
+                         (on-token-fn #f)
+                         (on-wave-end-fn #f))
   (decode-engine-reset! eng prompt-toks)
   (let* ((t0       (%now-ms))
          (strat    (%decode-engine-strategy eng))
          (bk       (%decode-engine-backend eng))
          (sd       (%decode-engine-suffix eng))
          (eos-ids  (decode-backend-eos-ids bk))
-         (step-fn  (decode-backend-step-fn bk))
-         (ver-fn   (decode-backend-verify-batch-fn bk))
-         (pos-fn   (decode-backend-pos-fn bk))
-         (mseq-fn  (decode-backend-max-seq-fn bk))
-         (max-g    (.@ strat max-gamma))
-         (max-b    (.@ strat max-batch))
-         (toks-in  (%decode-engine-toks-in eng))
-         (toks-out (%decode-engine-toks-out eng))
-         (stoch?   (> temp 1e-4)))
-    ;; Ensure first-tok is in suffix history for n-gram continuity
-    (suffix-drafter-ingest! sd first-tok)
+         (step-fn   (decode-backend-step-fn bk))
+         (ver-fn    (decode-backend-verify-batch-fn bk))
+         (vtree-fn  (decode-backend-verify-tree-fn bk))
+         (pos-fn    (decode-backend-pos-fn bk))
+         (mseq-fn   (decode-backend-max-seq-fn bk))
+         (max-g     (.@ strat max-gamma))
+         (max-b     (.@ strat max-batch))
+         (use-tree? (and (.@ strat enable-tree?) vtree-fn #t))
+         (ascent?   (.@ strat use-ascent-causal?))
+         (akb-pack  (+ (if (.@ strat lossless?) 0 (.@ strat graded-topk))
+                       (* (if (.@ strat lossless?) 0 (.@ strat expert-budget)) 256)))
+         (toks-in   (%decode-engine-toks-in eng))
+         (pars-in   (%decode-engine-pars-in eng))
+         (toks-out  (%decode-engine-toks-out eng))
+         (stoch?    (> temp 1e-4)))
+    ;; Ensure first-tok is in suffix history (avoid duplicate if already tail of prompt-toks)
+    (let ((last-p (let lp ((xs prompt-toks) (prev #f))
+                    (if (null? xs) prev (lp (cdr xs) (car xs))))))
+      (unless (and last-p (= last-p first-tok))
+        (suffix-drafter-ingest! sd first-tok)))
     (let lp ((cur first-tok)
              (emitted 0)
              (waves 0)
@@ -331,8 +368,11 @@
                                  (clamp-gamma (%decode-engine-gamma eng)
                                               (min max-g (- max-b 1))
                                               pos mseq))))
-                 (draft   (%propose-draft eng cur cap-g))
-                 (dlen    (min cap-g (length draft)))
+                 (tree-n  (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
+                            (suffix-drafter-propose-tree sd cur (+ 1 cap-g) (.@ strat tree-branch) toks-in pars-in)
+                            1))
+                 (draft   (if (> tree-n 1) '() (%propose-draft eng cur cap-g)))
+                 (dlen    (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
                  (B       (+ 1 dlen)))
             (if (= B 1)
               ;; Fast B=1 path (zero batch overhead when no draft or stochastic temp)
@@ -347,6 +387,7 @@
                   (let ((stop? (%eos? nxt eos-ids)))
                     (unless stop?
                       (when on-token-fn (on-token-fn nxt))
+                      (when on-wave-end-fn (on-wave-end-fn))
                       (suffix-drafter-ingest! sd nxt))
                     (if stop?
                       (let* ((dt (max 0.001 (- (%now-ms) t0)))
@@ -357,14 +398,23 @@
                          (.@ strat name) (.@ strat lossless?) emitted w1 d-prop d-acc
                          (+ full-acc 1) rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                       (lp nxt (+ emitted 1) (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks)))))
-              ;; Speculative Batched Verification path (`2 <= B <= max-batch`)
+              ;; Speculative Batched / Causal Tree Verification path (`2 <= B <= max-batch`)
               (begin
-                (s32vector-set! toks-in 0 cur)
-                (let fill ((xs draft) (i 1))
-                  (when (< i B)
-                    (s32vector-set! toks-in i (car xs))
-                    (fill (cdr xs) (+ i 1))))
-                (let-values (((n-acc nanf) (ver-fn toks-in B temp (+ seed waves) toks-out)))
+                (unless (> tree-n 1)
+                  (s32vector-set! toks-in 0 cur)
+                  (s32vector-set! pars-in 0 -1)
+                  (let fill ((xs draft) (i 1))
+                    (when (< i B)
+                      (s32vector-set! toks-in i (car xs))
+                      (s32vector-set! pars-in i (- i 1))
+                      (fill (cdr xs) (+ i 1)))))
+                (let-values (((n-acc nanf)
+                              (if use-tree?
+                                (let* ((cert (and ascent? (ascent-certify-spec-tree pars-in B)))
+                                       (masks (and cert (causal-spec-tree-cert-ok? cert)
+                                                   (causal-spec-tree-cert-ancestor-masks cert))))
+                                  (vtree-fn toks-in pars-in masks B akb-pack temp (+ seed waves) toks-out))
+                                (ver-fn toks-in B temp (+ seed waves) toks-out))))
                   (if (or (<= n-acc 0) (> nanf 0))
                     (let* ((dt (max 0.001 (- (%now-ms) t0)))
                            (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
@@ -384,6 +434,7 @@
                                 (da1 (+ d-acc (- n-acc 1)))
                                 (fa1 (if (= n-acc B) (+ full-acc 1) full-acc))
                                 (rb1 (if (< n-acc B) (+ rollbacks 1) rollbacks)))
+                            (when on-wave-end-fn (on-wave-end-fn))
                             (if hit-eos?
                               (let* ((dt (max 0.001 (- (%now-ms) t0)))
                                      (avg-a (/ (exact->inexact em) (exact->inexact w1)))

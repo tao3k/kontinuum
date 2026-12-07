@@ -389,6 +389,7 @@ def run_turn(
     stream: bool,
     raw_completions: bool,
     include_usage_opt: bool = True,
+    decode_strategy: Optional[str] = None,
 ) -> Tuple[str, int, int, float, float, bool]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage)."""
     t0 = time.perf_counter()
@@ -398,7 +399,8 @@ def run_turn(
     prompt_toks = 0
     comp_toks = 0
     exact_usage = False
-    extra_stream = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
+    extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
+    extra_body = {"extra_body": {"decode_strategy": decode_strategy}} if decode_strategy else {}
 
     if raw_completions:
         prompt = messages[-1]["content"]
@@ -446,6 +448,7 @@ def run_turn(
             temperature=temperature,
             stream=True,
             **extra_stream,  # type: ignore[arg-type]
+            **extra_body,  # type: ignore[arg-type]
         )
         for ev in resp:
             if ev.choices:
@@ -467,6 +470,7 @@ def run_turn(
             max_tokens=max_tokens,
             temperature=temperature,
             stream=False,
+            **extra_body,  # type: ignore[arg-type]
         )
         first_tok_t = time.perf_counter()
         text = (resp.choices[0].message.content or "") if resp.choices else ""
@@ -537,6 +541,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--backend", default=None, help="Override KONTINUUM_BACKEND (metal | cpu)")
     p.add_argument("--linear-mode", default=None, help="Override KONTINUUM_LINEAR_MODE (fast | audit)")
     p.add_argument("--spec", default=None, help="Override KONTINUUM_SELF_SPEC (off | tree | looped | dynamic)")
+    p.add_argument("--strategy", default=None, help="IDWR decode strategy (lossless-spec | tree-spec | turbo-graded-k | b1-baseline)")
     p.add_argument("--window", type=int, default=None, help="Override KONTINUUM_SELF_SPEC_WINDOW")
     p.add_argument("--branch-k", type=int, default=None, help="Override KONTINUUM_DRAFT_K (1..4)")
     p.add_argument("--weight-mem", choices=("auto", "mmap", "q2t"), default=None, help="Override KONTINUUM_WEIGHT_MEM")
@@ -611,6 +616,7 @@ def run_chat_session(
             stream,
             args.completions and not is_idwr,
             include_usage_opt=not is_idwr,
+            decode_strategy=args.strategy,
         )
         if not reply.endswith("\n"):
             print()

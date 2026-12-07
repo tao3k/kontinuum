@@ -42,6 +42,9 @@
         enable-tree?:      [Bool default: #f]
         tree-branch:       [Integer default: 2]
         graded-topk:       [Integer default: 0]             ; 0 = full lossless model top-k
+        expert-budget:     [Integer default: 0]             ; 0 = lossless uncapped; >0 = EMMU-KV + Ascent budget
+        use-ascent-causal?:[Bool default: #t]               ; certify trees & expert budgets via :gerbil-ascent
+        use-scheme-amx?:   [Bool default: #t]               ; synthesize AMX PSOs via kernel/tile-pipeline/graph-amx-algebra
         verify-bw-gbps:    [Real default: 165.0]
         persistent-rpc?:   [Bool default: #t]
         description:       [String default: "Model-blind speculative decode strategy"])

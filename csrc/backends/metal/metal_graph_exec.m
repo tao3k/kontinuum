@@ -80,16 +80,17 @@ static kont_mg_psos_t *mg_get_psos(id<MTLDevice> dev) {
         MKPSO(merge_norm_scale_b,   "mg_merge_norm_scale_b");
         MKPSO(qkv_prep_b,           "mg_qkv_prep_b");
         MKPSO(gqa_attn_b,           "mg_gqa_attn_b");
-        MKPSO(qmm_b,                "mg_qmm_b");
-        MKPSO(glu_b,                "mg_glu_b");
-        MKPSO(router_topk_b,        "mg_router_topk_b");
+        MKPSO(kv_compact_tree,      "mg_kv_compact_tree");
+        MKPSO(router_norm_b,        "mg_router_norm_b");
+        MKPSO(router_proj_b,        "mg_router_proj_b");
+        MKPSO(router_sel_b,         "mg_router_sel_b");
         MKPSO(moe_coalesce_buckets, "mg_moe_coalesce_buckets");
-        MKPSO(moe_gu_bucket_q4_0,   "mg_moe_gu_bucket_q4_0");
-        MKPSO(moe_gu_bucket_iq4xs,  "mg_moe_gu_bucket_iq4xs");
-        MKPSO(moe_down_bucket_amx,  "mg_moe_down_bucket_amx");
+        MKPSO(moe_gu_c1_q4_0,       "mg_moe_gu_c1_q4_0");
+        MKPSO(moe_gu_amx_q4_0,      "mg_moe_gu_amx_q4_0");
+        MKPSO(moe_gu_c1_iq4xs,      "mg_moe_gu_c1_iq4xs");
+        MKPSO(moe_gu_amx_iq4xs,     "mg_moe_gu_amx_iq4xs");
         MKPSO(moe_down_reduce,      "mg_moe_down_reduce");
         MKPSO(shexp_down_add_b_q8_0,"mg_shexp_down_add_b_q8_0");
-        MKPSO(lmhead_project_b,     "mg_lmhead_project_b");
         MKPSO(argmax_reduce_b,      "mg_argmax_reduce_b");
         MKPSO(hc_norm_b,            "mg_hc_group_rmsnorm_b");
         MKPSO(hc_down_b_q8_0,       "mg_hc_down_inject_b_q8_0");
@@ -117,6 +118,7 @@ kont_mtl_graph_t *kont_mtl_graph_create(kont_mtl_store_t *store, uint32_t max_se
         g->queue = [store->dev newCommandQueue];
         g->dummy_buf = [store->dev newBufferWithLength:256u options:MTLResourceStorageModeShared];
         g->max_seq = (max_seq_len > 0u) ? max_seq_len : 2048u;
+        kont_emmu_kv_tree_init(&g->emmu_kv, g->max_seq);
         g->logits_buf_id = KONT_MG_NONE_BUF;
         g->out_tok_buf_id = KONT_MG_NONE_BUF;
         g->out_val_buf_id = KONT_MG_NONE_BUF;
@@ -140,6 +142,7 @@ void kont_mtl_graph_close(kont_mtl_graph_t *g) {
 void kont_mtl_graph_reset(kont_mtl_graph_t *g) {
     if (!g) return;
     g->pos = 0u;
+    kont_emmu_kv_tree_reset(&g->emmu_kv);
     g->ple.x_tm1 = g->ple.eos_id;
     g->ple.x_tm2 = g->ple.eos_id;
     @autoreleasepool {
@@ -692,7 +695,7 @@ int32_t kont_mtl_graph_prefill(kont_mtl_graph_t *g, const int32_t *tokens, uint3
         uint32_t off = 0u;
         while (off < n_tokens) {
             uint32_t chunk = n_tokens - off;
-            if (chunk > 16u) chunk = 16u;
+            if (chunk > KONT_MG_MAX_BATCH) chunk = KONT_MG_MAX_BATCH;
             if (chunk == 1u) {
                 int32_t rc = kont_mg_run_single_cb(g, tokens[off], 0, 0u);
                 if (rc != 0) return rc;

@@ -237,7 +237,7 @@
   (let ((v (and (hash-table? obj) (hash-get obj key))))
     (if (number? v) (exact->inexact v) default-val)))
 
-(def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp)
+(def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
   (let* ((plane  (.@ gw plane))
          (strm   (.@ gw streamer))
          (pieces (box '()))
@@ -248,9 +248,11 @@
                (set-box! pieces (cons piece (unbox pieces))))
              (lambda (_step _tid _piece) #f)
              (lambda ()
-               (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42))))
+               (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy))))
          (text   (apply string-append (reverse (unbox pieces))))
          (ntoks  (length (unbox pieces)))
+         (val    (let ((p (assq 'value _res))) (and p (cdr p))))
+         (gv     (lambda (k d) (let ((p (and (list? val) (assq k val)))) (if p (cdr p) d))))
          (max-ab (unbox (.@ plane max-active-big-box))))
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
@@ -261,6 +263,14 @@
                                                     ("content" text)))
                                    ("finish_reason" "stop"))))
             ("usage" (hash ("completion_tokens" ntoks)))
+            ("decode_telemetry"
+             (hash ("strategy" strategy)
+                   ("waves" (gv 'waves 0))
+                   ("draft_proposed" (gv 'draft-proposed 0))
+                   ("draft_accepted" (gv 'draft-accepted 0))
+                   ("avg_tau" (gv 'avg-tau 0.0))
+                   ("worker_decode_ms" (gv 'elapsed-ms 0))
+                   ("worker_rss_mb" (gv 'end-rss-mb 0))))
             ("active_big_max" max-ab)))))
 
 (def (%handle-sse-chat! gw conn body)
@@ -273,13 +283,14 @@
          (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
          (max-toks      (max 1 (min 1024 (http-json-int req "max_tokens" 256))))
          (temp          (%json-float req "temperature" 0.0))
+         (strategy      (http-json-string req "decode_strategy" "lossless-spec"))
          (turns-wire    (%extract-chat-turns-wire req body))
          (stream-false? (eq? (hash-get req "stream") #f)))
     (%with-serialized-big-admission! gw
       (lambda ()
         (%ensure-worker-alive! gw)
         (if stream-false?
-          (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp)
+          (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
           (let* ((plane    (.@ gw plane))
                  (strm     (.@ gw streamer))
                  (disconn? (box #f)))
@@ -319,7 +330,7 @@
                                                          ("finish_reason" #!void)))))))))
                     (lambda (_step _tid _piece) (unbox disconn?))
                     (lambda ()
-                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42)))))
+                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))
               (unless (unbox disconn?)
                 (with-catch void
                   (lambda ()
@@ -431,7 +442,8 @@
   (let* ((port (.@ gw http-port))
          (srv (open-tcp-server (list port-number: port
                                      local-address: "127.0.0.1"
-                                     reuse-address: #t)))
+                                     reuse-address: #t
+                                     coalesce: #f)))
          (run-b (.@ gw run-box)))
     (set-box! (.@ gw srv-box) srv)
     (set-box! run-b #t)

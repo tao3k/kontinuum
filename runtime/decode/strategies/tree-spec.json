@@ -2,13 +2,16 @@
   "name": "tree-spec",
   "mode": "spec-tree",
   "lossless?": true,
-  "max-batch": 32,
-  "max-gamma": 31,
-  "init-gamma": 16,
+  "max-batch": 64,
+  "max-gamma": 63,
+  "init-gamma": 32,
   "enable-suffix?": true,
   "enable-mtp?": true,
   "enable-tree?": true,
-  "tree-branch": 2,
+  "tree-branch": 3,
   "graded-topk": 0,
-  "description": "Lossless tree-structured multi-branch verification (EAGLE/Sequoia style) with shared-prefix MoE expert coalescing"
+  "expert-budget": 0,
+  "use-ascent-causal?": true,
+  "use-scheme-amx?": true,
+  "description": "Lossless 0-ULP tree-structured speculative decode certified by :gerbil-ascent + EMMU-KV compaction + Scheme BM=64 AMX"
 }

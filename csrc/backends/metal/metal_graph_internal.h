@@ -10,6 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include "kont_mtl_graph.h"
+#include "kont_emmu_kv_tree.h"
 #include "metal_gguf_zc_cursor.h"
 
 #define KONT_MG_MAX_SHARDS    8u
@@ -20,7 +21,7 @@
 #define KONT_MG_NONE_BUF      0xFFFFFFFFu
 #define KONT_MG_NONE_WEIGHT   (-1)
 #define KONT_MG_MAX_PLE_PRIMES 32u
-#define KONT_MG_MAX_BATCH     32u
+#define KONT_MG_MAX_BATCH     64u
 #define KONT_MG_BATCH_SCRATCH_CAP (512ULL * 1024ULL)
 
 typedef enum {
@@ -130,16 +131,20 @@ typedef struct {
     id<MTLComputePipelineState> hc_norm, hc_down_q8_0, hc_up_mix, hc_post;
     id<MTLComputePipelineState> ple_gate_conv, gdn_conv, gdn_l2norm, gdn_recur;
     id<MTLComputePipelineState> lmhead_project, argmax_reduce;
-    /* Batched B=1..32 QMM + Expert-Coalesced MoE PSOs */
+    /* Batched B=1..64 QMM + Expert-Coalesced MoE + Causal Tree PSOs */
     id<MTLComputePipelineState> embed_gather_b, rmsnorm_b, rmsnorm_add_b, merge_norm_scale_b;
-    id<MTLComputePipelineState> qkv_prep_b, gqa_attn_b, qmm_b, glu_b;
-    id<MTLComputePipelineState> router_topk_b, moe_coalesce_buckets;
-    id<MTLComputePipelineState> moe_gu_bucket_q4_0, moe_gu_bucket_iq4xs;
-    id<MTLComputePipelineState> moe_down_bucket_amx, moe_down_reduce;
-    id<MTLComputePipelineState> shexp_down_add_b_q8_0;
-    id<MTLComputePipelineState> lmhead_project_b, argmax_reduce_b;
+    id<MTLComputePipelineState> qkv_prep_b, gqa_attn_b, kv_compact_tree;
+    id<MTLComputePipelineState> router_norm_b, router_proj_b, router_sel_b, moe_coalesce_buckets;
+    id<MTLComputePipelineState> moe_gu_c1_q4_0, moe_gu_amx_q4_0;
+    id<MTLComputePipelineState> moe_gu_c1_iq4xs, moe_gu_amx_iq4xs;
+    id<MTLComputePipelineState> moe_down_reduce, shexp_down_add_b_q8_0;
+    id<MTLComputePipelineState> argmax_reduce_b;
     id<MTLComputePipelineState> hc_norm_b, hc_down_b_q8_0, hc_up_mix_b, hc_post_b;
     id<MTLComputePipelineState> ple_gate_conv_b, gdn_conv_b, gdn_l2norm_b, gdn_recur_b;
+    /* Lazy-cached function_constant(0)=kMgTT, (1)=kMgB64 PSOs [kind 0..6][ggml_type 0..31]:
+     *   0=qmm_amx(B<=32), 1=glu_amx, 2=lmhead_amx(B<=32), 3=moe_dn_c1, 4=moe_dn_amx,
+     *   5=qmm_amx(B<=64), 6=lmhead_amx(B<=64) */
+    id<MTLComputePipelineState> __strong spec_psos[7][32];
 } kont_mg_psos_t;
 
 typedef struct {
@@ -177,8 +182,10 @@ struct kont_mtl_graph {
 
     kont_mg_ple_host_t      ple;
 
-    /* Batched execution scratch & GPU indirect MoE bucket buffers */
+    /* Batched execution scratch, unified EMMU-KV tree plan & GPU indirect MoE buffers */
+    kont_emmu_kv_tree_t     emmu_kv;
     id<MTLBuffer>           toks_buf;
+    id<MTLBuffer>           emmu_kv_plan_buf;
     id<MTLBuffer>           moe_buckets_buf;
     id<MTLBuffer>           moe_tmp_buf;
     uint64_t                moe_tmp_cap;
@@ -197,11 +204,22 @@ struct kont_mtl_graph {
     uint32_t                pos;
 };
 
-/* Internal store & graph helpers shared across `metal_graph_{store,exec,batch}.m`. */
+/* Internal store & graph helpers shared across `metal_graph_{store,exec,batch,tree}.m`. */
 const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *store, const char *name);
 int  kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *store, const char *name, kont_mg_wref_t *out);
 void kont_mg_ple_gather_host(const kont_mg_ple_host_t *ple, int32_t tok, float *out_f32);
 int32_t kont_mg_run_single_cb(kont_mtl_graph_t *g, int32_t tok_id, int run_lmhead, uint32_t write_logits);
 void kont_mg_batch_release(kont_mtl_graph_t *g);
+int  kont_mg_ensure_batch_scratch(kont_mtl_graph_t *g, uint64_t need_moe_tmp);
+void kont_mg_scan_recurrent_bufs(kont_mtl_graph_t *g);
+void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, int to_snap);
+int32_t kont_mg_forward_batch_ex(kont_mtl_graph_t *g,
+                                 const int32_t *tokens,
+                                 uint32_t n_tokens,
+                                 int32_t run_lmhead,
+                                 uint32_t active_topk_and_budget,
+                                 const kont_emmu_kv_tree_plan_t *emmu_kv_plan,
+                                 int32_t *out_next_tokens,
+                                 uint32_t out_u32_4[4]);
 
 #endif /* KONT_METAL_GRAPH_INTERNAL_H */

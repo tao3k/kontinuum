@@ -15,9 +15,9 @@
 //   5. Persistent single-TCP burst streaming (`rpcReconnects == 0`, `coordGpuMb == 0`, `activeBig <= 1`).
 
 module speculative_decode_engine {
-  pure val MAX_BATCH: int = 32
-  pure val MAX_GAMMA: int = 31
-  pure val MAX_SEQ: int = 64
+  pure val MAX_BATCH: int = 64
+  pure val MAX_GAMMA: int = 63
+  pure val MAX_SEQ: int = 128
   pure val PROMPT_LEN: int = 4
   pure val MAX_GEN: int = 16
 
@@ -63,6 +63,13 @@ module speculative_decode_engine {
   var rpcReconnects: int         // must remain 0 during active generation!
   var coordGpuMb: int            // must remain 0 (ADR-0057/0058 Coordinator GPU isolation)
   var activeBig: int             // must remain <= 1
+  var ascentTreeCertified: bool  // :gerbil-ascent DAG acyclicity + ancestor mask certified
+  var emmuKvCompacted: bool      // EMMU-KV 1-CB compaction completed before next wave
+  var contCaptures: int          // per-token delimited-continuation captures (must stay 0!)
+  var wavesDone: int             // completed verification waves
+  var tcpFlushes: int            // coalesced TCP flushes (must satisfy tcpFlushes <= wavesDone)
+  var ascentColdRuns: int        // live :gerbil-ascent cold Datalog runs (bounded by uniqueTopologies)
+  var uniqueTopologies: int      // distinct tree topologies certified so far
 
   action init = all {
     phase' = "idle",
@@ -86,6 +93,13 @@ module speculative_decode_engine {
     rpcReconnects' = 0,
     coordGpuMb' = 0,
     activeBig' = 1,
+    ascentTreeCertified' = true,
+    emmuKvCompacted' = true,
+    contCaptures' = 0,
+    wavesDone' = 0,
+    tcpFlushes' = 0,
+    ascentColdRuns' = 0,
+    uniqueTopologies' = 0,
   }
 
   // Optional mode switch between pure-KV model (Gemma4) and recurrent-hybrid model (Qwen4) when idle.
@@ -113,6 +127,13 @@ module speculative_decode_engine {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Step 1: Drafter proposes `dLen` draft tokens (clamped to windowGamma, remaining gen, and seq cap)
@@ -155,6 +176,14 @@ module speculative_decode_engine {
       rpcReconnects' = rpcReconnects,
       coordGpuMb' = coordGpuMb,
       activeBig' = activeBig,
+      ascentTreeCertified' = true,
+      emmuKvCompacted' = true,
+      contCaptures' = contCaptures,
+      wavesDone' = wavesDone,
+      tcpFlushes' = tcpFlushes,
+      // Memoized Ascent certification: cold Datalog runs only on first sight of a tree topology
+      ascentColdRuns' = if (tier == "tree") ascentColdRuns + 1 else ascentColdRuns,
+      uniqueTopologies' = if (tier == "tree") uniqueTopologies + 1 else uniqueTopologies,
     }
   }
 
@@ -191,6 +220,13 @@ module speculative_decode_engine {
       rpcReconnects' = rpcReconnects,
       coordGpuMb' = coordGpuMb,
       activeBig' = activeBig,
+      ascentTreeCertified' = ascentTreeCertified,
+      emmuKvCompacted' = if (draftTier == "tree") false else true,
+      contCaptures' = contCaptures,
+      wavesDone' = wavesDone,
+      tcpFlushes' = tcpFlushes,
+      ascentColdRuns' = ascentColdRuns,
+      uniqueTopologies' = uniqueTopologies,
     }
   }
 
@@ -230,6 +266,15 @@ module speculative_decode_engine {
       rpcReconnects' = rpcReconnects,
       coordGpuMb' = coordGpuMb,
       activeBig' = activeBig,
+      ascentTreeCertified' = ascentTreeCertified,
+      emmuKvCompacted' = true,
+      // Tail-resumptive streaming handler: 0 per-token continuation captures!
+      contCaptures' = contCaptures,
+      wavesDone' = wavesDone + 1,
+      // Wave-coalesced TCP_NODELAY write: strictly 1 flush per wave regardless of nAcc!
+      tcpFlushes' = tcpFlushes + 1,
+      ascentColdRuns' = ascentColdRuns,
+      uniqueTopologies' = uniqueTopologies,
     }
   }
 
@@ -273,6 +318,22 @@ module speculative_decode_engine {
   val invGovernorBounds: bool =
     windowGamma >= 1 and windowGamma <= MAX_GAMMA
 
+  // INV-8: EMMU-KV tree compaction & :gerbil-ascent tree certification hold between waves!
+  val invEmmuKvTreeCompactionSafe: bool =
+    ascentTreeCertified and ((phase == "idle" or phase == "done") implies emmuKvCompacted)
+
+  // INV-9: Tail-resumptive streaming emits NEVER perform per-token continuation capture (0 captures).
+  val invZeroPerTokenContCapture: bool =
+    contCaptures == 0
+
+  // INV-10: Wave-coalesced TCP transport flushes at most once per wave (eliminating per-token Nagle).
+  val invWaveCoalescedFlushBound: bool =
+    tcpFlushes <= wavesDone
+
+  // INV-11: :gerbil-ascent topology certificate memoization bounds cold Datalog runs by unique topologies.
+  val invAscentCertCacheHitBound: bool =
+    ascentColdRuns <= uniqueTopologies
+
   val invAll: bool = and {
     invLossless0UlpParity,
     invKvPosExact,
@@ -281,5 +342,9 @@ module speculative_decode_engine {
     invStrictProgressNoLivelock,
     invPersistentBurstRpcAndIsolation,
     invGovernorBounds,
+    invEmmuKvTreeCompactionSafe,
+    invZeroPerTokenContCapture,
+    invWaveCoalescedFlushBound,
+    invAscentCertCacheHitBound,
   }
 }

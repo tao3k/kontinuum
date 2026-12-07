@@ -33,6 +33,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 2: Off-by-one KV rollback leaves stale rejected token in KV cache!
@@ -60,6 +67,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 3: Emitting unverified draft token after mismatch breaks 0-ULP lossless parity!
@@ -87,6 +101,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 4: Batch size overflows MAX_BATCH (32) scratch buffer!
@@ -112,6 +133,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 5: Zero-progress stall when all draft tokens reject (livelock)!
@@ -137,6 +165,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 6: Legacy per-token TCP reconnect during decode streaming!
@@ -162,6 +197,13 @@ module speculative_decode_engine_adversarial {
     rpcOpen' = rpcOpen,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Mutant 7: Adaptive governor grows window past MAX_GAMMA!
@@ -187,6 +229,13 @@ module speculative_decode_engine_adversarial {
     rpcReconnects' = rpcReconnects,
     coordGpuMb' = coordGpuMb,
     activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
   }
 
   // Negative-control run tests (each MUST violate its targeted invariant & invAll)
@@ -230,6 +279,199 @@ module speculative_decode_engine_adversarial {
     init
       .then(buggyGovernorOverflow)
       .expect(not(invGovernorBounds) and not(invAll))
+
+  // Mutant 8: Skipping EMMU-KV 1-CB tree compaction leaves non-contiguous KV slots uncompacted!
+  action buggySkipEmmuKvCompaction: bool = all {
+    phase == "verifying",
+    draftTier == "tree",
+    phase' = "idle",
+    kvPos' = snapPos + lastAccepted,
+    recurDigest' = exactDigest(snapPos + lastAccepted),
+    snapValid' = false,
+    snapPos' = snapPos + lastAccepted,
+    snapDigest' = exactDigest(snapPos + lastAccepted),
+    emittedCount' = emittedCount + lastAccepted,
+    emittedExact' = emittedExact,
+    windowGamma' = windowGamma,
+    rollbackCount' = rollbackCount,
+    fullAcceptCount' = fullAcceptCount,
+    hasRecurrent' = hasRecurrent,
+    draftTier' = draftTier,
+    draftLen' = draftLen,
+    draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize,
+    lastAccepted' = lastAccepted,
+    rpcOpen' = rpcOpen,
+    rpcReconnects' = rpcReconnects,
+    coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = false, // BUG: forgot EMMU-KV 1-CB compaction!
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
+  }
+
+  // Mutant 9: Running tree verification with uncertified cyclic/corrupt Ascent mask!
+  action buggyUncertifiedAscentTree: bool = all {
+    ascentTreeCertified' = false, // BUG: bypassed :gerbil-ascent acyclicity check!
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
+    phase' = phase,
+    hasRecurrent' = hasRecurrent,
+    kvPos' = kvPos,
+    recurDigest' = recurDigest,
+    snapValid' = snapValid,
+    snapPos' = snapPos,
+    snapDigest' = snapDigest,
+    emittedCount' = emittedCount,
+    emittedExact' = emittedExact,
+    windowGamma' = windowGamma,
+    draftTier' = draftTier,
+    draftLen' = draftLen,
+    draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize,
+    lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount,
+    fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen,
+    rpcReconnects' = rpcReconnects,
+    coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig,
+  }
+
+  // Mutant 10: Per-token continuation capture inside streaming handler (109ms/tok regression!)
+  action buggyPerTokenContCapture: bool = all {
+    contCaptures' = contCaptures + 1, // BUG: captured one-shot continuation on normal emit!
+    phase' = phase,
+    hasRecurrent' = hasRecurrent,
+    kvPos' = kvPos,
+    recurDigest' = recurDigest,
+    snapValid' = snapValid,
+    snapPos' = snapPos,
+    snapDigest' = snapDigest,
+    emittedCount' = emittedCount,
+    emittedExact' = emittedExact,
+    windowGamma' = windowGamma,
+    draftTier' = draftTier,
+    draftLen' = draftLen,
+    draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize,
+    lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount,
+    fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen,
+    rpcReconnects' = rpcReconnects,
+    coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
+  }
+
+  // Mutant 11: Per-token uncoalesced TCP flush (triggers macOS Nagle + 100ms Delayed ACK!)
+  action buggyPerTokenTcpFlush: bool = all {
+    phase == "verifying",
+    lastAccepted >= 2,
+    phase' = "idle",
+    kvPos' = snapPos + lastAccepted,
+    recurDigest' = exactDigest(snapPos + lastAccepted),
+    snapValid' = false,
+    snapPos' = snapPos + lastAccepted,
+    snapDigest' = exactDigest(snapPos + lastAccepted),
+    emittedCount' = emittedCount + lastAccepted,
+    emittedExact' = emittedExact,
+    windowGamma' = windowGamma,
+    rollbackCount' = rollbackCount,
+    fullAcceptCount' = fullAcceptCount,
+    hasRecurrent' = hasRecurrent,
+    draftTier' = draftTier,
+    draftLen' = draftLen,
+    draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize,
+    lastAccepted' = lastAccepted,
+    rpcOpen' = rpcOpen,
+    rpcReconnects' = rpcReconnects,
+    coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = true,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone + 1,
+    tcpFlushes' = tcpFlushes + lastAccepted, // BUG: flushed per token instead of per wave!
+    ascentColdRuns' = ascentColdRuns,
+    uniqueTopologies' = uniqueTopologies,
+  }
+
+  // Mutant 12: Uncached :gerbil-ascent cold Datalog re-run on an already-certified topology!
+  action buggyUncachedAscentRerun: bool = all {
+    ascentColdRuns' = ascentColdRuns + 1, // BUG: missed topology cache (60-110ms/wave stall)!
+    uniqueTopologies' = uniqueTopologies,
+    phase' = phase,
+    hasRecurrent' = hasRecurrent,
+    kvPos' = kvPos,
+    recurDigest' = recurDigest,
+    snapValid' = snapValid,
+    snapPos' = snapPos,
+    snapDigest' = snapDigest,
+    emittedCount' = emittedCount,
+    emittedExact' = emittedExact,
+    windowGamma' = windowGamma,
+    draftTier' = draftTier,
+    draftLen' = draftLen,
+    draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize,
+    lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount,
+    fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen,
+    rpcReconnects' = rpcReconnects,
+    coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig,
+    ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted,
+    contCaptures' = contCaptures,
+    wavesDone' = wavesDone,
+    tcpFlushes' = tcpFlushes,
+  }
+
+  run mutant8SkipEmmuKvCompactionCaughtTest =
+    init
+      .then(proposeDraft("tree", 4, 2))
+      .then(runVerifyBatch)
+      .then(buggySkipEmmuKvCompaction)
+      .expect(not(invEmmuKvTreeCompactionSafe) and not(invAll))
+
+  run mutant9UncertifiedAscentTreeCaughtTest =
+    init
+      .then(buggyUncertifiedAscentTree)
+      .expect(not(invEmmuKvTreeCompactionSafe) and not(invAll))
+
+  run mutant10PerTokenContCaptureCaughtTest =
+    init
+      .then(buggyPerTokenContCapture)
+      .expect(not(invZeroPerTokenContCapture) and not(invAll))
+
+  run mutant11PerTokenTcpFlushCaughtTest =
+    init
+      .then(proposeDraft("suffix", 4, 4))
+      .then(runVerifyBatch)
+      .then(buggyPerTokenTcpFlush)
+      .expect(not(invWaveCoalescedFlushBound) and not(invAll))
+
+  run mutant12UncachedAscentRerunCaughtTest =
+    init
+      .then(buggyUncachedAscentRerun)
+      .expect(not(invAscentCertCacheHitBound) and not(invAll))
 
   // Clean end-to-end multi-tier trace: full-accept suffix + partial-accept MTP rollback + B=1 fallback + tree
   run cleanEndToEndDecodeTraceTest =

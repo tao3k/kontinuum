@@ -424,7 +424,8 @@
 (def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
   (let* ((srv (open-tcp-server (list port-number: port-num
                                      local-address: "127.0.0.1"
-                                     reuse-address: #t)))
+                                     reuse-address: #t
+                                     coalesce: #f)))
          (run-box (box #t))
          (th (make-thread
                (lambda ()
@@ -444,6 +445,9 @@
                                        (lambda () (moe-host-close! host))))
                                     ((= op +op-idwr-full-step+)
                                      (full-rt-worker-handle-step! host (.@ host full-rt-state) conn req seq))
+                                    ((= op +op-idwr-full-stream+)
+                                     (full-rt-worker-handle-stream! host (.@ host full-rt-state) conn req seq
+                                       (lambda () (moe-host-close! host))))
                                     (else
                                      (let ((rep
                                              (cond
@@ -595,7 +599,8 @@
          (_ (set-box! (.@ client seq-box) seq))
          (req (%encode-frame op seq 0 words))
          (conn (open-tcp-client (list server-address: (.@ client host-addr)
-                                      port-number: (.@ client tcp-port)))))
+                                      port-number: (.@ client tcp-port)
+                                      coalesce: #f))))
     (try
       (write-subu8vector req 0 +moe-rpc-frame-bytes+ conn)
       (force-output conn)

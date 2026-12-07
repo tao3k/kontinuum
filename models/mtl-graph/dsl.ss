@@ -72,6 +72,11 @@
   model-session-vocab-size
   model-session-op-count
   model-session-arch
+  model-session-graph
+  model-session-eos-ids
+  model-session-next-input-tok
+  model-session-last-prompt-ids
+  model-session-decode-token->utf8!
   model-session-begin-chat!
   model-session-next-piece!)
 
@@ -302,7 +307,7 @@
         (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
           (c-kont-mtl-graph-reset g)
           (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
-                  0 #f #f (make-u8vector 8 0) (make-u32vector 1 0)))))))
+                  0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '()))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)
@@ -317,9 +322,27 @@
   (vector-set! sess 9 #f)
   (u32vector-set! (vector-ref sess 11) 0 0))
 
-(def (model-session-vocab-size sess) (c-kont-mtl-graph-vocab-size (vector-ref sess 2)))
-(def (model-session-op-count sess)   (c-kont-mtl-graph-op-count (vector-ref sess 2)))
-(def (model-session-arch sess)       (vector-ref sess 0))
+(def (model-session-vocab-size sess)      (c-kont-mtl-graph-vocab-size (vector-ref sess 2)))
+(def (model-session-op-count sess)        (c-kont-mtl-graph-op-count (vector-ref sess 2)))
+(def (model-session-arch sess)            (vector-ref sess 0))
+(def (model-session-graph sess)           (vector-ref sess 2))
+(def (model-session-eos-ids sess)         (vector-ref sess 5))
+(def (model-session-next-input-tok sess)  (vector-ref sess 7))
+(def (model-session-last-prompt-ids sess) (vector-ref sess 12))
+
+;; Decode a single verified token ID into sanitized UTF-8 bytes (`out-u8`), buffering
+;; incomplete trailing multi-byte UTF-8 prefixes across BPE/SentencePiece CJK tokens.
+(def (model-session-decode-token->utf8! sess tok-id is-eos? out-u8)
+  (let ((tok   (vector-ref sess 3))
+        (clean (vector-ref sess 6))
+        (pend  (vector-ref sess 10))
+        (plen  (vector-ref sess 11)))
+    (if is-eos?
+      (c-kont-mg-utf8-flush pend plen (make-u8vector 0) 0 1 out-u8)
+      (let* ((raw-buf (make-u8vector 256 0))
+             (raw-len (c-kont-mg-tok-decode-raw tok tok-id raw-buf)))
+        (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
+          (c-kont-mg-utf8-flush pend plen c-buf c-len 0 out-u8))))))
 
 (def (model-session-begin-chat! sess turns-wire)
   (model-session-reset! sess)
@@ -344,6 +367,9 @@
               (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
               (vector-set! sess 8 #t)
               (vector-set! sess 9 #f)
+              (vector-set! sess 12 (let cp ((i 0) (acc '()))
+                                     (if (>= i n) (reverse acc)
+                                         (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
               n)
             -4))))))
 

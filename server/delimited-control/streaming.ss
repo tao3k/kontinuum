@@ -36,63 +36,72 @@
          nonempty-pieces stop-honored max-ab coord-gpu nan)))
 
 (.def (DelimitedTokenStreamer. self [EpistemicEngine.])
-  engine-id:  'delimited-token-streamer
-  role:       'algebraic-token-stream-emitter
-  stream-tag: #f)
+  engine-id:   'delimited-token-streamer
+  role:        'algebraic-token-stream-emitter
+  stream-tag:  #f
+  emit-cb-box: #f)
 
 (def (make-delimited-token-streamer)
   (.o (:: @ DelimitedTokenStreamer.)
-    stream-tag: (make-continuation-prompt-tag 'idwr-token-stream)))
+    stream-tag:  (make-continuation-prompt-tag 'idwr-token-stream)
+    emit-cb-box: (box #f)))
 
+;; Tail-resumptive + abort-only delimited-continuation effect (`idwr-eff-emit-piece!`):
+;;   - Normal token resume executes inline in O(1) (~100 ns, ZERO stack capture!).
+;;   - Early stop (`stop-pred == #t`) immediately triggers genuine `:std/control`
+;;     `abort-current-continuation` to unwind the producer with zero wasted GPU steps.
 (def (idwr-eff-emit-piece! streamer step-idx tok-id piece-str)
-  (call-with-one-shot-composable-continuation
-    (lambda (raw-k)
-      (abort-current-continuation (.@ streamer stream-tag)
-        (list raw-k step-idx tok-id piece-str)))
-    (.@ streamer stream-tag)))
+  (let ((cb (unbox (.@ streamer emit-cb-box))))
+    (if cb
+      (cb step-idx tok-id piece-str)
+      (call-with-one-shot-composable-continuation
+        (lambda (raw-k)
+          (abort-current-continuation (.@ streamer stream-tag)
+            (list raw-k step-idx tok-id piece-str)))
+        (.@ streamer stream-tag)))))
 
 (def (with-token-stream-handler streamer on-piece-fn stop-pred thunk)
   ;; Intercepts every `idwr-eff-emit-piece!` effect:
-  ;;   - calls `(on-piece-fn step-idx tok-id piece-str)`
+  ;;   - calls `(on-piece-fn step-idx tok-id piece-str)` inline (tail-resumptive O(1))
   ;;   - if `(stop-pred step-idx tok-id piece-str)` is true, ABORTS the rest of the
-  ;;     stream cleanly by NOT resuming `raw-k`!
-  ;;   - otherwise resumes `(raw-k #t)` to continue streaming.
+  ;;     stream cleanly via `abort-current-continuation` (zero wasted Metal AMX steps!).
   (let ((stag (.@ streamer stream-tag))
+        (cb-box (.@ streamer emit-cb-box))
+        (prev-cb (unbox (.@ streamer emit-cb-box)))
         (emitted-box (box 0))
         (nonempty-box (box 0))
         (stopped-box (box #f))
         (pieces-box (box '())))
-    (letrec ((run-stream
-               (lambda (th)
-                 (call-with-continuation-prompt
-                   th
-                   stag
-                   (lambda (eff)
-                     (let ((raw-k (list-ref eff 0))
-                           (step  (list-ref eff 1))
-                           (tid   (list-ref eff 2))
-                           (piece (list-ref eff 3)))
-                       (set-box! emitted-box (+ (unbox emitted-box) 1))
-                       (when (> (string-length piece) 0)
-                         (set-box! nonempty-box (+ (unbox nonempty-box) 1)))
-                       (set-box! pieces-box (cons piece (unbox pieces-box)))
-                       (on-piece-fn step tid piece)
-                       (if (stop-pred step tid piece)
-                         (begin
-                           (set-box! stopped-box #t)
-                           `((stopped-early   . #t)
-                             (pieces-emitted  . ,(unbox emitted-box))
-                             (nonempty-pieces . ,(unbox nonempty-box))
-                             (pieces          . ,(reverse (unbox pieces-box)))))
-                         (run-stream (lambda () (raw-k #t))))))))))
-      (let ((res (run-stream thunk)))
-        (if (unbox stopped-box)
-          res
-          `((stopped-early   . #f)
-            (pieces-emitted  . ,(unbox emitted-box))
-            (nonempty-pieces . ,(unbox nonempty-box))
-            (pieces          . ,(reverse (unbox pieces-box)))
-            (value           . ,res)))))))
+    (let ((emit-cb
+            (lambda (step tid piece)
+              (set-box! emitted-box (+ (unbox emitted-box) 1))
+              (when (> (string-length piece) 0)
+                (set-box! nonempty-box (+ (unbox nonempty-box) 1)))
+              (set-box! pieces-box (cons piece (unbox pieces-box)))
+              (on-piece-fn step tid piece)
+              (when (stop-pred step tid piece)
+                (set-box! stopped-box #t)
+                (abort-current-continuation
+                  stag
+                  `((stopped-early   . #t)
+                    (pieces-emitted  . ,(unbox emitted-box))
+                    (nonempty-pieces . ,(unbox nonempty-box))
+                    (pieces          . ,(reverse (unbox pieces-box)))))))))
+      (try
+        (set-box! cb-box emit-cb)
+        (let ((res (call-with-continuation-prompt
+                     thunk
+                     stag
+                     (lambda (aborted) aborted))))
+          (if (unbox stopped-box)
+            res
+            `((stopped-early   . #f)
+              (pieces-emitted  . ,(unbox emitted-box))
+              (nonempty-pieces . ,(unbox nonempty-box))
+              (pieces          . ,(reverse (unbox pieces-box)))
+              (value           . ,res))))
+        (finally
+          (set-box! cb-box prev-cb))))))
 
 (def (idwr-eff-stream-decode! plane streamer tok prompt-str slot total-steps
                               (chunk-size 4) (headroom-mb 6144))
@@ -125,37 +134,24 @@
           (lp (+ done n-now) end-cur (+ ple-sum step-ple) (+ nan-sum step-nan) step-rss))))))
 
 (def (idwr-eff-full-chat-stream! plane streamer slot turns-wire max-tokens
-                                 (temperature 0.0) (seed 42))
+                                 (temperature 0.0) (seed 42)
+                                 (decode-strategy "lossless-spec"))
   ;; Real coherent Metal 3 full-model streaming (Gemma-4-26B-A4B / Qwen4-35B-A3B):
-  ;; runs strictly inside the Worker OS process (0 MB GPU in Coordinator,
-  ;; active_big <= 1), emits real UTF-8 pieces via `:std/control` delimited
-  ;; continuations, and stops cleanly on real model EOS or client disconnect!
+  ;; Uses Opcode 27 (`+op-idwr-full-stream+`) barrier-free persistent single-TCP
+  ;; cursor (`rpcReconnects == 0`, 0 MB GPU in Coordinator, `active_big <= 1`)!
   (let* ((sess   (.@ plane session))
          (client (unbox (.@ sess client-box)))
-         (pre    (remote-moe-full-prefill! client slot turns-wire))
-         (vs     (cdr (assq 'vocab-size pre)))
-         (nprompt (cdr (assq 'prompt-tokens pre))))
+         (h      (open-remote-moe-full-stream!
+                   client slot turns-wire max-tokens temperature seed decode-strategy)))
     (set-box! (.@ plane max-active-big-box)
               (max (unbox (.@ plane max-active-big-box)) 1))
-    (let lp ((step 0) (nan-sum 0) (last-rss (cdr (assq 'rss-mb pre))))
-      (if (>= step max-tokens)
-        `((vocab-size            . ,vs)
-          (prompt-tokens-encoded . ,nprompt)
-          (tokens-generated      . ,step)
-          (end-rss-mb            . ,last-rss)
-          (total-nan-inf         . ,nan-sum))
-        (let* ((r      (remote-moe-full-step! client temperature (+ seed step)))
-               (tid    (cdr (assq 'tok-id r)))
-               (eos?   (cdr (assq 'is-eos r)))
-               (nan-i  (cdr (assq 'nan-inf r)))
-               (rss    (cdr (assq 'rss-mb r)))
-               (piece  (cdr (assq 'piece r))))
-          (if eos?
-            `((vocab-size            . ,vs)
-              (prompt-tokens-encoded . ,nprompt)
-              (tokens-generated      . ,step)
-              (end-rss-mb            . ,rss)
-              (total-nan-inf         . ,(+ nan-sum nan-i)))
+    (try
+      (let lp ()
+        (let ((ev (remote-moe-full-stream-next! h)))
+          (if (eq? (car ev) 'token)
             (begin
-              (idwr-eff-emit-piece! streamer step tid piece)
-              (lp (+ step 1) (+ nan-sum nan-i) rss))))))))
+              (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev))
+              (lp))
+            (cdr ev))))
+      (finally
+        (remote-moe-full-stream-close! h)))))
