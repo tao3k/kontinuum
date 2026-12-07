@@ -27,7 +27,9 @@
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-hybrid-bundle
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
+        :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
         :tao3k/kontinuum/server/delta-strata-http-framing
         :tao3k/kontinuum/server/delta-strata-rest
         :tao3k/kontinuum/server/delta-strata-pressure-policy
@@ -36,6 +38,7 @@
         :tao3k/kontinuum/server/delta-strata-subspace-wavefront
         :tao3k/kontinuum/server/delta-strata-trap-syscall
         :tao3k/kontinuum/server/delta-strata-lookahead-plane
+        :tao3k/kontinuum/server/delta-strata-epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata-dag-sealing
         :tao3k/kontinuum/server/delta-strata-timeline-binding
         :tao3k/kontinuum/server/delta-strata-dag-effects
