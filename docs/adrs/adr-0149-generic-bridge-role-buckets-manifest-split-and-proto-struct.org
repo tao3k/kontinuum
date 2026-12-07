@@ -1,0 +1,47 @@
+#+TITLE: ADR-0149: Generic POO Role-Bucket Protocol Bridge Compiler, <800L Residency Manifest Split & Single-Source `define-proto-struct`
+#+DATE: 2026-12-07
+#+STATUS: Proposed (Verified on True-SMP)
+#+REQUIREMENTS: REQ-JPROTO-36, REQ-JPROTO-37, REQ-JPROTO-38, REQ-JPROTO-39, REQ-JPROTO-40
+
+* Context
+Following ~ADR-0147~ (~1b3e4af0~), three structural maintainability gaps remained in the Plane-1 / Plane-2 / Plane-3 L1 ~json-proto~ convergence stack:
+
+1. *Hardcoded per-subfeature bridge buckets*: ~%compile-bridge-index~ manually allocated four separate hash tables (~htbl~, ~qtbl~, ~rtbl~, ~prtbl~) and three explicit counters (~hofc~, ~quoc~, ~recc~) inside a 14-slot vector. Every newly added ~/v1/protocols/<subfeature>/*~ child overlay (handoff, quorum, reconcile, and any future feature) forced edits to the compiler, while ~server/http-plane/emmu-unified-serving-plane.ss~ executed four sequential hash probes per request.
+2. *Sole >800 LOC module in ~runtime/residency/*~*: ~runtime/residency/serving-manifest-proto.ss~ had grown to ~1215~ LOC (whereas all other ~runtime/residency/*.ss~ modules were ~<= 764~ LOC).
+3. *Plane-1 field triplication*: ~profiles/inference/concurrency-core.ss~ (~concurrency-profile-desc~, ~memory-envelope-desc~) and ~profiles/inference/spec-profile.ss~ (~spec-policy-desc~, 25 fields) listed identical field names and types three separate times: once in ~defstruct~, once in ~ProtoRecord~, and once in the manual ~make-*-desc~ POO lowering function.
+
+* Decision
+We land three strictly zero-C, zero-~:clan/poo/mop~, zero-~server/idwr-mesh/~ (~IDWR_MESH=0~) inward-convergence upgrades:
+
+- *REQ-JPROTO-36 (Generic POO Role-Bucket Bridge Compiler & Single-Probe Dispatch)*:
+  - Declare an inheritable POO slot ~bridge-role-buckets:~ on ~DistributedProtocolBridgeBaseProfile.~ (defaulting to ~'((handoff . "bridge-primary-handoff-") (quorum . "bridge-primary-quorum-") (reconcile . "bridge-primary-reconcile-"))~).
+  - Validate ~bridge-role-buckets~ fail-closed in ~validate-bridge-role-buckets!~: every entry is ~(symbol . non-empty-string)~, bucket symbols are unique, reserved default bucket ~'protocol~ is rejected, and all distinct prefixes are mutually prefix-free (~%prefixes-overlap?~ false) so classification is order-independent and pairwise disjoint for arbitrary ~N~ buckets.
+  - Compile into a single 9-slot vector ~#(ptbl ftbl items class-tbl counts-tbl pric falc pc gc)~ with fail-closed detection of cross-bucket exact-path conflicts.
+  - Extend ~compose-island-overlay~ to losslessly accumulate ~extra-bridge-role-buckets~ across multi-hop child overlays without mutating parent prototypes or editing ~%compile-bridge-index~.
+  - Dynamically populate ~<bucket>_count~, ~role_buckets~, and ~bucket_counts~ inside ~%bridge-index-summary~.
+  - Expose ~.role-buckets~, ~.classify-path~, ~.role-path?~ (and procedural ~proto-protocol-bridge-{role-buckets,classify-path,role-path?}~) while preserving ~.{handoff,quorum,reconcile,protocol}-path?~ as 1-line delegations.
+  - Switch ~server/http-plane/emmu-unified-serving-plane.ss~ from four sequential probes to a single O(1) ~proto-protocol-bridge-classify-path~ + ~case~ table dispatch (~-10L~ in ~server/~).
+
+- *REQ-JPROTO-37 (<800 LOC Modular Split of ~serving-manifest-proto.ss~)*:
+  - Extract pure path/string guards (~proto-strip-query~, ~proto-prefix-item-match?~), inheritance flattening, Island-2/Island-3/surface/bridge index compilers, CLI formatters, and reserved-namespace/disjoint/ordering verifiers into zero-digit sibling module ~runtime/residency/serving-manifest-index.ss~ (ZERO ~server/~ imports, ZERO ~:clan/poo/mop~ imports, strictly ~< 800~ LOC).
+  - Keep all 16 compile-time ~(json-proto ...)~ manifest declarations inside ~runtime/residency/serving-manifest-proto.ss~ (strictly ~< 800~ LOC) so historical ~%scan-file-json-protos~ inventory checks remain 100% intact, with transparent re-exports of every previously exported symbol.
+  - Register ~"runtime/residency/serving-manifest-index"~ immediately before ~"runtime/residency/serving-manifest-proto"~ in ~dev/build-kontinuum.ss~ ~+idwr-base-libs+~.
+
+- *REQ-JPROTO-38 (Plane-1 Single-Source ~define-proto-struct~ Macro)*:
+  - Add hygienic ~define-proto-struct~ to ~profiles/inference/json-proto-codec.ss~ (zero ~:clan/poo/mop~) generating exact ~defstruct~ (~transparent: #t final: #t id: ...~), ~ProtoRecord~ contract, and typed POO lowering helper from a single field table (with optional per-field converter expression).
+  - Migrate ~concurrency-profile-desc~ (12 fields), ~memory-envelope-desc~ (8 fields) in ~profiles/inference/concurrency-core.ss~ (~-51L~), and ~spec-policy-desc~ (25 fields) in ~profiles/inference/spec-profile.ss~ (~-48L~), eliminating 45 triplicated field declarations (~net -56L~ across ~profiles/inference/~ after ~+43L~ macro definition).
+
+- *REQ-JPROTO-39 (Inventory, Layering & Standalone Build DAG Parity)*:
+  - Preserve ~58~ canonical zero-digit JSON prototypes (~16~ manifests + ~6~ platforms + ~36~ inference, ~0~ orphans), ~IDWR_MESH=0~, ~C=0~, ~README=0~, ~RUNTIME_IMPORTS_SERVER=0~, ~PROFILES_IMPORTS_RUNTIME=0~, ~TOP_LEVEL_SERVER_SS=0~, ~TOP_LEVEL_BIN_EXISTS=0~, ~EXE_BUILD_SLOTS=1~, and ~< 800~ LOC across both ~server/**/*.ss~ and ~runtime/residency/*.ss~.
+
+- *REQ-JPROTO-40 (Zero-Digit Formal Trinity & Live True-SMP Verification)*:
+  - SysML v2: ~dev/sysml/compiler/structural-context/bridge-role-buckets-and-proto-struct.sysml~
+  - Quint (pure-integer Rust backend): ~dev/proofs/quint/bridge-role-buckets-and-proto-struct/bridge_role_buckets_and_proto_struct.qnt~
+  - Lean 4 (30 public theorems, 0 private, ~-DwarningAsError=true~): ~dev/proofs/lean/BridgeRoleBucketsAndProtoStructSafety.lean~
+  - True-SMP E2E test: ~t/integration/server/bridge-role-buckets-and-proto-struct-test.ss~
+
+* Consequences
+- Adding a 4th, 5th, or Nth ~/v1/protocols/<subfeature>/*~ child overlay requires zero edits to ~%compile-bridge-index~; both ~.classify-path~ and ~.summary~ adapt automatically from POO slot inheritance.
+- Every module in ~runtime/residency/*.ss~ is now strictly ~< 800~ LOC (~OVER_800=0~ in both ~server/~ and ~runtime/residency/~).
+- Struct definitions, ~ProtoRecord~ contracts, and typed POO lowering functions for ~concurrency-profile-desc~, ~memory-envelope-desc~, and ~spec-policy-desc~ cannot drift out of sync.
+- Open audit items ~F19~, ~F21~, and ~F23~ remain untouched (out of scope, unauthorized).

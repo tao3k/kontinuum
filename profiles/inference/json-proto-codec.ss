@@ -65,6 +65,7 @@
         ProtoSymbolEnum
         ProtoList
         ProtoRecord
+        define-proto-struct
         json-proto
         json-proto-at
         json-proto-datum
@@ -330,6 +331,48 @@
     (.o kind: 'record
         proto: #t
         effective-slots: (make-object slots: slot-objs supers: '() defaults: '()))))
+
+;; Single-source typed `defstruct` + `ProtoRecord` + POO lowering generator
+;; (`ADR-0149`, `REQ-JPROTO-38`, zero CLOS/MOP overhead):
+;;   (define-proto-struct (struct-name ContractName lower-fn type-id)
+;;     ((field :gerbil-type proto-type default-expr [convert-fn]) ...))
+(defsyntax (define-proto-struct stx)
+  (syntax-case stx ()
+    ((_ (sname cname lower-fn tid) (field ...))
+     (let* ((parse (lambda (f)
+                     (syntax-case f ()
+                       ((fn gt pt dv cv) (list #'fn #'gt #'pt #'dv #'cv))
+                       ((fn gt pt dv)    (list #'fn #'gt #'pt #'dv #f)))))
+            (rows  (map parse (syntax->list #'(field ...))))
+            (ctor  (datum->syntax #'sname
+                     (string->symbol
+                       (string-append "make-" (symbol->string (syntax->datum #'sname))))))
+            (pid   (datum->syntax #'lower-fn (gensym 'proto)))
+            (dflds (map (lambda (r)
+                          (with-syntax ((fn (car r)) (gt (cadr r)))
+                            #'(fn : gt)))
+                        rows))
+            (cflds (map (lambda (r)
+                          (with-syntax ((fn (car r)) (pt (caddr r)) (dv (cadddr r)))
+                            #'(list 'fn pt dv)))
+                        rows))
+            (largs (map (lambda (r)
+                          (let ((cv (car (cddddr r))))
+                            (with-syntax ((fn (car r)) (gt (cadr r)) (p pid))
+                              (if cv
+                                (with-syntax ((conv cv))
+                                  #'(:- (conv (.ref p 'fn)) gt))
+                                #'(:- (.ref p 'fn) gt)))))
+                        rows)))
+       (with-syntax ((ctor ctor)
+                     (p pid)
+                     ((df ...) dflds)
+                     ((cf ...) cflds)
+                     ((la ...) largs))
+         #'(begin
+             (defstruct sname (df ...) transparent: #t final: #t id: tid)
+             (def cname (ProtoRecord (list cf ...)))
+             (def (lower-fn p) => sname (ctor la ...))))))))
 
 (def (json-proto-datum contract datum source: (source "<datum>"))
   (%record-proto contract datum source))

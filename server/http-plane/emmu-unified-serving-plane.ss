@@ -17,10 +17,7 @@
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-                 proto-protocol-bridge-handoff-path?
-                 proto-protocol-bridge-quorum-path?
-                 proto-protocol-bridge-reconcile-path?
-                 proto-protocol-bridge-protocol-path?)
+                 proto-protocol-bridge-classify-path)
         (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
                  emmu-distributed-control-path-group)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
@@ -688,34 +685,23 @@
     (dispatch-emmu-audit-policy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0141 / ADR-0144: Table-driven L1 json-proto Distributed Multi-Node Handoff Mesh
-   ((proto-protocol-bridge-handoff-path? path)
-    (dispatch-emmu-distributed-handoff-route
-      method path body
-      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0143 / ADR-0146: Table-driven L1 json-proto Cluster Quorum Failover (child overlay)
-   ((proto-protocol-bridge-quorum-path? path)
-    (dispatch-emmu-cluster-quorum-route
-      method path body
-      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0145 / ADR-0147: Table-driven L1 json-proto Federated Quorum Reconciler (3-hop child overlay)
-   ((proto-protocol-bridge-reconcile-path? path)
-    (dispatch-emmu-federated-reconciler-route
-      method path body
-      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0139..0149: Single-probe O(1) role-bucket dispatch driven by L1 json-proto
+   ;; `DistributedProtocolBridgeProfile.bridge-role-buckets` (strict single-segment
+   ;; `proto-prefix-item-match?` on `/v1/protocols/{id}`).
+   ((proto-protocol-bridge-classify-path path)
+    => (lambda (bucket)
+         (let ((fn (case bucket
+                     ((handoff)   dispatch-emmu-distributed-handoff-route)
+                     ((quorum)    dispatch-emmu-cluster-quorum-route)
+                     ((reconcile) dispatch-emmu-federated-reconciler-route)
+                     ((protocol)  dispatch-emmu-distributed-protocol-route)
+                     (else #f))))
+           (and fn
+                (fn method path body
+                    firewall-quarantined?-fn: %tenant-firewall-quarantined?)))))
    ;; ADR-0148 Table-Driven Converged EMMU Distributed Control-Plane Dispatch (`topology`)
-   ((emmu-distributed-control-path-group path)
-    => (lambda (grp)
-         (case grp
-           ((topology)
-            (dispatch-emmu-topology-governor-route
-              method path body
-              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-           (else #f))))
-   ;; ADR-0139 / ADR-0144: Table-driven L1 json-proto Distributed Protocol Bridge
-   ;; (strict single-segment `proto-prefix-item-match?` on `/v1/protocols/{id}`)
-   ((proto-protocol-bridge-protocol-path? path)
-    (dispatch-emmu-distributed-protocol-route
+   ((eq? (emmu-distributed-control-path-group path) 'topology)
+    (dispatch-emmu-topology-governor-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

@@ -28,6 +28,7 @@
   '("profiles/inference/json-proto-codec"
     "profiles/inference/openjev-compact"
     "runtime/residency/json-proto-codec"
+    "runtime/residency/serving-manifest-index"
     "runtime/residency/serving-manifest-proto"
     "models/mtl-graph/dsl"
     "models/mtl-graph/json-proto"

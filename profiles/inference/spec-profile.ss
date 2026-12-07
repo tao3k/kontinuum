@@ -53,35 +53,59 @@
         +spec-policy-tight-4gb+
         derive-spec-policy-from-geometry)
 
-(defstruct spec-policy-desc
-  ((id                       : :symbol)
-   (max-w                    : :fixnum)
-   (max-ngram                : :fixnum)
-   (min-ngram                : :fixnum)
-   (hash-probes              : :fixnum)
-   (own-scans                : :fixnum)
-   (ssm-stride-low           : :fixnum)
-   (ssm-stride-high          : :fixnum)
-   (ssm-stride-thresh        : :fixnum)
-   (ssm-ring-max-mib         : :fixnum)
-   (ssm-ring-write-ms-per-mb : :flonum)
-   (ssm-rollback-ms-per-mb   : :flonum)
-   (ssm-sync-ms              : :flonum)
-   (cohort-gate-pct          : :fixnum)   ;; 0 = disabled (GQA), 50 = >=50% hi-conf streams
-   (cohort-hi-prob           : :flonum)
-   (allow-hetero-hijack?     : :boolean)  ;; #t on GQA, #f on large-slab SSM
-   (conf-caps                : :vector)   ;; len 9: index min(mlen, 8) -> max draft cap
-   (self-priors              : :f64vector);; len 13: index min(mlen, 12) -> continuation prob
-   (pool-priors              : :f64vector);; len 13: index min(mlen, 12) -> pool prob
-   (w-candidates             : :list)     ;; collective candidate caps for R >= 2
-   (deep-mlen-thresh         : :fixnum)
-   (deep-prior-weight        : :flonum)
-   (normal-prior-weight      : :flonum)
-   (max-verify-rows          : :fixnum)   ;; coalesced verify wave row budget (384 GQA, 128 SSM)
-   (fair-share-concurrent?   : :boolean)) ;; #t => fair equal-share allocation before surplus (no starvation)
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#spec-policy-desc)
+(def (%sp->flonum v) => :flonum
+  (:- (if (flonum? v) v (exact->inexact v)) :flonum))
+
+(def (%sp-list->conf-caps xs) => :vector
+  (let ((n (length xs)))
+    (unless (fx= n 9)
+      (error "SpeculationProfile json-proto length mismatch" "conf-caps" n 9))
+    (list->vector xs)))
+
+(def (%sp-list->f64vector xs (expected-len : :fixnum) (label : :string)) => :f64vector
+  (let ((n (length xs)))
+    (unless (fx= n expected-len)
+      (error "SpeculationProfile json-proto length mismatch" label n expected-len))
+    (let ((fv (make-f64vector n 0.0)))
+      (let lp ((ys xs) (i 0))
+        (if (null? ys)
+          fv
+          (begin
+            (f64vector-set! fv i (%sp->flonum (car ys)))
+            (lp (cdr ys) (fx+ i 1))))))))
+
+(def (%sp-self-priors xs) => :f64vector (%sp-list->f64vector xs 13 "self-priors"))
+(def (%sp-pool-priors xs) => :f64vector (%sp-list->f64vector xs 13 "pool-priors"))
+
+;; Single-source typed `defstruct` + `ProtoRecord` + lowering (`ADR-0149`, `REQ-JPROTO-38`).
+(define-proto-struct
+  (spec-policy-desc SpecPolicyPresetContract %spec-policy-preset-proto->desc-raw
+   tao3k/kontinuum#spec-policy-desc)
+  ((id                       :symbol    ProtoSymbol              'spec-gqa-code-edit)
+   (max-w                    :fixnum    ProtoInteger             +spec-alloc-max-w+)
+   (max-ngram                :fixnum    ProtoInteger             +spec-alloc-max-ngram+)
+   (min-ngram                :fixnum    ProtoInteger             2)
+   (hash-probes              :fixnum    ProtoInteger             +spec-alloc-hash-probes+)
+   (own-scans                :fixnum    ProtoInteger             +spec-alloc-own-scans+)
+   (ssm-stride-low           :fixnum    ProtoInteger             1)
+   (ssm-stride-high          :fixnum    ProtoInteger             1)
+   (ssm-stride-thresh        :fixnum    ProtoInteger             32)
+   (ssm-ring-max-mib         :fixnum    ProtoInteger             512)
+   (ssm-ring-write-ms-per-mb :flonum    ProtoReal                0.0   %sp->flonum)
+   (ssm-rollback-ms-per-mb   :flonum    ProtoReal                0.0   %sp->flonum)
+   (ssm-sync-ms              :flonum    ProtoReal                0.0   %sp->flonum)
+   (cohort-gate-pct          :fixnum    ProtoInteger             0)
+   (cohort-hi-prob           :flonum    ProtoReal                0.7   %sp->flonum)
+   (allow-hetero-hijack?     :boolean   ProtoBool                #t)
+   (conf-caps                :vector    (ProtoList ProtoInteger) '()   %sp-list->conf-caps)
+   (self-priors              :f64vector (ProtoList ProtoReal)    '()   %sp-self-priors)
+   (pool-priors              :f64vector (ProtoList ProtoReal)    '()   %sp-pool-priors)
+   (w-candidates             :list      (ProtoList ProtoInteger) '())
+   (deep-mlen-thresh         :fixnum    ProtoInteger             8)
+   (deep-prior-weight        :flonum    ProtoReal                0.85  %sp->flonum)
+   (normal-prior-weight      :flonum    ProtoReal                0.6   %sp->flonum)
+   (max-verify-rows          :fixnum    ProtoInteger             +spec-verify-rows-gqa+)
+   (fair-share-concurrent?   :boolean   ProtoBool                #t)))
 
 (def (overlay-spec-policy (base : spec-policy-desc)
                           (new-id : :symbol)
@@ -268,80 +292,8 @@
 ;;; Canonical 3-Level Delta POO JSON Speculation Profiles (`ADR-0146`, `REQ-JPROTO-29`)
 ;;; =========================================================================
 
-(def (%sp->flonum v) => :flonum
-  (:- (if (flonum? v) v (exact->inexact v)) :flonum))
-
-(def (%sp-list->f64vector xs (expected-len : :fixnum) (label : :string)) => :f64vector
-  (let ((n (length xs)))
-    (unless (fx= n expected-len)
-      (error "SpeculationProfile json-proto length mismatch" label n expected-len))
-    (let ((fv (make-f64vector n 0.0)))
-      (let lp ((ys xs) (i 0))
-        (if (null? ys)
-          fv
-          (begin
-            (f64vector-set! fv i (%sp->flonum (car ys)))
-            (lp (cdr ys) (fx+ i 1))))))))
-
-(def SpecPolicyPresetContract
-  (ProtoRecord
-    (list
-      (list 'id                       ProtoSymbol             'spec-gqa-code-edit)
-      (list 'max-w                    ProtoInteger            +spec-alloc-max-w+)
-      (list 'max-ngram                ProtoInteger            +spec-alloc-max-ngram+)
-      (list 'min-ngram                ProtoInteger            2)
-      (list 'hash-probes              ProtoInteger            +spec-alloc-hash-probes+)
-      (list 'own-scans                ProtoInteger            +spec-alloc-own-scans+)
-      (list 'ssm-stride-low           ProtoInteger            1)
-      (list 'ssm-stride-high          ProtoInteger            1)
-      (list 'ssm-stride-thresh        ProtoInteger            32)
-      (list 'ssm-ring-max-mib         ProtoInteger            512)
-      (list 'ssm-ring-write-ms-per-mb ProtoReal               0.0)
-      (list 'ssm-rollback-ms-per-mb   ProtoReal               0.0)
-      (list 'ssm-sync-ms              ProtoReal               0.0)
-      (list 'cohort-gate-pct          ProtoInteger            0)
-      (list 'cohort-hi-prob           ProtoReal               0.7)
-      (list 'allow-hetero-hijack?     ProtoBool               #t)
-      (list 'conf-caps                (ProtoList ProtoInteger) '())
-      (list 'self-priors              (ProtoList ProtoReal)   '())
-      (list 'pool-priors              (ProtoList ProtoReal)   '())
-      (list 'w-candidates             (ProtoList ProtoInteger) '())
-      (list 'deep-mlen-thresh         ProtoInteger            8)
-      (list 'deep-prior-weight        ProtoReal               0.85)
-      (list 'normal-prior-weight      ProtoReal               0.6)
-      (list 'max-verify-rows          ProtoInteger            +spec-verify-rows-gqa+)
-      (list 'fair-share-concurrent?   ProtoBool               #t))))
-
 (def (spec-policy-preset-proto->desc p) => spec-policy-desc
-  (let* ((cc-xs (.ref p 'conf-caps))
-         (_     (unless (fx= (length cc-xs) 9)
-                  (error "SpeculationProfile json-proto length mismatch" "conf-caps" (length cc-xs) 9)))
-         (d     (make-spec-policy-desc
-                  (:- (.ref p 'id)                      :symbol)
-                  (:- (.ref p 'max-w)                   :fixnum)
-                  (:- (.ref p 'max-ngram)               :fixnum)
-                  (:- (.ref p 'min-ngram)               :fixnum)
-                  (:- (.ref p 'hash-probes)             :fixnum)
-                  (:- (.ref p 'own-scans)               :fixnum)
-                  (:- (.ref p 'ssm-stride-low)          :fixnum)
-                  (:- (.ref p 'ssm-stride-high)         :fixnum)
-                  (:- (.ref p 'ssm-stride-thresh)       :fixnum)
-                  (:- (.ref p 'ssm-ring-max-mib)        :fixnum)
-                  (%sp->flonum (.ref p 'ssm-ring-write-ms-per-mb))
-                  (%sp->flonum (.ref p 'ssm-rollback-ms-per-mb))
-                  (%sp->flonum (.ref p 'ssm-sync-ms))
-                  (:- (.ref p 'cohort-gate-pct)         :fixnum)
-                  (%sp->flonum (.ref p 'cohort-hi-prob))
-                  (:- (.ref p 'allow-hetero-hijack?)    :boolean)
-                  (list->vector cc-xs)
-                  (%sp-list->f64vector (.ref p 'self-priors) 13 "self-priors")
-                  (%sp-list->f64vector (.ref p 'pool-priors) 13 "pool-priors")
-                  (:- (.ref p 'w-candidates)            :list)
-                  (:- (.ref p 'deep-mlen-thresh)        :fixnum)
-                  (%sp->flonum (.ref p 'deep-prior-weight))
-                  (%sp->flonum (.ref p 'normal-prior-weight))
-                  (:- (.ref p 'max-verify-rows)         :fixnum)
-                  (:- (.ref p 'fair-share-concurrent?)  :boolean))))
+  (let ((d (%spec-policy-preset-proto->desc-raw p)))
     (validate-spec-policy! d)
     d))
 

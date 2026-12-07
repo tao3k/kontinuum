@@ -62,65 +62,34 @@
 ;;; 1. Typed POO-lowered AOT Concurrency & Memory-Envelope Descriptors
 ;;; =========================================================================
 
-(defstruct concurrency-profile-desc
-  ((id                     : :symbol)
-   (pool-workers           : :fixnum)
-   (pool-scratch-cap       : :fixnum)
-   (min-batch-tokenize     : :fixnum)
-   (min-batch-c4-compile   : :fixnum)
-   (min-batch-cold-dfa     : :fixnum)
-   (min-batch-warm-dfa     : :fixnum)
-   (min-batch-sample       : :fixnum)
-   (min-batch-spec-verify  : :fixnum)
-   (kv-slice-slabs         : :fixnum)
-   (io-prefetch-lanes      : :fixnum)
-   (cont-vm-quanta-per-tick : :fixnum))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#concurrency-profile-desc)
+;; Single-source typed `defstruct` + `ProtoRecord` + lowering (`ADR-0149`, `REQ-JPROTO-38`).
+(define-proto-struct
+  (concurrency-profile-desc ConcurrencyPresetContract %concurrency-preset-proto->desc-raw
+   tao3k/kontinuum#concurrency-profile-desc)
+  ((id                      :symbol ProtoSymbol  'default-smp-4)
+   (pool-workers            :fixnum ProtoInteger 4)
+   (pool-scratch-cap        :fixnum ProtoInteger 64)
+   (min-batch-tokenize      :fixnum ProtoInteger 4)
+   (min-batch-c4-compile    :fixnum ProtoInteger 4)
+   (min-batch-cold-dfa      :fixnum ProtoInteger 4)
+   (min-batch-warm-dfa      :fixnum ProtoInteger 64)
+   (min-batch-sample        :fixnum ProtoInteger 2)
+   (min-batch-spec-verify   :fixnum ProtoInteger 2)
+   (kv-slice-slabs          :fixnum ProtoInteger 192)
+   (io-prefetch-lanes       :fixnum ProtoInteger 1)
+   (cont-vm-quanta-per-tick :fixnum ProtoInteger 1)))
 
-(defstruct memory-envelope-desc
-  ((id                  : :symbol)
-   (max-unified-mb      : :fixnum)
-   (soft-pct            : :fixnum)
-   (hard-pct            : :fixnum)
-   (crit-pct            : :fixnum)
-   (probe-interval-ms   : :fixnum)
-   (preempt-on-hard?    : :boolean)
-   (rolling-cold-layers : :fixnum))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#memory-envelope-desc)
-
-;;; L1 `json-proto` contracts (`ADR-0144`, `REQ-JPROTO-24`) backed by unified
-;;; `:clan/poo/type` codec — baseline presets lowered after `validate-*` below.
-(def ConcurrencyPresetContract
-  (ProtoRecord
-    (list
-      (list 'id                      ProtoSymbol  'default-smp-4)
-      (list 'pool-workers            ProtoInteger 4)
-      (list 'pool-scratch-cap        ProtoInteger 64)
-      (list 'min-batch-tokenize      ProtoInteger 4)
-      (list 'min-batch-c4-compile    ProtoInteger 4)
-      (list 'min-batch-cold-dfa      ProtoInteger 4)
-      (list 'min-batch-warm-dfa      ProtoInteger 64)
-      (list 'min-batch-sample        ProtoInteger 2)
-      (list 'min-batch-spec-verify   ProtoInteger 2)
-      (list 'kv-slice-slabs          ProtoInteger 192)
-      (list 'io-prefetch-lanes       ProtoInteger 1)
-      (list 'cont-vm-quanta-per-tick ProtoInteger 1))))
-
-(def MemoryEnvelopePresetContract
-  (ProtoRecord
-    (list
-      (list 'id                  ProtoSymbol  'mem-unbounded)
-      (list 'max-unified-mb      ProtoInteger 0)
-      (list 'soft-pct            ProtoInteger 80)
-      (list 'hard-pct            ProtoInteger 92)
-      (list 'crit-pct            ProtoInteger 98)
-      (list 'probe-interval-ms   ProtoInteger 250)
-      (list 'preempt-on-hard?    ProtoBool    #t)
-      (list 'rolling-cold-layers ProtoInteger 0))))
+(define-proto-struct
+  (memory-envelope-desc MemoryEnvelopePresetContract %memory-envelope-preset-proto->desc-raw
+   tao3k/kontinuum#memory-envelope-desc)
+  ((id                  :symbol  ProtoSymbol  'mem-unbounded)
+   (max-unified-mb      :fixnum  ProtoInteger 0)
+   (soft-pct            :fixnum  ProtoInteger 80)
+   (hard-pct            :fixnum  ProtoInteger 92)
+   (crit-pct            :fixnum  ProtoInteger 98)
+   (probe-interval-ms   :fixnum  ProtoInteger 250)
+   (preempt-on-hard?    :boolean ProtoBool    #t)
+   (rolling-cold-layers :fixnum  ProtoInteger 0)))
 
 ;;; =========================================================================
 ;;; 2. Slot Schema Specs (Consumed by `runtime-core.ss` into `profile-slot-meta`)
@@ -221,36 +190,16 @@
          (list 'invalid 'invalid-rolling-cold-layers "rolling-cold-layers must be in [0, 128]"))
         (else 'ok)))))
 
-;;; Fail-closed lowering from L1 `json-proto` POO prototypes (`ADR-0144`).
+;;; Fail-closed lowering from L1 `json-proto` POO prototypes (`ADR-0144`, `ADR-0149`).
 (def (concurrency-preset-proto->desc p) => concurrency-profile-desc
-  (let* ((d (make-concurrency-profile-desc
-              (:- (.ref p 'id)                      :symbol)
-              (:- (.ref p 'pool-workers)            :fixnum)
-              (:- (.ref p 'pool-scratch-cap)        :fixnum)
-              (:- (.ref p 'min-batch-tokenize)      :fixnum)
-              (:- (.ref p 'min-batch-c4-compile)    :fixnum)
-              (:- (.ref p 'min-batch-cold-dfa)      :fixnum)
-              (:- (.ref p 'min-batch-warm-dfa)      :fixnum)
-              (:- (.ref p 'min-batch-sample)        :fixnum)
-              (:- (.ref p 'min-batch-spec-verify)   :fixnum)
-              (:- (.ref p 'kv-slice-slabs)          :fixnum)
-              (:- (.ref p 'io-prefetch-lanes)       :fixnum)
-              (:- (.ref p 'cont-vm-quanta-per-tick) :fixnum)))
+  (let* ((d (%concurrency-preset-proto->desc-raw p))
          (v (validate-concurrency-profile-desc d)))
     (unless (eq? v 'ok)
       (error "ConcurrencyPreset json-proto contract violation" v))
     d))
 
 (def (memory-envelope-preset-proto->desc p) => memory-envelope-desc
-  (let* ((d (make-memory-envelope-desc
-              (:- (.ref p 'id)                  :symbol)
-              (:- (.ref p 'max-unified-mb)      :fixnum)
-              (:- (.ref p 'soft-pct)            :fixnum)
-              (:- (.ref p 'hard-pct)            :fixnum)
-              (:- (.ref p 'crit-pct)            :fixnum)
-              (:- (.ref p 'probe-interval-ms)   :fixnum)
-              (:- (.ref p 'preempt-on-hard?)    :boolean)
-              (:- (.ref p 'rolling-cold-layers) :fixnum)))
+  (let* ((d (%memory-envelope-preset-proto->desc-raw p))
          (v (validate-memory-envelope-desc d)))
     (unless (eq? v 'ok)
       (error "MemoryEnvelopePreset json-proto contract violation" v))
