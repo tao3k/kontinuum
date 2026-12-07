@@ -163,6 +163,64 @@ static inline int32_t kont_idwr_cross_model_emmu_transfer_admitted(
     return 1;
 }
 
+/* REQ-IDWR-80: Multi-Cluster Paged Spectral Bank (>24 Cumulative Unique Subwords!)
+ * x Bidirectional Cross-Model EMMU Cache Transfer (Qwen4-35B <-> Gemma-4-26B)
+ * + Tier-3 PackStore 0-Syscall Cluster Recall (227-Mutant Milestone). */
+static inline int32_t kont_idwr_multicluster_bidirectional_transfer_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t total_unique_subwords,
+    uint32_t active_clusters,
+    uint32_t single_cluster_overflow_ood,
+    uint32_t gemma_ood_before,
+    uint32_t gemma_dom_a_ood_after,
+    uint32_t gemma_dom_b_ood_after,
+    uint32_t gemma_dom_c_ood_after,
+    uint32_t qwen_ood_before,
+    uint32_t qwen_dom_a_ood_after,
+    uint32_t qwen_dom_b_ood_after,
+    uint32_t qwen_dom_c_ood_after,
+    uint32_t qwen_active_clusters,
+    uint32_t u24_capture_min_bps,
+    uint32_t u24_ood_offset_bps,
+    uint32_t quotient_seam_bytes,
+    uint32_t disk_gguf_reads,
+    uint32_t cold_tail_layers,
+    uint32_t cluster_recall_ok,
+    uint32_t cluster_recall_syscalls,
+    uint32_t native_json_only,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_MC80_SKIP_MULTICLUSTER_OVERFLOW_BREAK
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (total_unique_subwords <= 24u || active_clusters < 2u) return 0;
+    if (single_cluster_overflow_ood == 0u || gemma_ood_before == 0u) return 0;
+    if (gemma_dom_a_ood_after != 0u || gemma_dom_b_ood_after != 0u || gemma_dom_c_ood_after != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MC80_SKIP_BIDIRECTIONAL_AND_PACK_RECALL
+    if (qwen_ood_before == 0u || qwen_active_clusters < 2u) return 0;
+    if (qwen_dom_a_ood_after != 0u || qwen_dom_b_ood_after != 0u || qwen_dom_c_ood_after != 0u) return 0;
+    if (u24_capture_min_bps < 8000u || u24_capture_min_bps > 10000u) return 0;
+    if (u24_ood_offset_bps <= 2500u || u24_ood_offset_bps > 10000u) return 0;
+    if (quotient_seam_bytes == 0u || quotient_seam_bytes > 1024u) return 0;
+    if (disk_gguf_reads != 0u || cold_tail_layers != 0u) return 0;
+    if (cluster_recall_ok != 1u || cluster_recall_syscalls != 0u || native_json_only != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MC80_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

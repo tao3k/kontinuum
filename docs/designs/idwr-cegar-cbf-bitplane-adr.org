@@ -219,3 +219,21 @@
    - *Universal Spectral Bridge (=U_24= D_u=1024)*: **=u24_qwen_capture_bps = 10,000=**, **=u24_gemma_capture_bps = 10,000=**, **=u24_ood_offset_bps = 9,770=**, =quotient_seam_bytes = 256 B=, Split-Merkle lineage =h_anchor=7e187fc155c5da22=, =h_qwen=6b8cb4810ceb7197=, =h_xfer=18dffb1c032c43bb=!
    - *Verifier-Reject Rollback Isolation (DRed + Tier-3 PackStore)*: **=rollback_ok = 1=**, **=rollback_syscalls = 0=**, **=rollback_reverts_ood = 1=** (exact pre-transfer =h_spine= restored, tainted Domain B purged, Domain A intact)!
    - *4-Metric Honest Darwin Audit @ 42.66 GiB Hot*: =distinct_models = 2=, =reloads = 0=, =aux_ram = 0 MiB=, **=peak_phys = 397 MiB=**, =total_resident = 444 MiB=, =peak_mtl = 27 MiB=, =darwin_headroom = 32,768 MiB= (**=0 Swap=**)!
+
+* REQ-IDWR-80: Multi-Cluster Paged Spectral Bank (=K >= 2=, =>24= Cumulative Unique Subwords!) × Bidirectional Cross-Model EMMU Cache Transfer (=Qwen4-35B <-> Gemma-4-26B=) (**227-Mutant Milestone, 27 Verified IDWR SysML v2 Packages!**)
+  - Architectural Motivation: breaks the single-cluster rank-24 =V_24= ceiling observed in =REQ-IDWR-79= by partitioning multi-domain sessions (=>24= unique subwords across 3+ distinct domains) into =K >= 2= fixed-rank orthonormal =V_24= clusters backed by Pure Native EMMU Cache + Tier-3 Single-mmap PackStore, evaluated via per-slot minimum-escape union routing strictly in RAM (=0= disk GGUF reads!).
+  - Implementation files:
+    - Multi-Cluster Spectral Router & Bidirectional Transfer Engine: [[file:../../server/idwr-mesh/spectral-cluster-router.ss][spectral-cluster-router.ss]] (=MeshSpectralClusterRouter.= POO prototype; single-cluster ceiling witness + bidirectional =Qwen4-35B <-> U_24 <-> Gemma-4-26B= transfer + Tier-3 PackStore Cluster Park & 0-syscall Recall via =POST /v1/mesh/emmu/cluster-transfer=, 100% native =:std/encoding/json=)
+    - Gateway, Router & Build Integration: [[file:../../server/idwr-mesh/mesh-gateway.ss][mesh-gateway.ss]], [[file:../../server/idwr-mesh/mesh-http-router.ss][mesh-http-router.ss]], [[file:../../server/idwr-mesh/build.ss][build.ss]]
+    - Formal C11 Contract & FFI: [[file:../../csrc/include/kont_idwr_mesh_contracts.h][kont_idwr_mesh_contracts.h]] (=kont_idwr_multicluster_bidirectional_transfer_admitted=, 3 orthogonal CBMC mutants), [[file:../../csrc/ffi-idwr-emmu.ss][ffi-idwr-emmu.ss]]
+    - SysML v2 & CBMC Z3 Proofs: [[file:../../dev/sysml/compiler/structural-context/idwr-spectral-cluster-router.sysml][idwr-spectral-cluster-router.sysml]] (=KontinuumIdwrSpectralClusterRouter::Audit() = true=, **27** verified IDWR SysML packages!), [[file:../../dev/proofs/cbmc/idwr-router-c11/harness-mesh-emmu-grand.c][harness-mesh-emmu-grand.c]] (Section 80, =0 of 28 failed=, **=227/227=** total unique adversarial IDWR CBMC Z3 mutants killed!)
+    - Live Dual-Model M2 Pro Harness: [[file:../../t/yanxu/Server/idwr-spectral-cluster-router-test.ss][idwr-spectral-cluster-router-test.ss]]
+
+** Verified Live 32 GB Apple M2 Pro Multi-Cluster & Bidirectional Transfer Results (=42.66 GiB= Hot, =HARNESS-OK=, =req80=#t=, =emmu_cache_native_only=1=, =nan=0=)
+   - *Breaking the Single-Cluster =V_24= Ceiling*: **=uniq_gemma = 37=** (>24), **=uniq_qwen = 36=** (>24); single-cluster =V_24= genuinely overflows (**=single_v24_overflow = 17=**), whereas Multi-Cluster Paged Spectral Bank (**=clusters_g = 2=**, **=clusters_q = 2=**) drops OOD to **=0= across ALL 3 domains simultaneously**!
+   - *Symmetric Bidirectional Transfer (=Qwen4-35B <-> Gemma-4-26B=)*:
+     - Forward (=Qwen4 -> U_24 -> Gemma-4=): **=gemma_ood = 30 -> (0, 0, 0)=** (Domains A, B, C all =0= OOD!).
+     - Reverse (=Gemma-4 -> U_24 -> Qwen4=): **=qwen_ood = 44 -> (0, 0, 0)=** (Domains A, B, C all =0= OOD!).
+     - Universal Bridge (=U_24= D_u=1024, =256 B= seam): **=u24_min_cap = 9,607 bps=**, **=u24_ood_off = 9,751 bps=**, **=disk_reads = 0=**, **=cold_tail_layers = 0=**!
+   - *Tier-3 PackStore Cluster Park & 0-Syscall Recall*: **=recall_ok = 1=**, **=recall_sys = 0=**, exact Split-Merkle restoration (=h_g0=9578832c1f466008=, =h_q0=979863fd535f8357=) with =0= OOD post-recall!
+   - *4-Metric Honest Darwin Audit @ 42.66 GiB Hot*: =distinct_models = 2=, =reloads = 0=, =aux_ram = 0 MiB=, **=peak_phys = 423 MiB=**, =total_resident = 470 MiB=, =peak_mtl = 27 MiB=, =darwin_headroom = 32,768 MiB= (**=0 Swap=**)!

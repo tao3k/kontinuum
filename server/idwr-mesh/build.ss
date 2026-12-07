@@ -31,5 +31,6 @@
         "mesh-http-router"
         "universal-spectral-basis"
         "cross-model-emmu-transfer"
+        "spectral-cluster-router"
         "mesh-gateway"
         "idwr-mesh-serve")))

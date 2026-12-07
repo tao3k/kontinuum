@@ -82,5 +82,33 @@ int main(void) {
         assert(kont_idwr_cross_model_emmu_transfer_admitted(1u, 1u, 16u, 0u, 0u, 1u, 850u, 12u, 9900u, 9900u, 9200u, 256u, 2u, 8u, 0u, 3u, 0u, 0u, 2u, 0u, 0u, 380u, 40u, 32768u, 0u) == 0);
         assert(kont_idwr_cross_model_emmu_transfer_admitted(1u, 1u, 16u, 0u, 0u, 1u, 850u, 12u, 9900u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 80. REQ-IDWR-80: Multi-Cluster Paged Spectral Bank (>24 Subwords!) x Bidirectional Transfer (`227/227` Mutants!) */
+    {
+        uint32_t m_nc = nondet_u32(), m_pd = nondet_u32(), m_uq = nondet_u32(), m_ac = nondet_u32();
+        uint32_t m_so = nondet_u32(), m_gb = nondet_u32(), m_ga = nondet_u32(), m_g2 = nondet_u32();
+        uint32_t m_gc = nondet_u32(), m_qb = nondet_u32(), m_qa = nondet_u32(), m_q2 = nondet_u32();
+        uint32_t m_qc = nondet_u32(), m_qk = nondet_u32(), m_uc = nondet_u32(), m_uo = nondet_u32();
+        uint32_t m_sb = nondet_u32(), m_dk = nondet_u32(), m_ct = nondet_u32(), m_ro = nondet_u32();
+        uint32_t m_rs = nondet_u32(), m_nj = nondet_u32(), m_md = nondet_u32(), m_rl = nondet_u32();
+        uint32_t m_ar = nondet_u32(), m_pp = nondet_u32(), m_pm = nondet_u32(), m_hr = nondet_u32();
+        uint32_t m_nf = nondet_u32();
+        if (kont_idwr_multicluster_bidirectional_transfer_admitted(
+                m_nc, m_pd, m_uq, m_ac, m_so, m_gb, m_ga, m_g2, m_gc,
+                m_qb, m_qa, m_q2, m_qc, m_qk, m_uc, m_uo, m_sb, m_dk, m_ct,
+                m_ro, m_rs, m_nj, m_md, m_rl, m_ar, m_pp, m_pm, m_hr, m_nf)) {
+            assert(m_nc == 1u && m_pd == 1u && m_uq > 24u && m_ac >= 2u && m_so >= 1u &&
+                   m_gb >= 1u && m_ga == 0u && m_g2 == 0u && m_gc == 0u);
+            assert(m_qb >= 1u && m_qa == 0u && m_q2 == 0u && m_qc == 0u && m_qk >= 2u &&
+                   m_uc >= 8000u && m_uc <= 10000u && m_uo > 2500u && m_uo <= 10000u &&
+                   m_sb >= 1u && m_sb <= 1024u && m_dk == 0u && m_ct == 0u &&
+                   m_ro == 1u && m_rs == 0u && m_nj == 1u);
+            assert(m_md >= 2u && m_rl == 0u && m_ar == 0u && m_pp >= 1u && m_pp <= 512u &&
+                   m_pm >= 1u && m_pm <= 512u && m_hr >= 4096u && m_nf == 0u);
+        }
+        assert(kont_idwr_multicluster_bidirectional_transfer_admitted(1u, 1u, 33u, 2u, 9u, 48u, 0u, 0u, 0u, 48u, 0u, 0u, 0u, 2u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 2u, 0u, 0u, 400u, 28u, 32768u, 0u) == 1);
+        assert(kont_idwr_multicluster_bidirectional_transfer_admitted(0u, 0u, 20u, 1u, 0u, 0u, 4u, 5u, 6u, 48u, 0u, 0u, 0u, 2u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 2u, 0u, 0u, 400u, 28u, 32768u, 0u) == 0);
+        assert(kont_idwr_multicluster_bidirectional_transfer_admitted(1u, 1u, 33u, 2u, 9u, 48u, 0u, 0u, 0u, 0u, 3u, 4u, 5u, 1u, 4000u, 100u, 4096u, 2u, 4u, 0u, 3u, 0u, 2u, 0u, 0u, 400u, 28u, 32768u, 0u) == 0);
+        assert(kont_idwr_multicluster_bidirectional_transfer_admitted(1u, 1u, 33u, 2u, 9u, 48u, 0u, 0u, 0u, 48u, 0u, 0u, 0u, 2u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

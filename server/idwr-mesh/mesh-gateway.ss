@@ -39,7 +39,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer)
+        :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer
+        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -125,6 +126,7 @@
          (pd    (open-unified-8d-predictive!))
          (ub    (open-universal-spectral-basis!))
          (cm    (open-cross-model-emmu-transfer!))
+         (cr    (open-spectral-cluster-router!))
          (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                   qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
          (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
@@ -142,6 +144,7 @@
         predictive:      pd
         universal-basis: ub
         cross-transfer:  cm
+        cluster-router:  cr
         qwen-slot:       qslot
         gemma-slot:     gslot
         gpu-mutex:      (make-mutex 'unified-8d-gpu)
@@ -169,6 +172,7 @@
 
 (def (close-mesh-gateway! gw)
   (stop-mesh-gateway-http! gw)
+  (close-spectral-cluster-router! (.@ gw cluster-router))
   (close-cross-model-emmu-transfer! (.@ gw cross-transfer))
   (close-universal-spectral-basis! (.@ gw universal-basis))
   (close-mesh-emmu-escape! (.@ gw emmu-escape))
@@ -186,6 +190,7 @@
          (pt (predictive-telemetry-alist (.@ gw predictive)))
          (ut (universal-basis-telemetry-alist (.@ gw universal-basis)))
          (ct (cross-model-transfer-telemetry-alist (.@ gw cross-transfer)))
+         (mt (spectral-cluster-telemetry-alist (.@ gw cluster-router)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -207,7 +212,7 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft xt wt pt ut ct)))
+      et ft xt wt pt ut ct mt)))
 
 (def (%select-slot gw model-str)
   (if (http-str-find-sub (string-downcase model-str) "gemma" 0)
@@ -589,7 +594,8 @@
                               (wormhole-try-http-route! gw rl mdl prm sid dom)
                               (predictive-try-http-route! gw rl mdl prm)
                               (universal-basis-try-http-route! gw rl body sid dom)
-                              (cross-model-transfer-try-http-route! gw rl body sid dom))))
+                              (cross-model-transfer-try-http-route! gw rl body sid dom)
+                              (spectral-cluster-try-http-route! gw rl body sid dom))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"
