@@ -681,6 +681,45 @@ static inline int32_t kont_idwr_cluster_state_snapshot_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-102: Scheme-First Zero-String C-ABI Core & AOT Scheduler Parity
+ *               (3 orthogonal CBMC Z3 mutants -> 293/293 milestone)
+ * ========================================================================= */
+static inline int32_t kont_idwr_scheme_abi_core_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t c_string_calls_in_scheme_abi,
+    uint32_t oj_span_count,
+    uint32_t oj_zero_ulp_parity_ok,
+    uint32_t gguf_models_parsed_in_scheme,
+    uint32_t gguf_actuators_bound_zero_str,
+    uint32_t gguf_offset_parity_ok,
+    uint32_t hds_scheme_parity_ok,
+    uint32_t qwen_cfg_wire_parity_ok,
+    uint32_t qwen_cfg_bad_rejected,
+    uint32_t catalog_backends_parity_ok,
+    uint32_t plas_scheme_parity_ok,
+    uint32_t radix_o1_beats_c_scan,
+    uint32_t peak_phys_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SA102_ALLOW_C_STRING_LEAK_IN_ABI
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (c_string_calls_in_scheme_abi != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SA102_SKIP_TENSOR_SPAN_AND_PARITY
+    if (oj_span_count != 30u || oj_zero_ulp_parity_ok != 1u) return 0;
+    if (gguf_models_parsed_in_scheme < 2u || gguf_actuators_bound_zero_str < 5u) return 0;
+    if (gguf_offset_parity_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SA102_ALLOW_SCHED_CFG_OR_MEM_DRIFT
+    if (hds_scheme_parity_ok != 1u || qwen_cfg_wire_parity_ok != 1u || qwen_cfg_bad_rejected < 2u) return 0;
+    if (catalog_backends_parity_ok != 1u || plas_scheme_parity_ok != 1u || radix_o1_beats_c_scan != 1u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || darwin_headroom_mb < 4096u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

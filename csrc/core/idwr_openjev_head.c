@@ -6,6 +6,7 @@
  */
 
 #include "kont_idwr_head.h"
+#include "kont_idwr_scheme_abi.h"
 #include "kont_internal.h"
 
 #include <fcntl.h>
@@ -181,6 +182,102 @@ static float *oj_quantize_copy(const float *src, size_t n, uint32_t bits) {
     return dst;
 }
 
+static int oj_fold_m_compat(kont_openjev_head_t *h) {
+    const size_t D = KONT_OPENJEV_SET_DIM;
+    /* Algebraic Bilinear Folding ONCE at load time:
+     *   m_compat[i, j] = (1 / sqrt(512)) * sum_r o_compat_w[r, i] * q_compat_w[r, j] */
+    h->m_compat = (float *)malloc(D * D * sizeof(float));
+    if (!h->m_compat) return 0;
+    const float inv_sqrt_d = 1.0f / sqrtf((float)D);
+#ifdef KONT_ENABLE_ACCELERATE
+    cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans,
+                (int)D, (int)D, (int)D,
+                inv_sqrt_d, h->o_compat_w, (int)D, h->q_compat_w, (int)D,
+                0.0f, h->m_compat, (int)D);
+#else
+    for (size_t i = 0; i < D; ++i) {
+        for (size_t j = 0; j < D; ++j) {
+            double acc = 0.0;
+            for (size_t r = 0; r < D; ++r) {
+                acc += (double)h->o_compat_w[r * D + i] * (double)h->q_compat_w[r * D + j];
+            }
+            h->m_compat[i * D + j] = (float)(acc * (double)inv_sqrt_d);
+        }
+    }
+#endif
+    return 1;
+}
+
+static const float *oj_bind_span_f32(const uint8_t *dbase, size_t dbytes,
+                                     const uint64_t *spans_u64, uint32_t slot,
+                                     size_t expected_elems) {
+    uint64_t off = spans_u64[(size_t)slot * 2u + 0u];
+    uint64_t len = spans_u64[(size_t)slot * 2u + 1u];
+    size_t want = expected_elems * sizeof(float);
+    if (len != (uint64_t)want || off > (uint64_t)dbytes || len > (uint64_t)dbytes - off) {
+        return NULL;
+    }
+    return (const float *)(const void *)(dbase + (size_t)off);
+}
+
+kont_openjev_head_t *kont_openjev_head_open_table(const char *safetensors_path,
+                                                  uint64_t data_base_off,
+                                                  const uint64_t *spans_u64,
+                                                  uint32_t n_tensors) {
+    if (!safetensors_path || !spans_u64 || n_tensors != KONT_IDWR_OJ_TENSOR_COUNT) return NULL;
+    int fd = open(safetensors_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 16 || data_base_off >= (uint64_t)st.st_size) {
+        close(fd);
+        return NULL;
+    }
+    size_t fsz = (size_t)st.st_size;
+    void *mapped = mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (mapped == MAP_FAILED) return NULL;
+
+    const uint8_t *dbase = (const uint8_t *)mapped + (size_t)data_base_off;
+    size_t dbytes = fsz - (size_t)data_base_off;
+    kont_openjev_head_t *h = (kont_openjev_head_t *)calloc(1u, sizeof(*h));
+    if (!h) { munmap(mapped, fsz); return NULL; }
+    h->mapped = mapped;
+    h->file_bytes = fsz;
+
+    const size_t H = KONT_OPENJEV_INPUT_DIM, D = KONT_OPENJEV_SET_DIM, F = KONT_OPENJEV_FFN_DIM;
+    h->q_proj_w   = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_Q_PROJ_W,   D * H);
+    h->q_proj_b   = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_Q_PROJ_B,   D);
+    h->o_proj_w   = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_O_PROJ_W,   D * H);
+    h->o_proj_b   = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_O_PROJ_B,   D);
+    h->q_compat_w = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_Q_COMPAT_W, D * D);
+    h->o_compat_w = oj_bind_span_f32(dbase, dbytes, spans_u64, KONT_IDWR_OJ_SLOT_O_COMPAT_W, D * D);
+    int ok = (h->q_proj_w && h->q_proj_b && h->o_proj_w && h->o_proj_b && h->q_compat_w && h->o_compat_w);
+    for (uint32_t l = 0u; l < KONT_OPENJEV_SET_LAYERS && ok; ++l) {
+        uint32_t bs = KONT_IDWR_OJ_BASE_TENSORS + l * KONT_IDWR_OJ_BLOCK_TENSORS;
+        openjev_block_t *b = &h->blocks[l];
+        b->attn_norm_w = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 0u,  D);
+        b->attn_norm_b = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 1u,  D);
+        b->in_proj_w   = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 2u,  3u * D * D);
+        b->in_proj_b   = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 3u,  3u * D);
+        b->out_proj_w  = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 4u,  D * D);
+        b->out_proj_b  = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 5u,  D);
+        b->ffn_norm_w  = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 6u,  D);
+        b->ffn_norm_b  = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 7u,  D);
+        b->ffn0_w      = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 8u,  F * D);
+        b->ffn0_b      = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 9u,  F);
+        b->ffn2_w      = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 10u, D * F);
+        b->ffn2_b      = oj_bind_span_f32(dbase, dbytes, spans_u64, bs + 11u, D);
+        if (!b->attn_norm_w || !b->attn_norm_b || !b->in_proj_w || !b->in_proj_b ||
+            !b->out_proj_w || !b->out_proj_b || !b->ffn_norm_w || !b->ffn_norm_b ||
+            !b->ffn0_w || !b->ffn0_b || !b->ffn2_w || !b->ffn2_b) ok = 0;
+    }
+    if (!ok || !oj_fold_m_compat(h)) {
+        kont_openjev_head_close(h);
+        return NULL;
+    }
+    return h;
+}
+
 kont_openjev_head_t *kont_openjev_head_open(const char *safetensors_path) {
     if (!safetensors_path) return NULL;
     int fd = open(safetensors_path, O_RDONLY);
@@ -263,36 +360,10 @@ kont_openjev_head_t *kont_openjev_head_open(const char *safetensors_path) {
     }
     free(hdr);
 
-    if (!ok) {
+    if (!ok || !oj_fold_m_compat(h)) {
         kont_openjev_head_close(h);
         return NULL;
     }
-
-    /* Algebraic Bilinear Folding ONCE at load time:
-     *   m_compat[i, j] = (1 / sqrt(512)) * sum_r o_compat_w[r, i] * q_compat_w[r, j]
-     * Eliminates K redundant [512 x 512] option_compatibility GEMMs at wave time! */
-    h->m_compat = (float *)malloc(D * D * sizeof(float));
-    if (!h->m_compat) {
-        kont_openjev_head_close(h);
-        return NULL;
-    }
-    const float inv_sqrt_d = 1.0f / sqrtf((float)D);
-#ifdef KONT_ENABLE_ACCELERATE
-    cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans,
-                (int)D, (int)D, (int)D,
-                inv_sqrt_d, h->o_compat_w, (int)D, h->q_compat_w, (int)D,
-                0.0f, h->m_compat, (int)D);
-#else
-    for (size_t i = 0; i < D; ++i) {
-        for (size_t j = 0; j < D; ++j) {
-            double acc = 0.0;
-            for (size_t r = 0; r < D; ++r) {
-                acc += (double)h->o_compat_w[r * D + i] * (double)h->q_compat_w[r * D + j];
-            }
-            h->m_compat[i * D + j] = (float)(acc * (double)inv_sqrt_d);
-        }
-    }
-#endif
     return h;
 }
 

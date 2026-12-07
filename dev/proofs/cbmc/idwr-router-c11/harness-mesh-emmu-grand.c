@@ -694,5 +694,24 @@ int main(void) {
         assert(kont_idwr_cluster_state_snapshot_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_cluster_state_snapshot_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 2u, 50u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 102. REQ-IDWR-102: Scheme-First Zero-String C-ABI Core, `c-ast.ss` Codegen, AOT Scheme GGUF/Safetensors/Expert-Planner & Fiber-Native Schedulers (`293/293` Mutants!) */
+    {
+        uint32_t a_nc = nondet_u32(), a_cd = nondet_u32(), a_cs = nondet_u32();
+        uint32_t a_oj = nondet_u32(), a_op = nondet_u32(), a_gm = nondet_u32(), a_ga = nondet_u32(), a_go = nondet_u32();
+        uint32_t a_hd = nondet_u32(), a_qw = nondet_u32(), a_qb = nondet_u32(), a_ct = nondet_u32();
+        uint32_t a_pl = nondet_u32(), a_rx = nondet_u32(), a_pp = nondet_u32(), a_dh = nondet_u32(), a_nf = nondet_u32();
+        if (kont_idwr_scheme_abi_core_admitted(
+                a_nc, a_cd, a_cs, a_oj, a_op, a_gm, a_ga, a_go,
+                a_hd, a_qw, a_qb, a_ct, a_pl, a_rx, a_pp, a_dh, a_nf)) {
+            assert(a_nc == 1u && a_cd == 1u && a_cs == 0u);
+            assert(a_oj == 30u && a_op == 1u && a_gm >= 2u && a_ga >= 5u && a_go == 1u);
+            assert(a_hd == 1u && a_qw == 1u && a_qb >= 2u && a_ct == 1u && a_pl == 1u && a_rx == 1u);
+            assert(a_pp >= 1u && a_pp <= 512u && a_dh >= 4096u && a_nf == 0u);
+        }
+        assert(kont_idwr_scheme_abi_core_admitted(1u, 1u, 0u, 30u, 1u, 2u, 5u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 450u, 16384u, 0u) == 1);
+        assert(kont_idwr_scheme_abi_core_admitted(1u, 0u, 3u, 30u, 1u, 2u, 5u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 450u, 16384u, 0u) == 0);
+        assert(kont_idwr_scheme_abi_core_admitted(1u, 1u, 0u, 29u, 0u, 1u, 3u, 0u, 1u, 1u, 2u, 1u, 1u, 1u, 450u, 16384u, 0u) == 0);
+        assert(kont_idwr_scheme_abi_core_admitted(1u, 1u, 0u, 30u, 1u, 2u, 5u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

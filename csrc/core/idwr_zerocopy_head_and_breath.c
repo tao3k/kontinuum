@@ -15,6 +15,7 @@
  *      `0 ppm` exact parity across all 248K/262K vocab rows!). */
 
 #include "idwr_zc_embd_head_internal.h"
+#include "kont_idwr_scheme_abi.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -305,6 +306,39 @@ kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path) {
     if (!zh->embd.present || !zh->head.present) {
         kont_idwr_zc_embd_head_close(zh); return NULL;
     }
+    return zh;
+}
+
+kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open_table(const char *gguf_path,
+                                                            const uint64_t pair_u64_10[10]) {
+    if (!gguf_path || !gguf_path[0] || !pair_u64_10) return NULL;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 64) { close(fd); return NULL; }
+    kont_idwr_zc_embd_head_t *zh = (kont_idwr_zc_embd_head_t *)calloc(1u, sizeof(*zh));
+    if (!zh) { close(fd); return NULL; }
+    zh->fd = fd;
+    zh->file_bytes = (size_t)st.st_size;
+    long ps = sysconf(_SC_PAGESIZE);
+    zh->page_size = (ps > 0) ? (size_t)ps : 16384u;
+    for (int k = 0; k < 2; ++k) {
+        const uint64_t *w = pair_u64_10 + (size_t)k * 5u;
+        zch_tensor_t *dst = (k == 0) ? &zh->embd : &zh->head;
+        if (w[4] != 0ULL) {
+            size_t rb = zch_row_bytes((uint32_t)w[3], (uint32_t)w[1]);
+            dst->data_off    = w[0];
+            dst->hidden_dim  = (uint32_t)w[1];
+            dst->vocab_size  = (uint32_t)w[2];
+            dst->dtype       = (uint32_t)w[3];
+            dst->row_bytes   = rb;
+            dst->total_bytes = (uint64_t)rb * w[2];
+            dst->present     = (rb > 0u && dst->data_off + dst->total_bytes <= (uint64_t)zh->file_bytes) ? 1u : 0u;
+        }
+    }
+    if (zh->head.present) { zh->head_is_tied = 0u; }
+    else if (zh->embd.present) { zh->head = zh->embd; zh->head_is_tied = 1u; }
+    if (!zh->embd.present || !zh->head.present) { kont_idwr_zc_embd_head_close(zh); return NULL; }
     return zh;
 }
 

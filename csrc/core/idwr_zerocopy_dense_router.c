@@ -17,6 +17,7 @@
  *     `ffn_gate/up/down`) Shared-Expert SwiGLU residual per layer! */
 
 #include "kont_idwr_dense_router.h"
+#include "kont_idwr_scheme_abi.h"
 #include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
@@ -205,6 +206,55 @@ kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open(const char *gguf_pat
         if (ly->sh_gate.present) ly->sh_gate.file_off += dr->data_base;
         if (ly->sh_up.present)   ly->sh_up.file_off   += dr->data_base;
         if (ly->sh_down.present) ly->sh_down.file_off += dr->data_base;
+    }
+    dr->hidden_dim = dr->layers[0].router.dim0;
+    dr->n_experts  = dr->layers[0].router.dim1;
+    dr->sh_ffn_dim = dr->layers[0].sh_gate.present ? dr->layers[0].sh_gate.dim1 : 0u;
+    if (dr->hidden_dim == 0u || dr->n_experts == 0u || dr->n_experts > ZDR_MAX_EXPERTS) {
+        kont_idwr_zc_dense_router_close(dr); return NULL;
+    }
+    return dr;
+}
+
+static void zdr_unpack_tloc(const uint64_t *w, zdr_tloc_t *dst) {
+    dst->file_off = w[0];
+    dst->byte_len = w[1];
+    dst->dim0     = (uint32_t)(w[2] & 0xFFFFFFFFULL);
+    dst->dim1     = (uint32_t)(w[2] >> 32u);
+    dst->dtype    = (uint32_t)(w[3] & 0xFFFFFFFFULL);
+    dst->present  = (uint32_t)(w[3] >> 32u);
+}
+
+kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open_table(const char *gguf_path,
+                                                                  uint32_t total_layers,
+                                                                  uint64_t total_dense_bytes,
+                                                                  const uint64_t *layers_u64) {
+    if (!gguf_path || !gguf_path[0] || !layers_u64 ||
+        total_layers == 0u || total_layers > ZDR_MAX_LAYERS) return NULL;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 64) { close(fd); return NULL; }
+    kont_idwr_zc_dense_router_t *dr = (kont_idwr_zc_dense_router_t *)calloc(1u, sizeof(*dr));
+    if (!dr) { close(fd); return NULL; }
+    dr->fd = fd;
+    dr->file_bytes = (size_t)st.st_size;
+    long ps = sysconf(_SC_PAGESIZE);
+    dr->page_size = (ps > 0) ? (size_t)ps : 16384u;
+    dr->total_layers = total_layers;
+    dr->total_dense_bytes = total_dense_bytes;
+    for (uint32_t L = 0u; L < total_layers; ++L) {
+        const uint64_t *lw = layers_u64 + (size_t)L * KONT_IDWR_ZDR_LAYER_U64_WORDS;
+        zdr_layer_t *ly = &dr->layers[L];
+        zdr_unpack_tloc(lw + 0u,  &ly->router);
+        zdr_unpack_tloc(lw + 4u,  &ly->sh_gate);
+        zdr_unpack_tloc(lw + 8u,  &ly->sh_up);
+        zdr_unpack_tloc(lw + 12u, &ly->sh_down);
+        ly->layer_dense_bytes = lw[16];
+        if (!ly->router.present || ly->router.dtype != ZDR_GGML_F32 ||
+            ly->router.file_off + ly->router.byte_len > (uint64_t)dr->file_bytes) {
+            kont_idwr_zc_dense_router_close(dr); return NULL;
+        }
     }
     dr->hidden_dim = dr->layers[0].router.dim0;
     dr->n_experts  = dr->layers[0].router.dim1;

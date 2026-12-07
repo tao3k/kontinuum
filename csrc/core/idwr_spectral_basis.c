@@ -7,6 +7,7 @@
  * Orthogonal Residual Upgrade (`csrc/core/idwr_spectral_basis.c`, `REQ-IDWR-70`). */
 
 #include "kont_idwr_spectral_basis.h"
+#include "kont_idwr_scheme_abi.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -429,6 +430,52 @@ static kont_idwr_spectral_bank_t *sb8_build_from_matrix(const char *gguf_path,
 /* =========================================================================
  * 1. Build Zero-Calibration Router-Manifold & Online Context Spectral Banks
  * ========================================================================= */
+static kont_idwr_spectral_bank_t *sb8_build_from_pair(const char *gguf_path,
+                                                      const sb8_tinfo_t *rt,
+                                                      const sb8_tinfo_t *et,
+                                                      uint32_t rank_r,
+                                                      uint32_t n_experts_build,
+                                                      uint32_t rows_per_expert,
+                                                      double t0,
+                                                      double out_f64_4[4],
+                                                      uint64_t out_u64_6[6]) {
+    if (rt->dtype != SB8_GGML_F32 || et->dtype != SB8_GGML_Q4_0) return NULL;
+    uint32_t H = (uint32_t)rt->dims[0], E_router = (uint32_t)rt->dims[1];
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    uint64_t r_bytes = (uint64_t)E_router * (uint64_t)H * 4ULL;
+    uint64_t r_moff  = (rt->file_off / SB8_PAGE_ALIGN) * SB8_PAGE_ALIGN;
+    uint64_t r_delta = rt->file_off - r_moff;
+    size_t   r_mlen  = (size_t)(((rt->file_off + r_bytes + SB8_PAGE_ALIGN - 1ULL) / SB8_PAGE_ALIGN) * SB8_PAGE_ALIGN - r_moff);
+    void *rmap = mmap(NULL, r_mlen, PROT_READ, MAP_SHARED, fd, (off_t)r_moff);
+    close(fd);
+    if (rmap == MAP_FAILED || !rmap) return NULL;
+    const float *G = (const float *)((const uint8_t *)rmap + r_delta);
+    kont_idwr_spectral_bank_t *sb = sb8_build_from_matrix(
+        gguf_path, et, G, E_router, H, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
+    (void)madvise(rmap, r_mlen, MADV_DONTNEED);
+    (void)munmap(rmap, r_mlen);
+    return sb;
+}
+
+kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_at_offsets(const char *gguf_path,
+                                                                    const uint64_t meta_u64_10[10],
+                                                                    uint32_t rank_r,
+                                                                    uint32_t n_experts_build,
+                                                                    uint32_t rows_per_expert,
+                                                                    double out_f64_4[4],
+                                                                    uint64_t out_u64_6[6]) {
+    if (!gguf_path || !meta_u64_10 || !out_f64_4 || !out_u64_6) return NULL;
+    double t0 = sb8_now_ms();
+    sb8_tinfo_t rt, et;
+    memset(&rt, 0, sizeof(rt)); memset(&et, 0, sizeof(et));
+    rt.found = 1; rt.file_off = meta_u64_10[0]; rt.dims[0] = meta_u64_10[1]; rt.dims[1] = meta_u64_10[2];
+    rt.dtype = (uint32_t)meta_u64_10[3]; rt.ndims = 2u;
+    et.found = 1; et.file_off = meta_u64_10[5]; et.dims[0] = meta_u64_10[6]; et.dims[1] = meta_u64_10[7];
+    et.dims[2] = meta_u64_10[8]; et.dtype = (uint32_t)meta_u64_10[9]; et.ndims = 3u;
+    return sb8_build_from_pair(gguf_path, &rt, &et, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
+}
+
 kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build(const char *gguf_path,
                                                          const char *router_tensor_name,
                                                          const char *exps_tensor_name,
@@ -441,23 +488,7 @@ kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build(const char *gguf_path,
     double t0 = sb8_now_ms();
     sb8_tinfo_t rt, et;
     if (!sb8_locate_pair(gguf_path, router_tensor_name, exps_tensor_name, &rt, &et)) return NULL;
-    if (rt.dtype != SB8_GGML_F32 || et.dtype != SB8_GGML_Q4_0) return NULL;
-    uint32_t H = (uint32_t)rt.dims[0], E_router = (uint32_t)rt.dims[1];
-    int fd = open(gguf_path, O_RDONLY);
-    if (fd < 0) return NULL;
-    uint64_t r_bytes = (uint64_t)E_router * (uint64_t)H * 4ULL;
-    uint64_t r_moff  = (rt.file_off / SB8_PAGE_ALIGN) * SB8_PAGE_ALIGN;
-    uint64_t r_delta = rt.file_off - r_moff;
-    size_t   r_mlen  = (size_t)(((rt.file_off + r_bytes + SB8_PAGE_ALIGN - 1ULL) / SB8_PAGE_ALIGN) * SB8_PAGE_ALIGN - r_moff);
-    void *rmap = mmap(NULL, r_mlen, PROT_READ, MAP_SHARED, fd, (off_t)r_moff);
-    close(fd);
-    if (rmap == MAP_FAILED || !rmap) return NULL;
-    const float *G = (const float *)((const uint8_t *)rmap + r_delta);
-    kont_idwr_spectral_bank_t *sb = sb8_build_from_matrix(
-        gguf_path, &et, G, E_router, H, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
-    (void)madvise(rmap, r_mlen, MADV_DONTNEED);
-    (void)munmap(rmap, r_mlen);
-    return sb;
+    return sb8_build_from_pair(gguf_path, &rt, &et, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
 }
 
 kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_from_context(

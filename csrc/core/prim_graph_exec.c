@@ -22,6 +22,7 @@
 #include "kont_plan_bytecode.h"
 #include "kont_qwen4_engine.h"
 #include "kont_qwen4_loader.h"
+#include "kont_idwr_scheme_abi.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -152,6 +153,31 @@ int32_t kont_qwen4_parse_config_json(const char *json, kont_qwen4_config_t *o) {
         (void)js_u32(ts, te, "full_attention_interval", &fi);
         if (!fi || o->n_layers > KONT_QWEN4_MAX_LAYERS) return 0;
         for (uint32_t l = 0u; l < o->n_layers; ++l) o->layer_is_qsa[l] = (((l + 1u) % fi) == 0u) ? 1u : 0u;
+    }
+    return q4_valid_cfg(o) ? 1 : 0;
+}
+
+int32_t kont_qwen4_config_from_wire(const uint32_t u32_25[KONT_IDWR_QWEN4_WIRE_U32_WORDS],
+                                    int64_t eos_id, uint64_t ple_seed,
+                                    float rms_eps, float rope_theta,
+                                    const uint8_t *layer_is_qsa, uint32_t layer_is_qsa_len,
+                                    kont_qwen4_config_t *o) {
+    if (!u32_25 || !layer_is_qsa || !o || !isfinite(rms_eps) || !isfinite(rope_theta)) return 0;
+    memset(o, 0, sizeof(*o));
+    o->n_layers = u32_25[0]; o->hidden_dim = u32_25[1]; o->hc_count = u32_25[2];
+    o->hc_lowrank = u32_25[3]; o->ple_layer_id = (int32_t)u32_25[4]; o->ple_head_dim = u32_25[5];
+    o->n_q_heads = u32_25[6]; o->n_kv_heads = u32_25[7]; o->head_dim = u32_25[8];
+    o->rotary_dim = u32_25[9]; o->qsa_compress_ratio = u32_25[10]; o->qsa_idx_heads = u32_25[11];
+    o->qsa_idx_dim = u32_25[12]; o->qsa_budget = u32_25[13]; o->qsa_sink = u32_25[14];
+    o->qsa_local = u32_25[15]; o->gdn_n_k_heads = u32_25[16]; o->gdn_n_v_heads = u32_25[17];
+    o->gdn_head_dim = u32_25[18]; o->gdn_conv_kernel = u32_25[19]; o->n_routed_experts = u32_25[20];
+    o->n_experts_per_tok = u32_25[21]; o->moe_ffn_dim = u32_25[22]; o->shared_ffn_dim = u32_25[23];
+    o->vocab_size = u32_25[24];
+    o->eos_id = eos_id; o->ple_seed = ple_seed; o->rms_eps = rms_eps; o->rope_theta = rope_theta;
+    if (o->n_layers == 0u || o->n_layers > KONT_QWEN4_MAX_LAYERS || layer_is_qsa_len < o->n_layers) return 0;
+    for (uint32_t l = 0u; l < o->n_layers; ++l) {
+        if (layer_is_qsa[l] > 1u) return 0;
+        o->layer_is_qsa[l] = layer_is_qsa[l];
     }
     return q4_valid_cfg(o) ? 1 : 0;
 }

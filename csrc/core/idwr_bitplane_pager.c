@@ -11,6 +11,7 @@
  *   Exact sum: `P0[h] + P1[l] == (float)(4*h + l - 8)` with ZERO rounding error! */
 
 #include "kont_idwr_bitplane.h"
+#include "kont_idwr_scheme_abi.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -224,15 +225,14 @@ static int kbp_write_all(int fd, const void *buf, size_t n) {
     return 1;
 }
 
-int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
-                                             const char *tensor_name,
-                                             const char *kbp_path,
-                                             uint64_t out_u64_8[8]) {
-    if (!gguf_path || !tensor_name || !kbp_path || !out_u64_8) return 0;
-    uint64_t file_off = 0ULL, n_rows = 0ULL, n_cols = 0ULL, src_bytes = 0ULL;
-    if (!kbp_locate_gguf_q4_0(gguf_path, tensor_name, &file_off, &n_rows, &n_cols, &src_bytes)) {
-        return 0;
-    }
+int32_t kont_idwr_bitplane_split_at_offset(const char *gguf_path,
+                                           uint64_t file_off,
+                                           uint64_t n_rows,
+                                           uint64_t n_cols,
+                                           const char *kbp_path,
+                                           uint64_t out_u64_8[8]) {
+    if (!gguf_path || !kbp_path || !out_u64_8 || n_rows == 0ULL || n_cols == 0ULL || (n_cols % 32ULL) != 0ULL) return 0;
+    uint64_t src_bytes = n_rows * (n_cols / 32ULL) * 18ULL;
 
     int gfd = open(gguf_path, O_RDONLY);
     if (gfd < 0) return 0;
@@ -357,6 +357,16 @@ int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
     out_u64_8[6] = p1_bytes;
     out_u64_8[7] = ps;
     return 1;
+}
+
+int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
+                                             const char *tensor_name,
+                                             const char *kbp_path,
+                                             uint64_t out_u64_8[8]) {
+    if (!gguf_path || !tensor_name || !kbp_path || !out_u64_8) return 0;
+    uint64_t file_off = 0ULL, n_rows = 0ULL, n_cols = 0ULL, src_bytes = 0ULL;
+    if (!kbp_locate_gguf_q4_0(gguf_path, tensor_name, &file_off, &n_rows, &n_cols, &src_bytes)) return 0;
+    return kont_idwr_bitplane_split_at_offset(gguf_path, file_off, n_rows, n_cols, kbp_path, out_u64_8);
 }
 
 /* =========================================================================

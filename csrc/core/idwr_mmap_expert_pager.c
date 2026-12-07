@@ -14,6 +14,7 @@
  */
 
 #include "kont_idwr_head.h"
+#include "kont_idwr_scheme_abi.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -219,32 +220,22 @@ static int pager_try_load_kidx(const char *kidx_path, uint64_t fsz, int64_t mtim
     kidx_hdr_t hdr;
     ssize_t nr = pread(kfd, &hdr, sizeof(hdr), 0);
     if (nr != (ssize_t)sizeof(hdr) || memcmp(hdr.magic, KIDX_MAGIC, 8u) != 0 ||
-        hdr.file_bytes != fsz || hdr.mtime_sec != mtime_sec ||
-        hdr.n_tensors == 0u || hdr.n_tensors > 65536u) {
-        close(kfd);
-        return 0;
+        hdr.file_bytes != fsz || hdr.mtime_sec != mtime_sec || hdr.n_tensors == 0u || hdr.n_tensors > 65536u) {
+        close(kfd); return 0;
     }
     size_t tbytes = (size_t)hdr.n_tensors * sizeof(pager_tensor_t);
     pager_tensor_t *ts = (pager_tensor_t *)malloc(tbytes);
     if (!ts) { close(kfd); return 0; }
     ssize_t tr = pread(kfd, ts, tbytes, (off_t)sizeof(hdr));
     close(kfd);
-    if (tr != (ssize_t)tbytes || fnv64_bytes(ts, tbytes) != hdr.tensors_fnv64) {
-        free(ts);
-        return 0;
-    }
-    pg->spine_bytes = hdr.spine_bytes;
-    pg->expert_bytes = hdr.expert_bytes;
-    pg->ple_bytes = hdr.ple_bytes;
-    pg->n_tensors = hdr.n_tensors;
-    pg->n_expert_tensors = hdr.n_expert_tensors;
-    pg->max_experts_per_layer = hdr.max_experts_per_layer;
-    pg->tensors = ts;
+    if (tr != (ssize_t)tbytes || fnv64_bytes(ts, tbytes) != hdr.tensors_fnv64) { free(ts); return 0; }
+    pg->spine_bytes = hdr.spine_bytes; pg->expert_bytes = hdr.expert_bytes; pg->ple_bytes = hdr.ple_bytes;
+    pg->n_tensors = hdr.n_tensors; pg->n_expert_tensors = hdr.n_expert_tensors;
+    pg->max_experts_per_layer = hdr.max_experts_per_layer; pg->tensors = ts;
     return 1;
 }
 
-static void pager_save_kidx_atomic(const char *kidx_path, int64_t mtime_sec,
-                                   const kont_idwr_sparse_pager_t *pg) {
+static void pager_save_kidx_atomic(const char *kidx_path, int64_t mtime_sec, const kont_idwr_sparse_pager_t *pg) {
     if (!kidx_path || !kidx_path[0] || !pg || !pg->tensors) return;
     char tmp[512];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", kidx_path) >= (int)sizeof(tmp)) return;
@@ -254,23 +245,37 @@ static void pager_save_kidx_atomic(const char *kidx_path, int64_t mtime_sec,
     kidx_hdr_t hdr;
     memset(&hdr, 0, sizeof(hdr));
     memcpy(hdr.magic, KIDX_MAGIC, 8u);
-    hdr.file_bytes = (uint64_t)pg->file_bytes;
-    hdr.mtime_sec = mtime_sec;
-    hdr.spine_bytes = pg->spine_bytes;
-    hdr.expert_bytes = pg->expert_bytes;
-    hdr.ple_bytes = pg->ple_bytes;
-    hdr.n_tensors = pg->n_tensors;
-    hdr.n_expert_tensors = pg->n_expert_tensors;
+    hdr.file_bytes = (uint64_t)pg->file_bytes; hdr.mtime_sec = mtime_sec;
+    hdr.spine_bytes = pg->spine_bytes; hdr.expert_bytes = pg->expert_bytes; hdr.ple_bytes = pg->ple_bytes;
+    hdr.n_tensors = pg->n_tensors; hdr.n_expert_tensors = pg->n_expert_tensors;
     hdr.max_experts_per_layer = pg->max_experts_per_layer;
     hdr.tensors_fnv64 = fnv64_bytes(pg->tensors, tbytes);
     ssize_t w1 = write(kfd, &hdr, sizeof(hdr));
     ssize_t w2 = write(kfd, pg->tensors, tbytes);
     close(kfd);
-    if (w1 == (ssize_t)sizeof(hdr) && w2 == (ssize_t)tbytes) {
-        (void)rename(tmp, kidx_path);
-    } else {
-        (void)unlink(tmp);
-    }
+    if (w1 == (ssize_t)sizeof(hdr) && w2 == (ssize_t)tbytes) (void)rename(tmp, kidx_path);
+    else (void)unlink(tmp);
+}
+
+static kont_idwr_sparse_pager_t *pager_open_base(const char *gguf_path,
+                                                 uint32_t hot_mb, uint32_t ple_mb,
+                                                 int64_t *out_mtime) {
+    if (!gguf_path) return NULL;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 24) { close(fd); return NULL; }
+    size_t fsz = (size_t)st.st_size;
+    uint8_t *base = (uint8_t *)mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (base == MAP_FAILED) { close(fd); return NULL; }
+    kont_idwr_sparse_pager_t *pg = (kont_idwr_sparse_pager_t *)calloc(1u, sizeof(*pg));
+    if (!pg) { munmap(base, fsz); close(fd); return NULL; }
+    long ps = sysconf(_SC_PAGESIZE);
+    pg->fd = fd; pg->nocache_fd = -1; pg->base = base; pg->file_bytes = fsz;
+    pg->page_size = (ps > 0) ? (size_t)ps : 16384u;
+    pg->hot_expert_cap_mb = hot_mb; pg->ple_cap_mb = ple_mb;
+    if (out_mtime) *out_mtime = (int64_t)st.st_mtime;
+    return pg;
 }
 
 kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_path,
@@ -281,29 +286,13 @@ kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_pa
                                                              uint32_t *out_kidx_hit) {
     double t0 = pager_now_us();
     if (out_kidx_hit) *out_kidx_hit = 0u;
-    if (!gguf_path) return NULL;
-    int fd = open(gguf_path, O_RDONLY);
-    if (fd < 0) return NULL;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 24) { close(fd); return NULL; }
-    size_t fsz = (size_t)st.st_size;
-    int64_t mtime_sec = (int64_t)st.st_mtime;
-    uint8_t *base = (uint8_t *)mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (base == MAP_FAILED) { close(fd); return NULL; }
-
-    kont_idwr_sparse_pager_t *pg = (kont_idwr_sparse_pager_t *)calloc(1u, sizeof(*pg));
-    if (!pg) { munmap(base, fsz); close(fd); return NULL; }
-    long ps = sysconf(_SC_PAGESIZE);
-    pg->fd = fd;
-    pg->nocache_fd = -1;
-    pg->base = base;
-    pg->file_bytes = fsz;
-    pg->page_size = (ps > 0) ? (size_t)ps : 16384u;
-    pg->hot_expert_cap_mb = hot_expert_cap_mb;
-    pg->ple_cap_mb = ple_cap_mb;
+    int64_t mtime_sec = 0;
+    kont_idwr_sparse_pager_t *pg = pager_open_base(gguf_path, hot_expert_cap_mb, ple_cap_mb, &mtime_sec);
+    if (!pg) return NULL;
+    uint8_t *base = pg->base;
+    size_t fsz = pg->file_bytes;
 
     if (pager_try_load_kidx(kidx_path, (uint64_t)fsz, mtime_sec, pg)) {
-        /* Instant binary .kidx sidecar hit: 0 GGUF KV/vocab parsing! */
         (void)madvise(base, fsz, MADV_RANDOM);
         pager_attach_nocache_and_ring(pg, gguf_path);
         if (out_kidx_hit) *out_kidx_hit = 1u;
@@ -391,6 +380,41 @@ kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_pa
     free(pairs);
     (void)madvise(base, fsz, MADV_RANDOM);
     pager_madvise_range(base, fsz, pg->page_size, 0u, (uint64_t)fsz, MADV_DONTNEED);
+    pager_attach_nocache_and_ring(pg, gguf_path);
+    pager_save_kidx_atomic(kidx_path, mtime_sec, pg);
+    if (out_open_us) *out_open_us = pager_now_us() - t0;
+    return pg;
+}
+
+kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_table(const char *gguf_path, const char *kidx_path,
+    uint32_t hot_mb, uint32_t ple_mb, const uint64_t *rows_u64, uint32_t n_tensors,
+    double *out_open_us, uint32_t *out_kidx_hit) {
+    double t0 = pager_now_us();
+    if (out_kidx_hit) *out_kidx_hit = 0u;
+    if (!rows_u64 || n_tensors == 0u || n_tensors > 65536u) return NULL;
+    int64_t mtime_sec = 0;
+    kont_idwr_sparse_pager_t *pg = pager_open_base(gguf_path, hot_mb, ple_mb, &mtime_sec);
+    if (!pg) return NULL;
+    pager_tensor_t *ts = (pager_tensor_t *)calloc((size_t)n_tensors, sizeof(*ts));
+    if (!ts) { kont_idwr_sparse_pager_close(pg); return NULL; }
+    pg->n_tensors = n_tensors; pg->tensors = ts;
+    for (uint32_t i = 0u; i < n_tensors; ++i) {
+        const uint64_t *r = rows_u64 + (size_t)i * KONT_IDWR_GGUF_ROW_U64_WORDS;
+        ts[i].layer_idx = (int32_t)(uint32_t)(r[0] & 0xFFFFFFFFULL); ts[i].stratum = (uint32_t)(r[0] >> 32u);
+        ts[i].n_experts = (uint32_t)(r[1] & 0xFFFFFFFFULL);          ts[i].role    = (uint32_t)(r[1] >> 32u);
+        ts[i].ggml_type = (uint32_t)(r[2] & 0xFFFFFFFFULL);          ts[i].dim0    = (uint32_t)(r[2] >> 32u);
+        ts[i].dim1 = (uint32_t)(r[3] & 0xFFFFFFFFULL); ts[i].byte_off = r[4]; ts[i].byte_len = r[5];
+        if (ts[i].byte_off > (uint64_t)pg->file_bytes || ts[i].byte_len > (uint64_t)pg->file_bytes - ts[i].byte_off) {
+            kont_idwr_sparse_pager_close(pg); return NULL;
+        }
+        if (ts[i].stratum == PAGER_STRATUM_SPARSE_EXPERT) {
+            pg->expert_bytes += ts[i].byte_len; ++pg->n_expert_tensors;
+            if (ts[i].n_experts > pg->max_experts_per_layer) pg->max_experts_per_layer = ts[i].n_experts;
+        } else if (ts[i].stratum == PAGER_STRATUM_COLD_PLE) pg->ple_bytes += ts[i].byte_len;
+        else pg->spine_bytes += ts[i].byte_len;
+    }
+    (void)madvise(pg->base, pg->file_bytes, MADV_RANDOM);
+    pager_madvise_range(pg->base, pg->file_bytes, pg->page_size, 0u, (uint64_t)pg->file_bytes, MADV_DONTNEED);
     pager_attach_nocache_and_ring(pg, gguf_path);
     pager_save_kidx_atomic(kidx_path, mtime_sec, pg);
     if (out_open_us) *out_open_us = pager_now_us() - t0;
