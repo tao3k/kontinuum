@@ -48,5 +48,39 @@ int main(void) {
         assert(kont_idwr_scheme_bundle_serving_admitted(
             1u, 1u, 2u, 1u, 4u, 130u, 1u, 1u, 1u, 70u, 1u, 1u, 2u, 1024u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 105. REQ-IDWR-105: Razor-Thin C Actuator (-1,334L) + 100% AOT Scheme Wavefront/4D/6D/CBF
+     *      + Three-Pillar PLAS Actor-Native Epistemic-Merkle-Affinity & Delimited Continuations
+     *      (3 orthogonal Z3 mutants -> 302/302 / 52nd Verified IDWR SysML v2!) */
+    {
+        uint32_t nc = nondet_u32(), cd = nondet_u32(), dl = nondet_u32(), wl = nondet_u32();
+        uint32_t cf = nondet_u32(), lc = nondet_u32(), fk = nondet_u32(), ws = nondet_u32();
+        uint32_t wp = nondet_u32(), mh = nondet_u32(), rh = nondet_u32(), mp = nondet_u32();
+        uint32_t sr = nondet_u32(), gr = nondet_u32(), fr = nondet_u32(), gm = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_plas_epistemic_wavefront_admitted(
+                nc, cd, dl, wl, cf, lc, fk, ws, wp, mh, rh, mp, sr, gr, fr, gm, pp, pm, nf)) {
+            assert(nc == 1u && cd == 1u && dl >= 1000u && wl >= 70u && cf == 0u && lc == 1u);
+            assert(fk == 1u && ws >= 15u && ws <= 24u && wp <= 10u && mh == 100u && rh == 0u && mp <= 10u);
+            assert(sr >= 20u && gr >= 15u && fr >= 1u && gm >= 2u && pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: full razor-thin C + 100% Scheme + 3-pillar PLAS live witness */
+        assert(kont_idwr_plas_epistemic_wavefront_admitted(
+            1u, 1u, 1334u, 70u, 0u, 1u, 1u, 22u, 0u, 100u, 0u, 0u, 45u, 35u, 2u, 2u, 445u, 355u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_PLAS105_ALLOW_THICK_C_OR_CEGAR_DRIFT) */
+        assert(kont_idwr_plas_epistemic_wavefront_admitted(
+            1u, 0u, 200u, 30u, 50u, 0u, 1u, 22u, 0u, 100u, 0u, 0u, 45u, 35u, 2u, 2u, 445u, 355u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_PLAS105_SKIP_WY_SLC_OR_MERKLE_MONOID) */
+        assert(kont_idwr_plas_epistemic_wavefront_admitted(
+            1u, 1u, 1334u, 70u, 0u, 1u, 0u, 48u, 500u, 25u, 50u, 500u, 45u, 35u, 2u, 2u, 445u, 355u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_PLAS105_SKIP_AFFINITY_OR_MEM_BUDGET) */
+        assert(kont_idwr_plas_epistemic_wavefront_admitted(
+            1u, 1u, 1334u, 70u, 0u, 1u, 1u, 22u, 0u, 100u, 0u, 0u, 5u, 2u, 0u, 1u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

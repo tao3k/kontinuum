@@ -57,6 +57,49 @@ static inline int32_t kont_idwr_scheme_bundle_serving_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-105: Razor-Thin C Actuator + 100% AOT Scheme Wavefront/4D/6D/CBF
+ *               + Three-Pillar PLAS Actor-Native Epistemic-Merkle-Affinity
+ *               (3 orthogonal CBMC Z3 mutants -> 302/302 / 52nd SysML v2!)
+ * ========================================================================= */
+static inline int32_t kont_idwr_plas_epistemic_wavefront_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t c_lines_deleted_net,
+    uint32_t scheme_hw_only_wavefront_layers,
+    uint32_t scheme_cegar_clean_freeze_ppm,
+    uint32_t scheme_lyapunov_and_cbf_ok,
+    uint32_t epistemic_fork_zero_lookup_ok,
+    uint32_t gdn_wy_working_set_mib,
+    uint32_t gdn_wy_exact_parity_ppm,
+    uint32_t merkle_reorder_hit_pct,
+    uint32_t radix_reorder_hit_pct,
+    uint32_t merkle_monoid_parity_ppm,
+    uint32_t spatial_coalesce_unique_red_pct,
+    uint32_t gray_code_hamming_red_pct,
+    uint32_t uct_freerider_promoted_cnt,
+    uint32_t gateway_dual_models_served,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_PLAS105_ALLOW_THICK_C_OR_CEGAR_DRIFT
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (c_lines_deleted_net < 1000u || scheme_hw_only_wavefront_layers < 70u) return 0;
+    if (scheme_cegar_clean_freeze_ppm != 0u || scheme_lyapunov_and_cbf_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS105_SKIP_WY_SLC_OR_MERKLE_MONOID
+    if (epistemic_fork_zero_lookup_ok != 1u) return 0;
+    if (gdn_wy_working_set_mib < 15u || gdn_wy_working_set_mib > 24u || gdn_wy_exact_parity_ppm > 10u) return 0;
+    if (merkle_reorder_hit_pct != 100u || radix_reorder_hit_pct != 0u || merkle_monoid_parity_ppm > 10u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS105_SKIP_AFFINITY_OR_MEM_BUDGET
+    if (spatial_coalesce_unique_red_pct < 20u || gray_code_hamming_red_pct < 15u) return 0;
+    if (uct_freerider_promoted_cnt < 1u || gateway_dual_models_served < 2u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

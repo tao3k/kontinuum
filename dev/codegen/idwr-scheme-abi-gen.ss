@@ -62,19 +62,30 @@
     ("KONT_IDWR_QWEN4_WIRE_U32_WORDS"   25  "Pure u32 config fields validated from Scheme Record Contract")
     ("KONT_IDWR_SCHEME_ABI_VERSION"      1  "REQ-IDWR-102 zero-string Scheme->C numeric ABI version")
 
-    ;; 7. Pre-Planned Scheme->C MoE Wavefront ABI layout (REQ-IDWR-103)
+    ;; 7. Pre-Planned Scheme->C MoE Wavefront ABI layout (REQ-IDWR-103..105)
     ("KONT_IDWR_PREPLAN_MAX_SPINE"       4  "Max Tier-0 persistent spine slots per layer in pre-plan")
     ("KONT_IDWR_PREPLAN_MAX_COLD"        6  "Max Tier-1 cold expert IDs per layer in pre-plan")
     ("KONT_IDWR_PREPLAN_HDR_WORDS"       3  "Header u32 words per layer: (k_disp, n_spine, n_cold)")
     ("KONT_IDWR_PREPLAN_LAYER_WORDS"    13  "Total u32 words per layer: 3 hdr + 4 spine slots + 6 cold eids")
-    ("KONT_IDWR_PREPLAN_ABI_VERSION"     1  "REQ-IDWR-103 Scheme-planned MoE wavefront ABI version")))
+    ("KONT_IDWR_PREPLAN_RANGE_CFG_WORDS" 9  "u32 cfg words: (active_tok, k_max, start_l, end_l, min_exit, allow_exit, init_act, in_par, rel_cold)")
+    ("KONT_IDWR_PREPLAN_ABI_VERSION"     1  "REQ-IDWR-103..105 Scheme-planned MoE wavefront ABI version")
+
+    ;; 8. PLAS Actor-Native EpistemicHandle + SLC GDN WY Delta-Log + 256-bit Expert Sketch (REQ-IDWR-105)
+    ("KONT_IDWR_EPISTEMIC_HANDLE_WORDS"  8  "Unboxed u64 words in 64-byte Actor EpistemicHandle capability descriptor")
+    ("KONT_IDWR_EPISTEMIC_HANDLE_BYTES" 64  "Exact byte size of cache-line-aligned Actor EpistemicHandle")
+    ("KONT_IDWR_EXPERT_SKETCH_WORDS"     4  "u64 words in 256-bit per-Actor Expert Affinity Sketch (32 bytes)")
+    ("KONT_IDWR_EXPERT_SKETCH_BITS"    256  "Total expert bits tracked in inline Actor Expert Affinity Sketch")
+    ("KONT_IDWR_GDN_BASE_MIB"           15  "Shared read-only 30-layer Q8_0 GDN base footprint (MiB, commit=0)")
+    ("KONT_IDWR_SLC_BUDGET_MIB"         24  "Apple Silicon M2 Pro on-chip SLC capacity budget (MiB)")
+    ("KONT_IDWR_GDN_WY_MAX_RANK"        16  "Max low-rank Chunked-WY delta-log depth before atomic trunk commit")
+    ("KONT_IDWR_PLAS_ABI_VERSION"        1  "REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
                    +idwr-scheme-abi-constants+)))
     `(c-header KONT_IDWR_SCHEME_ABI_GEN_H
        ("AUTO-GENERATED via S-expr C-AST (`dev/codegen/idwr-scheme-abi-gen.ss`) — DO NOT HAND-EDIT."
-        "Single-source REQ-IDWR-102..103 Zero-String Pure-Numeric Scheme<->C ABI & `_Static_assert` proofs.")
+        "Single-source REQ-IDWR-102..105 Zero-String Pure-Numeric Scheme<->C ABI & `_Static_assert` proofs.")
        (c-comment "Pure-numeric Scheme->C ABI slot indices, wire strides, and taxonomy enum IDs.")
        ,@defs
        (c-blank)
@@ -92,7 +103,15 @@
          ((== KONT_IDWR_QWEN4_WIRE_U32_WORDS 25)
           "Qwen4 config wire vector must remain exactly 25 u32 words")
          ((== KONT_IDWR_PREPLAN_LAYER_WORDS (+ KONT_IDWR_PREPLAN_HDR_WORDS (+ KONT_IDWR_PREPLAN_MAX_SPINE KONT_IDWR_PREPLAN_MAX_COLD)))
-          "Pre-planned MoE layer metadata stride must equal 3 header + 4 spine + 6 cold u32 words")))))
+          "Pre-planned MoE layer metadata stride must equal 3 header + 4 spine + 6 cold u32 words")
+         ((== KONT_IDWR_PREPLAN_RANGE_CFG_WORDS 9)
+          "Pre-planned MoE range actuator cfg vector must remain exactly 9 u32 words")
+         ((== KONT_IDWR_EPISTEMIC_HANDLE_BYTES (* KONT_IDWR_EPISTEMIC_HANDLE_WORDS 8))
+          "EpistemicHandle must remain exactly 64 bytes (8 x u64 cache-line aligned)")
+         ((== KONT_IDWR_EXPERT_SKETCH_BITS (* KONT_IDWR_EXPERT_SKETCH_WORDS 64))
+          "Expert Affinity Sketch must remain exactly 256 bits (4 x u64)")
+         ((< KONT_IDWR_GDN_BASE_MIB KONT_IDWR_SLC_BUDGET_MIB)
+          "Shared read-only GDN base (15 MiB) must fit strictly inside Apple Silicon 24 MiB SLC")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

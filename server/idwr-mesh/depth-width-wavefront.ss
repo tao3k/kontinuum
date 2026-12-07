@@ -8,7 +8,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
+        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
 (export DepthWidthWavefrontController.
         make-depth-width-controller
@@ -33,53 +34,18 @@
       min-exit-layer:      p-min-exit
       exit-conf-threshold: p-conf-thresh))
 
+;; REQ-IDWR-105: 100% AOT Scheme Depth-Gated Early-Exit & Continuation Tail Escalation!
 (def (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
                   start-l end-l min-exit conf-milli thresh-milli init-act? in-parity
                   release-cold? out-act-f32)
-  (let* ((sw  (.@ ctrl spine-wavefront))
-         (h   (unbox (.@ sw handle-box)))
-         (_   (unless h (error "SpineLdaWavefront closed" (.@ sw model-id))))
-         (cfg (make-u32vector 13 0))
-         (f6  (make-f64vector 6 0.0))
-         (u14 (make-u64vector 14 0))
-         (act (or out-act-f32 (make-f32vector 1 0.0)))
-         (cap (if out-act-f32 (f32vector-length out-act-f32) 0)))
-    (u32vector-set! cfg 0  k-max)
-    (u32vector-set! cfg 1  k-min)
-    (u32vector-set! cfg 2  tau-milli)
-    (u32vector-set! cfg 3  max-cold)
-    (u32vector-set! cfg 4  align-mode)
-    (u32vector-set! cfg 5  start-l)
-    (u32vector-set! cfg 6  end-l)
-    (u32vector-set! cfg 7  min-exit)
-    (u32vector-set! cfg 8  conf-milli)
-    (u32vector-set! cfg 9  thresh-milli)
-    (u32vector-set! cfg 10 (if init-act? 1 0))
-    (u32vector-set! cfg 11 in-parity)
-    (u32vector-set! cfg 12 (if release-cold? 1 0))
-    (let ((ok (c-kont-idwr-depth-width-run h eids-u32 wts-f32 cfg act cap f6 u14)))
-      (unless (= ok 1)
-        (error "4D depth-width wavefront dispatch failed" (.@ sw model-id) start-l end-l))
-      `((wall-ms                . ,(f64vector-ref f6 0))
-        (gpu-ms                 . ,(f64vector-ref f6 1))
-        (wait-ms                . ,(f64vector-ref f6 2))
-        (l2-norm                . ,(f64vector-ref f6 3))
-        (tok-per-sec            . ,(f64vector-ref f6 4))
-        (load-amortization-x    . ,(f64vector-ref f6 5))
-        (layers-executed        . ,(u64vector-ref u14 0))
-        (layers-skipped         . ,(u64vector-ref u14 1))
-        (early-exited           . ,(= 1 (u64vector-ref u14 2)))
-        (peak-phys-mb           . ,(u64vector-ref u14 3))
-        (peak-mtl-mb            . ,(u64vector-ref u14 4))
-        (anon-weight-slab-bytes . ,(u64vector-ref u14 5))
-        (cpu-copy-bytes         . ,(u64vector-ref u14 6))
-        (superblock-cbs         . ,(u64vector-ref u14 7))
-        (cold-mmap-loads        . ,(u64vector-ref u14 8))
-        (spine-hit-loads        . ,(u64vector-ref u14 9))
-        (pruned-slots           . ,(u64vector-ref u14 10))
-        (final-layer-idx        . ,(u64vector-ref u14 11))
-        (final-parity           . ,(u64vector-ref u14 12))
-        (nan-inf                . ,(u64vector-ref u14 13))))))
+  (scheme-run-wavefront-range!
+    (.@ ctrl spine-wavefront) eids-u32 wts-f32
+    k-max: k-max k-min: k-min tau-milli: tau-milli max-cold: max-cold
+    align-mode: align-mode
+    start-layer: start-l end-layer: end-l min-exit-layer: min-exit
+    allow-exit?: (>= conf-milli thresh-milli)
+    init-act?: init-act? in-parity: in-parity
+    release-cold?: release-cold? out-act-f32: out-act-f32))
 
 (def (run-depth-gated-wavefront! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold
                                  align-mode openjev-conf-milli

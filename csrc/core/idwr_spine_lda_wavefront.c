@@ -483,282 +483,229 @@ int kont_slda_clear_pte(kont_idwr_spine_lda_wavefront_t *ew, uint32_t vpt_layer,
     return kont_emmu_gpu_vpt_stage_pte(ew->vpt, &cs, vpt_layer, eid, &z, ew->gpu_epoch) == 0;
 }
 
-static int32_t slda_exec_planned(kont_idwr_spine_lda_wavefront_t *ew,
-                                 uint32_t k_max,
-                                 uint32_t release_cold_after,
-                                 const uint32_t plan_sp[SLDA_MAX_LAYERS][SLDA_MAX_SPINE],
-                                 const uint32_t plan_nsp[SLDA_MAX_LAYERS],
-                                 const uint32_t plan_cd[SLDA_MAX_LAYERS][SLDA_MAX_COLD],
-                                 const uint32_t plan_ncd[SLDA_MAX_LAYERS],
-                                 const uint32_t plan_kd[SLDA_MAX_LAYERS],
-                                 const uint32_t *packed_ids,
-                                 const float *packed_wts,
-                                 uint64_t pruned_slots,
-                                 uint64_t spine_hit_loads,
-                                 uint64_t cold_mmap_loads,
-                                 float *out_act_f32,
-                                 uint32_t out_act_cap,
-                                 double out_f64_6[6],
-                                 uint64_t out_u64_14[14]) {
-    size_t layer_stride = (size_t)ew->wave_tokens * (size_t)k_max;
-    size_t act_elems = (size_t)ew->wave_tokens * (size_t)ew->hidden_dim;
-    for (uint32_t b = 0u; b < ew->wave_tokens; ++b) {
-        float *xr = ew->ptr_x + (size_t)b * (size_t)ew->hidden_dim;
-        float *yr = ew->ptr_y + (size_t)b * (size_t)ew->hidden_dim;
-        for (uint32_t d = 0u; d < ew->hidden_dim; ++d) {
-            xr[d] = 0.5f * sinf((float)(d + 1u) * 0.013f + (float)b * 0.002f);
-            yr[d] = 0.0f;
-        }
-    }
+/* =========================================================================
+ * REQ-IDWR-105: Razor-Thin Atomic Hardware Actuator Primitives
+ *   ZERO scheduling loops, ZERO planners, ZERO early-exit/CEGAR/Lyapunov/CBF
+ *   logic in C — 100% orchestrated from AOT-compiled Scheme!
+ * ========================================================================= */
 
-    double t_wall0 = slda_now_us();
-    double gpu_ms_sum = 0.0, wait_ms_sum = 0.0;
-    uint64_t peak_phys = 0ULL, peak_mtl = 0ULL, nan_inf = 0ULL, superblock_cbs = 0ULL;
-    uint32_t parity = 0u;
-
-    int32_t  inflight_layer = -1;
-    uint32_t inflight_bank  = 0u;
-    for (uint32_t L = 0u; L < ew->total_layers; ++L) {
-        if (plan_ncd[L] > 0u) {
-            slda_submit_bank(ew, 0u, L, plan_cd[L], plan_ncd[L], release_cold_after, 0u);
-            inflight_layer = (int32_t)L; inflight_bank = 0u;
-            break;
-        }
-    }
-
-    uint32_t L = 0u;
-    while (L < ew->total_layers) {
-        if (plan_ncd[L] == 0u) {
-            /* MODE A — SPINE-ONLY MULTI-LAYER 1-CB SUPERBLOCK FUSION (0 mmap, 0 munmap)! */
-            uint32_t kd = plan_kd[L], next_sid = 1u, S = 0u;
-            while (L + S < ew->total_layers && S < SLDA_SUPER_LAYERS &&
-                   plan_ncd[L + S] == 0u && plan_kd[L + S] == kd) {
-                uint32_t need = 0u;
-                for (uint32_t i = 0u; i < plan_nsp[L + S]; ++i) need += ew->spine[L + S][plan_sp[L + S][i]].n_strata;
-                if (next_sid + need > 1u + SLDA_SUPER_STRATA) break;
-                for (uint32_t i = 0u; i < plan_nsp[L + S]; ++i) {
-                    const slda_spine_exp_t *sp = &ew->spine[L + S][plan_sp[L + S][i]];
-                    if (!slda_bind_spine_exp(ew, S, sp, &next_sid)) return 0;
-                }
-                size_t copy_n = (size_t)ew->wave_tokens * (size_t)kd;
-                memcpy(ew->ptr_ids + (size_t)S * copy_n, packed_ids + (size_t)(L + S) * layer_stride, copy_n * sizeof(uint32_t));
-                memcpy(ew->ptr_wts + (size_t)S * copy_n, packed_wts + (size_t)(L + S) * layer_stride, copy_n * sizeof(float));
-                ++S;
-            }
-            kont_residency_cmd_t cp = slda_cmd(next_sid, 0u);
-            uint32_t ab = 0u;
-            if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
-            void *w_in  = (parity == 0u) ? ew->buf_x : ew->buf_y;
-            void *w_out = (parity == 0u) ? ew->buf_y : ew->buf_x;
-            ++ew->gpu_epoch;
-            double lgpu = 0.0;
-            if (kont_metal_vpt_moe_dispatch_multilayer_amx(
-                    ew->moe_ctx, ew->mtl_queue, 0u, S, ew->wave_tokens, kd,
-                    ew->hidden_dim, ew->ffn_dim, ew->act_kind,
-                    w_in, w_out, ew->buf_ids, ew->buf_wts, ew->buf_mid,
-                    ew->gpu_epoch, &lgpu) != 0) return 0;
-            gpu_ms_sum += lgpu; ++superblock_cbs; parity ^= (S & 1u);
-            uint64_t cp_mb = kont_idwr_process_phys_footprint_kb() / 1024ULL;
-            uint64_t cm_mb = kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL);
-            if (cp_mb > peak_phys) peak_phys = cp_mb;
-            if (cm_mb > peak_mtl)  peak_mtl  = cm_mb;
-            for (uint32_t s = 0u; s < S; ++s) {
-                for (uint32_t i = 0u; i < plan_nsp[L + s]; ++i) {
-                    ew->spine[L + s][plan_sp[L + s][i]].last_used_epoch = ew->gpu_epoch;
-                    if (!slda_clear_pte(ew, s, ew->spine[L + s][plan_sp[L + s][i]].eid)) return 0;
-                }
-            }
-            if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
-            for (uint32_t sid = 1u; sid < next_sid; ++sid) {
-                kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
-                if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
-            }
-            L += S;
-        } else {
-            /* MODE B — MIXED TIER-0 PERSISTENT SPINE + TIER-1 E-CORE ASYNC COLD STAGE */
-            if (inflight_layer != (int32_t)L) return 0;
-            uint32_t gb = inflight_bank, ib = gb ^ 1u;
-            double tw = slda_now_us();
-            if (!slda_wait_bank(ew, gb)) return 0;
-            wait_ms_sum += (slda_now_us() - tw) / 1000.0;
-            inflight_layer = -1;
-            for (uint32_t nl = L + 1u; nl < ew->total_layers; ++nl) {
-                if (plan_ncd[nl] > 0u) {
-                    slda_submit_bank(ew, ib, nl, plan_cd[nl], plan_ncd[nl], release_cold_after, 0u);
-                    inflight_layer = (int32_t)nl; inflight_bank = ib; break;
-                }
-            }
-            if (inflight_layer < 0) slda_submit_bank(ew, ib, 0u, NULL, 0u, release_cold_after, 1u);
-            uint32_t sp_sid = 1u;
-            for (uint32_t i = 0u; i < plan_nsp[L]; ++i) {
-                if (!slda_bind_spine_exp(ew, 0u, &ew->spine[L][plan_sp[L][i]], &sp_sid)) return 0;
-            }
-            slda_cold_bank_t *bk = &ew->banks[gb];
-            uint32_t sid_base = 13u + gb * SLDA_BANK_STRATA;
-            for (uint32_t i = 0u; i < bk->mapped_cnt; ++i) {
-                uint32_t sid = sid_base + i;
-                kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
-                if (kont_emmu_gpu_vpt_register_stratum(ew->vpt, &cr, sid, bk->host_strata[i].gpu_va,
-                                                       (uint64_t)bk->host_strata[i].map_len,
-                                                       bk->host_strata[i].map_ptr, bk->host_strata[i].mtl_buf,
-                                                       KONT_RESIDENCY_STRATUM_NATIVE, 0u) != 0) return 0;
-            }
-            for (uint32_t u = 0u; u < bk->n_cold; ++u) {
-                kont_residency_cmd_t cs = slda_cmd(sid_base + bk->mapped_cnt, bk->ptes[u].stratum_id);
-                if (kont_emmu_gpu_vpt_stage_pte(ew->vpt, &cs, 0u, bk->cold_eids[u], &bk->ptes[u], ew->gpu_epoch) != 0) return 0;
-            }
-            uint32_t kd = plan_kd[L];
-            size_t copy_n = (size_t)ew->wave_tokens * (size_t)kd;
-            memcpy(ew->ptr_ids, packed_ids + (size_t)L * layer_stride, copy_n * sizeof(uint32_t));
-            memcpy(ew->ptr_wts, packed_wts + (size_t)L * layer_stride, copy_n * sizeof(float));
-            kont_residency_cmd_t cp = slda_cmd(sid_base + bk->mapped_cnt, 0u);
-            uint32_t ab = 0u;
-            if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
-            void *w_in  = (parity == 0u) ? ew->buf_x : ew->buf_y;
-            void *w_out = (parity == 0u) ? ew->buf_y : ew->buf_x;
-            ++ew->gpu_epoch;
-            double lgpu = 0.0;
-            if (kont_metal_vpt_moe_dispatch_multilayer_amx(
-                    ew->moe_ctx, ew->mtl_queue, 0u, 1u, ew->wave_tokens, kd,
-                    ew->hidden_dim, ew->ffn_dim, ew->act_kind,
-                    w_in, w_out, ew->buf_ids, ew->buf_wts, ew->buf_mid,
-                    ew->gpu_epoch, &lgpu) != 0) return 0;
-            gpu_ms_sum += lgpu; parity ^= 1u;
-            uint64_t cp_mb = kont_idwr_process_phys_footprint_kb() / 1024ULL;
-            uint64_t cm_mb = kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL);
-            if (cp_mb > peak_phys) peak_phys = cp_mb;
-            if (cm_mb > peak_mtl)  peak_mtl  = cm_mb;
-            for (uint32_t i = 0u; i < plan_nsp[L]; ++i) {
-                ew->spine[L][plan_sp[L][i]].last_used_epoch = ew->gpu_epoch;
-                if (!slda_clear_pte(ew, 0u, ew->spine[L][plan_sp[L][i]].eid)) return 0;
-            }
-            for (uint32_t u = 0u; u < bk->n_cold; ++u) {
-                if (!slda_clear_pte(ew, 0u, bk->cold_eids[u])) return 0;
-            }
-            if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
-            for (uint32_t sid = 1u; sid < sp_sid; ++sid) {
-                kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
-                if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
-            }
-            for (uint32_t i = 0u; i < bk->mapped_cnt; ++i) {
-                uint32_t sid = sid_base + i;
-                kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
-                if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
-            }
-            if (inflight_layer < 0) (void)slda_wait_bank(ew, ib);
-            ++L;
-        }
-    }
-
-    ++ew->wave_epoch;
-    slda_submit_bank(ew, 0u, 0u, NULL, 0u, release_cold_after, 1u); (void)slda_wait_bank(ew, 0u);
-    slda_submit_bank(ew, 1u, 0u, NULL, 0u, release_cold_after, 1u); (void)slda_wait_bank(ew, 1u);
-
-    double wall_ms = (slda_now_us() - t_wall0) / 1000.0;
-    const float *fy = (parity == 0u) ? ew->ptr_x : ew->ptr_y;
-    double l2_sq = 0.0;
-    for (size_t i = 0u; i < act_elems; ++i) {
-        if (!isfinite(fy[i])) ++nan_inf; else l2_sq += (double)fy[i] * (double)fy[i];
-    }
-    if (out_act_f32 && out_act_cap > 0u) {
-        size_t ncopy = ((size_t)out_act_cap < act_elems) ? (size_t)out_act_cap : act_elems;
-        memcpy(out_act_f32, fy, ncopy * sizeof(float));
-    }
-    uint64_t naive_loads = (uint64_t)ew->total_layers * (uint64_t)ew->wave_tokens * (uint64_t)k_max;
-    uint64_t total_unique = spine_hit_loads + cold_mmap_loads;
-    out_f64_6[0] = wall_ms; out_f64_6[1] = gpu_ms_sum; out_f64_6[2] = wait_ms_sum;
-    out_f64_6[3] = sqrt(l2_sq);
-    out_f64_6[4] = (wall_ms > 0.0) ? ((double)ew->wave_tokens / (wall_ms / 1000.0)) : 0.0;
-    out_f64_6[5] = (total_unique > 0ULL) ? ((double)naive_loads / (double)total_unique) : 0.0;
-    out_u64_14[0]  = ew->total_layers;    out_u64_14[1]  = ew->wave_tokens;
-    out_u64_14[2]  = peak_phys;           out_u64_14[3]  = peak_mtl;
-    out_u64_14[4]  = 0ULL;                out_u64_14[5]  = 0ULL;
-    out_u64_14[6]  = naive_loads;         out_u64_14[7]  = total_unique;
-    out_u64_14[8]  = cold_mmap_loads;     out_u64_14[9]  = spine_hit_loads;
-    out_u64_14[10] = pruned_slots;        out_u64_14[11] = superblock_cbs;
-    out_u64_14[12] = nan_inf;             out_u64_14[13] = kont_idwr_process_phys_footprint_kb() / 1024ULL;
+int32_t kont_slda_hw_bank_submit(kont_idwr_spine_lda_wavefront_t *ew,
+                                 uint32_t bank, uint32_t layer_idx,
+                                 const uint32_t *cold_eids, uint32_t n_cold,
+                                 uint32_t drop_old, uint32_t unmap_only) {
+    if (!ew || bank > 1u || (!unmap_only && (layer_idx >= ew->total_layers || n_cold > SLDA_MAX_COLD))) return 0;
+    slda_submit_bank(ew, bank, layer_idx, cold_eids, n_cold, drop_old, unmap_only);
     return 1;
 }
 
-int32_t kont_idwr_spine_lda_run_preplanned(kont_idwr_spine_lda_wavefront_t *ew,
-                                           uint32_t k_max,
-                                           uint32_t release_cold_after,
-                                           const uint32_t *plan_meta_u32,
-                                           const uint32_t *packed_ids_u32,
-                                           const float *packed_wts_f32,
-                                           uint64_t pruned_slots,
-                                           float *out_act_f32,
-                                           uint32_t out_act_cap,
-                                           double out_f64_6[6],
-                                           uint64_t out_u64_14[14]) {
-    if (!ew || k_max == 0u || k_max > ew->max_top_k || !plan_meta_u32 ||
-        !packed_ids_u32 || !packed_wts_f32 || !out_f64_6 || !out_u64_14) return 0;
-    uint32_t plan_sp[SLDA_MAX_LAYERS][SLDA_MAX_SPINE], plan_nsp[SLDA_MAX_LAYERS];
-    uint32_t plan_cd[SLDA_MAX_LAYERS][SLDA_MAX_COLD],  plan_ncd[SLDA_MAX_LAYERS];
-    uint32_t plan_kd[SLDA_MAX_LAYERS];
-    uint64_t spine_hit_loads = 0ULL, cold_mmap_loads = 0ULL;
-    for (uint32_t L = 0u; L < ew->total_layers; ++L) {
+int32_t kont_slda_hw_bank_wait(kont_idwr_spine_lda_wavefront_t *ew, uint32_t bank) {
+    if (!ew || bank > 1u) return 0;
+    return slda_wait_bank(ew, bank) ? 1 : 0;
+}
+
+uint32_t kont_slda_hw_wave_epoch_bump(kont_idwr_spine_lda_wavefront_t *ew) {
+    if (!ew) return 0u;
+    ++ew->wave_epoch;
+    return ew->spine_cnt[0];
+}
+
+/* Atomic Metal shared activation buffer I/O:
+ *   op=0: init synthetic test wave into `ptr_x`, zero `ptr_y`
+ *   op=1: load `buf_f32[0..active_tokens*H)` into `ptr_x`, zero `ptr_y`
+ *   op=2: read active `(parity ? ptr_y : ptr_x)` -> `buf_f32` (optional) + `(l2_norm, nan_inf, H)` */
+int32_t kont_slda_hw_act_io(kont_idwr_spine_lda_wavefront_t *ew,
+                            uint32_t op, uint32_t active_tokens, uint32_t parity,
+                            float *buf_f32, uint32_t buf_cap,
+                            double out_f64_1[1], uint64_t out_u64_3[3]) {
+    if (!ew || !ew->ptr_x || !ew->ptr_y || active_tokens == 0u || active_tokens > ew->wave_tokens) return 0;
+    size_t act_elems = (size_t)active_tokens * (size_t)ew->hidden_dim;
+    if (op == 0u) {
+        for (uint32_t b = 0u; b < active_tokens; ++b) {
+            float *xr = ew->ptr_x + (size_t)b * (size_t)ew->hidden_dim;
+            float *yr = ew->ptr_y + (size_t)b * (size_t)ew->hidden_dim;
+            for (uint32_t d = 0u; d < ew->hidden_dim; ++d) {
+                xr[d] = 0.5f * sinf((float)(d + 1u) * 0.013f + (float)b * 0.002f);
+                yr[d] = 0.0f;
+            }
+        }
+        return 1;
+    }
+    if (op == 1u) {
+        if (!buf_f32 || (size_t)buf_cap < act_elems) return 0;
+        memcpy(ew->ptr_x, buf_f32, act_elems * sizeof(float));
+        memset(ew->ptr_y, 0, act_elems * sizeof(float));
+        return 1;
+    }
+    if (op == 2u) {
+        const float *fy = ((parity & 1u) == 0u) ? ew->ptr_x : ew->ptr_y;
+        double l2_sq = 0.0;
+        uint64_t nan_inf = 0ULL;
+        for (size_t i = 0u; i < act_elems; ++i) {
+            if (!isfinite(fy[i])) ++nan_inf; else l2_sq += (double)fy[i] * (double)fy[i];
+        }
+        if (buf_f32 && buf_cap > 0u) {
+            size_t ncopy = ((size_t)buf_cap < act_elems) ? (size_t)buf_cap : act_elems;
+            memcpy(buf_f32, fy, ncopy * sizeof(float));
+        }
+        if (out_f64_1) out_f64_1[0] = sqrt(l2_sq);
+        if (out_u64_3) {
+            out_u64_3[0] = nan_inf;
+            out_u64_3[1] = (uint64_t)ew->hidden_dim;
+            out_u64_3[2] = kont_idwr_process_phys_footprint_kb() / 1024ULL;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* Single-CommandBuffer Metal 3 AMX Spine-Only Superblock Dispatch (S layers, 0 mmap). */
+int32_t kont_slda_hw_dispatch_superblock(kont_idwr_spine_lda_wavefront_t *ew,
+                                         uint32_t start_layer, uint32_t n_layers_s,
+                                         uint32_t active_tokens, uint32_t k_disp,
+                                         uint32_t in_parity, uint32_t layer_stride,
+                                         const uint32_t *plan_meta_u32,
+                                         const uint32_t *packed_ids_u32,
+                                         const float *packed_wts_f32,
+                                         double out_f64_1[1], uint64_t out_u64_3[3]) {
+    if (!ew || n_layers_s == 0u || n_layers_s > SLDA_SUPER_LAYERS ||
+        start_layer + n_layers_s > ew->total_layers || active_tokens == 0u ||
+        active_tokens > ew->wave_tokens || k_disp == 0u || k_disp > ew->max_top_k ||
+        !plan_meta_u32 || !packed_ids_u32 || !packed_wts_f32 || !out_f64_1 || !out_u64_3) return 0;
+
+    uint32_t next_sid = 1u;
+    size_t copy_n = (size_t)active_tokens * (size_t)k_disp;
+    for (uint32_t s = 0u; s < n_layers_s; ++s) {
+        uint32_t L = start_layer + s;
         const uint32_t *m = plan_meta_u32 + (size_t)L * KONT_IDWR_PREPLAN_LAYER_WORDS;
-        uint32_t kd = m[0], nsp = m[1], ncd = m[2];
-        if (kd == 0u || kd > k_max || nsp > ew->spine_cnt[L] || nsp > SLDA_MAX_SPINE ||
-            ncd > SLDA_MAX_COLD || (nsp + ncd) == 0u) return 0;
-        plan_kd[L] = kd; plan_nsp[L] = nsp; plan_ncd[L] = ncd;
+        uint32_t nsp = m[1];
+        if (nsp > ew->spine_cnt[L] || nsp > SLDA_MAX_SPINE) return 0;
         for (uint32_t i = 0u; i < nsp; ++i) {
             uint32_t slot = m[KONT_IDWR_PREPLAN_HDR_WORDS + i];
             if (slot >= ew->spine_cnt[L] || !ew->spine[L][slot].active) return 0;
-            plan_sp[L][i] = slot;
+            if (!slda_bind_spine_exp(ew, s, &ew->spine[L][slot], &next_sid)) return 0;
         }
-        for (uint32_t i = 0u; i < ncd; ++i) {
-            uint32_t eid = m[KONT_IDWR_PREPLAN_HDR_WORDS + KONT_IDWR_PREPLAN_MAX_SPINE + i];
-            if (eid >= ew->n_experts) return 0;
-            plan_cd[L][i] = eid;
-        }
-        spine_hit_loads += (uint64_t)nsp;
-        cold_mmap_loads += (uint64_t)ncd;
+        memcpy(ew->ptr_ids + (size_t)s * copy_n, packed_ids_u32 + (size_t)L * (size_t)layer_stride, copy_n * sizeof(uint32_t));
+        memcpy(ew->ptr_wts + (size_t)s * copy_n, packed_wts_f32 + (size_t)L * (size_t)layer_stride, copy_n * sizeof(float));
     }
-    return slda_exec_planned(ew, k_max, release_cold_after, plan_sp, plan_nsp, plan_cd, plan_ncd,
-                             plan_kd, packed_ids_u32, packed_wts_f32, pruned_slots, spine_hit_loads,
-                             cold_mmap_loads, out_act_f32, out_act_cap, out_f64_6, out_u64_14);
+
+    kont_residency_cmd_t cp = slda_cmd(next_sid, 0u);
+    uint32_t ab = 0u;
+    if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
+    void *w_in  = ((in_parity & 1u) == 0u) ? ew->buf_x : ew->buf_y;
+    void *w_out = ((in_parity & 1u) == 0u) ? ew->buf_y : ew->buf_x;
+    ++ew->gpu_epoch;
+    double lgpu = 0.0;
+    if (kont_metal_vpt_moe_dispatch_multilayer_amx(
+            ew->moe_ctx, ew->mtl_queue, 0u, n_layers_s, active_tokens, k_disp,
+            ew->hidden_dim, ew->ffn_dim, ew->act_kind,
+            w_in, w_out, ew->buf_ids, ew->buf_wts, ew->buf_mid,
+            ew->gpu_epoch, &lgpu) != 0) return 0;
+
+    uint64_t cp_mb = kont_idwr_process_phys_footprint_kb() / 1024ULL;
+    uint64_t cm_mb = kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL);
+    for (uint32_t s = 0u; s < n_layers_s; ++s) {
+        uint32_t L = start_layer + s;
+        const uint32_t *m = plan_meta_u32 + (size_t)L * KONT_IDWR_PREPLAN_LAYER_WORDS;
+        for (uint32_t i = 0u; i < m[1]; ++i) {
+            uint32_t slot = m[KONT_IDWR_PREPLAN_HDR_WORDS + i];
+            ew->spine[L][slot].last_used_epoch = ew->gpu_epoch;
+            if (!slda_clear_pte(ew, s, ew->spine[L][slot].eid)) return 0;
+        }
+    }
+    if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
+    for (uint32_t sid = 1u; sid < next_sid; ++sid) {
+        kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
+        if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
+    }
+
+    out_f64_1[0] = lgpu;
+    out_u64_3[0] = (uint64_t)((in_parity ^ n_layers_s) & 1u);
+    out_u64_3[1] = cp_mb;
+    out_u64_3[2] = cm_mb;
+    return 1;
 }
 
-int32_t kont_idwr_spine_lda_run(kont_idwr_spine_lda_wavefront_t *ew,
-                                const uint32_t *eids_l_b_k,
-                                const float *wts_l_b_k,
-                                uint32_t k_max,
-                                uint32_t k_min,
-                                uint32_t tau_milli,
-                                uint32_t max_cold_per_layer,
-                                uint32_t align_mode,
-                                uint32_t release_cold_after,
-                                float *out_act_f32,
-                                uint32_t out_act_cap,
-                                double out_f64_6[6],
-                                uint64_t out_u64_14[14]) {
-    if (!ew || !eids_l_b_k || !wts_l_b_k || k_max == 0u || k_max > ew->max_top_k ||
-        k_min == 0u || k_min > k_max || tau_milli < 500u || tau_milli > 1000u ||
-        max_cold_per_layer > SLDA_MAX_COLD || align_mode > SLDA_ALIGN_L2_LDA ||
-        !out_f64_6 || !out_u64_14) return 0;
-    uint32_t plan_sp[SLDA_MAX_LAYERS][SLDA_MAX_SPINE], plan_nsp[SLDA_MAX_LAYERS];
-    uint32_t plan_cd[SLDA_MAX_LAYERS][SLDA_MAX_COLD],  plan_ncd[SLDA_MAX_LAYERS];
-    uint32_t plan_kd[SLDA_MAX_LAYERS];
-    size_t layer_stride = (size_t)ew->wave_tokens * (size_t)k_max;
-    uint32_t *packed_ids = (uint32_t *)malloc((size_t)ew->total_layers * layer_stride * sizeof(uint32_t));
-    float    *packed_wts = (float *)malloc((size_t)ew->total_layers * layer_stride * sizeof(float));
-    if (!packed_ids || !packed_wts) { free(packed_ids); free(packed_wts); return 0; }
-    uint64_t pruned_slots = 0ULL, spine_hit_loads = 0ULL, cold_mmap_loads = 0ULL;
-    for (uint32_t L = 0u; L < ew->total_layers; ++L) {
-        if (!slda_plan_layer(ew, L, k_max, k_min, tau_milli, max_cold_per_layer, align_mode,
-                             eids_l_b_k + (size_t)L * layer_stride, wts_l_b_k + (size_t)L * layer_stride,
-                             packed_ids + (size_t)L * layer_stride, packed_wts + (size_t)L * layer_stride,
-                             &plan_kd[L], plan_sp[L], &plan_nsp[L], plan_cd[L], &plan_ncd[L], &pruned_slots)) {
-            free(packed_ids); free(packed_wts); return 0;
-        }
-        spine_hit_loads += (uint64_t)plan_nsp[L];
-        cold_mmap_loads += (uint64_t)plan_ncd[L];
+/* Single-CommandBuffer Metal 3 AMX Mixed Layer Dispatch (Spine + Ready E-Core Cold Bank). */
+int32_t kont_slda_hw_dispatch_mixed_layer(kont_idwr_spine_lda_wavefront_t *ew,
+                                          uint32_t layer_idx, uint32_t bank_gb,
+                                          uint32_t active_tokens, uint32_t k_disp,
+                                          uint32_t in_parity, uint32_t layer_stride,
+                                          const uint32_t *plan_meta_u32,
+                                          const uint32_t *packed_ids_u32,
+                                          const float *packed_wts_f32,
+                                          double out_f64_1[1], uint64_t out_u64_3[3]) {
+    if (!ew || layer_idx >= ew->total_layers || bank_gb > 1u ||
+        active_tokens == 0u || active_tokens > ew->wave_tokens ||
+        k_disp == 0u || k_disp > ew->max_top_k || !plan_meta_u32 ||
+        !packed_ids_u32 || !packed_wts_f32 || !out_f64_1 || !out_u64_3) return 0;
+
+    const uint32_t *m = plan_meta_u32 + (size_t)layer_idx * KONT_IDWR_PREPLAN_LAYER_WORDS;
+    uint32_t nsp = m[1];
+    if (nsp > ew->spine_cnt[layer_idx] || nsp > SLDA_MAX_SPINE) return 0;
+
+    uint32_t sp_sid = 1u;
+    for (uint32_t i = 0u; i < nsp; ++i) {
+        uint32_t slot = m[KONT_IDWR_PREPLAN_HDR_WORDS + i];
+        if (slot >= ew->spine_cnt[layer_idx] || !ew->spine[layer_idx][slot].active) return 0;
+        if (!slda_bind_spine_exp(ew, 0u, &ew->spine[layer_idx][slot], &sp_sid)) return 0;
     }
-    int32_t ok = slda_exec_planned(ew, k_max, release_cold_after, plan_sp, plan_nsp, plan_cd, plan_ncd,
-                                   plan_kd, packed_ids, packed_wts, pruned_slots, spine_hit_loads,
-                                   cold_mmap_loads, out_act_f32, out_act_cap, out_f64_6, out_u64_14);
-    free(packed_ids); free(packed_wts);
-    return ok;
+
+    slda_cold_bank_t *bk = &ew->banks[bank_gb];
+    uint32_t sid_base = 13u + bank_gb * SLDA_BANK_STRATA;
+    for (uint32_t i = 0u; i < bk->mapped_cnt; ++i) {
+        uint32_t sid = sid_base + i;
+        kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
+        if (kont_emmu_gpu_vpt_register_stratum(ew->vpt, &cr, sid, bk->host_strata[i].gpu_va,
+                                               (uint64_t)bk->host_strata[i].map_len,
+                                               bk->host_strata[i].map_ptr, bk->host_strata[i].mtl_buf,
+                                               KONT_RESIDENCY_STRATUM_NATIVE, 0u) != 0) return 0;
+    }
+    for (uint32_t u = 0u; u < bk->n_cold; ++u) {
+        kont_residency_cmd_t cs = slda_cmd(sid_base + bk->mapped_cnt, bk->ptes[u].stratum_id);
+        if (kont_emmu_gpu_vpt_stage_pte(ew->vpt, &cs, 0u, bk->cold_eids[u], &bk->ptes[u], ew->gpu_epoch) != 0) return 0;
+    }
+
+    size_t copy_n = (size_t)active_tokens * (size_t)k_disp;
+    memcpy(ew->ptr_ids, packed_ids_u32 + (size_t)layer_idx * (size_t)layer_stride, copy_n * sizeof(uint32_t));
+    memcpy(ew->ptr_wts, packed_wts_f32 + (size_t)layer_idx * (size_t)layer_stride, copy_n * sizeof(float));
+
+    kont_residency_cmd_t cp = slda_cmd(sid_base + bk->mapped_cnt, 0u);
+    uint32_t ab = 0u;
+    if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
+    void *w_in  = ((in_parity & 1u) == 0u) ? ew->buf_x : ew->buf_y;
+    void *w_out = ((in_parity & 1u) == 0u) ? ew->buf_y : ew->buf_x;
+    ++ew->gpu_epoch;
+    double lgpu = 0.0;
+    if (kont_metal_vpt_moe_dispatch_multilayer_amx(
+            ew->moe_ctx, ew->mtl_queue, 0u, 1u, active_tokens, k_disp,
+            ew->hidden_dim, ew->ffn_dim, ew->act_kind,
+            w_in, w_out, ew->buf_ids, ew->buf_wts, ew->buf_mid,
+            ew->gpu_epoch, &lgpu) != 0) return 0;
+
+    uint64_t cp_mb = kont_idwr_process_phys_footprint_kb() / 1024ULL;
+    uint64_t cm_mb = kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL);
+    for (uint32_t i = 0u; i < nsp; ++i) {
+        uint32_t slot = m[KONT_IDWR_PREPLAN_HDR_WORDS + i];
+        ew->spine[layer_idx][slot].last_used_epoch = ew->gpu_epoch;
+        if (!slda_clear_pte(ew, 0u, ew->spine[layer_idx][slot].eid)) return 0;
+    }
+    for (uint32_t u = 0u; u < bk->n_cold; ++u) {
+        if (!slda_clear_pte(ew, 0u, bk->cold_eids[u])) return 0;
+    }
+    if (kont_emmu_gpu_vpt_publish_bank(ew->vpt, &cp, ew->gpu_epoch, &ab) != 0) return 0;
+    for (uint32_t sid = 1u; sid < sp_sid; ++sid) {
+        kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
+        if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
+    }
+    for (uint32_t i = 0u; i < bk->mapped_cnt; ++i) {
+        uint32_t sid = sid_base + i;
+        kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
+        if (kont_emmu_gpu_vpt_retire_stratum(ew->vpt, &cr, sid, ew->gpu_epoch) != 0) return 0;
+    }
+
+    out_f64_1[0] = lgpu;
+    out_u64_3[0] = (uint64_t)((in_parity ^ 1u) & 1u);
+    out_u64_3[1] = cp_mb;
+    out_u64_3[2] = cm_mb;
+    return 1;
 }

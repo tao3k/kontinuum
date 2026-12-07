@@ -102,23 +102,40 @@ int32_t kont_qwen4_config_from_wire(const uint32_t u32_25[KONT_IDWR_QWEN4_WIRE_U
                                     uint32_t layer_is_qsa_len,
                                     kont_qwen4_config_t *out);
 
-/* REQ-IDWR-103: Pure-actuator pre-planned MoE Wavefront executor driven by AOT Scheme
- * (`scheme-expert-planner.ss`). Bypasses C `slda_plan_layer` 100%:
- *   `plan_meta_u32` has `total_layers * KONT_IDWR_PREPLAN_LAYER_WORDS` (13) words:
- *     [0]=k_disp, [1]=n_spine, [2]=n_cold, [3..6]=spine_slots[4], [7..12]=cold_eids[6].
- *   `packed_ids_u32` and `packed_wts_f32` have `total_layers * wave_tokens * k_max` entries,
- *   with each layer L packed at contiguous stride `k_disp` starting at `L * wave_tokens * k_max`. */
-int32_t kont_idwr_spine_lda_run_preplanned(kont_idwr_spine_lda_wavefront_t *ew,
-                                           uint32_t k_max,
-                                           uint32_t release_cold_after,
-                                           const uint32_t *plan_meta_u32,
-                                           const uint32_t *packed_ids_u32,
-                                           const float *packed_wts_f32,
-                                           uint64_t pruned_slots,
-                                           float *out_act_f32,
-                                           uint32_t out_act_cap,
-                                           double out_f64_6[6],
-                                           uint64_t out_u64_14[14]);
+/* REQ-IDWR-105: Razor-Thin Atomic Hardware Actuator Primitives for AOT Scheme Wavefront Runtime.
+ * ALL planning, superblock grouping, async prefetch lookahead, 4D early-exit, continuation
+ * resume, 6D CEGAR micro-slice gather/scatter, Lyapunov fixed-point probing, and CBF policy
+ * run 100% in AOT-compiled Scheme (`scheme-wavefront-runtime.ss`, `cegar-microslice-cbf.ss`,
+ * `plas-epistemic-wavefront.ss`). C provides ONLY single-CommandBuffer Metal 3 AMX dispatch,
+ * E-core async mmap bank submission/wait, and activation buffer DMA/memcpy I/O! */
+int32_t kont_slda_hw_bank_submit(kont_idwr_spine_lda_wavefront_t *ew,
+                                 uint32_t bank, uint32_t layer_idx,
+                                 const uint32_t *cold_eids, uint32_t n_cold,
+                                 uint32_t drop_old, uint32_t unmap_only);
+int32_t kont_slda_hw_bank_wait(kont_idwr_spine_lda_wavefront_t *ew, uint32_t bank);
+uint32_t kont_slda_hw_spine_strata(const kont_idwr_spine_lda_wavefront_t *ew,
+                                   uint32_t layer_idx, uint32_t slot_idx);
+int32_t kont_slda_hw_act_io(kont_idwr_spine_lda_wavefront_t *ew,
+                            uint32_t op, uint32_t active_tokens, uint32_t parity,
+                            float *buf_f32, uint32_t buf_cap,
+                            double out_f64_1[1], uint64_t out_u64_3[3]);
+uint32_t kont_slda_hw_wave_epoch_bump(kont_idwr_spine_lda_wavefront_t *ew);
+int32_t kont_slda_hw_dispatch_superblock(kont_idwr_spine_lda_wavefront_t *ew,
+                                         uint32_t start_layer, uint32_t n_layers_s,
+                                         uint32_t active_tokens, uint32_t k_disp,
+                                         uint32_t in_parity, uint32_t layer_stride,
+                                         const uint32_t *plan_meta_u32,
+                                         const uint32_t *packed_ids_u32,
+                                         const float *packed_wts_f32,
+                                         double out_f64_1[1], uint64_t out_u64_3[3]);
+int32_t kont_slda_hw_dispatch_mixed_layer(kont_idwr_spine_lda_wavefront_t *ew,
+                                          uint32_t layer_idx, uint32_t bank_gb,
+                                          uint32_t active_tokens, uint32_t k_disp,
+                                          uint32_t in_parity, uint32_t layer_stride,
+                                          const uint32_t *plan_meta_u32,
+                                          const uint32_t *packed_ids_u32,
+                                          const float *packed_wts_f32,
+                                          double out_f64_1[1], uint64_t out_u64_3[3]);
 
 #ifdef __cplusplus
 }

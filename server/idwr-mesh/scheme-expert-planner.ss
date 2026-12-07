@@ -25,6 +25,7 @@
         +preplan-hdr-words+
         +preplan-layer-words+
         scheme-plan-moe-wavefront-layer!
+        scheme-plan-moe-wavefront-range!
         scheme-plan-moe-wavefront-all!
         make-scheme-spine-ring
         scheme-spine-ring-layer-eids
@@ -205,47 +206,49 @@
             (tlp (fx+ t 1))))
         (values n-cold k-disp io-pruned max-alpha)))))
 
-;; Bit-exact multi-layer AOT Scheme MoE Wavefront Planner feeding
-;; `kont_idwr_spine_lda_run_preplanned(...)` directly (100% bypassing C `slda_plan_layer`).
-;; Returns `(values plan-meta-u32 packed-ids-u32 packed-wts-f32 pruned-slots
-;;                  spine-hits cold-loads max-alpha plan-us)`.
-(def (scheme-plan-moe-wavefront-all! (total-layers : :fixnum)
-                                     (wave-tokens : :fixnum)
-                                     (spine-eids-per-layer : :vector)
-                                     (eids-in : :u32vector)
-                                     (wts-in : :f32vector)
-                                     (policy : :t := +default-expert-planner-policy+))
+;; Bit-exact multi-layer range/subwave AOT Scheme MoE Wavefront Planner.
+;; Plans `[start-layer .. end-layer)` for `active-tokens <= wave-tokens` (100% Scheme!).
+;; Returns `(values plan-meta packed-ids packed-wts pruned-slots spine-hits cold-loads
+;;                  raw-cold-demand max-alpha plan-us)`.
+(def (scheme-plan-moe-wavefront-range! (start-layer : :fixnum)
+                                       (end-layer : :fixnum)
+                                       (total-layers : :fixnum)
+                                       (active-tokens : :fixnum)
+                                       (spine-eids-per-layer : :vector)
+                                       (eids-in : :u32vector)
+                                       (wts-in : :f32vector)
+                                       (policy : :t := +default-expert-planner-policy+))
   (let* ((t0           (time->seconds (current-time)))
          (k-max        (.ref policy 'k_max))
          (k-min        (.ref policy 'k_min))
          (tau          (fl/ (exact->inexact (.ref policy 'tau_milli)) 1000.0))
          (cap-cold     (min +preplan-max-cold+ (.ref policy 'max_cold_per_layer)))
          (align-mode   (.ref policy 'align_mode))
-         (layer-stride (fx* wave-tokens k-max))
+         (layer-stride (fx* active-tokens k-max))
          (plan-meta    (make-u32vector (fx* total-layers +preplan-layer-words+) 0))
          (packed-ids   (make-u32vector (fx* total-layers layer-stride) 0))
          (packed-wts   (make-f32vector (fx* total-layers layer-stride) 0.0))
-         ;; Reusable scratch buffers across layers (zero inner-loop heap churn!)
          (cand-eids    (make-u32vector 256 0))
          (cand-mass    (make-f32vector 256 0.0))
          (cold-row     (make-u32vector +preplan-max-cold+ 0))
          (tok-eids     (make-u32vector layer-stride 0))
          (tok-nwts     (make-f32vector layer-stride 0.0))
-         (tok-full-sq  (make-f32vector wave-tokens 0.0))
-         (tok-ke       (make-u32vector wave-tokens 0))
+         (tok-full-sq  (make-f32vector active-tokens 0.0))
+         (tok-ke       (make-u32vector active-tokens 0))
          (pruned-total 0)
          (spine-total  0)
          (cold-total   0)
+         (raw-cold-tot 0)
          (max-alpha    1.0))
-    (let llp ((L 0))
-      (when (fx< L total-layers)
+    (let llp ((L start-layer))
+      (when (fx< L end-layer)
         (let* ((lbase    (fx* L layer-stride))
                (sp-vec   (vector-ref spine-eids-per-layer L))
                (n-spine  (if sp-vec (min +preplan-max-spine+ (u32vector-length sp-vec)) 0))
                (n-cand   0))
           ;; Pass 1: Aggregate normalized non-spine router mass up to per-token mass cut.
           (let blp ((b 0))
-            (when (fx< b wave-tokens)
+            (when (fx< b active-tokens)
               (let ((base (fx+ lbase (fx* b k-max)))
                     (totw 0.0))
                 (let slp ((k 0))
@@ -275,7 +278,8 @@
                         (unless (and (fx>= (fx+ k 1) k-min) (fl>= cum tau))
                           (klp (fx+ k 1))))))))
               (blp (fx+ b 1))))
-          ;; Pass 2: Selection sort top <= cap-cold cold candidates (matches C `>` strictly).
+          (set! raw-cold-tot (+ raw-cold-tot n-cand))
+          ;; Pass 2: Selection sort top <= cap-cold cold candidates.
           (let ((n-cold (min cap-cold n-cand)))
             (let plp ((pick 0))
               (when (fx< pick n-cold)
@@ -301,7 +305,7 @@
             (let ((spine-mask 0)
                   (k-disp     1))
               (let blp ((b 0))
-                (when (fx< b wave-tokens)
+                (when (fx< b active-tokens)
                   (let ((base   (fx+ lbase (fx* b k-max)))
                         (tbase  (fx* b k-max))
                         (totw   0.0)
@@ -351,14 +355,14 @@
                           (f32vector-set! tok-nwts tbase 1.0)
                           (set! ke 1))
                          (else
-                          (error "scheme-plan-moe-wavefront-all!: zero surviving experts" L b))))
+                          (error "scheme-plan-moe-wavefront-range!: zero surviving experts" L b))))
                       (u32vector-set! tok-ke b ke)
                       (when (fx> ke k-disp) (set! k-disp ke))
                       (set! pruned-total (+ pruned-total (fx- k-max ke)))))
                   (blp (fx+ b 1))))
               ;; Pack surviving experts at contiguous layer stride `k-disp` with L2-LDA scaling.
               (let blp ((b 0))
-                (when (fx< b wave-tokens)
+                (when (fx< b active-tokens)
                   (let ((tbase (fx* b k-max))
                         (pbase (fx+ lbase (fx* b k-disp)))
                         (ke    (u32vector-ref tok-ke b))
@@ -415,7 +419,20 @@
                 (set! cold-total  (+ cold-total n-cold))))))
         (llp (fx+ L 1))))
     (let ((plan-us (* 1e6 (- (time->seconds (current-time)) t0))))
-      (values plan-meta packed-ids packed-wts pruned-total spine-total cold-total max-alpha plan-us))))
+      (values plan-meta packed-ids packed-wts pruned-total spine-total cold-total raw-cold-tot max-alpha plan-us))))
+
+;; Full-depth convenience wrapper preserving 8-value return contract.
+(def (scheme-plan-moe-wavefront-all! (total-layers : :fixnum)
+                                     (wave-tokens : :fixnum)
+                                     (spine-eids-per-layer : :vector)
+                                     (eids-in : :u32vector)
+                                     (wts-in : :f32vector)
+                                     (policy : :t := +default-expert-planner-policy+))
+  (let-values (((meta pids pwts pruned sp cd _raw max-alpha plan-us)
+                (scheme-plan-moe-wavefront-range!
+                  0 total-layers total-layers wave-tokens spine-eids-per-layer
+                  eids-in wts-in policy)))
+    (values meta pids pwts pruned sp cd max-alpha plan-us)))
 
 ;; ============================================================================
 ;; Spine Hysteresis & LFU Ring Governor (Pure Scheme Control Plane)

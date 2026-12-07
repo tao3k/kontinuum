@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
  * AUTO-GENERATED via S-expr C-AST (`dev/codegen/idwr-scheme-abi-gen.ss`) — DO NOT HAND-EDIT.
- * Single-source REQ-IDWR-102..103 Zero-String Pure-Numeric Scheme<->C ABI & `_Static_assert` proofs.
+ * Single-source REQ-IDWR-102..105 Zero-String Pure-Numeric Scheme<->C ABI & `_Static_assert` proofs.
  */
 
 #ifndef KONT_IDWR_SCHEME_ABI_GEN_H
@@ -38,7 +38,16 @@
 #define KONT_IDWR_PREPLAN_MAX_COLD 6u /* Max Tier-1 cold expert IDs per layer in pre-plan */
 #define KONT_IDWR_PREPLAN_HDR_WORDS 3u /* Header u32 words per layer: (k_disp, n_spine, n_cold) */
 #define KONT_IDWR_PREPLAN_LAYER_WORDS 13u /* Total u32 words per layer: 3 hdr + 4 spine slots + 6 cold eids */
-#define KONT_IDWR_PREPLAN_ABI_VERSION 1u /* REQ-IDWR-103 Scheme-planned MoE wavefront ABI version */
+#define KONT_IDWR_PREPLAN_RANGE_CFG_WORDS 9u /* u32 cfg words: (active_tok, k_max, start_l, end_l, min_exit, allow_exit, init_act, in_par, rel_cold) */
+#define KONT_IDWR_PREPLAN_ABI_VERSION 1u /* REQ-IDWR-103..105 Scheme-planned MoE wavefront ABI version */
+#define KONT_IDWR_EPISTEMIC_HANDLE_WORDS 8u /* Unboxed u64 words in 64-byte Actor EpistemicHandle capability descriptor */
+#define KONT_IDWR_EPISTEMIC_HANDLE_BYTES 64u /* Exact byte size of cache-line-aligned Actor EpistemicHandle */
+#define KONT_IDWR_EXPERT_SKETCH_WORDS 4u /* u64 words in 256-bit per-Actor Expert Affinity Sketch (32 bytes) */
+#define KONT_IDWR_EXPERT_SKETCH_BITS 256u /* Total expert bits tracked in inline Actor Expert Affinity Sketch */
+#define KONT_IDWR_GDN_BASE_MIB 15u /* Shared read-only 30-layer Q8_0 GDN base footprint (MiB, commit=0) */
+#define KONT_IDWR_SLC_BUDGET_MIB 24u /* Apple Silicon M2 Pro on-chip SLC capacity budget (MiB) */
+#define KONT_IDWR_GDN_WY_MAX_RANK 16u /* Max low-rank Chunked-WY delta-log depth before atomic trunk commit */
+#define KONT_IDWR_PLAS_ABI_VERSION 1u /* REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -48,6 +57,10 @@ _Static_assert((KONT_IDWR_ZCH_PAIR_U64_WORDS == 10u), "Zero-copy embd+head pair 
 _Static_assert((KONT_IDWR_SB_META_U64_WORDS == 10u), "Spectral basis pair wire must remain exactly 10 u64 words");
 _Static_assert((KONT_IDWR_QWEN4_WIRE_U32_WORDS == 25u), "Qwen4 config wire vector must remain exactly 25 u32 words");
 _Static_assert((KONT_IDWR_PREPLAN_LAYER_WORDS == KONT_IDWR_PREPLAN_HDR_WORDS + (KONT_IDWR_PREPLAN_MAX_SPINE + KONT_IDWR_PREPLAN_MAX_COLD)), "Pre-planned MoE layer metadata stride must equal 3 header + 4 spine + 6 cold u32 words");
+_Static_assert((KONT_IDWR_PREPLAN_RANGE_CFG_WORDS == 9u), "Pre-planned MoE range actuator cfg vector must remain exactly 9 u32 words");
+_Static_assert((KONT_IDWR_EPISTEMIC_HANDLE_BYTES == KONT_IDWR_EPISTEMIC_HANDLE_WORDS * 8u), "EpistemicHandle must remain exactly 64 bytes (8 x u64 cache-line aligned)");
+_Static_assert((KONT_IDWR_EXPERT_SKETCH_BITS == KONT_IDWR_EXPERT_SKETCH_WORDS * 64u), "Expert Affinity Sketch must remain exactly 256 bits (4 x u64)");
+_Static_assert((KONT_IDWR_GDN_BASE_MIB<KONT_IDWR_SLC_BUDGET_MIB), "Shared read-only GDN base (15 MiB) must fit strictly inside Apple Silicon 24 MiB SLC");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */

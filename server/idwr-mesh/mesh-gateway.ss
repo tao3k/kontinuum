@@ -250,9 +250,17 @@
                       (drr    (run-zerocopy-dense-router-all! (.@ slot dense-router) wemb wave k-max hout))
                       (eids   (%alist-ref drr 'eids-u32))
                       (wts    (%alist-ref drr 'wts-f32))
-                      (_      (unless (unbox (.@ slot pinned-box))
+                      (_      (if (not (unbox (.@ slot pinned-box)))
                                 (let ((top2 (%extract-top2-per-layer eids layers wave k-max (%alist-ref drr 'n-experts))))
-                                  (bundle-pin-initial-spine! slot top2))))
+                                  (bundle-pin-initial-spine! slot top2))
+                                ;; REQ-IDWR-105: live Scheme-owned dynamic Spine LFU + Hysteresis observation on Layer 0!
+                                (let* ((l0-cnt (fx* wave k-max))
+                                       (l0-obs (make-u32vector l0-cnt 0)))
+                                  (let lp ((i 0))
+                                    (when (fx< i l0-cnt)
+                                      (u32vector-set! l0-obs i (u32vector-ref eids i))
+                                      (lp (fx+ i 1))))
+                                  (bundle-observe-and-migrate-spine! slot 0 l0-obs (u32vector-ref eids 0) #f))))
                       ;; 4. Native EMMU Cache Turn Publish (or Bounded-K_max Paged Multi-Turn Bank) + ENDOGENOUS SELF-GATE
                       (pb-res (if p-paged?
                                 (paged-multiturn-step! (.@ gw paged-bank) (.@ gw emmu-cache)
