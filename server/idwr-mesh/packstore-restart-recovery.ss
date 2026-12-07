@@ -22,13 +22,15 @@
 (export MeshPackstoreRestartRecovery.
         packstore-checkpoint-paged-bank!
         packstore-rehydrate-paged-bank!
+        packstore-auto-rehydrate-startup!
         packstore-restart-try-http-route!
         packstore-restart-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/packstore-integrity-guard)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-restart-recovery missing key" k))))
@@ -176,18 +178,21 @@
            (live (%alist-ref ps 'live-entries))
            (retr (%alist-ref ps 'retracted-entries))
            (doc  (list->hash-table
-                   `(("format"                . "kontinuum-packstore-manifest-v1")
-                     ("cache_engine"          . "emmu-cache")
+                   `(("format"                 . "kontinuum-packstore-manifest-v1")
+                     ("cache_engine"           . "emmu-cache")
                      ("emmu_cache_native_only" . 1)
-                     ("pack_path"             . ,(.@ ec pack-path))
-                     ("pack_generation"       . ,gen)
-                     ("live_entries"          . ,live)
-                     ("retracted_entries"     . ,retr)
-                     ("sessions"              . ,(reverse slist)))))
+                     ("pack_path"              . ,(.@ ec pack-path))
+                     ("pack_generation"        . ,gen)
+                     ("live_entries"           . ,live)
+                     ("retracted_entries"      . ,retr)
+                     ("sessions"               . ,(reverse slist)))))
+           (seal (packstore-manifest-seal-digest doc))
+           (_    (hash-put! doc "manifest_sha256_hex" seal))
            (nbytes (%write-atomic-json! mpath doc)))
       `((ok                    . #t)
         (status                . 200)
         (manifest-path         . ,mpath)
+        (manifest-sha256-hex   . ,seal)
         (manifest-bytes        . ,nbytes)
         (checkpointed-sessions . ,(length slist))
         (checkpointed-clusters . ,tot-cl)
@@ -197,97 +202,126 @@
         (retracted-entries     . ,retr)))))
 
 ;; Rehydrate paged session banks & symbolic EMMU arena entries on fresh Gateway #2
-;; strictly from `<manifest-path>` + reopened `.kpack` (`active_ram == 0`, `0` disk GGUF reads!).
+;; strictly from cryptographically verified `<manifest-path>` + reopened `.kpack`
+;; (`active_ram == 0`, `0` disk GGUF reads!). Fail-closed BEFORE any state mutation.
 (def (packstore-rehydrate-paged-bank! gw manifest-path: (p-mpath #f))
   (let* ((pb    (.@ gw paged-bank))
          (ec    (.@ gw emmu-cache))
          (mpath (or p-mpath (%default-manifest-path gw))))
     (if (not (file-exists? mpath))
-      `((ok . #f) (status . 404) (error . "manifest_not_found") (manifest-path . ,mpath))
-      (let* ((doc      (http-json-parse (%read-file-string mpath)))
-             (sessions (%ht-list doc "sessions"))
-             (reh-s    0)
-             (reh-c    0)
-             (hot-ram  0))
-        (for-each
-          (lambda (s-ht)
-            (let* ((p-sid   (%ht-str s-ht "session_id" "default-8d-session"))
-                   (p-dom   (%ht-int s-ht "owner_domain" 1001))
-                   (p-mdl   (%ht-str s-ht "model_id" "gemma-4-26b-a4b"))
-                   (p-kmax  (max 2 (min 4 (%ht-int s-ht "k_max" 2))))
-                   (p-clk   (%ht-int s-ht "clock" 0))
-                   (p-ncid  (%ht-int s-ht "next_cid" 0))
-                   (p-uniq  (%ht-int s-ht "uniq_rows" 0))
-                   (p-evic  (%ht-int s-ht "evictions" 0))
-                   (p-key   (string-append p-sid "|" p-mdl))
-                   (c-list  (%ht-list s-ht "clusters"))
-                   (cold-cl '()))
-              (for-each
-                (lambda (c-ht)
-                  (let* ((p-cid   (%ht-int c-ht "cid" 0))
-                         (p-csid  (%ht-str c-ht "csid" (string-append p-sid "#pm0")))
-                         (p-cdom  (%ht-int c-ht "dom" p-dom))
-                         (p-cmdl  (%ht-str c-ht "model_id" p-mdl))
-                         (p-hdim  (%ht-int c-ht "hidden_dim" 2816))
-                         (p-fill  (%ht-int c-ht "filled" 24))
-                         (p-lturn (%ht-int c-ht "last_turn" 1))
-                         (hsp32   (%hex->u8 (%ht-str c-ht "h_spine_hex" "")))
-                         (psp     (%hex->u8 (%ht-str c-ht "parent_sp_hex" "")))
-                         (gh16    (%hex->u8 (%ht-str c-ht "ghost_hex" "")))
-                         (gsigs   (map %hex->u8 (%ht-list c-ht "ghost_sigs_hex")))
-                         (rres    (emmu-cache-rehydrate-symbolic-entry!
-                                    ec p-csid p-cdom p-cmdl p-hdim hsp32 psp gh16))
-                         (cl      (.o cid:            p-cid
-                                      csid:           p-csid
-                                      dom:            p-cdom
-                                      model-id:       p-cmdl
-                                      filled-box:     (box p-fill)
-                                      mat-box:        (box #f)
-                                      ghost-sigs-box: (box gsigs)
-                                      last-turn-box:  (box p-lturn)
-                                      phase-box:      (box 'symbolic)
-                                      h-spine-box:    (box (%alist-ref rres 'h-spine-hex)))))
-                    (set! cold-cl (cons cl cold-cl))
-                    (set! reh-c (+ reh-c 1))))
-                c-list)
-              (let ((sbk (.o key:                 p-key
-                             session-id:          p-sid
-                             owner-domain:        p-dom
-                             model-id:            p-mdl
-                             k-max:               p-kmax
-                             clock-box:           (box p-clk)
-                             next-cid-box:        (box p-ncid)
-                             hot-box:             (box '())
-                             cold-box:            (box (reverse cold-cl))
-                             uniq-rows-box:       (box p-uniq)
-                             evictions-box:       (box p-evic)
-                             recalls-box:         (box 0)
-                             recall-syscalls-box: (box 0)
-                             peak-hot-box:        (box 0))))
-                (table-set! (.@ pb sessions) p-key sbk)
-                (table-set! (.@ pb session-owners) p-sid p-dom)
-                (table-set! (.@ pb tenants) p-dom #t)
-                (set! hot-ram (+ hot-ram (length (unbox (.@ sbk hot-box)))))
-                (set! reh-s (+ reh-s 1)))))
-          sessions)
-        (let* ((ps   (emmu-cache-pack-stats-alist ec))
-               (gen  (%alist-ref ps 'generation))
-               (live (%alist-ref ps 'live-entries))
-               (retr (%alist-ref ps 'retracted-entries))
-               (st   (.@ pb stats)))
-          (vector-set! st 2 (+ (vector-ref st 2) reh-c))
-          (vector-set! st 15 (table-length (.@ pb tenants)))
-          (vector-set! st 18 gen)
-          (vector-set! st 19 retr)
-          `((ok                         . #t)
-            (status                     . 200)
-            (manifest-path              . ,mpath)
-            (rehydrated-sessions        . ,reh-s)
-            (rehydrated-clusters        . ,reh-c)
-            (active-ram-after-rehydrate . ,hot-ram)
-            (pack-generation            . ,gen)
-            (live-entries               . ,live)
-            (retracted-entries          . ,retr)))))))
+      `((ok . #f) (status . 404) (error . "manifest_not_found")
+        (rehydrated-clusters . 0) (manifest-path . ,mpath))
+      (let* ((raw (with-exception-catcher (lambda (_e) "") (lambda () (%read-file-string mpath))))
+             (doc (packstore-manifest-parse-strict raw)))
+        (if (not doc)
+          `((ok . #f) (status . 409) (error . "manifest_corrupt")
+            (rehydrated-clusters . 0) (manifest-path . ,mpath))
+          (let* ((ps   (emmu-cache-pack-stats-alist ec))
+                 (vres (packstore-manifest-verify-doc doc ps)))
+            (if (not (%alist-ref vres 'ok))
+              `((ok                  . #f)
+                (status              . ,(%alist-ref vres 'status))
+                (error               . ,(%alist-ref vres 'error))
+                (rehydrated-clusters . 0)
+                (manifest-path       . ,mpath))
+              (let ((sessions (%ht-list doc "sessions"))
+                    (seal     (%alist-ref vres 'manifest-sha256-hex))
+                    (reh-s    0)
+                    (reh-c    0)
+                    (hot-ram  0))
+                (for-each
+                  (lambda (s-ht)
+                    (let* ((p-sid   (%ht-str s-ht "session_id" "default-8d-session"))
+                           (p-dom   (%ht-int s-ht "owner_domain" 1001))
+                           (p-mdl   (%ht-str s-ht "model_id" "gemma-4-26b-a4b"))
+                           (p-kmax  (max 2 (min 4 (%ht-int s-ht "k_max" 2))))
+                           (p-clk   (%ht-int s-ht "clock" 0))
+                           (p-ncid  (%ht-int s-ht "next_cid" 0))
+                           (p-uniq  (%ht-int s-ht "uniq_rows" 0))
+                           (p-evic  (%ht-int s-ht "evictions" 0))
+                           (p-key   (string-append p-sid "|" p-mdl))
+                           (c-list  (%ht-list s-ht "clusters"))
+                           (cold-cl '()))
+                      (for-each
+                        (lambda (c-ht)
+                          (let* ((p-cid   (%ht-int c-ht "cid" 0))
+                                 (p-csid  (%ht-str c-ht "csid" (string-append p-sid "#pm0")))
+                                 (p-cdom  (%ht-int c-ht "dom" p-dom))
+                                 (p-cmdl  (%ht-str c-ht "model_id" p-mdl))
+                                 (p-hdim  (%ht-int c-ht "hidden_dim" 2816))
+                                 (p-fill  (%ht-int c-ht "filled" 24))
+                                 (p-lturn (%ht-int c-ht "last_turn" 1))
+                                 (hsp32   (%hex->u8 (%ht-str c-ht "h_spine_hex" "")))
+                                 (psp     (%hex->u8 (%ht-str c-ht "parent_sp_hex" "")))
+                                 (gh16    (%hex->u8 (%ht-str c-ht "ghost_hex" "")))
+                                 (gsigs   (map %hex->u8 (%ht-list c-ht "ghost_sigs_hex")))
+                                 (rres    (emmu-cache-rehydrate-symbolic-entry!
+                                            ec p-csid p-cdom p-cmdl p-hdim hsp32 psp gh16))
+                                 (cl      (.o cid:            p-cid
+                                              csid:           p-csid
+                                              dom:            p-cdom
+                                              model-id:       p-cmdl
+                                              filled-box:     (box p-fill)
+                                              mat-box:        (box #f)
+                                              ghost-sigs-box: (box gsigs)
+                                              last-turn-box:  (box p-lturn)
+                                              phase-box:      (box 'symbolic)
+                                              h-spine-box:    (box (%alist-ref rres 'h-spine-hex)))))
+                            (set! cold-cl (cons cl cold-cl))
+                            (set! reh-c (+ reh-c 1))))
+                        c-list)
+                      (let ((sbk (.o key:                 p-key
+                                     session-id:          p-sid
+                                     owner-domain:        p-dom
+                                     model-id:            p-mdl
+                                     k-max:               p-kmax
+                                     clock-box:           (box p-clk)
+                                     next-cid-box:        (box p-ncid)
+                                     hot-box:             (box '())
+                                     cold-box:            (box (reverse cold-cl))
+                                     uniq-rows-box:       (box p-uniq)
+                                     evictions-box:       (box p-evic)
+                                     recalls-box:         (box 0)
+                                     recall-syscalls-box: (box 0)
+                                     peak-hot-box:        (box 0))))
+                        (table-set! (.@ pb sessions) p-key sbk)
+                        (table-set! (.@ pb session-owners) p-sid p-dom)
+                        (table-set! (.@ pb tenants) p-dom #t)
+                        (set! hot-ram (+ hot-ram (length (unbox (.@ sbk hot-box)))))
+                        (set! reh-s (+ reh-s 1)))))
+                  sessions)
+                (let* ((gen  (%alist-ref ps 'generation))
+                       (live (%alist-ref ps 'live-entries))
+                       (retr (%alist-ref ps 'retracted-entries))
+                       (st   (.@ pb stats)))
+                  (vector-set! st 2 (+ (vector-ref st 2) reh-c))
+                  (vector-set! st 15 (table-length (.@ pb tenants)))
+                  (vector-set! st 18 gen)
+                  (vector-set! st 19 retr)
+                  `((ok                         . #t)
+                    (status                     . 200)
+                    (manifest-path              . ,mpath)
+                    (manifest-sha256-hex        . ,seal)
+                    (rehydrated-sessions        . ,reh-s)
+                    (rehydrated-clusters        . ,reh-c)
+                    (active-ram-after-rehydrate . ,hot-ram)
+                    (pack-generation            . ,gen)
+                    (live-entries               . ,live)
+                    (retracted-entries          . ,retr)))))))))))
+
+;; Safe production startup auto-rehydration: validates & restores an existing
+;; sealed manifest when present, degrading cleanly without crashing if absent,
+;; corrupted, or tampered!
+(def (packstore-auto-rehydrate-startup! gw manifest-path: (p-mpath #f))
+  (let ((mpath (or p-mpath (%default-manifest-path gw))))
+    (if (not (file-exists? mpath))
+      `((ok . #t) (mode . "fresh-empty") (status . 200)
+        (manifest-path . ,mpath) (rehydrated-clusters . 0)
+        (active-ram-after-rehydrate . 0))
+      (let ((res (packstore-rehydrate-paged-bank! gw manifest-path: mpath)))
+        (if (%alist-ref res 'ok)
+          (cons '(mode . "auto-rehydrated") res)
+          (cons '(mode . "degraded-rejected") res))))))
 
 ;; HTTP routes: `POST /v1/mesh/emmu/paged-bank/checkpoint` &
 ;;              `POST /v1/mesh/emmu/paged-bank/rehydrate` (100% `:std/encoding/json`).
@@ -308,6 +342,7 @@
                 `(("ok"                    . #t)
                   ("cache_engine"          . "emmu-cache")
                   ("manifest_path"         . ,(%alist-ref res 'manifest-path))
+                  ("manifest_sha256_hex"   . ,(%alist-ref res 'manifest-sha256-hex))
                   ("checkpointed_sessions" . ,(%alist-ref res 'checkpointed-sessions))
                   ("checkpointed_clusters" . ,(%alist-ref res 'checkpointed-clusters))
                   ("parked_on_checkpoint"  . ,(%alist-ref res 'parked-on-checkpoint))
@@ -330,17 +365,20 @@
                   `(("ok"                         . #t)
                     ("cache_engine"               . "emmu-cache")
                     ("manifest_path"              . ,(%alist-ref res 'manifest-path))
+                    ("manifest_sha256_hex"        . ,(%alist-ref res 'manifest-sha256-hex))
                     ("rehydrated_sessions"        . ,(%alist-ref res 'rehydrated-sessions))
                     ("rehydrated_clusters"        . ,(%alist-ref res 'rehydrated-clusters))
                     ("active_ram_after_rehydrate" . ,(%alist-ref res 'active-ram-after-rehydrate))
                     ("pack_generation"            . ,(%alist-ref res 'pack-generation))
                     ("live_entries"               . ,(%alist-ref res 'live-entries))
                     ("retracted_entries"          . ,(%alist-ref res 'retracted-entries))))))
-        (cons "404 Not Found"
-              (http-json-encode
-                (list->hash-table
-                  `(("ok"    . #f)
-                    ("error" . ,(%alist-ref res 'error)))))))))
+        (let ((st (%alist-ref res 'status)))
+          (cons (if (= st 409) "409 Conflict" "404 Not Found")
+                (http-json-encode
+                  (list->hash-table
+                    `(("ok"                  . #f)
+                      ("error"               . ,(%alist-ref res 'error))
+                      ("rehydrated_clusters" . 0)))))))))
    (else #f)))
 
 ;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-84` — 239-Mutant / 31st SysML v2!)

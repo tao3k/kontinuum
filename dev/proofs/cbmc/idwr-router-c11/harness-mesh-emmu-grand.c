@@ -213,5 +213,31 @@ int main(void) {
         assert(kont_idwr_packstore_restart_recovery_admitted(1u, 1u, 6u, 6u, 0u, 3u, 3u, 0u, 6u, 0u, 1u, 1u, 3u, 4u, 0u, 0u, 2u, 2u, 5u, 2u, 0u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_restart_recovery_admitted(1u, 1u, 6u, 6u, 0u, 3u, 3u, 0u, 6u, 0u, 2u, 2u, 0u, 0u, 2u, 1u, 0u, 2u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 85. REQ-IDWR-85: Cross-Restart Manifest Cryptographic Tamper/Corruption Guard & Auto-Rehydrate (`242/242` Mutants!) */
+    {
+        uint32_t g_nc = nondet_u32(), g_pd = nondet_u32(), g_ms = nondet_u32(), g_tm = nondet_u32();
+        uint32_t g_cj = nondet_u32(), g_gm = nondet_u32(), g_pl = nondet_u32(), g_cr = nondet_u32();
+        uint32_t g_ar = nondet_u32(), g_rc = nondet_u32(), g_am = nondet_u32(), g_pr = nondet_u32();
+        uint32_t g_ps = nondet_u32(), g_po = nondet_u32(), g_pe = nondet_u32(), g_sh = nondet_u32();
+        uint32_t g_fs = nondet_u32(), g_cl = nondet_u32(), g_dk = nondet_u32(), g_nj = nondet_u32();
+        uint32_t g_cf = nondet_u32(), g_md = nondet_u32(), g_rl = nondet_u32(), g_ax = nondet_u32();
+        uint32_t g_pp = nondet_u32(), g_pm = nondet_u32(), g_hr = nondet_u32(), g_nf = nondet_u32();
+        if (kont_idwr_packstore_integrity_guard_admitted(
+                g_nc, g_pd, g_ms, g_tm, g_cj, g_gm, g_pl, g_cr, g_ar, g_rc,
+                g_am, g_pr, g_ps, g_po, g_pe, g_sh, g_fs, g_cl, g_dk, g_nj,
+                g_cf, g_md, g_rl, g_ax, g_pp, g_pm, g_hr, g_nf)) {
+            assert(g_nc == 1u && g_pd == 1u && g_ms == 1u && g_tm >= 1u && g_cj >= 1u &&
+                   g_gm >= 1u && g_pl == 0u && g_cr == 0u);
+            assert(g_ar == 1u && g_rc >= 4u && g_am == 0u && g_pr >= 2u && g_ps == 0u &&
+                   g_po == 0u && g_pe >= 2u && g_sh >= 1u && g_fs >= 1u && g_cl == 0u &&
+                   g_dk == 0u && g_nj == 1u && g_cf == 1u);
+            assert(g_md >= 2u && g_rl == 0u && g_ax == 0u && g_pp >= 1u && g_pp <= 512u &&
+                   g_pm >= 1u && g_pm <= 512u && g_hr >= 4096u && g_nf == 0u);
+        }
+        assert(kont_idwr_packstore_integrity_guard_admitted(1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_integrity_guard_admitted(0u, 0u, 0u, 0u, 0u, 0u, 2u, 1u, 1u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_integrity_guard_admitted(1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 3u, 1u, 2u, 3u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_integrity_guard_admitted(1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

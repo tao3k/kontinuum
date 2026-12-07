@@ -434,6 +434,60 @@ static inline int32_t kont_idwr_packstore_restart_recovery_admitted(
     return 1;
 }
 
+/* REQ-IDWR-85: Cross-Restart Manifest Cryptographic Tamper/Corruption Guard,
+ * PackStore Integrity Verification & Production Auto-Rehydrate Startup Under
+ * Dual-Model (42.66 GiB) Co-Residency (242-Mutant / 32nd SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_integrity_guard_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t manifest_sealed,
+    uint32_t tampered_manifest_409,
+    uint32_t corrupt_json_409,
+    uint32_t gen_mismatch_409,
+    uint32_t partial_state_leaks,
+    uint32_t crashes,
+    uint32_t auto_rehydrate_ok,
+    uint32_t rehydrated_clusters,
+    uint32_t active_ram_after_rehydrate,
+    uint32_t post_rehydrate_recalls,
+    uint32_t post_rehydrate_recall_syscalls,
+    uint32_t post_rehydrate_ood_after,
+    uint32_t post_rehydrate_early_exits,
+    uint32_t self_heal_chat_200,
+    uint32_t cross_domain_forged_seal_rejected,
+    uint32_t cross_domain_leaks,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_IG85_SKIP_SEAL_AND_TAMPER_REJECT
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u || manifest_sealed != 1u) return 0;
+    if (tampered_manifest_409 < 1u || corrupt_json_409 < 1u || gen_mismatch_409 < 1u) return 0;
+    if (partial_state_leaks != 0u || crashes != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_IG85_SKIP_AUTO_REHYDRATE_AND_SELF_HEAL
+    if (auto_rehydrate_ok != 1u || rehydrated_clusters < 4u || active_ram_after_rehydrate != 0u) return 0;
+    if (post_rehydrate_recalls < 2u || post_rehydrate_recall_syscalls != 0u) return 0;
+    if (post_rehydrate_ood_after != 0u || post_rehydrate_early_exits < 2u) return 0;
+    if (self_heal_chat_200 < 1u || cross_domain_forged_seal_rejected < 1u || cross_domain_leaks != 0u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_IG85_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

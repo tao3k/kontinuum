@@ -35,6 +35,7 @@
         "paged-multiturn-bank"
         "multitenant-paged-stress"
         "online-compaction-stress"
+        "packstore-integrity-guard"
         "packstore-restart-recovery"
         "mesh-gateway"
         "idwr-mesh-serve")))
