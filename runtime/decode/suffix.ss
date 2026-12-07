@@ -116,11 +116,11 @@
       (lp (cdr xs))))
   sd)
 
-(def (%collect-matching-hits sd (max-hits : :fixnum))
+(def (%collect-matching-hits sd (max-hits : :fixnum) (min-n-floor : :fixnum := 0))
   (let ((len (%suffix-drafter-len sd))
         (vec (%suffix-drafter-tokens sd))
         (idx (%suffix-drafter-index sd))
-        (mn  (%suffix-drafter-min-n sd))
+        (mn  (max (%suffix-drafter-min-n sd) min-n-floor))
         (mx  (%suffix-drafter-max-n sd)))
     (if (< len mn)
       '()
@@ -143,10 +143,10 @@
                     (lp (cdr hs) acc)))))))))))
 
 ;; Linear longest-match-first draft proposal (backwards-compatible).
-(def (suffix-drafter-propose (sd : %suffix-drafter) (max-gamma : :fixnum))
+(def (suffix-drafter-propose (sd : %suffix-drafter) (max-gamma : :fixnum) (min-n-floor : :fixnum := 0))
   (if (<= max-gamma 0)
     '()
-    (let ((hits (%collect-matching-hits sd 1)))
+    (let ((hits (%collect-matching-hits sd 1 min-n-floor)))
       (if (null? hits)
         '()
         (let* ((len (%suffix-drafter-len sd))
@@ -167,7 +167,8 @@
                                   (max-nodes : :fixnum)
                                   (max-branches : :fixnum)
                                   toks-out
-                                  pars-out)
+                                  pars-out
+                                  (min-n-floor : :fixnum := 0))
   (let ((cap (min 64 (max 1 max-nodes))))
     (s32vector-set! toks-out 0 cur-tok)
     (s32vector-set! pars-out 0 -1)
@@ -175,7 +176,7 @@
       1
       (let* ((len  (%suffix-drafter-len sd))
              (vec  (%suffix-drafter-tokens sd))
-             (hits (%collect-matching-hits sd (max 1 (min 4 max-branches))))
+             (hits (%collect-matching-hits sd (max 1 (min 4 max-branches)) min-n-floor))
              (n    1)
              (branch-depth (max 1 (quotient (- cap 1) (max 1 (length hits))))))
         (let find-child ((par 0) (tok 0)) #f)

@@ -1,0 +1,37 @@
+#+TITLE: ADR-0160: Frequency-Ranked Multilingual 8K Shortlist, Native MTP Prompt KV Prefill, Single-Pass Q6_K NR=2 Wide Tile, Sparse VM Zero-Readahead & Engine C4 Hot-Suffix Salvage
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+
+* ADR-0160 — Ranked 8K Shortlist, MTP Prompt KV Prefill, Q6_K NR=2, Sparse MADV_RANDOM & Engine C4 Salvage :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0160
+:SDD_TYPE: adr
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0159
+:END:
+
+** Context
+Live cold single-turn Chinese Q&A and code audits on Apple M2 Pro (`200 GB/s` UMA, `32 GiB` host) immediately following [[file:adr-0158-emmu-kv-shortlist-and-c4-diamond-salvage.org][ADR-0158]] exposed five concrete, measurable bottlenecks:
+
+1. *Zero CJK tokens in naive `0..8191` static-core*: Scanning the 248K Qwen4/OpenJEV tokenizer showed `0` CJK tokens in `[0..32768)`, `3,959` high-frequency CJK tokens in `[32768..100000)` (e.g. `97792 = "计算"`), and `48,305` in `[100000..152000)`. Consequently `KONT_MTP_SHORTLIST` stayed `0` (`5.41 ms` vs `3.05 ms`).
+2. *Cold `blk.40` MTP attention KV & serial `B=1` prefill*: `kont_mtl_graph_prefill` executed `n-1` serial `B=1` CBs, and Qwen4's native full-attention `blk.40` MTP started every cold turn with an empty KV cache (`pos=0`), causing step-1 acceptance of `71-81%` to flatline at `avg_acc=1.92-2.09` for `r >= 2`.
+3. *Noisy `suffix-min-n=2` cold-turn regression & unwired C4 salvage*: On Gemma-4-26B (`14.42 GB`), default `tree-spec` matched 2-token CJK bigrams (`d_acc=3/42 = 7.1%`) and dropped cold speed from `35.2` to `25.3 tok/s` (`-28%`); `self-draft` achieved `avg_acc=2.67-3.69` yet paid full 262K `Q6_K` LM-Head (`4.94 ms/step`) on every draft step.
+4. *`Q6_K` `B=8` AMX LM-Head cliff (`24.67 ms`) & `mg_hc_down_b_q8_0` PSO typo*: At `B=8`, Qwen4 `mg_lmhead_amx` spiked from `6.25 ms` (`B=4`) to `24.67 ms` (`16.8 GB/s`); `graph-dispatch-encoder.ss` also misspelled `mg_hc_down_inject_b_q8_0` for `B > 4`.
+5. *Sparse `11.56 GB` `ple/ngram` read-ahead thrashing*: `Qwen4-35B` (`32.03 GB` = `20.47 GB` active model + `11.56 GB` random n-gram tables) lacked `F_RDAHEAD=0` / `MADV_RANDOM`, triggering `680-768` SSD major page faults per 48 tokens.
+
+** Decision
+1. *Model-Blind Frequency-Ranked Multilingual `static-core` (`runtime/emmu-kv/shortlist.ss`)*: Add `emmu-shortlist-classify-utf8-bytes`, `emmu-shortlist-build-ranked-core`, and `emmu-shortlist-seed-ranked-core!` operating purely on raw UTF-8 bytes decoded via any `(decode-tok-fn tid out-u8) -> len` callback (reusing existing `c-kont-mg-tok-decode-raw`; zero new FFI, zero hardcoded IDs, zero external files). Allocates disjoint ascending-rank quotas for single-byte fallbacks, ASCII/code, CJK (`U+4E00..U+9FFF`, Ext-A, CJK punct, fullwidth), skipping `<unused...>`, with early exit.
+2. *Chunked Batched Prefill + Causal `blk.40` MTP Prompt KV Sync (`models/mtl-graph/{dsl,compiler,registry}.ss`)*: Prefill prompts in zero-spill `B <= 8` chunks via the cached 256B blind dispatch tape (`KONT_CHUNK_PREFILL`, default `8`), simultaneously copying `main-g.b-h4` into `blk.40` MTP (`KONT_MTP_PROMPT_KV`, default `1`, `KONT_MTP_ROLLOUT` default `2`) for the exact `n - 2` causal pairs `(p_{t+1}, h4_t)` (`0 <= t <= n-3`), establishing inductive invariant `mtp_pos + 1 = main_pos`. Keep `KONT_MTP_SHORTLIST` opt-in (default `0`, e.g. `16384` cuts MTP `5.43 -> 2.82 ms`, `1.93x`) pending `100%`-recall `0-ULP` Spherical Cone LM-Head integration so `E[Delta T]` stays maximal (`2.18-2.29`, `88%` step-1 accept).
+3. *Vendor-Free 5-Backend POO Quant-Tile & `B=1 Q5_K` Blind-Tape Upgrade (`kernel/tile-pipeline/graph-ast/batch-mv-wide.ss`, `runtime/decode/graph-dispatch-encoder.ss`)*: Add `QuantQ6K. .emit-nr2` (`mg_dot2_mv8_q6_k`, 2 rows/warp x `B<=8` = 16 scalar accumulators, zero spill), `mg_lmhead_q6k_nr2` (non-AMX fallback; `lm-q6k-nr2?: #f` default since staged Apple AMX measured `7.42 ms`/`11.34 ms` vs `12.88 ms`/`17.66 ms`), and `mg_broadcast_concat_b` (all 100% free of raw vendor GPU tokens across Metal, CUDA, ROCm, Ascend, Vulkan). Add native `B=1` `Q5_K` (`tt=13`) op dispatch for `blk.40` MTP (opcodes 5, 9, 10, 11, 13), fix `mg_hc_down_b_q8_0 -> mg_hc_down_inject_b_q8_0`, and add automated 56+ PSO name cross-check test.
+4. *Confidence-Gated Suffix Backoff, C4 Hot-Suffix Salvage & Draft-Only Shortlist (`runtime/decode/{suffix,metal-wave-actuator,engine}.ss`, `server/idwr-mesh/full-rt-rpc.ss`)*: Gate cold turns (`suffix-hits == 0` -> `eff-min-n >= 3`, cap `<= 4`, backoff on misses, reset on hit); capture and graft residual suffixes on partial accept in strict `0-ULP` mode (`reuse-shifted-kv? = #f`) with salvage horizon floor `max(gamma, min(4, sal_len))`; wrap `.self-draft-on-actuator!` in `dynamic-wind` draft-only shortlist.
+5. *Zero-Semantics OS VM Hint (`csrc/backends/metal/metal_graph_store.m`)*: For shards `>= 8 GiB`, issue `F_RDAHEAD=0` and page-aligned `madvise(..., MADV_RANDOM)` strictly on tensors `>= 512 MiB` (size-only threshold, zero model/tensor-name hardcoding).
+
+** Verification
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuMtpPrefillWideTileSafety.lean][EmmuMtpPrefillWideTileSafety.lean]] (`lean -DwarningAsError=true`, 17 theorems, 0 warnings/sorry/axiom).
+- *Anti-C-Escape Gate*: `dev/check-actuator-boundary.ss` (`metal_files=67`, `kernel_void=0`, all files `<= 800L`, zero vendor tokens in `batch-mv-wide.ss`).
+- *Unit & Integration Tests*: `gxtest --no-cache -v 5` — `36/36 CASE-OK` across `continuation-batch-test.ss` (8), `plas-cjk-test.ss` (12), and `emmu-shortlist-c4-test.ss` (16, incl. Case 14 ranked core, Case 15 56+ PSO audit, Case 16 live C4 Hot Suffix Salvage).
+- *Live Apple M2 Pro Silicon (`0ULP=#t` across 34/34 runs)*:
+  - *Gemma-4-26B-A4B* (`14.42 GB`): TTFT `862.7 -> 410-476 ms` (`1.8-2.1x`); cold `tree-spec` `25.3 -> 28.3 tok/s` (`quantum-cn`) & `30.9 -> 33.8 tok/s` (`code-cn`, wasted drafts `-75%`); `self-draft` + C4 salvage `15.2 -> 20.1 tok/s` (`avg_acc 2.67 -> 3.20`, `+32%`).
+  - *Qwen4-35B-A3B* (`32.03 GB`): TTFT `1474.6 -> 586-751 ms` (`2.0-2.5x`); `blk.40` MTP `5.43 -> 2.82 ms` (`1.93x` with `KONT_MTP_SHORTLIST=16384`); Prompt KV prefill (`kv0 -> kv1`) lifts `quantum-cn` `avg_acc 1.92 -> 2.18` (`r=2`) / `2.29` (`r=3`), `tree-spec` `15.1 -> 24.3 tok/s` (`+61%`, `majflt: 595 -> 0`), `mtp-hybrid` `18.3 -> 24.4 tok/s` (`+33%`), `code-cn` `r=1` `88.0%` accept (`22/25`, `24.1 tok/s`).

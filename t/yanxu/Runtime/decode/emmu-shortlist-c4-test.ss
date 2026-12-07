@@ -21,6 +21,8 @@
         :tao3k/kontinuum/runtime/decode/utf8-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/c4-diamond-salvage
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/types
+        :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide)
 
@@ -251,8 +253,11 @@
                                    (emit-batch-mv-wide-ast L)))
                            (all-tile-lowerings)))
              (str-of (lambda (bid) (object->string (cdr (assoc bid lowered))))))
-        ;; Every backend emits all 12 items (6 inline helpers + 6 kernels)!
-        (for-each (lambda (p) (check (length (cdr p)) => 12)) lowered)
+        ;; Every backend emits all 15 items (7 inline helpers + 8 kernels incl. Q6_K NR=2 & broadcast_concat_b)!
+        (for-each (lambda (p) (check (length (cdr p)) => 15)) lowered)
+        (check (and (string-contains (str-of "metal") "mg_lmhead_q6k_nr2") #t) => #t)
+        (check (and (string-contains (str-of "metal") "mg_broadcast_concat_b") #t) => #t)
+        (check (and (string-contains (str-of "cuda")  "mg_lmhead_q6k_nr2") #t) => #t)
         ;; Distinct target-native forms emitted strictly by `portable-tile-lowering.ss`:
         (check (and (string-contains (str-of "metal")  "simd_sum") #t) => #t)
         (check (and (string-contains (str-of "cuda")   "kont_cuda_warp_sum") #t) => #t)
@@ -295,4 +300,113 @@
               (check (has-tag? vs "VENDOR_SYNTAX_IN_PORTABLE_IR:") => #t)))
           (lambda ()
             (when (file-exists? tmp)
-              (delete-file-or-directory tmp #t))))))))
+              (delete-file-or-directory tmp #t))))))
+
+    (test-case "14. ADR-0160 frequency-ranked multilingual static-core (CJK + ASCII + byte, skips <unused>)"
+      (let* ((pieces (vector
+                       (string->utf8 "<unused0>")         ; 0: unused -> skip
+                       (u8vector 65)                      ; 1: 'A' byte
+                       (string->utf8 "def")               ; 2: ascii
+                       (string->utf8 "return")            ; 3: ascii
+                       (string->utf8 "lambda")            ; 4: ascii
+                       (string->utf8 "hello")             ; 5: ascii
+                       (string->utf8 "é")                 ; 6: other
+                       (string->utf8 "计算")              ; 7: cjk (simulates high-ID 97792!)
+                       (string->utf8 "量子")              ; 8: cjk
+                       (string->utf8 "。")                ; 9: cjk punct (U+3002)
+                       (string->utf8 "，")                ; 10: fullwidth punct (U+FF0C)
+                       (string->utf8 "叠加")))            ; 11: cjk
+             (dec (lambda (tid out)
+                    (let* ((v (vector-ref pieces tid))
+                           (n (u8vector-length v)))
+                      (subu8vector-move! v 0 n out 0) n)))
+             (core (emmu-shortlist-build-ranked-core 12 8 dec 0.50 0.25))
+             (lst  (u32vector->list core)))
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 0) 9) => 'unused)
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 1) 1) => 'byte)
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 2) 3) => 'ascii)
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 7) 6) => 'cjk)
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 9) 3) => 'cjk)
+        (check (emmu-shortlist-classify-utf8-bytes (vector-ref pieces 10) 3) => 'cjk)
+        (check (u32vector-length core) => 8)
+        ;; Never includes `<unused0>` (id 0); captures raw byte (1) + top ASCII (2,3) + top 4 CJK (7,8,9,10)!
+        (check (not (memv 0 lst)) => #t)
+        (check (and (memv 1 lst) (memv 2 lst) (memv 3 lst) #t) => #t)
+        (check (and (memv 7 lst) (memv 8 lst) (memv 9 lst) (memv 10 lst) #t) => #t)
+        ;; Strict uniqueness (Lean theorem `ranked_core_disjoint_slices_nodup`)
+        (let ((ht (make-hash-table-eq)))
+          (for-each (lambda (x) (check (hash-get ht x) => #f) (hash-put! ht x #t)) lst))))
+
+    (test-case "15. ADR-0160 every `mg_*` PSO referenced by graph-dispatch-encoder.ss is defined in graph-ast/"
+      (let* ((read-all (lambda (p) (call-with-input-file p (lambda (in) (read-line in #f)))))
+             (enc-txt  (read-all "runtime/decode/graph-dispatch-encoder.ss"))
+             ;; Collect every double-quoted "mg_..." string literal from encoder
+             (used (let lp ((i 0) (acc '()))
+                     (let ((q (string-contains enc-txt "\"mg_" i)))
+                       (if (not q)
+                         acc
+                         (let ((q2 (string-contains enc-txt "\"" (+ q 1))))
+                           (if (not q2)
+                             acc
+                             (let ((nm (substring enc-txt (+ q 1) q2)))
+                               (lp (+ q2 1) (if (member nm acc) acc (cons nm acc))))))))))
+             (ast-files (directory-files "kernel/tile-pipeline/graph-ast"))
+             (all-ast (apply string-append
+                        (map (lambda (f)
+                               (if (string-contains f ".ss")
+                                 (string-append "\n" (read-all (path-expand f "kernel/tile-pipeline/graph-ast")))
+                                 ""))
+                             ast-files)))
+             (missing (filter (lambda (nm)
+                                (not (or (string-contains all-ast (string-append "(kernel " nm " "))
+                                         (string-contains all-ast (string-append "(kernel " nm "\n"))
+                                         (string-contains all-ast (string-append "'" nm)))))
+                              used)))
+        (check (> (length used) 50) => #t)
+        (check missing => '())))
+
+    (test-case "16. ADR-0160 confidence-gated suffix backoff + C4 Hot Suffix Salvage preserve strict 0-ULP"
+      ;; Deterministic mock oracle: synonym divergence at step 1 followed by matching 3-token suffix!
+      ;; Target sequence: 100 -> 201 -> 300 -> 301 -> 302 -> 303 -> 304 -> 999(EOS)
+      ;; MTP drafts [200, 300, 301, 302] on wave 0 (synonym 200 vs 201!), then returns '() on wave 1,
+      ;; so wave 1 MUST salvage [300, 301, 302] at ZERO extra MTP draft calls and match B=1 bit-for-bit!
+      (let* ((gold '#(100 201 300 301 302 303 304 999))
+             (mtp-calls 0)
+             (make-mock-bk
+               (lambda (with-mtp?)
+                 (let ((pos-b (box 0)))
+                   (make-decode-backend
+                     (lambda (tok _t _s)
+                       (let* ((p (unbox pos-b))
+                              (nxt (if (< (+ p 1) (vector-length gold)) (vector-ref gold (+ p 1)) 999)))
+                         (set-box! pos-b (+ p 1))
+                         (values nxt 0)))
+                     (lambda (toks n _t _s out)
+                       (let ((p0 (unbox pos-b)))
+                         (let lp ((i 0))
+                           (let ((gt (if (< (+ p0 i 1) (vector-length gold)) (vector-ref gold (+ p0 i 1)) 999)))
+                             (s32vector-set! out i gt)
+                             (if (and (< (+ i 1) n) (= (s32vector-ref toks (+ i 1)) gt))
+                               (lp (+ i 1))
+                               (begin (set-box! pos-b (+ p0 i 1)) (values (+ i 1) 0)))))))
+                     #f #f
+                     (and with-mtp?
+                          (lambda (cur _mx)
+                            (set! mtp-calls (+ mtp-calls 1))
+                            (if (= cur 100) '(200 300 301 302) '())))
+                     #f
+                     (lambda () (unbox pos-b))
+                     (lambda () 64)
+                     '(999)))))
+             (run-seq (lambda (st with-mtp?)
+                        (let ((eng (make-decode-engine st (make-mock-bk with-mtp?)))
+                              (acc '()))
+                          (let ((tel (decode-engine-run! eng 100 '(10 20 100) 16 0.0 1
+                                       (lambda (t) (set! acc (cons t acc))))))
+                            (values (reverse acc) tel))))))
+        (let-values (((ref _t0) (run-seq "b1-baseline" #f))
+                     ((got tel) (run-seq "mtp-hybrid" #t)))
+          ;; Exact 0-ULP output parity AND Hot Suffix Salvage accepted 3 tokens with ZERO re-draft!
+          (check got => ref)
+          (check (>= (decode-telemetry-draft-accepted tel) 3) => #t)
+          (check (< (decode-telemetry-waves tel) (length ref)) => #t))))))

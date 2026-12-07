@@ -41,6 +41,7 @@
   model-session-eos-ids
   model-session-mtp-draft-fn
   model-session-mtp-advance!
+  model-session-ranked-shortlist-core
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!

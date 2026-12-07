@@ -241,33 +241,31 @@
                  (st4 (make-u32vector 4 0))
                  (tok1-s32 (make-s32vector 1 0))
                  (out1-s32 (make-s32vector 1 -1))
+                 (sub2-s32 (make-s32vector 2 0))
+                 (out2-s32 (make-s32vector 2 -1))
                  (sl-env (or (string->number (getenv "KONT_MTP_SHORTLIST" "0")) 0))
                  (sl-cap (if (> sl-env 0) (min vocab-size (max 64 sl-env)) 0))
                  (sl-buf (if (> sl-cap 0) (c-kont-mtl-graph-alloc-buf mg (* sl-cap 4) 0) -1))
                  (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
                  (mg-nops (c-kont-mtl-graph-op-count mg))
-                 (mg-tenc (if (> sl-cap 0) (make-metal-tape-encoder mg DispatchPolicy.) #f))
+                 (mg-tenc (make-metal-tape-encoder mg DispatchPolicy.))
+                 (sl-ready-box (box #f))
                  (sync-sl!
                    (lambda (extra-toks)
-                     (when (and sl-st (>= sl-buf 0) mg-tenc)
+                     (when (and sl-st (>= sl-buf 0) (unbox sl-ready-box))
                        (let ((n (emmu-shortlist-compose! sl-st extra-toks '())))
                          (when (> n 0)
                            (c-kont-mtl-graph-write-buf-u32 mg sl-buf 0
                              (emmu-kv-shortlist-state-packed-ids sl-st) n)
                            (graph-tape-set-shortlist! mg-tenc sl-buf n)))))))
-            (when sl-st
-              (let ((core (make-u32vector sl-cap 0)))
-                (do ((i 0 (+ i 1))) ((= i sl-cap)) (u32vector-set! core i i))
-                (emmu-shortlist-set-static-core! sl-st core)
-                (sync-sl! '())))
             (mg-register-graph-mtp!
               main-g
-              ;; draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
+              ;; 0. draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
               (lambda (cur-tok max-n)
                 (let* ((base-p (unbox base-pos-box))
                        (lslot  (unbox last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
-                       (rcap   (or (string->number (getenv "KONT_MTP_ROLLOUT" "1")) 1))
+                       (rcap   (or (string->number (getenv "KONT_MTP_ROLLOUT" "2")) 2))
                        (cap    (min max-n (min (max 1 rcap) room))))
                   (if (<= cap 0)
                     '()
@@ -281,8 +279,8 @@
                             (set-box! last-drafted-box i)
                             (reverse acc))
                           (let-values (((ok? nxt)
-                                        (if mg-tenc
-                                          ;; Pure-Scheme cached blind tape + dynamic EMMU-KV shortlist (30.3x less LM-Head DRAM, 100% lossless!)
+                                        (if (and sl-st (unbox sl-ready-box))
+                                          ;; Pure-Scheme cached blind tape + frequency-ranked multilingual 8K shortlist (30.3x less LM-Head DRAM, 100% lossless!)
                                           (begin
                                             (s32vector-set! tok1-s32 0 tk)
                                             (let* ((pcur (+ base-p i))
@@ -306,7 +304,7 @@
                                 (begin
                                   (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes)
                                   (lp (+ i 1) nxt (cons nxt acc))))))))))))
-              ;; advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
+              ;; 1. advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
               (lambda (n-acc last-slot . rest)
                 (let* ((dr   (unbox last-drafted-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
@@ -317,7 +315,7 @@
                   (when (and sl-st (pair? rest) (pair? (car rest)))
                     (emmu-mtp-lineage-commit! sl-st keep (car rest))
                     (sync-sl! (car rest)))))
-              ;; reset-fn (accepts optional prompt-tokens list for EMMU-KV lineage shortlist seeding!)
+              ;; 2. reset-fn (accepts optional prompt-tokens list for EMMU-KV lineage shortlist seeding!)
               (lambda rest
                 (c-kont-mtl-graph-reset mg)
                 (set-box! base-pos-box 0)
@@ -328,9 +326,39 @@
                   (when (and (pair? rest) (pair? (car rest)))
                     (emmu-mtp-lineage-prefill! sl-st 0 (car rest))
                     (sync-sl! (car rest)))))
-              ;; close-fn
+              ;; 3. close-fn
               (lambda ()
-                (c-kont-mtl-graph-close mg)))))))))
+                (c-kont-mtl-graph-close mg))
+              ;; 4. seed-tok-fn: (decode-tok-fn) -> build model-blind frequency-ranked CJK+ASCII+byte+EOS static-core ONCE!
+              (lambda (decode-tok-fn)
+                (when (and sl-st decode-tok-fn)
+                  (emmu-shortlist-seed-ranked-core! sl-st decode-tok-fn 0.58 0.28 eos-ids)
+                  (set-box! sl-ready-box #t)
+                  (sync-sl! '())))
+              ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot]) -> warm blk.40 Prompt KV (B=1 Q5_K, run_lm=0)!
+              (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1))
+                (when (and (> n-toks 0)
+                           (not (string=? (getenv "KONT_MTP_PROMPT_KV" "1") "0")))
+                  (let lp ((off 0))
+                    (when (< off n-toks)
+                      (let ((p0 (+ chunk-pos0 off)))
+                        (when (< (+ p0 3) max-seq-len)
+                          (s32vector-set! tok1-s32 0 (s32vector-ref next-toks-s32 off))
+                          (c-kont-mtl-graph-set-pos mg p0)
+                          (mg-copy-buf! main-g main-b-h4 (* off CH-bytes) mg b-h4-in 0 CH-bytes)
+                          (let* ((rc0 (c-kont-mtl-graph-begin-wave mg tok1-s32 1 0 #f))
+                                 (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 p0 0 0) -1))
+                                 (rc1 (if (>= tkt 0) (c-kont-mtl-graph-wait-ticket mg tkt) -1))
+                                 (rc2 (if (= rc1 0) (c-kont-mtl-graph-end-wave mg 1 0 1 out1-s32 st4) -1)))
+                            (when (= rc2 0)
+                              (let ((np (+ p0 1)))
+                                (set-box! base-pos-box np)
+                                (when sl-st
+                                  (set! (emmu-kv-shortlist-state-spine-len sl-st) np)
+                                  (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
+                        (lp (+ off 1))))))
+                (when (>= final-lslot 0)
+                  (set-box! last-slot-box final-lslot))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))

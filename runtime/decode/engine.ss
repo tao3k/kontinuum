@@ -30,7 +30,8 @@
         "roofline.ss"
         "suffix.ss"
         "causal-spec.ss"
-        "continuation-batch.ss")
+        "continuation-batch.ss"
+        "c4-diamond-salvage.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -197,7 +198,8 @@
                                    (scheduler-proto #f)
                                    (aux-thunk-box #f)
                                    (require-0ulp? #f)
-                                   (profile-override #f))
+                                   (profile-override #f)
+                                   (draft-sl-toggle-fn #f))
   (let-values (((fwd-fn _sched-st _sched)
                 (make-continuation-forward-fn
                   actuator scheduler-proto aux-thunk-box require-0ulp? profile-override)))
@@ -214,6 +216,10 @@
          (rsnp-fn  (lambda () (.call actuator .recur-snapshot!)))
          (rrst-fn  (lambda () (.call actuator .recur-restore!)))
          (rrpl-fn  (lambda (na) (.call actuator .recur-replay! na)))
+         (s32-prefix->list
+           (lambda (v n)
+             (let lp ((i 0) (acc '()))
+               (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref v i) acc))))))
          (raw-step (lambda (tok temp seed)
                      (let ((rc (.call actuator .step! tok (exact->inexact temp) seed meta4)))
                        (if (= rc 0)
@@ -222,21 +228,23 @@
          (step-fn  (lambda (tok temp seed)
                      (let-values (((nxt nanf) (raw-step tok temp seed)))
                        (when (and mtp-advance-fn (>= nxt 0) (= nanf 0))
-                         (mtp-advance-fn 1 0))
+                         (mtp-advance-fn 1 0 (list nxt)))
                        (values nxt nanf)))))
     (do ((i 1 (+ i 1))) ((= i +emmu-kv-max-nodes+))
       (s32vector-set! lin-pars i (- i 1)))
     (make-decode-backend
      step-fn
      (lambda (toks-s32 n temp seed out-s32)
+       (when draft-sl-toggle-fn (draft-sl-toggle-fn #f))
        (let-values (((na nanf)
                      (.call EmmuKvLinearChain. .verify-on-actuator!
                        emmu-st toks-s32 lin-pars #f n 0 (exact->inexact temp) seed out-s32 meta4
                        fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step)))
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
-           (mtp-advance-fn na (- na 1)))
+           (mtp-advance-fn na (- na 1) (s32-prefix->list out-s32 na)))
          (values na nanf)))
      (lambda (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32)
+       (when draft-sl-toggle-fn (draft-sl-toggle-fn #f))
        (let-values (((na nanf)
                      (.call kvp .verify-on-actuator!
                        emmu-st toks-s32 pars-s32 masks-u64-opt n akb (exact->inexact temp) seed out-s32 meta4
@@ -244,16 +252,25 @@
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (let ((lslot (let ((sl (emmu-kv-tree-state-acc-nodes emmu-st)))
                           (if (and sl (> na 0)) (u32vector-ref sl (- na 1)) (- na 1)))))
-             (mtp-advance-fn na lslot)))
+             (mtp-advance-fn na lslot (s32-prefix->list out-s32 na))))
          (values na nanf)))
      (lambda (mask-u64-8 active? budget)
        (emmu-kv-tree-set-causal-experts! emmu-st mask-u64-8 active? budget)
        0)
      mtp-draft-fn
      (lambda (cur-tok max-n topk eos-id)
-       (.call kvp .self-draft-on-actuator!
-         emmu-st cur-tok max-n topk eos-id
-         fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))
+       ;; Draft-only 8K shortlist guarded by dynamic-wind: target verify ALWAYS sees full V (0-ULP)!
+       (if draft-sl-toggle-fn
+         (dynamic-wind
+           (lambda () (draft-sl-toggle-fn #t (list cur-tok)))
+           (lambda ()
+             (.call kvp .self-draft-on-actuator!
+               emmu-st cur-tok max-n topk eos-id
+               fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))
+           (lambda () (draft-sl-toggle-fn #f)))
+         (.call kvp .self-draft-on-actuator!
+           emmu-st cur-tok max-n topk eos-id
+           fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn)))
      pos-fn
      mseq-fn
      eos-ids))))
@@ -266,7 +283,8 @@
                                       (kv-proto #f)
                                       (mtp-advance-fn #f)
                                       (require-0ulp? #f)
-                                      (profile UnifiedAmxProfile.))
+                                      (profile UnifiedAmxProfile.)
+                                      (ranked-shortlist-core #f))
   (let ((pp (cond
              ((not pipeline-proto) (active-graph-pipeline-profile))
              ((string? pipeline-proto) (resolve-graph-pipeline-profile pipeline-proto))
@@ -274,9 +292,12 @@
     (if use-scheme-amx?
       (.call pp .stage-all! graph)
       (.call pp .stage-libraries! graph)))
-  (make-actuator-decode-backend
-    (make-metal-wave-actuator graph profile)
-    eos-ids mtp-draft-fn kv-proto mtp-advance-fn #f #f require-0ulp? profile))
+  (let* ((prof (or profile UnifiedAmxProfile.))
+         (act (make-metal-wave-actuator graph prof))
+         (sl-toggle (and ranked-shortlist-core
+                         (make-metal-draft-shortlist-toggle graph act ranked-shortlist-core))))
+    (make-actuator-decode-backend
+      act eos-ids mtp-draft-fn kv-proto mtp-advance-fn #f #f require-0ulp? prof sl-toggle)))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Speculative Decode Engine State Machine
@@ -286,10 +307,13 @@
   (strategy
    backend
    suffix
-   (gamma       : :fixnum)
+   (gamma              : :fixnum)
    toks-in
    pars-in
-   toks-out)
+   toks-out
+   (suffix-miss-streak : :fixnum)
+   (suffix-hits        : :fixnum)
+   hot-suffix)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
@@ -311,7 +335,10 @@
                            ig
                            (make-s32vector (max 1 mb) 0)
                            (make-s32vector (max 1 mb) -1)
-                           (make-s32vector (max 1 mb) 0)))))
+                           (make-s32vector (max 1 mb) 0)
+                           0
+                           0
+                           (make-empty-hot-suffix 0)))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
   (let ((strat (%decode-engine-strategy eng))
@@ -321,36 +348,90 @@
       (suffix-drafter-ingest-list! sd prompt-toks))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
+    (set! (%decode-engine-suffix-miss-streak eng) 0)
+    (set! (%decode-engine-suffix-hits eng) 0)
+    (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix 0))
     eng))
 
 (def (%eos? tok eos-ids)
   (and (pair? eos-ids) (memv tok eos-ids) #t))
 
-(def (%propose-draft (eng : %decode-engine) (cur-tok : :fixnum) (cap-gamma : :fixnum))
+;; Confidence-gated suffix minimum n-gram floor (ADR-0160): backs off 2->3->4
+;; on consecutive cold-turn misses so noisy CJK bigrams never trigger huge
+;; wasted MoE batches, while resetting to `suffix-min-n` immediately on hit!
+(def (%effective-suffix-min-n (eng : %decode-engine))
+  (let* ((strat  (%decode-engine-strategy eng))
+         (smin   (.@ strat suffix-min-n))
+         (smax   (.@ strat suffix-max-n))
+         (streak (%decode-engine-suffix-miss-streak eng))
+         (cold?  (= (%decode-engine-suffix-hits eng) 0))
+         (base   (if cold? (max smin 3) smin)))
+    (min smax (+ base (min 2 streak)))))
+
+(def (%effective-suffix-cap (eng : %decode-engine) (cap-g : :fixnum))
+  (if (or (= (%decode-engine-suffix-hits eng) 0)
+          (> (%decode-engine-suffix-miss-streak eng) 0))
+    (min cap-g 4)
+    cap-g))
+
+;; Returns `(values draft-list from-suffix?)`.
+(def (%propose-draft (eng : %decode-engine) (cur-tok : :fixnum) (cap-gamma : :fixnum)
+                     (pos : :fixnum) (mseq : :fixnum))
   (let* ((strat (%decode-engine-strategy eng))
          (bk    (%decode-engine-backend eng))
          (sd    (%decode-engine-suffix eng))
          (eos0  (if (pair? (decode-backend-eos-ids bk)) (car (decode-backend-eos-ids bk)) -1)))
     (if (<= cap-gamma 0)
-      '()
-      ;; Tier-1: Zero-cost Suffix Automaton (prompt + history + generated)
-      (let ((t1 (if (.@ strat enable-suffix?)
-                  (suffix-drafter-propose sd cap-gamma)
-                  '())))
+      (values '() #f)
+      ;; Tier-1: Confidence-gated Suffix Automaton (prompt + history + generated)
+      (let* ((eff-mn (%effective-suffix-min-n eng))
+             (suf-cap (%effective-suffix-cap eng cap-gamma))
+             (t1 (if (.@ strat enable-suffix?)
+                   (suffix-drafter-propose sd suf-cap eff-mn)
+                   '())))
         (if (pair? t1)
-          t1
+          (values t1 #t)
           ;; Tier-2A: Native MTP layer (e.g. Qwen4 blk.40) if installed
           (let* ((mtp-fn (decode-backend-mtp-draft-fn bk))
                  (t2a (if (and (.@ strat enable-mtp?) mtp-fn)
                         (mtp-fn cur-tok cap-gamma)
                         '())))
             (if (pair? t2a)
-              t2a
+              (values t2a #f)
               ;; Tier-2B: Reduced-K self-draft if enabled
-              (let ((sd-fn (decode-backend-self-draft-fn bk)))
-                (if (and (.@ strat enable-self-draft?) sd-fn)
-                  (sd-fn cur-tok (min cap-gamma 8) (.@ strat self-draft-topk) eos0)
-                  '())))))))))
+              (let* ((sd-fn (decode-backend-self-draft-fn bk))
+                     (t2b (if (and (.@ strat enable-self-draft?) sd-fn)
+                            (sd-fn cur-tok (min cap-gamma 8) (.@ strat self-draft-topk) eos0)
+                            '())))
+                (if (pair? t2b)
+                  (values t2b #f)
+                  ;; Tier-2C: Zero-GPU-cost Hot Suffix Salvage (strict 0-ULP re-verified!)
+                  (let* ((hs (%decode-engine-hot-suffix eng))
+                         (sal (if (and (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0"))
+                                       (pair? (hot-suffix-record-tokens hs)))
+                                (salvage-graft-plan-tokens
+                                  (plan-hot-suffix-graft hs pos mseq (min cap-gamma 4)
+                                                         (.@ strat lossless?) #f))
+                                '())))
+                    (values sal #f)))))))))))
+
+;; Graft a linear token chain onto root `0` inside `(toks-in, pars-in)` deduplicating shared prefix.
+(def (%graft-tree-branch! toks-in pars-in cur-n cap xs)
+  (let lp ((rem xs) (idx cur-n) (par 0))
+    (if (or (null? rem) (>= idx cap))
+      idx
+      (let* ((tk (car rem))
+             (hit (let scan ((j (+ par 1)))
+                    (cond ((>= j idx) #f)
+                          ((and (= (s32vector-ref pars-in j) par)
+                                (= (s32vector-ref toks-in j) tk)) j)
+                          (else (scan (+ j 1)))))))
+        (if hit
+          (lp (cdr rem) idx hit)
+          (begin
+            (s32vector-set! toks-in idx tk)
+            (s32vector-set! pars-in idx par)
+            (lp (cdr rem) (+ idx 1) idx)))))))
 
 (def (%now-ms) (* 1000.0 (time->seconds (current-time))))
 
@@ -420,32 +501,47 @@
              (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
              full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
           (let* ((rem-gen (- max-tokens emitted))
+                 (sal-en? (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0")))
+                 (sal-len (if sal-en? (length (hot-suffix-record-tokens (%decode-engine-hot-suffix eng))) 0))
+                 (req-g   (max (%decode-engine-gamma eng) (min 4 sal-len)))
                  (cap-g   (if (or stoch? (<= max-g 0) (<= rem-gen 1))
                             0
                             (min (- rem-gen 1)
-                                 (clamp-gamma (%decode-engine-gamma eng)
+                                 (clamp-gamma req-g
                                               (min max-g (- max-b 1))
                                               pos mseq))))
+                 (eff-mn  (%effective-suffix-min-n eng))
+                 (suf-cap (%effective-suffix-cap eng cap-g))
                  (tree-n0 (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
-                            (suffix-drafter-propose-tree sd cur (+ 1 cap-g) (.@ strat tree-branch) toks-in pars-in)
+                            (suffix-drafter-propose-tree sd cur (+ 1 suf-cap) (.@ strat tree-branch) toks-in pars-in eff-mn)
                             1))
-                 ;; Hybrid Tree Fusion: when Suffix proposed a tree AND native MTP is available,
-                 ;; graft the MTP rollout as a parallel root branch inside the SAME EMMU-KV tree!
-                 (tree-n  (if (and use-tree? (> tree-n0 1) (< tree-n0 (+ 1 cap-g))
+                 (sal-xs  (let ((hs (%decode-engine-hot-suffix eng)))
+                            (if (and sal-en? (> cap-g 0) (pair? (hot-suffix-record-tokens hs)))
+                              (salvage-graft-plan-tokens
+                                (plan-hot-suffix-graft hs pos mseq (min cap-g 4)
+                                                       (.@ strat lossless?) #f))
+                              '())))
+                 ;; Native POO C4 Diamond Tree Composition: graft MTP + Zero-Cost Salvaged Suffix
+                 ;; as parallel root branches inside ONE single EMMU-KV verify wave!
+                 (tree-n1 (if (and use-tree? (> cap-g 0)
+                                   (or (> tree-n0 1) (pair? sal-xs))
                                    (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
                             (let* ((rem-room (- (+ 1 cap-g) tree-n0))
-                                   (mtp-xs   ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))))
-                              (let graft ((xs mtp-xs) (idx tree-n0) (par 0))
-                                (if (or (null? xs) (>= idx (+ 1 cap-g)))
-                                  idx
-                                  (begin
-                                    (s32vector-set! toks-in idx (car xs))
-                                    (s32vector-set! pars-in idx par)
-                                    (graft (cdr xs) (+ idx 1) idx)))))
+                                   (mtp-xs   (if (> rem-room 0)
+                                               ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
+                                               '())))
+                              (%graft-tree-branch! toks-in pars-in tree-n0 (+ 1 cap-g) mtp-xs))
                             tree-n0))
-                 (draft   (if (> tree-n 1) '() (%propose-draft eng cur cap-g)))
-                 (dlen    (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
-                 (B       (+ 1 dlen)))
+                 (tree-n  (if (and use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 (+ 1 cap-g)))
+                            (%graft-tree-branch! toks-in pars-in tree-n1 (+ 1 cap-g) sal-xs)
+                            tree-n1))
+                 (from-suffix? (> tree-n0 1)))
+            (let-values (((draft lin-suf?) (if (> tree-n 1)
+                                             (values '() from-suffix?)
+                                             (%propose-draft eng cur cap-g pos mseq))))
+            (let* ((used-suffix? (or from-suffix? lin-suf?))
+                   (dlen         (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
+                   (B            (+ 1 dlen)))
             (if (= B 1)
               ;; Fast B=1 path (zero batch overhead when no draft or stochastic temp)
               (let-values (((nxt nanf) (step-fn cur temp (+ seed waves))))
@@ -457,6 +553,7 @@
                      (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
                      full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                   (let ((stop? (%eos? nxt eos-ids)))
+                    (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))
                     (unless stop?
                       (when on-token-fn (on-token-fn nxt))
                       (when on-wave-end-fn (on-wave-end-fn))
@@ -495,6 +592,27 @@
                        (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
                        full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                     (begin
+                      ;; Update confidence-gated suffix backoff (ADR-0160)
+                      (when used-suffix?
+                        (if (> n-acc 1)
+                          (begin
+                            (set! (%decode-engine-suffix-miss-streak eng) 0)
+                            (set! (%decode-engine-suffix-hits eng)
+                                  (+ (%decode-engine-suffix-hits eng) 1)))
+                          (set! (%decode-engine-suffix-miss-streak eng)
+                                (min 4 (+ (%decode-engine-suffix-miss-streak eng) 1)))))
+                      ;; Capture Hot Suffix Salvage tail `[d_{n-acc}..d_W]` on partial accept!
+                      (let ((draft-chain (if (pair? draft)
+                                           draft
+                                           (let cp ((i 1) (acc '()))
+                                             (if (>= i B) (reverse acc)
+                                               (cp (+ i 1) (cons (s32vector-ref toks-in i) acc)))))))
+                        (if (and (< n-acc B) (>= (length draft-chain) 2))
+                          (set! (%decode-engine-hot-suffix eng)
+                                (capture-hot-suffix draft-chain (- n-acc 1)
+                                                    (s32vector-ref toks-out (- n-acc 1))
+                                                    pos (+ waves 1)))
+                          (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))))
                       ;; Update adaptive governor (Quint INV-7)
                       (set! (%decode-engine-gamma eng)
                             (next-governor-gamma (%decode-engine-gamma eng) n-acc B max-g))
@@ -521,4 +639,4 @@
                               (begin
                                 (when on-token-fn (on-token-fn tk))
                                 (suffix-drafter-ingest! sd tk)
-                                (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))
+                                (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))))

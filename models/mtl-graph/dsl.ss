@@ -18,7 +18,10 @@
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/csrc/ffi-mtl-graph
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
-                 active-graph-pipeline-profile))
+                 active-graph-pipeline-profile)
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
 (export
   ;; Constants matching `kont_mg_op_kind_t`
@@ -82,6 +85,7 @@
   model-session-eos-ids
   model-session-mtp-draft-fn
   model-session-mtp-advance!
+  model-session-ranked-shortlist-core
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!
@@ -303,9 +307,27 @@
 (def (mg-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes)
   (c-kont-mtl-graph-copy-buf src-g src-buf src-off dst-g dst-buf dst-off n-bytes))
 
-;; Register optional native MTP hooks `(vector draft-fn advance-fn reset-fn close-fn)` for `g`.
-(def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn)
-  (hash-put! +graph-mtp-hooks+ g (vector draft-fn advance-fn reset-fn close-fn)))
+;; Register optional native MTP hooks
+;; `(vector draft-fn advance-fn reset-fn close-fn [seed-tok-fn] [prefill-chunk-fn])` for `g`.
+(def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn
+                             (seed-tok-fn #f) (prefill-chunk-fn #f))
+  (hash-put! +graph-mtp-hooks+ g
+             (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn)))
+
+(def (%make-raw-piece-decoder tok clean-bytes-fn)
+  (let ((raw-tmp (make-u8vector 256 0)))
+    (lambda (tid out-u8)
+      (let ((rlen (c-kont-mg-tok-decode-raw tok tid raw-tmp)))
+        (if (<= rlen 0)
+          0
+          (if clean-bytes-fn
+            (let-values (((cb cl) (clean-bytes-fn raw-tmp rlen)))
+              (let ((n (min cl (u8vector-length out-u8))))
+                (when (> n 0) (subu8vector-move! cb 0 n out-u8 0))
+                n))
+            (let ((n (min rlen (u8vector-length out-u8))))
+              (subu8vector-move! raw-tmp 0 n out-u8 0)
+              n)))))))
 
 (def (open-model-session gguf-path (max-seq-len 2048))
   (let ((store (c-kont-mtl-store-open gguf-path)))
@@ -325,10 +347,16 @@
         (.call (active-graph-pipeline-profile) .stage-libraries! g)
         (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
           (c-kont-mtl-graph-reset g)
-          (let ((mtp (hash-get +graph-mtp-hooks+ g)))
-            (when mtp (hash-remove! +graph-mtp-hooks+ g))
+          (let ((mtp (hash-get +graph-mtp-hooks+ g))
+                (tenc (make-metal-tape-encoder g DispatchPolicy.)))
+            (when mtp
+              (hash-remove! +graph-mtp-hooks+ g)
+              (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
+                ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
+            ;; slots 14..15: cached tape-encoder for chunked prefill, lazy ranked-core box
             (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
-                    0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp)))))))
+                    0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
+                    tenc (box #f))))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)
@@ -357,9 +385,20 @@
 (def (model-session-mtp-draft-fn sess)
   (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
     (and mtp (vector-ref mtp 0))))
-(def (model-session-mtp-advance! sess n-acc last-slot)
+(def (model-session-mtp-advance! sess n-acc last-slot . rest)
   (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
-    (when mtp ((vector-ref mtp 1) n-acc last-slot))))
+    (when mtp (apply (vector-ref mtp 1) n-acc last-slot rest))))
+
+(def (model-session-ranked-shortlist-core sess (cap 8192))
+  (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15))))
+    (or (and b (unbox b))
+        (let* ((vocab (model-session-vocab-size sess))
+               (core  (emmu-shortlist-build-ranked-core
+                        vocab (min vocab cap)
+                        (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
+                        0.58 0.28 (model-session-eos-ids sess))))
+          (when b (set-box! b core))
+          core))))
 (def (model-session-next-input-tok sess)  (vector-ref sess 7))
 (def (model-session-last-prompt-ids sess) (vector-ref sess 12))
 
@@ -394,21 +433,60 @@
           (when (< i n)
             (s32vector-set! s32 i (car xs))
             (lp (cdr xs) (+ i 1))))
-        (let ((rc (if (> n 1) (c-kont-mtl-graph-prefill g s32 (- n 1)) 0)))
-          (if (= rc 0)
-            (begin
-              (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
-              (vector-set! sess 8 #t)
-              (vector-set! sess 9 #f)
-              (let ((pids (let cp ((i 0) (acc '()))
-                            (if (>= i n) (reverse acc)
-                                (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
-                    (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13))))
-                (vector-set! sess 12 pids)
-                ;; Seed MTP drafter EMMU-KV lineage shortlist with prompt tokens!
-                (when mtp ((vector-ref mtp 2) pids)))
-              n)
-            -4))))))
+        (let* ((pids (let cp ((i 0) (acc '()))
+                       (if (>= i n) (reverse acc)
+                           (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
+               (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
+               (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
+               (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "8")) 8))
+               (chunk-sz  (if (> chunk-env 1) (min 8 chunk-env) 0))
+               (n-pf (- n 1)))
+          (vector-set! sess 12 pids)
+          ;; Reset MTP & seed EMMU-KV lineage shortlist BEFORE warming its Prompt KV!
+          (when mtp ((vector-ref mtp 2) pids))
+          (let ((rc (cond
+                      ((<= n-pf 0) 0)
+                      ((and tenc (> chunk-sz 1))
+                       ;; Pure-Scheme batched chunked prefill (`B <= 8` zero-spill mv4-2d, 2.5-3.4x faster TTFT!)
+                       ;; simultaneously feeds `main-g.b-h4` chunks into `blk.40` MTP Prompt KV!
+                       (let* ((nops (c-kont-mtl-graph-op-count g))
+                              (cin  (make-s32vector chunk-sz 0))
+                              (min2 (make-s32vector chunk-sz 0))
+                              (cout (make-s32vector chunk-sz -1))
+                              (st4  (make-u32vector 4 0)))
+                         (let lp ((c0 0))
+                           (if (>= c0 n-pf)
+                             0
+                             (let* ((cb (min chunk-sz (- n-pf c0)))
+                                    (last-chunk? (= (+ c0 cb) n-pf)))
+                               (do ((j 0 (+ j 1))) ((= j cb))
+                                 (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+                               (let* ((r0 (c-kont-mtl-graph-begin-wave g cin cb 0 #f))
+                                      (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
+                                      (r1 (if (>= tk 0) (c-kont-mtl-graph-wait-ticket g tk) -1))
+                                      (r2 (if (= r1 0) (c-kont-mtl-graph-end-wave g cb 0 1 cout st4) -1)))
+                                 (if (not (= r2 0))
+                                   -4
+                                   (begin
+                                     ;; Causal alignment: `mtp(p_{t+1}, h4_t)` for `0 <= t <= n-3` (`n-2` pairs),
+                                     ;; leaving `mg_pos == n - 2 == main_g_pos - 1` and `last-slot = cb - 1` (`h4_{n-2}`)!
+                                     (when mtp-pf
+                                       (let ((mc (min cb (max 0 (- (- n 2) c0)))))
+                                         (when (> mc 0)
+                                           (do ((j 0 (+ j 1))) ((= j mc))
+                                             (s32vector-set! min2 j (s32vector-ref s32 (+ c0 j 1)))))
+                                         (mtp-pf min2 mc c0 (if last-chunk? (- cb 1) -1))))
+                                     (lp (+ c0 cb))))))))))
+                      (else
+                       (c-kont-mtl-graph-prefill g s32 n-pf)))))
+            (if (= rc 0)
+              (begin
+                (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
+                (vector-set! sess 8 #t)
+                (vector-set! sess 9 #f)
+                n)
+              -4)))))))
 
 (def (model-session-next-piece! sess temperature rng-seed out-u8 out-u32-4)
   (cond

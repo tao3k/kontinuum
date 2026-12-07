@@ -28,6 +28,9 @@
   make-emmu-kv-shortlist
   emmu-shortlist-reset!
   emmu-shortlist-set-static-core!
+  emmu-shortlist-classify-utf8-bytes
+  emmu-shortlist-build-ranked-core
+  emmu-shortlist-seed-ranked-core!
   emmu-shortlist-record-prefix-tokens!
   emmu-shortlist-record-ast-tokens!
   emmu-shortlist-compose!
@@ -146,6 +149,125 @@
         (lp (fx+ i 1) (cdr xs))))
     (set! (emmu-kv-shortlist-state-static-core st) out)
     n))
+
+;; -------------------------------------------------------------------------
+;; Model-Blind Frequency-Ranked Multilingual `static-core` Builder (ADR-0160)
+;; -------------------------------------------------------------------------
+;; Classifies a token piece directly from its raw decoded UTF-8 bytes with
+;; ZERO external files and ZERO hardcoded model IDs:
+;;   'unused | 'byte | 'cjk | 'ascii | 'other
+(def (%buf-starts-with-unused? (buf : :u8vector) (len : :fixnum)) => :boolean
+  (and (fx>= len 8)
+       (fx= (u8vector-ref buf 0) 60)
+       (fx= (u8vector-ref buf 1) 117)
+       (fx= (u8vector-ref buf 2) 110)
+       (fx= (u8vector-ref buf 3) 117)
+       (fx= (u8vector-ref buf 4) 115)
+       (fx= (u8vector-ref buf 5) 101)
+       (fx= (u8vector-ref buf 6) 100)))
+
+(def (emmu-shortlist-classify-utf8-bytes (buf : :u8vector) (len : :fixnum)) => :symbol
+  (cond
+    ((fx<= len 0) 'unused)
+    ((%buf-starts-with-unused? buf len) 'unused)
+    ((fx= len 1) 'byte)
+    (else
+     (let lp ((i 0) (all-ascii? #t))
+       (if (fx>= i len)
+         (if all-ascii? 'ascii 'other)
+         (let ((b0 (u8vector-ref buf i)))
+           (cond
+             ((fx< b0 #x80) (lp (fx+ i 1) all-ascii?))
+             ((and (fx<= (fx+ i 2) (fx- len 1))
+                   (let ((b1 (u8vector-ref buf (fx+ i 1)))
+                         (b2 (u8vector-ref buf (fx+ i 2))))
+                     (and (fx= (fxand b1 #xC0) #x80)
+                          (fx= (fxand b2 #xC0) #x80)
+                          (or (and (fx>= b0 #xE4) (fx<= b0 #xE9))
+                              (and (fx= b0 #xE3) (or (fx= b1 #x80) (fx>= b1 #x90)))
+                              (and (fx= b0 #xEF) (fx>= b1 #xBC) (fx<= b1 #xBF))))))
+              'cjk)
+             (else (lp (fx+ i 1) #f)))))))))
+
+;; Scan vocab `0 .. vocab-size - 1` ONCE in ascending BPE-rank order via a
+;; backend-neutral `(decode-tok-fn tid out-u8) -> byte-len` callback, selecting
+;; up to `cap` disjoint IDs across: raw bytes, lowest-ID ASCII/code, lowest-ID
+;; CJK, and lowest-ID non-unused backfill. Early-exits when quotas are full!
+(def (emmu-shortlist-build-ranked-core (vocab-size : :fixnum)
+                                       (cap : :fixnum)
+                                       decode-tok-fn
+                                       (cjk-ratio : :real := 0.58)
+                                       (ascii-ratio : :real := 0.28)
+                                       (pinned-ids '()))
+  => :u32vector
+  (let* ((v     (fxmax 0 vocab-size))
+         (lim   (fxmin v (fxmax 0 cap)))
+         (seen  (make-hash-table-eq))
+         (pin-l (let lp ((xs pinned-ids) (acc '()))
+                  (if (or (null? xs) (fx>= (length acc) lim))
+                    (reverse acc)
+                    (let ((t (car xs)))
+                      (if (and (fixnum? t) (fx>= t 0) (fx< t v) (not (hash-get seen t)))
+                        (begin (hash-put! seen t #t) (lp (cdr xs) (cons t acc)))
+                        (lp (cdr xs) acc))))))
+         (np    (length pin-l))
+         (rem   (fxmax 0 (fx- lim np)))
+         (q-cjk (fxmin rem (fxmax 0 (inexact->exact (floor (* rem (exact->inexact cjk-ratio)))))))
+         (q-asc (fxmin (fx- rem q-cjk)
+                       (fxmax 0 (inexact->exact (floor (* rem (exact->inexact ascii-ratio)))))))
+         (q-byt (fxmin 256 (fxmax 0 (fx- rem (fx+ q-cjk q-asc)))))
+         (bytes-v (make-u32vector (fxmax 1 q-byt) 0))
+         (asc-v   (make-u32vector (fxmax 1 q-asc) 0))
+         (cjk-v   (make-u32vector (fxmax 1 q-cjk) 0))
+         (extra-v (make-u32vector (fxmax 1 rem) 0))
+         (nb 0) (na 0) (nc 0) (ne 0)
+         (tmp (make-u8vector 256 0)))
+    (let lp ((tid 0))
+      (when (and (fx< tid v)
+                 (not (and (fx>= nb q-byt)
+                           (fx>= na q-asc)
+                           (fx>= nc q-cjk)
+                           (fx>= (fx+ nb (fx+ na (fx+ nc ne))) rem))))
+        (unless (hash-get seen tid)
+          (let* ((blen (decode-tok-fn tid tmp))
+                 (cls  (emmu-shortlist-classify-utf8-bytes tmp (if (fixnum? blen) blen 0))))
+            (cond
+              ((and (eq? cls 'byte) (fx< nb q-byt))
+               (u32vector-set! bytes-v nb tid) (set! nb (fx+ nb 1)))
+              ((and (eq? cls 'ascii) (fx< na q-asc))
+               (u32vector-set! asc-v na tid) (set! na (fx+ na 1)))
+              ((and (eq? cls 'cjk) (fx< nc q-cjk))
+               (u32vector-set! cjk-v nc tid) (set! nc (fx+ nc 1)))
+              ((and (not (eq? cls 'unused)) (fx< ne rem))
+               (u32vector-set! extra-v ne tid) (set! ne (fx+ ne 1))))))
+        (lp (fx+ tid 1))))
+    (let* ((base-n (fx+ np (fx+ nb (fx+ na nc))))
+           (fill-n (fxmin ne (fxmax 0 (fx- lim base-n))))
+           (out-n  (fx+ base-n fill-n))
+           (out    (make-u32vector out-n 0))
+           (k 0))
+      (for-each (lambda (t) (u32vector-set! out k t) (set! k (fx+ k 1))) pin-l)
+      (do ((i 0 (fx+ i 1))) ((fx= i nb))
+        (u32vector-set! out k (u32vector-ref bytes-v i)) (set! k (fx+ k 1)))
+      (do ((i 0 (fx+ i 1))) ((fx= i na))
+        (u32vector-set! out k (u32vector-ref asc-v i)) (set! k (fx+ k 1)))
+      (do ((i 0 (fx+ i 1))) ((fx= i nc))
+        (u32vector-set! out k (u32vector-ref cjk-v i)) (set! k (fx+ k 1)))
+      (do ((i 0 (fx+ i 1))) ((fx= i fill-n))
+        (u32vector-set! out k (u32vector-ref extra-v i)) (set! k (fx+ k 1)))
+      out)))
+
+(def (emmu-shortlist-seed-ranked-core! (st : emmu-kv-shortlist-state)
+                                       decode-tok-fn
+                                       (cjk-ratio : :real := 0.58)
+                                       (ascii-ratio : :real := 0.28)
+                                       (pinned-ids '()))
+  => :fixnum
+  (let ((core (emmu-shortlist-build-ranked-core
+                (emmu-kv-shortlist-state-vocab-size st)
+                (emmu-kv-shortlist-state-cap st)
+                decode-tok-fn cjk-ratio ascii-ratio pinned-ids)))
+    (emmu-shortlist-set-static-core! st core)))
 
 (def (%append-bounded-u32! dst cur-len cap vocab tokens)
   (let ((n cur-len))

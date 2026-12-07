@@ -10,8 +10,9 @@
 ;;; provide drop-in adapters implementing the exact same `WaveActuator.` POO
 ;;; protocol with zero changes to the Scheme schedulers or PLAS-CJK planner.
 
-(import (only-in :clan/poo/object .o .@)
+(import (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/csrc/ffi-mtl-graph
+        :tao3k/kontinuum/runtime/emmu-kv/shortlist
         "platform-profile.ss"
         "continuation-batch.ss"
         "graph-dispatch-encoder.ss")
@@ -19,6 +20,7 @@
 (export
   make-metal-tape-encoder
   make-metal-wave-actuator
+  make-metal-draft-shortlist-toggle
   make-metal-continuation-forward-fn
   metal-process-major-page-faults)
 
@@ -44,6 +46,8 @@
       profile
       (.o
         tape-encoder:      tenc
+        .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
+        .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () (c-kont-mtl-graph-op-count graph))
         .op-kind:          (lambda (idx) (c-kont-mtl-graph-op-kind graph idx))
         .pos:              (lambda () (c-kont-mtl-graph-pos graph))
@@ -82,6 +86,33 @@
         .recur-replay!:    (lambda (na) (c-kont-mtl-graph-recur-replay graph na))
         .step!:            (lambda (tok temp seed meta4)
                              (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4))))))
+
+;; Allocates ONE shared GPU shortlist buffer for `graph` and returns a toggle
+;; closure `(enable? [extra-toks])` for draft-only 8K shortlist (unconditionally
+;; cleared before target verify -> mathematical 0-ULP / 0-KL!).
+(def (make-metal-draft-shortlist-toggle graph actuator ranked-core-u32 (cap 8192))
+  (let* ((vocab  (c-kont-mtl-graph-vocab-size graph))
+         (mseq   (c-kont-mtl-graph-max-seq graph))
+         (sl-cap (min vocab (max 64 cap)))
+         (sl-buf (c-kont-mtl-graph-alloc-buf graph (* sl-cap 4) 0))
+         (sl-st  (make-emmu-kv-shortlist vocab mseq sl-cap))
+         (sl-len (box 0)))
+    (emmu-shortlist-set-static-core! sl-st ranked-core-u32)
+    (let ((n (emmu-shortlist-compose! sl-st '() '())))
+      (when (and (>= sl-buf 0) (> n 0))
+        (c-kont-mtl-graph-write-buf-u32 graph sl-buf 0 (emmu-kv-shortlist-state-packed-ids sl-st) n)
+        (set-box! sl-len n)))
+    (lambda (enable? . rest)
+      (if (and enable? (>= sl-buf 0))
+        (begin
+          (when (and (pair? rest) (pair? (car rest)))
+            (let ((n (emmu-shortlist-compose! sl-st (car rest) '())))
+              (when (> n 0)
+                (c-kont-mtl-graph-write-buf-u32 graph sl-buf 0 (emmu-kv-shortlist-state-packed-ids sl-st) n)
+                (set-box! sl-len n))))
+          (when (> (unbox sl-len) 0)
+            (.call actuator .set-shortlist! sl-buf (unbox sl-len))))
+        (.call actuator .clear-shortlist!)))))
 
 (def (make-metal-continuation-forward-fn graph _has-rec?
                                          (scheduler-proto #f)

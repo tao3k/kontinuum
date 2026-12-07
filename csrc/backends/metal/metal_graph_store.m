@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static uint64_t mg_fnv1a_str(const char *s) {
     uint64_t h = 14695981039346656037ULL;
@@ -220,11 +221,32 @@ static int mg_open_shard_file(kont_mtl_store_t *st, const char *path, int parse_
     st->shards[si].mmap_len = (size_t)sb.st_size;
     st->shards[si].chunk_base = 0u;
     st->shards[si].n_chunks = 0u;
+    uint32_t t0 = st->n_tensors;
     if (!mg_parse_gguf_shard(st, si, parse_meta)) {
         munmap(mm, (size_t)sb.st_size);
         close(fd);
         st->n_shards--;
         return 0;
+    }
+    /* ADR-0160: Pure OS VM hint (zero model semantics) — suppress sequential
+     * kernel read-ahead on multi-GiB sparse shards & >=512 MiB lookup tables
+     * so random sparse accesses (e.g. n-gram embeddings) stop amplifying SSD page faults. */
+    if ((uint64_t)sb.st_size >= (8ULL << 30)) {
+#ifdef F_RDAHEAD
+        (void)fcntl(fd, F_RDAHEAD, 0);
+#endif
+        long pgl = sysconf(_SC_PAGESIZE);
+        uint64_t pg = (pgl > 0) ? (uint64_t)pgl : 16384ULL;
+        uint64_t pmask = pg - 1ULL;
+        for (uint32_t ti = t0; ti < st->n_tensors; ++ti) {
+            const kont_mg_tentry_t *te = &st->tensors[ti];
+            if (te->shard == si && te->n_bytes >= (512ULL << 20)) {
+                uint64_t lo = te->abs_off & ~pmask;
+                uint64_t hi = (te->abs_off + te->n_bytes + pmask) & ~pmask;
+                if (hi > (uint64_t)sb.st_size) hi = (uint64_t)sb.st_size;
+                if (hi > lo) (void)madvise((uint8_t *)mm + lo, (size_t)(hi - lo), MADV_RANDOM);
+            }
+        }
     }
     return 1;
 }

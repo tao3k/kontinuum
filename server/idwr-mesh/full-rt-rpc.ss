@@ -247,8 +247,12 @@
                                              (.@ strat use-scheme-amx?)
                                              #f
                                              #f
-                                             (lambda (na lslot)
-                                               (model-session-mtp-advance! rt na lslot)))))
+                                             (lambda (na lslot . rest)
+                                               (apply model-session-mtp-advance! rt na lslot rest))
+                                             #f
+                                             #f
+                                             (and (.@ strat enable-self-draft?)
+                                                  (model-session-ranked-shortlist-core rt)))))
                                     (vector-set! st 2 b)
                                     b)))
                        (eng   (make-decode-engine strat bk))
