@@ -79,7 +79,14 @@
     ("KONT_IDWR_SLC_BUDGET_MIB"         24  "Apple Silicon M2 Pro on-chip SLC capacity budget (MiB)")
     ("KONT_IDWR_GDN_WY_MAX_RANK"        16  "Max low-rank Chunked-WY delta-log depth before atomic trunk commit")
     ("KONT_IDWR_PLAS_ABI_VERSION"            1  "REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version")
-    ("KONT_IDWR_PLAS_LIVE_METAL_ABI_VERSION" 1  "REQ-IDWR-106 PLAS Actor-Native live Metal 3 AMX serving ABI version")))
+    ("KONT_IDWR_PLAS_LIVE_METAL_ABI_VERSION" 1  "REQ-IDWR-106 PLAS Actor-Native live Metal 3 AMX serving ABI version")
+    ("KONT_IDWR_OS_SPAN_OP_PREFETCH"         0  "Atomic OS sidecar op: F_RDADVISE + MADV_WILLNEED + prime touch")
+    ("KONT_IDWR_OS_SPAN_OP_MINCORE"          1  "Atomic OS sidecar op: XNU/POSIX mincore() resident page count")
+    ("KONT_IDWR_OS_SPAN_OP_TOUCH"            2  "Atomic OS sidecar op: foreground page-stride demand touch")
+    ("KONT_IDWR_OS_SPAN_OP_EVICT"            3  "Atomic OS sidecar op: proactive MADV_FREE + MADV_DONTNEED eviction")
+    ("KONT_IDWR_OS_SPAN_OP_UNMAP"            4  "Atomic OS sidecar op: munmap span cleanly")
+    ("KONT_IDWR_OS_SPAN_OUT_U64_WORDS"       7  "u64 output words from atomic kont_idwr_os_span_mmap")
+    ("KONT_IDWR_PLAS_WAVE3_DECODE_ABI_VERSION" 1 "REQ-IDWR-107 Scheme-foundation Wave-3 excision & E2E decode ABI version")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -112,7 +119,11 @@
          ((== KONT_IDWR_EXPERT_SKETCH_BITS (* KONT_IDWR_EXPERT_SKETCH_WORDS 64))
           "Expert Affinity Sketch must remain exactly 256 bits (4 x u64)")
          ((< KONT_IDWR_GDN_BASE_MIB KONT_IDWR_SLC_BUDGET_MIB)
-          "Shared read-only GDN base (15 MiB) must fit strictly inside Apple Silicon 24 MiB SLC")))))
+          "Shared read-only GDN base (15 MiB) must fit strictly inside Apple Silicon 24 MiB SLC")
+         ((== KONT_IDWR_OS_SPAN_OUT_U64_WORDS 7)
+          "Atomic OS span mmap output descriptor must remain exactly 7 u64 words")
+         ((== KONT_IDWR_OS_SPAN_OP_UNMAP 4)
+          "Atomic OS span sidecar opcode table must remain 0..4")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

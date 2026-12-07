@@ -501,9 +501,10 @@ int32_t kont_idwr_sparse_pager_file_info(const kont_idwr_sparse_pager_t *p,
                                          size_t *out_file_bytes,
                                          size_t *out_page_size);
 
-/* Phase 23: Double-Buffered Zero-Copy Metal `bytesNoCopy` Ping-Pong Ring & Bounded LFU-Zipf L1 Pool (`REQ-IDWR-20`). */
-typedef struct kont_idwr_pingpong_lfu kont_idwr_pingpong_lfu_t;
-
+/* Thin Metal bytesNoCopy hardware sidecar hooks (Phase 23+ -> REQ-IDWR-107).
+ * The legacy thick C Ping-Pong LFU orchestrator (`idwr_expert_ring_lfu.c`, 402L)
+ * has been physically deleted; LFU caching & Actor Ping-Pong scheduling now run
+ * natively on the Scheme foundation (`server/actor-protocol/idwr-sparse-pager.ss`). */
 void    *kont_metal_default_device(void);
 void    *kont_metal_new_command_queue(void *mtl_dev);
 void    *kont_metal_new_shared_buffer(void *mtl_dev, size_t len, void **out_ptr);
@@ -513,23 +514,6 @@ uint64_t kont_metal_nocopy_gpu_addr(void *mtl_buf);
 uint64_t kont_metal_nocopy_verify_fnv64(void *mtl_buf, size_t n_bytes);
 void     kont_metal_release_nocopy(void *mtl_buf);
 uint64_t kont_metal_device_allocated_bytes(void *mtl_dev);
-
-kont_idwr_pingpong_lfu_t *kont_idwr_pingpong_lfu_open(kont_idwr_sparse_pager_t *pager,
-                                                      uint32_t l1_cap_mb);
-void kont_idwr_pingpong_lfu_close(kont_idwr_pingpong_lfu_t *r);
-int32_t kont_idwr_pingpong_lfu_prewarm(kont_idwr_pingpong_lfu_t *r,
-                                       uint32_t n_layers,
-                                       const uint32_t *expert_ids,
-                                       uint32_t n_experts_per_layer,
-                                       uint32_t *out_warmed_count,
-                                       uint32_t *out_l1_used_mb);
-int32_t kont_idwr_pingpong_lfu_bench_overlap(kont_idwr_pingpong_lfu_t *r,
-                                             uint32_t n_layers,
-                                             const uint32_t *expert_ids,
-                                             uint32_t n_experts_per_layer,
-                                             uint32_t sim_compute_us,
-                                             double out_f64_6[6],
-                                             uint64_t out_u64_8[8]);
 
 /* Phase 24: Real Metal 3 AMX Zero-Copy Sparse MoE Executor on Ping-Pong `bytesNoCopy` Slots (`REQ-IDWR-21`). */
 typedef struct kont_idwr_metal_moe_exec kont_idwr_metal_moe_exec_t;

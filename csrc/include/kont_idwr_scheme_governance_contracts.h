@@ -142,6 +142,48 @@ static inline int32_t kont_idwr_plas_live_metal_serving_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-107: Scheme-Foundation Wave-3 Thick-C Excision (`idwr_expert_ring_lfu.c`
+ *               deleted + `idwr_predictive_pager.c` pthread lookahead excised ->
+ *               Gerbil Actors + thin `idwr_os_sidecar.c`) + Simultaneous 3-Axis
+ *               Pillar-3 Real Metal 3 AMX Speedup (Spatial + Gray-Code + Free-Rider)
+ *               + End-to-End ARM64 NEON 16 MiB LM-Head & GGUF BPE Token Parity!
+ *               (3 orthogonal CBMC Z3 mutants -> 308/308 / 54th SysML v2!)
+ * ========================================================================= */
+static inline int32_t kont_idwr_plas_wave3_decode_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t c_lines_deleted_wave3_gross,
+    uint32_t scheme_actor_pager_parity_ok,
+    uint32_t hw_models_decoded,
+    uint32_t min_hw_cold_red_pct,
+    uint32_t min_hw_speedup_milli,
+    uint32_t min_gray_hamming_red_pct,
+    uint32_t min_freeriders_promoted,
+    uint32_t token_exact_parity_pct,
+    uint32_t max_logit_drift_ppm,
+    uint32_t neon_lm_head_used,
+    uint32_t http_decode_200,
+    uint32_t gw_reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_PLAS107_ALLOW_WAVE3_C_OR_PAGER_DRIFT
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (c_lines_deleted_wave3_gross < 600u || scheme_actor_pager_parity_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS107_SKIP_THREE_AXIS_METAL_SPEEDUP
+    if (hw_models_decoded < 2u || min_hw_cold_red_pct < 50u || min_hw_speedup_milli < 1250u) return 0;
+    if (min_gray_hamming_red_pct < 20u || min_freeriders_promoted < 2u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS107_SKIP_NEON_TOKEN_PARITY_OR_MEM
+    if (token_exact_parity_pct != 100u || max_logit_drift_ppm > 100u) return 0;
+    if (neon_lm_head_used != 1u || http_decode_200 != 1u || gw_reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

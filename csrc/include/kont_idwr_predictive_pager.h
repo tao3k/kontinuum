@@ -1,10 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Feature Namespace: 7D Epistemic Predictive User-Space Pager (`F_RDADVISE` /
- * `MADV_WILLNEED` Lookahead + `MADV_FREE`/`MADV_DONTNEED` Eviction + XNU `mincore()`
- * Residency Telemetry) & 5D Bit-Plane Progressive Top-K Candidate Refinement
- * (`csrc/include/kont_idwr_predictive_pager.h`, `REQ-IDWR-69`). */
+ * Feature Namespace: 5D Bit-Plane Progressive Top-K Candidate Refinement SIMD Sidecar
+ * (`csrc/include/kont_idwr_predictive_pager.h`, `REQ-IDWR-69` -> `REQ-IDWR-107`).
+ *   The 7D predictive lookahead pager orchestration now runs natively on the Scheme
+ *   foundation (`server/idwr-mesh/predictive-pager.ss`) over `kont_idwr_os_span_*`. */
 
 #ifndef KONT_IDWR_PREDICTIVE_PAGER_H
 #define KONT_IDWR_PREDICTIVE_PAGER_H
@@ -16,26 +16,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* 7D Epistemic Predictive User-Space Pager Benchmark on a real GGUF sparse pager:
- *   Compares OS blind demand paging vs proactive `lookahead_layers`-ahead
- *   `F_RDADVISE + MADV_WILLNEED` asynchronous prefetch + post-use `MADV_FREE /
- *   MADV_DONTNEED` cold-page eviction, verified via real XNU/POSIX `mincore()`!
- * `out_f64_6 = {blind_fault_ms, predictive_fault_ms, fault_speedup_x,
- *               mincore_hit_before_pct, mincore_hit_after_prefetch_pct, evicted_mb}`.
- * `out_u64_10 = {layers_tested, experts_prefetched, total_16k_pages,
- *                incore_before_pages, incore_after_prefetch_pages,
- *                evicted_cold_pages, lookahead_layers, anon_slab_bytes(0),
- *                os_page_size, nan_inf(0)}`. */
-int32_t kont_idwr_predictive_pager_benchmark(kont_idwr_sparse_pager_t *pager,
-                                             const uint32_t *eids_l_b_k,
-                                             uint32_t total_layers,
-                                             uint32_t wave_tokens,
-                                             uint32_t k_max,
-                                             uint32_t lookahead_layers,
-                                             uint32_t max_cold_per_layer,
-                                             double out_f64_6[6],
-                                             uint64_t out_u64_10[10]);
 
 /* 5D Bit-Plane Progressive Top-K Candidate Refinement:
  *   Phase 1: Screens ALL `row_count` rows for `wave_tokens` using ONLY `Plane-0`

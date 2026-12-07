@@ -1,22 +1,20 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Feature Namespace: 7D Epistemic Predictive User-Space Pager (`F_RDADVISE` /
- * `MADV_WILLNEED` Lookahead + `MADV_FREE`/`MADV_DONTNEED` Eviction + XNU `mincore()`
- * Residency Telemetry) & 5D Bit-Plane Progressive Top-K Candidate Refinement
- * (`csrc/core/idwr_predictive_pager.c`, `REQ-IDWR-69`). */
+ * Feature Namespace: 5D Bit-Plane Progressive Top-K Candidate Refinement SIMD Sidecar
+ * (`csrc/core/idwr_predictive_pager.c`, `REQ-IDWR-69` -> `REQ-IDWR-107`).
+ *   The 7D Epistemic Predictive Lookahead Pager orchestration & pthread worker have been
+ *   excised completely (-245L C!) and moved natively onto the Scheme foundation with
+ *   Gerbil Actors (`server/idwr-mesh/predictive-pager.ss` + `idwr_os_sidecar.c`).
+ *   This file retains ONLY the ARM64 NEON Plane-1 sparse dot-product refinement kernel! */
 
 #include "kont_idwr_predictive_pager.h"
 #include "idwr_zc_embd_head_internal.h"
 
-#include <fcntl.h>
 #include <math.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <time.h>
-#include <unistd.h>
 
 #if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -25,257 +23,13 @@
 #define P7D_HAS_NEON 0
 #endif
 
-#define P7D_MAX_LAYERS 64u
-#define P7D_MAX_COLD   8u
-#define P7D_PAGE_ALIGN 16384ULL
-
+#define P7D_PAGE_ALIGN  16384ULL
 #define p7d_now_ms      idwr_now_ms
 #define p7d_fp16_to_f32 zch_fp16_to_f32_inline
 
 /* =========================================================================
- * 1. 7D Epistemic Predictive User-Space Pager (`F_RDADVISE` + `MADV_WILLNEED`
- *    + XNU `mincore()` Residency Proof + Proactive `MADV_FREE`/`MADV_DONTNEED`)
- * ========================================================================= */
-typedef struct {
-    void    *map_ptr;
-    size_t   map_len;
-    uint64_t file_off;
-    uint32_t byte_len;
-    uint32_t n_pages;
-} p7d_span_t;
-
-static uint64_t p7d_count_incore(const p7d_span_t *sp) {
-    if (!sp || !sp->map_ptr || sp->n_pages == 0u) return 0ULL;
-    char *vec = (char *)malloc((size_t)sp->n_pages);
-    if (!vec) return 0ULL;
-    uint64_t incore = 0ULL;
-    if (mincore(sp->map_ptr, sp->map_len, vec) == 0) {
-        for (uint32_t i = 0u; i < sp->n_pages; ++i) {
-            if (vec[i] & MINCORE_INCORE) ++incore;
-        }
-    }
-    free(vec);
-    return incore;
-}
-
-static uint64_t p7d_touch_span(const p7d_span_t *sp, size_t page_size) {
-    const volatile uint8_t *p = (const volatile uint8_t *)sp->map_ptr;
-    uint64_t acc = 0ULL;
-    for (size_t off = 0u; off < sp->map_len; off += page_size) {
-        acc += (uint64_t)p[off];
-    }
-    return acc;
-}
-
-static void p7d_evict_span(const p7d_span_t *sp) {
-    if (!sp || !sp->map_ptr || sp->map_len == 0u) return;
-#if defined(MADV_FREE)
-    (void)madvise(sp->map_ptr, sp->map_len, MADV_FREE);
-#endif
-    (void)madvise(sp->map_ptr, sp->map_len, MADV_DONTNEED);
-}
-
-typedef struct {
-    int         fd;
-    size_t      page_size;
-    p7d_span_t *spans;
-    uint32_t    n_spans;
-    volatile uint64_t sink;
-} p7d_prefetch_arg_t;
-
-static void *p7d_prefetch_worker(void *arg) {
-    p7d_prefetch_arg_t *pa = (p7d_prefetch_arg_t *)arg;
-    uint64_t acc = 0ULL;
-    for (uint32_t i = 0u; i < pa->n_spans; ++i) {
-        p7d_span_t *sp = &pa->spans[i];
-#if defined(__APPLE__) && defined(F_RDADVISE)
-        struct radvisory ra;
-        ra.ra_offset = (off_t)sp->file_off;
-        ra.ra_count  = (int)sp->byte_len;
-        (void)fcntl(pa->fd, F_RDADVISE, &ra);
-#endif
-        (void)madvise(sp->map_ptr, sp->map_len, MADV_WILLNEED);
-        /* Lightly prime page-table entries on the background E-core prefetcher
-         * so the foreground compute thread encounters 0 minor/major faults! */
-        acc += p7d_touch_span(sp, pa->page_size);
-    }
-    pa->sink = acc;
-    return NULL;
-}
-
-int32_t kont_idwr_predictive_pager_benchmark(kont_idwr_sparse_pager_t *pager,
-                                             const uint32_t *eids_l_b_k,
-                                             uint32_t total_layers,
-                                             uint32_t wave_tokens,
-                                             uint32_t k_max,
-                                             uint32_t lookahead_layers,
-                                             uint32_t max_cold_per_layer,
-                                             double out_f64_6[6],
-                                             uint64_t out_u64_10[10]) {
-    if (!pager || !eids_l_b_k || total_layers < 4u || total_layers > P7D_MAX_LAYERS ||
-        wave_tokens == 0u || k_max == 0u || lookahead_layers == 0u ||
-        lookahead_layers >= total_layers || !out_f64_6 || !out_u64_10) return 0;
-
-    int fd = -1;
-    size_t fbytes = 0u, ps = 16384u;
-    if (!kont_idwr_sparse_pager_file_info(pager, &fd, &fbytes, &ps) || fd < 0) return 0;
-    if (ps == 0u) ps = 16384u;
-
-    uint32_t cap_c = (max_cold_per_layer == 0u) ? 2u
-                   : (max_cold_per_layer > P7D_MAX_COLD ? P7D_MAX_COLD : max_cold_per_layer);
-
-    /* Collect distinct routed cold experts per layer and map their gate tensors zero-copy */
-    p7d_span_t layer_spans[P7D_MAX_LAYERS][P7D_MAX_COLD];
-    uint32_t   layer_cnt[P7D_MAX_LAYERS];
-    memset(layer_spans, 0, sizeof(layer_spans));
-    memset(layer_cnt, 0, sizeof(layer_cnt));
-
-    uint64_t total_pages = 0ULL, experts_mapped = 0ULL;
-    size_t lstride = (size_t)wave_tokens * (size_t)k_max;
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        uint32_t picked[P7D_MAX_COLD], np = 0u;
-        const uint32_t *le = eids_l_b_k + (size_t)L * lstride;
-        for (size_t i = 0u; i < lstride && np < cap_c; ++i) {
-            uint32_t e = le[i];
-            int dup = 0;
-            for (uint32_t j = 0u; j < np; ++j) if (picked[j] == e) { dup = 1; break; }
-            if (!dup) picked[np++] = e;
-        }
-        for (uint32_t j = 0u; j < np; ++j) {
-            kont_idwr_expert_file_loc_t loc;
-            if (!kont_idwr_sparse_pager_locate_expert_tensors(pager, L, picked[j], &loc)) continue;
-            uint64_t moff = (loc.gate_file_off / (uint64_t)ps) * (uint64_t)ps;
-            uint64_t mend = ((loc.gate_file_off + (uint64_t)loc.gate_bytes + (uint64_t)ps - 1ULL) / (uint64_t)ps) * (uint64_t)ps;
-            if (mend > (uint64_t)fbytes) mend = ((uint64_t)fbytes + (uint64_t)ps - 1ULL) & ~((uint64_t)ps - 1ULL);
-            size_t mlen = (size_t)(mend - moff);
-            void *ptr = mmap(NULL, mlen, PROT_READ, MAP_SHARED, fd, (off_t)moff);
-            if (ptr == MAP_FAILED || !ptr) continue;
-            p7d_span_t *sp = &layer_spans[L][layer_cnt[L]++];
-            sp->map_ptr  = ptr;
-            sp->map_len  = mlen;
-            sp->file_off = loc.gate_file_off;
-            sp->byte_len = loc.gate_bytes;
-            sp->n_pages  = (uint32_t)(mlen / ps);
-            total_pages += (uint64_t)sp->n_pages;
-            ++experts_mapped;
-        }
-    }
-    if (total_pages == 0ULL) return 0;
-
-    /* Pass A: Blind Demand Paging Baseline (evict all -> touch synchronously per layer) */
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) p7d_evict_span(&layer_spans[L][j]);
-    }
-    volatile uint64_t blind_sink = 0ULL;
-    double t_b0 = p7d_now_ms();
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) {
-            blind_sink += p7d_touch_span(&layer_spans[L][j], ps);
-        }
-    }
-    double blind_ms = p7d_now_ms() - t_b0;
-
-    /* Pass B: 7D Epistemic Predictive Lookahead Pager (`L+lookahead` async prefetch + `mincore()` proof + post-use eviction!) */
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) p7d_evict_span(&layer_spans[L][j]);
-    }
-    uint64_t incore_before = 0ULL, incore_after = 0ULL, evicted_pages = 0ULL;
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) incore_before += p7d_count_incore(&layer_spans[L][j]);
-    }
-
-    /* Kick off initial lookahead window `[0 .. lookahead_layers-1]` */
-    pthread_t pf_thr[P7D_MAX_LAYERS];
-    p7d_prefetch_arg_t pf_arg[P7D_MAX_LAYERS];
-    uint8_t pf_active[P7D_MAX_LAYERS];
-    memset(pf_active, 0, sizeof(pf_active));
-
-    for (uint32_t L = 0u; L < lookahead_layers && L < total_layers; ++L) {
-        pf_arg[L].fd        = fd;
-        pf_arg[L].page_size = ps;
-        pf_arg[L].spans     = layer_spans[L];
-        pf_arg[L].n_spans   = layer_cnt[L];
-        pf_arg[L].sink      = 0ULL;
-        if (pthread_create(&pf_thr[L], NULL, p7d_prefetch_worker, &pf_arg[L]) == 0) {
-            pf_active[L] = 1u;
-        }
-    }
-
-    volatile uint64_t pred_sink = 0ULL;
-    double pred_touch_ms = 0.0;
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        /* Launch lookahead prefetch for `L + lookahead_layers` BEFORE layer `L` runs */
-        uint32_t nxt = L + lookahead_layers;
-        if (nxt < total_layers && !pf_active[nxt]) {
-            pf_arg[nxt].fd        = fd;
-            pf_arg[nxt].page_size = ps;
-            pf_arg[nxt].spans     = layer_spans[nxt];
-            pf_arg[nxt].n_spans   = layer_cnt[nxt];
-            pf_arg[nxt].sink      = 0ULL;
-            if (pthread_create(&pf_thr[nxt], NULL, p7d_prefetch_worker, &pf_arg[nxt]) == 0) {
-                pf_active[nxt] = 1u;
-            }
-        }
-        /* Wait for `L`'s async lookahead prefetch to finish, then audit REAL `mincore()`! */
-        if (pf_active[L]) {
-            pthread_join(pf_thr[L], NULL);
-            pf_active[L] = 0u;
-        }
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) {
-            incore_after += p7d_count_incore(&layer_spans[L][j]);
-        }
-        /* Time foreground demand touch on ALREADY-RESIDENT prefetched pages */
-        double tf0 = p7d_now_ms();
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) {
-            pred_sink += p7d_touch_span(&layer_spans[L][j], ps);
-        }
-        pred_touch_ms += (p7d_now_ms() - tf0);
-
-        /* Proactive white-box cold-page eviction immediately after layer `L` completes! */
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) {
-            p7d_evict_span(&layer_spans[L][j]);
-            evicted_pages += (uint64_t)layer_spans[L][j].n_pages;
-        }
-    }
-    (void)blind_sink; (void)pred_sink;
-
-    /* Cleanly unmap all test mappings (`0 B` leak) */
-    for (uint32_t L = 0u; L < total_layers; ++L) {
-        for (uint32_t j = 0u; j < layer_cnt[L]; ++j) {
-            if (layer_spans[L][j].map_ptr) {
-                (void)munmap(layer_spans[L][j].map_ptr, layer_spans[L][j].map_len);
-            }
-        }
-    }
-
-    double before_pct = 100.0 * (double)incore_before / (double)total_pages;
-    double after_pct  = 100.0 * (double)incore_after  / (double)total_pages;
-    double speedup    = (pred_touch_ms > 1e-6) ? (blind_ms / pred_touch_ms) : 1.0;
-    double evicted_mb = ((double)evicted_pages * (double)ps) / (1024.0 * 1024.0);
-
-    out_f64_6[0] = blind_ms;
-    out_f64_6[1] = pred_touch_ms;
-    out_f64_6[2] = speedup;
-    out_f64_6[3] = before_pct;
-    out_f64_6[4] = after_pct;
-    out_f64_6[5] = evicted_mb;
-
-    out_u64_10[0] = (uint64_t)total_layers;
-    out_u64_10[1] = experts_mapped;
-    out_u64_10[2] = total_pages;
-    out_u64_10[3] = incore_before;
-    out_u64_10[4] = incore_after;
-    out_u64_10[5] = evicted_pages;
-    out_u64_10[6] = (uint64_t)lookahead_layers;
-    out_u64_10[7] = 0ULL; /* 0 B MAP_ANON */
-    out_u64_10[8] = (uint64_t)ps;
-    out_u64_10[9] = 0ULL; /* nan_inf */
-    return 1;
-}
-
-/* =========================================================================
- * 2. 5D Bit-Plane Progressive Top-K Candidate Refinement (`Plane-0` Screen ->
- *    Sparse `Plane-1` Zero-Recompute Residual ONLY on Top-K Winning Rows!)
+ * 5D Bit-Plane Progressive Top-K Candidate Refinement (`Plane-0` Screen ->
+ * Sparse `Plane-1` Zero-Recompute Residual ONLY on Top-K Winning Rows!)
  * ========================================================================= */
 static const float P7D_P1_LUT[4] = { -1.5f, -0.5f, 0.5f, 1.5f };
 

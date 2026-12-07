@@ -61,6 +61,7 @@
                                   min-exit-layer: (p-min-exit #f)
                                   allow-exit?:    (allow-exit? #f)
                                   init-act?:      (init-act? #t)
+                                  in-act-f32:     (in-act-f32 #f)
                                   in-parity:      (in-parity 0)
                                   release-cold?:  (release-cold? #t)
                                   out-act-f32:    (out-act-f32 #f))
@@ -88,12 +89,17 @@
       (let* ((f1     (make-f64vector 1 0.0))
              (u3     (make-u64vector 3 0))
              (dummy  (make-f32vector 1 0.0))
-             (parity (if init-act?
-                       (begin
-                         (unless (= 1 (c-kont-slda-hw-act-io h 0 active 0 dummy 0 f1 u3))
-                           (error "scheme-run-wavefront-range!: hw-act-init failed"))
-                         0)
-                       (bitwise-and in-parity 1)))
+             (parity (cond
+                      (in-act-f32
+                       (unless (= 1 (c-kont-slda-hw-act-io h 1 active 0 in-act-f32 (f32vector-length in-act-f32) f1 u3))
+                         (error "scheme-run-wavefront-range!: hw-act-upload failed"))
+                       0)
+                      (init-act?
+                       (unless (= 1 (c-kont-slda-hw-act-io h 0 active 0 dummy 0 f1 u3))
+                         (error "scheme-run-wavefront-range!: hw-act-init failed"))
+                       0)
+                      (else
+                       (bitwise-and in-parity 1))))
              (t0     (%now-ms))
              (gpu-ms 0.0)
              (wait-ms 0.0)

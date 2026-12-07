@@ -118,5 +118,42 @@ int main(void) {
         assert(kont_idwr_plas_live_metal_serving_admitted(
             1u, 1u, 807u, 1u, 2u, 75u, 75u, 2000u, 0u, 0u, 0u, 0u, 64u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 107. REQ-IDWR-107: Scheme-Foundation Wave-3 Thick-C Excision (`idwr_expert_ring_lfu.c`
+     *      deleted + `idwr_predictive_pager.c` lookahead loop excised -> Gerbil Actors +
+     *      stateless `idwr_os_sidecar.c`) + Simultaneous 3-Axis Pillar-3 Real Metal 3 AMX
+     *      Speedup (Spatial + Gray-Code + Free-Rider) + End-to-End ARM64 NEON 16 MiB LM-Head
+     *      & GGUF BPE Token Parity (3 orthogonal Z3 mutants -> 308/308 / 54th SysML v2!) */
+    {
+        uint32_t nc = nondet_u32(), cd = nondet_u32(), dl = nondet_u32(), pg = nondet_u32();
+        uint32_t hm = nondet_u32(), cr = nondet_u32(), ms = nondet_u32(), gr = nondet_u32();
+        uint32_t fr = nondet_u32(), tp = nondet_u32(), dp = nondet_u32(), nu = nondet_u32();
+        uint32_t hd = nondet_u32(), rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32();
+        uint32_t nf = nondet_u32();
+
+        if (kont_idwr_plas_wave3_decode_admitted(
+                nc, cd, dl, pg, hm, cr, ms, gr, fr, tp, dp, nu, hd, rl, pp, pm, nf)) {
+            assert(nc == 1u && cd == 1u && dl >= 600u && pg == 1u);
+            assert(hm >= 2u && cr >= 50u && ms >= 1250u && gr >= 20u && fr >= 2u);
+            assert(tp == 100u && dp <= 100u && nu == 1u && hd == 1u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: Wave-3 C excision + 3-axis Metal speedup + NEON 100% token parity */
+        assert(kont_idwr_plas_wave3_decode_admitted(
+            1u, 1u, 687u, 1u, 2u, 62u, 1950u, 38u, 3u, 100u, 0u, 1u, 1u, 0u, 440u, 140u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_PLAS107_ALLOW_WAVE3_C_OR_PAGER_DRIFT) */
+        assert(kont_idwr_plas_wave3_decode_admitted(
+            1u, 0u, 100u, 0u, 2u, 62u, 1950u, 38u, 3u, 100u, 0u, 1u, 1u, 0u, 440u, 140u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_PLAS107_SKIP_THREE_AXIS_METAL_SPEEDUP) */
+        assert(kont_idwr_plas_wave3_decode_admitted(
+            1u, 1u, 687u, 1u, 1u, 10u, 900u, 0u, 0u, 100u, 0u, 1u, 1u, 0u, 440u, 140u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_PLAS107_SKIP_NEON_TOKEN_PARITY_OR_MEM) */
+        assert(kont_idwr_plas_wave3_decode_admitted(
+            1u, 1u, 687u, 1u, 2u, 62u, 1950u, 38u, 3u, 50u, 999u, 0u, 0u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

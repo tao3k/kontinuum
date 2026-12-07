@@ -137,6 +137,30 @@ int32_t kont_slda_hw_dispatch_mixed_layer(kont_idwr_spine_lda_wavefront_t *ew,
                                           const float *packed_wts_f32,
                                           double out_f64_1[1], uint64_t out_u64_3[3]);
 
+/* REQ-IDWR-107: Razor-Thin Atomic OS / Metal Sidecar Primitives (`idwr_os_sidecar.c`).
+ * Zero scheduling loops, zero pthreads, zero cache policies — Scheme is the Tier-0 foundation! */
+typedef struct kont_idwr_os_nocopy_pair kont_idwr_os_nocopy_pair_t;
+
+int32_t  kont_idwr_os_span_mmap(kont_idwr_sparse_pager_t *pager,
+                                uint32_t layer_idx, uint32_t eid,
+                                uint64_t out_u64_7[7]);
+uint64_t kont_idwr_os_span_op(int32_t fd, uint64_t map_ptr_u64, uint64_t map_len,
+                              uint64_t file_off, uint64_t byte_len, uint64_t page_size,
+                              uint32_t op);
+kont_idwr_os_nocopy_pair_t *kont_idwr_os_nocopy_pair_open(uint32_t slot_bytes,
+                                                          uint32_t l1_slab_bytes,
+                                                          uint64_t out_u64_4[4]);
+void     kont_idwr_os_nocopy_pair_close(kont_idwr_os_nocopy_pair_t *p);
+int32_t  kont_idwr_os_nocopy_load_expert(kont_idwr_sparse_pager_t *pager,
+                                         uint32_t layer_idx, uint32_t eid,
+                                         kont_idwr_os_nocopy_pair_t *pair,
+                                         uint32_t slot_idx, uint32_t dst_off,
+                                         uint64_t out_u64_2[2]);
+int32_t  kont_idwr_os_nocopy_slot_xfer(kont_idwr_os_nocopy_pair_t *pair,
+                                       uint32_t slot_idx, uint32_t dst_off,
+                                       uint32_t slab_off, uint32_t n_bytes,
+                                       uint32_t to_slot);
+
 #ifdef __cplusplus
 }
 #endif

@@ -11,6 +11,7 @@
         "scheme-gguf-index"
         "scheme-expert-planner"
         "scheme-core-schedulers"
+        "scheme-pingpong-lfu"
         "epoch-burst-decoder"
         "remote-moe-worker"
         "desktop-session"
