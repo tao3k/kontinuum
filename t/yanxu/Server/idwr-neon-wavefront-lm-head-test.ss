@@ -37,8 +37,8 @@
               (f32vector-set! hw (+ (* b H) d) v)
               (when (= b 0) (f32vector-set! h0 d v)))))
 
-        ;; 1. Baseline: Scalar FP32 1-token full-vocab (REQ-IDWR-63 reference)
-        (let* ((rRef  (zerocopy-lm-head-tile-argmax! zh h0 16 8))
+        ;; 1. Baseline: 1-thread 1-token full-vocab (REQ-IDWR-63 reference; legacy scalar C loop excised in REQ-IDWR-113)
+        (let* ((rRef  (zerocopy-lm-head-tile-argmax! zh h0 16 1))
                (ref-id (cdr (assq 'argmax-id rRef)))
                (ref-ms (cdr (assq 'wall-ms rRef)))
                ;; 2. Fused ARM64 NEON `vdotq_s32` 1-token full-vocab (16 MiB tile)

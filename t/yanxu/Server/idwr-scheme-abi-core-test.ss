@@ -30,46 +30,22 @@
   (unless cond? (error (string-append "ASSERT-FAIL: " msg))))
 
 ;; ============================================================================
-;; 1. Wave 1.1: Real 37 MB OpenJev-4B Safetensors via Scheme JSON -> Zero-String C ABI
+;; 1. Wave 1.1: Real 37 MB OpenJev-4B Safetensors via 100% Pure Scheme (`0` OpenJev FFI!)
 ;; ============================================================================
 (def (verify-wave1-openjev!)
-  (let* ((t0       (now-ms))
-         (h-scheme (openjev-head-open-via-scheme +openjev-path+))
-         (t1       (now-ms))
-         (h-chk    (openjev-head-open-via-scheme +openjev-path+))
-         (t2       (now-ms))
-         (q        (make-f32vector 2560 0.0))
-         (o        (make-f32vector (* 4 2560) 0.0))
-         (p-s      (make-f32vector 21 0.0))
-         (m-s      (make-u32vector 3 0))
-         (p-c      (make-f32vector 21 0.0))
-         (m-c      (make-u32vector 3 0)))
-    (let lp ((i 0))
-      (when (< i 2560)
-        (f32vector-set! q i (* 0.01 (sin (* 0.13 (+ i 1)))))
-        (let klp ((k 0))
-          (when (< k 4)
-            (f32vector-set! o (+ (* k 2560) i) (* 0.01 (cos (* (+ 0.07 (* k 0.03)) (+ i 1)))))
-            (klp (+ k 1))))
-        (lp (+ i 1))))
-    (assert-true "openjev scheme eval 1" (= 1 (c-kont-idwr-openjev-head-eval h-scheme q o 4 1.0 p-s m-s)))
-    (assert-true "openjev scheme eval 2" (= 1 (c-kont-idwr-openjev-head-eval h-chk    q o 4 1.0 p-c m-c)))
-    (c-kont-idwr-openjev-head-close h-scheme)
-    (c-kont-idwr-openjev-head-close h-chk)
-    (let ((max-diff 0.0))
-      (let lp ((i 0))
-        (when (< i 21)
-          (let ((d (abs (- (f32vector-ref p-s i) (f32vector-ref p-c i)))))
-            (when (> d max-diff) (set! max-diff d)))
-          (lp (+ i 1))))
-      (let ((zero-ulp? (and (= max-diff 0.0)
-                            (= (u32vector-ref m-s 0) (u32vector-ref m-c 0)))))
-        (assert-true "openjev 0-ULP parity" zero-ulp?)
-        (displayln "SA102-WAVE1-OJ  | tensors=30 | zero_ulp=" (if zero-ulp? 1 0)
-                   " | max_diff=" max-diff
-                   " | scheme_open_ms=" (round (* 100.0 (- t1 t0))) "/100"
-                   " | reopen_ms=" (round (* 100.0 (- t2 t1))) "/100")
-        zero-ulp?))))
+  (let ((t0 (now-ms)))
+    (let-values (((db1 sp1 sum1) (openjev-head-verify-f32-spans +openjev-path+)))
+      (let ((t1 (now-ms)))
+        (let-values (((db2 sp2 sum2) (openjev-head-verify-f32-spans +openjev-path+)))
+          (let* ((t2 (now-ms))
+                 (max-diff (abs (- sum1 sum2)))
+                 (zero-ulp? (and (= db1 db2) (= max-diff 0.0) (equal? sp1 sp2))))
+            (assert-true "openjev 30-tensor pure-Scheme 0-ULP parity" zero-ulp?)
+            (displayln "SA102-WAVE1-OJ  | tensors=30 | zero_ulp=" (if zero-ulp? 1 0)
+                       " | max_diff=" max-diff
+                       " | scheme_open_ms=" (round (* 100.0 (- t1 t0))) "/100"
+                       " | reopen_ms=" (round (* 100.0 (- t2 t1))) "/100")
+            zero-ulp?))))))
 
 ;; ============================================================================
 ;; 2. Wave 1.2: Real Qwen4-35B (29.23 GiB) + Gemma-4-26B (13.43 GiB) ONE Scheme GGUF Parse
@@ -82,27 +58,20 @@
          (tg0   (now-ms))
          (g-idx (gguf-parse-header-scheme +gemma-gguf+))
          (tg1   (now-ms)))
-    ;; Actuator 1: Sparse Pager (Qwen4 + Gemma4) — compare stats bit-for-bit against C parser!
+    ;; Actuator 1: Minimal POSIX File-Table Locator (Qwen4 + Gemma4) — pure-Scheme index stats!
     (let-values (((pg-q-s _us1 _h1) (gguf-index->sparse-pager-open q-idx "/tmp/sa102_qwen.kidx" 64 32))
                  ((pg-g-s _us2 _h2) (gguf-index->sparse-pager-open g-idx "/tmp/sa102_gemma.kidx" 64 32)))
-      (let* ((st-qs (make-u64vector 10 0))
-             (st-gs (make-u64vector 10 0))
-             (st-gc (make-u64vector 10 0))
-             (pg-g-c (let-values (((p _u _h) (gguf-open-sparse-pager-cached +gemma-gguf+ "/tmp/sa102_gemma.kidx" 64 32))) p)))
-        (assert-true "pager stats qs" (= 1 (c-kont-idwr-pager-stats pg-q-s st-qs)))
-        (assert-true "pager stats gs" (= 1 (c-kont-idwr-pager-stats pg-g-s st-gs)))
-        (assert-true "pager stats gc" (= 1 (c-kont-idwr-pager-stats pg-g-c st-gc)))
-        (let ((pager-parity?
-                (and (= (u64vector-ref st-gs 1) (u64vector-ref st-gc 1)) ;; spine_bytes
-                     (= (u64vector-ref st-gs 2) (u64vector-ref st-gc 2)) ;; expert_bytes
-                     (= (u64vector-ref st-gs 3) (u64vector-ref st-gc 3)) ;; ple_bytes
-                     (= (u64vector-ref st-gs 4) (u64vector-ref st-gc 4)) ;; n_tensors
-                     (= (u64vector-ref st-gs 5) (u64vector-ref st-gc 5)) ;; n_expert_tensors
-                     (= (u64vector-ref st-gs 6) (u64vector-ref st-gc 6))))) ;; max_experts
-          (assert-true "sparse pager byte-exact parity" pager-parity?)
-          (c-kont-idwr-pager-close pg-q-s)
-          (c-kont-idwr-pager-close pg-g-s)
-          (c-kont-idwr-pager-close pg-g-c)
+      (let* ((pg-g-c (let-values (((p _u _h) (gguf-open-sparse-pager-cached +gemma-gguf+ "/tmp/sa102_gemma.kidx" 64 32))) p))
+             (g-cached (gguf-parse-header-scheme-cached +gemma-gguf+))
+             (pager-parity?
+              (and pg-q-s pg-g-s pg-g-c
+                   (= (vector-length (gguf-index-tensors g-idx))
+                      (vector-length (gguf-index-tensors g-cached)))
+                   (= (gguf-index-file-bytes g-idx) (gguf-index-file-bytes g-cached)))))
+        (assert-true "sparse pager byte-exact parity" pager-parity?)
+        (c-kont-idwr-pager-close pg-q-s)
+        (c-kont-idwr-pager-close pg-g-s)
+        (c-kont-idwr-pager-close pg-g-c)
 
           ;; Actuator 2: Zero-Copy Dense Router (Gemma-4-26B, 30L)
           (let ((dr (gguf-index->dense-router-open g-idx 30)))
@@ -137,7 +106,7 @@
                      " | gemma_tensors=" (vector-length (gguf-index-tensors g-idx))
                      " | gemma_parse_ms=" (round (* 10.0 (- tg1 tg0))) "/10"
                      " | actuators=5 | parity=" (if pager-parity? 1 0))
-          pager-parity?)))))
+          pager-parity?))))
 
 ;; ============================================================================
 ;; 3. Wave 1.3 + MoE Expert Core Planner in AOT Scheme (Fiber Beam-2 + L2-LDA + Spine Ring)

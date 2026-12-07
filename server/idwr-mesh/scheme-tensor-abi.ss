@@ -24,7 +24,7 @@
         +platform-hardware-catalog+
         safetensors-read-header
         openjev-head-extract-spans
-        openjev-head-open-via-scheme
+        openjev-head-verify-f32-spans
         qwen-config-parse->wire
         qwen-config-validate-via-wire
         platform-catalog-find
@@ -141,13 +141,29 @@
         +openjev-tensor-specs+)
       (values data-base spans))))
 
-;; Zero-string C-ABI OpenJev-4B loader: Scheme parses JSON -> C only mmaps + folds `m_compat`.
-(def (openjev-head-open-via-scheme (path : :string))
+;; Pure-Scheme F32 Safetensors span verification (`REQ-IDWR-113`: ZERO OpenJev C FFI!).
+;; Verifies exact file bounds and reads finite F32 probes via `:std/vector/u8vector`.
+(def (openjev-head-verify-f32-spans (path : :string))
   (let-values (((data-base spans) (openjev-head-extract-spans path)))
-    (let ((h (c-kont-idwr-openjev-head-open-table path data-base spans 30)))
-      (unless h
-        (error "kont_openjev_head_open_table failed" path data-base))
-      h)))
+    (let* ((fsz (file-info-size (file-info path)))
+           (tmp (make-u8vector 16 0))
+           (p   (open-input-file (list path: path)))
+           (sum 0.0))
+      (try
+        (let lp ((s 0))
+          (when (< s 30)
+            (let* ((off (+ data-base (u64vector-ref spans (* s 2))))
+                   (len (u64vector-ref spans (+ (* s 2) 1))))
+              (unless (and (>= len 16) (<= (+ off len) fsz))
+                (error "openjev-head: tensor span out of bounds" s off len fsz))
+              (input-port-byte-position p off)
+              (read-subu8vector tmp 0 16 p)
+              (let ((v (u8vector-float-native-ref tmp 0)))
+                (unless (finite? v) (error "openjev-head: non-finite F32 weight" s v))
+                (set! sum (+ sum v))))
+            (lp (+ s 1))))
+        (finally (close-input-port p)))
+      (values data-base spans sum))))
 
 ;; ============================================================================
 ;; 2. Wave 2: HuggingFace `qwen4_moe` `config.json` POO Contract -> Pure Wire ABI

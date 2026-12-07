@@ -80,6 +80,8 @@
 #define KONT_IDWR_MAX_WAVE6_FFI_TOTAL 56u /* Strict Wave-6 ceiling on hardware-only native sidecar FFI bindings */
 #define KONT_IDWR_SCHEME_BPE_ABI_VERSION 1u /* REQ-IDWR-112 Wave-7 pure-Scheme Gerbil-stdlib GGUF BPE tokenizer ABI version */
 #define KONT_IDWR_MAX_WAVE7_FFI_TOTAL 50u /* Strict Wave-7 sub-50 ceiling on hardware-only 4-domain native sidecar FFI bindings */
+#define KONT_IDWR_COMPONENT_SHELL_ABI_VERSION 1u /* REQ-IDWR-113 Wave-8 component C shell excision ABI version */
+#define KONT_IDWR_MAX_WAVE8_FFI_TOTAL 42u /* Strict Wave-8 ceiling on 4-domain hardware-only native sidecar FFI bindings */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -104,6 +106,8 @@ _Static_assert((KONT_IDWR_ZERO_C_GGUF_PARSER_ABI_VERSION == 1u), "REQ-IDWR-111 z
 _Static_assert((KONT_IDWR_MAX_WAVE6_FFI_TOTAL <= 56u), "Wave-6 hardware-only native sidecar FFI ceiling must stay <= 56 bindings");
 _Static_assert((KONT_IDWR_SCHEME_BPE_ABI_VERSION == 1u), "REQ-IDWR-112 pure-Scheme Gerbil-stdlib GGUF BPE tokenizer ABI version must equal 1");
 _Static_assert((KONT_IDWR_MAX_WAVE7_FFI_TOTAL <= 50u), "Wave-7 hardware-only native sidecar FFI ceiling must stay strictly <= 50 bindings");
+_Static_assert((KONT_IDWR_COMPONENT_SHELL_ABI_VERSION == 1u), "REQ-IDWR-113 Wave-8 component C shell excision ABI version must equal 1");
+_Static_assert((KONT_IDWR_MAX_WAVE8_FFI_TOTAL <= 42u), "Wave-8 hardware-only native sidecar FFI ceiling must stay strictly <= 42 bindings");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */

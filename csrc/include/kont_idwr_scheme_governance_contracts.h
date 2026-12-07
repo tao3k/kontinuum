@@ -421,6 +421,51 @@ static inline int32_t kont_idwr_scheme_bpe_tokenizer_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-113 (Wave-8): Direct Component C Shell Excision
+ *               (`idwr_zerocopy_file_moe.c` 789L + `idwr_mmap_expert_pager.c`
+ *               458L + scalar `lm_head_tile_argmax` 128L physically deleted;
+ *               `49 -> 41` FFI bindings, `-8` Wave-8 / `-176` cumulative `-81.1%`;
+ *               ZERO `zerocopy-file-moe`, `openjev-head`, `pager-stats`, or
+ *               scalar `lm-head-tile-argmax` FFI; ZERO 16 MiB scratch_ring;
+ *               3 orthogonal Z3 mutants -> 326/326 / 60th SysML v2 package!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_component_shell_excision_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t wave8_ffi_excised,
+    uint32_t file_moe_ffi_count,
+    uint32_t openjev_ffi_count,
+    uint32_t pager_stats_ffi_count,
+    uint32_t scalar_lm_ffi_count,
+    uint32_t deleted_wave8_files,
+    uint32_t deleted_c_lines,
+    uint32_t zero_scratch_ring_ok,
+    uint32_t new_per_comp_ffi,
+    uint32_t dual_models_hot,
+    uint32_t min_hw_speedup_x1000,
+    uint32_t token_parity_pct,
+    uint32_t max_drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SHELL113_ALLOW_EXCISED_SHELL_FFI_OR_OVER_42
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 42u) return 0;
+    if (wave8_ffi_excised < 8u || file_moe_ffi_count != 0u || openjev_ffi_count != 0u) return 0;
+    if (pager_stats_ffi_count != 0u || scalar_lm_ffi_count != 0u || new_per_comp_ffi != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SHELL113_SKIP_PHYSICAL_FILE_DELETE_OR_SCRATCH_FREE
+    if (deleted_wave8_files < 5u || deleted_c_lines < 1000u || zero_scratch_ring_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SHELL113_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM
+    if (dual_models_hot < 2u || min_hw_speedup_x1000 < 1500u) return 0;
+    if (token_parity_pct != 100u || max_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -361,5 +361,48 @@ int main(void) {
             1u, 49u, 6u, 0u, 1u, 1u, 1u, 100u, 1u, 0u,
             1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 113. REQ-IDWR-113 (Wave-8): Direct Component C Shell Excision
+     *      (idwr_zerocopy_file_moe.c 789L + idwr_mmap_expert_pager.c 458L +
+     *      scalar lm_head_tile_argmax 128L physically deleted; 49 -> 41 FFI,
+     *      -176 cumulative -81.1%; ZERO scratch_ring bloat; 3 orthogonal Z3
+     *      mutants -> 326/326 / 60th SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), w8 = nondet_u32(), fm = nondet_u32();
+        uint32_t oj = nondet_u32(), ps = nondet_u32(), sl = nondet_u32(), df = nondet_u32();
+        uint32_t dl = nondet_u32(), zs = nondet_u32(), np = nondet_u32(), dm = nondet_u32();
+        uint32_t sp = nondet_u32(), tp = nondet_u32(), dr = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_component_shell_excision_admitted(
+                ab, tf, w8, fm, oj, ps, sl, df, dl, zs, np,
+                dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 42u && w8 >= 8u && fm == 0u && oj == 0u);
+            assert(ps == 0u && sl == 0u && np == 0u);
+            assert(df >= 5u && dl >= 1000u && zs == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 41 FFI, 8 excised in Wave-8, 5 files + 1240L C deleted */
+        assert(kont_idwr_component_shell_excision_admitted(
+            1u, 41u, 8u, 0u, 0u, 0u, 0u, 5u, 1240u, 1u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 430u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_SHELL113_ALLOW_EXCISED_SHELL_FFI_OR_OVER_42) */
+        assert(kont_idwr_component_shell_excision_admitted(
+            0u, 49u, 0u, 3u, 3u, 1u, 1u, 5u, 1240u, 1u, 1u,
+            2u, 2200u, 100u, 0u, 0u, 430u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_SHELL113_SKIP_PHYSICAL_FILE_DELETE_OR_SCRATCH_FREE) */
+        assert(kont_idwr_component_shell_excision_admitted(
+            1u, 41u, 8u, 0u, 0u, 0u, 0u, 0u, 100u, 0u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 430u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_SHELL113_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_component_shell_excision_admitted(
+            1u, 41u, 8u, 0u, 0u, 0u, 0u, 5u, 1240u, 1u, 0u,
+            1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

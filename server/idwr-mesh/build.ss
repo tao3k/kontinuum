@@ -18,7 +18,6 @@
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"
-        "zerocopy-file-moe"
         "elastic-wavefront-moe"
         "ascent-spine-migration"
         "depth-width-wavefront"

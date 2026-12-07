@@ -717,6 +717,10 @@
       (let ((rep (audit-scheme-bpe-tokenizer ".")))
         (cons "200 OK" (proto->json-hash SchemeBpeTokenizerReport. rep))))
 
+     ((http-str-find-sub rl "GET /v1/plas/shell-excision/audit" 0)
+      (let ((rep (audit-component-shell-excision ".")))
+        (cons "200 OK" (proto->json-hash ComponentShellExcisionReport. rep))))
+
      (else #f))))
 
 (def (plas-live-metal-serving-contract-admitted?

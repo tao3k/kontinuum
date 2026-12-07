@@ -161,43 +161,19 @@ int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
  * (`idwr_emmu_*.c`, `idwr_openjev_session.c`, `idwr_openjev_wave.c`, 2,846L C) has been
  * completely excised and replaced by pure Scheme on our Tier-0 runtime foundation. */
 
-/* Phase 22: Zero-Copy Sparse-MoE `mmap` On-Demand Expert & Cold-PLE Pager (`REQ-IDWR-19`). */
+/* Minimal POSIX file-table tensor locator (`csrc/core/idwr_os_sidecar.c`,
+ * `REQ-IDWR-113`: legacy `idwr_mmap_expert_pager.c` 458L & `idwr_zerocopy_file_moe.c`
+ * 789L physically deleted; ZERO 16 MiB scratch_ring, ZERO full-file mmap, ZERO .kidx C I/O!). */
 typedef struct kont_idwr_sparse_pager kont_idwr_sparse_pager_t;
 
 uint64_t kont_idwr_process_phys_footprint_kb(void);
 void kont_idwr_sparse_pager_close(kont_idwr_sparse_pager_t *p);
-int32_t kont_idwr_sparse_pager_get_stats(const kont_idwr_sparse_pager_t *p, uint64_t out10[10]);
 int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_t *p,
                                                    uint32_t layer_idx,
                                                    uint32_t expert_id,
                                                    uint8_t *dst_buf,
                                                    size_t dst_cap,
                                                    size_t *out_bytes);
-
-/* Phase 24: Data-driven GGUF `(gate, up, down)` tensor layout for Metal 3 AMX VPT dispatch. */
-typedef struct {
-    uint32_t gate_off;
-    uint32_t gate_bytes;
-    uint32_t up_off;
-    uint32_t up_bytes;
-    uint32_t down_off;
-    uint32_t down_bytes;
-    uint32_t total_bytes;
-    uint32_t gate_vpt_dtype;
-    uint32_t up_vpt_dtype;
-    uint32_t down_vpt_dtype;
-    uint32_t hidden_dim;
-    uint32_t ffn_dim;
-    uint32_t act_kind;        /* 0 = SiLU (split gate/up), 1 = GEGLU (fused gate_up) */
-    uint32_t n_experts_layer;
-} kont_idwr_expert_tensor_layout_t;
-
-int32_t kont_idwr_sparse_pager_copy_expert_tensors_nocache(const kont_idwr_sparse_pager_t *p,
-                                                           uint32_t layer_idx,
-                                                           uint32_t expert_id,
-                                                           uint8_t *dst_buf,
-                                                           size_t dst_cap,
-                                                           kont_idwr_expert_tensor_layout_t *out_layout);
 
 /* Zero-Copy Direct-File Expert Metadata Locator (`0 B` read/copied). */
 typedef struct {
@@ -247,31 +223,8 @@ uint64_t kont_metal_device_allocated_bytes(void *mtl_dev);
  * have been physically excised; `kont_idwr_darwin_vm_pressure_probe` lives in
  * `csrc/core/idwr_os_sidecar.c` and all orchestration runs in Scheme! */
 
-/* Phase 29: Real Darwin Mach/sysctl Kernel Memory Pressure Sensor (`REQ-IDWR-26`).
- * out_u32_5: [0]=total_ram_mb, [1]=avail_ram_mb, [2]=kernel_pressure_level (1/2/4),
- *            [3]=proc_rss_mb, [4]=recommended_throttle_high (0/1). */
-/* Zero-Copy Direct-File Metal 3 AMX MoE Executor (`csrc/core/idwr_zerocopy_file_moe.c`,
- * `REQ-IDWR-57`): executes full 30L/40L MoE models directly out of `PROT_READ | MAP_SHARED`
- * `MTLBuffer(bytesNoCopy)` slices over the `.gguf` file on NVMe with `0 B` `MAP_ANON` weight
- * slabs, `0 B` `pread` weight copies, and `0 B` CPU `memcpy`.
- *   mode = 0 (`ZC_MICRO_STREAM`): per-layer exact 16 KiB-aligned sub-file `bytesNoCopy` strata
- *            (`mtlAlloc < 64 MiB`, `phys_footprint < 64 MiB`).
- *   mode = 1 (`ZC_FULL_FILE_1CB`): 1 GiB + 16 MiB overlapping virtual file strata running
- *            ALL 30L/40L in ONE single Metal 3 AMX CommandBuffer. */
-typedef struct kont_idwr_zerocopy_file_moe kont_idwr_zerocopy_file_moe_t;
-
-kont_idwr_zerocopy_file_moe_t *kont_idwr_zerocopy_file_moe_open(kont_idwr_sparse_pager_t *pager,
-                                                                uint32_t total_layers,
-                                                                uint32_t batch_tokens,
-                                                                uint32_t top_k,
-                                                                uint32_t mode);
-void kont_idwr_zerocopy_file_moe_close(kont_idwr_zerocopy_file_moe_t *zm);
-int32_t kont_idwr_zerocopy_file_moe_run(kont_idwr_zerocopy_file_moe_t *zm,
-                                        const uint32_t *layer_eids_flat,
-                                        uint32_t top_k,
-                                        uint32_t release_pages_after,
-                                        double out_f64_6[6],
-                                        uint64_t out_u64_12[12]);
+/* Note (REQ-IDWR-113): Legacy `idwr_zerocopy_file_moe.c` (789L) physically deleted;
+ * all MoE Metal 3 AMX dispatch runs through `scheme-wavefront-runtime.ss` + `spine-lda`. */
 
 /* Note (REQ-IDWR-106): `idwr_elastic_wavefront_moe.c` (628L) excised entirely;
  * `server/idwr-mesh/elastic-wavefront-moe.ss` runs 100% in AOT Scheme via
@@ -318,13 +271,6 @@ int32_t kont_idwr_zc_embd_lookup_wave(kont_idwr_zc_embd_head_t *zh,
                                       uint32_t out_cap_elems,
                                       double out_f64_3[3],
                                       uint64_t out_u64_6[6]);
-int32_t kont_idwr_zc_lm_head_tile_argmax(kont_idwr_zc_embd_head_t *zh,
-                                         const float *hidden_f32,
-                                         uint32_t hidden_len,
-                                         uint32_t tile_mb,
-                                         uint32_t n_threads,
-                                         double out_f64_4[4],
-                                         uint64_t out_u64_8[8]);
 int32_t kont_idwr_zc_lm_head_neon_wave(kont_idwr_zc_embd_head_t *zh,
                                        const float *hidden_wave_f32,
                                        uint32_t wave_tokens,

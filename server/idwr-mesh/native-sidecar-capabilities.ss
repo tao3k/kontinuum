@@ -44,6 +44,7 @@
   EmmuFfiEradicationReport.
   ZeroCGgufParserReport.
   SchemeBpeTokenizerReport.
+  ComponentShellExcisionReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
@@ -67,7 +68,10 @@
   zero-c-gguf-parser-report->json
   scheme-bpe-tokenizer-admitted?
   audit-scheme-bpe-tokenizer
-  scheme-bpe-tokenizer-report->json)
+  scheme-bpe-tokenizer-report->json
+  component-shell-excision-admitted?
+  audit-component-shell-excision
+  component-shell-excision-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -627,3 +631,67 @@
   (call-with-output-string
     (lambda (p)
       (write-json p (proto->json-hash SchemeBpeTokenizerReport. rep)))))
+
+;; ----------------------------------------------------------------------------
+;; REQ-IDWR-113 (Wave-8): Direct Component C Shell Excision (`49 -> 41` FFI!)
+;; ----------------------------------------------------------------------------
+(def ComponentShellExcisionReport.
+  (Record
+    total-ffi-count:          [Integer]
+    wave-eight-ffi-excised:   [Integer]
+    cumulative-ffi-excised:   [Integer]
+    file-moe-ffi-count:       [Integer]
+    openjev-ffi-count:        [Integer]
+    pager-stats-ffi-count:    [Integer]
+    scalar-lm-ffi-count:      [Integer]
+    deleted-wave-eight-files: [Integer]
+    zero-scratch-ring-ok:     [Bool]
+    new-per-component-ffi:    [Integer]))
+
+(def (component-shell-excision-admitted?
+       abi-check-ok total-ffi wave-eight-excised file-moe-ffi openjev-ffi
+       pager-stats-ffi scalar-lm-ffi deleted-files deleted-c-lines
+       zero-scratch-ring-ok new-per-comp dual-models-hot min-hw-speedup-x1000
+       token-parity-pct max-drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 42)
+       (>= wave-eight-excised 8)
+       (= file-moe-ffi 0) (= openjev-ffi 0) (= pager-stats-ffi 0)
+       (= scalar-lm-ffi 0) (= new-per-comp 0)
+       (>= deleted-files 5) (>= deleted-c-lines 1000) (= zero-scratch-ring-ok 1)
+       (>= dual-models-hot 2) (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100) (= max-drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (audit-component-shell-excision (repo-root "."))
+  (let* ((ffi-txt    (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (os-txt     (%read-file-text (string-append repo-root "/csrc/core/idwr_os_sidecar.c")))
+         (tot-ffi    (%count-ffi-fns ffi-txt))
+         (fm-ffi     (%count-substring ffi-txt "(c-kont-idwr-zerocopy-file-moe-"))
+         (oj-ffi     (%count-substring ffi-txt "(c-kont-idwr-openjev-head-"))
+         (ps-ffi     (%count-substring ffi-txt "(c-kont-idwr-pager-stats"))
+         (sl-ffi     (%count-substring ffi-txt "(c-kont-idwr-zc-lm-head-tile-argmax"))
+         (del-files  (+ (if (file-exists? (string-append repo-root "/csrc/core/idwr_zerocopy_file_moe.c")) 0 1)
+                        (if (file-exists? (string-append repo-root "/csrc/core/idwr_mmap_expert_pager.c")) 0 1)
+                        (if (file-exists? (string-append repo-root "/server/idwr-mesh/zerocopy-file-moe.ss")) 0 1)
+                        (if (file-exists? (string-append repo-root "/t/yanxu/Server/idwr-zerocopy-file-moe-test.ss")) 0 1)
+                        (if (file-exists? (string-append repo-root "/t/yanxu/Server/idwr-zerocopy-async-overlap-test.ss")) 0 1)))
+         (zero-ring? (not (%string-contains? os-txt "PAGER_SCRATCH_RING_BYTES")))
+         (new-pc     (if (%string-contains? ffi-txt "shell-excision") 1 0)))
+    (.o (:: @ ComponentShellExcisionReport.)
+        total-ffi-count:          tot-ffi
+        wave-eight-ffi-excised:   (max 0 (- 49 tot-ffi))
+        cumulative-ffi-excised:   (max 0 (- 217 tot-ffi))
+        file-moe-ffi-count:       fm-ffi
+        openjev-ffi-count:        oj-ffi
+        pager-stats-ffi-count:    ps-ffi
+        scalar-lm-ffi-count:      sl-ffi
+        deleted-wave-eight-files: del-files
+        zero-scratch-ring-ok:     zero-ring?
+        new-per-component-ffi:    new-pc)))
+
+(def (component-shell-excision-report->json rep)
+  (call-with-output-string
+    (lambda (p)
+      (write-json p (proto->json-hash ComponentShellExcisionReport. rep)))))

@@ -14,6 +14,7 @@
  */
 
 #include "kont_idwr_scheme_abi.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -22,9 +23,11 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <mach/task_info.h>
 #include <sys/sysctl.h>
 #endif
 
@@ -385,4 +388,200 @@ int32_t kont_idwr_os_flock_acquire(const char *path) {
         (void)w;
     }
     return (int32_t)fd;
+}
+
+/* =========================================================================
+ * Minimal Zero-Bloat POSIX File-Table Locator (REQ-IDWR-113):
+ *   Replaces legacy 458L `idwr_mmap_expert_pager.c` with ZERO 16 MiB
+ *   scratch_ring allocation, ZERO unused full-file mmap, ZERO .kidx C I/O.
+ * ========================================================================= */
+typedef struct {
+    int32_t  layer_idx;
+    uint32_t stratum;
+    uint32_t n_experts;
+    uint32_t role;
+    uint32_t ggml_type;
+    uint32_t dim0;
+    uint32_t dim1;
+    uint64_t byte_off;
+    uint64_t byte_len;
+} os_ftab_row_t;
+
+struct kont_idwr_sparse_pager {
+    int            fd;
+    int            nocache_fd;
+    size_t         file_bytes;
+    size_t         page_size;
+    uint32_t       n_tensors;
+    os_ftab_row_t *tensors;
+    char           path[512];
+};
+
+uint64_t kont_idwr_process_phys_footprint_kb(void) {
+#if defined(__APPLE__)
+    task_vm_info_data_t vm;
+    mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &cnt) == KERN_SUCCESS) {
+        return (uint64_t)(vm.phys_footprint / 1024ULL);
+    }
+    struct mach_task_basic_info bi;
+    mach_msg_type_number_t bcnt = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&bi, &bcnt) == KERN_SUCCESS) {
+        return (uint64_t)(bi.resident_size / 1024ULL);
+    }
+#endif
+    return 0ULL;
+}
+
+kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_table(const char *gguf_path,
+                                                            const char *kidx_path,
+                                                            uint32_t hot_mb,
+                                                            uint32_t ple_mb,
+                                                            const uint64_t *rows_u64,
+                                                            uint32_t n_tensors,
+                                                            double *out_open_us,
+                                                            uint32_t *out_cache_hit) {
+    (void)kidx_path; (void)hot_mb; (void)ple_mb;
+    double t0 = idwr_now_us();
+    if (out_cache_hit) *out_cache_hit = 0u;
+    if (!gguf_path || !gguf_path[0] || !rows_u64 || n_tensors == 0u || n_tensors > 65536u) return NULL;
+    int fd = open(gguf_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return NULL; }
+    size_t fsz = (size_t)st.st_size;
+    kont_idwr_sparse_pager_t *pg = (kont_idwr_sparse_pager_t *)calloc(1u, sizeof(*pg));
+    os_ftab_row_t *ts = (os_ftab_row_t *)calloc((size_t)n_tensors, sizeof(os_ftab_row_t));
+    if (!pg || !ts) { free(ts); free(pg); close(fd); return NULL; }
+    long ps = sysconf(_SC_PAGESIZE);
+    pg->fd = fd;
+    pg->nocache_fd = -1;
+    pg->file_bytes = fsz;
+    pg->page_size = (ps > 0) ? (size_t)ps : 16384u;
+    pg->n_tensors = n_tensors;
+    pg->tensors = ts;
+    snprintf(pg->path, sizeof(pg->path), "%s", gguf_path);
+    for (uint32_t i = 0u; i < n_tensors; ++i) {
+        const uint64_t *r = rows_u64 + (size_t)i * KONT_IDWR_GGUF_ROW_U64_WORDS;
+        ts[i].layer_idx = (int32_t)(uint32_t)(r[0] & 0xFFFFFFFFULL);
+        ts[i].stratum   = (uint32_t)(r[0] >> 32);
+        ts[i].n_experts = (uint32_t)(r[1] & 0xFFFFFFFFULL);
+        ts[i].role      = (uint32_t)(r[1] >> 32);
+        ts[i].ggml_type = (uint32_t)(r[2] & 0xFFFFFFFFULL);
+        ts[i].dim0      = (uint32_t)(r[2] >> 32);
+        ts[i].dim1      = (uint32_t)(r[3] & 0xFFFFFFFFULL);
+        ts[i].byte_off  = r[4];
+        ts[i].byte_len  = r[5];
+        if (ts[i].byte_off > (uint64_t)fsz || ts[i].byte_len > (uint64_t)fsz - ts[i].byte_off) {
+            kont_idwr_sparse_pager_close(pg);
+            return NULL;
+        }
+    }
+    if (out_open_us) *out_open_us = idwr_now_us() - t0;
+    return pg;
+}
+
+void kont_idwr_sparse_pager_close(kont_idwr_sparse_pager_t *p) {
+    if (!p) return;
+    if (p->nocache_fd >= 0) close(p->nocache_fd);
+    if (p->fd >= 0) close(p->fd);
+    free(p->tensors);
+    free(p);
+}
+
+int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_t *p,
+                                                   uint32_t layer_idx,
+                                                   uint32_t expert_id,
+                                                   uint8_t *dst_buf,
+                                                   size_t dst_cap,
+                                                   size_t *out_bytes) {
+    if (!p || !dst_buf || !out_bytes) return 0;
+    kont_idwr_sparse_pager_t *mp = (kont_idwr_sparse_pager_t *)p;
+    if (mp->nocache_fd < 0) {
+        mp->nocache_fd = open(mp->path, O_RDONLY);
+#if defined(__APPLE__) && defined(F_NOCACHE)
+        if (mp->nocache_fd >= 0) (void)fcntl(mp->nocache_fd, F_NOCACHE, 1);
+#endif
+    }
+    if (mp->nocache_fd < 0) return 0;
+    *out_bytes = 0u;
+    size_t wrote = 0u;
+    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
+        const os_ftab_row_t *t = &p->tensors[i];
+        if (t->stratum != 1u || t->layer_idx != (int32_t)layer_idx || expert_id >= t->n_experts) continue;
+        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
+        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
+        if (eoff + slice > (uint64_t)p->file_bytes || wrote + (size_t)slice > dst_cap) return 0;
+        uint64_t rem = slice, cur = eoff;
+        while (rem > 0u) {
+            ssize_t nr = pread(mp->nocache_fd, dst_buf + wrote, (size_t)rem, (off_t)cur);
+            if (nr <= 0) return 0;
+            wrote += (size_t)nr;
+            cur += (uint64_t)nr;
+            rem -= (uint64_t)nr;
+        }
+    }
+    *out_bytes = wrote;
+    return (wrote > 0u) ? 1 : 0;
+}
+
+static uint32_t os_ftab_vpt_dtype(uint32_t ggml_type) {
+    if (ggml_type == 2u)  return 0u; /* Q4_0 */
+    if (ggml_type == 23u) return 2u; /* IQ4_XS */
+    if (ggml_type == 12u) return 3u; /* Q4_K */
+    return 0xFFFFFFFFu;
+}
+
+int32_t kont_idwr_sparse_pager_locate_expert_tensors(const kont_idwr_sparse_pager_t *p,
+                                                     uint32_t layer_idx,
+                                                     uint32_t expert_id,
+                                                     kont_idwr_expert_file_loc_t *out_loc) {
+    if (!p || !out_loc) return 0;
+    memset(out_loc, 0, sizeof(*out_loc));
+    int got_g = 0, got_u = 0, got_d = 0;
+    uint32_t tot = 0u;
+    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
+        const os_ftab_row_t *t = &p->tensors[i];
+        if (t->stratum != 1u || t->layer_idx != (int32_t)layer_idx) continue;
+        if (expert_id >= t->n_experts || t->role == 0u) continue;
+        uint32_t vdt = os_ftab_vpt_dtype(t->ggml_type);
+        if (vdt == 0xFFFFFFFFu) return 0;
+        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
+        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
+        if (eoff + slice > (uint64_t)p->file_bytes) return 0;
+        out_loc->n_experts_layer = t->n_experts;
+        if (t->role == 4u) {
+            uint32_t half = (uint32_t)(slice / 2u);
+            out_loc->gate_file_off = eoff; out_loc->gate_bytes = half; out_loc->gate_vpt_dtype = vdt;
+            out_loc->up_file_off = eoff + (uint64_t)half; out_loc->up_bytes = half; out_loc->up_vpt_dtype = vdt;
+            out_loc->hidden_dim = t->dim0; out_loc->ffn_dim = t->dim1 / 2u; out_loc->act_kind = 1u;
+            got_g = 1; got_u = 1;
+        } else if (t->role == 1u) {
+            out_loc->gate_file_off = eoff; out_loc->gate_bytes = (uint32_t)slice; out_loc->gate_vpt_dtype = vdt;
+            out_loc->hidden_dim = t->dim0; out_loc->ffn_dim = t->dim1; out_loc->act_kind = 0u;
+            got_g = 1;
+        } else if (t->role == 2u) {
+            out_loc->up_file_off = eoff; out_loc->up_bytes = (uint32_t)slice; out_loc->up_vpt_dtype = vdt;
+            got_u = 1;
+        } else if (t->role == 3u) {
+            out_loc->down_file_off = eoff; out_loc->down_bytes = (uint32_t)slice; out_loc->down_vpt_dtype = vdt;
+            if (out_loc->hidden_dim == 0u) out_loc->hidden_dim = t->dim1;
+            if (out_loc->ffn_dim == 0u) out_loc->ffn_dim = t->dim0;
+            got_d = 1;
+        }
+        tot += (uint32_t)slice;
+    }
+    out_loc->total_bytes = tot;
+    return (got_g && got_u && got_d && out_loc->hidden_dim > 0u && out_loc->ffn_dim > 0u) ? 1 : 0;
+}
+
+int32_t kont_idwr_sparse_pager_file_info(const kont_idwr_sparse_pager_t *p,
+                                         int *out_fd,
+                                         size_t *out_file_bytes,
+                                         size_t *out_page_size) {
+    if (!p || p->fd < 0) return 0;
+    if (out_fd) *out_fd = p->fd;
+    if (out_file_bytes) *out_file_bytes = p->file_bytes;
+    if (out_page_size) *out_page_size = p->page_size;
+    return 1;
 }

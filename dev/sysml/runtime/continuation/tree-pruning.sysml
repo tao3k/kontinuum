@@ -5,7 +5,6 @@
 package KontinuumOnlineTreePruning {
     private import ScalarValues::*;
     private import Kontinuum::*;
-    private import KontinuumRequirements::*;
 
     part def OnlineTreeOrchestrator {
         doc /* Modular Server.http-gateway orchestrator (`server/http-gateway/tree-orchestrator.ss`) executing `POST /v1/tree/generate` over shared C11 COW Radix-TTL slabs and `:std/sync/nursery` `parallel-map`. */
