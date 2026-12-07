@@ -38,4 +38,5 @@
               batched-tree-emmu
               superwave-unify
               vpt-megawave-live
-              tiered-pyramid-ring))
+              tiered-pyramid-ring
+              convergence-zerospill-wave))
