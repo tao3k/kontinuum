@@ -649,42 +649,49 @@
 
 ;; HTTP routes (`GET /v1/mesh/emmu/paged-bank`, `POST /v1/mesh/emmu/paged-bank/compact`)
 ;; using 100% `:std/encoding/json` and `gpu-mutex` serialization.
-(def (paged-multiturn-try-http-route! gw rl body)
+(def (paged-multiturn-try-http-route! gw rl body (auth #f))
   (cond
-   ((http-str-find-sub rl "POST /v1/mesh/emmu/paged-bank/compact" 0)
+   ((http-rl-match? rl "POST" "/v1/mesh/emmu/paged-bank/compact")
     (let* ((obj (http-json-parse body))
            (sid (http-json-extract-str obj "session_id" "default-8d-session"))
            (mdl (http-json-extract-str obj "model" "gemma-4-26b-a4b"))
-           (dom (http-json-extract-int obj "tenant_domain" 1001))
-           (mtx (.@ gw gpu-mutex))
-           (res (dynamic-wind
-                  (lambda () (mutex-lock! mtx))
-                  (lambda ()
-                    (paged-multiturn-retract-compact-session!
-                      (.@ gw paged-bank) (.@ gw emmu-cache) sid dom mdl))
-                  (lambda () (mutex-unlock! mtx)))))
-      (if (%alist-ref res 'ok)
-        (cons "200 OK"
+           (dom (http-resolve-tenant-domain obj auth)))
+      (if (not dom)
+        (cons "403 Forbidden"
               (http-json-encode
                 (list->hash-table
-                  `(("ok"                 . #t)
-                    ("cache_engine"       . "emmu-cache")
-                    ("session_id"         . ,(%alist-ref res 'session-id))
-                    ("model"              . ,(%alist-ref res 'model-id))
-                    ("retracted_clusters" . ,(%alist-ref res 'retracted-clusters))
-                    ("pack_generation"    . ,(%alist-ref res 'pack-generation))
-                    ("live_entries"       . ,(%alist-ref res 'live-entries))
-                    ("retracted_entries"  . ,(%alist-ref res 'retracted-entries))))))
-        (let ((code (%alist-ref res 'status)))
-          (cons (cond ((= code 403) "403 Forbidden")
-                      ((= code 404) "404 Not Found")
-                      (else "500 Internal Server Error"))
-                (http-json-encode
-                  (list->hash-table
-                    `(("ok"         . #f)
-                      ("error"      . ,(%alist-ref res 'error))
-                      ("session_id" . ,(%alist-ref res 'session-id))))))))))
-   ((http-str-find-sub rl "GET /v1/mesh/emmu/paged-bank" 0)
+                  `(("ok"         . #f)
+                    ("error"      . "invalid_tenant_domain")
+                    ("session_id" . ,sid)))))
+        (let* ((mtx (.@ gw gpu-mutex))
+               (res (dynamic-wind
+                      (lambda () (mutex-lock! mtx))
+                      (lambda ()
+                        (paged-multiturn-retract-compact-session!
+                          (.@ gw paged-bank) (.@ gw emmu-cache) sid dom mdl))
+                      (lambda () (mutex-unlock! mtx)))))
+          (if (%alist-ref res 'ok)
+            (cons "200 OK"
+                  (http-json-encode
+                    (list->hash-table
+                      `(("ok"                 . #t)
+                        ("cache_engine"       . "emmu-cache")
+                        ("session_id"         . ,(%alist-ref res 'session-id))
+                        ("model"              . ,(%alist-ref res 'model-id))
+                        ("retracted_clusters" . ,(%alist-ref res 'retracted-clusters))
+                        ("pack_generation"    . ,(%alist-ref res 'pack-generation))
+                        ("live_entries"       . ,(%alist-ref res 'live-entries))
+                        ("retracted_entries"  . ,(%alist-ref res 'retracted-entries))))))
+            (let ((code (%alist-ref res 'status)))
+              (cons (cond ((= code 403) "403 Forbidden")
+                          ((= code 404) "404 Not Found")
+                          (else "500 Internal Server Error"))
+                    (http-json-encode
+                      (list->hash-table
+                        `(("ok"         . #f)
+                          ("error"      . ,(%alist-ref res 'error))
+                          ("session_id" . ,(%alist-ref res 'session-id))))))))))))
+   ((http-rl-match? rl "GET" "/v1/mesh/emmu/paged-bank")
     (let ((t (paged-multiturn-telemetry-alist (.@ gw paged-bank))))
       (cons "200 OK"
             (http-json-encode

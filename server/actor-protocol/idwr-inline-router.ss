@@ -483,22 +483,12 @@
   (let-values (((p _us _hit) (gguf-open-sparse-pager-cached gguf-path "" hot-mb ple-mb))) p))
 
 (def (idwr-sparse-pager-close! pager)
-  (when pager (c-kont-idwr-pager-close pager)))
+  (when pager
+    (gguf-sparse-pager-unregister! pager)
+    (c-kont-idwr-pager-close pager)))
 
 (def (idwr-sparse-pager-stats pager)
-  (let ((o (make-u64vector 10 0)))
-    (unless (fx= (c-kont-idwr-pager-stats pager o) 1)
-      (error "kont_idwr_sparse_pager_get_stats failed"))
-    `((file-bytes            . ,(u64vector-ref o 0))
-      (spine-bytes           . ,(u64vector-ref o 1))
-      (expert-bytes          . ,(u64vector-ref o 2))
-      (ple-bytes             . ,(u64vector-ref o 3))
-      (n-tensors             . ,(u64vector-ref o 4))
-      (n-expert-tensors      . ,(u64vector-ref o 5))
-      (max-experts-per-layer . ,(u64vector-ref o 6))
-      (prefetch-bytes-total  . ,(u64vector-ref o 7))
-      (evict-bytes-total     . ,(u64vector-ref o 8))
-      (phys-footprint-kb     . ,(u64vector-ref o 9)))))
+  (gguf-sparse-pager-stats pager))
 
 (def (idwr-sparse-pager-prefetch! pager (layer-idx : :fixnum) (expert-ids : :u32vector)) => :boolean
   (let ((n (u32vector-length expert-ids)) (sp (make-u64vector 7 0)) (ok 0))

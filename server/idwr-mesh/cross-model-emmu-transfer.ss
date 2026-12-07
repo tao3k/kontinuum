@@ -482,7 +482,7 @@
       (cm-nan-inf                . ,(vector-ref st 9)))))
 
 (def (cross-model-transfer-try-http-route! gw rl body sid dom)
-  (if (http-str-find-sub rl "POST /v1/mesh/emmu/cross-model-transfer" 0)
+  (if (http-rl-match? rl "POST" "/v1/mesh/emmu/cross-model-transfer")
     (let* ((obj  (http-json-parse body))
            (da   (http-json-extract-str obj "domain_a_prompt"
                    "Apple Metal unified Darwin memory cache."))

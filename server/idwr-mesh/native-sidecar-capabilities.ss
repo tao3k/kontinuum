@@ -350,13 +350,34 @@
        (<= peak-mtl-mb 512)
        (= nan-inf 0)))
 
+(def (%find-substring (hay : :string) (needle : :string) (start : :fixnum))
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (cond
+     ((fx= nlen 0) start)
+     ((fx> (fx+ start nlen) hlen) #f)
+     (else
+      (let ((limit (fx- hlen nlen))
+            (c0 (string-ref needle 0)))
+        (let lp ((i start))
+          (cond
+           ((fx> i limit) #f)
+           ((and (char=? (string-ref hay i) c0)
+                 (let ml ((j 1))
+                   (cond
+                    ((fx= j nlen) #t)
+                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j)) (ml (fx+ j 1)))
+                    (else #f))))
+            i)
+           (else (lp (fx+ i 1))))))))))
+
 (def (%count-substring hay needle)
   (let ((nlen (string-length needle)))
     (if (fx= nlen 0)
       0
       (let lp ((i 0) (cnt 0))
-        (let ((pos (string-contains hay needle i)))
-          (if (fixnum? pos)
+        (let ((pos (%find-substring hay needle i)))
+          (if pos
             (lp (fx+ pos nlen) (fx+ cnt 1))
             cnt))))))
 

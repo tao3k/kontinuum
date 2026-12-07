@@ -237,7 +237,7 @@
       (wh-nan-inf               . ,(vector-ref st 11)))))
 
 (def (wormhole-try-http-route! gw rl model prompt sid dom)
-  (if (http-str-find-sub rl "POST /v1/8d/emmu/wormhole-route" 0)
+  (if (http-rl-match? rl "POST" "/v1/8d/emmu/wormhole-route")
     (let ((r (wormhole-bifurcate-route! gw model prompt sid dom)))
       (cons "200 OK"
             (http-json-encode

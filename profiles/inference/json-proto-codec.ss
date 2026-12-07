@@ -76,6 +76,7 @@
         json-proto-decode
         scan-json-proto!
         invalidate-stale-json-protos!
+        attach-json-proto-extra-inputs
         proto-compose
         proto->json-hash)
 
@@ -478,35 +479,67 @@
   (and (file-exists? p)
        (time->seconds (file-info-last-modification-time (file-info p)))))
 
+(def (%jp-entry-mod entry)
+  (cond ((string? entry) entry)
+        ((and (pair? entry) (memq (car entry) '(gxc gxc:))
+              (pair? (cdr entry)) (string? (cadr entry)))
+         (cadr entry))
+        (else #f)))
+
+;; Collect deduped absolute `.json` paths embedded by `(json-proto ...)` in `src`.
+(def (%module-json-proto-files (src : :string))
+  (if (not (file-exists? src))
+    '()
+    (let ((incs (box '()))
+          (sdir (path-directory src)))
+      (with-catch void
+        (lambda ()
+          (call-with-input-file src
+            (lambda (p)
+              (let lp ()
+                (let ((form (read p)))
+                  (unless (eof-object? form)
+                    (scan-json-proto! form sdir incs)
+                    (lp))))))))
+      (let lp ((xs (reverse (unbox incs))) (seen '()) (out '()))
+        (cond ((null? xs) (reverse out))
+              ((member (car xs) seen) (lp (cdr xs) seen out))
+              (else (lp (cdr xs) (cons (car xs) seen) (cons (car xs) out))))))))
+
 ;; Delete a module's `.ssi` when any embedded `(json-proto ...)` JSON file is newer,
-;; so standard `:std/make` / `defbuild-script` rebuilds it automatically.
+;; so legacy `:std/make` rebuilds it automatically.
 (def (invalidate-stale-json-protos! (spec : :list) (srcdir : :string) (libdir : :string))
   (for-each
     (lambda (entry)
-      (let ((m (cond ((string? entry) entry)
-                     ((and (pair? entry) (memq (car entry) '(gxc gxc:))
-                           (pair? (cdr entry)) (string? (cadr entry)))
-                      (cadr entry))
-                     (else #f))))
+      (let ((m (%jp-entry-mod entry)))
         (when m
           (let* ((src   (path-expand (string-append m ".ss") srcdir))
                  (ssi   (path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir))
                  (ssi-t (%jp-file-mtime ssi)))
-            (when (and ssi-t (file-exists? src))
-              (let ((incs (box '()))
-                    (sdir (path-directory src)))
-                (with-catch void
-                  (lambda ()
-                    (call-with-input-file src
-                      (lambda (p)
-                        (let lp ()
-                          (let ((form (read p)))
-                            (unless (eof-object? form)
-                              (scan-json-proto! form sdir incs)
-                              (lp))))))))
-                (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
-                             (unbox incs))
-                  (with-catch void (lambda () (delete-file ssi))))))))))
+            (when ssi-t
+              (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
+                           (%module-json-proto-files src))
+                (with-catch void (lambda () (delete-file ssi)))))))))
+    spec))
+
+;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for True-SMP CAS
+;; (`:std/make/compiler-graph` `inv_NoStaleIncludeCasHit`), hashing every compile-time
+;; `(json-proto ...)` JSON file directly into each module's Merkle Action Key.
+(def (attach-json-proto-extra-inputs (spec : :list) (srcdir : :string))
+  (map
+    (lambda (entry)
+      (let ((m (%jp-entry-mod entry)))
+        (if (not m)
+          entry
+          (let ((jfs (%module-json-proto-files (path-expand (string-append m ".ss") srcdir))))
+            (if (null? jfs)
+              entry
+              (let* ((rest  (if (pair? entry) (cddr entry) '()))
+                     (plist (if (and (pair? rest) (pair? (car rest)) (keyword? (caar rest))) (car rest) '()))
+                     (opts  (if (pair? plist) (cdr rest) rest))
+                     (prev  (let ((p (memq extra-inputs: plist))) (if (and p (pair? (cdr p))) (cadr p) '())))
+                     (all   (append prev jfs)))
+                `(gxc: ,m (extra-inputs: ,all) ,@opts)))))))
     spec))
 
 (def (%encode-slot-val type val)

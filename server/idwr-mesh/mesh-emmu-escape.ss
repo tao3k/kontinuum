@@ -314,7 +314,7 @@
 ;; Returns `(status-str . json-body)` if handled, or `#f` otherwise.
 (def (emmu-escape-try-http-route! rl sid dom ec fb esc mtx)
   (cond
-   ((http-str-find-sub rl "POST /v1/8d/emmu/escape" 0)
+   ((http-rl-match? rl "POST" "/v1/8d/emmu/escape")
     (let* ((res (begin (mutex-lock! mtx)
                        (let ((r (emmu-escape-execute-session! ec fb esc sid dom)))
                          (mutex-unlock! mtx) r)))
@@ -338,7 +338,7 @@
               (http-json-encode
                 (list->hash-table
                   `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))))))
-   ((http-str-find-sub rl "POST /v1/8d/emmu/firewall-drill" 0)
+   ((http-rl-match? rl "POST" "/v1/8d/emmu/firewall-drill")
     (let* ((res (begin (mutex-lock! mtx)
                        (let ((r (emmu-escape-firewall-drill! ec fb esc sid dom)))
                          (mutex-unlock! mtx) r)))
@@ -360,7 +360,7 @@
               (http-json-encode
                 (list->hash-table
                   '(("ok" . #f) ("error" . "firewall_drill_failed"))))))))
-   ((http-str-find-sub rl "POST /v1/8d/emmu/bitplane-upgrade" 0)
+   ((http-rl-match? rl "POST" "/v1/8d/emmu/bitplane-upgrade")
     (let* ((res (begin (mutex-lock! mtx)
                        (let ((r (emmu-escape-bitplane-upgrade! ec esc sid dom)))
                          (mutex-unlock! mtx) r)))

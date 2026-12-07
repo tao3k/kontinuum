@@ -277,7 +277,7 @@
 
 (def (observability-try-http-route! gw rl telemetry-thunk)
   (cond
-   ((http-str-find-sub rl "GET /v1/8d/diagnostics" 0)
+   ((http-rl-match? rl "GET" "/v1/8d/diagnostics")
     (cons "200 OK" (observability-diagnostics-json-hash gw (telemetry-thunk))))
    (else #f)))
 

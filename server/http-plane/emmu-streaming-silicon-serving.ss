@@ -186,7 +186,7 @@
                           ("bank" (%ssf-bank-tel->hash (dual-silicon-bank-telemetry bk)))
                           ("streaming" (%ssf-tel->hash (streaming-silicon-fabric-telemetry reg))))))))))))
 
-     ;; POST /v1/emmu/sessions/resumable-wave/stream
+     ;; POST /v1/emmu/sessions/resumable-wave/stream (`F19` complete fail-closed int validation)
      ((and (equal? method "POST")
            (string=? path "/v1/emmu/sessions/resumable-wave/stream"))
       (let ((j (tl-parse-json body)))
@@ -200,65 +200,70 @@
                          (audit? (if (hash-get j "audit_exact") #t #f))
                          (auto-tier? (if (hash-key? j "auto_tier_requested") (if (hash-get j "auto_tier_requested") #t #f) #t))
                          (ov-uma? (if (hash-get j "override_uma") #t #f))
-                         (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                         (ov-press (or (hash-get j "override_pressure_level") 0))
-                         (ov-pok? (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
-                         (min-fl (or (hash-get j "min_avail_floor_mib") 4096))
-                         (trig (or (hash-get j "tier_trigger_avail_mib") 10240))
-                         (tot-toks (or (hash-get j "total_tokens") 64))
-                         (chunk-toks (or (hash-get j "chunk_tokens") 16))
-                         (n-layers (or (hash-get j "n_layers") 16))
-                         (n-experts (or (hash-get j "n_experts") 64))
-                         (hdim (or (hash-get j "hidden_dim") 512))
-                         (sffn (or (hash-get j "sffn") 256))
-                         (shffn (or (hash-get j "shffn") 256))
-                         (b-log (or (hash-get j "b_logical") 64))
-                         (top-k (or (hash-get j "top_k") 4))
-                         (vocab (or (hash-get j "vocab_size") 4096))
-                         (n-reqs (or (hash-get j "n_reqs") 4))
-                         (cands (or (hash-get j "cand_count") 256))
-                         (c-think (or (hash-get j "candidate_think_elide") 160))
-                         (c-jump (or (hash-get j "candidate_jump_fwd") 48))
-                         (draft-w (or (hash-get j "draft_window") 16))
-                         (raw-tps (or (hash-get j "raw_neural_tok_s") 1000000))
-                         (ttl-ms (or (hash-get j "ttl_ms") +rsb-default-ttl-ms+))
-                         (now-ms (hash-get j "now_ms")))
-                    (let-values (((ok? code ctype body-or-err _meta)
-                                  (start-streaming-silicon-wave!
-                                    bk reg tenant
-                                    total-tokens: tot-toks
-                                    chunk-tokens: chunk-toks
-                                    n-layers: n-layers
-                                    n-experts: n-experts
-                                    hidden-dim: hdim
-                                    sffn: sffn
-                                    shffn: shffn
-                                    b-logical: b-log
-                                    top-k: top-k
-                                    vocab-size: vocab
-                                    n-reqs: n-reqs
-                                    cand-count: cands
-                                    audit-exact?: audit?
-                                    firewall-quarantined?: fw-q?
-                                    auto-tier-requested?: auto-tier?
-                                    override-uma?: ov-uma?
-                                    override-avail-mib: ov-avail
-                                    override-pressure-level: ov-press
-                                    override-probe-ok?: ov-pok?
-                                    min-avail-floor-mib: min-fl
-                                    tier-trigger-avail-mib: trig
-                                    cand-think-elide: c-think
-                                    cand-jump-fwd: c-jump
-                                    draft-window: draft-w
-                                    raw-neural-tok-s: raw-tps
-                                    ttl-ms: ttl-ms
-                                    now-ms: now-ms
-                                    segment-exec-fn: seg-exec-fn)))
-                      (if ok?
-                          (values code ctype body-or-err)
-                          (%ssf-json #f code (hash ("error" body-or-err)))))))))))
+                         (ov-avail   (%ssf-opt-int j "override_avail_mib" 16384 0 +ssf-max-u32+))
+                         (ov-press   (%ssf-opt-int j "override_pressure_level" 0 0 16))
+                         (ov-pok?    (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
+                         (min-fl     (%ssf-opt-int j "min_avail_floor_mib" 4096 0 +ssf-max-u32+))
+                         (trig       (%ssf-opt-int j "tier_trigger_avail_mib" 10240 0 +ssf-max-u32+))
+                         (tot-toks   (%ssf-opt-int j "total_tokens" 64 1 +ssf-max-u32+))
+                         (chunk-toks (%ssf-opt-int j "chunk_tokens" 16 1 +ssf-max-u32+))
+                         (n-layers   (%ssf-opt-int j "n_layers" 16 1 1024))
+                         (n-experts  (%ssf-opt-int j "n_experts" 64 1 65536))
+                         (hdim       (%ssf-opt-int j "hidden_dim" 512 1 1048576))
+                         (sffn       (%ssf-opt-int j "sffn" 256 1 1048576))
+                         (shffn      (%ssf-opt-int j "shffn" 256 1 1048576))
+                         (b-log      (%ssf-opt-int j "b_logical" 64 1 65536))
+                         (top-k      (%ssf-opt-int j "top_k" 4 1 65536))
+                         (vocab      (%ssf-opt-int j "vocab_size" 4096 1 16777216))
+                         (n-reqs     (%ssf-opt-int j "n_reqs" 4 1 65536))
+                         (cands      (%ssf-opt-int j "cand_count" 256 1 1048576))
+                         (c-think    (%ssf-opt-int j "candidate_think_elide" 160 0 1048576))
+                         (c-jump     (%ssf-opt-int j "candidate_jump_fwd" 48 0 1048576))
+                         (draft-w    (%ssf-opt-int j "draft_window" 16 1 65536))
+                         (raw-tps    (%ssf-opt-int j "raw_neural_tok_s" 1000000 1 +ssf-max-ts-ms+))
+                         (ttl-ms     (%ssf-opt-int j "ttl_ms" +rsb-default-ttl-ms+ 1 +ssf-max-ts-ms+))
+                         (now-ms     (%ssf-opt-int j "now_ms" #f 0 +ssf-max-ts-ms+)))
+                    (if (%ssf-any-invalid?
+                          (list ov-avail ov-press min-fl trig tot-toks chunk-toks n-layers n-experts
+                                hdim sffn shffn b-log top-k vocab n-reqs cands c-think c-jump
+                                draft-w raw-tps ttl-ms now-ms))
+                        (%ssf-json #f 400 (hash ("error" "invalid-streaming-parameter")))
+                        (let-values (((ok? code ctype body-or-err _meta)
+                                      (start-streaming-silicon-wave!
+                                        bk reg tenant
+                                        total-tokens: tot-toks
+                                        chunk-tokens: chunk-toks
+                                        n-layers: n-layers
+                                        n-experts: n-experts
+                                        hidden-dim: hdim
+                                        sffn: sffn
+                                        shffn: shffn
+                                        b-logical: b-log
+                                        top-k: top-k
+                                        vocab-size: vocab
+                                        n-reqs: n-reqs
+                                        cand-count: cands
+                                        audit-exact?: audit?
+                                        firewall-quarantined?: fw-q?
+                                        auto-tier-requested?: auto-tier?
+                                        override-uma?: ov-uma?
+                                        override-avail-mib: ov-avail
+                                        override-pressure-level: ov-press
+                                        override-probe-ok?: ov-pok?
+                                        min-avail-floor-mib: min-fl
+                                        tier-trigger-avail-mib: trig
+                                        cand-think-elide: c-think
+                                        cand-jump-fwd: c-jump
+                                        draft-window: draft-w
+                                        raw-neural-tok-s: raw-tps
+                                        ttl-ms: ttl-ms
+                                        now-ms: now-ms
+                                        segment-exec-fn: seg-exec-fn)))
+                          (if ok?
+                              (values code ctype body-or-err)
+                              (%ssf-json #f code (hash ("error" body-or-err))))))))))))
 
-     ;; POST /v1/emmu/sessions/resumable-wave/resume/stream
+     ;; POST /v1/emmu/sessions/resumable-wave/resume/stream (`F19` complete fail-closed int validation)
      ((and (equal? method "POST")
            (string=? path "/v1/emmu/sessions/resumable-wave/resume/stream"))
       (let ((j (tl-parse-json body)))
@@ -277,28 +282,30 @@
                (else
                 (let* ((fw-q? (or (and (procedure? fw-q-fn) (fw-q-fn tenant))
                                   (if (hash-get j "firewall_quarantined") #t #f)))
-                       (ov-uma? (if (hash-get j "override_uma") #t #f))
-                       (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                       (ov-press (or (hash-get j "override_pressure_level") 0))
-                       (ov-pok? (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
-                       (min-fl (or (hash-get j "min_avail_floor_mib") 4096))
-                       (trig (or (hash-get j "tier_trigger_avail_mib") 10240))
-                       (chunk-toks (hash-get j "chunk_tokens"))
-                       (now-ms (hash-get j "now_ms")))
-                  (let-values (((ok? code ctype body-or-err _meta)
-                                (resume-streaming-silicon-wave!
-                                  bk reg cid tenant cursor
-                                  chunk-tokens: chunk-toks
-                                  live-firewall-quarantined?: fw-q?
-                                  override-uma?: ov-uma?
-                                  override-avail-mib: ov-avail
-                                  override-pressure-level: ov-press
-                                  override-probe-ok?: ov-pok?
-                                  min-avail-floor-mib: min-fl
-                                  tier-trigger-avail-mib: trig
-                                  now-ms: now-ms
-                                  segment-exec-fn: seg-exec-fn)))
-                    (if ok?
-                        (values code ctype body-or-err)
-                        (%ssf-json #f code (hash ("error" body-or-err))))))))))))
+                       (ov-uma?    (if (hash-get j "override_uma") #t #f))
+                       (ov-avail   (%ssf-opt-int j "override_avail_mib" 16384 0 +ssf-max-u32+))
+                       (ov-press   (%ssf-opt-int j "override_pressure_level" 0 0 16))
+                       (ov-pok?    (if (hash-key? j "override_probe_ok") (if (hash-get j "override_probe_ok") #t #f) #t))
+                       (min-fl     (%ssf-opt-int j "min_avail_floor_mib" 4096 0 +ssf-max-u32+))
+                       (trig       (%ssf-opt-int j "tier_trigger_avail_mib" 10240 0 +ssf-max-u32+))
+                       (chunk-toks (%ssf-opt-int j "chunk_tokens" #f 1 +ssf-max-u32+))
+                       (now-ms     (%ssf-opt-int j "now_ms" #f 0 +ssf-max-ts-ms+)))
+                  (if (%ssf-any-invalid? (list ov-avail ov-press min-fl trig chunk-toks now-ms))
+                      (%ssf-json #f 400 (hash ("error" "invalid-streaming-parameter")))
+                      (let-values (((ok? code ctype body-or-err _meta)
+                                    (resume-streaming-silicon-wave!
+                                      bk reg cid tenant cursor
+                                      chunk-tokens: chunk-toks
+                                      live-firewall-quarantined?: fw-q?
+                                      override-uma?: ov-uma?
+                                      override-avail-mib: ov-avail
+                                      override-pressure-level: ov-press
+                                      override-probe-ok?: ov-pok?
+                                      min-avail-floor-mib: min-fl
+                                      tier-trigger-avail-mib: trig
+                                      now-ms: now-ms
+                                      segment-exec-fn: seg-exec-fn)))
+                        (if ok?
+                            (values code ctype body-or-err)
+                            (%ssf-json #f code (hash ("error" body-or-err)))))))))))))
      (else #f))))

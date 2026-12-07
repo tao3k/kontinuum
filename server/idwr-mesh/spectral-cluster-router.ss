@@ -478,7 +478,7 @@
 
 ;; Pure `:std/encoding/json` HTTP route: `POST /v1/mesh/emmu/cluster-transfer`.
 (def (spectral-cluster-try-http-route! gw rl body default-sid default-dom)
-  (if (http-str-find-sub rl "POST /v1/mesh/emmu/cluster-transfer" 0)
+  (if (http-rl-match? rl "POST" "/v1/mesh/emmu/cluster-transfer")
     (let* ((obj (http-json-parse body))
            (pa  (http-json-extract-str obj "domain_a_prompt"
                   "Formal SysML contract kernel memory safety barrier invariant."))

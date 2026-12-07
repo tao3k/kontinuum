@@ -22,6 +22,7 @@
         http-json-extract-last-content
         http-json-extract-int
         http-json-extract-valid-tenant
+        http-resolve-tenant-domain
         http-json-extract-bool
         http-read-request
         http-req-bearer-token
@@ -222,6 +223,21 @@
          (hash-key? obj "tenant_domain")
          (let ((v (hash-get obj "tenant_domain")))
            (and (integer? v) (exact? v) (>= v 1) (<= v #xffffffff) v)))))
+
+;; Authenticated fail-closed tenant-domain resolution (`REQ-JPROTO-58`, `ADR-0164`):
+;;   - When `"tenant_domain"` is present in `obj`, validate strictly (return `#f` on malformed).
+;;   - When omitted, inherit the authenticated `tenant-domain` from `auth` (prevents a scoped
+;;     tenant token from falling back to `1001` by omitting `"tenant_domain"`), defaulting to
+;;     `1001` only when unauthenticated/admin AND `"tenant_domain"` is absent.
+(def (http-resolve-tenant-domain body (auth #f))
+  (let ((obj (if (hash-table? body) body (http-json-parse body))))
+    (if (and (hash-table? obj) (hash-key? obj "tenant_domain"))
+      (http-json-extract-valid-tenant obj)
+      (let* ((ap (and (pair? auth) (assoc 'tenant-domain auth)))
+             (av (and ap (cdr ap))))
+        (if (and (integer? av) (exact? av) (>= av 1) (<= av #xffffffff))
+          av
+          1001)))))
 
 (def (http-json-extract-bool body key default-val)
   (let* ((obj (if (hash-table? body) body (http-json-parse body)))

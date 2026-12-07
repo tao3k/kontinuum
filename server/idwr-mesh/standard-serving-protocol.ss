@@ -90,30 +90,28 @@
 
 (def (%parse-sleep-level rl obj)
   (let ((bl (hash-get obj "level")))
-    (if (and (integer? bl) (>= bl 1) (<= bl 2))
-      (inexact->exact bl)
-      (let ((p (http-str-find-sub rl "level=" 0)))
-        (if (and p (< (+ p 6) (string-length rl))
-                 (char=? (string-ref rl (+ p 6)) #\2))
-          2 1)))))
+    (if (and (integer? bl) (exact? bl) (>= bl 1) (<= bl 2))
+      bl
+      (http-rl-query-param-int rl "level" 1 1 2))))
 
-;; RFC 8594 deprecation headers attached automatically to deprecated `/v1/8d/*` routes.
+;; RFC 8594 deprecation headers attached automatically to exact deprecated `/v1/8d/*` routes.
 (def (standard-deprecation-headers rl)
-  (if (not (http-str-find-sub rl "/v1/8d/" 0))
+  (if (not (or (http-rl-prefix? rl "GET"  "/v1/8d/")
+               (http-rl-prefix? rl "POST" "/v1/8d/")))
     '()
     (let ((succ
            (cond
-            ((or (http-str-find-sub rl "/v1/8d/telemetry" 0)
-                 (http-str-find-sub rl "/v1/8d/diagnostics" 0))
+            ((or (http-rl-match? rl "GET" "/v1/8d/telemetry")
+                 (http-rl-match? rl "GET" "/v1/8d/diagnostics"))
              "/get_server_info")
-            ((or (http-str-find-sub rl "/v1/8d/emmu/compact" 0)
-                 (http-str-find-sub rl "/v1/8d/packstore/auto-compact" 0))
+            ((or (http-rl-match? rl "POST" "/v1/8d/emmu/compact")
+                 (http-rl-match? rl "POST" "/v1/8d/packstore/auto-compact"))
              "/flush_cache")
-            ((http-str-find-sub rl "/v1/8d/admin/reload-policy" 0)
+            ((http-rl-match? rl "POST" "/v1/8d/admin/reload-policy")
              "/admin/reload-policy")
-            ((http-str-find-sub rl "/v1/8d/admin/audit-tail" 0)
+            ((http-rl-match? rl "GET" "/v1/8d/admin/audit-tail")
              "/admin/audit/tail")
-            ((http-str-find-sub rl "/v1/8d/admin/audit-verify" 0)
+            ((http-rl-match? rl "GET" "/v1/8d/admin/audit-verify")
              "/admin/audit/verify")
             (else "/v1/responses"))))
       `(("Deprecation" . "true")
@@ -230,23 +228,29 @@
              (store?    (if (hash-key? obj "store") (http-json-extract-bool obj "store" #t) #t))
              (max-tok   (http-json-extract-int obj "max_output_tokens"
                           (http-json-extract-int obj "max_tokens" 6)))
-             (dom       (if (hash-key? obj "tenant_domain")
-                          (http-json-extract-int obj "tenant_domain" 1001)
-                          (%aref auth 'tenant-domain 1001)))
+             (dom       (http-resolve-tenant-domain obj auth))
              (is-admin? (%aref auth 'is-admin #f))
              (eff-quota (%aref auth 'effective-quota 0))
-             (parent    (and (> (string-length prev-id) 0)
+             (parent    (and dom
+                             (> (string-length prev-id) 0)
                              (dynamic-wind
                                (lambda () (mutex-lock! mtx))
                                (lambda () (hash-get (unbox (.@ lc responses-store-box)) prev-id))
                                (lambda () (mutex-unlock! mtx))))))
-        (if (and (> (string-length prev-id) 0)
-                 (or (not parent)
-                     (not (or is-admin? (= (%aref parent 'tenant-domain -1) dom)))))
+        (cond
+         ((not dom)
+          (list "403 Forbidden"
+                (%openai-error-hash "invalid_request_error" "invalid_tenant_domain"
+                                    "Malformed tenant_domain field.")
+                '()))
+         ((and (> (string-length prev-id) 0)
+               (or (not parent)
+                   (not (or is-admin? (= (%aref parent 'tenant-domain -1) dom)))))
           (list "404 Not Found"
                 (%openai-error-hash "invalid_request_error" "response_not_found"
                                     "Previous response not found in tenant scope.")
-                '())
+                '()))
+         (else
           (let* ((seq (dynamic-wind
                         (lambda () (mutex-lock! mtx))
                         (lambda ()
@@ -355,7 +359,7 @@
                                               (%aref res 'error "inference_failed"))
                           '()))
                   (let ((fin (finalize-rec! res)))
-                    (list "200 OK" (car fin) (cdr fin)))))))))))
+                    (list "200 OK" (car fin) (cdr fin))))))))))))
 
 (def (%handle-responses-item! gw method rid auth)
   (let* ((lc        (.@ gw lifecycle))

@@ -300,7 +300,7 @@ sync-gerbil-smp branch="smp":
     printf '%s\n' "$target_rev" > "$stamp"; \
     echo "SYNC_GERBIL_SMP_OK rev=${target_rev:0:9} version=$({{ smp_kontinuum_worktree }}/build/bin/gxi -v)"
 
-# Compile only the True-SMP FFI modules incrementally via official `:std/make` into `smp_lib_dir`.
+# Compile only the True-SMP FFI modules incrementally via official `:std/build-script` CAS into `smp_lib_dir`.
 [private]
 build-smp-ffi: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
@@ -310,7 +310,7 @@ build-smp-ffi: build-native-lib build-smp-upstream
       mkdir -p "{{ smp_lib_dir }}"; \
     fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" build.ss --ffi --libdir "{{ smp_lib_dir }}"
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" build.ss --ffi --libdir "{{ smp_lib_dir }}" compile --cas
 
 # Incrementally compile local upstream `gerbil-poo` + `gebril-yuanxu` + `gerbil-ascent` + `tao3k/agentic-ai-lab`
 # inference-boundary modules (`temporal-causality` + physical 4-tuple `kv-prefix-admit`) under True-SMP Gerbil into `smp_gerbil_path/lib`.

@@ -123,7 +123,7 @@
       (pred-nan-inf           . ,(vector-ref st 6)))))
 
 (def (predictive-try-http-route! gw rl model prompt)
-  (if (http-str-find-sub rl "POST /v1/8d/emmu/predictive-prefetch" 0)
+  (if (http-rl-match? rl "POST" "/v1/8d/emmu/predictive-prefetch")
     (let ((r (predictive-prefetch-route! gw model prompt)))
       (cons "200 OK"
             (http-json-encode

@@ -42,6 +42,8 @@
         gguf-index->sparse-pager-rows
         gguf-index->sparse-pager-open
         gguf-open-sparse-pager-cached
+        gguf-sparse-pager-stats
+        gguf-sparse-pager-unregister!
         gguf-index->dense-router-wire
         gguf-index->dense-router-open
         gguf-index->embd-head-wire
@@ -384,6 +386,45 @@
         (lp (fx+ i 1))))
     (values w nt)))
 
+(def +gguf-pager-meta+ (make-hash-table-eq))
+
+(def (%register-pager-meta! pg idx-or-path)
+  (when pg (hash-put! +gguf-pager-meta+ pg idx-or-path))
+  pg)
+
+(def (gguf-sparse-pager-unregister! pg)
+  (when pg (hash-remove! +gguf-pager-meta+ pg)))
+
+(def (gguf-sparse-pager-stats pg)
+  (let* ((meta (and pg (hash-get +gguf-pager-meta+ pg)))
+         (idx  (cond
+                ((gguf-index? meta) meta)
+                ((string? meta) (gguf-parse-header-scheme-cached meta))
+                (else #f))))
+    (unless idx
+      (error "gguf-sparse-pager-stats: unregistered sparse pager handle"))
+    (let* ((tv (gguf-index-tensors idx))
+           (nt (vector-length tv)))
+      (let lp ((i 0) (sp 0) (ex 0) (pl 0) (nex 0) (mxe 0))
+        (if (fx>= i nt)
+          `((file-bytes            . ,(gguf-index-file-bytes idx))
+            (spine-bytes           . ,sp)
+            (expert-bytes          . ,ex)
+            (ple-bytes             . ,pl)
+            (n-tensors             . ,nt)
+            (n-expert-tensors      . ,nex)
+            (max-experts-per-layer . ,mxe)
+            (prefetch-bytes-total  . 0)
+            (evict-bytes-total     . 0)
+            (phys-footprint-kb     . ,(c-kont-idwr-phys-footprint-kb)))
+          (let* ((t   (vector-ref tv i))
+                 (st  (gguf-tensor-stratum t))
+                 (bl  (gguf-tensor-byte-len t)))
+            (cond
+             ((fx= st 2) (lp (fx+ i 1) sp ex (+ pl bl) nex mxe))
+             ((fx= st 1) (lp (fx+ i 1) sp (+ ex bl) pl (fx+ nex 1) (max mxe (gguf-tensor-n-experts t))))
+             (else       (lp (fx+ i 1) (+ sp bl) ex pl nex mxe)))))))))
+
 (def (gguf-index->sparse-pager-open (idx : gguf-index) (kidx-path : :string)
                                     (hot-mb : :integer) (ple-mb : :integer))
   (let-values (((rows nt) (gguf-index->sparse-pager-rows idx)))
@@ -392,6 +433,7 @@
       (let ((pg (c-kont-idwr-pager-open-table (gguf-index-path idx) kidx-path
                                               hot-mb ple-mb rows nt out-us out-hit)))
         (unless pg (error "kont_idwr_sparse_pager_open_table failed" (gguf-index-path idx)))
+        (%register-pager-meta! pg idx)
         (values pg (f64vector-ref out-us 0) (u32vector-ref out-hit 0))))))
 
 ;; Pure-Scheme cached sparse-pager opener: tries `< 0.5 ms` `.kidx` fast-path first,
@@ -405,7 +447,9 @@
                      (c-kont-idwr-pager-open-table gguf-path kidx-path
                                                    hot-mb ple-mb '#u64() 0 out-us out-hit))))
       (if fast
-        (values fast (f64vector-ref out-us 0) (= (u32vector-ref out-hit 0) 1))
+        (begin
+          (%register-pager-meta! fast gguf-path)
+          (values fast (f64vector-ref out-us 0) (= (u32vector-ref out-hit 0) 1)))
         (let-values (((pg us hit) (gguf-index->sparse-pager-open
                                     (gguf-parse-header-scheme gguf-path)
                                     (or kidx-path "") hot-mb ple-mb)))

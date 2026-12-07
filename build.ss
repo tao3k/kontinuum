@@ -32,9 +32,15 @@
                            (attach-ffi-sidecar-flags raw (and (hash-get opt 'server) #t))))
                    (else (.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs Server))))))
     (when (and srv? (not (member rest '(("spec") ("meta")))))
-      ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!))
-                     invalidate-stale-json-protos!))
-       spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path)))))
+      (let ((cas? (and (pair? rest) (or (member "--cas" rest) (member "--cas-dir" rest)))))
+        (if cas?
+          (set! spec
+            ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" attach-json-proto-extra-inputs))
+                           attach-json-proto-extra-inputs))
+             spec "."))
+          ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!))
+                         invalidate-stale-json-protos!))
+           spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path)))))))
     (let ()
       (defbuild-script spec
         libdir: (hash-get opt 'libdir)

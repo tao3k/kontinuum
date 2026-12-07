@@ -124,10 +124,21 @@
 (def (%string-index-of (s : :string) (pat : :string))
   (let ((slen (string-length s))
         (plen (string-length pat)))
-    (if (or (= plen 0) (< slen plen))
+    (if (or (fx= plen 0) (fx< slen plen))
       #f
-      (let ((pos (string-contains s pat)))
-        (and (fixnum? pos) pos)))))
+      (let ((limit (fx- slen plen))
+            (c0 (string-ref pat 0)))
+        (let lp ((i 0))
+          (cond
+           ((fx> i limit) #f)
+           ((and (char=? (string-ref s i) c0)
+                 (let ml ((j 1))
+                   (cond
+                    ((fx= j plen) #t)
+                    ((char=? (string-ref s (fx+ i j)) (string-ref pat j)) (ml (fx+ j 1)))
+                    (else #f))))
+            i)
+           (else (lp (fx+ i 1)))))))))
 
 (def (%sort-str-pairs (xs : :list)) => :list
   (let lp ((rem xs) (acc '()))

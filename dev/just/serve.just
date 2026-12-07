@@ -4,26 +4,26 @@
 smp_serve_bin := gerbil_path + "/bin/kontinuum"
 smp_build_max_heap := env_var_or_default("KONTINUUM_BUILD_MAX_HEAP", "6G")
 
-# Incrementally compile True-SMP FFI + server library bundle without relinking
-# the full `kontinuum-serve` executable (used by `test-server-unit`).
+# Incrementally compile True-SMP FFI + server libraries via native content-addressed CAS
+# (`compile --cas`, ADR-0164) without relinking the full `kontinuum` executable.
 [group('serve')]
 build-serve-libs: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     rm -rf "{{ smp_gerbil_path }}/lib/tao3k/kontinuum" "{{ smp_gerbil_path }}/lib/static/tao3k__kontinuum__"*
     @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec sh -c 'for f; do if grep -q -- "-rpath" "$f" 2>/dev/null; then rm -f "$f"; fi; done' _ {} +; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server-libs --libdir "{{ smp_lib_dir }}"
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server-libs --libdir "{{ smp_lib_dir }}" compile --cas
 
 # Compile the OpenAI HTTP/SSE True-SMP inference server binary incrementally via official
-# Gerbil v0.19 `:std/build-script` + `:std/make` (ADR-0014, ADR-0021, ADR-0161), linking
-# against True-SMP-compiled upstream `tao3k/agentic-ai-lab` in `smp_gerbil_path/lib`.
+# Gerbil v0.19 `:std/build-script` + native CAS (`compile --cas`, ADR-0014, ADR-0161, ADR-0164),
+# linking against True-SMP-compiled upstream `tao3k/agentic-ai-lab` in `smp_gerbil_path/lib`.
 [group('serve')]
 build-serve: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     rm -rf "{{ smp_gerbil_path }}/lib/tao3k/kontinuum" "{{ smp_gerbil_path }}/lib/static/tao3k__kontinuum__"*
     @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec sh -c 'for f; do if grep -q -- "-rpath" "$f" 2>/dev/null; then rm -f "$f"; fi; done' _ {} +; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin"
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" compile --cas
 
 # Diagnostic parallel debug build for inspecting `link-executable` / compiler steps
 # WITHOUT ever disabling parallel separate-object compilation (`parallelize: #t`).
@@ -31,7 +31,7 @@ build-serve: build-native-lib build-smp-upstream
 build-serve-debug: build-native-lib build-smp-upstream
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" compile --debug
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" compile --cas --debug
 
 # Compile and launch the True-SMP Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]

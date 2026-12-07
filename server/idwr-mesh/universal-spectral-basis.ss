@@ -260,7 +260,7 @@
       (ub-ortho-ppm         . ,(vector-ref st 6)))))
 
 (def (universal-basis-try-http-route! gw rl body sid dom)
-  (if (http-str-find-sub rl "POST /v1/8d/emmu/universal-transfer" 0)
+  (if (http-rl-match? rl "POST" "/v1/8d/emmu/universal-transfer")
     (let* ((obj (http-json-parse body))
            (qp  (http-json-extract-str obj "qwen_prompt" "SysML v2 CBMC Z3 formal proof on Qwen4 35B."))
            (gp  (http-json-extract-str obj "gemma_prompt" "Apple Silicon Metal zero-copy paging on Gemma 4 26B."))

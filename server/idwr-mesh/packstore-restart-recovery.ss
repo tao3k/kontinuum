@@ -371,7 +371,7 @@
 ;;              `POST /v1/mesh/emmu/paged-bank/rehydrate` (100% `:std/encoding/json`).
 (def (packstore-restart-try-http-route! gw rl body)
   (cond
-   ((http-str-find-sub rl "POST /v1/mesh/emmu/paged-bank/checkpoint" 0)
+   ((http-rl-match? rl "POST" "/v1/mesh/emmu/paged-bank/checkpoint")
     (let* ((obj   (http-json-parse body))
            (mp    (let ((s (http-json-extract-str obj "manifest_path" "")))
                     (if (> (string-length s) 0) s #f)))
@@ -396,7 +396,7 @@
                   ("pack_generation"       . ,(%alist-ref res 'pack-generation))
                   ("live_entries"          . ,(%alist-ref res 'live-entries))
                   ("retracted_entries"     . ,(%alist-ref res 'retracted-entries))))))))
-   ((http-str-find-sub rl "POST /v1/mesh/emmu/paged-bank/rehydrate" 0)
+   ((http-rl-match? rl "POST" "/v1/mesh/emmu/paged-bank/rehydrate")
     (let* ((obj   (http-json-parse body))
            (mp    (let ((s (http-json-extract-str obj "manifest_path" "")))
                     (if (> (string-length s) 0) s #f)))

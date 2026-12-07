@@ -569,7 +569,7 @@
 (def (plas-try-http-route! gw rl body)
   (let ((ps (.@ gw plas-state)))
     (cond
-     ((http-str-find-sub rl "POST /v1/plas/wavefront/decode" 0)
+     ((http-rl-match? rl "POST" "/v1/plas/wavefront/decode")
       (let* ((obj    (http-json-parse body))
              (mstr   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
              (prompt (http-json-extract-str obj "prompt" "Verify Scheme-foundation PLAS Actor-Native Metal 3 AMX and ARM64 NEON token parity."))
@@ -591,7 +591,7 @@
                          r)))))
           (cons "200 OK" (proto->json-hash PlasWaveDecodeParityMetrics rec)))))
 
-     ((http-str-find-sub rl "POST /v1/plas/wavefront/coalesce" 0)
+     ((http-rl-match? rl "POST" "/v1/plas/wavefront/coalesce")
       (let* ((obj   (http-json-parse body))
              (mstr  (http-json-extract-str obj "model" "qwen4-35b-a3b"))
              (nact  (max 16 (min 128 (http-json-extract-int obj "n_actors" 64))))
@@ -612,7 +612,7 @@
                          r)))))
           (cons "200 OK" (proto->json-hash PlasLiveMetalMetrics rec)))))
 
-     ((http-str-find-sub rl "POST /v1/plas/merkle/eval" 0)
+     ((http-rl-match? rl "POST" "/v1/plas/merkle/eval")
       (let* ((mtx (.@ ps state-mtx))
              (dag (.@ ps merkle-dag))
              (dim (.@ ps gdn-dim))
@@ -658,7 +658,7 @@
                                          monoid_parity_ppm: ppm))))))))
           (cons "200 OK" (proto->json-hash PlasMerkleEvalResponse rec)))))
 
-     ((http-str-find-sub rl "POST /v1/plas/epistemic/search" 0)
+     ((http-rl-match? rl "POST" "/v1/plas/epistemic/search")
       (let* ((obj   (http-json-parse body))
              (n-br  (max 4 (min 32 (http-json-extract-int obj "branches" 16))))
              (mtx   (.@ ps state-mtx))
@@ -697,27 +697,27 @@
                                        wy_parity_ppm:       ppm)))))))
           (cons "200 OK" (proto->json-hash PlasEpistemicSearchResponse rec)))))
 
-     ((http-str-find-sub rl "GET /v1/plas/sidecar/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/sidecar/audit")
       (let ((rep (audit-sidecar-capability-boundary ".")))
         (cons "200 OK" (proto->json-hash NativeSidecarBoundaryReport. rep))))
 
-     ((http-str-find-sub rl "GET /v1/plas/ffi/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/ffi/audit")
       (let ((rep (audit-ffi-surface-convergence ".")))
         (cons "200 OK" (proto->json-hash FfiSurfaceConvergenceReport. rep))))
 
-     ((http-str-find-sub rl "GET /v1/plas/emmu-deffi/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/emmu-deffi/audit")
       (let ((rep (audit-emmu-ffi-eradication ".")))
         (cons "200 OK" (proto->json-hash EmmuFfiEradicationReport. rep))))
 
-     ((http-str-find-sub rl "GET /v1/plas/zero-c-gguf/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/zero-c-gguf/audit")
       (let ((rep (audit-zero-c-gguf-parser ".")))
         (cons "200 OK" (proto->json-hash ZeroCGgufParserReport. rep))))
 
-     ((http-str-find-sub rl "GET /v1/plas/scheme-bpe/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/scheme-bpe/audit")
       (let ((rep (audit-scheme-bpe-tokenizer ".")))
         (cons "200 OK" (proto->json-hash SchemeBpeTokenizerReport. rep))))
 
-     ((http-str-find-sub rl "GET /v1/plas/shell-excision/audit" 0)
+     ((http-rl-match? rl "GET" "/v1/plas/shell-excision/audit")
       (let ((rep (audit-component-shell-excision ".")))
         (cons "200 OK" (proto->json-hash ComponentShellExcisionReport. rep))))
 
