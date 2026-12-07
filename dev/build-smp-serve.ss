@@ -96,6 +96,7 @@
     "csrc/ffi-unified-e2e-wave"
     "csrc/ffi-graded-sparse-serving"
     "csrc/ffi-ctx-governed-wave"
+    "csrc/ffi-escape-residency-wave"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

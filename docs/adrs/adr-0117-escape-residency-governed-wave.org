@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0117 — Escape-Velocity x Autonomous Cold-Tail VPT Residency x Causal Firewall Closed-Loop Mega-Wave Engine
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0117 — Escape-Velocity x Autonomous Cold-Tail VPT Residency x Causal Firewall Closed-Loop Mega-Wave Engine (Runtime.emmu +escape-residency-wave) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0117
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0116][ADR 0116 — Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine (Runtime.emmu +ctx-governed-wave)]]
+:SYSML_PACKAGE: KontinuumEmmuEscapeResidencyProtocols
+:END:
+
+** Context
+
+With =ADR-0116=, the live Apple Silicon Metal 3 + ARM64 =I8MM= engine reached
+=1,061,415= TRUE E2E tok/s under live native Mach VM UMA pressure sensing. However,
+three high-leverage capabilities remained decoupled across separate planes:
+(1) on-GPU autonomous single-CB cold-tail =Q4_K -> Q2_EMMU= VPT migration
+(=REQ-EMMU-72=) required manual invocation rather than reacting automatically to live
+Mach UMA headroom and pressure transitions, (2) verified Plane-B =<think>= elision and
+Plane-A CopySpec jump-forward Escape-Velocity residual compaction (=REQ-EMMU-15=) were
+not fused with the live Context-Governed Mega-Wave Ring, and (3) per-tenant Anti-Trap
+Causal Firewall quarantine lacked an automatic =0-ULP= Full-=Q4_K= rollback and escape
+circuit-breaker across Plane-1 silicon and Plane-3 unified serving routes.
+
+** Decision
+
+1. *Single-Source Pure-C11 Escape-Residency-Firewall Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_escape_residency_bridge.h][kont_emmu_escape_residency_bridge.h]]
+     (digit-free open-cardinality naming) composes
+     =kont_emmu_ctx_governed_wave_bridge.h=, =kont_emmu_vpt_migration_dag.h=, and
+     =kont_emmu_tdp_paced_pipeline.h= into =kont_erw_firewall_step=,
+     =kont_erw_plan_residency_action=, =kont_erw_plan_escape_compaction=, and
+     =kont_erw_compose_closed_loop_plan= with zero new =.m= or shader code.
+   - [[file:../../csrc/core/substrate_escape_residency_wave.c][substrate_escape_residency_wave.c]]
+     fuses live Mach VM UMA headroom sensing, automatic single-CB on-GPU cold-tail
+     migration (=kont_substrate_czw_migrate_cold_tail=), automatic =0-ULP= Full-=Q4_K=
+     rollback (=kont_substrate_czw_restore_full_q4k=), fail-closed host suspension,
+     live Context-Governed Metal 3 Mega-Wave execution, and honest dual-metric
+     (=raw_neural_tok_s= and =effective_task_tok_s=) accounting.
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +escape-residency-wave=) with Sealed Explicit POO Types*:
+   - Dedicated Lever-E FFI [[file:../../csrc/ffi-escape-residency-wave.ss][ffi-escape-residency-wave.ss]]
+     registered in =dev/build-smp-serve.ss=; hexagonal module
+     [[file:../../runtime/emmu/escape-residency-wave.ss][escape-residency-wave.ss]]
+     mounted under =runtime/emmu/features/escape-residency-wave/{types,objects,interface}.ss=
+     using strictly explicit sealed POO types (zero =Any=, explicit enum types
+     =FirewallActionType=, =ResidencyActionType=, =TdpQosTierType=) and zero sibling imports.
+3. *Plane-3 Unified IoC Serving & Causal Firewall Circuit-Breaker*:
+   - Extends [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     with =POST /v1/emmu/sessions/firewall= and
+     =POST /v1/emmu/sessions/escape-residency-wave= backed by mutex-protected per-tenant
+     Causal Firewall state, live Mach UMA sensing, Online Integer EMA, and CEGAR margin
+     adaptation; routes both through
+     [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]]
+     under the strict =1 <= tenant_domain <= 2^32 - 1= seal.
+
+** Requirements & Scenarios
+
+*** Requirement: Causal Firewall Quarantine Rollback, Autonomous Cold-Tail Residency & Escape Residual Floor
+:PROPERTIES:
+:ID: kont-adr-0117-req-1
+:REQ_ID: REQ-ERW-01
+:SYSML_REQ: REQ-ERW-01
+:END:
+
+Tripping a tenant's Anti-Trap Causal Firewall SHALL immediately force =quarantined = true=,
+SHALL reject any unverified or DRed-dirty reset fail-closed (=HTTP 409=), SHALL collapse
+=effective_audit_exact = true= with automatic =0-ULP= Full-=Q4_K= restoration and zero
+Plane-B/Plane-A escape elision, SHALL suspend accelerator execution under critical OS
+pressure or headroom below the desktop floor, SHALL protect SLC-pinned hot experts via
+=n_hot_pinned >= min_hot_floor= before migrating cold experts, and SHALL preserve
+=residual_tokens >= 1= across all admitted escape waves.
+
+**** Scenario: Live Closed-Loop Migration, Escape Acceleration, Quarantine Rollback & Recovery
+- WHEN =execute-escape-residency-full-wave!= and
+  =POST /v1/emmu/sessions/{firewall,escape-residency-wave}= execute across live Apple
+  Silicon Metal 3 + ARM64 =I8MM= nominal tiered waves, Escape-Velocity compaction,
+  OS-pressure suspension, Causal Firewall trip/unverified-reset/verified-recovery drills,
+  and 8-worker True-SMP stress.
+- THEN healthy tiered waves trigger autonomous single-CB cold-tail migration with
+  =nan_count = 0= and =prot_bypass = 0=; Escape-Velocity multiplies honest effective
+  task throughput with =residual_tokens >= 1=; Causal Firewall quarantine triggers
+  immediate Full-=Q4_K= rollback and =escape_multiplier_x = 1.0=; verified recovery
+  restores normal acceleration; and 8x True-SMP multi-tenant waves converge bit-identically.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuEscapeResidencySafety.lean][EmmuEscapeResidencySafety.lean]] (=12= theorems, =-DwarningAsError=true=, =0 sorry=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-escape-residency-wave/harness.c][harness.c]] (=BASE + 9/9= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2 Strict #37: [[file:../../dev/sysml/compiler/structural-context/emmu-escape-residency-protocols.sysml][emmu-escape-residency-protocols.sysml]] (=Audit() = true=, =12= executable witnesses).
+- Explicit DI, Serving Plane, Live Tests & Benchmark: [[file:../../runtime/emmu/escape-residency-wave.ss][escape-residency-wave.ss]], [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../t/integration/server/emmu-escape-residency-wave-test.ss][emmu-escape-residency-wave-test.ss]], [[file:../../benchmarks/emmu-escape-residency-wave-bench.ss][emmu-escape-residency-wave-bench.ss]].

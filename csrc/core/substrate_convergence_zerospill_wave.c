@@ -444,6 +444,18 @@ int32_t kont_substrate_czw_restore_full_q4k(void *handle) {
     return kont_czw_publish_full_q4k(eng) ? 0 : -2;
 }
 
+uint32_t kont_substrate_czw_is_q2_active(const void *handle) {
+    if (!handle) return 0u;
+    const kont_czw_engine_t *eng = (const kont_czw_engine_t *)handle;
+    return eng->q2_active;
+}
+
+uint32_t kont_substrate_czw_expert_count(const void *handle) {
+    if (!handle) return 0u;
+    const kont_czw_engine_t *eng = (const kont_czw_engine_t *)handle;
+    return eng->n_experts;
+}
+
 uint32_t kont_substrate_gss_caps(void) {
     return KONT_GSS_CAP_GRADED_K_ROUTING |
            KONT_GSS_CAP_BLK_SPARSE_DN |

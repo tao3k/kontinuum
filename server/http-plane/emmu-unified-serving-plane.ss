@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/emmu/unified-end2end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
+        :tao3k/kontinuum/runtime/emmu/escape-residency-wave
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -27,11 +28,14 @@
 
 (def *emmu-session-ema-mutex* (make-mutex 'emmu-session-ema))
 (def *emmu-session-ema-table* (make-hash-table))
+(def *emmu-session-firewall-table* (make-hash-table))
 
 (def (reset-emmu-session-telemetry!)
   (dynamic-wind
     (lambda () (mutex-lock! *emmu-session-ema-mutex*))
-    (lambda () (set! *emmu-session-ema-table* (make-hash-table)))
+    (lambda ()
+      (set! *emmu-session-ema-table* (make-hash-table))
+      (set! *emmu-session-firewall-table* (make-hash-table)))
     (lambda () (mutex-unlock! *emmu-session-ema-mutex*))))
 
 (def (%get-or-init-tenant-ema! tenant)
@@ -39,6 +43,12 @@
       (let ((st (make-online-ema-telemetry-state)))
         (hash-put! *emmu-session-ema-table* tenant st)
         st)))
+
+(def (%get-or-init-tenant-firewall! tenant)
+  (or (hash-get *emmu-session-firewall-table* tenant)
+      (let ((fw (make-causal-firewall-state tenant)))
+        (hash-put! *emmu-session-firewall-table* tenant fw)
+        fw)))
 
 (def (%extract-query-tenant-domain (path : :string))
   (let ((n (string-length path))
@@ -387,6 +397,177 @@
                            ("os_pressure_level" plvl)
                            ("union_cand_count" cand-cnt)
                            ("audit_exact" audit?))))))))))))
+   ;; ADR-0117: Per-Tenant Anti-Trap Causal Firewall Circuit-Breaker Control
+   ((and (equal? method "POST")
+         (equal? path "/v1/emmu/sessions/firewall"))
+    (let ((j (tl-parse-json body)))
+      (if (not j)
+          (%asg-json-resp #f 400 (hash ("error" "invalid-json-body")))
+          (let* ((tenant   (hash-get j "tenant_domain"))
+                 (act-str  (or (hash-get j "action") "keep"))
+                 (act-sym  (cond
+                            ((equal? act-str "trip")  'trip)
+                            ((equal? act-str "reset") 'reset)
+                            ((equal? act-str "keep")  'keep)
+                            (else #f)))
+                 (ver-rec? (if (hash-get j "verified_recovery") #t #f))
+                 (dred?    (if (hash-key? j "dred_clean")
+                               (if (hash-get j "dred_clean") #t #f)
+                               #t)))
+            (cond
+             ((not (erw-valid-tenant-domain? tenant))
+              (%asg-json-resp #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
+             ((not act-sym)
+              (%asg-json-resp #f 422 (hash ("error" "invalid-firewall-action"))))
+             (else
+              (let ((res
+                     (dynamic-wind
+                       (lambda () (mutex-lock! *emmu-session-ema-mutex*))
+                       (lambda ()
+                         (let ((fw (%get-or-init-tenant-firewall! tenant)))
+                           (step-causal-firewall! fw act-sym ver-rec? dred?)))
+                       (lambda () (mutex-unlock! *emmu-session-ema-mutex*)))))
+                (let ((ok-tr? (cdr (assq 'transition-ok? res))))
+                  (%asg-json-resp
+                   ok-tr? (if ok-tr? 200 409)
+                   (hash ("tenant_domain" tenant)
+                         ("quarantined" (cdr (assq 'quarantined? res)))
+                         ("trip_count" (cdr (assq 'trip-count res)))
+                         ("reset_count" (cdr (assq 'reset-count res)))
+                         ("transition_ok" ok-tr?)
+                         ("hardware_escape_residency_caps" (escape-residency-wave-caps))))))))))))
+   ;; ADR-0117: Closed-Loop Escape-Velocity x Autonomous Tier Residency x Causal Firewall Wave
+   ((and (equal? method "POST")
+         (equal? path "/v1/emmu/sessions/escape-residency-wave"))
+    (let ((j (tl-parse-json body)))
+      (if (not j)
+          (%asg-json-resp #f 400 (hash ("error" "invalid-json-body")))
+          (let* ((uma       (probe-live-uma-headroom))
+                 (live-mb   (cdr (assq 'live-avail-mib uma)))
+                 (live-pl   (cdr (assq 'os-pressure-level uma)))
+                 (tenant    (hash-get j "tenant_domain"))
+                 (n-reqs    (%parse-positive-int j "n_reqs" 32))
+                 (seq-len   (%parse-positive-int j "seq_len" 128))
+                 (vocab     (%parse-positive-int j "vocab_size" 16384))
+                 (top-k     (%parse-positive-int j "top_k" 8))
+                 (ffn-dim   (%parse-positive-int j "sparse_ffn_dim" 512))
+                 (n-exps    (%parse-positive-int j "n_experts" 64))
+                 (n-hot     (%parse-positive-int j "n_hot_pinned" 12))
+                 (min-hot   (%parse-positive-int j "min_hot_floor" 4))
+                 (n-banks   (%parse-positive-int j "n_banks" 2))
+                 (cold-now? (if (hash-get j "cold_tier_active") #t #f))
+                 (auto-t?   (if (hash-get j "auto_tier_requested") #t #f))
+                 (t-trig    (%parse-positive-int j "tier_trigger_avail_mib" 10240))
+                 (ctx-tok   (%parse-nonneg-int j "context_tokens" 65536))
+                 (surp-bps  (%parse-nonneg-int j "wave_surprisal_bps" 1500))
+                 (tot-toks  (%parse-positive-int j "total_task_tokens" 256))
+                 (cand-el   (%parse-nonneg-int j "candidate_think_elide" 144))
+                 (cand-jf   (%parse-nonneg-int j "candidate_jump_fwd" 64))
+                 (draft-w   (%parse-positive-int j "draft_window" 16))
+                 (allow-b?  (if (hash-key? j "allow_plane_b") (if (hash-get j "allow_plane_b") #t #f) #t))
+                 (allow-a?  (if (hash-key? j "allow_plane_a") (if (hash-get j "allow_plane_a") #t #f) #t))
+                 (ver-ms?   (if (hash-key? j "verified_milestone") (if (hash-get j "verified_milestone") #t #f) #t))
+                 (dred?     (if (hash-key? j "dred_clean") (if (hash-get j "dred_clean") #t #f) #t))
+                 (obs-gpu   (%parse-positive-int j "obs_gpu_us" 3200))
+                 (obs-lmh   (%parse-nonneg-int j "obs_lmhead_us" 150))
+                 (obs-spn   (%parse-nonneg-int j "obs_spawn_us" 1500))
+                 (raw-tps   (%parse-positive-int j "raw_neural_tok_s" 880000))
+                 (avail-mb  (if (hash-key? j "live_avail_mib")
+                                (%parse-nonneg-int j "live_avail_mib" live-mb)
+                                live-mb))
+                 (plvl      (if (hash-key? j "os_pressure_level")
+                                (%parse-nonneg-int j "os_pressure_level" live-pl)
+                                live-pl))
+                 (dirty     (%parse-nonneg-int j "dirty_count" 0))
+                 (audit?    (if (hash-get j "audit_exact") #t #f))
+                 (fw-ovr?   (if (hash-get j "firewall_quarantined") #t #f))
+                 (cands-in  (hash-get j "req_cand_lists")))
+            (cond
+             ((not (erw-valid-tenant-domain? tenant))
+              (%asg-json-resp #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
+             ((or (not n-reqs) (not seq-len) (not vocab) (not top-k) (not ffn-dim)
+                  (not n-exps) (not n-hot) (not min-hot) (not n-banks) (not t-trig)
+                  (not ctx-tok) (not surp-bps) (> surp-bps 10000)
+                  (not tot-toks) (not cand-el) (not cand-jf) (not draft-w)
+                  (not obs-gpu) (not obs-lmh) (not obs-spn) (not raw-tps)
+                  (not avail-mb) (not plvl) (not dirty))
+              (%asg-json-resp #f 422 (hash ("error" "invalid-escape-residency-params"))))
+             ((or (not (list? cands-in)) (null? cands-in))
+              (%asg-json-resp #f 422 (hash ("error" "empty-active-subspace-0-rows-loaded"))))
+             (else
+              (with-catch
+                (lambda (e)
+                  (%asg-json-resp #f 422 (hash ("error" "escape-residency-contract-rejected"))))
+                (lambda ()
+                  (let* ((union-u32 (coalesce-active-subspace-union cands-in vocab))
+                         (cand-cnt  (u32vector-length union-u32))
+                         (erw-pol   (make-escape-residency-policy
+                                      allow-plane-b?: allow-b?
+                                      allow-plane-a?: allow-a?
+                                      draft-window: draft-w
+                                      auto-tier-requested?: auto-t?
+                                      tier-trigger-avail-mib: t-trig
+                                      min-hot-floor: min-hot
+                                      audit-exact?: audit?))
+                         (gss-pol   (make-graded-sparse-serving-policy audit-exact?: audit?))
+                         (eff-dirty (min dirty n-reqs))
+                         (snap
+                          (dynamic-wind
+                            (lambda () (mutex-lock! *emmu-session-ema-mutex*))
+                            (lambda ()
+                              (let* ((fw    (%get-or-init-tenant-firewall! tenant))
+                                     (fw-q? (or fw-ovr? (CausalFirewallState-quarantined? fw)))
+                                     (st    (%get-or-init-tenant-ema! tenant))
+                                     (em    (update-online-ema-telemetry! st obs-gpu obs-lmh obs-spn))
+                                     (ep    (plan-escape-residency-wave
+                                              erw-pol tenant n-exps n-hot n-banks cold-now?
+                                              tot-toks cand-el cand-jf ver-ms? dred? fw-q?
+                                              avail-mb plvl
+                                              (cdr (assq 'ema-lmhead-us em))
+                                              (cdr (assq 'ema-gpu-us em))))
+                                     (eff-aud? (cdr (assq 'effective-audit-exact? ep)))
+                                     (admit?   (cdr (assq 'admit-accel-wave? ep)))
+                                     (dp    (select-governed-ema-dispatch
+                                              admit?
+                                              (cdr (assq 'ema-gpu-us em))
+                                              (cdr (assq 'ema-lmhead-us em))
+                                              (cdr (assq 'ema-spawn-us em))
+                                              eff-aud?))
+                                     (mg    (adapt-cegar-margin! gss-pol st n-reqs eff-dirty)))
+                                (list ep em dp mg)))
+                            (lambda () (mutex-unlock! *emmu-session-ema-mutex*))))
+                         (ep (list-ref snap 0))
+                         (em (list-ref snap 1))
+                         (dp (list-ref snap 2))
+                         (mg (list-ref snap 3))
+                         (resid (cdr (assq 'residual-tokens ep)))
+                         (eff-tps (compute-effective-task-tok-s raw-tps tot-toks resid)))
+                    (%asg-json-resp
+                     #t 200
+                     (hash ("tenant_domain" tenant)
+                           ("hardware_escape_residency_caps" (escape-residency-wave-caps))
+                           ("admit_accel_wave" (cdr (assq 'admit-accel-wave? ep)))
+                           ("residency_action" (symbol->string (cdr (assq 'residency-action ep))))
+                           ("post_cold_tier_active" (cdr (assq 'post-cold-tier-active? ep)))
+                           ("firewall_quarantined" (cdr (assq 'firewall-quarantined? ep)))
+                           ("effective_audit_exact" (cdr (assq 'effective-audit-exact? ep)))
+                           ("tdp_qos_tier" (symbol->string (cdr (assq 'tdp-qos-tier ep))))
+                           ("plane_b_admitted" (cdr (assq 'plane-b-admitted? ep)))
+                           ("plane_a_admitted" (cdr (assq 'plane-a-admitted? ep)))
+                           ("think_elided_tokens" (cdr (assq 'think-elided-tokens ep)))
+                           ("jump_fwd_tokens" (cdr (assq 'jump-fwd-tokens ep)))
+                           ("residual_tokens" resid)
+                           ("escape_gain_bps" (cdr (assq 'escape-gain-bps ep)))
+                           ("raw_neural_tok_s" raw-tps)
+                           ("effective_task_tok_s" eff-tps)
+                           ("dispatch_mode" (symbol->string (cdr (assq 'dispatch-mode dp))))
+                           ("forced_inline_by_pressure" (cdr (assq 'forced-inline-by-pressure? dp)))
+                           ("ema_gpu_us" (cdr (assq 'ema-gpu-us em)))
+                           ("ema_lmhead_us" (cdr (assq 'ema-lmhead-us em)))
+                           ("cegar_next_margin_milli" (cdr (assq 'next-margin-milli mg)))
+                           ("live_avail_mib" avail-mb)
+                           ("os_pressure_level" plvl)
+                           ("union_cand_count" cand-cnt))))))))))))
    ;; ADR-0115: Per-Tenant Online Calibrated EMA + CEGAR Telemetry Inspection
    ((and (equal? method "GET")
          (>= (string-length path) 27)
