@@ -28,6 +28,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
+        :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -675,6 +676,14 @@
         (string=? path "/v1/emmu/policy/reload")
         (string=? path "/v1/emmu/policy/telemetry"))
     (dispatch-emmu-audit-policy-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0141: Distributed json-proto Multi-Node Handoff Mesh & Anti-Split-Brain Epoch Fencing
+   ((or (string=? path "/v1/protocols/handoff/telemetry")
+        (string=? path "/v1/protocols/handoff/export")
+        (string=? path "/v1/protocols/handoff/accept")
+        (string=? path "/v1/protocols/handoff/select-peer"))
+    (dispatch-emmu-distributed-handoff-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; ADR-0139: Unified Distributed json-proto Protocol Bridge & Cluster Cache-Affinity Probe

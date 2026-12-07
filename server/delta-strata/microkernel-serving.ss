@@ -424,6 +424,7 @@
    ;; discovery/load/affinity also served by Island 2 when Island 3 `gw.idwr-dispatcher` is absent ---
    ((and (string=? method "GET")
          (or (string=? path "/v1/protocols/telemetry")
+             (string=? path "/v1/protocols/handoff/telemetry")
              (and (not (procedure? gw.idwr-dispatcher))
                   (or (string=? path "/v1/protocols")
                       (and (> (string-length path) 14)
@@ -445,7 +446,10 @@
 
    ((and (string=? method "POST")
          (or (string=? path "/v1/protocols/negotiate")
-             (string=? path "/v1/protocols/load")))
+             (string=? path "/v1/protocols/load")
+             (string=? path "/v1/protocols/handoff/export")
+             (string=? path "/v1/protocols/handoff/accept")
+             (string=? path "/v1/protocols/handoff/select-peer")))
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))

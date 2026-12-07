@@ -19,6 +19,7 @@
         "emmu-observability-quota-serving"
         "emmu-audit-policy-serving"
         "emmu-distributed-protocol-serving"
+        "emmu-distributed-handoff-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

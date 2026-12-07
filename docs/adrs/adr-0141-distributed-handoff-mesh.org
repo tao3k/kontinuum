@@ -1,0 +1,44 @@
+# -*- mode: org; coding: utf-8 -*-
+#+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: ADR 0141 — EMMU Distributed json-proto Multi-Node Handoff Mesh, Anti-Split-Brain Epoch Fencing & Live Dual-Node TCP Failover Closure (Runtime.emmu +distributed-handoff-mesh)
+#+STARTUP: showall
+
+* ADR 0141 — EMMU Distributed json-proto Multi-Node Handoff Mesh, Anti-Split-Brain Epoch Fencing & Live Dual-Node TCP Failover Closure (Runtime.emmu +distributed-handoff-mesh) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0141
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0139
+:SDD_SCOPE: plane-1-c11, plane-2-yuanxu-emmu, plane-3-http-sse
+:END:
+
+** Context & Problem Statement
+
+[[file:adr-0133-graceful-drain-checkpoint.org][ADR-0133]] introduced single-node kernel-locked graceful drain with 72B FIPS 180-4 SHA-256 handoff tickets, [[file:adr-0136-audit-chain-policy-reload.org][ADR-0136]] added a tamper-evident FIPS 180-4 SHA-256 hash-chained operational audit trail, and [[file:adr-0139-distributed-protocol-bridge.org][ADR-0139]] bridged Island-2 EMMU Silicon controllers onto Kontinuum's unified declarative =json-proto= distributed serving protocol (=GET /v1/protocols=, =POST /v1/protocols/negotiate=, =POST /v1/routing/cache-affinity=).
+
+To close true multi-node cloud failover without split-brain, stale-epoch replays, cyclic failover loops, or silent envelope tampering when a draining Apple Silicon EMMU node sheds live sessions to a healthy peer, Island-2 requires a formally verified, end-to-end distributed handoff mesh protocol integrated with =json-proto= and verified live across two isolated loopback TCP servers.
+
+** Decision — Whole-Layer Multiplicative 3-Plane Closure
+
+We introduce =Runtime.emmu +distributed-handoff-mesh= across all three planes while strictly upholding Extreme Separation of Gerbil-Scheme and C Frameworks (=policy_bits == 0=, zero OpenSSL/libcrypto, zero env-var reads, zero hardcoded model names, zero digits in non-ADR executable filenames/namespaces/Lean identifiers, and strictly zero untyped wildcards in POO types):
+
+1. *Plane-1 Pure C11 Single-Source Contract*:
+   - [[file:../../csrc/include/kont_emmu_distributed_handoff_mesh.h][kont_emmu_distributed_handoff_mesh.h]] & [[file:../../csrc/core/substrate_distributed_handoff_mesh.c][substrate_distributed_handoff_mesh.c]] (reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]], =KONT_DHM_CAPS_ALL = 31=).
+   - =kont_dhm_plan_handoff_export=: allows exporting even while =source_draining == 1= (anti-deadlock), enforces tenant seal (=403=), distinct nodes (=400=), ownership (=404=), epoch overflow guard (=409=), and bounded hop ceiling (=508=), advancing =target_epoch = source_epoch + 1=.
+   - =kont_dhm_validate_handoff_accept=: fail-closed anti-split-brain peer fencing (=403 > 400 > 503 draining/unready > 508 hop loop > 422 tampered seal/ticket > 400 epoch step > 409 stale epoch > 429 target quota > 200 accept=).
+   - =kont_dhm_compute_envelope_seal= & constant-time =kont_dhm_verify_envelope_seal=: domain-separated FIPS 180-4 SHA-256 64-hex seal over tenant, source/target node hashes, epoch transition, hop count, checkpoint count, session ID, and =ADR-0133= ticket digest.
+   - =kont_dhm_select_failover_target=: deterministic pure-C11 peer selection excluding source, draining, unready, and quota-saturated nodes with fixed-point score =(headroom*700 + (1000-load)*300)/1000= and lowest-hash tie-break (=503= when no healthy peer exists).
+2. *Plane-2 Lever-E FFI & Explicit Yuanxu DI (=Runtime.emmu +distributed-handoff-mesh=)*:
+   - [[file:../../csrc/ffi-distributed-handoff-mesh.ss][ffi-distributed-handoff-mesh.ss]] (Lever-E isolated =define-c-ffi=), [[file:../../runtime/emmu/distributed-handoff-mesh.ss][distributed-handoff-mesh.ss]], and [[file:../../runtime/emmu/features/distributed-handoff-mesh/types.ss][types.ss]] / [[file:../../runtime/emmu/features/distributed-handoff-mesh/objects.ss][objects.ss]] / [[file:../../runtime/emmu/features/distributed-handoff-mesh/interface.ss][interface.ss]] mounted in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]] and [[file:../../init.ss][init.ss]].
+   - Explicit sealed POO types (=DistributedHandoffEnvelopeType=, =DistributedHandoffMeshType=) and explicit enum types (=HandoffPhaseKindType=, =HandoffRejectReasonType=, =FailoverRouteKindType=), zero untyped wildcards, zero external sibling static imports outside =runtime/emmu/*=.
+3. *Plane-3 4-Level Declarative =json-proto= Profile & Live Dual-Node TCP Serving*:
+   - [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-handoff-mesh.json][kontinuum-emmu-handoff-mesh.json]] registered in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] as =KontinuumHandoffMeshProfile.= (4-level built-in POO inheritance: =ServingProtocolBase.= -> =OpenAIResponsesProfile.= -> =KontinuumResponsesProfile.= -> =KontinuumSiliconControlProfile.= -> =KontinuumHandoffMeshProfile.=).
+   - [[file:../../server/http-plane/emmu-distributed-handoff-serving.ss][emmu-distributed-handoff-serving.ss]] wired into [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]], and [[file:../../server/delta-strata/unified-http-listener.ss][unified-http-listener.ss]], exposing =GET /v1/protocols/handoff/telemetry=, =POST /v1/protocols/handoff/export=, =POST /v1/protocols/handoff/accept=, and =POST /v1/protocols/handoff/select-peer=, plus isolated per-node =EmmuDistributedNodeBundle= live dispatchers.
+
+** Formal Verification & Empirical Silicon Evidence
+
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuDistributedHandoffMeshSafety.lean][EmmuDistributedHandoffMeshSafety.lean]] — 20/20 standalone zero-import theorems (=0 sorry=, =-DwarningAsError=true=, zero digits in identifiers).
+- *CBMC*: [[file:../../dev/proofs/cbmc/emmu-distributed-handoff-mesh/harness.c][harness.c]] — =BASE + 12/12= Red-Team mutants killed via Native C11 =proc_pidinfo= x FunFlow OOM Guard.
+- *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-distributed-handoff-mesh-protocols.sysml][emmu-distributed-handoff-mesh-protocols.sysml]] — =KontinuumEmmuDistributedHandoffMeshProtocols::Audit() = true= (12 witnesses).
+- *Live Dual-Node Apple M2 Pro Silicon Proof*: [[file:../../t/integration/server/emmu-distributed-handoff-mesh-test.ss][emmu-distributed-handoff-mesh-test.ss]] & [[file:../../benchmarks/emmu-distributed-handoff-mesh-bench.ss][emmu-distributed-handoff-mesh-bench.ss]] — verified live across two isolated loopback TCP/HTTP1.1 servers (Node-A draining -> sealed FIPS 180-4 SHA-256 export -> Node-B accept + epoch fencing + hot affinity flip via =cluster-router-policy.ss= + 1-bit tamper =422= + stale replay =409= + hop loop =508= + SHA-256 audit verification + 8-thread True-SMP concurrency).

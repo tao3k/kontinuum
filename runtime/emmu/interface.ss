@@ -51,4 +51,5 @@
               graceful-drain-checkpoint
               observability-quota-drain
               audit-chain-policy-reload
-              distributed-protocol-bridge))
+              distributed-protocol-bridge
+              distributed-handoff-mesh))
