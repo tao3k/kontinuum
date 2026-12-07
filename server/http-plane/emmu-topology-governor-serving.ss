@@ -13,7 +13,9 @@
 ;;;   - `POST /v1/protocols/topology/evacuate-sla`
 ;;;   - `POST /v1/protocols/topology/rebalance`
 
-(import :tao3k/kontinuum/runtime/emmu/topology-governor
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+                 proto-protocol-bridge-role-path?)
+        :tao3k/kontinuum/runtime/emmu/topology-governor
         :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
@@ -411,7 +413,7 @@
                     (EmmuTopologyGovernorNodeBundle-reconciler-bundle bundle)
                     firewall-quarantined?-fn: fw-fn)))
     (lambda (method path body)
-      (if (eq? (emmu-distributed-control-path-group path) 'topology)
+      (if (proto-protocol-bridge-role-path? 'topology path)
         (dispatch-emmu-topology-governor-route
           method path body
           governor: gov

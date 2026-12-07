@@ -36,7 +36,8 @@
         "../../../profiles/inference/deepseek-mla.ss"
         "../../../profiles/inference/llama-moe.ss"
         "../../../profiles/inference/qwen-moe.ss"
-        "../../../profiles/inference/gemma-family.ss")
+        "../../../profiles/inference/gemma-family.ss"
+        "./manifest-contract-test-kit.ss")
 
 (export json-proto-full-profiles-convergence-test)
 
@@ -49,64 +50,6 @@
         (lp (fx+ i 1)
             (bitwise-and (* (bitwise-xor h (u8vector-ref v i)) 1099511628211)
                          #xffffffffffffffff))))))
-
-(def (%raises? thunk)
-  (try (begin (thunk) #f)
-       (catch (_e) #t)))
-
-(def (%find-sub haystack needle start)
-  (let ((hlen (string-length haystack))
-        (nlen (string-length needle)))
-    (if (fx= nlen 0)
-      start
-      (let lp ((i start))
-        (cond
-         ((fx> (fx+ i nlen) hlen) #f)
-         ((string=? (substring haystack i (fx+ i nlen)) needle) i)
-         (else (lp (fx+ i 1))))))))
-
-(def (%run-shell-trimmed cmd)
-  (let* ((full (string-append "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; " cmd))
-         (p (open-process (list path: "/bin/sh" arguments: (list "-c" full)
-                                stdout-redirection: #t stderr-redirection: #f)))
-         (out (read-line p #f)))
-    (process-status p)
-    (close-port p)
-    (let* ((s (if (string? out) out ""))
-           (len (string-length s)))
-      (let lp ((i 0))
-        (if (and (fx< i len) (char-whitespace? (string-ref s i)))
-          (lp (fx+ i 1))
-          (let rp ((j len))
-            (if (and (fx> j i) (char-whitespace? (string-ref s (fx- j 1))))
-              (rp (fx- j 1))
-              (substring s i j))))))))
-
-(def (%scan-file-json-protos ss-path)
-  (let ((dir (path-directory ss-path))
-        (acc '()))
-    (def (walk expr)
-      (when (pair? expr)
-        (if (and (eq? (car expr) 'json-proto)
-                 (pair? (cdr expr))
-                 (pair? (cddr expr))
-                 (string? (caddr expr))
-                 (null? (cdddr expr)))
-          (set! acc (cons (path-expand (caddr expr) dir) acc))
-          (begin (walk (car expr)) (walk (cdr expr))))))
-    (call-with-input-file ss-path
-      (lambda (p)
-        (let lp ()
-          (let ((form (read p)))
-            (unless (eof-object? form)
-              (walk form)
-              (lp))))))
-    (reverse acc)))
-
-(def (%has-prefix? s pref)
-  (let ((sl (string-length s))
-        (pl (string-length pref)))
-    (and (fx>= sl pl) (string=? (substring s 0 pl) pref))))
 
 (def json-proto-full-profiles-convergence-test
   (test-suite "ADR-0140 Full Plane-1 Platform & Model-Family json-proto Convergence"
@@ -154,12 +97,12 @@
                               (.@ f tdp-qos-tier)))
                       +apple8-semantic-kernel-families+)))
              => 14702374065255451776)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (specialize-kernel-family KernelFamilySpec.
                    family-id: 'bad-over-sram sram-bytes: 16385)))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (specialize-kernel-family KernelFamilySpec.
                    family-id: 'bad-batch tile-m: 128 max-batch: 64)))
@@ -243,10 +186,10 @@
       (check (and (gemma4-plan-program Gemma4Moe26BModelProfile.) #t) => #t)
       (check (and (gemma4-plan-program Gemma4Dense31BModelProfile.) #t) => #t)
       ;; Fail-closed validation on shared model-family contracts
-      (check (%raises? (lambda () (json-proto-text ModelFamilySpecContract "{\"bogus-slot\": 1}"))) => #t)
-      (check (%raises? (lambda () (json-proto-text ModelFamilySpecContract "{\"weight-dtype\": \"int3_bad\"}"))) => #t)
-      (check (%raises? (lambda () (json-proto-text SpecPolicyContract "{\"max-w\": \"six\"}"))) => #t)
-      (check (%raises?
+      (check (thunk-raises? (lambda () (json-proto-text ModelFamilySpecContract "{\"bogus-slot\": 1}"))) => #t)
+      (check (thunk-raises? (lambda () (json-proto-text ModelFamilySpecContract "{\"weight-dtype\": \"int3_bad\"}"))) => #t)
+      (check (thunk-raises? (lambda () (json-proto-text SpecPolicyContract "{\"max-w\": \"six\"}"))) => #t)
+      (check (thunk-raises?
                (lambda ()
                  (json-proto-text WeightBindingBundleContract
                    "{\"common-bindings\": [{\"role\": \"tok\", \"flags\": [\"unknown-flag\"]}]}")))
@@ -287,37 +230,37 @@
              (ns3  (proto-island-reserved-namespaces "idwr")))
         (check (proto-cluster-router-route-lookup "GET" i-ep) => 'none)
         (check (and (member "/v1/cluster/" ns3) #t) => #t)
-        (check (%has-prefix? e-ep "/v1/cluster/") => #t)
-        (check (%has-prefix? m-ep "/v1/cluster/") => #t)))
+        (check (str-has-prefix? e-ep "/v1/cluster/") => #t)
+        (check (str-has-prefix? m-ep "/v1/cluster/") => #t)))
 
     (test-case "REQ-JPROTO-15: Build ordering, 40 canonical JSON protos (0 orphans), layering & zero-digit gate"
-      ;; Verify `dev/build-kontinuum.ss` places `json-proto-codec` strictly before `openjev-compact`
-      (let* ((bk (call-with-input-file "dev/build-kontinuum.ss" (lambda (p) (read-line p #f))))
-             (i-codec (%find-sub bk "\"profiles/inference/json-proto-codec\"" 0))
-             (i-ojev  (%find-sub bk "\"profiles/inference/openjev-compact\"" 0)))
+      ;; Verify `dev/build-kontinuum.ss` places `json-proto-codec` strictly before `openjev-compact` (AST list order)
+      (let* ((libs    (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+             (i-codec (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
+             (i-ojev  (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/openjev-compact")) libs))))
         (check (and i-codec i-ojev (fx< i-codec i-ojev)) => #t))
-      ;; Verify canonical import in `profiles/inference/openjev-compact.ss`
-      (let ((oj (call-with-input-file "profiles/inference/openjev-compact.ss" (lambda (p) (read-line p #f)))))
-        (check (and (%find-sub oj ":tao3k/kontinuum/profiles/inference/json-proto-codec" 0) #t) => #t)
-        (check (%find-sub oj "\"./json-proto-codec.ss\"" 0) => #f))
-      ;; AST scan all 8 canonical owners -> exactly 40 JSON prototypes, 0 orphans
-      (let* ((m-js  (%scan-file-json-protos "runtime/residency/serving-manifest-proto.ss"))
-             (c-js  (%scan-file-json-protos "profiles/platforms/cuda-nvidia.ss"))
-             (a-js  (%scan-file-json-protos "profiles/platforms/macos-apple-silicon.ss"))
-             (o-js  (%scan-file-json-protos "profiles/inference/openjev-compact.ss"))
-             (d-js  (%scan-file-json-protos "profiles/inference/deepseek-mla.ss"))
-             (l-js  (%scan-file-json-protos "profiles/inference/llama-moe.ss"))
-             (q-js  (%scan-file-json-protos "profiles/inference/qwen-moe.ss"))
-             (g-js  (%scan-file-json-protos "profiles/inference/gemma-family.ss"))
-             (h-js  (%scan-file-json-protos "profiles/inference/headroom-overclock.ss"))
-             (cc-js (%scan-file-json-protos "profiles/inference/concurrency-core.ss"))
-             (sp-js (%scan-file-json-protos "profiles/inference/spec-profile.ss"))
+      ;; Verify canonical import in `profiles/inference/openjev-compact.ss` (AST import forms)
+      (check (sexp-file-imports-symbol? "profiles/inference/openjev-compact.ss"
+                                        ':tao3k/kontinuum/profiles/inference/json-proto-codec)
+             => #t)
+      (check (sexp-file-imports-string? "profiles/inference/openjev-compact.ss" "./json-proto-codec.ss")
+             => #f)
+      ;; Comment-invariant AST scan across all canonical owners (0 orphans)
+      (let* ((hyg   (audit-repo-modularity-hygiene))
+             (m-js  (sexp-scan-json-protos "runtime/residency/serving-manifest-proto.ss"))
+             (c-js  (sexp-scan-json-protos "profiles/platforms/cuda-nvidia.ss"))
+             (a-js  (sexp-scan-json-protos "profiles/platforms/macos-apple-silicon.ss"))
+             (o-js  (sexp-scan-json-protos "profiles/inference/openjev-compact.ss"))
+             (d-js  (sexp-scan-json-protos "profiles/inference/deepseek-mla.ss"))
+             (l-js  (sexp-scan-json-protos "profiles/inference/llama-moe.ss"))
+             (q-js  (sexp-scan-json-protos "profiles/inference/qwen-moe.ss"))
+             (g-js  (sexp-scan-json-protos "profiles/inference/gemma-family.ss"))
+             (h-js  (sexp-scan-json-protos "profiles/inference/headroom-overclock.ss"))
+             (cc-js (sexp-scan-json-protos "profiles/inference/concurrency-core.ss"))
+             (sp-js (sexp-scan-json-protos "profiles/inference/spec-profile.ss"))
              (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js sp-js))
-             (m-disk  (string->number
-                        (%run-shell-trimmed "fd -e json . runtime/residency/manifests | wc -l")))
-             (on-disk (string->number
-                        (%run-shell-trimmed
-                          "fd -e json . runtime/residency/manifests profiles | wc -l"))))
+             (m-disk  (hash-get hyg "manifest_disk_jsons"))
+             (on-disk (hash-get hyg "on_disk_jsons")))
         (check (>= (length m-js) 10) => #t)
         (check (length m-js) => m-disk)
         (check (length c-js) => 2)
@@ -331,39 +274,29 @@
         (check (length cc-js) => 4)
         (check (length sp-js) => 4)
         (check (<= (length all) on-disk) => #t)
-        (for-each (lambda (f) (check (file-exists? f) => #t)) all))
-      ;; Mount layering, zero-digit & single-binary invariants
-      (let* ((prof-rt     (string->number
-                            (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/(runtime|server)' profiles/ || true; } | wc -l")))
-             (rt-srv      (string->number
-                            (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/server' runtime/ || true; } | wc -l")))
-             (exec-digits (string->number
-                            (%run-shell-trimmed
-                              "{ fd -e ss . compiler kernel models profiles reasoning runtime scenarios server; fd -e ss -d 1 . csrc; } | { grep -E '[0-9]' || true; } | wc -l")))
-             (json-digits (string->number
-                            (%run-shell-trimmed
-                              "fd -e json . runtime/residency/manifests profiles | { grep -E '[0-9]' || true; } | wc -l")))
-             (top-srv-ss  (string->number
-                            (%run-shell-trimmed "fd -d 1 -e ss . server | wc -l")))
-             (top-bin     (if (file-exists? "bin") 1 0))
-             (exe-slots   (string->number
-                            (%run-shell-trimmed "{ rg -n '\\(exe:' server/*/build.ss || true; } | wc -l")))
-             (max-loc     (string->number
-                            (%run-shell-trimmed
-                              "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (displayln "ADR-0140-MODULARITY-GATE | canonical_jsons_checked>=56 | prof_imp_rt=" prof-rt
-                   " | rt_srv=" rt-srv
-                   " | exec_digits=" exec-digits
-                   " | json_digits=" json-digits
-                   " | top_srv_ss=" top-srv-ss
-                   " | top_bin=" top-bin
-                   " | exe_slots=" exe-slots
-                   " | max_server_loc=" max-loc)
-        (check prof-rt => 0)
-        (check rt-srv => 0)
-        (check exec-digits => 0)
-        (check json-digits => 0)
-        (check top-srv-ss => 0)
-        (check top-bin => 0)
-        (check exe-slots => 1)
-        (check (fx< max-loc 800) => #t)))))
+        (for-each (lambda (f) (check (file-exists? f) => #t)) all)
+        ;; Mount layering, zero-digit & single-binary invariants (in-process AST audit)
+        (let ((prof-rt     (hash-get hyg "prof_imp_rt"))
+              (rt-srv      (hash-get hyg "rt_srv"))
+              (exec-digits (hash-get hyg "exec_digits"))
+              (json-digits (hash-get hyg "json_digits"))
+              (top-srv-ss  (hash-get hyg "top_srv_ss"))
+              (top-bin     (hash-get hyg "top_bin"))
+              (exe-slots   (hash-get hyg "exe_slots"))
+              (max-loc     (hash-get hyg "max_server_loc")))
+          (displayln "ADR-0140-MODULARITY-GATE | canonical_jsons_checked=" (length all) " | prof_imp_rt=" prof-rt
+                     " | rt_srv=" rt-srv
+                     " | exec_digits=" exec-digits
+                     " | json_digits=" json-digits
+                     " | top_srv_ss=" top-srv-ss
+                     " | top_bin=" top-bin
+                     " | exe_slots=" exe-slots
+                     " | max_server_loc=" max-loc)
+          (check prof-rt => 0)
+          (check rt-srv => 0)
+          (check exec-digits => 0)
+          (check json-digits => 0)
+          (check top-srv-ss => 0)
+          (check top-bin => 0)
+          (check exe-slots => 1)
+          (check (fx< max-loc 800) => #t))))))

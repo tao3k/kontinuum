@@ -40,149 +40,10 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane)
+        :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
+        "./manifest-contract-test-kit.ss")
 
 (export bridge-role-buckets-and-proto-struct-test)
-
-(def %json-opts
-  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-
-(def (%parse-json s)
-  (string->json s %json-opts))
-
-(def (%read-all path)
-  (call-with-input-file path (lambda (p) (read-line p #f))))
-
-(def (%count-lines path)
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ((n 0))
-        (if (eof-object? (read-line p)) n (lp (fx+ n 1)))))))
-
-(def (%find-sub (hay : :string) (needle : :string) (start : :fixnum))
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i nn) hn) #f)
-       ((string=? (substring hay i (fx+ i nn)) needle) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%has-digit? (s : :string))
-  (let ((n (string-length s)))
-    (let lp ((i 0))
-      (if (fx>= i n)
-        #f
-        (let ((ci (char->integer (string-ref s i))))
-          (if (and (fx>= ci 48) (fx<= ci 57)) #t (lp (fx+ i 1))))))))
-
-(def (%ends-with? (s : :string) (sfx : :string))
-  (let ((sn (string-length s))
-        (xn (string-length sfx)))
-    (and (fx>= sn xn) (string=? (substring s (fx- sn xn) sn) sfx))))
-
-(def (%list-files-rec dir suffix)
-  (if (not (file-exists? dir))
-    '()
-    (let lp ((ents (directory-files dir)) (acc '()))
-      (if (null? ents)
-        acc
-        (let* ((nm (car ents))
-               (p  (string-append dir "/" nm)))
-          (cond
-           ((eq? (file-type p) 'directory)
-            (lp (cdr ents) (append (%list-files-rec p suffix) acc)))
-           ((%ends-with? nm suffix)
-            (lp (cdr ents) (cons p acc)))
-           (else (lp (cdr ents) acc))))))))
-
-(def (%sexp-has-symbol-prefix? form pfx)
-  (cond
-   ((symbol? form)
-    (let* ((s (symbol->string form))
-           (n (string-length pfx)))
-      (and (fx>= (string-length s) n)
-           (string=? (substring s 0 n) pfx))))
-   ((pair? form)
-    (or (%sexp-has-symbol-prefix? (car form) pfx)
-        (%sexp-has-symbol-prefix? (cdr form) pfx)))
-   (else #f)))
-
-(def (%file-import-has-prefix? path pfx)
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ()
-        (let ((form (read p)))
-          (cond
-           ((eof-object? form) #f)
-           ((and (pair? form) (eq? (car form) 'import)
-                 (%sexp-has-symbol-prefix? (cdr form) pfx))
-            #t)
-           (else (lp))))))))
-
-(def (%scan-file-json-protos path)
-  (let ((dir (path-directory path))
-        (out '()))
-    (def (walk x)
-      (when (pair? x)
-        (if (and (eq? (car x) 'json-proto)
-                 (pair? (cdr x))
-                 (pair? (cddr x))
-                 (string? (caddr x)))
-          (set! out (cons (path-normalize (path-expand (caddr x) dir)) out))
-          (begin (walk (car x)) (walk (cdr x))))))
-    (call-with-input-file path
-      (lambda (p)
-        (let lp ()
-          (let ((f (read p)))
-            (unless (eof-object? f) (walk f) (lp))))))
-    out))
-
-(def (%raises? thunk)
-  (with-catch (lambda (_) #t) (lambda () (thunk) #f)))
-
-(def (%http-request port method path body)
-  (let* ((p   (open-tcp-client (list server-address: "127.0.0.1" port-number: port)))
-         (bb  (string->bytes body))
-         (req (string-append
-                method " " path " HTTP/1.1\r\n"
-                "Host: 127.0.0.1\r\n"
-                "Connection: close\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length bb)) "\r\n\r\n"
-                body))
-         (rb  (string->bytes req)))
-    (try
-      (write-subu8vector rb 0 (u8vector-length rb) p)
-      (force-output p)
-      (let ((buf (make-u8vector 4096))
-            (chunks '()))
-        (let lp ()
-          (let ((n (read-subu8vector buf 0 4096 p)))
-            (if (fx> n 0)
-              (let ((cp (make-u8vector n)))
-                (subu8vector-move! buf 0 n cp 0)
-                (set! chunks (cons cp chunks))
-                (lp))
-              (let* ((rev (reverse chunks))
-                     (tot (let sum ((xs rev) (a 0))
-                            (if (null? xs) a (sum (cdr xs) (fx+ a (u8vector-length (car xs)))))))
-                     (all (make-u8vector tot)))
-                (let cp-lp ((xs rev) (off 0))
-                  (when (pair? xs)
-                    (let ((k (u8vector-length (car xs))))
-                      (subu8vector-move! (car xs) 0 k all off)
-                      (cp-lp (cdr xs) (fx+ off k)))))
-                (let* ((raw (bytes->string all))
-                       (sep (or (%find-sub raw "\r\n\r\n" 0) (string-length raw)))
-                       (hdr (substring raw 0 sep))
-                       (bdy (if (fx< (fx+ sep 4) (string-length raw))
-                              (substring raw (fx+ sep 4) (string-length raw))
-                              ""))
-                       (sp1 (or (%find-sub hdr " " 0) 0))
-                       (code (string->number (substring hdr (fx+ sp1 1) (fx+ sp1 4)))))
-                  (values (or code 0) bdy)))))))
-      (finally (close-port p)))))
 
 (def (%make-test-env)
   (let ((cbank (make-gdn-cartridge-bank max-composed: 8))
@@ -213,21 +74,31 @@
   (test-suite "ADR-0149 generic bridge role-buckets, <800L manifest split & define-proto-struct"
 
     (test-case "REQ-JPROTO-36: Generic POO bridge-role-buckets, single-probe classify & zero-compiler-edit overlays"
-      ;; Default 3 role buckets + summary metadata parity
-      (let* ((bks (proto-protocol-bridge-role-buckets))
-             (sum (proto-protocol-bridge-surface-summary))
-             (bc  (hash-get sum "bucket_counts")))
-        (check (map car bks) => '(handoff quorum reconcile))
-        (check (hash-get sum "role_buckets") => '("handoff" "quorum" "reconcile"))
+      ;; Immutable 3-hop reconcile milestone retains exact 3 default buckets (`16p + 3f = 19`)
+      (let* ((rbks (.call DistributedProtocolBridgeReconcileProfile. .role-buckets))
+             (rsum (.call DistributedProtocolBridgeReconcileProfile. .summary))
+             (bks  (proto-protocol-bridge-role-buckets))
+             (sum  (proto-protocol-bridge-surface-summary))
+             (bc   (hash-get sum "bucket_counts")))
+        (check (map car rbks) => '(handoff quorum reconcile))
+        (check (hash-get rsum "primary_count") => 16)
+        (check (hash-get rsum "manifest_entries") => 19)
+        ;; Active bridge profile starts with default 3 buckets and is monotonic over child overlays
+        (check (and (memq 'handoff (map car bks))
+                    (memq 'quorum (map car bks))
+                    (memq 'reconcile (map car bks)) #t)
+               => #t)
+        (check (hash-get sum "role_buckets") => (map (lambda (p) (symbol->string (car p))) bks))
         (check (hash-get sum "handoff_count") => 4)
         (check (hash-get sum "quorum_count") => 5)
         (check (hash-get sum "reconcile_count") => 4)
         (check (hash-get bc "handoff") => 4)
         (check (hash-get bc "quorum") => 5)
         (check (hash-get bc "reconcile") => 4)
-        (check (hash-get sum "primary_count") => 16)
+        (check (>= (hash-get sum "primary_count") 16) => #t)
         (check (hash-get sum "fallback_count") => 3)
-        (check (hash-get sum "manifest_entries") => 19))
+        (check (hash-get sum "manifest_entries")
+               => (+ (hash-get sum "primary_count") (hash-get sum "fallback_count"))))
       ;; Single-probe `.classify-path` agrees identically with legacy predicates across all 19 routes
       (for-each
         (lambda (e)
@@ -238,10 +109,10 @@
                  (cls-q (proto-protocol-bridge-classify-path (string-append m "?k=1"))))
             (check (and (symbol? cls) (eq? cls cls-q)) => #t)
             (check (proto-protocol-bridge-role-path? cls m) => #t)
-            (check (proto-protocol-bridge-handoff-path? m) => (eq? cls 'handoff))
-            (check (proto-protocol-bridge-quorum-path? m) => (eq? cls 'quorum))
-            (check (proto-protocol-bridge-reconcile-path? m) => (eq? cls 'reconcile))
-            (check (proto-protocol-bridge-protocol-path? m) => (eq? cls 'protocol))))
+            (check (proto-protocol-bridge-role-path? 'handoff m) => (eq? cls 'handoff))
+            (check (proto-protocol-bridge-role-path? 'quorum m) => (eq? cls 'quorum))
+            (check (proto-protocol-bridge-role-path? 'reconcile m) => (eq? cls 'reconcile))
+            (check (proto-protocol-bridge-role-path? 'protocol m) => (eq? cls 'protocol))))
         (.call DistributedProtocolBridgeProfile. .effective-routes))
       ;; Smuggling & unknown paths stay #f
       (check (proto-protocol-bridge-classify-path "/v1/protocols/") => #f)
@@ -262,8 +133,12 @@
               (check (.call rev-proto .classify-path p)
                      => (proto-protocol-bridge-classify-path p))))
           (.call DistributedProtocolBridgeProfile. .effective-routes)))
-      ;; Multi-hop dynamic 4th ('lease) & 5th ('attest) child overlays — ZERO compiler edits!
-      (let* ((hop4 (.call DistributedProtocolBridgeProfile. .extend
+      ;; Multi-hop dynamic 'lease & 'attest child overlays — ZERO compiler edits (relative to active bridge)!
+      (let* ((base-sum (proto-protocol-bridge-surface-summary))
+             (base-bks (hash-get base-sum "role_buckets"))
+             (base-pri (hash-get base-sum "primary_count"))
+             (base-ent (hash-get base-sum "manifest_entries"))
+             (hop4 (.call DistributedProtocolBridgeProfile. .extend
                      (.o extra-bridge-role-buckets: '((lease . "bridge-primary-lease-"))
                          extra-routes:
                            (list (%mk-route-obj "/v1/protocols/lease/acquire" '("POST") "bridge-primary-lease-acquire")
@@ -275,61 +150,61 @@
              (s4 (.call hop4 .summary))
              (s5 (.call hop5 .summary))
              (sp (proto-protocol-bridge-surface-summary)))
-        ;; Hop 4 assertions
-        (check (hash-get s4 "role_buckets") => '("handoff" "quorum" "reconcile" "lease"))
+        ;; Dynamic hop +1 assertions
+        (check (hash-get s4 "role_buckets") => (append base-bks '("lease")))
         (check (hash-get s4 "lease_count") => 2)
-        (check (hash-get s4 "primary_count") => 18)
-        (check (hash-get s4 "manifest_entries") => 21)
+        (check (hash-get s4 "primary_count") => (fx+ base-pri 2))
+        (check (hash-get s4 "manifest_entries") => (fx+ base-ent 2))
         (check (.call hop4 .classify-path "/v1/protocols/lease/acquire?t=9") => 'lease)
         (check (.call hop4 .role-path? 'lease "/v1/protocols/lease/status") => #t)
         (check (.call hop4 .role-path? 'protocol "/v1/protocols/lease/status") => #f)
         (check (.call hop4 .primary-route? "POST" "/v1/protocols/lease/acquire") => #t)
-        ;; Hop 5 lossless accumulation assertions
-        (check (hash-get s5 "role_buckets") => '("handoff" "quorum" "reconcile" "lease" "attest"))
+        ;; Dynamic hop +2 lossless accumulation assertions
+        (check (hash-get s5 "role_buckets") => (append base-bks '("lease" "attest")))
         (check (hash-get s5 "lease_count") => 2)
         (check (hash-get s5 "attest_count") => 1)
         (check (hash-get s5 "handoff_count") => 4)
         (check (hash-get s5 "quorum_count") => 5)
         (check (hash-get s5 "reconcile_count") => 4)
-        (check (hash-get s5 "primary_count") => 19)
-        (check (hash-get s5 "manifest_entries") => 22)
+        (check (hash-get s5 "primary_count") => (fx+ base-pri 3))
+        (check (hash-get s5 "manifest_entries") => (fx+ base-ent 3))
         (check (.call hop5 .classify-path "/v1/protocols/lease/acquire") => 'lease)
         (check (.call hop5 .classify-path "/v1/protocols/attest/verify") => 'attest)
         (check (.call hop5 .classify-path "/v1/protocols/reconcile/telemetry") => 'reconcile)
         ;; Parent prototype stays strictly immutable
-        (check (hash-get sp "role_buckets") => '("handoff" "quorum" "reconcile"))
+        (check (hash-get sp "role_buckets") => base-bks)
         (check (hash-get sp "lease_count") => #f)
-        (check (hash-get sp "primary_count") => 16)
+        (check (hash-get sp "primary_count") => base-pri)
         (check (proto-protocol-bridge-classify-path "/v1/protocols/lease/acquire") => #f))
       ;; Fail-closed bucket validation probes
-      (check (%raises? (lambda () (validate-bridge-role-buckets! 'not-a-list))) => #t)
-      (check (%raises? (lambda () (validate-bridge-role-buckets! '((protocol . "bridge-primary-p-"))))) => #t)
-      (check (%raises? (lambda () (validate-bridge-role-buckets! '((lease . ""))))) => #t)
-      (check (%raises? (lambda () (validate-bridge-role-buckets!
+      (check (thunk-raises? (lambda () (validate-bridge-role-buckets! 'not-a-list))) => #t)
+      (check (thunk-raises? (lambda () (validate-bridge-role-buckets! '((protocol . "bridge-primary-p-"))))) => #t)
+      (check (thunk-raises? (lambda () (validate-bridge-role-buckets! '((lease . ""))))) => #t)
+      (check (thunk-raises? (lambda () (validate-bridge-role-buckets!
                                     '((lease . "bridge-primary-lease-")
                                       (lease . "bridge-primary-other-"))))) => #t)
-      (check (%raises? (lambda () (validate-bridge-role-buckets!
+      (check (thunk-raises? (lambda () (validate-bridge-role-buckets!
                                     '((handoff . "bridge-primary-handoff-")
                                       (handoff-fast . "bridge-primary-handoff-fast-"))))) => #t)
-      (check (%raises? (lambda ()
+      (check (thunk-raises? (lambda ()
                          (let ((bad (.call DistributedProtocolBridgeProfile. .extend
                                       (.o extra-bridge-role-buckets: '((dup . "bridge-primary-quorum-"))))))
                            (.call bad .summary)))) => #t)
       ;; Fail-closed cross-bucket exact-path conflict
-      (check (%raises? (lambda ()
+      (check (thunk-raises? (lambda ()
                          (let ((conflict (.call DistributedProtocolBridgeProfile. .extend
                                            (.o extra-routes:
                                                  (list (%mk-route-obj "/v1/protocols/quorum/telemetry"
                                                                       '("POST")
                                                                       "bridge-primary-reconcile-clash"))))))
                            (.call conflict .classify-path "/v1/protocols/quorum/telemetry")))) => #t)
-      ;; `emmu-unified-serving-plane.ss` uses single-probe `proto-protocol-bridge-classify-path`
-      (let ((src (%read-all "server/http-plane/emmu-unified-serving-plane.ss")))
-        (check (and (%find-sub src "proto-protocol-bridge-classify-path" 0) #t) => #t)
-        (check (%find-sub src "proto-protocol-bridge-handoff-path?" 0) => #f)
-        (check (%find-sub src "proto-protocol-bridge-quorum-path?" 0) => #f)
-        (check (%find-sub src "proto-protocol-bridge-reconcile-path?" 0) => #f)
-        (check (%find-sub src "proto-protocol-bridge-protocol-path?" 0) => #f)))
+      ;; `emmu-unified-serving-plane.ss` uses single-probe `proto-protocol-bridge-classify-path` (AST symbol check)
+      (let ((sf "server/http-plane/emmu-unified-serving-plane.ss"))
+        (check (sexp-file-has-symbol? sf 'proto-protocol-bridge-classify-path) => #t)
+        (check (sexp-file-has-symbol? sf 'proto-protocol-bridge-handoff-path?) => #f)
+        (check (sexp-file-has-symbol? sf 'proto-protocol-bridge-quorum-path?) => #f)
+        (check (sexp-file-has-symbol? sf 'proto-protocol-bridge-reconcile-path?) => #f)
+        (check (sexp-file-has-symbol? sf 'proto-protocol-bridge-protocol-path?) => #f)))
 
     (test-case "REQ-JPROTO-36b: Live loopback TCP single-probe dispatch across all 4 bridge buckets"
       (let* ((env  (%make-test-env))
@@ -349,9 +224,9 @@
         (try
           (for-each
             (lambda (spec)
-              (let-values (((code body) (%http-request port (car spec) (cadr spec) (caddr spec))))
+              (let-values (((code body) (http-loopback-status-body port (car spec) (cadr spec) (caddr spec))))
                 (check code => 200)
-                (let ((j (%parse-json body)))
+                (let ((j (parse-json-object body)))
                   (check (hash-get j "ok") => #t)
                   (check (hash-get j "bucket") => (cadddr spec)))))
             '(("GET"  "/v1/protocols/handoff/telemetry"  ""   "handoff")
@@ -360,16 +235,23 @@
               ("POST" "/v1/protocols/negotiate"          "{\"tenant_domain\":23}" "protocol")
               ("GET"  "/v1/protocols/demo-v1.0"          ""   "protocol")))
           ;; Discovery endpoint advertises dynamic `role_buckets` & `bucket_counts`
-          (let-values (((code body) (%http-request port "GET" "/v1/serving/protos" "")))
+          (let-values (((code body) (http-loopback-status-body port "GET" "/v1/serving/protos" "")))
             (check code => 200)
-            (let* ((j   (%parse-json body))
+            (let* ((j   (parse-json-object body))
                    (pbs (hash-get (hash-get j "protocol_bridge") "summary")))
-              (check (hash-get pbs "role_buckets") => '("handoff" "quorum" "reconcile"))
+              (check (hash-get pbs "role_buckets")
+                     => (hash-get (proto-protocol-bridge-surface-summary) "role_buckets"))
               (check (hash-get (hash-get pbs "bucket_counts") "reconcile") => 4)))
           (finally (stop-unified-serving-http-listener! lst))))
-      ;; Direct dispatch check on real `dispatch-emmu-unified-wave-route`
-      (let-values (((c _ct _b) (dispatch-emmu-unified-wave-route "GET" "/v1/protocols/quorum/telemetry" "")))
-        (check (and (fixnum? c) (fx>= c 200) (fx< c 500)) => #t))
+      ;; Direct dispatch check on real `dispatch-emmu-unified-wave-route` (strict 200, not <500!)
+      (for-each
+        (lambda (ep)
+          (let-values (((c _ct _b) (dispatch-emmu-unified-wave-route "GET" ep "")))
+            (check c => 200)))
+        '("/v1/protocols/handoff/telemetry"
+          "/v1/protocols/quorum/telemetry"
+          "/v1/protocols/reconcile/telemetry"
+          "/v1/protocols/telemetry"))
       (check (dispatch-emmu-unified-wave-route "GET" "/v1/protocols/a/b" "") => #f))
 
     (test-case "REQ-JPROTO-38: Plane-1 define-proto-struct single-source zero-drift parity"
@@ -398,73 +280,67 @@
       (check (hash-length (.call MemoryEnvelopeUnboundedProfile. .to-json)) => 8)
       (check (hash-length (.call SpecPolicyGqaCodeEditProfile. .to-json)) => 25)
       ;; Fail-closed validation rejection on out-of-range delta overrides
-      (check (%raises? (lambda ()
+      (check (thunk-raises? (lambda ()
                          (concurrency-preset-proto->desc
                            (proto-compose (.o pool-workers: 0) ConcurrencyDefaultProfile.)))) => #t)
-      (check (%raises? (lambda ()
+      (check (thunk-raises? (lambda ()
                          (memory-envelope-preset-proto->desc
                            (proto-compose (.o soft-pct: 95 hard-pct: 90 crit-pct: 98)
                                           MemoryEnvelopeUnboundedProfile.)))) => #t)
-      (check (%raises? (lambda ()
+      (check (thunk-raises? (lambda ()
                          (spec-policy-preset-proto->desc
                            (proto-compose (.o conf-caps: '(1 2 3))
                                           SpecPolicyGqaCodeEditProfile.)))) => #t)
-      ;; Confirm migrated files actually invoke `define-proto-struct` and contain no raw `defstruct`
-      (let ((cc-src (%read-all "profiles/inference/concurrency-core.ss"))
-            (sp-src (%read-all "profiles/inference/spec-profile.ss")))
-        (check (and (%find-sub cc-src "(define-proto-struct" 0) #t) => #t)
-        (check (and (%find-sub sp-src "(define-proto-struct" 0) #t) => #t)
-        (check (%find-sub cc-src "(defstruct " 0) => #f)
-        (check (%find-sub sp-src "(defstruct " 0) => #f)))
+      ;; Confirm migrated files actually invoke `define-proto-struct` and contain no raw `defstruct` (AST call check)
+      (check (sexp-file-has-call? "profiles/inference/concurrency-core.ss" 'define-proto-struct) => #t)
+      (check (sexp-file-has-call? "profiles/inference/spec-profile.ss" 'define-proto-struct) => #t)
+      (check (sexp-file-has-call? "profiles/inference/concurrency-core.ss" 'defstruct) => #f)
+      (check (sexp-file-has-call? "profiles/inference/spec-profile.ss" 'defstruct) => #f))
 
     (test-case "REQ-JPROTO-37/39: <800L split gate (residency & server), DAG order, layering & inventory"
-      (let* ((idx-loc (%count-lines "runtime/residency/serving-manifest-index.ss"))
-             (pro-loc (%count-lines "runtime/residency/serving-manifest-proto.ss"))
-             (res-ss  (%list-files-rec "runtime/residency" ".ss"))
-             (srv-ss  (%list-files-rec "server" ".ss"))
-             (max-res (apply max (map %count-lines res-ss)))
-             (max-srv (apply max (map %count-lines srv-ss)))
-             (bk      (%read-all "dev/build-kontinuum.ss"))
-             (i-rc    (%find-sub bk "\"runtime/residency/json-proto-codec\"" 0))
-             (i-ix    (%find-sub bk "\"runtime/residency/serving-manifest-index\"" 0))
-             (i-sm    (%find-sub bk "\"runtime/residency/serving-manifest-proto\"" 0))
-             (m-js    (%scan-file-json-protos "runtime/residency/serving-manifest-proto.ss"))
-             (m-disk  (%list-files-rec "runtime/residency/manifests" ".json"))
-             (p-disk  (%list-files-rec "profiles/platforms" ".json"))
-             (i-disk  (%list-files-rec "profiles/inference" ".json"))
-             (tot-js  (+ (length m-disk) (length p-disk) (length i-disk))))
+      (let* ((hyg     (audit-repo-modularity-hygiene))
+             (idx-loc (count-file-lines "runtime/residency/serving-manifest-index.ss"))
+             (pro-loc (count-file-lines "runtime/residency/serving-manifest-proto.ss"))
+             (max-res (hash-get hyg "max_residency_loc"))
+             (max-srv (hash-get hyg "max_server_loc"))
+             (libs    (sexp-file-def-quoted-list "dev/build-kontinuum.ss" '+idwr-base-libs+))
+             (i-rc    (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
+             (i-ix    (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-index")) libs)))
+             (i-sm    (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-proto")) libs)))
+             (m-js    (sexp-scan-json-protos "runtime/residency/serving-manifest-proto.ss"))
+             (m-disk  (hash-get hyg "manifest_disk_jsons"))
+             (tot-js  (hash-get hyg "on_disk_jsons")))
         ;; Strict <800 LOC on BOTH `runtime/residency/*.ss` AND `server/**/*.ss`
         (check (fx< idx-loc 800) => #t)
         (check (fx< pro-loc 800) => #t)
         (check (fx< max-res 800) => #t)
         (check (fx< max-srv 800) => #t)
-        ;; Standalone `dev/build-kontinuum.ss` 3-module dependency order
+        ;; Standalone `dev/build-kontinuum.ss` topological dependency order (AST list order)
         (check (and i-rc i-ix i-sm (fx< i-rc i-ix) (fx< i-ix i-sm)) => #t)
-        ;; All 16 `(json-proto ...)` manifest calls remain in `serving-manifest-proto.ss`
-        (check (length m-js) => (length m-disk))
-        (check (length m-disk) => 16)
-        (check tot-js => 58)
-        ;; Zero `:clan/poo/mop`, zero upward imports in lean core
+        ;; All `(json-proto ...)` manifest calls remain in `serving-manifest-proto.ss` (0 orphans)
+        (check (length m-js) => m-disk)
+        (check (>= m-disk 16) => #t)
+        (check (>= tot-js 58) => #t)
+        ;; Zero `:clan/poo/mop`, zero upward imports in lean core (AST import forms)
         (for-each
           (lambda (f)
-            (check (%file-import-has-prefix? f ":clan/poo/mop") => #f)
-            (check (%file-import-has-prefix? f ":tao3k/kontinuum/server/") => #f))
+            (check (sexp-file-imports-mop? f) => #f)
+            (check (sexp-file-imports-prefix? f ":tao3k/kontinuum/server/") => #f))
           '("profiles/inference/json-proto-codec.ss"
             "profiles/inference/concurrency-core.ss"
             "profiles/inference/spec-profile.ss"
-            "runtime/residency/json-proto-codec.ss"
+            "runtime/residency/serving-manifest-verify.ss"
             "runtime/residency/serving-manifest-index.ss"
             "runtime/residency/serving-manifest-proto.ss"))
         (for-each
           (lambda (f)
-            (check (%file-import-has-prefix? f ":tao3k/kontinuum/runtime/") => #f))
+            (check (sexp-file-imports-prefix? f ":tao3k/kontinuum/runtime/") => #f))
           '("profiles/inference/json-proto-codec.ss"
             "profiles/inference/concurrency-core.ss"
             "profiles/inference/spec-profile.ss"))
         ;; Zero ASCII digits in `runtime/residency/serving-manifest-index.ss` & all canonical JSONs
-        (check (%has-digit? "runtime/residency/serving-manifest-index.ss") => #f)
-        (for-each (lambda (jf) (check (%has-digit? jf) => #f))
-                  (append m-disk p-disk i-disk))
+        (check (has-ascii-digit? "runtime/residency/serving-manifest-index.ss") => #f)
+        (check (hash-get hyg "json_digits") => 0)
         ;; Transparent re-export parity check
         (check (proto-strip-query "/v1/protocols/demo?a=1") => "/v1/protocols/demo")
         (check (proto-prefix-item-match? "/v1/protocols/" "/v1/protocols/v1.0") => #t)

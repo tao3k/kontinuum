@@ -26,8 +26,7 @@
 (import :std/test
         :std/encoding/json
         (only-in :clan/poo/object .def .o .ref .slot? object?)
-        (prefix-in :tao3k/kontinuum/profiles/inference/json-proto-codec p1.)
-        :tao3k/kontinuum/runtime/residency/json-proto-codec
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/runtime/temporal-causality/store
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/func
@@ -42,61 +41,10 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener)
+        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        "./manifest-contract-test-kit.ss")
 
 (export agentic-lab-rev-and-typed-json-proto-test)
-
-(def (%trim-ws (s : :string))
-  (let* ((n (string-length s))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
-
-(def (%run-shell-trimmed (cmd : :string))
-  (let* ((p (open-process
-              (list path: "/bin/sh"
-                    arguments: (list "-c" (string-append "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; " cmd))
-                    stdout-redirection: #t
-                    stderr-redirection: #f)))
-         (out (read-line p #f)))
-    (process-status p)
-    (close-port p)
-    (%trim-ws (if (string? out) out ""))))
-
-(def (%find-sub (hay : :string) (ndl : :string) (start : :fixnum))
-  (let ((hn (string-length hay))
-        (nn (string-length ndl)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i nn) hn) #f)
-       ((string=? (substring hay i (fx+ i nn)) ndl) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%scan-file-json-protos (file-path : :string))
-  (let* ((txt (call-with-input-file file-path (lambda (p) (read-line p #f))))
-         (dir (path-directory file-path))
-         (n   (string-length txt)))
-    (let lp ((i 0) (acc '()))
-      (let ((hit (%find-sub txt "(json-proto " i)))
-        (if (not hit)
-          (reverse acc)
-          (let ((q1 (%find-sub txt "\"" hit)))
-            (if (not q1)
-              (reverse acc)
-              (let ((q2 (%find-sub txt "\"" (fx+ q1 1))))
-                (if (not q2)
-                  (reverse acc)
-                  (let ((rel (substring txt (fx+ q1 1) q2)))
-                    (if (and (fx> (string-length rel) 5)
-                             (string=? (substring rel (fx- (string-length rel) 5) (string-length rel)) ".json"))
-                      (lp (fx+ q2 1) (cons (path-expand rel dir) acc))
-                      (lp (fx+ q2 1) acc))))))))))))
-
-(def (%raises? thunk)
-  (try (begin (thunk) #f)
-       (catch (_e) #t)))
 
 (def (%make-test-env)
   (let ((cbank (make-gdn-cartridge-bank max-composed: 8))
@@ -110,65 +58,37 @@
                       42 "policy-adr0142" "gemma-base" "qwen-target" cbank coord tbl)))
         env))))
 
-(def (%read-all-text port)
-  (let ((buf (make-u8vector 4096))
-        (chunks '()))
-    (let lp ()
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (fx> n 0)
-          (let ((slice (make-u8vector n)))
-            (subu8vector-move! buf 0 n slice 0)
-            (set! chunks (cons (bytes->string slice) chunks))
-            (lp))
-          (apply string-append (reverse chunks)))))))
-
-(def (%tcp-roundtrip (port : :fixnum) (method : :string) (target : :string) (body : :string := ""))
-  (let* ((body-bytes (string->bytes body))
-         (req (string-append
-                method " " target " HTTP/1.1\r\n"
-                "Host: 127.0.0.1:" (number->string port) "\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n"
-                "Connection: close\r\n\r\n"))
-         (rbytes (string->bytes req))
-         (conn (open-tcp-client (list server-address: "127.0.0.1"
-                                      port-number: port))))
-    (try
-      (write-subu8vector rbytes 0 (u8vector-length rbytes) conn)
-      (when (fx> (u8vector-length body-bytes) 0)
-        (write-subu8vector body-bytes 0 (u8vector-length body-bytes) conn))
-      (force-output conn)
-      (let* ((txt  (%read-all-text conn))
-             (sep  (%find-sub txt "\r\n\r\n" 0))
-             (hdr  (if sep (substring txt 0 sep) txt))
-             (resp (if sep (substring txt (fx+ sep 4) (string-length txt)) ""))
-             (sp1  (%find-sub hdr " " 0))
-             (sp2  (and sp1 (%find-sub hdr " " (fx+ sp1 1))))
-             (code (if (and sp1 sp2)
-                     (or (string->number (substring hdr (fx+ sp1 1) sp2)) 0)
-                     0)))
-        (values code hdr resp))
-      (finally
-        (with-catch (lambda (_) #f) (lambda () (close-port conn)))))))
-
 (def agentic-lab-rev-and-typed-json-proto-test
   (test-suite "ADR-0142 Unified Agentic Lab REV, Typed :clan/poo/type Codec & Bridge Manifests"
 
     (test-case "REQ-JPROTO-16: agentic-ai-lab@0ce15a63 pin, RFC 169 func.ss & zero ghost funs.ssi"
-      (let ((pkg (call-with-input-file "gerbil.pkg" (lambda (p) (read-line p #f))))
-            (st  (call-with-input-file "runtime/temporal-causality/store.ss" (lambda (p) (read-line p #f))))
-            (bj  (call-with-input-file "dev/just/build.just" (lambda (p) (read-line p #f)))))
-        (check (and (%find-sub pkg "github.com/tao3k/agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3" 0) #t) => #t)
-        (check (and (%find-sub st "modules/temporal-causality/time/func" 0) #t) => #t)
-        (check (and (%find-sub st "modules/temporal-causality/truth-maintenance/func" 0) #t) => #t)
-        (check (%find-sub st "modules/temporal-causality/time/funs" 0) => #f)
-        (check (%find-sub st "modules/temporal-causality/truth-maintenance/funs" 0) => #f)
-        (check (and (%find-sub bj "modules/ai-agentic-context/prototypes" 0) #t) => #t))
+      (let ((bj (read-file-text "dev/just/build.just")))
+        (check (sexp-file-contains-pkg-dep?
+                 "gerbil.pkg"
+                 "github.com/tao3k/agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3")
+               => #t)
+        (check (sexp-file-imports-symbol?
+                 "runtime/temporal-causality/store.ss"
+                 ':tao3k/agentic-ai-lab/modules/temporal-causality/time/func)
+               => #t)
+        (check (sexp-file-imports-symbol?
+                 "runtime/temporal-causality/store.ss"
+                 ':tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func)
+               => #t)
+        (check (sexp-file-imports-symbol?
+                 "runtime/temporal-causality/store.ss"
+                 ':tao3k/agentic-ai-lab/modules/temporal-causality/time/funs)
+               => #f)
+        (check (sexp-file-imports-symbol?
+                 "runtime/temporal-causality/store.ss"
+                 ':tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/funs)
+               => #f)
+        (check (str-contains? bj "modules/ai-agentic-context/prototypes") => #t))
       ;; Zero legacy ghost `funs.ssi` under `.gerbil/smp-home/lib/tao3k/agentic-ai-lab/modules/temporal-causality/*/`
-      (let ((ghosts (string->number
-                      (%run-shell-trimmed
-                        "{ ls -1 .gerbil/smp-home/lib/tao3k/agentic-ai-lab/modules/temporal-causality/*/funs.ssi 2>/dev/null || true; } | wc -l"))))
-        (check ghosts => 0))
+      (let ((ghosts (list-files-recursive
+                      ".gerbil/smp-home/lib/tao3k/agentic-ai-lab/modules/temporal-causality"
+                      "funs.ssi")))
+        (check (length ghosts) => 0))
       ;; Live calls into compiled `agentic-ai-lab@0ce15a63` RFC 169 modules
       (let* ((t1 (agentic-ai-lab-temporal-instant "inst-a" "utc" 10 "prov-1" 'observed))
              (t2 (agentic-ai-lab-temporal-instant "inst-b" "utc" 25 "prov-1" 'observed))
@@ -180,19 +100,12 @@
         (check (agentic-ai-lab-ai-agentic-context-trust-rank 'system-policy) => 4)))
 
     (test-case "REQ-JPROTO-17: Plane-1 :clan/poo/type unification (zero :clan/poo/mop) & dual Record decode"
-      ;; Verify zero `:clan/poo/mop` import and zero repo imports in canonical Plane-1 codec
-      (let* ((src     (call-with-input-file "profiles/inference/json-proto-codec.ss" (lambda (p) (read-line p #f))))
-             (imp-pos (%find-sub src "(import" 0)))
-        (check (and imp-pos (fx> imp-pos 0)) => #t)
-        (check (%find-sub src ":clan/poo/mop" imp-pos) => #f)
-        (check (%find-sub src ":tao3k/kontinuum/" imp-pos) => #f))
-      ;; Identity between Plane-1 and Plane-2 transparent re-exports
-      (check (eq? p1.Record Record) => #t)
-      (check (eq? p1.String String) => #t)
-      (check (eq? p1.Integer Integer) => #t)
-      (check (eq? p1.Real Real) => #t)
-      (check (eq? p1.ProtoReal ProtoReal) => #t)
-      (check (eq? p1.ProtoRecord ProtoRecord) => #t)
+      ;; Verify zero `:clan/poo/mop` import and zero repo imports via S-exp AST reader
+      (check (sexp-file-imports-mop? "profiles/inference/json-proto-codec.ss") => #f)
+      (check (sexp-file-imports-prefix? "profiles/inference/json-proto-codec.ss" ":tao3k/kontinuum/") => #f)
+      ;; Single canonical Plane-1 codec (legacy Plane-2 forwarding shim deleted)
+      (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
+      (check (and Record String Integer Real ProtoReal ProtoRecord #t) => #t)
       ;; Real `:clan/poo/type` algebraic Record contract with nested Record, OrFalse, Union/Exactly, List
       (let* ((InnerRec (Record weight: [Real default: 1.0] tag: [String default: "base"]))
              (OuterRec (Record name: [String default: "unnamed"]
@@ -219,9 +132,9 @@
         (check (hash-get round "name") => "child")
         (check (hash-get (hash-get round "inner") "tag") => "inherited")
         ;; Fail-closed checks on real `:clan/poo/type` Record
-        (check (%raises? (lambda () (json-proto-text OuterRec "{\"mode\":\"bogus\"}"))) => #t)
-        (check (%raises? (lambda () (json-proto-text OuterRec "{\"unknown\":1}"))) => #t)
-        (check (%raises? (lambda () (json-proto-text OuterRec "[1,2,3]"))) => #t))
+        (check (thunk-raises? (lambda () (json-proto-text OuterRec "{\"mode\":\"bogus\"}"))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text OuterRec "{\"unknown\":1}"))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text OuterRec "[1,2,3]"))) => #t))
       ;; Fail-closed checks on Plane-1 `Proto*` wrappers (incl. strict `finite?` guard on `ProtoReal`!)
       (let* ((StrictRec (ProtoRecord
                           (list (list 'label ProtoNonEmptyString "ok")
@@ -238,14 +151,14 @@
         (check (.ref d-ok 'sym) => 'q)
         (check (.ref d-ok 'es) => "beta")
         (check (.ref d-ok 'ey) => 'strict)
-        (check (%raises? (lambda () (json-proto-datum StrictRec d-inf))) => #t)
-        (check (%raises? (lambda () (json-proto-datum StrictRec d-ninf))) => #t)
-        (check (%raises? (lambda () (json-proto-datum StrictRec d-nan))) => #t)
-        (check (%raises? (lambda () (json-proto-datum StrictRec d-flt-int))) => #t)
-        (check (%raises? (lambda () (json-proto-text StrictRec "{\"label\":\"\"}"))) => #t)
-        (check (%raises? (lambda () (json-proto-text StrictRec "{\"sym\":\"\"}"))) => #t)
-        (check (%raises? (lambda () (json-proto-text StrictRec "{\"es\":\"gamma\"}"))) => #t)
-        (check (%raises? (lambda () (json-proto-text StrictRec "{\"ey\":\"other\"}"))) => #t)))
+        (check (thunk-raises? (lambda () (json-proto-datum StrictRec d-inf))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-datum StrictRec d-ninf))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-datum StrictRec d-nan))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-datum StrictRec d-flt-int))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text StrictRec "{\"label\":\"\"}"))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text StrictRec "{\"sym\":\"\"}"))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text StrictRec "{\"es\":\"gamma\"}"))) => #t)
+        (check (thunk-raises? (lambda () (json-proto-text StrictRec "{\"ey\":\"other\"}"))) => #t)))
 
     (test-case "REQ-JPROTO-18: Table-driven ADR-0139 distributed protocol bridge & anti-smuggling"
       (let ((sum (proto-protocol-bridge-surface-summary)))
@@ -262,12 +175,10 @@
                => (+ (hash-get sum "primary_count") (hash-get sum "fallback_count")))
         (check (>= (hash-get sum "order_constraint_count") 6) => #t)
         (check (hash-get sum "order_constraints_ok") => #t))
-      ;; Zero hardcoded `/v1/protocols/negotiate` literals left in microkernel-serving or listener
-      (let ((ms (call-with-input-file "server/delta-strata/microkernel-serving.ss" (lambda (p) (read-line p #f))))
-            (ul (call-with-input-file "server/delta-strata/unified-http-listener.ss" (lambda (p) (read-line p #f)))))
-        (check (%find-sub ms "\"/v1/protocols/negotiate\"" 0) => #f)
-        (check (%find-sub ul "\"/v1/protocols/negotiate\"" 0) => #f)
-        (check (%find-sub ul "\"/v1/protocols/load\"" 0) => #f))
+      ;; Zero hardcoded `/v1/protocols/negotiate` AST string literals in microkernel-serving or listener
+      (check (sexp-file-has-string-literal? "server/delta-strata/microkernel-serving.ss" "/v1/protocols/negotiate") => #f)
+      (check (sexp-file-has-string-literal? "server/delta-strata/unified-http-listener.ss" "/v1/protocols/negotiate") => #f)
+      (check (sexp-file-has-string-literal? "server/delta-strata/unified-http-listener.ss" "/v1/protocols/load") => #f)
       ;; Primary vs fallback precedence + single-segment prefix-item enforcement
       (check (proto-protocol-bridge-primary-route? "GET" "/v1/protocols/telemetry") => #t)
       (check (proto-protocol-bridge-primary-route? "POST" "/v1/protocols/load") => #t)
@@ -362,7 +273,7 @@
              (lst  (start-unified-serving-http-listener! gw port: 0))
              (port (unified-serving-http-listener-port lst)))
         (try
-          (let-values (((code _h body) (%tcp-roundtrip port "GET" "/v1/serving/protos")))
+          (let-values (((code _h body) (http-loopback-roundtrip port "GET" "/v1/serving/protos")))
             (check code => 200)
             (let ((j (tl-parse-json body)))
               (check (hash-get j "ok") => #t)
@@ -373,65 +284,49 @@
                      => (hash-get (proto-protocol-bridge-surface-summary) "total_live_routes"))
               (check (hash-get (hash-get (hash-get j "cluster_state_handoff") "summary") "total_live_routes") => 6)
               (check (hash-get (hash-get j "verification") "namespaces_isolated") => #t)))
-          (let-values (((code _h _b) (%tcp-roundtrip port "POST" "/v1/protocols/negotiate" "{\"tenant_domain\":7}")))
+          (let-values (((code _h _b) (http-loopback-roundtrip port "POST" "/v1/protocols/negotiate" "{\"tenant_domain\":7}")))
             (check code => 200))
-          (let-values (((code _h _b) (%tcp-roundtrip port "POST" "/v1/protocols/load" "{}")))
+          (let-values (((code _h _b) (http-loopback-roundtrip port "POST" "/v1/protocols/load" "{}")))
             (check code => 403))
-          (let-values (((code _h _b) (%tcp-roundtrip port "GET" "/v1/protocols/a/b")))
+          (let-values (((code _h _b) (http-loopback-roundtrip port "GET" "/v1/protocols/a/b")))
             (check code => 404))
           (finally
             (stop-unified-serving-http-listener! lst)))))
 
     (test-case "REQ-JPROTO-20: 42 canonical zero-digit JSON prototypes (0 orphans) & modularity gates"
-      (let* ((m-js  (%scan-file-json-protos "runtime/residency/serving-manifest-proto.ss"))
-             (c-js  (%scan-file-json-protos "profiles/platforms/cuda-nvidia.ss"))
-             (a-js  (%scan-file-json-protos "profiles/platforms/macos-apple-silicon.ss"))
-             (o-js  (%scan-file-json-protos "profiles/inference/openjev-compact.ss"))
-             (d-js  (%scan-file-json-protos "profiles/inference/deepseek-mla.ss"))
-             (l-js  (%scan-file-json-protos "profiles/inference/llama-moe.ss"))
-             (q-js  (%scan-file-json-protos "profiles/inference/qwen-moe.ss"))
-             (g-js  (%scan-file-json-protos "profiles/inference/gemma-family.ss"))
-             (h-js  (%scan-file-json-protos "profiles/inference/headroom-overclock.ss"))
-             (cc-js (%scan-file-json-protos "profiles/inference/concurrency-core.ss"))
-             (sp-js (%scan-file-json-protos "profiles/inference/spec-profile.ss"))
-             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js sp-js))
-             (on-disk (string->number
-                        (%run-shell-trimmed "fd -e json . runtime/residency/manifests profiles | wc -l")))
-             (prof-rt (string->number
-                        (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/(runtime|server)' profiles/ || true; } | wc -l")))
-             (rt-srv  (string->number
-                        (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/server' runtime/ || true; } | wc -l")))
-             (exec-digits (string->number
-                            (%run-shell-trimmed
-                              "{ fd -e ss . compiler kernel models profiles reasoning runtime scenarios server; fd -e ss -d 1 . csrc; } | { grep -E '[0-9]' || true; } | wc -l")))
-             (json-digits (string->number
-                            (%run-shell-trimmed
-                              "fd -e json . runtime/residency/manifests profiles | { grep -E '[0-9]' || true; } | wc -l")))
-             (top-srv-ss (string->number (%run-shell-trimmed "fd -d 1 -e ss . server | wc -l")))
-             (top-bin    (if (file-exists? "bin") 1 0))
-             (exe-slots  (string->number (%run-shell-trimmed "{ rg -n '\\(exe:' server/*/build.ss || true; } | wc -l")))
-             (max-loc    (string->number
-                           (%run-shell-trimmed
-                             "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (check (>= (length m-js) 12) => #t)
-        (check (length m-js) => (string->number (%run-shell-trimmed "fd -e json . runtime/residency/manifests | wc -l")))
-        (check (length h-js) => 4)
-        (check (length cc-js) => 4)
-        (check (length sp-js) => 4)
-        (check (<= (length all) on-disk) => #t)
-        (displayln "ADR-0142-MODULARITY-GATE | canonical_jsons=" (length all) " | prof_imp_rt=" prof-rt
-                   " | rt_srv=" rt-srv
-                   " | exec_digits=" exec-digits
-                   " | json_digits=" json-digits
-                   " | top_srv_ss=" top-srv-ss
-                   " | top_bin=" top-bin
-                   " | exe_slots=" exe-slots
-                   " | max_server_loc=" max-loc)
-        (check prof-rt => 0)
-        (check rt-srv => 0)
-        (check exec-digits => 0)
-        (check json-digits => 0)
-        (check top-srv-ss => 0)
-        (check top-bin => 0)
-        (check exe-slots => 1)
-        (check (< max-loc 800) => #t)))))
+      (let-values (((m-js _p-js _i-js all) (sexp-scan-canonical-json-protos)))
+        (let* ((hyg         (audit-repo-modularity-hygiene))
+               (h-js        (sexp-scan-json-protos "profiles/inference/headroom-overclock.ss"))
+               (cc-js       (sexp-scan-json-protos "profiles/inference/concurrency-core.ss"))
+               (sp-js       (sexp-scan-json-protos "profiles/inference/spec-profile.ss"))
+               (on-disk     (hash-get hyg "on_disk_jsons"))
+               (prof-rt     (hash-get hyg "prof_imp_rt"))
+               (rt-srv      (hash-get hyg "rt_srv"))
+               (exec-digits (hash-get hyg "exec_digits"))
+               (json-digits (hash-get hyg "json_digits"))
+               (top-srv-ss  (hash-get hyg "top_srv_ss"))
+               (top-bin     (hash-get hyg "top_bin"))
+               (exe-slots   (hash-get hyg "exe_slots"))
+               (max-loc     (hash-get hyg "max_server_loc")))
+          (check (>= (length m-js) 12) => #t)
+          (check (length m-js) => (hash-get hyg "manifest_disk_jsons"))
+          (check (length h-js) => 4)
+          (check (length cc-js) => 4)
+          (check (length sp-js) => 4)
+          (check (length all) => on-disk)
+          (displayln "ADR-0142-MODULARITY-GATE | canonical_jsons=" (length all) " | prof_imp_rt=" prof-rt
+                     " | rt_srv=" rt-srv
+                     " | exec_digits=" exec-digits
+                     " | json_digits=" json-digits
+                     " | top_srv_ss=" top-srv-ss
+                     " | top_bin=" top-bin
+                     " | exe_slots=" exe-slots
+                     " | max_server_loc=" max-loc)
+          (check prof-rt => 0)
+          (check rt-srv => 0)
+          (check exec-digits => 0)
+          (check json-digits => 0)
+          (check top-srv-ss => 0)
+          (check top-bin => 0)
+          (check exe-slots => 1)
+          (check (< max-loc 800) => #t))))))

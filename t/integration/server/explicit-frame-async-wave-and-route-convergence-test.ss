@@ -25,7 +25,8 @@
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
         :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/http-plane/kontinuum)
+        :tao3k/kontinuum/server/http-plane/kontinuum
+        "./manifest-contract-test-kit.ss")
 
 (export explicit-frame-async-wave-and-route-convergence-test)
 
@@ -36,66 +37,6 @@
 
 (def (%now-ms)
   (* 1000.0 (time->seconds (current-time))))
-
-(def (%read-u8-all port)
-  (let ((buf (make-u8vector 4096 0)))
-    (let lp ((chunks '()) (total 0))
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (or (not (fixnum? n)) (fx<= n 0))
-          (let ((out (make-u8vector total 0)))
-            (let clp ((cs (reverse chunks)) (off 0))
-              (if (null? cs)
-                out
-                (let* ((c (car cs)) (k (u8vector-length c)))
-                  (subu8vector-move! c 0 k out off)
-                  (clp (cdr cs) (fx+ off k))))))
-          (let ((slice (make-u8vector n 0)))
-            (subu8vector-move! buf 0 n slice 0)
-            (lp (cons slice chunks) (fx+ total n))))))))
-
-(def (%find-sub (s : :string) (pat : :string) (start : :fixnum := 0))
-  (let ((sn (string-length s))
-        (pn (string-length pat)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i pn) sn) #f)
-       ((string=? (substring s i (fx+ i pn)) pat) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%tcp-req (port : :fixnum) (method : :string) (target : :string) (body : :string := ""))
-  (let* ((bb (string->bytes body))
-         (req (string-append
-                method " " target " HTTP/1.1\r\n"
-                "Host: 127.0.0.1\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length bb)) "\r\n"
-                "Connection: close\r\n\r\n"
-                body))
-         (conn (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (unwind-protect
-      (begin
-        (let ((rb (string->bytes req)))
-          (write-subu8vector rb 0 (u8vector-length rb) conn)
-          (force-output conn))
-        (let* ((raw  (bytes->string (%read-u8-all conn)))
-               (sep  (%find-sub raw "\r\n\r\n" 0))
-               (hdr  (if sep (substring raw 0 sep) raw))
-               (bstr (if sep (substring raw (fx+ sep 4) (string-length raw)) ""))
-               (eol  (or (%find-sub hdr "\r\n" 0) (string-length hdr)))
-               (line (substring hdr 0 eol))
-               (sp1  (%find-sub line " " 0))
-               (code (if (and sp1 (fx<= (fx+ sp1 4) eol))
-                       (or (string->number (substring line (fx+ sp1 1) (fx+ sp1 4))) -1)
-                       -1)))
-          (values code bstr)))
-      (with-catch void (lambda () (close-port conn))))))
-
-(def (%count-file-lines (path : :string))
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ((n 0))
-        (let ((ln (read-line p)))
-          (if (eof-object? ln) n (lp (fx+ n 1))))))))
 
 (def (%seal-f32 v)
   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 v)))
@@ -521,9 +462,9 @@
                     (parse-kontinuum-cli-command '("mesh" "--checkpoint-on-exit" "--port" "19480"))))
         (check mode => 'mesh)
         (check rest => '("--checkpoint-on-exit" "--port" "19480")))
-      (check (and (%find-sub (kontinuum-usage-string) "--checkpoint-on-exit" 0) #t) => #t)
+      (check (str-contains? (kontinuum-usage-string) "--checkpoint-on-exit") => #t)
       ;; LOC gate on modified server module (< 800L)
-      (let ((aw-loc (%count-file-lines "server/delta-strata/async-microkernel-wave.ss")))
+      (let ((aw-loc (count-file-lines "server/delta-strata/async-microkernel-wave.ss")))
         (displayln "PHASE83_ASYNC_WAVE_LOC=" aw-loc)
         (check (< aw-loc 800) => #t))
       ;; Live loopback TCP test of all 4 ADR-0118 Island-2 routes
@@ -538,12 +479,12 @@
               ;; Tenant-guarded ADR-0118 POST routes: missing/overflow -> 403, valid -> 200, GET/smuggle -> 404
               (for-each
                 (lambda (p)
-                  (let-values (((c-miss _b1) (%tcp-req port "POST" p "{}"))
-                               ((c-ovf  _b2) (%tcp-req port "POST" p "{\"tenant_domain\":4294967296}"))
-                               ((c-zero _b3) (%tcp-req port "POST" p "{\"tenant_domain\":0}"))
-                               ((c-ok   _b4) (%tcp-req port "POST" p "{\"tenant_domain\":42}"))
-                               ((c-get  _b5) (%tcp-req port "GET" p ""))
-                               ((c-smug _b6) (%tcp-req port "POST" (string-append p "-evil") "{\"tenant_domain\":42}")))
+                  (let-values (((c-miss _b1) (http-loopback-status-body port "POST" p "{}"))
+                               ((c-ovf  _b2) (http-loopback-status-body port "POST" p "{\"tenant_domain\":4294967296}"))
+                               ((c-zero _b3) (http-loopback-status-body port "POST" p "{\"tenant_domain\":0}"))
+                               ((c-ok   _b4) (http-loopback-status-body port "POST" p "{\"tenant_domain\":42}"))
+                               ((c-get  _b5) (http-loopback-status-body port "GET" p ""))
+                               ((c-smug _b6) (http-loopback-status-body port "POST" (string-append p "-evil") "{\"tenant_domain\":42}")))
                     (check c-miss => 403)
                     (check c-ovf => 403)
                     (check c-zero => 403)
@@ -553,12 +494,12 @@
                 '("/v1/emmu/sessions/resumable-wave"
                   "/v1/emmu/sessions/resumable-wave/resume"))
               ;; Operator telemetry GET & reaper POST (`ADR-0118`, Audit F18)
-              (let-values (((ct-ok   _1) (%tcp-req port "GET" "/v1/emmu/sessions/silicon-bank/telemetry" ""))
-                           ((ct-post _2) (%tcp-req port "POST" "/v1/emmu/sessions/silicon-bank/telemetry" "{}"))
-                           ((ct-smug _3) (%tcp-req port "GET" "/v1/emmu/sessions/silicon-bank/telemetry/x" ""))
-                           ((cr-ok   _4) (%tcp-req port "POST" "/v1/emmu/sessions/silicon-bank/reap" "{\"force_evict_count\":2}"))
-                           ((cr-get  _5) (%tcp-req port "GET" "/v1/emmu/sessions/silicon-bank/reap" ""))
-                           ((cr-smug _6) (%tcp-req port "POST" "/v1/emmu/sessions/silicon-bank/reap-evil" "{}")))
+              (let-values (((ct-ok   _1) (http-loopback-status-body port "GET" "/v1/emmu/sessions/silicon-bank/telemetry" ""))
+                           ((ct-post _2) (http-loopback-status-body port "POST" "/v1/emmu/sessions/silicon-bank/telemetry" "{}"))
+                           ((ct-smug _3) (http-loopback-status-body port "GET" "/v1/emmu/sessions/silicon-bank/telemetry/x" ""))
+                           ((cr-ok   _4) (http-loopback-status-body port "POST" "/v1/emmu/sessions/silicon-bank/reap" "{\"force_evict_count\":2}"))
+                           ((cr-get  _5) (http-loopback-status-body port "GET" "/v1/emmu/sessions/silicon-bank/reap" ""))
+                           ((cr-smug _6) (http-loopback-status-body port "POST" "/v1/emmu/sessions/silicon-bank/reap-evil" "{}")))
                 (check ct-ok => 200)
                 (check ct-post => 404)
                 (check ct-smug => 404)

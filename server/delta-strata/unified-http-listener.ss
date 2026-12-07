@@ -132,7 +132,7 @@
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
               (and (not (or (proto-protocol-bridge-primary-route? method path)
-                            ;; ADR-0148 table-driven converged EMMU control-plane primary routes
+                            ;; Upstream ADR-0150 Bloom inventory gossip primary routes (O(1))
                             (emmu-distributed-control-primary-route? method path)))
                    (not (strict-island-three-route-allowed? method path))))
           (%with-lst-lock lst

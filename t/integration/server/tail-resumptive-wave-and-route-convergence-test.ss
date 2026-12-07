@@ -27,7 +27,8 @@
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
         :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener)
+        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        "./manifest-contract-test-kit.ss")
 
 (export tail-resumptive-wave-and-route-convergence-test)
 
@@ -38,66 +39,6 @@
 
 (def (%now-ms)
   (* 1000.0 (time->seconds (current-time))))
-
-(def (%read-u8-all port)
-  (let ((buf (make-u8vector 4096 0)))
-    (let lp ((chunks '()) (total 0))
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (or (not (fixnum? n)) (fx<= n 0))
-          (let ((out (make-u8vector total 0)))
-            (let clp ((cs (reverse chunks)) (off 0))
-              (if (null? cs)
-                out
-                (let* ((c (car cs)) (k (u8vector-length c)))
-                  (subu8vector-move! c 0 k out off)
-                  (clp (cdr cs) (fx+ off k))))))
-          (let ((slice (make-u8vector n 0)))
-            (subu8vector-move! buf 0 n slice 0)
-            (lp (cons slice chunks) (fx+ total n))))))))
-
-(def (%find-sub (s : :string) (pat : :string) (start : :fixnum := 0))
-  (let ((sn (string-length s))
-        (pn (string-length pat)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i pn) sn) #f)
-       ((string=? (substring s i (fx+ i pn)) pat) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%tcp-req (port : :fixnum) (method : :string) (target : :string) (body : :string := ""))
-  (let* ((bb (string->bytes body))
-         (req (string-append
-                method " " target " HTTP/1.1\r\n"
-                "Host: 127.0.0.1\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length bb)) "\r\n"
-                "Connection: close\r\n\r\n"
-                body))
-         (conn (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (unwind-protect
-      (begin
-        (let ((rb (string->bytes req)))
-          (write-subu8vector rb 0 (u8vector-length rb) conn)
-          (force-output conn))
-        (let* ((raw  (bytes->string (%read-u8-all conn)))
-               (sep  (%find-sub raw "\r\n\r\n" 0))
-               (hdr  (if sep (substring raw 0 sep) raw))
-               (bstr (if sep (substring raw (fx+ sep 4) (string-length raw)) ""))
-               (eol  (or (%find-sub hdr "\r\n" 0) (string-length hdr)))
-               (line (substring hdr 0 eol))
-               (sp1  (%find-sub line " " 0))
-               (code (if (and sp1 (fx<= (fx+ sp1 4) eol))
-                       (or (string->number (substring line (fx+ sp1 1) (fx+ sp1 4))) -1)
-                       -1)))
-          (values code bstr)))
-      (with-catch void (lambda () (close-port conn))))))
-
-(def (%count-file-lines (path : :string))
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ((n 0))
-        (let ((ln (read-line p)))
-          (if (eof-object? ln) n (lp (fx+ n 1))))))))
 
 (def (%make-cart cid diag bias)
   (let ((a (make-f32vector 256 0.0))
@@ -349,8 +290,8 @@
             (i8mm-head-bank-drain! hbk)))))
 
     (test-case "REQ-TAIL-3: Extracted subspace-head-scorer enforces budget-bytes: & slims core bank < 600L"
-      (let ((bank-loc (%count-file-lines "server/delta-strata/subspace-head-bank.ss"))
-            (scr-loc  (%count-file-lines "server/delta-strata/subspace-head-scorer.ss")))
+      (let ((bank-loc (count-file-lines "server/delta-strata/subspace-head-bank.ss"))
+            (scr-loc  (count-file-lines "server/delta-strata/subspace-head-scorer.ss")))
         (check (< bank-loc +head-bank-core-loc-ceiling+) => #t)
         (check (< scr-loc 400) => #t)
         (displayln "PHASE82_SPLIT_LOC bank_loc=" bank-loc " scorer_loc=" scr-loc))
@@ -403,8 +344,8 @@
               ;; 1) ADR-0117 Island-2 routes: valid tenant -> 200, invalid/missing -> 403
               (for-each
                 (lambda (p)
-                  (let-values (((c-bad _b1) (%tcp-req port "POST" p "{}"))
-                               ((c-ok  _b2) (%tcp-req port "POST" p "{\"tenant_domain\":42}")))
+                  (let-values (((c-bad _b1) (http-loopback-status-body port "POST" p "{}"))
+                               ((c-ok  _b2) (http-loopback-status-body port "POST" p "{\"tenant_domain\":42}")))
                     (check c-bad => 403)
                     (check c-ok => 200)))
                 '("/v1/emmu/sessions/firewall"
@@ -412,11 +353,11 @@
               ;; 2) REQ-IDWR-81..84 Island-3 POST paged-bank routes: F12 tenant seal 403, valid 200, wrong method 404, smuggle 404
               (for-each
                 (lambda (p)
-                  (let-values (((c-miss _b1) (%tcp-req port "POST" p "{}"))
-                               ((c-ovf  _b2) (%tcp-req port "POST" p "{\"tenant_domain\":4294967296}"))
-                               ((c-ok   _b3) (%tcp-req port "POST" p "{\"tenant_domain\":7}"))
-                               ((c-get  _b4) (%tcp-req port "GET" p ""))
-                               ((c-smug _b5) (%tcp-req port "POST" (string-append p "-evil") "{\"tenant_domain\":7}")))
+                  (let-values (((c-miss _b1) (http-loopback-status-body port "POST" p "{}"))
+                               ((c-ovf  _b2) (http-loopback-status-body port "POST" p "{\"tenant_domain\":4294967296}"))
+                               ((c-ok   _b3) (http-loopback-status-body port "POST" p "{\"tenant_domain\":7}"))
+                               ((c-get  _b4) (http-loopback-status-body port "GET" p ""))
+                               ((c-smug _b5) (http-loopback-status-body port "POST" (string-append p "-evil") "{\"tenant_domain\":7}")))
                     (check c-miss => 403)
                     (check c-ovf => 403)
                     (check c-ok => 200)
@@ -426,9 +367,9 @@
                   "/v1/mesh/emmu/paged-bank/rehydrate"
                   "/v1/mesh/emmu/paged-bank/compact"))
               ;; 3) REQ-IDWR-81..84 Island-3 GET /v1/mesh/emmu/paged-bank: GET -> 200, POST -> 404, suffix smuggle -> 404
-              (let-values (((cg-ok   _b1) (%tcp-req port "GET" "/v1/mesh/emmu/paged-bank"))
-                           ((cg-post _b2) (%tcp-req port "POST" "/v1/mesh/emmu/paged-bank" "{\"tenant_domain\":7}"))
-                           ((cg-smug _b3) (%tcp-req port "GET" "/v1/mesh/emmu/paged-bank-evil")))
+              (let-values (((cg-ok   _b1) (http-loopback-status-body port "GET" "/v1/mesh/emmu/paged-bank"))
+                           ((cg-post _b2) (http-loopback-status-body port "POST" "/v1/mesh/emmu/paged-bank" "{\"tenant_domain\":7}"))
+                           ((cg-smug _b3) (http-loopback-status-body port "GET" "/v1/mesh/emmu/paged-bank-evil")))
                 (check cg-ok => 200)
                 (check cg-post => 404)
                 (check cg-smug => 404)))

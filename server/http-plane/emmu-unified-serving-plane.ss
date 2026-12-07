@@ -686,31 +686,33 @@
     (dispatch-emmu-audit-policy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0139..0149: Single-probe O(1) role-bucket dispatch driven by L1 json-proto
-   ;; `DistributedProtocolBridgeProfile.bridge-role-buckets` (strict single-segment
-   ;; `proto-prefix-item-match?` on `/v1/protocols/{id}`).
+   ;; ADR-0139..0152: Single-probe zero-allocation O(1) role-bucket dispatch
+   ;; driven by L1 json-proto `DistributedProtocolBridgeProfile.bridge-role-buckets`
+   ;; (incl. 4-hop `topology` child overlay; strict single-segment on `/v1/protocols/{id}`).
+   ;; NOTE: Each arm invokes its `kw-lambda` directly (never via a joined local `fn`)
+   ;; so `gxc` emits a direct static `...__%` call per bucket and avoids joining
+   ;; distinct `kw-lambda` types to the trailing branch.
    ((proto-protocol-bridge-classify-path path)
     => (lambda (bucket)
-         (let ((fn (case bucket
-                     ((handoff)   dispatch-emmu-distributed-handoff-route)
-                     ((quorum)    dispatch-emmu-cluster-quorum-route)
-                     ((reconcile) dispatch-emmu-federated-reconciler-route)
-                     ((protocol)  dispatch-emmu-distributed-protocol-route)
-                     (else #f))))
-           (and fn
-                (fn method path body
-                    firewall-quarantined?-fn: %tenant-firewall-quarantined?)))))
-   ;; ADR-0148 / ADR-0150 Table-Driven Converged EMMU Distributed Control-Plane Dispatch
-   ((emmu-distributed-control-path-group path)
-    => (lambda (grp)
-         (case grp
+         (case bucket
+           ((handoff)
+            (dispatch-emmu-distributed-handoff-route
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           ((quorum)
+            (dispatch-emmu-cluster-quorum-route
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           ((reconcile)
+            (dispatch-emmu-federated-reconciler-route
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
            ((topology)
             (dispatch-emmu-topology-governor-route
-              method path body
-              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-           ((inventory)
-            (dispatch-emmu-federated-bloom-route
-              method path body
-              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           ((protocol)
+            (dispatch-emmu-distributed-protocol-route
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
            (else #f))))
+   ;; ADR-0150 upstream Bloom inventory gossip routes (direct static kw-lambda call)
+   ((eq? (emmu-distributed-control-path-group path) 'inventory)
+    (dispatch-emmu-federated-bloom-route
+      method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

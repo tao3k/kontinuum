@@ -11,7 +11,11 @@
 ;;; ZERO hardcoded model names, ZERO hidden env-var policy.
 
 (import :tao3k/kontinuum/csrc/ffi-topology-governor
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
+        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+                 proto-protocol-bridge-routes-for-buckets
+                 proto-protocol-bridge-classify-path
+                 proto-protocol-bridge-route-lookup))
 
 (export
   ;; Capabilities & declarative converged control-plane route manifest
@@ -67,53 +71,60 @@
 (def +etg-caps-all+ 31)
 
 ;;; -------------------------------------------------------------------------
-;;; 1. Declarative Single-Source EMMU Distributed Control-Plane Route Table
-;;;    Converges ADR-0143 (5 quorum routes), ADR-0145 (4 reconcile routes),
-;;;    ADR-0148 (4 topology governor routes), and ADR-0150 (4 Bloom inventory
-;;;    gossip & replica prewarm routes) — 17 primary routes total.
+;;; 1. Single-Source L1 `json-proto` EMMU Distributed Control-Plane Routes
+;;;    Projects ADR-0143 (5 quorum), ADR-0145 (4 reconcile), and ADR-0148
+;;;    (4 topology governor) directly from `DistributedProtocolBridgeProfile.`
+;;;    (13 primary routes, zero duplicated Scheme route literals), plus the
+;;;    4 upstream ADR-0150 Bloom `inventory` routes (17 primary routes total),
+;;;    with zero-allocation O(1) hash-table lookups (`ADR-0152`, `REQ-JPROTO-44`).
 ;;;    Each entry: (method path seal-mode group adr-tag)
 ;;; -------------------------------------------------------------------------
-(def +emmu-distributed-control-routes+
-  '(("GET"  "/v1/protocols/quorum/telemetry"            none         quorum    "ADR-0143")
-    ("POST" "/v1/protocols/quorum/lease"                required-u32 quorum    "ADR-0143")
-    ("POST" "/v1/protocols/quorum/circuit/step"         required-u32 quorum    "ADR-0143")
-    ("POST" "/v1/protocols/quorum/tx/step"              required-u32 quorum    "ADR-0143")
-    ("POST" "/v1/protocols/quorum/failover-orchestrate" required-u32 quorum    "ADR-0143")
-    ("GET"  "/v1/protocols/reconcile/telemetry"         none         reconcile "ADR-0145")
-    ("POST" "/v1/protocols/reconcile/evacuate-batch"    required-u32 reconcile "ADR-0145")
-    ("POST" "/v1/protocols/reconcile/split-brain"       required-u32 reconcile "ADR-0145")
-    ("POST" "/v1/protocols/reconcile/stream-reattach"   required-u32 reconcile "ADR-0145")
-    ("GET"  "/v1/protocols/topology/telemetry"          none         topology  "ADR-0148")
-    ("POST" "/v1/protocols/topology/score-affinity"     required-u32 topology  "ADR-0148")
-    ("POST" "/v1/protocols/topology/evacuate-sla"       required-u32 topology  "ADR-0148")
-    ("POST" "/v1/protocols/topology/rebalance"          required-u32 topology  "ADR-0148")
-    ("GET"  "/v1/protocols/inventory/telemetry"         none         inventory "ADR-0150")
+(def +emmu-distributed-control-buckets+
+  '(quorum reconcile topology))
+
+(def +emmu-inventory-control-routes+
+  '(("GET"  "/v1/protocols/inventory/telemetry"         none         inventory "ADR-0150")
     ("POST" "/v1/protocols/inventory/gossip"            required-u32 inventory "ADR-0150")
     ("POST" "/v1/protocols/inventory/discover-peers"    required-u32 inventory "ADR-0150")
     ("POST" "/v1/protocols/inventory/prewarm"           required-u32 inventory "ADR-0150")))
 
+(def +emmu-inventory-route-tbl+
+  (let ((ht (make-hash-table)))
+    (for-each
+      (lambda (r)
+        (let ((meth (car r)) (path (cadr r)) (seal (caddr r)))
+          (hash-put! ht path (cons (cons meth seal) (or (hash-get ht path) '())))))
+      +emmu-inventory-control-routes+)
+    ht))
+
+(def (%inventory-route-seal method path)
+  (let ((entries (hash-get +emmu-inventory-route-tbl+ path)))
+    (and entries
+         (let ((hit (assoc method entries)))
+           (and hit (cdr hit))))))
+
+(def +emmu-distributed-control-routes+
+  (append (proto-protocol-bridge-routes-for-buckets +emmu-distributed-control-buckets+)
+          +emmu-inventory-control-routes+))
+
 (def (emmu-distributed-control-routes-manifest)
   +emmu-distributed-control-routes+)
 
-(def (emmu-distributed-control-route-lookup method path)
-  (let lp ((xs +emmu-distributed-control-routes+))
+(def (emmu-distributed-control-path-group path)
+  (let ((b (proto-protocol-bridge-classify-path path)))
     (cond
-     ((null? xs) #f)
-     ((and (string=? method (caar xs))
-           (string=? path (cadar xs)))
-      (caddar xs))
-     (else (lp (cdr xs))))))
+     ((and b (memq b +emmu-distributed-control-buckets+)) b)
+     ((hash-get +emmu-inventory-route-tbl+ path) 'inventory)
+     (else #f))))
+
+(def (emmu-distributed-control-route-lookup method path)
+  (or (%inventory-route-seal method path)
+      (let ((b (proto-protocol-bridge-classify-path path)))
+        (and b (memq b +emmu-distributed-control-buckets+)
+             (proto-protocol-bridge-route-lookup method path #t)))))
 
 (def (emmu-distributed-control-primary-route? method path)
   (and (emmu-distributed-control-route-lookup method path) #t))
-
-(def (emmu-distributed-control-path-group path)
-  (let lp ((xs +emmu-distributed-control-routes+))
-    (cond
-     ((null? xs) #f)
-     ((string=? path (cadar xs))
-      (cadddr (car xs)))
-     (else (lp (cdr xs))))))
 
 ;;; -------------------------------------------------------------------------
 ;;; 2. Capabilities & Packed Decoding Helpers

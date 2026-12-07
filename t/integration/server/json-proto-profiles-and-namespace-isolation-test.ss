@@ -24,8 +24,7 @@
 (import :std/test
         :std/encoding/json
         (only-in :clan/poo/object .@ .ref .slot?)
-        (prefix-in :tao3k/kontinuum/profiles/inference/json-proto-codec p1.)
-        :tao3k/kontinuum/runtime/residency/json-proto-codec
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/runtime/residency/multi-island-route-and-fingerprint-policy
         :tao3k/kontinuum/profiles/inference/profile-records
@@ -40,57 +39,8 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/http-plane/kontinuum)
-
-(def (%find-sub hay needle start)
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i nn) hn) #f)
-       ((string=? (substring hay i (fx+ i nn)) needle) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%read-all-text port)
-  (let ((buf (make-u8vector 4096))
-        (chunks '()))
-    (let lp ()
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (fx> n 0)
-          (let ((slice (make-u8vector n)))
-            (subu8vector-move! buf 0 n slice 0)
-            (set! chunks (cons (bytes->string slice) chunks))
-            (lp))
-          (apply string-append (reverse chunks)))))))
-
-(def (%tcp-roundtrip port method path (body ""))
-  (let* ((body-bytes (string->bytes body))
-         (req (string-append
-                method " " path " HTTP/1.1\r\n"
-                "Host: 127.0.0.1:" (number->string port) "\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n"
-                "Connection: close\r\n\r\n"))
-         (rbytes (string->bytes req))
-         (conn (open-tcp-client (list server-address: "127.0.0.1"
-                                      port-number: port))))
-    (try
-      (write-subu8vector rbytes 0 (u8vector-length rbytes) conn)
-      (when (fx> (u8vector-length body-bytes) 0)
-        (write-subu8vector body-bytes 0 (u8vector-length body-bytes) conn))
-      (force-output conn)
-      (let* ((txt  (%read-all-text conn))
-             (sep  (%find-sub txt "\r\n\r\n" 0))
-             (hdr  (if sep (substring txt 0 sep) txt))
-             (resp (if sep (substring txt (fx+ sep 4) (string-length txt)) ""))
-             (sp1  (%find-sub hdr " " 0))
-             (sp2  (and sp1 (%find-sub hdr " " (fx+ sp1 1))))
-             (code (if (and sp1 sp2)
-                     (string->number (substring hdr (fx+ sp1 1) sp2))
-                     0)))
-        (values code hdr resp))
-      (finally
-        (with-catch (lambda (_) #f) (lambda () (close-port conn)))))))
+        :tao3k/kontinuum/server/http-plane/kontinuum
+        "./manifest-contract-test-kit.ss")
 
 (def (%make-test-env)
   (let ((cbank (make-gdn-cartridge-bank max-composed: 8))
@@ -104,54 +54,12 @@
                       42 "policy-adr0138" "gemma-base" "qwen-target" cbank coord tbl)))
         env))))
 
-(def (%run-shell-trimmed cmd)
-  (let* ((p (open-process
-              (list path: "/bin/sh"
-                    arguments: (list "-c" (string-append "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; " cmd))
-                    stdout-redirection: #t
-                    stderr-redirection: #f)))
-         (out (read-line p #f)))
-    (process-status p)
-    (close-port p)
-    (if (string? out)
-      (let* ((s out)
-             (n (string-length s)))
-        (let lp-l ((l 0))
-          (if (and (fx< l n) (char-whitespace? (string-ref s l)))
-            (lp-l (fx+ l 1))
-            (let lp-r ((r n))
-              (if (and (fx> r l) (char-whitespace? (string-ref s (fx- r 1))))
-                (lp-r (fx- r 1))
-                (substring s l r))))))
-      "")))
-
-;; Mirror `dev/build-smp-serve.ss` `scan-json-proto!` discovery on a `.ss` file.
-(def (%scan-file-json-protos (src-path : :string))
-  (let ((dir (path-directory src-path))
-        (found '()))
-    (def (walk expr)
-      (when (pair? expr)
-        (if (and (eq? (car expr) 'json-proto)
-                 (pair? (cdr expr))
-                 (pair? (cddr expr))
-                 (string? (caddr expr)))
-          (set! found (cons (path-expand (caddr expr) dir) found))
-          (begin (walk (car expr)) (walk (cdr expr))))))
-    (call-with-input-file src-path
-      (lambda (p)
-        (let lp ((form (read p)))
-          (unless (eof-object? form)
-            (walk form)
-            (lp (read p))))))
-    (reverse found)))
-
 (def json-proto-profiles-and-namespace-isolation-test
   (test-suite "ADR-0138 Plane-1 json-proto Codec, Reserved Namespaces, Router CLI & Profile Migration"
 
     (test-case "REQ-JPROTO-6: Plane-1 ProtoSymbol/ProtoSymbolEnum & transparent Plane-2 re-export"
-      ;; Plane-2 re-exports exact same contract objects from Plane 1
-      (check (eq? ProtoSymbol p1.ProtoSymbol) => #t)
-      (check (eq? ProtoString p1.ProtoString) => #t)
+      ;; Single canonical Plane-1 codec (legacy Plane-2 forwarding shim deleted)
+      (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (let* ((c (ProtoRecord
                   (list (list 'id   ProtoSymbol 'base)
                         (list 'mode (ProtoSymbolEnum '(fast audit any)) 'any))))
@@ -257,7 +165,7 @@
       (let ((usage (kontinuum-usage-string)))
         (for-each
           (lambda (tok)
-            (check (and (%find-sub usage tok 0) #t) => #t))
+            (check (str-contains? usage tok) => #t))
           '("kontinuum router" "--host" "--port" "--backends" "--router-policy-file" "--admin-token")))
       ;; Cluster router surface summary (base floor + arithmetic invariant, decoupled from child overlays)
       (let ((sum (proto-cluster-router-surface-summary)))
@@ -296,7 +204,7 @@
              (lst  (start-unified-serving-http-listener! gw port: 0))
              (port (unified-serving-http-listener-port lst)))
         (try
-          (let-values (((code _h body) (%tcp-roundtrip port "GET" "/v1/serving/protos")))
+          (let-values (((code _h body) (http-loopback-roundtrip port "GET" "/v1/serving/protos")))
             (check code => 200)
             (let ((j (tl-parse-json body)))
               (check (hash-get j "ok") => #t)
@@ -371,35 +279,27 @@
       (check-exception (openjev-4b-decision-plan-program 1 256) true))
 
     (test-case "REQ-JPROTO-10: Dirty-closure tracking across 17 JSON protos, layering & zero-digit gate"
-      (let* ((m-jsons (%scan-file-json-protos "runtime/residency/serving-manifest-proto.ss"))
-             (c-jsons (%scan-file-json-protos "profiles/platforms/cuda-nvidia.ss"))
-             (o-jsons (%scan-file-json-protos "profiles/inference/openjev-compact.ss"))
+      (let* ((hyg       (audit-repo-modularity-hygiene))
+             (m-jsons   (sexp-scan-json-protos "runtime/residency/serving-manifest-proto.ss"))
+             (c-jsons   (sexp-scan-json-protos "profiles/platforms/cuda-nvidia.ss"))
+             (o-jsons   (sexp-scan-json-protos "profiles/inference/openjev-compact.ss"))
              (all-jsons (append m-jsons c-jsons o-jsons))
-             (m-disk    (string->number (%run-shell-trimmed "fd -e json . runtime/residency/manifests | wc -l"))))
+             (m-disk    (hash-get hyg "manifest_disk_jsons")))
         (check (>= (length m-jsons) 10) => #t)
         (check (length m-jsons) => m-disk)
         (check (length c-jsons) => 2)
         (check (length o-jsons) => 5)
         (check (length all-jsons) => (+ (length m-jsons) 7))
         (for-each (lambda (f) (check (file-exists? f) => #t)) all-jsons))
-      (let* ((prof-rt     (string->number
-                            (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/(runtime|server)' profiles/ || true; } | wc -l")))
-             (rt-srv      (string->number
-                            (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/server' runtime/ || true; } | wc -l")))
-             (exec-digits (string->number
-                            (%run-shell-trimmed
-                              "{ fd -e ss . compiler kernel models profiles reasoning runtime scenarios server; fd -e ss -d 1 . csrc; } | { grep -E '[0-9]' || true; } | wc -l")))
-             (json-digits (string->number
-                            (%run-shell-trimmed
-                              "fd -e json . runtime/residency/manifests profiles | { grep -E '[0-9]' || true; } | wc -l")))
-             (top-srv-ss  (string->number
-                            (%run-shell-trimmed "fd -d 1 -e ss . server | wc -l")))
-             (top-bin     (if (file-exists? "bin") 1 0))
-             (exe-slots   (string->number
-                            (%run-shell-trimmed "{ rg -n '\\(exe:' server/*/build.ss || true; } | wc -l")))
-             (max-loc     (string->number
-                            (%run-shell-trimmed
-                              "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
+      (let* ((hyg         (audit-repo-modularity-hygiene))
+             (prof-rt     (hash-get hyg "prof_imp_rt"))
+             (rt-srv      (hash-get hyg "rt_srv"))
+             (exec-digits (hash-get hyg "exec_digits"))
+             (json-digits (hash-get hyg "json_digits"))
+             (top-srv-ss  (hash-get hyg "top_srv_ss"))
+             (top-bin     (hash-get hyg "top_bin"))
+             (exe-slots   (hash-get hyg "exe_slots"))
+             (max-loc     (hash-get hyg "max_server_loc")))
         (displayln "ADR-0138-MODULARITY-GATE | prof_imp_rt=" prof-rt
                    " | rt_srv=" rt-srv
                    " | exec_digits=" exec-digits

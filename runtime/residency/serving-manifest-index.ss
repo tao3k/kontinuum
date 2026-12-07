@@ -2,28 +2,31 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure Index Compilers, Generic Protocol-Bridge Role-Bucket Classifier,
-;;; Strict Single-Segment Path Guards, CLI Formatters & Isolation Verifiers
-;;; (`runtime/residency/serving-manifest-index.ss`, `ADR-0149`, `REQ-JPROTO-36..37`).
+;;; Pure Zero-Allocation Index Compilers, Generic Protocol-Bridge Role-Bucket
+;;; Classifier & Strict Single-Segment Path Guards
+;;; (`runtime/residency/serving-manifest-index.ss`, `ADR-0149`, `ADR-0152`,
+;;; `REQ-JPROTO-36..37`, `REQ-JPROTO-42..43`).
 ;;;
 ;;; Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`), ZERO
 ;;; `:clan/poo/mop` imports, and ZERO ASCII digits in the module path.
-;;; Extracted from `runtime/residency/serving-manifest-proto.ss` so every
-;;; module under `runtime/residency/` stays strictly under 800 LOC while
-;;; `serving-manifest-proto.ss` keeps all `(json-proto ...)` manifest calls
-;;; and transparently re-exports every historical symbol.
+;;; CLI usage formatters, bucket validation, and cross-island isolation
+;;; verifiers live in `./serving-manifest-verify.ss` so every
+;;; `serving-manifest-*.ss` module stays comfortably below 660 LOC (`< 800L`).
+;;; All exact route tables store two-level `path -> ((method . val) ...)`
+;;; buckets via `%mp-put!` / `%mp-get` to eliminate per-request `string-append`
+;;; heap allocations across every HTTP lookup.
 
-(import (only-in :clan/poo/object .call .ref))
+(import (only-in :clan/poo/object .call .ref)
+        :tao3k/kontinuum/runtime/residency/serving-manifest-verify)
 
 (export
-  ;; String & Path Helpers
-  %has-prefix?
-  %prefixes-overlap?
+  ;; Zero-Allocation Path & Two-Level Method/Path Helpers
   proto-strip-query
   proto-prefix-item-match?
   %seal->sym
   %role->sym
-  %mp-key
+  %mp-put!
+  %mp-get
   ;; Prototype Inheritance Flattening
   island-effective-routes
   island-effective-sub-routes
@@ -43,12 +46,6 @@
   %island-three-lookup
   %island-three-deprecated?
   %island-three-successor
-  ;; CLI Usage Formatting
-  %cli-canonical-entries
-  %cli-canonical-flags
-  %format-flag-token
-  %wrap-flag-tokens
-  %cli-format-usage
   ;; Generic Surface Index Compiler
   %match-prefix-items
   %surface-routes
@@ -57,35 +54,21 @@
   %compile-surface-index
   %surface-index-lookup
   %surface-index-summary
-  ;; Generic POO-Slot-Driven Protocol-Bridge Role-Bucket Compiler (REQ-JPROTO-36)
+  ;; Generic POO-Slot-Driven Protocol-Bridge Role-Bucket Compiler
   +default-bridge-role-buckets+
-  validate-bridge-role-buckets!
   %classify-bridge-role
   %bridge-ordered-routes
+  %bridge-routes-for-buckets
   %compile-bridge-index
   %bridge-primary-route?
   %bridge-classify-path
   %bridge-role-path?
   %bridge-index-lookup
-  %bridge-index-summary
-  ;; Verification & Reserved-Namespace Isolation Helpers
-  %manifest-index-of
-  %order-pair-ok?
-  %verify-reserved-namespace-isolation
-  %verify-manifest-disjoint-and-ordered)
+  %bridge-index-summary)
 
 ;;; =========================================================================
-;;; 1. String & Path Helpers
+;;; 1. Zero-Allocation Path & Two-Level Method/Path Index Helpers
 ;;; =========================================================================
-
-(def (%has-prefix? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx)))
-    (and (fx>= (string-length s) pn)
-         (string=? (substring s 0 pn) pfx))))
-
-(def (%prefixes-overlap? (a : :string) (b : :string))
-  (or (%has-prefix? a b)
-      (%has-prefix? b a)))
 
 (def (proto-strip-query (raw : :string))
   (let ((n (string-length raw)))
@@ -99,11 +82,12 @@
 ;; rejects empty `{id}`, exact dot-segments `.` and `..`, embedded `/`, `\`, `%`,
 ;; `#`, `?`, whitespace/control (`<= 0x20`), and DEL (`0x7f`) across all islands
 ;; and `cluster-router-epp` while allowing versioned dots like `v1.0`.
+;; Zero heap allocation (`%has-prefix?` uses pure `fx` char comparison).
 (def (proto-prefix-item-match? (pfx : :string) (path : :string))
   (let ((pn (string-length pfx))
         (sn (string-length path)))
     (and (fx> sn pn)
-         (string=? (substring path 0 pn) pfx)
+         (%has-prefix? pfx path)
          (let ((seg-len (fx- sn pn)))
            (and (not (and (fx= seg-len 1) (char=? (string-ref path pn) #\.)))
                 (not (and (fx= seg-len 2)
@@ -131,8 +115,29 @@
 (def (%role->sym (s : :string))
   (string->symbol s))
 
-(def (%mp-key (method : :string) (path : :string))
-  (string-append method " " path))
+;; Two-level exact route table: `path -> ((method . val) ...)`.
+;; Each path hosts at most 1-3 HTTP methods, so `%mp-get` performs ONE O(1)
+;; hash probe on `path` with zero `string-append` heap allocation per request.
+(def (%mp-put! tbl (method : :string) (path : :string) val)
+  (let ((cur (hash-get tbl path)))
+    (hash-put! tbl path
+      (if (not cur)
+        (list (cons method val))
+        (let lp ((xs cur) (acc '()))
+          (cond
+           ((null? xs) (reverse (cons (cons method val) acc)))
+           ((string=? (caar xs) method)
+            (append (reverse acc) (cons (cons method val) (cdr xs))))
+           (else (lp (cdr xs) (cons (car xs) acc)))))))))
+
+(def (%mp-get tbl (method : :string) (path : :string))
+  (let ((entries (hash-get tbl path)))
+    (and entries
+         (let lp ((xs entries))
+           (cond
+            ((null? xs) #f)
+            ((string=? (caar xs) method) (cdar xs))
+            (else (lp (cdr xs))))))))
 
 ;;; =========================================================================
 ;;; 2. Prototype Inheritance Flattening
@@ -207,7 +212,7 @@
           (when (member "POST" meths)
             (let* ((tag  (if (string=? seal "operator-reaper") 'reaper-post 'tenant-post))
                    (add! (lambda (rp)
-                           (hash-put! exact-tbl (%mp-key "POST" rp) tag)
+                           (%mp-put! exact-tbl "POST" rp tag)
                            (if (eq? tag 'reaper-post)
                              (set! reaper-posts (cons rp reaper-posts))
                              (set! tenant-posts (cons rp tenant-posts))))))
@@ -222,9 +227,9 @@
             (set! gets (cons p gets))
             (if (string=? m "exact+query")
               (begin
-                (hash-put! exact-tbl (%mp-key "GET" p) 'get-query)
+                (%mp-put! exact-tbl "GET" p 'get-query)
                 (set! query-gets (cons (string-append p "?") query-gets)))
-              (hash-put! exact-tbl (%mp-key "GET" p) 'get-exact)))))
+              (%mp-put! exact-tbl "GET" p 'get-exact)))))
       (island-effective-routes proto))
     (vector (reverse tenant-posts) (reverse reaper-posts) (reverse gets)
             (reverse sse-posts) (reverse query-gets) exact-tbl)))
@@ -240,7 +245,7 @@
 
 (def (%island-two-lookup idx method path)
   (and (string? method) (string? path)
-       (or (hash-get (vector-ref idx 5) (%mp-key method path))
+       (or (%mp-get (vector-ref idx 5) method path)
            (and (string=? method "GET")
                 (let lp ((ps (vector-ref idx 4)))
                   (cond ((null? ps) #f)
@@ -265,9 +270,8 @@
           (hash-put! managed-exact p #t)
           (for-each
             (lambda (meth)
-              (let ((k (%mp-key meth p)))
-                (hash-put! exact-seal-tbl k seal)
-                (hash-put! exact-role-tbl k role)))
+              (%mp-put! exact-seal-tbl meth p seal)
+              (%mp-put! exact-role-tbl meth p role))
             meths)
           (when (member "POST" meths)
             (cond ((eq? seal 'required-u32) (set! req-u32-post (cons p req-u32-post)))
@@ -327,7 +331,7 @@
 (def (%island-three-lookup idx method raw-path tbl-slot val-slot default)
   (if (and (string? method) (string? raw-path))
     (let ((clean (proto-strip-query raw-path)))
-      (or (hash-get (vector-ref idx tbl-slot) (%mp-key method clean))
+      (or (%mp-get (vector-ref idx tbl-slot) method clean)
           (%match-prefix-items (vector-ref idx 15) method clean val-slot)
           default))
     default))
@@ -346,49 +350,8 @@
           (if (%has-prefix? "/v1/8d/" clean) "/v1/responses" "")))))
 
 ;;; =========================================================================
-;;; 4. CLI Usage Formatting & Generic Surface Index Compiler
+;;; 4. Generic Surface Index Compiler
 ;;; =========================================================================
-
-(def (%cli-canonical-entries cli-proto)
-  (let lp ((xs (.ref cli-proto 'flags)) (acc '()))
-    (if (null? xs)
-      (reverse acc)
-      (lp (cdr xs)
-          (if (string=? (.ref (car xs) 'group) "canonical")
-            (cons (car xs) acc)
-            acc)))))
-
-(def (%cli-canonical-flags cli-proto)
-  (map (lambda (f) (.ref f 'flag)) (%cli-canonical-entries cli-proto)))
-
-(def (%format-flag-token entry)
-  (let ((fl (.ref entry 'flag))
-        (ah (.ref entry 'arg-hint)))
-    (if (fx= (string-length ah) 0)
-      (string-append "[" fl "]")
-      (string-append "[" fl " " ah "]"))))
-
-(def (%wrap-flag-tokens prefix indent tokens per-line)
-  (let ((out (open-output-string)))
-    (display prefix out)
-    (let lp ((xs tokens) (col 0))
-      (when (pair? xs)
-        (if (and (fx> col 0) (fx= (fxmodulo col per-line) 0))
-          (begin (display "\n" out) (display indent out))
-          (when (fx> col 0) (display " " out)))
-        (display (car xs) out)
-        (lp (cdr xs) (fx+ col 1))))
-    (get-output-string out)))
-
-(def (%cli-format-usage cli-proto)
-  (let* ((sub  (.ref cli-proto 'subcommand))
-         (pfx  (if (%has-prefix? "kontinuum " sub)
-                 (string-append "  " sub " ")
-                 (string-append "  kontinuum " sub " ")))
-         (ind  (make-string (string-length pfx) #\space))
-         (toks (append (map %format-flag-token (%cli-canonical-entries cli-proto))
-                       (.ref cli-proto 'usage-tail))))
-    (%wrap-flag-tokens pfx ind toks (.ref cli-proto 'usage-per-line))))
 
 ;; Shared strict single-segment `prefix-item` matcher for all surfaces.
 (def (%match-prefix-items items method clean (val-slot 2))
@@ -432,14 +395,14 @@
             meths)
           (if (string=? m "prefix-item")
             (set! items (cons (vector p meths seal) items))
-            (for-each (lambda (meth) (hash-put! tbl (%mp-key meth p) seal)) meths))))
+            (for-each (lambda (meth) (%mp-put! tbl meth p seal)) meths))))
       (island-effective-routes proto))
     (vector tbl (reverse items) pc gc dc)))
 
 (def (%surface-index-lookup idx method raw-path)
   (and (string? method) (string? raw-path)
        (let* ((clean (proto-strip-query raw-path))
-              (hit   (hash-get (vector-ref idx 0) (%mp-key method clean))))
+              (hit   (%mp-get (vector-ref idx 0) method clean)))
          (or hit (%match-prefix-items (vector-ref idx 1) method clean)))))
 
 (def (%surface-index-summary proto)
@@ -469,40 +432,6 @@
     (quorum    . "bridge-primary-quorum-")
     (reconcile . "bridge-primary-reconcile-")))
 
-;; Fail-closed validation of `bridge-role-buckets`: every entry is `(sym . pfx)`
-;; with unique `sym != 'protocol`, non-empty `pfx`, and mutually prefix-free
-;; `pfx` across all distinct buckets so classification is order-independent and
-;; pairwise disjoint for arbitrary overlay bucket counts.
-(def (validate-bridge-role-buckets! buckets)
-  (unless (list? buckets)
-    (error "bridge-role-buckets must be an alist" buckets))
-  (let ((seen (make-hash-table)))
-    (let lp-i ((xs buckets))
-      (when (pair? xs)
-        (let ((entry (car xs)))
-          (unless (and (pair? entry)
-                       (symbol? (car entry))
-                       (string? (cdr entry))
-                       (fx> (string-length (cdr entry)) 0))
-            (error "bridge-role-buckets invalid entry (expected (symbol . non-empty-string))" entry))
-          (let ((sym (car entry))
-                (pfx (cdr entry)))
-            (when (eq? sym 'protocol)
-              (error "bridge-role-buckets cannot declare reserved default bucket" sym))
-            (when (hash-get seen sym)
-              (error "bridge-role-buckets duplicate bucket name" sym))
-            (hash-put! seen sym pfx)
-            (let lp-j ((ys (cdr xs)))
-              (when (pair? ys)
-                (let ((other (car ys)))
-                  (when (and (pair? other) (string? (cdr other))
-                             (%prefixes-overlap? pfx (cdr other)))
-                    (error "bridge-role-buckets overlapping role prefixes"
-                           (list sym pfx) other)))
-                (lp-j (cdr ys))))))
-        (lp-i (cdr xs)))))
-  #t)
-
 (def (%classify-bridge-role buckets (role : :string))
   (let lp ((xs buckets))
     (cond
@@ -519,6 +448,25 @@
         (if (%has-prefix? "bridge-primary-" (.ref e 'role))
           (lp (cdr xs) (cons e prim) fall)
           (lp (cdr xs) prim (cons e fall)))))))
+
+;; Project ordered `(method path seal-sym bucket-sym adr)` tuples for a chosen
+;; subset of bridge role-buckets directly from L1 `json-proto` (zero duplication).
+(def (%bridge-routes-for-buckets proto target-buckets)
+  (let ((buckets (.ref proto 'bridge-role-buckets))
+        (acc '()))
+    (for-each
+      (lambda (e)
+        (let ((b (%classify-bridge-role buckets (.ref e 'role))))
+          (when (memq b target-buckets)
+            (let ((p    (.ref e 'path))
+                  (seal (%seal->sym (.ref e 'tenant-seal)))
+                  (adr  (.ref e 'adr)))
+              (for-each
+                (lambda (meth)
+                  (set! acc (cons (list meth p seal b adr) acc)))
+                (.ref e 'methods))))))
+      (%bridge-ordered-routes proto))
+    (reverse acc)))
 
 ;; Generic N-bucket single-table protocol-bridge compiler (`ADR-0149`, `REQ-JPROTO-36`).
 ;; Adding a new `/v1/protocols/<subfeature>/*` overlay extends `bridge-role-buckets`
@@ -558,18 +506,18 @@
                     ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
             meths)
           (cond
-           (prim? (for-each (lambda (meth) (hash-put! ptbl (%mp-key meth p) seal)) meths))
+           (prim? (for-each (lambda (meth) (%mp-put! ptbl meth p seal)) meths))
            ((string=? m "prefix-item") (set! items (cons (vector p meths seal bucket) items)))
-           (else  (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
+           (else  (for-each (lambda (meth) (%mp-put! ftbl meth p seal)) meths)))))
       (%bridge-ordered-routes proto))
     (vector ptbl ftbl (reverse items) class-tbl counts-tbl pric falc pc gc)))
 
 (def (%bridge-primary-route? idx method raw-path)
   (and (string? method) (string? raw-path)
-       (and (hash-get (vector-ref idx 0) (%mp-key method (proto-strip-query raw-path))) #t)))
+       (and (%mp-get (vector-ref idx 0) method (proto-strip-query raw-path)) #t)))
 
 ;; Single O(1) probe returning the unique bucket symbol (e.g. `'handoff`,
-;; `'quorum`, `'reconcile`, any child overlay bucket, or `'protocol`), or `#f`.
+;; `'quorum`, `'reconcile`, `'topology`, any child overlay bucket, or `'protocol`), or `#f`.
 (def (%bridge-classify-path idx raw-path)
   (and (string? raw-path)
        (let ((clean (proto-strip-query raw-path)))
@@ -583,12 +531,11 @@
 (def (%bridge-index-lookup idx method raw-path idwr-present?)
   (and (string? method) (string? raw-path)
        (let* ((clean (proto-strip-query raw-path))
-              (k     (%mp-key method clean))
-              (phit  (hash-get (vector-ref idx 0) k)))
+              (phit  (%mp-get (vector-ref idx 0) method clean)))
          (cond
           (phit phit)
           (idwr-present? #f)
-          ((hash-get (vector-ref idx 1) k) => values)
+          ((%mp-get (vector-ref idx 1) method clean) => values)
           (else (%match-prefix-items (vector-ref idx 2) method clean))))))
 
 (def (%bridge-index-summary proto)
@@ -618,113 +565,3 @@
           (hash-put! bcounts bstr cnt)))
       buckets)
     out))
-
-;;; =========================================================================
-;;; 6. Disjointness, Ordering & Reserved-Namespace Isolation Verifiers
-;;; =========================================================================
-
-(def (%manifest-index-of manifest prefix)
-  (let lp ((xs manifest) (i 0))
-    (cond
-     ((null? xs) #f)
-     ((string=? (hash-get (car xs) "prefix") prefix) i)
-     (else (lp (cdr xs) (fx+ i 1))))))
-
-(def (%order-pair-ok? manifest pair)
-  (let ((bi (%manifest-index-of manifest (car pair)))
-        (ai (%manifest-index-of manifest (cdr pair))))
-    (and bi ai (fx< bi ai))))
-
-;; Verify cross-island reserved-namespace isolation (`ADR-0138`, `REQ-JPROTO-7`):
-;;   1. No two distinct islands may declare overlapping `reserved-namespaces`.
-;;   2. No concrete route in island A may overlap any reserved namespace owned
-;;      by a distinct island B.
-(def (%verify-reserved-namespace-isolation manifest reserved-pairs)
-  (let ((viols '()))
-    (let lp-i ((xs reserved-pairs))
-      (when (pair? xs)
-        (let ((is1 (caar xs)) (ns1 (cdar xs)))
-          (let lp-j ((ys (cdr xs)))
-            (when (pair? ys)
-              (let ((is2 (caar ys)) (ns2 (cdar ys)))
-                (when (and (not (string=? is1 is2))
-                           (%prefixes-overlap? ns1 ns2))
-                  (set! viols
-                    (cons (hash ("kind" "namespace-namespace-overlap")
-                                ("a_island" is1) ("a_namespace" ns1)
-                                ("b_island" is2) ("b_namespace" ns2))
-                          viols))))
-              (lp-j (cdr ys)))))
-        (lp-i (cdr xs))))
-    (for-each
-      (lambda (entry)
-        (let ((ri (hash-get entry "island"))
-              (rp (hash-get entry "prefix")))
-          (for-each
-            (lambda (np)
-              (let ((ni (car np)) (ns (cdr np)))
-                (when (and (not (string=? ri ni))
-                           (%prefixes-overlap? rp ns))
-                  (set! viols
-                    (cons (hash ("kind" "route-foreign-namespace-overlap")
-                                ("route_island" ri) ("route_prefix" rp)
-                                ("owner_island" ni) ("reserved_namespace" ns))
-                          viols)))))
-            reserved-pairs)))
-      manifest)
-    (hash ("isolated" (null? viols))
-          ("violation_count" (length viols))
-          ("violations" (reverse viols))
-          ("namespace_count" (length reserved-pairs)))))
-
-(def (%verify-manifest-disjoint-and-ordered manifest constraints reserved)
-  (let ((collisions '())
-        (seen       (make-hash-table))
-        (dups       0))
-    (let lp-i ((xs manifest))
-      (when (pair? xs)
-        (let* ((e1  (car xs))
-               (p1  (hash-get e1 "prefix"))
-               (is1 (hash-get e1 "island")))
-          (if (hash-get seen p1)
-            (set! dups (fx+ dups 1))
-            (hash-put! seen p1 is1))
-          (let lp-j ((ys (cdr xs)))
-            (when (pair? ys)
-              (let* ((e2  (car ys))
-                     (p2  (hash-get e2 "prefix"))
-                     (is2 (hash-get e2 "island")))
-                (when (and (not (string=? is1 is2))
-                           (%prefixes-overlap? p1 p2))
-                  (set! collisions
-                    (cons (hash ("a_island" is1) ("a_prefix" p1)
-                                ("b_island" is2) ("b_prefix" p2))
-                          collisions))))
-              (lp-j (cdr ys)))))
-        (lp-i (cdr xs))))
-    (let* ((ns-rep    (%verify-reserved-namespace-isolation manifest reserved))
-           (async-ok? (%order-pair-ok? manifest '("/v1/microkernel/async/" . "/v1/microkernel/")))
-           (hz-ok?    (%order-pair-ok? manifest '("/healthz" . "/health")))
-           (resp-ok?  (%order-pair-ok? manifest '("/v1/responses/" . "/v1/responses")))
-           (prot-ok?  (%order-pair-ok? manifest '("/v1/protocols/" . "/v1/protocols")))
-           (all-ord?  (let lp ((cs constraints))
-                        (cond
-                         ((null? cs) #t)
-                         ((%order-pair-ok? manifest (car cs)) (lp (cdr cs)))
-                         (else #f)))))
-      (hash ("disjoint" (null? collisions))
-            ("collision_count" (length collisions))
-            ("collisions" (reverse collisions))
-            ("namespaces_isolated" (hash-get ns-rep "isolated"))
-            ("namespace_violation_count" (hash-get ns-rep "violation_count"))
-            ("namespace_violations" (hash-get ns-rep "violations"))
-            ("reserved_namespace_count" (hash-get ns-rep "namespace_count"))
-            ("duplicate_count" dups)
-            ("async_before_micro" async-ok?)
-            ("healthz_before_health" hz-ok?)
-            ("responses_item_before_root" resp-ok?)
-            ("protocols_item_before_root" prot-ok?)
-            ("order_constraint_count" (length constraints))
-            ("all_order_constraints_ok" all-ord?)
-            ("island_count" 3)
-            ("entry_count" (length manifest))))))

@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/http-plane/kontinuum)
+        :tao3k/kontinuum/server/http-plane/kontinuum
+        "./manifest-contract-test-kit.ss")
 
 (export split-limb-fnv-sealing-and-streaming-routes-test)
 
@@ -60,66 +61,6 @@
         h
         (lp (fx+ i 1)
             (bitwise-and (* (bitwise-xor h (u8vector-ref v i)) +fnv-prm+) +fnv-msk+))))))
-
-(def (%read-u8-all port)
-  (let ((buf (make-u8vector 4096 0)))
-    (let lp ((chunks '()) (total 0))
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (or (not (fixnum? n)) (fx<= n 0))
-          (let ((out (make-u8vector total 0)))
-            (let clp ((cs (reverse chunks)) (off 0))
-              (if (null? cs)
-                out
-                (let* ((c (car cs)) (k (u8vector-length c)))
-                  (subu8vector-move! c 0 k out off)
-                  (clp (cdr cs) (fx+ off k))))))
-          (let ((slice (make-u8vector n 0)))
-            (subu8vector-move! buf 0 n slice 0)
-            (lp (cons slice chunks) (fx+ total n))))))))
-
-(def (%find-sub (s : :string) (pat : :string) (start : :fixnum := 0))
-  (let ((sn (string-length s))
-        (pn (string-length pat)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i pn) sn) #f)
-       ((string=? (substring s i (fx+ i pn)) pat) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%tcp-req (port : :fixnum) (method : :string) (target : :string) (body : :string := ""))
-  (let* ((bb (string->bytes body))
-         (req (string-append
-                method " " target " HTTP/1.1\r\n"
-                "Host: 127.0.0.1\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " (number->string (u8vector-length bb)) "\r\n"
-                "Connection: close\r\n\r\n"
-                body))
-         (conn (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (unwind-protect
-      (begin
-        (let ((rb (string->bytes req)))
-          (write-subu8vector rb 0 (u8vector-length rb) conn)
-          (force-output conn))
-        (let* ((raw  (bytes->string (%read-u8-all conn)))
-               (sep  (%find-sub raw "\r\n\r\n" 0))
-               (hdr  (if sep (substring raw 0 sep) raw))
-               (bstr (if sep (substring raw (fx+ sep 4) (string-length raw)) ""))
-               (eol  (or (%find-sub hdr "\r\n" 0) (string-length hdr)))
-               (line (substring hdr 0 eol))
-               (sp1  (%find-sub line " " 0))
-               (code (if (and sp1 (fx<= (fx+ sp1 4) eol))
-                       (or (string->number (substring line (fx+ sp1 1) (fx+ sp1 4))) -1)
-                       -1)))
-          (values code hdr bstr)))
-      (with-catch void (lambda () (close-port conn))))))
-
-(def (%count-file-lines (path : :string))
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ((n 0))
-        (let ((ln (read-line p)))
-          (if (eof-object? ln) n (lp (fx+ n 1))))))))
 
 (def (%make-cart cid diag bias)
   (let ((a (make-f32vector 256 0.0))
@@ -326,8 +267,8 @@
                 (check (hash-get tel "conservation_ok") => #t)))))))
 
     (test-case "REQ-SEAL-3: Zero-digit async-wave modular split (< 600L) & re-export parity"
-      (let ((core-loc (%count-file-lines "server/delta-strata/async-microkernel-wave.ss"))
-            (hlp-loc  (%count-file-lines "server/delta-strata/async-wave-frame.ss")))
+      (let ((core-loc (count-file-lines "server/delta-strata/async-microkernel-wave.ss"))
+            (hlp-loc  (count-file-lines "server/delta-strata/async-wave-frame.ss")))
         (displayln "PHASE84_SPLIT_LOC: core=" core-loc " frame_helper=" hlp-loc)
         (check (async-wave-module-split-budget-ok? core-loc hlp-loc) => #t))
       ;; Transparent re-export parity from `async-microkernel-wave.ss`
@@ -352,7 +293,7 @@
                       '("mesh" "--checkpoint-on-exit" "--checkpoint-interval-sec" "30" "--port" "19480"))))
         (check mode => 'mesh)
         (check rest => '("--checkpoint-on-exit" "--checkpoint-interval-sec" "30" "--port" "19480")))
-      (check (and (%find-sub (kontinuum-usage-string) "--checkpoint-interval-sec" 0) #t) => #t)
+      (check (str-contains? (kontinuum-usage-string) "--checkpoint-interval-sec") => #t)
       ;; Live loopback TCP test of all 4 ADR-0119 Island-2 routes incl. F12 403 + F16 SSE sanitizer
       (let-values (((gw _wt _env _co _pr _adp)
                     (%make-fixture
@@ -371,34 +312,34 @@
               ;; Tenant-guarded ADR-0119 SSE POST routes: F12 403, valid 200 + F16 sanitization, GET/smuggle 404
               (for-each
                 (lambda (p)
-                  (let-values (((c-miss _h1 _b1) (%tcp-req port "POST" p "{}"))
-                               ((c-zero _h2 _b2) (%tcp-req port "POST" p "{\"tenant_domain\":0}"))
-                               ((c-ovf  _h3 _b3) (%tcp-req port "POST" p "{\"tenant_domain\":4294967296}"))
-                               ((c-ok   h-ok b-ok) (%tcp-req port "POST" p "{\"tenant_domain\":42}"))
-                               ((c-get  _h5 _b5) (%tcp-req port "GET" p ""))
-                               ((c-smug _h6 _b6) (%tcp-req port "POST" (string-append p "-evil") "{\"tenant_domain\":42}"))
-                               ((c-ext  _h7 _b7) (%tcp-req port "POST" (string-append p "/extra") "{\"tenant_domain\":42}")))
+                  (let-values (((c-miss _h1 _b1) (http-loopback-roundtrip port "POST" p "{}"))
+                               ((c-zero _h2 _b2) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":0}"))
+                               ((c-ovf  _h3 _b3) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":4294967296}"))
+                               ((c-ok   h-ok b-ok) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":42}"))
+                               ((c-get  _h5 _b5) (http-loopback-roundtrip port "GET" p ""))
+                               ((c-smug _h6 _b6) (http-loopback-roundtrip port "POST" (string-append p "-evil") "{\"tenant_domain\":42}"))
+                               ((c-ext  _h7 _b7) (http-loopback-roundtrip port "POST" (string-append p "/extra") "{\"tenant_domain\":42}")))
                     (check c-miss => 403)
                     (check c-zero => 403)
                     (check c-ovf => 403)
                     (check c-ok => 200)
-                    (check (and (%find-sub h-ok "text/event-stream" 0) #t) => #t)
+                    (check (str-contains? h-ok "text/event-stream") => #t)
                     ;; Bare +nan.0 & -inf.0 sanitized to null; quoted "+nan.0" kept bit-exact!
-                    (check (and (%find-sub b-ok "\"score\":null" 0) #t) => #t)
-                    (check (and (%find-sub b-ok "\"bound\":null" 0) #t) => #t)
-                    (check (and (%find-sub b-ok "\"literal\":\"+nan.0\"" 0) #t) => #t)
+                    (check (str-contains? b-ok "\"score\":null") => #t)
+                    (check (str-contains? b-ok "\"bound\":null") => #t)
+                    (check (str-contains? b-ok "\"literal\":\"+nan.0\"") => #t)
                     (check c-get => 404)
                     (check c-smug => 404)
                     (check c-ext => 404)))
                 '("/v1/emmu/sessions/resumable-wave/stream"
                   "/v1/emmu/sessions/resumable-wave/resume/stream"))
               ;; Telemetry GET & Operator Reaper POST (Audit F18 extended)
-              (let-values (((ct-ok   _h1 _1) (%tcp-req port "GET" "/v1/emmu/sessions/streaming-fabric/telemetry" ""))
-                           ((ct-post _h2 _2) (%tcp-req port "POST" "/v1/emmu/sessions/streaming-fabric/telemetry" "{}"))
-                           ((ct-smug _h3 _3) (%tcp-req port "GET" "/v1/emmu/sessions/streaming-fabric/telemetry/x" ""))
-                           ((cr-ok   _h4 _4) (%tcp-req port "POST" "/v1/emmu/sessions/streaming-fabric/reap" "{\"force_evict_count\":1}"))
-                           ((cr-get  _h5 _5) (%tcp-req port "GET" "/v1/emmu/sessions/streaming-fabric/reap" ""))
-                           ((cr-smug _h6 _6) (%tcp-req port "POST" "/v1/emmu/sessions/streaming-fabric/reap-evil" "{}")))
+              (let-values (((ct-ok   _h1 _1) (http-loopback-roundtrip port "GET" "/v1/emmu/sessions/streaming-fabric/telemetry" ""))
+                           ((ct-post _h2 _2) (http-loopback-roundtrip port "POST" "/v1/emmu/sessions/streaming-fabric/telemetry" "{}"))
+                           ((ct-smug _h3 _3) (http-loopback-roundtrip port "GET" "/v1/emmu/sessions/streaming-fabric/telemetry/x" ""))
+                           ((cr-ok   _h4 _4) (http-loopback-roundtrip port "POST" "/v1/emmu/sessions/streaming-fabric/reap" "{\"force_evict_count\":1}"))
+                           ((cr-get  _h5 _5) (http-loopback-roundtrip port "GET" "/v1/emmu/sessions/streaming-fabric/reap" ""))
+                           ((cr-smug _h6 _6) (http-loopback-roundtrip port "POST" "/v1/emmu/sessions/streaming-fabric/reap-evil" "{}")))
                 (check ct-ok => 200)
                 (check ct-post => 404)
                 (check ct-smug => 404)
@@ -412,9 +353,9 @@
                               gw "POST" "/v1/emmu/sessions/resumable-wave/stream" "{\"tenant_domain\":42}")))
                 (check dc => 200)
                 (check dct => "text/event-stream")
-                (check (and (%find-sub dbody "\"score\":null" 0) #t) => #t)
-                (check (and (%find-sub dbody "\"bound\":null" 0) #t) => #t)
-                (check (and (%find-sub dbody "\"literal\":\"+nan.0\"" 0) #t) => #t))
+                (check (str-contains? dbody "\"score\":null") => #t)
+                (check (str-contains? dbody "\"bound\":null") => #t)
+                (check (str-contains? dbody "\"literal\":\"+nan.0\"") => #t))
               (let ((gt (unified-serving-gateway-telemetry gw)))
                 (check (hash-get gt "auth_403_blocked") => 6)
                 (check (hash-get gt "sse_sanitized_tokens") => 2)))

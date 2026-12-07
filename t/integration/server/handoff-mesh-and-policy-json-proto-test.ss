@@ -30,7 +30,6 @@
         :std/encoding/json
         (only-in :clan/poo/object .@ .call .def .o .ref .slot?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (prefix-in :tao3k/kontinuum/runtime/residency/json-proto-codec rtjp.)
         (prefix-in :tao3k/kontinuum/models/mtl-graph/json-proto mtljp.)
         (prefix-in :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto srvjp.)
         :tao3k/kontinuum/profiles/inference/headroom-overclock
@@ -44,86 +43,10 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener)
+        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        "./manifest-contract-test-kit.ss")
 
 (export handoff-mesh-and-policy-json-proto-test)
-
-(def (%trim-ws (s : :string))
-  (let* ((n (string-length s))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
-
-(def (%run-shell-trimmed (cmd : :string))
-  (let* ((p (open-process
-              (list path: "/bin/sh"
-                    arguments: (list "-c" (string-append "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; " cmd))
-                    stdout-redirection: #t
-                    stderr-redirection: #f)))
-         (out (read-line p #f)))
-    (process-status p)
-    (close-port p)
-    (%trim-ws (if (string? out) out ""))))
-
-(def (%find-sub (hay : :string) (ndl : :string) (start : :fixnum))
-  (let ((hn (string-length hay))
-        (nn (string-length ndl)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i nn) hn) #f)
-       ((string=? (substring hay i (fx+ i nn)) ndl) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%scan-file-json-protos (file-path : :string))
-  (let* ((txt (call-with-input-file file-path (lambda (p) (read-line p #f))))
-         (dir (path-directory file-path)))
-    (let lp ((i 0) (acc '()))
-      (let ((hit (%find-sub txt "(json-proto " i)))
-        (if (not hit)
-          (reverse acc)
-          (let ((q1 (%find-sub txt "\"" hit)))
-            (if (not q1)
-              (reverse acc)
-              (let ((q2 (%find-sub txt "\"" (fx+ q1 1))))
-                (if (not q2)
-                  (reverse acc)
-                  (let ((rel (substring txt (fx+ q1 1) q2)))
-                    (if (and (fx> (string-length rel) 5)
-                             (string=? (substring rel (fx- (string-length rel) 5) (string-length rel)) ".json"))
-                      (lp (fx+ q2 1) (cons (path-expand rel dir) acc))
-                      (lp (fx+ q2 1) acc))))))))))))
-
-(def (%raises? thunk)
-  (try (begin (thunk) #f)
-       (catch (_e) #t)))
-
-(def (%read-json-file path)
-  (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-         (txt  (call-with-input-file path (lambda (p) (read-line p #f)))))
-    (string->json txt opts)))
-
-;; Parse actual top-level `(import ...)` S-expressions so comments mentioning
-;; `:clan/poo/mop` never trigger false positives.
-(def (%sexp-has-symbol? expr target)
-  (cond
-   ((eq? expr target) #t)
-   ((pair? expr) (or (%sexp-has-symbol? (car expr) target)
-                     (%sexp-has-symbol? (cdr expr) target)))
-   (else #f)))
-
-(def (%imports-mop? path)
-  (call-with-input-file path
-    (lambda (p)
-      (let lp ()
-        (let ((form (read p)))
-          (cond
-           ((eof-object? form) #f)
-           ((and (pair? form) (eq? (car form) 'import)
-                 (%sexp-has-symbol? (cdr form) ':clan/poo/mop))
-            #t)
-           (else (lp))))))))
 
 (def (%make-test-env)
   (let ((cbank (make-gdn-cartridge-bank max-composed: 8))
@@ -136,58 +59,6 @@
                     (new-epistemic-microkernel-env
                       42 "policy-adr0144" "gemma-base" "qwen-target" cbank coord tbl)))
         env))))
-
-(def (%read-all-text port)
-  (let ((buf (make-u8vector 4096))
-        (chunks '()))
-    (let lp ()
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (if (fx> n 0)
-          (let ((slice (make-u8vector n)))
-            (subu8vector-move! buf 0 n slice 0)
-            (set! chunks (cons slice chunks))
-            (lp))
-          (let* ((ordered (reverse chunks))
-                 (total (let sum ((xs ordered) (a 0))
-                          (if (null? xs) a (sum (cdr xs) (fx+ a (u8vector-length (car xs)))))))
-                 (out (make-u8vector total)))
-            (let fill ((xs ordered) (off 0))
-              (unless (null? xs)
-                (let* ((v (car xs))
-                       (k (u8vector-length v)))
-                  (subu8vector-move! v 0 k out off)
-                  (fill (cdr xs) (fx+ off k)))))
-            (bytes->string out)))))))
-
-(def (%tcp-roundtrip port method target (body ""))
-  (let* ((bbytes (string->bytes body))
-         (req    (string-append
-                   method " " target " HTTP/1.1\r\n"
-                   "Host: 127.0.0.1\r\n"
-                   "Connection: close\r\n"
-                   (if (fx> (u8vector-length bbytes) 0)
-                     (string-append "Content-Type: application/json\r\n"
-                                    "Content-Length: " (number->string (u8vector-length bbytes)) "\r\n")
-                     "Content-Length: 0\r\n")
-                   "\r\n"))
-         (rbytes (string->bytes req))
-         (conn   (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (try
-      (write-subu8vector rbytes 0 (u8vector-length rbytes) conn)
-      (when (fx> (u8vector-length bbytes) 0)
-        (write-subu8vector bbytes 0 (u8vector-length bbytes) conn))
-      (force-output conn)
-      (let* ((raw  (%read-all-text conn))
-             (sep  (%find-sub raw "\r\n\r\n" 0))
-             (hdr  (if sep (substring raw 0 sep) raw))
-             (resp (if sep (substring raw (fx+ sep 4) (string-length raw)) ""))
-             (sp1  (%find-sub hdr " " 0))
-             (code (if (and sp1 (fx<= (fx+ sp1 4) (string-length hdr)))
-                     (string->number (substring hdr (fx+ sp1 1) (fx+ sp1 4)))
-                     0)))
-        (values code hdr resp))
-      (finally
-        (with-catch (lambda (_) #f) (lambda () (close-port conn)))))))
 
 (def handoff-mesh-and-policy-json-proto-test
   (test-suite "ADR-0144 Handoff Mesh, Traffic Governance & Plane-1 Policy json-proto Convergence"
@@ -208,26 +79,26 @@
       ;; O(1) handoff vs protocol path predicates & strict single-segment anti-smuggling
       (for-each
         (lambda (hp)
-          (check (proto-protocol-bridge-handoff-path? hp) => #t)
-          (check (proto-protocol-bridge-handoff-path? (string-append hp "?x=1")) => #t)
-          (check (proto-protocol-bridge-protocol-path? hp) => #f))
+          (check (proto-protocol-bridge-role-path? 'handoff hp) => #t)
+          (check (proto-protocol-bridge-role-path? 'handoff (string-append hp "?x=1")) => #t)
+          (check (proto-protocol-bridge-role-path? 'protocol hp) => #f))
         '("/v1/protocols/handoff/telemetry"
           "/v1/protocols/handoff/export"
           "/v1/protocols/handoff/accept"
           "/v1/protocols/handoff/select-peer"))
       (for-each
         (lambda (pp)
-          (check (proto-protocol-bridge-protocol-path? pp) => #t)
-          (check (proto-protocol-bridge-handoff-path? pp) => #f))
+          (check (proto-protocol-bridge-role-path? 'protocol pp) => #t)
+          (check (proto-protocol-bridge-role-path? 'handoff pp) => #f))
         '("/v1/protocols"
           "/v1/protocols/telemetry"
           "/v1/protocols/load"
           "/v1/protocols/negotiate"
           "/v1/routing/cache-affinity"
           "/v1/protocols/kontinuum-emmu-handoff-mesh-v1"))
-      (check (proto-protocol-bridge-protocol-path? "/v1/protocols/") => #f)
-      (check (proto-protocol-bridge-protocol-path? "/v1/protocols/a/b") => #f)
-      (check (proto-protocol-bridge-handoff-path? "/v1/protocols/handoff/evil") => #f)
+      (check (proto-protocol-bridge-role-path? 'protocol "/v1/protocols/") => #f)
+      (check (proto-protocol-bridge-role-path? 'protocol "/v1/protocols/a/b") => #f)
+      (check (proto-protocol-bridge-role-path? 'handoff "/v1/protocols/handoff/evil") => #f)
       ;; Direct Island-2 dispatch blocks embedded multi-segment traversal
       (check (dispatch-emmu-unified-wave-route "GET" "/v1/protocols/a/b" "") => #f)
       ;; Primary lookup ignores idwr-present?; fallback yields when idwr-present?=#t
@@ -240,24 +111,21 @@
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/foo" #f) => 'none)
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/a/b" #f) => #f)
       ;; Cross-parity with read-only upstream `kontinuum-emmu-handoff-mesh.json`
-      (let* ((hm  (%read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-handoff-mesh.json"))
+      (let* ((hm  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-handoff-mesh.json"))
              (rts (hash-get hm "routes")))
         (check (length rts) => 4)
         (for-each
           (lambda (spec)
-            (let* ((sp   (%find-sub spec " " 0))
-                   (meth (substring spec 0 sp))
-                   (path (substring spec (fx+ sp 1) (string-length spec))))
+            (let-values (((meth path) (split-method-path spec)))
               (check (proto-protocol-bridge-primary-route? meth path) => #t)
-              (check (proto-protocol-bridge-handoff-path? path) => #t)))
+              (check (proto-protocol-bridge-role-path? 'handoff path) => #t)))
           rts))
-      ;; Zero hardcoded `/v1/protocols/handoff/` or `/v1/protocols/negotiate` literals in all 3 server files
+      ;; Zero hardcoded `/v1/protocols/handoff/` or `/v1/protocols/negotiate` AST string literals in all 3 server files
       (for-each
         (lambda (sf)
-          (let ((src (call-with-input-file sf (lambda (p) (read-line p #f)))))
-            (check (%find-sub src "\"/v1/protocols/handoff/" 0) => #f)
-            (check (%find-sub src "\"/v1/protocols/negotiate\"" 0) => #f)
-            (check (%find-sub src "\"/v1/protocols/load\"" 0) => #f)))
+          (check (sexp-file-has-string-prefix-literal? sf "/v1/protocols/handoff/") => #f)
+          (check (sexp-file-has-string-literal? sf "/v1/protocols/negotiate") => #f)
+          (check (sexp-file-has-string-literal? sf "/v1/protocols/load") => #f))
         '("server/delta-strata/microkernel-serving.ss"
           "server/delta-strata/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
@@ -271,21 +139,21 @@
              (lst  (start-unified-serving-http-listener! gw port: 0))
              (port (unified-serving-http-listener-port lst)))
         (try
-          (let-values (((code _h body) (%tcp-roundtrip port "GET" "/v1/protocols/handoff/telemetry")))
+          (let-values (((code _h body) (http-loopback-roundtrip port "GET" "/v1/protocols/handoff/telemetry")))
             (check code => 200)
             (check (hash-get (tl-parse-json body) "path") => "/v1/protocols/handoff/telemetry"))
           (for-each
             (lambda (ep)
-              (let-values (((c-ok _h1 _b1) (%tcp-roundtrip port "POST" ep "{\"tenant_domain\":17}")))
+              (let-values (((c-ok _h1 _b1) (http-loopback-roundtrip port "POST" ep "{\"tenant_domain\":17}")))
                 (check c-ok => 200))
-              (let-values (((c-no _h2 _b2) (%tcp-roundtrip port "POST" ep "{}")))
+              (let-values (((c-no _h2 _b2) (http-loopback-roundtrip port "POST" ep "{}")))
                 (check c-no => 403)))
             '("/v1/protocols/handoff/export"
               "/v1/protocols/handoff/accept"
               "/v1/protocols/handoff/select-peer"))
-          (let-values (((c-bad _h _b) (%tcp-roundtrip port "GET" "/v1/protocols/a/b")))
+          (let-values (((c-bad _h _b) (http-loopback-roundtrip port "GET" "/v1/protocols/a/b")))
             (check c-bad => 404))
-          (let-values (((code _h body) (%tcp-roundtrip port "GET" "/v1/serving/protos")))
+          (let-values (((code _h body) (http-loopback-roundtrip port "GET" "/v1/serving/protos")))
             (check code => 200)
             (let* ((j   (tl-parse-json body))
                    (pb  (hash-get (hash-get j "protocol_bridge") "summary"))
@@ -325,7 +193,7 @@
         (check (hash-get sh "get_count") => 2)
         (check (hash-get sh "total_live_routes") => 6))
       ;; REQ-IDWR-98 protocol JSON cross-parity
-      (let ((hr (%read-json-file "server/idwr-mesh/protocols/cluster-health-rebalance.json")))
+      (let ((hr (read-json-file "server/idwr-mesh/protocols/cluster-health-rebalance.json")))
         (for-each
           (lambda (k)
             (let ((ep (hash-get hr k)))
@@ -341,7 +209,7 @@
       (check (.call ClusterStateHandoffSurfaceProfile. .lookup "POST" "/v1/cluster/state/evict") => 'admin-bearer)
       (check (.call DistributedProtocolBridgeProfile. .primary-route? "POST" "/v1/protocols/handoff/export") => #t)
       (check (hash-get (.call ClusterStateHandoffSurfaceProfile. .summary) "total_live_routes") => 6)
-      (check (and (%find-sub (.call CliRouterFlagsProfile. .format-usage) "kontinuum router" 0) #t) => #t)
+      (check (str-contains? (.call CliRouterFlagsProfile. .format-usage) "kontinuum router") => #t)
       (let* ((ov-datum (hash ("island-id" "router-overlay")
                              ("extra-routes"
                               (list (hash ("path" "/admin/cluster/custom/probe")
@@ -358,7 +226,7 @@
         (check (hash-get (.call ext-router .summary) "manifest_entries") => (fx+ base-n 1))
         (check (hash-get (.call ClusterRouterSurfaceProfile. .summary) "manifest_entries") => base-n))
       ;; REQ-IDWR-99 protocol JSON cross-parity
-      (let ((tg (%read-json-file "server/idwr-mesh/protocols/cluster-traffic-governance.json")))
+      (let ((tg (read-json-file "server/idwr-mesh/protocols/cluster-traffic-governance.json")))
         (for-each
           (lambda (k)
             (let ((ep (hash-get tg k)))
@@ -411,7 +279,7 @@
         (check (headroom-overclock-desc-cooldown-epochs d3) => 9)
         (check (headroom-overclock-desc-headroom-mib d3) => 15000))
       ;; Fail-closed rejection of overflow ratios, invalid usable-ram-pct, cooldown=0, unknown key
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (validate-headroom-overclock-preset!
                    (.o profile-id: 'bad usable-ram-pct: 88
@@ -419,7 +287,7 @@
                        cow-prefix-pct: 20 lookahead-ring-pct: 5
                        cooldown-epochs: 4 rolling-cold-layers: 0))))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (validate-headroom-overclock-preset!
                    (.o profile-id: 'bad-cd usable-ram-pct: 88
@@ -427,7 +295,7 @@
                        cow-prefix-pct: 18 lookahead-ring-pct: 14
                        cooldown-epochs: 0 rolling-cold-layers: 0))))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (json-proto-text HeadroomOverclockPresetContract "{\"bogus_key\":1}")))
              => #t))
@@ -449,8 +317,8 @@
         (check (mix-memory-envelope-fnv64 14695981039346656037 +ref-mem-envelope-27b-5g+)
                => (mix-memory-envelope-fnv64 14695981039346656037 exp-5g))
         ;; Genuine 4-field POO delta JSON inheritance (`tight-low` & `tight-high` omit shared slots)
-        (let ((raw-low  (%read-json-file "profiles/inference/specs/memory-envelope-tight-low.json"))
-              (raw-high (%read-json-file "profiles/inference/specs/memory-envelope-tight-high.json")))
+        (let ((raw-low  (read-json-file "profiles/inference/specs/memory-envelope-tight-low.json"))
+              (raw-high (read-json-file "profiles/inference/specs/memory-envelope-tight-high.json")))
           (check (hash-length raw-low) => 4)
           (check (hash-length raw-high) => 4)
           (check (hash-key? raw-low "hard-pct") => #f)
@@ -473,32 +341,32 @@
           (check (hash-get jh "hard-pct") => 92)
           (check (hash-get jh "crit-pct") => 98)))
       ;; Fail-closed watermark inversion, pool bounds, and unknown key rejection
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (memory-envelope-preset-proto->desc
                    (json-proto-text MemoryEnvelopePresetContract
                      "{\"id\":\"bad\",\"max-unified-mb\":4096,\"soft-pct\":92,\"hard-pct\":92,\"crit-pct\":98,\"probe-interval-ms\":200,\"preempt-on-hard?\":true,\"rolling-cold-layers\":0}"))))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (memory-envelope-preset-proto->desc
                    (json-proto-text MemoryEnvelopePresetContract
                      "{\"id\":\"bad2\",\"max-unified-mb\":4096,\"soft-pct\":85,\"hard-pct\":98,\"crit-pct\":95,\"probe-interval-ms\":200,\"preempt-on-hard?\":true,\"rolling-cold-layers\":0}"))))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (concurrency-preset-proto->desc
                    (json-proto-text ConcurrencyPresetContract
                      "{\"id\":\"badw\",\"pool-workers\":0,\"pool-scratch-cap\":64,\"min-batch-tokenize\":4,\"min-batch-c4-compile\":4,\"min-batch-cold-dfa\":4,\"min-batch-warm-dfa\":64,\"min-batch-sample\":2,\"min-batch-spec-verify\":2,\"kv-slice-slabs\":192,\"io-prefetch-lanes\":1,\"cont-vm-quanta-per-tick\":1}"))))
              => #t)
-      (check (%raises?
+      (check (thunk-raises?
                (lambda ()
                  (json-proto-text ConcurrencyPresetContract "{\"unknown_slot\":9}")))
              => #t))
 
     (test-case "REQ-JPROTO-25: 50 canonical zero-digit JSON prototypes, zero mop & modularity gates"
       ;; Three-in-one codec unification across all 4 mounts (`eq?` procedure identity!)
-      (check (eq? json-proto-datum rtjp.json-proto-datum) => #t)
+      (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (eq? json-proto-datum mtljp.json-proto-datum) => #t)
       (check (eq? json-proto-datum srvjp.json-proto-datum) => #t)
       (check (eq? json-proto-text  mtljp.json-proto-text) => #t)
@@ -506,66 +374,49 @@
       (check (eq? proto->json-hash srvjp.proto->json-hash) => #t)
       ;; Zero `:clan/poo/mop` imports across all 4 codec surfaces & lean core modules
       (for-each
-        (lambda (f) (check (%imports-mop? f) => #f))
+        (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
-          "runtime/residency/json-proto-codec.ss"
           "models/mtl-graph/json-proto.ss"
           "server/idwr-mesh/protocol-json-proto.ss"
           "profiles/inference/headroom-overclock.ss"
           "profiles/inference/concurrency-core.ss"
           "runtime/residency/serving-manifest-proto.ss"))
-      ;; AST scan all 10 canonical owners -> exactly 50 JSON prototypes, 0 orphans
-      (let* ((m-js  (%scan-file-json-protos "runtime/residency/serving-manifest-proto.ss"))
-             (c-js  (%scan-file-json-protos "profiles/platforms/cuda-nvidia.ss"))
-             (a-js  (%scan-file-json-protos "profiles/platforms/macos-apple-silicon.ss"))
-             (o-js  (%scan-file-json-protos "profiles/inference/openjev-compact.ss"))
-             (d-js  (%scan-file-json-protos "profiles/inference/deepseek-mla.ss"))
-             (l-js  (%scan-file-json-protos "profiles/inference/llama-moe.ss"))
-             (q-js  (%scan-file-json-protos "profiles/inference/qwen-moe.ss"))
-             (g-js  (%scan-file-json-protos "profiles/inference/gemma-family.ss"))
-             (h-js  (%scan-file-json-protos "profiles/inference/headroom-overclock.ss"))
-             (cc-js (%scan-file-json-protos "profiles/inference/concurrency-core.ss"))
-             (sp-js (%scan-file-json-protos "profiles/inference/spec-profile.ss"))
-             (all   (append m-js c-js a-js o-js d-js l-js q-js g-js h-js cc-js sp-js))
-             (on-disk (string->number
-                        (%run-shell-trimmed "fd -e json . runtime/residency/manifests profiles | wc -l")))
-             (prof-rt (string->number
-                        (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/(runtime|server)' profiles/ || true; } | wc -l")))
-             (rt-srv  (string->number
-                        (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/server' runtime/ || true; } | wc -l")))
-             (exec-digits (string->number
-                            (%run-shell-trimmed
-                              "{ fd -e ss . compiler kernel models profiles reasoning runtime scenarios server; fd -e ss -d 1 . csrc; } | { grep -E '[0-9]' || true; } | wc -l")))
-             (json-digits (string->number
-                            (%run-shell-trimmed
-                              "fd -e json . runtime/residency/manifests profiles | { grep -E '[0-9]' || true; } | wc -l")))
-             (top-srv-ss (string->number (%run-shell-trimmed "fd -d 1 -e ss . server | wc -l")))
-             (top-bin    (if (file-exists? "bin") 1 0))
-             (exe-slots  (string->number (%run-shell-trimmed "{ rg -n '\\(exe:' server/*/build.ss || true; } | wc -l")))
-             (max-loc    (string->number
-                           (%run-shell-trimmed
-                             "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (check (>= (length m-js) 12) => #t)
-        (check (length m-js) => (string->number (%run-shell-trimmed "fd -e json . runtime/residency/manifests | wc -l")))
-        (check (+ (length c-js) (length a-js)) => 6)
-        (check (length h-js) => 4)
-        (check (length cc-js) => 4)
-        (check (length sp-js) => 4)
-        (check (<= (length all) on-disk) => #t)
-        (for-each (lambda (f) (check (file-exists? f) => #t)) all)
-        (displayln "ADR-0144-MODULARITY-GATE | canonical_jsons=" (length all) " | prof_imp_rt=" prof-rt
-                   " | rt_srv=" rt-srv
-                   " | exec_digits=" exec-digits
-                   " | json_digits=" json-digits
-                   " | top_srv_ss=" top-srv-ss
-                   " | top_bin=" top-bin
-                   " | exe_slots=" exe-slots
-                   " | max_server_loc=" max-loc)
-        (check prof-rt => 0)
-        (check rt-srv => 0)
-        (check exec-digits => 0)
-        (check json-digits => 0)
-        (check top-srv-ss => 0)
-        (check top-bin => 0)
-        (check exe-slots => 1)
-        (check (fx< max-loc 800) => #t)))))
+      ;; Comment-invariant AST scan across all canonical owners (0 orphans)
+      (let-values (((m-js p-js _i-js all) (sexp-scan-canonical-json-protos)))
+        (let* ((hyg         (audit-repo-modularity-hygiene))
+               (h-js        (sexp-scan-json-protos "profiles/inference/headroom-overclock.ss"))
+               (cc-js       (sexp-scan-json-protos "profiles/inference/concurrency-core.ss"))
+               (sp-js       (sexp-scan-json-protos "profiles/inference/spec-profile.ss"))
+               (on-disk     (hash-get hyg "on_disk_jsons"))
+               (prof-rt     (hash-get hyg "prof_imp_rt"))
+               (rt-srv      (hash-get hyg "rt_srv"))
+               (exec-digits (hash-get hyg "exec_digits"))
+               (json-digits (hash-get hyg "json_digits"))
+               (top-srv-ss  (hash-get hyg "top_srv_ss"))
+               (top-bin     (hash-get hyg "top_bin"))
+               (exe-slots   (hash-get hyg "exe_slots"))
+               (max-loc     (hash-get hyg "max_server_loc")))
+          (check (>= (length m-js) 12) => #t)
+          (check (length m-js) => (hash-get hyg "manifest_disk_jsons"))
+          (check (length p-js) => 6)
+          (check (length h-js) => 4)
+          (check (length cc-js) => 4)
+          (check (length sp-js) => 4)
+          (check (length all) => on-disk)
+          (for-each (lambda (f) (check (file-exists? f) => #t)) all)
+          (displayln "ADR-0144-MODULARITY-GATE | canonical_jsons=" (length all) " | prof_imp_rt=" prof-rt
+                     " | rt_srv=" rt-srv
+                     " | exec_digits=" exec-digits
+                     " | json_digits=" json-digits
+                     " | top_srv_ss=" top-srv-ss
+                     " | top_bin=" top-bin
+                     " | exe_slots=" exe-slots
+                     " | max_server_loc=" max-loc)
+          (check prof-rt => 0)
+          (check rt-srv => 0)
+          (check exec-digits => 0)
+          (check json-digits => 0)
+          (check top-srv-ss => 0)
+          (check top-bin => 0)
+          (check exe-slots => 1)
+          (check (fx< max-loc 800) => #t))))))

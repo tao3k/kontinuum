@@ -424,11 +424,12 @@
 
    ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge,
    ;; Multi-Node Handoff Mesh, Quorum Failover, Federated Reconciler &
-   ;; Converged EMMU Control-Plane Route Manifest (`ADR-0139`, `ADR-0141..0148`):
-   ;; all 16 primary routes (base + quorum + reconcile 3-hop child overlays) plus
-   ;; ADR-0148 topology control routes execute unconditionally on Island 2
-   ;; (`required-u32` on POST); 3 fallback routes execute when `gw.idwr-dispatcher` is absent ---
+   ;; Topology Governor (`ADR-0139`, `ADR-0141..0152`): all 20 primary routes
+   ;; (base + quorum + reconcile + topology 4-hop child overlays) execute
+   ;; unconditionally on Island 2 (`required-u32` on POST); 3 fallback routes
+   ;; execute when `gw.idwr-dispatcher` is absent (single zero-alloc O(1) probe) ---
    ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
+        ;; Upstream ADR-0150 Bloom inventory gossip routes (zero-alloc O(1) lookup)
         (emmu-distributed-control-route-lookup method path))
     => (lambda (bridge-seal)
          (let ((disp (or gw.emmu-dispatcher

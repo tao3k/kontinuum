@@ -25,7 +25,7 @@
 (import :std/test
         :std/encoding/json
         (only-in :clan/poo/object .ref .slot?)
-        :tao3k/kontinuum/runtime/residency/json-proto-codec
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
@@ -42,57 +42,10 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/http-plane/kontinuum)
+        :tao3k/kontinuum/server/http-plane/kontinuum
+        "./manifest-contract-test-kit.ss")
 
 (export json-proto-serving-manifest-convergence-test)
-
-(def (%read-all-text port)
-  (let ((buf (make-u8vector 4096))
-        (out (open-output-u8vector)))
-    (let lp ()
-      (let ((n (read-subu8vector buf 0 4096 port)))
-        (when (fx> n 0)
-          (write-subu8vector buf 0 n out)
-          (lp))))
-    (bytes->string (get-output-u8vector out))))
-
-(def (%find-sub (hay : :string) (needle : :string) (start : :fixnum := 0))
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (let lp ((i start))
-      (cond
-       ((fx> (fx+ i nn) hn) #f)
-       ((string=? (substring hay i (fx+ i nn)) needle) i)
-       (else (lp (fx+ i 1)))))))
-
-(def (%tcp-roundtrip port method target (body ""))
-  (let* ((bbytes (string->bytes body))
-         (req    (string-append
-                   method " " target " HTTP/1.1\r\n"
-                   "Host: 127.0.0.1:" (number->string port) "\r\n"
-                   "Content-Type: application/json\r\n"
-                   "Content-Length: " (number->string (u8vector-length bbytes)) "\r\n"
-                   "Connection: close\r\n\r\n"))
-         (rbytes (string->bytes req))
-         (p      (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (try
-      (write-subu8vector rbytes 0 (u8vector-length rbytes) p)
-      (when (fx> (u8vector-length bbytes) 0)
-        (write-subu8vector bbytes 0 (u8vector-length bbytes) p))
-      (force-output p)
-      (let* ((raw  (%read-all-text p))
-             (sep  (or (%find-sub raw "\r\n\r\n" 0) (string-length raw)))
-             (hdrs (substring raw 0 sep))
-             (resp (if (fx< (fx+ sep 4) (string-length raw))
-                     (substring raw (fx+ sep 4) (string-length raw))
-                     ""))
-             (sp1  (%find-sub hdrs " " 0))
-             (sp2  (and sp1 (%find-sub hdrs " " (fx+ sp1 1))))
-             (code (if (and sp1 sp2)
-                     (or (string->number (substring hdrs (fx+ sp1 1) sp2)) 0)
-                     0)))
-        (values code hdrs resp))
-      (finally (close-port p)))))
 
 (def (%make-test-env)
   (let ((cbank (make-gdn-cartridge-bank max-composed: 8))
@@ -105,40 +58,6 @@
                     (new-epistemic-microkernel-env
                       42 "policy-adr0137" "gemma-base" "qwen-target" cbank coord tbl)))
         env))))
-
-(def (%run-shell-trimmed cmd)
-  (let* ((env-cmd (string-append "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; " cmd))
-         (p   (open-process (list path: "/bin/sh"
-                                  arguments: (list "-c" env-cmd)
-                                  stdin-redirection: #f
-                                  stdout-redirection: #t
-                                  stderr-redirection: #f)))
-         (raw (read-line p #f)))
-    (process-status p)
-    (close-port p)
-    (if (string? raw)
-      (let* ((s raw)
-             (n (string-length s)))
-        (let lp ((i 0))
-          (if (and (fx< i n) (char-whitespace? (string-ref s i)))
-            (lp (fx+ i 1))
-            (let rp ((j n))
-              (if (and (fx> j i) (char-whitespace? (string-ref s (fx- j 1))))
-                (rp (fx- j 1))
-                (substring s i j))))))
-      "")))
-
-(def (%split-method-path (spec : :string))
-  (let ((sp (%find-sub spec " " 0)))
-    (values (substring spec 0 sp)
-            (substring spec (fx+ sp 1) (string-length spec)))))
-
-(def (%materialize-template-path (p : :string))
-  (let ((pos (%find-sub p "{id}" 0)))
-    (if pos
-      (string-append (substring p 0 pos) "sample-item-id"
-                     (substring p (fx+ pos 4) (string-length p)))
-      p)))
 
 (def json-proto-serving-manifest-convergence-test
   (test-suite "ADR-0137 Plane-2 json-proto Serving Plane Migration & Audit F22"
@@ -178,10 +97,12 @@
           (check (hash-get h "island-name") => "emmu")
           (check (length (hash-get h "routes")) => 23)
           (check (string? (hash-get (car (hash-get h "routes")) "path")) => #t)))
-      ;; Verify build-smp-serve.ss tracks `(json-proto ...)` in incremental dirty scanner
-      (let ((bld (call-with-input-file "dev/build-smp-serve.ss" (lambda (p) (read-line p #f)))))
-        (check (and (%find-sub bld "scan-json-proto!" 0) #t) => #t)
-        (check (and (%find-sub bld "(eq? (car expr) 'json-proto)" 0) #t) => #t)))
+      ;; Verify build-smp-serve.ss tracks `(json-proto ...)` via S-exp AST check
+      (check (sexp-file-has-symbol? "dev/build-smp-serve.ss" 'scan-json-proto!) => #t)
+      (check (sexp-file-has-form?
+               "dev/build-smp-serve.ss"
+               (lambda (x) (equal? x '(eq? (car expr) 'json-proto))))
+             => #t))
 
     (test-case "REQ-JPROTO-2 & 3: Exact 64-entry manifest, 4/4 order constraints & upstream protocol parity"
       ;; Real POO inheritance across core -> extended profiles
@@ -240,8 +161,8 @@
                    (rts (or (hash-get obj "routes") '())))
               (for-each
                 (lambda (rt)
-                  (let-values (((m p) (%split-method-path rt)))
-                    (let ((mp (%materialize-template-path p)))
+                  (let-values (((m p) (split-method-path rt)))
+                    (let ((mp (materialize-template-path p)))
                       (check (strict-island-three-route-allowed? m mp) => #t)
                       (check (and (proto-island-three-route-lookup m mp) #t) => #t)
                       (set! checked (fx+ checked 1)))))
@@ -338,7 +259,7 @@
              (port      (unified-serving-http-listener-port lst)))
         (try
           ;; 1. Live GET /v1/serving/protos returns proto->json-hash discovery
-          (let-values (((c _h b) (%tcp-roundtrip port "GET" "/v1/serving/protos")))
+          (let-values (((c _h b) (http-loopback-roundtrip port "GET" "/v1/serving/protos")))
             (check c => 200)
             (let ((j (tl-parse-json b)))
               (check (hash-get j "ok") => #t)
@@ -349,18 +270,18 @@
           ;; 2. All 5 ADR-0134 + 4 ADR-0136 Island-2 routes (5 GET probes/audit + 4 F12 tenant-sealed POSTs)
           (for-each
             (lambda (p)
-              (let-values (((c _h _b) (%tcp-roundtrip port "GET" p))
-                           ((cw _hw _bw) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":42}")))
+              (let-values (((c _h _b) (http-loopback-roundtrip port "GET" p))
+                           ((cw _hw _bw) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":42}")))
                 (check c => 200)
                 (check cw => 404)))
             '("/v1/emmu/healthz" "/v1/emmu/readyz" "/v1/emmu/metrics"
               "/v1/emmu/audit/verify" "/v1/emmu/policy/telemetry"))
           (for-each
             (lambda (p)
-              (let-values (((c-ok _h1 _b1) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":42}"))
-                           ((c-z _h2 _b2)  (%tcp-roundtrip port "POST" p "{\"tenant_domain\":0}"))
-                           ((c-m _h3 _b3)  (%tcp-roundtrip port "POST" p "{}"))
-                           ((c-g _h4 _b4)  (%tcp-roundtrip port "GET" p)))
+              (let-values (((c-ok _h1 _b1) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":42}"))
+                           ((c-z _h2 _b2)  (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":0}"))
+                           ((c-m _h3 _b3)  (http-loopback-roundtrip port "POST" p "{}"))
+                           ((c-g _h4 _b4)  (http-loopback-roundtrip port "GET" p)))
                 (check c-ok => 200)
                 (check c-z => 403)
                 (check c-m => 403)
@@ -371,15 +292,15 @@
           ;; 3. Audit F22 live closure on POST /v1/responses & POST /v1/routing/cache-affinity
           (for-each
             (lambda (p)
-              (let-values (((c-omit _h1 _b1) (%tcp-roundtrip port "POST" p "{\"model\":\"qwen\"}"))
-                           ((c-val  _h2 _b2) (%tcp-roundtrip port "POST" p "{\"model\":\"qwen\",\"tenant_domain\":42}"))
-                           ((c-zero _h3 b3)  (%tcp-roundtrip port "POST" p "{\"tenant_domain\":0}"))
-                           ((c-neg  _h4 _b4) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":-5}"))
-                           ((c-str  _h5 _b5) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":\"bad\"}"))
-                           ((c-null _h6 _b6) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":null}"))
-                           ((c-flt  _h7 _b7) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":1.5}"))
-                           ((c-ovf  _h8 _b8) (%tcp-roundtrip port "POST" p "{\"tenant_domain\":4294967296}"))
-                           ((c-badj _h9 _b9) (%tcp-roundtrip port "POST" p "{broken")))
+              (let-values (((c-omit _h1 _b1) (http-loopback-roundtrip port "POST" p "{\"model\":\"qwen\"}"))
+                           ((c-val  _h2 _b2) (http-loopback-roundtrip port "POST" p "{\"model\":\"qwen\",\"tenant_domain\":42}"))
+                           ((c-zero _h3 b3)  (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":0}"))
+                           ((c-neg  _h4 _b4) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":-5}"))
+                           ((c-str  _h5 _b5) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":\"bad\"}"))
+                           ((c-null _h6 _b6) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":null}"))
+                           ((c-flt  _h7 _b7) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":1.5}"))
+                           ((c-ovf  _h8 _b8) (http-loopback-roundtrip port "POST" p "{\"tenant_domain\":4294967296}"))
+                           ((c-badj _h9 _b9) (http-loopback-roundtrip port "POST" p "{broken")))
                 (check c-omit => 200)
                 (check c-val => 200)
                 (check c-zero => 403)
@@ -393,24 +314,24 @@
             '("/v1/responses" "/v1/routing/cache-affinity"))
 
           ;; 4. Query-string F22 guard + SSE sanitization on POST /v1/responses?stream=1
-          (let-values (((c-qz _hz _bz) (%tcp-roundtrip port "POST" "/v1/responses?stream=1" "{\"tenant_domain\":0}"))
-                       ((c-ss _hs bss) (%tcp-roundtrip port "POST" "/v1/responses?stream=1" "{\"input\":\"hi\"}")))
+          (let-values (((c-qz _hz _bz) (http-loopback-roundtrip port "POST" "/v1/responses?stream=1" "{\"tenant_domain\":0}"))
+                       ((c-ss _hs bss) (http-loopback-roundtrip port "POST" "/v1/responses?stream=1" "{\"input\":\"hi\"}")))
             (check c-qz => 403)
             (check c-ss => 200)
-            (check (and (%find-sub bss "\"delta\":null" 0) #t) => #t)
-            (check (and (%find-sub bss "\"lit\":\"+nan.0\"" 0) #t) => #t))
+            (check (str-contains? bss "\"delta\":null") => #t)
+            (check (str-contains? bss "\"lit\":\"+nan.0\"") => #t))
 
           ;; 5. Strict single-segment prefix-item routing on /v1/responses/{id} & /v1/protocols/{id}
-          (let-values (((c1 _h1 _b1) (%tcp-roundtrip port "GET" "/v1/responses/resp_abc"))
-                       ((c2 _h2 _b2) (%tcp-roundtrip port "DELETE" "/v1/responses/resp_abc"))
-                       ((c3 _h3 _b3) (%tcp-roundtrip port "POST" "/v1/responses/resp_abc" "{}"))
-                       ((c4 _h4 _b4) (%tcp-roundtrip port "GET" "/v1/responses/"))
-                       ((c5 _h5 _b5) (%tcp-roundtrip port "GET" "/v1/responses/a/b"))
-                       ((c6 _h6 _b6) (%tcp-roundtrip port "GET" "/v1/protocols"))
-                       ((c7 _h7 _b7) (%tcp-roundtrip port "GET" "/v1/protocols/openai-responses-v1"))
-                       ((c8 _h8 _b8) (%tcp-roundtrip port "GET" "/v1/protocols/"))
-                       ((c9 _h9 _b9) (%tcp-roundtrip port "GET" "/v1/protocols/a/b"))
-                       ((c10 _h10 _b10) (%tcp-roundtrip port "DELETE" "/v1/protocols/foo")))
+          (let-values (((c1 _h1 _b1) (http-loopback-roundtrip port "GET" "/v1/responses/resp_abc"))
+                       ((c2 _h2 _b2) (http-loopback-roundtrip port "DELETE" "/v1/responses/resp_abc"))
+                       ((c3 _h3 _b3) (http-loopback-roundtrip port "POST" "/v1/responses/resp_abc" "{}"))
+                       ((c4 _h4 _b4) (http-loopback-roundtrip port "GET" "/v1/responses/"))
+                       ((c5 _h5 _b5) (http-loopback-roundtrip port "GET" "/v1/responses/a/b"))
+                       ((c6 _h6 _b6) (http-loopback-roundtrip port "GET" "/v1/protocols"))
+                       ((c7 _h7 _b7) (http-loopback-roundtrip port "GET" "/v1/protocols/openai-responses-v1"))
+                       ((c8 _h8 _b8) (http-loopback-roundtrip port "GET" "/v1/protocols/"))
+                       ((c9 _h9 _b9) (http-loopback-roundtrip port "GET" "/v1/protocols/a/b"))
+                       ((c10 _h10 _b10) (http-loopback-roundtrip port "DELETE" "/v1/protocols/foo")))
             (check c1 => 200)
             (check c2 => 200)
             (check c3 => 404)
@@ -423,16 +344,16 @@
             (check c10 => 404))
 
           ;; 6. vLLM / SGLang control plane + ?query forwarding + wrong method/suffix 404
-          (let-values (((cs _hs bs) (%tcp-roundtrip port "POST" "/sleep?level=2" "{}"))
-                       ((cw _hw _bw) (%tcp-roundtrip port "POST" "/wake_up" "{}"))
-                       ((ci _hi _bi) (%tcp-roundtrip port "GET" "/is_sleeping"))
-                       ((cr _hr _br) (%tcp-roundtrip port "POST" "/reset_prefix_cache" "{}"))
-                       ((cf _hf _bf) (%tcp-roundtrip port "POST" "/flush_cache" "{}"))
-                       ((cm _hm _bm) (%tcp-roundtrip port "GET" "/get_model_info"))
-                       ((cv _hv _bv) (%tcp-roundtrip port "GET" "/get_server_info"))
-                       ((cb1 _hb1 _bb1) (%tcp-roundtrip port "GET" "/sleep"))
-                       ((cb2 _hb2 _bb2) (%tcp-roundtrip port "POST" "/sleep-evil" "{}"))
-                       ((cb3 _hb3 _bb3) (%tcp-roundtrip port "POST" "/is_sleeping" "{}")))
+          (let-values (((cs _hs bs) (http-loopback-roundtrip port "POST" "/sleep?level=2" "{}"))
+                       ((cw _hw _bw) (http-loopback-roundtrip port "POST" "/wake_up" "{}"))
+                       ((ci _hi _bi) (http-loopback-roundtrip port "GET" "/is_sleeping"))
+                       ((cr _hr _br) (http-loopback-roundtrip port "POST" "/reset_prefix_cache" "{}"))
+                       ((cf _hf _bf) (http-loopback-roundtrip port "POST" "/flush_cache" "{}"))
+                       ((cm _hm _bm) (http-loopback-roundtrip port "GET" "/get_model_info"))
+                       ((cv _hv _bv) (http-loopback-roundtrip port "GET" "/get_server_info"))
+                       ((cb1 _hb1 _bb1) (http-loopback-roundtrip port "GET" "/sleep"))
+                       ((cb2 _hb2 _bb2) (http-loopback-roundtrip port "POST" "/sleep-evil" "{}"))
+                       ((cb3 _hb3 _bb3) (http-loopback-roundtrip port "POST" "/is_sleeping" "{}")))
             (check cs => 200)
             (check (hash-get (tl-parse-json bs) "path") => "/sleep?level=2")
             (check cw => 200)
@@ -446,14 +367,14 @@
             (check cb3 => 404))
 
           ;; 7. Zero-8D /admin/* routes & Audit F23 substring anti-smuggling
-          (let-values (((a1 _ha1 _ba1) (%tcp-roundtrip port "GET" "/admin/tenants"))
-                       ((a2 _ha2 _ba2) (%tcp-roundtrip port "POST" "/admin/protocols/load" "{}"))
-                       ((a3 _ha3 _ba3) (%tcp-roundtrip port "POST" "/admin/reload-policy" "{}"))
-                       ((a4 _ha4 ba4)  (%tcp-roundtrip port "GET" "/admin/audit/tail?limit=5"))
-                       ((a5 _ha5 _ba5) (%tcp-roundtrip port "GET" "/admin/audit/verify"))
-                       ((ax1 _hx1 _bx1) (%tcp-roundtrip port "GET" "/admin/audit/tail-evil"))
-                       ((ax2 _hx2 _bx2) (%tcp-roundtrip port "GET" "/admin/evil"))
-                       ((ax3 _hx3 _bx3) (%tcp-roundtrip port "POST" "/admin/tenants" "{}")))
+          (let-values (((a1 _ha1 _ba1) (http-loopback-roundtrip port "GET" "/admin/tenants"))
+                       ((a2 _ha2 _ba2) (http-loopback-roundtrip port "POST" "/admin/protocols/load" "{}"))
+                       ((a3 _ha3 _ba3) (http-loopback-roundtrip port "POST" "/admin/reload-policy" "{}"))
+                       ((a4 _ha4 ba4)  (http-loopback-roundtrip port "GET" "/admin/audit/tail?limit=5"))
+                       ((a5 _ha5 _ba5) (http-loopback-roundtrip port "GET" "/admin/audit/verify"))
+                       ((ax1 _hx1 _bx1) (http-loopback-roundtrip port "GET" "/admin/audit/tail-evil"))
+                       ((ax2 _hx2 _bx2) (http-loopback-roundtrip port "GET" "/admin/evil"))
+                       ((ax3 _hx3 _bx3) (http-loopback-roundtrip port "POST" "/admin/tenants" "{}")))
             (check a1 => 200)
             (check a2 => 200)
             (check a3 => 200)
@@ -472,25 +393,16 @@
       (check (length (proto-cli-serve-flag-env-alist)) => 9)
       (let ((usage (kontinuum-usage-string)))
         (check (mesh-usage-flags-complete? usage) => #t)
-        (check (and (%find-sub usage "--protocol-spec-file PATH" 0) #t) => #t)
-        (check (and (%find-sub usage "--node-id ID" 0) #t) => #t))
-      (let* ((exec-digits (string->number
-                            (%run-shell-trimmed
-                              "{ fd -e ss . compiler kernel models profiles reasoning runtime scenarios server; fd -e ss -d 1 . csrc; } | { grep -E '[0-9]' || true; } | wc -l")))
-             (json-digits (string->number
-                            (%run-shell-trimmed
-                              "fd -e json . runtime/residency/manifests | { grep -E '[0-9]' || true; } | wc -l")))
-             (top-srv-ss  (string->number
-                            (%run-shell-trimmed "{ fd -e ss -d 1 . server || true; } | wc -l")))
-             (top-bin     (string->number
-                            (%run-shell-trimmed "test -d bin && echo 1 || echo 0")))
-             (exe-slots   (string->number
-                            (%run-shell-trimmed "{ rg -n '\\(exe:' server/*/build.ss || true; } | wc -l")))
-             (rt-srv      (string->number
-                            (%run-shell-trimmed "{ rg -n 'tao3k/kontinuum/server' runtime/ || true; } | wc -l")))
-             (max-loc     (string->number
-                            (%run-shell-trimmed
-                              "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
+        (check (str-contains? usage "--protocol-spec-file PATH") => #t)
+        (check (str-contains? usage "--node-id ID") => #t))
+      (let* ((hyg         (audit-repo-modularity-hygiene))
+             (exec-digits (hash-get hyg "exec_digits"))
+             (json-digits (hash-get hyg "manifest_json_digits"))
+             (top-srv-ss  (hash-get hyg "top_srv_ss"))
+             (top-bin     (hash-get hyg "top_bin"))
+             (exe-slots   (hash-get hyg "exe_slots"))
+             (rt-srv      (hash-get hyg "rt_srv"))
+             (max-loc     (hash-get hyg "max_server_loc")))
         (displayln "ADR-0137-MODULARITY-GATE | exec_digits=" exec-digits
                    " | manifest_json_digits=" json-digits
                    " | top_srv_ss=" top-srv-ss " | top_bin=" top-bin

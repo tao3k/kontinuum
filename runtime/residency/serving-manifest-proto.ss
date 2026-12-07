@@ -7,15 +7,16 @@
 ;;; `ADR-0149`, `REQ-JPROTO-2..3`, `REQ-JPROTO-36..37`).
 ;;;
 ;;; Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
-;;; All pure index compilers, strict single-segment path guards, generic
-;;; protocol-bridge role-bucket classification, CLI formatters, and isolation
-;;; verifiers live in `./serving-manifest-index.ss` so every module under
-;;; `runtime/residency/` stays strictly under 800 LOC, while this module keeps
-;;; every compile-time `json-proto` manifest declaration and transparently
-;;; re-exports the complete public contract surface.
+;;; All pure index compilers live in `./serving-manifest-index.ss` and prefix
+;;; guards, bucket validator, CLI formatters, and cross-island isolation
+;;; verifiers live in `./serving-manifest-verify.ss` so every module under
+;;; `runtime/residency/` stays comfortably below 660 LOC (`< 800L`), while this
+;;; module keeps every compile-time `json-proto` manifest declaration and
+;;; exposes the single canonical Plane-1 codec directly.
 
 (import (only-in :clan/poo/object .call .def .o .ref .slot? object?)
-        :tao3k/kontinuum/runtime/residency/json-proto-codec
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/runtime/residency/serving-manifest-verify
         :tao3k/kontinuum/runtime/residency/serving-manifest-index)
 
 (export
@@ -42,6 +43,7 @@
   ClusterRouterSurfaceProfile.
   DistributedProtocolBridgeBaseProfile.
   DistributedProtocolBridgeQuorumProfile.
+  DistributedProtocolBridgeReconcileProfile.
   DistributedProtocolBridgeProfile.
   ClusterStateHandoffSurfaceProfile.
   GovernanceDefaultsProfile.
@@ -107,14 +109,11 @@
   proto-cluster-router-route-lookup
   proto-cluster-router-surface-summary
   proto-protocol-bridge-routes
+  proto-protocol-bridge-routes-for-buckets
   proto-protocol-bridge-role-buckets
   proto-protocol-bridge-classify-path
   proto-protocol-bridge-role-path?
   proto-protocol-bridge-primary-route?
-  proto-protocol-bridge-handoff-path?
-  proto-protocol-bridge-quorum-path?
-  proto-protocol-bridge-reconcile-path?
-  proto-protocol-bridge-protocol-path?
   proto-protocol-bridge-route-lookup
   proto-protocol-bridge-surface-summary
   proto-cluster-state-handoff-routes
@@ -375,17 +374,22 @@
 
 ;; Distributed protocol bridge: generic `bridge-role-buckets` POO slot (`ADR-0149`);
 ;; `ADR-0139 + ADR-0141` 10-entry base kept immutable; `ADR-0143` quorum failover
-;; (`ADR-0146`) and `ADR-0145` federated reconciler (`ADR-0147`) layered as overlays.
+;; (`ADR-0146`), `ADR-0145` federated reconciler (`ADR-0147`), and `ADR-0148`
+;; topology governor (`ADR-0152`, via `extra-bridge-role-buckets`) layered as
+;; lossless 4-hop child POO delta overlays.
 (def DistributedProtocolBridgeJson
   (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
 (def ProtocolBridgeQuorumOverlayJson
   (json-proto ServingIslandContract "./manifests/protocol-bridge-quorum-overlay.json"))
 (def ProtocolBridgeReconcileOverlayJson
   (json-proto ServingIslandContract "./manifests/protocol-bridge-reconcile-overlay.json"))
+(def ProtocolBridgeTopologyOverlayJson
+  (json-proto ServingIslandContract "./manifests/protocol-bridge-topology-overlay.json"))
 (.def (DistributedProtocolBridgeBaseProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
   bridge-role-buckets: +default-bridge-role-buckets+
   compiled-bridge:     (%compile-bridge-index self)
   .effective-routes:   (lambda () (%bridge-ordered-routes self))
+  .routes-for-buckets: (lambda (bs) (%bridge-routes-for-buckets self bs))
   .role-buckets:       (lambda () (.ref self 'bridge-role-buckets))
   .classify-path:      (lambda (raw-path)
                          (%bridge-classify-path (.ref self 'compiled-bridge) raw-path))
@@ -393,17 +397,18 @@
                          (%bridge-role-path? (.ref self 'compiled-bridge) bucket raw-path))
   .primary-route?:     (lambda (method raw-path)
                          (%bridge-primary-route? (.ref self 'compiled-bridge) method raw-path))
-  .handoff-path?:      (lambda (raw-path) (.call self .role-path? 'handoff raw-path))
-  .quorum-path?:       (lambda (raw-path) (.call self .role-path? 'quorum raw-path))
-  .reconcile-path?:    (lambda (raw-path) (.call self .role-path? 'reconcile raw-path))
-  .protocol-path?:     (lambda (raw-path) (.call self .role-path? 'protocol raw-path))
   .lookup:             (lambda (method raw-path idwr-present?)
                          (%bridge-index-lookup (.ref self 'compiled-bridge) method raw-path idwr-present?))
   .summary:            (lambda () (%bridge-index-summary self)))
 (def DistributedProtocolBridgeQuorumProfile.
   (compose-island-overlay ProtocolBridgeQuorumOverlayJson DistributedProtocolBridgeBaseProfile.))
-(def DistributedProtocolBridgeProfile.
+(def DistributedProtocolBridgeReconcileProfile.
   (compose-island-overlay ProtocolBridgeReconcileOverlayJson DistributedProtocolBridgeQuorumProfile.))
+(def DistributedProtocolBridgeProfile.
+  (compose-island-overlay
+    (proto-compose (.o extra-bridge-role-buckets: '((topology . "bridge-primary-topology-")))
+                   ProtocolBridgeTopologyOverlayJson)
+    DistributedProtocolBridgeReconcileProfile.))
 
 ;; REQ-IDWR-96..98 stateful handoff surface inherits all behavior from `ServingIslandBase.`.
 (def ClusterStateHandoffSurfaceJson
@@ -500,14 +505,11 @@
 (def (proto-cluster-router-route-lookup m p)     (.call ClusterRouterSurfaceProfile. .lookup m p))
 (def (proto-cluster-router-surface-summary)      (.call ClusterRouterSurfaceProfile. .summary))
 (def (proto-protocol-bridge-routes)              (.call DistributedProtocolBridgeProfile. .routes))
+(def (proto-protocol-bridge-routes-for-buckets bs) (.call DistributedProtocolBridgeProfile. .routes-for-buckets bs))
 (def (proto-protocol-bridge-role-buckets)        (.call DistributedProtocolBridgeProfile. .role-buckets))
 (def (proto-protocol-bridge-classify-path p)     (.call DistributedProtocolBridgeProfile. .classify-path p))
 (def (proto-protocol-bridge-role-path? b p)      (.call DistributedProtocolBridgeProfile. .role-path? b p))
 (def (proto-protocol-bridge-primary-route? m p)  (.call DistributedProtocolBridgeProfile. .primary-route? m p))
-(def (proto-protocol-bridge-handoff-path? p)     (.call DistributedProtocolBridgeProfile. .handoff-path? p))
-(def (proto-protocol-bridge-quorum-path? p)      (.call DistributedProtocolBridgeProfile. .quorum-path? p))
-(def (proto-protocol-bridge-reconcile-path? p)   (.call DistributedProtocolBridgeProfile. .reconcile-path? p))
-(def (proto-protocol-bridge-protocol-path? p)    (.call DistributedProtocolBridgeProfile. .protocol-path? p))
 (def (proto-protocol-bridge-route-lookup m p i)  (.call DistributedProtocolBridgeProfile. .lookup m p i))
 (def (proto-protocol-bridge-surface-summary)     (.call DistributedProtocolBridgeProfile. .summary))
 (def (proto-cluster-state-handoff-routes)        (.call ClusterStateHandoffSurfaceProfile. .routes))

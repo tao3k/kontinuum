@@ -1,0 +1,17 @@
+{
+  "island-id": "distributed-protocol-bridge-topology",
+  "extends": "distributed-protocol-bridge-reconcile",
+  "description": "ADR-0148 Merkle prefix-affinity topology rebalance & SLA-prioritized multi-tenant evacuation child POO delta overlay stacked onto distributed-protocol-bridge-reconcile via generic extra-bridge-role-buckets without mutating parent manifests (ADR-0152)",
+  "extra-order-constraints": [
+    { "before": "/v1/protocols/topology/telemetry",      "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/topology/score-affinity", "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/topology/evacuate-sla",   "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/topology/rebalance",      "after": "/v1/protocols/" }
+  ],
+  "extra-routes": [
+    { "path": "/v1/protocols/topology/telemetry",      "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-topology-get",  "adr": "ADR-0148" },
+    { "path": "/v1/protocols/topology/score-affinity", "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-topology-post", "adr": "ADR-0148" },
+    { "path": "/v1/protocols/topology/evacuate-sla",   "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-topology-post", "adr": "ADR-0148" },
+    { "path": "/v1/protocols/topology/rebalance",      "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-topology-post", "adr": "ADR-0148" }
+  ]
+}
