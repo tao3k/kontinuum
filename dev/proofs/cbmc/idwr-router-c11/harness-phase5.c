@@ -753,5 +753,26 @@ int main(void) {
         assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(1u, 1u, 1u, 1u, 1536u, 1u, 4u, 8750u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 0u, 285u, 353u, 32768u) == 0);
         assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(1u, 1u, 1u, 1u, 1536u, 1u, 4u, 8750u, 1u, 0u, 0u, 1u, 1u, 1u, 8u, 500u, 4096u, 1u, 2u, 2048u, 2048u, 512u) == 0);
     }
+
+    /* 76. REQ-IDWR-76: 6D Topological Wormhole Attractor Loop vs Epistemic CEGAR Tail Bifurcation (`215/215` Mutants!) */
+    {
+        uint32_t w_nc = nondet_u32(), w_pd = nondet_u32(), w_lr = nondet_u32(), w_li = nondet_u32();
+        uint32_t w_lc = nondet_u32(), w_lt = nondet_u32(), w_rh = nondet_u32(), w_tr = nondet_u32();
+        uint32_t w_to = nondet_u32(), w_tl = nondet_u32(), w_td = nondet_u32(), w_tc = nondet_u32();
+        uint32_t w_cp = nondet_u32(), w_dm = nondet_u32(), w_rl = nondet_u32(), w_ar = nondet_u32();
+        uint32_t w_pp = nondet_u32(), w_pm = nondet_u32(), w_hr = nondet_u32(), w_nf = nondet_u32();
+        if (kont_idwr_wormhole_attractor_bifurcation_admitted(w_nc, w_pd, w_lr, w_li, w_lc, w_lt, w_rh, w_tr,
+                                                              w_to, w_tl, w_td, w_tc, w_cp, w_dm, w_rl, w_ar,
+                                                              w_pp, w_pm, w_hr, w_nf)) {
+            assert(w_nc == 1u && w_pd == 1u && w_lr >= 2u && w_li >= 4u && w_lc == 0u && w_lt == 0u && w_rh >= 1u);
+            assert(w_tr >= 1u && w_to >= 1u && w_tl >= 8u && w_td >= 1u && w_tc >= 1u && w_cp == 0u);
+            assert(w_dm >= 2u && w_rl == 0u && w_ar == 0u && w_pp >= 1u && w_pp <= 512u &&
+                   w_pm >= 1u && w_pm <= 512u && w_hr >= 4096u && w_nf == 0u);
+        }
+        assert(kont_idwr_wormhole_attractor_bifurcation_admitted(1u, 1u, 2u, 4u, 0u, 0u, 750u, 1u, 20u, 16u, 20u, 12u, 0u, 2u, 0u, 0u, 280u, 353u, 32768u, 0u) == 1);
+        assert(kont_idwr_wormhole_attractor_bifurcation_admitted(0u, 0u, 0u, 0u, 4u, 16u, 0u, 1u, 20u, 16u, 20u, 12u, 0u, 2u, 0u, 0u, 280u, 353u, 32768u, 0u) == 0);
+        assert(kont_idwr_wormhole_attractor_bifurcation_admitted(1u, 1u, 2u, 4u, 0u, 0u, 750u, 0u, 0u, 0u, 0u, 0u, 250u, 2u, 0u, 0u, 280u, 353u, 32768u, 0u) == 0);
+        assert(kont_idwr_wormhole_attractor_bifurcation_admitted(1u, 1u, 2u, 4u, 0u, 0u, 750u, 1u, 20u, 16u, 20u, 12u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

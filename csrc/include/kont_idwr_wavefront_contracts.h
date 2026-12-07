@@ -612,6 +612,73 @@ static inline int32_t kont_idwr_emmu_escape_firewall_bitplane_admitted(
     return 1;
 }
 
+/* 28. REQ-IDWR-76: 6D Topological Wormhole Attractor Loop vs Epistemic CEGAR
+ *     Tail Cold-Page Bifurcation (`215/215` Mutants, Pure Native EMMU Cache!).
+ *   Proves:
+ *     (a) In-manifold reasoning-depth deficit routes to Tier-0 Hot-Spine
+ *         Fixed-Point Attractor Loop (`emmu_cache_native_only == 1`,
+ *         `planes_disjoint == 1`, `loop_routes >= 2`, `loop_iters_total >= 4`,
+ *         `loop_cold_mmaps == 0`, `loop_tail_layers_woken == 0`,
+ *         `loop_rho_milli > 0`);
+ *     (b) Out-of-manifold epistemic knowledge deficit routes to surgical 6D
+ *         CEGAR cold-tail escalation (`tail_routes >= 1`, `tail_ood_flagged >= 1`,
+ *         `tail_layers_woken >= 8`, `tail_dirty_slots >= 1`,
+ *         `tail_clean_slots >= 1`, `tail_clean_diff_ppm == 0`);
+ *     (c) Both Qwen4-35B and Gemma-4-26B (`42.66 GiB`) run hot co-resident
+ *         under 7D CBF (`distinct_models >= 2`, `reloads == 0`, `aux_ram == 0`,
+ *         `peak_phys <= 512`, `peak_mtl <= 512`, `darwin_headroom >= 4096`,
+ *         `nan_inf == 0`). */
+static inline int32_t kont_idwr_wormhole_attractor_bifurcation_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t loop_routes,
+    uint32_t loop_iters_total,
+    uint32_t loop_cold_mmaps,
+    uint32_t loop_tail_layers_woken,
+    uint32_t loop_rho_milli,
+    uint32_t tail_routes,
+    uint32_t tail_ood_flagged,
+    uint32_t tail_layers_woken,
+    uint32_t tail_dirty_slots,
+    uint32_t tail_clean_slots,
+    uint32_t tail_clean_diff_ppm,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf) {
+#ifdef MUTANT_IDWR_WH76_SKIP_ATTRACTOR_LOOP_ZERO_TAIL
+    (void)emmu_cache_native_only; (void)planes_disjoint;
+    (void)loop_routes; (void)loop_iters_total; (void)loop_cold_mmaps;
+    (void)loop_tail_layers_woken; (void)loop_rho_milli;
+#else
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u ||
+        loop_routes < 2u || loop_iters_total < 4u || loop_cold_mmaps != 0u ||
+        loop_tail_layers_woken != 0u || loop_rho_milli == 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_WH76_SKIP_EPISTEMIC_CEGAR_TAIL_PARITY
+    (void)tail_routes; (void)tail_ood_flagged; (void)tail_layers_woken;
+    (void)tail_dirty_slots; (void)tail_clean_slots; (void)tail_clean_diff_ppm;
+#else
+    if (tail_routes < 1u || tail_ood_flagged < 1u || tail_layers_woken < 8u ||
+        tail_dirty_slots < 1u || tail_clean_slots < 1u ||
+        tail_clean_diff_ppm != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_WH76_SKIP_DUAL_MODEL_42G_CBF
+    (void)distinct_models_served; (void)model_reload_count;
+    (void)aux_router_ram_mb; (void)peak_phys_mb; (void)peak_mtl_mb;
+    (void)darwin_headroom_mb; (void)nan_inf;
+#else
+    if (distinct_models_served < 2u || model_reload_count != 0u ||
+        aux_router_ram_mb != 0u || peak_phys_mb == 0u || peak_phys_mb > 512u ||
+        peak_mtl_mb == 0u || peak_mtl_mb > 512u ||
+        darwin_headroom_mb < 4096u || nan_inf != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

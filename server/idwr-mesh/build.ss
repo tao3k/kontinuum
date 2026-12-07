@@ -26,4 +26,5 @@
         "unified-8d-emmu-cache"
         "unified-8d-emmu-feedback"
         "unified-8d-emmu-escape"
+        "unified-8d-wormhole-attractor"
         "unified-8d-gateway")))
