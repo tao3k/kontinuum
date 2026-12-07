@@ -1,0 +1,9 @@
+{
+  "profile-id": "moe-headroom-overclock-policy",
+  "hot-expert-pct": 26,
+  "amx-pretrans-pct": 26,
+  "spec-tree-pct": 18,
+  "cow-prefix-pct": 17,
+  "lookahead-ring-pct": 13,
+  "cooldown-epochs": 4
+}

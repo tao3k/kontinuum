@@ -16,7 +16,10 @@
 ;;;
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+                 proto-protocol-bridge-handoff-path?
+                 proto-protocol-bridge-protocol-path?)
+        :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
@@ -679,11 +682,8 @@
     (dispatch-emmu-audit-policy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0141: Distributed json-proto Multi-Node Handoff Mesh & Anti-Split-Brain Epoch Fencing
-   ((or (string=? path "/v1/protocols/handoff/telemetry")
-        (string=? path "/v1/protocols/handoff/export")
-        (string=? path "/v1/protocols/handoff/accept")
-        (string=? path "/v1/protocols/handoff/select-peer"))
+   ;; ADR-0141 / ADR-0144: Table-driven L1 json-proto Distributed Multi-Node Handoff Mesh
+   ((proto-protocol-bridge-handoff-path? path)
     (dispatch-emmu-distributed-handoff-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
@@ -696,14 +696,9 @@
     (dispatch-emmu-cluster-quorum-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0139: Unified Distributed json-proto Protocol Bridge & Cluster Cache-Affinity Probe
-   ((or (string=? path "/v1/protocols")
-        (string=? path "/v1/protocols/telemetry")
-        (string=? path "/v1/protocols/load")
-        (string=? path "/v1/protocols/negotiate")
-        (string=? path "/v1/routing/cache-affinity")
-        (and (> (string-length path) 14)
-             (string=? (substring path 0 14) "/v1/protocols/")))
+   ;; ADR-0139 / ADR-0144: Table-driven L1 json-proto Distributed Protocol Bridge
+   ;; (strict single-segment `proto-prefix-item-match?` on `/v1/protocols/{id}`)
+   ((proto-protocol-bridge-protocol-path? path)
     (dispatch-emmu-distributed-protocol-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))

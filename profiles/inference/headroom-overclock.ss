@@ -13,9 +13,15 @@
 ;;;     routed-expert cold-strata split, and rolling-window layer streaming
 ;;;     policy (or directly from a live loaded C11 `kont_model_t*`!).
 
-(import (only-in :clan/poo/object .def .@ .call .has? .mix object<-alist))
+(import (only-in :clan/poo/object .def .@ .ref .call .has? .mix object<-alist)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
-(export headroom-overclock-desc
+(export DtypeByteRateEntryContract
+        DtypeByteRateTableContract
+        HeadroomOverclockPresetContract
+        DtypeByteRateTableProfile.
+        validate-headroom-overclock-preset!
+        headroom-overclock-desc
         make-headroom-overclock-desc
         headroom-overclock-desc?
         headroom-overclock-desc-id
@@ -93,18 +99,58 @@
                x.id usable floor alloc hdr))
       d)))
 
-;; Exact integer bytes per 1,000 quantized parameters (includes block scale overhead).
+;; L1 json-proto contracts (`ADR-0144`, `REQ-JPROTO-23`) backed by unified
+;; `:clan/poo/type` codec — ZERO `:clan/poo/mop`, `PROFILES_IMPORTS_RUNTIME=0`.
+(def DtypeByteRateEntryContract
+  (ProtoRecord
+    (list
+      (list 'dtype       ProtoSymbol  'q4_0)
+      (list 'bytes-per-k ProtoInteger 1000))))
+
+(def DtypeByteRateTableContract
+  (ProtoRecord
+    (list
+      (list 'fallback-bytes-per-k ProtoInteger 1000)
+      (list 'rates                (ProtoList DtypeByteRateEntryContract) '()))))
+
+(def HeadroomOverclockPresetContract
+  (ProtoRecord
+    (list
+      (list 'profile-id          ProtoSymbol  'headroom-overclock-engine)
+      (list 'usable-ram-pct      ProtoInteger 88)
+      (list 'usable-mib          ProtoInteger 0)
+      (list 'floor-mib           ProtoInteger 0)
+      (list 'measured-floor-mib  ProtoInteger 0)
+      (list 'hot-expert-pct      ProtoInteger 25)
+      (list 'amx-pretrans-pct    ProtoInteger 25)
+      (list 'spec-tree-pct       ProtoInteger 18)
+      (list 'cow-prefix-pct      ProtoInteger 18)
+      (list 'lookahead-ring-pct  ProtoInteger 14)
+      (list 'cooldown-epochs     ProtoInteger 4)
+      (list 'rolling-cold-layers ProtoInteger 0))))
+
+(def DtypeByteRateTableProfile.
+  (json-proto DtypeByteRateTableContract "./specs/headroom-dtype-rates.json"))
+
+(defvalues (+dtype-fallback-bytes-per-k+ +dtype-bytes-per-k-tbl+)
+  (let ((fb  (:- (.ref DtypeByteRateTableProfile. 'fallback-bytes-per-k) :fixnum))
+        (tbl (make-hash-table-eq)))
+    (unless (fx> fb 0)
+      (error "DtypeByteRateTable fallback-bytes-per-k must be > 0" fb))
+    (for-each
+      (lambda (e)
+        (let ((dt  (:- (.ref e 'dtype) :symbol))
+              (bpk (:- (.ref e 'bytes-per-k) :fixnum)))
+          (unless (fx> bpk 0)
+            (error "DtypeByteRateTable bytes-per-k must be > 0" dt bpk))
+          (hash-put! tbl dt bpk)))
+      (.ref DtypeByteRateTableProfile. 'rates))
+    (values fb tbl)))
+
+;; Exact integer bytes per 1,000 quantized parameters (includes block scale overhead),
+;; decoded from `./specs/headroom-dtype-rates.json`.
 (def (dtype-bytes-per-1000-params (dt : :symbol)) => :fixnum
-  (case dt
-    ((f32)         4000)
-    ((f16 bf16)    2000)
-    ((q8_0 fp8_e4m3 fp8) 1063)
-    ((q6_k)         820)
-    ((q4_k_m)       580)
-    ((q4_0 mxfp4)   563)
-    ((q2_k q2t)     320)
-    ((ptq1_0)       160)
-    (else          1000)))
+  (:- (hash-ref +dtype-bytes-per-k-tbl+ dt +dtype-fallback-bytes-per-k+) :fixnum))
 
 (defrule (%opt-slot obj slot default-val)
   (if (and obj (.has? obj slot)) (.@ obj slot) default-val))
@@ -248,50 +294,66 @@
         (:- la-depth :fixnum)
         (:- hot-slots :fixnum)))))
 
-;; Abstract, 100% hardware-blind, model-blind, and zero-hardcoded-floor Overclock Engine.
-(.def (HeadroomOverclockEngine. self [])
-  profile-id: 'headroom-overclock-engine
-  usable-ram-pct: 88
-  usable-mib: 0
-  floor-mib: 0
-  measured-floor-mib: 0
-  hot-expert-pct: 25
-  amx-pretrans-pct: 25
-  spec-tree-pct: 18
-  cow-prefix-pct: 18
-  lookahead-ring-pct: 14
-  cooldown-epochs: 4
-  rolling-cold-layers: 0
-  .derive: (lambda (patch-alist)
-             (.mix (object<-alist patch-alist) self))
+;; Fail-closed budget-ratio conservation validator for L1 json-proto presets.
+(def (validate-headroom-overclock-preset! policy)
+  (let* ((pid      (:- (.@ policy profile-id) :symbol))
+         (uram-pct (:- (.@ policy usable-ram-pct) :fixnum))
+         (hot-pct  (:- (.@ policy hot-expert-pct) :fixnum))
+         (amx-pct  (:- (.@ policy amx-pretrans-pct) :fixnum))
+         (spec-pct (:- (.@ policy spec-tree-pct) :fixnum))
+         (pfx-pct  (:- (.@ policy cow-prefix-pct) :fixnum))
+         (la-pct   (:- (.@ policy lookahead-ring-pct) :fixnum))
+         (pct-sum  (+ hot-pct amx-pct spec-pct pfx-pct la-pct))
+         (cooldown (:- (.@ policy cooldown-epochs) :fixnum))
+         (rolling  (:- (.@ policy rolling-cold-layers) :fixnum)))
+    (unless (and (fx>= uram-pct 1) (fx<= uram-pct 100)
+                 (fx>= hot-pct 0) (fx>= amx-pct 0) (fx>= spec-pct 0)
+                 (fx>= pfx-pct 0) (fx>= la-pct 0)
+                 (fx<= pct-sum 100)
+                 (fx>= cooldown 1)
+                 (fx>= rolling 0))
+      (error "HeadroomOverclockPreset contract violation"
+             pid uram-pct pct-sum cooldown rolling))
+    policy))
+
+(def HeadroomOverclockBaseJson
+  (json-proto HeadroomOverclockPresetContract "./specs/headroom-overclock-base.json"))
+
+(def HeadroomOverclockMoeJson
+  (json-proto HeadroomOverclockPresetContract "./specs/headroom-overclock-moe.json"))
+
+(def HeadroomOverclockDenseJson
+  (json-proto HeadroomOverclockPresetContract "./specs/headroom-overclock-dense.json"))
+
+;; Abstract, 100% hardware-blind, model-blind, and zero-hardcoded-floor Overclock Engine,
+;; inheriting ratio defaults from `./specs/headroom-overclock-base.json` (`ADR-0144`).
+(.def (HeadroomOverclockEngine. self [HeadroomOverclockBaseJson])
+  .derive:   (lambda (patch-alist)
+               (.mix (object<-alist patch-alist) self))
+  .extend:   (lambda (layer)
+               (proto-compose layer self))
+  .to-json:  (lambda ()
+               (proto->json-hash HeadroomOverclockPresetContract self))
   .allocate: (lambda (usable-mib floor-mib)
                (%allocate-overclock-desc self usable-mib floor-mib))
-  .bind: (lambda (hw-profile model-profile)
-           (let* ((usable  (%resolve-usable-mib self hw-profile))
-                  (rolling (%resolve-rolling-cold self model-profile))
-                  (floor   (%resolve-floor-mib self model-profile rolling)))
-             (%allocate-overclock-desc self usable floor rolling))))
+  .bind:     (lambda (hw-profile model-profile)
+               (let* ((usable  (%resolve-usable-mib self hw-profile))
+                      (rolling (%resolve-rolling-cold self model-profile))
+                      (floor   (%resolve-floor-mib self model-profile rolling)))
+                 (%allocate-overclock-desc self usable floor rolling))))
 
-;; Neutral model-blind MoE ratio policy
-(.def (MoeHeadroomOverclockPolicy. @ HeadroomOverclockEngine.)
-  profile-id: 'moe-headroom-overclock-policy
-  hot-expert-pct: 26
-  amx-pretrans-pct: 26
-  spec-tree-pct: 18
-  cow-prefix-pct: 17
-  lookahead-ring-pct: 13
-  cooldown-epochs: 4)
+;; Neutral model-blind MoE ratio policy (`./specs/headroom-overclock-moe.json`)
+(.def (MoeHeadroomOverclockPolicy. @ [HeadroomOverclockMoeJson HeadroomOverclockEngine.]))
 
-;; Neutral model-blind Dense rolling-strata ratio policy (streams layers in a rolling window)
-(.def (DenseRollingFloorPolicy. @ HeadroomOverclockEngine.)
-  profile-id: 'dense-rolling-floor-policy
-  hot-expert-pct: 0
-  amx-pretrans-pct: 35
-  spec-tree-pct: 18
-  cow-prefix-pct: 25
-  lookahead-ring-pct: 22
-  cooldown-epochs: 6
-  rolling-cold-layers: 6)
+;; Neutral model-blind Dense rolling-strata ratio policy (`./specs/headroom-overclock-dense.json`)
+(.def (DenseRollingFloorPolicy. @ [HeadroomOverclockDenseJson HeadroomOverclockEngine.]))
+
+(def _headroom-presets-validated
+  (begin
+    (validate-headroom-overclock-preset! HeadroomOverclockEngine.)
+    (validate-headroom-overclock-preset! MoeHeadroomOverclockPolicy.)
+    (validate-headroom-overclock-preset! DenseRollingFloorPolicy.)
+    #t))
 
 (def (derive-headroom-overclock-desc policy hw-profile model-profile) => headroom-overclock-desc
   (:- (.call policy .bind hw-profile model-profile) headroom-overclock-desc))

@@ -19,7 +19,7 @@
 ;;; `validate-island-manifest-extension` (schema + duplicate `(method, path)`
 ;;; + cross-island prefix disjointness + intra-island strict order constraints).
 
-(import (only-in :clan/poo/object .def .ref .slot?)
+(import (only-in :clan/poo/object .call .def .ref .slot? object?)
         :tao3k/kontinuum/runtime/residency/json-proto-codec)
 
 (export
@@ -30,8 +30,9 @@
   CliFlagEntryContract
   CliSubcommandContract
   ServingGovernanceBudgetContract
-  ;; Base & Composed POO Prototypes (zero-digit hierarchy)
+  ;; Base & Composed POO Prototypes (zero-digit hierarchy, inheritable methods)
   ServingIslandBase.
+  CliSubcommandBase.
   IslandMicrokernelProfile.
   IslandEmmuCoreProfile.
   IslandEmmuProfile.
@@ -105,6 +106,8 @@
   proto-cluster-router-surface-summary
   proto-protocol-bridge-routes
   proto-protocol-bridge-primary-route?
+  proto-protocol-bridge-handoff-path?
+  proto-protocol-bridge-protocol-path?
   proto-protocol-bridge-route-lookup
   proto-protocol-bridge-surface-summary
   proto-cluster-state-handoff-routes
@@ -203,27 +206,49 @@
       (list 'default-spawn-overhead-us  ProtoInteger        25)
       (list 'ctx-max-span-tokens        ProtoInteger        262144))))
 
-(.def ServingIslandBase.
-  island-id:               "serving-island-base"
-  extends:                 ""
-  island-name:             "idwr"
-  plane:                   "plane-three"
-  description:             ""
-  default-tenant-seal:     "none"
+(.def (ServingIslandBase. self [])
+  island-id:                 "serving-island-base"
+  extends:                   ""
+  island-name:               "idwr"
+  plane:                     "plane-three"
+  description:               ""
+  default-tenant-seal:       "none"
   strict-allowlist:          #t
   reserved-namespaces:       '()
   extra-reserved-namespaces: '()
   order-constraints:         '()
-  extra-order-constraints: '()
-  routes:                  '()
-  extra-routes:            '()
-  sub-routes:              '()
-  extra-sub-routes:        '())
+  extra-order-constraints:   '()
+  routes:                    '()
+  extra-routes:              '()
+  sub-routes:                '()
+  extra-sub-routes:          '()
+  summary-include-delete?:   #t
+  summary-include-orders?:   #t
+  compiled-surface:          (%compile-surface-index self)
+  .routes:                   (lambda () (%surface-routes self))
+  .lookup:                   (lambda (method raw-path)
+                               (%surface-index-lookup (.ref self 'compiled-surface) method raw-path))
+  .order-constraints-ok?:    (lambda () (%surface-order-ok? self))
+  .summary:                  (lambda () (%surface-index-summary self))
+  .to-json:                  (lambda () (proto->json-hash ServingIslandContract self))
+  .extend:                   (lambda (layer-or-datum)
+                               (proto-compose
+                                 (if (object? layer-or-datum)
+                                   layer-or-datum
+                                   (json-proto-datum ServingIslandContract layer-or-datum))
+                                 self)))
 
-(.def CliSubcommandBase.
-  subcommand:  "kontinuum"
-  description: ""
-  flags:       '())
+(.def (CliSubcommandBase. self [])
+  subcommand:       "kontinuum"
+  description:      ""
+  flags:            '()
+  usage-per-line:   3
+  usage-tail:       '()
+  .canonical-flags: (lambda () (%cli-canonical-flags self))
+  .all-flags:       (lambda () (map (lambda (f) (.ref f 'flag)) (.ref self 'flags)))
+  .flag-env-alist:  (lambda () (map (lambda (f) (cons (.ref f 'flag) (.ref f 'env-var))) (.ref self 'flags)))
+  .format-usage:    (lambda () (%cli-format-usage self))
+  .to-json:         (lambda () (proto->json-hash CliSubcommandContract self)))
 
 (.def GovernanceDefaultsBase.
   schema-id:                   "kontinuum-serving-governance-defaults"
@@ -261,27 +286,47 @@
 
 (def CliMeshFlagsJson
   (json-proto CliSubcommandContract "./manifests/cli-mesh-flags.json"))
-(.def (CliMeshFlagsProfile. @ [CliMeshFlagsJson CliSubcommandBase.]))
+(.def (CliMeshFlagsProfile. @ [CliMeshFlagsJson CliSubcommandBase.])
+  usage-tail: '("[gguf/kidx/pack flags]"))
 
 (def CliServeFlagsJson
   (json-proto CliSubcommandContract "./manifests/cli-serve-flags.json"))
-(.def (CliServeFlagsProfile. @ [CliServeFlagsJson CliSubcommandBase.]))
+(.def (CliServeFlagsProfile. @ [CliServeFlagsJson CliSubcommandBase.])
+  usage-per-line: 5)
 
 (def CliRouterFlagsJson
   (json-proto CliSubcommandContract "./manifests/cli-router-flags.json"))
 (.def (CliRouterFlagsProfile. @ [CliRouterFlagsJson CliSubcommandBase.]))
 
+;; Standalone REQ-IDWR-95..99 cluster router EPP surface inherits `.routes`,
+;; `.lookup` (strict single-segment `prefix-item`), `.summary`, `.to-json`, `.extend`.
 (def ClusterRouterSurfaceJson
   (json-proto ServingIslandContract "./manifests/cluster-router-surface.json"))
 (.def (ClusterRouterSurfaceProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
 
+;; ADR-0139 + ADR-0141 distributed protocol bridge & handoff mesh overrides
+;; `.lookup` (with `idwr-present?` fallback) and `.summary` while inheriting
+;; `.routes`, `.order-constraints-ok?`, `.to-json`, `.extend` from `ServingIslandBase.`.
 (def DistributedProtocolBridgeJson
   (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
-(.def (DistributedProtocolBridgeProfile. @ [DistributedProtocolBridgeJson ServingIslandBase.]))
+(.def (DistributedProtocolBridgeProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
+  compiled-bridge: (%compile-bridge-index self)
+  .primary-route?: (lambda (method raw-path)
+                     (%bridge-primary-route? (.ref self 'compiled-bridge) method raw-path))
+  .handoff-path?:  (lambda (raw-path)
+                     (%bridge-handoff-path? (.ref self 'compiled-bridge) raw-path))
+  .protocol-path?: (lambda (raw-path)
+                     (%bridge-protocol-path? (.ref self 'compiled-bridge) raw-path))
+  .lookup:         (lambda (method raw-path idwr-present?)
+                     (%bridge-index-lookup (.ref self 'compiled-bridge) method raw-path idwr-present?))
+  .summary:        (lambda () (%bridge-index-summary self)))
 
+;; REQ-IDWR-96..98 stateful handoff surface inherits all behavior from `ServingIslandBase.`.
 (def ClusterStateHandoffSurfaceJson
   (json-proto ServingIslandContract "./manifests/cluster-state-handoff-surface.json"))
-(.def (ClusterStateHandoffSurfaceProfile. @ [ClusterStateHandoffSurfaceJson ServingIslandBase.]))
+(.def (ClusterStateHandoffSurfaceProfile. @ [ClusterStateHandoffSurfaceJson ServingIslandBase.])
+  summary-include-delete?: #f
+  summary-include-orders?: #f)
 
 (def GovernanceDefaultsJson
   (json-proto ServingGovernanceBudgetContract "./manifests/governance-defaults.json"))
@@ -742,24 +787,20 @@
       (or hit (if (%has-prefix? "/v1/8d/" clean) "/v1/responses" "")))))
 
 ;;; =========================================================================
-;;; 6. CLI Flag & Governance Defaults Accessors
+;;; 6. Inheritable POO Method Implementations & 1-Line Procedural Delegations
 ;;; =========================================================================
 
-(def (proto-cli-mesh-canonical-flags)
-  (let lp ((xs (.ref CliMeshFlagsProfile. 'flags)) (acc '()))
+(def (%cli-canonical-entries cli-proto)
+  (let lp ((xs (.ref cli-proto 'flags)) (acc '()))
     (if (null? xs)
       (reverse acc)
       (lp (cdr xs)
           (if (string=? (.ref (car xs) 'group) "canonical")
-            (cons (.ref (car xs) 'flag) acc)
+            (cons (car xs) acc)
             acc)))))
 
-(def (proto-cli-mesh-all-flags)
-  (map (lambda (f) (.ref f 'flag)) (.ref CliMeshFlagsProfile. 'flags)))
-
-(def (proto-cli-serve-flag-env-alist)
-  (map (lambda (f) (cons (.ref f 'flag) (.ref f 'env-var)))
-       (.ref CliServeFlagsProfile. 'flags)))
+(def (%cli-canonical-flags cli-proto)
+  (map (lambda (f) (.ref f 'flag)) (%cli-canonical-entries cli-proto)))
 
 (def (%format-flag-token entry)
   (let ((fl (.ref entry 'flag))
@@ -780,65 +821,50 @@
         (lp (cdr xs) (fx+ col 1))))
     (get-output-string out)))
 
-(def (proto-format-cli-serve-usage)
-  (let ((toks (let lp ((xs (.ref CliServeFlagsProfile. 'flags)) (acc '()))
-                (if (null? xs)
-                  (reverse acc)
-                  (lp (cdr xs)
-                      (if (string=? (.ref (car xs) 'group) "canonical")
-                        (cons (%format-flag-token (car xs)) acc)
-                        acc))))))
-    (%wrap-flag-tokens "  kontinuum serve " "                  " toks 5)))
+(def (%cli-format-usage cli-proto)
+  (let* ((sub  (.ref cli-proto 'subcommand))
+         (pfx  (if (%has-prefix? "kontinuum " sub)
+                 (string-append "  " sub " ")
+                 (string-append "  kontinuum " sub " ")))
+         (ind  (make-string (string-length pfx) #\space))
+         (toks (append (map %format-flag-token (%cli-canonical-entries cli-proto))
+                       (.ref cli-proto 'usage-tail))))
+    (%wrap-flag-tokens pfx ind toks (.ref cli-proto 'usage-per-line))))
 
-(def (proto-format-cli-mesh-usage)
-  (let ((toks (append
-                (let lp ((xs (.ref CliMeshFlagsProfile. 'flags)) (acc '()))
-                  (if (null? xs)
-                    (reverse acc)
-                    (lp (cdr xs)
-                        (if (string=? (.ref (car xs) 'group) "canonical")
-                          (cons (%format-flag-token (car xs)) acc)
-                          acc))))
-                (list "[gguf/kidx/pack flags]"))))
-    (%wrap-flag-tokens "  kontinuum mesh " "                 " toks 3)))
+;; Shared strict single-segment `prefix-item` matcher for all surfaces.
+(def (%match-prefix-items items method clean)
+  (let lp ((xs items))
+    (cond
+     ((null? xs) #f)
+     ((and (proto-prefix-item-match? (vector-ref (car xs) 0) clean)
+           (or (not method) (member method (vector-ref (car xs) 1))))
+      (vector-ref (car xs) 2))
+     (else (lp (cdr xs))))))
 
-(def (proto-cli-router-canonical-flags)
-  (let lp ((xs (.ref CliRouterFlagsProfile. 'flags)) (acc '()))
-    (if (null? xs)
-      (reverse acc)
-      (lp (cdr xs)
-          (if (string=? (.ref (car xs) 'group) "canonical")
-            (cons (.ref (car xs) 'flag) acc)
-            acc)))))
+(def (%surface-routes proto)
+  (let ((nm (.ref proto 'island-name)))
+    (map (lambda (e) (%route-entry->manifest-hash nm e))
+         (island-effective-routes proto))))
 
-(def (proto-cli-router-all-flags)
-  (map (lambda (f) (.ref f 'flag)) (.ref CliRouterFlagsProfile. 'flags)))
+(def (%surface-order-pairs proto)
+  (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
+       (island-effective-order-constraints proto)))
 
-(def (proto-format-cli-router-usage)
-  (let ((toks (let lp ((xs (.ref CliRouterFlagsProfile. 'flags)) (acc '()))
-                (if (null? xs)
-                  (reverse acc)
-                  (lp (cdr xs)
-                      (if (string=? (.ref (car xs) 'group) "canonical")
-                        (cons (%format-flag-token (car xs)) acc)
-                        acc))))))
-    (%wrap-flag-tokens "  kontinuum router " "                   " toks 3)))
+(def (%surface-order-ok? proto)
+  (let ((rts (%surface-routes proto)))
+    (let lp ((xs (%surface-order-pairs proto)))
+      (cond
+       ((null? xs) #t)
+       ((%order-pair-ok? rts (car xs)) (lp (cdr xs)))
+       (else #f)))))
 
-;; Precompiled O(1) lookup tables for standalone REQ-IDWR-95 cluster router EPP
-;; surface (`./manifests/cluster-router-surface.json`). Enforces strict
-;; single-segment `prefix-item` matching (Audit F24 read-only baseline).
-(defvalues (+cr-exact-seal-tbl+ +cr-item-entries+ +cr-post-count+ +cr-get-count+ +cr-del-count+)
-  (let ((tbl   (make-hash-table))
-        (items '())
-        (pc    0)
-        (gc    0)
-        (dc    0))
+;; Generic O(1) route-index compiler inherited lazily by every `ServingIslandBase.` subtype.
+(def (%compile-surface-index proto)
+  (let ((tbl (make-hash-table)) (items '()) (pc 0) (gc 0) (dc 0))
     (for-each
       (lambda (e)
-        (let ((p     (.ref e 'path))
-              (m     (.ref e 'match))
-              (meths (.ref e 'methods))
-              (seal  (%seal->sym (.ref e 'tenant-seal))))
+        (let ((p (.ref e 'path)) (m (.ref e 'match))
+              (meths (.ref e 'methods)) (seal (%seal->sym (.ref e 'tenant-seal))))
           (for-each
             (lambda (meth)
               (cond
@@ -848,172 +874,124 @@
             meths)
           (if (string=? m "prefix-item")
             (set! items (cons (vector p meths seal) items))
-            (for-each
-              (lambda (meth) (hash-put! tbl (%mp-key meth p) seal))
-              meths))))
-      (island-effective-routes ClusterRouterSurfaceProfile.))
-    (values tbl (reverse items) pc gc dc)))
+            (for-each (lambda (meth) (hash-put! tbl (%mp-key meth p) seal)) meths))))
+      (island-effective-routes proto))
+    (vector tbl (reverse items) pc gc dc)))
 
-(def (proto-cluster-router-routes)
-  (map (lambda (e) (%route-entry->manifest-hash "idwr" e))
-       (island-effective-routes ClusterRouterSurfaceProfile.)))
-
-(def (proto-cluster-router-route-lookup method raw-path)
-  (and (string? method)
-       (string? raw-path)
+(def (%surface-index-lookup idx method raw-path)
+  (and (string? method) (string? raw-path)
        (let* ((clean (proto-strip-query raw-path))
-              (hit   (hash-get +cr-exact-seal-tbl+ (%mp-key method clean))))
-         (if hit
-           hit
-           (let lp ((items +cr-item-entries+))
-             (cond
-              ((null? items) #f)
-              ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
-                    (member method (vector-ref (car items) 1)))
-               (vector-ref (car items) 2))
-              (else (lp (cdr items)))))))))
+              (hit   (hash-get (vector-ref idx 0) (%mp-key method clean))))
+         (or hit (%match-prefix-items (vector-ref idx 1) method clean)))))
 
-(def (proto-cluster-router-surface-summary)
-  (let* ((rts  (proto-cluster-router-routes))
-         (cs   (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
-                    (island-effective-order-constraints ClusterRouterSurfaceProfile.)))
-         (ord? (let lp ((xs cs))
-                 (cond
-                  ((null? xs) #t)
-                  ((%order-pair-ok? rts (car xs)) (lp (cdr xs)))
-                  (else #f)))))
-    (hash ("manifest_entries" (length rts))
-          ("post_count" +cr-post-count+)
-          ("get_count" +cr-get-count+)
-          ("delete_count" +cr-del-count+)
-          ("total_live_routes" (+ +cr-post-count+ +cr-get-count+ +cr-del-count+))
-          ("order_constraint_count" (length cs))
-          ("order_constraints_ok" ord?))))
+(def (%surface-index-summary proto)
+  (let* ((idx (:- (.ref proto 'compiled-surface) :vector))
+         (pc  (vector-ref idx 2))
+         (gc  (vector-ref idx 3))
+         (dc  (vector-ref idx 4))
+         (rts (%surface-routes proto))
+         (out (hash ("manifest_entries" (length rts))
+                    ("post_count" pc)
+                    ("get_count" gc)
+                    ("total_live_routes" (+ pc gc dc)))))
+    (when (.ref proto 'summary-include-delete?)
+      (hash-put! out "delete_count" dc))
+    (when (.ref proto 'summary-include-orders?)
+      (let ((cs (%surface-order-pairs proto)))
+        (hash-put! out "order_constraint_count" (length cs))
+        (hash-put! out "order_constraints_ok" (%surface-order-ok? proto))))
+    out))
 
-;; Precompiled O(1) lookup tables for ADR-0139 Unified Distributed Protocol
-;; Bridge (`./manifests/distributed-protocol-bridge.json`): primary routes
-;; execute on Island 2 unconditionally; fallback routes execute on Island 2
-;; only when Island 3 `idwr-dispatcher` is absent, with strict single-segment
-;; `proto-prefix-item-match?` on `/v1/protocols/{id}`.
-(defvalues (+pb-primary-tbl+ +pb-fallback-tbl+ +pb-fallback-items+
-            +pb-primary-count+ +pb-fallback-count+ +pb-post-count+ +pb-get-count+)
-  (let ((ptbl  (make-hash-table))
-        (ftbl  (make-hash-table))
-        (items '())
-        (pric  0)
-        (falc  0)
-        (pc    0)
-        (gc    0))
+;; Specialized primary/handoff/fallback index compiler for `DistributedProtocolBridgeProfile.`.
+(def (%compile-bridge-index proto)
+  (let ((ptbl (make-hash-table)) (ftbl (make-hash-table))
+        (htbl (make-hash-table)) (prtbl (make-hash-table))
+        (items '()) (pric 0) (hofc 0) (falc 0) (pc 0) (gc 0))
     (for-each
       (lambda (e)
-        (let* ((p     (.ref e 'path))
-               (m     (.ref e 'match))
-               (meths (.ref e 'methods))
-               (role  (.ref e 'role))
+        (let* ((p (.ref e 'path)) (m (.ref e 'match)) (meths (.ref e 'methods))
+               (role (.ref e 'role))
                (prim? (%has-prefix? "bridge-primary-" role))
-               (seal  (%seal->sym (.ref e 'tenant-seal))))
+               (hoff? (%has-prefix? "bridge-primary-handoff-" role))
+               (seal (%seal->sym (.ref e 'tenant-seal))))
+          (when hoff? (hash-put! htbl p #t))
+          (when (and (not hoff?) (not (string=? m "prefix-item")))
+            (hash-put! prtbl p #t))
           (for-each
             (lambda (meth)
               (if prim? (set! pric (fx+ pric 1)) (set! falc (fx+ falc 1)))
-              (cond
-               ((string=? meth "POST") (set! pc (fx+ pc 1)))
-               ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
+              (when hoff? (set! hofc (fx+ hofc 1)))
+              (cond ((string=? meth "POST") (set! pc (fx+ pc 1)))
+                    ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
             meths)
           (cond
-           (prim?
-            (for-each (lambda (meth) (hash-put! ptbl (%mp-key meth p) seal)) meths))
-           ((string=? m "prefix-item")
-            (set! items (cons (vector p meths seal) items)))
-           (else
-            (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
-      (island-effective-routes DistributedProtocolBridgeProfile.))
-    (values ptbl ftbl (reverse items) pric falc pc gc)))
+           (prim? (for-each (lambda (meth) (hash-put! ptbl (%mp-key meth p) seal)) meths))
+           ((string=? m "prefix-item") (set! items (cons (vector p meths seal) items)))
+           (else  (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
+      (island-effective-routes proto))
+    (vector ptbl ftbl (reverse items) htbl prtbl pric hofc falc pc gc)))
 
-(def (proto-protocol-bridge-routes)
-  (map (lambda (e) (%route-entry->manifest-hash "emmu" e))
-       (island-effective-routes DistributedProtocolBridgeProfile.)))
+(def (%bridge-primary-route? idx method raw-path)
+  (and (string? method) (string? raw-path)
+       (and (hash-get (vector-ref idx 0) (%mp-key method (proto-strip-query raw-path))) #t)))
 
-(def (proto-protocol-bridge-primary-route? method raw-path)
-  (and (string? method)
-       (string? raw-path)
+(def (%bridge-handoff-path? idx raw-path)
+  (and (string? raw-path) (hash-get (vector-ref idx 3) (proto-strip-query raw-path)) #t))
+
+(def (%bridge-protocol-path? idx raw-path)
+  (and (string? raw-path)
        (let ((clean (proto-strip-query raw-path)))
-         (and (hash-get +pb-primary-tbl+ (%mp-key method clean)) #t))))
+         (or (and (hash-get (vector-ref idx 4) clean) #t)
+             (and (%match-prefix-items (vector-ref idx 2) #f clean) #t)))))
 
-(def (proto-protocol-bridge-route-lookup method raw-path idwr-present?)
-  (and (string? method)
-       (string? raw-path)
+(def (%bridge-index-lookup idx method raw-path idwr-present?)
+  (and (string? method) (string? raw-path)
        (let* ((clean (proto-strip-query raw-path))
-              (phit  (hash-get +pb-primary-tbl+ (%mp-key method clean))))
+              (k     (%mp-key method clean))
+              (phit  (hash-get (vector-ref idx 0) k)))
          (cond
           (phit phit)
           (idwr-present? #f)
-          ((hash-get +pb-fallback-tbl+ (%mp-key method clean)) => values)
-          (else
-           (let lp ((items +pb-fallback-items+))
-             (cond
-              ((null? items) #f)
-              ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
-                    (member method (vector-ref (car items) 1)))
-               (vector-ref (car items) 2))
-              (else (lp (cdr items))))))))))
+          ((hash-get (vector-ref idx 1) k) => values)
+          (else (%match-prefix-items (vector-ref idx 2) method clean))))))
 
-(def (proto-protocol-bridge-surface-summary)
-  (let* ((rts  (proto-protocol-bridge-routes))
-         (cs   (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
-                    (island-effective-order-constraints DistributedProtocolBridgeProfile.)))
-         (ord? (let lp ((xs cs))
-                 (cond
-                  ((null? xs) #t)
-                  ((%order-pair-ok? rts (car xs)) (lp (cdr xs)))
-                  (else #f)))))
-    (hash ("manifest_entries" (length rts))
-          ("primary_count" +pb-primary-count+)
-          ("fallback_count" +pb-fallback-count+)
-          ("post_count" +pb-post-count+)
-          ("get_count" +pb-get-count+)
-          ("total_live_routes" (+ +pb-post-count+ +pb-get-count+))
+(def (%bridge-index-summary proto)
+  (let* ((idx (:- (.ref proto 'compiled-bridge) :vector))
+         (pc  (vector-ref idx 8))
+         (gc  (vector-ref idx 9))
+         (cs  (%surface-order-pairs proto)))
+    (hash ("manifest_entries" (length (%surface-routes proto)))
+          ("primary_count" (vector-ref idx 5))
+          ("handoff_count" (vector-ref idx 6))
+          ("fallback_count" (vector-ref idx 7))
+          ("post_count" pc)
+          ("get_count" gc)
+          ("total_live_routes" (+ pc gc))
           ("order_constraint_count" (length cs))
-          ("order_constraints_ok" ord?))))
+          ("order_constraints_ok" (%surface-order-ok? proto)))))
 
-;; Precompiled O(1) lookup tables for REQ-IDWR-96..97 Mooncake/LMCache stateful
-;; handoff surface (`./manifests/cluster-state-handoff-surface.json`).
-(defvalues (+sh-exact-seal-tbl+ +sh-post-count+ +sh-get-count+)
-  (let ((tbl (make-hash-table))
-        (pc  0)
-        (gc  0))
-    (for-each
-      (lambda (e)
-        (let ((p     (.ref e 'path))
-              (meths (.ref e 'methods))
-              (seal  (%seal->sym (.ref e 'tenant-seal))))
-          (for-each
-            (lambda (meth)
-              (cond
-               ((string=? meth "POST") (set! pc (fx+ pc 1)))
-               ((string=? meth "GET")  (set! gc (fx+ gc 1))))
-              (hash-put! tbl (%mp-key meth p) seal))
-            meths)))
-      (island-effective-routes ClusterStateHandoffSurfaceProfile.))
-    (values tbl pc gc)))
-
-(def (proto-cluster-state-handoff-routes)
-  (map (lambda (e) (%route-entry->manifest-hash "idwr" e))
-       (island-effective-routes ClusterStateHandoffSurfaceProfile.)))
-
-(def (proto-cluster-state-handoff-route-lookup method raw-path)
-  (and (string? method)
-       (string? raw-path)
-       (hash-get +sh-exact-seal-tbl+ (%mp-key method (proto-strip-query raw-path)))))
-
-(def (proto-cluster-state-handoff-surface-summary)
-  (let ((rts (proto-cluster-state-handoff-routes)))
-    (hash ("manifest_entries" (length rts))
-          ("post_count" +sh-post-count+)
-          ("get_count" +sh-get-count+)
-          ("total_live_routes" (+ +sh-post-count+ +sh-get-count+)))))
-
-(def (proto-governance-ref slot)
-  (.ref GovernanceDefaultsProfile. slot))
+;; Thin 1-line procedural delegations onto the POO prototypes above.
+(def (proto-cli-mesh-canonical-flags)          (.call CliMeshFlagsProfile. .canonical-flags))
+(def (proto-cli-mesh-all-flags)                (.call CliMeshFlagsProfile. .all-flags))
+(def (proto-cli-serve-flag-env-alist)          (.call CliServeFlagsProfile. .flag-env-alist))
+(def (proto-format-cli-serve-usage)            (.call CliServeFlagsProfile. .format-usage))
+(def (proto-format-cli-mesh-usage)             (.call CliMeshFlagsProfile. .format-usage))
+(def (proto-cli-router-canonical-flags)        (.call CliRouterFlagsProfile. .canonical-flags))
+(def (proto-cli-router-all-flags)              (.call CliRouterFlagsProfile. .all-flags))
+(def (proto-format-cli-router-usage)           (.call CliRouterFlagsProfile. .format-usage))
+(def (proto-cluster-router-routes)             (.call ClusterRouterSurfaceProfile. .routes))
+(def (proto-cluster-router-route-lookup m p)   (.call ClusterRouterSurfaceProfile. .lookup m p))
+(def (proto-cluster-router-surface-summary)    (.call ClusterRouterSurfaceProfile. .summary))
+(def (proto-protocol-bridge-routes)            (.call DistributedProtocolBridgeProfile. .routes))
+(def (proto-protocol-bridge-primary-route? m p) (.call DistributedProtocolBridgeProfile. .primary-route? m p))
+(def (proto-protocol-bridge-handoff-path? p)   (.call DistributedProtocolBridgeProfile. .handoff-path? p))
+(def (proto-protocol-bridge-protocol-path? p)  (.call DistributedProtocolBridgeProfile. .protocol-path? p))
+(def (proto-protocol-bridge-route-lookup m p i) (.call DistributedProtocolBridgeProfile. .lookup m p i))
+(def (proto-protocol-bridge-surface-summary)   (.call DistributedProtocolBridgeProfile. .summary))
+(def (proto-cluster-state-handoff-routes)      (.call ClusterStateHandoffSurfaceProfile. .routes))
+(def (proto-cluster-state-handoff-route-lookup m p) (.call ClusterStateHandoffSurfaceProfile. .lookup m p))
+(def (proto-cluster-state-handoff-surface-summary)  (.call ClusterStateHandoffSurfaceProfile. .summary))
+(def (proto-governance-ref slot)               (.ref GovernanceDefaultsProfile. slot))
 
 ;;; =========================================================================
 ;;; 7. Disjointness, Ordering, Extension Gate & Discovery Serialization

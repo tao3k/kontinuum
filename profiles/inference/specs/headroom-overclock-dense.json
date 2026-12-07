@@ -1,0 +1,10 @@
+{
+  "profile-id": "dense-rolling-floor-policy",
+  "hot-expert-pct": 0,
+  "amx-pretrans-pct": 35,
+  "spec-tree-pct": 18,
+  "cow-prefix-pct": 25,
+  "lookahead-ring-pct": 22,
+  "cooldown-epochs": 6,
+  "rolling-cold-layers": 6
+}

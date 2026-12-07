@@ -1,0 +1,14 @@
+{
+  "profile-id": "headroom-overclock-engine",
+  "usable-ram-pct": 88,
+  "usable-mib": 0,
+  "floor-mib": 0,
+  "measured-floor-mib": 0,
+  "hot-expert-pct": 25,
+  "amx-pretrans-pct": 25,
+  "spec-tree-pct": 18,
+  "cow-prefix-pct": 18,
+  "lookahead-ring-pct": 14,
+  "cooldown-epochs": 4,
+  "rolling-cold-layers": 0
+}

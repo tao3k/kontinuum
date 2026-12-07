@@ -420,21 +420,15 @@
                         (apply values vals)))))))
              (else #f)))))
 
-   ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge (`ADR-0139`, `ADR-0142`):
-   ;; primary routes always execute on Island 2 (with `required-u32` seal on POST);
-   ;; fallback routes execute on Island 2 when `gw.idwr-dispatcher` is absent,
-   ;; enforcing strict single-segment `proto-prefix-item-match?` on `/v1/protocols/{id}`;
-   ;; also preserves `ADR-0141` multi-node handoff mesh & `ADR-0143` cluster quorum failover routes ---
+   ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge &
+   ;; Multi-Node Handoff Mesh (`ADR-0139`, `ADR-0141`, `ADR-0142`, `ADR-0144`),
+   ;; preserving upstream `ADR-0143` cluster quorum failover primary routes ---
    ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
         (and (string=? method "GET")
-             (or (string=? path "/v1/protocols/handoff/telemetry")
-                 (string=? path "/v1/protocols/quorum/telemetry"))
+             (string=? path "/v1/protocols/quorum/telemetry")
              'none)
         (and (string=? method "POST")
-             (or (string=? path "/v1/protocols/handoff/export")
-                 (string=? path "/v1/protocols/handoff/accept")
-                 (string=? path "/v1/protocols/handoff/select-peer")
-                 (string=? path "/v1/protocols/quorum/lease")
+             (or (string=? path "/v1/protocols/quorum/lease")
                  (string=? path "/v1/protocols/quorum/circuit/step")
                  (string=? path "/v1/protocols/quorum/tx/step")
                  (string=? path "/v1/protocols/quorum/failover-orchestrate"))

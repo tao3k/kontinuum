@@ -20,8 +20,19 @@
 ;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
 ;;;   `profiles/inference/{types,configs}.ss`.
 
+(import (only-in :clan/poo/object .call .def .ref)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+
 (export (struct-out concurrency-profile-desc)
         (struct-out memory-envelope-desc)
+        ConcurrencyPresetContract
+        MemoryEnvelopePresetContract
+        ConcurrencyDefaultProfile.
+        MemoryEnvelopeUnboundedProfile.
+        MemoryEnvelopeTightLowProfile.
+        MemoryEnvelopeTightHighProfile.
+        concurrency-preset-proto->desc
+        memory-envelope-preset-proto->desc
         +ref-concurrency-default+
         +ref-mem-envelope-unbounded+
         +ref-mem-envelope-27b-4g+
@@ -81,34 +92,35 @@
   final: #t
   id: tao3k/kontinuum#memory-envelope-desc)
 
-;;; Canonical hardware-agnostic baseline concurrency defaults (ADR-0043..0059).
-;;; Platform-specific concurrency presets live in `profiles/platforms/`.
-(def +ref-concurrency-default+
-  (make-concurrency-profile-desc
-    'default-smp-4
-    4    ;; pool-workers (1..32)
-    64   ;; pool-scratch-cap (16..4096)
-    4    ;; min-batch-tokenize
-    4    ;; min-batch-c4-compile
-    4    ;; min-batch-cold-dfa
-    64   ;; min-batch-warm-dfa
-    2    ;; min-batch-sample
-    2    ;; min-batch-spec-verify
-    192  ;; kv-slice-slabs (0 disables slicing)
-    1    ;; io-prefetch-lanes (0..4)
-    1))  ;; cont-vm-quanta-per-tick (1..16)
+;;; L1 `json-proto` contracts (`ADR-0144`, `REQ-JPROTO-24`) backed by unified
+;;; `:clan/poo/type` codec — baseline presets lowered after `validate-*` below.
+(def ConcurrencyPresetContract
+  (ProtoRecord
+    (list
+      (list 'id                      ProtoSymbol  'default-smp-4)
+      (list 'pool-workers            ProtoInteger 4)
+      (list 'pool-scratch-cap        ProtoInteger 64)
+      (list 'min-batch-tokenize      ProtoInteger 4)
+      (list 'min-batch-c4-compile    ProtoInteger 4)
+      (list 'min-batch-cold-dfa      ProtoInteger 4)
+      (list 'min-batch-warm-dfa      ProtoInteger 64)
+      (list 'min-batch-sample        ProtoInteger 2)
+      (list 'min-batch-spec-verify   ProtoInteger 2)
+      (list 'kv-slice-slabs          ProtoInteger 192)
+      (list 'io-prefetch-lanes       ProtoInteger 1)
+      (list 'cont-vm-quanta-per-tick ProtoInteger 1))))
 
-(def +ref-mem-envelope-unbounded+
-  (make-memory-envelope-desc
-    'mem-unbounded 0 80 92 98 250 #t 0))
-
-(def +ref-mem-envelope-27b-4g+
-  (make-memory-envelope-desc
-    'mem-27b-4g 4096 80 92 98 150 #t 12))
-
-(def +ref-mem-envelope-27b-5g+
-  (make-memory-envelope-desc
-    'mem-27b-5g 5120 82 92 98 200 #t 0))
+(def MemoryEnvelopePresetContract
+  (ProtoRecord
+    (list
+      (list 'id                  ProtoSymbol  'mem-unbounded)
+      (list 'max-unified-mb      ProtoInteger 0)
+      (list 'soft-pct            ProtoInteger 80)
+      (list 'hard-pct            ProtoInteger 92)
+      (list 'crit-pct            ProtoInteger 98)
+      (list 'probe-interval-ms   ProtoInteger 250)
+      (list 'preempt-on-hard?    ProtoBool    #t)
+      (list 'rolling-cold-layers ProtoInteger 0))))
 
 ;;; =========================================================================
 ;;; 2. Slot Schema Specs (Consumed by `runtime-core.ss` into `profile-slot-meta`)
@@ -197,6 +209,84 @@
       ((or (fx< e.rolling-cold-layers 0) (fx> e.rolling-cold-layers 128))
        (list 'invalid 'invalid-rolling-cold-layers "rolling-cold-layers must be in [0, 128]"))
       (else 'ok))))
+
+;;; Fail-closed lowering from L1 `json-proto` POO prototypes (`ADR-0144`).
+(def (concurrency-preset-proto->desc p) => concurrency-profile-desc
+  (let* ((d (make-concurrency-profile-desc
+              (:- (.ref p 'id)                      :symbol)
+              (:- (.ref p 'pool-workers)            :fixnum)
+              (:- (.ref p 'pool-scratch-cap)        :fixnum)
+              (:- (.ref p 'min-batch-tokenize)      :fixnum)
+              (:- (.ref p 'min-batch-c4-compile)    :fixnum)
+              (:- (.ref p 'min-batch-cold-dfa)      :fixnum)
+              (:- (.ref p 'min-batch-warm-dfa)      :fixnum)
+              (:- (.ref p 'min-batch-sample)        :fixnum)
+              (:- (.ref p 'min-batch-spec-verify)   :fixnum)
+              (:- (.ref p 'kv-slice-slabs)          :fixnum)
+              (:- (.ref p 'io-prefetch-lanes)       :fixnum)
+              (:- (.ref p 'cont-vm-quanta-per-tick) :fixnum)))
+         (v (validate-concurrency-profile-desc d)))
+    (unless (eq? v 'ok)
+      (error "ConcurrencyPreset json-proto contract violation" v))
+    d))
+
+(def (memory-envelope-preset-proto->desc p) => memory-envelope-desc
+  (let* ((d (make-memory-envelope-desc
+              (:- (.ref p 'id)                  :symbol)
+              (:- (.ref p 'max-unified-mb)      :fixnum)
+              (:- (.ref p 'soft-pct)            :fixnum)
+              (:- (.ref p 'hard-pct)            :fixnum)
+              (:- (.ref p 'crit-pct)            :fixnum)
+              (:- (.ref p 'probe-interval-ms)   :fixnum)
+              (:- (.ref p 'preempt-on-hard?)    :boolean)
+              (:- (.ref p 'rolling-cold-layers) :fixnum)))
+         (v (validate-memory-envelope-desc d)))
+    (unless (eq? v 'ok)
+      (error "MemoryEnvelopePreset json-proto contract violation" v))
+    d))
+
+;;; Canonical hardware-agnostic baseline concurrency & memory-envelope defaults
+;;; embedded at compile time from zero-digit L1 JSON prototypes (`ADR-0144`).
+;;; Tight envelopes are pure 4-field POO delta overlays inheriting shared
+;;; watermarks (`soft-pct`/`hard-pct`/`crit-pct`, `preempt-on-hard?`,
+;;; `rolling-cold-layers`) AND behavior methods (`.to-desc`, `.to-json`,
+;;; `.extend`) from `MemoryEnvelopeUnboundedProfile.`.
+(def ConcurrencyDefaultJson
+  (json-proto ConcurrencyPresetContract "./specs/concurrency-default.json"))
+
+(.def (ConcurrencyDefaultProfile. self [ConcurrencyDefaultJson])
+  .to-desc: (lambda () (concurrency-preset-proto->desc self))
+  .to-json: (lambda () (proto->json-hash ConcurrencyPresetContract self))
+  .extend:  (lambda (layer) (proto-compose layer self)))
+
+(def MemoryEnvelopeUnboundedJson
+  (json-proto MemoryEnvelopePresetContract "./specs/memory-envelope-unbounded.json"))
+
+(def MemoryEnvelopeTightLowJson
+  (json-proto MemoryEnvelopePresetContract "./specs/memory-envelope-tight-low.json"))
+
+(def MemoryEnvelopeTightHighJson
+  (json-proto MemoryEnvelopePresetContract "./specs/memory-envelope-tight-high.json"))
+
+(.def (MemoryEnvelopeUnboundedProfile. self [MemoryEnvelopeUnboundedJson])
+  .to-desc: (lambda () (memory-envelope-preset-proto->desc self))
+  .to-json: (lambda () (proto->json-hash MemoryEnvelopePresetContract self))
+  .extend:  (lambda (layer) (proto-compose layer self)))
+
+(.def (MemoryEnvelopeTightLowProfile.  @ [MemoryEnvelopeTightLowJson  MemoryEnvelopeUnboundedProfile.]))
+(.def (MemoryEnvelopeTightHighProfile. @ [MemoryEnvelopeTightHighJson MemoryEnvelopeUnboundedProfile.]))
+
+(def +ref-concurrency-default+
+  (:- (.call ConcurrencyDefaultProfile. .to-desc) concurrency-profile-desc))
+
+(def +ref-mem-envelope-unbounded+
+  (:- (.call MemoryEnvelopeUnboundedProfile. .to-desc) memory-envelope-desc))
+
+(def +ref-mem-envelope-27b-4g+
+  (:- (.call MemoryEnvelopeTightLowProfile. .to-desc) memory-envelope-desc))
+
+(def +ref-mem-envelope-27b-5g+
+  (:- (.call MemoryEnvelopeTightHighProfile. .to-desc) memory-envelope-desc))
 
 (def (apply-concurrency-patch-alist (base : concurrency-profile-desc) (patch : :list))
   => concurrency-profile-desc
