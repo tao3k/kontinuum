@@ -1,0 +1,43 @@
+# -*- mode: org; coding: utf-8 -*-
+#+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: ADR 0139 — EMMU Unified Distributed json-proto Protocol Bridge, Cluster Cache-Affinity Probe & Cloud Control-Plane Convergence (Runtime.emmu +distributed-protocol-bridge)
+#+STARTUP: showall
+
+* ADR 0139 — EMMU Unified Distributed json-proto Protocol Bridge, Cluster Cache-Affinity Probe & Cloud Control-Plane Convergence (Runtime.emmu +distributed-protocol-bridge) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0139
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0138
+:SDD_SCOPE: plane-1-c11, plane-2-yuanxu-emmu, plane-3-http-sse
+:END:
+
+** Context & Problem Statement
+
+Kontinuum's distributed cloud serving stack (=REQ-IDWR-94= / =REQ-IDWR-95=) migrated external serving interfaces onto a declarative =json-proto= distributed protocol registry ([[file:../../server/idwr-mesh/protocol-json-proto.ss][protocol-json-proto.ss]], [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]], [[file:../../server/idwr-mesh/cluster-router-epp.ss][cluster-router-epp.ss]]) supporting OpenAI =/v1/responses=, vLLM control, SGLang Router, Kubernetes GIE EPP, and Kontinuum EMMU extensions. Meanwhile, Island-2's formally verified Apple Silicon EMMU operational control plane ([[file:adr-0132-durable-streaming-checkpoint.org][ADR-0132]] durable checkpoints, [[file:adr-0133-graceful-drain-checkpoint.org][ADR-0133]] kernel-locked graceful drain, [[file:adr-0134-observability-quota-drain.org][ADR-0134]] per-tenant quota 429 & probes, [[file:adr-0136-audit-chain-policy-reload.org][ADR-0136]] FIPS 180-4 SHA-256 hash-chained audit trail & =SIGHUP= hot-reload) remained accessible only via bespoke =/v1/emmu/*= routes without unified =json-proto= discovery, capability negotiation, or K8s GIE EPP cache-affinity drain-failover integration.
+
+External cloud users and multi-node cluster routers require *one unified declarative =json-proto= distributed interface* to discover EMMU Silicon capabilities, route traffic with drain-aware and zero-leakage cache affinity, dynamically extend protocols via POO inheritance, and invoke operational control-plane operations with tamper-evident SHA-256 audit trails.
+
+** Decision — Whole-Layer Multiplicative 3-Plane Convergence
+
+We introduce =Runtime.emmu +distributed-protocol-bridge= across all three planes while upholding Extreme Separation of Gerbil-Scheme and C Frameworks (=policy_bits == 0=, zero OpenSSL, zero env-var reads, zero hardcoded model names, zero digits in executable filenames/namespaces/Lean identifiers, and strictly zero untyped wildcards in POO types):
+
+1. *Plane-1 Pure C11 Single-Source Contract*:
+   - [[file:../../csrc/include/kont_emmu_distributed_protocol_bridge.h][kont_emmu_distributed_protocol_bridge.h]] & [[file:../../csrc/core/substrate_distributed_protocol_bridge.c][substrate_distributed_protocol_bridge.c]] (reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]]).
+   - Fixed-point milli-unit (=1000 == 1.0=) deterministic K8s GIE EPP / SGLang cache-affinity & drain-failover evaluation (=kont_dpb_evaluate_affinity_probe=): draining/unready immediately signals =is_sleeping=1, score=0= (=route_other_draining=); saturated tenant quota steers peers with =score=0= (=route_other_quota=); cross-tenant mismatch enforces strict zero residency leakage (=resident=0, score=0=).
+   - Fail-closed capability negotiation (=kont_dpb_negotiate_protocol=): strict priority order (=tenant 403 > protocol 404 > op 400 > drain 503 > quota 429 > caps 422 > admit 200=) while preserving anti-deadlock read/handoff/audit operations during graceful drain.
+   - Bounded declarative extension load gate (=kont_dpb_validate_extension_load= -> =200/400/409=) and domain-separated FIPS 180-4 SHA-256 16-hex tenant-scoped cluster fingerprint (=kont_dpb_compute_cluster_fingerprint=).
+2. *Plane-2 Explicit Yuanxu DI (=Runtime.emmu +distributed-protocol-bridge=)*:
+   - [[file:../../csrc/ffi-distributed-protocol-bridge.ss][ffi-distributed-protocol-bridge.ss]] (Lever-E isolated FFI), [[file:../../runtime/emmu/distributed-protocol-bridge.ss][distributed-protocol-bridge.ss]], and [[file:../../runtime/emmu/features/distributed-protocol-bridge/types.ss][types.ss]] / [[file:../../runtime/emmu/features/distributed-protocol-bridge/objects.ss][objects.ss]] / [[file:../../runtime/emmu/features/distributed-protocol-bridge/interface.ss][interface.ss]] mounted in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]] and [[file:../../init.ss][init.ss]].
+   - Sealed explicit POO types (=DistributedSessionAffinityType=, =DistributedProtocolBridgeType=) and explicit enum types (=AffinityLocalityKindType=, =AffinityActionKindType=, =ProtocolNegotiationStatusType=, =UnifiedControlOperationType=), strictly zero untyped wildcards, zero external sibling static imports outside =runtime/emmu/*=.
+3. *Plane-3 Unified Declarative =json-proto= Profile & Live IoC Gateway Integration*:
+   - [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-silicon-control.json][kontinuum-emmu-silicon-control.json]] registered in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] as =KontinuumSiliconControlProfile.= (3-level POO prototype inheritance: =ServingProtocolBase.= -> =OpenAIResponsesProfile.= -> =KontinuumResponsesProfile.= -> =KontinuumSiliconControlProfile.=).
+   - [[file:../../server/http-plane/emmu-distributed-protocol-serving.ss][emmu-distributed-protocol-serving.ss]] wired into [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]] and [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]], exposing =GET /v1/protocols=, =GET /v1/protocols/telemetry=, =GET /v1/protocols/{id}=, =POST /v1/protocols/load=, =POST /v1/protocols/negotiate=, and =POST /v1/routing/cache-affinity= with live =GracefulDrainCoordinator=, =ObservabilityQuotaController=, and =AuditChainPolicyController= convergence.
+
+** Formal Verification & Empirical Silicon Evidence
+
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuDistributedProtocolBridgeSafety.lean][EmmuDistributedProtocolBridgeSafety.lean]] — 20/20 standalone zero-import theorems (=0 sorry=, =-DwarningAsError=true=, zero digits in identifiers).
+- *CBMC*: [[file:../../dev/proofs/cbmc/emmu-distributed-protocol-bridge/harness.c][harness.c]] — =BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= x FunFlow OOM Guard.
+- *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-distributed-protocol-bridge-protocols.sysml][emmu-distributed-protocol-bridge-protocols.sysml]] — =KontinuumEmmuDistributedProtocolBridgeProtocols::Audit() = true= (12 witnesses).
+- *Live Silicon & Cluster Router Interop Proof*: [[file:../../t/integration/server/emmu-distributed-protocol-bridge-test.ss][emmu-distributed-protocol-bridge-test.ss]] & [[file:../../benchmarks/emmu-distributed-protocol-bridge-bench.ss][emmu-distributed-protocol-bridge-bench.ss]] — verified on Apple M2 Pro loopback TCP/HTTP1.1 with =cluster-router-policy.ss= wire interop, 4-level runtime POO extension loading, live drain failover, cross-tenant zero-leakage, SHA-256 audit verification, and 8-thread True-SMP concurrency.

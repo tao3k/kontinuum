@@ -50,4 +50,5 @@
               durable-streaming-checkpoint
               graceful-drain-checkpoint
               observability-quota-drain
-              audit-chain-policy-reload))
+              audit-chain-policy-reload
+              distributed-protocol-bridge))

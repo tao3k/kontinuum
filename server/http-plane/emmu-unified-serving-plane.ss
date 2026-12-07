@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
+        :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -48,7 +49,8 @@
   (reset-emmu-durable-checkpoint-serving!)
   (reset-emmu-graceful-drain-serving!)
   (reset-emmu-observability-quota-serving!)
-  (reset-emmu-audit-policy-serving!))
+  (reset-emmu-audit-policy-serving!)
+  (reset-emmu-distributed-protocol-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (dynamic-wind
@@ -673,6 +675,17 @@
         (string=? path "/v1/emmu/policy/reload")
         (string=? path "/v1/emmu/policy/telemetry"))
     (dispatch-emmu-audit-policy-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0139: Unified Distributed json-proto Protocol Bridge & Cluster Cache-Affinity Probe
+   ((or (string=? path "/v1/protocols")
+        (string=? path "/v1/protocols/telemetry")
+        (string=? path "/v1/protocols/load")
+        (string=? path "/v1/protocols/negotiate")
+        (string=? path "/v1/routing/cache-affinity")
+        (and (> (string-length path) 14)
+             (string=? (substring path 0 14) "/v1/protocols/")))
+    (dispatch-emmu-distributed-protocol-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

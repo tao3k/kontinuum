@@ -420,6 +420,52 @@
                         (apply values vals)))))))
              (else #f)))))
 
+   ;; --- Island 2 Unified `json-proto` Bridge (`ADR-0139`): telemetry + negotiate always on Island 2;
+   ;; discovery/load/affinity also served by Island 2 when Island 3 `gw.idwr-dispatcher` is absent ---
+   ((and (string=? method "GET")
+         (or (string=? path "/v1/protocols/telemetry")
+             (and (not (procedure? gw.idwr-dispatcher))
+                  (or (string=? path "/v1/protocols")
+                      (and (> (string-length path) 14)
+                           (%srv-prefix? "/v1/protocols/" path))))))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (disp method path body)))
+
+   ((and (string=? method "POST")
+         (not (procedure? gw.idwr-dispatcher))
+         (string=? path "/v1/routing/cache-affinity"))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (disp method path body)))
+
+   ((and (string=? method "POST")
+         (or (string=? path "/v1/protocols/negotiate")
+             (string=? path "/v1/protocols/load")))
+    (let ((j (tl-parse-json body)))
+      (if (not (hash-table? j))
+        (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+        (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+          (if (not tok?)
+            (begin
+              (%bump! gw 'auth-403)
+              (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-u32-seal"))))
+            (let* ((disp (or gw.emmu-dispatcher
+                             (lambda (m p b)
+                               (dispatch-emmu-unified-wave-route m p b live-executor: live-exec))))
+                   (vals (call-with-values
+                           (lambda () (%invoke-and-maybe-sanitize-sse gw disp method path body san-sse?))
+                           list)))
+              (%bump! gw 'emmu)
+              (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+                (%with-gw-lock gw
+                  (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+              (apply values vals)))))))
+
    ;; --- Island 3: Table-driven L1 `json-proto` Mesh / OpenAI / vLLM / SGLang / GIE dispatch (`REQ-IDWR-72..94`, `ADR-0137`) ---
    ((and (procedure? gw.idwr-dispatcher)
          (proto-island-three-route-lookup method path))

@@ -127,7 +127,10 @@
           (%record-status! lst tcode)
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
-              (not (strict-island-three-route-allowed? method path)))
+              (and (not (and (string=? method "POST")
+                             (or (string=? path "/v1/protocols/load")
+                                 (string=? path "/v1/protocols/negotiate"))))
+                   (not (strict-island-three-route-allowed? method path))))
           (%with-lst-lock lst
             (lambda () (set! lst.smuggle-blocked-404 (fx+ lst.smuggle-blocked-404 1))))
           (%record-status! lst 404)

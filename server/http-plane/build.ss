@@ -18,6 +18,7 @@
         "emmu-graceful-drain-serving"
         "emmu-observability-quota-serving"
         "emmu-audit-policy-serving"
+        "emmu-distributed-protocol-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

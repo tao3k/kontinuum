@@ -22,6 +22,7 @@
         SglangRouterProfile.
         KubernetesGieEppProfile.
         KontinuumResponsesProfile.
+        KontinuumSiliconControlProfile.
         MeshProtocolRegistry.
         make-protocol-registry
         protocol-registry-ids
@@ -107,6 +108,10 @@
 (def KontinuumExtensionJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-extension.json"))
 (.def (KontinuumResponsesProfile. @ [KontinuumExtensionJson OpenAIResponsesProfile.]))
 
+;; Unified EMMU Silicon Control-Plane protocol inherits KontinuumResponsesProfile. (3-level POO)!
+(def KontinuumSiliconControlJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-silicon-control.json"))
+(.def (KontinuumSiliconControlProfile. @ [KontinuumSiliconControlJson KontinuumResponsesProfile.]))
+
 (.def (MeshProtocolRegistry. self)
   cache-engine:     'emmu-cache
   contract-version: "serving-protocol-contract-v1"
@@ -118,12 +123,14 @@
                    "vllm-control-v1"
                    "sglang-router-v1"
                    "kubernetes-gie-epp-v1"
-                   "kontinuum-emmu-responses-v1")))
-    (hash-put! tbl "openai-responses-v1"         OpenAIResponsesProfile.)
-    (hash-put! tbl "vllm-control-v1"             VllmControlProfile.)
-    (hash-put! tbl "sglang-router-v1"            SglangRouterProfile.)
-    (hash-put! tbl "kubernetes-gie-epp-v1"       KubernetesGieEppProfile.)
-    (hash-put! tbl "kontinuum-emmu-responses-v1" KontinuumResponsesProfile.)
+                   "kontinuum-emmu-responses-v1"
+                   "kontinuum-emmu-silicon-control-v1")))
+    (hash-put! tbl "openai-responses-v1"               OpenAIResponsesProfile.)
+    (hash-put! tbl "vllm-control-v1"                   VllmControlProfile.)
+    (hash-put! tbl "sglang-router-v1"                  SglangRouterProfile.)
+    (hash-put! tbl "kubernetes-gie-epp-v1"             KubernetesGieEppProfile.)
+    (hash-put! tbl "kontinuum-emmu-responses-v1"       KontinuumResponsesProfile.)
+    (hash-put! tbl "kontinuum-emmu-silicon-control-v1" KontinuumSiliconControlProfile.)
     (.o (:: @ MeshProtocolRegistry.)
         mtx:              (make-mutex 'idwr-protocol-registry)
         protos-box:       (box tbl)

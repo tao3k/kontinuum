@@ -105,6 +105,7 @@
     "csrc/ffi-graceful-drain-checkpoint"
     "csrc/ffi-observability-quota-drain"
     "csrc/ffi-audit-chain-policy-reload"
+    "csrc/ffi-distributed-protocol-bridge"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
