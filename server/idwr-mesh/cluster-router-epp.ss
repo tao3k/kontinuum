@@ -23,6 +23,7 @@
         cluster-router-epp-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -474,9 +475,8 @@
 
 (def (%admin-authorized? r bearer-tok)
   (let ((adm (.@ r admin-token)))
-    (or (not (string? adm))
-        (= (string-length adm) 0)
-        (and (string? bearer-tok) (string=? bearer-tok adm)))))
+    (and (string? adm) (> (string-length adm) 0)
+         (string? bearer-tok) (string=? bearer-tok adm))))
 
 (def (%handle-admin-nodes! r conn bearer-tok)
   (if (not (%admin-authorized? r bearer-tok))
@@ -664,11 +664,11 @@
                  ((and (string=? method "POST") (string=? path "/v1/responses"))
                   (%handle-responses-post! r conn req body bearer))
                  ((and (or (string=? method "GET") (string=? method "DELETE"))
-                       (> (string-length path) 14) (string=? (substring path 0 14) "/v1/responses/"))
+                       (proto-prefix-item-match? "/v1/responses/" path))
                   (%handle-responses-item! r conn method (substring path 14 (string-length path)) bearer))
                  ((and (string=? method "GET")
                        (or (string=? path "/v1/protocols")
-                           (and (> (string-length path) 14) (string=? (substring path 0 14) "/v1/protocols/"))
+                           (proto-prefix-item-match? "/v1/protocols/" path)
                            (string=? path "/get_server_info")))
                   (%handle-proxy-passthrough! r conn method path bearer))
                  (else

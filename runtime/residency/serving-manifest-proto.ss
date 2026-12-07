@@ -42,8 +42,10 @@
   CliServeFlagsProfile.
   CliRouterFlagsProfile.
   ClusterRouterBaseProfile.
+  ClusterRouterRolloutProfile.
   ClusterRouterSurfaceProfile.
   DistributedProtocolBridgeBaseProfile.
+  DistributedProtocolBridgeQuorumProfile.
   DistributedProtocolBridgeProfile.
   ClusterStateHandoffSurfaceProfile.
   GovernanceDefaultsProfile.
@@ -111,6 +113,7 @@
   proto-protocol-bridge-primary-route?
   proto-protocol-bridge-handoff-path?
   proto-protocol-bridge-quorum-path?
+  proto-protocol-bridge-reconcile-path?
   proto-protocol-bridge-protocol-path?
   proto-protocol-bridge-route-lookup
   proto-protocol-bridge-surface-summary
@@ -344,21 +347,29 @@
 (.def (CliRouterFlagsProfile. @ [CliRouterFlagsJson CliSubcommandBase.]))
 
 ;; Standalone cluster router EPP surface: `REQ-IDWR-95..99` 22-entry parent kept
-;; immutable; `REQ-IDWR-100` rolling upgrade routes layered via child delta overlay (`ADR-0146`).
+;; immutable; `REQ-IDWR-100` rolling upgrade (`ADR-0146`) and `REQ-IDWR-101` A/B
+;; snapshot recovery (`ADR-0147`) layered via lossless 3-hop child delta overlays.
 (def ClusterRouterSurfaceJson
   (json-proto ServingIslandContract "./manifests/cluster-router-surface.json"))
 (def ClusterRouterRolloutOverlayJson
   (json-proto ServingIslandContract "./manifests/cluster-router-rollout-overlay.json"))
+(def ClusterRouterSnapshotOverlayJson
+  (json-proto ServingIslandContract "./manifests/cluster-router-snapshot-overlay.json"))
 (.def (ClusterRouterBaseProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
-(def ClusterRouterSurfaceProfile.
+(def ClusterRouterRolloutProfile.
   (compose-island-overlay ClusterRouterRolloutOverlayJson ClusterRouterBaseProfile.))
+(def ClusterRouterSurfaceProfile.
+  (compose-island-overlay ClusterRouterSnapshotOverlayJson ClusterRouterRolloutProfile.))
 
 ;; Distributed protocol bridge: `ADR-0139 + ADR-0141` 10-entry base kept immutable;
-;; `ADR-0143` cluster quorum failover routes layered via child delta overlay (`ADR-0146`).
+;; `ADR-0143` quorum failover (`ADR-0146`) and `ADR-0145` federated reconciler
+;; (`ADR-0147`) layered via lossless 3-hop child delta overlays.
 (def DistributedProtocolBridgeJson
   (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
 (def ProtocolBridgeQuorumOverlayJson
   (json-proto ServingIslandContract "./manifests/protocol-bridge-quorum-overlay.json"))
+(def ProtocolBridgeReconcileOverlayJson
+  (json-proto ServingIslandContract "./manifests/protocol-bridge-reconcile-overlay.json"))
 (.def (DistributedProtocolBridgeBaseProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
   compiled-bridge:   (%compile-bridge-index self)
   .effective-routes: (lambda () (%bridge-ordered-routes self))
@@ -368,13 +379,17 @@
                        (%bridge-path-in-tbl? (.ref self 'compiled-bridge) 3 raw-path))
   .quorum-path?:     (lambda (raw-path)
                        (%bridge-path-in-tbl? (.ref self 'compiled-bridge) 4 raw-path))
+  .reconcile-path?:  (lambda (raw-path)
+                       (%bridge-path-in-tbl? (.ref self 'compiled-bridge) 5 raw-path))
   .protocol-path?:   (lambda (raw-path)
                        (%bridge-protocol-path? (.ref self 'compiled-bridge) raw-path))
   .lookup:           (lambda (method raw-path idwr-present?)
                        (%bridge-index-lookup (.ref self 'compiled-bridge) method raw-path idwr-present?))
   .summary:          (lambda () (%bridge-index-summary self)))
-(def DistributedProtocolBridgeProfile.
+(def DistributedProtocolBridgeQuorumProfile.
   (compose-island-overlay ProtocolBridgeQuorumOverlayJson DistributedProtocolBridgeBaseProfile.))
+(def DistributedProtocolBridgeProfile.
+  (compose-island-overlay ProtocolBridgeReconcileOverlayJson DistributedProtocolBridgeQuorumProfile.))
 
 ;; REQ-IDWR-96..98 stateful handoff surface inherits all behavior from `ServingIslandBase.`.
 (def ClusterStateHandoffSurfaceJson
@@ -408,19 +423,30 @@
        ((char=? (string-ref raw i) #\?) (substring raw 0 i))
        (else (lp (fx+ i 1)))))))
 
-;; Strict single-segment item match for `prefix-item` routes (e.g.
-;; `/v1/responses/{id}`, `/v1/protocols/{id}`): rejects empty `{id}` and any
-;; embedded `/` segment separator to block hierarchy smuggling.
+;; Strict single-segment item match for `prefix-item` routes (`ADR-0147`, Audit `F24`):
+;; rejects empty `{id}`, exact dot-segments `.` and `..`, embedded `/`, `\`, `%`,
+;; `#`, `?`, whitespace/control (`<= 0x20`), and DEL (`0x7f`) across all islands
+;; and `cluster-router-epp` while allowing versioned dots like `v1.0`.
 (def (proto-prefix-item-match? (pfx : :string) (path : :string))
   (let ((pn (string-length pfx))
         (sn (string-length path)))
     (and (fx> sn pn)
          (string=? (substring path 0 pn) pfx)
-         (let lp ((i pn))
-           (cond
-            ((fx>= i sn) #t)
-            ((char=? (string-ref path i) #\/) #f)
-            (else (lp (fx+ i 1))))))))
+         (let ((seg-len (fx- sn pn)))
+           (and (not (and (fx= seg-len 1) (char=? (string-ref path pn) #\.)))
+                (not (and (fx= seg-len 2)
+                          (char=? (string-ref path pn) #\.)
+                          (char=? (string-ref path (fx+ pn 1)) #\.)))
+                (let lp ((i pn))
+                  (if (fx>= i sn)
+                    #t
+                    (let* ((c  (string-ref path i))
+                           (ci (char->integer c)))
+                      (if (or (fx<= ci 32) (fx= ci 127)
+                              (char=? c #\/) (char=? c #\\)
+                              (char=? c #\%) (char=? c #\#) (char=? c #\?))
+                        #f
+                        (lp (fx+ i 1)))))))))))
 
 (def (%seal->sym (s : :string))
   (cond
@@ -852,11 +878,12 @@
           (lp (cdr xs) (cons e prim) fall)
           (lp (cdr xs) prim (cons e fall)))))))
 
-;; Specialized primary/handoff/quorum/fallback index compiler for `DistributedProtocolBridgeProfile.`.
+;; Specialized 4-way disjoint primary/handoff/quorum/reconcile/fallback index compiler.
 (def (%compile-bridge-index proto)
   (let ((ptbl (make-hash-table)) (ftbl (make-hash-table))
-        (htbl (make-hash-table)) (qtbl (make-hash-table)) (prtbl (make-hash-table))
-        (items '()) (pric 0) (hofc 0) (quoc 0) (falc 0) (pc 0) (gc 0))
+        (htbl (make-hash-table)) (qtbl (make-hash-table))
+        (rtbl (make-hash-table)) (prtbl (make-hash-table))
+        (items '()) (pric 0) (hofc 0) (quoc 0) (recc 0) (falc 0) (pc 0) (gc 0))
     (for-each
       (lambda (e)
         (let* ((p (.ref e 'path)) (m (.ref e 'match)) (meths (.ref e 'methods))
@@ -864,16 +891,19 @@
                (prim? (%has-prefix? "bridge-primary-" role))
                (hoff? (%has-prefix? "bridge-primary-handoff-" role))
                (quor? (%has-prefix? "bridge-primary-quorum-" role))
+               (reco? (%has-prefix? "bridge-primary-reconcile-" role))
                (seal (%seal->sym (.ref e 'tenant-seal))))
           (when hoff? (hash-put! htbl p #t))
           (when quor? (hash-put! qtbl p #t))
-          (when (and (not hoff?) (not quor?) (not (string=? m "prefix-item")))
+          (when reco? (hash-put! rtbl p #t))
+          (when (and (not hoff?) (not quor?) (not reco?) (not (string=? m "prefix-item")))
             (hash-put! prtbl p #t))
           (for-each
             (lambda (meth)
               (if prim? (set! pric (fx+ pric 1)) (set! falc (fx+ falc 1)))
               (when hoff? (set! hofc (fx+ hofc 1)))
               (when quor? (set! quoc (fx+ quoc 1)))
+              (when reco? (set! recc (fx+ recc 1)))
               (cond ((string=? meth "POST") (set! pc (fx+ pc 1)))
                     ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
             meths)
@@ -882,7 +912,7 @@
            ((string=? m "prefix-item") (set! items (cons (vector p meths seal) items)))
            (else  (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
       (%bridge-ordered-routes proto))
-    (vector ptbl ftbl (reverse items) htbl qtbl prtbl pric hofc quoc falc pc gc)))
+    (vector ptbl ftbl (reverse items) htbl qtbl rtbl prtbl pric hofc quoc recc falc pc gc)))
 
 (def (%bridge-primary-route? idx method raw-path)
   (and (string? method) (string? raw-path)
@@ -894,7 +924,7 @@
 (def (%bridge-protocol-path? idx raw-path)
   (and (string? raw-path)
        (let ((clean (proto-strip-query raw-path)))
-         (or (and (hash-get (vector-ref idx 5) clean) #t)
+         (or (and (hash-get (vector-ref idx 6) clean) #t)
              (and (%match-prefix-items (vector-ref idx 2) #f clean) #t)))))
 
 (def (%bridge-index-lookup idx method raw-path idwr-present?)
@@ -910,14 +940,15 @@
 
 (def (%bridge-index-summary proto)
   (let* ((idx (:- (.ref proto 'compiled-bridge) :vector))
-         (pc  (vector-ref idx 10))
-         (gc  (vector-ref idx 11))
+         (pc  (vector-ref idx 12))
+         (gc  (vector-ref idx 13))
          (cs  (%surface-order-pairs proto)))
     (hash ("manifest_entries" (length (%surface-routes proto)))
-          ("primary_count" (vector-ref idx 6))
-          ("handoff_count" (vector-ref idx 7))
-          ("quorum_count" (vector-ref idx 8))
-          ("fallback_count" (vector-ref idx 9))
+          ("primary_count" (vector-ref idx 7))
+          ("handoff_count" (vector-ref idx 8))
+          ("quorum_count" (vector-ref idx 9))
+          ("reconcile_count" (vector-ref idx 10))
+          ("fallback_count" (vector-ref idx 11))
           ("post_count" pc)
           ("get_count" gc)
           ("total_live_routes" (+ pc gc))
@@ -940,6 +971,7 @@
 (def (proto-protocol-bridge-primary-route? m p) (.call DistributedProtocolBridgeProfile. .primary-route? m p))
 (def (proto-protocol-bridge-handoff-path? p)   (.call DistributedProtocolBridgeProfile. .handoff-path? p))
 (def (proto-protocol-bridge-quorum-path? p)    (.call DistributedProtocolBridgeProfile. .quorum-path? p))
+(def (proto-protocol-bridge-reconcile-path? p) (.call DistributedProtocolBridgeProfile. .reconcile-path? p))
 (def (proto-protocol-bridge-protocol-path? p)  (.call DistributedProtocolBridgeProfile. .protocol-path? p))
 (def (proto-protocol-bridge-route-lookup m p i) (.call DistributedProtocolBridgeProfile. .lookup m p i))
 (def (proto-protocol-bridge-surface-summary)   (.call DistributedProtocolBridgeProfile. .summary))

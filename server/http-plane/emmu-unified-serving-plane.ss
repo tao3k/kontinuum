@@ -19,6 +19,7 @@
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-handoff-path?
                  proto-protocol-bridge-quorum-path?
+                 proto-protocol-bridge-reconcile-path?
                  proto-protocol-bridge-protocol-path?)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
@@ -694,11 +695,8 @@
     (dispatch-emmu-cluster-quorum-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0145: Federated Multi-Session Batch Evacuation, Split-Brain Reconciliation & SSE Re-Attach
-   ((or (string=? path "/v1/protocols/reconcile/telemetry")
-        (string=? path "/v1/protocols/reconcile/evacuate-batch")
-        (string=? path "/v1/protocols/reconcile/split-brain")
-        (string=? path "/v1/protocols/reconcile/stream-reattach"))
+   ;; ADR-0145 / ADR-0147: Table-driven L1 json-proto Federated Quorum Reconciler (3-hop child overlay)
+   ((proto-protocol-bridge-reconcile-path? path)
     (dispatch-emmu-federated-reconciler-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))

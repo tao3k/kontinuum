@@ -129,14 +129,7 @@
           (%record-status! lst tcode)
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
-              (and (not (or (proto-protocol-bridge-primary-route? method path)
-                            ;; Preserve upstream ADR-0145 federated reconciler primary routes pending child overlay
-                            (and (string=? method "GET")
-                                 (string=? path "/v1/protocols/reconcile/telemetry"))
-                            (and (string=? method "POST")
-                                 (or (string=? path "/v1/protocols/reconcile/evacuate-batch")
-                                     (string=? path "/v1/protocols/reconcile/split-brain")
-                                     (string=? path "/v1/protocols/reconcile/stream-reattach")))))
+              (and (not (proto-protocol-bridge-primary-route? method path))
                    (not (strict-island-three-route-allowed? method path))))
           (%with-lst-lock lst
             (lambda () (set! lst.smuggle-blocked-404 (fx+ lst.smuggle-blocked-404 1))))

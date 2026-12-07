@@ -421,17 +421,11 @@
              (else #f)))))
 
    ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge,
-   ;; Multi-Node Handoff Mesh & Quorum Failover (`ADR-0139`, `ADR-0141..0144, ADR-0146`),
-   ;; preserving upstream `ADR-0145` federated reconciler routes pending child overlay ---
-   ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
-        (and (string=? method "GET")
-             (string=? path "/v1/protocols/reconcile/telemetry")
-             'none)
-        (and (string=? method "POST")
-             (or (string=? path "/v1/protocols/reconcile/evacuate-batch")
-                 (string=? path "/v1/protocols/reconcile/split-brain")
-                 (string=? path "/v1/protocols/reconcile/stream-reattach"))
-             'required-u32))
+   ;; Multi-Node Handoff Mesh, Quorum Failover & Federated Reconciler
+   ;; (`ADR-0139`, `ADR-0141..0147`): all 16 primary routes (base + quorum + reconcile
+   ;; 3-hop child overlays) execute unconditionally on Island 2 (`required-u32` on POST);
+   ;; 3 fallback routes execute on Island 2 when `gw.idwr-dispatcher` is absent ---
+   ((proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
     => (lambda (bridge-seal)
          (let ((disp (or gw.emmu-dispatcher
                          (lambda (m p b)
