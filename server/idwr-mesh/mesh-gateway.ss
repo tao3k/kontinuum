@@ -45,7 +45,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
-        :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
+        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -246,7 +247,8 @@
     (.@ gw qwen-slot)))
 
 (def (%run-8d-request! gw model-str prompt-text max-tokens session-id tenant-dom stream-cb
-                       paged-bank?: (p-paged? #f) k-max-cap: (p-kcap 2))
+                       paged-bank?: (p-paged? #f) k-max-cap: (p-kcap 2)
+                       max-clusters-per-tenant: (p-max-cl #f))
   (let ((mtx (.@ gw gpu-mutex)))
     (mutex-lock! mtx)
     (let ((res
@@ -292,7 +294,7 @@
                                 (paged-multiturn-step! (.@ gw paged-bank) (.@ gw emmu-cache)
                                                        session-id tenant-dom (.@ slot id)
                                                        wemb wts wave k-max H prompt-text p-kcap
-                                                       max-clusters-per-tenant: (unbox (.@ (.@ gw lifecycle) max-clusters-per-tenant-box)))
+                                                       max-clusters-per-tenant: (or p-max-cl (unbox (.@ (.@ gw lifecycle) max-clusters-per-tenant-box))))
                                 #f)))
                     (if (and p-paged? (let ((okp (assoc 'ok pb-res))) (and okp (not (cdr okp)))))
                       (begin
@@ -465,9 +467,16 @@
               (dynamic-wind
                 (lambda () #f)
                 (lambda ()
-                  (let* ((rl   rl0)
-                         (body (cadr req))
-                         (obj  (http-json-parse body)))
+                  (let* ((rl     rl0)
+                         (body   (cadr req))
+                         (obj    (http-json-parse body))
+                         (bearer (http-req-bearer-token req))
+                         (auth   (tenant-auth-authorize-request! gw rl obj bearer)))
+            (if (not (%alist-ref auth 'ok))
+              (http-write-json-response conn
+                (observability-status-line (%alist-ref auth 'status))
+                (observability-error-hash auth))
+              (let ((eff-quota (%alist-ref auth 'effective-quota)))
             (cond
              ((http-str-find-sub rl "GET /health" 0)
               (http-write-json-response conn "200 OK"
@@ -650,7 +659,8 @@
                                            conn)
                                   (display "\n\n" conn)
                                   (force-output conn))
-                                paged-bank?: paged? k-max-cap: k-cap)))
+                                paged-bank?: paged? k-max-cap: k-cap
+                                max-clusters-per-tenant: eff-quota)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
                         (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
@@ -671,7 +681,8 @@
                         (display "\n\ndata: [DONE]\n\n" conn)
                         (force-output conn))))
                   (let ((res (%run-8d-request! gw model prompt max-tok sess dom #f
-                                               paged-bank?: paged? k-max-cap: k-cap)))
+                                               paged-bank?: paged? k-max-cap: k-cap
+                                               max-clusters-per-tenant: eff-quota)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
                         (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
@@ -703,11 +714,12 @@
                               (paged-multiturn-try-http-route! gw rl body)
                               (packstore-restart-try-http-route! gw rl body)
                               (cloud-daemon-try-http-route! gw rl body)
-                              (observability-try-http-route! gw rl (lambda () (mesh-gateway-telemetry-alist gw))))))
+                              (observability-try-http-route! gw rl (lambda () (mesh-gateway-telemetry-alist gw)))
+                              (tenant-auth-try-http-route! gw rl body))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"
-                    (list->hash-table '(("error" . "not_found"))))))))))
+                    (list->hash-table '(("error" . "not_found"))))))))))))
                 (lambda () (gateway-lifecycle-leave-request! lc))))))))
       (close-port conn))))
 

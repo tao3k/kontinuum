@@ -69,7 +69,15 @@
       auto-compact-thresh-box:     (box 0)
       auto-compactions-box:        (box 0)
       max-clusters-per-tenant-box: (box 0)
-      tenant-quota-rejects-box:    (box 0)))
+      tenant-quota-rejects-box:    (box 0)
+      auth-policy-box:             (box #f)
+      auth-policy-path-box:        (box #f)
+      auth-policy-version-box:     (box 0)
+      auth-policy-reloads-box:     (box 0)
+      auth-policy-sighup-box:      (box 0)
+      auth-policy-rejects-box:     (box 0)
+      auth-401-box:                (box 0)
+      auth-403-box:                (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -197,7 +205,14 @@
     (auto-compact-thresh     . ,(unbox (.@ lc auto-compact-thresh-box)))
     (auto-compactions        . ,(unbox (.@ lc auto-compactions-box)))
     (max-clusters-per-tenant . ,(unbox (.@ lc max-clusters-per-tenant-box)))
-    (tenant-quota-rejects    . ,(unbox (.@ lc tenant-quota-rejects-box)))))
+    (tenant-quota-rejects    . ,(unbox (.@ lc tenant-quota-rejects-box)))
+    (auth-policy-active      . ,(if (unbox (.@ lc auth-policy-box)) 1 0))
+    (auth-policy-version     . ,(unbox (.@ lc auth-policy-version-box)))
+    (auth-policy-reloads     . ,(unbox (.@ lc auth-policy-reloads-box)))
+    (auth-policy-sighups     . ,(unbox (.@ lc auth-policy-sighup-box)))
+    (auth-policy-rejects     . ,(unbox (.@ lc auth-policy-rejects-box)))
+    (auth-401-rejects        . ,(unbox (.@ lc auth-401-box)))
+    (auth-403-rejects        . ,(unbox (.@ lc auth-403-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks

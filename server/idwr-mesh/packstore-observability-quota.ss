@@ -34,23 +34,31 @@
   (let ((p (assoc k a))) (if p (cdr p) dflt)))
 
 (def (observability-status-line code)
-  (cond ((= code 429) "429 Too Many Requests")
+  (cond ((= code 401) "401 Unauthorized")
         ((= code 403) "403 Forbidden")
         ((= code 404) "404 Not Found")
+        ((= code 409) "409 Conflict")
+        ((= code 429) "429 Too Many Requests")
         ((= code 503) "503 Service Unavailable")
         (else "400 Bad Request")))
 
 (def (observability-error-hash res)
-  (let ((base `(("ok"           . #f)
-                ("error"        . ,(%aref res 'error "request_failed"))
-                ("cache_engine" . "emmu-cache"))))
-    (if (= (%aref res 'status 400) 429)
+  (let* ((code (%aref res 'status 400))
+         (base `(("ok"           . #f)
+                 ("error"        . ,(%aref res 'error "request_failed"))
+                 ("cache_engine" . "emmu-cache"))))
+    (cond
+     ((= code 429)
       (list->hash-table
         (append base
                 `(("tenant_domain"           . ,(%aref res 'tenant-domain 0))
                   ("current_clusters"        . ,(%aref res 'current-clusters 0))
-                  ("max_clusters_per_tenant" . ,(%aref res 'max-clusters-per-tenant 0)))))
-      (list->hash-table base))))
+                  ("max_clusters_per_tenant" . ,(%aref res 'max-clusters-per-tenant 0))))))
+     ((and (= code 403) (assoc 'tenant-domain res))
+      (list->hash-table
+        (append base `(("tenant_domain" . ,(%aref res 'tenant-domain 0))))))
+     (else
+      (list->hash-table base)))))
 
 (def (%prom-metric name mtype help val)
   (string-append "# HELP " name " " help "\n"
@@ -131,6 +139,24 @@
       (%prom-metric "kontinuum_idwr_draining" "gauge"
                     "Whether the gateway is draining for graceful shutdown (1/0)"
                     (%aref t 'gateway-draining 0))
+      (%prom-metric "kontinuum_idwr_auth_policy_active" "gauge"
+                    "Whether multi-tenant Bearer token auth policy is active (1/0)"
+                    (%aref t 'auth-policy-active 0))
+      (%prom-metric "kontinuum_idwr_auth_policy_version" "gauge"
+                    "Active multi-tenant auth policy version number"
+                    (%aref t 'auth-policy-version 0))
+      (%prom-metric "kontinuum_idwr_auth_policy_reloads_total" "counter"
+                    "Total successful zero-downtime auth policy hot reloads"
+                    (%aref t 'auth-policy-reloads 0))
+      (%prom-metric "kontinuum_idwr_auth_policy_reload_rejects_total" "counter"
+                    "Total invalid auth policy hot reload attempts rejected with HTTP 409"
+                    (%aref t 'auth-policy-rejects 0))
+      (%prom-metric "kontinuum_idwr_auth_401_total" "counter"
+                    "Total HTTP 401 unauthorized bearer token rejections"
+                    (%aref t 'auth-401-rejects 0))
+      (%prom-metric "kontinuum_idwr_auth_403_total" "counter"
+                    "Total HTTP 403 forbidden tenant-domain or non-admin rejections"
+                    (%aref t 'auth-403-rejects 0))
       (%prom-tenant-lines tcs))))
 
 ;; Runtime online diagnostics snapshot (`GET /v1/8d/diagnostics`, 100% `:std/encoding/json`).
@@ -171,7 +197,16 @@
         ("signals"
          . ,(list->hash-table
               `(("stop_signal"       . ,(cloud-daemon-stop-signal))
-                ("inflight_requests" . ,(%aref t 'inflight-requests 0)))))))))
+                ("inflight_requests" . ,(%aref t 'inflight-requests 0)))))
+        ("auth_policy"
+         . ,(list->hash-table
+              `(("active"         . ,(= (%aref t 'auth-policy-active 0) 1))
+                ("version"        . ,(%aref t 'auth-policy-version 0))
+                ("reloads"        . ,(%aref t 'auth-policy-reloads 0))
+                ("sighup_reloads" . ,(%aref t 'auth-policy-sighups 0))
+                ("reload_rejects" . ,(%aref t 'auth-policy-rejects 0))
+                ("auth_401"       . ,(%aref t 'auth-401-rejects 0))
+                ("auth_403"       . ,(%aref t 'auth-403-rejects 0)))))))))
 
 (def (observability-try-http-route! gw rl telemetry-thunk)
   (cond

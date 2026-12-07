@@ -1,0 +1,268 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Multi-Tenant Authentication & Zero-Downtime Policy
+;;; Hot-Reload Governance — Bearer Token / Tenant-Domain Auth Gate
+;;; (`--tenant-policy-file PATH`, `HTTP 401`/`403` fail-closed), Async-Signal-Safe
+;;; `SIGHUP` & Admin HTTP (`POST /v1/8d/admin/reload-policy`) Atomic Policy Hot
+;;; Reload (`HTTP 409` fail-closed preservation on invalid JSON) & Dynamic
+;;; Per-Tenant Quota Override (`server/idwr-mesh/packstore-tenant-auth-policy.ss`,
+;;; `REQ-IDWR-90`, 257-Mutant / 37th SysML v2 Milestone, Pure Native EMMU Cache,
+;;; Dimension-Agnostic POO, 100% `:std/encoding/json`, explicit CLI args only).
+
+(export MeshPackstoreTenantAuthPolicy.
+        tenant-auth-install-sighup-handler!
+        tenant-auth-raise-sighup!
+        tenant-auth-policy-load-file!
+        tenant-auth-poll-sighup-reload!
+        tenant-auth-authorize-request!
+        tenant-auth-try-http-route!
+        packstore-tenant-auth-reload-contract-admitted?)
+
+(import (only-in :clan/poo/object .def .o .@)
+        :std/encoding/json
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
+
+(.def (MeshPackstoreTenantAuthPolicy. self)
+  cache-engine: 'emmu-cache
+  role:         'packstore-tenant-auth-policy-governance)
+
+(def %policy-json-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%read-file-string path)
+  (with-exception-catcher
+    (lambda (_e) #f)
+    (lambda ()
+      (and (string? path)
+           (> (string-length path) 0)
+           (file-exists? path)
+           (call-with-input-file path
+             (lambda (p)
+               (let ((out (open-output-string)))
+                 (let lp ()
+                   (let ((c (read-char p)))
+                     (unless (eof-object? c)
+                       (write-char c out)
+                       (lp))))
+                 (get-output-string out))))))))
+
+(def (%valid-domain-list? xs)
+  (and (pair? xs)
+       (let lp ((cur xs))
+         (cond ((null? cur) #t)
+               ((and (pair? cur) (integer? (car cur)))
+                (lp (cdr cur)))
+               (else #f)))))
+
+(def (%parse-and-validate-policy-json raw cur-ver)
+  (with-exception-catcher
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((obj (and (string? raw)
+                      (> (string-length raw) 0)
+                      (string->json raw %policy-json-opts))))
+        (if (not (hash-table? obj))
+          #f
+          (let* ((admin-tok (hash-get obj "admin_token"))
+                 (raw-toks  (hash-get obj "tokens"))
+                 (raw-ver   (hash-get obj "version"))
+                 (raw-defq  (hash-get obj "default_max_clusters_per_tenant"))
+                 (ver       (cond ((not raw-ver) (+ cur-ver 1))
+                                  ((and (integer? raw-ver) (>= raw-ver 1))
+                                   (inexact->exact raw-ver))
+                                  (else #f)))
+                 (defq      (cond ((not raw-defq) 0)
+                                  ((and (integer? raw-defq) (>= raw-defq 0))
+                                   (inexact->exact raw-defq))
+                                  (else #f))))
+            (if (not (and (string? admin-tok) (> (string-length admin-tok) 0)
+                          (hash-table? raw-toks) (> (hash-length raw-toks) 0)
+                          ver defq))
+              #f
+              (let ((norm (make-hash-table))
+                    (ok?  (box #t)))
+                (hash-for-each
+                  (lambda (tok-str entry)
+                    (if (not (and (string? tok-str) (> (string-length tok-str) 0)
+                                  (hash-table? entry)))
+                      (set-box! ok? #f)
+                      (let* ((doms (hash-get entry "allowed_domains"))
+                             (mq   (hash-get entry "max_clusters_per_tenant"))
+                             (mqv  (cond ((not mq) 0)
+                                         ((and (integer? mq) (>= mq 0))
+                                          (inexact->exact mq))
+                                         (else #f))))
+                        (if (and (%valid-domain-list? doms) mqv)
+                          (hash-put! norm tok-str
+                            `((allowed-domains . ,(map inexact->exact doms))
+                              (max-clusters-per-tenant . ,mqv)))
+                          (set-box! ok? #f)))))
+                  raw-toks)
+                (if (unbox ok?)
+                  `((version              . ,ver)
+                    (admin-token          . ,admin-tok)
+                    (default-max-clusters . ,defq)
+                    (tokens               . ,norm)
+                    (token-count          . ,(hash-length norm)))
+                  #f)))))))))
+
+(def (tenant-auth-install-sighup-handler!)
+  (= (c-kont-idwr-signal-install-reload-handler) 1))
+
+;; POSIX SIGHUP = 1 on macOS/Darwin and Linux.
+(def (tenant-auth-raise-sighup!)
+  (= (c-kont-idwr-signal-raise-self 1) 1))
+
+(def (tenant-auth-policy-load-file! gw path source: (p-src 'init))
+  (let* ((lc  (.@ gw lifecycle))
+         (mtx (.@ lc mtx))
+         (raw (%read-file-string path))
+         (cur-ver (unbox (.@ lc auth-policy-version-box)))
+         (parsed (and raw (%parse-and-validate-policy-json raw cur-ver))))
+    (dynamic-wind
+      (lambda () (mutex-lock! mtx))
+      (lambda ()
+        (if (not parsed)
+          (begin
+            (set-box! (.@ lc auth-policy-rejects-box)
+                      (+ (unbox (.@ lc auth-policy-rejects-box)) 1))
+            `((ok             . #f)
+              (status         . 409)
+              (error          . "policy_reload_invalid")
+              (policy-version . ,(unbox (.@ lc auth-policy-version-box)))
+              (policy-active  . ,(if (unbox (.@ lc auth-policy-box)) 1 0))
+              (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
+              (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))))
+          (let ((new-ver (cdr (assoc 'version parsed))))
+            (set-box! (.@ lc auth-policy-box) parsed)
+            (set-box! (.@ lc auth-policy-path-box) path)
+            (set-box! (.@ lc auth-policy-version-box) new-ver)
+            (when (or (eq? p-src 'http) (eq? p-src 'sighup))
+              (set-box! (.@ lc auth-policy-reloads-box)
+                        (+ (unbox (.@ lc auth-policy-reloads-box)) 1)))
+            (when (eq? p-src 'sighup)
+              (set-box! (.@ lc auth-policy-sighup-box)
+                        (+ (unbox (.@ lc auth-policy-sighup-box)) 1)))
+            `((ok             . #t)
+              (status         . 200)
+              (policy-version . ,new-ver)
+              (token-count    . ,(cdr (assoc 'token-count parsed)))
+              (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
+              (sighup-reloads . ,(unbox (.@ lc auth-policy-sighup-box)))
+              (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))
+              (source         . ,p-src)))))
+      (lambda () (mutex-unlock! mtx)))))
+
+(def (tenant-auth-poll-sighup-reload! gw)
+  (if (= (c-kont-idwr-signal-reload-consume) 1)
+    (let ((path (unbox (.@ (.@ gw lifecycle) auth-policy-path-box))))
+      (if path
+        (tenant-auth-policy-load-file! gw path source: 'sighup)
+        #f))
+    #f))
+
+(def (%inc-box-locked! lc box-sym)
+  (let ((mtx (.@ lc mtx)))
+    (dynamic-wind
+      (lambda () (mutex-lock! mtx))
+      (lambda ()
+        (let ((b (case box-sym
+                   ((auth-401) (.@ lc auth-401-box))
+                   (else       (.@ lc auth-403-box)))))
+          (set-box! b (+ (unbox b) 1))))
+      (lambda () (mutex-unlock! mtx)))))
+
+(def (tenant-auth-authorize-request! gw rl obj bearer-tok)
+  (tenant-auth-poll-sighup-reload! gw)
+  (let* ((lc       (.@ gw lifecycle))
+         (pol      (unbox (.@ lc auth-policy-box)))
+         (global-q (unbox (.@ lc max-clusters-per-tenant-box))))
+    (if (not pol)
+      `((ok . #t) (effective-quota . ,global-q) (auth-active . #f))
+      (let* ((admin-tok (cdr (assoc 'admin-token pol)))
+             (tokens    (cdr (assoc 'tokens pol)))
+             (def-q     (cdr (assoc 'default-max-clusters pol)))
+             (admin-rt? (and (http-str-find-sub rl "POST /v1/8d/admin/" 0) #t)))
+        (cond
+         ((or (not (string? bearer-tok)) (= (string-length bearer-tok) 0))
+          (%inc-box-locked! lc 'auth-401)
+          `((ok . #f) (status . 401) (error . "unauthorized_bearer_token")))
+         (admin-rt?
+          (cond
+           ((string=? bearer-tok admin-tok)
+            `((ok . #t) (effective-quota . ,global-q) (is-admin . #t)))
+           ((hash-get tokens bearer-tok)
+            (%inc-box-locked! lc 'auth-403)
+            `((ok . #f) (status . 403) (error . "admin_token_required")))
+           (else
+            (%inc-box-locked! lc 'auth-401)
+            `((ok . #f) (status . 401) (error . "unauthorized_bearer_token")))))
+         ((string=? bearer-tok admin-tok)
+          `((ok . #t) (effective-quota . ,global-q) (is-admin . #t)))
+         (else
+          (let ((tentry (hash-get tokens bearer-tok)))
+            (if (not tentry)
+              (begin
+                (%inc-box-locked! lc 'auth-401)
+                `((ok . #f) (status . 401) (error . "unauthorized_bearer_token")))
+              (let* ((scoped? (or (hash-key? obj "tenant_domain")
+                                  (and (>= (string-length rl) 5)
+                                       (string=? (substring rl 0 5) "POST "))))
+                     (dom     (http-json-extract-int obj "tenant_domain" 1001))
+                     (allowed (cdr (assoc 'allowed-domains tentry)))
+                     (tq      (cdr (assoc 'max-clusters-per-tenant tentry)))
+                     (eff-q   (cond ((> tq 0) tq)
+                                    ((> def-q 0) def-q)
+                                    (else global-q))))
+                (if (and scoped? (not (member dom allowed)))
+                  (begin
+                    (%inc-box-locked! lc 'auth-403)
+                    `((ok . #f) (status . 403) (error . "tenant_domain_forbidden")
+                      (tenant-domain . ,dom)))
+                  `((ok . #t) (effective-quota . ,eff-q) (is-admin . #f))))))))))))
+
+(def (tenant-auth-try-http-route! gw rl body)
+  (cond
+   ((http-str-find-sub rl "POST /v1/8d/admin/reload-policy" 0)
+    (let* ((lc   (.@ gw lifecycle))
+           (obj  (http-json-parse body))
+           (parg (http-json-extract-str obj "policy_path" ""))
+           (path (if (> (string-length parg) 0)
+                   parg
+                   (unbox (.@ lc auth-policy-path-box))))
+           (res  (tenant-auth-policy-load-file! gw path source: 'http))
+           (ok?  (cdr (assoc 'ok res))))
+      (if ok?
+        (cons "200 OK"
+              (list->hash-table
+                `(("ok"             . #t)
+                  ("cache_engine"   . "emmu-cache")
+                  ("policy_version" . ,(cdr (assoc 'policy-version res)))
+                  ("token_count"    . ,(cdr (assoc 'token-count res)))
+                  ("reloads"        . ,(cdr (assoc 'reloads res)))
+                  ("sighup_reloads" . ,(cdr (assoc 'sighup-reloads res)))
+                  ("reload_rejects" . ,(cdr (assoc 'reload-rejects res))))))
+        (cons "409 Conflict"
+              (list->hash-table
+                `(("ok"             . #f)
+                  ("error"          . ,(cdr (assoc 'error res)))
+                  ("cache_engine"   . "emmu-cache")
+                  ("policy_version" . ,(cdr (assoc 'policy-version res)))
+                  ("policy_active"  . ,(cdr (assoc 'policy-active res)))
+                  ("reload_rejects" . ,(cdr (assoc 'reload-rejects res)))))))))
+   (else #f)))
+
+(def (packstore-tenant-auth-reload-contract-admitted?
+      native-only planes-disjoint miss-401 bad-401 cross-403 valid-200 nonadm-403
+      crashes deadlocks sighups http-reloads inv-409 prev-ok q-raised-200 rev-401
+      surv-rec rec-sys disk-gguf cli-ok
+      distinct-models reloads aux-ram peak-phys peak-mtl headroom nan-inf)
+  (let ((v (u32vector native-only planes-disjoint miss-401 bad-401 cross-403 valid-200 nonadm-403
+                      crashes deadlocks sighups http-reloads inv-409 prev-ok q-raised-200 rev-401
+                      surv-rec rec-sys disk-gguf cli-ok
+                      distinct-models reloads aux-ram peak-phys peak-mtl headroom nan-inf)))
+    (= (c-kont-idwr-packstore-tenant-auth-reload-admitted v) 1)))

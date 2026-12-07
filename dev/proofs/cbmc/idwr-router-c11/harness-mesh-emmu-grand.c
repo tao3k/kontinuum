@@ -345,5 +345,32 @@ int main(void) {
         assert(kont_idwr_packstore_observability_quota_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 469u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_observability_quota_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 3u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 90. REQ-IDWR-90: Multi-Tenant Auth & Zero-Downtime Policy Hot-Reload Governance — Bearer Token / Tenant-Domain Gate (HTTP 401/403), SIGHUP & Admin HTTP Atomic Reload (HTTP 409 Preserve) & Dynamic Quota Override (`257/257` Mutants!) */
+    {
+        uint32_t a_nc = nondet_u32(), a_pd = nondet_u32(), a_m4 = nondet_u32(), a_b4 = nondet_u32();
+        uint32_t a_x4 = nondet_u32(), a_v2 = nondet_u32(), a_na = nondet_u32(), a_cr = nondet_u32();
+        uint32_t a_dl = nondet_u32();
+        uint32_t a_sh = nondet_u32(), a_hr = nondet_u32(), a_i4 = nondet_u32(), a_pr = nondet_u32();
+        uint32_t a_qr = nondet_u32(), a_rv = nondet_u32(), a_sr = nondet_u32(), a_rs = nondet_u32();
+        uint32_t a_dk = nondet_u32(), a_cl = nondet_u32();
+        uint32_t a_md = nondet_u32(), a_mr = nondet_u32(), a_ax = nondet_u32(), a_pp = nondet_u32();
+        uint32_t a_pm = nondet_u32(), a_dh = nondet_u32(), a_nf = nondet_u32();
+        if (kont_idwr_packstore_tenant_auth_reload_admitted(
+                a_nc, a_pd, a_m4, a_b4, a_x4, a_v2, a_na, a_cr, a_dl,
+                a_sh, a_hr, a_i4, a_pr, a_qr, a_rv, a_sr, a_rs, a_dk, a_cl,
+                a_md, a_mr, a_ax, a_pp, a_pm, a_dh, a_nf)) {
+            assert(a_nc == 1u && a_pd == 1u && a_m4 >= 1u && a_b4 >= 1u &&
+                   a_x4 >= 1u && a_v2 >= 2u && a_na >= 1u && a_cr == 0u && a_dl == 0u);
+            assert(a_sh >= 1u && a_hr >= 1u && a_i4 >= 1u && a_pr == 1u &&
+                   a_qr >= 1u && a_rv >= 1u && a_sr >= 2u && a_rs == 0u &&
+                   a_dk == 0u && a_cl == 1u);
+            assert(a_md >= 2u && a_mr == 0u && a_ax == 0u && a_pp >= 1u && a_pp <= 512u &&
+                   a_pm >= 1u && a_pm <= 512u && a_dh >= 4096u && a_nf == 0u);
+        }
+        assert(kont_idwr_packstore_tenant_auth_reload_admitted(1u, 1u, 1u, 1u, 1u, 3u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 468u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_tenant_auth_reload_admitted(0u, 0u, 0u, 0u, 0u, 1u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 468u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_tenant_auth_reload_admitted(1u, 1u, 1u, 1u, 1u, 3u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 468u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_tenant_auth_reload_admitted(1u, 1u, 1u, 1u, 1u, 3u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

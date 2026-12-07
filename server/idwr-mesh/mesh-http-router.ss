@@ -17,6 +17,7 @@
         http-json-extract-int
         http-json-extract-bool
         http-read-request
+        http-req-bearer-token
         http-write-json-response
         http-write-text-response
         http-format-mesh-telemetry-json)
@@ -84,6 +85,24 @@
          (v   (hash-get obj key)))
     (if (boolean? v) v default-val)))
 
+(def (%trim-header-val s)
+  (let* ((n (string-length s))
+         (i (let lp ((k 0))
+              (if (and (< k n) (let ((c (string-ref s k)))
+                                 (or (char=? c #\space) (char=? c #\tab))))
+                (lp (+ k 1)) k)))
+         (j (let lp ((k n))
+              (if (and (> k i) (let ((c (string-ref s (- k 1))))
+                                 (or (char=? c #\space) (char=? c #\tab)
+                                     (char=? c #\return) (char=? c #\newline))))
+                (lp (- k 1)) k))))
+    (substring s i j)))
+
+(def (http-req-bearer-token req)
+  (if (and (pair? req) (pair? (cdr req)) (pair? (cddr req)))
+    (caddr req)
+    #f))
+
 (def (http-read-request conn)
   (let ((line (read-line conn)))
     (if (eof-object? line)
@@ -92,23 +111,36 @@
              (clean (if (and (> n 0) (char=? (string-ref line (- n 1)) #\return))
                       (substring line 0 (- n 1))
                       line))
-             (clen
-               (let lp ((len 0))
+             (hdrs
+               (let lp ((len 0) (bearer #f))
                  (let ((h (read-line conn)))
-                   (cond ((eof-object? h) len)
-                         ((or (string=? h "") (string=? h "\r")) len)
+                   (cond ((eof-object? h) (cons len bearer))
+                         ((or (string=? h "") (string=? h "\r")) (cons len bearer))
                          (else
                           (let ((lo (string-downcase h)))
-                            (if (and (>= (string-length lo) 15)
-                                     (string=? (substring lo 0 15) "content-length:"))
+                            (cond
+                             ((and (>= (string-length lo) 15)
+                                   (string=? (substring lo 0 15) "content-length:"))
                               (let ((v (let d ((i 15) (a 0))
                                          (if (>= i (string-length lo)) a
                                            (let ((c (string-ref lo i)))
                                              (if (char-numeric? c)
                                                (d (+ i 1) (+ (* a 10) (- (char->integer c) 48)))
                                                (d (+ i 1) a)))))))
-                                (lp v))
-                              (lp len))))))))
+                                (lp v bearer)))
+                             ((and (>= (string-length lo) 14)
+                                   (string=? (substring lo 0 14) "authorization:"))
+                              (let* ((raw (%trim-header-val (substring h 14 (string-length h))))
+                                     (rlo (string-downcase raw))
+                                     (tok (if (and (>= (string-length rlo) 7)
+                                                   (string=? (substring rlo 0 7) "bearer "))
+                                            (let ((t (%trim-header-val (substring raw 7 (string-length raw)))))
+                                              (if (> (string-length t) 0) t #f))
+                                            #f)))
+                                (lp len tok)))
+                             (else (lp len bearer)))))))))
+             (clen   (car hdrs))
+             (bearer (cdr hdrs))
              (body (if (> clen 0)
                      (let ((buf (make-string clen)))
                        (let r ((i 0))
@@ -119,7 +151,7 @@
                                (r (+ i 1))))))
                        buf)
                      "")))
-        (list clean body)))))
+        (list clean body bearer)))))
 
 (def (http-write-json-response conn status-str payload)
   (let ((json-body (if (string? payload) payload (json->string payload))))

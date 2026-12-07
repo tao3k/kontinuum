@@ -97,6 +97,11 @@
     "static void kont_idwr_signal_reset_shim(void) { g_kont_idwr_stop_sig = 0; }"
     "static int32_t kont_idwr_signal_raise_self_shim(int32_t sig) { return (kill(getpid(), (int)sig) == 0) ? 1 : 0; }"
     "static int32_t kont_idwr_oq89_admitted_shim(___SCMOBJ v26) { if ((size_t)___U32VECTORSIZE(v26) < 26u) return 0; const uint32_t *v = ___CAST(const uint32_t*, ___BODY_AS(v26, ___tU32VECTOR)); return kont_idwr_packstore_observability_quota_admitted(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16],v[17],v[18],v[19],v[20],v[21],v[22],v[23],v[24],v[25]); }"
+    "static volatile sig_atomic_t g_kont_idwr_reload_sig = 0;"
+    "static void kont_idwr_reload_sig_handler(int sig) { (void)sig; g_kont_idwr_reload_sig = 1; }"
+    "static int32_t kont_idwr_signal_install_reload_handler_shim(void) { g_kont_idwr_reload_sig = 0; struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = kont_idwr_reload_sig_handler; sigemptyset(&sa.sa_mask); sa.sa_flags = 0; return (sigaction(SIGHUP, &sa, NULL) == 0) ? 1 : 0; }"
+    "static int32_t kont_idwr_signal_reload_consume_shim(void) { if (g_kont_idwr_reload_sig) { g_kont_idwr_reload_sig = 0; return 1; } return 0; }"
+    "static int32_t kont_idwr_ar90_admitted_shim(___SCMOBJ v26) { if ((size_t)___U32VECTORSIZE(v26) < 26u) return 0; const uint32_t *v = ___CAST(const uint32_t*, ___BODY_AS(v26, ___tU32VECTOR)); return kont_idwr_packstore_tenant_auth_reload_admitted(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16],v[17],v[18],v[19],v[20],v[21],v[22],v[23],v[24],v[25]); }"
     "static int32_t kont_idwr_darwin_vm_probe_shim(uint32_t min_headroom_mb, ___SCMOBJ out_u32_5) { if ((size_t)___U32VECTORSIZE(out_u32_5) < 5u) return 0; return kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, ___CAST(uint32_t*, ___BODY_AS(out_u32_5, ___tU32VECTOR))); }"
     "static int32_t kont_idwr_mem_audit_4m_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t min_hr, ___SCMOBJ out_u64_6) { if ((size_t)___U64VECTORSIZE(out_u64_6) < 6u) return 0; return kont_idwr_memory_audit_4metric(ew, min_hr, ___CAST(uint64_t*, ___BODY_AS(out_u64_6, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_spine_breathe_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t target_s, ___SCMOBJ eids_u32, uint32_t stride, ___SCMOBJ out_u64_4) { if (!ew || (size_t)___U64VECTORSIZE(out_u64_4) < 4u) return 0; const uint32_t *ep = (stride > 0u && (size_t)___U32VECTORSIZE(eids_u32) >= (size_t)stride) ? ___CAST(const uint32_t*, ___BODY_AS(eids_u32, ___tU32VECTOR)) : NULL; return kont_idwr_spine_lda_breathe_slots(ew, target_s, ep, stride, ___CAST(uint64_t*, ___BODY_AS(out_u64_4, ___tU64VECTOR))); }"
@@ -276,6 +281,9 @@
     (c-kont-idwr-signal-reset                                () void "kont_idwr_signal_reset_shim")
     (c-kont-idwr-signal-raise-self                           (int32) int32 "kont_idwr_signal_raise_self_shim")
     (c-kont-idwr-packstore-observability-quota-admitted      (scheme-object) int32 "kont_idwr_oq89_admitted_shim")
+    (c-kont-idwr-signal-install-reload-handler               () int32 "kont_idwr_signal_install_reload_handler_shim")
+    (c-kont-idwr-signal-reload-consume                       () int32 "kont_idwr_signal_reload_consume_shim")
+    (c-kont-idwr-packstore-tenant-auth-reload-admitted       (scheme-object) int32 "kont_idwr_ar90_admitted_shim")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

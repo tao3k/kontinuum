@@ -44,13 +44,15 @@
 (def (cloud-daemon-raise-signal! sig)
   (= (c-kont-idwr-signal-raise-self sig) 1))
 
-;; Interruptible wait loop: wakes within <= 50ms on OS SIGTERM/SIGINT or
-;; deadline expiry (`max-seconds > 0`). Returns caught signal number or 0.
-(def (cloud-daemon-wait-until-signal! gw max-seconds: (p-max 0))
+;; Interruptible wait loop: wakes within <= 50ms on OS SIGTERM/SIGINT, dispatches
+;; `on-sighup-fn` on SIGHUP hot-reload, or returns on deadline expiry (`max-seconds > 0`).
+(def (cloud-daemon-wait-until-signal! gw max-seconds: (p-max 0) on-sighup-fn: (p-sighup #f))
   (let ((deadline (if (and (number? p-max) (> p-max 0))
                     (+ (time->seconds (current-time)) p-max)
                     #f)))
     (let lp ()
+      (when p-sighup
+        (with-exception-catcher (lambda (_e) #f) (lambda () (p-sighup))))
       (let ((sig (c-kont-idwr-signal-stop-requested)))
         (cond
          ((> sig 0) sig)

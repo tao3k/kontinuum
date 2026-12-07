@@ -708,6 +708,61 @@ static inline int32_t kont_idwr_packstore_observability_quota_admitted(
     return 1;
 }
 
+/* REQ-IDWR-90: Multi-Tenant Authentication & Zero-Downtime Policy Hot-Reload
+ * Governance: Bearer Token / Tenant-Domain Auth Gate (--tenant-policy-file PATH,
+ * HTTP 401/403 fail-closed), SIGHUP & Admin HTTP Atomic Policy Hot Reload
+ * (HTTP 409 fail-closed preservation on invalid JSON) & Dynamic Per-Tenant
+ * Quota Override Under Dual-Model (42.66 GiB) Co-Residency
+ * (257-Mutant / 37th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_tenant_auth_reload_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t missing_token_401,
+    uint32_t bad_token_401,
+    uint32_t cross_domain_token_403,
+    uint32_t valid_token_200,
+    uint32_t non_admin_reload_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t sighup_reloads,
+    uint32_t http_admin_reloads,
+    uint32_t invalid_reload_409,
+    uint32_t previous_policy_preserved,
+    uint32_t quota_raised_hot_200,
+    uint32_t revoked_token_401,
+    uint32_t surviving_recalls,
+    uint32_t recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_AR90_SKIP_AUTH_401_403
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (missing_token_401 < 1u || bad_token_401 < 1u || cross_domain_token_403 < 1u) return 0;
+    if (valid_token_200 < 2u || non_admin_reload_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AR90_SKIP_HOT_RELOAD_AND_QUOTA
+    if (sighup_reloads < 1u || http_admin_reloads < 1u) return 0;
+    if (invalid_reload_409 < 1u || previous_policy_preserved != 1u) return 0;
+    if (quota_raised_hot_200 < 1u || revoked_token_401 < 1u) return 0;
+    if (surviving_recalls < 2u || recall_syscalls != 0u || disk_gguf_reads != 0u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AR90_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
