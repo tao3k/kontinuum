@@ -15,7 +15,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
@@ -31,9 +31,9 @@
 (def (main)
   (displayln "=== REQ-IDWR-78 Live Apple M2 Pro Universal Spectral Basis & Module-Owned Serve ===")
   (when (file-exists? PACK-PATH) (delete-file PACK-PATH))
-  (let ((gw (open-unified-8d-gateway! QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
+  (let ((gw (open-mesh-gateway! QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
                                       port: TEST-PORT wave: 32 k-max: 4 pack-path: PACK-PATH)))
-    (start-unified-8d-gateway-http! gw)
+    (start-mesh-gateway-http! gw)
     (thread-sleep! 0.1)
     ;; 1. Verify CLI argument parser of module-owned `server/idwr-mesh/idwr-mesh-serve.ss`
     (let* ((cfg (parse-idwr-mesh-serve-args '("--port" "19499" "--self-check" "--max-seconds" "5")))
@@ -61,7 +61,7 @@
            (t-val  (or (hash-get ju "transfer_valid") 0))
            (hsp    (or (hash-get ju "h_spine") ""))
            ;; 3. Collect full 4-metric honest Darwin memory & telemetry audit
-           (tel    (unified-8d-gateway-telemetry-alist gw))
+           (tel    (mesh-gateway-telemetry-alist gw))
            (nat    (%alist-ref tel 'emmu-cache-native-only))
            (disj   (%alist-ref tel 'planes-disjoint))
            (dm     (%alist-ref tel 'distinct-models-served))
@@ -90,7 +90,7 @@
                  " MiB | peak_mtl=" p-mtl " MiB | headroom=" hr
                  " MiB | distinct_models=" dm " | reloads=" rel " | aux_ram=" aux
                  " MiB | nan=" nan)
-      (close-unified-8d-gateway! gw)
+      (close-mesh-gateway! gw)
       (let ((ok (and cli-ok? sc-ok? admitted? (= nan 0))))
         (displayln (if ok "HARNESS-OK" "HARNESS-FAIL")
                    " | req78=" admitted?

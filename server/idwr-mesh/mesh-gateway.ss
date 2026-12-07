@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Production 8D Dual-Model (`42.66 GiB`) OpenAI HTTP/1.1 + SSE
-;;; Endogenous Self-Gated Serving Gateway (`server/idwr-mesh/unified-8d-gateway.ss`,
+;;; Endogenous Self-Gated Serving Gateway (`server/idwr-mesh/mesh-gateway.ss`,
 ;;; `REQ-IDWR-72`, 203-Mutant Milestone!).
 ;;;   Serves BOTH `Qwen4-35B-A3B` (`29.23 GiB`, 40L, 248K BPE) and `Gemma-4-26B-A4B`
 ;;;   (`13.43 GiB`, 30L, 262K BPE) simultaneously hot co-resident in ONE OS process
@@ -16,12 +16,12 @@
 ;;;         4D Early-Exit + 6D CEGAR Surgical Tail + ARM64 NEON 16 MiB LM-Head!)
 
 (export Unified8dServingGateway.
-        open-unified-8d-gateway!
-        close-unified-8d-gateway!
-        start-unified-8d-gateway-http!
-        stop-unified-8d-gateway-http!
-        unified-8d-gateway-telemetry-alist
-        unified-8d-gateway-contract-admitted?)
+        open-mesh-gateway!
+        close-mesh-gateway!
+        start-mesh-gateway-http!
+        stop-mesh-gateway-http!
+        mesh-gateway-telemetry-alist
+        mesh-gateway-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -31,17 +31,18 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-runtime
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-escape
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-wormhole-attractor
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-predictive-stress
+        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
+        :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor
+        :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis)
+        :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
+        :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer)
 
 (def (%alist-ref a k)
-  (let ((p (assoc k a))) (if p (cdr p) (error "unified-8d-gateway missing key" k))))
+  (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
 
 (def (%extract-top2-per-layer eids-u32 layers wave k-max n-experts)
   (let ((out (make-vector layers #f)) (lstride (* wave k-max)))
@@ -114,15 +115,16 @@
   engine-id: 'unified-8d-serving-gateway
   role:      'dual-model-42g-endogenous-8d-openai-sse-gateway)
 
-(def (open-unified-8d-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx
+(def (open-mesh-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx
                                port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
                                pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack"))
-  (let* ((ec    (open-unified-8d-emmu-cache! p-pack))
-         (fb    (open-unified-8d-emmu-feedback!))
-         (esc   (open-unified-8d-emmu-escape! gemma-gguf))
+  (let* ((ec    (open-mesh-emmu-cache! p-pack))
+         (fb    (open-mesh-emmu-feedback!))
+         (esc   (open-mesh-emmu-escape! gemma-gguf))
          (wh    (open-unified-8d-wormhole!))
          (pd    (open-unified-8d-predictive!))
          (ub    (open-universal-spectral-basis!))
+         (cm    (open-cross-model-emmu-transfer!))
          (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                   qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
          (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
@@ -139,6 +141,7 @@
         wormhole:        wh
         predictive:      pd
         universal-basis: ub
+        cross-transfer:  cm
         qwen-slot:       qslot
         gemma-slot:     gslot
         gpu-mutex:      (make-mutex 'unified-8d-gpu)
@@ -164,16 +167,17 @@
                          0 ;; 15: last-endo-us
                          ))))
 
-(def (close-unified-8d-gateway! gw)
-  (stop-unified-8d-gateway-http! gw)
+(def (close-mesh-gateway! gw)
+  (stop-mesh-gateway-http! gw)
+  (close-cross-model-emmu-transfer! (.@ gw cross-transfer))
   (close-universal-spectral-basis! (.@ gw universal-basis))
-  (close-unified-8d-emmu-escape! (.@ gw emmu-escape))
-  (close-unified-8d-emmu-feedback! (.@ gw emmu-feedback))
-  (close-unified-8d-emmu-cache! (.@ gw emmu-cache))
+  (close-mesh-emmu-escape! (.@ gw emmu-escape))
+  (close-mesh-emmu-feedback! (.@ gw emmu-feedback))
+  (close-mesh-emmu-cache! (.@ gw emmu-cache))
   (%close-model-slot! (.@ gw gemma-slot))
   (%close-model-slot! (.@ gw qwen-slot)))
 
-(def (unified-8d-gateway-telemetry-alist gw)
+(def (mesh-gateway-telemetry-alist gw)
   (let* ((st (.@ gw stats))
          (et (emmu-cache-telemetry-alist (.@ gw emmu-cache)))
          (ft (emmu-feedback-telemetry-alist (.@ gw emmu-feedback)))
@@ -181,6 +185,7 @@
          (wt (wormhole-telemetry-alist (.@ gw wormhole)))
          (pt (predictive-telemetry-alist (.@ gw predictive)))
          (ut (universal-basis-telemetry-alist (.@ gw universal-basis)))
+         (ct (cross-model-transfer-telemetry-alist (.@ gw cross-transfer)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -202,7 +207,7 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft xt wt pt ut)))
+      et ft xt wt pt ut ct)))
 
 (def (%select-slot gw model-str)
   (if (http-str-find-sub (string-downcase model-str) "gemma" 0)
@@ -376,7 +381,7 @@
               (http-write-json-response conn "200 OK"
                 (list->hash-table
                   '(("status"             . "ok")
-                    ("engine"             . "unified-8d-gateway")
+                    ("engine"             . "mesh-gateway")
                     ("co_resident_models" . 2)
                     ("co_resident_gb"     . 42.66)
                     ("aux_router_ram_mb"  . 0)))))
@@ -389,7 +394,7 @@
                                    (list->hash-table '(("id" . "gemma-4-26b-a4b") ("object" . "model") ("size_gb" . 13.43) ("layers" . 30) ("vocab" . 262144)))))))))
              ((http-str-find-sub rl "GET /v1/8d/telemetry" 0)
               (http-write-json-response conn "200 OK"
-                (http-format-mesh-telemetry-json (unified-8d-gateway-telemetry-alist gw))))
+                (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))))
              ((http-str-find-sub rl "POST /v1/8d/emmu/fork" 0)
               (let* ((psid (http-json-extract-str obj "parent_session_id" "default-8d-session"))
                      (csid (http-json-extract-str obj "child_session_id" "fork-8d-session"))
@@ -583,14 +588,15 @@
                                 (.@ gw emmu-escape) (.@ gw gpu-mutex))
                               (wormhole-try-http-route! gw rl mdl prm sid dom)
                               (predictive-try-http-route! gw rl mdl prm)
-                              (universal-basis-try-http-route! gw rl body sid dom))))
+                              (universal-basis-try-http-route! gw rl body sid dom)
+                              (cross-model-transfer-try-http-route! gw rl body sid dom))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"
                     (list->hash-table '(("error" . "not_found")))))))))))
       (close-port conn))))
 
-(def (start-unified-8d-gateway-http! gw)
+(def (start-mesh-gateway-http! gw)
   (let* ((port (.@ gw port))
          (srv  (open-tcp-server (list port-number: port reuse-address: #t char-encoding: 'UTF-8))))
     (set-box! (.@ gw server-box) srv)
@@ -607,14 +613,14 @@
       (set-box! (.@ gw thread-box) th)
       gw)))
 
-(def (stop-unified-8d-gateway-http! gw)
+(def (stop-mesh-gateway-http! gw)
   (set-box! (.@ gw running-box) #f)
   (let ((srv (unbox (.@ gw server-box))))
     (when srv
       (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
       (set-box! (.@ gw server-box) #f))))
 
-(def (unified-8d-gateway-contract-admitted?
+(def (mesh-gateway-contract-admitted?
       h200 m200 t200 chat-reqs sse-chunks sse-done nonstream-200
       co-models distinct-models reloads anon-bytes aux-ram-mb
       peak-phys-mb peak-mtl-mb darwin-hr-mb

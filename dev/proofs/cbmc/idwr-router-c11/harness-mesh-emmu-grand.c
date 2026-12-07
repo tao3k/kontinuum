@@ -58,5 +58,29 @@ int main(void) {
         assert(kont_idwr_universal_basis_module_serve_admitted(1u, 1u, 1024u, 24u, 9800u, 9800u, 8500u, 1u, 256u, 4u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 0u, 0u, 272u, 353u, 32768u, 0u) == 0);
         assert(kont_idwr_universal_basis_module_serve_admitted(1u, 1u, 1024u, 24u, 9800u, 9800u, 8500u, 1u, 256u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 79. REQ-IDWR-79: Cross-Model EMMU Cache Transfer Warm-Start Closed Loop (`224/224` Mutants!) */
+    {
+        uint32_t c_nc = nondet_u32(), c_pd = nondet_u32(), c_ob = nondet_u32(), c_oa = nondet_u32();
+        uint32_t c_dr = nondet_u32(), c_ee = nondet_u32(), c_eb = nondet_u32(), c_ea = nondet_u32();
+        uint32_t c_qc = nondet_u32(), c_gc = nondet_u32(), c_oo = nondet_u32(), c_sb = nondet_u32();
+        uint32_t c_dk = nondet_u32(), c_ct = nondet_u32(), c_ro = nondet_u32(), c_rs = nondet_u32();
+        uint32_t c_rv = nondet_u32(), c_nj = nondet_u32(), c_md = nondet_u32(), c_rl = nondet_u32();
+        uint32_t c_ar = nondet_u32(), c_pp = nondet_u32(), c_pm = nondet_u32(), c_hr = nondet_u32();
+        uint32_t c_nf = nondet_u32();
+        if (kont_idwr_cross_model_emmu_transfer_admitted(c_nc, c_pd, c_ob, c_oa, c_dr, c_ee, c_eb, c_ea,
+                                                         c_qc, c_gc, c_oo, c_sb, c_dk, c_ct, c_ro, c_rs,
+                                                         c_rv, c_nj, c_md, c_rl, c_ar, c_pp, c_pm, c_hr, c_nf)) {
+            assert(c_nc == 1u && c_pd == 1u && c_ob >= 1u && c_oa == 0u && c_dr == 0u && c_ee == 1u &&
+                   c_eb >= 1u && c_ea < c_eb && c_qc >= 8000u && c_gc >= 8000u && c_oo > 2500u &&
+                   c_sb >= 1u && c_sb <= 1024u);
+            assert(c_dk == 0u && c_ct == 0u && c_ro == 1u && c_rs == 0u && c_rv == 1u && c_nj == 1u);
+            assert(c_md >= 2u && c_rl == 0u && c_ar == 0u && c_pp >= 1u && c_pp <= 512u &&
+                   c_pm >= 1u && c_pm <= 512u && c_hr >= 4096u && c_nf == 0u);
+        }
+        assert(kont_idwr_cross_model_emmu_transfer_admitted(1u, 1u, 16u, 0u, 0u, 1u, 850u, 12u, 9900u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 0u, 0u, 380u, 40u, 32768u, 0u) == 1);
+        assert(kont_idwr_cross_model_emmu_transfer_admitted(0u, 0u, 0u, 8u, 4u, 0u, 100u, 500u, 4000u, 4000u, 100u, 4096u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 0u, 0u, 380u, 40u, 32768u, 0u) == 0);
+        assert(kont_idwr_cross_model_emmu_transfer_admitted(1u, 1u, 16u, 0u, 0u, 1u, 850u, 12u, 9900u, 9900u, 9200u, 256u, 2u, 8u, 0u, 3u, 0u, 0u, 2u, 0u, 0u, 380u, 40u, 32768u, 0u) == 0);
+        assert(kont_idwr_cross_model_emmu_transfer_admitted(1u, 1u, 16u, 0u, 0u, 1u, 850u, 12u, 9900u, 9900u, 9200u, 256u, 0u, 0u, 1u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

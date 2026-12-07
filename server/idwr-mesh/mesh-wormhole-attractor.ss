@@ -4,7 +4,7 @@
 ;;;
 ;;; Feature Namespace: 6D Topological Wormhole Fixed-Point Attractor Looping vs
 ;;; Epistemic Knowledge-Deficit Tail Escalation Bifurcation Engine
-;;; (`server/idwr-mesh/unified-8d-wormhole-attractor.ss`, `REQ-IDWR-76`,
+;;; (`server/idwr-mesh/mesh-wormhole-attractor.ss`, `REQ-IDWR-76`,
 ;;; 215-Mutant Milestone, Pure Native EMMU Cache `emmu_cache_native_only == 1`!).
 ;;;
 ;;; Cognitive Bifurcation Law:
@@ -31,8 +31,9 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-runtime
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "wormhole-attractor missing key" k))))
@@ -239,21 +240,25 @@
       (wh-nan-inf               . ,(vector-ref st 11)))))
 
 (def (wormhole-try-http-route! gw rl model prompt sid dom)
-  (if (%str-has? rl "POST /v1/8d/emmu/wormhole-route")
+  (if (http-str-find-sub rl "POST /v1/8d/emmu/wormhole-route" 0)
     (let ((r (wormhole-bifurcate-route! gw model prompt sid dom)))
       (cons "200 OK"
-            (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                           ",\"model\":\"" (%alist-ref r 'model) "\""
-                           ",\"route\":\"" (%alist-ref r 'route) "\""
-                           ",\"epistemic_deficit\":" (number->string (%alist-ref r 'epistemic-deficit))
-                           ",\"ood_flagged\":" (number->string (%alist-ref r 'ood-flagged))
-                           ",\"iters_run\":" (number->string (%alist-ref r 'iters-run))
-                           ",\"rho_milli\":" (number->string (%alist-ref r 'rho-milli))
-                           ",\"loop_cold_mmaps\":" (number->string (%alist-ref r 'loop-cold-mmaps))
-                           ",\"tail_layers_woken\":" (number->string (%alist-ref r 'tail-layers-woken))
-                           ",\"dirty_slots\":" (number->string (%alist-ref r 'dirty-slots))
-                           ",\"clean_slots\":" (number->string (%alist-ref r 'clean-slots))
-                           ",\"clean_diff_ppm\":" (number->string (%alist-ref r 'clean-diff-ppm)) "}")))
+            (http-json-encode
+              (list->hash-table
+                `(("ok"                     . #t)
+                  ("cache_engine"           . "emmu-cache")
+                  ("emmu_cache_native_only" . 1)
+                  ("model"                  . ,(%alist-ref r 'model))
+                  ("route"                  . ,(%alist-ref r 'route))
+                  ("epistemic_deficit"      . ,(%alist-ref r 'epistemic-deficit))
+                  ("ood_flagged"            . ,(%alist-ref r 'ood-flagged))
+                  ("iters_run"              . ,(%alist-ref r 'iters-run))
+                  ("rho_milli"              . ,(%alist-ref r 'rho-milli))
+                  ("loop_cold_mmaps"        . ,(%alist-ref r 'loop-cold-mmaps))
+                  ("tail_layers_woken"      . ,(%alist-ref r 'tail-layers-woken))
+                  ("dirty_slots"            . ,(%alist-ref r 'dirty-slots))
+                  ("clean_slots"            . ,(%alist-ref r 'clean-slots))
+                  ("clean_diff_ppm"         . ,(%alist-ref r 'clean-diff-ppm)))))))
     #f))
 
 (def (unified-8d-wormhole-contract-admitted?

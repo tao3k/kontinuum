@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Full 6-Stage End-to-End 4D Zero-Copy Epistemic Pipeline
-;;; (`server/idwr-mesh/epistemic-4d-pipeline.ss`, `REQ-IDWR-65`).
+;;; (`server/idwr-mesh/epistemic-pipeline.ss`, `REQ-IDWR-65`).
 ;;;
 ;;; Wires ALL six real-hardware stages into ONE zero-copy single-process flow:
 ;;;   Stage 1: GGUF Native BPE Encode (248K/262K vocab) -> real Token IDs
@@ -22,13 +22,13 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
 
 (export EpistemicFourDPipeline.
-        open-epistemic-4d-pipeline!
-        close-epistemic-4d-pipeline!
+        open-epistemic-pipeline!
+        close-epistemic-pipeline!
         run-epistemic-4d-prompt-wave!
         idwr-e2e-4d-pipeline-admitted?)
 
 (.def (EpistemicFourDPipeline. self)
-  engine-id:   'epistemic-4d-pipeline
+  engine-id:   'epistemic-pipeline
   role:        'end-to-end-4d-zerocopy-moe-pipeline
   model-id:    ""
   n-layers:    0
@@ -42,7 +42,7 @@
   sw-box:      #f
   ctrl-box:    #f)
 
-(def (open-epistemic-4d-pipeline! p-model-id gguf-path kidx-path p-layers p-experts p-k-max p-wave p-min-exit)
+(def (open-epistemic-pipeline! p-model-id gguf-path kidx-path p-layers p-experts p-k-max p-wave p-min-exit)
   (let* ((tok   (c-kont-idwr-tok-load gguf-path))
          (_     (unless tok (error "Failed to load GGUF native BPE tokenizer" gguf-path)))
          (hit-v (make-u32vector 1 0))
@@ -65,7 +65,7 @@
         sw-box:    (box sw)
         ctrl-box:  (box ctrl))))
 
-(def (close-epistemic-4d-pipeline! pipe)
+(def (close-epistemic-pipeline! pipe)
   (when pipe
     (let ((sw (unbox (.@ pipe sw-box))))
       (when sw (close-spine-lda-wavefront! sw) (set-box! (.@ pipe sw-box) #f)))

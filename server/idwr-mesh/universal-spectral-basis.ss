@@ -28,8 +28,8 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-runtime
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache
+        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def UB-DIM 1024)

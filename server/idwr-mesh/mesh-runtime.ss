@@ -3,17 +3,17 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Unified 8D Endogenous Self-Gated Epistemic Runtime Controller
-;;; (`server/idwr-mesh/unified-8d-runtime.ss`, `REQ-IDWR-71`, 200-Mutant Milestone!).
+;;; (`server/idwr-mesh/mesh-runtime.ss`, `REQ-IDWR-71`, 200-Mutant Milestone!).
 
 (export Unified8dRuntimeController.
         endogenous-self-gate!
-        unified-8d-runtime-contract-admitted?)
+        mesh-runtime-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
 
 (.def (Unified8dRuntimeController. self)
-  engine-id: 'unified-8d-runtime
+  engine-id: 'mesh-runtime
   role:      'endogenous-self-gated-8d-epistemic-runtime-controller)
 
 (def (endogenous-self-gate! sb x-f32 router-wts-f32 wave-tokens k-max
@@ -45,7 +45,7 @@
         nan-inf:             (u64vector-ref u8 7)
         per-tok-escape-f32:  esc)))
 
-(def (unified-8d-runtime-contract-admitted?
+(def (mesh-runtime-contract-admitted?
       anon-bytes aux-ram-mb endo-us endo-ood wave-tokens
       co-models dual-phys-mb dual-mtl-mb darwin-hr-mb
       cegar-clean-ppm cegar-dirty-ppm cegar-cold-red-pct

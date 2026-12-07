@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Native EMMU Cache Engine for Production 8D Dual-Model
-;;; (`42.66 GiB`) Serving Gateway (`server/idwr-mesh/unified-8d-emmu-cache.ss`,
+;;; (`42.66 GiB`) Serving Gateway (`server/idwr-mesh/mesh-emmu-cache.ss`,
 ;;; `REQ-IDWR-73`, 206-Mutant Milestone!).
 ;;;   Pure Native Kontinuum Epistemic MMU Cache (`emmu_cache_native_only == 1`):
 ;;;     - 128B-disjoint Dual-Plane EMMU Arena (Plane A P-core Seqlock Read +
@@ -18,8 +18,8 @@
 ;;;       EMMU Cache spectral heads (`0` disk GGUF reads!).
 
 (export Unified8dEmmuCache.
-        open-unified-8d-emmu-cache!
-        close-unified-8d-emmu-cache!
+        open-mesh-emmu-cache!
+        close-mesh-emmu-cache!
         emmu-cache-publish-turn!
         emmu-cache-fork-session!
         emmu-cache-park-session!
@@ -29,7 +29,7 @@
         emmu-cache-next-dred-epoch!
         emmu-cache-record-tenant-reject!
         emmu-cache-telemetry-alist
-        unified-8d-emmu-cache-contract-admitted?)
+        mesh-emmu-cache-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-emmu
@@ -124,7 +124,7 @@
   cache-engine: 'emmu-cache
   role:         'dual-plane-arena-plus-tier3-packstore-native-emmu-cache)
 
-(def (open-unified-8d-emmu-cache! pack-path
+(def (open-mesh-emmu-cache! pack-path
                                   arena-cap: (p-cap 64)
                                   pack-bytes: (p-pack-bytes (* 16 1024 1024))
                                   fresh?: (p-fresh? #t))
@@ -166,7 +166,7 @@
                          0    ;; 16: parked-symbolic-scopes
                          ))))
 
-(def (close-unified-8d-emmu-cache! ec)
+(def (close-mesh-emmu-cache! ec)
   (table-for-each
     (lambda (_k ent)
       (let ((sb (unbox (.@ ent sb-box))))
@@ -518,7 +518,7 @@
       (active-liquid-scopes   . ,(vector-ref st 15))
       (parked-symbolic-scopes . ,(vector-ref st 16)))))
 
-(def (unified-8d-emmu-cache-contract-admitted?
+(def (mesh-emmu-cache-contract-admitted?
       native-only planes-disj publishes ghost-hits forks parks recalls
       dedup-hits restore-syscalls compacts pack-gen retracted-after tenant-rejects
       conc-clients distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)

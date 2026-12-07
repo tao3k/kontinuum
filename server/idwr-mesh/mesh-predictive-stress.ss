@@ -4,7 +4,7 @@
 ;;;
 ;;; Feature Namespace: 7D Kernel-Whitebox Epistemic Predictive Pager (`F_RDADVISE` /
 ;;; `MADV_WILLNEED` + XNU `mincore()` + `MADV_FREE`) × Full-Stack 8D Concurrent
-;;; Stress Controller (`server/idwr-mesh/unified-8d-predictive-stress.ss`,
+;;; Stress Controller (`server/idwr-mesh/mesh-predictive-stress.ss`,
 ;;; `REQ-IDWR-77`, 218-Mutant Milestone, Pure Native EMMU Cache!).
 
 (export Unified8dPredictivePager.
@@ -12,13 +12,14 @@
         predictive-prefetch-route!
         predictive-telemetry-alist
         predictive-try-http-route!
-        unified-8d-predictive-stress-contract-admitted?)
+        mesh-predictive-stress-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
-        :tao3k/kontinuum/server/idwr-mesh/predictive-pager)
+        :tao3k/kontinuum/server/idwr-mesh/predictive-pager
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "predictive-stress missing key" k))))
@@ -125,19 +126,23 @@
       (pred-nan-inf           . ,(vector-ref st 6)))))
 
 (def (predictive-try-http-route! gw rl model prompt)
-  (if (%str-has? rl "POST /v1/8d/emmu/predictive-prefetch")
+  (if (http-str-find-sub rl "POST /v1/8d/emmu/predictive-prefetch" 0)
     (let ((r (predictive-prefetch-route! gw model prompt)))
       (cons "200 OK"
-            (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                           ",\"model\":\"" (%alist-ref r 'model) "\""
-                           ",\"experts_prefetched\":" (number->string (%alist-ref r 'experts-prefetched))
-                           ",\"mincore_after_pct\":" (number->string (%alist-ref r 'mincore-after-pct))
-                           ",\"evicted_cold_pages\":" (number->string (%alist-ref r 'evicted-cold-pages))
-                           ",\"anon_slab_bytes\":" (number->string (%alist-ref r 'anon-slab-bytes))
-                           ",\"os_page_size\":" (number->string (%alist-ref r 'os-page-size)) "}")))
+            (http-json-encode
+              (list->hash-table
+                `(("ok"                     . #t)
+                  ("cache_engine"           . "emmu-cache")
+                  ("emmu_cache_native_only" . 1)
+                  ("model"                  . ,(%alist-ref r 'model))
+                  ("experts_prefetched"     . ,(%alist-ref r 'experts-prefetched))
+                  ("mincore_after_pct"      . ,(%alist-ref r 'mincore-after-pct))
+                  ("evicted_cold_pages"     . ,(%alist-ref r 'evicted-cold-pages))
+                  ("anon_slab_bytes"        . ,(%alist-ref r 'anon-slab-bytes))
+                  ("os_page_size"           . ,(%alist-ref r 'os-page-size)))))))
     #f))
 
-(def (unified-8d-predictive-stress-contract-admitted?
+(def (mesh-predictive-stress-contract-admitted?
       native-only planes-disj pred-calls pred-exps pred-mc pred-evict pred-anon pred-pgsz
       conc-workers esc-met bp-ppm s32-par wh-cold tenant-rej
       distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)

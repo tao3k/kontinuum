@@ -4,25 +4,26 @@
 ;;;
 ;;; Feature Namespace: EMMU Escape Velocity Orchestrator × Causal Firewall
 ;;; Quarantine & Recovery Circuit-Breaker × 5D Bit-Plane Progressive Precision
-;;; Upgrade (`server/idwr-mesh/unified-8d-emmu-escape.ss`, `REQ-IDWR-75`,
+;;; Upgrade (`server/idwr-mesh/mesh-emmu-escape.ss`, `REQ-IDWR-75`,
 ;;; 212-Mutant Milestone, Pure Native EMMU Cache `emmu_cache_native_only == 1`!).
 
 (export Unified8dEmmuEscape.
-        open-unified-8d-emmu-escape!
-        close-unified-8d-emmu-escape!
+        open-mesh-emmu-escape!
+        close-mesh-emmu-escape!
         emmu-escape-execute-session!
         emmu-escape-firewall-drill!
         emmu-escape-bitplane-upgrade!
         emmu-escape-telemetry-alist
         emmu-escape-try-http-route!
-        unified-8d-emmu-escape-contract-admitted?)
+        mesh-emmu-escape-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def E75-S32-HEAD-DIM 128)
 (def E75-S32-N-BLOCKS 16)
@@ -125,7 +126,7 @@
   cache-engine: 'emmu-cache
   role:         'escape-velocity-firewall-circuit-breaker-and-5d-bitplane-upgrade)
 
-(def (open-unified-8d-emmu-escape! p-gemma-gguf)
+(def (open-mesh-emmu-escape! p-gemma-gguf)
   (.o (:: @ Unified8dEmmuEscape.)
       gemma-gguf: p-gemma-gguf
       bp-box:     (box #f)
@@ -147,7 +148,7 @@
                    0 ;; 14: bp-anon-bytes (must be 0!)
                    )))
 
-(def (close-unified-8d-emmu-escape! esc)
+(def (close-mesh-emmu-escape! esc)
   (let ((bp (unbox (.@ esc bp-box))))
     (when bp (close-bitplane-pager! bp) (set-box! (.@ esc bp-box) #f))))
 
@@ -309,67 +310,79 @@
       (emmu-bp-parity-ppm         . ,(vector-ref st 13))
       (emmu-bp-anon-bytes         . ,(vector-ref st 14)))))
 
-;; Thin HTTP route dispatcher keeping `unified-8d-gateway.ss` compact (< 800L!).
+;; Thin HTTP route dispatcher keeping `mesh-gateway.ss` compact (< 800L!).
 ;; Returns `(status-str . json-body)` if handled, or `#f` otherwise.
 (def (emmu-escape-try-http-route! rl sid dom ec fb esc mtx)
-  (let ((has? (lambda (sub)
-                (let ((hn (string-length rl)) (sn (string-length sub)))
-                  (let lp ((i 0))
-                    (cond ((> (+ i sn) hn) #f)
-                          ((string=? (substring rl i (+ i sn)) sub) #t)
-                          (else (lp (+ i 1)))))))))
-    (cond
-     ((has? "POST /v1/8d/emmu/escape")
-      (let* ((res (begin (mutex-lock! mtx)
-                         (let ((r (emmu-escape-execute-session! ec fb esc sid dom)))
-                           (mutex-unlock! mtx) r)))
-             (code (%alist-ref res 'status)))
-        (if (%alist-ref res 'ok)
-          (cons "200 OK"
-                (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                               ",\"admitted\":" (number->string (%alist-ref res 'admitted))
-                               ",\"escape_velocity_met\":" (number->string (%alist-ref res 'escape-met))
-                               ",\"effective_task_tok_s\":" (number->string (%alist-ref res 'eff-tok-s))
-                               ",\"raw_emitted_tok_s\":" (number->string (%alist-ref res 'raw-tok-s))
-                               ",\"ghost_hit\":" (number->string (%alist-ref res 'ghost-hit))
-                               ",\"s32_pruned\":" (number->string (%alist-ref res 's32-pruned))
-                               ",\"prefill_saved_bps\":" (number->string (%alist-ref res 'prefill-saved-bps))
-                               ",\"ctrl_us\":" (number->string (%alist-ref res 'ctrl-us)) "}"))
-          (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-     ((has? "POST /v1/8d/emmu/firewall-drill")
-      (let* ((res (begin (mutex-lock! mtx)
-                         (let ((r (emmu-escape-firewall-drill! ec fb esc sid dom)))
-                           (mutex-unlock! mtx) r)))
-             (code (%alist-ref res 'status)))
-        (if (%alist-ref res 'ok)
-          (cons "200 OK"
-                (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                               ",\"quarantined_tripped\":" (number->string (%alist-ref res 'quarantined-tripped))
-                               ",\"q_eff_fast\":" (number->string (%alist-ref res 'q-eff-fast))
-                               ",\"q_plane_b\":" (number->string (%alist-ref res 'q-plane-b))
-                               ",\"reset_ok\":" (number->string (%alist-ref res 'reset-ok))
-                               ",\"recovered_fast\":" (number->string (%alist-ref res 'recovered-fast))
-                               ",\"recovered_escape\":" (number->string (%alist-ref res 'recovered-escape)) "}"))
-          (cons (if (= code 403) "403 Forbidden" "500 Internal Server Error")
-                "{\"ok\":false,\"error\":\"firewall_drill_failed\"}"))))
-     ((has? "POST /v1/8d/emmu/bitplane-upgrade")
-      (let* ((res (begin (mutex-lock! mtx)
-                         (let ((r (emmu-escape-bitplane-upgrade! ec esc sid dom)))
-                           (mutex-unlock! mtx) r)))
-             (code (%alist-ref res 'status)))
-        (if (%alist-ref res 'ok)
-          (cons "200 OK"
-                (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                               ",\"plane0_recompute_ops\":" (number->string (%alist-ref res 'plane0-recompute-ops))
-                               ",\"upgraded_parity_ppm\":" (number->string (%alist-ref res 'upgraded-parity-ppm))
-                               ",\"anon_slab_bytes\":" (number->string (%alist-ref res 'anon-slab-bytes))
-                               ",\"dirty_slots\":" (number->string (%alist-ref res 'dirty-slots)) "}"))
-          (cons (if (= code 403) "403 Forbidden" "500 Internal Server Error")
-                "{\"ok\":false,\"error\":\"bitplane_upgrade_failed\"}"))))
-     (else #f))))
+  (cond
+   ((http-str-find-sub rl "POST /v1/8d/emmu/escape" 0)
+    (let* ((res (begin (mutex-lock! mtx)
+                       (let ((r (emmu-escape-execute-session! ec fb esc sid dom)))
+                         (mutex-unlock! mtx) r)))
+           (code (%alist-ref res 'status)))
+      (if (%alist-ref res 'ok)
+        (cons "200 OK"
+              (http-json-encode
+                (list->hash-table
+                  `(("ok"                     . #t)
+                    ("cache_engine"           . "emmu-cache")
+                    ("emmu_cache_native_only" . 1)
+                    ("admitted"               . ,(%alist-ref res 'admitted))
+                    ("escape_velocity_met"    . ,(%alist-ref res 'escape-met))
+                    ("effective_task_tok_s"   . ,(%alist-ref res 'eff-tok-s))
+                    ("raw_emitted_tok_s"      . ,(%alist-ref res 'raw-tok-s))
+                    ("ghost_hit"              . ,(%alist-ref res 'ghost-hit))
+                    ("s32_pruned"             . ,(%alist-ref res 's32-pruned))
+                    ("prefill_saved_bps"      . ,(%alist-ref res 'prefill-saved-bps))
+                    ("ctrl_us"                . ,(%alist-ref res 'ctrl-us))))))
+        (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
+              (http-json-encode
+                (list->hash-table
+                  `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))))))
+   ((http-str-find-sub rl "POST /v1/8d/emmu/firewall-drill" 0)
+    (let* ((res (begin (mutex-lock! mtx)
+                       (let ((r (emmu-escape-firewall-drill! ec fb esc sid dom)))
+                         (mutex-unlock! mtx) r)))
+           (code (%alist-ref res 'status)))
+      (if (%alist-ref res 'ok)
+        (cons "200 OK"
+              (http-json-encode
+                (list->hash-table
+                  `(("ok"                     . #t)
+                    ("cache_engine"           . "emmu-cache")
+                    ("emmu_cache_native_only" . 1)
+                    ("quarantined_tripped"    . ,(%alist-ref res 'quarantined-tripped))
+                    ("q_eff_fast"             . ,(%alist-ref res 'q-eff-fast))
+                    ("q_plane_b"              . ,(%alist-ref res 'q-plane-b))
+                    ("reset_ok"               . ,(%alist-ref res 'reset-ok))
+                    ("recovered_fast"         . ,(%alist-ref res 'recovered-fast))
+                    ("recovered_escape"       . ,(%alist-ref res 'recovered-escape))))))
+        (cons (if (= code 403) "403 Forbidden" "500 Internal Server Error")
+              (http-json-encode
+                (list->hash-table
+                  '(("ok" . #f) ("error" . "firewall_drill_failed"))))))))
+   ((http-str-find-sub rl "POST /v1/8d/emmu/bitplane-upgrade" 0)
+    (let* ((res (begin (mutex-lock! mtx)
+                       (let ((r (emmu-escape-bitplane-upgrade! ec esc sid dom)))
+                         (mutex-unlock! mtx) r)))
+           (code (%alist-ref res 'status)))
+      (if (%alist-ref res 'ok)
+        (cons "200 OK"
+              (http-json-encode
+                (list->hash-table
+                  `(("ok"                     . #t)
+                    ("cache_engine"           . "emmu-cache")
+                    ("emmu_cache_native_only" . 1)
+                    ("plane0_recompute_ops"   . ,(%alist-ref res 'plane0-recompute-ops))
+                    ("upgraded_parity_ppm"    . ,(%alist-ref res 'upgraded-parity-ppm))
+                    ("anon_slab_bytes"        . ,(%alist-ref res 'anon-slab-bytes))
+                    ("dirty_slots"            . ,(%alist-ref res 'dirty-slots))))))
+        (cons (if (= code 403) "403 Forbidden" "500 Internal Server Error")
+              (http-json-encode
+                (list->hash-table
+                  '(("ok" . #f) ("error" . "bitplane_upgrade_failed"))))))))
+   (else #f)))
 
-(def (unified-8d-emmu-escape-contract-admitted?
+(def (mesh-emmu-escape-contract-admitted?
       native-only planes-disj esc-adm esc-met esc-eff esc-gh esc-prun esc-pbps
       fw-qt fw-qf fw-qpb fw-rst fw-rf fw-re
       bp-rec bp-ppm bp-anon

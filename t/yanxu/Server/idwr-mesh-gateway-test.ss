@@ -16,7 +16,7 @@
 ;;;     7. `GET /v1/8d/telemetry` (lock-free 4-metric honest Darwin memory & 8D stats!)
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 
 (def (alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))
@@ -69,8 +69,8 @@
          (q-kidx "/tmp/idwr_p24_qwen35b_s1.kidx")
          (g-gguf ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
          (g-kidx "/tmp/idwr_p24_gemma26b.kidx")
-         (gw     (open-unified-8d-gateway! q-gguf q-kidx g-gguf g-kidx port: port)))
-    (start-unified-8d-gateway-http! gw)
+         (gw     (open-mesh-gateway! q-gguf q-kidx g-gguf g-kidx port: port)))
+    (start-mesh-gateway-http! gw)
     (thread-sleep! 0.1)
     (let* ((r-health (http-call port "GET" "/health" #f))
            (h200     (if (and (str-contains? r-health "200 OK")
@@ -113,11 +113,11 @@
            (t200  (if (and (str-contains? r-tel "200 OK")
                            (str-contains? r-tel "\"co_resident_models\":2")
                            (str-contains? r-tel "\"model_reload_count\":0")) 1 0))
-           (tel   (unified-8d-gateway-telemetry-alist gw))
+           (tel   (mesh-gateway-telemetry-alist gw))
            (tot-chunks (+ c1 c2 c3))
            (done-ok    (if (and d1 d2 d3) 1 0))
            (req72-ok
-             (unified-8d-gateway-contract-admitted?
+             (mesh-gateway-contract-admitted?
                h200 m200 t200
                (alist-ref tel 'total-requests)
                tot-chunks done-ok ns200
@@ -150,7 +150,7 @@
                  " | last_endo_us=" (alist-ref tel 'last-endo-us) " us"
                  " | neon_head=" (alist-ref tel 'neon-lm-head-used)
                  " | nan=" (alist-ref tel 'total-nan-inf))
-      (close-unified-8d-gateway! gw)
+      (close-mesh-gateway! gw)
       (displayln "=======================================================================")
       (displayln "HARNESS-OK | req72=" req72-ok " | 42.66GiB_dual_SSE=LIVE | aux_RAM=0MiB | reloads=0")
       (displayln "=======================================================================")

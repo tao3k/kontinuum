@@ -10,10 +10,10 @@
 ;;;   Real Decoded UTF-8 Pieces + 4-Metric Honest Darwin Memory Audit!
 ;;;
 ;;;   Usage (strictly ONE big model per OS process, `active_big <= 1`):
-;;;     gxi t/yanxu/Server/idwr-epistemic-4d-pipeline-test.ss qwen35b
-;;;     gxi t/yanxu/Server/idwr-epistemic-4d-pipeline-test.ss gemma26b
+;;;     gxi t/yanxu/Server/idwr-epistemic-pipeline-test.ss qwen35b
+;;;     gxi t/yanxu/Server/idwr-epistemic-pipeline-test.ss gemma26b
 
-(import :tao3k/kontinuum/server/idwr-mesh/epistemic-4d-pipeline)
+(import :tao3k/kontinuum/server/idwr-mesh/epistemic-pipeline)
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 
@@ -21,7 +21,7 @@
   (displayln "------------------------------------------------------------------------")
   (displayln "Model: " label " (" n-layers "L, 6-Stage Real-Text-to-Real-Text 4D Zero-Copy)")
   (force-output)
-  (let ((pipe (open-epistemic-4d-pipeline! label gguf-path kidx-path n-layers n-experts k-max 32 min-exit)))
+  (let ((pipe (open-epistemic-pipeline! label gguf-path kidx-path n-layers n-experts k-max 32 min-exit)))
     (try
       (let* ((prompt "Verify zero-copy 4D epistemic MoE inference with formal SysML and CBMC proofs.")
              (res    (run-epistemic-4d-prompt-wave! pipe prompt))
@@ -61,7 +61,7 @@
         (force-output)
         (unless req65
           (error "REQ-IDWR-65 verification failed!" label res)))
-      (finally (close-epistemic-4d-pipeline! pipe)))))
+      (finally (close-epistemic-pipeline! pipe)))))
 
 (def (run-e2e-4d-live!)
   (let* ((argv (command-line))

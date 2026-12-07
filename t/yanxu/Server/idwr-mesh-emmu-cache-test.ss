@@ -9,8 +9,8 @@
 ;;;    Tier-3 Single-mmap PackStore Park/Dedup/0-Syscall Recall/DRed Compact,
 ;;;    Weaver Tenant Isolation, Concurrent Multi-Client HTTP/1.1 + SSE!).
 
-(import :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache)
+(import :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "req73-test missing key" k))))
@@ -59,9 +59,9 @@
          (ggguf ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
          (gkidx "/tmp/idwr_p24_gemma26b.kidx")
          (ppath "/tmp/idwr_8d_emmu_cache_req73.kpack")
-         (gw    (open-unified-8d-gateway! qgguf qkidx ggguf gkidx
+         (gw    (open-mesh-gateway! qgguf qkidx ggguf gkidx
                                           port: port wave: 32 k-max: 4 pack-path: ppath)))
-    (start-unified-8d-gateway-http! gw)
+    (start-mesh-gateway-http! gw)
     (thread-sleep! 0.08)
     (try
       (let* (;; 1. Qwen4 Turn-1 SSE -> auto-publishes into Dual-Plane EMMU Cache (slot 0, liquid)
@@ -131,8 +131,8 @@
              (ct-ok (and (%str-contains (unbox b-tel)  "200 OK") (%str-contains (unbox b-tel)  "\"cache_engine\":\"emmu-cache\"")))
              (conc-ok (+ (if cq-ok 1 0) (if cg-ok 1 0)))
              ;; 9. Final Telemetry & Formal C11 Contract Admission (`REQ-IDWR-73`)
-             (tel   (unified-8d-gateway-telemetry-alist gw))
-             (adm?  (unified-8d-emmu-cache-contract-admitted?
+             (tel   (mesh-gateway-telemetry-alist gw))
+             (adm?  (mesh-emmu-cache-contract-admitted?
                       (%alist-ref tel 'emmu-cache-native-only)
                       (%alist-ref tel 'planes-disjoint)
                       (%alist-ref tel 'emmu-publishes)
@@ -184,5 +184,5 @@
           (error "REQ-IDWR-73 live EMMU Cache verification failed!"))
         (displayln "HARNESS-OK | req73=#t | emmu_cache_native_only=1 | nan=" (%alist-ref tel 'total-nan-inf)))
       (finally
-        (close-unified-8d-gateway! gw)))))
+        (close-mesh-gateway! gw)))))
 

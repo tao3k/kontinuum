@@ -4,7 +4,7 @@
 ;;;
 ;;; Feature Namespace: Closed-Loop CEGAR Feedback × EMMU Super32 NEON Interval
 ;;; Pruning × Online V_24 Spectral Absorption & Verifier DRed Rollback
-;;; (`server/idwr-mesh/unified-8d-emmu-feedback.ss`, `REQ-IDWR-74`, 209-Mutant!).
+;;; (`server/idwr-mesh/mesh-emmu-feedback.ss`, `REQ-IDWR-74`, 209-Mutant!).
 ;;;   Pure Native Kontinuum EMMU Cache (`emmu_cache_native_only == 1`):
 ;;;     1. Online V_24 Absorption (`verdict = "absorb"`): merges verified anchor
 ;;;        heads (12) + newly CEGAR-escalated OOD wave heads (12) into a 24-head
@@ -21,19 +21,19 @@
 ;;;        isolation and unconditional sink + local window retention.
 
 (export Unified8dEmmuFeedback.
-        open-unified-8d-emmu-feedback!
-        close-unified-8d-emmu-feedback!
+        open-mesh-emmu-feedback!
+        close-mesh-emmu-feedback!
         emmu-feedback-absorb!
         emmu-feedback-reject-rollback!
         emmu-feedback-super32-prune!
         emmu-feedback-telemetry-alist
-        unified-8d-emmu-feedback-contract-admitted?)
+        mesh-emmu-feedback-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
 
 (def EFB-N-HEADS 24)
 (def EFB-SEAM-ELEMS 64)
@@ -150,7 +150,7 @@
   cache-engine: 'emmu-cache
   role:         'closed-loop-cegar-absorption-dred-rollback-super32-neon)
 
-(def (open-unified-8d-emmu-feedback!)
+(def (open-mesh-emmu-feedback!)
   (let ((slab (c-kont-emmu-super32-create EFB-S32-CAP-BLOCKS EFB-S32-HEAD-DIM)))
     (unless slab (error "EMMU Feedback: Super32 slab create failed"))
     (.o (:: @ Unified8dEmmuFeedback.)
@@ -168,7 +168,7 @@
                   0 ;; 9: s32-last-iso-excluded
                   ))))
 
-(def (close-unified-8d-emmu-feedback! fb)
+(def (close-mesh-emmu-feedback! fb)
   (let ((s (unbox (.@ fb s32-box))))
     (when s (c-kont-emmu-super32-free s) (set-box! (.@ fb s32-box) #f))))
 
@@ -384,7 +384,7 @@
       (emmu-s32-last-sink-local-kept . ,(vector-ref st 8))
       (emmu-s32-last-iso-excluded    . ,(vector-ref st 9)))))
 
-(def (unified-8d-emmu-feedback-contract-admitted?
+(def (mesh-emmu-feedback-contract-admitted?
       native-only planes-disj absorbs ood-before ood-after dom-a-retain
       reject-rb dred-inv fw-rb rb-syscalls tenant-rej
       s32-par s32-pruned s32-slk s32-iso

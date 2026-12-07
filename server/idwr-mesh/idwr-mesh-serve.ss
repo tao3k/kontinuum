@@ -18,7 +18,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 
 (def DEFAULT-PORT 19480)
 (def DEFAULT-QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
@@ -146,18 +146,18 @@
         (displayln "  --qwen-gguf PATH     Qwen4-35B-A3B GGUF path")
         (displayln "  --gemma-gguf PATH    Gemma-4-26B-A4B GGUF path")
         (displayln "  --pack-path PATH     EMMU Tier-3 PackStore path"))
-      (let ((gw (open-unified-8d-gateway!
+      (let ((gw (open-mesh-gateway!
                   (.@ cfg qwen-gguf) (.@ cfg qwen-kidx)
                   (.@ cfg gemma-gguf) (.@ cfg gemma-kidx)
                   port: (.@ cfg port) wave: 32 k-max: 4 pack-path: (.@ cfg pack-path))))
-        (start-unified-8d-gateway-http! gw)
+        (start-mesh-gateway-http! gw)
         (thread-sleep! 0.1)
         (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
                    " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
         (cond
          ((.@ cfg self-check?)
           (let ((sc (run-idwr-mesh-serve-self-check! gw)))
-            (close-unified-8d-gateway! gw)
+            (close-mesh-gateway! gw)
             (let ((ok (cdr (assoc 'ok sc))))
               (displayln (if ok "SERVE-SELF-CHECK-OK" "SERVE-SELF-CHECK-FAIL")
                          " | h200=" (cdr (assoc 'health-200 sc))
@@ -167,10 +167,10 @@
               (unless ok (exit 1)))))
          ((> (.@ cfg max-seconds) 0)
           (thread-sleep! (.@ cfg max-seconds))
-          (close-unified-8d-gateway! gw)
+          (close-mesh-gateway! gw)
           (displayln "IDWR-MESH-SERVE-STOPPED | max_seconds=" (.@ cfg max-seconds)))
          (else
           (let lp ()
             (thread-sleep! 1.0)
             (when (unbox (.@ gw running-box)) (lp)))
-          (close-unified-8d-gateway! gw)))))))
+          (close-mesh-gateway! gw)))))))

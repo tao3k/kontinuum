@@ -8,8 +8,8 @@
 ;;;   inside live 42.66 GiB Dual-Model (Qwen4-35B + Gemma-4-26B) Serving Gateway.
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
+        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
@@ -64,9 +64,9 @@
 
 (def (main)
   (displayln "=== REQ-IDWR-74: Closed-Loop EMMU Cache Feedback × Super32 NEON × Online V_24 Absorption ===")
-  (let* ((gw (open-unified-8d-gateway! QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
+  (let* ((gw (open-mesh-gateway! QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
                                        port: TEST-PORT wave: 32 k-max: 4 pack-path: TEST-PACK)))
-    (start-unified-8d-gateway-http! gw)
+    (start-mesh-gateway-http! gw)
     (thread-sleep! 0.05)
     (let* ((dom-a "SysML CBMC Z3 proof.")
            (dom-b "Baroque harpsichord glacier moraine.")
@@ -104,7 +104,7 @@
            (t6 (%http-req TEST-PORT "POST" "/v1/chat/completions"
                  "{\"model\":\"gemma-4-26b-a4b\",\"session_id\":\"loop-g1\",\"tenant_domain\":1001,\"stream\":true,\"max_tokens\":4,\"messages\":[{\"role\":\"user\",\"content\":\"Verify co-resident Gemma EMMU.\"}]}"))
            ;; 10. Live Telemetry Audit
-           (tel (unified-8d-gateway-telemetry-alist gw))
+           (tel (mesh-gateway-telemetry-alist gw))
            (ref (lambda (k) (cdr (assoc k tel))))
            (native-only (ref 'emmu-cache-native-only))
            (planes-disj (ref 'planes-disjoint))
@@ -126,7 +126,7 @@
            (last-res    (ref 'last-resident-mb))
            (darwin-hr   (ref 'darwin-headroom-mb))
            (nan-inf     (ref 'total-nan-inf))
-           (admitted?   (unified-8d-emmu-feedback-contract-admitted?
+           (admitted?   (mesh-emmu-feedback-contract-admitted?
                           native-only planes-disj absorbs (max 0 ood-before) (max 0 ood-after)
                           (max 0 dom-a-retain) reject-rb dred-inv fw-rb rb-sys tenant-rej
                           s32-par s32-pruned s32-slk s32-iso
@@ -145,7 +145,7 @@
                  " | reloads=" reloads " | aux_ram=" aux-ram " MiB"
                  " | peak_phys=" peak-phys " MiB | resident=" last-res " MiB"
                  " | peak_mtl=" peak-mtl " MiB | darwin_headroom=" darwin-hr " MiB | nan=" nan-inf)
-      (close-unified-8d-gateway! gw)
+      (close-mesh-gateway! gw)
       (unless (and admitted?
                    (%str-has? t1 "200 OK")
                    (%str-has? t2 "200 OK")

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
         :tao3k/kontinuum/server/idwr-mesh/predictive-pager
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-runtime)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime)
 
 (def (alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))
@@ -254,7 +254,7 @@
          (tot-nan (+ (.@ eg nan-inf) (.@ sfwd nan-inf) (.@ supg nan-inf) (.@ btk nan-inf)
                      (.@ q-pp nan-inf) (.@ q-cg nan-inf)))
          (eg-us (max 1 (inexact->exact (round (.@ eg wall-us)))))
-         (ok71  (unified-8d-runtime-contract-admitted?
+         (ok71  (mesh-runtime-contract-admitted?
                   0 (.@ eg aux-router-ram-mb) eg-us ndirt wave
                   2 dphys dmtl dhr
                   (inexact->exact (round (.@ q-cg clean-max-diff-ppm)))
