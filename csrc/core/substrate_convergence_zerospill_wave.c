@@ -7,7 +7,7 @@
  * ZERO handwritten Metal shaders; ZERO Objective-C syntax; ZERO Scheme callbacks;
  * ZERO env-var reads; ZERO hardcoded model names or layer counts.
  */
-#include "kont_emmu_convergence_zerospill_bridge.h"
+#include "kont_emmu_graded_sparse_serving_bridge.h"
 #include "kont_emmu_vpt_megawave_bridge.h"
 #include "kont_simd_emmu_superwave_unify.h"
 #include "kont_emmu_gpu_vpt.h"
@@ -444,45 +444,57 @@ int32_t kont_substrate_czw_restore_full_q4k(void *handle) {
     return kont_czw_publish_full_q4k(eng) ? 0 : -2;
 }
 
-int32_t kont_substrate_czw_execute_ring(void *handle,
-                                        const float *x_logical,
-                                        const uint32_t *tokens,
-                                        const uint32_t *req_domains,
-                                        const uint64_t *req_policy_seals,
-                                        const uint32_t *logical_spine_bits,
-                                        uint32_t logical_spine_words,
-                                        const float *logical_surprisal,
-                                        const uint32_t *cfg_u32_22,
-                                        uint64_t base_epoch,
-                                        float *y_final_out,
-                                        double *out_f64_4,
-                                        uint32_t *out_u32_9)
+uint32_t kont_substrate_gss_caps(void) {
+    return KONT_GSS_CAP_GRADED_K_ROUTING |
+           KONT_GSS_CAP_BLK_SPARSE_DN |
+           KONT_GSS_CAP_INT_EMA_GOVERNOR |
+           KONT_GSS_CAP_CEGAR_MARGIN_ADAPT |
+           KONT_GSS_CAP_AUDIT_CLOSURE_13L;
+}
+
+int32_t kont_substrate_czw_execute_ring_v13(void *handle,
+                                            const float *x_logical,
+                                            const uint32_t *tokens,
+                                            const uint32_t *req_domains,
+                                            const uint64_t *req_policy_seals,
+                                            const uint32_t *logical_spine_bits,
+                                            uint32_t logical_spine_words,
+                                            const float *logical_surprisal,
+                                            const uint32_t *cfg_u32_26,
+                                            uint64_t base_epoch,
+                                            float *y_final_out,
+                                            double *out_f64_4,
+                                            uint32_t *out_u32_11)
 {
-    if (!handle || !x_logical || !cfg_u32_22 || !y_final_out || !out_f64_4 || !out_u32_9) return -1;
+    if (!handle || !x_logical || !cfg_u32_26 || !y_final_out || !out_f64_4 || !out_u32_11) return -1;
     kont_czw_engine_t *eng = (kont_czw_engine_t *)handle;
 
-    const uint32_t n_waves            = cfg_u32_22[0];
-    const uint32_t n_banks            = cfg_u32_22[1];
-    const uint32_t n_reqs             = cfg_u32_22[2];
-    const uint32_t seq_len            = cfg_u32_22[3];
-    const uint32_t layer_start        = cfg_u32_22[4];
-    const uint32_t layer_count        = cfg_u32_22[5];
-    const uint32_t shallow_layers     = cfg_u32_22[6];
-    const uint32_t mid_end_layer      = cfg_u32_22[7];
-    const uint32_t min_survival_bps   = cfg_u32_22[8];
-    const uint32_t sink_tokens        = cfg_u32_22[9];
-    const uint32_t tail_tokens        = cfg_u32_22[10];
-    const uint32_t waves_fused        = (cfg_u32_22[11] > 0u) ? cfg_u32_22[11] : 1u;
-    const uint32_t group_cap          = (cfg_u32_22[12] == 256u) ? 256u : 128u;
-    const uint32_t bypass_tau_bps     = cfg_u32_22[13];
-    const uint32_t tau_fold_bps       = cfg_u32_22[14];
-    const uint32_t flags              = cfg_u32_22[15];
-    const uint32_t tenant_domain      = cfg_u32_22[16];
-    const uint32_t n_hot_experts      = cfg_u32_22[17];
-    const uint32_t min_pyramid_b_uniq = cfg_u32_22[18];
-    const uint32_t req_conv_tau_bps   = cfg_u32_22[19];
-    const uint32_t req_conv_streak    = cfg_u32_22[20];
-    const uint32_t l_ctx_tokens       = cfg_u32_22[21];
+    const uint32_t n_waves            = cfg_u32_26[0];
+    const uint32_t n_banks            = cfg_u32_26[1];
+    const uint32_t n_reqs             = cfg_u32_26[2];
+    const uint32_t seq_len            = cfg_u32_26[3];
+    const uint32_t layer_start        = cfg_u32_26[4];
+    const uint32_t layer_count        = cfg_u32_26[5];
+    const uint32_t shallow_layers     = cfg_u32_26[6];
+    const uint32_t mid_end_layer      = cfg_u32_26[7];
+    const uint32_t min_survival_bps   = cfg_u32_26[8];
+    const uint32_t sink_tokens        = cfg_u32_26[9];
+    const uint32_t tail_tokens        = cfg_u32_26[10];
+    const uint32_t waves_fused        = (cfg_u32_26[11] > 0u) ? cfg_u32_26[11] : 1u;
+    const uint32_t group_cap          = (cfg_u32_26[12] == 256u) ? 256u : 128u;
+    const uint32_t bypass_tau_bps     = cfg_u32_26[13];
+    const uint32_t tau_fold_bps       = cfg_u32_26[14];
+    const uint32_t flags              = cfg_u32_26[15];
+    const uint32_t tenant_domain      = cfg_u32_26[16];
+    const uint32_t n_hot_experts      = cfg_u32_26[17];
+    const uint32_t min_pyramid_b_uniq = cfg_u32_26[18];
+    const uint32_t req_conv_tau_bps   = cfg_u32_26[19];
+    const uint32_t req_conv_streak    = cfg_u32_26[20];
+    const uint32_t l_ctx_tokens       = cfg_u32_26[21];
+    const uint32_t req_graded_ceil    = cfg_u32_26[22];
+    const uint32_t req_graded_floor   = cfg_u32_26[23];
+    const uint32_t req_dn_mass_bps    = cfg_u32_26[24];
+    const uint32_t req_dn_min_blocks  = cfg_u32_26[25];
 
     const int      enable_merkle   = (flags & KONT_CZW_FLAG_MERKLE) ? 1 : 0;
     const uint32_t enable_serp     = (flags & KONT_CZW_FLAG_SERPENTINE) ? 1u : 0u;
@@ -527,16 +539,19 @@ int32_t kont_substrate_czw_execute_ring(void *handle,
         return -3;
     }
 
-    /* Step 2: Compositional 11-Lever Plan + Audit-Exact Precision Closure */
-    kont_czw_exec_plan_t plan;
-    memset(&plan, 0, sizeof(plan));
-    if (!kont_czw_plan_execution(
-            b_unique, layer_count, eng->hidden_dim, eng->sparse_ffn_dim,
+    /* Step 2: Compositional 13-Lever Plan + Total Audit-Exact Precision Closure */
+    kont_gss_13lever_plan_t plan13;
+    memset(&plan13, 0, sizeof(plan13));
+    if (!kont_gss_plan_13lever_wave(
+            b_unique, layer_count, eng->hidden_dim, eng->sparse_ffn_dim, eng->top_k,
             tenant_domain, n_waves, n_banks, 64u, avail_mib, 2048u, plvl,
             flags, req_conv_tau_bps, req_conv_streak, eng->q2_active,
-            l_ctx_tokens, 6000u, &plan)) {
+            l_ctx_tokens, 6000u,
+            req_graded_ceil, req_graded_floor, req_dn_mass_bps, req_dn_min_blocks,
+            &plan13)) {
         return -4;
     }
+    kont_czw_exec_plan_t plan = plan13.base;
 
     if (audit_exact != 0u && eng->q2_active != 0u) {
         eng->vpt_epoch++;
@@ -614,6 +629,10 @@ int32_t kont_substrate_czw_execute_ring(void *handle,
     mwcfg.enable_compact_act_pipe            = plan.use_compact_act;
     mwcfg.conv_skip_tau_bps                  = plan.eff_conv_tau_bps;
     mwcfg.conv_max_skip_streak               = plan.eff_conv_max_streak;
+    mwcfg.graded_k_ceil_bps                  = plan13.eff_graded_ceil_bps;
+    mwcfg.graded_k_floor                     = plan13.eff_graded_floor;
+    mwcfg.dn_block_energy_mass_bps           = plan13.use_blk_sparse_dn ? plan13.eff_dn_mass_bps : 0u;
+    mwcfg.dn_min_active_blocks               = plan13.eff_dn_min_blocks;
 
     uint32_t hint_dtype = (audit_exact != 0u || eng->q2_active == 0u) ? KONT_GPU_VPT_DTYPE_Q4_K : 255u;
 
@@ -684,14 +703,44 @@ int32_t kont_substrate_czw_execute_ring(void *handle,
     out_f64_4[2] = eff_tps;
     out_f64_4[3] = (double)(plan.saved_act_write_bytes * (uint64_t)n_waves) / (1024.0 * 1024.0);
 
-    out_u32_9[0] = b_logical;
-    out_u32_9[1] = b_unique;
-    out_u32_9[2] = b_final;
-    out_u32_9[3] = prot_byp;
-    out_u32_9[4] = unprot_byp;
-    out_u32_9[5] = nan_cnt;
-    out_u32_9[6] = pyramid_active;
-    out_u32_9[7] = plan.stage0_tier;
-    out_u32_9[8] = plan.eff_conv_tau_bps;
+    out_u32_11[0]  = b_logical;
+    out_u32_11[1]  = b_unique;
+    out_u32_11[2]  = b_final;
+    out_u32_11[3]  = prot_byp;
+    out_u32_11[4]  = unprot_byp;
+    out_u32_11[5]  = nan_cnt;
+    out_u32_11[6]  = pyramid_active;
+    out_u32_11[7]  = plan.stage0_tier;
+    out_u32_11[8]  = plan.eff_conv_tau_bps;
+    out_u32_11[9]  = plan13.eff_graded_ceil_bps;
+    out_u32_11[10] = plan13.eff_dn_mass_bps;
     return 0;
+}
+
+int32_t kont_substrate_czw_execute_ring(void *handle,
+                                        const float *x_logical,
+                                        const uint32_t *tokens,
+                                        const uint32_t *req_domains,
+                                        const uint64_t *req_policy_seals,
+                                        const uint32_t *logical_spine_bits,
+                                        uint32_t logical_spine_words,
+                                        const float *logical_surprisal,
+                                        const uint32_t *cfg_u32_22,
+                                        uint64_t base_epoch,
+                                        float *y_final_out,
+                                        double *out_f64_4,
+                                        uint32_t *out_u32_9)
+{
+    if (!cfg_u32_22 || !out_u32_9) return -1;
+    uint32_t cfg26[26];
+    memcpy(cfg26, cfg_u32_22, 22u * sizeof(uint32_t));
+    cfg26[22] = 0u; cfg26[23] = 0u; cfg26[24] = 0u; cfg26[25] = 1u;
+    uint32_t out11[11];
+    memset(out11, 0, sizeof(out11));
+    int32_t rc = kont_substrate_czw_execute_ring_v13(
+        handle, x_logical, tokens, req_domains, req_policy_seals,
+        logical_spine_bits, logical_spine_words, logical_surprisal,
+        cfg26, base_epoch, y_final_out, out_f64_4, out11);
+    if (rc == 0) memcpy(out_u32_9, out11, 9u * sizeof(uint32_t));
+    return rc;
 }

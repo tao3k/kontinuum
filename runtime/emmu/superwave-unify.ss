@@ -69,7 +69,7 @@
 (def +superwave-cap-metal-2bank-bridge+    8)
 
 (def (emmu-superwave-unify-caps) => :fixnum
-  (c-kont-substrate-superwave-unify-caps))
+  (:- (c-kont-substrate-superwave-unify-caps) :fixnum))
 
 (def (emmu-has-superwave-unify?) => :boolean
   (let ((c (emmu-superwave-unify-caps)))

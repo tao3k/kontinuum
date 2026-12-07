@@ -41,4 +41,5 @@
               tiered-pyramid-ring
               convergence-zerospill-wave
               unified-end2end-wave
-              adaptive-serving-wave))
+              adaptive-serving-wave
+              graded-sparse-serving))

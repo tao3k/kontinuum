@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0115 — 13-Lever Graded-K & K64 Block-Sparse-DN Mega-Wave Engine x Online Fixed-Point Integer EMA Self-Calibrating Multi-Session Serving Plane
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0115 — 13-Lever Graded-K & Block-Sparse-DN Engine & Online EMA Serving Plane (Runtime.emmu +graded-sparse-serving) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0115
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0114][ADR 0114 — Adaptive Whole-Layer Serving Plane & Closed-Loop Surgical CEGAR (Runtime.emmu +adaptive-serving-wave)]]
+:SYSML_PACKAGE: KontinuumEmmuGradedSparseServingProtocols
+:END:
+
+** Context
+
+Upstream =REQ-EMMU-78..79= (=kont_emmu_graded_k_block_sparse.h= &
+=metal_vpt_moe_graded_sparse_dispatch.h=) introduced two orthogonal Metal 3 MoE levers:
+continuous convergence-proportional Graded-K expert budgeting (=graded_k_ceil_bps=,
+=graded_k_floor=) and same-layer spine-first activation-energy =K64= block-sparse
+down-projection (=dn_block_energy_mass_bps=, =dn_min_active_blocks=). Meanwhile,
+=ADR-0114='s inline-vs-async UMA head dispatch governor relied on caller-supplied static
+latency estimates, CEGAR margin thresholds were static, and =ADR-0124= documented upstream
+audit finding =F7= (uncoerced FFI fixnum return-type annotations in =runtime/emmu/*=).
+
+** Decision
+
+1. *Single-Source Pure-C11 13-Lever & Online Integer EMA Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_graded_sparse_serving_bridge.h][kont_emmu_graded_sparse_serving_bridge.h]]
+     composes =ADR-0112= (11 levers) + =REQ-EMMU-78= (Graded-K) + =REQ-EMMU-79= (=K64=
+     Block-Sparse DN) under =kont_gss_plan_13lever_wave=, enforcing total Audit-Exact closure
+     and the =use_compact_act != 0= prerequisite.
+   - Defines deterministic fixed-point integer EMA (=kont_gss_ema_update_us=, =alpha = 1/4=,
+     =(3 * prev_c + obs_c + 2) / 4=, zero floating-point drift, =1W == 8W= bit-exact) and
+     closed-loop CEGAR dirty-rate margin auto-tightening (=kont_gss_cegar_adapt_margin=).
+   - Extends [[file:../../csrc/core/substrate_convergence_zerospill_wave.c][substrate_convergence_zerospill_wave.c]]
+     with =kont_substrate_czw_execute_ring_v13= and =kont_substrate_gss_caps= (zero Metal
+     duplication, zero new shaders, strictly =< 800= lines).
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +graded-sparse-serving=), Lever-E FFI & F7 Fix*:
+   - Dedicated FFI [[file:../../csrc/ffi-graded-sparse-serving.ss][ffi-graded-sparse-serving.ss]]
+     registered in =dev/build-smp-serve.ss=; hexagonal module
+     [[file:../../runtime/emmu/graded-sparse-serving.ss][graded-sparse-serving.ss]] mounted under
+     =runtime/emmu/features/graded-sparse-serving/{types,objects,interface}.ss=,
+     =runtime/emmu/interface.ss=, and =init.ss= (zero sibling static imports).
+   - Remediates =ADR-0124= finding =F7= via strict =(:- ... :fixnum)= coercion on FFI caps
+     getters in =runtime/emmu/tiered-pyramid-ring.ss=, =vpt-megawave-live.ss=, and
+     =superwave-unify.ss=.
+3. *Plane-3 Live Multi-Session Self-Calibrating HTTP Serving Plane*:
+   - Extends [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     (registered in =server/scheduler-plane/plane-roots.ss=) with =POST /v1/emmu/sessions/wave=
+     and =GET /v1/emmu/sessions/telemetry= maintaining mutex-protected per-tenant calibrated
+     integer EMA + CEGAR margin state with fail-closed =403/422/429= admission gates.
+
+** Requirements & Scenarios
+
+*** Requirement: 13-Lever Audit-Exact Closure, Deterministic Integer EMA & CEGAR Margin Control
+:PROPERTIES:
+:ID: kont-adr-0115-req-1
+:REQ_ID: REQ-EMMUGSS-1
+:SYSML_REQ: REQ-EMMUGSS-1
+:END:
+
+The 13-lever serving engine SHALL lock =eff_conv_tau_bps = 0=, =eff_graded_ceil_bps = 0=,
+=eff_graded_floor = 0=, =eff_dn_mass_bps = 10000=, and =use_q2_cold = 0= whenever
+=audit_exact != 0= (or close Graded-K and Block-Sparse DN when =use_compact_act = 0=), SHALL
+update per-tenant telemetry via deterministic fixed-point integer EMA
+=(3 * prev_c + obs_c + 2) / 4= within =[lo, hi]= with exact fixed points, and SHALL bound
+closed-loop CEGAR margin adaptation within =[min_margin, max_margin]= while locking
+=max_margin= under Audit-Exact.
+
+**** Scenario: Self-Calibrating 13-Lever Metal 3 Serving & Multi-Tenant 8x SMP Parity
+- WHEN =POST /v1/emmu/sessions/wave= executes across small (=|U| = 256=) and wide (=|U| = 4,096=)
+  subspaces on Apple M2 Pro Metal 3 + ARM64 =I8MM=, and across 8 concurrent True-SMP tenants.
+- THEN the online integer EMA self-calibrates =|U|=256 -> inline= (=841,673= 16L E2E tok/s) and
+  =|U|=4,096 -> async-overlap= (=884,474= 16L E2E tok/s, =1.96x= faster than fixed-inline),
+  Audit-Exact closes all 13 sparse levers (=303,514= 16L E2E tok/s, =pb=0, nan=0=), and 8x SMP
+  tenants maintain bit-exact integer EMA parity (=1W == 8W=) with =403/422/429= fail-closed guards.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuGradedSparseServingSafety.lean][EmmuGradedSparseServingSafety.lean]] (=12= theorems, =-DwarningAsError=true=, =0 sorry=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-graded-sparse-serving-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed in =3.6s= via native FunFlow OOM Guard).
+- SysML v2 Strict #35: [[file:../../dev/sysml/compiler/structural-context/emmu-graded-sparse-serving-protocols.sysml][emmu-graded-sparse-serving-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Serving Plane, Live Tests & Benchmark: [[file:../../runtime/emmu/graded-sparse-serving.ss][graded-sparse-serving.ss]], [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../t/integration/server/emmu-graded-sparse-serving-e2e-test.ss][emmu-graded-sparse-serving-e2e-test.ss]], [[file:../../benchmarks/emmu-graded-sparse-serving-bench.ss][emmu-graded-sparse-serving-bench.ss]].

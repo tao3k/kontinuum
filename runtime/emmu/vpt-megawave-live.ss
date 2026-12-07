@@ -64,7 +64,7 @@
 (def +vpt-megawave-cap-online-exfold+ 8)
 
 (def (vpt-megawave-caps) => :fixnum
-  (c-kont-vpt-megawave-caps))
+  (:- (c-kont-vpt-megawave-caps) :fixnum))
 
 (def (emmu-has-vpt-megawave-live?) => :boolean
   (= (bitwise-and (vpt-megawave-caps) 15) 15))

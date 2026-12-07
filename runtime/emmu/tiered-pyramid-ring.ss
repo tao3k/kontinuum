@@ -62,7 +62,7 @@
 (def +tpr-cap-audit-q4k-lock+    8)
 
 (def (tiered-pyramid-ring-caps) => :fixnum
-  (c-kont-tpr-caps))
+  (:- (c-kont-tpr-caps) :fixnum))
 
 (def (emmu-has-tiered-pyramid-ring?) => :boolean
   (= (bitwise-and (tiered-pyramid-ring-caps) 15) 15))
