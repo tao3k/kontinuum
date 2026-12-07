@@ -16,7 +16,7 @@
         (only-in :std/encoding/json json->string)
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
-        :tao3k/kontinuum/profiles/inference/gemma4)
+        :tao3k/kontinuum/profiles/inference/gemma-family)
 
 (export scalar-softcap-dual-format-test)
 

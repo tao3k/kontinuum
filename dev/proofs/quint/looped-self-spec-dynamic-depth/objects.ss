@@ -30,7 +30,7 @@
                    "csrc/core/looped_depth.c"
                    "csrc/core/speculative.c"
                    "csrc/core/spec_batch.c"
-                   "kernel/tile-pipeline/ptq1-alg-ast.ss"
+                   "kernel/tile-pipeline/unary-quant-alg-ast.ss"
                    "csrc/backends/metal/metal_frontier_fusion.m"
                    "csrc/formats/gguf.c"
                    "server/speculative-plane/self-spec.ss")

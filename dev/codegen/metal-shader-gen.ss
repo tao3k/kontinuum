@@ -169,7 +169,7 @@
 
 (def (%run-group! (out-dir : :string) (grp : :string))
   (cond
-   ((string=? grp "ptq1")  (%emit-specs! out-dir "shader-bundles-ptq1.ss" +ptq1-specs+))
+   ((string=? grp "ptq1")  (%emit-specs! out-dir "shader-bundles-unary-quant.ss" +ptq1-specs+))
    ((string=? grp "core")  (%emit-specs! out-dir "shader-bundles-core.ss" +core-specs+))
    ((string=? grp "attn")  (%emit-specs! out-dir "shader-bundles-attn.ss" +attn-specs+))
    ((string=? grp "quant") (%emit-specs! out-dir "shader-bundles-quant.ss" +quant-specs+))

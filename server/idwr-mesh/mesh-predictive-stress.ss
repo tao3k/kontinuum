@@ -7,7 +7,7 @@
 ;;; Stress Controller (`server/idwr-mesh/mesh-predictive-stress.ss`,
 ;;; `REQ-IDWR-77`, 218-Mutant Milestone, Pure Native EMMU Cache!).
 
-(export Unified8dPredictivePager.
+(export UnifiedMeshPredictivePager.
         open-unified-8d-predictive!
         predictive-prefetch-route!
         predictive-telemetry-alist
@@ -31,12 +31,12 @@
             ((string=? (substring hay i (+ i sn)) sub) #t)
             (else (lp (+ i 1)))))))
 
-(.def (Unified8dPredictivePager. self)
+(.def (UnifiedMeshPredictivePager. self)
   cache-engine: 'emmu-cache
   role:         'seven-dimensional-whitebox-predictive-pager-for-8d-gateway)
 
 (def (open-unified-8d-predictive!)
-  (.o (:: @ Unified8dPredictivePager.)
+  (.o (:: @ UnifiedMeshPredictivePager.)
       stats: (vector
               0 ;; 0: pred-calls
               0 ;; 1: pred-experts-total

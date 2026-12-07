@@ -13,7 +13,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
 

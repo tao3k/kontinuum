@@ -17,7 +17,7 @@
 
 (import (only-in :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring
                  c-kont-tpr-caps)
-        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
                  compute-subspace-bandwidth-savings)

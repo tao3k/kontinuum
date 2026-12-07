@@ -21,7 +21,7 @@
 ;;;     - Custom roles (`'critic`, `'repairer`, `'planner`, ...) plug directly into `EpistemicEngineMesh.`.
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
-        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
 
 (export EpistemicEngine.

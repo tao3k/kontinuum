@@ -14,7 +14,7 @@
         :std/misc/ports
         (only-in :clan/poo/object .call .cc .o)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
+        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify
         :tao3k/kontinuum/runtime/emmu/batched-tree-emmu

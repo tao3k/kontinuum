@@ -12,8 +12,8 @@
 ;;;      Backjumping + `~55 ms` EMMU Tier-3 Cartridge rewind on Apple M2 Pro `OpenJev-4B MXFP4`!
 
 (import :std/test
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/profiles/inference/gemma4
+        :tao3k/kontinuum/profiles/inference/qwen-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh

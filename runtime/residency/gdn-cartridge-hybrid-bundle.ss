@@ -23,7 +23,7 @@
 (import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge)
 
 (export gdn-wy-floats-per-head

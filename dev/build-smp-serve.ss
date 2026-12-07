@@ -95,7 +95,7 @@
     "csrc/ffi-vpt-megawave"
     "csrc/ffi-tiered-pyramid-ring"
     "csrc/ffi-convergence-zerospill-wave"
-    "csrc/ffi-unified-e2e-wave"
+    "csrc/ffi-unified-end-to-end-wave"
     "csrc/ffi-graded-sparse-serving"
     "csrc/ffi-ctx-governed-wave"
     "csrc/ffi-escape-residency-wave"

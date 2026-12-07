@@ -10,7 +10,7 @@
 ;;; and extended with optional `budget-bytes:` passthrough so per-wave scorers
 ;;; directly honor `ADR-0128` dynamic byte budgets.
 
-(import :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+(import :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank)

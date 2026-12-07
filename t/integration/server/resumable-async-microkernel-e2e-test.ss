@@ -8,13 +8,13 @@
 ;;; Q6_K Sparse LM-Head / CEGAR Bridge (`ADR-0125`, `REQ-SUSP-1..5`, Phase 78).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
+        :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
-        :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
+        :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall

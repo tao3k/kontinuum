@@ -8,7 +8,7 @@
 ;;;   (`unified-http-listener.ss` + live Metal 3 MoE Ring + ARM64 I8MM Q6_K Sparse LM-Head).
 
 (import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving

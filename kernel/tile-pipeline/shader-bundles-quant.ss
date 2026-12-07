@@ -12,7 +12,7 @@
         "./dequant-traits-ast.ss"
         "./quant-ext-ast.ss"
         "./fused-ext-ast.ss"
-        "./fused-p3-ast.ss")
+        "./fused-decode-stage-ast.ss")
 
 (export emit-dequant-traits-bundle
         emit-quant-ext-bundle

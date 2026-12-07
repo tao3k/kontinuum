@@ -3,17 +3,17 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; 3-Axis Orthogonal Profile Namespace for Kontinuum (Yuanxu Design 165):
-;;;   1. exec.*      — Execution backend tier (phase0-sim / tier1-cuda-graph / tier2-persistent-megakernel)
+;;;   1. exec.*      — Execution backend tier (baseline-sim / graph-capture / persistent-megakernel)
 ;;;   2. tiering.*   — KV & recurrent-state memory hierarchy policy (hbm-only / eta-predictive / disaggregated-rdma)
 ;;;   3. assurance.* — Monotonic verification & determinism floor (contract-verified / batch-invariant / formal-bounded)
 (import :clan/poo/object
         (only-in :tao3k/yuanxu/module-system/convergence/types
                  make-slot-spec make-global-profile by-tag)
         "configs.ss"
-        "qwen4-moe.ss"
-        "deepseek-v3.ss"
-        "llama4-moe.ss"
-        "gemma4.ss"
+        "qwen-moe.ss"
+        "deepseek-mla.ss"
+        "llama-moe.ss"
+        "gemma-family.ss"
         "headroom-overclock.ss"
         "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
@@ -145,8 +145,8 @@
     (make-slot-spec 'backend-tier
       stage: 'assembly
       combiner: 'exclusive
-      default: 'phase0-sim
-      allowed: '(phase0-sim tier1-cuda-graph tier2-persistent-megakernel))
+      default: 'baseline-sim
+      allowed: '(baseline-sim graph-capture persistent-megakernel))
     (make-slot-spec 'kv-tiering-mode
       stage: 'runtime
       combiner: 'exclusive
@@ -169,7 +169,7 @@
       meet: monotonic-require-meet)))
 
 (def KontinuumDefaultSlots
-  (.o backend-tier: 'phase0-sim
+  (.o backend-tier: 'baseline-sim
       kv-tiering-mode: 'eta-predictive
       require-poo-contract?: #t
       require-batch-invariance?: #f
@@ -181,18 +181,18 @@
 
 (def KontinuumExecProfiles
   (.o
-    phase0-sim:
-    (make-global-profile 'exec.phase0-sim
+    baseline-sim:
+    (make-global-profile 'exec.baseline-sim
       (list (by-tag 'kontinuum))
-      (.o backend-tier: 'phase0-sim))
-    tier1-cuda-graph:
-    (make-global-profile 'exec.tier1-cuda-graph
+      (.o backend-tier: 'baseline-sim))
+    graph-capture:
+    (make-global-profile 'exec.graph-capture
       (list (by-tag 'kontinuum))
-      (.o backend-tier: 'tier1-cuda-graph))
-    tier2-persistent-megakernel:
-    (make-global-profile 'exec.tier2-persistent-megakernel
+      (.o backend-tier: 'graph-capture))
+    persistent-megakernel:
+    (make-global-profile 'exec.persistent-megakernel
       (list (by-tag 'kontinuum.layer.kernel))
-      (.o backend-tier: 'tier2-persistent-megakernel))))
+      (.o backend-tier: 'persistent-megakernel))))
 
 (def KontinuumTieringProfiles
   (.o
@@ -227,9 +227,9 @@
 (def KontinuumProfileRegistry
   (object<-alist
     (list
-      (cons 'exec.phase0-sim (.get KontinuumExecProfiles phase0-sim))
-      (cons 'exec.tier1-cuda-graph (.get KontinuumExecProfiles tier1-cuda-graph))
-      (cons 'exec.tier2-persistent-megakernel (.get KontinuumExecProfiles tier2-persistent-megakernel))
+      (cons 'exec.baseline-sim (.get KontinuumExecProfiles baseline-sim))
+      (cons 'exec.graph-capture (.get KontinuumExecProfiles graph-capture))
+      (cons 'exec.persistent-megakernel (.get KontinuumExecProfiles persistent-megakernel))
       (cons 'tiering.hbm-only (.get KontinuumTieringProfiles hbm-only))
       (cons 'tiering.eta-predictive (.get KontinuumTieringProfiles eta-predictive))
       (cons 'tiering.disaggregated-rdma (.get KontinuumTieringProfiles disaggregated-rdma))

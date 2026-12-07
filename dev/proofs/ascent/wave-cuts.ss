@@ -1,5 +1,5 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-;;; Research fixture using the same public ASCENT API as c4-graph-kv.
+;;; Research fixture using the same public ASCENT API as stratum-graph-kv.
 (import :std/iter :gerbil-ascent/program/api)
 
 ;; A quote covers [i,j), a release time, duration, exclusive deadline and

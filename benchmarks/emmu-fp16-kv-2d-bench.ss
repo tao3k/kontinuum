@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/fp16-kv-executor)
+        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor)
 
 (export main)
 

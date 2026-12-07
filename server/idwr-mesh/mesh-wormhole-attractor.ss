@@ -17,7 +17,7 @@
 ;;;       Surgically dispatches 6D CEGAR micro-slice across cold tail layers
 ;;;       ONLY on OOD token slots, preserving all clean slots bit-exact (`0 ppm`)!
 
-(export Unified8dWormholeAttractor.
+(export UnifiedMeshWormholeAttractor.
         open-unified-8d-wormhole!
         wormhole-bifurcate-route!
         wormhole-telemetry-alist
@@ -69,12 +69,12 @@
         (lp-l (+ L 1))))
     out))
 
-(.def (Unified8dWormholeAttractor. self)
+(.def (UnifiedMeshWormholeAttractor. self)
   cache-engine: 'emmu-cache
   role:         'six-dimensional-wormhole-fixed-point-attractor-vs-epistemic-tail-bifurcation)
 
 (def (open-unified-8d-wormhole!)
-  (.o (:: @ Unified8dWormholeAttractor.)
+  (.o (:: @ UnifiedMeshWormholeAttractor.)
       stats: (vector
               0 ;; 0: loop-routes
               0 ;; 1: loop-iters-total

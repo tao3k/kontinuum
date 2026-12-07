@@ -27,8 +27,8 @@
         :tao3k/kontinuum/compiler/abi/gpu-dsl
         "./msl-staging-core.ss"
         "./cross-backend-ast.ss"
-        "./ptq1-amx-ast.ss"
-        "./ptq1-fast-ast.ss"
+        "./unary-quant-amx-ast.ss"
+        "./unary-quant-fast-ast.ss"
         "./kernels.ss")
 
 (export cst-append

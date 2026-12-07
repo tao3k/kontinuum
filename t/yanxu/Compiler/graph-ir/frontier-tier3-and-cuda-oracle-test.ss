@@ -16,7 +16,7 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
-        :tao3k/kontinuum/models/oracles/frontier-tier3-and-cuda-oracles
+        :tao3k/kontinuum/models/oracles/frontier-tiered-and-cuda-oracles
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export frontier-tier3-and-cuda-oracle-test)

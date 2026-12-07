@@ -18,7 +18,7 @@
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
 
-(import :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+(import :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy)

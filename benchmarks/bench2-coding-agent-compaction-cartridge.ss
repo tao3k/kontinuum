@@ -61,7 +61,7 @@
 (def (%build-repo-spine-nodes)
   (let ((chunk-sys  (%repeat-str "RULE: Preserve 0-ULP custody & fail-closed boundaries. " 8))
         (chunk-arch (%repeat-str "ARCH: C4 Stratified Spine + COW Arena + Byte-DFA. " 8))
-        (chunk-mod1 (%repeat-str "MOD1: compiler/c4-graph-kv/core.ss linearize+rebase. " 8))
+        (chunk-mod1 (%repeat-str "MOD1: compiler/stratum-graph-kv/core.ss linearize+rebase. " 8))
         (chunk-mod2 (%repeat-str "MOD2: server/kv-tiering-plane/graph-kv-serve.ss compaction+telemetry. " 8))
         (chunk-mod3 (%repeat-str "MOD3: server/kv-tiering-plane/kv-disk-store.ss sha256-cartridge. " 8))
         (chunk-mod4 (%repeat-str "MOD4: csrc/core/hybrid_ssm.c gdn-cow-snapshot. " 8)))

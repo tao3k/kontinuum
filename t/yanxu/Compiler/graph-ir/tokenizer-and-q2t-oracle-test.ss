@@ -21,7 +21,7 @@
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/models/oracles/tokenizer-and-q2t-oracles
+        :tao3k/kontinuum/models/oracles/tokenizer-and-ternary-oracles
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export tokenizer-and-q2t-oracle-test)

@@ -13,9 +13,9 @@
         "./msl-staging-core.ss"
         "./cross-backend-ast.ss"
         "./ssm-ast.ss"
-        "./qwen35-ops-ast.ss"
-        "./ptq1-amx-ast.ss"
-        "./ptq1-s18-roofline-ast.ss"
+        "./qwen-hybrid-ops-ast.ss"
+        "./unary-quant-amx-ast.ss"
+        "./unary-quant-roofline-ast.ss"
         "./kernels.ss"
         "./kernel-pipeline.ss")
 

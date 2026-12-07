@@ -26,11 +26,11 @@
 ;;;   - F10: Consumes `plan-8d-endogenous-microkernel` & `probe-all-upstream-emmu-caps`.
 ;;;   - Normalized canonical 3-value IoC HTTP router `dispatch-async-microkernel-route`.
 
-(import :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+(import :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
-        :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
+        :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers

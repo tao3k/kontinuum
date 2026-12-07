@@ -11,13 +11,13 @@
 ;;; circular imports and zero ASCII digits in module filenames. Re-exported
 ;;; transparently by `async-microkernel-wave.ss`.
 
-(import (only-in :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+(import (only-in :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
                  c-kont-e2e-head-open
                  c-kont-e2e-head-close
                  c-kont-e2e-proj-sparse
                  c-kont-e2e-merge-cegar)
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
+        :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront

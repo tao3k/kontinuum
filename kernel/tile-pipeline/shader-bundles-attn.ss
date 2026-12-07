@@ -11,8 +11,8 @@
         "./attn-core-ast.ss"
         "./flash-gqa-ast.ss"
         "./lineage-gqa-ast.ss"
-        "./flash-gqa-d256-ast.ss"
-        "./lineage-gqa-d256-ast.ss")
+        "./flash-gqa-wide-ast.ss"
+        "./lineage-gqa-wide-ast.ss")
 
 (export emit-attn-bundle
         emit-flash-gqa-bundle

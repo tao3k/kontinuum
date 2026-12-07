@@ -63,7 +63,7 @@
           tao3k/kontinuum/compiler/contract-decoder/interface
           tao3k/kontinuum/compiler/ascent-scheduler/interface
           tao3k/kontinuum/compiler/graph-ir/interface
-          tao3k/kontinuum/compiler/c4-graph-kv/interface
+          tao3k/kontinuum/compiler/stratum-graph-kv/interface
           tao3k/kontinuum/compiler/extension-registry/interface
           tao3k/kontinuum/compiler/live-evolution/interface
           tao3k/kontinuum/kernel/tile-schedule/interface
@@ -76,7 +76,7 @@
           tao3k/kontinuum/models/llama/interface
           tao3k/kontinuum/models/mla-moe/interface
           tao3k/kontinuum/models/hybrid-ssm/interface
-          tao3k/kontinuum/scenarios/mvp-phase0/interface
+          tao3k/kontinuum/scenarios/bootstrap-baseline/interface
           tao3k/kontinuum/scenarios/concurrency-verification/interface
           tao3k/kontinuum/dev/paper/interface
           tao3k/kontinuum/server/delimited-control/interface

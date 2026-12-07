@@ -12,7 +12,7 @@
 ;;; contract `csrc/include/kont_emmu_ctx_governed_wave_bridge.h`.
 
 (import :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave)
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
 (export +cgw-cap-active-shared+
         +cgw-cap-spine-pure+

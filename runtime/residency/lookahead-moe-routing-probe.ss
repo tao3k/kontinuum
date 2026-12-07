@@ -25,10 +25,10 @@
                  flonum->f32-bits)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)
-        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-hex64
                  gdn-fnv64-f32vector)
-        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
+        :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         (only-in :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
                  cluster-capacity-directory?
                  cluster-capacity-fresh-peers)

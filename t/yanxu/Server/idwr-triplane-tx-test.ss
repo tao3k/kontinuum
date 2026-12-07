@@ -13,7 +13,7 @@
 ;;;      Zero-Syscall PackStore Rewind + Exact Multi-File Workspace Rollback/Commit.
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router

@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu/wave-executor
         :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
+        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor
         :tao3k/kontinuum/reasoning/ascent-think/objects
         :tao3k/kontinuum/server/scheduler-plane/mode-selector)
 

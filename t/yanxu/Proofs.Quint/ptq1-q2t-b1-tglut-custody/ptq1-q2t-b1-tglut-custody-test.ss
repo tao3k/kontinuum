@@ -25,5 +25,5 @@
       (check (.get ff identity) => 'ptq1-q2t-b1-tglut-custody)
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check (length ((.get ff node-specs))) => 4)
-      (check ((.get ff matches-paths?) '("kernel/tile-pipeline/ptq1-b1-fast-ast.ss")) => #t)
+      (check ((.get ff matches-paths?) '("kernel/tile-pipeline/unary-quant-single-batch-fast-ast.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

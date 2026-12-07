@@ -9,7 +9,7 @@
         (only-in :clan/poo/testing/property/test require-passed)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag PureCAS.)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/compiler/c4-graph-kv/core)
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core)
 (export composable-continuation-program-and-plan-ir-test)
 
 (def (%mk-node id stratum epoch hash suffix? parents)
@@ -39,7 +39,7 @@
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check (length ((.get ff node-specs))) => 6)
       (check ((.get ff matches-paths?) '("docs/architecture/runtime/composable-continuation-program-and-plan-ir.org")) => #t)
-      (check ((.get ff matches-paths?) '("compiler/c4-graph-kv/core.ss")) => #t)
+      (check ((.get ff matches-paths?) '("compiler/stratum-graph-kv/core.ss")) => #t)
       (check ((.get ff matches-paths?) '("compiler/program-ir/core.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/program_budget.c")) => #t)
       (check ((.get ff matches-paths?) '("server/kv-tiering-plane/graph-kv-serve.ss")) => #t)

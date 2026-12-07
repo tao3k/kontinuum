@@ -5,14 +5,14 @@
 ;;; Feature Namespace: Unified 8D Endogenous Self-Gated Epistemic Runtime Controller
 ;;; (`server/idwr-mesh/mesh-runtime.ss`, `REQ-IDWR-71`, 200-Mutant Milestone!).
 
-(export Unified8dRuntimeController.
+(export UnifiedMeshRuntimeController.
         endogenous-self-gate!
         mesh-runtime-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu)
 
-(.def (Unified8dRuntimeController. self)
+(.def (UnifiedMeshRuntimeController. self)
   engine-id: 'mesh-runtime
   role:      'endogenous-self-gated-8d-epistemic-runtime-controller)
 

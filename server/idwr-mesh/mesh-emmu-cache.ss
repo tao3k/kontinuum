@@ -17,7 +17,7 @@
 ;;;     - Online Session-Context `V_24` Spectral Basis rebuilt directly from
 ;;;       EMMU Cache spectral heads (`0` disk GGUF reads!).
 
-(export Unified8dEmmuCache.
+(export UnifiedMeshEmmuCache.
         open-mesh-emmu-cache!
         close-mesh-emmu-cache!
         emmu-cache-publish-turn!
@@ -124,7 +124,7 @@
         (lp (+ i 1))))
     out))
 
-(.def (Unified8dEmmuCache. self)
+(.def (UnifiedMeshEmmuCache. self)
   cache-engine: 'emmu-cache
   role:         'dual-plane-arena-plus-tier3-packstore-native-emmu-cache)
 
@@ -145,7 +145,7 @@
          (ps0   (make-u64vector 10 0))
          (_     (c-kont-emmu-pack-stats pack ps0))
          (gen0  (max 1 (u64vector-ref ps0 0))))
-    (.o (:: @ Unified8dEmmuCache.)
+    (.o (:: @ UnifiedMeshEmmuCache.)
         pack-path:      p-pack-path
         arena-cap:      p-cap
         arena-box:      (box arena)

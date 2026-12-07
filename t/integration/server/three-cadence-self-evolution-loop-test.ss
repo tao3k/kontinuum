@@ -31,7 +31,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/overclock-telemetry)
 

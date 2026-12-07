@@ -7,7 +7,7 @@
 ;;;   x Live Native Mach UMA Pressure Sensor x ARM64 I8MM Sparse LM-Head.
 
 (import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave)
 

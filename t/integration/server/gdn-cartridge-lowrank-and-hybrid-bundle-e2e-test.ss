@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-        (prefix-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec q8c-)
+        (prefix-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec q8c-)
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-hybrid-bundle)
 

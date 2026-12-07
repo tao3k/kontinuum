@@ -24,8 +24,8 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/profiles/inference/headroom-overclock
-        :tao3k/kontinuum/profiles/inference/gemma4
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family
+        :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)
 
 (export c4-lazy-expert-overclock-test)

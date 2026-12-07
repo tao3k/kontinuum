@@ -11,7 +11,7 @@
 ;;;     + Async CPU||GPU Wave Overlap + Surgical CEGAR Margin Gate.
 
 (import :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end2end-wave)
+        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave)
 
 (export main)
 

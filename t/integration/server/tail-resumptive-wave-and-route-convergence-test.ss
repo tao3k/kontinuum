@@ -10,7 +10,7 @@
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
+        :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy

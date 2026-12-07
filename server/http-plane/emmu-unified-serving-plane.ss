@@ -17,7 +17,7 @@
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
 (import :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end2end-wave
+        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave

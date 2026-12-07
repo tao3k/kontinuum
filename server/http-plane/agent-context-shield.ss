@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Serving Adapter for Coding Agent C4 Compaction Shield & AOT Tier-3
 ;;; KV-Cartridges (`server/http-plane/agent-context-shield.ss`).
-;;;   Bridges `:tao3k/kontinuum/compiler/c4-graph-kv/agent-shield` into
+;;;   Bridges `:tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield` into
 ;;;   `kontinuum-serve`'s sealed `/v1/chat/completions` pipeline:
 ;;;     - Canonicalizes OpenAI `tools` order prior to Byte-DFA compilation
 ;;;     - Compiles standard `messages` + `tools` into 4-stratum C4 prompts
@@ -14,7 +14,7 @@
 ;;;   Typed AOT hot-path module, strictly zero `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/compiler/c4-graph-kv/agent-shield
+        :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope)
 

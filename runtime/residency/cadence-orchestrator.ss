@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry

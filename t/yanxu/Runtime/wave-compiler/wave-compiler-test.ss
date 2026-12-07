@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yuanxu Owner Qualification Test for independent `Runtime.wave-compiler` DI Module (ADR-0097):
-;;; Verifies `(wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)`.
+;;; Verifies `(wave-compiler +int-matmul +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)`.
 
 (import :std/test
         :clan/poo/object
@@ -22,4 +22,4 @@
             (let ((fobj (.ref wc feat)))
               (check (object? fobj) => #t)
               (check (.ref fobj 'feature) => feat)))
-          '(i8mm heterogeneous-glu mixed-quant vocab-head gdn-chunk))))))
+          '(int-matmul heterogeneous-glu mixed-quant vocab-head gdn-chunk))))))

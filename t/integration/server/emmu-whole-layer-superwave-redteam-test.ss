@@ -10,7 +10,7 @@
         :tao3k/kontinuum/init
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/superwave-unify
-        :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
+        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu/metal-async-ffn
         :tao3k/kontinuum/runtime/residency-guard/objects

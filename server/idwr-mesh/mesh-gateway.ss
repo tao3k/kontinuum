@@ -15,7 +15,7 @@
 ;;;         real GGUF BPE encode/decode + online `V_r` Endogenous Self-Gate +
 ;;;         4D Early-Exit + 6D CEGAR Surgical Tail + ARM64 NEON 16 MiB LM-Head!)
 
-(export Unified8dServingGateway.
+(export UnifiedMeshServingGateway.
         open-mesh-gateway!
         close-mesh-gateway!
         start-mesh-gateway-http!
@@ -119,7 +119,7 @@
   (let ((t (unbox (.@ s tok-box))))
     (when t (c-kont-idwr-tok-destroy t) (set-box! (.@ s tok-box) #f))))
 
-(.def (Unified8dServingGateway. self)
+(.def (UnifiedMeshServingGateway. self)
   engine-id: 'unified-8d-serving-gateway
   role:      'dual-model-42g-endogenous-8d-openai-sse-gateway)
 
@@ -154,7 +154,7 @@
                (gslot (%open-model-slot "gemma-4-26b-a4b" "Gemma-4-26B-A4B"
                                         gemma-gguf gemma-kidx 13.43 30 16 p-wave p-k-max))
                (m0    (memory-audit-4metric (.@ gslot spine-wf))))
-          (.o (:: @ Unified8dServingGateway.)
+          (.o (:: @ UnifiedMeshServingGateway.)
               port:            p-port
               wave:            p-wave
               k-max:           p-k-max

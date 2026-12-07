@@ -4,14 +4,14 @@
 ;;;
 ;;; ADR-0102 Red-Team / Blue-Team & True-SMP Invariance Qualification Suite:
 ;;;   EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D (`512x` DRAM cut)
-;;;   & explicit `Runtime.emmu +int8-i8mm-kv` DI module.
+;;;   & explicit `Runtime.emmu +int-matmul-kv` DI module.
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor)
+        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor)
 
 (export emmu-int8-i8mm-kv-redteam-test)
 

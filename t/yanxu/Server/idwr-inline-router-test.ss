@@ -16,9 +16,9 @@
 (import :std/test
         (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
-        :tao3k/kontinuum/profiles/inference/openjev-4b
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/profiles/inference/gemma4
+        :tao3k/kontinuum/profiles/inference/openjev-compact
+        :tao3k/kontinuum/profiles/inference/qwen-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh

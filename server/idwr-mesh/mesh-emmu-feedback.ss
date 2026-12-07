@@ -20,7 +20,7 @@
 ;;;        bit-exact NEON vs Scalar pruning parity with strict tenant & DRed
 ;;;        isolation and unconditional sink + local window retention.
 
-(export Unified8dEmmuFeedback.
+(export UnifiedMeshEmmuFeedback.
         open-mesh-emmu-feedback!
         close-mesh-emmu-feedback!
         emmu-feedback-absorb!
@@ -146,14 +146,14 @@
         (lp (+ j 1))))
     v))
 
-(.def (Unified8dEmmuFeedback. self)
+(.def (UnifiedMeshEmmuFeedback. self)
   cache-engine: 'emmu-cache
   role:         'closed-loop-cegar-absorption-dred-rollback-super32-neon)
 
 (def (open-mesh-emmu-feedback!)
   (let ((slab (c-kont-emmu-super32-create EFB-S32-CAP-BLOCKS EFB-S32-HEAD-DIM)))
     (unless slab (error "EMMU Feedback: Super32 slab create failed"))
-    (.o (:: @ Unified8dEmmuFeedback.)
+    (.o (:: @ UnifiedMeshEmmuFeedback.)
         s32-box: (box slab)
         stats:   (vector
                   0 ;; 0: absorbs

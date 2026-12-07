@@ -266,7 +266,7 @@
           (check (%substr? prom "kontinuum_self_evolution_regime_drift_ttl_expirations_total 1") => #t))))
 
     (test-case "4. Phase 54: pressure-adaptive open strata Q4/IQ4_XS -> Q2 demotion & pinned invariance"
-      (let* ((mesh (compose-strata-mesh (list NativeZeroCopyStratum. Iq4xsZeroCopyStratum. CompactQ2Stratum.)))
+      (let* ((mesh (compose-strata-mesh (list NativeZeroCopyStratum. ImportanceQuantZeroCopyStratum. CompactLowbitStratum.)))
              (bps0 (compute-pressure-adaptive-stratum-bps 2000 0 80))
              (bps-tight (compute-pressure-adaptive-stratum-bps 2000 0 25))
              (bps1 (compute-pressure-adaptive-stratum-bps 2000 1 80))
@@ -279,7 +279,7 @@
         ;; Warm expert with 3000 bps hit rate across a 3-stratum open mesh (`Q4_0 -> IQ4_XS -> Q2`):
         ;;   - Normal pressure & healthy headroom (80%) -> Native Q4_0 zero-copy (`0`)
         ;;   - WARN pressure (`1`, hr=80: Q4 thresh=4000, IQ4_XS thresh=3000) -> steps down to IQ4_XS (`2`, 4.25 bpw)!
-        ;;   - WARN + tight headroom (`1`, hr=25: IQ4_XS thresh=4500) -> steps down to on-chip `CompactQ2Stratum.` (`1`, 1.80x smaller!)
+        ;;   - WARN + tight headroom (`1`, hr=25: IQ4_XS thresh=4500) -> steps down to on-chip `CompactLowbitStratum.` (`1`, 1.80x smaller!)
         ;;   - Pinned hot expert (`#t`) -> ALWAYS stays in Native Q4 (`0`) even under CRIT pressure (`2`)!
         (check (mesh-classify-expert-under-pressure mesh 3000 #f 0 80) => +stratum-native-zero-copy+)
         (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 80) => +stratum-native-iq4-xs+)
@@ -346,7 +346,7 @@
              (exp1-sid-b (box +stratum-native-zero-copy+))
              (staged-log '())
              (bank-cnt-b (box 0))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn:
                                      (lambda (_h cmd layer exp _pte _ep)
                                        (set! staged-log
@@ -428,7 +428,7 @@
              (hit-bps-b  (box 2200))
              (exp1-sid-b (box +stratum-native-zero-copy+))
              (bank-cnt-b (box 0))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
                                    vpt-publish-bank-fn:
                                      (lambda (_h _cmd _ep)
@@ -621,7 +621,7 @@
              (vm         #f)
              (pressure-b (box 0))
              (exp1-sid-b (box +stratum-native-zero-copy+))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactQ2Stratum.)))
+             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
                                    vpt-publish-bank-fn: (lambda (_h _cmd _ep) 1))
                                ActuatorPortProto.))

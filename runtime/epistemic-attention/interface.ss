@@ -16,7 +16,7 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.epistemic-attention
-          kontinuum.cap.super32-attention
+          kontinuum.cap.super-warp-attention
           kontinuum.cap.chunked-wy-gdn)
   core:
   (.o admissions: (.o)
@@ -34,8 +34,8 @@
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
           prototypes: (.o base-layer: impl.SequenceMixingLayer.
-                          super32-attn: impl.Super32SparseAttention.
-                          anchor-first-super32: impl.AnchorFirstSuper32Attention.
+                          super32-attn: impl.SuperWarpSparseAttention.
+                          anchor-first-super32: impl.AnchorFirstSuperWarpAttention.
                           head-role-split: impl.HeadRoleSplitPolicy.
                           epistemic-epilogue: impl.EpistemicEpilogueChannel.
                           intensional-predicate: impl.IntensionalPredicateAttention.

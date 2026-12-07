@@ -13,15 +13,15 @@
         :tao3k/kontinuum/runtime/residency/policy-spec-tree-bridge
         :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
         :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-hybrid-bundle
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
+        :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
-        :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
+        :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy)
 (export)

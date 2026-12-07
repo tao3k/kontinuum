@@ -21,8 +21,8 @@
 
 (import :std/test
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/profiles/inference/gemma4
+        :tao3k/kontinuum/profiles/inference/qwen-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router

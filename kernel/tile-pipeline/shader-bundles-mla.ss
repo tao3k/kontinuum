@@ -12,7 +12,7 @@
         "./moe-router-ast.ss"
         "./mla-amx-ast.ss"
         "./moe-fused-ast.ss"
-        (rename-in "./qwen4-moe-ast.ss" (emit-qwen4-moe-bundle %emit-qwen4-moe-bundle)))
+        (rename-in "./qwen-moe-ast.ss" (emit-qwen4-moe-bundle %emit-qwen4-moe-bundle)))
 
 (export emit-mla-moe-bundle
         emit-moe-router-bundle

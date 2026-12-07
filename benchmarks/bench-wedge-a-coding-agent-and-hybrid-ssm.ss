@@ -213,7 +213,7 @@
            (string-append
              "PINNED_REPOSITORY_INDEX:\n"
              (%repeat-str
-               "- compiler/c4-graph-kv/agent-shield.ss | server/speculative-plane/spec-pipeline.ss | server/scheduler-plane/prefill-coalescer.ss | server/kv-tiering-plane/kv-disk-store.ss | csrc/core/arena.c | csrc/core/dfa.c | csrc/core/hybrid_ssm.c : verified module interface and invariant contract.\n"
+               "- compiler/stratum-graph-kv/agent-shield.ss | server/speculative-plane/spec-pipeline.ss | server/scheduler-plane/prefill-coalescer.ss | server/kv-tiering-plane/kv-disk-store.ss | csrc/core/arena.c | csrc/core/dfa.c | csrc/core/hybrid_ssm.c : verified module interface and invariant contract.\n"
                32)))
          (tools-base
            (list (%mk-tool "read_file" "Read repository file lines")

@@ -6,12 +6,12 @@
 ;;;   Thin HTTP/JSON + ProducerDigest + bi-temporal fact-retraction session adapter
 ;;;   delegating ALL C4 linearization, canonical S-expr hashing, wire projection,
 ;;;   transitive invalidation, Tier-2 PIC gating, and lossless epoch-rebase directly
-;;;   to the single-source Yuanxu module `:tao3k/kontinuum/compiler/c4-graph-kv/core`.
+;;;   to the single-source Yuanxu module `:tao3k/kontinuum/compiler/stratum-graph-kv/core`.
 ;;;   Strictly ZERO `Any` types.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/compiler/c4-graph-kv/core
-        :tao3k/kontinuum/compiler/c4-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope)
 

@@ -7,7 +7,7 @@
 ;;; Upgrade (`server/idwr-mesh/mesh-emmu-escape.ss`, `REQ-IDWR-75`,
 ;;; 212-Mutant Milestone, Pure Native EMMU Cache `emmu_cache_native_only == 1`!).
 
-(export Unified8dEmmuEscape.
+(export UnifiedMeshEmmuEscape.
         open-mesh-emmu-escape!
         close-mesh-emmu-escape!
         emmu-escape-execute-session!
@@ -122,12 +122,12 @@
         (ctrl-us            . ,(inexact->exact (round (f64vector-ref of3 2)))))
       `((ok . #f) (error . "escape_execute_failed")))))
 
-(.def (Unified8dEmmuEscape. self)
+(.def (UnifiedMeshEmmuEscape. self)
   cache-engine: 'emmu-cache
   role:         'escape-velocity-firewall-circuit-breaker-and-5d-bitplane-upgrade)
 
 (def (open-mesh-emmu-escape! p-gemma-gguf)
-  (.o (:: @ Unified8dEmmuEscape.)
+  (.o (:: @ UnifiedMeshEmmuEscape.)
       gemma-gguf: p-gemma-gguf
       bp-box:     (box #f)
       stats:      (vector

@@ -20,7 +20,7 @@
     mode: explicit
     mount: Runtime
     export: RuntimeSource
-    :profiles (exec.phase0-sim tiering.eta-predictive assurance.contract-verified)
+    :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
     (continuation)
     (concurrency)
@@ -34,15 +34,15 @@
     (evolution)
     (substrate-bridge)
     (wave-pipeline)
-    (emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv +mixed-kv-tier +async-overlap +merkle-hybrid +spec-tree-verify +metal-async-ffn +batched-tree-emmu +superwave-unify +vpt-megawave-live +tiered-pyramid-ring +convergence-zerospill-wave +unified-end2end-wave +adaptive-serving-wave +graded-sparse-serving +ctx-governed-wave +escape-residency-wave +resumable-silicon-bank +streaming-silicon-fabric +durable-streaming-checkpoint +graceful-drain-checkpoint)
-    (wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
+    (emmu +super-warp +strat-gdn +pipeline +half-precision-kv +int-matmul-kv +mixed-kv-tier +async-overlap +merkle-hybrid +spec-tree-verify +metal-async-ffn +batched-tree-emmu +superwave-unify +vpt-megawave-live +tiered-pyramid-ring +convergence-zerospill-wave +unified-end-to-end-wave +adaptive-serving-wave +graded-sparse-serving +ctx-governed-wave +escape-residency-wave +resumable-silicon-bank +streaming-silicon-fabric +durable-streaming-checkpoint +graceful-drain-checkpoint)
+    (wave-compiler +int-matmul +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"
     mode: auto
     mount: Compiler
     export: CompilerSource
-    :profiles (exec.phase0-sim assurance.contract-verified)
+    :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
   ;; ── Neuro-Symbolic Reasoning & Ascent In-Flight Deduction Plane (ADR-0073) ──
@@ -50,7 +50,7 @@
     mode: auto
     mount: Reasoning
     export: ReasoningSource
-    :profiles (exec.phase0-sim assurance.contract-verified)
+    :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
@@ -58,7 +58,7 @@
     mode: auto
     mount: Kernel
     export: KernelSource
-    :profiles (exec.tier2-persistent-megakernel assurance.batch-invariant)
+    :profiles (exec.persistent-megakernel assurance.batch-invariant)
     :test-dir "./t"
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
@@ -66,7 +66,7 @@
     mode: auto
     mount: Models
     export: ModelsSource
-    :profiles (exec.phase0-sim assurance.contract-verified)
+    :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
   ;; ── Executable RFC Phase-0 Verification Scenarios ──

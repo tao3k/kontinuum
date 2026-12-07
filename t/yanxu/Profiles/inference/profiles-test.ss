@@ -16,7 +16,7 @@
     (test-case "3-axis orthogonal profiles and Band-5 monotonic governance floor"
       (let ((mod (.get Profiles inference)))
         (check (.@ (.get mod governance-floor) require-poo-contract?) => #t)
-        (check (.@ (.get mod default-slots) backend-tier) => 'phase0-sim)
+        (check (.@ (.get mod default-slots) backend-tier) => 'baseline-sim)
         (check (.@ (.get mod default-slots) kv-tiering-mode) => 'eta-predictive)
         (check (pair? (.get mod slot-specs)) => #t)))
 

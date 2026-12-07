@@ -6,7 +6,7 @@
 ;;; `runtime/epistemic-attention/objects.ss`, `REQ-EMMU-46`, `REQ-EMMU-48`, `REQ-EMMU-53`):
 ;;;   - Strictly separated from `runtime/oopp-prefill/` (OOPP chunking/scheduling).
 ;;;   - Owns open-world `N >= 1` composable sequence-mixing mechanism policies:
-;;;       * `Super32SparseAttention.` & `AnchorFirstSuper32Attention.` (`ATTN-1`, `ATTN-4`):
+;;;       * `SuperWarpSparseAttention.` & `AnchorFirstSuperWarpAttention.` (`ATTN-1`, `ATTN-4`):
 ;;;         Anchor-First online softmax (`sink + local` first), outward-rounded FP16
 ;;;         `[K_min, K_max]`, Weaver tenant + 2-bit Seqlock fail-closed BEFORE pinning,
 ;;;         Decode vs Br=32 AMX FlashAttention-2, and zero-HBM register epistemic-mass epilogue.
@@ -31,8 +31,8 @@
         EpistemicAttnDispatchSpecType
         SequenceMixingLayerContract
         SequenceMixingLayer.
-        Super32SparseAttention.
-        AnchorFirstSuper32Attention.
+        SuperWarpSparseAttention.
+        AnchorFirstSuperWarpAttention.
         HeadRoleSplitPolicy.
         EpistemicEpilogueChannel.
         IntensionalPredicateAttention.
@@ -124,7 +124,7 @@
   zero-host-sync?: #t
   .plan-ok?: (lambda args #f))
 
-(.def (Super32SparseAttention. @ SequenceMixingLayer.)
+(.def (SuperWarpSparseAttention. @ SequenceMixingLayer.)
   kind: 'super32-sparse-attn
   block-tokens: 32
   sink-blocks: 2
@@ -144,7 +144,7 @@
   .admit-block?:
     (lambda (block-domain wave-domain seq-ver blk-idx n-blocks interval-ub threshold)
       ;; Fail-closed: Weaver tenant + 2-bit Seqlock BEFORE sink/local pinning!
-      (and (.call Super32SparseAttention. .eligible? block-domain wave-domain seq-ver)
+      (and (.call SuperWarpSparseAttention. .eligible? block-domain wave-domain seq-ver)
            (> n-blocks 0) (< blk-idx n-blocks) (<= n-blocks max-blocks)
            (or (< blk-idx sink-blocks)
                (>= (+ blk-idx local-blocks) n-blocks)
@@ -219,14 +219,14 @@
                                   (head-dim : :fixnum)
                                   (wave-domain : :fixnum))
   => epistemic-attn-dispatch-spec
-  (unless (.call Super32SparseAttention. .plan-ok?
+  (unless (.call SuperWarpSparseAttention. .plan-ok?
                  batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
-    (error "Invalid Super32SparseAttention plan bounds"))
+    (error "Invalid SuperWarpSparseAttention plan bounds"))
   (let ((spec (make-epistemic-attn-dispatch-spec
                 'super32-sparse-attn batch-tokens n-q-heads n-kv-heads head-dim
                 n-blocks wave-domain
-                (.call Super32SparseAttention. .select-kernel-mode batch-tokens)
-                (.@ Super32SparseAttention. emit-jtms-mass?)
+                (.call SuperWarpSparseAttention. .select-kernel-mode batch-tokens)
+                (.@ SuperWarpSparseAttention. emit-jtms-mass?)
                 0)))
     (.call EpistemicAttentionBoundaryContract. .validate-spec! spec)
     spec))
@@ -247,7 +247,7 @@
     (.call EpistemicAttentionBoundaryContract. .validate-spec! spec)
     spec))
 
-(def (make-super32-attention-stage (attn-proto Super32SparseAttention.)
+(def (make-super32-attention-stage (attn-proto SuperWarpSparseAttention.)
                                    trigger-every: (every-n 1))
   (.o name: 'epistemic-super32-attention-stage
       trigger-every: every-n
@@ -272,7 +272,7 @@
 ;;;    ATTN-4 Zero-HBM Epistemic Epilogue & OOPP-5 Spectral Batched GDN (`REQ-EMMU-53`)
 ;;; =========================================================================
 
-(.def (AnchorFirstSuper32Attention. @ Super32SparseAttention.)
+(.def (AnchorFirstSuperWarpAttention. @ SuperWarpSparseAttention.)
   kind: 'anchor-first-super32-attn
   anchor-first?: #t
   theta-ulp: 18.0

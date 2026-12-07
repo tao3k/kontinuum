@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec)
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec)
 
 (export gdn-algebraic-cartridge-rec
         make-gdn-algebraic-cartridge-rec

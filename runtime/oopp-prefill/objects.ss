@@ -18,7 +18,7 @@
         :clan/poo/types/object-contract
         (only-in "../epistemic-attention/objects.ss"
                  SequenceMixingLayerContract
-                 Super32SparseAttention.
+                 SuperWarpSparseAttention.
                  ChunkedWyGdnRecurrence.)
         (only-in "../residency/moe-exfold-tripath.ss"
                  ProtectedSpineMaskProto.
@@ -203,14 +203,14 @@
   scheduler-id: "kontinuum-oopp-prefill-v1"
   chunk-size: +oopp-prefill-default-chunk-tokens+
   pyramidal-retention-bps: 10000
-  layer-kinds: (list Super32SparseAttention. ChunkedWyGdnRecurrence.)
+  layer-kinds: (list SuperWarpSparseAttention. ChunkedWyGdnRecurrence.)
   fp16-xnorm-direct?: #t
   zero-host-sync?: #t)
 
 (def (make-oopp-prefill-scheduler (scheduler-id : :string := "kontinuum-oopp-prefill-v1")
                                   (chunk-size : :fixnum := +oopp-prefill-default-chunk-tokens+)
                                   (pyramidal-retention-bps : :fixnum := 10000)
-                                  (kinds : :list := (list Super32SparseAttention. ChunkedWyGdnRecurrence.))
+                                  (kinds : :list := (list SuperWarpSparseAttention. ChunkedWyGdnRecurrence.))
                                   (fp16-xnorm-direct? : :boolean := #t))
   (unless (and (> chunk-size 0) (<= chunk-size 512)
                (>= pyramidal-retention-bps 2500) (<= pyramidal-retention-bps 10000))

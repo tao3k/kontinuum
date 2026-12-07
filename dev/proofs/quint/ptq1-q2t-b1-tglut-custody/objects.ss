@@ -23,7 +23,7 @@
 (def Ptq1Q2tB1TgLutCustodyFunflow
   (make-formal-proof-funflow
     identity: 'ptq1-q2t-b1-tglut-custody
-    scope-paths: '("kernel/tile-pipeline/ptq1-b1-fast-ast.ss"
+    scope-paths: '("kernel/tile-pipeline/unary-quant-single-batch-fast-ast.ss"
                    "csrc/backends/metal/metal_runtime.m"
                    "csrc/backends/metal/metal_q2t.m"
                    "csrc/backends/metal/metal_q2t_mmap.m"

@@ -18,11 +18,11 @@
 (import :std/test
         (only-in :clan/poo/object .o .def .@ .call .mix)
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/profiles/inference/gemma4
-        :tao3k/kontinuum/profiles/inference/deepseek-v3
-        :tao3k/kontinuum/profiles/inference/llama4-moe
-        :tao3k/kontinuum/profiles/inference/openjev-4b
+        :tao3k/kontinuum/profiles/inference/qwen-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family
+        :tao3k/kontinuum/profiles/inference/deepseek-mla
+        :tao3k/kontinuum/profiles/inference/llama-moe
+        :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
@@ -758,7 +758,7 @@
             "csrc/backends/metal/metal_vpt_q4_moe.m"))
         (check (mesh-stratum-gpu-dtype m4 +stratum-native-zero-copy+) => 0)
         (check (mesh-stratum-gpu-dtype m4 +stratum-compact-q2+) => 1)
-        (let ((m6 (mesh-register-stratum (mesh-register-stratum ComposedStrataMesh. Iq4xsZeroCopyStratum.) Q4kZeroCopyStratum.)))
+        (let ((m6 (mesh-register-stratum (mesh-register-stratum ComposedStrataMesh. ImportanceQuantZeroCopyStratum.) BlockQuantZeroCopyStratum.)))
           (check (mesh-stratum-gpu-dtype m6 +stratum-native-iq4-xs+) => 2)
           (check (mesh-stratum-gpu-dtype m6 +stratum-native-q4-k+) => 3))
         ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages

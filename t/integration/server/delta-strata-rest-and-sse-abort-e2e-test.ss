@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu/wave-executor
-        :tao3k/kontinuum/runtime/emmu/fp16-kv-executor
-        :tao3k/kontinuum/runtime/emmu/int8-i8mm-kv-executor
+        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor
+        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
         :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors

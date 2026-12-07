@@ -113,7 +113,7 @@ verify-dev *e2e_suites:
 [group('verification')]
 verify-phase0: build
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gxi {{ gerbil_runtime_opts }} -e '(import (only-in :clan/poo/object .get) :tao3k/kontinuum/init) ((.get (.get Scenarios mvp-phase0) run-phase0-verification))'
+      gxi {{ gerbil_runtime_opts }} -e '(import (only-in :clan/poo/object .get) :tao3k/kontinuum/init) ((.get (.get Scenarios bootstrap-baseline) run-phase0-verification))'
 
 # Compile & run any True-SMP verification script under benchmarks/ (single unified runner).
 # Example: just verify-script benchmarks/production-serve-ensemble-cluster-verify.ss

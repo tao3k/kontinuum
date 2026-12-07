@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-u8vector
                  fnv64-string)
-        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-hex64
                  gdn-fnv64-f32vector
                  gdn-u32-low))

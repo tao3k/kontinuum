@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure-Scheme True-SMP unit suite for Coding Agent C4 Compaction Shield,
 ;;; Dynamic-Header Relocation, Canonical Tool Ordering, and Tier-3 KV-Cartridge
-;;; telemetry (`compiler/c4-graph-kv/agent-shield.ss` + `server/http-plane/agent-context-shield.ss`).
+;;; telemetry (`compiler/stratum-graph-kv/agent-shield.ss` + `server/http-plane/agent-context-shield.ss`).
 
 (import :std/test
         :tao3k/kontinuum/server/http-plane/route-contract
@@ -12,7 +12,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/http-plane/agent-context-shield
-        :tao3k/kontinuum/compiler/c4-graph-kv/agent-shield
+        :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
 
 (export agent-context-shield-test)
@@ -69,7 +69,7 @@
       (reset-agent-shield-metrics!)
       (let* ((scope (parse-kv-scope (hash ("kv_scope" (hash ("domain" "eng") ("principal" "dev-a")))) "1:0:1:16"))
              (static-sys "You are Kontinuum Coding Agent.\nFollow strict repo invariants and zero-leak discipline.")
-             (pinned-repo "REPO_MAP: csrc/core/arena.c, server/scheduler-plane/scheduler-core.ss, compiler/c4-graph-kv/core.ss")
+             (pinned-repo "REPO_MAP: csrc/core/arena.c, server/scheduler-plane/scheduler-core.ss, compiler/stratum-graph-kv/core.ss")
              (req1 (hash ("c4_shield" #t)
                          ("messages"
                           (list (hash ("role" "system")

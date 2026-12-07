@@ -6,7 +6,7 @@
 ;;; (`server/actor-protocol/residency-mesh-bridge.ss`, ADR-0074 Phases 21–22).
 ;;;
 ;;; Cleanly bridges standalone runtime residency/causality engines:
-;;;   - `runtime/residency/c4-lazy-loader`
+;;;   - `runtime/residency/stratum-lazy-loader`
 ;;;   - `runtime/residency/host-load-balancer` (`CausalAscentGovernorProto.`)
 ;;;   - `runtime/residency/cluster-overclock-planner` (`:gerbil-ascent` offload planner)
 ;;;   - `runtime/residency/cluster-capacity-gossip` (fail-closed heartbeat capacity mesh)
@@ -21,7 +21,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip

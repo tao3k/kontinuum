@@ -30,9 +30,9 @@
         +stratum-native-q4-k+
         StratumSpecProto.
         NativeZeroCopyStratum.
-        CompactQ2Stratum.
-        Iq4xsZeroCopyStratum.
-        Q4kZeroCopyStratum.
+        CompactLowbitStratum.
+        ImportanceQuantZeroCopyStratum.
+        BlockQuantZeroCopyStratum.
         ComposedStrataMesh.
         ResidencyBoundaryContract.
         ActuatorPortProto.
@@ -96,7 +96,7 @@
   min-hit-ratio-bps: 2000
   c4-evict-priority: 10)
 
-(.def (CompactQ2Stratum. @ StratumSpecProto.)
+(.def (CompactLowbitStratum. @ StratumSpecProto.)
   name: 'compact-q2-emmu
   stratum-id: +stratum-compact-q2+
   gpu-dtype-code: 1 ;; Direct on-chip Q2_0_EMMU decode (1.80x smaller, 0 CPU copy)
@@ -111,7 +111,7 @@
            (>= hit-ratio-bps min-hit-ratio-bps))))
 
 ;; Native 256-weight super-block zero-copy strata (`REQ-EMMU-32`):
-(.def (Iq4xsZeroCopyStratum. @ StratumSpecProto.)
+(.def (ImportanceQuantZeroCopyStratum. @ StratumSpecProto.)
   name: 'native-iq4-xs-zero-copy
   stratum-id: +stratum-native-iq4-xs+
   gpu-dtype-code: 2 ;; Native GGML IQ4_XS (136 B / 256 weights = 4.25 bpw)
@@ -120,7 +120,7 @@
   min-hit-ratio-bps: 1000
   c4-evict-priority: 15)
 
-(.def (Q4kZeroCopyStratum. @ StratumSpecProto.)
+(.def (BlockQuantZeroCopyStratum. @ StratumSpecProto.)
   name: 'native-q4-k-zero-copy
   stratum-id: +stratum-native-q4-k+
   gpu-dtype-code: 3 ;; Native GGML Q4_K (144 B / 256 weights = 4.50 bpw)
@@ -131,7 +131,7 @@
 
 (def ComposedStrataMesh.
   (.o (:: @ [])
-      strata: (list NativeZeroCopyStratum. CompactQ2Stratum.)
+      strata: (list NativeZeroCopyStratum. CompactLowbitStratum.)
       lookahead-depth: 2
       ring-capacity: 64
       async-worker-enabled?: #t

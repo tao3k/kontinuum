@@ -4,7 +4,7 @@
 ;;;
 ;;; Canonical independent `Runtime.emmu` Yuanxu DI Module Interface (`ADR-0097`).
 ;;; Mirrors `poo-flow/modules/sandbox/interface.ss`: EMMU owns its own Runtime DI
-;;; folder and composes `+super32`, `+strat-gdn`, and `+pipeline` explicitly under
+;;; folder and composes `+super-warp`, `+strat-gdn`, and `+pipeline` explicitly under
 ;;; `./features/` via `mode: explicit` in `init.ss`.
 
 (import (only-in :clan/poo/object .def .o)
@@ -20,16 +20,16 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.emmu
-          kontinuum.cap.super32
+          kontinuum.cap.super-warp
           kontinuum.cap.stratified-gdn)
   core: (.o admissions: (.o)
             scope-contract: EmmuScopeType
             exports: EmmuExports.)
-  features: '(super32
+  features: '(super-warp
               strat-gdn
               pipeline
-              fp16-kv
-              int8-i8mm-kv
+              half-precision-kv
+              int-matmul-kv
               mixed-kv-tier
               async-overlap
               merkle-hybrid
@@ -40,7 +40,7 @@
               vpt-megawave-live
               tiered-pyramid-ring
               convergence-zerospill-wave
-              unified-end2end-wave
+              unified-end-to-end-wave
               adaptive-serving-wave
               graded-sparse-serving
               ctx-governed-wave

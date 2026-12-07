@@ -16,10 +16,10 @@
         :tao3k/kontinuum/profiles/inference/objects
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
-        :tao3k/kontinuum/profiles/inference/deepseek-v3
-        :tao3k/kontinuum/profiles/inference/llama4-moe
-        :tao3k/kontinuum/profiles/inference/gemma4)
+        :tao3k/kontinuum/profiles/inference/qwen-moe
+        :tao3k/kontinuum/profiles/inference/deepseek-mla
+        :tao3k/kontinuum/profiles/inference/llama-moe
+        :tao3k/kontinuum/profiles/inference/gemma-family)
 
 (export model-profiles-zero-c-onboarding-test)
 

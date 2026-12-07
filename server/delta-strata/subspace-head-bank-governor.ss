@@ -9,7 +9,7 @@
 ;;; Strictly ZERO C/Metal/CUDA edits; composes over `subspace-head-bank.ss`
 ;;; and live `ADR-0116` `probe-live-uma-headroom` via injectable IoC callback.
 
-(import :tao3k/kontinuum/runtime/emmu/unified-end2end-wave
+(import :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy

@@ -8,7 +8,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

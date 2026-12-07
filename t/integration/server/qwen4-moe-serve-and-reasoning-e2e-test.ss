@@ -39,7 +39,7 @@
         :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
-        :tao3k/kontinuum/profiles/inference/qwen4-moe
+        :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/reasoning/ascent-think/deduction

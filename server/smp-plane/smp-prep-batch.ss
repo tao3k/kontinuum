@@ -6,7 +6,7 @@
 ;;; Multi-Shard PLAS Scheduling (`server/smp-plane/smp-prep-batch.ss`, extracted from `server/smp-plane/smp-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/compiler/c4-graph-kv/core
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/csrc/ffi-verify)
 

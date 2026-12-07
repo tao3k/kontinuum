@@ -21,10 +21,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/qwen35-ops-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-amx-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-s18-roofline-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/ptq1-fast-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/qwen-hybrid-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-amx-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-roofline-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 

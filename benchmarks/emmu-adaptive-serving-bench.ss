@@ -6,7 +6,7 @@
 ;;; & Closed-Loop Surgical CEGAR Roofline Benchmark (`benchmarks/emmu-adaptive-serving-bench.ss`, `ADR-0114`).
 
 (import :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end2end-wave
+        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave)
 
 (export main)

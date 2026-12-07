@@ -24,7 +24,7 @@
 ;;;         the grand-loop and exposes joint cross-plane conservation telemetry.
 
 (import :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe

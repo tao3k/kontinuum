@@ -12,7 +12,7 @@
   tags: '(kontinuum
           kontinuum.layer.proof
           kontinuum.assurance.formal-quint
-          kontinuum.cap.c4-graph-kv)
+          kontinuum.cap.stratum-graph-kv)
   core:
   (.o admissions: (.o)
       scope-contract: C4GraphKvCacheProofScopeType

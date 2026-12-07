@@ -68,8 +68,8 @@
 ;;; -------------------------------------------------------------------------
 
 (define-type KernelBackendTier
-  (Or (Exactly 'tier1-cuda-graph)
-      (Exactly 'tier2-persistent-megakernel)))
+  (Or (Exactly 'graph-capture)
+      (Exactly 'persistent-megakernel)))
 
 (define-type DeterminismFlag Bool)
 
@@ -184,7 +184,7 @@
          (cycles (relational-program-query res 'cycle_node))
          (waves (relational-program-query res 'task_wave))
          (all-det? (andmap (lambda (t) (.@ t batch-invariant?)) tasks)))
-    (.o backend-tier: 'tier2-persistent-megakernel
+    (.o backend-tier: 'persistent-megakernel
         deterministic-reduction?: all-det?
         acyclic?: (null? cycles)
         task-count: (length tasks)

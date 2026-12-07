@@ -9,7 +9,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end2end-wave)
+        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave)
 
 (export emmu-unified-e2e-redteam-test)
 

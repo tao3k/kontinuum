@@ -16,14 +16,14 @@
 ;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
-        "./shader-bundles-ptq1.ss"
+        "./shader-bundles-unary-quant.ss"
         "./shader-bundles-core.ss"
         "./shader-bundles-attn.ss"
         "./shader-bundles-quant.ss"
         "./shader-bundles-mla.ss")
 
 (export (import: "./shader-bundle-core.ss")
-        (import: "./shader-bundles-ptq1.ss")
+        (import: "./shader-bundles-unary-quant.ss")
         (import: "./shader-bundles-core.ss")
         (import: "./shader-bundles-attn.ss")
         (import: "./shader-bundles-quant.ss")

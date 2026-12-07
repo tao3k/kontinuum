@@ -15,7 +15,7 @@
 ;;;     receiving node's 16 KiB-aligned Tier-1 `oc_amx_pretrans` hot-expert pool!
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
 
 (export +expert-raw-slab-default-chunk-bytes+

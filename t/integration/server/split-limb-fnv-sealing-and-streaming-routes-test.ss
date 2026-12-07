@@ -9,10 +9,10 @@
 (import :std/test
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-        :tao3k/kontinuum/runtime/residency/gdn-cartridge-q8-codec
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/runtime/residency/q2-emmu-slab-codec
+        :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy

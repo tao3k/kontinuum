@@ -15,7 +15,7 @@
 ;;;
 ;;; Strictly Plane-2 pure: `RUNTIME_IMPORTS_SERVER=0`, zero legacy `F7*` imports.
 
-(import :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy)
+(import :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy)
 
 (export +serving-u32-tenant-min+
         +serving-u32-tenant-max+

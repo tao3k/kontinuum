@@ -37,7 +37,7 @@
 ;; Open N-stratum pressure-aware classification (ZERO closed tier cardinality):
 ;;   - Pinned hot experts (`is-pinned-hot? = #t`) ALWAYS remain in `+stratum-native-zero-copy+`.
 ;;   - Every stratum with `min-hit-ratio-bps > 0` tightens via `compute-pressure-adaptive-stratum-bps`;
-;;     fallback compact strata (`min-hit-ratio-bps == 0`, e.g. `CompactQ2Stratum.`) catch demotions.
+;;     fallback compact strata (`min-hit-ratio-bps == 0`, e.g. `CompactLowbitStratum.`) catch demotions.
 (def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
                                           host-pressure headroom-ratio-x100)
   (let ((ss (.@ mesh strata)))

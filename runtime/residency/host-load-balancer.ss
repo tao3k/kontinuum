@@ -7,7 +7,7 @@
 ;;; (`runtime/residency/host-load-balancer.ss`).
 ;;;
 ;;; Cleanly composes independent runtime domain modules:
-;;;   - `:tao3k/kontinuum/runtime/residency/c4-lazy-loader` (C11/Metal substrate)
+;;;   - `:tao3k/kontinuum/runtime/residency/stratum-lazy-loader` (C11/Metal substrate)
 ;;;   - `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger` (Causal-ASCENT)
 ;;;   - `:tao3k/kontinuum/runtime/evolution/self-evolution-loop` (Pluggable Self-Evolution)
 ;;; ZERO HTTP/SSE/server coupling and ZERO hardcoded lane-count limits!
@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/residency/c4-lazy-loader
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/lane-actuators)
 
 (export (import: :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)

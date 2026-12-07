@@ -13,7 +13,7 @@
 
 (import :tao3k/kontinuum/csrc/ffi-escape-residency-wave
         :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave)
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
 (export +erw-cap-escape-compact+
         +erw-cap-auto-tier-residency+

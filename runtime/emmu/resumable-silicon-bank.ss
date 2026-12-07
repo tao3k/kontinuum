@@ -14,7 +14,7 @@
         :tao3k/kontinuum/csrc/ffi-escape-residency-wave
         :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
         :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave)
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
         +rsb-cap-pressure-autopark+ +rsb-cap-firewall-resume+

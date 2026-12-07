@@ -19,12 +19,12 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.wave-compiler
-          kontinuum.cap.i8mm
+          kontinuum.cap.int-matmul
           kontinuum.cap.heterogeneous-graph)
   core: (.o admissions: (.o)
             scope-contract: WaveCompilerScopeType
             exports: WaveCompilerExports.)
-  features: '(i8mm
+  features: '(int-matmul
               heterogeneous-glu
               mixed-quant
               vocab-head

@@ -7,7 +7,7 @@
 ;;;   x Anti-Trap Causal Firewall Closed-Loop Mega-Wave Engine.
 
 (import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave)
 

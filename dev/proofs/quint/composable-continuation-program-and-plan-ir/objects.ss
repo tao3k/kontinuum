@@ -23,8 +23,8 @@
     identity: 'composable-continuation-program-and-plan-ir
     scope-paths: '("docs/architecture/runtime/composable-continuation-program-and-plan-ir.org"
                    "project.sysml"
-                   "compiler/c4-graph-kv/core.ss"
-                   "compiler/c4-graph-kv/ascent-live.ss"
+                   "compiler/stratum-graph-kv/core.ss"
+                   "compiler/stratum-graph-kv/ascent-live.ss"
                    "compiler/abi/interface-macro.ss"
                    "compiler/program-ir/core.ss"
                    "server/continuation-plane/continuation-vm.ss"
