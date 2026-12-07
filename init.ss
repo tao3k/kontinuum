@@ -35,8 +35,42 @@
     (evolution)
     (substrate-bridge)
     (wave-pipeline)
-    (emmu +super-warp +strat-gdn +pipeline +half-precision-kv +int-matmul-kv +mixed-kv-tier +async-overlap +merkle-hybrid +spec-tree-verify +metal-async-ffn +batched-tree-emmu +superwave-unify +vpt-megawave-live +tiered-pyramid-ring +convergence-zerospill-wave +unified-end-to-end-wave +adaptive-serving-wave +graded-sparse-serving +ctx-governed-wave +escape-residency-wave +resumable-silicon-bank +streaming-silicon-fabric +durable-streaming-checkpoint +graceful-drain-checkpoint +observability-quota-drain +audit-chain-policy-reload +distributed-protocol-bridge +distributed-handoff-mesh)
-    (wave-compiler +int-matmul +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
+    (emmu
+      +super-warp
+      +strat-gdn
+      +pipeline
+      +half-precision-kv
+      +int-matmul-kv
+      +mixed-kv-tier
+      +async-overlap
+      +merkle-hybrid
+      +spec-tree-verify
+      +metal-async-ffn
+      +batched-tree-emmu
+      +superwave-unify
+      +vpt-megawave-live
+      +tiered-pyramid-ring
+      +convergence-zerospill-wave
+      +unified-end-to-end-wave
+      +adaptive-serving-wave
+      +graded-sparse-serving
+      +ctx-governed-wave
+      +escape-residency-wave
+      +resumable-silicon-bank
+      +streaming-silicon-fabric
+      +durable-streaming-checkpoint
+      +graceful-drain-checkpoint
+      +observability-quota-drain
+      +audit-chain-policy-reload
+      +distributed-protocol-bridge
+      +distributed-handoff-mesh
+      +cluster-quorum-failover)
+    (wave-compiler
+      +int-matmul
+      +heterogeneous-glu
+      +mixed-quant
+      +vocab-head
+      +gdn-chunk)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"
@@ -102,11 +136,27 @@
     mount: Server
     export: ServerSource
     :test-dir "./t"
-    (delimited-control +preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune +continuation-checkpoint +streaming-emit +http-sse)
-    (idwr-mesh +sparse-pager +metal-amx +darwin-governor +epoch-burst +gguf-tokenizer)
+    (delimited-control
+      +preemption
+      +tool-park
+      +epistemic-fork
+      +crash-recovery
+      +entropy-prune
+      +continuation-checkpoint
+      +streaming-emit
+      +http-sse)
+    (idwr-mesh
+      +sparse-pager
+      +metal-amx
+      +darwin-governor
+      +epoch-burst
+      +gguf-tokenizer)
     (actor-protocol)
     (delta-strata)
-    (scheduler-plane +delta-strata +oopp-hybrid-wave +sse-zero-rollback)
+    (scheduler-plane
+      +delta-strata
+      +oopp-hybrid-wave
+      +sse-zero-rollback)
     (kv-tiering-plane)
     (continuation-plane)
     (speculative-plane)

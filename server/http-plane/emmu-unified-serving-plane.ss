@@ -29,6 +29,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
+        :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -684,6 +685,15 @@
         (string=? path "/v1/protocols/handoff/accept")
         (string=? path "/v1/protocols/handoff/select-peer"))
     (dispatch-emmu-distributed-handoff-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0143: Cluster Quorum Lease Arbitration, Circuit Breaker & Idempotent 2PC Failover
+   ((or (string=? path "/v1/protocols/quorum/telemetry")
+        (string=? path "/v1/protocols/quorum/lease")
+        (string=? path "/v1/protocols/quorum/circuit/step")
+        (string=? path "/v1/protocols/quorum/tx/step")
+        (string=? path "/v1/protocols/quorum/failover-orchestrate"))
+    (dispatch-emmu-cluster-quorum-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; ADR-0139: Unified Distributed json-proto Protocol Bridge & Cluster Cache-Affinity Probe

@@ -24,6 +24,7 @@
         KontinuumResponsesProfile.
         KontinuumSiliconControlProfile.
         KontinuumHandoffMeshProfile.
+        KontinuumQuorumFailoverProfile.
         MeshProtocolRegistry.
         make-protocol-registry
         protocol-registry-ids
@@ -117,6 +118,10 @@
 (def KontinuumHandoffMeshJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-handoff-mesh.json"))
 (.def (KontinuumHandoffMeshProfile. @ [KontinuumHandoffMeshJson KontinuumSiliconControlProfile.]))
 
+;; Cluster Quorum Failover inherits KontinuumHandoffMeshProfile. (5-level POO)!
+(def KontinuumQuorumFailoverJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-quorum-failover.json"))
+(.def (KontinuumQuorumFailoverProfile. @ [KontinuumQuorumFailoverJson KontinuumHandoffMeshProfile.]))
+
 (.def (MeshProtocolRegistry. self)
   cache-engine:     'emmu-cache
   contract-version: "serving-protocol-contract-v1"
@@ -130,7 +135,8 @@
                    "kubernetes-gie-epp-v1"
                    "kontinuum-emmu-responses-v1"
                    "kontinuum-emmu-silicon-control-v1"
-                   "kontinuum-emmu-handoff-mesh-v1")))
+                   "kontinuum-emmu-handoff-mesh-v1"
+                   "kontinuum-emmu-quorum-failover-v1")))
     (hash-put! tbl "openai-responses-v1"               OpenAIResponsesProfile.)
     (hash-put! tbl "vllm-control-v1"                   VllmControlProfile.)
     (hash-put! tbl "sglang-router-v1"                  SglangRouterProfile.)
@@ -138,6 +144,7 @@
     (hash-put! tbl "kontinuum-emmu-responses-v1"       KontinuumResponsesProfile.)
     (hash-put! tbl "kontinuum-emmu-silicon-control-v1" KontinuumSiliconControlProfile.)
     (hash-put! tbl "kontinuum-emmu-handoff-mesh-v1"    KontinuumHandoffMeshProfile.)
+    (hash-put! tbl "kontinuum-emmu-quorum-failover-v1" KontinuumQuorumFailoverProfile.)
     (.o (:: @ MeshProtocolRegistry.)
         mtx:              (make-mutex 'idwr-protocol-registry)
         protos-box:       (box tbl)

@@ -107,6 +107,7 @@
     "csrc/ffi-audit-chain-policy-reload"
     "csrc/ffi-distributed-protocol-bridge"
     "csrc/ffi-distributed-handoff-mesh"
+    "csrc/ffi-cluster-quorum-failover"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
