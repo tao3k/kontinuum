@@ -14,7 +14,8 @@
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank)
+        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
+        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer)
 
 (export (struct-out head-bank-governor)
         new-head-bank-governor

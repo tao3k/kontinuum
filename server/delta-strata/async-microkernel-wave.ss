@@ -37,6 +37,7 @@
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
         :tao3k/kontinuum/runtime/residency/microkernel-8d-async-policy
+        :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/dag-sealing
@@ -217,8 +218,12 @@
        mincore-bps: (mc-bps 9500)
        async-warmup?: (async? #t)
        epoch: (ep 1)
-       slab-pool: (slab-pool #f))
-  (let ((env wt.env))
+       slab-pool: (slab-pool #f)
+       wavefront-dispatch: (wf-dispatch 'multishot))
+  (let-values (((mok? mcode mval) (validate-wavefront-dispatch-mode wf-dispatch)))
+    (if (not mok?)
+      (values #f mcode (hash ("ok" #f) ("status" mcode) ("error" mval)))
+      (let ((env wt.env))
     (let-values (((id-ok? id-code id-reason)
                   (verify-microkernel-wave-identity
                     (epistemic-microkernel-env-domain-tag env) req-domain
@@ -293,13 +298,24 @@
                                                                    ("expected_wait_ms" wait-ms)
                                                                    ("ttl_ticks" ttl-ticks)))))
                                              ;; === RESUMED INSIDE PHASE B (CROSS-THREAD!) ===
-                                             (let ((s4-hdls
-                                                     (list (make-subspace-narrow-effect-handler
-                                                             vocab-size scope-ids: scope-ids deny-ids: deny-ids)
-                                                           (make-multishot-wavefront-fork-handler
-                                                             named-oracles
-                                                             forked-count-box: fk-box
-                                                             disposed-count-box: dp-box))))
+                                             (let* ((s4-branch-fn
+                                                      (lambda (b-in)
+                                                        (let ((b-out (hash-copy b-in)))
+                                                          (hash-put! b-out "resumed_from_trap" #t)
+                                                          (hash-put! b-out "trap_resume_val" (and (hash-table? resume-val) #t))
+                                                          (hash-put! b-out "graded_k" (hash-get gov-plan "effective_graded_k"))
+                                                          (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
+                                                          b-out)))
+                                                    (s4-hdls
+                                                      (list (make-subspace-narrow-effect-handler
+                                                              vocab-size scope-ids: scope-ids deny-ids: deny-ids)
+                                                            (if (eq? wf-dispatch 'tail-direct)
+                                                              (make-tail-wavefront-fork-handler
+                                                                named-oracles branch-fn: s4-branch-fn)
+                                                              (make-multishot-wavefront-fork-handler
+                                                                named-oracles
+                                                                forked-count-box: fk-box
+                                                                disposed-count-box: dp-box)))))
                                                (with-oopp-effect-policy
                                                  s4-hdls
                                                  (lambda ()
@@ -308,14 +324,10 @@
                                                        (hash ("ok" #f) ("status" (or (hash-get rn "status") 422))
                                                              ("stage" "subspace-narrow") ("detail" rn))
                                                        (let* ((capped (%u32-or-list->first-n (hash-get rn "cand_ids") eff-w))
-                                                              (scored (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped))
-                                                              (b-in   (perform! +emmu-effect-wavefront-fork+ scored))
-                                                              (b-out  (hash-copy b-in)))
-                                                         (hash-put! b-out "resumed_from_trap" #t)
-                                                         (hash-put! b-out "trap_resume_val" (and (hash-table? resume-val) #t))
-                                                         (hash-put! b-out "graded_k" (hash-get gov-plan "effective_graded_k"))
-                                                         (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
-                                                         b-out)))))))))))))
+                                                              (scored (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped)))
+                                                         (if (eq? wf-dispatch 'tail-direct)
+                                                           (perform! +emmu-effect-wavefront-fork+ scored)
+                                                           (s4-branch-fn (perform! +emmu-effect-wavefront-fork+ scored))))))))))))))))
                                epoch: ep trap-table: trap-tbl))
                            'async-wave-phase-a)))
                      (cap-res (thread-join! cap-th)))
@@ -348,8 +360,9 @@
                                   ("deadline_tick" dl)
                                   ("state_committed" #f)
                                   ("governance_8d" gov-plan)
+                                  ("wavefront_dispatch" (symbol->string wf-dispatch))
                                   ("s0_seal_hex"
-                                   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32)))))))))))))))
+                                   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32)))))))))))))))))
 
 (def (%drop-pin-locked! (wt : async-microkernel-wave-table) (sl : async-wave-slot))
   (when (eq? sl.pin-mode 'pinned)

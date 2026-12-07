@@ -671,6 +671,7 @@
 ;;; =========================================================================
 ;; `make-lookahead-predict-effect-handler` re-exported from `delta-strata-lookahead-http.ss`.
 
+;; Koka-style zero-capture tail-resumptive handler (`ADR-0129`).
 ;; Payload: `(list src-layer delta candidates domain-tag policy-seal model-id)`
 (def (make-lookahead-dispatch-effect-handler (c : lookahead-prefetch-coordinator)
                                              hot-ids: (hot-ids '())
@@ -682,23 +683,23 @@
                                              warmup-mode: (warmup-mode 'q8)
                                              async?: (async? #t))
   (cons +emmu-effect-lookahead-dispatch+
-        (lambda (payload ek)
-          (let ((src-l (list-ref payload 0))
-                (delta (list-ref payload 1))
-                (cands (list-ref payload 2))
-                (dt    (list-ref payload 3))
-                (ps    (list-ref payload 4))
-                (mi    (list-ref payload 5)))
-            (let-values (((ok? code rep)
-                          (lookahead-submit-predictions!
-                            c src-l delta cands dt ps mi
-                            hot-ids: hot-ids owner-fn: owner-fn
-                            gossip-dir: gossip-dir now-epoch: now-epoch
-                            max-stale-epochs: max-stale
-                            ep-prefetch-fn: ep-fn
-                            warmup-mode: warmup-mode async?: async?)))
-              (resume-effect-k!
-                ek (hash ("ok" ok?) ("status" code) ("report" rep))))))))
+        (make-tail-effect-handler
+          (lambda (payload)
+            (let ((src-l (list-ref payload 0))
+                  (delta (list-ref payload 1))
+                  (cands (list-ref payload 2))
+                  (dt    (list-ref payload 3))
+                  (ps    (list-ref payload 4))
+                  (mi    (list-ref payload 5)))
+              (let-values (((ok? code rep)
+                            (lookahead-submit-predictions!
+                              c src-l delta cands dt ps mi
+                              hot-ids: hot-ids owner-fn: owner-fn
+                              gossip-dir: gossip-dir now-epoch: now-epoch
+                              max-stale-epochs: max-stale
+                              ep-prefetch-fn: ep-fn
+                              warmup-mode: warmup-mode async?: async?)))
+                (hash ("ok" ok?) ("status" code) ("report" rep))))))))
 
 (def (run-wave-with-lookahead-effects (c : lookahead-prefetch-coordinator)
                                       thunk

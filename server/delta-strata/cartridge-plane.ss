@@ -377,38 +377,39 @@
               ("tokens_avoided_prefill" (unbox (gdn-cartridge-bank-rec-tokens-avoided-b bank)))
               ("evictions"              (unbox (gdn-cartridge-bank-rec-evictions-b bank))))))))
 
-;; SRFI-226 algebraic effect handler for `'emmu/mount-cartridge`.
+;; Koka-style zero-capture tail-resumptive handler for `'emmu/mount-cartridge` (`ADR-0129`).
 ;; Payload: `(list module-ids s-f32 req-domain req-policy-seal)` or with trailing `commit?`.
 (def (make-cartridge-mount-effect-handler (bank : gdn-cartridge-bank-rec)
                                           strategy: (strat 'tree)
                                           slab-pool: (slab-pool #f))
   (cons +emmu-effect-mount-cartridge+
-        (lambda (payload ek)
-          (let* ((mids    (list-ref payload 0))
-                 (sf32    (list-ref payload 1))
-                 (rdom    (list-ref payload 2))
-                 (rseal   (list-ref payload 3))
-                 (commit? (if (>= (length payload) 5) (list-ref payload 4) #t)))
-            (let-values (((cok ccode cm cmeta)
-                          (bank-compose-order! bank mids rdom rseal
-                                               strategy: strat slab-pool: slab-pool)))
-              (if (not cok)
-                (let ((err (hash-copy cm)))
-                  (hash-put! err "ok" #f)
-                  (hash-put! err "status" ccode)
-                  (hash-put! err "state_mutated" #f)
-                  (resume-effect-k! ek err))
-                (let-values (((mok mcode mrep)
-                              (apply-gdn-cartridge-to-state!
-                                cm sf32 rdom rseal commit?: commit? slab-pool: slab-pool)))
-                  (let ((out (hash-copy mrep)))
-                    (hash-put! out "ok" mok)
-                    (hash-put! out "status" mcode)
-                    (hash-put! out "cache_hit" (hash-get cmeta "cache_hit"))
-                    (hash-put! out "tree_depth" (hash-get cmeta "tree_depth"))
-                    (hash-put! out "tokens_avoided_prefill"
-                               (hash-get cmeta "tokens_avoided_prefill"))
-                    (resume-effect-k! ek out)))))))))
+        (make-tail-effect-handler
+          (lambda (payload)
+            (let* ((mids    (list-ref payload 0))
+                   (sf32    (list-ref payload 1))
+                   (rdom    (list-ref payload 2))
+                   (rseal   (list-ref payload 3))
+                   (commit? (if (>= (length payload) 5) (list-ref payload 4) #t)))
+              (let-values (((cok ccode cm cmeta)
+                            (bank-compose-order! bank mids rdom rseal
+                                                 strategy: strat slab-pool: slab-pool)))
+                (if (not cok)
+                  (let ((err (hash-copy cm)))
+                    (hash-put! err "ok" #f)
+                    (hash-put! err "status" ccode)
+                    (hash-put! err "state_mutated" #f)
+                    err)
+                  (let-values (((mok mcode mrep)
+                                (apply-gdn-cartridge-to-state!
+                                  cm sf32 rdom rseal commit?: commit? slab-pool: slab-pool)))
+                    (let ((out (hash-copy mrep)))
+                      (hash-put! out "ok" mok)
+                      (hash-put! out "status" mcode)
+                      (hash-put! out "cache_hit" (hash-get cmeta "cache_hit"))
+                      (hash-put! out "tree_depth" (hash-get cmeta "tree_depth"))
+                      (hash-put! out "tokens_avoided_prefill"
+                                 (hash-get cmeta "tokens_avoided_prefill"))
+                      out)))))))))
 
 (def (%cart-json-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((out (hash-copy ht)))

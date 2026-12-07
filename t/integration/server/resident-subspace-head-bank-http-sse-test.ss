@@ -23,6 +23,7 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
+        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export resident-subspace-head-bank-http-sse-test)

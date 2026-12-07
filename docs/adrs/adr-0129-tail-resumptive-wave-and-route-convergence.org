@@ -1,0 +1,85 @@
+#+TITLE: ADR-0129: Tail-Resumptive Effect Fast-Path, Subspace Head Scorer Split, and Cross-Island Route Convergence
+#+PROPERTY: SCHEMA kontinuum.sdd.adr.v1
+#+PROPERTY: ADR_ID ADR-0129
+#+PROPERTY: STATUS Accepted
+#+PROPERTY: DATE 2026-12-07
+#+PROPERTY: PHASE Phase 82
+#+PROPERTY: SYSML_PACKAGE KontinuumTailResumptiveWaveConvergence
+#+PROPERTY: QUINT_SPEC dev/proofs/quint/tail-resumptive-wave-convergence/tail_resumptive_wave_convergence.qnt
+#+PROPERTY: LEAN_SPEC dev/proofs/lean/TailResumptiveWaveConvergenceSafety.lean
+#+PROPERTY: C_METAL_CUDA_TOUCHED 0
+
+* Context
+Sub-phase profiling on Apple M2 Pro True-SMP (=gxi -:p8=) of the unified
+epistemic microkernel pipeline (=ADR-0124..0128=) identified why end-to-end
+=start-resumable-microkernel-wave!= (=~166 ms=) and =resume-microkernel-wave!=
+(=~159 ms=) dwarfed the warm resident ARM64 I8MM =Q6_K= sparse projection
+(=~0.010 ms=, =1571x= amortized speedup at =64K= vocab):
+
+1. Single SRFI-226 =call-with-composable-continuation= in True-SMP Gambit
+   =:std/control= measured =23.4--52.9 ms= per capture/reinstatement (vs
+   =0.00031 ms= for raw =call/cc=).
+2. All 5 strictly tail-resumptive microkernel effect handlers
+   (=emmu/mount-cartridge=, =emmu/lookahead-predict-experts=,
+   =emmu/lookahead-prefetch-dispatch=, =emmu/graft-latent-capsule=,
+   =emmu/narrow-vocab-subspace=) used full 2-arg =(lambda (payload ek) ...)=
+   instead of the existing Koka-style zero-capture =make-tail-effect-handler=
+   in =server/continuation-plane/effect-handlers.ss=.
+3. Upstream commits =f89a640f..f21d6df0= introduced 2 new Island-2 routes
+   (=ADR-0117=: =POST /v1/emmu/sessions/firewall=,
+   =POST /v1/emmu/sessions/escape-residency-wave=) and 4 new Island-3 paged-bank
+   routes (=REQ-IDWR-81..84=: =GET /v1/mesh/emmu/paged-bank=,
+   =POST /v1/mesh/emmu/paged-bank/{checkpoint,rehydrate,compact}=), all using
+   substring =http-str-find-sub= (=F13-ext3=) and default tenant =1001= (=F12-ext3=).
+4. =server/delta-strata/subspace-head-bank.ss= reached =771L= (=29L= under the
+   =800L= modularity cap).
+
+* Decision
+** REQ-TAIL-1: Koka-Style Zero-Capture Tail-Effect Promotion
+Wrap all 5 strictly tail-resumptive handlers in =make-tail-effect-handler=
+(preserving exact deep-handler dynamic stack restoration and =effect_resumes=
+monotonicity via =%invoke-tail-handler=):
+- =server/delta-strata/cartridge-plane.ss= (=make-cartridge-mount-effect-handler=)
+- =server/delta-strata/lookahead-http.ss= (=make-lookahead-predict-effect-handler=)
+- =server/delta-strata/lookahead-plane.ss= (=make-lookahead-dispatch-effect-handler=)
+- =server/delta-strata/trap-syscall.ss= (=make-latent-graft-effect-handler=)
+- =server/delta-strata/subspace-wavefront.ss= (=make-subspace-narrow-effect-handler=)
+
+** REQ-TAIL-2: Opt-In Zero-Capture ='tail-direct= Wavefront Fork Mode
+Extract shared winner election =%elect-wavefront-winner= in
+=server/delta-strata/subspace-wavefront.ss= and add
+=make-tail-wavefront-fork-handler= (=make-tail-effect-handler=, honest
+=forked_k=0, disposed_k=0, leaked_k=0, branches_evaluated=W, dispatch_mode="tail-direct"=).
+Keep ='multishot= (real SRFI-226 =fork-effect-k!=) as the default in
+=execute-epistemic-microkernel-wave!= and =start-resumable-microkernel-wave!=;
+reject unknown =wavefront-dispatch:= modes fail-closed with HTTP =400=.
+
+** REQ-TAIL-3: Zero-Digit Subspace Head Scorer Extraction
+Extract =run-resident-adr0113-sparse-q6k-cegar-step!= and
+=make-resident-adr0113-wavefront-scorer= from =subspace-head-bank.ss=
+(=771L -> ~535L=) into =server/delta-strata/subspace-head-scorer.ss= with
+zero circular imports and optional =budget-bytes:= passthrough (=ADR-0128=).
+
+** REQ-TAIL-4: Cross-Island Route & Tenant Seal Convergence
+- Expand =serving-route-manifest= from =17= to =19= disjoint entries (=7= Island 1,
+  =7= Island 2 adding =ADR-0117=, =5= Island 3 covering =REQ-IDWR-72..85=).
+- Expand exact Island-3 =POST= allowlist from =14= to =17= routes (=12= =/v1/8d/emmu/*=
+  + =5= =/v1/mesh/emmu/*=) and exact Island-3 =GET= allowlist to =2= routes
+  (=/v1/8d/telemetry=, =/v1/mesh/emmu/paged-bank=), neutralizing =F13-ext3=
+  substring smuggling while strict =u32= =tenant_domain= (=403=) neutralizes
+  =F12-ext3= on all =POST /v1/mesh/emmu/*= routes without editing =server/idwr-mesh/*=.
+
+** REQ-TAIL-5: Pure Plane-2 Policy & Formal Trinity
+Add zero-digit =runtime/residency/tail-effect-wave-policy.ss=, SysML v2
+=KontinuumTailResumptiveWaveConvergence::Audit() = true=, Quint
+=tail_resumptive_wave_convergence.qnt= (=50,000 x 60=, =10= invariants, =0= violations),
+and Lean 4 =TailResumptiveWaveConvergenceSafety.lean= (=+30= public theorems,
+=0= private, =0= digits in theorem names -> =543= cumulative authored theorems).
+
+* Consequences
+- Synchronous waves drop from =5 + (1 + W)= captures to =1 + W= (='multishot=)
+  or literally =0= (='tail-direct=).
+- Async Phase A drops from =4= captures to =1= (=trap-suspend= only); Phase B
+  drops from =2 + (1 + W)= to =1 + (1 + W)= (='multishot=) or =1= (='tail-direct=).
+- Note on ADR headroom: upstream =149955a0= took =ADR-0117=, leaving only
+  =ADR-0118= and =ADR-0119= before our =ADR-0120..0129= block.

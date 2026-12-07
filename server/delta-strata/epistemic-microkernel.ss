@@ -29,6 +29,7 @@
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
+        :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/dag-sealing
@@ -129,28 +130,37 @@
                                        deny-ids: (deny-ids '())
                                        vocab-pred-fn: (pred-fn #f)
                                        forked-box: (fk-b #f)
-                                       disposed-box: (dp-b #f))
-  (list
-    ;; 1. Direction #3 (ADR-0120): non-prefix algebraic GDN state cartridge mount
-    (make-cartridge-mount-effect-handler
-      env.cartridge-bank strategy: cart-strat slab-pool: slab-pool)
-    ;; 2-3. Direction #2 (ADR-0123): residual lookahead MoE predict + async prefetch dispatch
-    (make-lookahead-predict-effect-handler)
-    (make-lookahead-dispatch-effect-handler
-      env.lookahead-coord hot-ids: hot-ids owner-fn: owner-fn
-      gossip-dir: gossip-dir now-epoch: now-epoch max-stale-epochs: max-stale
-      ep-prefetch-fn: ep-fn warmup-mode: warmup-mode async?: async?)
-    ;; 4-5. Direction #4 (ADR-0122): continuation trap suspend + inline KLTC binary latent graft
-    (make-trap-suspend-effect-handler
-      env.trap-table req-domain req-policy env.src-model env.dst-model)
-    (make-latent-graft-effect-handler
-      graft-adapter req-domain req-policy
-      alpha: alpha max-norm: max-norm norm-mode: norm-mode)
-    ;; 6-7. Directions #1 + #5 (ADR-0121): active-subspace narrow + multi-shot wavefront fork
-    (make-subspace-narrow-effect-handler
-      vocab-size scope-ids: scope-ids deny-ids: deny-ids pred-fn: pred-fn)
-    (make-multishot-wavefront-fork-handler
-      named-oracles forked-count-box: fk-b disposed-count-box: dp-b)))
+                                       disposed-box: (dp-b #f)
+                                       wavefront-dispatch: (wf-dispatch 'multishot)
+                                       wavefront-branch-fn: (wf-branch-fn #f)
+                                       include-trap-suspend?: (inc-trap? #t))
+  (let ((core
+          (list
+            ;; 1. Direction #3 (ADR-0120): non-prefix algebraic GDN state cartridge mount (tail)
+            (make-cartridge-mount-effect-handler
+              env.cartridge-bank strategy: cart-strat slab-pool: slab-pool)
+            ;; 2-3. Direction #2 (ADR-0123): residual lookahead MoE predict + async prefetch dispatch (tail)
+            (make-lookahead-predict-effect-handler)
+            (make-lookahead-dispatch-effect-handler
+              env.lookahead-coord hot-ids: hot-ids owner-fn: owner-fn
+              gossip-dir: gossip-dir now-epoch: now-epoch max-stale-epochs: max-stale
+              ep-prefetch-fn: ep-fn warmup-mode: warmup-mode async?: async?)
+            ;; 5. Direction #4 (ADR-0122): inline KLTC binary latent graft (tail)
+            (make-latent-graft-effect-handler
+              graft-adapter req-domain req-policy
+              alpha: alpha max-norm: max-norm norm-mode: norm-mode)
+            ;; 6-7. Directions #1 + #5 (ADR-0121): active-subspace narrow (tail) + wavefront fork
+            (make-subspace-narrow-effect-handler
+              vocab-size scope-ids: scope-ids deny-ids: deny-ids pred-fn: pred-fn)
+            (if (eq? wf-dispatch 'tail-direct)
+              (make-tail-wavefront-fork-handler named-oracles branch-fn: wf-branch-fn)
+              (make-multishot-wavefront-fork-handler
+                named-oracles forked-count-box: fk-b disposed-count-box: dp-b)))))
+    (if inc-trap?
+      (cons (make-trap-suspend-effect-handler
+              env.trap-table req-domain req-policy env.src-model env.dst-model)
+            core)
+      core)))
 
 (def (with-epistemic-microkernel-effects handlers (thunk : :procedure)
                                          epoch: (ep 1)
@@ -246,10 +256,17 @@
        async-warmup?: (async? #t)
        commit?: (commit? #t)
        epoch: (ep 1)
-       slab-pool: (slab-pool #f))
-  ;; Stage 0a: Full 64-bit identity gate before touching any buffer or handler.
-  (let-values (((id-ok? id-code id-reason)
-                (verify-microkernel-wave-identity env.domain-tag req-domain env.policy-seal req-policy)))
+       slab-pool: (slab-pool #f)
+       wavefront-dispatch: (wf-dispatch 'multishot))
+  (let-values (((mok? mcode mval) (validate-wavefront-dispatch-mode wf-dispatch)))
+    (if (not mok?)
+      (begin
+        (%record-wave-outcome! env #f #f #f 0 0 0 #f mval)
+        (values #f mcode (hash ("ok" #f) ("status" mcode) ("stage" "dispatch-mode")
+                               ("error" mval) ("state_committed" #f))))
+      ;; Stage 0a: Full 64-bit identity gate before touching any buffer or handler.
+      (let-values (((id-ok? id-code id-reason)
+                    (verify-microkernel-wave-identity env.domain-tag req-domain env.policy-seal req-policy)))
     (if (not id-ok?)
       (begin
         (%record-wave-outcome! env #f #t #f 0 0 0 #f id-reason)
@@ -284,6 +301,13 @@
                  (s2-disp   #f)
                  (s3-graft  #f)
                  (s4-narrow #f)
+                 (branch-fn (lambda (b-in)
+                              (let ((b-out (hash-copy b-in)))
+                                (hash-put! b-out "domain_tag" req-domain)
+                                (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
+                                (hash-put! b-out "cartridge_mounted" #t)
+                                (hash-put! b-out "graft_applied" #t)
+                                b-out)))
                  (handlers  (make-microkernel-effect-handlers
                               env req-domain req-policy graft-adapter vocab-size named-oracles
                               slab-pool: slab-pool hot-ids: hot-ids owner-fn: owner-fn
@@ -291,7 +315,10 @@
                               ep-prefetch-fn: ep-fn async-warmup?: async?
                               graft-alpha: alpha graft-max-norm: max-norm graft-norm-mode: norm-mode
                               scope-ids: scope-ids deny-ids: deny-ids
-                              forked-box: fk-box disposed-box: dp-box)))
+                              forked-box: fk-box disposed-box: dp-box
+                              wavefront-dispatch: wf-dispatch
+                              wavefront-branch-fn: branch-fn
+                              include-trap-suspend?: (not (eq? wf-dispatch 'tail-direct)))))
             (subf32vector-move! s-f32 0 sn staged-s 0)
             (subf32vector-move! h-out-f32 0 hn staged-h 0)
             (let ((wave-res
@@ -342,15 +369,11 @@
                                                 ("stage" "subspace-narrow") ("detail" s4-narrow))
                                           (let* ((cids    (hash-get s4-narrow "cand_ids"))
                                                  (capped  (%take-first-n cids eff-w))
-                                                 (scored  (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped))
-                                                 ;; Stage 4b (tail!): Multi-shot SRFI-226 continuation wavefront fork.
-                                                 (b-in    (perform! +emmu-effect-wavefront-fork+ scored))
-                                                 (b-out   (hash-copy b-in)))
-                                            (hash-put! b-out "domain_tag" req-domain)
-                                            (hash-put! b-out "precision_mode" (hash-get gov-plan "precision_mode"))
-                                            (hash-put! b-out "cartridge_mounted" #t)
-                                            (hash-put! b-out "graft_applied" #t)
-                                            b-out)))))))))))
+                                                 (scored  (map (lambda (tid) (cons tid (score-fn tid staged-h))) capped)))
+                                            ;; Stage 4b: `'multishot` COW `fork-effect-k!` or opt-in zero-capture `'tail-direct`.
+                                            (if (eq? wf-dispatch 'tail-direct)
+                                              (perform! +emmu-effect-wavefront-fork+ scored)
+                                              (branch-fn (perform! +emmu-effect-wavefront-fork+ scored))))))))))))))
                       epoch: ep trap-table: env.trap-table)))
               ;; Stage 5: Always await & reconcile lookahead tickets (zero leaked slots!).
               (lookahead-await-inflight! env.lookahead-coord)
@@ -384,10 +407,11 @@
                                 ("latent_graft" s3-graft)
                                 ("subspace_narrow" s4-narrow)
                                 ("wavefront" wave-res)
+                                ("wavefront_dispatch" (symbol->string wf-dispatch))
                                 ("forked_k" (unbox fk-box))
                                 ("disposed_k" (unbox dp-box))
                                 ("s_seal_hex" (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32))))))
-                    (values all-ok? status receipt)))))))))))
+                    (values all-ok? status receipt)))))))))))))
 
 ;;; =========================================================================
 ;;; 4. Unified Telemetry & Normalized IoC HTTP Gateway (`REQ-MICRO-3`, Audit F1)

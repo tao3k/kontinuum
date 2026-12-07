@@ -36,6 +36,7 @@
         evaluate-conjunctive-relational-oracles
         make-subspace-narrow-effect-handler
         make-multishot-wavefront-fork-handler
+        make-tail-wavefront-fork-handler
         execute-subspace-continuation-wavefront!
         dispatch-subspace-wavefront-route)
 
@@ -67,28 +68,71 @@
               (and all-ok? ok?)
               (cons (hash ("oracle" onm) ("passed" ok?) ("errored" err?)) recs)))))))
 
-;; SRFI-226 algebraic effect handler for `'emmu/narrow-vocab-subspace`.
-;; Payload: `(list syntax-ids)` -> resumes with `(values-packed-hash)`.
+;; Koka-style zero-capture tail-resumptive handler for `'emmu/narrow-vocab-subspace` (`ADR-0129`).
+;; Payload: `(list syntax-ids)` -> returns `(values-packed-hash)`.
 (def (make-subspace-narrow-effect-handler (vocab-size : :fixnum)
                                           scope-ids: (scope-ids #f)
                                           deny-ids: (deny-ids '())
                                           pred-fn: (pred-fn #f))
   (cons +emmu-effect-subspace-narrow+
-        (lambda (payload ek)
-          (let ((syn (list-ref payload 0)))
-            (let-values (((ok? code cands-or-err rep)
-                          (narrow-active-vocab-subspace
-                            vocab-size syn scope-ids: scope-ids
-                            deny-ids: deny-ids pred-fn: pred-fn)))
-              (resume-effect-k!
-                ek (hash ("ok" ok?)
-                         ("status" code)
-                         ("cand_ids" (and ok? cands-or-err))
-                         ("report" (or rep cands-or-err)))))))))
+        (make-tail-effect-handler
+          (lambda (payload)
+            (let ((syn (list-ref payload 0)))
+              (let-values (((ok? code cands-or-err rep)
+                            (narrow-active-vocab-subspace
+                              vocab-size syn scope-ids: scope-ids
+                              deny-ids: deny-ids pred-fn: pred-fn)))
+                (hash ("ok" ok?)
+                      ("status" code)
+                      ("cand_ids" (and ok? cands-or-err))
+                      ("report" (or rep cands-or-err)))))))))
 
 (def (%branch-better? a b) => :boolean
   (vocab-topk-better? (hash-get a "score") (hash-get a "token_id")
                       (hash-get b "score") (hash-get b "token_id")))
+
+;; Shared pure deterministic winner election guaranteeing observational equivalence
+;; between `'multishot` and `'tail-direct` modes (`ADR-0129`, `REQ-TAIL-2`).
+(def (%finalize-wavefront-election (W : :fixnum)
+                                   (forked-k : :fixnum)
+                                   (disposed-k : :fixnum)
+                                   (evals-rev : :list)
+                                   (survs-rev : :list)
+                                   (pruned : :fixnum)
+                                   (mode-str : :string))
+  (let ((evals (reverse evals-rev))
+        (survs (reverse survs-rev)))
+    (if (null? survs)
+      (hash ("ok"                 #f)
+            ("status"             422)
+            ("error"              "all-wavefront-branches-pruned")
+            ("dispatch_mode"      mode-str)
+            ("wave_width"         W)
+            ("branches_evaluated" W)
+            ("forked_k"           forked-k)
+            ("disposed_k"         disposed-k)
+            ("leaked_k"           (fx- forked-k disposed-k))
+            ("winner"             #f)
+            ("survivors"          '())
+            ("pruned_count"       pruned)
+            ("evaluations"        evals))
+      (let ((win (let wlp ((xs (cdr survs)) (best (car survs)))
+                   (if (null? xs) best
+                     (wlp (cdr xs)
+                          (if (%branch-better? (car xs) best) (car xs) best))))))
+        (hash ("ok"                 #t)
+              ("status"             200)
+              ("dispatch_mode"      mode-str)
+              ("wave_width"         W)
+              ("branches_evaluated" W)
+              ("forked_k"           forked-k)
+              ("disposed_k"         disposed-k)
+              ("leaked_k"           (fx- forked-k disposed-k))
+              ("winner"             win)
+              ("survivor_count"     (length survs))
+              ("survivors"          survs)
+              ("pruned_count"       pruned)
+              ("evaluations"        evals))))))
 
 ;; SRFI-226 multi-shot continuation fork & in-loop relational pruning handler (`REQ-SUBW-4`).
 ;; Payload: `candidates` (list of `(token-id . score)` pairs, `1 <= W <= 16`).
@@ -109,6 +153,7 @@
               (abort-effect-k! ek)
               (when (box? dp-b) (set-box! dp-b (fx+ (unbox dp-b) 1)))
               (hash ("ok" #f) ("status" 400) ("error" "invalid-wavefront-fork-width")
+                    ("dispatch_mode" "multishot") ("branches_evaluated" 0)
                     ("forked_k" 0) ("disposed_k" 1) ("survivors" '()) ("pruned_count" 0)))
              (else
               (let ((clones (fork-effect-k! ek W))
@@ -147,35 +192,54 @@
                               (set! pruned (fx+ pruned 1)))))))
                     (lp (fx+ idx 1) (cdr cs) (cdr ks))))
                 (when (box? dp-b) (set-box! dp-b (fx+ (unbox dp-b) disposed)))
-                (let* ((evals (reverse evals-rev))
-                       (survs (reverse survs-rev)))
-                  (if (null? survs)
-                    (hash ("ok"           #f)
-                          ("status"       422)
-                          ("error"        "all-wavefront-branches-pruned")
-                          ("wave_width"   W)
-                          ("forked_k"     W)
-                          ("disposed_k"   disposed)
-                          ("leaked_k"     (fx- W disposed))
-                          ("winner"       #f)
-                          ("survivors"    '())
-                          ("pruned_count" pruned)
-                          ("evaluations"  evals))
-                    (let ((win (let wlp ((xs (cdr survs)) (best (car survs)))
-                                 (if (null? xs) best
-                                   (wlp (cdr xs)
-                                        (if (%branch-better? (car xs) best) (car xs) best))))))
-                      (hash ("ok"           #t)
-                            ("status"       200)
-                            ("wave_width"   W)
-                            ("forked_k"     W)
-                            ("disposed_k"   disposed)
-                            ("leaked_k"     (fx- W disposed))
-                            ("winner"       win)
-                            ("survivor_count" (length survs))
-                            ("survivors"    survs)
-                            ("pruned_count" pruned)
-                            ("evaluations"  evals))))))))))))
+                (%finalize-wavefront-election W W disposed evals-rev survs-rev pruned "multishot"))))))))
+
+;; Opt-in Koka-style zero-capture tail-resumptive wavefront fork handler (`ADR-0129`, `REQ-TAIL-2`).
+;; Evaluates pure `(branch-fn b-in)` directly across all `W` candidates without invoking
+;; SRFI-226 `fork-effect-k!`, honestly reporting `forked_k = 0`, `disposed_k = 0`,
+;; `leaked_k = 0`, `branches_evaluated = W`, and `dispatch_mode = "tail-direct"`.
+(def (make-tail-wavefront-fork-handler (named-oracles : :list)
+                                       branch-fn: (branch-fn #f)
+                                       short-circuit?: (sc? #f))
+  (cons +emmu-effect-wavefront-fork+
+        (make-tail-effect-handler
+          (lambda (candidates)
+            (let ((W (if (list? candidates) (length candidates) 0)))
+              (if (or (fx< W 1) (fx> W +max-wavefront-width+))
+                (hash ("ok" #f) ("status" 400) ("error" "invalid-wavefront-fork-width")
+                      ("dispatch_mode" "tail-direct") ("branches_evaluated" 0)
+                      ("forked_k" 0) ("disposed_k" 0) ("leaked_k" 0)
+                      ("survivors" '()) ("pruned_count" 0))
+                (let lp ((idx 0) (cs candidates) (evals-rev '()) (survs-rev '()) (pruned 0))
+                  (if (null? cs)
+                    (%finalize-wavefront-election W 0 0 evals-rev survs-rev pruned "tail-direct")
+                    (let* ((pair (car cs))
+                           (tid  (car pair))
+                           (sc   (cdr pair))
+                           (b-in (hash ("branch_index" idx) ("token_id" tid) ("score" sc)))
+                           (err? #f)
+                           (res  (if (procedure? branch-fn)
+                                   (with-catch
+                                     (lambda (_e) (set! err? #t) b-in)
+                                     (lambda () (branch-fn b-in)))
+                                   b-in))
+                           (brec (if (hash-table? res) res b-in)))
+                      (let-values (((pass? orep)
+                                    (if err?
+                                      (values #f (hash ("admitted" #f) ("reason" "branch-raised")))
+                                      (evaluate-conjunctive-relational-oracles
+                                        named-oracles brec short-circuit?: sc?))))
+                        (let ((rec (hash ("branch_index" idx)
+                                         ("token_id"     tid)
+                                         ("score"        sc)
+                                         ("admitted"     pass?)
+                                         ("branch_state" brec)
+                                         ("oracle"       orep))))
+                          (lp (fx+ idx 1)
+                              (cdr cs)
+                              (cons rec evals-rev)
+                              (if pass? (cons rec survs-rev) survs-rev)
+                              (if pass? pruned (fx+ pruned 1))))))))))))))
 
 ;; Closed-loop Directions #1 + #5 Wavefront Executor (`ADR-0121` / `REQ-SUBW-1..5`):
 ;;   1. Exact 64-bit `(domain_tag, policy_seal)` gate (`403` incl. `u32` collision, `0-ULP` `gdn-s`).

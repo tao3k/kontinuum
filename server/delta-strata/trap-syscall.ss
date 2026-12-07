@@ -330,7 +330,7 @@
                     ("json_bytes_emitted" 0)
                     ("reprefill_tokens"   0)))))))
 
-;; SRFI-226 algebraic effect handler for `'emmu/graft-latent-capsule` (inline synchronous graft).
+;; Koka-style zero-capture tail-resumptive handler for `'emmu/graft-latent-capsule` (`ADR-0129`).
 (def (make-latent-graft-effect-handler (adp : latent-graft-adapter)
                                        req-domain
                                        (req-policy-seal : :string)
@@ -338,24 +338,25 @@
                                        max-norm: (max-norm 100.0)
                                        norm-mode: (norm-mode 'clamp))
   (cons +emmu-effect-graft-latent+
-        (lambda (payload ek)
-          (let* ((cap-bv (hash-get payload "capsule_u8"))
-                 (h-base (hash-get payload "h_base"))
-                 (h-out  (hash-get payload "h_out")))
-            (let-values (((uok ucode cap-or-err)
-                          (unpack-latent-capsule-u8
-                            cap-bv
-                            (latent-graft-adapter-domain-tag adp)
-                            (latent-graft-adapter-src-model adp)
-                            (latent-graft-adapter-dst-model adp)
-                            (latent-graft-adapter-policy-seal adp))))
-              (if (not uok)
-                (resume-effect-k! ek (hash ("ok" #f) ("status" ucode) ("error" cap-or-err)))
-                (let-values (((pok pcode prep)
-                              (project-and-graft-latent-batch!
-                                adp cap-or-err h-base h-out req-domain req-policy-seal
-                                alpha: alpha max-norm: max-norm norm-mode: norm-mode)))
-                  (resume-effect-k! ek (hash ("ok" pok) ("status" pcode) ("report" prep))))))))))
+        (make-tail-effect-handler
+          (lambda (payload)
+            (let* ((cap-bv (hash-get payload "capsule_u8"))
+                   (h-base (hash-get payload "h_base"))
+                   (h-out  (hash-get payload "h_out")))
+              (let-values (((uok ucode cap-or-err)
+                            (unpack-latent-capsule-u8
+                              cap-bv
+                              (latent-graft-adapter-domain-tag adp)
+                              (latent-graft-adapter-src-model adp)
+                              (latent-graft-adapter-dst-model adp)
+                              (latent-graft-adapter-policy-seal adp))))
+                (if (not uok)
+                  (hash ("ok" #f) ("status" ucode) ("error" cap-or-err))
+                  (let-values (((pok pcode prep)
+                                (project-and-graft-latent-batch!
+                                  adp cap-or-err h-base h-out req-domain req-policy-seal
+                                  alpha: alpha max-norm: max-norm norm-mode: norm-mode)))
+                    (hash ("ok" pok) ("status" pcode) ("report" prep))))))))))
 
 ;; Execute a model continuation thunk inside a pinned 44-bit QSBR epoch and the
 ;; trap table's `continuation-registry`. If `thunk` invokes `'emmu/trap-syscall-suspend`,

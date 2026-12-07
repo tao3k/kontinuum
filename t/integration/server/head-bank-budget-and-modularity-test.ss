@@ -307,9 +307,9 @@
         (check (hash-get disj "disjoint") => #t)
         (check (hash-get disj "collision_count") => 0)
         (check (hash-get disj "async_before_micro") => #t)
-        (check (hash-get disj "entry_count") => 17))
-      (check (length (strict-island-three-post-routes)) => 14)
-      (check (length (strict-idwr-emmu-exact-routes)) => 14)
+        (check (hash-get disj "entry_count") => 19))
+      (check (length (strict-island-three-post-routes)) => 17)
+      (check (length (strict-idwr-emmu-exact-routes)) => 17)
       ;; Live loopback TCP test
       (let* ((idwr-seen (box '()))
              (idwr-disp (lambda (m p b)

@@ -29,6 +29,7 @@
         plan-idle-trim-victims
         byte-budget-conservation-ok?
         strict-island-three-post-routes
+        strict-island-three-get-routes
         strict-island-three-route-allowed?
         summarize-emmu-cap-matrix
         filename-has-ascii-digit?
@@ -213,26 +214,18 @@
          (and (<= tot peak-bytes)
               (or shrank? (<= tot effective-budget-bytes))))))
 
-;; Exact 14-route Island-3 POST allowlist covering `REQ-IDWR-73..80`
-;; (12 legacy `/v1/8d/emmu/*` + 2 `/v1/mesh/emmu/*`).
-(def +island-three-exact-post-routes+
-  '("/v1/8d/emmu/fork"
-    "/v1/8d/emmu/park"
-    "/v1/8d/emmu/recall"
-    "/v1/8d/emmu/compact"
-    "/v1/8d/emmu/feedback"
-    "/v1/8d/emmu/super32-prune"
-    "/v1/8d/emmu/escape"
-    "/v1/8d/emmu/firewall-drill"
-    "/v1/8d/emmu/bitplane-upgrade"
-    "/v1/8d/emmu/wormhole-route"
-    "/v1/8d/emmu/predictive-prefetch"
-    "/v1/8d/emmu/universal-transfer"
-    "/v1/mesh/emmu/cross-model-transfer"
-    "/v1/mesh/emmu/cluster-transfer"))
-
+;; Exact 17-route Island-3 POST allowlist covering `REQ-IDWR-73..85`
+;; (12 `/v1/8d/emmu/*` + 5 `/v1/mesh/emmu/*`, single source of truth).
 (def (strict-island-three-post-routes)
-  +island-three-exact-post-routes+)
+  (strict-idwr-emmu-exact-routes))
+
+;; Exact 2-route Island-3 GET allowlist covering `REQ-IDWR-72` & `REQ-IDWR-81..84`.
+(def +island-three-exact-get-routes+
+  '("/v1/8d/telemetry"
+    "/v1/mesh/emmu/paged-bank"))
+
+(def (strict-island-three-get-routes)
+  +island-three-exact-get-routes+)
 
 (def (%has-pfx? (pfx : :string) (s : :string))
   (let ((pn (string-length pfx)))
@@ -240,15 +233,15 @@
          (string=? (substring s 0 pn) pfx))))
 
 ;; Method-aware exact Island-3 allowlist neutralizing substring `http-str-find-sub`
-;; across `/v1/8d/*` and `/v1/mesh/*` (`F13` / `F13-ext` / `F13-ext2`).
+;; across `/v1/8d/*` and `/v1/mesh/*` (`F13` / `F13-ext` / `F13-ext2` / `F13-ext3`).
 ;; Returns `#t` for non-Island-3 paths so Island 1 & Island 2 dispatch unaffected.
 (def (strict-island-three-route-allowed? (method : :string) (path : :string))
   (cond
    ((or (%has-pfx? "/v1/8d/" path) (%has-pfx? "/v1/mesh/" path))
     (cond
-     ((string=? path "/v1/8d/telemetry")
+     ((member path +island-three-exact-get-routes+)
       (string=? method "GET"))
-     ((member path +island-three-exact-post-routes+)
+     ((member path (strict-idwr-emmu-exact-routes))
       (string=? method "POST"))
      (else #f)))
    ((string=? path "/v1/models")
