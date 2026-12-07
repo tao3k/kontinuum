@@ -26,7 +26,8 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
+        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain)
 
 (.def (ClusterRouterEpp. self)
   cache-engine: 'emmu-cache
@@ -74,7 +75,7 @@
 
 (def (%next-rr-cursor! r)
   (let ((mtx (.@ r mtx))
-        (nb  (max 1 (length (.@ r backends)))))
+        (nb  (max 1 (length (cluster-router-backends r)))))
     (dynamic-wind
       (lambda () (mutex-lock! mtx))
       (lambda ()
@@ -111,12 +112,17 @@
                   (he? (if ok? (http-json-extract-bool obj "handoff_eligible" #f) #f))
                   (dom (if ok? (http-json-extract-int obj "tenant_domain" 0) 0))
                   (loc (if ok? (http-json-extract-str obj "locality" "cold_miss") "unreachable"))
-                  (inf (if ok? (http-json-extract-int obj "active_inflight" 0) 999)))
+                  (inf (if ok? (http-json-extract-int obj "active_inflight" 0) 999))
+                  (bix (router-aref b 'idx 0))
+                  (drn (cluster-router-backend-draining? r bix))
+                  (drd (cluster-router-backend-drained? r bix)))
              `((backend          . ,b)
-               (idx              . ,(router-aref b 'idx 0))
+               (idx              . ,bix)
                (status           . ,st)
                (ok               . ,ok?)
-               (healthy          . ,(and ok? (not slp)))
+               (healthy          . ,(and ok? (not slp) (not drn) (not drd)))
+               (draining         . ,drn)
+               (drained          . ,drd)
                (sleeping         . ,slp)
                (resident         . ,res?)
                (handoff-eligible . ,he?)
@@ -124,7 +130,7 @@
                (node-id          . ,nid)
                (locality         . ,loc)
                (inflight         . ,inf))))
-         (.@ r backends))))
+         (cluster-router-backends r))))
 
 (def (%score-probe policy pr)
   (let* ((loc    (router-aref pr 'locality "cold_miss"))
@@ -306,7 +312,7 @@
     (if unauth?
       (http-write-json-response conn "401 Unauthorized"
         (list->hash-table '(("ok" . #f) ("error" . "unauthorized"))))
-      (let* ((n-back     (max 1 (length (.@ r backends))))
+      (let* ((n-back     (max 1 (length (cluster-router-backends r))))
              (exp-own    (%lookup-owner r bearer-tok prev-id))
              (rr-cur     (%peek-rr-cursor r))
              (pref-idx   (or exp-own rr-cur))
@@ -405,13 +411,15 @@
   (let* ((policy  (unbox (.@ r policy-box)))
          (fwd-tok (if (.ref policy 'forward-auth-header) bearer-tok #f))
          (own-idx (%lookup-owner r bearer-tok resp-id))
-         (cands   (if own-idx
-                    (cons (list-ref (.@ r backends) own-idx)
-                          (let lp ((xs (.@ r backends)) (out '()))
+         (all-bs  (cluster-router-backends r))
+         (own-b   (and own-idx (cluster-router-lookup-backend-by-idx r own-idx)))
+         (cands   (if own-b
+                    (cons own-b
+                          (let lp ((xs all-bs) (out '()))
                             (if (null? xs) (reverse out)
                               (lp (cdr xs)
                                   (if (= (router-aref (car xs) 'idx -1) own-idx) out (cons (car xs) out))))))
-                    (.@ r backends)))
+                    all-bs))
          (path    (string-append "/v1/responses/" resp-id)))
     (let lp ((xs cands))
       (if (null? xs)
@@ -449,14 +457,18 @@
             ("cache_engine"      . "emmu-cache")
             ("policy_id"         . ,(.ref policy 'policy-id))
             ("policy_version"    . ,(unbox (.@ r policy-version-box)))
+            ("pool_version"      . ,(unbox (.@ r pool-version-box)))
             ("healthy_backends"  . ,(unbox (.@ r last-healthy-box)))
             ("sleeping_backends" . ,(unbox (.@ r last-sleeping-box)))
+            ("draining_backends" . ,(cluster-router-draining-count r))
             ("nodes" . ,(map (lambda (pr)
                                (let ((b (router-aref pr 'backend #f)))
                                  (list->hash-table
                                    `(("url"             . ,(router-aref b 'url ""))
                                      ("node_id"         . ,(router-aref pr 'node-id ""))
                                      ("healthy"         . ,(router-aref pr 'healthy #f))
+                                     ("draining"        . ,(router-aref pr 'draining #f))
+                                     ("drained"         . ,(router-aref pr 'drained #f))
                                      ("is_sleeping"     . ,(router-aref pr 'sleeping #f))
                                      ("active_inflight" . ,(router-aref pr 'inflight 0))))))
                              probes))))))))
@@ -532,12 +544,22 @@
       "# TYPE epp_router_state_migrations_total counter\n"
       "epp_router_state_migrations_total " (g 'state-migrations) "\n"
       "# TYPE epp_router_state_migration_failures_total counter\n"
-      "epp_router_state_migration_failures_total " (g 'state-migration-failures) "\n")))
+      "epp_router_state_migration_failures_total " (g 'state-migration-failures) "\n"
+      "# TYPE epp_router_pool_version gauge\n"
+      "epp_router_pool_version " (g 'pool-version) "\n"
+      "# TYPE epp_router_draining_backends gauge\n"
+      "epp_router_draining_backends " (g 'draining-backends) "\n"
+      "# TYPE epp_router_proactive_evacuations_total counter\n"
+      "epp_router_proactive_evacuations_total " (g 'proactive-evacuations) "\n"
+      "# TYPE epp_router_node_registrations_total counter\n"
+      "epp_router_node_registrations_total " (g 'node-registrations) "\n"
+      "# TYPE epp_router_node_deregistrations_total counter\n"
+      "epp_router_node_deregistrations_total " (g 'node-deregistrations) "\n")))
 
 (def (%handle-proxy-passthrough! r conn method path bearer-tok)
   (let* ((policy  (unbox (.@ r policy-box)))
          (fwd-tok (if (.ref policy 'forward-auth-header) bearer-tok #f)))
-    (let lp ((xs (.@ r backends)))
+    (let lp ((xs (cluster-router-backends r)))
       (if (null? xs)
         (http-write-json-response conn "503 Service Unavailable"
           (list->hash-table '(("ok" . #f) ("error" . "no_healthy_backends"))))
@@ -582,8 +604,10 @@
                  ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
                   (let* ((policy (unbox (.@ r policy-box)))
                          (hproto (unbox (.@ r handoff-proto-box)))
+                         (mproto (unbox (.@ r membership-proto-box)))
                          (ver    (unbox (.@ r policy-version-box)))
-                         (bproto (let lp ((xs (.@ r backends)))
+                         (pver   (unbox (.@ r pool-version-box)))
+                         (bproto (let lp ((xs (cluster-router-backends r)))
                                    (if (null? xs) #f
                                      (let ((res (router-backend-http-request (car xs) "GET" "/v1/protocols" ""
                                                                              (or bearer (.@ r admin-token)))))
@@ -591,11 +615,14 @@
                                          (http-json-parse (router-aref res 'body ""))
                                          (lp (cdr xs))))))))
                     (http-write-json-response conn "200 OK"
-                      (state-handoff-router-interface-json policy hproto ver bproto))))
+                      (cluster-router-unified-interface-json policy hproto mproto ver pver bproto))))
                  ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
                   (%handle-admin-nodes! r conn bearer))
                  ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
                   (%handle-admin-reload-policy! r conn body bearer))
+                 ((cluster-membership-try-http-route! r conn method path body bearer
+                    (%admin-authorized? r bearer) %probe-all-backends %update-health-snapshot!)
+                  #t)
                  ((and (string=? method "POST") (string=? path "/v1/responses"))
                   (%handle-responses-post! r conn body bearer))
                  ((and (or (string=? method "GET") (string=? method "DELETE"))
@@ -626,7 +653,15 @@
                      (lp (cdr xs) (+ i 1) (cons (router-parse-backend-spec (car xs) i) out))))))
     (.o host:                p-host
         port:                p-port
-        backends:            parsed
+        backends-box:        (box parsed)
+        next-bidx-box:       (box (length parsed))
+        pool-version-box:    (box 1)
+        membership-proto-box:(box (cluster-membership-proto-default))
+        draining-map:        (make-hash-table)
+        drained-map:         (make-hash-table)
+        evacuations-box:     (box 0)
+        registrations-box:   (box 0)
+        deregistrations-box: (box 0)
         admin-token:         p-admin-token
         mtx:                 (make-mutex)
         running-box:         (box #f)
@@ -693,8 +728,13 @@
     (state-migrations         . ,(unbox (.@ r state-migrations-box)))
     (state-migration-failures . ,(unbox (.@ r state-migration-failures-box)))
     (healthy-backends         . ,(unbox (.@ r last-healthy-box)))
-    (sleeping-backends . ,(unbox (.@ r last-sleeping-box)))
-    (policy-version    . ,(unbox (.@ r policy-version-box)))
+    (sleeping-backends        . ,(unbox (.@ r last-sleeping-box)))
+    (draining-backends        . ,(cluster-router-draining-count r))
+    (pool-version             . ,(unbox (.@ r pool-version-box)))
+    (proactive-evacuations    . ,(unbox (.@ r evacuations-box)))
+    (node-registrations       . ,(unbox (.@ r registrations-box)))
+    (node-deregistrations     . ,(unbox (.@ r deregistrations-box)))
+    (policy-version           . ,(unbox (.@ r policy-version-box)))
     (policy-id         . ,(.ref (unbox (.@ r policy-box)) 'policy-id))))
 
 (def (cluster-router-epp-contract-admitted?

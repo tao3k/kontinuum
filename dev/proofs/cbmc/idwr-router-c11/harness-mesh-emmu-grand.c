@@ -538,5 +538,35 @@ int main(void) {
         assert(kont_idwr_state_handoff_unified_proto_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 464u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_state_handoff_unified_proto_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 97. REQ-IDWR-97: Declarative JSON-Proto Dynamic Cluster Membership, Proactive Zero-Loss Node Drain & Rolling Scale-In/Scale-Out (`278/278` Mutants!) */
+    {
+        uint32_t m_nc = nondet_u32(), m_pd = nondet_u32(), m_ml = nondet_u32(), m_mi = nondet_u32();
+        uint32_t m_im = nondet_u32(), m_ov = nondet_u32(), m_b4 = nondet_u32(), m_n3 = nondet_u32();
+        uint32_t m_r2 = nondet_u32(), m_rb = nondet_u32(), m_pv = nondet_u32(), m_cs = nondet_u32();
+        uint32_t m_dl = nondet_u32();
+        uint32_t m_is = nondet_u32(), m_d2 = nondet_u32(), m_ev = nondet_u32(), m_ps = nondet_u32();
+        uint32_t m_pe = nondet_u32(), m_xm = nondet_u32(), m_sd = nondet_u32(), m_sn = nondet_u32();
+        uint32_t m_x4 = nondet_u32(), m_da = nondet_u32(), m_dd = nondet_u32(), m_ld = nondet_u32();
+        uint32_t m_mk = nondet_u32(), m_rs = nondet_u32();
+        uint32_t m_md = nondet_u32(), m_mr = nondet_u32(), m_pp = nondet_u32(), m_pm = nondet_u32();
+        uint32_t m_dh = nondet_u32(), m_nf = nondet_u32();
+        if (kont_idwr_cluster_membership_drain_admitted(
+                m_nc, m_pd, m_ml, m_mi, m_im, m_ov, m_b4, m_n3, m_r2, m_rb, m_pv, m_cs, m_dl,
+                m_is, m_d2, m_ev, m_ps, m_pe, m_xm, m_sd, m_sn, m_x4, m_da, m_dd, m_ld, m_mk, m_rs,
+                m_md, m_mr, m_pp, m_pm, m_dh, m_nf)) {
+            assert(m_nc == 1u && m_pd == 1u && m_ml == 1u && m_mi == 1u && m_im == 1u &&
+                   m_ov >= 1u && m_b4 >= 1u && m_n3 >= 1u && m_r2 >= 1u && m_rb >= 1u &&
+                   m_pv == 1u && m_cs == 0u && m_dl == 0u);
+            assert(m_is == 1u && m_d2 >= 1u && m_ev >= 2u && m_ps >= 1u && m_pe >= 1u &&
+                   m_xm == 1u && m_sd >= 1u && m_sn == 1u && m_x4 >= 1u && m_da >= 1u &&
+                   m_dd >= 1u && m_ld >= 1u && m_mk == 1u && m_rs == 0u);
+            assert(m_md >= 2u && m_mr == 0u && m_pp >= 1u && m_pp <= 512u &&
+                   m_pm >= 1u && m_pm <= 512u && m_dh >= 4096u && m_nf == 0u);
+        }
+        assert(kont_idwr_cluster_membership_drain_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 2u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 472u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_cluster_membership_drain_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 472u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_membership_drain_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 472u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_membership_drain_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 2u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

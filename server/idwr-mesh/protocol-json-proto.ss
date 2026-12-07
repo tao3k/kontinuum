@@ -4,7 +4,7 @@
 ;;;
 ;;; Canonical Yuanxu-compatible `json-proto` L1 JSON <-> POO Record Contract
 ;;; Decoder & Typed Serializer (`server/idwr-mesh/protocol-json-proto.ss`,
-;;; upgraded via `tao3k/gerbil-poo#25` to real `:clan/poo/type` Contracts
+;;; upgraded via `tao3k/gerbil-poo#24` to real `:clan/poo/type` Contracts
 ;;; WITHOUT importing `:clan/poo/mop` CLOS overhead).
 ;;;
 ;;; Semantics:

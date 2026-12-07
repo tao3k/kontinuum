@@ -47,6 +47,7 @@
         "protocol-registry"
         "cluster-router-policy"
         "state-handoff-protocol"
+        "cluster-membership-drain"
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"

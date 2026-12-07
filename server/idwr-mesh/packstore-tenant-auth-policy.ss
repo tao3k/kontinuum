@@ -224,7 +224,8 @@
                             (and (http-str-find-sub rl "POST /reset_prefix_cache" 0) #t)
                             (and (http-str-find-sub rl "POST /flush_cache" 0) #t)
                             (and (http-str-find-sub rl "POST /v1/cluster/state/export" 0) #t)
-                            (and (http-str-find-sub rl "POST /v1/cluster/state/import" 0) #t))))
+                            (and (http-str-find-sub rl "POST /v1/cluster/state/import" 0) #t)
+                            (and (http-str-find-sub rl "GET /v1/cluster/state/inventory" 0) #t))))
         (cond
          ((or (not (string? bearer-tok)) (= (string-length bearer-tok) 0))
           (%inc-box-locked! lc 'auth-401)

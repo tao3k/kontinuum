@@ -217,7 +217,12 @@
       ("cache_affinity"      . ,(.ref router-policy 'probe-endpoint))
       ("state_export"        . ,(.ref handoff-proto 'export-endpoint))
       ("state_import"        . ,(.ref handoff-proto 'import-endpoint))
+      ("state_inventory"     . "/v1/cluster/state/inventory")
       ("state_handoff_load"  . "/admin/cluster/state-handoff/load")
+      ("nodes_register"      . "/admin/cluster/nodes/register")
+      ("nodes_drain"         . "/admin/cluster/nodes/drain")
+      ("nodes_deregister"    . "/admin/cluster/nodes/deregister")
+      ("membership_load"     . "/admin/cluster/membership/load")
       ("sleep"               . "/sleep")
       ("wake_up"             . "/wake_up")
       ("is_sleeping"         . "/is_sleeping")
@@ -239,7 +244,9 @@
     (hash-put! out "endpoints" (%unified-endpoints-hash hproto rpolicy))
     out))
 
-(def (state-handoff-router-interface-json rpolicy hproto policy-ver backend-protocols-hash)
+(def (state-handoff-router-interface-json rpolicy hproto policy-ver backend-protocols-hash
+                                          membership-json: (m-json #f)
+                                          pool-version: (p-ver 1))
   (let* ((iface (proto-compose
                   (.o role:          "cluster-router-epp"
                       router-policy: rpolicy
@@ -248,10 +255,50 @@
          (out   (proto->json-hash ClusterInterfaceContract iface)))
     (hash-put! out "ok" #t)
     (hash-put! out "policy_version" policy-ver)
+    (hash-put! out "pool_version" p-ver)
+    (when (hash-table? m-json)
+      (hash-put! out "cluster_membership" m-json))
     (when (hash-table? backend-protocols-hash)
       (hash-put! out "serving_protocols" backend-protocols-hash))
     (hash-put! out "endpoints" (%unified-endpoints-hash hproto rpolicy))
     out))
+
+(def (%handle-state-inventory gw rl)
+  (let* ((lc       (.@ gw lifecycle))
+         (mtx      (.@ lc mtx))
+         (nid      (%node-id-of gw))
+         (sleeping (unbox (.@ lc sleeping-box)))
+         (ps       (emmu-cache-pack-stats-alist (.@ gw emmu-cache)))
+         (gen      (%aref ps 'generation 0))
+         ;; Secret-free resident response descriptor inventory: zero prompt/output text, zero tokens.
+         (items    (dynamic-wind
+                     (lambda () (mutex-lock! mtx))
+                     (lambda ()
+                       (let ((out '()))
+                         (hash-for-each
+                           (lambda (rid rec)
+                             (set! out
+                               (cons (list->hash-table
+                                       `(("response_id"          . ,rid)
+                                         ("tenant_domain"        . ,(%aref rec 'tenant-domain 1001))
+                                         ("model"                . ,(%aref rec 'model "qwen4-35b-a3b"))
+                                         ("previous_response_id" . ,(%aref rec 'previous-response-id ""))
+                                         ("pack_generation"      . ,gen)))
+                                     out)))
+                           (unbox (.@ lc responses-store-box)))
+                         (reverse out)))
+                     (lambda () (mutex-unlock! mtx)))))
+    (audit-trail-record-event! gw "state_handoff_inventory" 200 rl "cluster-handoff" 0
+                               (number->string (length items)))
+    (list "200 OK"
+          (list->hash-table
+            `(("ok"           . #t)
+              ("cache_engine" . "emmu-cache")
+              ("node_id"      . ,nid)
+              ("is_sleeping"  . ,sleeping)
+              ("count"        . ,(length items))
+              ("items"        . ,items)))
+          '())))
 
 (def (%handle-state-export! gw rl body)
   (let* ((lc       (.@ gw lifecycle))
@@ -449,6 +496,8 @@
     (cond
      ((and get? (string=? path "/v1/cluster/interface"))
       (list "200 OK" (state-handoff-unified-interface-json gw reg) '()))
+     ((and get? (string=? path "/v1/cluster/state/inventory"))
+      (%handle-state-inventory gw rl))
      ((and post? (string=? path "/v1/cluster/state/export"))
       (%handle-state-export! gw rl body))
      ((and post? (string=? path "/v1/cluster/state/import"))

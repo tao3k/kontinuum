@@ -360,6 +360,69 @@ static inline int32_t kont_idwr_state_handoff_unified_proto_admitted(
     return 1;
 }
 
+/* REQ-IDWR-97: Declarative JSON-Proto Dynamic Cluster Membership, Proactive
+ * Zero-Loss Node Drain & Rolling Scale-In/Scale-Out Pool Management (K8s GIE
+ * InferencePool / SGLang Router Control Plane / Mooncake Store Aligned;
+ * 278-Mutant / 44th Verified IDWR SysML v2 Milestone). */
+static inline int32_t kont_idwr_cluster_membership_drain_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t membership_proto_loaded,
+    uint32_t membership_inherit_ok,
+    uint32_t iface_has_membership,
+    uint32_t proto_override_200,
+    uint32_t proto_bad_400,
+    uint32_t non_admin_403,
+    uint32_t register_200,
+    uint32_t register_bad_400,
+    uint32_t pool_version_monotone,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t inventory_secret_free,
+    uint32_t drain_200,
+    uint32_t proactive_evacuated_count,
+    uint32_t post_drain_sync_200,
+    uint32_t post_drain_sse_200,
+    uint32_t post_drain_xm_bridge_ok,
+    uint32_t post_drain_sse_deltas,
+    uint32_t post_drain_sse_done,
+    uint32_t xtenant_post_drain_404,
+    uint32_t deregister_active_409,
+    uint32_t deregister_drained_200,
+    uint32_t last_node_drain_409,
+    uint32_t metrics_membership_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_MD97_SKIP_PROTO_AUTH_REG
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (membership_proto_loaded != 1u || membership_inherit_ok != 1u || iface_has_membership != 1u) return 0;
+    if (proto_override_200 < 1u || proto_bad_400 < 1u || non_admin_403 < 1u) return 0;
+    if (register_200 < 1u || register_bad_400 < 1u || pool_version_monotone != 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MD97_SKIP_DRAIN_EVAC_DEREG
+    if (inventory_secret_free != 1u || drain_200 < 1u || proactive_evacuated_count < 2u) return 0;
+    if (post_drain_sync_200 < 1u || post_drain_sse_200 < 1u) return 0;
+    if (post_drain_xm_bridge_ok != 1u || post_drain_sse_deltas < 1u || post_drain_sse_done != 1u) return 0;
+    if (xtenant_post_drain_404 < 1u) return 0;
+    if (deregister_active_409 < 1u || deregister_drained_200 < 1u || last_node_drain_409 < 1u) return 0;
+    if (metrics_membership_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MD97_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

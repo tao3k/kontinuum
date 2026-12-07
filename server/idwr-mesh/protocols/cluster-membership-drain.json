@@ -1,0 +1,20 @@
+{
+  "schema-version": "1.0",
+  "membership-id": "k8s-gie-dynamic-pool-drain-v1",
+  "extends": "kontinuum-emmu-v1",
+  "pool-control-mode": "dynamic-membership-proactive-drain",
+  "inventory-endpoint": "/v1/cluster/state/inventory",
+  "register-endpoint": "/admin/cluster/nodes/register",
+  "drain-endpoint": "/admin/cluster/nodes/drain",
+  "deregister-endpoint": "/admin/cluster/nodes/deregister",
+  "require-readyz-on-register": true,
+  "forbid-drain-last-healthy": true,
+  "require-drained-before-deregister": true,
+  "proactive-evacuate-before-sleep": true,
+  "sleep-after-drain": true,
+  "sleep-level": 1,
+  "evacuation-target-policy": "least-inflight-round-robin",
+  "max-evacuate-per-drain": 256,
+  "require-envelope-seal": true,
+  "emmu-native-only": true
+}
