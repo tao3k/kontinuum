@@ -7,23 +7,24 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 """Single-command interactive chat & speed benchmark CLI (`openai` Python SDK).
 
-Manages the full `kontinuum-serve` lifecycle in one script:
-  1. Launches `.gerbil/bin/kontinuum-serve` on a free localhost port (or custom `--port`).
-  2. Polls `/health` until ready (showing startup diagnostics on error).
-  3. Opens a streaming OpenAI-SDK chat window printing TTFT, decode tok/s, ITL, and e2e tok/s.
-  4. Gracefully terminates `kontinuum-serve` (`SIGTERM`, fallback `SIGKILL`) on `/quit`,
-     Ctrl-D, Ctrl-C, SIGHUP, SIGTERM, or uncaught exception, printing the shutdown slab line.
+Manages the full local server lifecycle for both Kontinuum serving backends:
+  - `kontinuum-serve` (AOT binary or True-SMP `serve-dev` via `gxi`):
+      Full autoregressive OpenAI chat/completions for dense & hybrid-SSM models
+      (`openjev-4b`, `openjev-4b-mxfp4`, `openjev-4b-ptq1`, `3b`, `0.5b`, `27b`).
+  - `idwr-sse` (`server/delimited-control/cli.ss serve`):
+      0-MB-GPU Coordinator + isolated MoE Worker OS process (`active_big <= 1`)
+      serving `qwen4-35b-a3b` (40L + Cold PLE) and `gemma-4-26b-a4b` (30L Q4_0)
+      with live `/model <id>` switching and `/v1/telemetry`.
 
-Pass `--base-url http://127.0.0.1:PORT` to attach to an already-running server instead.
+Pass `--base-url http://127.0.0.1:PORT` to attach to an already-running server.
 
 Examples:
-    python3 sdk/python/chat_bench.py                         # default preset: 3b (max M2 Metal)
-    python3 sdk/python/chat_bench.py --preset 3b-draft       # Qwen2.5-3B + 0.5B draft (code)
-    python3 sdk/python/chat_bench.py --preset 0.5b           # Qwen2.5-0.5B Q4_0 (~186-230 tok/s)
-    python3 sdk/python/chat_bench.py --preset 27b            # 27B T=1 q2t max cold speed
-    python3 sdk/python/chat_bench.py --preset 27b-loop       # 27B T=3 q2t looped (max warm speed)
-    python3 sdk/python/chat_bench.py --preset 27b-5g         # 27B T=3 mmap 5.1 GB low-RAM mode
-    python3 sdk/python/chat_bench.py --base-url http://127.0.0.1:8080
+    python3 sdk/python/chat_bench.py --list-presets
+    python3 sdk/python/chat_bench.py --preset openjev-4b
+    python3 sdk/python/chat_bench.py --preset qwen4-35b --max-tokens 32
+    python3 sdk/python/chat_bench.py --preset gemma4-26b --max-tokens 32
+    python3 sdk/python/chat_bench.py --preset idwr           # switch /model live
+    python3 sdk/python/chat_bench.py --preset openjev-4b-ptq1
 """
 
 from __future__ import annotations
@@ -43,156 +44,89 @@ import time
 from typing import Deque, Dict, List, Optional, Tuple
 import urllib.request
 
+_USE_GNU_READLINE = False
 try:
-    import readline  # noqa: F401 - enables line editing & history in TTY
+    import readline as _readline  # enables line editing & history in TTY
+
+    _rl_backend = getattr(_readline, "backend", "") or ""
+    _rl_doc = (_readline.__doc__ or "").lower()
+    # Apple macOS libedit/editline has a known bug where CJK IME input triggers
+    # spurious EOFError in input(). Only use input()+readline with GNU readline.
+    _USE_GNU_READLINE = (_rl_backend != "editline") and ("libedit" not in _rl_doc)
 except ImportError:
-    pass
+    _USE_GNU_READLINE = False
+
+
+def _configure_utf8_stdio() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _read_user_line(prompt: str) -> str:
+    """Read one UTF-8 line safely (bypasses macOS libedit CJK IME EOF crash)."""
+    if _USE_GNU_READLINE and sys.stdin.isatty():
+        return input(prompt)
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if line == "":
+        raise EOFError
+    return line.rstrip("\r\n")
 
 from openai import OpenAI
+import httpx
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SERVE_BIN = REPO_ROOT / ".gerbil" / "bin" / "kontinuum-serve"
-
-PRESETS: Dict[str, Dict[str, str]] = {
-    "3b": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Qwen2.5-3B-Instruct",
-        "KONTINUUM_FORMAT": "auto",
-        "KONTINUUM_DTYPE": "q4_0",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_SELF_SPEC": "off",
-        "KONTINUUM_MAX_BATCH": "16",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_PREFILL_CHUNK": "64",
-        "KONTINUUM_PREFILL_CHUNK_MODE": "adaptive",
-        "KONTINUUM_PREFILL_CHUNK_MAX": "256",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-    "3b-draft": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Qwen2.5-3B-Instruct",
-        "KONTINUUM_FORMAT": "auto",
-        "KONTINUUM_DTYPE": "q4_0",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_DRAFT_MODEL_DIR": ".cache/models/Qwen2.5-0.5B-Instruct",
-        "KONTINUUM_DRAFT_DTYPE": "q4_0",
-        "KONTINUUM_DRAFT_K": "1",
-        "KONTINUUM_DRAFT_MIN_PROB": "0.35",
-        "KONTINUUM_DRAFT_ADAPTIVE": "1",
-        "KONTINUUM_SELF_SPEC": "tree",
-        "KONTINUUM_SELF_SPEC_WINDOW": "5",
-        "KONTINUUM_MAX_BATCH": "16",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_PREFILL_CHUNK": "64",
-        "KONTINUUM_PREFILL_CHUNK_MODE": "adaptive",
-        "KONTINUUM_PREFILL_CHUNK_MAX": "256",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-    "0.5b": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Qwen2.5-0.5B-Instruct",
-        "KONTINUUM_FORMAT": "auto",
-        "KONTINUUM_DTYPE": "q4_0",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_SELF_SPEC": "off",
-        "KONTINUUM_MAX_BATCH": "16",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_PREFILL_CHUNK": "64",
-        "KONTINUUM_PREFILL_CHUNK_MODE": "adaptive",
-        "KONTINUUM_PREFILL_CHUNK_MAX": "256",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-    "27b": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Ternary-Bonsai-2.5-27B/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
-        "KONTINUUM_FORMAT": "gguf",
-        "KONTINUUM_DTYPE": "ptq1_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_WEIGHT_MEM": "q2t",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_SSM_DECOUPLED": "1",
-        "KONTINUUM_SSM_STATE": "q8_0",
-        "KONTINUUM_GDN_STATE_Q8": "1",
-        "KONTINUUM_SSM_SLOTS": "10",
-        "KONTINUUM_MAX_MEM_MB": "0",
-        "KONTINUUM_MAX_BATCH": "32",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_TOKENS_PER_BLOCK": "64",
-        "KONTINUUM_PREFILL_CHUNK": "64",
-        "KONTINUUM_PREFILL_CHUNK_MODE": "adaptive",
-        "KONTINUUM_PREFILL_CHUNK_MAX": "256",
-        "KONTINUUM_SELF_SPEC": "off",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-    "27b-loop": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Ternary-Bonsai-2.5-27B/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
-        "KONTINUUM_FORMAT": "gguf",
-        "KONTINUUM_DTYPE": "ptq1_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_WEIGHT_MEM": "q2t",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_SSM_DECOUPLED": "1",
-        "KONTINUUM_SSM_STATE": "q8_0",
-        "KONTINUUM_GDN_STATE_Q8": "1",
-        "KONTINUUM_SSM_SLOTS": "10",
-        "KONTINUUM_MAX_MEM_MB": "0",
-        "KONTINUUM_MAX_BATCH": "32",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_TOKENS_PER_BLOCK": "64",
-        "KONTINUUM_PREFILL_CHUNK": "64",
-        "KONTINUUM_PREFILL_CHUNK_MODE": "adaptive",
-        "KONTINUUM_PREFILL_CHUNK_MAX": "256",
-        "KONTINUUM_LOOP_OVERLAY": ".cache/models/Ternary-Bonsai-2.5-27B/v3.1/ckpt_200.safetensors",
-        "KONTINUUM_LOOP_CORE_START": "24",
-        "KONTINUUM_LOOP_CORE_END": "40",
-        "KONTINUUM_LOOP_MAX_PASSES": "4",
-        "KONTINUUM_LOOP_PASSES": "3",
-        "KONTINUUM_LOOP_CODA_LAYERS": "12",
-        "KONTINUUM_LOOP_LORA_ALPHA": "32.0",
-        "KONTINUUM_LOOP_OMEGA": "0.5",
-        "KONTINUUM_SELF_SPEC": "looped",
-        "KONTINUUM_SELF_SPEC_WINDOW": "4",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-    "27b-5g": {
-        "KONTINUUM_BACKEND": "metal",
-        "KONTINUUM_MODEL_DIR": ".cache/models/Ternary-Bonsai-2.5-27B/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
-        "KONTINUUM_FORMAT": "gguf",
-        "KONTINUUM_DTYPE": "ptq1_0",
-        "KONTINUUM_LINEAR_MODE": "fast",
-        "KONTINUUM_WEIGHT_MEM": "mmap",
-        "KONTINUUM_KV_DTYPE": "q8_0",
-        "KONTINUUM_SSM_DECOUPLED": "1",
-        "KONTINUUM_SSM_STATE": "q8_0",
-        "KONTINUUM_GDN_STATE_Q8": "1",
-        "KONTINUUM_SSM_SLOTS": "10",
-        "KONTINUUM_MAX_MEM_MB": "5120",
-        "KONTINUUM_MAX_BATCH": "32",
-        "KONTINUUM_MAX_SEQ_LEN": "4096",
-        "KONTINUUM_TOKENS_PER_BLOCK": "64",
-        "KONTINUUM_LOOP_OVERLAY": ".cache/models/Ternary-Bonsai-2.5-27B/v3.1/ckpt_200.safetensors",
-        "KONTINUUM_LOOP_CORE_START": "24",
-        "KONTINUUM_LOOP_CORE_END": "40",
-        "KONTINUUM_LOOP_MAX_PASSES": "4",
-        "KONTINUUM_LOOP_PASSES": "3",
-        "KONTINUUM_LOOP_CODA_LAYERS": "12",
-        "KONTINUUM_LOOP_LORA_ALPHA": "32.0",
-        "KONTINUUM_LOOP_OMEGA": "0.5",
-        "KONTINUUM_SELF_SPEC": "tree",
-        "KONTINUUM_SELF_SPEC_WINDOW": "3",
-        "KONTINUUM_SKIP_HW_CALIB": "1",
-    },
-}
+try:
+    from chat_bench_presets import (
+        DEFAULT_SERVE_BIN,
+        PRESETS,
+        REPO_ROOT,
+        PresetSpec,
+        build_server_env,
+        choose_auto_preset,
+        discover_smp_gerbil_home,
+        preset_missing_paths,
+        print_presets,
+        resolve_repo_path,
+        should_use_serve_dev,
+    )
+except ImportError:
+    from .chat_bench_presets import (
+        DEFAULT_SERVE_BIN,
+        PRESETS,
+        REPO_ROOT,
+        PresetSpec,
+        build_server_env,
+        choose_auto_preset,
+        discover_smp_gerbil_home,
+        preset_missing_paths,
+        print_presets,
+        resolve_repo_path,
+        should_use_serve_dev,
+    )
 
 
-def pick_free_port(host: str = "127.0.0.1") -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind((host, 0))
-        return int(s.getsockname()[1])
+def pick_free_port(host: str = "127.0.0.1", adjacent_pair: bool = False) -> int:
+    if not adjacent_pair:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((host, 0))
+            return int(s.getsockname()[1])
+    for _ in range(64):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s1:
+            s1.bind((host, 0))
+            p1 = int(s1.getsockname()[1])
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s2:
+                    s2.bind((host, p1 + 1))
+                    return p1
+            except OSError:
+                continue
+    return pick_free_port(host, adjacent_pair=False)
 
 
 def normalize_base_url(raw: str) -> str:
@@ -200,56 +134,16 @@ def normalize_base_url(raw: str) -> str:
     return url if url.endswith("/v1") else f"{url}/v1"
 
 
-def build_server_env(args: argparse.Namespace, port: int) -> Dict[str, str]:
-    env = os.environ.copy()
-    env.update(PRESETS[args.preset])
-    if args.model_dir:
-        env["KONTINUUM_MODEL_DIR"] = args.model_dir
-        env.pop("KONTINUUM_LOOP_OVERLAY", None)
-        if args.draft_dir is None:
-            env.pop("KONTINUUM_DRAFT_MODEL_DIR", None)
-    if args.draft_dir is not None:
-        if args.draft_dir == "":
-            env.pop("KONTINUUM_DRAFT_MODEL_DIR", None)
-        else:
-            env["KONTINUUM_DRAFT_MODEL_DIR"] = args.draft_dir
-            env.setdefault("KONTINUUM_DRAFT_DTYPE", args.dtype or "q4_0")
-    if args.dtype:
-        env["KONTINUUM_DTYPE"] = args.dtype
-    if args.backend:
-        env["KONTINUUM_BACKEND"] = args.backend
-    if args.linear_mode:
-        env["KONTINUUM_LINEAR_MODE"] = args.linear_mode
-    if args.spec:
-        env["KONTINUUM_SELF_SPEC"] = args.spec
-    if args.window is not None:
-        env["KONTINUUM_SELF_SPEC_WINDOW"] = str(args.window)
-    if args.branch_k is not None:
-        env["KONTINUUM_DRAFT_K"] = str(args.branch_k)
-    if args.weight_mem:
-        env["KONTINUUM_WEIGHT_MEM"] = args.weight_mem
-    if args.max_mem_mb is not None:
-        env["KONTINUUM_MAX_MEM_MB"] = str(args.max_mem_mb)
-    env["KONTINUUM_HOST"] = args.host
-    env["KONTINUUM_PORT"] = str(port)
-
-    lib_dirs = [str(REPO_ROOT / ".gerbil" / "runtime")]
-    smp_lib = REPO_ROOT.parent / "gerbil-smp-kontinuum" / "build" / "lib"
-    if smp_lib.is_dir():
-        lib_dirs.append(str(smp_lib))
-    prev_dyld = env.get("DYLD_FALLBACK_LIBRARY_PATH", "")
-    if prev_dyld:
-        lib_dirs.append(prev_dyld)
-    env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(lib_dirs)
-    return env
-
-
 class ManagedServer:
-    """Starts `kontinuum-serve` in its own session and guarantees clean SIGTERM teardown."""
+    """Starts `kontinuum-serve` or the IDWR SSE gateway in its own session with clean teardown."""
 
     def __init__(
         self,
+        spec: PresetSpec,
         serve_bin: Path,
+        explicit_bin: bool,
+        force_serve_dev: bool,
+        smp_home: Optional[Path],
         env: Dict[str, str],
         host: str,
         port: int,
@@ -257,7 +151,11 @@ class ManagedServer:
         gambit_opts: str,
         log_path: Optional[str] = None,
     ) -> None:
+        self.spec = spec
         self.serve_bin = serve_bin
+        self.explicit_bin = explicit_bin
+        self.force_serve_dev = force_serve_dev
+        self.smp_home = smp_home
         self.env = env
         self.host = host
         self.port = port
@@ -266,7 +164,7 @@ class ManagedServer:
         self.log_path = log_path
         self.base_url = f"http://{host}:{port}/v1"
         self.proc: Optional[subprocess.Popen[str]] = None
-        self.logs: Deque[str] = deque(maxlen=200)
+        self.logs: Deque[str] = deque(maxlen=250)
         self._lock = threading.Lock()
         self._stopped = False
         self._log_fh = None
@@ -281,26 +179,53 @@ class ManagedServer:
                 self._log_fh.write(line)
                 self._log_fh.flush()
 
-    def start(self) -> str:
-        if not self.serve_bin.is_file():
-            raise FileNotFoundError(
-                f"Missing server binary: {self.serve_bin} (run `just build-serve` first)"
-            )
+    def _build_command(self) -> Tuple[List[str], str]:
+        if self.spec.engine == "idwr-sse":
+            missing = preset_missing_paths(self.spec)
+            if missing:
+                raise FileNotFoundError(f"Missing model file(s) for `{self.spec.name}`: {', '.join(missing)}")
+            if self.smp_home is None:
+                raise FileNotFoundError(
+                    "True-SMP `gxi` not found (checked ../gerbil-smp-kontinuum/build and ../gerbil-smp/build)"
+                )
+            gxi = str(self.smp_home / "bin" / "gxi")
+            expr = f'(import :tao3k/kontinuum/server/delimited-control/cli) (main "serve" "{self.port}")'
+            return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse ({self.spec.default_model}, worker_port={self.port + 1})"
+
         model_rel = self.env.get("KONTINUUM_MODEL_DIR", "")
-        model_path = Path(model_rel) if os.path.isabs(model_rel) else (REPO_ROOT / model_rel)
+        model_path = resolve_repo_path(model_rel)
         if not model_path.exists():
             raise FileNotFoundError(f"Model path does not exist: {model_path}")
+        tok_rel = self.env.get("KONTINUUM_TOKENIZER_PATH")
+        if tok_rel and not resolve_repo_path(tok_rel).exists():
+            raise FileNotFoundError(f"Tokenizer path does not exist: {resolve_repo_path(tok_rel)}")
+
+        use_dev = should_use_serve_dev(self.serve_bin, self.explicit_bin, self.force_serve_dev)
+        if use_dev:
+            if self.smp_home is None:
+                raise FileNotFoundError(
+                    f"Missing AOT binary `{self.serve_bin}` and True-SMP `gxi` (run `just build-serve-libs`)"
+                )
+            gxi = str(self.smp_home / "bin" / "gxi")
+            cmd = [gxi, self.gambit_opts, "-e", '(import :tao3k/kontinuum/server/http-plane/kontinuum-serve) (main)']
+            label = f"{model_rel} [serve-dev, backend={self.env.get('KONTINUUM_BACKEND')}, dtype={self.env.get('KONTINUUM_DTYPE')}]"
+            return cmd, label
+
+        if not self.serve_bin.is_file():
+            raise FileNotFoundError(
+                f"Missing server binary: {self.serve_bin} (run `just build-serve` or `just build-serve-libs`)"
+            )
+        label = f"{model_rel} [aot, backend={self.env.get('KONTINUUM_BACKEND')}, spec={self.env.get('KONTINUUM_SELF_SPEC')}]"
+        return [str(self.serve_bin), self.gambit_opts], label
+
+    def start(self) -> str:
+        cmd, label = self._build_command()
         if self.log_path:
             self._log_fh = open(self.log_path, "w", encoding="utf-8")
 
-        cmd = [str(self.serve_bin), self.gambit_opts]
         t0 = time.perf_counter()
-        print(
-            f"[server] starting {model_rel} on {self.host}:{self.port} "
-            f"(backend={self.env.get('KONTINUUM_BACKEND')}, spec={self.env.get('KONTINUUM_SELF_SPEC')})...",
-            flush=True,
-        )
-        # Isolated session keeps terminal Ctrl-C scoped to Python so teardown stays graceful.
+        print(f"[server] starting {label} on {self.host}:{self.port}...", flush=True)
+        # Isolated session keeps terminal Ctrl-C scoped to Python and tears down Coordinator + Worker cleanly.
         self.proc = subprocess.Popen(
             cmd,
             cwd=str(REPO_ROOT),
@@ -323,26 +248,19 @@ class ManagedServer:
             if self.proc.poll() is not None:
                 if self._reader:
                     self._reader.join(timeout=1.0)
-                tail = "\n".join(list(self.logs)[-25:])
-                raise RuntimeError(
-                    f"kontinuum-serve exited early (rc={self.proc.returncode}):\n{tail}"
-                )
+                tail = "\n".join(list(self.logs)[-30:])
+                raise RuntimeError(f"server exited early (rc={self.proc.returncode}):\n{tail}")
             try:
                 with urllib.request.urlopen(health_url, timeout=1.0) as resp:
                     if resp.status == 200:
-                        print(
-                            f"[server] ready in {time.perf_counter() - t0:.2f}s (pid={self.proc.pid})",
-                            flush=True,
-                        )
+                        print(f"[server] ready in {time.perf_counter() - t0:.2f}s (pid={self.proc.pid})", flush=True)
                         return self.base_url
             except Exception:
                 time.sleep(0.15)
 
         self.stop(quiet=True)
-        tail = "\n".join(list(self.logs)[-25:])
-        raise TimeoutError(
-            f"kontinuum-serve did not become healthy within {self.startup_timeout:.0f}s:\n{tail}"
-        )
+        tail = "\n".join(list(self.logs)[-30:])
+        raise TimeoutError(f"server did not become healthy within {self.startup_timeout:.0f}s:\n{tail}")
 
     def stop(self, quiet: bool = False) -> None:
         with self._lock:
@@ -389,35 +307,77 @@ class ManagedServer:
         self.stop(quiet=False)
 
 
-def resolve_model(client: OpenAI, requested: Optional[str]) -> str:
+def list_server_models(client: OpenAI) -> List[str]:
+    try:
+        return [m.id for m in client.models.list().data if getattr(m, "id", None)]
+    except Exception:
+        return []
+
+
+def resolve_model(client: OpenAI, requested: Optional[str], preferred: Optional[str] = None) -> str:
     if requested:
         return requested
-    try:
-        models = client.models.list()
-        if models.data:
-            return models.data[0].id
-    except Exception:
-        pass
-    return "kontinuum"
+    available = list_server_models(client)
+    if preferred and preferred in available:
+        return preferred
+    if available:
+        return available[0]
+    return preferred or "kontinuum"
 
 
-def fetch_server_metrics(base_url: str) -> Optional[Dict[str, object]]:
-    root = base_url[:-3] if base_url.endswith("/v1") else base_url
+def _fetch_json(url: str) -> Optional[Dict[str, object]]:
     try:
-        with urllib.request.urlopen(f"{root}/metrics", timeout=3.0) as resp:
+        with urllib.request.urlopen(url, timeout=3.0) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        print(f"[metrics unavailable: {exc}]", file=sys.stderr)
+    except Exception:
         return None
 
 
 def print_server_metrics(base_url: str) -> None:
-    data = fetch_server_metrics(base_url)
-    if not data:
+    root = base_url[:-3] if base_url.endswith("/v1") else base_url
+    data = _fetch_json(f"{root}/metrics")
+    if data:
+        shown = False
+        perf = {
+            k: data[k]
+            for k in (
+                "gpu_utilization_pct",
+                "gpu_active_ms_total",
+                "gpu_idle_gap_ms_total",
+                "linear_mode",
+                "linear_provider",
+                "weight_mem_mode",
+            )
+            if k in data
+        }
+        if perf:
+            print(f"  runtime_perf: {json.dumps(perf, sort_keys=True)}")
+            shown = True
+        for key in ("scheduler_fastpath", "self_spec", "draft_provider", "external_draft"):
+            if key in data and isinstance(data[key], dict):
+                print(f"  {key}: {json.dumps(data[key], sort_keys=True)}")
+                shown = True
+        if not shown:
+            print(f"  metrics: {json.dumps(data, sort_keys=True)}")
         return
-    for key in ("self_spec", "draft_provider", "external_draft"):
-        if key in data and isinstance(data[key], dict):
-            print(f"  {key}: {json.dumps(data[key], sort_keys=True)}")
+    telem = _fetch_json(f"{root}/v1/telemetry")
+    health = _fetch_json(f"{root}/health")
+    if telem or health:
+        if health:
+            print(f"  health: {json.dumps(health, sort_keys=True)}")
+        if telem:
+            print(f"  telemetry: {json.dumps(telem, sort_keys=True)}")
+        return
+    print("[metrics/telemetry unavailable]", file=sys.stderr)
+
+
+def _extract_usage(obj: object) -> Tuple[int, int, bool]:
+    usage = getattr(obj, "usage", None)
+    if not usage:
+        return 0, 0, False
+    pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+    ct = int(getattr(usage, "completion_tokens", 0) or 0)
+    return pt, ct, ct > 0 or pt > 0
 
 
 def run_turn(
@@ -428,6 +388,7 @@ def run_turn(
     temperature: float,
     stream: bool,
     raw_completions: bool,
+    include_usage_opt: bool = True,
 ) -> Tuple[str, int, int, float, float, bool]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage)."""
     t0 = time.perf_counter()
@@ -437,6 +398,7 @@ def run_turn(
     prompt_toks = 0
     comp_toks = 0
     exact_usage = False
+    extra_stream = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
 
     if raw_completions:
         prompt = messages[-1]["content"]
@@ -447,7 +409,7 @@ def run_turn(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=True,
-                stream_options={"include_usage": True},
+                **extra_stream,  # type: ignore[arg-type]
             )
             for ev in resp:
                 if ev.choices:
@@ -459,10 +421,9 @@ def run_turn(
                         chunks.append(delta)
                         sys.stdout.write(delta)
                         sys.stdout.flush()
-                if getattr(ev, "usage", None):
-                    prompt_toks = int(ev.usage.prompt_tokens or 0)
-                    comp_toks = int(ev.usage.completion_tokens or 0)
-                    exact_usage = True
+                pt, ct, ok = _extract_usage(ev)
+                if ok:
+                    prompt_toks, comp_toks, exact_usage = pt, ct, True
         else:
             resp = client.completions.create(
                 model=model,
@@ -476,10 +437,7 @@ def run_turn(
             chunks.append(text)
             sys.stdout.write(text)
             sys.stdout.flush()
-            if getattr(resp, "usage", None):
-                prompt_toks = int(resp.usage.prompt_tokens or 0)
-                comp_toks = int(resp.usage.completion_tokens or 0)
-                exact_usage = True
+            prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
     elif stream:
         resp = client.chat.completions.create(
             model=model,
@@ -487,7 +445,7 @@ def run_turn(
             max_tokens=max_tokens,
             temperature=temperature,
             stream=True,
-            stream_options={"include_usage": True},
+            **extra_stream,  # type: ignore[arg-type]
         )
         for ev in resp:
             if ev.choices:
@@ -499,10 +457,9 @@ def run_turn(
                     chunks.append(delta)
                     sys.stdout.write(delta)
                     sys.stdout.flush()
-            if getattr(ev, "usage", None):
-                prompt_toks = int(ev.usage.prompt_tokens or 0)
-                comp_toks = int(ev.usage.completion_tokens or 0)
-                exact_usage = True
+            pt, ct, ok = _extract_usage(ev)
+            if ok:
+                prompt_toks, comp_toks, exact_usage = pt, ct, True
     else:
         resp = client.chat.completions.create(
             model=model,
@@ -516,10 +473,7 @@ def run_turn(
         chunks.append(text)
         sys.stdout.write(text)
         sys.stdout.flush()
-        if getattr(resp, "usage", None):
-            prompt_toks = int(resp.usage.prompt_tokens or 0)
-            comp_toks = int(resp.usage.completion_tokens or 0)
-            exact_usage = True
+        prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
 
     t1 = time.perf_counter()
     total_s = max(t1 - t0, 1e-9)
@@ -553,30 +507,33 @@ def format_stats(
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Single-command managed `kontinuum-serve` + OpenAI-SDK interactive chat & tok/s tester."
+        description="Single-command managed Kontinuum (`kontinuum-serve` + IDWR SSE) interactive chat & tok/s tester."
     )
-    # Connection vs auto-managed server lifecycle
+    p.add_argument("--list-presets", action="store_true", help="List all presets with local cache status and exit")
     p.add_argument(
         "--base-url",
         default=os.environ.get("KONTINUUM_BASE_URL"),
-        help="Attach to an existing OpenAI-compatible server instead of spawning `kontinuum-serve`",
+        help="Attach to an existing OpenAI-compatible server instead of spawning a local server",
     )
     p.add_argument(
         "--preset",
-        choices=sorted(PRESETS.keys()),
-        default="3b",
-        help="Auto-launched local model preset (default: 3b)",
+        choices=["auto", *PRESETS.keys()],
+        default="auto",
+        help="Auto-launched local model preset (default: auto-detect cached model)",
     )
-    p.add_argument("--serve-bin", default=str(DEFAULT_SERVE_BIN), help="Path to `kontinuum-serve` binary")
+    p.add_argument("--serve-bin", default=None, help=f"Path to `kontinuum-serve` binary (default: {DEFAULT_SERVE_BIN})")
+    p.add_argument("--serve-dev", action="store_true", help="Force `server/http-plane/kontinuum-serve.ss` via True-SMP `gxi` (.gerbil/smp-lib)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
-    p.add_argument("--startup-timeout", type=float, default=120.0, help="Seconds to wait for /health")
+    p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
     p.add_argument("--gambit-opts", default="-:p4,max-heap=2G", help="Gambit runtime options")
     p.add_argument("--server-log", default=None, help="Optional file path to mirror server stdout/stderr")
     # Optional preset overrides
     p.add_argument("--model-dir", default=None, help="Override KONTINUUM_MODEL_DIR")
+    p.add_argument("--tokenizer-path", default=None, help="Override KONTINUUM_TOKENIZER_PATH (for weight-only GGUF)")
+    p.add_argument("--format", default=None, help="Override KONTINUUM_FORMAT (auto | gguf | safetensors)")
     p.add_argument("--draft-dir", default=None, help="Override KONTINUUM_DRAFT_MODEL_DIR ('' disables)")
-    p.add_argument("--dtype", default=None, help="Override KONTINUUM_DTYPE (e.g. q4_0, q8_0, ptq1_0)")
+    p.add_argument("--dtype", default=None, help="Override KONTINUUM_DTYPE (q4_0 | q8_0 | mxfp4 | ptq1_0)")
     p.add_argument("--backend", default=None, help="Override KONTINUUM_BACKEND (metal | cpu)")
     p.add_argument("--linear-mode", default=None, help="Override KONTINUUM_LINEAR_MODE (fast | audit)")
     p.add_argument("--spec", default=None, help="Override KONTINUUM_SELF_SPEC (off | tree | looped | dynamic)")
@@ -586,7 +543,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--max-mem-mb", type=int, default=None, help="Override KONTINUUM_MAX_MEM_MB (0 = no eviction)")
     # Chat / benchmark options
     p.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "kontinuum"), help="API key")
-    p.add_argument("--model", default=None, help="Model ID (auto-detected from /v1/models if omitted)")
+    p.add_argument("--model", default=None, help="Model ID (auto-detected from /v1/models or preset if omitted)")
     p.add_argument("--system", default=None, help="Optional system prompt")
     p.add_argument("--max-tokens", type=int, default=256, help="Max completion tokens per turn")
     p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0)")
@@ -596,11 +553,40 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[ManagedServer]) -> int:
-    client = OpenAI(base_url=base_url, api_key=args.api_key)
-    model = resolve_model(client, args.model)
+class _CloseConnTransport(httpx.HTTPTransport):
+    """Sets Connection: close for single-request-per-socket IDWR HTTP gateways (raw UTF-8 safe)."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            headers = dict(request.headers)
+            headers["connection"] = "close"
+            request = httpx.Request(
+                method=request.method,
+                url=request.url,
+                headers=headers,
+                content=request.content,
+            )
+        return super().handle_request(request)
+
+
+def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> OpenAI:
+    if not is_idwr:
+        return OpenAI(base_url=base_url, api_key=api_key)
+    return OpenAI(base_url=base_url, api_key=api_key, http_client=httpx.Client(transport=_CloseConnTransport()))
+
+
+def run_chat_session(
+    base_url: str,
+    args: argparse.Namespace,
+    server: Optional[ManagedServer],
+    spec: Optional[PresetSpec],
+) -> int:
+    is_idwr = spec is not None and spec.engine == "idwr-sse"
+    client = make_openai_client(base_url, args.api_key, is_idwr)
+    preferred = spec.default_model if spec is not None else None
+    model = resolve_model(client, args.model, preferred=preferred)
     stream = not args.no_stream
-    max_tokens = args.max_tokens
+    max_tokens = min(args.max_tokens, 1024) if (is_idwr and args.max_tokens > 1024) else args.max_tokens
     temperature = args.temperature
 
     def init_messages() -> List[Dict[str, str]]:
@@ -613,26 +599,40 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
     tot_ttft_s = 0.0
 
     if args.prompt is not None:
+        if is_idwr and args.completions:
+            print("[note] IDWR SSE gateway serves /v1/chat/completions; ignoring --completions", file=sys.stderr)
         messages.append({"role": "user", "content": args.prompt})
         reply, pt, ct, ttft_s, total_s, exact = run_turn(
-            client, model, messages, max_tokens, temperature, stream, args.completions
+            client,
+            model,
+            messages,
+            max_tokens,
+            temperature,
+            stream,
+            args.completions and not is_idwr,
+            include_usage_opt=not is_idwr,
         )
         if not reply.endswith("\n"):
             print()
-        print(f"\n[speed] {format_stats(pt, ct, ttft_s, total_s, stream, exact)}")
+        print(f"\n[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}")
         return 0
 
-    mode = "completions" if args.completions else "chat"
-    tag = f"preset={args.preset}" if server is not None else "external"
+    mode = "completions" if (args.completions and not is_idwr) else "chat"
+    tag = f"preset={spec.name} ({spec.engine})" if (server is not None and spec is not None) else "external"
     print(
         f"Kontinuum Chat Bench ({tag}) | url={base_url} | model={model} | "
         f"mode={mode} | stream={stream} | max_tokens={max_tokens} | temp={temperature}"
     )
-    print("Commands: /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /help, /quit\n")
+    if is_idwr:
+        print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
+    print("Commands: /models, /model <id>, /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /help, /quit\n")
 
     while True:
         try:
-            user_text = input("You> ").strip()
+            user_text = _read_user_line("You> ").strip()
+        except UnicodeDecodeError as exc:
+            print(f"\n[input encoding error: {exc}; please retry]\n", file=sys.stderr)
+            continue
         except (EOFError, KeyboardInterrupt):
             print("\nBye.")
             break
@@ -646,7 +646,17 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
             print("[history cleared]\n")
             continue
         if user_text == "/help":
-            print("Commands: /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /quit\n")
+            print("Commands: /models, /model <id>, /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /quit\n")
+            continue
+        if user_text == "/models":
+            avail = list_server_models(client)
+            print(f"[models] active={model} | available={', '.join(avail) if avail else '(none)'}\n")
+            continue
+        if user_text.startswith("/model "):
+            target = user_text.split(None, 1)[1].strip()
+            if target:
+                model = target
+                print(f"[model={model}]\n")
             continue
         if user_text == "/metrics":
             print_server_metrics(base_url)
@@ -674,7 +684,8 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
             continue
         if user_text.startswith("/max "):
             try:
-                max_tokens = max(1, int(user_text.split(None, 1)[1]))
+                req_max = max(1, int(user_text.split(None, 1)[1]))
+                max_tokens = min(req_max, 1024) if is_idwr else req_max
                 print(f"[max_tokens={max_tokens}]\n")
             except ValueError:
                 print("[usage: /max <positive int>]\n")
@@ -692,7 +703,14 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
         sys.stdout.flush()
         try:
             reply, pt, ct, ttft_s, total_s, exact = run_turn(
-                client, model, messages, max_tokens, temperature, stream, args.completions
+                client,
+                model,
+                messages,
+                max_tokens,
+                temperature,
+                stream,
+                args.completions and not is_idwr,
+                include_usage_opt=not is_idwr,
             )
         except KeyboardInterrupt:
             print("\n[interrupted]\n")
@@ -705,8 +723,8 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
 
         if not reply.endswith("\n"):
             print()
-        print(f"[speed] {format_stats(pt, ct, ttft_s, total_s, stream, exact)}\n")
-        if not args.completions:
+        print(f"[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}\n")
+        if not (args.completions and not is_idwr):
             messages.append({"role": "assistant", "content": reply})
         tot_turns += 1
         tot_comp_toks += ct
@@ -717,14 +735,28 @@ def run_chat_session(base_url: str, args: argparse.Namespace, server: Optional[M
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _configure_utf8_stdio()
     args = parse_args(argv)
+    if args.list_presets:
+        print_presets()
+        return 0
     if args.base_url:
-        return run_chat_session(normalize_base_url(args.base_url), args, None)
+        return run_chat_session(normalize_base_url(args.base_url), args, None, None)
 
-    port = args.port if args.port > 0 else pick_free_port(args.host)
-    env = build_server_env(args, port)
+    preset_name = choose_auto_preset() if args.preset == "auto" else args.preset
+    spec = PRESETS[preset_name]
+    smp_home = discover_smp_gerbil_home()
+    port = args.port if args.port > 0 else pick_free_port(args.host, adjacent_pair=(spec.engine == "idwr-sse"))
+    env = build_server_env(args, spec, port, smp_home)
+    explicit_bin = args.serve_bin is not None
+    serve_bin = Path(args.serve_bin) if explicit_bin else DEFAULT_SERVE_BIN
+
     server = ManagedServer(
-        serve_bin=Path(args.serve_bin),
+        spec=spec,
+        serve_bin=serve_bin,
+        explicit_bin=explicit_bin,
+        force_serve_dev=args.serve_dev,
+        smp_home=smp_home,
         env=env,
         host=args.host,
         port=port,
@@ -744,7 +776,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         with server:
-            return run_chat_session(server.base_url, args, server)
+            return run_chat_session(server.base_url, args, server, spec)
     except KeyboardInterrupt:
         print("\nInterrupted.")
         return 130

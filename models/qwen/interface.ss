@@ -6,17 +6,28 @@
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
-(export Qwen2Model)
+(export QwenModel)
 
-(.def Qwen2Model
-  identity: 'qwen2
-  tags: '(kontinuum kontinuum.layer.model kontinuum.model.qwen2)
+(.def QwenModel
+  identity: 'qwen
+  tags: '(kontinuum kontinuum.layer.model kontinuum.model.qwen)
   core:
   (.o admissions: (.o)
-      scope-contract: Qwen2ScopeType
+      scope-contract: QwenScopeType
       exports:
       (export-impl-slots impl.
+        QwenBase.
         Qwen2Spec.
         Qwen25-3B-Instruct.
-        qwen25-3b-config))
+        Qwen3Spec.
+        Qwen3-4B.
+        Qwen3-8B.
+        Qwen35Profile.
+        Qwen2Profile.
+        Qwen3Profile.
+        Qwen4Profile.
+        qwen25-3b-config
+        qwen3-4b-config
+        qwen3-8b-config
+        qwen35-weight-binding-table))
   features: (.o))

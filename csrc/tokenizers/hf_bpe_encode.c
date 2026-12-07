@@ -185,54 +185,21 @@ static int32_t bpe_encode_chunk_small(const kont_tokenizer_t *t, int32_t *ids, u
 /* M16a: Exact O(N log N) doubly-linked-list + lazy-versioned binary min-heap encoder
  * for long chunks (`n > 24`, e.g. CJK paragraphs, code, Base64, hex, URLs).
  * Bit-for-bit identical to the naive left-to-right O(N^2) scan (`REQ-SHHK-9`). */
-static int32_t bpe_encode_chunk_heap(const kont_tokenizer_t *t, const char *chunk, size_t len,
-                                     int use_byte_cache, int32_t *out_ids, int32_t max_ids) {
-    if (len > (size_t)(INT32_MAX / KONT_M16_HEAP_PUSH_FACTOR) - 4u) return 0;
-    bpe_node_t stack_nodes[KONT_M16_STACK_NODES_CAP];
-    bpe_heap_entry_t stack_heap[KONT_M16_STACK_NODES_CAP * KONT_M16_HEAP_PUSH_FACTOR];
-
-    bpe_node_t *nodes = (len <= KONT_M16_STACK_NODES_CAP)
-        ? stack_nodes
-        : (bpe_node_t *)malloc(len * sizeof(bpe_node_t));
-    if (!nodes) return 0;
-
-    uint32_t n = 0u;
-    for (size_t i = 0u; i < len; ++i) {
-        unsigned char b = (unsigned char)chunk[i];
-        int32_t id = use_byte_cache
-            ? atomic_load_explicit(&t->byte_to_tok_id[b], memory_order_relaxed)
-            : kont_bpe_vocab_ht_get(t, t->byte_to_utf8[b], t->byte_to_utf8_len[b]);
-        if (id >= 0) {
-            nodes[n].tok = id;
-            nodes[n].prev = (int32_t)n - 1;
-            nodes[n].next = (int32_t)n + 1;
-            nodes[n].ver = 0u;
-            n++;
-        }
-    }
-    if (n == 0u) {
-        if (nodes != stack_nodes) free(nodes);
-        return 0;
-    }
+static int32_t bpe_merge_nodes_heap(const kont_tokenizer_t *t, bpe_node_t *nodes, uint32_t n,
+                                    int32_t *out_ids, int32_t max_ids) {
+    if (n == 0u || max_ids <= 0) return 0;
     nodes[n - 1u].next = -1;
     if (n == 1u) {
         out_ids[0] = nodes[0].tok;
-        if (nodes != stack_nodes) free(nodes);
         return 1;
     }
-
+    bpe_heap_entry_t stack_heap[KONT_M16_STACK_NODES_CAP * KONT_M16_HEAP_PUSH_FACTOR];
     uint32_t heap_cap = KONT_M16_HEAP_PUSH_FACTOR * (n - 1u);
-    if (!kont_m16_bpe_heap_cap_sufficient(n, heap_cap)) {
-        if (nodes != stack_nodes) free(nodes);
-        return 0;
-    }
+    if (!kont_m16_bpe_heap_cap_sufficient(n, heap_cap)) return 0;
     bpe_heap_entry_t *heap = (heap_cap <= KONT_M16_STACK_NODES_CAP * KONT_M16_HEAP_PUSH_FACTOR)
         ? stack_heap
         : (bpe_heap_entry_t *)malloc((size_t)heap_cap * sizeof(bpe_heap_entry_t));
-    if (!heap) {
-        if (nodes != stack_nodes) free(nodes);
-        return 0;
-    }
+    if (!heap) return 0;
 
     uint32_t heap_sz = 0u;
     for (uint32_t i = 0u; i + 1u < n; ++i) {
@@ -294,6 +261,81 @@ static int32_t bpe_encode_chunk_heap(const kont_tokenizer_t *t, const char *chun
         cur = nodes[cur].next;
     }
     if (heap != stack_heap) free(heap);
+    return emitted;
+}
+
+static int32_t bpe_encode_chunk_heap(const kont_tokenizer_t *t, const char *chunk, size_t len,
+                                     int use_byte_cache, int32_t *out_ids, int32_t max_ids) {
+    if (len > (size_t)(INT32_MAX / KONT_M16_HEAP_PUSH_FACTOR) - 4u) return 0;
+    bpe_node_t stack_nodes[KONT_M16_STACK_NODES_CAP];
+    bpe_node_t *nodes = (len <= KONT_M16_STACK_NODES_CAP)
+        ? stack_nodes
+        : (bpe_node_t *)malloc(len * sizeof(bpe_node_t));
+    if (!nodes) return 0;
+
+    uint32_t n = 0u;
+    for (size_t i = 0u; i < len; ++i) {
+        unsigned char b = (unsigned char)chunk[i];
+        int32_t id = use_byte_cache
+            ? atomic_load_explicit(&t->byte_to_tok_id[b], memory_order_relaxed)
+            : kont_bpe_vocab_ht_get(t, t->byte_to_utf8[b], t->byte_to_utf8_len[b]);
+        if (id >= 0) {
+            nodes[n].tok = id;
+            nodes[n].prev = (int32_t)n - 1;
+            nodes[n].next = (int32_t)n + 1;
+            nodes[n].ver = 0u;
+            n++;
+        }
+    }
+    int32_t emitted = bpe_merge_nodes_heap(t, nodes, n, out_ids, max_ids);
+    if (nodes != stack_nodes) free(nodes);
+    return emitted;
+}
+
+/* SentencePiece / literal-UTF-8 BPE encoder (e.g., Gemma-4, Llama-2 SPM):
+ * seeds initial symbols from literal UTF-8 codepoints with <0xNN> byte fallback,
+ * then applies the GGUF BPE merge table in rank order. */
+static int32_t encode_spm_utf8_span(const kont_tokenizer_t *t, const char *s, size_t len,
+                                    int32_t *out_ids, int32_t max_ids) {
+    if (!t || !s || len == 0u || max_ids <= 0) return 0;
+    if (len > (size_t)(INT32_MAX / KONT_M16_HEAP_PUSH_FACTOR) - 4u) return 0;
+    static const char hex[] = "0123456789ABCDEF";
+    bpe_node_t stack_nodes[KONT_M16_STACK_NODES_CAP];
+    bpe_node_t *nodes = (len <= KONT_M16_STACK_NODES_CAP)
+        ? stack_nodes
+        : (bpe_node_t *)malloc(len * sizeof(bpe_node_t));
+    if (!nodes) return 0;
+
+    uint32_t n = 0u;
+    size_t i = 0u;
+    while (i < len) {
+        size_t adv = 0u;
+        (void)decode_utf8_fast(s + i, len - i, &adv);
+        if (adv == 0u) adv = 1u;
+        int32_t id = kont_bpe_vocab_ht_get(t, s + i, (uint32_t)adv);
+        if (id >= 0) {
+            nodes[n].tok = id;
+            nodes[n].prev = (int32_t)n - 1;
+            nodes[n].next = (int32_t)n + 1;
+            nodes[n].ver = 0u;
+            n++;
+        } else {
+            for (size_t b = 0u; b < adv; ++b) {
+                unsigned char ub = (unsigned char)s[i + b];
+                char btok[6] = { '<', '0', 'x', hex[ub >> 4], hex[ub & 0xFu], '>' };
+                int32_t bid = kont_bpe_vocab_ht_get(t, btok, 6u);
+                if (bid >= 0) {
+                    nodes[n].tok = bid;
+                    nodes[n].prev = (int32_t)n - 1;
+                    nodes[n].next = (int32_t)n + 1;
+                    nodes[n].ver = 0u;
+                    n++;
+                }
+            }
+        }
+        i += adv;
+    }
+    int32_t emitted = bpe_merge_nodes_heap(t, nodes, n, out_ids, max_ids);
     if (nodes != stack_nodes) free(nodes);
     return emitted;
 }
@@ -436,8 +478,11 @@ int32_t kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, siz
         }
         if (matched_id >= 0) {
             if (i > span_start) {
-                total += encode_plain_span(t, text + span_start, i - span_start,
-                                           use_byte_cache, out_ids + total, max_ids - total);
+                total += t->is_spm_utf8
+                    ? encode_spm_utf8_span(t, text + span_start, i - span_start,
+                                           out_ids + total, max_ids - total)
+                    : encode_plain_span(t, text + span_start, i - span_start,
+                                        use_byte_cache, out_ids + total, max_ids - total);
             }
             if (total < max_ids) out_ids[total++] = matched_id;
             i += matched_len;
@@ -447,8 +492,11 @@ int32_t kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, siz
         }
     }
     if (len > span_start && total < max_ids) {
-        total += encode_plain_span(t, text + span_start, len - span_start,
-                                   use_byte_cache, out_ids + total, max_ids - total);
+        total += t->is_spm_utf8
+            ? encode_spm_utf8_span(t, text + span_start, len - span_start,
+                                   out_ids + total, max_ids - total)
+            : encode_plain_span(t, text + span_start, len - span_start,
+                                use_byte_cache, out_ids + total, max_ids - total);
     }
     return total;
 }

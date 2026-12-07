@@ -118,7 +118,7 @@ static void vocab_ht_put(kont_tokenizer_t *t, char *key, uint32_t key_len, uint3
         }
         if (t->vocab_ht[idx].key_len == key_len &&
             memcmp(t->vocab_ht[idx].key, key, key_len) == 0) {
-            t->vocab_ht[idx].id = id;
+            if (!t->is_spm_utf8) t->vocab_ht[idx].id = id;
             return;
         }
         idx = (idx + 1u) & mask;
@@ -280,7 +280,7 @@ kont_tokenizer_t *kont_bpe_alloc_empty(void) {
     t->id_to_utf8_len = (uint32_t *)calloc(t->vocab_cap, sizeof(uint32_t));
     t->vocab_ht_mask = (1u << 19) - 1u;
     t->vocab_ht = (tok_vocab_slot_t *)calloc((size_t)t->vocab_ht_mask + 1u, sizeof(tok_vocab_slot_t));
-    t->merge_ht_mask = (1u << 19) - 1u;
+    t->merge_ht_mask = (1u << 20) - 1u;
     t->merge_ht = (tok_merge_slot_t *)malloc(((size_t)t->merge_ht_mask + 1u) * sizeof(tok_merge_slot_t));
     t->specials = (tok_special_t *)calloc(256, sizeof(tok_special_t));
     if (!t->str_arena || !t->id_to_utf8 || !t->id_to_utf8_len ||
@@ -294,11 +294,18 @@ kont_tokenizer_t *kont_bpe_alloc_empty(void) {
 
 void kont_bpe_register_token(kont_tokenizer_t *t, uint32_t id, const char *tok_str, size_t len) {
     if (!t || !tok_str || id >= t->vocab_cap) return;
-    char raw[4096];
     char *bl_key = arena_strdup_n(t, tok_str, len);
+    if (!bl_key) return;
+    if (t->is_spm_utf8) {
+        vocab_ht_put(t, bl_key, (uint32_t)len, id);
+        t->id_to_utf8[id] = bl_key;
+        t->id_to_utf8_len[id] = (uint32_t)len;
+        return;
+    }
+    char raw[4096];
     size_t rlen = decode_byte_level_str(t, tok_str, len, raw, sizeof(raw));
     char *utf8_val = arena_strdup_n(t, raw, rlen);
-    if (bl_key && utf8_val) {
+    if (utf8_val) {
         vocab_ht_put(t, bl_key, (uint32_t)len, id);
         t->id_to_utf8[id] = utf8_val;
         t->id_to_utf8_len[id] = (uint32_t)rlen;

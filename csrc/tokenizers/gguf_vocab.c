@@ -141,6 +141,16 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
         c.pos += (size_t)klen;
         if (!gt_rd(&c, &vtype, 4u)) break;
 
+        if (strcmp(key, "tokenizer.ggml.model") == 0 && vtype == GTOK_STRING) {
+            uint64_t sl = 0;
+            if (!gt_rd(&c, &sl, 8u) || !kont_gguf_cursor_can_advance(c.pos, c.size, sl)) break;
+            const char *sp = (const char *)(c.base + c.pos);
+            c.pos += (size_t)sl;
+            if (!(sl == 4u && memcmp(sp, "gpt2", 4u) == 0)) {
+                t->is_spm_utf8 = 1u;
+            }
+            continue;
+        }
         if (strcmp(key, "tokenizer.ggml.eos_token_id") == 0 && (vtype == GTOK_UINT32 || vtype == GTOK_INT32)) {
             uint32_t eid = 0;
             if (!gt_rd(&c, &eid, 4u)) break;

@@ -395,11 +395,16 @@
 (def (start-live-server-cadence-evolution! (st : server-state) (ens-hdl #f))
   (if (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
     #f
-    (let-values (((orch ctrl)
-                  (build-live-server-cadence-orchestrator st ens-hdl wire-metrics?: #t)))
-      (set-box! *live-server-evo-ctrl* ctrl)
-      (install-live-cadence-orchestrator! orch register-live-wave-observer!)
-      orch)))
+    (let* ((act-every (%env-pos-int "KONTINUUM_ACTUATOR_EVERY" 8))
+           (async?    (not (equal? (getenv "KONTINUUM_CADENCE_ASYNC" "1") "0"))))
+      (let-values (((orch ctrl)
+                    (build-live-server-cadence-orchestrator
+                      st ens-hdl
+                      actuator-every: act-every
+                      wire-metrics?: #t)))
+        (set-box! *live-server-evo-ctrl* ctrl)
+        (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: async?)
+        orch))))
 
 ;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
 (def (shutdown-live-server-cadence-evolution!) => :void

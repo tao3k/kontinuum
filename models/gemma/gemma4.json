@@ -1,0 +1,14 @@
+{
+  "arch": "gemma4",
+  "metadata-prefix": "gemma4",
+  "residual-mode": "standard",
+  "attention-mode": "swa-global",
+  "ffn-mode": "parallel-dense-moe-geglu",
+  "embed-scale-mode": "sqrt-h",
+  "tie-lm-head": true,
+  "spm-clean": true,
+  "default-softcap": 30.0,
+  "chat-template": "gemma4-turn",
+  "template-tokens": [105, 106, 100, 101, 107],
+  "eos-ids": [1, 106]
+}

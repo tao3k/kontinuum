@@ -58,16 +58,26 @@
          (hr-hi (arithmetic-shift headroom-mb -16))
          (hr (if (>= hr-lo 4096) hr-lo 6144))
          (mid-hr (if (>= hr-hi 4096) hr-hi hr))
+         (skip-route? (not (= 0 (bitwise-and pressure-arg 256))))
+         (pmode-arg   (bitwise-and pressure-arg 3))
+         (cur-slot0   (unbox (.@ host active-slot-box)))
+         (reg0        (.@ host profile-registry))
+         (can-reuse?  (and skip-route? (assv task-kind reg0) (= cur-slot0 task-kind)))
          ;; Stage 1: Initial live Darwin Mach/sysctl kernel pressure telemetry
          (vm0 (vm-probe-fn hr))
          (av0 (cdr (assq 'avail-ram-mb vm0)))
-         ;; Stage 2: STRICTLY ONCE per epoch OpenJev-4B inline Metal GPU route
+         ;; Stage 2: Route-Once-Per-Turn (`INV-ROUTE-ONCE-PER-TURN`): run OpenJev-4B
+         ;; inline Metal GPU route once per turn/slot-switch; reuse pinned route on
+         ;; steady-state streaming continuation chunks (`can-reuse? = #t`).
          (t-oj0 (%burst-now-us)))
     (let-values (((oj-slot _oj-conf)
                   (let ((fn (.@ host openjev-fn)))
-                    (if fn (fn task-kind) (values (.@ host openjev-slot) 950)))))
-      (let* ((oj-us (max 1 (- (%burst-now-us) t-oj0)))
-             (reg (.@ host profile-registry))
+                    (if (and fn (not can-reuse?))
+                      (fn task-kind)
+                      (values (.@ host openjev-slot) 950)))))
+      (let* ((oj-us (if can-reuse? 0 (max 1 (- (%burst-now-us) t-oj0))))
+             (oj-calls (if can-reuse? 0 1))
+             (reg reg0)
              (target-slot (if (assv task-kind reg)
                             task-kind
                             (car (list-ref reg (modulo (+ oj-slot task-kind) (length reg))))))
@@ -77,9 +87,9 @@
              (lean-slab (if (= target-slot 1) 288 256))
              (pressure-high
                (cond
-                ((= pressure-arg 2)
+                ((= pmode-arg 2)
                  (if (or (cdr (assq 'throttle-high vm0)) (< av0 (+ full-slab hr))) 1 0))
-                ((= pressure-arg 1) 1)
+                ((= pmode-arg 1) 1)
                 (else 0)))
              (chosen-mode (if (= pressure-high 1) 0 1))
              (chosen-slab (if (= pressure-high 1) lean-slab full-slab))
@@ -118,7 +128,7 @@
                 (reclaimed-mb     . ,reclaimed)
                 (epoch-tokens     . ,ep-toks)
                 (tokens-generated . ,i)
-                (openjev-calls    . 1)
+                (openjev-calls    . ,oj-calls)
                 (openjev-us       . ,oj-us)
                 (ple-req          . ,ple-req)
                 (ple-lookups      . ,ple-cnt)
@@ -135,7 +145,7 @@
                    (vm-mid (if do-guard? (vm-probe-fn mid-hr) #f))
                    (gov-next (if do-guard? (+ gov-cnt 1) gov-cnt))
                    (must-yield?
-                     (and do-guard? (= pressure-arg 2) (= chosen-mode 1)
+                     (and do-guard? (= pmode-arg 2) (= chosen-mode 1)
                           (or (cdr (assq 'throttle-high vm-mid))
                               (< (cdr (assq 'avail-ram-mb vm-mid)) (+ full-slab mid-hr))))))
               (if must-yield?

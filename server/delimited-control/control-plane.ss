@@ -222,13 +222,15 @@
     (lambda (raw-k) (list 'tool-suspend raw-k tool-thunk))))
 
 (def (idwr-eff-decode! plane prompt-str task-kind target-tokens
-                       (headroom-mb 6144) (mid-headroom-mb 0) (seed-override #f))
+                       (headroom-mb 6144) (mid-headroom-mb 0) (seed-override #f)
+                       (skip-route? #f))
   (let* ((sess (.@ plane session))
          (client (unbox (.@ sess client-box)))
          (seed-tok (or seed-override (prompt->seed-token prompt-str)))
          (packed-hr (+ (bitwise-and headroom-mb #xFFFF)
                        (arithmetic-shift (bitwise-and mid-headroom-mb #xFFFF) 16)))
-         (e1 (remote-moe-decode-burst! client seed-tok task-kind target-tokens 'auto-kernel packed-hr))
+         (pmode (if skip-route? 'auto-kernel-pinned 'auto-kernel))
+         (e1 (remote-moe-decode-burst! client seed-tok task-kind target-tokens pmode packed-hr))
          (e1-early (cdr (assq 'early-stopped e1)))
          (e1-toks (cdr (assq 'tokens-generated e1)))
          (rem (max 0 (- target-tokens e1-toks))))

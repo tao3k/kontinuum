@@ -1,0 +1,20 @@
+{
+  "arch": "qwen4exp",
+  "metadata-prefix": "qwen4exp",
+  "residual-mode": "hc-4stream",
+  "attention-mode": "hybrid-gdn-qsa",
+  "ffn-mode": "moe-shexp-swiglu",
+  "ple-enabled": true,
+  "chat-template": "qwen4-chatml",
+  "template-tokens": [248045, 248046, 248068, 248069],
+  "eos-ids": [248046, 248044],
+  "hc-streams": 4,
+  "hc-low-rank": 256,
+  "gdn-nk": 16,
+  "gdn-nv": 32,
+  "gdn-dk": 128,
+  "ple-heads": 16,
+  "ple-head-dim": 128,
+  "ple-dilation": 3,
+  "ple-tensor": "per_layer_token_embd.weight"
+}

@@ -139,6 +139,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_par_coalesce_conv_topk_hist;
     id<MTLComputePipelineState>  pso_par_coalesce_graded_topk_hist;
     id<MTLComputePipelineState>  pso_par_coalesce_active_sh_topk_hist;
+    id<MTLComputePipelineState>  pso_par_coalesce_conv_gate_topk_hist;
     id<MTLComputePipelineState>  pso_par_coalesce_spine_pure_emit;
     id<MTLComputePipelineState>  pso_par_coalesce_spine_emit;
     id<MTLComputePipelineState>  pso_par_coalesce_spine_scatter;
@@ -155,6 +156,7 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_oopp_pyramid_select;
     id<MTLComputePipelineState>  pso_oopp_pyramid_select_superwave;
     id<MTLComputePipelineState>  pso_oopp_pyramid_radix_megawave;
+    id<MTLComputePipelineState>  pso_oopp_pyramid_conv_radix;
     id<MTLComputePipelineState>  pso_oopp_pyramid_gather;
     id<MTLComputePipelineState>  pso_gdn_chunked_wy;
     id<MTLComputePipelineState>  pso_gdn_decode_t1;
@@ -180,6 +182,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_fused_reduce_next_rmsnorm_fp16;
     id<MTLComputePipelineState>  pso_fused_reduce_compact_conv_norm;
     id<MTLComputePipelineState>  pso_fused_reduce_active_sh_conv;
+    id<MTLComputePipelineState>  pso_fused_reduce_gate_conv;
+    id<MTLComputePipelineState>  pso_fused_reduce_gate_boundary_conv;
     id<MTLComputePipelineState>  pso_gate_up_coalesced;
     id<MTLComputePipelineState>  pso_down_coalesced;
     id<MTLComputePipelineState>  pso_amx_gate_up_m8;
@@ -215,6 +219,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_zerospill_paired_dn_sparse[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_m32_gu_energy_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_m32_dn_sparse[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_compact_gu_energy_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_compact_dn_sparse[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_compact_gu_small[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_amx_compact_gu_medium[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;

@@ -75,23 +75,20 @@
     (if (string? v) v default-val)))
 
 (def (http-send-json! conn status-str obj)
-  (let* ((body-str (if (string? obj) obj (json->string obj)))
-         (body-len (if (string? obj)
-                     (string-length obj)
-                     (u8vector-length (json->u8vector obj)))))
-    (display (string-append "HTTP/1.1 " status-str "\r\n"
-                            "Content-Type: application/json\r\n"
-                            "Content-Length: " (number->string body-len) "\r\n"
-                            "Connection: close\r\n\r\n"
-                            body-str)
-             conn)
+  (let* ((body-bytes (if (string? obj) (string->utf8 obj) (json->u8vector obj)))
+         (hdr-bytes  (string->utf8
+                       (string-append "HTTP/1.1 " status-str "\r\n"
+                                      "Content-Type: application/json; charset=utf-8\r\n"
+                                      "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n"
+                                      "Connection: close\r\n\r\n"))))
+    (write-subu8vector hdr-bytes 0 (u8vector-length hdr-bytes) conn)
+    (write-subu8vector body-bytes 0 (u8vector-length body-bytes) conn)
     (force-output conn)))
 
 (def (http-send-sse-json! conn obj)
-  (display "data: " conn)
-  (display (json->string obj) conn)
-  (display "\n\n" conn)
-  (force-output conn))
+  (let ((frame (string->utf8 (string-append "data: " (json->string obj) "\n\n"))))
+    (write-subu8vector frame 0 (u8vector-length frame) conn)
+    (force-output conn)))
 
 (def (http-model-slot-from-req req raw-body (key "model"))
   (let* ((m (http-json-string req key ""))

@@ -6,16 +6,16 @@
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
-(export Qwen35Model)
+(export GemmaModel)
 
-(.def Qwen35Model
-  identity: 'qwen35
-  tags: '(kontinuum kontinuum.layer.model kontinuum.model.qwen35)
+(.def GemmaModel
+  identity: 'gemma
+  tags: '(kontinuum kontinuum.layer.model kontinuum.model.gemma)
   core:
   (.o admissions: (.o)
-      scope-contract: Qwen35ScopeType
+      scope-contract: GemmaScopeType
       exports:
       (export-impl-slots impl.
-        Qwen35Profile.
-        qwen35-weight-binding-table))
+        GemmaBase.
+        Gemma4Profile.))
   features: (.o))

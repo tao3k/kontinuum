@@ -7,6 +7,7 @@
   defbuild-script:
   (.o spec:
       '("epoch-burst-decoder"
+        "full-rt-rpc"
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"

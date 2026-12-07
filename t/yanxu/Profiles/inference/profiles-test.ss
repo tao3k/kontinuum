@@ -22,7 +22,7 @@
 
     (test-case "Contract-driven POO Profile Configs: Qwen35Profile x M2Pro -> Band-5 & 27B budgets"
       (let* ((mod        (.get Profiles inference))
-             (q35-mod    (.get Models qwen35))
+             (q35-mod    (.get Models qwen))
              (m27b       (.get q35-mod Qwen35Profile.))
              (hw-base    (.get mod HardwareConfig.))
              (kd-base    (.get mod KernelDispatchConfig.))
@@ -175,7 +175,7 @@
     (test-case "Objectified KernelProfile. & Platform POO Delta Extensions (macOS Apple Silicon + CUDA)"
       (let* ((mod        (.get Profiles inference))
              (plat       (.get Profiles platforms))
-             (q35-mod    (.get Models qwen35))
+             (q35-mod    (.get Models qwen))
              (m27b       (.get q35-mod Qwen35Profile.))
              (kp-base    (.get mod KernelProfile.))
              (lower-kp   (.get mod lower-kernel-profile))

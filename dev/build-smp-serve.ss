@@ -90,6 +90,7 @@
     "csrc/ffi-shm"
     "csrc/ffi-emmu"
     "csrc/ffi-idwr-emmu"
+    "csrc/ffi-mtl-graph"
     "csrc/ffi-superwave"
     "csrc/ffi-vpt-megawave"
     "csrc/ffi-tiered-pyramid-ring"

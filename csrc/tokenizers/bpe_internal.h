@@ -39,6 +39,7 @@ struct kont_tokenizer {
     uint32_t              vocab_cap;
     uint32_t              num_tokens;
     int32_t               eos_id;
+    uint8_t               is_spm_utf8;
 
     char                 *str_arena;
     size_t                str_arena_used;

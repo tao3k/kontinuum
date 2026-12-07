@@ -659,6 +659,11 @@ typedef struct {
     uint32_t        dn_min_active_blocks;
     uint32_t        enable_active_shared_compaction;
     uint32_t        enable_spine_pure_partition;
+    uint32_t        sh_gate_skip_tau_bps;
+    uint32_t        warmup_mass_bps;
+    uint32_t        warmup_k_floor;
+    uint32_t        enable_compact_bucket_blk_sparse;
+    uint32_t        enable_conv_novelty_pyramid;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,

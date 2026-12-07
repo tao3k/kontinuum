@@ -40,7 +40,7 @@
 
     (test-case "PBT (Lean Thms 2 & 5): Kernel Dispatch Audit0ULP/SRAM custody & Band-5 governance floor (80 cases)"
       (let* ((pmod    (.get Profiles inference))
-             (q35mod  (.get Models qwen35))
+             (q35mod  (.get Models qwen))
              (lower   (.get pmod lower-bundle))
              (m27b    (.get q35mod Qwen35Profile.))
              (h-m2    (.mix (.o profile-id: 'apple8-m2pro-32gb
@@ -101,7 +101,7 @@
 
     (test-case "PBT (Lean Thms 1 & 4): SSM memory budget conservation & arch-label invariance (80 cases)"
       (let* ((pmod    (.get Profiles inference))
-             (q35mod  (.get Models qwen35))
+             (q35mod  (.get Models qwen))
              (derive  (.get pmod derive-config))
              (lower   (.get pmod lower-bundle))
              (m27b    (.get q35mod Qwen35Profile.))

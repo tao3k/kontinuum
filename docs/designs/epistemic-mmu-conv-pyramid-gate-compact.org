@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Closed-Loop Convergence-Novelty Pyramidal Compaction, Shared-Gate Adaptive Token Compaction, Warmup-Safe Router-Mass & Compact-Bucket Block-Sparse Execution (1.35x-1.50x over REQ-80..81 / 2.81x-5.61x over Dense / 175.4K tok/s Peak Ring)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Closed-Loop Convergence-Novelty Pyramid & Shared-Gate Adaptive Compaction :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-conv-pyramid-gate-compact
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-active-shared-ctx-governor][Active-Token Shared Expert, Spine-Pure Partitioning & Zero-Penalty Context Ceiling Governor]]
+:SYSML_PACKAGE: KontinuumEmmuConvPyramidGateCompact
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-active-shared-ctx-governor][REQ-EMMU-80..81]], Apple M2 Pro FP16 AMX roofline characterization (=4.39 TFLOPS= measured on our Zero-Spill Paired-Block kernel vs =4.54 TFLOPS= theoretical FP16 AMX hardware peak = =96.7%= utilization) and real =Qwen4-35B-A3B-UD-IQ4_XS= (=blk.0..7=, =B=4096, K=8, H=2048, F=512, E=256=) stage-by-stage profiling established that the largest remaining leverage comes from orthogonal algorithmic work elimination rather than inner-loop GEMM tuning:
+(a) =REQ-EMMU-80..81= ran flat =B=4096= across all 8 layers without wiring the =REQ-EMMU-81= Context Ceiling Governor's =retention_bps= into =OOPP-2= pyramidal compaction, and the existing radix compactor ranked tokens by static =||x||= rather than live residual convergence novelty (=||delta_x|| / ||x||=);
+(b) =Shared GU + Shared DN= consumed =44.7 ms= (=~19%= of 8L runtime) even though =30%= of real =Qwen4-35B-A3B= tokens (=1220/4096=) exhibit low shared-gate activation (=sh_gate < 0.30=);
+(c) Layer-0 warmup executed densely at =avgK=8.00/8= (=54.2 ms= = =28%-30%= of 8L runtime) even though non-Spine tokens carry =85%-90%= of their exact Layer-0 softmax mass in =5.98-6.65= experts; and
+(d) under deep pyramidal compaction (=B: 4096 -> 1024=), compact medium buckets (=b2=, =9..16= tokens) grew without zero-spill paired-block or block-sparse down-projection.
+
+1. *=REQ-EMMU-82= (Closed-Loop Convergence-Novelty Pyramidal Compaction & Governor Schedule Synthesis)*:
+   - *Neutral C11 Contract & Plane-2 POO Policy* ([[file:../../csrc/include/kont_emmu_conv_pyramid_gate_compact.h][kont_emmu_conv_pyramid_gate_compact.h]], [[file:../../runtime/oopp-prefill/conv-pyramid-gate-compact.ss][conv-pyramid-gate-compact.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     =kont_conv_pyramid_schedule_build= and =ConvergenceNoveltyPyramidPolicy.= synthesize monotonic non-increasing =layer_tokens[0..L-1]= schedules directly from =REQ-EMMU-81= =target_retention_bps=, proving Audit-Exact flat lock, warmup immunity, non-prunable layer immunity, and strict preservation of =max(sink + local_tail + spine_pinned, ceil(B * 25%))=.
+   - *Metal 3 Kernels & Modular Dispatcher* ([[file:../../csrc/backends/metal/metal_vpt_msl_conv_pyramid_gate_compact.h][metal_vpt_msl_conv_pyramid_gate_compact.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_conv_pyramid_dispatch.h][metal_vpt_moe_conv_pyramid_dispatch.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_internal.h][metal_vpt_moe_internal.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]]):
+     =kont_msl_vpt_fused_reduce_gate_boundary_conv= (=maxT = 1024=) records live =conv_scores[orig_t]= even on compaction boundaries, feeding =kont_msl_vpt_oopp_pyramid_conv_radix= (=1,104 B= SRAM, =maxT = 1024=) so already-converged non-protected tokens are compacted ahead of high-novelty tokens while AST Spine, Attention Sinks, and Local-Tail remain 100% pinned at sentinel bin =255=.
+
+2. *=REQ-EMMU-83= (Shared-Gate Adaptive Token Compaction, Warmup-Safe Non-Spine Router-Mass & Compact-Bucket Block-Sparse Execution)*:
+   - =kont_msl_vpt_par_coalesce_conv_gate_topk_hist= (=maxT = 1024=) emits a decoupled 2-bit =(exec_sh, exec_sparse)= mask (=tok_active_flag[b]=) so non-Spine, non-warmup tokens with =sh_gate[b] < sh_gate_skip_tau= skip Shared GU+DN cleanly without dropping their Sparse MoE execution or reading stale =sh_out= rows (=kont_msl_vpt_fused_reduce_gate_conv= / =_boundary_conv=), and applies warmup-safe high-confidence router-mass pruning (=warmup_mass_bps >= 8000=, =warmup_k_floor >= min(4, K)=) strictly to non-Spine tokens (keeping AST Spine tokens at exact =K = top_k=).
+   - =kont_msl_vpt_zerospill_paired_compact_gu_energy_h= and =kont_msl_vpt_zerospill_paired_compact_dn_sparse= (=10,240 B= SRAM, =128= threads, =maxT = 1024=) extend paired-block AMX and Spine-immune block-sparse DN into compact medium bucket =b2= (=9..16= tokens) using a formally proven disjoint block-energy region (=[2048..2560)*16=). Registered as =vpt-conv-pyramid-gate-compact= (=19= semantic families, =71= Apple8 specs).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 12.44-17.22 GiB=, =plvl = 0=, real =Qwen4-35B-A3B-UD-IQ4_XS= =blk.0..7= weights packed into =3.29 GiB=):
+
+| Benchmark / Configuration | REQ-EMMU-80..81 Baseline | REQ-EMMU-82..83 Conv-Novelty Pyramid + ShGate + Warmup-Mass + B2 Sparse | Speedup / Metric | Verified Invariants |
+|---|---|---|---|---|
+| 2L Audit Parity (Real =Qwen4-35B-A3B IQ4_XS+Q4_K+Q8_0=) | REQ-78..79 Audit baseline | =REQ-82..83= Audit-Exact (`cos=1.0000000`, `max_abs=0.030208`) | *`cos = 1.0000000`* | All 6 new PSOs `maxT = 1024`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) Flat + =REQ-83= | `248.679 ms` (`16,471 tok/s`) | *`226.786 ms` (`18,061 tok/s`)* (`shAct=3152`, flat `B=4096`) | *`1.10x` vs 80..81 / `2.28x` vs Dense* | `sp=256/256`, `l0_spD=0`, `cos_sp=0.999582`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) Gov-96K (=ret=6250=) | `248.679 ms` (`16,471 tok/s`) | *`217.539 ms` (`18,829 tok/s`)* (`4096->2560`, `shAct=2192`) | *`1.14x` vs 80..81 / `2.38x` vs Dense* | `sp=256/256`, `l0_spD=0`, `cos_sp=0.999596`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) Gov-131K (=ret=2500=) | `248.679 ms` (`16,471 tok/s`) | *`195.362 ms` (`20,966 tok/s`)* (`4096->1024`, `shAct=906`) | *`1.27x` vs 80..81 / `2.65x` vs Dense* | `sp=256/256`, `l0_spD=0`, `cos_sp=0.999633`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) Gov-131K-Plat (=0xAA=) | `248.679 ms` (`16,471 tok/s`) | *`184.119 ms` (`22,246 tok/s`)* (`4` steps, `shAct=827`) | *`1.35x` vs 80..81 / `2.81x` vs Dense* | `sp=256/256`, `l0_spD=0`, `cos_sp=0.999547`, `0` NaNs |
+| 6-Wave =N=2= Ring 16L =K=4= (=24,576= tok, =Q4_K+Q8_0=) | `38.881 ms/w` (`105,348 tok/s`) | *`25.835 ms/w` (`158,548 tok/s`, best `23.347 ms` / `175,442 tok/s`)* | *`1.50x` vs 80..81 / `5.61x` vs Dense* | `LIVE-RAM-GUARD`: `plvl = 0`, `12.44 GiB` avail |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Closed-Loop Convergence-Novelty Pyramidal Schedule Synthesis & Compaction
+:PROPERTIES:
+:ID: kont-req-emmu-82
+:SYSML_REQ: REQ-EMMU-82
+:REQ_MODALITY: MUST
+:END:
+
+Closed-loop pyramidal schedule synthesis MUST guarantee monotonic non-increasing per-layer token budgets (=batch_tokens == layer_tokens[0] >= layer_tokens[1] >= ... >= protected_floor=), MUST enforce =protected_floor >= max(sink_tokens + local_tail_tokens + spine_pinned_count, ceil(batch_tokens * 2500 / 10000))=, MUST keep all warmup layers (=l < warmup_layers=) and non-prunable layers (=prunable_mask= bit =0=) uncompacted, MUST lock to a strictly flat schedule (=layer_tokens[l] == batch_tokens=) in Audit-Exact mode or when =target_retention_bps == 10000=, and MUST record live residual convergence novelty (=conv_scores[orig_t]=) on compaction boundaries so radix-histogram selection preserves 100% of AST Spine, Attention Sink, and Local-Tail tokens while compacting already-converged non-protected tokens first.
+
+**** Scenario: Closed-Loop Convergence-Novelty Pyramid on Real Qwen4-35B-A3B
+- *Given* an 8-layer real =Qwen4-35B-A3B-UD-IQ4_XS= Mega-Wave (=B=4096, K=8, E=256, H=2048, F=512=) with =sink_tokens = 64=, =local_tail_tokens = 128=, =spine_pinned_count = 256=, and =target_retention_bps = 2500= synthesized by =kont_conv_pyramid_schedule_build=.
+- *When* boundary-safe fused reduction writes live =conv_scores[orig_t]= and =kont_msl_vpt_oopp_pyramid_conv_radix= compacts across prunable layers.
+- *Then* all =256/256= AST Spine tokens survive to the terminal layer with =cos_sp >= 0.9995= and =0= NaNs, Audit-Exact mode locks flat at =B=4096= with =cos = 1.0000000=, and invalid schedules (=retention < 2500= or =pinned > B=) fail closed (=-1=).
+
+*** Requirement: Shared-Gate Adaptive Compaction, Warmup-Safe Router-Mass & Disjoint Compact-Bucket Energy Layout
+:PROPERTIES:
+:ID: kont-req-emmu-83
+:SYSML_REQ: REQ-EMMU-83
+:REQ_MODALITY: MUST
+:END:
+
+Shared-gate adaptive compaction MUST unconditionally execute the Shared Expert for AST Spine tokens, warmup layers, and Audit-Exact mode, MUST separate shared and sparse execution flags via a 2-bit active mask so low-gate non-Spine tokens (=sh_gate_bps < sh_gate_skip_tau_bps <= 5000=) skip Shared Expert without corrupting Sparse MoE accumulation or reading stale =sh_out= rows, MUST restrict warmup-layer router-mass pruning (=warmup_mass_bps in [8000..10000]=, =warmup_k_floor >= min(4, top_k)=) strictly to non-Spine tokens (keeping AST Spine tokens at full =top_k=), and MUST assign strictly disjoint block-energy buffer regions across =b4= (=[0..1536)=), =b3= (=[1536..2048)=), and =b2= (=[2048..2560)=) with full =maxT = 1024= occupancy.
+
+**** Scenario: Decoupled Shared-Gate Compaction & Compact-Bucket Energy Disjointness
+- *Given* =sh_gate_skip_tau_bps = 2500=, =warmup_mass_bps = 8500=, =warmup_k_floor = 4=, and =enable_compact_bucket_blk_sparse = 1= across C11, Gerbil-POO, Metal 3, SysML v2, Lean 4, Quint, and CBMC.
+- *When* executing real 8-layer =Qwen4-35B-A3B= and 6-Wave =N=2= Ring workloads plus formal verification suites.
+- *Then* SysML v2 returns =Audit() = true=, Lean 4 proves =18/18= theorems with zero warnings, Quint passes =100,000 x 103= traces (=0= violations), CBMC kills =14/14= red-team mutants (=rc = 10=), all 6 new PSOs achieve =maxT = 1024=, and Spine tokens incur =0= warmup drops and =0= shared-gate skips.
+
+** 3. Failure, Edge-Case & Adversarial Modes
+
+1. *Decoupled Shared-Skip vs Active-Sparse Accumulation Hazard*: Skipping the Shared Expert on a non-bypassed token with low =sh_gate= would drop its Sparse MoE contribution if gated by a single boolean flag. Encoding =tok_active_flag[b]= as a 2-bit mask (bit =0= = shared, bit =1= = sparse) in =kont_msl_vpt_par_coalesce_conv_gate_topk_hist=, =kont_msl_vpt_fused_reduce_gate_conv=, and =kont_msl_vpt_fused_reduce_gate_boundary_conv= eliminates stale =sh_out= reads while preserving exact Sparse MoE accumulation.
+2. *Empirically Falsified Router-Cosine ExFold & Q2_EMMU Cold-Tail Requantization on Real Qwen4-35B-A3B*: Silicon probing on real =Qwen4-35B-A3B= proved that router-cosine ExFold (=tau_fold = 4500=) degrades non-Spine fidelity (=cos_all = 0.626=) and slows flat execution (=0.98x=), and dynamic per-PTE =Q2_EMMU= dispatch on =IQ4_XS= lowers fidelity (=cos_sp = 0.310=) and throughput (=0.94x=). Both are intentionally excluded from the =REQ-EMMU-82..83= fast path.
+3. *Cross-Bucket Block-Energy Buffer Aliasing*: Extending block-sparse down-projection to =b2= requires expanding =buf_blk_energy= from =2048 * 16= to =2560 * 16= words and assigning disjoint base offsets (=0=, =1536=, =2048=); proven strictly non-overlapping by Lean 4 =energy_slot_disjoint=, Quint =invEnergyDisjoint=, and CBMC =M14=.
+4. *Invalid Thresholds or Schedule Floors*: =kont_conv_pyramid_schedule_build= and =kont_sh_gate_warmup_eval= fail closed (=-1=) on =target_retention_bps < 2500=, =pinned > batch_tokens=, =sh_gate_skip_tau_bps > 5000=, =warmup_mass_bps < 8000=, or =warmup_k_floor < min(4, top_k)=; verified by CBMC (=M6, M7, M12, M13=) and negative dispatch guards on silicon.
+
+** 4. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-conv-pyramid-gate-compact.sysml][epistemic-mmu-conv-pyramid-gate-compact.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuConvPyramidGateCompactSafety.lean][EmmuConvPyramidGateCompactSafety.lean]] (=18/18= theorems, =-DwarningAsError=true=, =0= =sorry=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-conv-pyramid-gate-compact/epistemic_mmu_conv_pyramid_gate_compact.qnt][epistemic_mmu_conv_pyramid_gate_compact.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-conv-pyramid-gate-compact-c11/harness.c][harness.c]] (Baseline PASS + =14/14= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-conv-pyramid-gate-compact=, =19= semantic families, =71= Apple8 specs)

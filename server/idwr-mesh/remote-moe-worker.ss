@@ -17,7 +17,8 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
-        :tao3k/kontinuum/server/idwr-mesh/epoch-burst-decoder)
+        :tao3k/kontinuum/server/idwr-mesh/epoch-burst-decoder
+        :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc)
 
 (export
   +moe-rpc-magic+
@@ -183,6 +184,7 @@
   active-spec-box:  #f
   sched-box:        #f
   ple-pager-box:    #f
+  full-rt-state:    #f
   swap-cnt-box:     #f
   step-cnt-box:     #f
   close!:           (lambda () (moe-host-close! self)))
@@ -196,14 +198,17 @@
     active-spec-box:  (box #f)
     sched-box:        (box #f)
     ple-pager-box:    (box #f)
+    full-rt-state:    (make-full-rt-worker-state)
     swap-cnt-box:     (box 0)
     step-cnt-box:     (box 0)))
 
 (def (moe-host-close! host)
   (let ((sc (unbox (.@ host sched-box)))
-        (pp (unbox (.@ host ple-pager-box))))
+        (pp (unbox (.@ host ple-pager-box)))
+        (fr (.@ host full-rt-state)))
     (when sc (sliding-moe-close! sc) (set-box! (.@ host sched-box) #f))
-    (when pp (c-kont-idwr-pager-close pp) (set-box! (.@ host ple-pager-box) #f)))
+    (when pp (c-kont-idwr-pager-close pp) (set-box! (.@ host ple-pager-box) #f))
+    (when fr (full-rt-worker-close! fr)))
   (set-box! (.@ host active-slot-box) 0)
   (set-box! (.@ host active-spec-box) #f))
 
@@ -431,10 +436,17 @@
                            (try
                              (let ((req (%read-exact-frame conn)))
                                (when req
-                                 (let* ((op  (%get-u32-le req 1))
-                                        (seq (%get-u32-le req 2))
-                                        (rep
-                                          (cond
+                                 (let ((op  (%get-u32-le req 1))
+                                       (seq (%get-u32-le req 2)))
+                                   (cond
+                                    ((= op +op-idwr-full-prefill+)
+                                     (full-rt-worker-handle-prefill! host (.@ host full-rt-state) conn req seq
+                                       (lambda () (moe-host-close! host))))
+                                    ((= op +op-idwr-full-step+)
+                                     (full-rt-worker-handle-step! host (.@ host full-rt-state) conn req seq))
+                                    (else
+                                     (let ((rep
+                                             (cond
                                            ((= op +op-idwr-moe-swap+)
                                             (let ((r (moe-host-swap! host (%get-u32-le req 4)
                                                                      (%get-u32-le req 5)
@@ -550,10 +562,10 @@
                                             (set! shutdown? #t)
                                             (set-box! run-box #f)
                                             (%encode-frame op seq 1 '(1)))
-                                           (else
-                                            (%encode-frame op seq 2 '(0))))))
-                                   (write-subu8vector rep 0 +moe-rpc-frame-bytes+ conn)
-                                   (force-output conn))))
+                                            (else
+                                             (%encode-frame op seq 2 '(0))))))
+                                       (write-subu8vector rep 0 +moe-rpc-frame-bytes+ conn)
+                                       (force-output conn)))))))
                              (finally (with-catch void (lambda () (close-port conn)))))
                            (when shutdown? (on-shutdown-fn)))
                          (when (unbox run-box) (loop)))))))
@@ -658,7 +670,8 @@
                           1 rss-b rss-u min-reclaim-mb eff-ph c-mode c-slab 1 0 nan-i)))))
 
 (def (remote-moe-e2e-turn! client token-id task-kind (pressure-mode 'auto-kernel) (headroom-mb 6144))
-  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel) 2)
+  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258)
+                   ((eq? pressure-mode 'auto-kernel) 2)
                    (pressure-mode 1)
                    (else 0)))
          (rep (%rpc-call client +op-idwr-moe-e2e-turn+ (list token-id task-kind pa headroom-mb)))
@@ -690,7 +703,8 @@
 
 (def (remote-moe-decode-burst! client seed-token task-kind epoch-tokens
                                (pressure-mode 'auto-kernel) (headroom-mb 6144))
-  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel) 2)
+  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258)
+                   ((eq? pressure-mode 'auto-kernel) 2)
                    (pressure-mode 1)
                    (else 0)))
          (rep (%rpc-call client +op-idwr-moe-decode-burst+

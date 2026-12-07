@@ -17,6 +17,7 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc
         :tao3k/kontinuum/server/delimited-control/control-plane)
 
 (export
@@ -25,7 +26,8 @@
   make-delimited-token-streamer
   with-token-stream-handler
   idwr-eff-emit-piece!
-  idwr-eff-stream-decode!)
+  idwr-eff-stream-decode!
+  idwr-eff-full-chat-stream!)
 
 (def (idwr-streaming-emit-admitted? vocab-size prompt-toks toks-gen pieces-emitted
                                     nonempty-pieces stop-honored max-ab coord-gpu nan)
@@ -109,7 +111,7 @@
           (end-rss-mb            . ,last-rss)
           (total-nan-inf         . ,nan-sum))
         (let* ((n-now (min chunk-size (- total-steps done)))
-               (r (idwr-eff-decode! plane prompt-str slot n-now headroom-mb 0 cursor))
+               (r (idwr-eff-decode! plane prompt-str slot n-now headroom-mb 0 cursor (> done 0)))
                (end-cur (cdr (assq 'last-token-id r)))
                (step-ple (cdr (assq 'total-ple-lookups r)))
                (step-nan (cdr (assq 'total-nan-inf r)))
@@ -121,3 +123,39 @@
                 (idwr-eff-emit-piece! streamer (+ done j) tid piece)
                 (emit-lp (+ j 1) (modulo (+ (* tid 13) (+ end-cur j 31)) (max 1 vs))))))
           (lp (+ done n-now) end-cur (+ ple-sum step-ple) (+ nan-sum step-nan) step-rss))))))
+
+(def (idwr-eff-full-chat-stream! plane streamer slot turns-wire max-tokens
+                                 (temperature 0.0) (seed 42))
+  ;; Real coherent Metal 3 full-model streaming (Gemma-4-26B-A4B / Qwen4-35B-A3B):
+  ;; runs strictly inside the Worker OS process (0 MB GPU in Coordinator,
+  ;; active_big <= 1), emits real UTF-8 pieces via `:std/control` delimited
+  ;; continuations, and stops cleanly on real model EOS or client disconnect!
+  (let* ((sess   (.@ plane session))
+         (client (unbox (.@ sess client-box)))
+         (pre    (remote-moe-full-prefill! client slot turns-wire))
+         (vs     (cdr (assq 'vocab-size pre)))
+         (nprompt (cdr (assq 'prompt-tokens pre))))
+    (set-box! (.@ plane max-active-big-box)
+              (max (unbox (.@ plane max-active-big-box)) 1))
+    (let lp ((step 0) (nan-sum 0) (last-rss (cdr (assq 'rss-mb pre))))
+      (if (>= step max-tokens)
+        `((vocab-size            . ,vs)
+          (prompt-tokens-encoded . ,nprompt)
+          (tokens-generated      . ,step)
+          (end-rss-mb            . ,last-rss)
+          (total-nan-inf         . ,nan-sum))
+        (let* ((r      (remote-moe-full-step! client temperature (+ seed step)))
+               (tid    (cdr (assq 'tok-id r)))
+               (eos?   (cdr (assq 'is-eos r)))
+               (nan-i  (cdr (assq 'nan-inf r)))
+               (rss    (cdr (assq 'rss-mb r)))
+               (piece  (cdr (assq 'piece r))))
+          (if eos?
+            `((vocab-size            . ,vs)
+              (prompt-tokens-encoded . ,nprompt)
+              (tokens-generated      . ,step)
+              (end-rss-mb            . ,rss)
+              (total-nan-inf         . ,(+ nan-sum nan-i)))
+            (begin
+              (idwr-eff-emit-piece! streamer step tid piece)
+              (lp (+ step 1) (+ nan-sum nan-i) rss))))))))

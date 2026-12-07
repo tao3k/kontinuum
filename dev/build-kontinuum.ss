@@ -21,10 +21,18 @@
 
 (def +idwr-base-ffi+
   '("csrc/ffi-syntax"
-    "csrc/ffi-idwr-emmu"))
+    "csrc/ffi-idwr-emmu"
+    "csrc/ffi-mtl-graph"))
 
 (def +idwr-base-libs+
   '("profiles/inference/openjev-4b"
+    "models/mtl-graph/dsl"
+    "models/mtl-graph/json-proto"
+    "models/mtl-graph/contract"
+    "models/mtl-graph/compiler"
+    "models/qwen/module"
+    "models/gemma/module"
+    "models/mtl-graph/registry"
     "server/actor-protocol/idwr-inline-router"
     "server/actor-protocol/idwr-engine-mesh"
     "server/actor-protocol/idwr-sparse-pager"

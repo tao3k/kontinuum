@@ -14,7 +14,8 @@
         (prefix-in "parallel-coalesce-zerospill.ss" pcz.)
         (prefix-in "convergence-skip-compact-act.ss" csc.)
         (prefix-in "graded-k-block-sparse.ss" gkb.)
-        (prefix-in "active-shared-ctx-governor.ss" asg.))
+        (prefix-in "active-shared-ctx-governor.ss" asg.)
+        (prefix-in "conv-pyramid-gate-compact.ss" cpg.))
 
 (export OoppPrefill)
 
@@ -53,6 +54,9 @@
           plan-graded-k-block-sparse: gkb.plan-graded-k-block-sparse
           plan-active-shared-spine-pure: asg.plan-active-shared-spine-pure
           evaluate-zero-penalty-ctx-governor: asg.evaluate-zero-penalty-ctx-governor
+          plan-conv-novelty-pyramid-schedule: cpg.plan-conv-novelty-pyramid-schedule
+          evaluate-shared-gate-warmup-policy: cpg.evaluate-shared-gate-warmup-policy
+          resolve-compact-bucket-energy-slot: cpg.resolve-compact-bucket-energy-slot
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -82,6 +86,8 @@
                           block-sparse-down-proj: gkb.BlockSparseDownProjPolicy.
                           active-shared-spine-pure: asg.ActiveSharedSpinePurePolicy.
                           zero-penalty-ctx-ceiling-governor: asg.ZeroPenaltyCtxCeilingGovernor.
+                          conv-novelty-pyramid: cpg.ConvergenceNoveltyPyramidPolicy.
+                          shared-gate-warmup-compact: cpg.SharedGateWarmupCompactPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract

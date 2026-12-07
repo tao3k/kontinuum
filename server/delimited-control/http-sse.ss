@@ -74,20 +74,37 @@
          sigkill-rec zero-500 chunks done-ok tel-200 tel-heal
          max-ab coord-gpu nan)))
 
+(def (%read-ascii-line conn)
+  (let lp ((acc '()))
+    (let ((b (read-u8 conn)))
+      (cond
+       ((eof-object? b)
+        (if (null? acc) #!eof (utf8->string (list->u8vector (reverse acc)))))
+       ((= b 10)
+        (let ((bytes (if (and (pair? acc) (= (car acc) 13)) (cdr acc) acc)))
+          (utf8->string (list->u8vector (reverse bytes)))))
+       (else (lp (cons b acc)))))))
+
+(def (%read-exact-u8 conn n)
+  (let ((buf (make-u8vector n 0)))
+    (let lp ((off 0))
+      (if (>= off n)
+        buf
+        (let ((k (read-subu8vector buf off n conn)))
+          (if (or (not (number? k)) (<= k 0))
+            (subu8vector buf 0 off)
+            (lp (+ off k))))))))
+
 (def (%read-http-request conn)
-  (let ((req-line (read-line conn)))
+  (let ((req-line (%read-ascii-line conn)))
     (if (eof-object? req-line)
       #f
-      (let* ((clean-line (if (and (> (string-length req-line) 0)
-                                  (char=? (string-ref req-line (- (string-length req-line) 1)) #\return))
-                           (substring req-line 0 (- (string-length req-line) 1))
-                           req-line))
-             (clen
+      (let* ((clen
                (let hlp ((len 0))
-                 (let ((hl (read-line conn)))
+                 (let ((hl (%read-ascii-line conn)))
                    (cond
                     ((eof-object? hl) len)
-                    ((or (string=? hl "") (string=? hl "\r")) len)
+                    ((string=? hl "") len)
                     (else
                      (let ((low (string-downcase hl)))
                        (if (and (>= (string-length low) 15)
@@ -103,16 +120,9 @@
                            (hlp v))
                          (hlp len))))))))
              (body (if (> clen 0)
-                     (let ((buf (make-string clen)))
-                       (let rlp ((off 0))
-                         (when (< off clen)
-                           (let ((ch (read-char conn)))
-                             (unless (eof-object? ch)
-                               (string-set! buf off ch)
-                               (rlp (+ off 1))))))
-                       buf)
+                     (utf8->string (%read-exact-u8 conn clen))
                      "")))
-        (list clean-line body)))))
+        (list req-line body)))))
 
 (.def (IdwrOpenAiSseGateway. self [EpistemicEngine.])
   engine-id:             'idwr-openai-sse-gateway
@@ -203,7 +213,31 @@
                   (+ (unbox (.@ eng crashes-recovered-box)) 1))
         (set-box! (.@ eng resumed-ok-box) 1)))))
 
-(def (%handle-nonstream-chat! gw conn body slot model-id tok max-toks)
+(def (%extract-chat-turns-wire req fallback-body)
+  ;; Serialize OpenAI `messages` array into `\x01<role>\x02<content>` wire format
+  ;; for `model-session-begin-chat!`. Falls back to `prompt` or raw string.
+  (let ((msgs (and (hash-table? req) (hash-get req "messages"))))
+    (cond
+     ((and (list? msgs) (pair? msgs))
+      (let lp ((ms msgs) (acc '()))
+        (if (null? ms)
+          (let ((out (apply string-append (reverse acc))))
+            (if (> (string-length out) 0) out fallback-body))
+          (let* ((m (car ms))
+                 (role (if (hash-table? m) (http-json-string m "role" "user") "user"))
+                 (content (if (hash-table? m) (http-json-string m "content" "") "")))
+            (lp (cdr ms)
+                (cons (string-append (string (integer->char 1)) role
+                                     (string (integer->char 2)) content) acc))))))
+     ((and (hash-table? req) (string? (hash-get req "prompt")))
+      (hash-get req "prompt"))
+     (else fallback-body))))
+
+(def (%json-float obj key default-val)
+  (let ((v (and (hash-table? obj) (hash-get obj key))))
+    (if (number? v) (exact->inexact v) default-val)))
+
+(def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp)
   (let* ((plane  (.@ gw plane))
          (strm   (.@ gw streamer))
          (pieces (box '()))
@@ -214,9 +248,7 @@
                (set-box! pieces (cons piece (unbox pieces))))
              (lambda (_step _tid _piece) #f)
              (lambda ()
-               (with-idwr-control-plane plane
-                 (lambda ()
-                   (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144))))))
+               (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42))))
          (text   (apply string-append (reverse (unbox pieces))))
          (ntoks  (length (unbox pieces)))
          (max-ab (unbox (.@ plane max-active-big-box))))
@@ -239,26 +271,28 @@
                           (http-str-contains? body "gemma")))
          (slot          (if is-gemma? 1 2))
          (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
-         (tok           (if is-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
-         (max-toks      (max 1 (min 64 (http-json-int req "max_tokens" 12))))
+         (max-toks      (max 1 (min 1024 (http-json-int req "max_tokens" 256))))
+         (temp          (%json-float req "temperature" 0.0))
+         (turns-wire    (%extract-chat-turns-wire req body))
          (stream-false? (eq? (hash-get req "stream") #f)))
     (%with-serialized-big-admission! gw
       (lambda ()
         (%ensure-worker-alive! gw)
         (if stream-false?
-          (%handle-nonstream-chat! gw conn body slot model-id tok max-toks)
+          (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp)
           (let* ((plane    (.@ gw plane))
                  (strm     (.@ gw streamer))
                  (disconn? (box #f)))
             (with-catch
               (lambda (_e) (set-box! disconn? #t))
               (lambda ()
-                (display (string-append "HTTP/1.1 200 OK\r\n"
-                                        "Content-Type: text/event-stream\r\n"
-                                        "Cache-Control: no-cache\r\n"
-                                        "Connection: close\r\n\r\n")
-                         conn)
-                (force-output conn)))
+                (let ((hdr (string->utf8
+                             (string-append "HTTP/1.1 200 OK\r\n"
+                                            "Content-Type: text/event-stream; charset=utf-8\r\n"
+                                            "Cache-Control: no-cache\r\n"
+                                            "Connection: close\r\n\r\n"))))
+                  (write-subu8vector hdr 0 (u8vector-length hdr) conn)
+                  (force-output conn))))
             (set-box! (.@ gw barrier-armed-box) 1)
             (unless (unbox disconn?)
               (with-idwr-commit-barrier
@@ -285,14 +319,13 @@
                                                          ("finish_reason" #!void)))))))))
                     (lambda (_step _tid _piece) (unbox disconn?))
                     (lambda ()
-                      (with-idwr-control-plane plane
-                        (lambda ()
-                          (idwr-eff-stream-decode! plane strm tok body slot max-toks 2 6144)))))))
+                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42)))))
               (unless (unbox disconn?)
                 (with-catch void
                   (lambda ()
-                    (display "data: [DONE]\n\n" conn)
-                    (force-output conn)))))))))))
+                    (let ((done (string->utf8 "data: [DONE]\n\n")))
+                      (write-subu8vector done 0 (u8vector-length done) conn)
+                      (force-output conn))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try

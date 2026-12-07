@@ -48,52 +48,7 @@ typedef struct {
     const kont_batch_ctx_t      *bc;
 } metal_hybrid_layer_env_t;
 #include "metal_spec_tree.h"
-
-static inline int encode_hybrid_f32_to_f16(const metal_hybrid_layer_env_t *e,
-                                           id<MTLBuffer> bufA, uint32_t B, uint32_t K) {
-    if (!kont_dag_metal_ptq1_amx_allowed(&e->mc->active_dag, e->deterministic_gemm)) return 0;
-    int b_pad = kont_metal_q2t_f32_to_f16_pad(e->rt, e->mc, e->enc, bufA, B, K, e->deterministic_gemm);
-    if (b_pad > 0) return b_pad;
-    if (B < 64u || (B & 63u) != 0u || !e->mc->buf_A_f16 ||
-        e->mc->buf_A_f16.length < (size_t)B * K * sizeof(uint16_t)) return 0;
-    kont_metal_encode_elemwise_buf2(e->enc, e->rt->pso_f32_to_f16, bufA, e->mc->buf_A_f16, B * K);
-    return (int)B;
-}
-
-static inline void encode_hybrid_gemm_f16a(const metal_hybrid_layer_env_t *e,
-                                           id<MTLBuffer> bufA, int a_is_f16_ready,
-                                           id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufC,
-                                           kont_dtype_t w_dt, uint64_t scale_off,
-                                           uint32_t B, uint32_t N, uint32_t K) {
-    if (w_dt == KONT_DTYPE_PTQ1_0) {
-        if (kont_metal_q2t_encode_gemm_f16a_off(e->rt, e->mc, e->enc, bufA, a_is_f16_ready,
-                                                bufW, w_off, bufC, B, N, K, e->deterministic_gemm)) {
-            return;
-        }
-        if (w_off == 0ULL) bufW = kont_metal_q2t_resolve_raw_ptq1(e->mc, bufW, N, K);
-        if (kont_dag_metal_ptq1_amx_allowed(&e->mc->active_dag, e->deterministic_gemm)) {
-            if (a_is_f16_ready &&
-                kont_metal_encode_ptq1_prefill_dirA_f16_off(e->rt, e->enc, e->mc->buf_A_f16, bufW, w_off, bufC, B, N, K, e->deterministic_gemm)) {
-                return;
-            }
-            if (B >= 5u && kont_metal_encode_ptq1_prefill_fast_off(e->rt, e->enc, bufA, bufW, w_off, bufC, B, N, K, e->deterministic_gemm)) {
-                return;
-            }
-        }
-    }
-    kont_metal_encode_dense_amx_8dt_off(e->rt, e->mc, e->enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
-}
-
-static inline void encode_hybrid_gemm(const metal_hybrid_layer_env_t *e,
-                                      id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufC,
-                                      kont_dtype_t w_dt, uint64_t scale_off,
-                                      uint32_t B, uint32_t N, uint32_t K) {
-    int f16_ok = (w_dt == KONT_DTYPE_PTQ1_0 && B >= 2u &&
-                  kont_dag_metal_ptq1_amx_allowed(&e->mc->active_dag, e->deterministic_gemm) &&
-                  (kont_metal_q2t_lookup_off(e->mc, bufW, w_off, N, K, NULL) != nil || (B >= 64u && (B & 63u) == 0u)))
-               ? encode_hybrid_f32_to_f16(e, bufA, B, K) : 0;
-    encode_hybrid_gemm_f16a(e, bufA, f16_ok, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
-}
+#include "metal_hybrid_linear_dispatch.h"
 
 static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                                       uint32_t phys_l, uint32_t cache_slot,
@@ -165,10 +120,10 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                     encode_hybrid_gemm(e, x_att, sl->w_z,   sl->off_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
                 }
             } else if (!m->hadamard_skip_ssm_ab && sl->dt_qkv != KONT_DTYPE_PTQ1_0 &&
-                       kont_metal_encode_ext_fused_multi_proj_off(rt, enc, x_att, 4u, ws4, wo4, cs4, dts4, sos4, ns4, B, H)) {
+                       encode_hybrid_multi_proj(e, x_att, 4u, ws4, wo4, cs4, dts4, sos4, ns4, H)) {
                 ab_done = 1;
             } else if (sl->dt_qkv == KONT_DTYPE_PTQ1_0 ||
-                       !kont_metal_encode_ext_fused_multi_proj_off(rt, enc, x_att, 2u, ws4, wo4, cs4, dts4, sos4, ns4, B, H)) {
+                       !encode_hybrid_multi_proj(e, x_att, 2u, ws4, wo4, cs4, dts4, sos4, ns4, H)) {
                 encode_hybrid_gemm(e, x_att, sl->w_qkv, sl->off_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
                 encode_hybrid_gemm(e, x_att, sl->w_z,   sl->off_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
             }
@@ -198,7 +153,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                     [enc dispatchThreadgroups:ab_grid threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                 } else if (!kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, x_ab, 2u, ws4 + 2, wo4 + 2, cs4 + 2, dts4 + 2, ns4 + 2, B, H, e->deterministic_gemm) &&
                            (sl->dt_a == KONT_DTYPE_PTQ1_0 ||
-                            !kont_metal_encode_ext_fused_multi_proj_off(rt, enc, x_ab, 2u, ws4 + 2, wo4 + 2, cs4 + 2, dts4 + 2, sos4 + 2, ns4 + 2, B, H))) {
+                            !encode_hybrid_multi_proj(e, x_ab, 2u, ws4 + 2, wo4 + 2, cs4 + 2, dts4 + 2, sos4 + 2, ns4 + 2, H))) {
                     encode_hybrid_gemm(e, x_ab, sl->w_a, sl->off_a, ext->buf_ssm_a, sl->dt_a, sl->scale_off_a, B, n_h, H);
                     encode_hybrid_gemm(e, x_ab, sl->w_b, sl->off_b, ext->buf_ssm_b, sl->dt_b, sl->scale_off_b, B, n_h, H);
                 }
@@ -377,7 +332,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, x_att, 3u, ws3, wo3, cs3, dts3, ns3, B, H, e->deterministic_gemm)) {
                 /* B=1 Q2T / FastCommodity PTQ1_0 Fused Q_gate+K+V */
             } else if (gqa_ptq1_pf || gqa_q2t || bl->wq_dt == KONT_DTYPE_PTQ1_0 ||
-                !kont_metal_encode_ext_fused_multi_proj_off(rt, enc, x_att, 3u, ws3, wo3, cs3, dts3, sos3, ns3, B, H)) {
+                !encode_hybrid_multi_proj(e, x_att, 3u, ws3, wo3, cs3, dts3, sos3, ns3, H)) {
                 int f16_att = (gqa_ptq1_pf && !(B >= 5u && B <= 64u && kont_metal_q2t_lookup_off(mc, bl->wq, bl->wq_off, 2u * q_dim, H, NULL) == nil)) ? encode_hybrid_f32_to_f16(e, x_att, B, H) : 0;
                 if (!gqa_ptq1_pf || f16_att != 0 || bl->wk_dt != KONT_DTYPE_PTQ1_0 || bl->wv_dt != KONT_DTYPE_PTQ1_0 ||
                     !kont_metal_ptq1_x3_encode_multi3_off(rt, mc, enc, x_att, 3u, ws3, wo3, cs3, ns3, B, H, e->deterministic_gemm)) {
@@ -397,10 +352,14 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             uint64_t      wo3[3] = { bl->wq_off, bl->wk_off, bl->wv_off };
             id<MTLBuffer> cs3[3] = { mc->buf_Q, mc->buf_K, mc->buf_V };
             kont_dtype_t dts3[3] = { bl->wq_dt, bl->wk_dt, bl->wv_dt };
+            uint64_t     sos3[3] = { bl->wq_scale_off, bl->wk_scale_off, bl->wv_scale_off };
             uint32_t      ns3[3] = { q_dim, KV, KV };
             if (!gqa_ptq1_pf && gqa_q2t &&
                 kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, x_att, 3u, ws3, wo3, cs3, dts3, ns3, B, H, e->deterministic_gemm)) {
                 /* B=1 Q2T / FastCommodity PTQ1_0 Fused QKV */
+            } else if (!gqa_ptq1_pf && !gqa_q2t && bl->wq_dt != KONT_DTYPE_PTQ1_0 &&
+                encode_hybrid_multi_proj(e, x_att, 3u, ws3, wo3, cs3, dts3, sos3, ns3, H)) {
+                /* ADR-0038 FastCommodity B=1 / Fused QKV */
             } else if (!gqa_ptq1_pf && !gqa_q2t && bl->wq_off == 0ULL && bl->wk_off == 0ULL && bl->wv_off == 0ULL &&
                 bl->wq_dt != KONT_DTYPE_PTQ1_0 && q_dim == H && bl->wq_dt == bl->wk_dt && bl->wk_dt == bl->wv_dt &&
                 kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_MULTI, (uint16_t)KONT_KDTYPE_ANY,
@@ -515,11 +474,11 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 kont_metal_looped_encode_lora_add(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B);
                 kont_metal_encode_elemwise_buf2(enc, rt->pso_swiglu, mc->buf_HB, mc->buf_HB2, B * F);
             }
-        } else if (!has_up_lora && !ffn_ptq1_pf && !ffn_q2t && bl->w_gate_off == 0ULL && bl->w_up_off == 0ULL &&
-            bl->w_gate_dt != KONT_DTYPE_PTQ1_0 && bl->w_gate_dt == bl->w_up_dt &&
-            kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, x_ffn, bl->w_gate, bl->w_up, mc->buf_HB,
-                                                      bl->w_gate_dt, bl->w_gate_scale_off, bl->w_up_dt, bl->w_up_scale_off, B, F, H)) {
-            /* P3 & ADR-0035 0-ULP Fused Gate+Up+SwiGLU */
+        } else if (!has_up_lora && !ffn_ptq1_pf && !ffn_q2t &&
+            encode_hybrid_fast_or_fused_swiglu(e, x_ffn, bl->w_gate, bl->w_gate_off, bl->w_up, bl->w_up_off,
+                                               mc->buf_HB, bl->w_gate_dt, bl->w_gate_scale_off,
+                                               bl->w_up_dt, bl->w_up_scale_off, F, H)) {
+            /* ADR-0038 FastCommodity B=1 / P3 Fused Gate+Up+SwiGLU (incl. mmap offsets) */
         } else {
             int f16_ffn = ffn_ptq1_pf ? encode_hybrid_f32_to_f16(e, x_ffn, B, H) : 0;
             encode_hybrid_gemm_f16a(e, x_ffn, f16_ffn, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);

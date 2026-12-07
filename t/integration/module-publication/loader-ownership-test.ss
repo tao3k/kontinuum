@@ -71,8 +71,8 @@
           tao3k/kontinuum/kernel/ring-buffer/interface
           tao3k/kontinuum/kernel/substrate/interface
           tao3k/kontinuum/models/spec/interface
-          tao3k/kontinuum/models/qwen2/interface
-          tao3k/kontinuum/models/qwen3/interface
+          tao3k/kontinuum/models/qwen/interface
+          tao3k/kontinuum/models/gemma/interface
           tao3k/kontinuum/models/llama/interface
           tao3k/kontinuum/models/mla-moe/interface
           tao3k/kontinuum/models/hybrid-ssm/interface

@@ -531,30 +531,91 @@
 
 (def *live-cadence-orchestrator* (box #f))
 (def *live-cadence-unregister-obs!* (box #f))
+(def *live-cadence-stop-async!* (box #f))
 
 (def (live-cadence-orchestrator)
   (unbox *live-cadence-orchestrator*))
 
+;; Spawn a dedicated off-hot-path control-plane fiber (`INV-ZERO-HOTPATH-CONTROL-STALL`)
+;; so GPU decode waves enqueue `(bs . us)` in <2 us without ever blocking on POO stages,
+;; Darwin VM pressure syscalls, or lane actuators.
+(def (%spawn-async-wave-observer orch)
+  (let* ((q-mu    (make-mutex 'cadence-obs-q))
+         (q-cv    (make-condition-variable 'cadence-obs-q))
+         (q-b     (box '()))
+         (q-len-b (box 0))
+         (stop-b  (box #f))
+         (worker
+           (spawn/name 'kont-cadence-ctrl
+             (lambda ()
+               (let lp ()
+                 (mutex-lock! q-mu)
+                 (let wait ()
+                   (when (and (null? (unbox q-b)) (not (unbox stop-b)))
+                     (mutex-unlock! q-mu q-cv)
+                     (mutex-lock! q-mu)
+                     (wait)))
+                 (let ((batch (reverse (unbox q-b)))
+                       (stop? (unbox stop-b)))
+                   (set-box! q-b '())
+                   (set-box! q-len-b 0)
+                   (mutex-unlock! q-mu)
+                   (for-each
+                     (lambda (ev)
+                       (with-catch void
+                         (lambda () (.call orch .observe-wave! (car ev) (cdr ev)))))
+                     batch)
+                   (unless stop? (lp)))))))
+         (enqueue!
+           (lambda (bs us)
+             (mutex-lock! q-mu)
+             (when (and (not (unbox stop-b)) (fx< (unbox q-len-b) 64))
+               (set-box! q-b (cons (cons bs us) (unbox q-b)))
+               (set-box! q-len-b (fx+ (unbox q-len-b) 1))
+               (condition-variable-signal! q-cv))
+             (mutex-unlock! q-mu)
+             (void)))
+         (stop!
+           (lambda ()
+             (mutex-lock! q-mu)
+             (set-box! stop-b #t)
+             (condition-variable-broadcast! q-cv)
+             (mutex-unlock! q-mu)
+             (with-catch void (lambda () (thread-join! worker 1.0 #f)))
+             (void))))
+    (values enqueue! stop!)))
+
 ;; Atomically install an autonomous `CadenceOrchestratorProto.` for the current
 ;; server process, optionally binding a wave-observer installer (e.g.
 ;; `register-live-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
-(def (install-live-cadence-orchestrator! orch (register-wave-obs! #f))
+(def (install-live-cadence-orchestrator! orch (register-wave-obs! #f)
+                                         async?: (async? : :boolean := #f))
   (shutdown-live-cadence-orchestrator!)
   (set-box! *live-cadence-orchestrator* orch)
   (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
   (when (procedure? register-wave-obs!)
-    (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
-    (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
+    (if async?
+      (let-values (((enqueue! stop!) (%spawn-async-wave-observer orch)))
+        (set-box! *live-cadence-stop-async!* stop!)
+        (register-wave-obs! enqueue!)
+        (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
+      (begin
+        (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
+        (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))))
   orch)
 
 ;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
-;; observer, shuts down all stages in reverse order, and clears `/metrics` provider.
+;; observer, stops async control-plane fiber, shuts down all stages in reverse
+;; order, and clears `/metrics` provider.
 (def (shutdown-live-cadence-orchestrator!) => :void
   (let ((unreg (unbox *live-cadence-unregister-obs!*))
+        (stop! (unbox *live-cadence-stop-async!*))
         (orch  (unbox *live-cadence-orchestrator*)))
     (set-box! *live-cadence-unregister-obs!* #f)
+    (set-box! *live-cadence-stop-async!* #f)
     (set-box! *live-cadence-orchestrator* #f)
     (when (procedure? unreg) (with-catch void unreg))
+    (when (procedure? stop!) (with-catch void stop!))
     (when orch (with-catch void (lambda () (.call orch .shutdown!))))
     (register-overclock-telemetry-provider! #f)
     (void)))
