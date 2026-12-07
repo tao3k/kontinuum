@@ -74,7 +74,7 @@
     (must (= 1 (c-kont-idwr-darwin-vm-pressure-probe 4096 u5)) "darwin-vm-probe ok")
     (must (> (u32vector-ref u5 0) 8192) "total RAM > 8 GiB")
     ;; 3. POSIX flock acquire + sidecar-routed lock release
-    (let ((fd (c-kont-idwr-pack-lock-try-acquire lck)))
+    (let ((fd (c-kont-idwr-os-flock-acquire lck)))
       (must (>= fd 0) "pack lock acquire")
       (c-kont-idwr-pack-lock-release fd))
     (when (file-exists? lck) (delete-file lck))

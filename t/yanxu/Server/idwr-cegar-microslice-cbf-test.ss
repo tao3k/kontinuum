@@ -11,6 +11,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -149,7 +150,7 @@
          (g-hout (list-ref g-prep 6))
          ;; --- STAGE 2: Open Model 1 (Qwen4-35B, 29.23 GiB, 40L, Spine 2/L) & Park at 24/40L ---
          (hitv   (make-u32vector 1 0)) (msv (make-f64vector 1 0.0))
-         (q-pgr  (c-kont-idwr-pager-open-cached q-gguf q-kidx 512 16 msv hitv))
+         (q-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached q-gguf q-kidx 512 16))) _pg))
          (q-sw   (open-spine-lda-wavefront! q-pgr "Qwen4-35B-A3B" 40 wave k-max 2))
          (_      (let loop ((L 0)) (when (< L 40) (pin-layer-spine! q-sw L (vector-ref q-top2 L)) (loop (+ L 1)))))
          (q-ctrl (make-depth-width-controller q-sw 40 24 850))
@@ -179,7 +180,7 @@
                             " phys=" (.@ cbf phys-after-mb) " MiB"
                             " headroom=" (.@ cbf headroom-after-mb) " MiB"))
          ;; --- STAGE 4: SIMULTANEOUSLY Open Model 2 (Gemma-4-26B, 13.43 GiB) -> 42.66 GiB LIVE! ---
-         (g-pgr  (c-kont-idwr-pager-open-cached g-gguf g-kidx 512 16 msv hitv))
+         (g-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached g-gguf g-kidx 512 16))) _pg))
          (g-sw   (open-spine-lda-wavefront! g-pgr "Gemma-4-26B-A4B" 30 wave k-max 2))
          (_      (let loop ((L 0)) (when (< L 30) (pin-layer-spine! g-sw L (vector-ref g-top2 L)) (loop (+ L 1)))))
          (g-ctrl (make-depth-width-controller g-sw 30 16 850))

@@ -402,21 +402,6 @@ kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_at_offsets(const char *
     return sb8_build_from_pair(gguf_path, &rt, &et, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
 }
 
-kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build(const char *gguf_path,
-                                                         const char *router_tensor_name,
-                                                         const char *exps_tensor_name,
-                                                         uint32_t rank_r,
-                                                         uint32_t n_experts_build,
-                                                         uint32_t rows_per_expert,
-                                                         double out_f64_4[4],
-                                                         uint64_t out_u64_6[6]) {
-    if (!gguf_path || !router_tensor_name || !exps_tensor_name || !out_f64_4 || !out_u64_6) return NULL;
-    double t0 = sb8_now_ms();
-    sb8_tinfo_t rt, et;
-    if (!sb8_locate_pair(gguf_path, router_tensor_name, exps_tensor_name, &rt, &et)) return NULL;
-    return sb8_build_from_pair(gguf_path, &rt, &et, rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
-}
-
 kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_from_context(
     const char *gguf_path,
     const char *exps_tensor_name,

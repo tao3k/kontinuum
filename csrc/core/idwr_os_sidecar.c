@@ -17,6 +17,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -350,4 +351,22 @@ int32_t kont_idwr_sidecar_cap_query(uint32_t domain,
         return 1;
     }
     return 0;
+}
+
+int32_t kont_idwr_os_flock_acquire(const char *path) {
+    if (!path || !path[0]) return -1;
+    int fd = open(path, O_CREAT | O_RDWR, 0644);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)ftruncate(fd, 0);
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "{\"pid\":%ld}\n", (long)getpid());
+    if (n > 0) {
+        ssize_t w = write(fd, buf, (size_t)n);
+        (void)w;
+    }
+    return (int32_t)fd;
 }

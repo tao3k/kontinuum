@@ -31,6 +31,7 @@
         gguf-parse-header-scheme
         gguf-index->sparse-pager-rows
         gguf-index->sparse-pager-open
+        gguf-open-sparse-pager-cached
         gguf-index->dense-router-wire
         gguf-index->dense-router-open
         gguf-index->embd-head-wire
@@ -396,6 +397,23 @@
                                               hot-mb ple-mb rows nt out-us out-hit)))
         (unless pg (error "kont_idwr_sparse_pager_open_table failed" (gguf-index-path idx)))
         (values pg (f64vector-ref out-us 0) (u32vector-ref out-hit 0))))))
+
+;; Pure-Scheme cached sparse-pager opener: tries `< 0.5 ms` `.kidx` fast-path first,
+;; otherwise parses GGUF v2/v3 header natively in Scheme and sends pure u64 offset rows.
+(def (gguf-open-sparse-pager-cached (gguf-path : :string) (kidx-path : :string)
+                                    (hot-mb : :integer := 512) (ple-mb : :integer := 16))
+  (let ((out-us  (make-f64vector 1 0.0))
+        (out-hit (make-u32vector 1 0)))
+    (let ((fast (and (string? kidx-path) (> (string-length kidx-path) 0)
+                     (file-exists? kidx-path)
+                     (c-kont-idwr-pager-open-table gguf-path kidx-path
+                                                   hot-mb ple-mb '#u64() 0 out-us out-hit))))
+      (if fast
+        (values fast (f64vector-ref out-us 0) (= (u32vector-ref out-hit 0) 1))
+        (let-values (((pg us hit) (gguf-index->sparse-pager-open
+                                    (gguf-parse-header-scheme gguf-path)
+                                    (or kidx-path "") hot-mb ple-mb)))
+          (values pg us (= hit 1)))))))
 
 ;; 2. Dense Router per-layer wire: `total_layers * 17` u64 words.
 (def (%pack-zdr-tloc! (w : :u64vector) (off : :fixnum) (t : gguf-tensor) (nb : :integer))

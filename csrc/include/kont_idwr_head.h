@@ -18,8 +18,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "kont_idwr.h"
-#include "kont_emmu_cartridge.h"
-#include "kont_emmu_packstore.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -159,288 +157,16 @@ int32_t kont_idwr_openjev_eval_wave(struct kont_engine *eng,
                                     kont_idwr_result_t *out_res,
                                     kont_idwr_wave_stats_t *out_stats);
 
-/* Phase 11 (Rebased to ADR-0081 EMMU): EMMU Scope-Native IDWR Engine (`idwr_openjev_session.c` + `idwr_emmu_gdn_codec.c`).
- * Replaces legacy 1D prefix-KV caching with model-agnostic, dynamically regulated EMMU custody:
- *   - ZERO hardcoded payload ratios: derives exact `gdn_state` vs `attn_kv` byte budgets live
- *     from `model->layer_kinds`, context length `L`, per-head spectral contraction `rho_h`,
- *     Plane-B `shadow_price`, `host_pressure`, and IDWR verification state (`kont_idwr_emmu_adapt_payload_plan`).
- *   - Full EMMU custody: Dual-Plane 64B Seqlock (`kont_emmu_arena_t`), Split-Merkle (`H_spine`/`H_dirty`),
- *     Weaver tenant isolation, SRFI-226 16B virtual capability, Anti-Trap firewall, ARM64 NEON
- *     Ghost-Resonance scan, Head-Stratified CoW GDN Tier-3 atomic cartridges, and Phase-4 Symbolic Escape.
- *   - Physical execution via Pareto-optimal Unbounded Register-Resident SRAM-Tiled `ForkStar`
- *     (`max_ssm_slots = 1`) or Chunk-16 AMX + Flash-GQA `OptionForest` (`max_ssm_slots >= 2`). */
-typedef struct kont_idwr_emmu_scope kont_idwr_emmu_scope_t;
-
-/* Dynamically regulated EMMU payload & phase plan (ZERO hardcoded 75/25 ratios). */
-typedef struct {
-    uint32_t n_gdn_layers;      /* Derived live from model->layer_kinds */
-    uint32_t n_attn_layers;     /* Derived live from model->layer_kinds */
-    uint64_t gdn_active_bytes;  /* Active recurrent GDN state bytes (O(1) in L) */
-    uint64_t attn_kv_bytes;     /* Active Attention KV bytes at current length L (O(L)) */
-    uint32_t gdn_share_milli;   /* Live dynamic gdn_active / (gdn_active + attn_kv) in permille */
-    uint32_t attn_share_milli;  /* Live dynamic attn_kv / (gdn_active + attn_kv) in permille */
-    uint32_t target_phase;      /* Recommended KONT_EMMU_PHASE_{LIQUID,CRYSTALLINE,SYMBOLIC} */
-    uint32_t recommended_path;  /* Recommended KONT_IDWR_WAVE_{FORK_STAR,OPTION_FOREST} */
-    uint32_t strat_park_now;    /* 1 = park GDN to stratified NEON cartridge under current pressure/price */
-    uint32_t symbolic_escape;   /* 1 = verified & halted -> release tensor payloads, keep symbolic_fact */
-} kont_idwr_emmu_payload_plan_t;
-
-int32_t  kont_idwr_emmu_adapt_payload_plan(const kont_idwr_emmu_scope_t *scope,
-                                           uint32_t wave_tokens,
-                                           uint32_t host_pressure,
-                                           uint32_t verified_milestone,
-                                           uint32_t idwr_halt_confirmed,
-                                           kont_idwr_emmu_payload_plan_t *out_plan);
-
-kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_open(struct kont_engine *eng,
-                                                  const struct kont_model *model,
-                                                  struct kont_arena *arena,
-                                                  struct kont_batch_ctx *bc,
-                                                  kont_metal_openjev_head_t *mhead,
-                                                  const kont_openjev_head_t *cpu_head,
-                                                  kont_emmu_arena_t *emmu,
-                                                  uint32_t emmu_slot,
-                                                  uint32_t weaver_domain_tag,
-                                                  uint32_t max_blocks,
-                                                  int32_t deterministic_gemm);
-kont_idwr_emmu_scope_t *kont_idwr_emmu_scope_fork(const kont_idwr_emmu_scope_t *parent,
-                                                  uint32_t child_emmu_slot);
-int32_t  kont_idwr_emmu_scope_publish(kont_idwr_emmu_scope_t *scope,
-                                      const uint8_t *spine_sig,
-                                      size_t spine_sig_len,
-                                      const int32_t *tokens,
-                                      uint32_t n_tokens,
-                                      const uint8_t ghost_sig[16],
-                                      uint8_t segment_role);
-int32_t  kont_idwr_emmu_scope_decide(kont_idwr_emmu_scope_t *scope,
-                                     uint32_t req_weaver_domain,
-                                     const int32_t *question_tokens,
-                                     uint32_t n_question,
-                                     const int32_t *opt_tokens_flat,
-                                     const uint32_t *opt_lens,
-                                     uint32_t num_options,
-                                     uint32_t early_exit_layer,
-                                     uint32_t tau_ee_milli,
-                                     uint32_t tau_margin_milli,
-                                     float temperature,
-                                     kont_idwr_result_t *out_res,
-                                     kont_idwr_wave_stats_t *out_stats);
-int32_t  kont_idwr_emmu_scope_decide_multi(kont_idwr_emmu_scope_t *scope,
-                                           uint32_t req_weaver_domain,
-                                           uint32_t n_trees,
-                                           const int32_t *q_tokens_flat,
-                                           const uint32_t *q_lens,
-                                           const int32_t *opt_tokens_flat,
-                                           const uint32_t *opt_lens_flat,
-                                           const uint32_t *opt_counts,
-                                           float temperature,
-                                           kont_idwr_result_t *out_results,
-                                           kont_idwr_wave_stats_t *out_stats);
-int32_t  kont_idwr_emmu_scope_decide_multi_adaptive(kont_idwr_emmu_scope_t *scope,
-                                                    uint32_t req_weaver_domain,
-                                                    uint32_t n_trees,
-                                                    const int32_t *q_tokens_flat,
-                                                    const uint32_t *q_lens,
-                                                    const int32_t *opt_tokens_flat,
-                                                    const uint32_t *opt_lens_flat,
-                                                    const uint32_t *opt_counts,
-                                                    uint32_t early_exit_layer,
-                                                    uint32_t tau_ee_milli,
-                                                    uint32_t tau_margin_milli,
-                                                    float temperature,
-                                                    kont_idwr_result_t *out_results,
-                                                    kont_idwr_wave_stats_t *out_stats);
-int32_t  kont_idwr_emmu_scope_extract_gdn_f32(const kont_idwr_emmu_scope_t *scope,
-                                              float *out_heads_f32,
-                                              float *out_conv_f32);
-int32_t  kont_idwr_emmu_scope_park_cartridge(kont_idwr_emmu_scope_t *scope,
-                                             const char *cart_path,
-                                             uint32_t chunk_len,
-                                             const float *parent_heads_f32,
-                                             const uint8_t *parent_h_spine,
-                                             uint32_t verify_and_escape,
-                                             uint32_t nvme_block_id,
-                                             kont_emmu_strat_summary_t *out_strat,
-                                             kont_emmu_cart_stats_t *out_cart);
-int32_t  kont_idwr_emmu_scope_repark_symbolic(kont_idwr_emmu_scope_t *scope,
-                                              uint32_t nvme_block_id);
-int32_t  kont_idwr_emmu_scope_recall_cartridge(kont_idwr_emmu_scope_t *scope,
-                                               uint32_t req_weaver_domain,
-                                               const char *cart_path,
-                                               const float *parent_heads_f32,
-                                               const uint8_t *parent_h_spine,
-                                               kont_emmu_cart_stats_t *out_cart);
-int32_t  kont_idwr_emmu_scope_ghost_lookup(const kont_emmu_arena_t *emmu,
-                                           const uint8_t query_sig[16],
-                                           uint32_t req_weaver_domain,
-                                           uint32_t max_hamming,
-                                           kont_emmu_ghost_hit_t *out_hit);
-uint32_t kont_idwr_emmu_scope_len(const kont_idwr_emmu_scope_t *scope);
-int32_t  kont_idwr_emmu_scope_h_spine(const kont_idwr_emmu_scope_t *scope, uint8_t out_h_spine[32]);
-void     kont_idwr_emmu_scope_close(kont_idwr_emmu_scope_t *scope);
-
-/* Phase 14 (`EMMU-HDS` — Hierarchical Epistemic Decision & Multi-Step Search Engine, `idwr_emmu_hds.c`):
- * Breaks the flat `K <= 20` ceiling to unbounded `K = 50..4,096+` in `O(log K)` contextual waves
- * via Adaptive Beam-2 `Multi-Fork` + mandatory `opt_0` escape + `REQ-IDWR-6` early-exit, and
- * unifies Zero-Decode $S_K$-Equivariant Trajectory Selection with CoW Scope Fork & Tier-3 Backtracking. */
-#define KONT_IDWR_HIER_ESCAPED_ID  0xFFFFFFFFu
-
-typedef struct {
-    uint32_t       is_leaf;       /* 1 = terminal action/tool/memory leaf, 0 = internal routing node */
-    uint32_t       leaf_id;       /* Caller-owned global ID when is_leaf == 1 */
-    const int32_t *label_tokens;  /* Native `<OPTION>...</OPTION>` tokens describing this node */
-    uint32_t       label_len;
-    uint32_t       first_child;   /* Index into nodes[] when is_leaf == 0 */
-    uint32_t       num_children;  /* 1..19 children (slot 0 reserved for opt_0 escape sentinel) */
-} kont_idwr_hier_node_t;
-
-typedef struct {
-    uint32_t chosen_leaf_id;  /* Global leaf_id, or KONT_IDWR_HIER_ESCAPED_ID on Null-Option Escape */
-    uint32_t escaped;         /* 1 if escaped via opt_0 sentinel */
-    uint32_t depth_traversed; /* Number of tree levels evaluated (O(log K)) */
-    uint32_t nodes_expanded;  /* Total internal routing waves evaluated */
-    uint32_t beam2_triggers;  /* Number of borderline levels expanded via Beam-2 Multi-Fork */
-    uint32_t early_exits;     /* Number of levels resolved early via REQ-IDWR-6 */
-    float    joint_prob;      /* Exact hierarchical posterior P(leaf | state) in [0, 1] */
-    double   backbone_us;
-    double   head_gpu_us;
-    double   total_us;
-} kont_idwr_hier_result_t;
-
-int32_t kont_idwr_emmu_scope_decide_hier(kont_idwr_emmu_scope_t *scope,
-                                         uint32_t req_weaver_domain,
-                                         const int32_t *question_tokens,
-                                         uint32_t n_question,
-                                         const int32_t *opt0_escape_tokens,
-                                         uint32_t n_opt0_escape,
-                                         const kont_idwr_hier_node_t *nodes,
-                                         uint32_t num_nodes,
-                                         uint32_t root_idx,
-                                         uint32_t tau_escape_internal_milli,
-                                         uint32_t tau_beam_milli,
-                                         uint32_t early_exit_layer,
-                                         uint32_t tau_ee_milli,
-                                         uint32_t tau_margin_milli,
-                                         float temperature,
-                                         kont_idwr_hier_result_t *out_res);
-
-int32_t kont_idwr_emmu_search_step_fork(kont_idwr_emmu_scope_t *parent_scope,
-                                        uint32_t req_weaver_domain,
-                                        uint32_t child_emmu_slot,
-                                        const int32_t *question_tokens,
-                                        uint32_t n_question,
-                                        const int32_t *cand_tokens_flat,
-                                        const uint32_t *cand_lens,
-                                        uint32_t num_candidates,
-                                        const uint8_t child_ghost_sig[16],
-                                        const char *opt_park_parent_cart_path,
-                                        float temperature,
-                                        kont_idwr_result_t *out_decision,
-                                        kont_idwr_emmu_scope_t **out_winner_scope,
-                                        kont_idwr_wave_stats_t *out_stats);
-
-/* Phase 15 (`EMMU-MemTree` & Verifier-Guided $O(1)$-VRAM Backtracking Engine):
- *   - Tenant-isolated & DRed-safe `O(log M)` contextual memory retrieval (`memtree_recall`),
- *     pruning cross-tenant and DRed-retracted leaves fail-closed BEFORE GPU evaluation.
- *   - Profile-agnostic Verifier-Guided Backtracking Loop (`search_verify_loop`) driving any
- *     Open-World POO Epistemic Engine Mesh collaboration with `<= 2` live SSM slots. */
-typedef struct {
-    uint32_t    weaver_domain_tag; /* Tenant owner of this memory node/leaf (0 = shared internal dir) */
-    uint32_t    dred_alive;        /* 1 = valid live memory, 0 = DRed-retracted (fail-closed masked!) */
-    const char *opt_cart_path;     /* Optional Tier-3 cartridge path for 64 ms teleport recall */
-} kont_idwr_memtree_guard_t;
-
-int32_t kont_idwr_emmu_memtree_recall(kont_idwr_emmu_scope_t *query_scope,
-                                      uint32_t req_weaver_domain,
-                                      const int32_t *question_tokens,
-                                      uint32_t n_question,
-                                      const int32_t *opt0_absent_tokens,
-                                      uint32_t n_opt0_absent,
-                                      const kont_idwr_hier_node_t *nodes,
-                                      const kont_idwr_memtree_guard_t *guards,
-                                      uint32_t num_nodes,
-                                      uint32_t root_idx,
-                                      uint32_t tau_escape_internal_milli,
-                                      uint32_t tau_beam_milli,
-                                      float temperature,
-                                      kont_idwr_hier_result_t *out_res,
-                                      uint32_t *out_pruned_leaves);
-
-/* Phase 20: Single-mmap zero-syscall PackStore Tier-3 park/recall/retract &
- * universal profile-agnostic live GPU autoregressive token generation. */
-int32_t kont_idwr_emmu_scope_park_pack(kont_idwr_emmu_scope_t *scope,
-                                       kont_emmu_packstore_t *pack,
-                                       uint32_t chunk_len,
-                                       const float *parent_heads_f32,
-                                       const uint8_t *parent_h_spine,
-                                       uint32_t verify_and_escape,
-                                       uint32_t nvme_block_id,
-                                       kont_emmu_strat_summary_t *out_strat,
-                                       kont_emmu_pack_stats_t *out_stats);
-
-int32_t kont_idwr_emmu_scope_recall_pack(kont_idwr_emmu_scope_t *scope,
-                                         kont_emmu_packstore_t *pack,
-                                         uint32_t req_weaver_domain,
-                                         const float *parent_heads_f32,
-                                         const uint8_t *parent_h_spine,
-                                         kont_emmu_pack_stats_t *out_stats);
-
-int32_t kont_idwr_emmu_scope_pack_retract_and_compact(kont_idwr_emmu_scope_t *scope,
-                                                      kont_emmu_packstore_t *pack,
-                                                      uint32_t req_weaver_domain,
-                                                      kont_emmu_pack_stats_t *out_stats);
-
-int32_t kont_idwr_emmu_scope_generate_tokens(kont_idwr_emmu_scope_t *scope,
-                                             uint32_t req_weaver_domain,
-                                             const int32_t *prompt_tokens,
-                                             uint32_t n_prompt,
-                                             uint32_t max_new_tokens,
-                                             int32_t eos_token_id,
-                                             int32_t *out_tokens,
-                                             uint32_t *out_n_generated);
+/* REQ-IDWR-110: Legacy C EMMU Scope / Session / Wave / HDS / PackStore orchestration
+ * (`idwr_emmu_*.c`, `idwr_openjev_session.c`, `idwr_openjev_wave.c`, 2,846L C) has been
+ * completely excised and replaced by pure Scheme on our Tier-0 runtime foundation. */
 
 /* Phase 22: Zero-Copy Sparse-MoE `mmap` On-Demand Expert & Cold-PLE Pager (`REQ-IDWR-19`). */
 typedef struct kont_idwr_sparse_pager kont_idwr_sparse_pager_t;
 
 uint64_t kont_idwr_process_phys_footprint_kb(void);
-kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open(const char *gguf_path,
-                                                      uint32_t hot_expert_cap_mb,
-                                                      uint32_t ple_cap_mb);
-kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_path,
-                                                             const char *kidx_path,
-                                                             uint32_t hot_expert_cap_mb,
-                                                             uint32_t ple_cap_mb,
-                                                             double *out_open_us,
-                                                             uint32_t *out_kidx_hit);
 void kont_idwr_sparse_pager_close(kont_idwr_sparse_pager_t *p);
 int32_t kont_idwr_sparse_pager_get_stats(const kont_idwr_sparse_pager_t *p, uint64_t out10[10]);
-int32_t kont_idwr_sparse_pager_prefetch_experts(kont_idwr_sparse_pager_t *p,
-                                                uint32_t layer_idx,
-                                                const uint32_t *expert_ids,
-                                                uint32_t n_ids);
-int32_t kont_idwr_sparse_pager_radvise_experts(kont_idwr_sparse_pager_t *p,
-                                               uint32_t layer_idx,
-                                               const uint32_t *expert_ids,
-                                               uint32_t n_ids,
-                                               double *out_submit_us);
-int32_t kont_idwr_sparse_pager_touch_expert(kont_idwr_sparse_pager_t *p,
-                                            uint32_t layer_idx,
-                                            uint32_t expert_id,
-                                            uint64_t *out_checksum,
-                                            uint64_t *out_bytes,
-                                            double *out_us);
-int32_t kont_idwr_sparse_pager_stream_cold_expert(kont_idwr_sparse_pager_t *p,
-                                                  uint32_t layer_idx,
-                                                  uint32_t expert_id,
-                                                  uint64_t *out_checksum,
-                                                  uint64_t *out_bytes,
-                                                  double *out_us);
-int32_t kont_idwr_sparse_pager_lookup_ple_row(kont_idwr_sparse_pager_t *p,
-                                              uint64_t row_idx,
-                                              uint32_t row_bytes,
-                                              uint64_t *out_checksum,
-                                              double *out_us);
-int32_t kont_idwr_sparse_pager_evict_cold(kont_idwr_sparse_pager_t *p);
 int32_t kont_idwr_sparse_pager_copy_expert_nocache(const kont_idwr_sparse_pager_t *p,
                                                    uint32_t layer_idx,
                                                    uint32_t expert_id,
@@ -587,7 +313,6 @@ int32_t kont_idwr_spine_lda_breathe_slots(kont_idwr_spine_lda_wavefront_t *ew,
                                           uint32_t expand_stride,
                                           uint64_t out_u64_4[4]);
 typedef struct kont_idwr_zc_embd_head kont_idwr_zc_embd_head_t;
-kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path);
 void    kont_idwr_zc_embd_head_close(kont_idwr_zc_embd_head_t *zh);
 int32_t kont_idwr_zc_embd_lookup_wave(kont_idwr_zc_embd_head_t *zh,
                                       const uint32_t *token_ids,

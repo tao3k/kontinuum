@@ -322,14 +322,32 @@
           (u32vector-set! w 23 sh-ffn)    (u32vector-set! w 24 vocab)
           (values w eos-id ple-seed rms-eps rope-theta lmask n-layers))))))
 
-;; Parse in Scheme + validate through pure-numeric C ABI `kont_qwen4_config_from_wire`.
-;; Returns `(values ok? out-u32-6)`.
+;; Parse and validate Qwen4 config natively in Pure Scheme (ZERO C config-wire FFI!).
+;; Returns `(values ok? out-u32-6)` with `{n_layers, hidden_dim, rot_dim, ple_id, qsa_cnt, vocab}`.
 (def (qwen-config-validate-via-wire (json-text : :string))
   (let ((out6 (make-u32vector 6 0)))
     (try
       (let-values (((w eos seed eps theta lmask n-layers) (qwen-config-parse->wire json-text)))
-        (let ((ok (= 1 (c-kont-idwr-qwen4-config-from-wire w eos seed eps theta lmask n-layers out6))))
-          (values ok out6)))
+        (let ((hidden   (u32vector-ref w 1))
+              (hc-count (u32vector-ref w 2))
+              (ple-id   (u32vector-ref w 4))
+              (rot-dim  (u32vector-ref w 9))
+              (vocab    (u32vector-ref w 24)))
+          (if (and (> n-layers 0) (<= n-layers 256) (> hidden 0) (> vocab 0)
+                   (or (= hc-count 0) (and (>= hc-count 1) (<= hc-count 8)))
+                   (> eps 0.0) (> theta 0.0))
+            (let ((qcnt (let lp ((i 0) (acc 0))
+                          (if (= i n-layers)
+                            acc
+                            (lp (+ i 1) (+ acc (if (= (u8vector-ref lmask i) 1) 1 0)))))))
+              (u32vector-set! out6 0 n-layers)
+              (u32vector-set! out6 1 hidden)
+              (u32vector-set! out6 2 rot-dim)
+              (u32vector-set! out6 3 ple-id)
+              (u32vector-set! out6 4 qcnt)
+              (u32vector-set! out6 5 vocab)
+              (values #t out6))
+            (values #f out6))))
       (catch (_e) (values #f out6)))))
 
 ;; ============================================================================

@@ -13,6 +13,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
@@ -77,7 +78,7 @@
          ;; --- STAGE 1: 7D Epistemic Predictive Pager on REAL Qwen4-35B-A3B (29.23 GiB, 40L) ---
          (q-prep (prepare-real-emb-and-routes! "Qwen4-35B-A3B" q-gguf 40 wave k-max
                    "Predict cold MoE expert page faults two layers ahead on Apple Silicon UMA."))
-         (q-pgr  (c-kont-idwr-pager-open-cached q-gguf q-kidx 512 16 msv hitv))
+         (q-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached q-gguf q-kidx 512 16))) _pg))
          (q-pp   (predictive-pager-benchmark! q-pgr (list-ref q-prep 2) 40 wave k-max
                    lookahead-layers: 2 max-cold-per-layer: 3))
          (_      (c-kont-idwr-pager-close q-pgr))
@@ -95,7 +96,7 @@
          (g-prep (prepare-real-emb-and-routes! "Gemma-4-26B-A4B" g-gguf 30 wave k-max
                    "Run 7D predictive lookahead and 5D bit-plane Top-K refinement on Gemma-4-26B."))
          (g-emb  (list-ref g-prep 0))
-         (g-pgr  (c-kont-idwr-pager-open-cached g-gguf g-kidx 512 16 msv hitv))
+         (g-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached g-gguf g-kidx 512 16))) _pg))
          (g-pp   (predictive-pager-benchmark! g-pgr (list-ref g-prep 2) 30 wave k-max
                    lookahead-layers: 2 max-cold-per-layer: 3))
          (_      (c-kont-idwr-pager-close g-pgr))

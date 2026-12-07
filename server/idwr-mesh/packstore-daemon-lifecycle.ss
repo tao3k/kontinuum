@@ -38,7 +38,7 @@
 
 (def (packstore-writer-lock-acquire! pack-path)
   (let* ((lpath (packstore-lock-path pack-path))
-         (fd    (c-kont-idwr-pack-lock-try-acquire lpath)))
+         (fd    (c-kont-idwr-os-flock-acquire lpath)))
     (if (>= fd 0) fd #f)))
 
 (def (packstore-writer-lock-release! lc)

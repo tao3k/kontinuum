@@ -123,22 +123,6 @@ uint64_t kont_idwr_process_phys_footprint_kb(void) {
     return 0ULL;
 }
 
-typedef struct { uint32_t idx; uint64_t off; } off_pair_t;
-
-static int cmp_off_pair(const void *a, const void *b) {
-    uint64_t oa = ((const off_pair_t *)a)->off, ob = ((const off_pair_t *)b)->off;
-    return (oa < ob) ? -1 : (oa > ob) ? 1 : 0;
-}
-
-static int32_t parse_blk_layer(const char *name) {
-    if (strncmp(name, "blk.", 4u) != 0) return -1;
-    const char *p = name + 4u;
-    if (*p < '0' || *p > '9') return -1;
-    int32_t v = 0;
-    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); ++p; }
-    return (*p == '.') ? v : -1;
-}
-
 static void pager_madvise_range(uint8_t *base, size_t file_bytes, size_t ps,
                                 uint64_t off, uint64_t len, int advice) {
     if (!base || len == 0u || off >= (uint64_t)file_bytes) return;
@@ -228,117 +212,24 @@ static kont_idwr_sparse_pager_t *pager_open_base(const char *gguf_path,
     return pg;
 }
 
-typedef struct {
-    kont_idwr_sparse_pager_t *pg;
-    pager_tensor_t           *ts;
-    off_pair_t               *pairs;
-    uint32_t                  count;
-    uint32_t                  cap;
-    int                       oom;
-} pager_legacy_ctx_t;
-
-static void pager_legacy_cb(const char *name, uint32_t nd, const uint64_t dims[4],
-                            uint32_t tt, uint64_t rel_off, void *vctx) {
-    pager_legacy_ctx_t *c = (pager_legacy_ctx_t *)vctx;
-    if (c->oom || c->count >= 65536u) { c->oom = 1; return; }
-    if (c->count == c->cap) {
-        uint32_t nc = (c->cap == 0u) ? 1024u : (c->cap * 2u);
-        if (nc > 65536u) nc = 65536u;
-        pager_tensor_t *nt = (pager_tensor_t *)realloc(c->ts, (size_t)nc * sizeof(*nt));
-        off_pair_t     *np = (off_pair_t *)realloc(c->pairs, (size_t)nc * sizeof(*np));
-        if (!nt || !np) { if (nt) c->ts = nt; if (np) c->pairs = np; c->oom = 1; return; }
-        c->ts = nt; c->pairs = np; c->cap = nc;
-    }
-    uint32_t i = c->count++;
-    pager_tensor_t *t = &c->ts[i];
-    memset(t, 0, sizeof(*t));
-    t->layer_idx = parse_blk_layer(name);
-    t->n_experts = 1u; t->ggml_type = tt;
-    t->dim0 = (uint32_t)dims[0]; t->dim1 = (uint32_t)dims[1];
-    if (strstr(name, "gate_up_exps")) t->role = PAGER_ROLE_GATE_UP;
-    else if (strstr(name, "gate_exps")) t->role = PAGER_ROLE_GATE;
-    else if (strstr(name, "up_exps")) t->role = PAGER_ROLE_UP;
-    else if (strstr(name, "down_exps")) t->role = PAGER_ROLE_DOWN;
-    else t->role = PAGER_ROLE_OTHER;
-    if (strstr(name, "per_layer_token_embd")) t->stratum = PAGER_STRATUM_COLD_PLE;
-    else if ((strstr(name, "exps") || strstr(name, "experts")) &&
-             !strstr(name, "shexp") && nd >= 3u && dims[nd - 1u] >= 2u) {
-        t->stratum = PAGER_STRATUM_SPARSE_EXPERT;
-        t->n_experts = (uint32_t)dims[nd - 1u];
-        ++c->pg->n_expert_tensors;
-        if (t->n_experts > c->pg->max_experts_per_layer) c->pg->max_experts_per_layer = t->n_experts;
-    } else t->stratum = PAGER_STRATUM_SPINE;
-    c->pairs[i].idx = i; c->pairs[i].off = rel_off;
-}
-
-kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_path,
-                                                             const char *kidx_path,
-                                                             uint32_t hot_expert_cap_mb,
-                                                             uint32_t ple_cap_mb,
-                                                             double *out_open_us,
-                                                             uint32_t *out_kidx_hit) {
-    double t0 = pager_now_us();
-    if (out_kidx_hit) *out_kidx_hit = 0u;
-    int64_t mtime_sec = 0;
-    kont_idwr_sparse_pager_t *pg = pager_open_base(gguf_path, hot_expert_cap_mb, ple_cap_mb, &mtime_sec);
-    if (!pg) return NULL;
-    uint8_t *base = pg->base;
-    size_t fsz = pg->file_bytes;
-
-    if (pager_try_load_kidx(kidx_path, (uint64_t)fsz, mtime_sec, pg)) {
-        (void)madvise(base, fsz, MADV_RANDOM);
-        pager_attach_nocache_and_ring(pg, gguf_path);
-        if (out_kidx_hit) *out_kidx_hit = 1u;
-        if (out_open_us) *out_open_us = pager_now_us() - t0;
-        return pg;
-    }
-
-    pager_legacy_ctx_t lctx;
-    memset(&lctx, 0, sizeof(lctx));
-    lctx.pg = pg;
-    uint64_t data_off = 0ULL;
-    if (!idwr_gguf_legacy_scan_fd(pg->fd, pager_legacy_cb, &lctx, &data_off) ||
-        lctx.oom || lctx.count == 0u) {
-        free(lctx.ts); free(lctx.pairs);
-        kont_idwr_sparse_pager_close(pg);
-        return NULL;
-    }
-    uint32_t nt = lctx.count;
-    pager_tensor_t *ts = lctx.ts;
-    off_pair_t *pairs = lctx.pairs;
-    pg->n_tensors = nt;
-    pg->tensors = ts;
-
-    qsort(pairs, (size_t)nt, sizeof(*pairs), cmp_off_pair);
-    for (uint32_t k = 0u; k < nt; ++k) {
-        uint32_t idx = pairs[k].idx;
-        uint64_t abs_off = data_off + pairs[k].off;
-        uint64_t next_abs = (k + 1u < nt) ? (data_off + pairs[k + 1u].off) : (uint64_t)fsz;
-        uint64_t blen = (next_abs > abs_off) ? (next_abs - abs_off) : 0ULL;
-        ts[idx].byte_off = abs_off;
-        ts[idx].byte_len = blen;
-        if (ts[idx].stratum == PAGER_STRATUM_SPARSE_EXPERT) pg->expert_bytes += blen;
-        else if (ts[idx].stratum == PAGER_STRATUM_COLD_PLE) pg->ple_bytes += blen;
-        else pg->spine_bytes += blen;
-    }
-    free(pairs);
-    (void)madvise(base, fsz, MADV_RANDOM);
-    pager_madvise_range(base, fsz, pg->page_size, 0u, (uint64_t)fsz, MADV_DONTNEED);
-    pager_attach_nocache_and_ring(pg, gguf_path);
-    pager_save_kidx_atomic(kidx_path, mtime_sec, pg);
-    if (out_open_us) *out_open_us = pager_now_us() - t0;
-    return pg;
-}
-
 kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_table(const char *gguf_path, const char *kidx_path,
     uint32_t hot_mb, uint32_t ple_mb, const uint64_t *rows_u64, uint32_t n_tensors,
     double *out_open_us, uint32_t *out_kidx_hit) {
     double t0 = pager_now_us();
     if (out_kidx_hit) *out_kidx_hit = 0u;
-    if (!rows_u64 || n_tensors == 0u || n_tensors > 65536u) return NULL;
+    if (n_tensors > 65536u) return NULL;
     int64_t mtime_sec = 0;
     kont_idwr_sparse_pager_t *pg = pager_open_base(gguf_path, hot_mb, ple_mb, &mtime_sec);
     if (!pg) return NULL;
+    if (kidx_path && kidx_path[0] &&
+        pager_try_load_kidx(kidx_path, (uint64_t)pg->file_bytes, mtime_sec, pg)) {
+        (void)madvise(pg->base, pg->file_bytes, MADV_RANDOM);
+        pager_attach_nocache_and_ring(pg, gguf_path);
+        if (out_kidx_hit) *out_kidx_hit = 1u;
+        if (out_open_us) *out_open_us = pager_now_us() - t0;
+        return pg;
+    }
+    if (!rows_u64 || n_tensors == 0u) { kont_idwr_sparse_pager_close(pg); return NULL; }
     pager_tensor_t *ts = (pager_tensor_t *)calloc((size_t)n_tensors, sizeof(*ts));
     if (!ts) { kont_idwr_sparse_pager_close(pg); return NULL; }
     pg->n_tensors = n_tensors; pg->tensors = ts;
@@ -365,12 +256,6 @@ kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_table(const char *gguf_pat
     return pg;
 }
 
-kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open(const char *gguf_path,
-                                                      uint32_t hot_expert_cap_mb,
-                                                      uint32_t ple_cap_mb) {
-    return kont_idwr_sparse_pager_open_cached(gguf_path, NULL, hot_expert_cap_mb, ple_cap_mb, NULL, NULL);
-}
-
 void kont_idwr_sparse_pager_close(kont_idwr_sparse_pager_t *p) {
     if (!p) return;
     if (p->base && p->file_bytes > 0u) (void)munmap(p->base, p->file_bytes);
@@ -393,162 +278,6 @@ int32_t kont_idwr_sparse_pager_get_stats(const kont_idwr_sparse_pager_t *p, uint
     out10[7] = p->prefetch_bytes_total;
     out10[8] = p->evict_bytes_total;
     out10[9] = kont_idwr_process_phys_footprint_kb();
-    return 1;
-}
-
-int32_t kont_idwr_sparse_pager_prefetch_experts(kont_idwr_sparse_pager_t *p,
-                                                uint32_t layer_idx,
-                                                const uint32_t *expert_ids,
-                                                uint32_t n_ids) {
-    if (!p || !expert_ids || n_ids == 0u) return 0;
-    uint32_t issued = 0u;
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
-        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
-        if (slice == 0u) continue;
-        for (uint32_t j = 0u; j < n_ids; ++j) {
-            uint32_t eid = expert_ids[j];
-            if (eid >= t->n_experts) continue;
-            uint64_t eoff = t->byte_off + (uint64_t)eid * slice;
-            pager_madvise_range(p->base, p->file_bytes, p->page_size, eoff, slice, MADV_WILLNEED);
-            p->prefetch_bytes_total += slice;
-            ++issued;
-        }
-    }
-    return (issued > 0u) ? 1 : 0;
-}
-
-int32_t kont_idwr_sparse_pager_radvise_experts(kont_idwr_sparse_pager_t *p,
-                                               uint32_t layer_idx,
-                                               const uint32_t *expert_ids,
-                                               uint32_t n_ids,
-                                               double *out_submit_us) {
-    if (!p || !expert_ids || n_ids == 0u) return 0;
-    double t0 = pager_now_us();
-    uint32_t issued = 0u;
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
-        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
-        if (slice == 0u || slice > 0x7fffffffULL) continue;
-        for (uint32_t j = 0u; j < n_ids; ++j) {
-            uint32_t eid = expert_ids[j];
-            if (eid >= t->n_experts) continue;
-            uint64_t eoff = t->byte_off + (uint64_t)eid * slice;
-#if defined(__APPLE__) && defined(F_RDADVISE)
-            struct radvisory ra;
-            ra.ra_offset = (off_t)eoff;
-            ra.ra_count = (int)slice;
-            (void)fcntl(p->fd, F_RDADVISE, &ra);
-#else
-            pager_madvise_range(p->base, p->file_bytes, p->page_size, eoff, slice, MADV_WILLNEED);
-#endif
-            p->prefetch_bytes_total += slice;
-            ++issued;
-        }
-    }
-    if (out_submit_us) *out_submit_us = pager_now_us() - t0;
-    return (issued > 0u) ? 1 : 0;
-}
-
-int32_t kont_idwr_sparse_pager_touch_expert(kont_idwr_sparse_pager_t *p,
-                                            uint32_t layer_idx,
-                                            uint32_t expert_id,
-                                            uint64_t *out_checksum,
-                                            uint64_t *out_bytes,
-                                            double *out_us) {
-    if (!p) return 0;
-    double t0 = pager_now_us();
-    uint64_t csum = 14695981039346656037ULL, tot_b = 0ULL;
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
-        if (expert_id >= t->n_experts) continue;
-        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
-        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
-        if (eoff + slice > (uint64_t)p->file_bytes) continue;
-        const volatile uint8_t *ptr = (const volatile uint8_t *)(p->base + eoff);
-        for (uint64_t k = 0u; k < slice; k += 4096u) {
-            csum = (csum ^ (uint64_t)ptr[k]) * 1099511628211ULL;
-        }
-        tot_b += slice;
-    }
-    double dt = pager_now_us() - t0;
-    if (out_checksum) *out_checksum = csum;
-    if (out_bytes) *out_bytes = tot_b;
-    if (out_us) *out_us = dt;
-    return (tot_b > 0ULL) ? 1 : 0;
-}
-
-int32_t kont_idwr_sparse_pager_stream_cold_expert(kont_idwr_sparse_pager_t *p,
-                                                  uint32_t layer_idx,
-                                                  uint32_t expert_id,
-                                                  uint64_t *out_checksum,
-                                                  uint64_t *out_bytes,
-                                                  double *out_us) {
-    if (!p || p->nocache_fd < 0 || !p->scratch_ring) return 0;
-    double t0 = pager_now_us();
-    uint64_t csum = 14695981039346656037ULL, tot_b = 0ULL;
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum != PAGER_STRATUM_SPARSE_EXPERT || t->layer_idx != (int32_t)layer_idx) continue;
-        if (expert_id >= t->n_experts) continue;
-        uint64_t slice = t->byte_len / (uint64_t)t->n_experts;
-        uint64_t eoff = t->byte_off + (uint64_t)expert_id * slice;
-        if (eoff + slice > (uint64_t)p->file_bytes) continue;
-        uint64_t rem = slice, cur = eoff;
-        while (rem > 0u) {
-            size_t chunk = (rem > (uint64_t)p->scratch_cap) ? p->scratch_cap : (size_t)rem;
-            ssize_t nr = pread(p->nocache_fd, p->scratch_ring, chunk, (off_t)cur);
-            if (nr <= 0) return 0;
-            for (size_t k = 0u; k < (size_t)nr; k += 4096u) {
-                csum = (csum ^ (uint64_t)p->scratch_ring[k]) * 1099511628211ULL;
-            }
-            cur += (uint64_t)nr;
-            rem -= (uint64_t)nr;
-            tot_b += (uint64_t)nr;
-        }
-    }
-    double dt = pager_now_us() - t0;
-    if (out_checksum) *out_checksum = csum;
-    if (out_bytes) *out_bytes = tot_b;
-    if (out_us) *out_us = dt;
-    return (tot_b > 0ULL) ? 1 : 0;
-}
-
-int32_t kont_idwr_sparse_pager_lookup_ple_row(kont_idwr_sparse_pager_t *p,
-                                              uint64_t row_idx,
-                                              uint32_t row_bytes,
-                                              uint64_t *out_checksum,
-                                              double *out_us) {
-    if (!p || p->nocache_fd < 0 || row_bytes == 0u || row_bytes > 65536u) return 0;
-    double t0 = pager_now_us();
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum != PAGER_STRATUM_COLD_PLE) continue;
-        uint64_t roff = t->byte_off + row_idx * (uint64_t)row_bytes;
-        if (roff + (uint64_t)row_bytes > t->byte_off + t->byte_len) return 0;
-        uint8_t buf[4096];
-        size_t want = (row_bytes <= sizeof(buf)) ? (size_t)row_bytes : sizeof(buf);
-        ssize_t nr = pread(p->nocache_fd, buf, want, (off_t)roff);
-        if (nr != (ssize_t)want) return 0;
-        if (out_checksum) *out_checksum = fnv64_bytes(buf, want);
-        if (out_us) *out_us = pager_now_us() - t0;
-        return 1;
-    }
-    return 0;
-}
-
-int32_t kont_idwr_sparse_pager_evict_cold(kont_idwr_sparse_pager_t *p) {
-    if (!p) return 0;
-    for (uint32_t i = 0u; i < p->n_tensors; ++i) {
-        const pager_tensor_t *t = &p->tensors[i];
-        if (t->stratum == PAGER_STRATUM_SPARSE_EXPERT || t->stratum == PAGER_STRATUM_COLD_PLE) {
-            pager_madvise_range(p->base, p->file_bytes, p->page_size, t->byte_off, t->byte_len, MADV_DONTNEED);
-            p->evict_bytes_total += t->byte_len;
-        }
-    }
     return 1;
 }
 

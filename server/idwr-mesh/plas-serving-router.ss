@@ -704,6 +704,10 @@
       (let ((rep (audit-ffi-surface-convergence ".")))
         (cons "200 OK" (proto->json-hash FfiSurfaceConvergenceReport. rep))))
 
+     ((http-str-find-sub rl "GET /v1/plas/emmu-deffi/audit" 0)
+      (let ((rep (audit-emmu-ffi-eradication ".")))
+        (cons "200 OK" (proto->json-hash EmmuFfiEradicationReport. rep))))
+
      (else #f))))
 
 (def (plas-live-metal-serving-contract-admitted?

@@ -195,53 +195,6 @@ static size_t zch_row_bytes(uint32_t dtype, uint32_t hidden_dim) {
     return 0u;
 }
 
-static void zch_legacy_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
-                          uint32_t dt, uint64_t rel_off, void *ctx) {
-    kont_idwr_zc_embd_head_t *zh = (kont_idwr_zc_embd_head_t *)ctx;
-    zch_tensor_t *dst = NULL;
-    if (strcmp(tname, "token_embd.weight") == 0) dst = &zh->embd;
-    else if (strcmp(tname, "output.weight") == 0) dst = &zh->head;
-    if (dst && nd == 2u) {
-        size_t rb = zch_row_bytes(dt, (uint32_t)dims[0]);
-        dst->data_off    = rel_off;
-        dst->hidden_dim  = (uint32_t)dims[0];
-        dst->vocab_size  = (uint32_t)dims[1];
-        dst->dtype       = dt;
-        dst->row_bytes   = rb;
-        dst->total_bytes = (uint64_t)rb * dims[1];
-        dst->present     = (rb > 0u) ? 1u : 0u;
-    }
-}
-
-kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open(const char *gguf_path) {
-    if (!gguf_path || !gguf_path[0]) return NULL;
-    int fd = open(gguf_path, O_RDONLY);
-    if (fd < 0) return NULL;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 64) { close(fd); return NULL; }
-    kont_idwr_zc_embd_head_t *zh = (kont_idwr_zc_embd_head_t *)calloc(1u, sizeof(*zh));
-    if (!zh) { close(fd); return NULL; }
-    zh->fd = fd;
-    zh->file_bytes = (size_t)st.st_size;
-    long ps = sysconf(_SC_PAGESIZE);
-    zh->page_size = (ps > 0) ? (size_t)ps : 16384u;
-    if (!idwr_gguf_legacy_scan_fd(fd, zch_legacy_cb, zh, &zh->data_base)) {
-        kont_idwr_zc_embd_head_close(zh); return NULL;
-    }
-    if (zh->embd.present) zh->embd.data_off += zh->data_base;
-    if (zh->head.present) {
-        zh->head.data_off += zh->data_base;
-        zh->head_is_tied = 0u;
-    } else if (zh->embd.present) {
-        zh->head = zh->embd;
-        zh->head_is_tied = 1u;
-    }
-    if (!zh->embd.present || !zh->head.present) {
-        kont_idwr_zc_embd_head_close(zh); return NULL;
-    }
-    return zh;
-}
-
 kont_idwr_zc_embd_head_t *kont_idwr_zc_embd_head_open_table(const char *gguf_path,
                                                             const uint64_t pair_u64_10[10]) {
     if (!gguf_path || !gguf_path[0] || !pair_u64_10) return NULL;

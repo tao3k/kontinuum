@@ -14,6 +14,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
@@ -44,11 +45,7 @@
   sliding-moe-run!)
 
 (def (%open-sparse-pager-cached gguf-path kidx-path hot-expert-cap-mb: (hot-mb 1024) ple-cap-mb: (ple-mb 128))
-  (let* ((of (make-f64vector 1 0.0))
-         (ou (make-u32vector 1 0))
-         (p (c-kont-idwr-pager-open-cached gguf-path kidx-path hot-mb ple-mb of ou)))
-    (unless p (error "kont_idwr_sparse_pager_open_cached failed" gguf-path))
-    (values p (f64vector-ref of 0) (fx= (u32vector-ref ou 0) 1))))
+  (gguf-open-sparse-pager-cached gguf-path (or kidx-path "") hot-mb ple-mb))
 
 (def (idwr-metal-moe-markov-admitted? active-big-models gpu-slot io-slot
                                       vpt-active vpt-staging

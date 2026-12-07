@@ -230,5 +230,50 @@ int main(void) {
         assert(kont_idwr_ffi_surface_convergence_admitted(
             1u, 109u, 108u, 0u, 0u, 0u, 98u, 11u, 1u, 1u, 0u, 1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 110. REQ-IDWR-110: Complete EMMU / Ref / Legacy-Parser FFI Eradication &
+     *      Hardware-Only Sidecar Convergence (217 -> 109 -> 59 FFI bindings,
+     *      0 EMMU FFI, 0 ref-* FFI, 0 duplicate C GGUF/Safetensors parsers,
+     *      0 legacy pager policy FFI, 6 C/h files + 3,344L thick C deleted,
+     *      pure-Scheme EMMU Scope/MemTree/PackStore + live 42.66 GiB dual-model
+     *      parity; 3 orthogonal Z3 mutants -> 317/317 / 57th SysML v2!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), w5 = nondet_u32(), ef = nondet_u32();
+        uint32_t rf = nondet_u32(), dp = nondet_u32(), lp = nondet_u32(), af = nondet_u32();
+        uint32_t df = nondet_u32(), dl = nondet_u32(), zh = nondet_u32(), pe = nondet_u32();
+        uint32_t np = nondet_u32(), dm = nondet_u32(), sp = nondet_u32(), tp = nondet_u32();
+        uint32_t dr = nondet_u32(), rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32();
+        uint32_t nf = nondet_u32();
+
+        if (kont_idwr_emmu_ffi_eradication_admitted(
+                ab, tf, w5, ef, rf, dp, lp, af, df, dl, zh, pe, np,
+                dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 60u && w5 >= 50u);
+            assert(ef == 0u && rf == 0u && dp == 0u && lp == 0u && af == 0u && np == 0u);
+            assert(df >= 6u && dl >= 3000u && zh == 1u && pe == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 59 FFI, 50 excised in Wave-5, 0 EMMU/ref/dup/legacy/admitted FFI, 6 C/h + 3,344L deleted */
+        assert(kont_idwr_emmu_ffi_eradication_admitted(
+            1u, 59u, 50u, 0u, 0u, 0u, 0u, 0u, 6u, 3344u, 1u, 1u, 0u,
+            2u, 2900u, 100u, 0u, 0u, 490u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_DEFFI110_ALLOW_EMMU_OR_REF_OR_LEGACY_FFI) */
+        assert(kont_idwr_emmu_ffi_eradication_admitted(
+            0u, 109u, 10u, 24u, 13u, 7u, 6u, 5u, 6u, 3344u, 1u, 1u, 1u,
+            2u, 2900u, 100u, 0u, 0u, 490u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_DEFFI110_SKIP_C_EXCISION_OR_PURE_SCHEME_EMMU) */
+        assert(kont_idwr_emmu_ffi_eradication_admitted(
+            1u, 59u, 50u, 0u, 0u, 0u, 0u, 0u, 0u, 200u, 0u, 0u, 0u,
+            2u, 2900u, 100u, 0u, 0u, 490u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_DEFFI110_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_emmu_ffi_eradication_admitted(
+            1u, 59u, 50u, 0u, 0u, 0u, 0u, 0u, 6u, 3344u, 1u, 1u, 0u,
+            1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

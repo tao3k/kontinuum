@@ -16,8 +16,6 @@ extern "C" {
 
 typedef struct kont_idwr_zc_dense_router kont_idwr_zc_dense_router_t;
 
-kont_idwr_zc_dense_router_t *kont_idwr_zc_dense_router_open(const char *gguf_path,
-                                                            uint32_t total_layers);
 void kont_idwr_zc_dense_router_close(kont_idwr_zc_dense_router_t *dr);
 
 /* Streams ALL `total_layers` one layer at a time via zero-copy `PROT_READ|MAP_SHARED`

@@ -9,6 +9,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -205,7 +206,7 @@
          (q-wts  (alist-ref q-drr 'wts-f32))
          (q-top2 (extract-top2-per-layer q-eids 40 wave k-max (alist-ref q-drr 'n-experts)))
          (hitv  (make-u32vector 1 0)) (msv (make-f64vector 1 0.0))
-         (q-pgr (c-kont-idwr-pager-open-cached q-gguf q-kidx 512 16 msv hitv))
+         (q-pgr (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached q-gguf q-kidx 512 16))) _pg))
          ;; 7D Predictive Lookahead Pager on Qwen4-35B 40L
          (q-pp  (predictive-pager-benchmark! q-pgr q-eids 40 wave k-max lookahead-layers: 2 max-cold-per-layer: 3))
          (pmc   (inexact->exact (round (.@ q-pp mincore-after-prefetch-pct))))
@@ -225,7 +226,7 @@
          (_     (let ((n (f32vector-length q-pk)))
                   (let lp ((i 0)) (when (< i n) (f32vector-set! q-pk i (+ (f32vector-ref q-pk i) (f32vector-ref qhout i))) (lp (+ i 1))))))
          (cbf   (cbf-admit-or-breathe! q-sw 220 340 min-headroom-mb: 4096))
-         (g-pgr (c-kont-idwr-pager-open-cached g-gguf g-kidx 512 16 msv hitv))
+         (g-pgr (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached g-gguf g-kidx 512 16))) _pg))
          (g-sw  (open-spine-lda-wavefront! g-pgr "Gemma-4-26B-A4B" 30 wave k-max 2))
          (_     (let lp ((L 0)) (when (< L 30) (pin-layer-spine! g-sw L (vector-ref g-top2 L)) (lp (+ L 1)))))
          (mdual (memory-audit-4metric g-sw))

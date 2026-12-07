@@ -12,6 +12,7 @@
 ;;;   gxi t/yanxu/Server/idwr-zerocopy-dense-router-test.ss gemma26b
 
 (import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router)
@@ -94,7 +95,7 @@
          (top2 (extract-top2-per-layer eids layers wave k-max nexp))
          (hitv (make-u32vector 1 0))
          (msv  (make-f64vector 1 0.0))
-         (pgr  (c-kont-idwr-pager-open-cached gguf-path kidx-path 512 16 msv hitv))
+         (pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached gguf-path kidx-path 512 16))) _pg))
          (_    (unless pgr (error "Failed to open sparse pager" gguf-path)))
          (sw   (open-spine-lda-wavefront! pgr model-id layers wave k-max 2))
          (m0   (memory-audit-4metric sw))

@@ -106,7 +106,9 @@
     ("KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME"    11 "Atomically read and clear POSIX SIGHUP reload flag")
     ("KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS"        8 "Fixed u64 output vector width for kont_idwr_sidecar_cap_query")
     ("KONT_IDWR_SIDECAR_CAP_ABI_VERSION"          1 "REQ-IDWR-108 capability-oriented native sidecar ABI version")
-    ("KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION"      1 "REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version")))
+    ("KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION"      1 "REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version")
+    ("KONT_IDWR_EMMU_DEFFI_ABI_VERSION"           1 "REQ-IDWR-110 complete EMMU/ref/legacy FFI eradication ABI version")
+    ("KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL"     60 "Strict ceiling on hardware-only 4-domain native sidecar FFI bindings")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -149,7 +151,11 @@
          ((== KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8)
           "Generic native sidecar capability query output must remain exactly 8 u64 words")
          ((== KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME 11)
-          "Capability sidecar query opcode table must cover ops 1..11 cleanly")))))
+          "Capability sidecar query opcode table must cover ops 1..11 cleanly")
+         ((== KONT_IDWR_EMMU_DEFFI_ABI_VERSION 1)
+          "REQ-IDWR-110 complete EMMU FFI eradication ABI version must equal 1")
+         ((<= KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL 60)
+          "Hardware-only native sidecar FFI ceiling must stay <= 60 bindings")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

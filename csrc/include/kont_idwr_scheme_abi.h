@@ -168,6 +168,7 @@ int32_t  kont_idwr_sidecar_cap_query(uint32_t domain,
                                      uint32_t op,
                                      uint64_t arg0,
                                      uint64_t out_u64_8[KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS]);
+int32_t  kont_idwr_os_flock_acquire(const char *path);
 
 #ifdef __cplusplus
 }

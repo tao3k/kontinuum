@@ -18,24 +18,6 @@ extern "C" {
 
 typedef struct kont_idwr_spectral_bank kont_idwr_spectral_bank_t;
 
-/* Extract a zero-calibration orthonormal shared spectral basis `V_r` (`r x H`)
- * directly from the layer's real F32 router weight matrix (`router_tensor_name`)
- * via Cyclic Jacobi eigendecomposition + Modified Gram-Schmidt, project
- * `n_experts_build` real Q4_0 experts (`exps_tensor_name`) into compact spectral
- * quotients `C_e = W_e V_r^T` (`rows_per_expert x r`), and immediately release
- * the raw `.gguf` mapping via `MADV_DONTNEED + munmap`.
- * `out_f64_4 = {build_ms, ortho_max_err, basis_energy_pct, coeff_compression_x}`.
- * `out_u64_6 = {rank_r, hidden_dim, rows_per_expert, n_experts_built,
- *               per_expert_fp16_kb, per_expert_q4_0_kb}`. */
-kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build(const char *gguf_path,
-                                                         const char *router_tensor_name,
-                                                         const char *exps_tensor_name,
-                                                         uint32_t rank_r,
-                                                         uint32_t n_experts_build,
-                                                         uint32_t rows_per_expert,
-                                                         double out_f64_4[4],
-                                                         uint64_t out_u64_6[6]);
-
 /* Online Session-Context Spectral Basis: extracts orthonormal `V_r` directly from
  * live session prefix activations `ctx_x_f32` (`n_ctx_tokens x H`, `0` offline calibration!)
  * and projects `n_experts_build` real Q4_0 experts into compact `C_e = W_e V_r^T`. */

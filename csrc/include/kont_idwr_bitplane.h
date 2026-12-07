@@ -24,15 +24,6 @@ extern "C" {
 
 typedef struct kont_idwr_bitplane_pager kont_idwr_bitplane_pager_t;
 
-/* Losslessly split a real GGML Q4_0 tensor from `gguf_path` into a 16 KiB
- * OS-page-aligned `.kbp` file (`Plane-0` and `Plane-1` in separate 16 KiB segments).
- * `out_u64_8 = {n_rows, n_cols, src_q4_0_bytes, plane0_off, plane0_bytes,
- *               plane1_off, plane1_bytes, os_page_size}`. */
-int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
-                                             const char *tensor_name,
-                                             const char *kbp_path,
-                                             uint64_t out_u64_8[8]);
-
 /* Open `.kbp` mapping ONLY `Plane-0` via `PROT_READ | MAP_SHARED` (`0 B MAP_ANON`).
  * `Plane-1` remains completely unmapped (`0` resident pages) until upgraded! */
 kont_idwr_bitplane_pager_t *kont_idwr_bitplane_open(const char *kbp_path);

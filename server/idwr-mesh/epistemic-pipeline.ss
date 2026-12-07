@@ -16,6 +16,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/ascent-spine-migration
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
@@ -45,9 +46,7 @@
 (def (open-epistemic-pipeline! p-model-id gguf-path kidx-path p-layers p-experts p-k-max p-wave p-min-exit)
   (let* ((tok   (c-kont-idwr-tok-load gguf-path))
          (_     (unless tok (error "Failed to load GGUF native BPE tokenizer" gguf-path)))
-         (hit-v (make-u32vector 1 0))
-         (ms-v  (make-f64vector 1 0.0))
-         (pager (c-kont-idwr-pager-open-cached gguf-path kidx-path 512 16 ms-v hit-v))
+         (pager (let-values (((p _us _hit) (gguf-open-sparse-pager-cached gguf-path kidx-path 512 16))) p))
          (_     (unless pager (c-kont-idwr-tok-destroy tok) (error "Failed to open sparse pager" gguf-path)))
          (zh    (open-zerocopy-embd-head! gguf-path))
          (sw    (open-spine-lda-wavefront! pager p-model-id p-layers p-wave p-k-max 2))

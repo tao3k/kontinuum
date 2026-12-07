@@ -41,6 +41,7 @@
   NativeSidecarDomainSpec.
   NativeSidecarBoundaryReport.
   FfiSurfaceConvergenceReport.
+  EmmuFfiEradicationReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
@@ -54,7 +55,10 @@
   sidecar-boundary-report->json
   ffi-surface-convergence-admitted?
   audit-ffi-surface-convergence
-  ffi-surface-convergence-report->json)
+  ffi-surface-convergence-report->json
+  emmu-ffi-eradication-admitted?
+  audit-emmu-ffi-eradication
+  emmu-ffi-eradication-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -393,3 +397,98 @@
   (call-with-output-string
     (lambda (p)
       (write-json p (proto->json-hash FfiSurfaceConvergenceReport. rep)))))
+
+;; ============================================================================
+;; REQ-IDWR-110: Complete EMMU / Ref / Legacy-Parser FFI Eradication Audit
+;;   Pure-Scheme governance contract & live repo scanner (`0` EMMU FFI!).
+;; ============================================================================
+(def EmmuFfiEradicationReport.
+  (Record
+    total-ffi-count:        [Integer default: 0]
+    wave5-ffi-excised:      [Integer default: 0]
+    cumulative-ffi-excised: [Integer default: 0]
+    emmu-ffi-count:         [Integer default: 0]
+    ref-ffi-count:          [Integer default: 0]
+    dup-parser-ffi-count:   [Integer default: 0]
+    pager-policy-ffi-count: [Integer default: 0]
+    admitted-ffi-count:     [Integer default: 0]
+    deleted-c-files-count:  [Integer default: 0]
+    zero-emmu-headers:      [Bool    default: #f]
+    pure-scheme-emmu-ready: [Bool    default: #f]
+    new-per-component-ffi:  [Integer default: 0]))
+
+(def (emmu-ffi-eradication-admitted?
+       abi-check-ok total-ffi wave5-excised emmu-ffi ref-ffi dup-parser-ffi
+       legacy-pager-ffi admitted-ffi deleted-c-files deleted-c-lines
+       zero-emmu-hdrs pure-scheme-emmu-ok new-per-comp
+       dual-models-hot min-hw-speedup-x1000 token-parity-pct
+       max-drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 60)
+       (>= wave5-excised 50)
+       (= emmu-ffi 0) (= ref-ffi 0) (= dup-parser-ffi 0)
+       (= legacy-pager-ffi 0) (= admitted-ffi 0) (= new-per-comp 0)
+       (>= deleted-c-files 6) (>= deleted-c-lines 3000)
+       (= zero-emmu-hdrs 1) (= pure-scheme-emmu-ok 1)
+       (>= dual-models-hot 2) (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100) (= max-drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (audit-emmu-ffi-eradication (repo-root "."))
+  (let* ((ffi-txt    (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (tot-ffi    (%count-ffi-fns ffi-txt))
+         (emmu-ffi   (+ (%count-substring ffi-txt "(c-kont-idwr-emmu-")
+                        (%count-substring ffi-txt "(c-kont-idwr-scope-")
+                        (%count-substring ffi-txt "(c-kont-idwr-pack-")))
+         (ref-ffi    (+ (%count-substring ffi-txt "(c-kont-idwr-ref-")
+                        (%count-substring ffi-txt "(c-kont-idwr-qwen4-")))
+         (dup-parser (+ (%count-substring ffi-txt "(c-kont-idwr-openjev-head-open ")
+                        (%count-substring ffi-txt "(c-kont-idwr-zc-embd-head-open ")
+                        (%count-substring ffi-txt "(c-kont-idwr-zc-dense-router-open ")
+                        (%count-substring ffi-txt "(c-kont-idwr-bitplane-split ")
+                        (%count-substring ffi-txt "(c-kont-idwr-spectral-bank-build ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-open ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-open-cached ")))
+         (leg-pager  (+ (%count-substring ffi-txt "(c-kont-idwr-pager-prefetch ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-radvise ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-touch ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-stream-cold ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-ple-row ")
+                        (%count-substring ffi-txt "(c-kont-idwr-pager-evict-cold ")))
+         (adm-ffi    (%count-substring ffi-txt "-admitted"))
+         (excised-c  (list "/csrc/core/idwr_openjev_wave.c"
+                           "/csrc/core/idwr_openjev_session.c"
+                           "/csrc/core/idwr_emmu_gdn_codec.c"
+                           "/csrc/core/idwr_emmu_multifork.c"
+                           "/csrc/core/idwr_emmu_hds.c"
+                           "/csrc/include/kont_idwr_sha256.h"))
+         (del-files  (let lp ((xs excised-c) (n 0))
+                       (if (null? xs) n
+                         (lp (cdr xs)
+                             (+ n (if (file-exists? (string-append repo-root (car xs))) 0 1))))))
+         (zero-hdrs? (and (not (%string-contains? ffi-txt "kont_emmu.h"))
+                          (not (%string-contains? ffi-txt "kont_emmu_packstore.h"))
+                          (not (%string-contains? ffi-txt "kont_backend.h"))
+                          (not (%string-contains? ffi-txt "<fcntl.h>"))
+                          (not (%string-contains? ffi-txt "<sys/file.h>"))))
+         (scm-emmu?  (file-exists? (string-append repo-root "/server/actor-protocol/idwr-scheme-emmu-scope.ss")))
+         (new-pc     (if (%string-contains? ffi-txt "emmu-ffi-eradication") 1 0)))
+    (.o (:: @ EmmuFfiEradicationReport.)
+        total-ffi-count:        tot-ffi
+        wave5-ffi-excised:      (max 0 (- 109 tot-ffi))
+        cumulative-ffi-excised: (max 0 (- 217 tot-ffi))
+        emmu-ffi-count:         emmu-ffi
+        ref-ffi-count:          ref-ffi
+        dup-parser-ffi-count:   dup-parser
+        pager-policy-ffi-count: leg-pager
+        admitted-ffi-count:     adm-ffi
+        deleted-c-files-count:  del-files
+        zero-emmu-headers:      zero-hdrs?
+        pure-scheme-emmu-ready: scm-emmu?
+        new-per-component-ffi:  new-pc)))
+
+(def (emmu-ffi-eradication-report->json rep)
+  (call-with-output-string
+    (lambda (p)
+      (write-json p (proto->json-hash EmmuFfiEradicationReport. rep)))))

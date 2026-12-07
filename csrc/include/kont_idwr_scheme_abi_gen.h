@@ -74,6 +74,8 @@
 #define KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8u /* Fixed u64 output vector width for kont_idwr_sidecar_cap_query */
 #define KONT_IDWR_SIDECAR_CAP_ABI_VERSION 1u /* REQ-IDWR-108 capability-oriented native sidecar ABI version */
 #define KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION 1u /* REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version */
+#define KONT_IDWR_EMMU_DEFFI_ABI_VERSION 1u /* REQ-IDWR-110 complete EMMU/ref/legacy FFI eradication ABI version */
+#define KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL 60u /* Strict ceiling on hardware-only 4-domain native sidecar FFI bindings */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -92,6 +94,8 @@ _Static_assert((KONT_IDWR_OS_SPAN_OP_UNMAP == 4u), "Atomic OS span sidecar opcod
 _Static_assert((KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON == 4u), "Native sidecar capability domains must remain strictly bounded to 4 OS/HW domains");
 _Static_assert((KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS == 8u), "Generic native sidecar capability query output must remain exactly 8 u64 words");
 _Static_assert((KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME == 11u), "Capability sidecar query opcode table must cover ops 1..11 cleanly");
+_Static_assert((KONT_IDWR_EMMU_DEFFI_ABI_VERSION == 1u), "REQ-IDWR-110 complete EMMU FFI eradication ABI version must equal 1");
+_Static_assert((KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL <= 60u), "Hardware-only native sidecar FFI ceiling must stay <= 60 bindings");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */

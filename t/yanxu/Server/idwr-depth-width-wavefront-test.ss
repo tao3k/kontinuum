@@ -12,6 +12,7 @@
 ;;;     gxi t/yanxu/Server/idwr-depth-width-wavefront-test.ss gemma26b
 
 (import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront)
 
@@ -39,7 +40,7 @@
   (let* ((phys0 (quotient (c-kont-idwr-phys-footprint-kb) 1024))
          (hit-v (make-u32vector 1 0))
          (ms-v  (make-f64vector 1 0.0))
-         (pager (c-kont-idwr-pager-open-cached gguf-path kidx-path 512 16 ms-v hit-v))
+         (pager (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached gguf-path kidx-path 512 16))) _pg))
          (_     (unless pager (error "Failed to open sparse pager" label))))
     (try
       (let-values (((eids wts) (%build-wavefront n-layers wave-toks k-max n-experts)))

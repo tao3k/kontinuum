@@ -244,16 +244,6 @@ int32_t kont_idwr_bitplane_split_at_offset(const char *gguf_path,
     return 1;
 }
 
-int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
-                                             const char *tensor_name,
-                                             const char *kbp_path,
-                                             uint64_t out_u64_8[8]) {
-    if (!gguf_path || !tensor_name || !kbp_path || !out_u64_8) return 0;
-    uint64_t file_off = 0ULL, n_rows = 0ULL, n_cols = 0ULL, src_bytes = 0ULL;
-    if (!kbp_locate_gguf_q4_0(gguf_path, tensor_name, &file_off, &n_rows, &n_cols, &src_bytes)) return 0;
-    return kont_idwr_bitplane_split_at_offset(gguf_path, file_off, n_rows, n_cols, kbp_path, out_u64_8);
-}
-
 /* =========================================================================
  * 2. Open / Close (Maps ONLY Plane-0 zero-copy; Plane-1 = 0 bytes mapped!)
  * ========================================================================= */
