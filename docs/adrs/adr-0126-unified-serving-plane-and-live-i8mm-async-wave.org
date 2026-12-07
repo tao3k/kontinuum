@@ -1,0 +1,163 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0126 — Unified Multi-Island Serving Plane, Live C11 I8MM Q6_K Async-Wave Scorer & Fail-Closed u32 Tenant Seal
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0126 — Unified Multi-Island Serving Plane & Live I8MM Async Wave :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0126
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0125][ADR-0125 Resumable Two-Phase Async Epistemic Microkernel & 8D Co-Governance]]
+:SYSML_PACKAGE: KontinuumUnifiedServingPlane
+:END:
+
+** 1. Context: Post-Rebase Architectural Audit (=498fa921=)
+
+Rebasing Phase 78 (=ADR-0125=, pushed as =498fa921= over parent =4c9e699b=, 18th consecutive
+zero-conflict rebase) integrated five new upstream commits across =emmu=, =idwr=, and =oopp-prefill=:
+=464f3097= (=ADR-0114= adaptive UMA inline/async head dispatch governor, closed-loop surgical
+CEGAR & live IoC HTTP/SSE plane), =deb46ac1= (=REQ-IDWR-72= dual-model =42.66 GiB= OpenAI
+HTTP/SSE gateway), =5416f2ab= (=REQ-IDWR-73= native EMMU Cache grand integration), =0b4f8ba1=
+(=REQ-EMMU-80..81= active-only shared FFN, spine-pure partition & context ceiling governor),
+and =4c9e699b= (=REQ-IDWR-74= closed-loop EMMU Cache feedback, Super32 NEON pruning, online
+=V24= absorption & DRed rollback).
+
+The zero-touch audit confirmed zero new =F7*= uncoerced return-type defects (only the three
+previously cataloged legacy files remain: =superwave-unify.ss:71=, =tiered-pyramid-ring.ss:64=,
+=vpt-megawave-live.ss:66=) and zero HTTP prefix collisions across all serving endpoints, while
+identifying five actionable architectural & security findings (=F12..F16=) plus =F12-self=:
+
+- *=F12= (P1 Security — Unbounded 61-bit =tenant_domain= -> silent =u32= truncation & fail-open default)*:
+  - =server/emmu-unified-serving-plane.ss:49,63= and =runtime/emmu/adaptive-serving-wave.ss:92,99=
+    check =(> tenant-domain 0)= without =(<= tenant-domain 4294967295)=. On 64-bit Gambit (61-bit
+    fixnums), =tenant_domain = 2^32= (=4294967296=) or =2^32 + 42= (=4294967338=) passes Scheme
+    checks but silently truncates modulo =2^32= to =0= or =42= at C11 =uint32_t= boundaries.
+  - =server/idwr-mesh/unified-8d-emmu-cache.ss:216,303= and
+    =server/idwr-mesh/unified-8d-emmu-feedback.ss:184,254= fall back fail-open to default tenant
+    =1001= when =tenant_domain <= 0= instead of rejecting with HTTP =403=.
+  - *=F12-self=*: our own =run-adr0113-sparse-q6k-cegar-step!= in
+    =server/delta-strata-async-microkernel-wave.ss:103= masked =tenant-u32= via =bitwise-and=
+    instead of rejecting out-of-range values with =403=. Fixed directly in this phase!
+- *=F13= (P1 Correctness — Hand-rolled substring JSON parser & prefix-substring route matching)*:
+  =server/idwr-mesh/unified-8d-gateway.ss:66-140,501-665= extracts JSON via manual substring scan
+  and routes via =%str-find-sub= (allowing path-suffix smuggling such as =/v1/8d/emmu/fork-x=).
+  Documented without editing sibling =server/idwr-mesh/*=; our unified gateway strictly uses
+  =:std/encoding/json= and exact =(method, path)= / segment-bounded prefix dispatch.
+- *=F14= (P2 Architecture — Three separate HTTP/SSE router islands)*:
+  - Island 1 (=ADR-0120..0125=): =/v1/microkernel/*=, =/v1/microkernel/async/*=,
+    =/v1/{cartridges,wavefront,traps,lookahead}/*=.
+  - Island 2 (=ADR-0114=): =POST /v1/emmu/unified-wave{,/stream}=.
+  - Island 3 (=REQ-IDWR-72..74=): =GET /health=, =GET /v1/models=, =GET /v1/8d/telemetry=,
+    =POST /v1/8d/emmu/{fork,park,recall,compact,feedback,super32-prune}=, =POST /v1/chat/completions=.
+  All three islands are pairwise prefix-disjoint; this phase unifies Islands 1 & 2 (plus a
+  machine-verifiable manifest covering all 3 islands) behind one canonical IoC dispatcher.
+- *=F15= (P2 Integration & Concurrency Gaps from Phase 78)*:
+  1. Stage 4 inside =start-resumable-microkernel-wave!= / =resume-microkernel-wave!= was only
+     exercised with a pure-Scheme mock =score-fn= rather than live C11 =ADR-0113= ARM64 =I8MM Q6_K=.
+  2. =resume-microkernel-wave!= replay =409= was verified sequentially, not under an 8-thread
+     True-SMP concurrent spin-barrier race (=1x200 / 7x409=).
+- *=F16= (P3 Hygiene — Non-finite SSE float serialization)*:
+  =runtime/emmu/adaptive-serving-wave.ss:168-189= formats float scores via =(number->string sc)=,
+  which emits invalid JSON =+nan.0= / =+inf.0= on non-finite values. Our unified serving wrapper
+  validates/sanitizes SSE output strictly without modifying sibling =runtime/emmu/*=.
+- *=F8= (Ongoing ADR Headroom Watch)*: Upstream =emmu= stands at =ADR-0114= (=5= free slots
+  =0115..0119= before our =ADR-0120..0126= block).
+
+** 2. Decision (Strict Zero-C & Zero-Sibling-Edit Boundary)
+
+1. Introduce Plane-2 pure policy module =runtime/residency/microkernel-serving-governor.ss=
+   (=RUNTIME_IMPORTS_SERVER=0=) providing:
+   - Fail-closed 64-bit-safe =u32= tenant validation (=validate-u32-tenant-domain=, zero fallback).
+   - Pure-integer dominant UMA inline-vs-async =Q6_K= head dispatch + bounded =<= 1= round surgical
+     CEGAR escalation (=ADR-0114=) composed with =REQ-EMMU-80..81= active-shared / context-ceiling
+     governor (=plan-unified-serving-head-dispatch=).
+   - Native EMMU Cache & closed-loop feedback admission gate (=evaluate-emmu-cache-feedback-gate=,
+     =REQ-IDWR-73..74=).
+   - Machine-checkable 3-island route-prefix disjointness verifier (=serving-route-manifest=,
+     =verify-route-islands-disjoint=).
+   - Extended capability probe (=probe-serving-plane-caps=) without touching legacy =F7*= modules.
+2. Introduce Plane-3 pure serving module =server/delta-strata-microkernel-serving.ss= providing:
+   - =make-adr0113-wavefront-scorer=: cached per-wave Stage-4 =score-fn= backed by real C11
+     =ADR-0113= ARM64 =I8MM Q6_K= sparse =LM-Head= projection + optional CEGAR merge verification.
+   - =dispatch-unified-microkernel-serving-route=: canonical 3-value IoC HTTP/SSE gateway unifying
+     =/v1/serving/*=, =/v1/microkernel/async/*=, =/v1/microkernel/*=,
+     =/v1/{cartridges,wavefront,traps,lookahead}/*=, and =u32=-tenant-guarded
+     =/v1/emmu/unified-wave{,/stream}= (with finite-score SSE sanitization).
+3. Close =F12-self= directly inside =run-adr0113-sparse-q6k-cegar-step!=
+   (=server/delta-strata-async-microkernel-wave.ss=) by rejecting out-of-range =tenant-u32=
+   (=<= 0= or => 4294967295=) with HTTP =403=.
+4. Register both new modules declaratively in =server/scheduler-plane/plane-roots.ss= and keep
+   =docs/README.org= plus all sibling directories untouched.
+
+** 3. Formal Requirements (=REQ-SERV-1..5=)
+
+*** Requirement: Fail-Closed u32 Tenant Seal & Zero Default Fallback (=REQ-SERV-1=)
+:PROPERTIES:
+:ID: kont-adr-0126-req-1
+:REQ_ID: REQ-SERV-1
+:SYSML_REQ: REQ-SERV-1
+:END:
+Every serving, sparse-head, and cache-gate entrypoint SHALL require an exact integer tenant domain
+in =[1, 4294967295]=, rejecting =0=, negatives, non-integers, and high-word values =>= 2^32= with
+HTTP =403= and zero fallback to any default tenant.
+
+*** Requirement: Dominant UMA Head Governor & Context-Ceiling Co-Governance (=REQ-SERV-2=)
+:PROPERTIES:
+:ID: kont-adr-0126-req-2
+:REQ_ID: REQ-SERV-2
+:SYSML_REQ: REQ-SERV-2
+:END:
+The unified head governor SHALL satisfy =chosen_cost_us <= min(inline_cost_us, async_cost_us)= in
+nominal mode, strictly lock =inline= under =audit_exact=, bound surgical CEGAR to =<= 1= round
+with =eff_dirty + eff_clean == n_reqs=, and enforce =REQ-EMMU-80..81= bounds (=ctx <= 262144=,
+=avail >= 2048 MiB=, =retention >= 2500 bps=, =router_mass >= 5000 bps=).
+
+*** Requirement: Native EMMU Cache & Closed-Loop Feedback Admission Gate (=REQ-SERV-3=)
+:PROPERTIES:
+:ID: kont-adr-0126-req-3
+:REQ_ID: REQ-SERV-3
+:SYSML_REQ: REQ-SERV-3
+:END:
+Cache & feedback admission (=REQ-IDWR-73..74=) SHALL require =emmu_cache_native_only == 1=,
+=planes_disjoint == 1=, =pack_restore_syscalls == 0=, =rollback_restore_syscalls == 0=,
+=model_reload_count == 0=, =aux_router_ram_mb == 0=, =peak_phys_mb <= 512=, =peak_mtl_mb <= 512=,
+=darwin_headroom_mb >= 4096=, =pack_retracted_after == 0=, and valid =REQ-SERV-1= tenant match.
+
+*** Requirement: Live C11 I8MM Q6_K Stage-4 Scorer & 8-Thread Single-Winner Resume (=REQ-SERV-4=)
+:PROPERTIES:
+:ID: kont-adr-0126-req-4
+:REQ_ID: REQ-SERV-4
+:SYSML_REQ: REQ-SERV-4
+:END:
+Two-phase async waves SHALL support live C11 =ADR-0113= ARM64 =I8MM Q6_K= sparse =LM-Head= + CEGAR
+scoring inside Stage 4 after cross-thread resume, and under =N= concurrent True-SMP
+=resume-microkernel-wave!= calls on one suspended wave SHALL yield exactly =1= HTTP =200= winner
+and =N - 1= HTTP =409= rejections with zero leaked continuations or pins.
+
+*** Requirement: Collision-Free Multi-Island Unified IoC HTTP/SSE Gateway (=REQ-SERV-5=)
+:PROPERTIES:
+:ID: kont-adr-0126-req-5
+:REQ_ID: REQ-SERV-5
+:SYSML_REQ: REQ-SERV-5
+:END:
+The unified IoC gateway SHALL use =:std/encoding/json= and exact / segment-bounded routing,
+return canonical 3-value =(values status content-type body)= (JSON with guaranteed boolean ="ok"=
+or sanitized SSE =text/event-stream= free of non-finite tokens), prioritize =/v1/microkernel/async/*=
+ahead of =/v1/microkernel/*=, and certify pairwise prefix disjointness across all 3 islands.
+
+** 4. Verification & Evidence
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/unified-serving-plane-protocols.sysml][unified-serving-plane-protocols.sysml]] (=Audit() = true=, pure integer).
+- Quint =0.33.0=: [[file:../../dev/proofs/quint/unified-serving-plane/unified_serving_plane.qnt][unified_serving_plane.qnt]] (=50,000 x 60= adversarial traces, =10= invariants, =0= violations).
+- Lean 4: [[file:../../dev/proofs/lean/UnifiedServingPlaneSafety.lean][UnifiedServingPlaneSafety.lean]] (=30= public theorems, =0= private, =-DwarningAsError=true=, =453= cumulative authored public theorems).
+- Runtime & Server: [[file:../../runtime/residency/microkernel-serving-governor.ss][microkernel-serving-governor.ss]], [[file:../../server/delta-strata-microkernel-serving.ss][delta-strata-microkernel-serving.ss]], [[file:../../server/delta-strata-async-microkernel-wave.ss][delta-strata-async-microkernel-wave.ss]], [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]].
+- Real-Hardware E2E: [[file:../../t/integration/server/unified-serving-and-live-i8mm-async-wave-e2e-test.ss][unified-serving-and-live-i8mm-async-wave-e2e-test.ss]] (live C11 =I8MM Q6_K= inside resumed async wave + 8-thread True-SMP spin-barrier race =1x200 / 7x409=).

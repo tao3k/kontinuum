@@ -82,6 +82,9 @@
   (let ((cc (u32vector-length cand-ids-u32))
         (need-f32 (fx* n-reqs (fx* seq-len hidden-dim))))
     (cond
+     ((or (not (integer? tenant-u32)) (not (exact? tenant-u32))
+          (<= tenant-u32 0) (> tenant-u32 #xFFFFFFFF))
+      (values #f 403 "forbidden-tenant-u32-out-of-range"))
      ((or (fx<= vocab-size 0) (fx> vocab-size 262144)
           (fx< hidden-dim 256) (not (fx= (fxand hidden-dim 255) 0))
           (fx<= n-reqs 0) (fx> n-reqs 256) (fx<= seq-len 0)
@@ -100,7 +103,7 @@
                 (dmask  (make-u32vector 8 0))
                 (f64-3  (make-f64vector 3 0.0))
                 (u32-4  (make-u32vector 4 0))
-                (cfg    (u32vector n-reqs seq-len (bitwise-and tenant-u32 #xFFFFFFFF)
+                (cfg    (u32vector n-reqs seq-len tenant-u32
                                    cc k-top marg-tau (if audit-exact? 1 0))))
             (with-catch
               (lambda (e)
