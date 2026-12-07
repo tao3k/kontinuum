@@ -21,6 +21,8 @@
                  proto-protocol-bridge-quorum-path?
                  proto-protocol-bridge-reconcile-path?
                  proto-protocol-bridge-protocol-path?)
+        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
+                 emmu-distributed-control-path-group)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
@@ -36,6 +38,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
+        :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -700,6 +703,15 @@
     (dispatch-emmu-federated-reconciler-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0148 Table-Driven Converged EMMU Distributed Control-Plane Dispatch (`topology`)
+   ((emmu-distributed-control-path-group path)
+    => (lambda (grp)
+         (case grp
+           ((topology)
+            (dispatch-emmu-topology-governor-route
+              method path body
+              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           (else #f))))
    ;; ADR-0139 / ADR-0144: Table-driven L1 json-proto Distributed Protocol Bridge
    ;; (strict single-segment `proto-prefix-item-match?` on `/v1/protocols/{id}`)
    ((proto-protocol-bridge-protocol-path? path)

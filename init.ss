@@ -66,7 +66,8 @@
       +distributed-protocol-bridge
       +distributed-handoff-mesh
       +cluster-quorum-failover
-      +federated-quorum-reconciler)
+      +federated-quorum-reconciler
+      +manifest-converged-topology)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu

@@ -29,6 +29,8 @@
 (import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
+                 emmu-distributed-control-route-lookup)
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -421,11 +423,13 @@
              (else #f)))))
 
    ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge,
-   ;; Multi-Node Handoff Mesh, Quorum Failover & Federated Reconciler
-   ;; (`ADR-0139`, `ADR-0141..0147`): all 16 primary routes (base + quorum + reconcile
-   ;; 3-hop child overlays) execute unconditionally on Island 2 (`required-u32` on POST);
-   ;; 3 fallback routes execute on Island 2 when `gw.idwr-dispatcher` is absent ---
-   ((proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
+   ;; Multi-Node Handoff Mesh, Quorum Failover, Federated Reconciler &
+   ;; Converged EMMU Control-Plane Route Manifest (`ADR-0139`, `ADR-0141..0148`):
+   ;; all 16 primary routes (base + quorum + reconcile 3-hop child overlays) plus
+   ;; ADR-0148 topology control routes execute unconditionally on Island 2
+   ;; (`required-u32` on POST); 3 fallback routes execute when `gw.idwr-dispatcher` is absent ---
+   ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
+        (emmu-distributed-control-route-lookup method path))
     => (lambda (bridge-seal)
          (let ((disp (or gw.emmu-dispatcher
                          (lambda (m p b)

@@ -115,6 +115,7 @@
     "csrc/ffi-distributed-handoff-mesh"
     "csrc/ffi-cluster-quorum-failover"
     "csrc/ffi-federated-quorum-reconciler"
+    "csrc/ffi-topology-governor"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

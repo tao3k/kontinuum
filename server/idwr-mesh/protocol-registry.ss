@@ -26,6 +26,7 @@
         KontinuumHandoffMeshProfile.
         KontinuumQuorumFailoverProfile.
         KontinuumFederatedReconcilerProfile.
+        KontinuumTopologyGovernorProfile.
         MeshProtocolRegistry.
         make-protocol-registry
         protocol-registry-ids
@@ -127,6 +128,10 @@
 (def KontinuumFederatedReconcilerJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-federated-reconciler.json"))
 (.def (KontinuumFederatedReconcilerProfile. @ [KontinuumFederatedReconcilerJson KontinuumQuorumFailoverProfile.]))
 
+;; Manifest-Converged Topology Governor inherits KontinuumFederatedReconcilerProfile. (7-level POO)!
+(def KontinuumTopologyGovernorJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-topology-governor.json"))
+(.def (KontinuumTopologyGovernorProfile. @ [KontinuumTopologyGovernorJson KontinuumFederatedReconcilerProfile.]))
+
 (.def (MeshProtocolRegistry. self)
   cache-engine:     'emmu-cache
   contract-version: "serving-protocol-contract-v1"
@@ -142,7 +147,8 @@
                    "kontinuum-emmu-silicon-control-v1"
                    "kontinuum-emmu-handoff-mesh-v1"
                    "kontinuum-emmu-quorum-failover-v1"
-                   "kontinuum-emmu-federated-reconciler-v1")))
+                   "kontinuum-emmu-federated-reconciler-v1"
+                   "kontinuum-emmu-topology-governor-v1")))
     (hash-put! tbl "openai-responses-v1"                   OpenAIResponsesProfile.)
     (hash-put! tbl "vllm-control-v1"                       VllmControlProfile.)
     (hash-put! tbl "sglang-router-v1"                      SglangRouterProfile.)
@@ -152,6 +158,7 @@
     (hash-put! tbl "kontinuum-emmu-handoff-mesh-v1"        KontinuumHandoffMeshProfile.)
     (hash-put! tbl "kontinuum-emmu-quorum-failover-v1"     KontinuumQuorumFailoverProfile.)
     (hash-put! tbl "kontinuum-emmu-federated-reconciler-v1" KontinuumFederatedReconcilerProfile.)
+    (hash-put! tbl "kontinuum-emmu-topology-governor-v1"    KontinuumTopologyGovernorProfile.)
     (.o (:: @ MeshProtocolRegistry.)
         mtx:              (make-mutex 'idwr-protocol-registry)
         protos-box:       (box tbl)

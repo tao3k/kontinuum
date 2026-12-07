@@ -20,6 +20,8 @@
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-primary-route?)
+        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
+                 emmu-distributed-control-primary-route?)
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
@@ -129,7 +131,9 @@
           (%record-status! lst tcode)
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
-              (and (not (proto-protocol-bridge-primary-route? method path))
+              (and (not (or (proto-protocol-bridge-primary-route? method path)
+                            ;; ADR-0148 table-driven converged EMMU control-plane primary routes
+                            (emmu-distributed-control-primary-route? method path)))
                    (not (strict-island-three-route-allowed? method path))))
           (%with-lst-lock lst
             (lambda () (set! lst.smuggle-blocked-404 (fx+ lst.smuggle-blocked-404 1))))
