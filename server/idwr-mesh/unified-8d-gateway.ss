@@ -33,7 +33,8 @@
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/unified-8d-runtime
         :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-cache
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback)
+        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback
+        :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-escape)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "unified-8d-gateway missing key" k))))
@@ -231,6 +232,7 @@
                                pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack"))
   (let* ((ec    (open-unified-8d-emmu-cache! p-pack))
          (fb    (open-unified-8d-emmu-feedback!))
+         (esc   (open-unified-8d-emmu-escape! gemma-gguf))
          (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                   qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
          (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
@@ -243,6 +245,7 @@
         k-max:          p-k-max
         emmu-cache:     ec
         emmu-feedback:  fb
+        emmu-escape:    esc
         qwen-slot:      qslot
         gemma-slot:     gslot
         gpu-mutex:      (make-mutex 'unified-8d-gpu)
@@ -270,6 +273,7 @@
 
 (def (close-unified-8d-gateway! gw)
   (stop-unified-8d-gateway-http! gw)
+  (close-unified-8d-emmu-escape! (.@ gw emmu-escape))
   (close-unified-8d-emmu-feedback! (.@ gw emmu-feedback))
   (close-unified-8d-emmu-cache! (.@ gw emmu-cache))
   (%close-model-slot! (.@ gw gemma-slot))
@@ -279,6 +283,7 @@
   (let* ((st (.@ gw stats))
          (et (emmu-cache-telemetry-alist (.@ gw emmu-cache)))
          (ft (emmu-feedback-telemetry-alist (.@ gw emmu-feedback)))
+         (xt (emmu-escape-telemetry-alist (.@ gw emmu-escape)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -300,7 +305,7 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft)))
+      et ft xt)))
 
 (def (%select-slot gw model-str)
   (if (%str-find-sub (string-downcase model-str) "gemma" 0)
@@ -721,7 +726,14 @@
                                 ",\"mtl_mb\":" (number->string (%alist-ref res 'mtl-mb)) "}}")))
                     (%write-json-resp conn "200 OK" js)))))
              (else
-              (%write-json-resp conn "404 Not Found" "{\"error\":\"not_found\"}"))))))
+              (let ((er (emmu-escape-try-http-route!
+                          rl (%json-extract-str body "session_id" "default-8d-session")
+                          (%json-extract-int body "tenant_domain" 1001)
+                          (.@ gw emmu-cache) (.@ gw emmu-feedback) (.@ gw emmu-escape)
+                          (.@ gw gpu-mutex))))
+                (if er
+                  (%write-json-resp conn (car er) (cdr er))
+                  (%write-json-resp conn "404 Not Found" "{\"error\":\"not_found\"}"))))))))
       (close-port conn))))
 
 (def (start-unified-8d-gateway-http! gw)

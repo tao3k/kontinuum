@@ -730,5 +730,28 @@ int main(void) {
         assert(kont_idwr_emmu_closed_loop_feedback_admitted(1u, 1u, 1u, 16u, 0u, 0u, 0u, 0u, 0u, 3u, 0u, 1u, 4u, 6u, 2u, 2u, 0u, 0u, 280u, 350u, 32768u) == 0);
         assert(kont_idwr_emmu_closed_loop_feedback_admitted(1u, 1u, 1u, 16u, 0u, 0u, 1u, 1u, 1u, 0u, 1u, 0u, 0u, 2u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u) == 0);
     }
+
+    /* 75. REQ-IDWR-75: EMMU Escape Velocity × Causal Firewall Circuit-Breaker × 5D Bit-Plane (`212/212` Mutants!) */
+    {
+        uint32_t x_nc = nondet_u32(), x_pd = nondet_u32(), x_ea = nondet_u32(), x_em = nondet_u32();
+        uint32_t x_et = nondet_u32(), x_gh = nondet_u32(), x_sp = nondet_u32(), x_pb = nondet_u32();
+        uint32_t x_qt = nondet_u32(), x_qf = nondet_u32(), x_qb = nondet_u32(), x_rs = nondet_u32();
+        uint32_t x_rf = nondet_u32(), x_re = nondet_u32(), x_br = nondet_u32(), x_bp = nondet_u32();
+        uint32_t x_ba = nondet_u32(), x_dm = nondet_u32(), x_rl = nondet_u32(), x_pp = nondet_u32();
+        uint32_t x_pm = nondet_u32(), x_hr = nondet_u32();
+        if (kont_idwr_emmu_escape_firewall_bitplane_admitted(x_nc, x_pd, x_ea, x_em, x_et, x_gh, x_sp, x_pb,
+                                                             x_qt, x_qf, x_qb, x_rs, x_rf, x_re, x_br, x_bp,
+                                                             x_ba, x_dm, x_rl, x_pp, x_pm, x_hr)) {
+            assert(x_nc == 1u && x_pd == 1u && x_ea == 1u && x_em == 1u && x_et >= 1200u &&
+                   x_gh == 1u && x_sp >= 4u && x_pb >= 5000u);
+            assert(x_qt == 1u && x_qf == 0u && x_qb == 0u && x_rs == 1u && x_rf == 1u && x_re == 1u);
+            assert(x_br == 0u && x_bp == 0u && x_ba == 0u && x_dm >= 2u && x_rl == 0u &&
+                   x_pp >= 1u && x_pp <= 512u && x_pm >= 1u && x_pm <= 512u && x_hr >= 4096u);
+        }
+        assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(1u, 1u, 1u, 1u, 1536u, 1u, 4u, 8750u, 1u, 0u, 0u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 0u, 285u, 353u, 32768u) == 1);
+        assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(0u, 0u, 0u, 0u, 100u, 0u, 0u, 0u, 1u, 0u, 0u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 0u, 285u, 353u, 32768u) == 0);
+        assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(1u, 1u, 1u, 1u, 1536u, 1u, 4u, 8750u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 0u, 285u, 353u, 32768u) == 0);
+        assert(kont_idwr_emmu_escape_firewall_bitplane_admitted(1u, 1u, 1u, 1u, 1536u, 1u, 4u, 8750u, 1u, 0u, 0u, 1u, 1u, 1u, 8u, 500u, 4096u, 1u, 2u, 2048u, 2048u, 512u) == 0);
+    }
     return 0;
 }

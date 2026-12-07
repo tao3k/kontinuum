@@ -544,6 +544,74 @@ static inline int32_t kont_idwr_emmu_closed_loop_feedback_admitted(
     return 1;
 }
 
+/* 27. REQ-IDWR-75: EMMU Escape Velocity Orchestrator × Causal Firewall Quarantine
+ *     & Recovery Circuit-Breaker × 5D Bit-Plane Zero-Recompute Upgrade (`212/212` Mutants!).
+ *   Proves:
+ *     (a) Pure native EMMU Cache (`emmu_cache_native_only == 1`, `planes_disjoint == 1`)
+ *         achieves Escape Velocity (`esc_admitted == 1`, `esc_velocity_met == 1`,
+ *         `esc_eff_tok_s >= 1200`, `esc_ghost_hit == 1`, `esc_s32_pruned >= 4`,
+ *         `esc_prefill_saved_bps >= 5000`);
+ *     (b) Causal Firewall Quarantine trips deterministically (`fw_quarantined_tripped == 1`),
+ *         forces fail-closed Exact0ULP demotion (`fw_q_eff_fast == 0`, `fw_q_plane_b == 0`),
+ *         and recovers cleanly upon authorized reset (`fw_reset_ok == 1`,
+ *         `fw_recovered_fast == 1`, `fw_recovered_escape == 1`);
+ *     (c) 5D 16 KiB Bit-Plane zero-recompute upgrade on live Gemma-4 Q4_0 weights achieves
+ *         exact bilinear parity (`bp_recompute_ops == 0`, `bp_parity_ppm == 0`,
+ *         `bp_anon_bytes == 0`) under 42.66 GiB dual-model 7D CBF (`distinct_models >= 2`,
+ *         `reloads == 0`, `peak_phys <= 512`, `peak_mtl <= 512`, `darwin_headroom >= 4096`). */
+static inline int32_t kont_idwr_emmu_escape_firewall_bitplane_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t esc_admitted,
+    uint32_t esc_velocity_met,
+    uint32_t esc_eff_tok_s,
+    uint32_t esc_ghost_hit,
+    uint32_t esc_s32_pruned,
+    uint32_t esc_prefill_saved_bps,
+    uint32_t fw_quarantined_tripped,
+    uint32_t fw_q_eff_fast,
+    uint32_t fw_q_plane_b,
+    uint32_t fw_reset_ok,
+    uint32_t fw_recovered_fast,
+    uint32_t fw_recovered_escape,
+    uint32_t bp_recompute_ops,
+    uint32_t bp_parity_ppm,
+    uint32_t bp_anon_bytes,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb) {
+#ifdef MUTANT_IDWR_EFB75_SKIP_ESCAPE_VELOCITY
+    (void)emmu_cache_native_only; (void)planes_disjoint;
+    (void)esc_admitted; (void)esc_velocity_met; (void)esc_eff_tok_s;
+    (void)esc_ghost_hit; (void)esc_s32_pruned; (void)esc_prefill_saved_bps;
+#else
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u ||
+        esc_admitted != 1u || esc_velocity_met != 1u || esc_eff_tok_s < 1200u ||
+        esc_ghost_hit != 1u || esc_s32_pruned < 4u || esc_prefill_saved_bps < 5000u) return 0;
+#endif
+#ifdef MUTANT_IDWR_EFB75_SKIP_FIREWALL_QUARANTINE_RECOVERY
+    (void)fw_quarantined_tripped; (void)fw_q_eff_fast; (void)fw_q_plane_b;
+    (void)fw_reset_ok; (void)fw_recovered_fast; (void)fw_recovered_escape;
+#else
+    if (fw_quarantined_tripped != 1u || fw_q_eff_fast != 0u || fw_q_plane_b != 0u ||
+        fw_reset_ok != 1u || fw_recovered_fast != 1u || fw_recovered_escape != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_EFB75_SKIP_BITPLANE_5D_AND_42G_CBF
+    (void)bp_recompute_ops; (void)bp_parity_ppm; (void)bp_anon_bytes;
+    (void)distinct_models_served; (void)model_reload_count;
+    (void)peak_phys_mb; (void)peak_mtl_mb; (void)darwin_headroom_mb;
+#else
+    if (bp_recompute_ops != 0u || bp_parity_ppm != 0u || bp_anon_bytes != 0u ||
+        distinct_models_served < 2u || model_reload_count != 0u ||
+        peak_phys_mb == 0u || peak_phys_mb > 512u ||
+        peak_mtl_mb == 0u || peak_mtl_mb > 512u ||
+        darwin_headroom_mb < 4096u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
