@@ -9,7 +9,8 @@
 ;;; Strictly Plane-2 (`RUNTIME_IMPORTS_SERVER=0`), zero FFI allocations,
 ;;; zero C/Metal/CUDA changes, zero sibling directory edits.
 
-(import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor)
+(import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +head-bank-max-slots-limit+
         +head-bank-default-max-slots+
@@ -318,26 +319,10 @@
        (else (values #t 200 path query)))))))
 
 ;; Exact allowlist for Island 3 `/v1/8d/emmu/*` and `/v1/mesh/emmu/*` POST routes
-;; (`REQ-IDWR-73..85`), closing `F13` / `F13-ext` / `F13-ext2` / `F13-ext3` suffix
-;; smuggling without editing `server/idwr-mesh/*`.
+;; derived from `manifests/island-mesh-core.json` (`REQ-IDWR-73..85`, `ADR-0137`),
+;; closing `F13` / `F13-ext..ext3` suffix smuggling without editing `server/idwr-mesh/*`.
 (def +idwr-emmu-exact-routes+
-  '("/v1/8d/emmu/fork"
-    "/v1/8d/emmu/park"
-    "/v1/8d/emmu/recall"
-    "/v1/8d/emmu/compact"
-    "/v1/8d/emmu/feedback"
-    "/v1/8d/emmu/super32-prune"
-    "/v1/8d/emmu/escape"
-    "/v1/8d/emmu/firewall-drill"
-    "/v1/8d/emmu/bitplane-upgrade"
-    "/v1/8d/emmu/wormhole-route"
-    "/v1/8d/emmu/predictive-prefetch"
-    "/v1/8d/emmu/universal-transfer"
-    "/v1/mesh/emmu/cross-model-transfer"
-    "/v1/mesh/emmu/cluster-transfer"
-    "/v1/mesh/emmu/paged-bank/checkpoint"
-    "/v1/mesh/emmu/paged-bank/rehydrate"
-    "/v1/mesh/emmu/paged-bank/compact"))
+  (proto-idwr-emmu-exact-routes))
 
 (def (strict-idwr-emmu-exact-routes)
   +idwr-emmu-exact-routes+)

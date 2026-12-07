@@ -15,7 +15,8 @@
 ;;;   kontinuum help | -h | --help    Print this help message
 ;;;   kontinuum version | --version   Print version banner
 
-(import (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
+(import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main)))
 
@@ -28,31 +29,18 @@
   (string-append
     "Kontinuum Unified True-SMP Binary\n\n"
     "Usage:\n"
-    "  kontinuum serve [--port N] [--model-dir PATH] [--dtype D] [--backend B] [--format F]\n"
-    "                  [--linear-mode M] [--kv-dtype K] [--max-seq-len N]\n"
+    (proto-format-cli-serve-usage) "\n"
     "  kontinuum gateway [http-port]\n"
-    "  kontinuum mesh [--port 19480] [--self-check] [--max-seconds N] [--auto-rehydrate]\n"
-    "                 [--checkpoint-on-exit] [--checkpoint-interval-sec N]\n"
-    "                 [--auto-compact-retracted-threshold N] [--max-clusters-per-tenant N]\n"
-    "                 [--tenant-policy-file PATH] [--audit-log-path PATH]\n"
-    "                 [--audit-max-bytes N] [gguf/kidx/pack flags]\n"
+    (proto-format-cli-mesh-usage) "\n"
     "  kontinuum desktop [worker-port]\n"
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
 
-;; Map ergonomic `serve` CLI flags directly onto the canonical `KONTINUUM_*` env vars.
+;; Map ergonomic `serve` CLI flags directly onto the canonical `KONTINUUM_*` env vars,
+;; driven by L1 `json-proto` (`runtime/residency/manifests/cli-serve-flags.json`).
 ;; Returns `(values ok? error-string-or-#f)`.
 (def (apply-serve-cli-flags! args)
-  (def flag->env
-    '(("--port"        . "KONTINUUM_PORT")
-      ("--model-dir"   . "KONTINUUM_MODEL_DIR")
-      ("--model"       . "KONTINUUM_MODEL_DIR")
-      ("--dtype"       . "KONTINUUM_DTYPE")
-      ("--backend"     . "KONTINUUM_BACKEND")
-      ("--format"      . "KONTINUUM_FORMAT")
-      ("--linear-mode" . "KONTINUUM_LINEAR_MODE")
-      ("--kv-dtype"    . "KONTINUUM_KV_DTYPE")
-      ("--max-seq-len" . "KONTINUUM_MAX_SEQ_LEN")))
+  (def flag->env (proto-cli-serve-flag-env-alist))
   (let lp ((xs args))
     (cond
      ((null? xs) (values #t #f))

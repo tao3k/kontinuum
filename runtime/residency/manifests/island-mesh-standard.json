@@ -1,0 +1,28 @@
+{
+  "island-id": "island-mesh-standard",
+  "extends": "island-mesh-core",
+  "description": "Island 3 Extended: inherits island-mesh-core and adds REQ-IDWR-93..94 OpenAI Responses, vLLM/SGLang control plane, K8s GIE/EPP protocol registry & zero-8D admin routes",
+  "extra-order-constraints": [
+    { "before": "/v1/responses/", "after": "/v1/responses" },
+    { "before": "/v1/protocols/", "after": "/v1/protocols" }
+  ],
+  "extra-routes": [
+    { "path": "/v1/responses/",             "match": "prefix-item", "methods": ["GET", "DELETE"], "tenant-seal": "none",         "sse": false, "role": "openai-responses-item", "adr": "REQ-IDWR-93" },
+    { "path": "/v1/responses",              "match": "exact",       "methods": ["POST"],          "tenant-seal": "optional-u32", "sse": true,  "role": "openai-responses",      "adr": "REQ-IDWR-93..94" },
+    { "path": "/sleep",                     "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "vllm-control",          "adr": "REQ-IDWR-93" },
+    { "path": "/wake_up",                   "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "vllm-control",          "adr": "REQ-IDWR-93" },
+    { "path": "/is_sleeping",               "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "vllm-control",          "adr": "REQ-IDWR-93" },
+    { "path": "/reset_prefix_cache",        "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "vllm-control",          "adr": "REQ-IDWR-93" },
+    { "path": "/flush_cache",               "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "sglang-router",         "adr": "REQ-IDWR-93" },
+    { "path": "/get_model_info",            "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "sglang-router",         "adr": "REQ-IDWR-93" },
+    { "path": "/get_server_info",           "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "sglang-router",         "adr": "REQ-IDWR-93" },
+    { "path": "/v1/routing/cache-affinity", "match": "exact",       "methods": ["POST"],          "tenant-seal": "optional-u32", "sse": false, "role": "sglang-router",         "adr": "REQ-IDWR-94" },
+    { "path": "/v1/protocols/",             "match": "prefix-item", "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "gie-protocol-item",     "adr": "REQ-IDWR-94" },
+    { "path": "/v1/protocols",              "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "gie-protocol",          "adr": "REQ-IDWR-94" },
+    { "path": "/admin/tenants",             "match": "exact",       "methods": ["GET"],           "tenant-seal": "admin-bearer", "sse": false, "role": "admin-bearer-get",      "adr": "REQ-IDWR-93" },
+    { "path": "/admin/protocols/load",      "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "admin-bearer-post",     "adr": "REQ-IDWR-94" },
+    { "path": "/admin/reload-policy",       "match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "admin-bearer-post",     "adr": "REQ-IDWR-93" },
+    { "path": "/admin/audit/tail",          "match": "exact",       "methods": ["GET"],           "tenant-seal": "admin-bearer", "sse": false, "role": "admin-bearer-get",      "adr": "REQ-IDWR-93" },
+    { "path": "/admin/audit/verify",        "match": "exact",       "methods": ["GET"],           "tenant-seal": "admin-bearer", "sse": false, "role": "admin-bearer-get",      "adr": "REQ-IDWR-93" }
+  ]
+}

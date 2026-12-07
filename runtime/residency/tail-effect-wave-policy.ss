@@ -11,6 +11,8 @@
 ;;; `tail_resumptive_wave_convergence.qnt`, and
 ;;; `tail-resumptive-wave-convergence.sysml`.
 
+(import :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
+
 (export +microkernel-tail-effect-tags+
         +microkernel-suspend-effect-tags+
         +microkernel-fork-effect-tags+
@@ -56,15 +58,15 @@
 (def +valid-wavefront-dispatch-modes+
   '(multishot tail-direct))
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
-;; x `REQ-IDWR-72..92`).
-(def +island-one-manifest-count+     7)
-(def +island-two-manifest-count+     23)
-(def +island-three-manifest-count+   8)
-(def +total-manifest-count+          38)
-(def +island-three-exact-post-count+ 20)
-(def +island-three-exact-get-count+  5)
-(def +head-bank-core-loc-ceiling+    600)
+;; Exact 3-island route manifest cardinalities derived from L1 `json-proto`
+;; POO prototypes (`runtime/residency/manifests/*.json`, `ADR-0137`).
+(def +island-one-manifest-count+     (proto-island-manifest-count "microkernel"))
+(def +island-two-manifest-count+     (proto-island-manifest-count "emmu"))
+(def +island-three-manifest-count+   (proto-island-manifest-count "idwr"))
+(def +total-manifest-count+          (proto-total-manifest-count))
+(def +island-three-exact-post-count+ (length (proto-island-three-prefix-post-routes)))
+(def +island-three-exact-get-count+  (length (proto-island-three-prefix-get-routes)))
+(def +head-bank-core-loc-ceiling+    (proto-governance-ref 'head-bank-core-loc-ceiling))
 
 (def (classify-microkernel-effect-tag tag (wf-mode 'multishot))
   (cond

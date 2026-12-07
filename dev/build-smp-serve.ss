@@ -183,6 +183,16 @@
                 (set! local-mods (cons loc local-mods)))))
            ((pair? datum)
             (for-each record-import! datum))))
+        (def (scan-json-proto! expr)
+          (when (pair? expr)
+            (if (and (eq? (car expr) 'json-proto)
+                     (pair? (cdr expr))
+                     (pair? (cddr expr))
+                     (string? (caddr expr)))
+              (set! includes (cons (path-expand (caddr expr) src-dir) includes))
+              (begin
+                (scan-json-proto! (car expr))
+                (scan-json-proto! (cdr expr))))))
         (def (walk-form! form)
           (when (pair? form)
             (case (car form)
@@ -197,7 +207,9 @@
                (for-each (lambda (branch)
                            (when (pair? branch)
                              (for-each walk-form! (cdr branch))))
-                         (cdr form))))))
+                         (cdr form)))
+              (else
+               (scan-json-proto! form)))))
         (let ((ok?
                (with-catch
                  (lambda (_) #f)

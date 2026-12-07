@@ -12,7 +12,8 @@
 ;;;   - `dev/proofs/quint/multi-island-route-and-fingerprint-convergence/multi_island_route_and_fingerprint_convergence.qnt`
 ;;;   - `dev/sysml/compiler/structural-context/multi-island-route-and-fingerprint-convergence.sysml`
 
-(import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
+(import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
@@ -37,7 +38,12 @@
         +conv-island-three-total-post-count+
         +conv-island-three-prefix-get-count+
         +conv-island-three-probe-get-count+
+        +conv-island-three-standard-post-count+
+        +conv-island-three-standard-get-count+
+        +conv-island-three-standard-delete-count+
+        +conv-island-three-optional-u32-post-count+
         +conv-island-three-total-get-count+
+        +conv-island-three-total-delete-count+
         +conv-island-three-total-live-routes+
         +conv-mesh-required-cli-flags+
         +conv-server-hard-loc-ceiling+
@@ -49,7 +55,9 @@
         island-three-admin-get-routes
         island-two-durable-checkpoint-routes
         island-two-graceful-drain-routes
+        island-two-observability-quota-routes
         island-three-post-requires-tenant-seal?
+        island-three-post-optional-tenant-seal?
         island-three-probe-get-allowed?
         island-three-route-class
         verify-converged-manifest-invariants
@@ -57,51 +65,44 @@
         structural-zero-digit-hygiene-ok?
         summarize-fingerprint-propagation-savings)
 
-;; Exact 3-island manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
-;; x `REQ-IDWR-72..92`): 7 microkernel + 23 EMMU + 8 IDWR = 38.
-(def +conv-island-one-manifest-count+                7)
-(def +conv-island-two-manifest-count+                23)
-(def +conv-island-three-manifest-count+              8)
-(def +conv-total-manifest-count+                     38)
+;; Exact 3-island manifest cardinalities derived from L1 `json-proto`
+;; POO prototypes (`runtime/residency/manifests/*.json`, `ADR-0137`).
+(def +conv-island-one-manifest-count+                (proto-island-manifest-count "microkernel"))
+(def +conv-island-two-manifest-count+                (proto-island-manifest-count "emmu"))
+(def +conv-island-three-manifest-count+              (proto-island-manifest-count "idwr"))
+(def +conv-total-manifest-count+                     (proto-total-manifest-count))
 
-;; Island-2 exact method+path surface (`18 POST + 6 GET = 24 = 23 + 1 exact+stream`).
-(def +conv-island-two-tenant-post-count+             16)
-(def +conv-island-two-reaper-post-count+             2)
-(def +conv-island-two-exact-post-count+              18)
-(def +conv-island-two-exact-get-count+               6)
-(def +conv-island-two-sse-stream-count+              5)
+;; Island-2 exact method+path surface derived from `IslandEmmuProfile.`.
+(def +conv-island-two-tenant-post-count+             (length (proto-island-two-tenant-post-routes)))
+(def +conv-island-two-reaper-post-count+             (length (proto-island-two-reaper-post-routes)))
+(def +conv-island-two-exact-post-count+              (length (proto-island-two-post-routes)))
+(def +conv-island-two-exact-get-count+               (length (proto-island-two-get-routes)))
+(def +conv-island-two-sse-stream-count+              (length (proto-island-two-sse-stream-routes)))
 
-;; Island-3 exact method+path surface (`21 POST + 10 GET = 31 live routes`).
-;; Prefix-hosted under `/v1/8d/` & `/v1/mesh/`: 20 POST + 5 GET = 25.
-;; Top-level exact: 1 POST (`/v1/chat/completions`) + 5 GET probes/models = 6.
-(def +conv-island-three-emmu-post-count+             17)
-(def +conv-island-three-packstore-tenant-post-count+ 1)
-(def +conv-island-three-operator-post-count+         1)
-(def +conv-island-three-admin-post-count+            1)
+;; Island-3 exact method+path surface derived from `IslandMeshProfile.`.
+(def +conv-island-three-emmu-post-count+             (length (proto-idwr-emmu-exact-routes)))
+(def +conv-island-three-packstore-tenant-post-count+ (length (proto-island-three-packstore-tenant-post-routes)))
+(def +conv-island-three-operator-post-count+         (length (proto-island-three-operator-post-routes)))
+(def +conv-island-three-admin-post-count+            (length (proto-island-three-admin-legacy-post-routes)))
 (def +conv-island-three-openai-post-count+           1)
-(def +conv-island-three-prefix-post-count+           20)
-(def +conv-island-three-total-post-count+            21)
-(def +conv-island-three-prefix-get-count+            5)
-(def +conv-island-three-probe-get-count+             5)
-(def +conv-island-three-total-get-count+             10)
-(def +conv-island-three-total-live-routes+           31)
+(def +conv-island-three-prefix-post-count+           (length (proto-island-three-prefix-post-routes)))
+(def +conv-island-three-standard-post-count+         (length (proto-island-three-standard-post-routes)))
+(def +conv-island-three-total-post-count+            (proto-island-three-total-post-count))
+(def +conv-island-three-prefix-get-count+            (length (proto-island-three-prefix-get-routes)))
+(def +conv-island-three-probe-get-count+             (length (proto-island-three-probe-get-routes)))
+(def +conv-island-three-standard-get-count+          (length (proto-island-three-standard-get-routes)))
+(def +conv-island-three-total-get-count+             (proto-island-three-total-get-count))
+(def +conv-island-three-standard-delete-count+       (length (proto-island-three-standard-delete-routes)))
+(def +conv-island-three-total-delete-count+          (proto-island-three-total-delete-count))
+(def +conv-island-three-optional-u32-post-count+     (length (proto-island-three-optional-u32-post-routes)))
+(def +conv-island-three-total-live-routes+           (proto-island-three-total-live-count))
 
-(def +conv-server-hard-loc-ceiling+                  800)
-(def +conv-sole-exe-slot-count+                      1)
+(def +conv-server-hard-loc-ceiling+                  (proto-governance-ref 'server-max-module-loc))
+(def +conv-sole-exe-slot-count+                      (proto-governance-ref 'sole-exe-slot-count))
 
-;; Canonical `kontinuum mesh` flags spanning `REQ-IDWR-86..92`.
+;; Canonical `kontinuum mesh` flags derived from `manifests/cli-mesh-flags.json`.
 (def +conv-mesh-required-cli-flags+
-  '("--port"
-    "--self-check"
-    "--max-seconds"
-    "--auto-rehydrate"
-    "--checkpoint-on-exit"
-    "--checkpoint-interval-sec"
-    "--auto-compact-retracted-threshold"
-    "--max-clusters-per-tenant"
-    "--tenant-policy-file"
-    "--audit-log-path"
-    "--audit-max-bytes"))
+  (proto-cli-mesh-canonical-flags))
 
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
@@ -125,38 +126,30 @@
          (else (lp (fx+ i 1)))))))))
 
 (def (island-three-probe-get-routes)
-  '("/healthz"
-    "/readyz"
-    "/metrics"
-    "/health"
-    "/v1/models"))
+  (proto-island-three-probe-get-routes))
 
 ;; `REQ-IDWR-88` PackStore POST route requiring strict F12 `u32` `tenant_domain`
 ;; sealing (`Audit F20`: blocks implicit default `1001` fallback).
 (def (island-three-packstore-tenant-post-routes)
-  '("/v1/8d/packstore/retract-lazy"))
+  (proto-island-three-packstore-tenant-post-routes))
 
 (def (island-three-operator-post-routes)
-  '("/v1/8d/packstore/auto-compact"))
+  (proto-island-three-operator-post-routes))
 
 (def (island-three-admin-post-routes)
-  '("/v1/8d/admin/reload-policy"))
+  (proto-island-three-admin-legacy-post-routes))
 
 (def (island-three-admin-get-routes)
-  '("/v1/8d/admin/audit-tail"
-    "/v1/8d/admin/audit-verify"))
+  (proto-island-three-admin-legacy-get-routes))
 
 (def (island-two-durable-checkpoint-routes)
-  '("/v1/emmu/sessions/durable-stream/start"
-    "/v1/emmu/sessions/durable-stream/resume"
-    "/v1/emmu/sessions/durable-stream/rehydrate"
-    "/v1/emmu/sessions/durable-stream/telemetry"))
+  (proto-island-two-routes-by-adr "ADR-0132"))
 
 (def (island-two-graceful-drain-routes)
-  '("/v1/emmu/sessions/durable-stream/drain/begin"
-    "/v1/emmu/sessions/durable-stream/drain/handoff"
-    "/v1/emmu/sessions/durable-stream/drain/admit"
-    "/v1/emmu/sessions/durable-stream/drain/telemetry"))
+  (proto-island-two-routes-by-adr "ADR-0133"))
+
+(def (island-two-observability-quota-routes)
+  (proto-island-two-routes-by-adr "ADR-0134"))
 
 ;; Query-aware F12 `u32` tenant seal selector for Island-3 POST paths.
 ;; Closes `Audit F20` including `?query` suffix smuggling attempts.
@@ -164,10 +157,17 @@
   (and (string? method)
        (string? path)
        (string=? method "POST")
-       (or (%str-prefix? "/v1/8d/emmu/" path)
-           (%str-prefix? "/v1/mesh/emmu/" path)
-           (string=? path "/v1/8d/packstore/retract-lazy")
-           (%str-prefix? "/v1/8d/packstore/retract-lazy?" path))))
+       (or (eq? (proto-island-three-route-lookup method path) 'required-u32)
+           (%str-prefix? "/v1/8d/emmu/" path)
+           (%str-prefix? "/v1/mesh/emmu/" path))))
+
+;; Query-aware `optional-u32` tenant seal selector (`Audit F22`, `ADR-0137`):
+;; `POST /v1/responses` and `POST /v1/routing/cache-affinity`.
+(def (island-three-post-optional-tenant-seal? method path)
+  (and (string? method)
+       (string? path)
+       (string=? method "POST")
+       (eq? (proto-island-three-route-lookup method path) 'optional-u32)))
 
 ;; Exact GET-only probe/metrics/model gate (neutralizes substring matching F21).
 (def (island-three-probe-get-allowed? method path)
@@ -178,17 +178,7 @@
 
 ;; Canonical single-call role classifier for Island-3 method+path pairs.
 (def (island-three-route-class method path)
-  (cond
-   ((or (not (string? method)) (not (string? path))) 'rejected)
-   ((island-three-probe-get-allowed? method path) 'probe-get)
-   ((and (string=? method "POST") (string=? path "/v1/chat/completions")) 'openai-post)
-   ((and (string=? method "POST") (member path (strict-idwr-emmu-exact-routes))) 'tenant-emmu-post)
-   ((and (string=? method "POST") (member path (island-three-packstore-tenant-post-routes))) 'tenant-packstore-post)
-   ((and (string=? method "POST") (member path (island-three-operator-post-routes))) 'operator-post)
-   ((and (string=? method "POST") (member path (island-three-admin-post-routes))) 'admin-bearer-post)
-   ((and (string=? method "GET")  (member path (island-three-admin-get-routes))) 'admin-bearer-get)
-   ((and (string=? method "GET")  (member path (strict-island-three-get-routes))) 'telemetry-get)
-   (else 'rejected)))
+  (proto-island-three-route-role method path))
 
 (def (%count-island manifest island-name)
   (let lp ((xs manifest) (acc 0))
@@ -215,10 +205,18 @@
          (i3em (length (strict-idwr-emmu-exact-routes)))
          (i3p  (length (strict-island-three-post-routes)))
          (i3g  (length (strict-island-three-get-routes)))
+         (i3sp (length (proto-island-three-standard-post-routes)))
+         (i3sg (length (proto-island-three-standard-get-routes)))
+         (i3sd (length (proto-island-three-standard-delete-routes)))
+         (i3op (length (proto-island-three-optional-u32-post-routes)))
          (ok?  (and (hash-get v "disjoint")
                     (= (hash-get v "collision_count") 0)
+                    (= (hash-get v "duplicate_count") 0)
                     (hash-get v "async_before_micro")
                     (hash-get v "healthz_before_health")
+                    (hash-get v "responses_item_before_root")
+                    (hash-get v "protocols_item_before_root")
+                    (hash-get v "all_order_constraints_ok")
                     (= c1 +conv-island-one-manifest-count+)
                     (= c2 +conv-island-two-manifest-count+)
                     (= c3 +conv-island-three-manifest-count+)
@@ -237,14 +235,24 @@
                     (= i3p +island-three-exact-post-count+)
                     (= i3g +conv-island-three-prefix-get-count+)
                     (= i3g +island-three-exact-get-count+)
-                    (= (+ i3p +conv-island-three-openai-post-count+)
+                    (= (+ i3p +conv-island-three-openai-post-count+ i3sp)
                        +conv-island-three-total-post-count+)
-                    (= (+ i3g +conv-island-three-probe-get-count+)
-                       +conv-island-three-total-get-count+))))
+                    (= (+ i3g +conv-island-three-probe-get-count+ i3sg)
+                       +conv-island-three-total-get-count+)
+                    (= i3sd +conv-island-three-total-delete-count+)
+                    (= i3op +conv-island-three-optional-u32-post-count+)
+                    (= (+ +conv-island-three-total-post-count+
+                          +conv-island-three-total-get-count+
+                          +conv-island-three-total-delete-count+)
+                       +conv-island-three-total-live-routes+))))
     (hash ("ok" ok?)
           ("disjoint" (hash-get v "disjoint"))
+          ("duplicate_count" (hash-get v "duplicate_count"))
           ("async_before_micro" (hash-get v "async_before_micro"))
           ("healthz_before_health" (hash-get v "healthz_before_health"))
+          ("responses_item_before_root" (hash-get v "responses_item_before_root"))
+          ("protocols_item_before_root" (hash-get v "protocols_item_before_root"))
+          ("all_order_constraints_ok" (hash-get v "all_order_constraints_ok"))
           ("island_one" c1)
           ("island_two" c2)
           ("island_three" c3)
@@ -256,9 +264,11 @@
           ("island_three_emmu_post" i3em)
           ("island_three_prefix_post" i3p)
           ("island_three_prefix_get" i3g)
-          ("island_three_live_total"
-           (+ i3p +conv-island-three-openai-post-count+
-              i3g +conv-island-three-probe-get-count+)))))
+          ("island_three_standard_post" i3sp)
+          ("island_three_standard_get" i3sg)
+          ("island_three_standard_delete" i3sd)
+          ("island_three_optional_u32_post" i3op)
+          ("island_three_live_total" +conv-island-three-total-live-routes+))))
 
 (def (mesh-usage-flags-complete? usage-str)
   (and (string? usage-str)

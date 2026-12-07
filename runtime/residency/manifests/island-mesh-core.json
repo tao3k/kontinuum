@@ -1,0 +1,48 @@
+{
+  "island-id": "island-mesh-core",
+  "island-name": "idwr",
+  "plane": "plane-three-idwr-mesh",
+  "description": "Island 3 Core: Dual-Model 42.66 GiB Mesh, OpenAI Chat & Probes (REQ-IDWR-72..92)",
+  "default-tenant-seal": "none",
+  "strict-allowlist": true,
+  "order-constraints": [
+    { "before": "/healthz", "after": "/health" }
+  ],
+  "routes": [
+    { "path": "/healthz",             "match": "exact",  "methods": ["GET"],  "tenant-seal": "none", "role": "probe-get",   "adr": "REQ-IDWR-88" },
+    { "path": "/readyz",              "match": "exact",  "methods": ["GET"],  "tenant-seal": "none", "role": "probe-get",   "adr": "REQ-IDWR-88" },
+    { "path": "/metrics",             "match": "exact",  "methods": ["GET"],  "tenant-seal": "none", "role": "probe-get",   "adr": "REQ-IDWR-89" },
+    { "path": "/health",              "match": "exact",  "methods": ["GET"],  "tenant-seal": "none", "role": "probe-get",   "adr": "REQ-IDWR-72" },
+    { "path": "/v1/models",           "match": "exact",  "methods": ["GET"],  "tenant-seal": "none", "role": "probe-get",   "adr": "REQ-IDWR-72" },
+    { "path": "/v1/8d/",              "match": "prefix", "methods": ["GET", "POST"], "tenant-seal": "none", "role": "prefix-root", "deprecated": true, "successor": "/v1/responses", "adr": "REQ-IDWR-72..92" },
+    { "path": "/v1/mesh/",            "match": "prefix", "methods": ["GET", "POST"], "tenant-seal": "none", "role": "prefix-root", "adr": "REQ-IDWR-79..87" },
+    { "path": "/v1/chat/completions", "match": "exact",  "methods": ["POST"], "tenant-seal": "none", "role": "openai-post", "adr": "REQ-IDWR-72" }
+  ],
+  "sub-routes": [
+    { "path": "/v1/8d/emmu/fork",                     "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-73" },
+    { "path": "/v1/8d/emmu/park",                     "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-73" },
+    { "path": "/v1/8d/emmu/recall",                   "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-73" },
+    { "path": "/v1/8d/emmu/compact",                  "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/flush_cache",         "adr": "REQ-IDWR-73" },
+    { "path": "/v1/8d/emmu/feedback",                 "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-74" },
+    { "path": "/v1/8d/emmu/super32-prune",            "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-75" },
+    { "path": "/v1/8d/emmu/escape",                   "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-76" },
+    { "path": "/v1/8d/emmu/firewall-drill",           "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-76" },
+    { "path": "/v1/8d/emmu/bitplane-upgrade",         "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-76" },
+    { "path": "/v1/8d/emmu/wormhole-route",           "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-77" },
+    { "path": "/v1/8d/emmu/predictive-prefetch",      "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-78" },
+    { "path": "/v1/8d/emmu/universal-transfer",       "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-79" },
+    { "path": "/v1/mesh/emmu/cross-model-transfer",   "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "adr": "REQ-IDWR-80" },
+    { "path": "/v1/mesh/emmu/cluster-transfer",       "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "adr": "REQ-IDWR-81" },
+    { "path": "/v1/mesh/emmu/paged-bank/checkpoint",  "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "adr": "REQ-IDWR-85" },
+    { "path": "/v1/mesh/emmu/paged-bank/rehydrate",   "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "adr": "REQ-IDWR-85" },
+    { "path": "/v1/mesh/emmu/paged-bank/compact",     "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-emmu-post",      "adr": "REQ-IDWR-82" },
+    { "path": "/v1/8d/packstore/retract-lazy",        "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "role": "tenant-packstore-post", "deprecated": true, "successor": "/v1/responses",        "adr": "REQ-IDWR-88" },
+    { "path": "/v1/8d/packstore/auto-compact",        "match": "exact", "methods": ["POST"], "tenant-seal": "none",         "role": "operator-post",         "deprecated": true, "successor": "/flush_cache",         "adr": "REQ-IDWR-88" },
+    { "path": "/v1/8d/admin/reload-policy",           "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "role": "admin-bearer-post",     "deprecated": true, "successor": "/admin/reload-policy", "adr": "REQ-IDWR-90" },
+    { "path": "/v1/8d/telemetry",                     "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "role": "telemetry-get",         "deprecated": true, "successor": "/get_server_info",     "adr": "REQ-IDWR-72" },
+    { "path": "/v1/8d/diagnostics",                   "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "role": "telemetry-get",         "deprecated": true, "successor": "/get_server_info",     "adr": "REQ-IDWR-89" },
+    { "path": "/v1/8d/admin/audit-tail",              "match": "exact", "methods": ["GET"],  "tenant-seal": "admin-bearer", "role": "admin-bearer-get",      "deprecated": true, "successor": "/admin/audit/tail",    "adr": "REQ-IDWR-91" },
+    { "path": "/v1/8d/admin/audit-verify",            "match": "exact", "methods": ["GET"],  "tenant-seal": "admin-bearer", "role": "admin-bearer-get",      "deprecated": true, "successor": "/admin/audit/verify",  "adr": "REQ-IDWR-92" },
+    { "path": "/v1/mesh/emmu/paged-bank",             "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "role": "telemetry-get",         "adr": "REQ-IDWR-82" }
+  ]
+}

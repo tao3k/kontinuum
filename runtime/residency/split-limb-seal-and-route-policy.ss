@@ -12,7 +12,8 @@
 ;;;   - `dev/proofs/quint/split-limb-fnv-sealing/split_limb_fnv_sealing.qnt`
 ;;;   - `dev/sysml/compiler/structural-context/split-limb-fnv-sealing.sysml`
 
-(import :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy)
+(import :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +fnv-offset-basis-hi+
         +fnv-offset-basis-lo+
@@ -74,25 +75,23 @@
 ;; Canonical quiet NaN bit pattern for IEEE-754 single-precision floats.
 (def +canonical-float-nan-bits+ #x7FC00000)
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
-;; x `REQ-IDWR-72..92`): 7 microkernel + 23 EMMU + 8 IDWR = 38.
-(def +seal-island-one-count+              7)
-(def +seal-island-two-count+              23)
-(def +seal-island-three-count+            8)
-(def +seal-total-manifest-count+          38)
+;; Exact 3-island route manifest cardinalities derived from L1 `json-proto`
+;; POO prototypes (`runtime/residency/manifests/*.json`, `ADR-0137`).
+(def +seal-island-one-count+              +frame-island-one-count+)
+(def +seal-island-two-count+              +frame-island-two-count+)
+(def +seal-island-three-count+            +frame-island-three-count+)
+(def +seal-total-manifest-count+          +frame-total-manifest-count+)
 
-;; Exact Island-2 HTTP method+path surface (Audit F18 extended: 2 host-level
-;; operator reaper POST routes vs 16 strict u32 tenant-guarded POST routes,
-;; 5 of which emit F16-sanitized `text/event-stream` SSE bodies).
-(def +seal-island-two-tenant-post-count+  16)
-(def +seal-island-two-reaper-post-count+  2)
-(def +seal-island-two-exact-post-count+   18)
-(def +seal-island-two-exact-get-count+    6)
-(def +seal-island-two-sse-stream-count+   5)
+;; Exact Island-2 HTTP method+path surface derived from `IslandEmmuProfile.`.
+(def +seal-island-two-tenant-post-count+  +frame-island-two-tenant-post-count+)
+(def +seal-island-two-reaper-post-count+  +frame-island-two-reaper-post-count+)
+(def +seal-island-two-exact-post-count+   +frame-island-two-exact-post-count+)
+(def +seal-island-two-exact-get-count+    +frame-island-two-exact-get-count+)
+(def +seal-island-two-sse-stream-count+   (length (proto-island-two-sse-stream-routes)))
 
-;; Modular split line-count budgets for `server/delta-strata/`.
-(def +async-wave-core-loc-ceiling+        600)
-(def +server-module-hard-loc-ceiling+     800)
+;; Modular split line-count budgets derived from `GovernanceDefaultsProfile.`.
+(def +async-wave-core-loc-ceiling+        (proto-governance-ref 'async-wave-core-loc-ceiling))
+(def +server-module-hard-loc-ceiling+     (proto-governance-ref 'server-max-module-loc))
 
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
@@ -153,13 +152,9 @@
     +canonical-float-nan-bits+
     (bitwise-and raw-bits +fnv-limb-mask+)))
 
-;; Exact Island-2 POST routes emitting F16-sanitized `text/event-stream` SSE payloads (5).
+;; Exact Island-2 POST routes emitting F16-sanitized `text/event-stream` SSE payloads.
 (def (island-two-sse-stream-routes)
-  '("/v1/emmu/unified-wave/stream"
-    "/v1/emmu/sessions/resumable-wave/stream"
-    "/v1/emmu/sessions/resumable-wave/resume/stream"
-    "/v1/emmu/sessions/durable-stream/start"
-    "/v1/emmu/sessions/durable-stream/resume"))
+  (proto-island-two-sse-stream-routes))
 
 (def (island-two-route-sse-sanitized? method path)
   (and (string? method)

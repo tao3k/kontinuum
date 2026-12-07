@@ -10,7 +10,8 @@
 ;;; arithmetic matching `ExplicitFrameAsyncWaveSafety.lean`,
 ;;; `explicit_frame_async_wave.qnt`, and `explicit-frame-async-wave.sysml`.
 
-(import :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy)
+(import :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +valid-async-suspend-modes+
         +frame-pin-detach-threshold-ms+
@@ -46,19 +47,18 @@
 ;; Mirrors `+trap-pin-detach-threshold-ms+` (`wait_ms > 10 ms` detaches to `'watch-only`).
 (def +frame-pin-detach-threshold-ms+       10)
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
-;; x `REQ-IDWR-72..92`): 7 microkernel + 23 EMMU (+4 ADR-0132, +4 ADR-0133) + 8 IDWR = 38.
-(def +frame-island-one-count+              7)
-(def +frame-island-two-count+              23)
-(def +frame-island-three-count+            8)
-(def +frame-total-manifest-count+          38)
+;; Exact 3-island route manifest cardinalities derived from L1 `json-proto`
+;; POO prototypes (`runtime/residency/manifests/*.json`, `ADR-0137`).
+(def +frame-island-one-count+              +island-one-manifest-count+)
+(def +frame-island-two-count+              +island-two-manifest-count+)
+(def +frame-island-three-count+            +island-three-manifest-count+)
+(def +frame-total-manifest-count+          +total-manifest-count+)
 
-;; Island-2 exact HTTP method+path surface (Audit F18 explicitly distinguishes
-;; the 16 strict u32 tenant-guarded POST routes from the 2 operator reaper POSTs).
-(def +frame-island-two-tenant-post-count+  16)
-(def +frame-island-two-reaper-post-count+  2)
-(def +frame-island-two-exact-post-count+   18)
-(def +frame-island-two-exact-get-count+    6)
+;; Island-2 exact HTTP method+path surface derived from `IslandEmmuProfile.`.
+(def +frame-island-two-tenant-post-count+  (length (proto-island-two-tenant-post-routes)))
+(def +frame-island-two-reaper-post-count+  (length (proto-island-two-reaper-post-routes)))
+(def +frame-island-two-exact-post-count+   (length (proto-island-two-post-routes)))
+(def +frame-island-two-exact-get-count+    (length (proto-island-two-get-routes)))
 
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
@@ -142,54 +142,24 @@
        (wavefront-winner-equiv? (hash-get rec-a "wavefront")
                                 (hash-get rec-b "wavefront"))))
 
-;; Exact Island-2 POST routes protected by strict F12 u32 `tenant_domain` seal (16).
+;; Exact Island-2 route lists derived from `IslandEmmuProfile.` (`ADR-0137`).
 (def (strict-island-two-tenant-guarded-post-routes)
-  '("/v1/emmu/unified-wave"
-    "/v1/emmu/unified-wave/stream"
-    "/v1/emmu/sessions/wave"
-    "/v1/emmu/sessions/governed-wave"
-    "/v1/emmu/sessions/firewall"
-    "/v1/emmu/sessions/escape-residency-wave"
-    "/v1/emmu/sessions/resumable-wave/resume/stream"
-    "/v1/emmu/sessions/resumable-wave/resume"
-    "/v1/emmu/sessions/resumable-wave/stream"
-    "/v1/emmu/sessions/resumable-wave"
-    "/v1/emmu/sessions/durable-stream/start"
-    "/v1/emmu/sessions/durable-stream/resume"
-    "/v1/emmu/sessions/durable-stream/rehydrate"
-    "/v1/emmu/sessions/durable-stream/drain/begin"
-    "/v1/emmu/sessions/durable-stream/drain/handoff"
-    "/v1/emmu/sessions/durable-stream/drain/admit"))
+  (proto-island-two-tenant-post-routes))
 
-;; Host-level operator reaper POST routes (2; Audit F18 notes no per-tenant seal).
+;; Host-level operator reaper POST routes (Audit F18: no per-tenant seal).
 (def (strict-island-two-operator-post-routes)
-  '("/v1/emmu/sessions/silicon-bank/reap"
-    "/v1/emmu/sessions/streaming-fabric/reap"))
+  (proto-island-two-reaper-post-routes))
 
 (def (strict-island-two-post-routes)
-  (append (strict-island-two-tenant-guarded-post-routes)
-          (strict-island-two-operator-post-routes)))
+  (proto-island-two-post-routes))
 
-;; Exact Island-2 GET routes (6; `/v1/emmu/sessions/telemetry` also accepts `?query`).
+;; Exact Island-2 GET routes (`/v1/emmu/sessions/telemetry` also accepts `?query`).
 (def (strict-island-two-get-routes)
-  '("/v1/emmu/host/uma-headroom"
-    "/v1/emmu/sessions/telemetry"
-    "/v1/emmu/sessions/silicon-bank/telemetry"
-    "/v1/emmu/sessions/streaming-fabric/telemetry"
-    "/v1/emmu/sessions/durable-stream/telemetry"
-    "/v1/emmu/sessions/durable-stream/drain/telemetry"))
+  (proto-island-two-get-routes))
 
-;; Method-aware exact Island-2 route allowlist (rejects suffix/prefix smuggling).
+;; Method-aware exact Island-2 route allowlist (O(1) hash lookup, rejects suffix smuggling).
 (def (strict-island-two-route-allowed? method path)
-  (and (string? method)
-       (string? path)
-       (cond
-        ((string=? method "POST")
-         (and (member path (strict-island-two-post-routes)) #t))
-        ((string=? method "GET")
-         (or (and (member path (strict-island-two-get-routes)) #t)
-             (%str-has-prefix? "/v1/emmu/sessions/telemetry?" path)))
-        (else #f))))
+  (and (proto-island-two-route-lookup method path) #t))
 
 (def (summarize-explicit-frame-reduction spec-admitted? (width : :integer) suspend-mode wf-mode)
   (let* ((leg-start (count-legacy-async-start-captures spec-admitted?))

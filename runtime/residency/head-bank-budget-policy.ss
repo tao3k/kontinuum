@@ -9,7 +9,8 @@
 ;;; arithmetic matching `HeadBankBudgetGovernanceSafety.lean` and
 ;;; `head_bank_budget_governance.qnt`.
 
-(import :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy)
+(import :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +budget-bps-denom+
         +budget-default-headroom-bps+
@@ -214,59 +215,30 @@
          (and (<= tot peak-bytes)
               (or shrank? (<= tot effective-budget-bytes))))))
 
-;; Additional Island-3 prefix-hosted POST routes (`REQ-IDWR-88` & `REQ-IDWR-90`).
-;; NOTE: `/v1/8d/packstore/retract-lazy` requires strict F12 `u32` `tenant_domain`
-;; sealing inside `microkernel-serving.ss` (closes Audit F20).
+;; Additional Island-3 prefix-hosted POST routes derived from
+;; `manifests/island-mesh-core.json` (`REQ-IDWR-88..90`, `ADR-0137`).
 (def +island-three-packstore-admin-post-routes+
-  '("/v1/8d/packstore/retract-lazy"
-    "/v1/8d/packstore/auto-compact"
-    "/v1/8d/admin/reload-policy"))
+  (proto-island-three-packstore-admin-post-routes))
 
-;; Exact 20-route Island-3 prefix-hosted POST allowlist covering `REQ-IDWR-73..92`
-;; (12 `/v1/8d/emmu/*` + 5 `/v1/mesh/emmu/*` + 2 `/v1/8d/packstore/*` + 1 `/v1/8d/admin/*`).
+;; Exact 20-route Island-3 prefix-hosted POST allowlist covering `REQ-IDWR-73..92`.
 (def (strict-island-three-post-routes)
-  (append (strict-idwr-emmu-exact-routes)
-          +island-three-packstore-admin-post-routes+))
+  (proto-island-three-prefix-post-routes))
 
 ;; Exact 5-route Island-3 prefix-hosted GET allowlist covering `REQ-IDWR-72..92`.
 (def +island-three-exact-get-routes+
-  '("/v1/8d/telemetry"
-    "/v1/8d/diagnostics"
-    "/v1/8d/admin/audit-tail"
-    "/v1/8d/admin/audit-verify"
-    "/v1/mesh/emmu/paged-bank"))
+  (proto-island-three-prefix-get-routes))
 
 (def (strict-island-three-get-routes)
   +island-three-exact-get-routes+)
 
-(def (%has-pfx? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx)))
-    (and (fx>= (string-length s) pn)
-         (string=? (substring s 0 pn) pfx))))
-
-;; Method-aware exact Island-3 allowlist neutralizing substring `http-str-find-sub`
-;; across `/v1/8d/*`, `/v1/mesh/*`, probes, metrics & OpenAI endpoints
-;; (`F13` / `F13-ext..ext4`, `REQ-IDWR-72..92`, `ADR-0135`).
+;; Method-aware exact & single-segment `prefix-item` Island-3 allowlist backed
+;; by compiled L1 `json-proto` prototypes (`manifests/island-mesh-{core,standard}.json`,
+;; neutralizing substring `http-str-find-sub` across `/v1/8d/*`, `/v1/mesh/*`,
+;; `/admin/*`, probes, OpenAI `/v1/responses{,/{id}}`, vLLM/SGLang control plane,
+;; and K8s GIE/EPP `/v1/protocols{,/{id}}` — `REQ-IDWR-72..94`, `ADR-0137`).
 ;; Returns `#t` for non-Island-3 paths so Island 1 & Island 2 dispatch unaffected.
 (def (strict-island-three-route-allowed? (method : :string) (path : :string))
-  (cond
-   ((or (%has-pfx? "/v1/8d/" path) (%has-pfx? "/v1/mesh/" path))
-    (cond
-     ((member path +island-three-exact-get-routes+)
-      (string=? method "GET"))
-     ((or (member path (strict-idwr-emmu-exact-routes))
-          (member path +island-three-packstore-admin-post-routes+))
-      (string=? method "POST"))
-     (else #f)))
-   ((or (string=? path "/healthz")
-        (string=? path "/readyz")
-        (string=? path "/metrics")
-        (string=? path "/health")
-        (string=? path "/v1/models"))
-    (string=? method "GET"))
-   ((string=? path "/v1/chat/completions")
-    (string=? method "POST"))
-   (else #t)))
+  (proto-island-three-route-allowed? method path))
 
 ;; Summarize fixnum capability flags across `ADR-0113..0116` + live Mach UMA probe.
 (def (summarize-emmu-cap-matrix e2e-caps graded-caps ctx-caps uma-ok? uma-avail-mb)

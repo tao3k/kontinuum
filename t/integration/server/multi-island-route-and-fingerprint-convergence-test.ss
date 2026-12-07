@@ -166,24 +166,24 @@
 (def multi-island-route-and-fingerprint-convergence-test
   (test-suite "ADR-0135 Multi-Island Route Convergence, Audit F20 & Zero-Bignum Fingerprint"
 
-    (test-case "REQ-CONV-1: 38-entry manifest parity & intra-island strict ordering"
+    (test-case "REQ-CONV-1: Converged manifest parity & intra-island strict ordering"
       (let ((rep (verify-converged-manifest-invariants)))
         (check (hash-get rep "ok") => #t)
         (check (hash-get rep "disjoint") => #t)
         (check (hash-get rep "async_before_micro") => #t)
         (check (hash-get rep "healthz_before_health") => #t)
-        (check (hash-get rep "island_one") => 7)
-        (check (hash-get rep "island_two") => 23)
-        (check (hash-get rep "island_three") => 8)
-        (check (hash-get rep "total_manifest") => 38)
-        (check (hash-get rep "island_two_tenant_post") => 16)
-        (check (hash-get rep "island_two_reaper_post") => 2)
-        (check (hash-get rep "island_two_get") => 6)
-        (check (hash-get rep "island_two_sse") => 5)
-        (check (hash-get rep "island_three_emmu_post") => 17)
-        (check (hash-get rep "island_three_prefix_post") => 20)
-        (check (hash-get rep "island_three_prefix_get") => 5)
-        (check (hash-get rep "island_three_live_total") => 31))
+        (check (hash-get rep "island_one") => +conv-island-one-manifest-count+)
+        (check (hash-get rep "island_two") => +conv-island-two-manifest-count+)
+        (check (hash-get rep "island_three") => +conv-island-three-manifest-count+)
+        (check (hash-get rep "total_manifest") => +conv-total-manifest-count+)
+        (check (hash-get rep "island_two_tenant_post") => +conv-island-two-tenant-post-count+)
+        (check (hash-get rep "island_two_reaper_post") => +conv-island-two-reaper-post-count+)
+        (check (hash-get rep "island_two_get") => +conv-island-two-exact-get-count+)
+        (check (hash-get rep "island_two_sse") => +conv-island-two-sse-stream-count+)
+        (check (hash-get rep "island_three_emmu_post") => +conv-island-three-emmu-post-count+)
+        (check (hash-get rep "island_three_prefix_post") => +conv-island-three-prefix-post-count+)
+        (check (hash-get rep "island_three_prefix_get") => +conv-island-three-prefix-get-count+)
+        (check (hash-get rep "island_three_live_total") => +conv-island-three-total-live-routes+))
       ;; Island-2 ADR-0132 & ADR-0133 allowlist + SSE classification
       (check (length (island-two-durable-checkpoint-routes)) => 4)
       (check (length (island-two-graceful-drain-routes)) => 4)
@@ -257,7 +257,7 @@
               (check (hash-get v "disjoint") => #t)
               (check (hash-get v "async_before_micro") => #t)
               (check (hash-get v "healthz_before_health") => #t)
-              (check (hash-get v "entry_count") => 38)))
+              (check (hash-get v "entry_count") => +conv-total-manifest-count+)))
 
           ;; 2. Island-2 ADR-0132 & ADR-0133 GET telemetry + POST F12 seal + wrong method 404
           (for-each

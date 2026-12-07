@@ -28,6 +28,7 @@
 
 (import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -272,27 +273,19 @@
         ((idwr)        (set! gw.idwr-hits (fx+ gw.idwr-hits 1)))
         ((auth-403)    (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))))
 
-(def (%is-idwr-exact-get-probe? (path : :string))
-  (or (string=? path "/healthz")
-      (string=? path "/readyz")
-      (string=? path "/metrics")
-      (string=? path "/health")
-      (string=? path "/v1/models")))
-
-(def (%is-idwr-exact-or-prefix? (method : :string) (path : :string))
-  (or (and (string=? method "GET") (%is-idwr-exact-get-probe? path))
-      (and (string=? method "POST") (string=? path "/v1/chat/completions"))
-      (%srv-prefix? "/v1/8d/" path)
-      (%srv-prefix? "/v1/mesh/" path)))
-
-;; Strict F12 `u32` `tenant_domain` guard selector for Island-3 POST routes
-;; (`ADR-0135`, `REQ-CONV-3`: includes `packstore/retract-lazy` + `?query`
-;; variants to close Audit F20 against implicit `1001` fallback).
-(def (%idwr-post-requires-tenant-seal? (path : :string))
-  (or (%srv-prefix? "/v1/8d/emmu/" path)
-      (%srv-prefix? "/v1/mesh/emmu/" path)
-      (string=? path "/v1/8d/packstore/retract-lazy")
-      (%srv-prefix? "/v1/8d/packstore/retract-lazy?" path)))
+;; Invoke `disp` and sanitize `text/event-stream` payloads when `san-sse?` is `#t`.
+(def (%invoke-and-maybe-sanitize-sse (gw : unified-serving-gateway) disp method path body san-sse?)
+  (let ((vals (call-with-values (lambda () (disp method path body)) list)))
+    (if (and san-sse?
+             (fx= (length vals) 3)
+             (string=? (cadr vals) "text/event-stream")
+             (string? (caddr vals)))
+      (let-values (((_clean? san cnt) (sanitize-sse-payload (caddr vals))))
+        (when (fx> cnt 0)
+          (%with-gw-lock gw
+            (lambda () (set! gw.sse-sanitized-tokens (fx+ gw.sse-sanitized-tokens cnt)))))
+        (values (car vals) "text/event-stream" san))
+      (apply values vals))))
 
 ;; Canonical 3-value IoC HTTP/SSE gateway unifying all serving islands:
 ;;   - Returns `#f` for unmatched paths (incl. path-suffix smuggling attempts!).
@@ -317,6 +310,10 @@
       (hash ("manifest" (serving-route-manifest))
             ("verification" (verify-route-islands-disjoint))
             ("caps" (probe-serving-plane-caps)))))
+
+   ((and (string=? method "GET") (string=? path "/v1/serving/protos"))
+    (%bump! gw 'serving)
+    (%srv-json #t 200 (serving-manifest-protos-json)))
 
    ((and (string=? method "POST") (string=? path "/v1/serving/head-plan"))
     (%bump! gw 'serving)
@@ -388,106 +385,80 @@
         #f
         (begin (%bump! gw 'micro-core) (apply values vals)))))
 
-   ;; --- Island 2: `ADR-0114..0119` & `ADR-0132..0133` EMMU routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
-   ((and (string=? method "GET")
-         (or (string=? path "/v1/emmu/host/uma-headroom")
-             (string=? path "/v1/emmu/sessions/silicon-bank/telemetry")
-             (string=? path "/v1/emmu/sessions/streaming-fabric/telemetry")
-             (string=? path "/v1/emmu/sessions/durable-stream/telemetry")
-             (string=? path "/v1/emmu/sessions/durable-stream/drain/telemetry")
-             (string=? path "/v1/emmu/healthz")
-             (string=? path "/v1/emmu/readyz")
-             (string=? path "/v1/emmu/metrics")
-             (string=? path "/v1/emmu/audit/verify")
-             (string=? path "/v1/emmu/policy/telemetry")))
-    (let ((disp (or gw.emmu-dispatcher
-                    (lambda (m p b)
-                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
-      (%bump! gw 'emmu)
-      (disp method path body)))
-
-   ((and (string=? method "POST")
-         (or (string=? path "/v1/emmu/sessions/silicon-bank/reap")
-             (string=? path "/v1/emmu/sessions/streaming-fabric/reap")))
-    (let ((disp (or gw.emmu-dispatcher
-                    (lambda (m p b)
-                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
-      (%bump! gw 'emmu)
-      (disp method path body)))
-
-   ((and (string=? method "GET")
-         (or (string=? path "/v1/emmu/sessions/telemetry")
-             (%srv-prefix? "/v1/emmu/sessions/telemetry?" path)))
-    (let ((disp (or gw.emmu-dispatcher
-                    (lambda (m p b)
-                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
-      (%bump! gw 'emmu)
-      (let ((vals (call-with-values (lambda () (disp method path body)) list)))
-        (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
-          (%bump! gw 'auth-403))
-        (apply values vals))))
-
-   ((and (string=? method "POST")
-         (or (string=? path "/v1/emmu/unified-wave")
-             (string=? path "/v1/emmu/unified-wave/stream")
-             (string=? path "/v1/emmu/sessions/wave")
-             (string=? path "/v1/emmu/sessions/governed-wave")
-             (string=? path "/v1/emmu/sessions/firewall")
-             (string=? path "/v1/emmu/sessions/escape-residency-wave")
-             (string=? path "/v1/emmu/sessions/resumable-wave")
-             (string=? path "/v1/emmu/sessions/resumable-wave/resume")
-             (string=? path "/v1/emmu/sessions/resumable-wave/stream")
-             (string=? path "/v1/emmu/sessions/resumable-wave/resume/stream")
-             (string=? path "/v1/emmu/sessions/durable-stream/start")
-             (string=? path "/v1/emmu/sessions/durable-stream/resume")
-             (string=? path "/v1/emmu/sessions/durable-stream/rehydrate")
-             (string=? path "/v1/emmu/sessions/durable-stream/drain/begin")
-             (string=? path "/v1/emmu/sessions/durable-stream/drain/handoff")
-             (string=? path "/v1/emmu/sessions/durable-stream/drain/admit")
-             (string=? path "/v1/emmu/sessions/quota/admit")
-             (string=? path "/v1/emmu/sessions/signal/trigger")
-             (string=? path "/v1/emmu/audit/append")
-             (string=? path "/v1/emmu/policy/reload")))
-    (let ((j (tl-parse-json body)))
-      (if (not (hash-table? j))
-        (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
-        (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
-          (if (not tok?)
-            (begin
-              (%bump! gw 'auth-403)
-              (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-u32-seal"))))
-            (let* ((disp (or gw.emmu-dispatcher
-                             (lambda (m p b)
-                               (dispatch-emmu-unified-wave-route m p b live-executor: live-exec))))
-                   (vals (call-with-values (lambda () (disp method path body)) list)))
+   ;; --- Island 2: Table-driven L1 `json-proto` EMMU dispatch (`ADR-0114..0119`, `ADR-0132..0134`, `ADR-0136`, `ADR-0137`) ---
+   ((proto-island-two-route-lookup method path)
+    => (lambda (i2-kind)
+         (let ((disp (or gw.emmu-dispatcher
+                         (lambda (m p b)
+                           (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+           (case i2-kind
+             ((get-exact reaper-post)
               (%bump! gw 'emmu)
-              (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
-                (%with-gw-lock gw
-                  (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
-              (if (and san-sse?
-                       (fx= (length vals) 3)
-                       (string=? (cadr vals) "text/event-stream")
-                       (string? (caddr vals)))
-                (let-values (((_clean? san cnt) (sanitize-sse-payload (caddr vals))))
-                  (when (fx> cnt 0)
-                    (%with-gw-lock gw
-                      (lambda () (set! gw.sse-sanitized-tokens (fx+ gw.sse-sanitized-tokens cnt)))))
-                  (values (car vals) "text/event-stream" san))
-                (apply values vals))))))))
+              (disp method path body))
+             ((get-query)
+              (%bump! gw 'emmu)
+              (let ((vals (call-with-values (lambda () (disp method path body)) list)))
+                (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+                  (%bump! gw 'auth-403))
+                (apply values vals)))
+             ((tenant-post)
+              (let ((j (tl-parse-json body)))
+                (if (not (hash-table? j))
+                  (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+                  (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+                    (if (not tok?)
+                      (begin
+                        (%bump! gw 'auth-403)
+                        (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-u32-seal"))))
+                      (let ((vals (call-with-values
+                                    (lambda () (%invoke-and-maybe-sanitize-sse gw disp method path body san-sse?))
+                                    list)))
+                        (%bump! gw 'emmu)
+                        (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+                          (%with-gw-lock gw
+                            (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+                        (apply values vals)))))))
+             (else #f)))))
 
-   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..92` OpenAI/Mesh/Probe gateway ---
-   ((and (procedure? gw.idwr-dispatcher) (%is-idwr-exact-or-prefix? method path))
-    (if (and (string=? method "POST")
-             (%idwr-post-requires-tenant-seal? path))
-      (let ((j (tl-parse-json body)))
-        (if (not (hash-table? j))
-          (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
-          (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
-            (if (not tok?)
-              (begin
-                (%bump! gw 'auth-403)
-                (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-no-default-1001"))))
-              (begin (%bump! gw 'idwr) (gw.idwr-dispatcher method path body))))))
-      (begin (%bump! gw 'idwr) (gw.idwr-dispatcher method path body))))
+   ;; --- Island 3: Table-driven L1 `json-proto` Mesh / OpenAI / vLLM / SGLang / GIE dispatch (`REQ-IDWR-72..94`, `ADR-0137`) ---
+   ((and (procedure? gw.idwr-dispatcher)
+         (proto-island-three-route-lookup method path))
+    => (lambda (seal-mode)
+         (cond
+          ((eq? seal-mode 'required-u32)
+           (let ((j (tl-parse-json body)))
+             (if (not (hash-table? j))
+               (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+               (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+                 (if (not tok?)
+                   (begin
+                     (%bump! gw 'auth-403)
+                     (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0126-f12-no-default-1001"))))
+                   (begin
+                     (%bump! gw 'idwr)
+                     (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?)))))))
+          ;; Audit F22 (`ADR-0137`): omitted `tenant_domain` passes cleanly for
+          ;; standard OpenAI `/v1/responses` & SGLang cache-affinity callers;
+          ;; an explicitly supplied `tenant_domain` MUST satisfy strict `u32`
+          ;; `[1, 2^32 - 1]`, blocking implicit `1001` fallback.
+          ((eq? seal-mode 'optional-u32)
+           (let ((j (tl-parse-json body)))
+             (if (not (hash-table? j))
+               (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
+               (if (hash-key? j "tenant_domain")
+                 (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+                   (if (not tok?)
+                     (begin
+                       (%bump! gw 'auth-403)
+                       (%srv-json #f tc (hash ("error" tmsg) ("guard" "adr-0137-f22-optional-u32-seal"))))
+                     (begin
+                       (%bump! gw 'idwr)
+                       (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?))))
+                 (begin
+                   (%bump! gw 'idwr)
+                   (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?))))))
+          (else
+           (%bump! gw 'idwr)
+           (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?)))))
 
    (else #f)))

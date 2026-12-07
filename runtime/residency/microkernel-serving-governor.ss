@@ -15,7 +15,8 @@
 ;;;
 ;;; Strictly Plane-2 pure: `RUNTIME_IMPORTS_SERVER=0`, zero legacy `F7*` imports.
 
-(import :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy)
+(import :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +serving-u32-tenant-min+
         +serving-u32-tenant-max+
@@ -300,94 +301,13 @@
 ;;; 4. 3-Island Route Disjointness Manifest & Extended Caps (`REQ-SERV-5`)
 ;;; =========================================================================
 
-;; Each entry is `(island prefix-or-exact kind adr-ref)`.
-;; Order inside `microkernel` explicitly places `/v1/microkernel/async/` BEFORE `/v1/microkernel/`.
+;; Canonical 3-island route manifest loaded from L1 `json-proto` POO prototypes
+;; (`runtime/residency/manifests/island-*.json`, `ADR-0137`, `REQ-JPROTO-2..3`).
 (def (serving-route-manifest)
-  (list
-    ;; Island 1: Epistemic Microkernel (`ADR-0120..0126`)
-    (hash ("island" "microkernel") ("prefix" "/v1/serving/")            ("match" "prefix") ("adr" "ADR-0126"))
-    (hash ("island" "microkernel") ("prefix" "/v1/microkernel/async/")  ("match" "prefix") ("adr" "ADR-0125"))
-    (hash ("island" "microkernel") ("prefix" "/v1/microkernel/")        ("match" "prefix") ("adr" "ADR-0124"))
-    (hash ("island" "microkernel") ("prefix" "/v1/cartridges/")         ("match" "prefix") ("adr" "ADR-0120"))
-    (hash ("island" "microkernel") ("prefix" "/v1/wavefront/")          ("match" "prefix") ("adr" "ADR-0121"))
-    (hash ("island" "microkernel") ("prefix" "/v1/traps/")              ("match" "prefix") ("adr" "ADR-0122"))
-    (hash ("island" "microkernel") ("prefix" "/v1/lookahead/")          ("match" "prefix") ("adr" "ADR-0123"))
-    ;; Island 2: Whole-Layer Adaptive EMMU Serving (`ADR-0114..0119`, `ADR-0132..0133`)
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/unified-wave")                             ("match" "exact+stream") ("adr" "ADR-0114"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/host/uma-headroom")                        ("match" "exact")        ("adr" "ADR-0116"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/telemetry")                       ("match" "exact+query")  ("adr" "ADR-0115"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/wave")                            ("match" "exact")        ("adr" "ADR-0115"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/governed-wave")                   ("match" "exact")        ("adr" "ADR-0116"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/firewall")                        ("match" "exact")        ("adr" "ADR-0117"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/escape-residency-wave")           ("match" "exact")        ("adr" "ADR-0117"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/resumable-wave/resume/stream")    ("match" "exact")        ("adr" "ADR-0119"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/resumable-wave/resume")           ("match" "exact")        ("adr" "ADR-0118"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/resumable-wave/stream")           ("match" "exact")        ("adr" "ADR-0119"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/resumable-wave")                  ("match" "exact")        ("adr" "ADR-0118"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/silicon-bank/reap")               ("match" "exact")        ("adr" "ADR-0118"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/silicon-bank/telemetry")          ("match" "exact")        ("adr" "ADR-0118"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/streaming-fabric/reap")           ("match" "exact")        ("adr" "ADR-0119"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/streaming-fabric/telemetry")      ("match" "exact")        ("adr" "ADR-0119"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/drain/begin")      ("match" "exact")        ("adr" "ADR-0133"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/drain/handoff")    ("match" "exact")        ("adr" "ADR-0133"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/drain/admit")      ("match" "exact")        ("adr" "ADR-0133"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/drain/telemetry")  ("match" "exact")        ("adr" "ADR-0133"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/start")            ("match" "exact")        ("adr" "ADR-0132"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/resume")           ("match" "exact")        ("adr" "ADR-0132"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/rehydrate")        ("match" "exact")        ("adr" "ADR-0132"))
-    (hash ("island" "emmu")        ("prefix" "/v1/emmu/sessions/durable-stream/telemetry")        ("match" "exact")        ("adr" "ADR-0132"))
-    ;; Island 3: Dual-Model 42.66 GiB Mesh / OpenAI Gateway (`REQ-IDWR-72..92`)
-    ;; Order explicitly places `/healthz` BEFORE `/health`.
-    (hash ("island" "idwr")        ("prefix" "/healthz")                                          ("match" "exact")        ("adr" "REQ-IDWR-88"))
-    (hash ("island" "idwr")        ("prefix" "/readyz")                                           ("match" "exact")        ("adr" "REQ-IDWR-88"))
-    (hash ("island" "idwr")        ("prefix" "/metrics")                                          ("match" "exact")        ("adr" "REQ-IDWR-89"))
-    (hash ("island" "idwr")        ("prefix" "/health")                                           ("match" "exact")        ("adr" "REQ-IDWR-72"))
-    (hash ("island" "idwr")        ("prefix" "/v1/models")                                        ("match" "exact")        ("adr" "REQ-IDWR-72"))
-    (hash ("island" "idwr")        ("prefix" "/v1/8d/")                                           ("match" "prefix")       ("adr" "REQ-IDWR-72..92"))
-    (hash ("island" "idwr")        ("prefix" "/v1/mesh/")                                         ("match" "prefix")       ("adr" "REQ-IDWR-79..87"))
-    (hash ("island" "idwr")        ("prefix" "/v1/chat/completions")                              ("match" "exact")        ("adr" "REQ-IDWR-72"))))
-
-(def (%prefixes-overlap? a b)
-  (or (%str-has-prefix? a b)
-      (%str-has-prefix? b a)))
+  (proto-serving-route-manifest))
 
 (def (verify-route-islands-disjoint (manifest (serving-route-manifest)))
-  (let ((collisions '())
-        (async-idx #f)
-        (micro-idx #f)
-        (healthz-idx #f)
-        (health-idx #f))
-    (let lp-i ((xs manifest) (i 0))
-      (when (pair? xs)
-        (let* ((e1  (car xs))
-               (p1  (hash-get e1 "prefix"))
-               (is1 (hash-get e1 "island")))
-          (when (string=? p1 "/v1/microkernel/async/") (set! async-idx i))
-          (when (string=? p1 "/v1/microkernel/")       (set! micro-idx i))
-          (when (string=? p1 "/healthz")               (set! healthz-idx i))
-          (when (string=? p1 "/health")                (set! health-idx i))
-          (let lp-j ((ys (cdr xs)))
-            (when (pair? ys)
-              (let* ((e2  (car ys))
-                     (p2  (hash-get e2 "prefix"))
-                     (is2 (hash-get e2 "island")))
-                (when (and (not (string=? is1 is2))
-                           (%prefixes-overlap? p1 p2))
-                  (set! collisions
-                    (cons (hash ("a_island" is1) ("a_prefix" p1)
-                                ("b_island" is2) ("b_prefix" p2))
-                          collisions))))
-              (lp-j (cdr ys)))))
-        (lp-i (cdr xs) (+ i 1))))
-    (let ((ord-ok? (and async-idx micro-idx (< async-idx micro-idx)))
-          (hz-ok?  (and healthz-idx health-idx (< healthz-idx health-idx))))
-      (hash ("disjoint" (null? collisions))
-            ("collision_count" (length collisions))
-            ("collisions" (reverse collisions))
-            ("async_before_micro" ord-ok?)
-            ("healthz_before_health" hz-ok?)
-            ("island_count" 3)
-            ("entry_count" (length manifest))))))
+  (verify-manifest-disjoint-and-ordered manifest))
 
 (def (probe-serving-plane-caps)
   (let ((base (probe-all-upstream-emmu-caps)))
