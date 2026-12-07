@@ -13,12 +13,23 @@
 (import (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/csrc/ffi-mtl-graph
         "platform-profile.ss"
-        "continuation-batch.ss")
+        "continuation-batch.ss"
+        "graph-dispatch-encoder.ss")
 
 (export
+  make-metal-tape-encoder
   make-metal-wave-actuator
   make-metal-continuation-forward-fn
   metal-process-major-page-faults)
+
+(def (make-metal-tape-encoder graph (policy DispatchPolicy.))
+  (new-graph-tape-encoder
+    (c-kont-mtl-graph-op-count graph)
+    (lambda (idx out) (c-kont-mtl-graph-read-op graph idx out))
+    (lambda (lib fn sk ht tt hb b64) (c-kont-mtl-graph-resolve-pso graph lib fn sk ht tt hb b64))
+    (lambda (tape nd mr) (c-kont-mtl-graph-submit-tape graph tape nd mr))
+    (lambda (ws4) (c-kont-mtl-graph-wave-state graph ws4))
+    policy))
 
 (def (metal-process-major-page-faults)
   (let ((v (c-kont-mtl-process-majflt)))
@@ -26,11 +37,13 @@
 
 (register-process-majflt-probe! metal-process-major-page-faults)
 
-(def (make-metal-wave-actuator graph (profile UnifiedAmxProfile.))
-  (let ((bid (.@ profile backend-id)))
+(def (make-metal-wave-actuator graph (profile UnifiedAmxProfile.) (policy DispatchPolicy.))
+  (let ((bid (.@ profile backend-id))
+        (tenc (make-metal-tape-encoder graph policy)))
     (make-custom-wave-actuator
       profile
       (.o
+        tape-encoder:      tenc
         .op-count:         (lambda () (c-kont-mtl-graph-op-count graph))
         .op-kind:          (lambda (idx) (c-kont-mtl-graph-op-kind graph idx))
         .pos:              (lambda () (c-kont-mtl-graph-pos graph))
@@ -48,7 +61,7 @@
                              (let ((v (ticket-matches-actuator? dma-tk bid expected-epoch)))
                                (if (= v +ticket-completed+) 0 v)))
         .submit-op-range!: (lambda (lo hi bn bp lm akb epoch)
-                             (let ((raw (c-kont-mtl-graph-submit-op-range graph lo hi bn bp lm akb)))
+                             (let ((raw (graph-tape-submit-range! tenc lo hi bn bp lm akb)))
                                (make-wave-ticket bid raw epoch)))
         .poll-ticket:      (lambda (tk expected-epoch)
                              (let ((v (ticket-matches-actuator? tk bid expected-epoch)))

@@ -10,7 +10,8 @@
 ;;;   - 0 forbidden C control-plane / legacy shader files (`emmu_kv_tree.c`, `metal_*_msl_*.h`, dead VPT headers)
 ;;;   - 0 Graph-Tree / speculative control-plane / per-model symbols in `metal_graph_*`
 ;;;   - 0 hardcoded `kernel void` shaders ANYWHERE in `csrc/backends/metal/`
-;;;   - Strictly `<= 68` files in `csrc/backends/metal/`
+;;;   - Strictly `<= 67` files in `csrc/backends/metal/`
+;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
 
 (export assert-pure-scheme-control-plane-boundary!)
 
@@ -28,10 +29,42 @@
     (and (>= (string-length s) pl)
          (string=? (substring s 0 pl) pfx))))
 
+(def (%str-sfx? (sfx : :string) (s : :string)) => :boolean
+  (let ((sl (string-length sfx)) (n (string-length s)))
+    (and (>= n sl) (string=? (substring s (- n sl) n) sfx))))
+
+(def (%strip-comment (ln : :string))
+  (let ((n (string-length ln)))
+    (let lp ((i 0) (in-s? #f) (esc? #f))
+      (cond
+        ((= i n) ln)
+        (in-s?
+         (let ((ch (string-ref ln i)))
+           (cond (esc? (lp (+ i 1) #t #f))
+                 ((char=? ch #\\) (lp (+ i 1) #t #t))
+                 ((char=? ch #\") (lp (+ i 1) #f #f))
+                 (else (lp (+ i 1) #t #f)))))
+        ((char=? (string-ref ln i) #\") (lp (+ i 1) #t #f))
+        ((char=? (string-ref ln i) #\;) (substring ln 0 i))
+        (else (lp (+ i 1) #f #f))))))
+
+(def (%for-each-ss (dir : :string) (rel-pfx : :string) proc)
+  (when (file-exists? dir)
+    (for-each
+      (lambda (name)
+        (let ((full (string-append dir "/" name))
+              (rel  (string-append rel-pfx "/" name)))
+          (when (file-exists? full)
+            (cond
+              ((eq? (file-type full) 'directory) (%for-each-ss full rel proc))
+              ((%str-sfx? ".ss" name) (proc full rel))))))
+      (directory-files dir))))
+
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
   (let ((forb-files '("csrc/core/emmu_kv_tree.c"
                       "csrc/backends/metal/metal_graph_tree.m"
                       "csrc/backends/metal/metal_graph_batch.m"
+                      "csrc/backends/metal/metal_graph_op_encode.m"
                       "csrc/backends/metal/metal_graph_msl_quant.h"
                       "csrc/backends/metal/metal_graph_msl_ops.h"
                       "csrc/backends/metal/metal_graph_msl_ssm.h"
@@ -56,7 +89,6 @@
                       "csrc/core/mtl_graph_stubs.c"
                       "csrc/backends/metal/metal_graph_internal.h"
                       "csrc/backends/metal/metal_graph_exec.m"
-                      "csrc/backends/metal/metal_graph_op_encode.m"
                       "csrc/backends/metal/metal_graph_actuator.m"))
         (forb-syms  '("kont_mtl_graph_verify_batch"
                       "kont_mtl_graph_verify_tree"
@@ -64,6 +96,8 @@
                       "kont_mtl_graph_forward_batch"
                       "kont_mtl_graph_forward_plan"
                       "kont_mg_forward_batch_ex"
+                      "kont_mg_encode_batch_op"
+                      "kont_mtl_graph_submit_op_range"
                       "kont_mtl_graph_self_draft"
                       "kont_mtl_graph_set_emmu_kv_causal_experts"
                       "kont_emmu_kv_tree_stage"
@@ -73,7 +107,7 @@
                       "kont_emmu_kv_tree_reset"
                       "\"gemma4\"" "\"qwen4\"" "\"qwen3\"" "\"llama\""))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
-        (max-files  68)
+        (max-files  67)
         (leaks      '()))
     (for-each
       (lambda (rel)
@@ -149,7 +183,66 @@
               (directory-files dir)))))
       '("kernel/tile-pipeline/graph-ast"
         "kernel/tile-pipeline/vpt-shaders"
-        "kernel/tile-pipeline/profiles"))
+        "kernel/tile-pipeline/profiles"
+        "runtime/decode/platforms"))
+    ;; Anti-C-Escape Rule 1: ZERO `c-ast` / `gpu-dsl` imports in CPU control-plane Scheme dirs (recursive).
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (full rel)
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ()
+                  (let ((ln (read-line p)))
+                    (unless (eof-object? ln)
+                      (let ((cl (%strip-comment ln)))
+                        (for-each
+                          (lambda (imp)
+                            (when (%sub-contains? cl imp)
+                              (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
+                          '("compiler/abi/c-ast" "compiler/abi/gpu-dsl")))
+                      (lp)))))))))
+      '("runtime/decode" "runtime/emmu-kv" "server/idwr-mesh"))
+    ;; Anti-C-Escape Rule 2: ZERO control-plane policy symbols inside GPU kernel AST modules (recursive).
+    (let ((forb-ctrl '("rollback_wave" "accept_reject" "lfu_evict" "lru_evict"
+                       "engram_lookup" "bpe_merge" "utf8_decode" "tree_stage"
+                       "kv_compact_policy" "c4_linearize")))
+      (%for-each-ss (string-append srcdir "/kernel/tile-pipeline/graph-ast") "graph-ast"
+        (lambda (full rel)
+          (call-with-input-file full
+            (lambda (p)
+              (let lp ()
+                (let ((ln (read-line p)))
+                  (unless (eof-object? ln)
+                    (let ((cl (%strip-comment ln)))
+                      (for-each
+                        (lambda (tok)
+                          (when (%sub-contains? cl tok)
+                            (set! leaks (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok) leaks))))
+                        forb-ctrl))
+                    (lp)))))))))
+    ;; Anti-C-Escape Rule 3: ZERO raw vendor GPU tokens in governed portable Tile IR files.
+    (let ((forb-v '("device const" "simd_sum" "tg-array" "tg-barrier"
+                    "threadgroup_position_in_grid" "simdgroup_index_in_threadgroup"
+                    "thread_index_in_simdgroup" "__shared__" "__syncthreads"
+                    "__shfl_xor_sync" "blockIdx" "gl_WorkGroupID" "subgroupAdd")))
+      (for-each
+        (lambda (rel)
+          (let ((full (string-append srcdir "/" rel)))
+            (when (file-exists? full)
+              (call-with-input-file full
+                (lambda (p)
+                  (let lp ()
+                    (let ((ln (read-line p)))
+                      (unless (eof-object? ln)
+                        (let ((cl (%strip-comment ln)))
+                          (for-each
+                            (lambda (vt)
+                              (when (%sub-contains? cl vt)
+                                (set! leaks (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt) leaks))))
+                            forb-v))
+                        (lp)))))))))
+        '("kernel/tile-pipeline/graph-ast/batch-mv-wide.ss")))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

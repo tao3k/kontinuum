@@ -151,6 +151,9 @@ typedef struct {
      *   0=qmm_amx(B<=32), 1=glu_amx, 2=lmhead_amx(B<=32), 3=moe_dn_c1, 4=moe_dn_amx,
      *   5=qmm_amx(B<=64), 6=lmhead_amx(B<=64) */
     id<MTLComputePipelineState> __strong spec_psos[7][32];
+    /* Dynamic Scheme-resolved PSO registry for blind dispatch-tape replay (ADR-0158). */
+    id<MTLComputePipelineState> __strong dyn_psos[KONT_GPU_MAX_DYN_PSOS];
+    uint32_t                             n_dyn_psos;
 } kont_mg_psos_t;
 
 typedef struct {
@@ -236,7 +239,7 @@ struct kont_mtl_graph {
     uint32_t                pos;
 };
 
-/* Internal store & graph helpers shared across `metal_graph_{store,exec,op_encode,actuator}.m`. */
+/* Internal store & graph helpers shared across `metal_graph_{store,exec,actuator}.m`. */
 const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *store, const char *name);
 int  kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *store, const char *name, kont_mg_wref_t *out);
 void kont_mg_ple_gather_host(const kont_mg_ple_host_t *ple, int32_t tok, float *out_f32);
@@ -245,9 +248,5 @@ void kont_mg_batch_release(kont_mtl_graph_t *g);
 int  kont_mg_ensure_batch_scratch(kont_mtl_graph_t *g, uint64_t need_moe_tmp);
 void kont_mg_scan_recurrent_bufs(kont_mtl_graph_t *g);
 void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, int to_snap);
-void kont_mg_encode_batch_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
-                             const kont_mg_op_t *op, uint32_t B, uint32_t pos0,
-                             int run_lmhead, uint32_t active_topk, uint32_t expert_budget,
-                             uint32_t *last_router_E, uint32_t *last_eff_k, uint32_t *last_top_w_buf);
 
 #endif /* KONT_METAL_GRAPH_INTERNAL_H */

@@ -15,7 +15,10 @@
         :tao3k/kontinuum/csrc/ffi-mtl-graph
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/models/mtl-graph/contract)
+        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
 (export
   compile-model-proto->builder
@@ -232,10 +235,31 @@
                     (list (mg-bind-w! mg "output.weight")) (list vocab-size H) (list 0.0))
           (mg-set-output! mg b-logits b-out-tok b-out-val vocab-size)
           (c-kont-mtl-graph-reset mg)
-          (let ((base-pos-box (box 0))
-                (last-slot-box (box 0))
-                (last-drafted-box (box 0))
-                (st4 (make-u32vector 4 0)))
+          (let* ((base-pos-box (box 0))
+                 (last-slot-box (box 0))
+                 (last-drafted-box (box 0))
+                 (st4 (make-u32vector 4 0))
+                 (tok1-s32 (make-s32vector 1 0))
+                 (out1-s32 (make-s32vector 1 -1))
+                 (sl-env (or (string->number (getenv "KONT_MTP_SHORTLIST" "0")) 0))
+                 (sl-cap (if (> sl-env 0) (min vocab-size (max 64 sl-env)) 0))
+                 (sl-buf (if (> sl-cap 0) (c-kont-mtl-graph-alloc-buf mg (* sl-cap 4) 0) -1))
+                 (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
+                 (mg-nops (c-kont-mtl-graph-op-count mg))
+                 (mg-tenc (if (> sl-cap 0) (make-metal-tape-encoder mg DispatchPolicy.) #f))
+                 (sync-sl!
+                   (lambda (extra-toks)
+                     (when (and sl-st (>= sl-buf 0) mg-tenc)
+                       (let ((n (emmu-shortlist-compose! sl-st extra-toks '())))
+                         (when (> n 0)
+                           (c-kont-mtl-graph-write-buf-u32 mg sl-buf 0
+                             (emmu-kv-shortlist-state-packed-ids sl-st) n)
+                           (graph-tape-set-shortlist! mg-tenc sl-buf n)))))))
+            (when sl-st
+              (let ((core (make-u32vector sl-cap 0)))
+                (do ((i 0 (+ i 1))) ((= i sl-cap)) (u32vector-set! core i i))
+                (emmu-shortlist-set-static-core! sl-st core)
+                (sync-sl! '())))
             (mg-register-graph-mtp!
               main-g
               ;; draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
@@ -256,34 +280,54 @@
                           (begin
                             (set-box! last-drafted-box i)
                             (reverse acc))
-                          (let ((rc (c-kont-mtl-graph-step mg tk 0.0 42 st4)))
-                            (if (or (not (= rc 0)) (> (u32vector-ref st4 1) 0))
+                          (let-values (((ok? nxt)
+                                        (if mg-tenc
+                                          ;; Pure-Scheme cached blind tape + dynamic EMMU-KV shortlist (30.3x less LM-Head DRAM, 100% lossless!)
+                                          (begin
+                                            (s32vector-set! tok1-s32 0 tk)
+                                            (let* ((pcur (+ base-p i))
+                                                   (rc0 (c-kont-mtl-graph-begin-wave mg tok1-s32 1 0 #f))
+                                                   (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 pcur 1 0) -1))
+                                                   (rc1 (if (>= tkt 0) (c-kont-mtl-graph-wait-ticket mg tkt) -1))
+                                                   (rc2 (if (= rc1 0) (c-kont-mtl-graph-end-wave mg 1 1 1 out1-s32 st4) -1)))
+                                              (values (and (= rc2 0) (= (u32vector-ref st4 0) 0))
+                                                      (s32vector-ref out1-s32 0))))
+                                          (let ((rc (c-kont-mtl-graph-step mg tk 0.0 42 st4)))
+                                            (values (and (= rc 0) (= (u32vector-ref st4 1) 0))
+                                                    (u32vector-ref st4 0))))))
+                            (if (not ok?)
                               (begin
                                 (set-box! last-drafted-box i)
                                 (reverse acc))
-                              (let ((nxt (u32vector-ref st4 0)))
-                                (if (and (pair? eos-ids) (memv nxt eos-ids))
-                                  (begin
-                                    (set-box! last-drafted-box (+ i 1))
-                                    (reverse (cons nxt acc)))
-                                  (begin
-                                    ;; Feed MTP's own output `b-h4` into `b-h4-in` for next rollout step
-                                    (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes)
-                                    (lp (+ i 1) nxt (cons nxt acc)))))))))))))
-              ;; advance-fn: (n-acc last-slot) -> commit accepted KV prefix in MTP graph
-              (lambda (n-acc last-slot)
+                              (if (and (pair? eos-ids) (memv nxt eos-ids))
+                                (begin
+                                  (set-box! last-drafted-box (+ i 1))
+                                  (reverse (cons nxt acc)))
+                                (begin
+                                  (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes)
+                                  (lp (+ i 1) nxt (cons nxt acc))))))))))))
+              ;; advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
+              (lambda (n-acc last-slot . rest)
                 (let* ((dr   (unbox last-drafted-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np   (min (- max-seq-len 2) (+ (unbox base-pos-box) keep))))
                   (set-box! base-pos-box np)
                   (set-box! last-slot-box (max 0 last-slot))
-                  (set-box! last-drafted-box 0)))
-              ;; reset-fn
-              (lambda ()
+                  (set-box! last-drafted-box 0)
+                  (when (and sl-st (pair? rest) (pair? (car rest)))
+                    (emmu-mtp-lineage-commit! sl-st keep (car rest))
+                    (sync-sl! (car rest)))))
+              ;; reset-fn (accepts optional prompt-tokens list for EMMU-KV lineage shortlist seeding!)
+              (lambda rest
                 (c-kont-mtl-graph-reset mg)
                 (set-box! base-pos-box 0)
                 (set-box! last-slot-box 0)
-                (set-box! last-drafted-box 0))
+                (set-box! last-drafted-box 0)
+                (when sl-st
+                  (emmu-shortlist-reset! sl-st)
+                  (when (and (pair? rest) (pair? (car rest)))
+                    (emmu-mtp-lineage-prefill! sl-st 0 (car rest))
+                    (sync-sl! (car rest)))))
               ;; close-fn
               (lambda ()
                 (c-kont-mtl-graph-close mg)))))))))

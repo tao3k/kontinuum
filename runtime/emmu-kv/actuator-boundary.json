@@ -1,11 +1,11 @@
 {
   "name": "kontinuum-scheme-c-actuator-boundary",
-  "version": 2,
+  "version": 3,
   "pod-plan-bytes": 1120,
   "max-tree-nodes": 64,
   "causal-expert-words": 8,
   "metal-dir-max-kernels": 0,
-  "metal-dir-max-files": 68,
+  "metal-dir-max-files": 67,
   "scheme-owned-planes": [
     "model-graph-compilation",
     "metal-shader-algebra-msl-codegen",
@@ -48,8 +48,13 @@
     "kont_mtl_graph_register_amx_pso",
     "kont_mtl_graph_copy_buf",
     "kont_mtl_graph_op_kind",
+    "kont_mtl_graph_read_op",
+    "kont_mtl_graph_wave_state",
+    "kont_mtl_graph_resolve_pso",
     "kont_mtl_graph_begin_wave",
-    "kont_mtl_graph_submit_op_range",
+    "kont_mtl_graph_submit_tape",
+    "kont_mtl_graph_write_buf",
+    "kont_mtl_graph_read_buf",
     "kont_mtl_graph_poll_ticket",
     "kont_mtl_graph_wait_ticket",
     "kont_mtl_graph_release_tickets",
@@ -64,7 +69,6 @@
     "csrc/core/mtl_graph_stubs.c",
     "csrc/backends/metal/metal_graph_internal.h",
     "csrc/backends/metal/metal_graph_exec.m",
-    "csrc/backends/metal/metal_graph_op_encode.m",
     "csrc/backends/metal/metal_graph_actuator.m"
   ],
   "forbidden-metal-prefixes": [
@@ -75,6 +79,7 @@
     "csrc/core/emmu_kv_tree.c",
     "csrc/backends/metal/metal_graph_tree.m",
     "csrc/backends/metal/metal_graph_batch.m",
+    "csrc/backends/metal/metal_graph_op_encode.m",
     "csrc/backends/metal/metal_graph_msl_quant.h",
     "csrc/backends/metal/metal_graph_msl_ops.h",
     "csrc/backends/metal/metal_graph_msl_ssm.h",
@@ -95,6 +100,8 @@
     "kont_mtl_graph_forward_batch",
     "kont_mtl_graph_forward_plan",
     "kont_mg_forward_batch_ex",
+    "kont_mg_encode_batch_op",
+    "kont_mtl_graph_submit_op_range",
     "kont_mtl_graph_self_draft",
     "kont_mtl_graph_set_emmu_kv_causal_experts",
     "kont_emmu_kv_tree_stage",
@@ -106,5 +113,44 @@
     "\"qwen4\"",
     "\"qwen3\"",
     "\"llama\""
+  ],
+  "cpu-no-cast-dirs": [
+    "runtime/decode",
+    "runtime/emmu-kv",
+    "server/idwr-mesh"
+  ],
+  "forbidden-cpu-cast-imports": [
+    "compiler/abi/c-ast",
+    "compiler/abi/gpu-dsl"
+  ],
+  "governed-portable-tile-files": [
+    "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
+  ],
+  "forbidden-vendor-gpu-tokens": [
+    "device const",
+    "simd_sum",
+    "tg-array",
+    "tg-barrier",
+    "threadgroup_position_in_grid",
+    "simdgroup_index_in_threadgroup",
+    "thread_index_in_simdgroup",
+    "__shared__",
+    "__syncthreads",
+    "__shfl_xor_sync",
+    "blockIdx",
+    "gl_WorkGroupID",
+    "subgroupAdd"
+  ],
+  "forbidden-gpu-control-tokens": [
+    "rollback_wave",
+    "accept_reject",
+    "lfu_evict",
+    "lru_evict",
+    "engram_lookup",
+    "bpe_merge",
+    "utf8_decode",
+    "tree_stage",
+    "kv_compact_policy",
+    "c4_linearize"
   ]
 }

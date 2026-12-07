@@ -668,25 +668,9 @@ int32_t kont_mtl_graph_prefill(kont_mtl_graph_t *g, const int32_t *tokens, uint3
     if (!g || (!tokens && n_tokens > 0u)) return -1;
     if (g->pos + n_tokens >= g->max_seq) return -2;
     @autoreleasepool {
-        uint32_t off = 0u;
-        while (off < n_tokens) {
-            uint32_t chunk = n_tokens - off;
-            if (chunk > KONT_MG_MAX_BATCH) chunk = KONT_MG_MAX_BATCH;
-            if (chunk == 1u) {
-                int32_t rc = kont_mg_run_single_cb(g, tokens[off], 0, 0u);
-                if (rc != 0) return rc;
-            } else {
-                uint32_t st4[4] = {0};
-                int32_t rc = kont_mtl_graph_begin_wave(g, tokens + off, chunk, 0, NULL, 0u);
-                if (rc != 0) return rc;
-                int32_t tk = kont_mtl_graph_submit_op_range(g, 0u, g->n_ops, chunk, g->pos, 0, 0u);
-                if (tk < 0) return tk;
-                rc = kont_mtl_graph_wait_ticket(g, tk);
-                if (rc != 0) return rc;
-                rc = kont_mtl_graph_end_wave(g, chunk, 0, 1, NULL, st4);
-                if (rc != 0) return rc;
-            }
-            off += chunk;
+        for (uint32_t i = 0u; i < n_tokens; ++i) {
+            int32_t rc = kont_mg_run_single_cb(g, tokens[i], 0, 0u);
+            if (rc != 0) return rc;
         }
         return 0;
     }

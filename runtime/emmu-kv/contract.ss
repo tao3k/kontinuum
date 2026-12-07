@@ -37,8 +37,13 @@
    c-actuator-allowed-prefixes: [(List String)]
    audited-c-files:             [(List String)]
    forbidden-metal-prefixes:    [(List String)]
-   forbidden-c-files:           [(List String)]
-   forbidden-c-symbols:         [(List String)]))
+   forbidden-c-files:            [(List String)]
+   forbidden-c-symbols:          [(List String)]
+   cpu-no-cast-dirs:             [(List String)]
+   forbidden-cpu-cast-imports:   [(List String)]
+   governed-portable-tile-files: [(List String)]
+   forbidden-vendor-gpu-tokens:  [(List String)]
+   forbidden-gpu-control-tokens: [(List String)]))
 
 (def ActuatorBoundaryJson
   (json-proto HardwareActuatorBoundaryContract "./actuator-boundary.json"))
@@ -65,6 +70,48 @@
             ((fx>= i pl) #t)
             ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
             (else #f))))))
+
+(def (%str-suffix? (sfx : :string) (s : :string)) => :boolean
+  (let ((sl (string-length sfx)) (n (string-length s)))
+    (and (>= n sl) (string=? (substring s (- n sl) n) sfx))))
+
+(def (%strip-scheme-comment (ln : :string))
+  (let ((n (string-length ln)))
+    (let lp ((i 0) (in-s? #f) (esc? #f))
+      (cond
+        ((= i n) ln)
+        (in-s?
+         (let ((ch (string-ref ln i)))
+           (cond (esc? (lp (+ i 1) #t #f))
+                 ((char=? ch #\\) (lp (+ i 1) #t #t))
+                 ((char=? ch #\") (lp (+ i 1) #f #f))
+                 (else (lp (+ i 1) #t #f)))))
+        ((char=? (string-ref ln i) #\") (lp (+ i 1) #t #f))
+        ((char=? (string-ref ln i) #\;) (substring ln 0 i))
+        (else (lp (+ i 1) #f #f))))))
+
+(def (%read-code-text-no-comments (path : :string))
+  (call-with-input-file path
+    (lambda (p)
+      (let lp ((acc '()))
+        (let ((ln (read-line p)))
+          (if (eof-object? ln)
+            (%string-join-lines (reverse acc))
+            (lp (cons (%strip-scheme-comment ln) acc))))))))
+
+(def (%for-each-ss-file (dir : :string) (rel-pfx : :string) proc)
+  (when (file-exists? dir)
+    (for-each
+      (lambda (name)
+        (let ((full (path-expand name dir))
+              (rel  (string-append rel-pfx "/" name)))
+          (when (file-exists? full)
+            (cond
+              ((eq? (file-type full) 'directory)
+               (%for-each-ss-file full rel proc))
+              ((%str-suffix? ".ss" name)
+               (proc full rel))))))
+      (directory-files dir))))
 
 (def (%str-find (hay : :string) (needle : :string) (start : :fixnum := 0))
   (let ((hlen (string-length hay))
@@ -190,7 +237,51 @@
                  (directory-files dir)))))
          '("kernel/tile-pipeline/graph-ast"
            "kernel/tile-pipeline/vpt-shaders"
-           "kernel/tile-pipeline/profiles"))
+           "kernel/tile-pipeline/profiles"
+           "runtime/decode/platforms"))
+       ;; 5. Three Mechanical Anti-C-Escape Hard Boundaries (ADR-0158):
+       ;;    Rule 1 (CPU_CAST_ESCAPE): zero c-ast/gpu-dsl imports in CPU control-plane dirs.
+       (let ((forb-imps (.@ self forbidden-cpu-cast-imports)))
+         (for-each
+           (lambda (sub)
+             (%for-each-ss-file (path-expand sub root-dir) sub
+               (lambda (full rel)
+                 (let ((txt (%read-code-text-no-comments full)))
+                   (for-each
+                     (lambda (imp)
+                       (when (%str-find txt imp 0)
+                         (set! violations
+                           (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp)
+                                 violations))))
+                     forb-imps)))))
+           (.@ self cpu-no-cast-dirs)))
+       ;;    Rule 2 (GPU_CONTROL_PLANE_ESCAPE): zero spec/control-plane policy tokens in GPU ASTs.
+       (let ((forb-ctrl (.@ self forbidden-gpu-control-tokens)))
+         (%for-each-ss-file (path-expand "kernel/tile-pipeline/graph-ast" root-dir) "graph-ast"
+           (lambda (full rel)
+             (let ((txt (%read-code-text-no-comments full)))
+               (for-each
+                 (lambda (tok)
+                   (when (%str-find txt tok 0)
+                     (set! violations
+                       (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok)
+                             violations))))
+                 forb-ctrl)))))
+       ;;    Rule 3 (VENDOR_SYNTAX_IN_PORTABLE_IR): zero raw vendor GPU tokens in portable Tile IR.
+       (let ((forb-v (.@ self forbidden-vendor-gpu-tokens)))
+         (for-each
+           (lambda (rel)
+             (let ((full (path-expand rel root-dir)))
+               (when (file-exists? full)
+                 (let ((txt (%read-code-text-no-comments full)))
+                   (for-each
+                     (lambda (vt)
+                       (when (%str-find txt vt 0)
+                         (set! violations
+                           (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt)
+                                 violations))))
+                     forb-v)))))
+           (.@ self governed-portable-tile-files)))
        (reverse violations)))
 
   .assert!:

@@ -18,6 +18,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "kont_gpu_dispatch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -160,24 +161,43 @@ int32_t kont_mtl_graph_recur_snapshot(kont_mtl_graph_t *g);
 int32_t kont_mtl_graph_recur_restore(kont_mtl_graph_t *g);
 int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc);
 
-/* Stateless async command-buffer wave-slice actuator primitives (ADR-0151, REQ-CBF-1).
- * Enables Scheme True-SMP fibers and SRFI-226 delimited continuations to own ALL
- * batch slicing (8L/CB), async GPU-ticket fiber yielding, early-exit continuation
- * capture/resume, and wave aborts with zero blocking loops or policy in C. */
+/* Stateless blind GPU dispatch-tape actuator primitives (ADR-0151 + ADR-0158,
+ * `policy_bits == 0`). Replaces deleted 641-line `metal_graph_op_encode.m`:
+ * ALL kernel selection (gemv_b1/mv4/mv8/amx/shortlist), tile cutoffs, grid/block
+ * geometry, and op encoding live strictly in pure Scheme (`graph-dispatch-encoder.ss`)! */
 uint32_t kont_mtl_graph_op_kind(const kont_mtl_graph_t *g, uint32_t op_idx);
+int32_t  kont_mtl_graph_read_op(const kont_mtl_graph_t *g,
+                                uint32_t op_idx,
+                                uint32_t out_u32_40[KONT_GPU_OP_META_U32S]);
+int32_t  kont_mtl_graph_wave_state(const kont_mtl_graph_t *g, uint32_t out_u32_4[4]);
+int32_t  kont_mtl_graph_resolve_pso(kont_mtl_graph_t *g,
+                                    uint32_t lib_slot,
+                                    const char *fn_name,
+                                    int32_t spec_kind,
+                                    int32_t has_tt,
+                                    uint32_t tt,
+                                    int32_t has_b64,
+                                    uint32_t b64);
 int32_t  kont_mtl_graph_begin_wave(kont_mtl_graph_t *g,
                                    const int32_t *tokens,
                                    uint32_t n_tokens,
                                    int32_t save_recur_in,
                                    const void *plan_bytes_opt,
                                    uint32_t plan_len);
-int32_t  kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g,
-                                        uint32_t op_start,
-                                        uint32_t op_end,
-                                        uint32_t n_tokens,
-                                        uint32_t pos0,
-                                        int32_t run_lmhead,
-                                        uint32_t active_topk_and_budget);
+int32_t  kont_mtl_graph_submit_tape(kont_mtl_graph_t *g,
+                                    const void *tape_bytes,
+                                    uint32_t n_dispatches,
+                                    int32_t mark_recur_saved);
+int32_t  kont_mtl_graph_write_buf(kont_mtl_graph_t *g,
+                                  uint32_t buf_id,
+                                  uint64_t offset,
+                                  const void *src,
+                                  uint64_t nbytes);
+int32_t  kont_mtl_graph_read_buf(kont_mtl_graph_t *g,
+                                 uint32_t buf_id,
+                                 uint64_t offset,
+                                 void *dst,
+                                 uint64_t nbytes);
 int32_t  kont_mtl_graph_poll_ticket(kont_mtl_graph_t *g, int32_t ticket);
 int32_t  kont_mtl_graph_wait_ticket(kont_mtl_graph_t *g, int32_t ticket);
 void     kont_mtl_graph_release_tickets(kont_mtl_graph_t *g);

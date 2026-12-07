@@ -107,8 +107,13 @@ int32_t kont_mtl_graph_recur_snapshot(kont_mtl_graph_t *g) { (void)g; return -1;
 int32_t kont_mtl_graph_recur_restore(kont_mtl_graph_t *g) { (void)g; return -1; }
 int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t na) { (void)g;(void)na; return -1; }
 uint32_t kont_mtl_graph_op_kind(const kont_mtl_graph_t *g, uint32_t i) { (void)g;(void)i; return 0xFFFFFFFFu; }
+int32_t kont_mtl_graph_read_op(const kont_mtl_graph_t *g, uint32_t i, uint32_t o[KONT_GPU_OP_META_U32S]) { (void)g;(void)i;(void)o; return -1; }
+int32_t kont_mtl_graph_wave_state(const kont_mtl_graph_t *g, uint32_t o[4]) { (void)g;(void)o; return -1; }
+int32_t kont_mtl_graph_resolve_pso(kont_mtl_graph_t *g, uint32_t l, const char *fn, int32_t sk, int32_t ht, uint32_t tt, int32_t hb, uint32_t b64) { (void)g;(void)l;(void)fn;(void)sk;(void)ht;(void)tt;(void)hb;(void)b64; return -1; }
 int32_t kont_mtl_graph_begin_wave(kont_mtl_graph_t *g, const int32_t *t, uint32_t n, int32_t sr, const void *pl, uint32_t plen) { (void)g;(void)t;(void)n;(void)sr;(void)pl;(void)plen; return -1; }
-int32_t kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g, uint32_t s, uint32_t e, uint32_t n, uint32_t p, int32_t lm, uint32_t ak) { (void)g;(void)s;(void)e;(void)n;(void)p;(void)lm;(void)ak; return -1; }
+int32_t kont_mtl_graph_submit_tape(kont_mtl_graph_t *g, const void *tb, uint32_t nd, int32_t mr) { (void)g;(void)tb;(void)nd;(void)mr; return -1; }
+int32_t kont_mtl_graph_write_buf(kont_mtl_graph_t *g, uint32_t b, uint64_t o, const void *s, uint64_t n) { (void)g;(void)b;(void)o;(void)s;(void)n; return -1; }
+int32_t kont_mtl_graph_read_buf(kont_mtl_graph_t *g, uint32_t b, uint64_t o, void *d, uint64_t n) { (void)g;(void)b;(void)o;(void)d;(void)n; return -1; }
 int32_t kont_mtl_graph_poll_ticket(kont_mtl_graph_t *g, int32_t tk) { (void)g;(void)tk; return -1; }
 int32_t kont_mtl_graph_wait_ticket(kont_mtl_graph_t *g, int32_t tk) { (void)g;(void)tk; return -1; }
 void kont_mtl_graph_release_tickets(kont_mtl_graph_t *g) { (void)g; }

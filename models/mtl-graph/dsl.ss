@@ -400,9 +400,13 @@
               (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
               (vector-set! sess 8 #t)
               (vector-set! sess 9 #f)
-              (vector-set! sess 12 (let cp ((i 0) (acc '()))
-                                     (if (>= i n) (reverse acc)
-                                         (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
+              (let ((pids (let cp ((i 0) (acc '()))
+                            (if (>= i n) (reverse acc)
+                                (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
+                    (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13))))
+                (vector-set! sess 12 pids)
+                ;; Seed MTP drafter EMMU-KV lineage shortlist with prompt tokens!
+                (when mtp ((vector-ref mtp 2) pids)))
               n)
             -4))))))
 

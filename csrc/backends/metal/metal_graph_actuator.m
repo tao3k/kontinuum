@@ -135,6 +135,8 @@ int32_t kont_mtl_graph_load_msl_library(kont_mtl_graph_t *g,
             for (uint32_t k = 0; k < 7u; ++k) {
                 for (uint32_t t = 0; t < 32u; ++t) P->spec_psos[k][t] = nil;
             }
+            for (uint32_t d = 0; d < P->n_dyn_psos && d < KONT_GPU_MAX_DYN_PSOS; ++d) P->dyn_psos[d] = nil;
+            P->n_dyn_psos = 0u;
             P->batch_psos_ready = 1;
         }
         #undef MKPSO_L
@@ -245,14 +247,11 @@ int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc) {
     if (!g || n_acc == 0u) return 0;
     if (g->n_recur == 0u) return 0;
     if (!g->recur_inputs_saved || n_acc > g->recur_wave_B) {
-        uint32_t r4[4] = {0};
-        int32_t rc = kont_mtl_graph_begin_wave(g, g->recur_wave_toks, n_acc, 0, NULL, 0u);
-        if (rc != 0) return rc;
-        int32_t tk = kont_mtl_graph_submit_op_range(g, 0u, g->n_ops, n_acc, g->pos, 0, 0u);
-        if (tk < 0) return tk;
-        rc = kont_mtl_graph_wait_ticket(g, tk);
-        if (rc != 0) return rc;
-        return kont_mtl_graph_end_wave(g, n_acc, 0, 1, NULL, r4);
+        for (uint32_t i = 0u; i < n_acc; ++i) {
+            int32_t rc = kont_mg_run_single_cb(g, g->recur_wave_toks[i], 0, 0u);
+            if (rc != 0) return rc;
+        }
+        return 0;
     }
     @autoreleasepool {
         kont_mg_psos_t *P = g->psos;
@@ -323,14 +322,219 @@ int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc) {
     }
 }
 
+/* Stateless Metal scratch & recurrent-buffer memory helpers (moved from deleted
+ * `metal_graph_op_encode.m`; zero opcode dispatch policy!). */
+void kont_mg_batch_release(kont_mtl_graph_t *g) {
+    if (!g) return;
+    kont_mtl_graph_release_tickets(g);
+    g->toks_buf = nil; g->emmu_kv_plan_buf = nil; g->moe_buckets_buf = nil;
+    g->moe_tmp_buf = nil; g->moe_tmp_cap = 0ULL;
+    for (uint32_t i = 0; i < g->n_recur; ++i) g->recur_snaps[i] = nil;
+    for (uint32_t i = 0; i < g->n_recur_gdn; ++i) { g->recur_gdn_qkv[i] = nil; g->recur_gdn_ba[i] = nil; }
+    g->recur_ple_h4 = nil; g->recur_ple_k = nil; g->recur_ple_v = nil;
+    g->n_recur = 0u; g->n_recur_gdn = 0u; g->recur_scanned = 0; g->recur_inputs_saved = 0;
+}
+
+int kont_mg_ensure_batch_scratch(kont_mtl_graph_t *g, uint64_t need_moe_tmp) {
+    id<MTLDevice> dev = g->store->dev;
+    if (!g->toks_buf && !(g->toks_buf = [dev newBufferWithLength:KONT_MG_MAX_BATCH * sizeof(uint32_t) options:MTLResourceStorageModeShared])) return 0;
+    if (!g->emmu_kv_plan_buf) {
+        g->emmu_kv_plan_buf = [dev newBufferWithLength:sizeof(kont_emmu_kv_tree_plan_t) options:MTLResourceStorageModeShared];
+        if (!g->emmu_kv_plan_buf) return 0;
+        memset([g->emmu_kv_plan_buf contents], 0, sizeof(kont_emmu_kv_tree_plan_t));
+    }
+    if (!g->moe_buckets_buf && !(g->moe_buckets_buf = [dev newBufferWithLength:16384u options:MTLResourceStorageModeShared])) return 0;
+    if (need_moe_tmp > g->moe_tmp_cap) {
+        uint64_t sz = (need_moe_tmp < (4ULL << 20)) ? (4ULL << 20) : need_moe_tmp;
+        g->moe_tmp_buf = [dev newBufferWithLength:(NSUInteger)sz options:MTLResourceStorageModePrivate];
+        if (!g->moe_tmp_buf) return 0;
+        g->moe_tmp_cap = sz;
+    }
+    return 1;
+}
+
+void kont_mg_scan_recurrent_bufs(kont_mtl_graph_t *g) {
+    if (g->recur_scanned) return;
+    g->recur_scanned = 1;
+    uint8_t seen[KONT_MG_MAX_BUFS];
+    memset(seen, 0, sizeof(seen));
+    for (uint32_t i = 0; i < g->n_ops; ++i) {
+        const kont_mg_op_t *op = &g->ops[i];
+        uint32_t bid = KONT_MG_NONE_BUF;
+        if (op->kind == KONT_MG_OP_GDN_RECURRENCE) bid = op->bufs[2];
+        else if (op->kind == KONT_MG_OP_GDN_CONV_SILU) bid = op->bufs[1];
+        else if (op->kind == KONT_MG_OP_PLE_GATE_CONV) bid = op->bufs[3];
+        if (bid < g->n_bufs && !seen[bid] && g->n_recur < 256u && g->bufs[bid]) {
+            seen[bid] = 1u;
+            MTLResourceOptions opts = (g->buf_storage[bid] == 2u) ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
+            id<MTLBuffer> snap = [g->store->dev newBufferWithLength:g->bufs[bid].length options:opts];
+            if (snap) {
+                g->recur_ids[g->n_recur] = bid;
+                g->recur_is_gdn_s[g->n_recur] = (op->kind == KONT_MG_OP_GDN_RECURRENCE) ? 1u : 0u;
+                g->recur_snaps[g->n_recur++] = snap;
+            }
+        }
+        if (op->kind == KONT_MG_OP_GDN_RECURRENCE && g->n_recur_gdn < 64u) {
+            g->recur_gdn_qkv[g->n_recur_gdn] = [g->store->dev newBufferWithLength:mgt_buf(g, op->bufs[0]).length options:MTLResourceStorageModePrivate];
+            g->recur_gdn_ba[g->n_recur_gdn]  = [g->store->dev newBufferWithLength:mgt_buf(g, op->bufs[1]).length options:MTLResourceStorageModePrivate];
+            g->n_recur_gdn++;
+        } else if (op->kind == KONT_MG_OP_PLE_GATE_CONV && !g->recur_ple_h4) {
+            g->recur_ple_h4 = [g->store->dev newBufferWithLength:mgt_buf(g, op->bufs[0]).length options:MTLResourceStorageModePrivate];
+            g->recur_ple_k  = [g->store->dev newBufferWithLength:mgt_buf(g, op->bufs[1]).length options:MTLResourceStorageModePrivate];
+            g->recur_ple_v  = [g->store->dev newBufferWithLength:mgt_buf(g, op->bufs[2]).length options:MTLResourceStorageModePrivate];
+        }
+    }
+}
+
+void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, int to_snap) {
+    if (g->n_recur == 0u) return;
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    for (uint32_t i = 0; i < g->n_recur; ++i) {
+        if (g->wave_gdn_readonly && g->recur_is_gdn_s[i]) continue;
+        id<MTLBuffer> live = g->bufs[g->recur_ids[i]], snap = g->recur_snaps[i];
+        if (live && snap) {
+            if (to_snap) [blit copyFromBuffer:live sourceOffset:0 toBuffer:snap destinationOffset:0 size:live.length];
+            else         [blit copyFromBuffer:snap sourceOffset:0 toBuffer:live destinationOffset:0 size:live.length];
+        }
+    }
+    [blit endEncoding];
+}
+
 /* -------------------------------------------------------------------------
- * Stateless Async Command-Buffer Wave-Slice Actuator (ADR-0151, REQ-CBF-1)
+ * Stateless Blind Dispatch-Tape Metal Sidecar (ADR-0158, policy_bits == 0)
  * ------------------------------------------------------------------------- */
 #include <sys/resource.h>
 
 uint32_t kont_mtl_graph_op_kind(const kont_mtl_graph_t *g, uint32_t op_idx) {
     if (!g || op_idx >= g->n_ops) return 0xFFFFFFFFu;
     return g->ops[op_idx].kind;
+}
+
+int32_t kont_mtl_graph_read_op(const kont_mtl_graph_t *g,
+                               uint32_t op_idx,
+                               uint32_t out[KONT_GPU_OP_META_U32S]) {
+    if (!g || !out || op_idx >= g->n_ops) return -1;
+    const kont_mg_op_t *op = &g->ops[op_idx];
+    memset(out, 0, KONT_GPU_OP_META_U32S * sizeof(uint32_t));
+    out[0] = op->kind;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        out[1u + i]  = op->bufs[i];
+        out[9u + i]  = (uint32_t)op->weights[i];
+        out[17u + i] = (op->weights[i] >= 0 && (uint32_t)op->weights[i] < g->n_weights)
+                     ? g->weights[op->weights[i]].ggml_type : 0u;
+        out[25u + i] = op->u[i];
+    }
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        uint32_t bits = 0u;
+        memcpy(&bits, &op->f[i], sizeof(bits));
+        out[33u + i] = bits;
+    }
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        uint32_t bid = op->bufs[i];
+        out[37u + i] = (bid < g->n_bufs) ? (uint32_t)g->buf_stride[bid] : 0u;
+    }
+    return 0;
+}
+
+int32_t kont_mtl_graph_wave_state(const kont_mtl_graph_t *g, uint32_t out[4]) {
+    if (!g || !out) return -1;
+    out[0] = (uint32_t)(g->wave_save_recur_in ? 1u : 0u);
+    out[1] = (uint32_t)(g->wave_gdn_readonly ? 1u : 0u);
+    out[2] = g->n_recur_gdn;
+    out[3] = g->recur_ple_h4 ? 1u : 0u;
+    return 0;
+}
+
+int32_t kont_mtl_graph_resolve_pso(kont_mtl_graph_t *g,
+                                   uint32_t lib_slot,
+                                   const char *fn_name,
+                                   int32_t spec_kind,
+                                   int32_t has_tt,
+                                   uint32_t tt,
+                                   int32_t has_b64,
+                                   uint32_t b64) {
+    if (!g || !g->psos || !fn_name || g->psos->n_dyn_psos >= KONT_GPU_MAX_DYN_PSOS) return -1;
+    @autoreleasepool {
+        kont_mg_psos_t *P = g->psos;
+        id<MTLComputePipelineState> pso = nil;
+        if (spec_kind >= 0 && spec_kind < 7 && tt < 32u && P->spec_psos[spec_kind][tt]) {
+            pso = P->spec_psos[spec_kind][tt];
+        } else {
+            id<MTLLibrary> lib = (lib_slot == 0u) ? P->lib : P->batch_lib;
+            if (!lib) return -2;
+            NSError *err = nil;
+            NSString *ns = [NSString stringWithUTF8String:fn_name];
+            if (!ns) return -3;
+            id<MTLFunction> fn = nil;
+            if (has_tt || has_b64) {
+                MTLFunctionConstantValues *fc = [MTLFunctionConstantValues new];
+                if (has_tt) { [fc setConstantValue:&tt type:MTLDataTypeUInt atIndex:0]; }
+                if (has_b64) { bool vb = (b64 != 0u); [fc setConstantValue:&vb type:MTLDataTypeBool atIndex:1]; }
+                fn = [lib newFunctionWithName:ns constantValues:fc error:&err];
+            } else {
+                fn = [lib newFunctionWithName:ns];
+            }
+            if (!fn) {
+                fprintf(stderr, "[mtl-sidecar] resolve_pso fn=%s lib=%u tt=%u failed: %s\n",
+                        fn_name, lib_slot, tt, err ? err.localizedDescription.UTF8String : "not found");
+                return -4;
+            }
+            pso = [P->dev newComputePipelineStateWithFunction:fn error:&err];
+            if (!pso) return -5;
+            if (spec_kind >= 0 && spec_kind < 7 && tt < 32u) P->spec_psos[spec_kind][tt] = pso;
+        }
+        uint32_t id = P->n_dyn_psos++;
+        P->dyn_psos[id] = pso;
+        return (int32_t)id;
+    }
+}
+
+static inline id<MTLBuffer> mgt_resolve_handle(kont_mtl_graph_t *g, uint32_t h, NSUInteger *base_off) {
+    uint32_t tag = h & KONT_GPU_BUF_TAG_MASK;
+    uint32_t idx = h & KONT_GPU_BUF_IDX_MASK;
+    *base_off = 0u;
+    switch (tag) {
+    case KONT_GPU_BUF_SCRATCH: return (idx < g->n_bufs && g->bufs[idx]) ? g->bufs[idx] : g->dummy_buf;
+    case KONT_GPU_BUF_WEIGHT:
+        if (idx < g->n_weights) {
+            const kont_mg_wref_t *w = &g->weights[idx];
+            *base_off = (NSUInteger)w->off;
+            return g->store->chunks[w->chunk];
+        }
+        return g->dummy_buf;
+    case KONT_GPU_BUF_SPECIAL:
+        if (idx == KONT_GPU_SPEC_TOKS && g->toks_buf) return g->toks_buf;
+        if (idx == KONT_GPU_SPEC_PLAN && g->emmu_kv_plan_buf) return g->emmu_kv_plan_buf;
+        if (idx == KONT_GPU_SPEC_BUCKETS && g->moe_buckets_buf) return g->moe_buckets_buf;
+        if (idx == KONT_GPU_SPEC_MOE_TMP && g->moe_tmp_buf) return g->moe_tmp_buf;
+        return g->dummy_buf;
+    case KONT_GPU_BUF_REC_QKV: return (idx < g->n_recur_gdn && g->recur_gdn_qkv[idx]) ? g->recur_gdn_qkv[idx] : g->dummy_buf;
+    case KONT_GPU_BUF_REC_BA:  return (idx < g->n_recur_gdn && g->recur_gdn_ba[idx])  ? g->recur_gdn_ba[idx]  : g->dummy_buf;
+    case KONT_GPU_BUF_REC_PLE:
+        if (idx == 0u && g->recur_ple_h4) return g->recur_ple_h4;
+        if (idx == 1u && g->recur_ple_k)  return g->recur_ple_k;
+        if (idx == 2u && g->recur_ple_v)  return g->recur_ple_v;
+        return g->dummy_buf;
+    default: return g->dummy_buf;
+    }
+}
+
+int32_t kont_mtl_graph_write_buf(kont_mtl_graph_t *g, uint32_t buf_id, uint64_t off, const void *src, uint64_t nb) {
+    if (!g || !src || buf_id >= g->n_bufs || !g->bufs[buf_id]) return -1;
+    if (off + nb > (uint64_t)g->bufs[buf_id].length) return -2;
+    void *dst = [g->bufs[buf_id] contents];
+    if (!dst) return -3;
+    memcpy((uint8_t *)dst + off, src, (size_t)nb);
+    return 0;
+}
+
+int32_t kont_mtl_graph_read_buf(kont_mtl_graph_t *g, uint32_t buf_id, uint64_t off, void *dst, uint64_t nb) {
+    if (!g || !dst || buf_id >= g->n_bufs || !g->bufs[buf_id]) return -1;
+    if (off + nb > (uint64_t)g->bufs[buf_id].length) return -2;
+    const void *src = [g->bufs[buf_id] contents];
+    if (!src) return -3;
+    memcpy(dst, (const uint8_t *)src + off, (size_t)nb);
+    return 0;
 }
 
 int32_t kont_mtl_graph_begin_wave(kont_mtl_graph_t *g,
@@ -398,16 +602,13 @@ int32_t kont_mtl_graph_begin_wave(kont_mtl_graph_t *g,
     }
 }
 
-int32_t kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g,
-                                       uint32_t op_start,
-                                       uint32_t op_end,
-                                       uint32_t n_tokens,
-                                       uint32_t pos0,
-                                       int32_t run_lmhead,
-                                       uint32_t active_topk_and_budget) {
-    if (!g || !g->psos || !g->psos->batch_psos_ready) return -9;
-    if (n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
-    if (op_start > op_end || op_end > g->n_ops) return -5;
+/* Pure blind dispatch-tape replay loop (`policy_bits == 0`):
+ * zero opcodes, zero kernel names, zero tile/batch selection branches! */
+int32_t kont_mtl_graph_submit_tape(kont_mtl_graph_t *g,
+                                   const void *tape_bytes,
+                                   uint32_t n_dispatches,
+                                   int32_t mark_recur_saved) {
+    if (!g || !g->psos || (!tape_bytes && n_dispatches > 0u)) return -1;
     int32_t slot = -1;
     for (uint32_t k = 0u; k < KONT_MG_MAX_TICKETS; ++k) {
         uint32_t cand = (g->ticket_next + k) % KONT_MG_MAX_TICKETS;
@@ -419,57 +620,67 @@ int32_t kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g,
     }
     if (slot < 0) return -6;
     @autoreleasepool {
-        uint32_t active_topk   = active_topk_and_budget & 0xFFu;
-        uint32_t expert_budget = (active_topk_and_budget >> 8u) & 0xFFu;
+        const kont_gpu_dispatch_t *ds = (const kont_gpu_dispatch_t *)tape_bytes;
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         if (!cb) return -7;
-        /* ADR-0094: for B<=8 readonly-GDN waves, snapshot only tiny ~2.9 MiB conv1d/PLE rings in-band! */
-        if (g->wave_gdn_readonly && op_start == 0u) {
-            kont_mg_snapshot_recurrent(g, cb, 1);
-        }
-        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-        int save_rec = g->wave_save_recur_in;
-        for (uint32_t i = op_start; i < op_end; ++i) {
-            const kont_mg_op_t *op = &g->ops[i];
-            if (save_rec && op->kind == KONT_MG_OP_PLE_GATE_CONV && g->recur_ple_h4) {
-                [enc endEncoding];
-                id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                id<MTLBuffer> b0 = mgt_buf(g, op->bufs[0]), b1 = mgt_buf(g, op->bufs[1]), b2 = mgt_buf(g, op->bufs[2]);
-                NSUInteger s0 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
-                NSUInteger s1 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[1]];
-                NSUInteger s2 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[2]];
-                if (s0 > 0 && s0 <= b0.length) [bl copyFromBuffer:b0 sourceOffset:0 toBuffer:g->recur_ple_h4 destinationOffset:0 size:s0];
-                if (s1 > 0 && s1 <= b1.length) [bl copyFromBuffer:b1 sourceOffset:0 toBuffer:g->recur_ple_k  destinationOffset:0 size:s1];
-                if (s2 > 0 && s2 <= b2.length) [bl copyFromBuffer:b2 sourceOffset:0 toBuffer:g->recur_ple_v  destinationOffset:0 size:s2];
-                [bl endEncoding];
-                enc = [cb computeCommandEncoder];
-            } else if (save_rec && op->kind == KONT_MG_OP_GDN_CONV_SILU && g->wave_gdn_idx < g->n_recur_gdn && g->recur_gdn_qkv[g->wave_gdn_idx]) {
-                uint32_t gi = g->wave_gdn_idx;
-                uint32_t ba_bid = (i + 2u < g->n_ops && g->ops[i + 2u].kind == KONT_MG_OP_GDN_RECURRENCE)
-                                ? g->ops[i + 2u].bufs[1] : KONT_MG_NONE_BUF;
-                [enc endEncoding];
-                id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                id<MTLBuffer> bq = mgt_buf(g, op->bufs[0]);
-                NSUInteger sq = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
-                if (sq > 0 && sq <= bq.length) [bl copyFromBuffer:bq sourceOffset:0 toBuffer:g->recur_gdn_qkv[gi] destinationOffset:0 size:sq];
-                if (ba_bid < g->n_bufs && g->recur_gdn_ba[gi]) {
-                    id<MTLBuffer> bb = mgt_buf(g, ba_bid);
-                    NSUInteger sb = (NSUInteger)n_tokens * g->buf_stride[ba_bid];
-                    if (sb > 0 && sb <= bb.length) [bl copyFromBuffer:bb sourceOffset:0 toBuffer:g->recur_gdn_ba[gi] destinationOffset:0 size:sb];
-                }
-                [bl endEncoding];
-                enc = [cb computeCommandEncoder];
-                g->wave_gdn_idx++;
+        id<MTLComputeCommandEncoder> enc = nil;
+        for (uint32_t i = 0u; i < n_dispatches; ++i) {
+            const kont_gpu_dispatch_t *d = &ds[i];
+            if (d->kind == KONT_GPU_DISP_SNAP_REC) {
+                if (enc) { [enc endEncoding]; enc = nil; }
+                kont_mg_snapshot_recurrent(g, cb, 1);
+                continue;
             }
-            kont_mg_encode_batch_op(enc, g, op, n_tokens, pos0, run_lmhead,
-                                    active_topk, expert_budget,
-                                    &g->wave_last_E, &g->wave_last_k, &g->wave_last_tw);
+            if (d->kind == KONT_GPU_DISP_BLIT_COPY) {
+                if (enc) { [enc endEncoding]; enc = nil; }
+                NSUInteger so = 0u, doff = 0u;
+                id<MTLBuffer> sb = mgt_resolve_handle(g, d->buf_ids[0], &so);
+                id<MTLBuffer> db = mgt_resolve_handle(g, d->buf_ids[1], &doff);
+                so += (NSUInteger)d->buf_off[0];
+                doff += (NSUInteger)d->buf_off[1];
+                NSUInteger sz = (NSUInteger)d->grid[0];
+                if (sz > 0u && so + sz <= sb.length && doff + sz <= db.length) {
+                    id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                    [bl copyFromBuffer:sb sourceOffset:so toBuffer:db destinationOffset:doff size:sz];
+                    [bl endEncoding];
+                }
+                continue;
+            }
+            if (d->pso_id >= g->psos->n_dyn_psos || !g->psos->dyn_psos[d->pso_id]) {
+                if (enc) [enc endEncoding];
+                return -8;
+            }
+            if (!enc) enc = [cb computeCommandEncoder];
+            [enc setComputePipelineState:g->psos->dyn_psos[d->pso_id]];
+            uint32_t nb = (d->n_bufs <= KONT_GPU_DISP_MAX_BUFS) ? d->n_bufs : KONT_GPU_DISP_MAX_BUFS;
+            for (uint32_t j = 0u; j < nb; ++j) {
+                NSUInteger bo = 0u;
+                id<MTLBuffer> buf = mgt_resolve_handle(g, d->buf_ids[j], &bo);
+                [enc setBuffer:buf offset:bo + (NSUInteger)d->buf_off[j] atIndex:(NSUInteger)d->buf_slot[j]];
+            }
+            uint32_t ni = (d->n_imms <= KONT_GPU_DISP_MAX_IMMS) ? d->n_imms : KONT_GPU_DISP_MAX_IMMS;
+            for (uint32_t j = 0u; j < ni; ++j) {
+                uint32_t io = d->imm_off[j], il = d->imm_len[j];
+                if (io + il <= KONT_GPU_DISP_IMM_BYTES && il > 0u) {
+                    [enc setBytes:d->imm_data + io length:(NSUInteger)il atIndex:(NSUInteger)d->imm_slot[j]];
+                }
+            }
+            MTLSize blk = MTLSizeMake(d->block[0], d->block[1], d->block[2]);
+            if (d->kind == KONT_GPU_DISP_THREADS) {
+                [enc dispatchThreads:MTLSizeMake(d->grid[0], d->grid[1], d->grid[2]) threadsPerThreadgroup:blk];
+            } else if (d->kind == KONT_GPU_DISP_INDIRECT) {
+                NSUInteger io = 0u;
+                id<MTLBuffer> ib = mgt_resolve_handle(g, d->indir_buf, &io);
+                [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + (NSUInteger)d->indir_off threadsPerThreadgroup:blk];
+            } else {
+                [enc dispatchThreadgroups:MTLSizeMake(d->grid[0], d->grid[1], d->grid[2]) threadsPerThreadgroup:blk];
+            }
         }
-        [enc endEncoding];
+        if (enc) [enc endEncoding];
         [cb commit];
         g->ticket_cbs[slot] = cb;
         g->ticket_active[slot] = 1u;
-        if (save_rec && op_end == g->n_ops) g->recur_inputs_saved = 1;
+        if (mark_recur_saved) g->recur_inputs_saved = 1;
         return slot;
     }
 }

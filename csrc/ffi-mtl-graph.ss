@@ -22,6 +22,11 @@
     "static int32_t mg_prefill_shim(kont_mtl_graph_t *g, ___SCMOBJ toks_s32, uint32_t n) { if (!g || (size_t)n > (size_t)___S32VECTORSIZE(toks_s32)) return -1; return kont_mtl_graph_prefill(g, ___CAST(const int32_t*, ___BODY_AS(toks_s32, ___tS32VECTOR)), n); }"
     "static int32_t mg_step_shim(kont_mtl_graph_t *g, int32_t tok, double temp, uint64_t seed, ___SCMOBJ out_u32_4) { if (!g || (size_t)___U32VECTORSIZE(out_u32_4) < 4u) return -1; return kont_mtl_graph_step(g, tok, (float)temp, seed, ___CAST(uint32_t*, ___BODY_AS(out_u32_4, ___tU32VECTOR))); }"
     "static int32_t mg_begin_wave_shim(kont_mtl_graph_t *g, ___SCMOBJ toks_s32, uint32_t n, int32_t save_rec, ___SCMOBJ plan_u8) { if (!g || (size_t)n > (size_t)___S32VECTORSIZE(toks_s32)) return -1; const void *p = (plan_u8 == ___FAL) ? NULL : ___CAST(const void*, ___BODY_AS(plan_u8, ___tU8VECTOR)); uint32_t plen = (plan_u8 == ___FAL) ? 0u : (uint32_t)___U8VECTORSIZE(plan_u8); return kont_mtl_graph_begin_wave(g, ___CAST(const int32_t*, ___BODY_AS(toks_s32, ___tS32VECTOR)), n, save_rec, p, plen); }"
+    "static int32_t mg_read_op_shim(const kont_mtl_graph_t *g, uint32_t idx, ___SCMOBJ out_u32) { if (!g || (size_t)___U32VECTORSIZE(out_u32) < KONT_GPU_OP_META_U32S) return -1; return kont_mtl_graph_read_op(g, idx, ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR))); }"
+    "static int32_t mg_wave_state_shim(const kont_mtl_graph_t *g, ___SCMOBJ out_u32) { if (!g || (size_t)___U32VECTORSIZE(out_u32) < 4u) return -1; return kont_mtl_graph_wave_state(g, ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR))); }"
+    "static int32_t mg_submit_tape_shim(kont_mtl_graph_t *g, ___SCMOBJ tape_u8, uint32_t nd, int32_t mr) { if (!g || (size_t)nd * KONT_GPU_DISP_BYTES > (size_t)___U8VECTORSIZE(tape_u8)) return -1; return kont_mtl_graph_submit_tape(g, ___CAST(const void*, ___BODY_AS(tape_u8, ___tU8VECTOR)), nd, mr); }"
+    "static int32_t mg_write_buf_u32_shim(kont_mtl_graph_t *g, uint32_t bid, uint64_t off, ___SCMOBJ src_u32, uint32_t count) { if (!g || (size_t)count > (size_t)___U32VECTORSIZE(src_u32)) return -1; return kont_mtl_graph_write_buf(g, bid, off, ___CAST(const void*, ___BODY_AS(src_u32, ___tU32VECTOR)), (uint64_t)count * 4ULL); }"
+    "static int32_t mg_read_buf_u32_shim(kont_mtl_graph_t *g, uint32_t bid, uint64_t off, ___SCMOBJ dst_u32, uint32_t count) { if (!g || (size_t)count > (size_t)___U32VECTORSIZE(dst_u32)) return -1; return kont_mtl_graph_read_buf(g, bid, off, ___CAST(void*, ___BODY_AS(dst_u32, ___tU32VECTOR)), (uint64_t)count * 4ULL); }"
     "static int32_t mg_end_wave_shim(kont_mtl_graph_t *g, uint32_t n, int32_t run_lm, int32_t adv_pos, ___SCMOBJ out_s32, ___SCMOBJ out_u32_4) { if (!g || (out_s32 != ___FAL && (size_t)n > (size_t)___S32VECTORSIZE(out_s32)) || (size_t)___U32VECTORSIZE(out_u32_4) < 4u) return -1; int32_t *op = (out_s32 == ___FAL) ? NULL : ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)); return kont_mtl_graph_end_wave(g, n, run_lm, adv_pos, op, ___CAST(uint32_t*, ___BODY_AS(out_u32_4, ___tU32VECTOR))); }"
     "static int32_t mg_compact_kv_plan_shim(kont_mtl_graph_t *g, ___SCMOBJ plan_u8) { if (!g || plan_u8 == ___FAL) return -1; return kont_mtl_graph_compact_kv_plan(g, ___CAST(const void*, ___BODY_AS(plan_u8, ___tU8VECTOR)), (uint32_t)___U8VECTORSIZE(plan_u8)); }"
     "static int32_t mg_tok_encode_shim(kont_tokenizer_t *tok, const char *txt, ___SCMOBJ out_s32, uint32_t cap) { if (!tok || !txt || (size_t)cap > (size_t)___S32VECTORSIZE(out_s32)) return -1; return kont_tok_encode(tok, txt, ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)), (int32_t)cap); }"
@@ -49,8 +54,13 @@
     (c-kont-mtl-graph-max-seq      (kont_mtl_graph_t*) unsigned-int32 "kont_mtl_graph_max_seq")
     (c-kont-mtl-graph-op-count     (kont_mtl_graph_t*) unsigned-int32 "kont_mtl_graph_op_count")
     (c-kont-mtl-graph-op-kind      (kont_mtl_graph_t* unsigned-int32) unsigned-int32 "kont_mtl_graph_op_kind")
+    (c-kont-mtl-graph-read-op      (kont_mtl_graph_t* unsigned-int32 scheme-object) int32 "mg_read_op_shim")
+    (c-kont-mtl-graph-wave-state   (kont_mtl_graph_t* scheme-object) int32 "mg_wave_state_shim")
+    (c-kont-mtl-graph-resolve-pso  (kont_mtl_graph_t* unsigned-int32 nonnull-char-string int32 int32 unsigned-int32 int32 unsigned-int32) int32 "kont_mtl_graph_resolve_pso")
     (c-kont-mtl-graph-begin-wave   (kont_mtl_graph_t* scheme-object unsigned-int32 int32 scheme-object) int32 "mg_begin_wave_shim")
-    (c-kont-mtl-graph-submit-op-range (kont_mtl_graph_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 int32 unsigned-int32) int32 "kont_mtl_graph_submit_op_range")
+    (c-kont-mtl-graph-submit-tape  (kont_mtl_graph_t* scheme-object unsigned-int32 int32) int32 "mg_submit_tape_shim")
+    (c-kont-mtl-graph-write-buf-u32 (kont_mtl_graph_t* unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "mg_write_buf_u32_shim")
+    (c-kont-mtl-graph-read-buf-u32  (kont_mtl_graph_t* unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "mg_read_buf_u32_shim")
     (c-kont-mtl-graph-poll-ticket  (kont_mtl_graph_t* int32) int32 "kont_mtl_graph_poll_ticket")
     (c-kont-mtl-graph-wait-ticket  (kont_mtl_graph_t* int32) int32 "kont_mtl_graph_wait_ticket")
     (c-kont-mtl-graph-release-tickets (kont_mtl_graph_t*) void "kont_mtl_graph_release_tickets")
