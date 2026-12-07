@@ -96,6 +96,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-vpt-migration-dag.org][SRS & Design — Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap + Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG (4.5 ms Live Migration / 1.14x Q8_0 Speedup)]] (=KontinuumEmmuVptMigrationDag=, =REQ-EMMU-72..73=)
 - [[file:designs/epistemic-mmu-parallel-coalesce-zerospill.org][SRS & Design — All-Core Multi-TG Parallel Epistemic Coalescing, Zero-Spill Full-Occupancy Paired-Block Compute Tiles & Heterogeneous Zero-Penalty Context Ceiling Governor (1.23x-1.26x GPU / 187.8K tok/s / 4.63x vs 4x1024)]] (=KontinuumEmmuParallelCoalesceZeroSpill=, =REQ-EMMU-74..75=)
 - [[file:designs/epistemic-mmu-convergence-skip-compact-act.org][SRS & Design — Online Self-Measured Residual-Convergence Epistemic Depth-Skip & Unified Compact-Activation Zero-Dead-Write FFN Pipeline (1.40x-1.48x GPU / 212.2K tok/s / 5.23x vs 4x1024)]] (=KontinuumEmmuConvergenceSkipCompactAct=, =REQ-EMMU-76..77=)
+- [[file:designs/epistemic-mmu-graded-k-block-sparse.org][SRS & Design — Continuous Convergence-Modulated Graded-K Expert Budgeting & Same-Layer Activation-Energy Block-Sparse Down-Projection (1.40x-1.57x vs REQ-76..77 / 1.89x-2.72x vs Dense / Real Qwen4-35B-A3B Qualified)]] (=KontinuumEmmuGradedKBlockSparse=, =REQ-EMMU-78..79=)
 
 ** Core RFCs (=docs/rfcs/=)
 

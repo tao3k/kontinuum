@@ -653,6 +653,10 @@ typedef struct {
     uint32_t        enable_compact_act_pipe;
     uint32_t        conv_skip_tau_bps;
     uint32_t        conv_max_skip_streak;
+    uint32_t        graded_k_ceil_bps;
+    uint32_t        graded_k_floor;
+    uint32_t        dn_block_energy_mass_bps;
+    uint32_t        dn_min_active_blocks;
 } kont_metal_megawave_dispatch_cfg_t;
 
 int kont_metal_vpt_dispatch_megawave_slc_async(kont_metal_vpt_moe_ctx_t *ctx,

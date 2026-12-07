@@ -59,7 +59,10 @@ typedef struct {
     id<MTLBuffer> buf_par_fold_scale;
     id<MTLBuffer> buf_conv_scores;
     id<MTLBuffer> buf_conv_streak;
+    id<MTLBuffer> buf_blk_energy;
+    id<MTLBuffer> buf_par_prot_cursors;
     uint32_t      conv_tok_cap;
+    uint32_t      blk_energy_words;
     size_t        out_bk_cap;
     size_t        ffn_xnorm_cap;
     size_t        ffn_xnorm_h_cap;
@@ -129,6 +132,9 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_router_epistemic_coalesce;
     id<MTLComputePipelineState>  pso_par_coalesce_topk_hist;
     id<MTLComputePipelineState>  pso_par_coalesce_conv_topk_hist;
+    id<MTLComputePipelineState>  pso_par_coalesce_graded_topk_hist;
+    id<MTLComputePipelineState>  pso_par_coalesce_spine_emit;
+    id<MTLComputePipelineState>  pso_par_coalesce_spine_scatter;
     id<MTLComputePipelineState>  pso_par_coalesce_exfold_emit;
     id<MTLComputePipelineState>  pso_par_coalesce_scatter;
     id<MTLComputePipelineState>  pso_slc_hot_ema_update;
@@ -194,6 +200,8 @@ struct kont_metal_vpt_moe_ctx {
     id<MTLComputePipelineState>  pso_ws256_2bar_dn[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_gu_h[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_zerospill_paired_dn[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_gu_energy_h[KONT_VPT_SPEC_SLOTS];
+    id<MTLComputePipelineState>  pso_zerospill_paired_dn_sparse[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_gemv_compact_gu_small[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_amx_compact_gu_medium[KONT_VPT_SPEC_SLOTS];
     id<MTLComputePipelineState>  pso_canonical_reduce;

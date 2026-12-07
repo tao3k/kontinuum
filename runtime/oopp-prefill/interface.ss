@@ -12,7 +12,8 @@
         (prefix-in "tiered-vpt-ring.ss" tvr.)
         (prefix-in "vpt-migration-dag.ss" vmd.)
         (prefix-in "parallel-coalesce-zerospill.ss" pcz.)
-        (prefix-in "convergence-skip-compact-act.ss" csc.))
+        (prefix-in "convergence-skip-compact-act.ss" csc.)
+        (prefix-in "graded-k-block-sparse.ss" gkb.))
 
 (export OoppPrefill)
 
@@ -48,6 +49,7 @@
           plan-vpt-migration-dag: vmd.plan-vpt-migration-dag
           plan-parallel-coalesce-zerospill: pcz.plan-parallel-coalesce-zerospill
           plan-convergence-skip-compact-act: csc.plan-convergence-skip-compact-act
+          plan-graded-k-block-sparse: gkb.plan-graded-k-block-sparse
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -73,6 +75,8 @@
                           context-ceiling-governor: pcz.ContextCeilingGovernorPolicy.
                           convergence-depth-skip: csc.ConvergenceDepthSkipPolicy.
                           compact-activation-pipe: csc.CompactActivationPipePolicy.
+                          graded-k-budget: gkb.GradedKBudgetPolicy.
+                          block-sparse-down-proj: gkb.BlockSparseDownProjPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
                           exfold-table: impl.ExFoldTableProto.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract
