@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
+        :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -38,7 +39,8 @@
       (set! *emmu-session-ema-table* (make-hash-table))
       (set! *emmu-session-firewall-table* (make-hash-table)))
     (lambda () (mutex-unlock! *emmu-session-ema-mutex*)))
-  (reset-emmu-resumable-silicon-serving!))
+  (reset-emmu-resumable-silicon-serving!)
+  (reset-emmu-streaming-silicon-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (dynamic-wind
@@ -622,6 +624,14 @@
         (string=? path "/v1/emmu/sessions/silicon-bank/reap")
         (string=? path "/v1/emmu/sessions/silicon-bank/telemetry"))
     (dispatch-emmu-resumable-silicon-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0119: Live Streaming Pressure-Resumable Byte-Governed Silicon Fabric routes
+   ((or (string=? path "/v1/emmu/sessions/resumable-wave/stream")
+        (string=? path "/v1/emmu/sessions/resumable-wave/resume/stream")
+        (string=? path "/v1/emmu/sessions/streaming-fabric/reap")
+        (string=? path "/v1/emmu/sessions/streaming-fabric/telemetry"))
+    (dispatch-emmu-streaming-silicon-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

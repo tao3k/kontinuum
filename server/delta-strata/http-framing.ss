@@ -46,6 +46,7 @@
         ((= code 404) "Not Found")
         ((= code 408) "Request Timeout")
         ((= code 409) "Conflict")
+        ((= code 410) "Gone")
         ((= code 413) "Payload Too Large")
         ((= code 422) "Unprocessable Entity")
         ((= code 429) "Too Many Requests")

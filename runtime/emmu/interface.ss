@@ -45,4 +45,5 @@
               graded-sparse-serving
               ctx-governed-wave
               escape-residency-wave
-              resumable-silicon-bank))
+              resumable-silicon-bank
+              streaming-silicon-fabric))

@@ -373,10 +373,11 @@
         #f
         (begin (%bump! gw 'micro-core) (apply values vals)))))
 
-   ;; --- Island 2: `ADR-0114..0118` EMMU routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
+   ;; --- Island 2: `ADR-0114..0119` EMMU routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
    ((and (string=? method "GET")
          (or (string=? path "/v1/emmu/host/uma-headroom")
-             (string=? path "/v1/emmu/sessions/silicon-bank/telemetry")))
+             (string=? path "/v1/emmu/sessions/silicon-bank/telemetry")
+             (string=? path "/v1/emmu/sessions/streaming-fabric/telemetry")))
     (let ((disp (or gw.emmu-dispatcher
                     (lambda (m p b)
                       (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
@@ -384,7 +385,8 @@
       (disp method path body)))
 
    ((and (string=? method "POST")
-         (string=? path "/v1/emmu/sessions/silicon-bank/reap"))
+         (or (string=? path "/v1/emmu/sessions/silicon-bank/reap")
+             (string=? path "/v1/emmu/sessions/streaming-fabric/reap")))
     (let ((disp (or gw.emmu-dispatcher
                     (lambda (m p b)
                       (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
@@ -411,7 +413,9 @@
              (string=? path "/v1/emmu/sessions/firewall")
              (string=? path "/v1/emmu/sessions/escape-residency-wave")
              (string=? path "/v1/emmu/sessions/resumable-wave")
-             (string=? path "/v1/emmu/sessions/resumable-wave/resume")))
+             (string=? path "/v1/emmu/sessions/resumable-wave/resume")
+             (string=? path "/v1/emmu/sessions/resumable-wave/stream")
+             (string=? path "/v1/emmu/sessions/resumable-wave/resume/stream")))
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
