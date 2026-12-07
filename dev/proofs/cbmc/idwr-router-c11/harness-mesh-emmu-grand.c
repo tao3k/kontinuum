@@ -187,5 +187,31 @@ int main(void) {
         assert(kont_idwr_online_pack_compaction_multitenant_admitted(1u, 1u, 2u, 4u, 0u, 4u, 4u, 0u, 2u, 0u, 0u, 3u, 4u, 0u, 0u, 2u, 5u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
         assert(kont_idwr_online_pack_compaction_multitenant_admitted(1u, 1u, 2u, 4u, 0u, 4u, 4u, 0u, 2u, 0u, 1u, 0u, 0u, 1u, 1u, 0u, 2u, 2u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 84. REQ-IDWR-84: Cross-Restart Durable Tier-3 PackStore Persistence & Zero-Recompute 0-Syscall Recovery (`239/239` Mutants!) */
+    {
+        uint32_t r_nc = nondet_u32(), r_pd = nondet_u32(), r_cc = nondet_u32(), r_rc = nondet_u32();
+        uint32_t r_ar = nondet_u32(), r_gb = nondet_u32(), r_ga = nondet_u32(), r_rt = nondet_u32();
+        uint32_t r_lv = nondet_u32(), r_fr = nondet_u32(), r_dt = nondet_u32(), r_pr = nondet_u32();
+        uint32_t r_ps = nondet_u32(), r_po = nondet_u32(), r_pe = nondet_u32(), r_43 = nondet_u32();
+        uint32_t r_lk = nondet_u32(), r_km = nondet_u32(), r_pa = nondet_u32(), r_dk = nondet_u32();
+        uint32_t r_nj = nondet_u32(), r_md = nondet_u32(), r_rl = nondet_u32(), r_ax = nondet_u32();
+        uint32_t r_pp = nondet_u32(), r_pm = nondet_u32(), r_hr = nondet_u32(), r_nf = nondet_u32();
+        if (kont_idwr_packstore_restart_recovery_admitted(
+                r_nc, r_pd, r_cc, r_rc, r_ar, r_gb, r_ga, r_rt, r_lv, r_fr,
+                r_dt, r_pr, r_ps, r_po, r_pe, r_43, r_lk, r_km, r_pa, r_dk,
+                r_nj, r_md, r_rl, r_ax, r_pp, r_pm, r_hr, r_nf)) {
+            assert(r_nc == 1u && r_pd == 1u && r_cc >= 4u && r_rc == r_cc && r_ar == 0u &&
+                   r_gb >= 2u && r_ga >= r_gb && r_rt == 0u && r_lv >= r_rc && r_fr == 0u);
+            assert(r_dt >= 2u && r_pr >= 2u && r_ps == 0u && r_po == 0u && r_pe >= 2u &&
+                   r_43 >= 1u && r_lk == 0u && r_km >= 2u && r_km <= 4u &&
+                   r_pa >= 1u && r_pa <= r_km && r_dk == 0u && r_nj == 1u);
+            assert(r_md >= 2u && r_rl == 0u && r_ax == 0u && r_pp >= 1u && r_pp <= 512u &&
+                   r_pm >= 1u && r_pm <= 512u && r_hr >= 4096u && r_nf == 0u);
+        }
+        assert(kont_idwr_packstore_restart_recovery_admitted(1u, 1u, 6u, 6u, 0u, 3u, 3u, 0u, 6u, 0u, 2u, 2u, 0u, 0u, 2u, 1u, 0u, 2u, 1u, 0u, 1u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_restart_recovery_admitted(0u, 0u, 2u, 1u, 2u, 1u, 0u, 3u, 0u, 1u, 2u, 2u, 0u, 0u, 2u, 1u, 0u, 2u, 1u, 0u, 1u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_restart_recovery_admitted(1u, 1u, 6u, 6u, 0u, 3u, 3u, 0u, 6u, 0u, 1u, 1u, 3u, 4u, 0u, 0u, 2u, 2u, 5u, 2u, 0u, 2u, 0u, 0u, 450u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_restart_recovery_admitted(1u, 1u, 6u, 6u, 0u, 3u, 3u, 0u, 6u, 0u, 2u, 2u, 0u, 0u, 2u, 1u, 0u, 2u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

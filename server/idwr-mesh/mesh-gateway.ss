@@ -41,7 +41,8 @@
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer
         :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
-        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank)
+        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
+        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -119,8 +120,9 @@
 
 (def (open-mesh-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx
                                port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
-                               pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack"))
-  (let* ((ec    (open-mesh-emmu-cache! p-pack))
+                               pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
+                               fresh-pack?: (p-fresh-pack? #t))
+  (let* ((ec    (open-mesh-emmu-cache! p-pack fresh?: p-fresh-pack?))
          (fb    (open-mesh-emmu-feedback!))
          (esc   (open-mesh-emmu-escape! gemma-gguf))
          (wh    (open-unified-8d-wormhole!))
@@ -648,7 +650,8 @@
                               (universal-basis-try-http-route! gw rl body sid dom)
                               (cross-model-transfer-try-http-route! gw rl body sid dom)
                               (spectral-cluster-try-http-route! gw rl body sid dom)
-                              (paged-multiturn-try-http-route! gw rl body))))
+                              (paged-multiturn-try-http-route! gw rl body)
+                              (packstore-restart-try-http-route! gw rl body))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"

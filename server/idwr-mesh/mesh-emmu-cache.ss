@@ -25,6 +25,8 @@
         emmu-cache-park-session!
         emmu-cache-recall-session!
         emmu-cache-compact-session!
+        emmu-cache-rehydrate-symbolic-entry!
+        emmu-cache-pack-stats-alist
         emmu-cache-get-session
         emmu-cache-next-dred-epoch!
         emmu-cache-record-tenant-reject!
@@ -124,22 +126,25 @@
   cache-engine: 'emmu-cache
   role:         'dual-plane-arena-plus-tier3-packstore-native-emmu-cache)
 
-(def (open-mesh-emmu-cache! pack-path
+(def (open-mesh-emmu-cache! p-pack-path
                                   arena-cap: (p-cap 64)
                                   pack-bytes: (p-pack-bytes (* 16 1024 1024))
                                   fresh?: (p-fresh? #t))
-  (when (and p-fresh? (file-exists? pack-path))
-    (with-exception-catcher (lambda (_) #f) (lambda () (delete-file pack-path))))
+  (when (and p-fresh? (file-exists? p-pack-path))
+    (with-exception-catcher (lambda (_) #f) (lambda () (delete-file p-pack-path))))
   (let* ((arena (c-kont-emmu-arena-create p-cap))
          (_     (unless arena (error "EMMU Cache: arena create failed")))
          (disj  (c-kont-emmu-planes-disjoint arena))
          (_     (unless (= disj 1) (error "EMMU Cache: Plane A/B not 128B-disjoint")))
-         (pack  (c-kont-emmu-pack-open pack-path 64 128 p-pack-bytes))
+         (pack  (c-kont-emmu-pack-open p-pack-path 64 128 p-pack-bytes))
          (_     (unless pack
                   (c-kont-emmu-arena-free arena)
-                  (error "EMMU Cache: PackStore open failed" pack-path))))
+                  (error "EMMU Cache: PackStore open failed" p-pack-path)))
+         (ps0   (make-u64vector 10 0))
+         (_     (c-kont-emmu-pack-stats pack ps0))
+         (gen0  (max 1 (u64vector-ref ps0 0))))
     (.o (:: @ Unified8dEmmuCache.)
-        pack-path:      pack-path
+        pack-path:      p-pack-path
         arena-cap:      p-cap
         arena-box:      (box arena)
         pack-box:       (box pack)
@@ -147,23 +152,23 @@
         dred-epoch-box: (box 1)
         sessions:       (make-table)
         stats:          (vector
-                         1    ;; 0: emmu-cache-native-only (1 = pure EMMU Cache)
-                         disj ;; 1: planes-disjoint (1)
-                         0    ;; 2: emmu-publishes
-                         0    ;; 3: emmu-ghost-scans
-                         0    ;; 4: emmu-ghost-hits
-                         0    ;; 5: emmu-forks
-                         0    ;; 6: emmu-parks
-                         0    ;; 7: emmu-recalls
-                         0    ;; 8: pack-dedup-hits
-                         0    ;; 9: pack-dedup-saved-bytes
-                         0    ;; 10: pack-restore-syscalls (ALWAYS 0!)
-                         0    ;; 11: pack-compacts
-                         1    ;; 12: pack-generation
-                         0    ;; 13: pack-retracted-after
-                         0    ;; 14: tenant-rejects
-                         0    ;; 15: active-liquid-scopes
-                         0    ;; 16: parked-symbolic-scopes
+                         1                    ;; 0: emmu-cache-native-only (1 = pure EMMU Cache)
+                         disj                 ;; 1: planes-disjoint (1)
+                         0                    ;; 2: emmu-publishes
+                         0                    ;; 3: emmu-ghost-scans
+                         0                    ;; 4: emmu-ghost-hits
+                         0                    ;; 5: emmu-forks
+                         0                    ;; 6: emmu-parks
+                         0                    ;; 7: emmu-recalls
+                         (u64vector-ref ps0 3) ;; 8: pack-dedup-hits
+                         (u64vector-ref ps0 6) ;; 9: pack-dedup-saved-bytes
+                         0                    ;; 10: pack-restore-syscalls (ALWAYS 0!)
+                         0                    ;; 11: pack-compacts
+                         gen0                 ;; 12: pack-generation
+                         (u64vector-ref ps0 2) ;; 13: pack-retracted-after
+                         0                    ;; 14: tenant-rejects
+                         0                    ;; 15: active-liquid-scopes
+                         0                    ;; 16: parked-symbolic-scopes
                          ))))
 
 (def (close-mesh-emmu-cache! ec)
@@ -211,7 +216,7 @@
       seam-box:         (box p-seam)
       sb-box:           (box p-sb)
       verified-hsp-box: (box #f)
-      verified-hds-box: (box (%copy-f32 p-heads))))
+      verified-hds-box: (box (if p-heads (%copy-f32 p-heads) #f))))
 
 (def (emmu-cache-get-session ec session-id)
   (table-ref (.@ ec sessions) session-id #f))
@@ -224,6 +229,46 @@
 (def (emmu-cache-record-tenant-reject! ec)
   (let ((st (.@ ec stats)))
     (vector-set! st 14 (+ (vector-ref st 14) 1))))
+
+(def (emmu-cache-pack-stats-alist ec)
+  (let ((pack (unbox (.@ ec pack-box)))
+        (ps   (make-u64vector 10 0)))
+    (when pack (c-kont-emmu-pack-stats pack ps))
+    `((generation        . ,(u64vector-ref ps 0))
+      (live-entries      . ,(u64vector-ref ps 1))
+      (retracted-entries . ,(u64vector-ref ps 2))
+      (dedup-hits        . ,(u64vector-ref ps 3))
+      (unique-blobs      . ,(u64vector-ref ps 4))
+      (restore-syscalls  . ,(u64vector-ref ps 5))
+      (dedup-saved-bytes . ,(u64vector-ref ps 6))
+      (unique-bytes      . ,(u64vector-ref ps 7))
+      (arena-used-bytes  . ,(u64vector-ref ps 8))
+      (total-file-bytes  . ,(u64vector-ref ps 9)))))
+
+;; Rehydrate a parked Phase-4 Symbolic EMMU Cache entry from durable metadata
+;; backed by an existing reopened Tier-3 Single-mmap `.kpack` file (`0` RAM
+;; `V_24` banks allocated, `0` disk GGUF reads!).
+(def (emmu-cache-rehydrate-symbolic-entry! ec session-id tenant-domain model-id hdim hsp32 parent-sp ghost16)
+  (let* ((arena (unbox (.@ ec arena-box)))
+         (dom   (if (> tenant-domain 0) tenant-domain 1001))
+         (slot  (%alloc-slot! ec))
+         (gen   (c-kont-emmu-publish arena slot hsp32 ghost16 dom 64 2000 0 (+ slot 1) (+ slot 100)))
+         (vok   (if (> gen 0) (c-kont-emmu-verify-milestone arena slot) 0))
+         (eok   (if (= vok 1) (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000)) 0)))
+    (unless (= eok 1)
+      (error "EMMU Cache: symbolic rehydrate failed" session-id dom))
+    (let ((ent (%make-entry session-id dom model-id hdim slot gen
+                            (%copy-u8 hsp32)
+                            (if (and parent-sp (> (u8vector-length parent-sp) 0))
+                              (%copy-u8 parent-sp)
+                              (make-u8vector 0))
+                            (%copy-u8 ghost16)
+                            #f #f #f)))
+      (set-box! (.@ ent phase-box) 'symbolic)
+      (table-set! (.@ ec sessions) session-id ent)
+      (%recount-phases! ec)
+      `((ok . #t) (session-id . ,session-id) (slot-idx . ,slot)
+        (epoch-gen . ,gen) (h-spine-hex . ,(%u8->hex hsp32 8))))))
 
 ;; Publish or update a live 8D turn in EMMU Cache (auto-recalls if parked!).
 ;; Returns alist: (spectral-bank, slot-idx, epoch-gen, h-spine-hex, ghost-hit, phase, emmu-native).

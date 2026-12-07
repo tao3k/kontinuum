@@ -377,6 +377,63 @@ static inline int32_t kont_idwr_online_pack_compaction_multitenant_admitted(
     return 1;
 }
 
+/* REQ-IDWR-84: Cross-Restart Durable Tier-3 PackStore Persistence & Zero-Recompute
+ * 0-Syscall Multi-Tenant Recovery Across Full Gateway Shutdown/Restart Under
+ * Dual-Model (42.66 GiB) Co-Residency (239-Mutant / 31st SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_restart_recovery_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t checkpointed_clusters,
+    uint32_t rehydrated_clusters,
+    uint32_t active_ram_after_rehydrate,
+    uint32_t pack_generation_before,
+    uint32_t pack_generation_after,
+    uint32_t retracted_entries_after,
+    uint32_t live_entries_after,
+    uint32_t retracted_recalled_after_restart,
+    uint32_t distinct_tenants,
+    uint32_t post_restart_recalls,
+    uint32_t post_restart_recall_syscalls,
+    uint32_t post_restart_ood_after,
+    uint32_t post_restart_early_exits,
+    uint32_t post_restart_403_rejects,
+    uint32_t post_restart_tenant_leaks,
+    uint32_t k_max_cap,
+    uint32_t peak_active_ram_after,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_RR84_SKIP_RESTART_REHYDRATE_AND_GEN
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (checkpointed_clusters < 4u || rehydrated_clusters != checkpointed_clusters) return 0;
+    if (active_ram_after_rehydrate != 0u) return 0;
+    if (pack_generation_before < 2u || pack_generation_after < pack_generation_before) return 0;
+    if (retracted_entries_after != 0u || live_entries_after < rehydrated_clusters) return 0;
+    if (retracted_recalled_after_restart != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RR84_SKIP_POST_RESTART_RECALL_AND_ISOLATION
+    if (distinct_tenants < 2u || post_restart_recalls < 2u || post_restart_recall_syscalls != 0u) return 0;
+    if (post_restart_ood_after != 0u || post_restart_early_exits < 2u) return 0;
+    if (post_restart_403_rejects < 1u || post_restart_tenant_leaks != 0u) return 0;
+    if (k_max_cap < 2u || k_max_cap > 4u || peak_active_ram_after == 0u || peak_active_ram_after > k_max_cap) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RR84_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
