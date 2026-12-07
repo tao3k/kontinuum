@@ -655,4 +655,130 @@ void kont_metal_rollback_psos(void) {
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);
 }
 
+/* =========================================================================
+ * ADR-0157 / REQ-IDWR-108 Domain #3 (`metal-objc-gpu`) Generic 5-Primitive
+ * Native Metal Capability Sidecar (ZERO domain/operator semantics in C/ObjC)
+ * ========================================================================= */
+#define KONT_CAP_MAX_HANDLES 128
+#define KONT_CAP_OP_WORDS    32u
+
+static id<MTLComputePipelineState> g_cap_psos[KONT_CAP_MAX_HANDLES];
+static id<MTLBuffer>               g_cap_bufs[KONT_CAP_MAX_HANDLES];
+static id<MTLLibrary>              g_cap_cached_lib = nil;
+static uint64_t                    g_cap_cached_hash = 0ULL;
+
+int32_t kont_mtl_cap_compile_pso(const char *msl_source, const char *fn_name) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name) return -1;
+    @autoreleasepool {
+        size_t slen = strlen(msl_source);
+        uint64_t h = kont_fnv1a64_bytes(msl_source, slen);
+        if (!g_cap_cached_lib || g_cap_cached_hash != h) {
+            NSString *srcStr = [NSString stringWithUTF8String:msl_source];
+            if (!srcStr) return -2;
+            NSError *err = nil;
+            id<MTLLibrary> lib = [rt->device newLibraryWithSource:srcStr options:make_strict_msl_opts() error:&err];
+            if (!lib) {
+                if (err) fprintf(stderr, "[mtl-cap] MSL compile error: %s\n", err.localizedDescription.UTF8String);
+                return -3;
+            }
+            g_cap_cached_lib = lib;
+            g_cap_cached_hash = h;
+        }
+        NSString *fnStr = [NSString stringWithUTF8String:fn_name];
+        if (!fnStr) return -4;
+        id<MTLComputePipelineState> pso = kont_metal_compile_pso(rt->device, g_cap_cached_lib, fnStr);
+        if (!pso) return -5;
+        for (int32_t i = 0; i < KONT_CAP_MAX_HANDLES; ++i) {
+            if (!g_cap_psos[i]) { g_cap_psos[i] = pso; return i; }
+        }
+        return -6;
+    }
+}
+
+int32_t kont_mtl_cap_buf_alloc(uint64_t byte_len) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || byte_len == 0ULL) return -1;
+    @autoreleasepool {
+        id<MTLBuffer> b = [rt->device newBufferWithLength:(NSUInteger)byte_len options:MTLResourceStorageModeShared];
+        if (!b) return -2;
+        memset(b.contents, 0, (size_t)byte_len);
+        for (int32_t i = 0; i < KONT_CAP_MAX_HANDLES; ++i) {
+            if (!g_cap_bufs[i]) { g_cap_bufs[i] = b; return i; }
+        }
+        return -3;
+    }
+}
+
+int32_t kont_mtl_cap_buf_xfer(int32_t buf_id, uint64_t byte_off,
+                              uint8_t *host_ptr, uint64_t byte_len, int32_t is_write) {
+    if (buf_id < 0 || buf_id >= KONT_CAP_MAX_HANDLES || !g_cap_bufs[buf_id] || !host_ptr) return -1;
+    id<MTLBuffer> b = g_cap_bufs[buf_id];
+    if (byte_off > (uint64_t)b.length || byte_len > (uint64_t)b.length - byte_off) return -2;
+    uint8_t *base = (uint8_t *)b.contents + (size_t)byte_off;
+    if (is_write) memcpy(base, host_ptr, (size_t)byte_len);
+    else          memcpy(host_ptr, base, (size_t)byte_len);
+    return 1;
+}
+
+uint64_t kont_mtl_cap_cb_dispatch_batch(const uint32_t *ops_u32, uint32_t n_ops, uint32_t iters) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !ops_u32 || n_ops == 0u || iters == 0u) return 0ULL;
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        if (!cb) return 0ULL;
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        if (!enc) return 0ULL;
+        for (uint32_t it = 0u; it < iters; ++it) {
+            for (uint32_t op = 0u; op < n_ops; ++op) {
+                const uint32_t *w = ops_u32 + (size_t)op * KONT_CAP_OP_WORDS;
+                int32_t pso_id = (int32_t)w[0];
+                uint32_t nb = w[1], ns = w[2];
+                if (pso_id < 0 || pso_id >= KONT_CAP_MAX_HANDLES || !g_cap_psos[pso_id] || nb > 12u || ns > 8u) {
+                    [enc endEncoding]; return 0ULL;
+                }
+                [enc setComputePipelineState:g_cap_psos[pso_id]];
+                for (uint32_t bi = 0u; bi < nb; ++bi) {
+                    int32_t bid = (int32_t)w[10u + bi];
+                    if (bid < 0 || bid >= KONT_CAP_MAX_HANDLES || !g_cap_bufs[bid]) {
+                        [enc endEncoding]; return 0ULL;
+                    }
+                    [enc setBuffer:g_cap_bufs[bid] offset:0 atIndex:bi];
+                }
+                for (uint32_t si = 0u; si < ns; ++si) {
+                    uint32_t val = w[22u + si];
+                    [enc setBytes:&val length:4 atIndex:(nb + si)];
+                }
+                [enc dispatchThreadgroups:MTLSizeMake(w[3], w[4], w[5])
+                    threadsPerThreadgroup:MTLSizeMake(w[6], w[7], w[8])];
+            }
+        }
+        [enc endEncoding];
+        uint64_t t0 = kont_now_us();
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return 0ULL;
+        if (cb.GPUEndTime > cb.GPUStartTime) {
+            return (uint64_t)llround((cb.GPUEndTime - cb.GPUStartTime) * 1e9);
+        }
+        uint64_t wall_us = kont_now_us() - t0;
+        return (wall_us > 0ULL) ? (wall_us * 1000ULL) : 1ULL;
+    }
+}
+
+int32_t kont_mtl_cap_release(int32_t kind, int32_t handle_id) {
+    @autoreleasepool {
+        if (kind == 2) {
+            for (int32_t i = 0; i < KONT_CAP_MAX_HANDLES; ++i) { g_cap_bufs[i] = nil; g_cap_psos[i] = nil; }
+            g_cap_cached_lib = nil; g_cap_cached_hash = 0ULL;
+            return 1;
+        }
+        if (handle_id < 0 || handle_id >= KONT_CAP_MAX_HANDLES) return -1;
+        if (kind == 0) g_cap_bufs[handle_id] = nil;
+        else if (kind == 1) g_cap_psos[handle_id] = nil;
+        else return -1;
+        return 1;
+    }
+}
+
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

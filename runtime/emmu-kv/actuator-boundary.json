@@ -19,7 +19,10 @@
     "continuation-driven-batch-slicing",
     "fiber-async-ticket-scheduling",
     "unbiased-stochastic-speculation",
-    "uma-zero-pagefault-budgeting"
+    "uma-zero-pagefault-budgeting",
+    "cast-gemv-bandwidth-and-batch-orchestration",
+    "lossless-lmhead-cone-pruning-and-cegar-refinement",
+    "metal-objc-gpu-five-cap-sidecar-dispatch"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_mtl_store_",
@@ -52,6 +55,7 @@
     "kont_mtl_graph_release_tickets",
     "kont_mtl_graph_end_wave",
     "kont_mtl_process_majflt",
+    "kont_mtl_cap_",
     "kont_mg_tok_"
   ],
   "audited-c-files": [

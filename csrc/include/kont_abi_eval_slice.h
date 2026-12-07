@@ -87,6 +87,17 @@ int32_t  kont_metal_promote_certified_pso(const char *op,
                                           uint32_t batch_size);
 uint64_t kont_metal_pso_generation(void);
 void     kont_metal_rollback_psos(void);
+/* ADR-0157 / REQ-IDWR-108 Domain #3 (`metal-objc-gpu`): 5 generic, domain-blind
+ * native Objective-C Metal capability primitives (ZERO per-component FFI, ZERO
+ * operator semantics in C; 100% of c-ast, batching, fusion & CEGAR live in Scheme). */
+int32_t  kont_mtl_cap_compile_pso(const char *msl_source, const char *fn_name);
+int32_t  kont_mtl_cap_buf_alloc(uint64_t byte_len);
+int32_t  kont_mtl_cap_buf_xfer(int32_t buf_id, uint64_t byte_off,
+                               uint8_t *host_ptr, uint64_t byte_len,
+                               int32_t is_write);
+uint64_t kont_mtl_cap_cb_dispatch_batch(const uint32_t *ops_u32,
+                                        uint32_t n_ops, uint32_t iters);
+int32_t  kont_mtl_cap_release(int32_t kind, int32_t handle_id);
 /* ADR-0071 Pillar III: Exact FNV-64 AST source digest of single-source build-time
  * generated Metal shader headers (`ptq1_s18_roofline`, `ptq1_x3_fast`). */
 uint64_t kont_metal_generated_shader_digest(const char *family_name);

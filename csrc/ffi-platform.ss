@@ -20,6 +20,15 @@
        uint64_t *dst = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR));
        return kont_substrate_framework_pack_caps_u64(dst);
      }
+     static int32_t kont_mtl_cap_buf_xfer_shim(int32_t bid, uint64_t off, ___SCMOBJ vec, uint64_t len, int32_t is_write) {
+       if (vec == ___FAL) return -1;
+       return kont_mtl_cap_buf_xfer(bid, off, ___CAST(uint8_t*, ___BODY(vec)), len, is_write);
+     }
+     static uint64_t kont_mtl_cap_cb_dispatch_batch_shim(___SCMOBJ ops_u32, uint32_t n_ops, uint32_t iters) {
+       if (ops_u32 == ___FAL) return 0ULL;
+       if ((uint32_t)___INT(___U32VECTORLENGTH(ops_u32)) < n_ops * 32u) return 0ULL;
+       return kont_mtl_cap_cb_dispatch_batch(___CAST(const uint32_t*, ___BODY_AS(ops_u32, ___tU32VECTOR)), n_ops, iters);
+     }
      static int32_t kont_substrate_q8_prepack_shim(___SCMOBJ x_f32, uint32_t B, uint32_t K, int32_t eo, ___SCMOBJ buf_u8) {
        if (x_f32 == ___FAL || buf_u8 == ___FAL) return 0;
        if ((size_t)___F32VECTORSIZE(x_f32) < (size_t)B * (size_t)K) return 0;
@@ -758,4 +767,10 @@
       (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso")
     (c-kont-metal-pso-generation         ()                  unsigned-int64      "kont_metal_pso_generation")
     (c-kont-metal-rollback-psos          ()                  void                "kont_metal_rollback_psos")
-    (c-kont-metal-generated-shader-digest (nonnull-char-string) unsigned-int64   "kont_metal_generated_shader_digest")))
+    (c-kont-metal-generated-shader-digest (nonnull-char-string) unsigned-int64   "kont_metal_generated_shader_digest")
+    ;; ADR-0157 / REQ-IDWR-108 Domain #3 (`metal-objc-gpu`): 5 generic native Metal capability primitives
+    (c-kont-mtl-cap-compile-pso          (nonnull-char-string nonnull-char-string) int32 "kont_mtl_cap_compile_pso")
+    (c-kont-mtl-cap-buf-alloc            (unsigned-int64) int32 "kont_mtl_cap_buf_alloc")
+    (c-kont-mtl-cap-buf-xfer             (int32 unsigned-int64 scheme-object unsigned-int64 int32) int32 "kont_mtl_cap_buf_xfer_shim")
+    (c-kont-mtl-cap-cb-dispatch-batch    (scheme-object unsigned-int32 unsigned-int32) unsigned-int64 "kont_mtl_cap_cb_dispatch_batch_shim")
+    (c-kont-mtl-cap-release              (int32 int32) int32 "kont_mtl_cap_release")))

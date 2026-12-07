@@ -408,6 +408,15 @@ int32_t kont_metal_promote_certified_pso(const char *op, const char *s, const ch
     (void)op; (void)s; (void)f; (void)d; (void)b; return -2;
 }
 uint64_t kont_metal_pso_generation(void) { return 0u; }
+int32_t kont_mtl_cap_compile_pso(const char *s, const char *f) { (void)s; (void)f; return -2; }
+int32_t kont_mtl_cap_buf_alloc(uint64_t n) { (void)n; return -2; }
+int32_t kont_mtl_cap_buf_xfer(int32_t b, uint64_t o, uint8_t *p, uint64_t n, int32_t w) {
+    (void)b; (void)o; (void)p; (void)n; (void)w; return -2;
+}
+uint64_t kont_mtl_cap_cb_dispatch_batch(const uint32_t *ops, uint32_t n, uint32_t it) {
+    (void)ops; (void)n; (void)it; return 0ULL;
+}
+int32_t kont_mtl_cap_release(int32_t k, int32_t h) { (void)k; (void)h; return -2; }
 void kont_metal_rollback_psos(void) {}
 uint64_t kont_metal_generated_shader_digest(const char *family_name) { (void)family_name; return 0u; }
 uint64_t kont_metal_qwen4_moe_active_digest(void) { return 0u; }
