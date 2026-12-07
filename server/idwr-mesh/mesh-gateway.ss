@@ -49,6 +49,7 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol)
 
 (def (%alist-ref a k)
@@ -114,6 +115,7 @@
                (cm    (open-cross-model-emmu-transfer!))
                (cr    (open-spectral-cluster-router!))
                (pb    (open-paged-multiturn-bank!))
+               (ps    (open-plas-serving-state!))
                (lc    (make-gateway-lifecycle-state p-pack lock-fd))
                (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                         qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
@@ -134,6 +136,7 @@
               cross-transfer:  cm
               cluster-router:  cr
               paged-bank:      pb
+              plas-state:      ps
               lifecycle:       lc
               qwen-slot:       qslot
               gemma-slot:      gslot
@@ -163,6 +166,7 @@
 (def (close-mesh-gateway! gw)
   (stop-periodic-checkpoint-scheduler! gw)
   (stop-mesh-gateway-http! gw)
+  (close-plas-serving-state! (.@ gw plas-state))
   (close-paged-multiturn-bank! (.@ gw paged-bank))
   (close-spectral-cluster-router! (.@ gw cluster-router))
   (close-cross-model-emmu-transfer! (.@ gw cross-transfer))
@@ -709,6 +713,7 @@
                               (cloud-daemon-try-http-route! gw rl body)
                               (observability-try-http-route! gw rl (lambda () (mesh-gateway-telemetry-alist gw)))
                               (tenant-auth-try-http-route! gw rl body)
+                              (plas-try-http-route! gw rl body)
                               (ratelimit-audit-try-http-route! gw rl))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er)

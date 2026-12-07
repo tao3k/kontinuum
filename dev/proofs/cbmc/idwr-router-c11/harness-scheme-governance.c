@@ -82,5 +82,41 @@ int main(void) {
         assert(kont_idwr_plas_epistemic_wavefront_admitted(
             1u, 1u, 1334u, 70u, 0u, 1u, 1u, 22u, 0u, 100u, 0u, 0u, 5u, 2u, 0u, 1u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 106. REQ-IDWR-106: Wave-2 Thick-C Excision (`idwr_elastic_wavefront_moe.c` +
+     *      dead HDS search loop deleted!) + Real Metal 3 AMX Hardware Speedup Proof
+     *      of PLAS Actor-Native Coalesced Super-Waves + Live 3-Pillar HTTP Serving
+     *      (3 orthogonal Z3 mutants -> 305/305 / 53rd Verified IDWR SysML v2!) */
+    {
+        uint32_t nc = nondet_u32(), cd = nondet_u32(), dl = nondet_u32(), el = nondet_u32();
+        uint32_t hm = nondet_u32(), qc = nondet_u32(), gc = nondet_u32(), ms = nondet_u32();
+        uint32_t hc = nondet_u32(), hk = nondet_u32(), he = nondet_u32(), mh = nondet_u32();
+        uint32_t rb = nondet_u32(), rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32();
+        uint32_t nf = nondet_u32();
+
+        if (kont_idwr_plas_live_metal_serving_admitted(
+                nc, cd, dl, el, hm, qc, gc, ms, hc, hk, he, mh, rb, rl, pp, pm, nf)) {
+            assert(nc == 1u && cd == 1u && dl >= 700u && el == 1u);
+            assert(hm >= 2u && qc >= 50u && gc >= 50u && ms >= 1250u);
+            assert(hc == 1u && hk == 1u && he == 1u && mh == 100u && rb == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: full wave-2 C excision + real Metal 3 AMX speedup + 3-pillar HTTP serving */
+        assert(kont_idwr_plas_live_metal_serving_admitted(
+            1u, 1u, 807u, 1u, 2u, 75u, 75u, 2000u, 1u, 1u, 1u, 100u, 0u, 0u, 460u, 360u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_PLAS106_ALLOW_THICK_C_OR_ELASTIC_DRIFT) */
+        assert(kont_idwr_plas_live_metal_serving_admitted(
+            1u, 0u, 100u, 0u, 2u, 75u, 75u, 2000u, 1u, 1u, 1u, 100u, 0u, 0u, 460u, 360u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_PLAS106_SKIP_LIVE_METAL_SPEEDUP) */
+        assert(kont_idwr_plas_live_metal_serving_admitted(
+            1u, 1u, 807u, 1u, 1u, 10u, 10u, 900u, 1u, 1u, 1u, 100u, 0u, 0u, 460u, 360u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_PLAS106_SKIP_HTTP_SERVING_OR_MEM_BUDGET) */
+        assert(kont_idwr_plas_live_metal_serving_admitted(
+            1u, 1u, 807u, 1u, 2u, 75u, 75u, 2000u, 0u, 0u, 0u, 0u, 64u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

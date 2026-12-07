@@ -366,37 +366,6 @@ int32_t kont_idwr_emmu_memtree_recall(kont_idwr_emmu_scope_t *query_scope,
                                       kont_idwr_hier_result_t *out_res,
                                       uint32_t *out_pruned_leaves);
 
-typedef int32_t (*kont_idwr_verifier_cb_t)(kont_idwr_emmu_scope_t *candidate_scope,
-                                           uint32_t candidate_idx,
-                                           void *user_ctx);
-
-typedef struct {
-    uint32_t verified_ok;       /* 1 if a candidate passed the execution oracle */
-    uint32_t winning_cand_idx;  /* Index in [0..num_candidates-1], or UINT32_MAX if all failed */
-    uint32_t attempts;          /* Total verifier oracle executions */
-    uint32_t backtracks;        /* Total 64 ms Tier-3 cartridge backtrack recalls performed */
-    uint32_t peak_live_ssm;     /* Strictly <= 2 (O(1) VRAM bound regardless of candidate count) */
-    double   recall_us_total;   /* Cumulative Tier-3 cartridge recall microseconds */
-    double   total_us;
-} kont_idwr_search_episode_stats_t;
-
-int32_t kont_idwr_emmu_search_verify_loop(kont_idwr_emmu_scope_t *parent_scope,
-                                          uint32_t req_weaver_domain,
-                                          uint32_t child_emmu_slot,
-                                          const int32_t *question_tokens,
-                                          uint32_t n_question,
-                                          const int32_t *cand_tokens_flat,
-                                          const uint32_t *cand_lens,
-                                          uint32_t num_candidates,
-                                          const uint8_t child_ghost_sig[16],
-                                          const char *park_cart_path,
-                                          uint32_t max_backtracks,
-                                          float temperature,
-                                          kont_idwr_verifier_cb_t verifier_cb,
-                                          void *verifier_ctx,
-                                          kont_idwr_emmu_scope_t **out_verified_scope,
-                                          kont_idwr_search_episode_stats_t *out_stats);
-
 /* Phase 20: Single-mmap zero-syscall PackStore Tier-3 park/recall/retract &
  * universal profile-agnostic live GPU autoregressive token generation. */
 int32_t kont_idwr_emmu_scope_park_pack(kont_idwr_emmu_scope_t *scope,
@@ -642,28 +611,9 @@ int32_t kont_idwr_zerocopy_file_moe_run(kont_idwr_zerocopy_file_moe_t *zm,
                                         double out_f64_6[6],
                                         uint64_t out_u64_12[12]);
 
-/* Epistemic Elastic Wavefront Metal 3 AMX MoE Engine (`csrc/core/idwr_elastic_wavefront_moe.c`,
- * `REQ-IDWR-59`): fuses direct-from-GGUF zero-copy strata (`0 B` MAP_ANON, `0 B` copy) +
- * cumulative-mass elastic Top-K pruning (`tau_milli`) + Layer-Major multi-branch/speculative
- * wavefront union coalescing (`B_wave = 1..64`) + E-Core double-buffered async ring. */
-typedef struct kont_idwr_elastic_wavefront kont_idwr_elastic_wavefront_t;
-
-kont_idwr_elastic_wavefront_t *kont_idwr_elastic_wavefront_open(kont_idwr_sparse_pager_t *pager,
-                                                                uint32_t total_layers,
-                                                                uint32_t wave_tokens,
-                                                                uint32_t max_top_k);
-void kont_idwr_elastic_wavefront_close(kont_idwr_elastic_wavefront_t *ew);
-int32_t kont_idwr_elastic_wavefront_run(kont_idwr_elastic_wavefront_t *ew,
-                                        const uint32_t *eids_l_b_k,
-                                        const float *wts_l_b_k,
-                                        uint32_t k_max,
-                                        uint32_t k_min,
-                                        uint32_t tau_milli,
-                                        uint32_t release_pages_after,
-                                        float *out_act_f32,
-                                        uint32_t out_act_cap,
-                                        double out_f64_6[6],
-                                        uint64_t out_u64_12[12]);
+/* Note (REQ-IDWR-106): `idwr_elastic_wavefront_moe.c` (628L) excised entirely;
+ * `server/idwr-mesh/elastic-wavefront-moe.ss` runs 100% in AOT Scheme via
+ * `scheme-wavefront-runtime.ss` over the razor-thin atomic HW primitives below. */
 
 /* Distribution-Consistent Persistent Hot-Spine + Cost-Aware Elastic Wavefront MoE
  * (`csrc/core/idwr_spine_lda_wavefront.c`, `REQ-IDWR-60`): Tier-0 zero-copy Hot-Spine +

@@ -26,9 +26,9 @@
 #define SLDA_MAX_LAYERS       64u
 #define SLDA_MAX_WAVE         64u
 #define SLDA_MAX_TOPK         16u
-#define SLDA_MAX_SPINE        4u   /* <= 4 persistent spine experts/layer (<= 12 strata) */
-#define SLDA_MAX_COLD         6u   /* <= 6 transient cold experts/layer (<= 18 strata) */
-#define SLDA_BANK_STRATA      18u
+#define SLDA_MAX_SPINE        KONT_IDWR_PREPLAN_MAX_SPINE /* <= 4 persistent spine experts/layer (<= 12 strata) */
+#define SLDA_MAX_COLD         KONT_IDWR_PREPLAN_MAX_COLD  /* <= 16 transient cold experts/layer (<= 48 strata) */
+#define SLDA_BANK_STRATA      48u                         /* sequential bank dispatch shares strata 13..60 (< 64) */
 #define SLDA_SUPER_LAYERS     8u   /* up to 8 Spine-only layers in 1 Metal CommandBuffer */
 #define SLDA_SUPER_STRATA     48u  /* strata 1..48 available for superblock fusion */
 #define SLDA_MAX_STRATA       64u

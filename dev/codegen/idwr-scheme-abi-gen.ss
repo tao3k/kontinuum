@@ -62,13 +62,13 @@
     ("KONT_IDWR_QWEN4_WIRE_U32_WORDS"   25  "Pure u32 config fields validated from Scheme Record Contract")
     ("KONT_IDWR_SCHEME_ABI_VERSION"      1  "REQ-IDWR-102 zero-string Scheme->C numeric ABI version")
 
-    ;; 7. Pre-Planned Scheme->C MoE Wavefront ABI layout (REQ-IDWR-103..105)
+    ;; 7. Pre-Planned Scheme->C MoE Wavefront ABI layout (REQ-IDWR-103..106)
     ("KONT_IDWR_PREPLAN_MAX_SPINE"       4  "Max Tier-0 persistent spine slots per layer in pre-plan")
-    ("KONT_IDWR_PREPLAN_MAX_COLD"        6  "Max Tier-1 cold expert IDs per layer in pre-plan")
+    ("KONT_IDWR_PREPLAN_MAX_COLD"       16  "Max Tier-1 cold expert IDs per layer in pre-plan (<= 48 strata)")
     ("KONT_IDWR_PREPLAN_HDR_WORDS"       3  "Header u32 words per layer: (k_disp, n_spine, n_cold)")
-    ("KONT_IDWR_PREPLAN_LAYER_WORDS"    13  "Total u32 words per layer: 3 hdr + 4 spine slots + 6 cold eids")
+    ("KONT_IDWR_PREPLAN_LAYER_WORDS"    23  "Total u32 words per layer: 3 hdr + 4 spine slots + 16 cold eids")
     ("KONT_IDWR_PREPLAN_RANGE_CFG_WORDS" 9  "u32 cfg words: (active_tok, k_max, start_l, end_l, min_exit, allow_exit, init_act, in_par, rel_cold)")
-    ("KONT_IDWR_PREPLAN_ABI_VERSION"     1  "REQ-IDWR-103..105 Scheme-planned MoE wavefront ABI version")
+    ("KONT_IDWR_PREPLAN_ABI_VERSION"     2  "REQ-IDWR-103..106 Scheme-planned MoE wavefront ABI version")
 
     ;; 8. PLAS Actor-Native EpistemicHandle + SLC GDN WY Delta-Log + 256-bit Expert Sketch (REQ-IDWR-105)
     ("KONT_IDWR_EPISTEMIC_HANDLE_WORDS"  8  "Unboxed u64 words in 64-byte Actor EpistemicHandle capability descriptor")
@@ -78,7 +78,8 @@
     ("KONT_IDWR_GDN_BASE_MIB"           15  "Shared read-only 30-layer Q8_0 GDN base footprint (MiB, commit=0)")
     ("KONT_IDWR_SLC_BUDGET_MIB"         24  "Apple Silicon M2 Pro on-chip SLC capacity budget (MiB)")
     ("KONT_IDWR_GDN_WY_MAX_RANK"        16  "Max low-rank Chunked-WY delta-log depth before atomic trunk commit")
-    ("KONT_IDWR_PLAS_ABI_VERSION"        1  "REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version")))
+    ("KONT_IDWR_PLAS_ABI_VERSION"            1  "REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version")
+    ("KONT_IDWR_PLAS_LIVE_METAL_ABI_VERSION" 1  "REQ-IDWR-106 PLAS Actor-Native live Metal 3 AMX serving ABI version")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))

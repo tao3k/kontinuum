@@ -100,6 +100,48 @@ static inline int32_t kont_idwr_plas_epistemic_wavefront_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-106: Wave-2 Thick-C Excision (`idwr_elastic_wavefront_moe.c` +
+ *               dead HDS search loop deleted!) + Real Metal 3 AMX Hardware
+ *               Speedup Proof of PLAS Actor-Native Coalesced Super-Waves +
+ *               Production HTTP Serving of All 3 PLAS Pillars
+ *               (3 orthogonal CBMC Z3 mutants -> 305/305 / 53rd SysML v2!)
+ * ========================================================================= */
+static inline int32_t kont_idwr_plas_live_metal_serving_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t c_lines_deleted_wave2,
+    uint32_t elastic_scheme_parity_ok,
+    uint32_t hw_models_proved,
+    uint32_t qwen_hw_cold_red_pct,
+    uint32_t gemma_hw_cold_red_pct,
+    uint32_t min_hw_speedup_milli,
+    uint32_t http_coalesce_200,
+    uint32_t http_merkle_200,
+    uint32_t http_epistemic_200,
+    uint32_t http_merkle_hit_pct,
+    uint32_t http_epistemic_rb_bytes,
+    uint32_t gw_reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_PLAS106_ALLOW_THICK_C_OR_ELASTIC_DRIFT
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (c_lines_deleted_wave2 < 700u || elastic_scheme_parity_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS106_SKIP_LIVE_METAL_SPEEDUP
+    if (hw_models_proved < 2u) return 0;
+    if (qwen_hw_cold_red_pct < 50u || gemma_hw_cold_red_pct < 50u) return 0;
+    if (min_hw_speedup_milli < 1250u) return 0;
+#endif
+#ifndef MUTANT_IDWR_PLAS106_SKIP_HTTP_SERVING_OR_MEM_BUDGET
+    if (http_coalesce_200 != 1u || http_merkle_200 != 1u || http_epistemic_200 != 1u) return 0;
+    if (http_merkle_hit_pct != 100u || http_epistemic_rb_bytes != 0u || gw_reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

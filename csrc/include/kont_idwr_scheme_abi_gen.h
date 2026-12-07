@@ -35,11 +35,11 @@
 #define KONT_IDWR_QWEN4_WIRE_U32_WORDS 25u /* Pure u32 config fields validated from Scheme Record Contract */
 #define KONT_IDWR_SCHEME_ABI_VERSION 1u /* REQ-IDWR-102 zero-string Scheme->C numeric ABI version */
 #define KONT_IDWR_PREPLAN_MAX_SPINE 4u /* Max Tier-0 persistent spine slots per layer in pre-plan */
-#define KONT_IDWR_PREPLAN_MAX_COLD 6u /* Max Tier-1 cold expert IDs per layer in pre-plan */
+#define KONT_IDWR_PREPLAN_MAX_COLD 16u /* Max Tier-1 cold expert IDs per layer in pre-plan (<= 48 strata) */
 #define KONT_IDWR_PREPLAN_HDR_WORDS 3u /* Header u32 words per layer: (k_disp, n_spine, n_cold) */
-#define KONT_IDWR_PREPLAN_LAYER_WORDS 13u /* Total u32 words per layer: 3 hdr + 4 spine slots + 6 cold eids */
+#define KONT_IDWR_PREPLAN_LAYER_WORDS 23u /* Total u32 words per layer: 3 hdr + 4 spine slots + 16 cold eids */
 #define KONT_IDWR_PREPLAN_RANGE_CFG_WORDS 9u /* u32 cfg words: (active_tok, k_max, start_l, end_l, min_exit, allow_exit, init_act, in_par, rel_cold) */
-#define KONT_IDWR_PREPLAN_ABI_VERSION 1u /* REQ-IDWR-103..105 Scheme-planned MoE wavefront ABI version */
+#define KONT_IDWR_PREPLAN_ABI_VERSION 2u /* REQ-IDWR-103..106 Scheme-planned MoE wavefront ABI version */
 #define KONT_IDWR_EPISTEMIC_HANDLE_WORDS 8u /* Unboxed u64 words in 64-byte Actor EpistemicHandle capability descriptor */
 #define KONT_IDWR_EPISTEMIC_HANDLE_BYTES 64u /* Exact byte size of cache-line-aligned Actor EpistemicHandle */
 #define KONT_IDWR_EXPERT_SKETCH_WORDS 4u /* u64 words in 256-bit per-Actor Expert Affinity Sketch (32 bytes) */
@@ -48,6 +48,7 @@
 #define KONT_IDWR_SLC_BUDGET_MIB 24u /* Apple Silicon M2 Pro on-chip SLC capacity budget (MiB) */
 #define KONT_IDWR_GDN_WY_MAX_RANK 16u /* Max low-rank Chunked-WY delta-log depth before atomic trunk commit */
 #define KONT_IDWR_PLAS_ABI_VERSION 1u /* REQ-IDWR-105 PLAS Actor-Native Epistemic-Merkle-Affinity ABI version */
+#define KONT_IDWR_PLAS_LIVE_METAL_ABI_VERSION 1u /* REQ-IDWR-106 PLAS Actor-Native live Metal 3 AMX serving ABI version */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");

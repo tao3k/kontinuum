@@ -37,9 +37,9 @@
 (def +align-l1-naive+      1)
 (def +align-l2-lda+        2)
 (def +preplan-max-spine+   4)
-(def +preplan-max-cold+    6)
+(def +preplan-max-cold+    16)
 (def +preplan-hdr-words+   3)
-(def +preplan-layer-words+ 13)
+(def +preplan-layer-words+ 23)
 
 (def ExpertPlannerPolicyContract
   (Record

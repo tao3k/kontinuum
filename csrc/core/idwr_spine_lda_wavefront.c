@@ -85,7 +85,7 @@ static int slda_prepare_cold_bank(kont_idwr_spine_lda_wavefront_t *ew, uint32_t 
     bk->total_bytes = 0ULL;
     if (bk->unmap_only || bk->n_cold == 0u) return 1;
 
-    uint32_t sid_base = 13u + (b & 1u) * SLDA_BANK_STRATA; /* Bank 0: 13..30, Bank 1: 31..48 */
+    uint32_t sid_base = 13u; /* Banks dispatch sequentially & retire strata before return: 13..60 (< 64) */
     uint32_t local_idx = 0u;
     for (uint32_t u = 0u; u < bk->n_cold; ++u) {
         kont_idwr_expert_file_loc_t loc;
@@ -651,7 +651,7 @@ int32_t kont_slda_hw_dispatch_mixed_layer(kont_idwr_spine_lda_wavefront_t *ew,
     }
 
     slda_cold_bank_t *bk = &ew->banks[bank_gb];
-    uint32_t sid_base = 13u + bank_gb * SLDA_BANK_STRATA;
+    uint32_t sid_base = 13u;
     for (uint32_t i = 0u; i < bk->mapped_cnt; ++i) {
         uint32_t sid = sid_base + i;
         kont_residency_cmd_t cr = slda_cmd(sid + 1u, sid);
