@@ -13,20 +13,8 @@
 #include "metal_graph_msl_quant.h"
 #include "metal_graph_msl_ops.h"
 #include "metal_graph_msl_ssm.h"
-
-typedef struct {
-    id<MTLDevice>               dev;
-    id<MTLLibrary>              lib;
-    id<MTLComputePipelineState> embed_gather;
-    id<MTLComputePipelineState> gemv_q4_0, gemv_q8_0, gemv_q4_k, gemv_q5_k, gemv_q6_k, gemv_bf16, gemv_f16, gemv_f32;
-    id<MTLComputePipelineState> glu_q4_0, glu_q8_0, glu_q4_k;
-    id<MTLComputePipelineState> rmsnorm, rmsnorm_add, merge_norm_scale, residual_add;
-    id<MTLComputePipelineState> qkv_prep, gqa_attn;
-    id<MTLComputePipelineState> router_topk, moe_gu_fused_q4_0, moe_gu_split_iq4xs, moe_down_q4_0, moe_down_q4_k, shexp_down_q8_0;
-    id<MTLComputePipelineState> hc_norm, hc_down_q8_0, hc_up_mix, hc_post;
-    id<MTLComputePipelineState> ple_gate_conv, gdn_conv, gdn_l2norm, gdn_recur;
-    id<MTLComputePipelineState> lmhead_project, argmax_reduce;
-} kont_mg_psos_t;
+#include "metal_graph_msl_batch.h"
+#include "metal_graph_msl_batch_moe.h"
 
 static kont_mg_psos_t g_mg_psos;
 static int g_mg_psos_ready = 0;
@@ -37,6 +25,8 @@ static kont_mg_psos_t *mg_get_psos(id<MTLDevice> dev) {
         NSMutableString *src = [NSMutableString stringWithUTF8String:KONT_MG_MSL_QUANT];
         [src appendString:[NSString stringWithUTF8String:KONT_MG_MSL_OPS]];
         [src appendString:[NSString stringWithUTF8String:KONT_MG_MSL_SSM]];
+        [src appendString:[NSString stringWithUTF8String:KONT_MG_MSL_BATCH]];
+        [src appendString:[NSString stringWithUTF8String:KONT_MG_MSL_BATCH_MOE]];
         MTLCompileOptions *opts = [MTLCompileOptions new];
         NSError *err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:src options:opts error:&err];
@@ -82,40 +72,38 @@ static kont_mg_psos_t *mg_get_psos(id<MTLDevice> dev) {
         MKPSO(gdn_conv,          "mg_gdn_conv1d_silu");
         MKPSO(gdn_l2norm,        "mg_gdn_l2norm_qk");
         MKPSO(gdn_recur,         "mg_gdn_recurrence");
-        MKPSO(lmhead_project,    "mg_lmhead_project");
-        MKPSO(argmax_reduce,     "mg_argmax_reduce");
+        MKPSO(lmhead_project,       "mg_lmhead_project");
+        MKPSO(argmax_reduce,        "mg_argmax_reduce");
+        MKPSO(embed_gather_b,       "mg_embed_gather_b");
+        MKPSO(rmsnorm_b,            "mg_rmsnorm_b");
+        MKPSO(rmsnorm_add_b,        "mg_rmsnorm_add_b");
+        MKPSO(merge_norm_scale_b,   "mg_merge_norm_scale_b");
+        MKPSO(qkv_prep_b,           "mg_qkv_prep_b");
+        MKPSO(gqa_attn_b,           "mg_gqa_attn_b");
+        MKPSO(qmm_b,                "mg_qmm_b");
+        MKPSO(glu_b,                "mg_glu_b");
+        MKPSO(router_topk_b,        "mg_router_topk_b");
+        MKPSO(moe_coalesce_buckets, "mg_moe_coalesce_buckets");
+        MKPSO(moe_gu_bucket_q4_0,   "mg_moe_gu_bucket_q4_0");
+        MKPSO(moe_gu_bucket_iq4xs,  "mg_moe_gu_bucket_iq4xs");
+        MKPSO(moe_down_bucket_amx,  "mg_moe_down_bucket_amx");
+        MKPSO(moe_down_reduce,      "mg_moe_down_reduce");
+        MKPSO(shexp_down_add_b_q8_0,"mg_shexp_down_add_b_q8_0");
+        MKPSO(lmhead_project_b,     "mg_lmhead_project_b");
+        MKPSO(argmax_reduce_b,      "mg_argmax_reduce_b");
+        MKPSO(hc_norm_b,            "mg_hc_group_rmsnorm_b");
+        MKPSO(hc_down_b_q8_0,       "mg_hc_down_inject_b_q8_0");
+        MKPSO(hc_up_mix_b,          "mg_hc_up_mix_b");
+        MKPSO(hc_post_b,            "mg_hc_post_inject_b");
+        MKPSO(ple_gate_conv_b,      "mg_ple_gate_and_conv_b");
+        MKPSO(gdn_conv_b,           "mg_gdn_conv1d_silu_b");
+        MKPSO(gdn_l2norm_b,         "mg_gdn_l2norm_qk_b");
+        MKPSO(gdn_recur_b,          "mg_gdn_recurrence_b");
         #undef MKPSO
         g_mg_psos_ready = 1;
         return &g_mg_psos;
     }
 }
-
-struct kont_mtl_graph {
-    kont_mtl_store_t       *store;
-    kont_mg_psos_t         *psos;
-    id<MTLCommandQueue>     queue;
-    id<MTLBuffer>           dummy_buf;
-
-    id<MTLBuffer> __strong  bufs[KONT_MG_MAX_BUFS];
-    uint8_t                 buf_storage[KONT_MG_MAX_BUFS];
-    uint32_t                n_bufs;
-
-    kont_mg_wref_t          weights[KONT_MG_MAX_WEIGHTS];
-    uint32_t                n_weights;
-
-    kont_mg_op_t           *ops;
-    uint32_t                n_ops;
-    uint32_t                cap_ops;
-
-    kont_mg_ple_host_t      ple;
-
-    uint32_t                logits_buf_id;
-    uint32_t                out_tok_buf_id;
-    uint32_t                out_val_buf_id;
-    uint32_t                vocab_size;
-    uint32_t                max_seq;
-    uint32_t                pos;
-};
 
 kont_mtl_graph_t *kont_mtl_graph_create(kont_mtl_store_t *store, uint32_t max_seq_len) {
     if (!store || !store->dev) return NULL;
@@ -140,6 +128,7 @@ kont_mtl_graph_t *kont_mtl_graph_create(kont_mtl_store_t *store, uint32_t max_se
 void kont_mtl_graph_close(kont_mtl_graph_t *g) {
     if (!g) return;
     @autoreleasepool {
+        kont_mg_batch_release(g);
         for (uint32_t i = 0; i < g->n_bufs; ++i) g->bufs[i] = nil;
         g->dummy_buf = nil;
         g->queue = nil;
@@ -181,12 +170,15 @@ int32_t kont_mtl_graph_alloc_buf(kont_mtl_graph_t *g, uint64_t n_bytes, uint32_t
     if (!g || n_bytes == 0ULL || g->n_bufs >= KONT_MG_MAX_BUFS) return -1;
     @autoreleasepool {
         MTLResourceOptions opts = (storage_kind == 2u) ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
-        id<MTLBuffer> b = [g->store->dev newBufferWithLength:(NSUInteger)n_bytes options:opts];
+        uint64_t alloc_bytes = (storage_kind == 0u && n_bytes <= KONT_MG_BATCH_SCRATCH_CAP)
+                             ? (n_bytes * (uint64_t)KONT_MG_MAX_BATCH) : n_bytes;
+        id<MTLBuffer> b = [g->store->dev newBufferWithLength:(NSUInteger)alloc_bytes options:opts];
         if (!b) return -1;
         if (storage_kind == 1u) memset([b contents], 0, b.length);
         uint32_t id = g->n_bufs++;
         g->bufs[id] = b;
         g->buf_storage[id] = (uint8_t)storage_kind;
+        g->buf_stride[id] = n_bytes;
         return (int32_t)id;
     }
 }
@@ -384,11 +376,11 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
         uint32_t tt = (op->weights[0] >= 0) ? g->weights[op->weights[0]].ggml_type : 0u;
         id<MTLComputePipelineState> pso = P->gemv_f32;
         uint32_t rows_per_tg = 4u;
-        if      (tt == 2u)  { pso = P->gemv_q4_0; rows_per_tg = 8u; }
-        else if (tt == 8u)  { pso = P->gemv_q8_0; }
-        else if (tt == 12u) { pso = P->gemv_q4_k; }
-        else if (tt == 13u) { pso = P->gemv_q5_k; }
-        else if (tt == 14u) { pso = P->gemv_q6_k; }
+        if      (tt == 2u)  { pso = P->gemv_q4_0; rows_per_tg = 16u; }
+        else if (tt == 8u)  { pso = P->gemv_q8_0; rows_per_tg = 16u; }
+        else if (tt == 12u) { pso = P->gemv_q4_k; rows_per_tg = 16u; }
+        else if (tt == 13u) { pso = P->gemv_q5_k; rows_per_tg = 16u; }
+        else if (tt == 14u) { pso = P->gemv_q6_k; rows_per_tg = 16u; }
         else if (tt == 30u) { pso = P->gemv_bf16; }
         else if (tt == 1u)  { pso = P->gemv_f16; }
         [enc setComputePipelineState:pso];
@@ -414,7 +406,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
         [enc setBytes:&N length:4 atIndex:4];
         [enc setBytes:&K length:4 atIndex:5];
         [enc setBytes:&act_kind length:4 atIndex:6];
-        [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         break;
     }
     case KONT_MG_OP_QKV_PREP: {
@@ -501,7 +493,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
             [enc setBytes:&ff_e length:4 atIndex:6];
             [enc setBytes:&act_kind length:4 atIndex:7];
         }
-        [enc dispatchThreadgroups:MTLSizeMake((ff_e + 3u) / 4u, top_k, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((ff_e + 15u) / 16u, top_k, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         break;
     }
     case KONT_MG_OP_MOE_DOWN_ACC: {
@@ -516,7 +508,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
         [enc setBytes:&H length:4 atIndex:5];
         [enc setBytes:&ff_e length:4 atIndex:6];
         [enc setBytes:&top_k length:4 atIndex:7];
-        [enc dispatchThreadgroups:MTLSizeMake((H + 3u) / 4u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((H + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         break;
     }
     case KONT_MG_OP_SHEXP_DOWN_ADD: {
@@ -528,7 +520,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
         [enc setBuffer:mg_buf(g, op->bufs[2]) offset:0 atIndex:3];
         [enc setBytes:&H length:4 atIndex:4];
         [enc setBytes:&ff length:4 atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake((H + 3u) / 4u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((H + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         break;
     }
     case KONT_MG_OP_HC_GROUP_RMSNORM: {
@@ -643,7 +635,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
     }
     case KONT_MG_OP_LM_HEAD_ARGMAX: {
         if (!run_lmhead) break;
-        uint32_t V = op->u[0], H = op->u[1], n_blks = (V + 3u) / 4u;
+        uint32_t V = op->u[0], H = op->u[1], n_blks = (V + 15u) / 16u;
         uint32_t tt = (op->weights[0] >= 0) ? g->weights[op->weights[0]].ggml_type : 14u;
         float softcap = op->f[0];
         [enc setComputePipelineState:P->lmhead_project];
@@ -672,7 +664,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
     }
 }
 
-static int32_t mg_run_single_cb(kont_mtl_graph_t *g, int32_t tok_id, int run_lmhead, uint32_t write_logits) {
+int32_t kont_mg_run_single_cb(kont_mtl_graph_t *g, int32_t tok_id, int run_lmhead, uint32_t write_logits) {
     uint32_t utok = (tok_id >= 0 && (g->vocab_size == 0u || (uint32_t)tok_id < g->vocab_size))
                   ? (uint32_t)tok_id : 0u;
     if (g->ple.active && g->ple.target_buf_id < g->n_bufs) {
@@ -697,9 +689,19 @@ int32_t kont_mtl_graph_prefill(kont_mtl_graph_t *g, const int32_t *tokens, uint3
     if (!g || (!tokens && n_tokens > 0u)) return -1;
     if (g->pos + n_tokens >= g->max_seq) return -2;
     @autoreleasepool {
-        for (uint32_t i = 0; i < n_tokens; ++i) {
-            int32_t rc = mg_run_single_cb(g, tokens[i], 0, 0u);
-            if (rc != 0) return rc;
+        uint32_t off = 0u;
+        while (off < n_tokens) {
+            uint32_t chunk = n_tokens - off;
+            if (chunk > 16u) chunk = 16u;
+            if (chunk == 1u) {
+                int32_t rc = kont_mg_run_single_cb(g, tokens[off], 0, 0u);
+                if (rc != 0) return rc;
+            } else {
+                uint32_t st4[4] = {0};
+                int32_t rc = kont_mtl_graph_forward_batch(g, tokens + off, chunk, 0, 0u, NULL, st4);
+                if (rc != 0) return rc;
+            }
+            off += chunk;
         }
         return 0;
     }
@@ -714,7 +716,7 @@ int32_t kont_mtl_graph_step(kont_mtl_graph_t *g,
     uint32_t write_l = (temperature > 1e-4f) ? 1u : 0u;
     @autoreleasepool {
         double t0 = kont_mtl_now_ms();
-        int32_t rc = mg_run_single_cb(g, token_id, 1, write_l);
+        int32_t rc = kont_mg_run_single_cb(g, token_id, 1, write_l);
         double dt_ms = kont_mtl_now_ms() - t0;
         if (rc != 0) return rc;
 

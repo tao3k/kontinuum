@@ -1,0 +1,14 @@
+{
+  "name": "self-draft",
+  "mode": "spec-linear",
+  "lossless?": true,
+  "max-batch": 32,
+  "max-gamma": 16,
+  "init-gamma": 4,
+  "enable-suffix?": true,
+  "enable-mtp?": false,
+  "enable-self-draft?": true,
+  "self-draft-topk": 2,
+  "graded-topk": 0,
+  "description": "Lossless Tier-1 Suffix Automaton + Tier-2 reduced-K MoE self-drafting (e.g. Gemma4 top-2 draft verified against exact top-8)"
+}

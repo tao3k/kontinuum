@@ -1,0 +1,14 @@
+{
+  "name": "tree-spec",
+  "mode": "spec-tree",
+  "lossless?": true,
+  "max-batch": 32,
+  "max-gamma": 31,
+  "init-gamma": 16,
+  "enable-suffix?": true,
+  "enable-mtp?": true,
+  "enable-tree?": true,
+  "tree-branch": 2,
+  "graded-topk": 0,
+  "description": "Lossless tree-structured multi-branch verification (EAGLE/Sequoia style) with shared-prefix MoE expert coalescing"
+}

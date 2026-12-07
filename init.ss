@@ -27,6 +27,7 @@
     (thread-scheduler)
     (fiber-scheduler)
     (batch-coalescer)
+    (decode)
     (recurrent-state)
     (inference-engine)
     (temporal-causality)

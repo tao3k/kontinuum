@@ -1,0 +1,31 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Canonical Yuanxu Module Interface (`runtime/decode/interface.ss`).
+
+(import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
+        "types.ss"
+        (prefix-in "objects.ss" impl.))
+
+(export DecodeEngine)
+
+(.def DecodeEngine
+  identity: 'decode
+  tags: '(kontinuum
+          kontinuum.layer.runtime
+          kontinuum.cap.speculative-decode
+          kontinuum.cap.roofline-governor
+          kontinuum.cap.suffix-drafter
+          kontinuum.assurance.lossless-0ulp)
+  core:
+  (.o admissions: (.o)
+      scope-contract: DecodeEngineScopeType
+      exports:
+      (export-impl-slots impl.
+        registered-decode-strategies
+        resolve-decode-strategy
+        estimate-decode-roofline
+        run-decode-lossless-parity-check))
+  features: (.o))

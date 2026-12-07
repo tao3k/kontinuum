@@ -20,6 +20,8 @@
 #define KONT_MG_NONE_BUF      0xFFFFFFFFu
 #define KONT_MG_NONE_WEIGHT   (-1)
 #define KONT_MG_MAX_PLE_PRIMES 32u
+#define KONT_MG_MAX_BATCH     32u
+#define KONT_MG_BATCH_SCRATCH_CAP (512ULL * 1024ULL)
 
 typedef enum {
     KONT_MG_META_U32     = 1,
@@ -115,9 +117,91 @@ typedef struct {
     float    f[4];
 } kont_mg_op_t;
 
-/* Internal store helpers used by `metal_graph_exec.m`. */
+typedef struct {
+    id<MTLDevice>               dev;
+    id<MTLLibrary>              lib;
+    /* Single-token B=1 NR=4 PSOs */
+    id<MTLComputePipelineState> embed_gather;
+    id<MTLComputePipelineState> gemv_q4_0, gemv_q8_0, gemv_q4_k, gemv_q5_k, gemv_q6_k, gemv_bf16, gemv_f16, gemv_f32;
+    id<MTLComputePipelineState> glu_q4_0, glu_q8_0, glu_q4_k;
+    id<MTLComputePipelineState> rmsnorm, rmsnorm_add, merge_norm_scale, residual_add;
+    id<MTLComputePipelineState> qkv_prep, gqa_attn;
+    id<MTLComputePipelineState> router_topk, moe_gu_fused_q4_0, moe_gu_split_iq4xs, moe_down_q4_0, moe_down_q4_k, shexp_down_q8_0;
+    id<MTLComputePipelineState> hc_norm, hc_down_q8_0, hc_up_mix, hc_post;
+    id<MTLComputePipelineState> ple_gate_conv, gdn_conv, gdn_l2norm, gdn_recur;
+    id<MTLComputePipelineState> lmhead_project, argmax_reduce;
+    /* Batched B=1..32 QMM + Expert-Coalesced MoE PSOs */
+    id<MTLComputePipelineState> embed_gather_b, rmsnorm_b, rmsnorm_add_b, merge_norm_scale_b;
+    id<MTLComputePipelineState> qkv_prep_b, gqa_attn_b, qmm_b, glu_b;
+    id<MTLComputePipelineState> router_topk_b, moe_coalesce_buckets;
+    id<MTLComputePipelineState> moe_gu_bucket_q4_0, moe_gu_bucket_iq4xs;
+    id<MTLComputePipelineState> moe_down_bucket_amx, moe_down_reduce;
+    id<MTLComputePipelineState> shexp_down_add_b_q8_0;
+    id<MTLComputePipelineState> lmhead_project_b, argmax_reduce_b;
+    id<MTLComputePipelineState> hc_norm_b, hc_down_b_q8_0, hc_up_mix_b, hc_post_b;
+    id<MTLComputePipelineState> ple_gate_conv_b, gdn_conv_b, gdn_l2norm_b, gdn_recur_b;
+} kont_mg_psos_t;
+
+typedef struct {
+    uint32_t n_q, n_kv, head_dim, rot_dim, pos, kv_slot, flags;
+    float    rope_base, eps;
+} kont_mg_qkv_prep_u_t;
+
+typedef struct {
+    uint32_t n_q, n_kv, head_dim, t_start, t_end, kv_cap, gated_q;
+    float    scale;
+} kont_mg_attn_u_t;
+
+typedef struct {
+    uint32_t H, E, K, flags;
+    float    eps;
+} kont_mg_router_u_t;
+
+struct kont_mtl_graph {
+    kont_mtl_store_t       *store;
+    kont_mg_psos_t         *psos;
+    id<MTLCommandQueue>     queue;
+    id<MTLBuffer>           dummy_buf;
+
+    id<MTLBuffer> __strong  bufs[KONT_MG_MAX_BUFS];
+    uint8_t                 buf_storage[KONT_MG_MAX_BUFS];
+    uint64_t                buf_stride[KONT_MG_MAX_BUFS];
+    uint32_t                n_bufs;
+
+    kont_mg_wref_t          weights[KONT_MG_MAX_WEIGHTS];
+    uint32_t                n_weights;
+
+    kont_mg_op_t           *ops;
+    uint32_t                n_ops;
+    uint32_t                cap_ops;
+
+    kont_mg_ple_host_t      ple;
+
+    /* Batched execution scratch & GPU indirect MoE bucket buffers */
+    id<MTLBuffer>           toks_buf;
+    id<MTLBuffer>           moe_buckets_buf;
+    id<MTLBuffer>           moe_tmp_buf;
+    uint64_t                moe_tmp_cap;
+
+    /* Recurrent state snapshot buffers (for exact O(1) rollback on GDN/PLE models) */
+    uint32_t                recur_ids[256];
+    id<MTLBuffer> __strong  recur_snaps[256];
+    uint32_t                n_recur;
+    int                     recur_scanned;
+
+    uint32_t                logits_buf_id;
+    uint32_t                out_tok_buf_id;
+    uint32_t                out_val_buf_id;
+    uint32_t                vocab_size;
+    uint32_t                max_seq;
+    uint32_t                pos;
+};
+
+/* Internal store & graph helpers shared across `metal_graph_{store,exec,batch}.m`. */
 const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *store, const char *name);
 int  kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *store, const char *name, kont_mg_wref_t *out);
 void kont_mg_ple_gather_host(const kont_mg_ple_host_t *ple, int32_t tok, float *out_f32);
+int32_t kont_mg_run_single_cb(kont_mtl_graph_t *g, int32_t tok_id, int run_lmhead, uint32_t write_logits);
+void kont_mg_batch_release(kont_mtl_graph_t *g);
 
 #endif /* KONT_METAL_GRAPH_INTERNAL_H */

@@ -1,0 +1,401 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Dedicated Model-Blind Speculative Decode Engine (`runtime/decode/engine.ss`).
+;;;
+;;; Combines:
+;;;   - Yuanxu POO + L1 `json-proto` strategy prototypes (`DecodeBase.` -> 6 built-in
+;;;     strategies + runtime `register-decode-json-file!` extensibility)
+;;;   - Formal-spec 1-to-1 state machine (`dev/proofs/quint/speculative-decode-engine/`
+;;;     & `dev/proofs/lean/SpeculativeDecodeEngine.lean` Theorems 1-5):
+;;;       * Multi-tier drafting: Tier-1 Suffix Automaton -> Tier-2 Native MTP -> Self-Draft
+;;;       * Adaptive horizon governor `next-governor-gamma` & `clamp-gamma`
+;;;       * Exact lossless greedy prefix verification (`1 <= n_acc <= B <= 32`)
+;;;       * Exact KV + recurrent-state rollback delegated cleanly to `verify-batch-fn`
+;;;   - Zero circular dependencies: pluggable `decode-backend` adapter works identically
+;;;     on both deterministic mock oracles (unit/property tests) and live `kont_mtl_graph`
+;;;     Metal sessions (Gemma-4-26B, Qwen4-35B, or any future architecture).
+
+(import (only-in :clan/poo/object .def .@ .+)
+        (only-in :clan/poo/type validate)
+        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/csrc/ffi-mtl-graph
+        "types.ss"
+        "roofline.ss"
+        "suffix.ss")
+
+(export
+  ;; POO + json-proto Decode Strategy Prototypes & Registry
+  DecodeBase.
+  B1BaselineDecode.
+  LosslessSpecDecode.
+  MtpHybridDecode.
+  SelfDraftDecode.
+  TreeSpecDecode.
+  TurboGradedKDecode.
+  register-decode-strategy!
+  register-decode-json-file!
+  registered-decode-strategies
+  resolve-decode-strategy
+  ;; Formally verified Governor primitives (Lean Theorem 5 / Quint INV-4 & INV-7)
+  clamp-gamma
+  next-governor-gamma
+  ;; Pluggable Backend & Engine Lifecycle
+  (struct-out decode-backend)
+  make-metal-graph-decode-backend
+  make-decode-engine
+  decode-engine?
+  decode-engine-strategy
+  decode-engine-reset!
+  decode-engine-run!)
+
+;; -------------------------------------------------------------------------
+;; 1. POO + L1 json-proto Strategy Hierarchy (Zero-Boilerplate Extensibility)
+;; -------------------------------------------------------------------------
+
+(.def DecodeBase.
+  name:               "decode-base"
+  mode:               "spec-linear"
+  lossless?:          #t
+  max-batch:          32
+  max-gamma:          15
+  init-gamma:         4
+  enable-suffix?:     #t
+  suffix-min-n:       2
+  suffix-max-n:       8
+  enable-mtp?:        #f
+  enable-self-draft?: #f
+  self-draft-topk:    2
+  enable-tree?:       #f
+  tree-branch:        2
+  graded-topk:        0
+  verify-bw-gbps:     165.0
+  persistent-rpc?:    #t
+  description:        "Base prototype for Kontinuum model-blind decode strategies")
+
+(def B1BaselineJson   (json-proto DecodeStrategyContract "./strategies/b1-baseline.json"))
+(def LosslessSpecJson (json-proto DecodeStrategyContract "./strategies/lossless-spec.json"))
+(def MtpHybridJson    (json-proto DecodeStrategyContract "./strategies/mtp-hybrid.json"))
+(def SelfDraftJson    (json-proto DecodeStrategyContract "./strategies/self-draft.json"))
+(def TreeSpecJson     (json-proto DecodeStrategyContract "./strategies/tree-spec.json"))
+(def TurboGradedKJson (json-proto DecodeStrategyContract "./strategies/turbo-graded-k.json"))
+
+(.def (B1BaselineDecode.   @ [B1BaselineJson   DecodeBase.]))
+(.def (LosslessSpecDecode. @ [LosslessSpecJson DecodeBase.]))
+(.def (MtpHybridDecode.    @ [MtpHybridJson    DecodeBase.]))
+(.def (SelfDraftDecode.    @ [SelfDraftJson    DecodeBase.]))
+(.def (TreeSpecDecode.     @ [TreeSpecJson     DecodeBase.]))
+(.def (TurboGradedKDecode. @ [TurboGradedKJson DecodeBase.]))
+
+(def +decode-strategy-registry+ (make-hash-table))
+
+(def (register-decode-strategy! proto)
+  (validate DecodeStrategyContract proto)
+  (let ((nm (.@ proto name))
+        (mb (.@ proto max-batch))
+        (mg (.@ proto max-gamma)))
+    (when (or (< mb 1) (> mb 32))
+      (error "register-decode-strategy!: max-batch must be in [1..32]" nm mb))
+    (when (or (< mg 0) (>= mg mb))
+      (error "register-decode-strategy!: max-gamma must satisfy 0 <= max-gamma < max-batch" nm mg mb))
+    (hash-put! +decode-strategy-registry+ nm proto)
+    proto))
+
+(def (register-decode-json-file! json-path (base-proto DecodeBase.) (dir "."))
+  (let* ((layer (json-proto-at DecodeStrategyContract json-path dir))
+         (proto (.+ base-proto layer)))
+    (register-decode-strategy! proto)))
+
+(def (registered-decode-strategies)
+  (hash-keys +decode-strategy-registry+))
+
+(def (resolve-decode-strategy name)
+  (let ((p (hash-get +decode-strategy-registry+ name)))
+    (unless p
+      (error "resolve-decode-strategy: unknown strategy" name (registered-decode-strategies)))
+    p))
+
+(for-each register-decode-strategy!
+          (list B1BaselineDecode.
+                LosslessSpecDecode.
+                MtpHybridDecode.
+                SelfDraftDecode.
+                TreeSpecDecode.
+                TurboGradedKDecode.))
+
+;; -------------------------------------------------------------------------
+;; 2. Formally Verified Adaptive Horizon Governor (Lean Thm 5 / Quint INV-7)
+;; -------------------------------------------------------------------------
+
+;; Mirrors `Kontinuum.DecodeEngine.clampGamma`: guarantees `1 <= B <= max-batch` and `pos + B < max-seq`.
+(def (clamp-gamma (proposed : :fixnum) (max-gamma : :fixnum) (pos : :fixnum) (max-seq : :fixnum))
+  (let* ((room (if (< (+ pos 2) max-seq) (- max-seq pos 2) 0))
+         (hi   (min max-gamma room)))
+    (cond
+     ((<= hi 0) 0)
+     ((< proposed 1) 1)
+     ((<= proposed hi) proposed)
+     (else hi))))
+
+;; Mirrors `speculative_decode_engine.qnt::nextGovernorGamma`.
+(def (next-governor-gamma (cur-gamma : :fixnum) (n-acc : :fixnum) (batch-b : :fixnum) (max-gamma : :fixnum))
+  (if (<= max-gamma 0)
+    0
+    (let ((raw (cond
+                ((= n-acc batch-b) (* (max 1 cur-gamma) 2))
+                ((>= (* n-acc 2) batch-b) (+ cur-gamma 1))
+                ((<= n-acc 1) 1)
+                (else n-acc))))
+      (min max-gamma (max 1 raw)))))
+
+;; -------------------------------------------------------------------------
+;; 3. Pluggable Model-Blind Backend & Metal Platform Adapter
+;; -------------------------------------------------------------------------
+
+;; All backend callbacks operate purely on int32 token IDs (zero model-specific logic):
+;;   - step-fn:         (tok temp seed) -> (values next-tok nan-flag)
+;;   - verify-batch-fn: (toks-s32 n temp seed out-s32) -> (values n-acc nan-flag)
+;;   - mtp-draft-fn:    #f or (cur-tok max-n) -> list of draft token IDs
+;;   - self-draft-fn:   #f or (cur-tok max-n topk eos-id) -> list of draft token IDs
+;;   - pos-fn:          () -> current kv pos
+;;   - max-seq-fn:      () -> max sequence length
+;;   - eos-ids:         list of stop token IDs
+(defstruct decode-backend
+  (step-fn
+   verify-batch-fn
+   mtp-draft-fn
+   self-draft-fn
+   pos-fn
+   max-seq-fn
+   eos-ids)
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#decode-backend)
+
+(def (make-metal-graph-decode-backend graph eos-ids (mtp-draft-fn #f))
+  (let ((meta4 (make-u32vector 4 0))
+        (sd-out (make-s32vector 16 0)))
+    (make-decode-backend
+     ;; step-fn
+     (lambda (tok temp seed)
+       (let ((rc (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4)))
+         (if (= rc 0)
+           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
+           (values -1 1))))
+     ;; verify-batch-fn
+     (lambda (toks-s32 n temp seed out-s32)
+       (let ((rc (c-kont-mtl-graph-verify-batch graph toks-s32 n (exact->inexact temp) seed out-s32 meta4)))
+         (if (= rc 0)
+           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
+           (values 0 1))))
+     ;; mtp-draft-fn (optional native blk.40 MTP predictor)
+     mtp-draft-fn
+     ;; self-draft-fn (optional reduced-K Metal self-draft)
+     (lambda (cur-tok max-n topk eos-id)
+       (let* ((want (min 16 (max 0 max-n)))
+              (got  (if (> want 0)
+                      (c-kont-mtl-graph-self-draft graph cur-tok want topk eos-id sd-out)
+                      0)))
+         (let lp ((i 0) (acc '()))
+           (if (>= i got) (reverse acc)
+               (lp (+ i 1) (cons (s32vector-ref sd-out i) acc))))))
+     ;; pos-fn
+     (lambda () (c-kont-mtl-graph-pos graph))
+     ;; max-seq-fn
+     (lambda () (c-kont-mtl-graph-max-seq graph))
+     ;; eos-ids
+     eos-ids)))
+
+;; -------------------------------------------------------------------------
+;; 4. Speculative Decode Engine State Machine
+;; -------------------------------------------------------------------------
+
+(defstruct %decode-engine
+  (strategy
+   backend
+   suffix
+   (gamma       : :fixnum)
+   toks-in
+   toks-out)
+  transparent: #t
+  id: tao3k/kontinuum#decode-engine)
+
+(def decode-engine? %decode-engine?)
+(def decode-engine-strategy %decode-engine-strategy)
+
+(def (make-decode-engine strategy-or-name (backend : decode-backend))
+  (let* ((strat (if (string? strategy-or-name)
+                  (resolve-decode-strategy strategy-or-name)
+                  strategy-or-name)))
+    (validate DecodeStrategyContract strat)
+    (let* ((smin (.@ strat suffix-min-n))
+           (smax (.@ strat suffix-max-n))
+           (mb   (.@ strat max-batch))
+           (ig   (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma)))))
+      (make-%decode-engine strat
+                           backend
+                           (make-suffix-drafter smin smax 8192)
+                           ig
+                           (make-s32vector (max 1 mb) 0)
+                           (make-s32vector (max 1 mb) 0)))))
+
+(def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
+  (let ((strat (%decode-engine-strategy eng))
+        (sd    (%decode-engine-suffix eng)))
+    (suffix-drafter-reset! sd)
+    (when (pair? prompt-toks)
+      (suffix-drafter-ingest-list! sd prompt-toks))
+    (set! (%decode-engine-gamma eng)
+          (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
+    eng))
+
+(def (%eos? tok eos-ids)
+  (and (pair? eos-ids) (memv tok eos-ids) #t))
+
+(def (%propose-draft (eng : %decode-engine) (cur-tok : :fixnum) (cap-gamma : :fixnum))
+  (let* ((strat (%decode-engine-strategy eng))
+         (bk    (%decode-engine-backend eng))
+         (sd    (%decode-engine-suffix eng))
+         (eos0  (if (pair? (decode-backend-eos-ids bk)) (car (decode-backend-eos-ids bk)) -1)))
+    (if (<= cap-gamma 0)
+      '()
+      ;; Tier-1: Zero-cost Suffix Automaton (prompt + history + generated)
+      (let ((t1 (if (.@ strat enable-suffix?)
+                  (suffix-drafter-propose sd cap-gamma)
+                  '())))
+        (if (pair? t1)
+          t1
+          ;; Tier-2A: Native MTP layer (e.g. Qwen4 blk.40) if installed
+          (let* ((mtp-fn (decode-backend-mtp-draft-fn bk))
+                 (t2a (if (and (.@ strat enable-mtp?) mtp-fn)
+                        (mtp-fn cur-tok cap-gamma)
+                        '())))
+            (if (pair? t2a)
+              t2a
+              ;; Tier-2B: Reduced-K self-draft if enabled
+              (let ((sd-fn (decode-backend-self-draft-fn bk)))
+                (if (and (.@ strat enable-self-draft?) sd-fn)
+                  (sd-fn cur-tok (min cap-gamma 8) (.@ strat self-draft-topk) eos0)
+                  '())))))))))
+
+(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+
+;; Execute the complete verified decode loop starting from `first-tok` after prefill.
+;; Calls `(on-token-fn tok)` for each verified target token in exact causal order.
+;; Returns a typed `decode-telemetry` record.
+(def (decode-engine-run! (eng : %decode-engine)
+                         (first-tok : :fixnum)
+                         prompt-toks
+                         (max-tokens : :fixnum)
+                         (temp 0.0)
+                         (seed 42)
+                         (on-token-fn #f))
+  (decode-engine-reset! eng prompt-toks)
+  (let* ((t0       (%now-ms))
+         (strat    (%decode-engine-strategy eng))
+         (bk       (%decode-engine-backend eng))
+         (sd       (%decode-engine-suffix eng))
+         (eos-ids  (decode-backend-eos-ids bk))
+         (step-fn  (decode-backend-step-fn bk))
+         (ver-fn   (decode-backend-verify-batch-fn bk))
+         (pos-fn   (decode-backend-pos-fn bk))
+         (mseq-fn  (decode-backend-max-seq-fn bk))
+         (max-g    (.@ strat max-gamma))
+         (max-b    (.@ strat max-batch))
+         (toks-in  (%decode-engine-toks-in eng))
+         (toks-out (%decode-engine-toks-out eng))
+         (stoch?   (> temp 1e-4)))
+    ;; Ensure first-tok is in suffix history for n-gram continuity
+    (suffix-drafter-ingest! sd first-tok)
+    (let lp ((cur first-tok)
+             (emitted 0)
+             (waves 0)
+             (d-prop 0)
+             (d-acc 0)
+             (full-acc 0)
+             (rollbacks 0))
+      (let* ((pos (pos-fn))
+             (mseq (mseq-fn)))
+        (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq))
+          (let* ((dt (max 0.001 (- (%now-ms) t0)))
+                 (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
+                 (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
+            (make-decode-telemetry
+             (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
+             full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+          (let* ((rem-gen (- max-tokens emitted))
+                 (cap-g   (if (or stoch? (<= max-g 0) (<= rem-gen 1))
+                            0
+                            (min (- rem-gen 1)
+                                 (clamp-gamma (%decode-engine-gamma eng)
+                                              (min max-g (- max-b 1))
+                                              pos mseq))))
+                 (draft   (%propose-draft eng cur cap-g))
+                 (dlen    (min cap-g (length draft)))
+                 (B       (+ 1 dlen)))
+            (if (= B 1)
+              ;; Fast B=1 path (zero batch overhead when no draft or stochastic temp)
+              (let-values (((nxt nanf) (step-fn cur temp (+ seed waves))))
+                (if (or (< nxt 0) (> nanf 0))
+                  (let* ((dt (max 0.001 (- (%now-ms) t0)))
+                         (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
+                         (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
+                    (make-decode-telemetry
+                     (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
+                     full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                  (let ((stop? (%eos? nxt eos-ids)))
+                    (unless stop?
+                      (when on-token-fn (on-token-fn nxt))
+                      (suffix-drafter-ingest! sd nxt))
+                    (if stop?
+                      (let* ((dt (max 0.001 (- (%now-ms) t0)))
+                             (w1 (+ waves 1))
+                             (avg-a (/ (exact->inexact emitted) (exact->inexact w1)))
+                             (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
+                        (make-decode-telemetry
+                         (.@ strat name) (.@ strat lossless?) emitted w1 d-prop d-acc
+                         (+ full-acc 1) rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                      (lp nxt (+ emitted 1) (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks)))))
+              ;; Speculative Batched Verification path (`2 <= B <= max-batch`)
+              (begin
+                (s32vector-set! toks-in 0 cur)
+                (let fill ((xs draft) (i 1))
+                  (when (< i B)
+                    (s32vector-set! toks-in i (car xs))
+                    (fill (cdr xs) (+ i 1))))
+                (let-values (((n-acc nanf) (ver-fn toks-in B temp (+ seed waves) toks-out)))
+                  (if (or (<= n-acc 0) (> nanf 0))
+                    (let* ((dt (max 0.001 (- (%now-ms) t0)))
+                           (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
+                           (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
+                      (make-decode-telemetry
+                       (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
+                       full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                    (begin
+                      ;; Update adaptive governor (Quint INV-7)
+                      (set! (%decode-engine-gamma eng)
+                            (next-governor-gamma (%decode-engine-gamma eng) n-acc B max-g))
+                      ;; Emit accepted verified tokens in strict causal order until EOS or max-tokens
+                      (let emit ((i 0) (em emitted) (last-tok cur) (hit-eos? #f))
+                        (if (or (>= i n-acc) (>= em max-tokens) hit-eos?)
+                          (let ((w1 (+ waves 1))
+                                (dp1 (+ d-prop dlen))
+                                (da1 (+ d-acc (- n-acc 1)))
+                                (fa1 (if (= n-acc B) (+ full-acc 1) full-acc))
+                                (rb1 (if (< n-acc B) (+ rollbacks 1) rollbacks)))
+                            (if hit-eos?
+                              (let* ((dt (max 0.001 (- (%now-ms) t0)))
+                                     (avg-a (/ (exact->inexact em) (exact->inexact w1)))
+                                     (tps   (/ (* (exact->inexact em) 1000.0) dt)))
+                                (make-decode-telemetry
+                                 (.@ strat name) (.@ strat lossless?) em w1 dp1 da1
+                                 fa1 rb1 (%decode-engine-gamma eng) avg-a dt tps))
+                              (lp last-tok em w1 dp1 da1 fa1 rb1)))
+                          (let ((tk (s32vector-ref toks-out i)))
+                            (if (%eos? tk eos-ids)
+                              (emit n-acc em last-tok #t)
+                              (begin
+                                (when on-token-fn (on-token-fn tk))
+                                (suffix-drafter-ingest! sd tk)
+                                (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))

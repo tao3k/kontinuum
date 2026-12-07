@@ -1,0 +1,110 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Type Contracts & Typed Reports for the Modular Decode Engine
+;;; (`runtime/decode/types.ss`).
+;;;
+;;; Grounded directly in:
+;;;   - Lean 4: `dev/proofs/lean/SpeculativeDecodeEngine.lean` (Theorems 1-5)
+;;;   - Quint:  `dev/proofs/quint/speculative-decode-engine/speculative_decode_engine.qnt`
+
+(import (only-in :clan/poo/object .cc)
+        (only-in :clan/poo/type define-type Type. Function. Record String Bool Any)
+        (only-in :clan/poo/number Integer Real))
+
+(export
+  DecodeStrategyContract
+  (struct-out decode-telemetry)
+  (struct-out roofline-estimate)
+  (struct-out moe-model-hw-spec)
+  DecodeTelemetryType
+  RooflineEstimateType
+  MoeModelHwSpecType
+  DecodeEngineScopeType)
+
+;; L1 JSON+POO Contract for declarative decode strategies (`json-proto`).
+;; Absent JSON keys inherit cleanly via POO prototype composition over `DecodeBase.`.
+(define-type DecodeStrategyContract
+  (.cc (Record
+        name:              [String default: "lossless-spec"]
+        mode:              [String default: "spec-linear"]  ; "b1" | "spec-linear" | "spec-tree" | "turbo-graded-k"
+        lossless?:         [Bool default: #t]
+        max-batch:         [Integer default: 32]
+        max-gamma:         [Integer default: 15]
+        init-gamma:        [Integer default: 4]
+        enable-suffix?:    [Bool default: #t]
+        suffix-min-n:      [Integer default: 2]
+        suffix-max-n:      [Integer default: 8]
+        enable-mtp?:       [Bool default: #f]
+        enable-self-draft?:[Bool default: #f]
+        self-draft-topk:   [Integer default: 2]
+        enable-tree?:      [Bool default: #f]
+        tree-branch:       [Integer default: 2]
+        graded-topk:       [Integer default: 0]             ; 0 = full lossless model top-k
+        verify-bw-gbps:    [Real default: 165.0]
+        persistent-rpc?:   [Bool default: #t]
+        description:       [String default: "Model-blind speculative decode strategy"])
+       identity: 'decode-engine/strategy-contract
+       sealed: #t))
+
+(defstruct decode-telemetry
+  ((strategy-name   : :string)
+   (lossless?       : :boolean)
+   (tokens-emitted  : :fixnum)
+   (waves           : :fixnum)
+   (draft-proposed  : :fixnum)
+   (draft-accepted  : :fixnum)
+   (full-accepts    : :fixnum)
+   (rollbacks       : :fixnum)
+   (final-gamma     : :fixnum)
+   (avg-accept-len  : :flonum)
+   (elapsed-ms      : :flonum)
+   (e2e-tps         : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#decode-telemetry)
+
+(defstruct moe-model-hw-spec
+  ((name         : :string)
+   (num-experts  : :fixnum)
+   (top-k        : :fixnum)
+   (dense-mb     : :flonum)
+   (lm-head-mb   : :flonum)
+   (expert-mb    : :flonum)
+   (zipf-factor  : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#moe-model-hw-spec)
+
+(defstruct roofline-estimate
+  ((batch-size          : :fixnum)
+   (unique-experts      : :flonum)
+   (mean-toks-per-exp   : :flonum)
+   (active-mb           : :flonum)
+   (verify-ms           : :flonum)
+   (verify-roofline-tps : :flonum)
+   (expected-tau        : :flonum)
+   (effective-tps       : :flonum)
+   (sparse-gemv-needed? : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#roofline-estimate)
+
+(define-type (DecodeTelemetryType @ Type.)
+  .element?: decode-telemetry?)
+
+(define-type (RooflineEstimateType @ Type.)
+  .element?: roofline-estimate?)
+
+(define-type (MoeModelHwSpecType @ Type.)
+  .element?: moe-model-hw-spec?)
+
+(define-type DecodeEngineScopeType
+  (.cc (Record
+        registered-decode-strategies: [(.cc Function. inputs: [] outputs: [Any])]
+        resolve-decode-strategy:      [(.cc Function. inputs: [String] outputs: [Any])]
+        estimate-decode-roofline:     [(.cc Function. inputs: [MoeModelHwSpecType Integer Real Real] optional: [Real Integer] outputs: [RooflineEstimateType])]
+        run-decode-lossless-parity-check: [(.cc Function. inputs: [String] optional: [Integer] outputs: [DecodeTelemetryType])])
+       identity: 'decode-engine/scope
+       sealed: #t))

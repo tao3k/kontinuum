@@ -1,0 +1,15 @@
+{
+  "name": "lossless-spec",
+  "mode": "spec-linear",
+  "lossless?": true,
+  "max-batch": 32,
+  "max-gamma": 31,
+  "init-gamma": 8,
+  "enable-suffix?": true,
+  "suffix-min-n": 2,
+  "suffix-max-n": 8,
+  "enable-mtp?": false,
+  "enable-self-draft?": false,
+  "graded-topk": 0,
+  "description": "Bit-exact 0-ULP lossless speculative decode powered by zero-cost Suffix Automaton + adaptive horizon governor"
+}

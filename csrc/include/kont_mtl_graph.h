@@ -143,6 +143,46 @@ int32_t kont_mtl_graph_step(kont_mtl_graph_t *g,
                             uint64_t rng_seed,
                             uint32_t out_u32_4[4]);
 
+/* Execute a batched multi-token forward pass (`1 <= n_tokens <= 32`) in ONE
+ * Metal command buffer with weight reuse and GPU expert-coalesced MoE.
+ * `active_topk == 0` uses the model's exact full Top-K (lossless);
+ * `active_topk > 0` caps routed experts per token (for ultra-fast Self-Draft).
+ * Writes `out_next_tokens[0..n_tokens-1]` when `run_lmhead != 0`.
+ * Writes `out_u32_4 = [nan_inf_flag, step_us, new_pos, unique_experts_avg_x100]`. */
+int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
+                                     const int32_t *tokens,
+                                     uint32_t n_tokens,
+                                     int32_t run_lmhead,
+                                     uint32_t active_topk,
+                                     int32_t *out_next_tokens,
+                                     uint32_t out_u32_4[4]);
+
+/* Exact lossless speculative verification of `[cur_token, draft_0, ..., draft_{k-1}]`
+ * (`n_tokens = 1 + k`, `1 <= n_tokens <= 32`) in ONE batched Metal command buffer!
+ * - Saves recurrent state (if any) before running full exact Top-K target verification.
+ * - Accepts longest exact-matching prefix + 1 target bonus/correction token.
+ * - Rolls back KV `pos` (O(1)) and recurrent state (exact) on partial acceptance.
+ * Writes accepted tokens into `out_accepted[0..*out_n_accepted-1]` (`1 <= *out_n_accepted <= n_tokens`).
+ * Writes `out_u32_4 = [n_accepted, nan_inf_flag, verify_us, new_pos]`. */
+int32_t kont_mtl_graph_verify_batch(kont_mtl_graph_t *g,
+                                    const int32_t *tokens,
+                                    uint32_t n_tokens,
+                                    float temperature,
+                                    uint64_t rng_seed,
+                                    int32_t *out_accepted,
+                                    uint32_t out_u32_4[4]);
+
+/* Lightweight zero-extra-RAM Self-Draft rollout (`1 <= n_draft <= 16`) using
+ * capped `draft_topk` (e.g. 2 experts instead of 8) on the SAME resident weights.
+ * Automatically snapshots & restores KV `pos` + recurrent state so target state
+ * is 100% untouched! Writes `out_draft[0..n_draft-1]`. Returns count drafted. */
+int32_t kont_mtl_graph_self_draft(kont_mtl_graph_t *g,
+                                  int32_t start_token,
+                                  uint32_t n_draft,
+                                  uint32_t draft_topk,
+                                  int32_t eos_id,
+                                  int32_t *out_draft);
+
 /* -------------------------------------------------------------------------
  * 4. Shared Model-Agnostic UTF-8 Incremental Stream Sanitizer
  *    Buffers incomplete trailing multi-byte UTF-8 prefixes across BPE /

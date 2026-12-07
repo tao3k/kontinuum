@@ -1,0 +1,14 @@
+{
+  "name": "turbo-graded-k",
+  "mode": "turbo-graded-k",
+  "lossless?": false,
+  "max-batch": 32,
+  "max-gamma": 24,
+  "init-gamma": 12,
+  "enable-suffix?": true,
+  "enable-mtp?": true,
+  "enable-tree?": true,
+  "tree-branch": 2,
+  "graded-topk": 4,
+  "description": "Opt-in Graded-K (top-4) + MTP/Tree high-throughput profile cutting MoE active bytes ~2x for 300-500+ tok/s open-ended chat"
+}

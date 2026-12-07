@@ -1,0 +1,13 @@
+{
+  "name": "mtp-hybrid",
+  "mode": "spec-linear",
+  "lossless?": true,
+  "max-batch": 32,
+  "max-gamma": 24,
+  "init-gamma": 8,
+  "enable-suffix?": true,
+  "enable-mtp?": true,
+  "enable-self-draft?": false,
+  "graded-topk": 0,
+  "description": "Lossless Tier-1 Suffix Automaton + Tier-2 native GGUF MTP layer (e.g. Qwen4 blk.40) with zero extra model RAM"
+}
