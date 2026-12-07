@@ -86,7 +86,19 @@
     ("KONT_IDWR_OS_SPAN_OP_EVICT"            3  "Atomic OS sidecar op: proactive MADV_FREE + MADV_DONTNEED eviction")
     ("KONT_IDWR_OS_SPAN_OP_UNMAP"            4  "Atomic OS sidecar op: munmap span cleanly")
     ("KONT_IDWR_OS_SPAN_OUT_U64_WORDS"       7  "u64 output words from atomic kont_idwr_os_span_mmap")
-    ("KONT_IDWR_PLAS_WAVE3_DECODE_ABI_VERSION" 1 "REQ-IDWR-107 Scheme-foundation Wave-3 excision & E2E decode ABI version")))
+    ("KONT_IDWR_PLAS_WAVE3_DECODE_ABI_VERSION" 1 "REQ-IDWR-107 Scheme-foundation Wave-3 excision & E2E decode ABI version")
+
+    ;; 9. Capability-Oriented Native Sidecar ABI (REQ-IDWR-108: 4 Native OS/HW Domains ONLY)
+    ("KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM"    1 "macOS Mach task_info/host_statistics64/sysctl & POSIX signals/flock")
+    ("KONT_IDWR_SIDECAR_DOMAIN_POSIX_ZEROCOPY_IO" 2 "POSIX mmap/F_RDADVISE/madvise/mincore/munmap/off-heap slab")
+    ("KONT_IDWR_SIDECAR_DOMAIN_METAL_OBJC_GPU"    3 "macOS Objective-C Metal 3 AMX MTLDevice/bytesNoCopy/1-CB dispatch")
+    ("KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON"   4 "ARM64 NEON SIMD quantized LM-Head/router/bitplane/SVD kernels")
+    ("KONT_IDWR_CAP_OP_DARWIN_VM_PROBE"           1 "Query Darwin Mach/sysctl VM headroom & memorystatus pressure")
+    ("KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB"         2 "Query Darwin Mach task_info TASK_VM_INFO phys_footprint (KiB)")
+    ("KONT_IDWR_CAP_OP_PAGE_SIZE"                 3 "Query OS virtual memory page size in bytes")
+    ("KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES"         4 "Query Objective-C MTLDevice currentAllocatedSize in bytes")
+    ("KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS"        8 "Fixed u64 output vector width for kont_idwr_sidecar_cap_query")
+    ("KONT_IDWR_SIDECAR_CAP_ABI_VERSION"          1 "REQ-IDWR-108 capability-oriented native sidecar ABI version")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -123,7 +135,11 @@
          ((== KONT_IDWR_OS_SPAN_OUT_U64_WORDS 7)
           "Atomic OS span mmap output descriptor must remain exactly 7 u64 words")
          ((== KONT_IDWR_OS_SPAN_OP_UNMAP 4)
-          "Atomic OS span sidecar opcode table must remain 0..4")))))
+          "Atomic OS span sidecar opcode table must remain 0..4")
+         ((== KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON 4)
+          "Native sidecar capability domains must remain strictly bounded to 4 OS/HW domains")
+         ((== KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8)
+          "Generic native sidecar capability query output must remain exactly 8 u64 words")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

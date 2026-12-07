@@ -13,8 +13,7 @@
 ;;;       file strata executing ALL 30L/40L in 1 Metal 3 AMX CommandBuffer.
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
 
 (export
   idwr-zerocopy-file-moe-admitted?
@@ -40,7 +39,7 @@
          anon-slab-b cpu-copy-b async-mtl-mb async-faster adaptive-ok parity-ppm
          layers max-ab nan-inf)))
 
-(.def (ZeroCopyFileMoeExecutor. self [EpistemicEngine.])
+(.def (ZeroCopyFileMoeExecutor. self)
   engine-id:    'zerocopy-file-moe-executor
   role:         'direct-gguf-zerocopy-metal3-amx
   model-label:  ""
@@ -101,7 +100,7 @@
 ;;   - Normal desktop RAM headroom -> Mode 1 (`ZC_FULL_FILE_1CB`, 1-CB 474–625 tok/s, 0 B MAP_ANON)
 ;;   - High Darwin VM pressure     -> closes Mode 1 (unload-before-load, `active_big <= 1`) and
 ;;     transparently switches to Mode 2 (`ZC_ASYNC_MICRO_RING`, <= 64 MiB mtlAlloc, 0 B copies)!
-(.def (AdaptiveZeroCopyMoeController. self [EpistemicEngine.])
+(.def (AdaptiveZeroCopyMoeController. self)
   engine-id:       'adaptive-zerocopy-moe-controller
   role:            'pressure-adaptive-zerocopy-executor
   pager:           #f

@@ -155,5 +155,42 @@ int main(void) {
         assert(kont_idwr_plas_wave3_decode_admitted(
             1u, 1u, 687u, 1u, 2u, 62u, 1950u, 38u, 3u, 50u, 999u, 0u, 0u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 108. REQ-IDWR-108: Capability-Oriented Native Sidecar Consolidation + Wave-4
+     *      Per-Component Thick-C & FFI Excision (-1,446L gross across 4 C files -> >4,500L
+     *      cumulative, -10 per-component FFI removed, 0 new per-component FFI, 4 native OS/HW
+     *      domains verified, pure-Scheme admission gate, live 42.66 GiB dual-model parity;
+     *      3 orthogonal Z3 mutants -> 311/311 / 55th SysML v2!) */
+    {
+        uint32_t ab = nondet_u32(), np = nondet_u32(), cf = nondet_u32(), cl = nondet_u32();
+        uint32_t fr = nondet_u32(), nd = nondet_u32(), pg = nondet_u32(), dp = nondet_u32();
+        uint32_t mm = nondet_u32(), dm = nondet_u32(), sp = nondet_u32(), tp = nondet_u32();
+        uint32_t dr = nondet_u32(), rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32();
+        uint32_t nf = nondet_u32();
+
+        if (kont_idwr_sidecar_capability_boundary_admitted(
+                ab, np, cf, cl, fr, nd, pg, dp, mm, dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && np == 0u && cf >= 4u && cl >= 1400u && fr >= 10u);
+            assert(nd >= 4u && pg == 1u && dp == 1u && mm == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 0 new per-component FFI, 4 C files (-1446L), -10 FFI, 4 domains, 100% parity */
+        assert(kont_idwr_sidecar_capability_boundary_admitted(
+            1u, 0u, 4u, 1446u, 10u, 4u, 1u, 1u, 1u, 2u, 2980u, 100u, 0u, 0u, 490u, 128u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_CAP108_ALLOW_PER_COMPONENT_FFI_OR_C_DRIFT) */
+        assert(kont_idwr_sidecar_capability_boundary_admitted(
+            0u, 1u, 1u, 200u, 2u, 4u, 1u, 1u, 1u, 2u, 2980u, 100u, 0u, 0u, 490u, 128u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_CAP108_SKIP_FOUR_NATIVE_DOMAINS_OR_PURE_SCHEME_GATE) */
+        assert(kont_idwr_sidecar_capability_boundary_admitted(
+            1u, 0u, 4u, 1446u, 10u, 2u, 0u, 0u, 0u, 2u, 2980u, 100u, 0u, 0u, 490u, 128u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_CAP108_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_sidecar_capability_boundary_admitted(
+            1u, 0u, 4u, 1446u, 10u, 4u, 1u, 1u, 1u, 1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

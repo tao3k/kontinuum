@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
 (.def (CegarMicrosliceCbf. self)
@@ -74,16 +75,7 @@
     (values sub-eids sub-wts)))
 
 (def (continuation-park! sw parked-layer parity frame-f32)
-  (let ((h    (%sw-handle sw))
-        (meta (make-u64vector 4 0)))
-    (unless (= (c-kont-idwr-continuation-park h parked-layer parity
-                                              frame-f32 (f32vector-length frame-f32) meta)
-               1)
-      (error "kont_idwr_continuation_park failed" parked-layer parity))
-    (.o parked-layer:     (u64vector-ref meta 0)
-        parity:           (u64vector-ref meta 1)
-        fp32-frame-bytes: (u64vector-ref meta 2)
-        fp16-equiv-bytes: (u64vector-ref meta 3))))
+  (cap-metal-wavefront-park-act! (%sw-handle sw) (.@ sw wave) parked-layer parity frame-f32))
 
 ;; 100% AOT Scheme CEGAR Counterexample Micro-Slice Surgical Tail Escalation (`B -> B_bad`).
 (def (cegar-microslice-resume! sw parked-frame-f32 dirty-mask-u32
@@ -118,8 +110,7 @@
                   (f32vector-set! in-dirty (fx+ dst d) (f32vector-ref parked-frame-f32 (fx+ src d)))
                   (clp (fx+ d 1)))))
             (dlp (fx+ i 1))))
-        (unless (= 1 (c-kont-idwr-spine-lda-set-input-act h in-dirty (fx* n-dirty H)))
-          (error "cegar-microslice-resume!: failed loading dirty slice"))
+        (cap-metal-wavefront-upload-act! h n-dirty in-dirty)
         ;; 2. Gather ONLY `n-dirty` router slices & run 100% Scheme Wavefront Runtime!
         (let-values (((sub-eids sub-wts)
                       (%gather-router-slices layers start-layer end-layer full-b k-max
@@ -241,8 +232,7 @@
                 (iters   0))
             (let ilp ((it 0))
               (when (and (fx< it max-iters) (= nan-inf 0))
-                (unless (= 1 (c-kont-idwr-spine-lda-set-input-act h h-cur nelems))
-                  (error "lyapunov-loop-probe!: failed loading h-cur"))
+                (cap-metal-wavefront-upload-act! h n-dirty h-cur)
                 (let ((wf (scheme-run-wavefront-range!
                             sw sub-eids sub-wts
                             k-max: k-max k-min: k-min tau-milli: tau-milli

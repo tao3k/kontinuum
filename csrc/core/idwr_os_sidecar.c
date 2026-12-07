@@ -1,15 +1,16 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Feature Namespace: Razor-Thin Atomic OS / Metal Sidecar Actuator
- * (`csrc/core/idwr_os_sidecar.c`, `REQ-IDWR-107`).
+ * Feature Namespace: Capability-Oriented Atomic OS / Darwin / Metal Sidecar
+ * (`csrc/core/idwr_os_sidecar.c`, `REQ-IDWR-107..108`).
  *
- * Architecture: Gerbil/Gambit Scheme is the primary Tier-0 runtime foundation
- * (native Actors + SRFI-226 delimited continuations + LFU/Lookahead policy).
- * This file provides ONLY stateless, single-operation POSIX/Darwin/Metal syscalls
- * (mmap, F_RDADVISE, MADV_WILLNEED, mincore, MADV_FREE/MADV_DONTNEED, munmap,
- * MTLBuffer bytesNoCopy pair wrap, and single-expert F_NOCACHE pread/memcpy).
- * ZERO scheduling loops, ZERO pthreads, ZERO cache eviction policies!
+ * Architecture: Gerbil/Gambit Scheme is the sole Tier-0 runtime foundation
+ * (native Actors + SRFI-226 delimited continuations + POO contracts + LFU/Lookahead).
+ * C/Objective-C exists ONLY as a capability-oriented native OS/hardware sidecar:
+ *   1. Darwin Mach/sysctl VM pressure & task_info footprint
+ *   2. POSIX zero-copy VM spans (mmap, F_RDADVISE, madvise, mincore, munmap, off-heap slab)
+ *   3. Objective-C Metal bytesNoCopy pair wrap & device allocation query
+ * ZERO per-component C engines, ZERO scheduling loops, ZERO pthreads, ZERO cache policies!
  */
 
 #include "kont_idwr_scheme_abi.h"
@@ -19,6 +20,10 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#endif
 
 struct kont_idwr_os_nocopy_pair {
     uint8_t *slot_mem[2];
@@ -205,4 +210,75 @@ int32_t kont_idwr_os_nocopy_slot_xfer(kont_idwr_os_nocopy_pair_t *pair,
     if (to_slot) memcpy(pair->slot_mem[slot_idx] + (size_t)dst_off, pair->l1_slab + (size_t)slab_off, (size_t)n_bytes);
     else         memcpy(pair->l1_slab + (size_t)slab_off, pair->slot_mem[slot_idx] + (size_t)dst_off, (size_t)n_bytes);
     return 1;
+}
+
+/* Native Darwin Mach/sysctl kernel VM pressure probe (relocated here in REQ-IDWR-108
+ * when the legacy 593L per-component `idwr_sliding_window_moe.c` executor was excised). */
+int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]) {
+    if (!out_u32_5) return 0;
+    uint32_t total_mb = 32768u, avail_mb = 16384u, plevel = 1u;
+    uint32_t proc_rss_mb = (uint32_t)(kont_idwr_process_phys_footprint_kb() / 1024ULL);
+#if defined(__APPLE__)
+    uint64_t memsize = 0ULL;
+    size_t sz_m = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &sz_m, NULL, 0) == 0 && memsize > 0ULL) {
+        total_mb = (uint32_t)(memsize / (1024ULL * 1024ULL));
+    }
+    int kpl = 1;
+    size_t sz_p = sizeof(kpl);
+    if (sysctlbyname("kern.memorystatus_vm_pressure_level", &kpl, &sz_p, NULL, 0) == 0) {
+        plevel = (kpl == 2 || kpl == 4) ? (uint32_t)kpl : 1u;
+    }
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t cnt = HOST_VM_INFO64_COUNT;
+    vm_size_t page_sz = 16384u;
+    (void)host_page_size(mach_host_self(), &page_sz);
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &cnt) == KERN_SUCCESS) {
+        uint64_t reclaim_pages = (uint64_t)vm.free_count + (uint64_t)vm.inactive_count +
+                                 (uint64_t)vm.speculative_count + (uint64_t)vm.purgeable_count;
+        uint64_t am = (reclaim_pages * (uint64_t)page_sz) / (1024ULL * 1024ULL);
+        avail_mb = (am <= (uint64_t)total_mb) ? (uint32_t)am : total_mb;
+    }
+#endif
+    uint32_t throttle = (plevel >= 2u || avail_mb < min_desktop_headroom_mb) ? 1u : 0u;
+    out_u32_5[0] = total_mb;
+    out_u32_5[1] = avail_mb;
+    out_u32_5[2] = plevel;
+    out_u32_5[3] = proc_rss_mb;
+    out_u32_5[4] = throttle;
+    return 1;
+}
+
+int32_t kont_idwr_sidecar_cap_query(uint32_t domain,
+                                    uint32_t op,
+                                    uint64_t arg0,
+                                    uint64_t out_u64_8[KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS]) {
+    if (!out_u64_8) return 0;
+    memset(out_u64_8, 0, sizeof(uint64_t) * KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS);
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_DARWIN_VM_PROBE) {
+        uint32_t u5[5] = {0u, 0u, 0u, 0u, 0u};
+        if (!kont_idwr_darwin_vm_pressure_probe((uint32_t)arg0, u5)) return 0;
+        for (uint32_t i = 0u; i < 5u; ++i) out_u64_8[i] = (uint64_t)u5[i];
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB) {
+        uint64_t kb = kont_idwr_process_phys_footprint_kb();
+        out_u64_8[0] = kb;
+        out_u64_8[1] = kb / 1024ULL;
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_POSIX_ZEROCOPY_IO && op == KONT_IDWR_CAP_OP_PAGE_SIZE) {
+        long ps = sysconf(_SC_PAGESIZE);
+        out_u64_8[0] = (ps > 0) ? (uint64_t)ps : 16384ULL;
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_METAL_OBJC_GPU && op == KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES) {
+        void *dev = kont_metal_default_device();
+        uint64_t ab = dev ? kont_metal_device_allocated_bytes(dev) : 0ULL;
+        out_u64_8[0] = ab;
+        out_u64_8[1] = ab / (1024ULL * 1024ULL);
+        out_u64_8[2] = dev ? 1ULL : 0ULL;
+        return 1;
+    }
+    return 0;
 }

@@ -515,59 +515,11 @@ uint64_t kont_metal_nocopy_verify_fnv64(void *mtl_buf, size_t n_bytes);
 void     kont_metal_release_nocopy(void *mtl_buf);
 uint64_t kont_metal_device_allocated_bytes(void *mtl_dev);
 
-/* Phase 24: Real Metal 3 AMX Zero-Copy Sparse MoE Executor on Ping-Pong `bytesNoCopy` Slots (`REQ-IDWR-21`). */
-typedef struct kont_idwr_metal_moe_exec kont_idwr_metal_moe_exec_t;
-
-kont_idwr_metal_moe_exec_t *kont_idwr_metal_moe_exec_open(kont_idwr_sparse_pager_t *pager,
-                                                          uint32_t n_layers,
-                                                          uint32_t l1_cap_mb,
-                                                          uint32_t batch_tokens,
-                                                          uint32_t top_k);
-void kont_idwr_metal_moe_exec_close(kont_idwr_metal_moe_exec_t *ex);
-int32_t kont_idwr_metal_moe_exec_prewarm_layer(kont_idwr_metal_moe_exec_t *ex,
-                                               uint32_t layer_idx,
-                                               const uint32_t *expert_ids,
-                                               uint32_t n_experts,
-                                               uint32_t *out_warmed,
-                                               uint32_t *out_l1_used_mb);
-int32_t kont_idwr_metal_moe_exec_run_wave(kont_idwr_metal_moe_exec_t *ex,
-                                          uint32_t n_layers_run,
-                                          const uint32_t *layer_eids_flat,
-                                          uint32_t top_k,
-                                          uint32_t overlap_enabled,
-                                          uint32_t promote_l1,
-                                          double out_f64_6[6],
-                                          uint64_t out_u64_10[10]);
-
-/* Phase 25: Zero-Copy Unified L1 Slab (VPT Stratum 2) + Single-CommandBuffer
- * Fused Multi-Layer Metal 3 AMX Dispatch (`REQ-IDWR-22`). */
-int32_t kont_idwr_metal_moe_exec_run_fused_wave(kont_idwr_metal_moe_exec_t *ex,
-                                                uint32_t n_layers_run,
-                                                const uint32_t *layer_eids_flat,
-                                                uint32_t top_k,
-                                                uint32_t promote_l1,
-                                                uint32_t journal_domain_match,
-                                                uint32_t journal_seal_ok,
-                                                double out_f64_6[6],
-                                                uint64_t out_u64_12[12]);
-
-/* Phase 26: Full-Depth 30L/41L Double-Banked Sliding-Window Zero-Copy Metal 3 AMX
- * Executor (`csrc/core/idwr_sliding_window_moe.c`, `REQ-IDWR-23`). */
-typedef struct kont_idwr_sliding_moe kont_idwr_sliding_moe_t;
-
-kont_idwr_sliding_moe_t *kont_idwr_sliding_moe_open(kont_idwr_sparse_pager_t *pager,
-                                                    uint32_t total_layers,
-                                                    uint32_t slab_cap_mb,
-                                                    uint32_t batch_tokens,
-                                                    uint32_t top_k);
-void kont_idwr_sliding_moe_close(kont_idwr_sliding_moe_t *sm);
-int32_t kont_idwr_sliding_moe_run(kont_idwr_sliding_moe_t *sm,
-                                  const uint32_t *layer_eids_flat,
-                                  uint32_t top_k,
-                                  uint32_t win_layers,
-                                  uint32_t mode, /* 0 = double-bank sliding window, 1 = full-depth 1-CB hot slab */
-                                  double out_f64_6[6],
-                                  uint64_t out_u64_10[10]);
+/* Note (REQ-IDWR-108): Legacy per-component thick-C executors
+ * `idwr_metal_moe_executor.c` (788L), `idwr_sliding_window_moe.c` (593L),
+ * `idwr_cegar_microslice_cbf.c` (33L), and `idwr_depth_width_wavefront.c` (32L)
+ * have been physically excised; `kont_idwr_darwin_vm_pressure_probe` lives in
+ * `csrc/core/idwr_os_sidecar.c` and all orchestration runs in Scheme! */
 
 /* Phase 29: Real Darwin Mach/sysctl Kernel Memory Pressure Sensor (`REQ-IDWR-26`).
  * out_u32_5: [0]=total_ram_mb, [1]=avail_ram_mb, [2]=kernel_pressure_level (1/2/4),
@@ -621,10 +573,6 @@ int32_t kont_idwr_spine_lda_migrate_slot(kont_idwr_spine_lda_wavefront_t *ew,
                                          uint32_t emergency_crit,
                                          uint64_t out_u64_4[4]);
 void kont_idwr_spine_lda_close(kont_idwr_spine_lda_wavefront_t *ew);
-/* Razor-thin activation load helper; ALL wavefront/4D/early-exit loops live in Scheme (`REQ-IDWR-105`). */
-int32_t kont_idwr_spine_lda_set_input_act(kont_idwr_spine_lda_wavefront_t *ew,
-                                          const float *in_act_f32,
-                                          uint32_t n_elems);
 
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 

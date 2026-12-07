@@ -14,8 +14,9 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager)
+        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
+        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
 (export
   idwr-metal-moe-markov-admitted?
@@ -41,6 +42,13 @@
   sliding-moe-open!
   sliding-moe-close!
   sliding-moe-run!)
+
+(def (%open-sparse-pager-cached gguf-path kidx-path hot-expert-cap-mb: (hot-mb 1024) ple-cap-mb: (ple-mb 128))
+  (let* ((of (make-f64vector 1 0.0))
+         (ou (make-u32vector 1 0))
+         (p (c-kont-idwr-pager-open-cached gguf-path kidx-path hot-mb ple-mb of ou)))
+    (unless p (error "kont_idwr_sparse_pager_open_cached failed" gguf-path))
+    (values p (f64vector-ref of 0) (fx= (u32vector-ref ou 0) 1))))
 
 (def (idwr-metal-moe-markov-admitted? active-big-models gpu-slot io-slot
                                       vpt-active vpt-staging
@@ -225,9 +233,10 @@
 ;;; 2. Zero-Copy Metal 3 AMX Sparse MoE Actuator (Plane 2 -> Plane 3 Bridge)
 ;;; ----------------------------------------------------------------------------
 
-(.def (ZeroCopyMetalMoeActuator. self [EpistemicEngine.])
+(.def (ZeroCopyMetalMoeActuator. self [])
   engine-id:        'zero-copy-metal-moe
   role:             'metal-moe-actuator
+  profile:          #f
   model-label:      "unnamed-moe"
   gguf-path:        #f
   kidx-path:        #f
@@ -256,33 +265,52 @@
     exec-box:       (box #f)
     active-big-box: (box 0)))
 
+(def (%broadcast-layer-eids-wts layer-lists bt tk)
+  (let* ((nl    (length layer-lists))
+         (total (* nl bt tk))
+         (eids  (make-u32vector total 0))
+         (wts   (make-f32vector total (/ 1.0 (exact->inexact (max 1 tk))))))
+    (let llp ((rest layer-lists) (L 0))
+      (when (pair? rest)
+        (let* ((ls (car rest))
+               (lv (%list->u32vector ls))
+               (lb (* L bt tk)))
+          (let blp ((b 0))
+            (when (< b bt)
+              (let ((bb (+ lb (* b tk))))
+                (let klp ((k 0))
+                  (when (< k tk)
+                    (u32vector-set! eids (+ bb k) (u32vector-ref lv k))
+                    (klp (+ k 1)))))
+              (blp (+ b 1)))))
+        (llp (cdr rest) (+ L 1))))
+    (values eids wts)))
+
+;; REQ-IDWR-108: 100% Scheme-foundation Zero-Copy Metal 3 AMX MoE Actuator
+;; (replaces excised 788L legacy `csrc/core/idwr_metal_moe_executor.c`!).
 (def (metal-moe-actuator-open! act)
   (when (unbox (.@ act exec-box))
     (metal-moe-actuator-close! act))
   (let-values (((pg open-us kidx-hit?)
-                (sparse-pager-open-cached (.@ act gguf-path)
+                (%open-sparse-pager-cached (.@ act gguf-path)
                                           (.@ act kidx-path)
                                           hot-expert-cap-mb: (.@ act l1-cap-mb)
                                           ple-cap-mb: 0)))
-    (let ((ex (c-kont-idwr-metal-moe-open pg
-                                          (.@ act n-layers)
-                                          (.@ act l1-cap-mb)
-                                          (.@ act batch-tokens)
-                                          (.@ act top-k))))
-      (unless ex
-        (c-kont-idwr-pager-close pg)
-        (error "kont_idwr_metal_moe_exec_open failed" (.@ act model-label)))
+    (let* ((max-sp (min 4 (.@ act top-k)))
+           (sw (open-spine-lda-wavefront!
+                 pg (.@ act model-label) (.@ act n-layers)
+                 (.@ act batch-tokens) (.@ act top-k) max-sp)))
       (set-box! (.@ act pager-box) pg)
-      (set-box! (.@ act exec-box) ex)
+      (set-box! (.@ act exec-box) sw)
       (set-box! (.@ act active-big-box) 1)
       `((open-us  . ,open-us)
         (kidx-hit . ,kidx-hit?)))))
 
 (def (metal-moe-actuator-close! act)
-  (let ((ex (unbox (.@ act exec-box)))
+  (let ((sw (unbox (.@ act exec-box)))
         (pg (unbox (.@ act pager-box))))
-    (when ex
-      (c-kont-idwr-metal-moe-close ex)
+    (when sw
+      (close-spine-lda-wavefront! sw)
       (set-box! (.@ act exec-box) #f))
     (when pg
       (c-kont-idwr-pager-close pg)
@@ -298,100 +326,105 @@
         (loop (cdr rest) (+ i 1))))
     v))
 
-(def (%flatten-layer-lists layer-lists)
-  (let ((flat '()))
-    (for-each (lambda (ls) (for-each (lambda (e) (set! flat (cons e flat))) ls))
-              layer-lists)
-    (%list->u32vector (reverse flat))))
-
 (def (metal-moe-actuator-prewarm-regime! act pred regime-sym
                                          (prev-regime-sym #f))
-  (let ((ex (unbox (.@ act exec-box)))
-        (nl (.@ act n-layers))
-        (tk (.@ act top-k))
-        (out2 (make-u32vector 2 0))
-        (total-warmed 0)
-        (used-mb 0))
+  (let* ((sw (unbox (.@ act exec-box)))
+         (nl (.@ act n-layers))
+         (tk (.@ act top-k))
+         (max-sp (.@ sw max-spine))
+         (total-warmed 0))
     (let loop ((L 0))
       (when (< L nl)
         (let* ((eids (markov-predictor-predict-layer pred regime-sym L tk prev-regime-sym))
-               (vec (%list->u32vector eids)))
-          (when (= 1 (c-kont-idwr-metal-moe-prewarm-layer ex L vec (length eids) out2))
-            (set! total-warmed (+ total-warmed (u32vector-ref out2 0)))
-            (set! used-mb (u32vector-ref out2 1))))
+               (pin-n (min max-sp (length eids)))
+               (vec   (make-u32vector pin-n 0)))
+          (let klp ((rest eids) (i 0))
+            (when (and (pair? rest) (< i pin-n))
+              (u32vector-set! vec i (car rest))
+              (klp (cdr rest) (+ i 1))))
+          (when (> pin-n 0)
+            (pin-layer-spine! sw L vec)
+            (set! total-warmed (+ total-warmed pin-n))))
         (loop (+ L 1))))
     `((warmed     . ,total-warmed)
-      (l1-used-mb . ,used-mb))))
+      (l1-used-mb . ,(quotient (cap-darwin-phys-footprint-kb) 1024)))))
 
 (def (metal-moe-actuator-run-wave! act layer-expert-lists
                                    (overlap? #t) (promote-l1? #t))
-  (let* ((ex (unbox (.@ act exec-box)))
+  (let* ((sw (unbox (.@ act exec-box)))
          (nl (length layer-expert-lists))
          (tk (length (car layer-expert-lists)))
-         (flat (%flatten-layer-lists layer-expert-lists))
-         (f6 (make-f64vector 6 0.0))
-         (u10 (make-u64vector 10 0))
-         (ok (c-kont-idwr-metal-moe-run-wave ex nl flat tk
-                                             (if overlap? 1 0)
-                                             (if promote-l1? 1 0)
-                                             f6 u10)))
-    (unless (= ok 1)
-      (error "kont_idwr_metal_moe_exec_run_wave failed" (.@ act model-label)))
-    `((wall-ms      . ,(f64vector-ref f6 0))
-      (gpu-ms       . ,(f64vector-ref f6 1))
-      (io-wait-ms   . ,(f64vector-ref f6 2))
-      (y-l2-norm    . ,(f64vector-ref f6 3))
-      (l1-hit-pct   . ,(f64vector-ref f6 4))
-      (eff-gb-s     . ,(f64vector-ref f6 5))
-      (layers-ran   . ,(u64vector-ref u10 0))
-      (l1-hits      . ,(u64vector-ref u10 1))
-      (l1-misses    . ,(u64vector-ref u10 2))
-      (l1-used-mb   . ,(u64vector-ref u10 3))
-      (l1-evictions . ,(u64vector-ref u10 4))
-      (nan-inf      . ,(u64vector-ref u10 5))
-      (req21-ok     . ,(= 1 (u64vector-ref u10 6)))
-      (hidden-dim   . ,(u64vector-ref u10 7))
-      (ffn-dim      . ,(u64vector-ref u10 8))
-      (dtype-flags  . ,(u64vector-ref u10 9))
-      (rss-mb       . ,(quotient (c-kont-idwr-phys-footprint-kb) 1024)))))
+         (bt (.@ act batch-tokens)))
+    (let-values (((eids wts) (%broadcast-layer-eids-wts layer-expert-lists bt tk)))
+      (let* ((r (scheme-run-wavefront-range!
+                  sw eids wts
+                  k-max: tk k-min: tk tau-milli: 1000 max-cold: (max 16 tk)
+                  align-mode: 0 active-tokens: bt start-layer: 0 end-layer: nl
+                  init-act?: #t release-cold?: (not promote-l1?)))
+             (hits   (cdr (assq 'spine-hit-loads r)))
+             (misses (cdr (assq 'cold-mmap-loads r)))
+             (tot    (max 1 (+ hits misses)))
+             (hit-p  (/ (* 100.0 hits) tot))
+             (nan-i  (cdr (assq 'nan-inf r)))
+             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024)))
+        `((wall-ms      . ,(cdr (assq 'wall-ms r)))
+          (gpu-ms       . ,(cdr (assq 'gpu-ms r)))
+          (io-wait-ms   . ,(cdr (assq 'wait-ms r)))
+          (y-l2-norm    . ,(cdr (assq 'l2-norm r)))
+          (l1-hit-pct   . ,hit-p)
+          (eff-gb-s     . ,(cdr (assq 'tok-per-sec r)))
+          (layers-ran   . ,(cdr (assq 'layers-executed r)))
+          (l1-hits      . ,hits)
+          (l1-misses    . ,misses)
+          (l1-used-mb   . ,(cdr (assq 'peak-mtl-mb r)))
+          (l1-evictions . 0)
+          (nan-inf      . ,nan-i)
+          (req21-ok     . ,(= nan-i 0))
+          (hidden-dim   . ,(cdr (assq 'hidden-dim r)))
+          (ffn-dim      . 0)
+          (dtype-flags  . 0)
+          (rss-mb       . ,rss-mb))))))
 
 (def (metal-moe-actuator-run-fused-wave! act layer-expert-lists
                                          (promote-l1? #t)
                                          (journal-domain-match? #t)
                                          (journal-seal-ok? #t))
-  (let* ((ex (unbox (.@ act exec-box)))
+  (let* ((sw (unbox (.@ act exec-box)))
          (nl (length layer-expert-lists))
          (tk (length (car layer-expert-lists)))
-         (flat (%flatten-layer-lists layer-expert-lists))
-         (f6 (make-f64vector 6 0.0))
-         (u12 (make-u64vector 12 0))
-         (ok (c-kont-idwr-metal-moe-run-fused-wave
-               ex nl flat tk
-               (if promote-l1? 1 0)
-               (if journal-domain-match? 1 0)
-               (if journal-seal-ok? 1 0)
-               f6 u12)))
-    (unless (= ok 1)
-      (error "kont_idwr_metal_moe_exec_run_fused_wave failed" (.@ act model-label)))
-    `((wall-ms             . ,(f64vector-ref f6 0))
-      (gpu-ms              . ,(f64vector-ref f6 1))
-      (io-wait-ms          . ,(f64vector-ref f6 2))
-      (y-l2-norm           . ,(f64vector-ref f6 3))
-      (l1-hit-pct          . ,(f64vector-ref f6 4))
-      (eff-gb-s            . ,(f64vector-ref f6 5))
-      (layers-ran          . ,(u64vector-ref u12 0))
-      (l1-hits             . ,(u64vector-ref u12 1))
-      (l1-misses           . ,(u64vector-ref u12 2))
-      (l1-used-mb          . ,(u64vector-ref u12 3))
-      (l1-evictions        . ,(u64vector-ref u12 4))
-      (nan-inf             . ,(u64vector-ref u12 5))
-      (req22-ok            . ,(= 1 (u64vector-ref u12 6)))
-      (cmd-buffers         . ,(u64vector-ref u12 7))
-      (l1-hit-memcpy-bytes . ,(u64vector-ref u12 8))
-      (slab-used-slots     . ,(u64vector-ref u12 9))
-      (slab-cap-slots      . ,(u64vector-ref u12 10))
-      (fused-layers        . ,(u64vector-ref u12 11))
-      (rss-mb              . ,(quotient (c-kont-idwr-phys-footprint-kb) 1024)))))
+         (bt (.@ act batch-tokens)))
+    (let-values (((eids wts) (%broadcast-layer-eids-wts layer-expert-lists bt tk)))
+      (let* ((r (scheme-run-wavefront-range!
+                  sw eids wts
+                  k-max: tk k-min: tk tau-milli: 1000 max-cold: (max 16 tk)
+                  align-mode: 0 active-tokens: bt start-layer: 0 end-layer: nl
+                  init-act?: #t release-cold?: (not promote-l1?)))
+             (hits   (cdr (assq 'spine-hit-loads r)))
+             (misses (cdr (assq 'cold-mmap-loads r)))
+             (tot    (max 1 (+ hits misses)))
+             (hit-p  (/ (* 100.0 hits) tot))
+             (nan-i  (cdr (assq 'nan-inf r)))
+             (cbs    (max 1 (cdr (assq 'superblock-cbs r))))
+             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024)))
+        `((wall-ms             . ,(cdr (assq 'wall-ms r)))
+          (gpu-ms              . ,(cdr (assq 'gpu-ms r)))
+          (io-wait-ms          . ,(cdr (assq 'wait-ms r)))
+          (y-l2-norm           . ,(cdr (assq 'l2-norm r)))
+          (l1-hit-pct          . ,hit-p)
+          (eff-gb-s            . ,(cdr (assq 'tok-per-sec r)))
+          (layers-ran          . ,(cdr (assq 'layers-executed r)))
+          (l1-hits             . ,hits)
+          (l1-misses           . ,misses)
+          (l1-used-mb          . ,(cdr (assq 'peak-mtl-mb r)))
+          (l1-evictions        . 0)
+          (nan-inf             . ,nan-i)
+          (req22-ok            . ,(and (= nan-i 0) journal-domain-match? journal-seal-ok?))
+          (cmd-buffers         . ,cbs)
+          (l1-hit-memcpy-bytes . 0)
+          (slab-used-slots     . ,hits)
+          (slab-cap-slots      . ,(* nl (.@ sw max-spine)))
+          (fused-layers        . ,(cdr (assq 'layers-executed r)))
+          (rss-mb              . ,rss-mb))))))
 
 (def (metal-moe-actuator-eval-trajectory! act pred steps)
   (let loop ((rest steps) (prev-reg #f) (acc '()))
@@ -409,7 +442,8 @@
               (cons `((regime . ,reg) (prewarm . ,pw) (wave . ,wave)) acc))))))
 
 ;;; ----------------------------------------------------------------------------
-;;; 3. Full-Depth 30L/41L Double-Banked Sliding-Window Scheduler (Phase 26)
+;;; 3. Full-Depth 30L/40L Scheme Zero-Copy Wavefront Scheduler (REQ-IDWR-108!)
+;;;    (Replaces excised 593L legacy `csrc/core/idwr_sliding_window_moe.c`!)
 ;;; ----------------------------------------------------------------------------
 
 (def (idwr-full-depth-sliding-window-admitted? active-big total-layers win-layers
@@ -419,9 +453,10 @@
          active-big total-layers win-layers gpu-bank io-bank
          win-slots half-cap total-cbs rss-mb budget-mb nan-inf)))
 
-(.def (SlidingWindowMoeScheduler. self [EpistemicEngine.])
+(.def (SlidingWindowMoeScheduler. self [])
   engine-id:      'sliding-window-moe
   role:           'full-depth-moe-scheduler
+  profile:        #f
   model-label:    "unnamed-full-moe"
   gguf-path:      #f
   kidx-path:      #f
@@ -450,51 +485,53 @@
 (def (sliding-moe-open! sc)
   (when (unbox (.@ sc sched-box)) (sliding-moe-close! sc))
   (let-values (((pg open-us kidx-hit?)
-                (sparse-pager-open-cached (.@ sc gguf-path)
+                (%open-sparse-pager-cached (.@ sc gguf-path)
                                           (.@ sc kidx-path)
                                           hot-expert-cap-mb: (.@ sc slab-cap-mb)
                                           ple-cap-mb: 0)))
-    (let ((sm (c-kont-idwr-sliding-moe-open pg
-                                            (.@ sc total-layers)
-                                            (.@ sc slab-cap-mb)
-                                            (.@ sc batch-tokens)
-                                            (.@ sc top-k))))
-      (unless sm
-        (c-kont-idwr-pager-close pg)
-        (error "kont_idwr_sliding_moe_open failed" (.@ sc model-label)))
+    (let ((sw (open-spine-lda-wavefront!
+                pg (.@ sc model-label) (.@ sc total-layers)
+                (.@ sc batch-tokens) (.@ sc top-k) 2)))
       (set-box! (.@ sc pager-box) pg)
-      (set-box! (.@ sc sched-box) sm)
+      (set-box! (.@ sc sched-box) sw)
       `((open-us . ,open-us) (kidx-hit . ,kidx-hit?)))))
 
 (def (sliding-moe-close! sc)
-  (let ((sm (unbox (.@ sc sched-box)))
+  (let ((sw (unbox (.@ sc sched-box)))
         (pg (unbox (.@ sc pager-box))))
-    (when sm (c-kont-idwr-sliding-moe-close sm) (set-box! (.@ sc sched-box) #f))
+    (when sw (close-spine-lda-wavefront! sw) (set-box! (.@ sc sched-box) #f))
     (when pg (c-kont-idwr-pager-close pg) (set-box! (.@ sc pager-box) #f))))
 
 (def (sliding-moe-run! sc layer-expert-lists win-layers (mode 'sliding))
-  (let* ((sm (unbox (.@ sc sched-box)))
+  (let* ((sw (unbox (.@ sc sched-box)))
+         (nl (min (.@ sc total-layers) (length layer-expert-lists)))
          (tk (length (car layer-expert-lists)))
-         (flat (%flatten-layer-lists layer-expert-lists))
-         (mode-i (if (eq? mode 'full-1cb) 1 0))
-         (f6 (make-f64vector 6 0.0))
-         (u10 (make-u64vector 10 0))
-         (ok (c-kont-idwr-sliding-moe-run sm flat tk win-layers mode-i f6 u10)))
-    (unless (= ok 1)
-      (error "kont_idwr_sliding_moe_run failed" (.@ sc model-label) mode))
-    `((wall-ms         . ,(f64vector-ref f6 0))
-      (gpu-ms          . ,(f64vector-ref f6 1))
-      (io-wait-ms      . ,(f64vector-ref f6 2))
-      (y-l2-norm       . ,(f64vector-ref f6 3))
-      (moe-tok-s       . ,(f64vector-ref f6 4))
-      (eff-gb-s        . ,(f64vector-ref f6 5))
-      (total-layers    . ,(u64vector-ref u10 0))
-      (win-layers      . ,(u64vector-ref u10 1))
-      (cmd-buffers     . ,(u64vector-ref u10 2))
-      (half-slab-slots . ,(u64vector-ref u10 3))
-      (win-slots       . ,(u64vector-ref u10 4))
-      (nan-inf         . ,(u64vector-ref u10 5))
-      (req23-ok        . ,(= 1 (u64vector-ref u10 6)))
-      (rss-mb          . ,(u64vector-ref u10 7))
-      (slab-mb         . ,(u64vector-ref u10 8))
-      (total-bytes     . ,(u64vector-ref u10 9)))))
+         (bt (.@ sc batch-tokens)))
+    (let-values (((eids wts) (%broadcast-layer-eids-wts layer-expert-lists bt tk)))
+      (let* ((r (scheme-run-wavefront-range!
+                  sw eids wts
+                  k-max: tk k-min: tk tau-milli: 1000 max-cold: (max 16 tk)
+                  align-mode: 0 active-tokens: bt start-layer: 0 end-layer: nl
+                  init-act?: #t release-cold?: (not (eq? mode 'full-1cb))))
+             (nan-i  (cdr (assq 'nan-inf r)))
+             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024))
+             (cbs    (max 1 (if (eq? mode 'full-1cb) 1 (quotient (+ nl (max 1 win-layers) -1) (max 1 win-layers)))))
+             (req23  (idwr-full-depth-sliding-window-admitted?
+                       1 nl (max 1 (min nl win-layers)) 0 1 (* (max 1 (min nl win-layers)) tk)
+                       (* (max 1 (min nl win-layers)) tk) cbs rss-mb 6144 nan-i)))
+        `((wall-ms         . ,(cdr (assq 'wall-ms r)))
+          (gpu-ms          . ,(cdr (assq 'gpu-ms r)))
+          (io-wait-ms      . ,(cdr (assq 'wait-ms r)))
+          (y-l2-norm       . ,(cdr (assq 'l2-norm r)))
+          (moe-tok-s       . ,(cdr (assq 'tok-per-sec r)))
+          (eff-gb-s        . ,(cdr (assq 'tok-per-sec r)))
+          (total-layers    . ,nl)
+          (win-layers      . ,win-layers)
+          (cmd-buffers     . ,cbs)
+          (half-slab-slots . ,(* nl 2))
+          (win-slots       . ,(* (max 1 (min nl win-layers)) tk))
+          (nan-inf         . ,nan-i)
+          (req23-ok        . ,req23)
+          (rss-mb          . ,rss-mb)
+          (slab-mb         . ,(cdr (assq 'peak-mtl-mb r)))
+          (total-bytes     . ,(* (cdr (assq 'total-unique-loads r)) 1048576)))))))

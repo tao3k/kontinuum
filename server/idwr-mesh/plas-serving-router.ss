@@ -39,6 +39,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto
+        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime
@@ -694,6 +695,10 @@
                                        slc_working_set_mib: slc
                                        wy_parity_ppm:       ppm)))))))
           (cons "200 OK" (proto->json-hash PlasEpistemicSearchResponse rec)))))
+
+     ((http-str-find-sub rl "GET /v1/plas/sidecar/audit" 0)
+      (let ((rep (audit-sidecar-capability-boundary ".")))
+        (cons "200 OK" (proto->json-hash NativeSidecarBoundaryReport. rep))))
 
      (else #f))))
 

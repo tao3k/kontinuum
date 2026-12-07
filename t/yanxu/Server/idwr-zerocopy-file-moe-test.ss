@@ -15,7 +15,26 @@
 ;;;        - Mode 0 (`ZC_MICRO_STREAM`) + Mode 1 (`ZC_FULL_FILE_1CB`) + Baseline parity check!
 
 (import :tao3k/kontinuum/csrc/ffi-idwr-emmu
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-file-moe)
+        :tao3k/kontinuum/server/idwr-mesh/zerocopy-file-moe
+        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
+
+(def (%broadcast-eids-wts eids-u32 n-layers batch-toks top-k)
+  (let* ((tot  (* n-layers batch-toks top-k))
+         (out-e (make-u32vector tot 0))
+         (out-w (make-f32vector tot (/ 1.0 (exact->inexact (max 1 top-k))))))
+    (let lp ((L 0))
+      (when (< L n-layers)
+        (let blp ((b 0))
+          (when (< b batch-toks)
+            (let klp ((k 0))
+              (when (< k top-k)
+                (u32vector-set! out-e (+ (* L batch-toks top-k) (* b top-k) k)
+                                (u32vector-ref eids-u32 (+ (* L top-k) k)))
+                (klp (+ k 1))))
+            (blp (+ b 1))))
+        (lp (+ L 1))))
+    (values out-e out-w)))
 
 (def (%make-eids n-layers top-k n-experts)
   (let ((v (make-u32vector (* n-layers top-k) 0)))
@@ -49,17 +68,17 @@
              (zm0-p (open-zerocopy-file-moe! pager label 1 batch-toks top-k 0))
              (r0-p  (try (run-zerocopy-file-moe! zm0-p eids1 #t)
                          (finally (close-zerocopy-file-moe! zm0-p))))
-             (sm-p  (c-kont-idwr-sliding-moe-open pager 1 128 batch-toks top-k))
-             (_     (unless sm-p (error "Failed to open 1L parity baseline" label)))
-             (f6-p  (make-f64vector 6 0.0))
-             (u10-p (make-u64vector 10 0)))
-        (try
-          (unless (= 1 (c-kont-idwr-sliding-moe-run sm-p eids1 top-k 1 1 f6-p u10-p))
-            (error "1L parity baseline run failed" label))
-          (finally (c-kont-idwr-sliding-moe-close sm-p)))
+             (sw-p  (open-spine-lda-wavefront! pager label 1 batch-toks top-k 0))
+             (rs-p  (let-values (((be bw) (%broadcast-eids-wts eids1 1 batch-toks top-k)))
+                      (try
+                        (scheme-run-wavefront-range!
+                          sw-p be bw k-max: top-k k-min: top-k tau-milli: 1000
+                          max-cold: (max 16 top-k) align-mode: 0 active-tokens: batch-toks
+                          start-layer: 0 end-layer: 1 init-act?: #t release-cold?: #t)
+                        (finally (close-spine-lda-wavefront! sw-p))))))
         (let* ((l2-1a  (cdr (assq 'l2-norm r1-p)))
                (l2-1b  (cdr (assq 'l2-norm r0-p)))
-               (l2-1m  (f64vector-ref f6-p 3))
+               (l2-1m  (cdr (assq 'l2-norm rs-p)))
                (rel-0  (if (> l2-1m 1e-9) (/ (abs (- l2-1b l2-1m)) l2-1m) 1.0))
                (rel-1  (if (> l2-1m 1e-9) (/ (abs (- l2-1a l2-1m)) l2-1m) 1.0))
                (ppm    (inexact->exact (round (* (max rel-0 rel-1) 1000000.0)))))
@@ -105,35 +124,34 @@
                          " nan=" (cdr (assq 'nan-inf r1b)))
               (force-output)
 
-              ;; 3. Full-Depth Baseline: Legacy MAP_ANON + pread 1-CB hot slab (for RAM delta!)
-              (let* ((sm (c-kont-idwr-sliding-moe-open pager n-layers baseline-slab-mb batch-toks top-k))
-                     (_  (unless sm (error "Failed to open baseline sliding moe" label)))
-                     (f6 (make-f64vector 6 0.0))
-                     (u10 (make-u64vector 10 0)))
-                (try
-                  (unless (= 1 (c-kont-idwr-sliding-moe-run sm eids top-k n-layers 1 f6 u10))
-                    (error "Baseline sliding moe run failed" label))
-                  (finally (c-kont-idwr-sliding-moe-close sm)))
-                (let* ((base-phys (u64vector-ref u10 7))
-                       (base-slab (u64vector-ref u10 8))
-                       (base-ms   (f64vector-ref f6 0))
-                       (nan-tot   (+ (cdr (assq 'nan-inf r0)) (cdr (assq 'nan-inf r1b)) (u64vector-ref u10 5)))
-                       (admitted  (idwr-zerocopy-file-moe-admitted?
-                                    (+ (cdr (assq 'anon-weight-slab-bytes r0)) (cdr (assq 'anon-weight-slab-bytes r1b)))
-                                    (+ (cdr (assq 'cpu-copy-bytes r0)) (cdr (assq 'cpu-copy-bytes r1b)))
-                                    (cdr (assq 'peak-phys-mb r0))
-                                    (cdr (assq 'peak-mtl-mb r0))
-                                    (if (= (cdr (assq 'cmd-buffers r1b)) 1) 1 0)
-                                    ppm n-layers 1 nan-tot)))
-                  (displayln "  [Baseline MAP_ANON+pread] wall=" (%r2 base-ms) "ms"
-                             " slab=" base-slab "MiB phys=" base-phys "MiB"
-                             " | parity_ppm=" ppm
-                             " | RAM_reduction=" (%r2 (/ (max 1.0 (* 1.0 base-phys)) (max 1.0 (* 1.0 (cdr (assq 'peak-phys-mb r0)))))) "x"
-                             " | req57=" admitted)
-                  (force-output)
-                  (unless admitted
-                    (error "REQ-IDWR-57 contract failed for model" label ppm))
-                  `((label . ,label) (parity-ppm . ,ppm) (req57 . ,admitted))))))))
+              ;; 3. Full-Depth Scheme Wavefront Baseline (REQ-IDWR-108: legacy sliding_window_moe.c excised!)
+              (let* ((sw-b (open-spine-lda-wavefront! pager label n-layers batch-toks top-k 0))
+                     (rs-b (let-values (((be bw) (%broadcast-eids-wts eids n-layers batch-toks top-k)))
+                             (try
+                               (scheme-run-wavefront-range!
+                                 sw-b be bw k-max: top-k k-min: top-k tau-milli: 1000
+                                 max-cold: (max 16 top-k) align-mode: 0 active-tokens: batch-toks
+                                 start-layer: 0 end-layer: n-layers init-act?: #t release-cold?: #t)
+                               (finally (close-spine-lda-wavefront! sw-b)))))
+                     (base-phys (cdr (assq 'peak-phys-mb rs-b)))
+                     (base-slab (cdr (assq 'peak-mtl-mb rs-b)))
+                     (base-ms   (cdr (assq 'wall-ms rs-b)))
+                     (nan-tot   (+ (cdr (assq 'nan-inf r0)) (cdr (assq 'nan-inf r1b)) (cdr (assq 'nan-inf rs-b))))
+                     (admitted  (idwr-zerocopy-file-moe-admitted?
+                                  (+ (cdr (assq 'anon-weight-slab-bytes r0)) (cdr (assq 'anon-weight-slab-bytes r1b)))
+                                  (+ (cdr (assq 'cpu-copy-bytes r0)) (cdr (assq 'cpu-copy-bytes r1b)))
+                                  (cdr (assq 'peak-phys-mb r0))
+                                  (cdr (assq 'peak-mtl-mb r0))
+                                  (if (= (cdr (assq 'cmd-buffers r1b)) 1) 1 0)
+                                  ppm n-layers 1 nan-tot)))
+                (displayln "  [Scheme Wavefront Base  ] wall=" (%r2 base-ms) "ms"
+                           " mtl=" base-slab "MiB phys=" base-phys "MiB"
+                           " | parity_ppm=" ppm
+                           " | req57=" admitted)
+                (force-output)
+                (unless admitted
+                  (error "REQ-IDWR-57 contract failed for model" label ppm))
+                `((label . ,label) (parity-ppm . ,ppm) (req57 . ,admitted)))))))
       (finally
         (c-kont-idwr-pager-close pager)))))
 

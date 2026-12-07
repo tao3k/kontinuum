@@ -56,6 +56,16 @@
 #define KONT_IDWR_OS_SPAN_OP_UNMAP 4u /* Atomic OS sidecar op: munmap span cleanly */
 #define KONT_IDWR_OS_SPAN_OUT_U64_WORDS 7u /* u64 output words from atomic kont_idwr_os_span_mmap */
 #define KONT_IDWR_PLAS_WAVE3_DECODE_ABI_VERSION 1u /* REQ-IDWR-107 Scheme-foundation Wave-3 excision & E2E decode ABI version */
+#define KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM 1u /* macOS Mach task_info/host_statistics64/sysctl & POSIX signals/flock */
+#define KONT_IDWR_SIDECAR_DOMAIN_POSIX_ZEROCOPY_IO 2u /* POSIX mmap/F_RDADVISE/madvise/mincore/munmap/off-heap slab */
+#define KONT_IDWR_SIDECAR_DOMAIN_METAL_OBJC_GPU 3u /* macOS Objective-C Metal 3 AMX MTLDevice/bytesNoCopy/1-CB dispatch */
+#define KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON 4u /* ARM64 NEON SIMD quantized LM-Head/router/bitplane/SVD kernels */
+#define KONT_IDWR_CAP_OP_DARWIN_VM_PROBE 1u /* Query Darwin Mach/sysctl VM headroom & memorystatus pressure */
+#define KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB 2u /* Query Darwin Mach task_info TASK_VM_INFO phys_footprint (KiB) */
+#define KONT_IDWR_CAP_OP_PAGE_SIZE 3u /* Query OS virtual memory page size in bytes */
+#define KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES 4u /* Query Objective-C MTLDevice currentAllocatedSize in bytes */
+#define KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8u /* Fixed u64 output vector width for kont_idwr_sidecar_cap_query */
+#define KONT_IDWR_SIDECAR_CAP_ABI_VERSION 1u /* REQ-IDWR-108 capability-oriented native sidecar ABI version */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -71,6 +81,8 @@ _Static_assert((KONT_IDWR_EXPERT_SKETCH_BITS == KONT_IDWR_EXPERT_SKETCH_WORDS * 
 _Static_assert((KONT_IDWR_GDN_BASE_MIB<KONT_IDWR_SLC_BUDGET_MIB), "Shared read-only GDN base (15 MiB) must fit strictly inside Apple Silicon 24 MiB SLC");
 _Static_assert((KONT_IDWR_OS_SPAN_OUT_U64_WORDS == 7u), "Atomic OS span mmap output descriptor must remain exactly 7 u64 words");
 _Static_assert((KONT_IDWR_OS_SPAN_OP_UNMAP == 4u), "Atomic OS span sidecar opcode table must remain 0..4");
+_Static_assert((KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON == 4u), "Native sidecar capability domains must remain strictly bounded to 4 OS/HW domains");
+_Static_assert((KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS == 8u), "Generic native sidecar capability query output must remain exactly 8 u64 words");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */

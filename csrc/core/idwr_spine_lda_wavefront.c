@@ -709,3 +709,10 @@ int32_t kont_slda_hw_dispatch_mixed_layer(kont_idwr_spine_lda_wavefront_t *ew,
     out_u64_3[2] = cm_mb;
     return 1;
 }
+
+uint32_t kont_slda_hw_spine_strata(const kont_idwr_spine_lda_wavefront_t *ew,
+                                   uint32_t layer_idx,
+                                   uint32_t slot_idx) {
+    if (!ew || layer_idx >= ew->total_layers || slot_idx >= ew->spine_cnt[layer_idx]) return 0u;
+    return ew->spine[layer_idx][slot_idx].active ? ew->spine[layer_idx][slot_idx].n_strata : 0u;
+}

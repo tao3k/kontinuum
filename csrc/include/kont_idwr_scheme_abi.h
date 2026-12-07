@@ -102,10 +102,10 @@ int32_t kont_qwen4_config_from_wire(const uint32_t u32_25[KONT_IDWR_QWEN4_WIRE_U
                                     uint32_t layer_is_qsa_len,
                                     kont_qwen4_config_t *out);
 
-/* REQ-IDWR-105: Razor-Thin Atomic Hardware Actuator Primitives for AOT Scheme Wavefront Runtime.
+/* REQ-IDWR-105: Razor-Thin Atomic Hardware Actuator Primitives for Scheme Wavefront Runtime.
  * ALL planning, superblock grouping, async prefetch lookahead, 4D early-exit, continuation
  * resume, 6D CEGAR micro-slice gather/scatter, Lyapunov fixed-point probing, and CBF policy
- * run 100% in AOT-compiled Scheme (`scheme-wavefront-runtime.ss`, `cegar-microslice-cbf.ss`,
+ * run 100% in Scheme (`scheme-wavefront-runtime.ss`, `cegar-microslice-cbf.ss`,
  * `plas-epistemic-wavefront.ss`). C provides ONLY single-CommandBuffer Metal 3 AMX dispatch,
  * E-core async mmap bank submission/wait, and activation buffer DMA/memcpy I/O! */
 int32_t kont_slda_hw_bank_submit(kont_idwr_spine_lda_wavefront_t *ew,
@@ -160,6 +160,14 @@ int32_t  kont_idwr_os_nocopy_slot_xfer(kont_idwr_os_nocopy_pair_t *pair,
                                        uint32_t slot_idx, uint32_t dst_off,
                                        uint32_t slab_off, uint32_t n_bytes,
                                        uint32_t to_slot);
+
+/* REQ-IDWR-108: Unified Capability-Oriented Native Sidecar Query (`idwr_os_sidecar.c`).
+ * Single ABI entrypoint across native Darwin Mach VM, POSIX VM, and Objective-C Metal
+ * telemetry so new Scheme components compose native capabilities with ZERO new FFI! */
+int32_t  kont_idwr_sidecar_cap_query(uint32_t domain,
+                                     uint32_t op,
+                                     uint64_t arg0,
+                                     uint64_t out_u64_8[KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS]);
 
 #ifdef __cplusplus
 }

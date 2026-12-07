@@ -8,6 +8,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
@@ -59,10 +60,8 @@
                                  align-mode openjev-conf-milli
                                  (release-cold? #t) (out-act-f32 #f))
   (let* ((sw ( .@ ctrl spine-wavefront))
-         (h  (unbox (.@ sw handle-box)))
-         (n  (f32vector-length emb-f32)))
-    (unless (= 1 (c-kont-idwr-spine-lda-set-input-act h emb-f32 n))
-      (error "Failed to inject real token embeddings into Metal 3 AMX" (.@ sw model-id)))
+         (h  (unbox (.@ sw handle-box))))
+    (cap-metal-wavefront-upload-act! h (.@ sw wave) emb-f32)
     (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
                  0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
                  openjev-conf-milli (.@ ctrl exit-conf-threshold)

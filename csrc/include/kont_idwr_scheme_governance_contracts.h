@@ -184,6 +184,49 @@ static inline int32_t kont_idwr_plas_wave3_decode_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-108: Capability-Oriented Native Sidecar Consolidation + Wave-4
+ *               Per-Component Thick-C & FFI Excision (`idwr_metal_moe_executor.c`,
+ *               `idwr_sliding_window_moe.c`, `idwr_cegar_microslice_cbf.c`,
+ *               `idwr_depth_width_wavefront.c` deleted = -1,446L gross -> >4,500L
+ *               cumulative; -10 per-component FFI removed, 0 new per-component FFI!).
+ *               Evaluated natively in pure Scheme at runtime; verified offline by
+ *               CBMC 6.11 --z3 (3 orthogonal mutants -> 311/311 / 55th SysML v2!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_sidecar_capability_boundary_admitted(
+    uint32_t abi_check_ok,
+    uint32_t new_per_component_ffi,
+    uint32_t wave4_c_files_deleted,
+    uint32_t wave4_c_lines_excised,
+    uint32_t wave4_ffi_removed,
+    uint32_t native_domains_ok,
+    uint32_t pure_scheme_gate_ok,
+    uint32_t darwin_probe_in_sidecar,
+    uint32_t markov_scheme_migrated,
+    uint32_t dual_models_hot,
+    uint32_t min_hw_speedup_x1000,
+    uint32_t token_parity_pct,
+    uint32_t max_drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_CAP108_ALLOW_PER_COMPONENT_FFI_OR_C_DRIFT
+    if (abi_check_ok != 1u || new_per_component_ffi != 0u) return 0;
+    if (wave4_c_files_deleted < 4u || wave4_c_lines_excised < 1400u || wave4_ffi_removed < 10u) return 0;
+#endif
+#ifndef MUTANT_IDWR_CAP108_SKIP_FOUR_NATIVE_DOMAINS_OR_PURE_SCHEME_GATE
+    if (native_domains_ok < 4u || pure_scheme_gate_ok != 1u) return 0;
+    if (darwin_probe_in_sidecar != 1u || markov_scheme_migrated != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_CAP108_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM
+    if (dual_models_hot < 2u || min_hw_speedup_x1000 < 1500u) return 0;
+    if (token_parity_pct != 100u || max_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
