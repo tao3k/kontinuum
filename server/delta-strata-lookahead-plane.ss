@@ -28,7 +28,7 @@
 (import :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/effect-handlers
         :tao3k/kontinuum/server/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata-dag-sealing)
+        :tao3k/kontinuum/server/delta-strata-lookahead-http)
 
 (export +emmu-effect-lookahead-predict+
         +emmu-effect-lookahead-dispatch+
@@ -49,8 +49,7 @@
         run-wave-with-lookahead-effects
         dispatch-lookahead-route)
 
-(def +emmu-effect-lookahead-predict+  'emmu/lookahead-predict-experts)
-(def +emmu-effect-lookahead-dispatch+ 'emmu/lookahead-prefetch-dispatch)
+;; Effect tag constants re-exported from `delta-strata-lookahead-http.ss` (ADR-0125 F11).
 
 ;;; =========================================================================
 ;;; 1. Ticket & Coordinator State
@@ -668,25 +667,9 @@
               ("ep_prefetches_completed" (lookahead-prefetch-coordinator-ep-prefetches-completed c)))))))
 
 ;;; =========================================================================
-;;; 5. Declarative SRFI-226 Algebraic Effect Handlers & IoC HTTP Routes
+;;; 5. Declarative SRFI-226 Effect Handlers & Delegated HTTP Route (Audit F11)
 ;;; =========================================================================
-
-;; Payload: `(list probe h-f32 k-pre domain-tag policy-seal model-id min-conf-bps)`
-(def (make-lookahead-predict-effect-handler)
-  (cons +emmu-effect-lookahead-predict+
-        (lambda (payload ek)
-          (let ((probe (list-ref payload 0))
-                (h-f32 (list-ref payload 1))
-                (k-pre (list-ref payload 2))
-                (dt    (list-ref payload 3))
-                (ps    (list-ref payload 4))
-                (mi    (list-ref payload 5))
-                (mconf (if (fx> (length payload) 6) (list-ref payload 6) 0)))
-            (let-values (((ok? code res)
-                          (predict-lookahead-experts
-                            probe h-f32 k-pre dt ps mi min-conf-bps: mconf)))
-              (resume-effect-k!
-                ek (hash ("ok" ok?) ("status" code) ("result" res))))))))
+;; `make-lookahead-predict-effect-handler` re-exported from `delta-strata-lookahead-http.ss`.
 
 ;; Payload: `(list src-layer delta candidates domain-tag policy-seal model-id)`
 (def (make-lookahead-dispatch-effect-handler (c : lookahead-prefetch-coordinator)
@@ -736,52 +719,12 @@
             warmup-mode: warmup-mode async?: async?))
     thunk))
 
-(def (%lookahead-json-resp ok? status ht)
-  (list ok? status (tl-to-json ht)))
-
-;; Composable IoC HTTP router (`#f` if path/method not owned by this plane).
+;; Composable IoC HTTP router delegated to `delta-strata-lookahead-http.ss` (Audit F11).
 (def (dispatch-lookahead-route (c : lookahead-prefetch-coordinator)
                                (method : :string)
                                (path : :string)
                                (body : :string))
-  (cond
-   ((and (equal? method "GET") (equal? path "/v1/lookahead/telemetry"))
-    (%lookahead-json-resp #t 200 (lookahead-coordinator-telemetry c)))
-   ((and (equal? method "POST") (equal? path "/v1/lookahead/cooldown-reset"))
-    (%lookahead-json-resp #t 200 (lookahead-reset-cooldown! c)))
-   ((and (equal? method "POST") (equal? path "/v1/lookahead/slack-plan"))
-    (let ((j (tl-parse-json body)))
-      (if (not (hash-table? j))
-        (%lookahead-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let ((pu  (or (hash-get j "probe_us") 1800))
-              (wu  (or (hash-get j "warmup_us") 14200))
-              (eu  (or (hash-get j "ep_issue_us") 600))
-              (gu  (or (hash-get j "gpu_wave_us") +lookahead-gpu-wave-us+))
-              (cu  (or (hash-get j "cpu_stage0_us") +lookahead-cpu-stage0-us+))
-              (nl  (or (hash-get j "n_layers") 40))
-              (dl  (or (hash-get j "horizon_delta") 2))
-              (lc  (or (hash-get j "layer_compute_us") 4459))
-              (xf  (or (hash-get j "ep_xfer_us") 6400))
-              (hd  (or (hash-get j "hidden_dim") 2048))
-              (ne  (or (hash-get j "num_experts") 256))
-              (rk  (or (hash-get j "rank") 16)))
-          (if (not (and (integer? pu) (>= pu 0)
-                        (integer? wu) (>= wu 0)
-                        (integer? eu) (>= eu 0)
-                        (integer? gu) (> gu 0)
-                        (integer? cu) (>= cu 0)
-                        (integer? nl) (> nl 1)
-                        (integer? dl) (>= dl 1) (<= dl +lookahead-max-horizon+) (< dl nl)
-                        (integer? hd) (> hd 0)
-                        (integer? ne) (> ne 0)
-                        (integer? rk) (> rk 0) (<= rk hd) (<= rk ne)))
-            (%lookahead-json-resp #f 400 (hash ("error" "invalid-slack-plan-params")))
-            (%lookahead-json-resp
-              #t 200
-              (hash ("slack_budget"
-                     (compute-lookahead-slack-budget pu wu eu gpu-wave-us: gu cpu-stage0-us: cu))
-                    ("ep_overlap"
-                     (compute-ep-barrier-overlap nl dl lc xf))
-                    ("probe_compression"
-                     (compute-lowrank-probe-compression hd ne rk)))))))))
-   (else #f)))
+  (dispatch-lookahead-route-with-callbacks
+    (lambda () (lookahead-coordinator-telemetry c))
+    (lambda () (lookahead-reset-cooldown! c))
+    method path body))
