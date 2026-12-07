@@ -27,6 +27,7 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
+        :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
@@ -80,45 +81,10 @@
     out))
 
 (def (%open-model-slot p-id p-label p-gguf p-kidx p-size-gb p-layers p-early-l p-wave p-k-max)
-  (let* ((tok (c-kont-idwr-tok-load p-gguf))
-         (_   (unless tok (error "8D gateway: kont_tok_load failed" p-gguf)))
-         (eh  (open-zerocopy-embd-head! p-gguf))
-         (probe-tids (u32vector 1))
-         (e0  (zerocopy-embd-lookup-wave! eh probe-tids))
-         (hdim (%alist-ref e0 'hidden-dim))
-         (dr  (open-zerocopy-dense-router! p-gguf p-label p-layers))
-         (msv (make-f64vector 1 0.0))
-         (htv (make-u32vector 1 0))
-         (pgr (c-kont-idwr-pager-open-cached p-gguf p-kidx 512 16 msv htv))
-         (_   (unless pgr (error "8D gateway: pager open failed" p-gguf)))
-         (sw  (open-spine-lda-wavefront! pgr p-label p-layers p-wave p-k-max 2))
-         (ctr (make-depth-width-controller sw p-layers p-early-l 500)))
-    (.o id:           p-id
-        label:        p-label
-        gguf:         p-gguf
-        size-gb:      p-size-gb
-        layers:       p-layers
-        early-layer:  p-early-l
-        wave:         p-wave
-        k-max:        p-k-max
-        hidden-dim:   hdim
-        vocab-size:   (c-kont-idwr-tok-vocab-size tok)
-        tok-box:      (box tok)
-        embd-head:    eh
-        dense-router: dr
-        pager-box:    (box pgr)
-        spine-wf:     sw
-        dw-ctrl:      ctr
-        pinned-box:   (box #f))))
+  (open-scheme-model-bundle! p-id p-label p-gguf p-kidx p-size-gb p-layers p-early-l p-wave p-k-max))
 
 (def (%close-model-slot! s)
-  (close-spine-lda-wavefront! (.@ s spine-wf))
-  (let ((p (unbox (.@ s pager-box))))
-    (when p (c-kont-idwr-pager-close p) (set-box! (.@ s pager-box) #f)))
-  (close-zerocopy-dense-router! (.@ s dense-router))
-  (close-zerocopy-embd-head! (.@ s embd-head))
-  (let ((t (unbox (.@ s tok-box))))
-    (when t (c-kont-idwr-tok-destroy t) (set-box! (.@ s tok-box) #f))))
+  (close-scheme-model-bundle! s))
 
 (.def (UnifiedMeshServingGateway. self)
   engine-id: 'unified-8d-serving-gateway
@@ -286,11 +252,7 @@
                       (wts    (%alist-ref drr 'wts-f32))
                       (_      (unless (unbox (.@ slot pinned-box))
                                 (let ((top2 (%extract-top2-per-layer eids layers wave k-max (%alist-ref drr 'n-experts))))
-                                  (let lp ((L 0))
-                                    (when (< L layers)
-                                      (pin-layer-spine! (.@ slot spine-wf) L (vector-ref top2 L))
-                                      (lp (+ L 1))))
-                                  (set-box! (.@ slot pinned-box) #t))))
+                                  (bundle-pin-initial-spine! slot top2))))
                       ;; 4. Native EMMU Cache Turn Publish (or Bounded-K_max Paged Multi-Turn Bank) + ENDOGENOUS SELF-GATE
                       (pb-res (if p-paged?
                                 (paged-multiturn-step! (.@ gw paged-bank) (.@ gw emmu-cache)

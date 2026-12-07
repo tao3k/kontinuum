@@ -11,7 +11,18 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+static inline double idwr_now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
+}
+
+static inline double idwr_now_ms(void) {
+    return idwr_now_us() * 1e-3;
+}
 
 #define ZCH_GGML_F16    1u
 #define ZCH_GGML_Q4_0   2u

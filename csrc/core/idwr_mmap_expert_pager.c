@@ -15,6 +15,7 @@
 
 #include "kont_idwr_head.h"
 #include "kont_idwr_scheme_abi.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -95,11 +96,7 @@ struct kont_idwr_sparse_pager {
     pager_tensor_t *tensors;
 };
 
-static double pager_now_us(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
-}
+#define pager_now_us idwr_now_us
 
 static uint64_t fnv64_bytes(const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
@@ -124,53 +121,6 @@ uint64_t kont_idwr_process_phys_footprint_kb(void) {
     }
 #endif
     return 0ULL;
-}
-
-static int rd_u32(const uint8_t *b, size_t sz, size_t *pos, uint32_t *out) {
-    if (*pos + 4u > sz) return 0;
-    memcpy(out, b + *pos, 4u);
-    *pos += 4u;
-    return 1;
-}
-
-static int rd_u64(const uint8_t *b, size_t sz, size_t *pos, uint64_t *out) {
-    if (*pos + 8u > sz) return 0;
-    memcpy(out, b + *pos, 8u);
-    *pos += 8u;
-    return 1;
-}
-
-static int skip_gguf_val(const uint8_t *b, size_t sz, size_t *pos, uint32_t vt) {
-    switch (vt) {
-        case 0u: case 1u: case 7u:
-            if (*pos + 1u > sz) return 0;
-            *pos += 1u; return 1;
-        case 2u: case 3u:
-            if (*pos + 2u > sz) return 0;
-            *pos += 2u; return 1;
-        case 4u: case 5u: case 6u:
-            if (*pos + 4u > sz) return 0;
-            *pos += 4u; return 1;
-        case 10u: case 11u: case 12u:
-            if (*pos + 8u > sz) return 0;
-            *pos += 8u; return 1;
-        case 8u: {
-            uint64_t sl = 0u;
-            if (!rd_u64(b, sz, pos, &sl) || sl > sz - *pos) return 0;
-            *pos += (size_t)sl; return 1;
-        }
-        case 9u: {
-            uint32_t et = 0u; uint64_t cnt = 0u;
-            if (!rd_u32(b, sz, pos, &et) || !rd_u64(b, sz, pos, &cnt)) return 0;
-            if (et == 0u || et == 1u || et == 7u) { if (cnt > sz - *pos) return 0; *pos += (size_t)cnt; return 1; }
-            if (et == 2u || et == 3u) { if (cnt > (sz - *pos) / 2u) return 0; *pos += (size_t)(cnt * 2u); return 1; }
-            if (et == 4u || et == 5u || et == 6u) { if (cnt > (sz - *pos) / 4u) return 0; *pos += (size_t)(cnt * 4u); return 1; }
-            if (et == 10u || et == 11u || et == 12u) { if (cnt > (sz - *pos) / 8u) return 0; *pos += (size_t)(cnt * 8u); return 1; }
-            for (uint64_t i = 0u; i < cnt; ++i) { if (!skip_gguf_val(b, sz, pos, et)) return 0; }
-            return 1;
-        }
-        default: return 0;
-    }
 }
 
 typedef struct { uint32_t idx; uint64_t off; } off_pair_t;
@@ -278,6 +228,49 @@ static kont_idwr_sparse_pager_t *pager_open_base(const char *gguf_path,
     return pg;
 }
 
+typedef struct {
+    kont_idwr_sparse_pager_t *pg;
+    pager_tensor_t           *ts;
+    off_pair_t               *pairs;
+    uint32_t                  count;
+    uint32_t                  cap;
+    int                       oom;
+} pager_legacy_ctx_t;
+
+static void pager_legacy_cb(const char *name, uint32_t nd, const uint64_t dims[4],
+                            uint32_t tt, uint64_t rel_off, void *vctx) {
+    pager_legacy_ctx_t *c = (pager_legacy_ctx_t *)vctx;
+    if (c->oom || c->count >= 65536u) { c->oom = 1; return; }
+    if (c->count == c->cap) {
+        uint32_t nc = (c->cap == 0u) ? 1024u : (c->cap * 2u);
+        if (nc > 65536u) nc = 65536u;
+        pager_tensor_t *nt = (pager_tensor_t *)realloc(c->ts, (size_t)nc * sizeof(*nt));
+        off_pair_t     *np = (off_pair_t *)realloc(c->pairs, (size_t)nc * sizeof(*np));
+        if (!nt || !np) { if (nt) c->ts = nt; if (np) c->pairs = np; c->oom = 1; return; }
+        c->ts = nt; c->pairs = np; c->cap = nc;
+    }
+    uint32_t i = c->count++;
+    pager_tensor_t *t = &c->ts[i];
+    memset(t, 0, sizeof(*t));
+    t->layer_idx = parse_blk_layer(name);
+    t->n_experts = 1u; t->ggml_type = tt;
+    t->dim0 = (uint32_t)dims[0]; t->dim1 = (uint32_t)dims[1];
+    if (strstr(name, "gate_up_exps")) t->role = PAGER_ROLE_GATE_UP;
+    else if (strstr(name, "gate_exps")) t->role = PAGER_ROLE_GATE;
+    else if (strstr(name, "up_exps")) t->role = PAGER_ROLE_UP;
+    else if (strstr(name, "down_exps")) t->role = PAGER_ROLE_DOWN;
+    else t->role = PAGER_ROLE_OTHER;
+    if (strstr(name, "per_layer_token_embd")) t->stratum = PAGER_STRATUM_COLD_PLE;
+    else if ((strstr(name, "exps") || strstr(name, "experts")) &&
+             !strstr(name, "shexp") && nd >= 3u && dims[nd - 1u] >= 2u) {
+        t->stratum = PAGER_STRATUM_SPARSE_EXPERT;
+        t->n_experts = (uint32_t)dims[nd - 1u];
+        ++c->pg->n_expert_tensors;
+        if (t->n_experts > c->pg->max_experts_per_layer) c->pg->max_experts_per_layer = t->n_experts;
+    } else t->stratum = PAGER_STRATUM_SPINE;
+    c->pairs[i].idx = i; c->pairs[i].off = rel_off;
+}
+
 kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_path,
                                                              const char *kidx_path,
                                                              uint32_t hot_expert_cap_mb,
@@ -300,76 +293,27 @@ kont_idwr_sparse_pager_t *kont_idwr_sparse_pager_open_cached(const char *gguf_pa
         return pg;
     }
 
-    if (memcmp(base, "GGUF", 4u) != 0) { kont_idwr_sparse_pager_close(pg); return NULL; }
-    size_t pos = 4u;
-    uint32_t ver = 0u;
-    uint64_t nt = 0u, nkv = 0u;
-    if (!rd_u32(base, fsz, &pos, &ver) || ver < 2u ||
-        !rd_u64(base, fsz, &pos, &nt) || nt == 0u || nt > 65536u ||
-        !rd_u64(base, fsz, &pos, &nkv)) {
-        kont_idwr_sparse_pager_close(pg); return NULL;
+    pager_legacy_ctx_t lctx;
+    memset(&lctx, 0, sizeof(lctx));
+    lctx.pg = pg;
+    uint64_t data_off = 0ULL;
+    if (!idwr_gguf_legacy_scan_fd(pg->fd, pager_legacy_cb, &lctx, &data_off) ||
+        lctx.oom || lctx.count == 0u) {
+        free(lctx.ts); free(lctx.pairs);
+        kont_idwr_sparse_pager_close(pg);
+        return NULL;
     }
-    for (uint64_t i = 0u; i < nkv; ++i) {
-        uint64_t kl = 0u; uint32_t vt = 0u;
-        if (!rd_u64(base, fsz, &pos, &kl) || kl > fsz - pos) { kont_idwr_sparse_pager_close(pg); return NULL; }
-        pos += (size_t)kl;
-        if (!rd_u32(base, fsz, &pos, &vt) || !skip_gguf_val(base, fsz, &pos, vt)) {
-            kont_idwr_sparse_pager_close(pg); return NULL;
-        }
-    }
-    pager_tensor_t *ts = (pager_tensor_t *)calloc((size_t)nt, sizeof(*ts));
-    off_pair_t *pairs = (off_pair_t *)calloc((size_t)nt, sizeof(*pairs));
-    if (!ts || !pairs) { free(ts); free(pairs); kont_idwr_sparse_pager_close(pg); return NULL; }
-    pg->n_tensors = (uint32_t)nt;
+    uint32_t nt = lctx.count;
+    pager_tensor_t *ts = lctx.ts;
+    off_pair_t *pairs = lctx.pairs;
+    pg->n_tensors = nt;
     pg->tensors = ts;
 
-    char namebuf[256];
-    for (uint32_t i = 0u; i < (uint32_t)nt; ++i) {
-        uint64_t nl = 0u, dims[4] = {1u, 1u, 1u, 1u}, rel_off = 0u;
-        uint32_t nd = 0u, tt = 0u;
-        if (!rd_u64(base, fsz, &pos, &nl) || nl > fsz - pos) { free(pairs); kont_idwr_sparse_pager_close(pg); return NULL; }
-        size_t cl = (nl < sizeof(namebuf) - 1u) ? (size_t)nl : (sizeof(namebuf) - 1u);
-        memcpy(namebuf, base + pos, cl);
-        namebuf[cl] = '\0';
-        pos += (size_t)nl;
-        if (!rd_u32(base, fsz, &pos, &nd) || nd > 4u) { free(pairs); kont_idwr_sparse_pager_close(pg); return NULL; }
-        for (uint32_t d = 0u; d < nd; ++d) {
-            if (!rd_u64(base, fsz, &pos, &dims[d])) { free(pairs); kont_idwr_sparse_pager_close(pg); return NULL; }
-        }
-        if (!rd_u32(base, fsz, &pos, &tt) || !rd_u64(base, fsz, &pos, &rel_off)) {
-            free(pairs); kont_idwr_sparse_pager_close(pg); return NULL;
-        }
-        ts[i].layer_idx = parse_blk_layer(namebuf);
-        ts[i].n_experts = 1u;
-        ts[i].ggml_type = tt;
-        ts[i].dim0 = (uint32_t)dims[0];
-        ts[i].dim1 = (uint32_t)dims[1];
-        if (strstr(namebuf, "gate_up_exps") != NULL) ts[i].role = PAGER_ROLE_GATE_UP;
-        else if (strstr(namebuf, "gate_exps") != NULL) ts[i].role = PAGER_ROLE_GATE;
-        else if (strstr(namebuf, "up_exps") != NULL) ts[i].role = PAGER_ROLE_UP;
-        else if (strstr(namebuf, "down_exps") != NULL) ts[i].role = PAGER_ROLE_DOWN;
-        else ts[i].role = PAGER_ROLE_OTHER;
-        if (strstr(namebuf, "per_layer_token_embd") != NULL) {
-            ts[i].stratum = PAGER_STRATUM_COLD_PLE;
-        } else if ((strstr(namebuf, "exps") != NULL || strstr(namebuf, "experts") != NULL) &&
-                   strstr(namebuf, "shexp") == NULL && nd >= 3u && dims[nd - 1u] >= 2u) {
-            ts[i].stratum = PAGER_STRATUM_SPARSE_EXPERT;
-            ts[i].n_experts = (uint32_t)dims[nd - 1u];
-            ++pg->n_expert_tensors;
-            if (ts[i].n_experts > pg->max_experts_per_layer) pg->max_experts_per_layer = ts[i].n_experts;
-        } else {
-            ts[i].stratum = PAGER_STRATUM_SPINE;
-        }
-        pairs[i].idx = i;
-        pairs[i].off = rel_off;
-    }
-
-    uint64_t data_off = ((uint64_t)pos + 31ULL) & ~31ULL;
     qsort(pairs, (size_t)nt, sizeof(*pairs), cmp_off_pair);
-    for (uint32_t k = 0u; k < (uint32_t)nt; ++k) {
+    for (uint32_t k = 0u; k < nt; ++k) {
         uint32_t idx = pairs[k].idx;
         uint64_t abs_off = data_off + pairs[k].off;
-        uint64_t next_abs = (k + 1u < (uint32_t)nt) ? (data_off + pairs[k + 1u].off) : (uint64_t)fsz;
+        uint64_t next_abs = (k + 1u < nt) ? (data_off + pairs[k + 1u].off) : (uint64_t)fsz;
         uint64_t blen = (next_abs > abs_off) ? (next_abs - abs_off) : 0ULL;
         ts[idx].byte_off = abs_off;
         ts[idx].byte_len = blen;

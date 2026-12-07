@@ -7,6 +7,7 @@
  * (`csrc/core/idwr_predictive_pager.c`, `REQ-IDWR-69`). */
 
 #include "kont_idwr_predictive_pager.h"
+#include "idwr_zc_embd_head_internal.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -28,35 +29,8 @@
 #define P7D_MAX_COLD   8u
 #define P7D_PAGE_ALIGN 16384ULL
 
-static double p7d_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
-}
-
-static inline float p7d_fp16_to_f32(uint16_t h) {
-    uint32_t s = ((uint32_t)(h & 0x8000u)) << 16;
-    uint32_t e = (h >> 10) & 0x1Fu;
-    uint32_t m = h & 0x03FFu;
-    uint32_t u = 0u;
-    if (e == 0u) {
-        if (m != 0u) {
-            e = 127u - 14u;
-            while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
-            m &= 0x03FFu;
-            u = s | (e << 23) | (m << 13);
-        } else {
-            u = s;
-        }
-    } else if (e == 31u) {
-        u = s | 0x7F800000u | (m << 13);
-    } else {
-        u = s | ((e + (127u - 15u)) << 23) | (m << 13);
-    }
-    float f = 0.0f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
-}
+#define p7d_now_ms      idwr_now_ms
+#define p7d_fp16_to_f32 zch_fp16_to_f32_inline
 
 /* =========================================================================
  * 1. 7D Epistemic Predictive User-Space Pager (`F_RDADVISE` + `MADV_WILLNEED`

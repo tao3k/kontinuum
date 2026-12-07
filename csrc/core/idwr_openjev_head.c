@@ -11,6 +11,7 @@
 
 #include <fcntl.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -52,34 +53,30 @@ struct kont_openjev_head {
     float       *m_compat;
 };
 
-/* Minimal zero-alloc safetensors JSON header tensor offset finder. */
-static const float *st_find_f32(const char *hdr, size_t hdr_len,
-                                const uint8_t *data_base, size_t data_bytes,
-                                const char *name, size_t expected_elems) {
+/* Legacy C fallback safetensors offset helper (production path uses AOT Scheme
+ * `scheme-tensor-abi.ss` -> `kont_openjev_head_open_table` directly). */
+static int st_find_span(const char *hdr, size_t hdr_len, const char *name,
+                        uint64_t *out_off, uint64_t *out_len) {
     char pat[160];
     size_t nlen = strlen(name);
-    if (nlen + 3u >= sizeof(pat)) return NULL;
-    pat[0] = '"';
-    memcpy(pat + 1u, name, nlen);
-    pat[nlen + 1u] = '"';
-    pat[nlen + 2u] = '\0';
-
+    if (nlen + 3u >= sizeof(pat)) return 0;
+    pat[0] = '"'; memcpy(pat + 1u, name, nlen); pat[nlen + 1u] = '"'; pat[nlen + 2u] = '\0';
     const char *p = strstr(hdr, pat);
-    if (!p || (size_t)(p - hdr) >= hdr_len) return NULL;
+    if (!p || (size_t)(p - hdr) >= hdr_len) return 0;
     const char *off_k = strstr(p, "\"data_offsets\"");
-    if (!off_k || (size_t)(off_k - hdr) >= hdr_len) return NULL;
+    if (!off_k || (size_t)(off_k - hdr) >= hdr_len) return 0;
     const char *lb = strchr(off_k, '[');
-    if (!lb) return NULL;
+    if (!lb) return 0;
     char *end1 = NULL, *end2 = NULL;
     unsigned long long s0 = strtoull(lb + 1, &end1, 10);
-    if (!end1) return NULL;
+    if (!end1) return 0;
     const char *comma = strchr(end1, ',');
-    if (!comma) return NULL;
+    if (!comma) return 0;
     unsigned long long s1 = strtoull(comma + 1, &end2, 10);
-    if (!end2 || s1 < s0) return NULL;
-    if ((size_t)(s1 - s0) != expected_elems * sizeof(float)) return NULL;
-    if ((size_t)s1 > data_bytes) return NULL;
-    return (const float *)(const void *)(data_base + (size_t)s0);
+    if (!end2 || s1 < s0) return 0;
+    *out_off = (uint64_t)s0;
+    *out_len = (uint64_t)(s1 - s0);
+    return 1;
 }
 
 /* Row-major C[M, N] = A[M, K] * B[N, K]^T + bias[N] (if bias != NULL). */
@@ -283,88 +280,43 @@ kont_openjev_head_t *kont_openjev_head_open(const char *safetensors_path) {
     int fd = open(safetensors_path, O_RDONLY);
     if (fd < 0) return NULL;
     struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 16) {
-        close(fd);
-        return NULL;
-    }
-    size_t fsz = (size_t)st.st_size;
-    void *mapped = mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-    if (mapped == MAP_FAILED) return NULL;
-
     uint64_t hdr_len = 0ULL;
-    memcpy(&hdr_len, mapped, sizeof(uint64_t));
-    if (hdr_len == 0ULL || hdr_len + 8ULL >= fsz) {
-        munmap(mapped, fsz);
-        return NULL;
+    if (fstat(fd, &st) != 0 || st.st_size < 16 ||
+        pread(fd, &hdr_len, 8u, 0) != 8 || hdr_len == 0ULL || hdr_len + 8ULL >= (uint64_t)st.st_size) {
+        close(fd); return NULL;
     }
     char *hdr = (char *)malloc((size_t)hdr_len + 1u);
-    if (!hdr) { munmap(mapped, fsz); return NULL; }
-    memcpy(hdr, (const uint8_t *)mapped + 8u, (size_t)hdr_len);
+    if (!hdr || pread(fd, hdr, (size_t)hdr_len, 8) != (ssize_t)hdr_len) {
+        free(hdr); close(fd); return NULL;
+    }
+    close(fd);
     hdr[hdr_len] = '\0';
-
-    const uint8_t *dbase = (const uint8_t *)mapped + 8u + (size_t)hdr_len;
-    size_t dbytes = fsz - 8u - (size_t)hdr_len;
-
-    kont_openjev_head_t *h = (kont_openjev_head_t *)calloc(1u, sizeof(*h));
-    if (!h) { free(hdr); munmap(mapped, fsz); return NULL; }
-    h->mapped     = mapped;
-    h->file_bytes = fsz;
-
-    const size_t H = KONT_OPENJEV_INPUT_DIM;
-    const size_t D = KONT_OPENJEV_SET_DIM;
-    const size_t F = KONT_OPENJEV_FFN_DIM;
-
-    h->q_proj_w   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "question_projection.weight", D * H);
-    h->q_proj_b   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "question_projection.bias", D);
-    h->o_proj_w   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "option_projection.weight", D * H);
-    h->o_proj_b   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "option_projection.bias", D);
-    h->q_compat_w = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "question_compatibility.weight", D * D);
-    h->o_compat_w = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, "option_compatibility.weight", D * D);
-
-    int ok = (h->q_proj_w && h->q_proj_b && h->o_proj_w && h->o_proj_b &&
-              h->q_compat_w && h->o_compat_w);
-
+    static const char *const k_base[6] = {
+        "question_projection.weight", "question_projection.bias",
+        "option_projection.weight",   "option_projection.bias",
+        "question_compatibility.weight", "option_compatibility.weight"
+    };
+    static const char *const k_blk[12] = {
+        "attention_norm.weight", "attention_norm.bias",
+        "attention.in_proj_weight", "attention.in_proj_bias",
+        "attention.out_proj.weight", "attention.out_proj.bias",
+        "ffn_norm.weight", "ffn_norm.bias",
+        "ffn.0.weight", "ffn.0.bias", "ffn.2.weight", "ffn.2.bias"
+    };
+    uint64_t spans[KONT_IDWR_OJ_TENSOR_COUNT * 2u];
+    int ok = 1;
+    for (uint32_t i = 0u; i < 6u && ok; ++i)
+        ok = st_find_span(hdr, (size_t)hdr_len, k_base[i], &spans[i * 2u], &spans[i * 2u + 1u]);
     for (uint32_t l = 0u; l < KONT_OPENJEV_SET_LAYERS && ok; ++l) {
-        char nm[128];
-        openjev_block_t *b = &h->blocks[l];
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention_norm.weight", l);
-        b->attn_norm_w = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention_norm.bias", l);
-        b->attn_norm_b = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention.in_proj_weight", l);
-        b->in_proj_w   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, 3u * D * D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention.in_proj_bias", l);
-        b->in_proj_b   = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, 3u * D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention.out_proj.weight", l);
-        b->out_proj_w  = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D * D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.attention.out_proj.bias", l);
-        b->out_proj_b  = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn_norm.weight", l);
-        b->ffn_norm_w  = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn_norm.bias", l);
-        b->ffn_norm_b  = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn.0.weight", l);
-        b->ffn0_w      = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, F * D);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn.0.bias", l);
-        b->ffn0_b      = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, F);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn.2.weight", l);
-        b->ffn2_w      = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D * F);
-        snprintf(nm, sizeof(nm), "interactor.blocks.%u.ffn.2.bias", l);
-        b->ffn2_b      = st_find_f32(hdr, (size_t)hdr_len, dbase, dbytes, nm, D);
-        if (!b->attn_norm_w || !b->attn_norm_b || !b->in_proj_w || !b->in_proj_b ||
-            !b->out_proj_w || !b->out_proj_b || !b->ffn_norm_w || !b->ffn_norm_b ||
-            !b->ffn0_w || !b->ffn0_b || !b->ffn2_w || !b->ffn2_b) {
-            ok = 0;
+        for (uint32_t j = 0u; j < 12u && ok; ++j) {
+            char nm[128];
+            uint32_t s = KONT_IDWR_OJ_BASE_TENSORS + l * KONT_IDWR_OJ_BLOCK_TENSORS + j;
+            snprintf(nm, sizeof(nm), "interactor.blocks.%u.%s", l, k_blk[j]);
+            ok = st_find_span(hdr, (size_t)hdr_len, nm, &spans[s * 2u], &spans[s * 2u + 1u]);
         }
     }
     free(hdr);
-
-    if (!ok || !oj_fold_m_compat(h)) {
-        kont_openjev_head_close(h);
-        return NULL;
-    }
-    return h;
+    return ok ? kont_openjev_head_open_table(safetensors_path, 8ULL + hdr_len, spans, KONT_IDWR_OJ_TENSOR_COUNT) : NULL;
 }
 
 void kont_openjev_head_close(kont_openjev_head_t *head) {

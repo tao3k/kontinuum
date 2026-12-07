@@ -60,12 +60,7 @@ struct kont_idwr_bitplane_pager {
     size_t         plane0_map_len;
 };
 
-static double kbp_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
-}
-
+#define kbp_now_ms      idwr_now_ms
 #define kbp_fp16_to_f32 zch_fp16_to_f32_inline
 
 typedef struct {

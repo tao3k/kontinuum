@@ -1,0 +1,64 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Companion Scheme-First Serving Governance Contracts
+ * (`csrc/include/kont_idwr_scheme_governance_contracts.h`, `< 800L`):
+ *   Dedicated contract header starting at `REQ-IDWR-104` so
+ *   `kont_idwr_mesh_governance_contracts.h` (`765L`) remains strictly `< 800L`.
+ */
+
+#ifndef KONT_IDWR_SCHEME_GOVERNANCE_CONTRACTS_H
+#define KONT_IDWR_SCHEME_GOVERNANCE_CONTRACTS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* =========================================================================
+ * REQ-IDWR-104: Production Single-Parse `SchemeModelBundle.` + Scheme-Owned
+ *               Spine Hysteresis Migration & Fiber-HDS Serving Cutover
+ *               (3 orthogonal CBMC Z3 mutants -> 299/299 / 51st SysML v2!)
+ * ========================================================================= */
+static inline int32_t kont_idwr_scheme_bundle_serving_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t c_ast_codegen_drift_free,
+    uint32_t single_parse_bundle_models,
+    uint32_t max_gguf_parses_per_model,
+    uint32_t actuators_opened_per_model,
+    uint32_t c_lines_deduped_delta,
+    uint32_t scheme_spine_anchor_preserved,
+    uint32_t scheme_spine_hysteresis_skips,
+    uint32_t scheme_spine_live_migrations,
+    uint32_t scheme_wavefront_layers_ran,
+    uint32_t fiber_hds_decisions_ok,
+    uint32_t gateway_dual_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_SB104_ALLOW_MULTI_PARSE_OR_C_FALLBACK
+    if (emmu_cache_native_only != 1u || c_ast_codegen_drift_free != 1u) return 0;
+    if (single_parse_bundle_models < 2u || max_gguf_parses_per_model != 1u) return 0;
+    if (actuators_opened_per_model < 4u || c_lines_deduped_delta < 100u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SB104_SKIP_SPINE_RING_OR_HDS
+    if (scheme_spine_anchor_preserved != 1u || scheme_spine_hysteresis_skips < 1u) return 0;
+    if (scheme_spine_live_migrations < 1u || scheme_wavefront_layers_ran < 70u) return 0;
+    if (fiber_hds_decisions_ok < 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_SB104_ALLOW_MEM_OR_RELOAD_DRIFT
+    if (gateway_dual_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_IDWR_SCHEME_GOVERNANCE_CONTRACTS_H */

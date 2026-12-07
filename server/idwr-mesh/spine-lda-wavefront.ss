@@ -16,6 +16,7 @@
         SLDA-ALIGN-L2-LDA
         open-spine-lda-wavefront!
         pin-layer-spine!
+        migrate-layer-spine-slot!
         run-spine-lda-wavefront!
         run-spine-lda-wavefront-scheme-planned!
         close-spine-lda-wavefront!
@@ -67,6 +68,25 @@
               (u32vector-set! cp i (u32vector-ref eids-u32 i))
               (lp (+ i 1))))
           (vector-set! sv layer-idx cp))))))
+
+;; Atomically migrate a single Tier-0 Hot-Spine slot via C zero-copy actuator AND
+;; keep Scheme's tracked `spine-eids-vec` in lockstep for `scheme-plan-moe-wavefront-all!`.
+;; Returns `(values rc qsbr-guards)` where rc: 1=migrated, 2=hysteresis-skip, 0=err.
+(def (migrate-layer-spine-slot! sw layer-idx slot-idx new-eid
+                                (cooldown-epochs 0) (emergency? #t))
+  (let* ((h  (unbox (.@ sw handle-box)))
+         (u4 (make-u64vector 4 0))
+         (rc (if h
+               (c-kont-idwr-spine-lda-migrate-slot
+                 h layer-idx slot-idx new-eid cooldown-epochs (if emergency? 1 0) u4)
+               0)))
+    (when (= rc 1)
+      (let ((sv (.@ sw spine-eids-vec)))
+        (when (and sv (< layer-idx (vector-length sv)))
+          (let ((row (vector-ref sv layer-idx)))
+            (when (and row (< slot-idx (u32vector-length row)))
+              (u32vector-set! row slot-idx new-eid))))))
+    (values rc (u64vector-ref u4 3))))
 
 (def (close-spine-lda-wavefront! sw)
   (when sw

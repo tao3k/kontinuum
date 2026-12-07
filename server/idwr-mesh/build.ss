@@ -20,6 +20,7 @@
         "spine-lda-wavefront"
         "ascent-spine-migration"
         "depth-width-wavefront"
+    "scheme-model-bundle"
         "zerocopy-head-and-breath"
         "epistemic-pipeline"
         "zerocopy-dense-router"
