@@ -401,6 +401,23 @@ void kont_idwr_bitplane_close(kont_idwr_bitplane_pager_t *bp) {
     free(bp);
 }
 
+int32_t kont_idwr_bitplane_raw_info(const kont_idwr_bitplane_pager_t *bp,
+                                    int *out_fd,
+                                    const uint8_t **out_plane0_ptr,
+                                    uint64_t *out_n_rows,
+                                    uint64_t *out_n_cols,
+                                    uint64_t *out_plane1_off,
+                                    uint64_t *out_plane1_bytes) {
+    if (!bp || !bp->plane0_ptr) return 0;
+    if (out_fd)           *out_fd           = bp->fd;
+    if (out_plane0_ptr)   *out_plane0_ptr   = bp->plane0_ptr;
+    if (out_n_rows)       *out_n_rows       = bp->hdr.n_rows;
+    if (out_n_cols)       *out_n_cols       = bp->hdr.n_cols;
+    if (out_plane1_off)   *out_plane1_off   = bp->hdr.plane1_off;
+    if (out_plane1_bytes) *out_plane1_bytes = bp->hdr.plane1_bytes;
+    return 1;
+}
+
 /* =========================================================================
  * 3. ARM64 NEON Multi-Threaded Plane-0 Coarse Matmul & Plane-1 Residual Upgrade
  * ========================================================================= */

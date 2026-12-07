@@ -19,4 +19,5 @@
         "epistemic-4d-pipeline"
         "zerocopy-dense-router"
         "cegar-microslice-cbf"
-        "bitplane-pager")))
+        "bitplane-pager"
+        "predictive-pager")))

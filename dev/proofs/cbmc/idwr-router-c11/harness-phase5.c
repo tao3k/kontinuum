@@ -609,5 +609,21 @@ int main(void) {
         assert(kont_idwr_bitplane_5d_admitted(0u, 1u, 1u, 0u, 44u, 1024u, 950u, 0u, 32u, 32u, 0u) == 0);
         assert(kont_idwr_bitplane_5d_admitted(0u, 1u, 1u, 0u, 44u, 0u, 400u, 500u, 4u, 32u, 0u) == 0);
     }
+
+    /* 69. REQ-IDWR-69: 7D Epistemic Predictive Pager (`mincore` Lookahead) + 5D Top-K Refinement (`192/192` Milestone!) */
+    {
+        uint32_t p_as = nondet_u32(), p_la = nondet_u32(), p_mc = nondet_u32();
+        uint32_t p_ev = nondet_u32(), p_sv = nondet_u32(), p_rc = nondet_u32();
+        uint32_t p_am = nondet_u32(), p_fw = nondet_u32(), p_pp = nondet_u32(), p_nf = nondet_u32();
+        if (kont_idwr_predictive_5d_admitted(p_as, p_la, p_mc, p_ev, p_sv, p_rc, p_am, p_fw, p_pp, p_nf)) {
+            assert(p_as == 0u && p_la >= 2u && p_mc >= 90u && p_ev >= 1u);
+            assert(p_sv >= 85u && p_rc == 0u);
+            assert(p_fw >= 1u && p_am == p_fw && p_pp <= 5u && p_nf == 0u);
+        }
+        assert(kont_idwr_predictive_5d_admitted(0u, 2u, 100u, 2048u, 98u, 0u, 32u, 32u, 0u, 0u) == 1);
+        assert(kont_idwr_predictive_5d_admitted(64u, 0u, 10u, 0u, 98u, 0u, 32u, 32u, 0u, 0u) == 0);
+        assert(kont_idwr_predictive_5d_admitted(0u, 2u, 100u, 2048u, 10u, 512u, 32u, 32u, 0u, 0u) == 0);
+        assert(kont_idwr_predictive_5d_admitted(0u, 2u, 100u, 2048u, 98u, 0u, 12u, 32u, 250u, 0u) == 0);
+    }
     return 0;
 }

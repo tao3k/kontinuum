@@ -38,6 +38,15 @@ int32_t kont_idwr_bitplane_split_gguf_tensor(const char *gguf_path,
 kont_idwr_bitplane_pager_t *kont_idwr_bitplane_open(const char *kbp_path);
 void kont_idwr_bitplane_close(kont_idwr_bitplane_pager_t *bp);
 
+/* Read-only zero-copy accessor for sibling modules (e.g. 5D Top-K refinement). */
+int32_t kont_idwr_bitplane_raw_info(const kont_idwr_bitplane_pager_t *bp,
+                                    int *out_fd,
+                                    const uint8_t **out_plane0_ptr,
+                                    uint64_t *out_n_rows,
+                                    uint64_t *out_n_cols,
+                                    uint64_t *out_plane1_off,
+                                    uint64_t *out_plane1_bytes);
+
 /* Coarse Pass (`Plane-0` ONLY, `Plane-1` unmapped = 0 bytes!):
  * Computes `out_y0_f32[b, r] = (W0 * x[b])[r]` for `b in [0..wave_tokens-1]`,
  * `r in [row_start .. row_start+row_count-1]` using multi-threaded ARM64 NEON.

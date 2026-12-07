@@ -231,6 +231,42 @@ static inline int32_t kont_idwr_bitplane_5d_admitted(
     return 1;
 }
 
+/* REQ-IDWR-69: 7D Epistemic Predictive User-Space Pager (`F_RDADVISE` /
+ * `MADV_WILLNEED` Lookahead + `MADV_FREE`/`MADV_DONTNEED` Eviction + XNU `mincore()`)
+ * + 5D Bit-Plane Progressive Top-K Candidate Refinement (`192/192` CBMC Milestone!). */
+static inline int32_t kont_idwr_predictive_5d_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t lookahead_layers,
+    uint32_t mincore_after_prefetch_pct,
+    uint32_t evicted_cold_pages,
+    uint32_t topk_plane1_io_saving_pct,
+    uint32_t plane0_recompute_ops,
+    uint32_t exact_argmax_matched,
+    uint32_t full_wave_tokens,
+    uint32_t top1_logit_parity_ppm,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_P7D_SKIP_MINCORE_PREFETCH
+    (void)anon_slab_bytes; (void)lookahead_layers;
+    (void)mincore_after_prefetch_pct; (void)evicted_cold_pages;
+#else
+    if (anon_slab_bytes != 0u || lookahead_layers < 2u ||
+        mincore_after_prefetch_pct < 90u || evicted_cold_pages == 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_P7D_SKIP_TOPK_PLANE1_SAVING
+    (void)topk_plane1_io_saving_pct; (void)plane0_recompute_ops;
+#else
+    if (topk_plane1_io_saving_pct < 85u || plane0_recompute_ops != 0u) return 0;
+#endif
+#ifdef MUTANT_IDWR_P7D_SKIP_EXACT_ARGMAX
+    (void)exact_argmax_matched; (void)full_wave_tokens; (void)top1_logit_parity_ppm;
+#else
+    if (full_wave_tokens == 0u || exact_argmax_matched != full_wave_tokens ||
+        top1_logit_parity_ppm > 5u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
