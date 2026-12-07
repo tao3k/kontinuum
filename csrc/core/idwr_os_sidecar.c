@@ -16,14 +16,28 @@
 #include "kont_idwr_scheme_abi.h"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #endif
+
+static volatile sig_atomic_t g_kont_idwr_stop_sig = 0;
+static volatile sig_atomic_t g_kont_idwr_reload_sig = 0;
+
+static void kont_idwr_stop_sig_handler(int sig) {
+    g_kont_idwr_stop_sig = (sig_atomic_t)sig;
+}
+
+static void kont_idwr_reload_sig_handler(int sig) {
+    (void)sig;
+    g_kont_idwr_reload_sig = 1;
+}
 
 struct kont_idwr_os_nocopy_pair {
     uint8_t *slot_mem[2];
@@ -267,9 +281,64 @@ int32_t kont_idwr_sidecar_cap_query(uint32_t domain,
         out_u64_8[1] = kb / 1024ULL;
         return 1;
     }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_INSTALL_STOP) {
+        g_kont_idwr_stop_sig = 0;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = kont_idwr_stop_sig_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        int r1 = sigaction(SIGTERM, &sa, NULL);
+        int r2 = sigaction(SIGINT, &sa, NULL);
+        out_u64_8[0] = (r1 == 0 && r2 == 0) ? 1ULL : 0ULL;
+        return (r1 == 0 && r2 == 0) ? 1 : 0;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_STOP_REQUESTED) {
+        out_u64_8[0] = (uint64_t)(int64_t)g_kont_idwr_stop_sig;
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_RESET) {
+        g_kont_idwr_stop_sig = 0;
+        out_u64_8[0] = 1ULL;
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_RAISE_SELF) {
+        int ok = (kill(getpid(), (int)arg0) == 0) ? 1 : 0;
+        out_u64_8[0] = (uint64_t)ok;
+        return ok;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_INSTALL_RELOAD) {
+        g_kont_idwr_reload_sig = 0;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = kont_idwr_reload_sig_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        int ok = (sigaction(SIGHUP, &sa, NULL) == 0) ? 1 : 0;
+        out_u64_8[0] = (uint64_t)ok;
+        return ok;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME) {
+        uint64_t hit = 0ULL;
+        if (g_kont_idwr_reload_sig) {
+            g_kont_idwr_reload_sig = 0;
+            hit = 1ULL;
+        }
+        out_u64_8[0] = hit;
+        return 1;
+    }
     if (domain == KONT_IDWR_SIDECAR_DOMAIN_POSIX_ZEROCOPY_IO && op == KONT_IDWR_CAP_OP_PAGE_SIZE) {
         long ps = sysconf(_SC_PAGESIZE);
         out_u64_8[0] = (ps > 0) ? (uint64_t)ps : 16384ULL;
+        return 1;
+    }
+    if (domain == KONT_IDWR_SIDECAR_DOMAIN_POSIX_ZEROCOPY_IO && op == KONT_IDWR_CAP_OP_PACK_LOCK_RELEASE) {
+        int fd = (int)(int64_t)arg0;
+        if (fd >= 0) {
+            (void)flock(fd, LOCK_UN);
+            (void)close(fd);
+        }
+        out_u64_8[0] = 1ULL;
         return 1;
     }
     if (domain == KONT_IDWR_SIDECAR_DOMAIN_METAL_OBJC_GPU && op == KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES) {

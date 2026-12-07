@@ -97,8 +97,16 @@
     ("KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB"         2 "Query Darwin Mach task_info TASK_VM_INFO phys_footprint (KiB)")
     ("KONT_IDWR_CAP_OP_PAGE_SIZE"                 3 "Query OS virtual memory page size in bytes")
     ("KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES"         4 "Query Objective-C MTLDevice currentAllocatedSize in bytes")
+    ("KONT_IDWR_CAP_OP_PACK_LOCK_RELEASE"         5 "POSIX flock(LOCK_UN) + close(fd) on packstore lock fd")
+    ("KONT_IDWR_CAP_OP_SIGNAL_INSTALL_STOP"       6 "Install POSIX SIGTERM/SIGINT graceful-stop handlers")
+    ("KONT_IDWR_CAP_OP_SIGNAL_STOP_REQUESTED"     7 "Read atomic POSIX stop-signal flag")
+    ("KONT_IDWR_CAP_OP_SIGNAL_RESET"              8 "Clear atomic POSIX stop-signal flag")
+    ("KONT_IDWR_CAP_OP_SIGNAL_RAISE_SELF"         9 "Send POSIX signal arg0 to current process via kill(getpid(), arg0)")
+    ("KONT_IDWR_CAP_OP_SIGNAL_INSTALL_RELOAD"    10 "Install POSIX SIGHUP live-reload handler")
+    ("KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME"    11 "Atomically read and clear POSIX SIGHUP reload flag")
     ("KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS"        8 "Fixed u64 output vector width for kont_idwr_sidecar_cap_query")
-    ("KONT_IDWR_SIDECAR_CAP_ABI_VERSION"          1 "REQ-IDWR-108 capability-oriented native sidecar ABI version")))
+    ("KONT_IDWR_SIDECAR_CAP_ABI_VERSION"          1 "REQ-IDWR-108 capability-oriented native sidecar ABI version")
+    ("KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION"      1 "REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -139,7 +147,9 @@
          ((== KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON 4)
           "Native sidecar capability domains must remain strictly bounded to 4 OS/HW domains")
          ((== KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8)
-          "Generic native sidecar capability query output must remain exactly 8 u64 words")))))
+          "Generic native sidecar capability query output must remain exactly 8 u64 words")
+         ((== KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME 11)
+          "Capability sidecar query opcode table must cover ops 1..11 cleanly")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

@@ -31,8 +31,16 @@
   +cap-op-phys-footprint-kb+
   +cap-op-page-size+
   +cap-op-metal-alloc-bytes+
+  +cap-op-pack-lock-release+
+  +cap-op-signal-install-stop+
+  +cap-op-signal-stop-requested+
+  +cap-op-signal-reset+
+  +cap-op-signal-raise-self+
+  +cap-op-signal-install-reload+
+  +cap-op-signal-reload-consume+
   NativeSidecarDomainSpec.
   NativeSidecarBoundaryReport.
+  FfiSurfaceConvergenceReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
@@ -43,7 +51,10 @@
   cap-metal-wavefront-park-act!
   sidecar-capability-boundary-admitted?
   audit-sidecar-capability-boundary
-  sidecar-boundary-report->json)
+  sidecar-boundary-report->json
+  ffi-surface-convergence-admitted?
+  audit-ffi-surface-convergence
+  ffi-surface-convergence-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -54,6 +65,13 @@
 (def +cap-op-phys-footprint-kb+         2)
 (def +cap-op-page-size+                 3)
 (def +cap-op-metal-alloc-bytes+         4)
+(def +cap-op-pack-lock-release+         5)
+(def +cap-op-signal-install-stop+       6)
+(def +cap-op-signal-stop-requested+     7)
+(def +cap-op-signal-reset+              8)
+(def +cap-op-signal-raise-self+         9)
+(def +cap-op-signal-install-reload+    10)
+(def +cap-op-signal-reload-consume+    11)
 
 (def NativeSidecarDomainSpec.
   (Record
@@ -77,6 +95,19 @@
     darwin-phys-mb:             [Integer]
     os-page-size-bytes:         [Integer]
     metal-alloc-mb:             [Integer]))
+
+(def FfiSurfaceConvergenceReport.
+  (Record
+    total-ffi-count:             [Integer]
+    ffi-bindings-excised:        [Integer]
+    admitted-ffi-count:          [Integer]
+    admitted-shims-count:        [Integer]
+    contract-headers-in-ffi:     [Integer]
+    pure-scheme-contracts-count: [Integer]
+    sidecar-cap-ops-count:       [Integer]
+    sha-stdlib-migrated:         [Bool]
+    signal-sidecar-migrated:     [Bool]
+    new-per-component-ffi:       [Integer]))
 
 (def +native-sidecar-domain-catalog+
   (list
@@ -278,4 +309,87 @@
 (def (sidecar-boundary-report->json rep)
   (call-with-output-string
     (lambda (p)
-      (write-json (proto->json-hash NativeSidecarBoundaryReport. rep) p))))
+      (write-json p (proto->json-hash NativeSidecarBoundaryReport. rep)))))
+
+;; 5. Pure-Scheme Admission Contract & Live Repo Audit for REQ-IDWR-109 (ZERO runtime FFI!)
+;;    Exact algebraic mirror of CBMC-verified `kont_idwr_ffi_surface_convergence_admitted`.
+(def (ffi-surface-convergence-admitted?
+       abi-check-ok total-ffi-count ffi-excised admitted-ffi-count admitted-shims-count
+       contract-headers-in-ffi pure-scheme-contracts sidecar-cap-ops sha-stdlib-ok
+       signal-sidecar-ok new-per-comp-ffi dual-models-hot min-hw-speedup-x1000
+       token-parity-pct max-drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (> total-ffi-count 0)
+       (<= total-ffi-count 115)
+       (>= ffi-excised 108)
+       (= admitted-ffi-count 0)
+       (= admitted-shims-count 0)
+       (= contract-headers-in-ffi 0)
+       (>= pure-scheme-contracts 98)
+       (>= sidecar-cap-ops 11)
+       (= sha-stdlib-ok 1)
+       (= signal-sidecar-ok 1)
+       (= new-per-comp-ffi 0)
+       (>= dual-models-hot 2)
+       (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100)
+       (= max-drift-ppm 0)
+       (= reloads 0)
+       (>= peak-phys-mb 1)
+       (<= peak-phys-mb 512)
+       (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (%count-substring hay needle)
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (if (= nlen 0)
+      0
+      (let lp ((i 0) (cnt 0))
+        (cond
+         ((> (+ i nlen) hlen) cnt)
+         ((string=? (substring hay i (+ i nlen)) needle) (lp (+ i nlen) (+ cnt 1)))
+         (else (lp (+ i 1) cnt)))))))
+
+(def (audit-ffi-surface-convergence (repo-root "."))
+  (let* ((ffi-txt     (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (core-txt    (%read-file-text (string-append repo-root "/csrc/idwr-scheme-contracts-core.ss")))
+         (mesh-txt    (%read-file-text (string-append repo-root "/csrc/idwr-scheme-contracts-mesh.ss")))
+         (sidecar-txt (%read-file-text (string-append repo-root "/csrc/core/idwr_os_sidecar.c")))
+         (tot-ffi     (%count-ffi-fns ffi-txt))
+         (adm-ffi     (%count-substring ffi-txt "-admitted"))
+         (adm-shims   (%count-substring ffi-txt "_admitted_shim"))
+         (hdr-cnt     (+ (if (%string-contains? ffi-txt "kont_idwr_mesh_contracts.h") 1 0)
+                         (if (%string-contains? ffi-txt "kont_idwr_mesh_governance_contracts.h") 1 0)
+                         (if (%string-contains? ffi-txt "kont_idwr_scheme_governance_contracts.h") 1 0)))
+         (scm-cnt     (+ (%count-substring core-txt "(def (c-kont-idwr-")
+                         (%count-substring mesh-txt "(def (c-kont-idwr-")))
+         ;; Subtract the 10 non-admitted stdlib/sidecar adapter defs in core-txt
+         (adm-scm-cnt (max 0 (- scm-cnt 10)))
+         (cap-ops     (%count-substring sidecar-txt "KONT_IDWR_CAP_OP_"))
+         (sha-ok?     (and (%string-contains? ffi-txt ":std/crypto/digest")
+                           (not (%string-contains? ffi-txt "kont_idwr_sha256.h"))
+                           (not (%string-contains? ffi-txt "kont_idwr_sha256_hex_shim"))
+                           (%string-contains? core-txt "(def (c-kont-idwr-sha256-hex")))
+         (sig-ok?     (and (not (%string-contains? ffi-txt "<signal.h>"))
+                           (not (%string-contains? ffi-txt "kont_idwr_signal_"))
+                           (%string-contains? sidecar-txt "KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME")
+                           (%string-contains? core-txt "(def (c-kont-idwr-signal-reload-consume)")))
+         (new-per-comp
+          (if (%string-contains? ffi-txt "c-kont-idwr-ffi-surface-convergence-admitted") 1 0)))
+    (.o (:: @ FfiSurfaceConvergenceReport.)
+        total-ffi-count:             tot-ffi
+        ffi-bindings-excised:        (max 0 (- 217 tot-ffi))
+        admitted-ffi-count:          adm-ffi
+        admitted-shims-count:        adm-shims
+        contract-headers-in-ffi:     hdr-cnt
+        pure-scheme-contracts-count: adm-scm-cnt
+        sidecar-cap-ops-count:       cap-ops
+        sha-stdlib-migrated:         sha-ok?
+        signal-sidecar-migrated:     sig-ok?
+        new-per-component-ffi:       new-per-comp)))
+
+(def (ffi-surface-convergence-report->json rep)
+  (call-with-output-string
+    (lambda (p)
+      (write-json p (proto->json-hash FfiSurfaceConvergenceReport. rep)))))

@@ -700,6 +700,10 @@
       (let ((rep (audit-sidecar-capability-boundary ".")))
         (cons "200 OK" (proto->json-hash NativeSidecarBoundaryReport. rep))))
 
+     ((http-str-find-sub rl "GET /v1/plas/ffi/audit" 0)
+      (let ((rep (audit-ffi-surface-convergence ".")))
+        (cons "200 OK" (proto->json-hash FfiSurfaceConvergenceReport. rep))))
+
      (else #f))))
 
 (def (plas-live-metal-serving-contract-admitted?

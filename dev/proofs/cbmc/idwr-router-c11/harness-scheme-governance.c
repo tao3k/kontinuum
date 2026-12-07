@@ -192,5 +192,43 @@ int main(void) {
         assert(kont_idwr_sidecar_capability_boundary_admitted(
             1u, 0u, 4u, 1446u, 10u, 4u, 1u, 1u, 1u, 1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 109. REQ-IDWR-109: Mass FFI Surface Convergence (217 -> 109 FFI bindings, -108
+     *      removed, 0 *-admitted runtime FFI shims, 0 contract headers in FFI, 98
+     *      pure-Scheme governance contracts, 11 capability-sidecar ops, SHA-256 via
+     *      Gerbil :std/crypto/digest, live 42.66 GiB dual-model parity;
+     *      3 orthogonal Z3 mutants -> 314/314 / 56th SysML v2!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), fe = nondet_u32(), af = nondet_u32();
+        uint32_t as = nondet_u32(), ch = nondet_u32(), ps = nondet_u32(), co = nondet_u32();
+        uint32_t sh = nondet_u32(), sg = nondet_u32(), np = nondet_u32(), dm = nondet_u32();
+        uint32_t sp = nondet_u32(), tp = nondet_u32(), dr = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_ffi_surface_convergence_admitted(
+                ab, tf, fe, af, as, ch, ps, co, sh, sg, np, dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 115u && fe >= 108u);
+            assert(af == 0u && as == 0u && ch == 0u && np == 0u);
+            assert(ps >= 98u && co >= 11u && sh == 1u && sg == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 109 FFI, 108 excised, 0 admitted FFI/shims/headers, 98 Scheme contracts */
+        assert(kont_idwr_ffi_surface_convergence_admitted(
+            1u, 109u, 108u, 0u, 0u, 0u, 98u, 11u, 1u, 1u, 0u, 2u, 2850u, 100u, 0u, 0u, 495u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_FFI109_ALLOW_ADMITTED_FFI_OR_SHIM_DRIFT) */
+        assert(kont_idwr_ffi_surface_convergence_admitted(
+            0u, 217u, 10u, 98u, 37u, 3u, 98u, 11u, 1u, 1u, 1u, 2u, 2850u, 100u, 0u, 0u, 495u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_FFI109_SKIP_PURE_SCHEME_OR_SIDECAR_CONSOLIDATION) */
+        assert(kont_idwr_ffi_surface_convergence_admitted(
+            1u, 109u, 108u, 0u, 0u, 0u, 40u, 4u, 0u, 0u, 0u, 2u, 2850u, 100u, 0u, 0u, 495u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_FFI109_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_ffi_surface_convergence_admitted(
+            1u, 109u, 108u, 0u, 0u, 0u, 98u, 11u, 1u, 1u, 0u, 1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

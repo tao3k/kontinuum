@@ -64,8 +64,16 @@
 #define KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB 2u /* Query Darwin Mach task_info TASK_VM_INFO phys_footprint (KiB) */
 #define KONT_IDWR_CAP_OP_PAGE_SIZE 3u /* Query OS virtual memory page size in bytes */
 #define KONT_IDWR_CAP_OP_METAL_ALLOC_BYTES 4u /* Query Objective-C MTLDevice currentAllocatedSize in bytes */
+#define KONT_IDWR_CAP_OP_PACK_LOCK_RELEASE 5u /* POSIX flock(LOCK_UN) + close(fd) on packstore lock fd */
+#define KONT_IDWR_CAP_OP_SIGNAL_INSTALL_STOP 6u /* Install POSIX SIGTERM/SIGINT graceful-stop handlers */
+#define KONT_IDWR_CAP_OP_SIGNAL_STOP_REQUESTED 7u /* Read atomic POSIX stop-signal flag */
+#define KONT_IDWR_CAP_OP_SIGNAL_RESET 8u /* Clear atomic POSIX stop-signal flag */
+#define KONT_IDWR_CAP_OP_SIGNAL_RAISE_SELF 9u /* Send POSIX signal arg0 to current process via kill(getpid(), arg0) */
+#define KONT_IDWR_CAP_OP_SIGNAL_INSTALL_RELOAD 10u /* Install POSIX SIGHUP live-reload handler */
+#define KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME 11u /* Atomically read and clear POSIX SIGHUP reload flag */
 #define KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS 8u /* Fixed u64 output vector width for kont_idwr_sidecar_cap_query */
 #define KONT_IDWR_SIDECAR_CAP_ABI_VERSION 1u /* REQ-IDWR-108 capability-oriented native sidecar ABI version */
+#define KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION 1u /* REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -83,6 +91,7 @@ _Static_assert((KONT_IDWR_OS_SPAN_OUT_U64_WORDS == 7u), "Atomic OS span mmap out
 _Static_assert((KONT_IDWR_OS_SPAN_OP_UNMAP == 4u), "Atomic OS span sidecar opcode table must remain 0..4");
 _Static_assert((KONT_IDWR_SIDECAR_DOMAIN_ARM64_SIMD_NEON == 4u), "Native sidecar capability domains must remain strictly bounded to 4 OS/HW domains");
 _Static_assert((KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS == 8u), "Generic native sidecar capability query output must remain exactly 8 u64 words");
+_Static_assert((KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME == 11u), "Capability sidecar query opcode table must cover ops 1..11 cleanly");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */
