@@ -13,7 +13,8 @@
 ;;;   4. Amdahl speculative effective throughput E[tau(gamma, alpha)] / T_total
 ;;;   5. Optimal horizon gamma* selector for any (model, alpha, T_draft, BW)
 
-(import "types.ss")
+(import (only-in :clan/poo/object .@)
+        "types.ss")
 
 (export
   +hw-spec-gemma4-26b+
@@ -22,7 +23,9 @@
   moe-active-bytes-mb
   expected-accept-length
   estimate-decode-roofline
+  estimate-platform-roofline
   select-optimal-gamma
+  select-platform-optimal-gamma
   required-tau-for-tps)
 
 ;; Silicon-calibrated active-weight profiles (M2 Pro, empirically validated U(B)):
@@ -92,6 +95,56 @@
          (eff-tps (/ (* tau 1000.0) (max 1e-6 total-ms))))
     (make-roofline-estimate
      b-clamped U m-bar active-mb verify-ms verify-tps tau eff-tps (<= m-bar 4.0))))
+
+;; Multi-platform profile-driven roofline (ADR-0154, Lean Thms 26-28):
+;; reads `bandwidth-gbps` and `dma-h2d-us` from any `AcceleratorProfileContract`
+;; (Apple Metal, NVIDIA CUDA, Huawei Ascend CANN, AMD ROCm, Vulkan, CPU SIMD).
+;; When `overlap?` is true, Wave `t+1` drafting + H2D DMA hides behind Wave `t` verify:
+;;   `total_ms = max(verify_ms, t_draft_ms + dma_h2d_ms)`.
+(def (estimate-platform-roofline profile
+                                 (spec : moe-model-hw-spec)
+                                 (B : :fixnum)
+                                 (alpha : :flonum)
+                                 (t-draft-ms : :flonum)
+                                 (eff-k 0)
+                                 (overlap? #t))
+  (let* ((bw-gbps   (exact->inexact (max 1 (.@ profile bandwidth-gbps))))
+         (dma-ms    (* 0.001 (exact->inexact (max 0 (.@ profile dma-h2d-us)))))
+         (b-clamped (max 1 B))
+         (k-used    (if (> eff-k 0) (min eff-k (moe-model-hw-spec-top-k spec))
+                        (moe-model-hw-spec-top-k spec)))
+         (U         (moe-expected-unique-experts spec b-clamped k-used))
+         (m-bar     (/ (exact->inexact (* b-clamped k-used)) (max 1.0 U)))
+         (active-mb (moe-active-bytes-mb spec U))
+         (verify-ms (/ active-mb bw-gbps))
+         (verify-tps (/ (* (exact->inexact b-clamped) 1000.0) (max 1e-6 verify-ms)))
+         (tau       (expected-accept-length (- b-clamped 1) alpha))
+         (draft+dma (+ (max 0.0 t-draft-ms) dma-ms))
+         (total-ms  (if overlap?
+                      (max verify-ms draft+dma)
+                      (+ draft+dma verify-ms)))
+         (eff-tps   (/ (* tau 1000.0) (max 1e-6 total-ms))))
+    (make-roofline-estimate
+      b-clamped U m-bar active-mb verify-ms verify-tps tau eff-tps (<= m-bar 4.0))))
+
+;; Sweep gamma in [0 .. max-gamma] using a declarative `AcceleratorProfileContract`.
+(def (select-platform-optimal-gamma profile
+                                    (spec : moe-model-hw-spec)
+                                    (alpha : :flonum)
+                                    (t-draft-per-tok-ms : :flonum)
+                                    (max-gamma 31)
+                                    (eff-k 0)
+                                    (overlap? #t))
+  (let lp ((g 0) (best-g 0) (best-est #f))
+    (if (> g max-gamma)
+      (values best-g best-est)
+      (let* ((td  (* (exact->inexact g) (max 0.0 t-draft-per-tok-ms)))
+             (est (estimate-platform-roofline profile spec (+ g 1) alpha td eff-k overlap?)))
+        (if (or (not best-est)
+                (> (roofline-estimate-effective-tps est)
+                   (roofline-estimate-effective-tps best-est)))
+          (lp (+ g 1) g est)
+          (lp (+ g 1) best-g best-est))))))
 
 ;; Sweep gamma in [0 .. max-gamma] and return `(values best-gamma best-estimate)` maximizing effective TPS.
 (def (select-optimal-gamma (spec : moe-model-hw-spec)

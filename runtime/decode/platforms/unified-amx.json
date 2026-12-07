@@ -1,0 +1,22 @@
+{
+  "name": "unified-amx",
+  "backend-id": "metal",
+  "device-class": "unified-gpu",
+  "memory-topology": "unified",
+  "kernel-emitter": "msl",
+  "bandwidth-gbps": 165,
+  "ridge-batch": 16,
+  "fast-cache-mib": 24,
+  "device-hbm-mib": 0,
+  "host-ram-mib": 32768,
+  "resident-ngram-cap-mb": 32,
+  "dma-h2d-us": 0,
+  "dma-d2h-us": 0,
+  "sync-ticket-kind": "metal-cb",
+  "cold-index-io-mode": "nocache-pread",
+  "draft-plane": "hybrid-cpu-engram-device-mtp",
+  "expert-sketch-words": 8,
+  "zero-ulp-qualified?": true,
+  "max-inflight-tickets": 4,
+  "description": "Unified zero-copy GPU + matrix coprocessor profile (e.g., Apple Metal UMA with SLC fast cache)"
+}

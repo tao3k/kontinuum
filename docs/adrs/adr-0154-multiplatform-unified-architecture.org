@@ -1,0 +1,148 @@
+#+TITLE: ADR-0154: Whole-System Multi-Platform Architecture, Unified Wave Actuator ABI, and PLAS-CJK Speculative Control Plane
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STATUS: Accepted (Formally Verified — Lean 4 + Quint Adversarial Suite)
+#+REQUIREMENTS: REQ-MPLAT-1, REQ-MPLAT-2, REQ-MPLAT-3, REQ-MPLAT-4, REQ-MPLAT-5, REQ-MPLAT-6, REQ-MPLAT-7
+
+* Context
+
+Kontinuum's long-term scope is *not* an Apple-only inference engine with multi-platform patches bolted onto a single speculative module (=PLAS=). Apple Silicon (=apple-metal=) is strictly our *initial silicon testbed*; the *entire architecture* — from Kernel IR and thin C actuators up through memory residency, EMMU-KV/GDN state pools, hardware roofline modeling, True-SMP fiber & SRFI-226 delimited-continuation wave scheduling, speculative decoding (=PLAS-CJK=), and IDWR multi-node serving — MUST be hardware-agnostic by construction across every backend in =csrc/include/kont_backend.h=:
+
+| Backend ID | Target Stack | Device Class | Memory Topology | Fast On-Chip Cache Tier | Sync Ticket Primitive |
+|------------+--------------+--------------+-----------------+-------------------------+-----------------------|
+| =metal= (1) | Apple Metal 3/4 + AMX | =UNIFIED_GPU= | =unified= | System-Level Cache (SLC) | =MTLCommandBuffer= |
+| =cuda= (2) | NVIDIA CUDA + Tensor Core | =DISCRETE_GPU= | =discrete= | L2 Persistence Window | =cudaEvent_t= / Stream |
+| =ascend= (5) | Huawei Ascend CANN + AI Cube | =NPU= | =discrete= | On-Chip L2 / Unified Buffer (UB) | =aclrtEvent= / Stream |
+| =rocm= (3) | AMD ROCm / HIP + Matrix Core | =DISCRETE_GPU= | =discrete= | Infinity Cache (MALL) | =hipEvent_t= / Stream |
+| =vulkan= (4) | Vulkan Compute (cross-vendor) | =DISCRETE_GPU= / =UNIFIED_GPU= | configurable | Device L2 / Staging | =VkFence= / Semaphore |
+| =cpu= (0) | Host AVX-512 / AMX / NEON / SVE | =CPU= | =unified= | Host LLC (L3 Cache) | Futex / Atomic Ticket |
+
+Auditing the live repository exposed five *whole-stack* Apple/Metal coupling leaks (not limited to =PLAS=):
+
+1. *Layer 0 (Thin C Actuator ABI)*: =csrc/include/kont_backend.h= defines all 6 backend IDs and the 6-tuple deterministic kernel key, yet the async slice-wave actuator primitives (=begin_wave=, =submit_op_range=, =poll_ticket=, =wait_ticket=, =release_tickets=, =end_wave=, =compact_kv_plan=, =recur_*=) exist only as Metal-specific =kont_mtl_graph_*= functions without a unified backend-neutral =kont_wave_actuator_ops_t= vtable.
+2. *Layer 2 (Platform Profiles)*: =profiles/platforms/= ships specs only for Apple Silicon and NVIDIA CUDA — omitting Huawei Ascend CANN, AMD ROCm, Vulkan, and CPU SIMD — and lacks topology/DMA/ridge-batch/fast-cache/0-ULP fields required by the entire runtime.
+3. *Layer 3 (Memory & Fast-Cache Naming)*: =runtime/decode/continuation-batch.ss= exposed only a UMA-only budget guard (=check-uma-zero-pagefault-budget=), and =server/idwr-mesh/plas-epistemic-wavefront.ss= named its locked GDN base tier =slc-budget-mib= (an Apple Silicon term) instead of vendor-neutral =fast-cache-mib=.
+4. *Layer 4 (Wave Scheduler, Engine & Roofline)*: =runtime/decode/continuation-batch.ss= and =runtime/decode/engine.ss= directly imported =:tao3k/kontinuum/csrc/ffi-mtl-graph=, and =runtime/decode/roofline.ss= defaulted =bw-gbps= to =165.0= (an M2 Pro constant) with zero DMA term.
+5. *Layer 5 (Cold-Start CJK Speculative Control Plane)*: Scanning real Qwen4/3.5 tokenizer (=openjev-4b/tokenizer/tokenizer.json=) measured =248,044= vocab entries (padded =248,320=; Gemma-4 =262,144=), =944= (=0.38%=) incomplete UTF-8 fragments (=163= leading continuation, =787= trailing debt), and =48,469= (=19.54%=) multi-char CJK compounds vs =5,425= (=2.19%=) single-char CJK tokens (*9x* ratio). Meanwhile, DeepInfer/DSpark assumes hyperscale 128-GPU cloud concurrency (=60–96= tenants/GPU), which degrades light-load / single-user latency unless generalized across concurrency regimes.
+
+* Whole-System 7-Layer Multi-Platform Reference Architecture
+
+#+begin_src text
++------------------------------------------------------------------------------+
+| Layer 6: Serving, IDWR Heterogeneous Mesh & OpenAI HTTP/SSE                  |
+|          Capability-based node routing; fail-closed 0-ULP audit contract     |
++------------------------------------------------------------------------------+
+| Layer 5: Pure-Scheme Speculative Control Plane (PLAS-CJK + Suffix + MTP)     |
+|          Dynamic UTF-8 phase table, dual-hypothesis BPE, Engram prior,       |
+|          continuous tenant-regime DSpark reshaper, canonical 0-ULP slots     |
++------------------------------------------------------------------------------+
+| Layer 4: Pure-Scheme True-SMP Fiber & SRFI-226 Continuation Wave Runtime     |
+|          BatchContinuationScheduler., async DMA fence, Roofline solver,      |
+|          make-actuator-decode-backend over WaveActuator. (ZERO Metal import) |
++------------------------------------------------------------------------------+
+| Layer 3: Memory Residency, EMMU-KV, GDN Fast-Cache Delta-Log & Engram Pool   |
+|          Dual-topology UnifiedMemoryAdmitter. vs DiscreteHbmAdmitter.;       |
+|          vendor-neutral fast-cache-mib (SLC / L2 Persist / UB / MALL / LLC)  |
++------------------------------------------------------------------------------+
+| Layer 2: Declarative Capability Profiles (AcceleratorProfileContract)        |
+|          3-in-1 json-proto, capability-named JSON (ZERO chip-numbered files) |
+|          unified-amx | discrete-tensor | discrete-matrix | discrete-cube |   |
+|          vulkan-compute | cpu-simd                                           |
++------------------------------------------------------------------------------+
+| Layer 1: Pure-Scheme Kernel IR / Tile-Graph CST & 6-Tuple Kernel Registry    |
+|          c-ast.ss -> MSL / CUDA-PTX / AscendC / HIP / SPIR-V / C-SIMD        |
+|          kont_kernel_key_t (backend, op, w_dt, a_dt, kv_dt, require_0ulp)    |
++------------------------------------------------------------------------------+
+| Layer 0: Thin Stateless C Wave Actuator ABI (kont_wave_actuator_ops_t)       |
+|          policy_bits == 0; backend-tagged tickets; H2D/D2H async DMA fence   |
+|          Metal CB | CUDA Event | AscendCL Event | HIP Event | VkFence | CPU  |
++------------------------------------------------------------------------------+
+#+end_src
+
+* Adversarial Theoretical Audit (Whole-System Counter-Examples & Hard Bounds)
+
+Seven failure modes spanning *all* layers (not just =PLAS=) were attacked adversarially and formalized in =dev/proofs/lean/PlasCjkMultiPlatformSafety.lean= and =dev/proofs/quint/plas-cjk-multiplatform/=:
+
+** Audit 1: Cross-Backend Ticket & Kernel Confusion (Layers 0–1)
+If a multi-GPU / heterogeneous runtime polls, waits, or releases a ticket generated by backend =B1= (e.g. =cuda=) against backend =B2 != B1= (e.g. =ascend= or =metal=), event handles alias silently and corrupt synchronization. Every wave ticket MUST carry its originating =backend_id= and wave =epoch=; cross-backend operations MUST fail closed. Likewise, kernel dispatch MUST match the full 6-tuple =(backend_id, op, w_dt, a_dt, kv_dt, require_0ulp)=, failing closed whenever =require_0ulp = true= and either the kernel or backend lacks =zero_ulp_qualified? = true= (e.g., uncalibrated Ascend NPU bring-up).
+
+** Audit 2: Discrete HBM vs Unified Memory Pool Collapse (Layer 3)
+Treating =device_hbm + host_ram= as one flat pool wrongly admits a =90 GiB= model onto an =80 GiB= CUDA/ROCm GPU or =64 GiB= Ascend NPU (causing immediate HBM OOM), while charging host-pinned tables (e.g. a =32 MiB= Engram prior) against =device_hbm= falsely blocks valid host-side caching. Admission MUST branch strictly on declarative =memory-topology= (=unified= vs =discrete=).
+
+** Audit 3: Vendor-Specific On-Chip Cache Naming & Overflow (Layer 3)
+Hardcoding Apple's =24 MiB SLC= locks GDN read-only =S_base= + rank-=k= Chunked-WY delta-log residency to one chip. Generalizing to =fast-cache-mib= proves `gdn_base_mb + active_branches * delta_mb(rank) <= fast_cache_mib` uniformly across Apple SLC, NVIDIA L2 Persistence, Huawei Ascend L2/UB, AMD Infinity Cache (MALL), and host CPU LLC.
+
+** Audit 4: Async DMA Latency & Stale Pre-Draft Epoch Race (Layer 4)
+Overlapping Wave =t+1= pre-drafting behind Wave =t= verification yields wall time $\max(t_{\text{verify}}, t_{\text{draft}} + t_{\text{dma}})$. Ignoring =t_dma= on discrete PCIe/NVLink/HCCS accelerators causes premature verification of un-transferred buffers; ignoring =predraft_epoch == wave_epoch= feeds invalidated branch drafts after commit/abort/rollback.
+
+** Audit 5: DeepInfer Confidence Truncation Inversion (Layer 5)
+In saturated multi-tenant serving (=active_tenants * W > ridge_batch=), truncating low-survival suffix drafts frees batch slots for waiting tenants and improves aggregate throughput. Under light load (=active_tenants * W <= ridge_batch=, whether Apple edge, single RTX workstation, or single-tenant Ascend card), shrinking =W= inside the bandwidth-flat zone destroys free acceptance $\mathbb{E}[\alpha(T)]$ with negligible latency savings. One continuous law parameterized by =ridge_batch= replaces vendor =#ifdef= branches.
+
+** Audit 6: Hardcoded 152K Vocabulary & 4-Byte UTF-8 Mid-Continuation Deadlock (Layer 5)
+Fixed =152K= tables overflow Qwen4/3.5 (=248,320=) and Gemma-4 (=262,144=). Moreover, naive =lead_need == prev_debt= deadlocks when a 4-byte UTF-8 codepoint (CJK Extension-B / emoji) is split across 3 or 4 single-byte continuation tokens. An explicit =all-cont= flag (=0x40=) decrements `prev_debt - lead_need` while strictly forbidding orphaned continuations, premature starter truncation, and Improbable Bigrams.
+
+** Audit 7: Hard UTF-8 Masking =0-KL= & Dual-Hypothesis BPE Coverage (Layer 5)
+Zeroing invalid tokens strictly in draft distribution =q= (=q(bad) = 0=) keeps target recovery exact under Leviathan-Chen =temp > 0= ($\min(p, 0) + (p - 0)_+ = p$, =KL = 0=), whereas clamping target =p= injects bias. Likewise, canonical-only BPE coalescing loses acceptance whenever the verifier prefers split tokens (=["并", "发"]= over =["并发"]=); dual-hypothesis tree forking retains both while guaranteeing byte-roundtrip idempotence and freeing =m - k= verify slots.
+
+* Decision
+
+We adopt seven binding whole-system requirements (=REQ-MPLAT-1..7=), preserving strict Scheme-first control plane ownership (=policy_bits == 0= in C), =<= 800= lines/file, genuine POO prototypes (=.def=, =.+=, =.call=), 3-in-1 =json-proto= declarative contracts, zero chip-numbered filenames, and clean acyclic module layering:
+
+** REQ-MPLAT-1: Unified Thin C Wave Actuator Vtable (=csrc/include/kont_wave_actuator.h=)
+Define backend-neutral =kont_wave_actuator_ops_t= parameterized by =kont_backend_id_t= (=cpu=, =metal=, =cuda=, =rocm=, =vulkan=, =ascend=), backend-tagged =kont_wave_ticket_t { backend_id, slot_id, wave_epoch }=, and =policy_bits == 0=:
+- Graph/state inspection: =op_count=, =op_kind=, =pos=, =set_pos=, =max_seq=, =has_recurrent=
+- Async wave lifecycle: =begin_wave=, =stage_h2d= / =poll_dma= / =wait_dma= (no-op on unified zero-copy), =submit_op_range=, =poll_ticket=, =wait_ticket=, =release_tickets=, =end_wave=
+- State commitment: =compact_kv_plan=, =recur_snapshot=, =recur_restore=, =recur_replay= (=commit=k= rank-k WY), =step=
+=metal_graph_actuator.m= is strictly one backend adapter; CUDA, Ascend CANN, ROCm HIP, Vulkan, and CPU SIMD implement the exact same stateless ABI without duplicating any batch loop, early-exit rule, or speculative scheduler in C.
+
+** REQ-MPLAT-2: Capability-Named =AcceleratorProfileContract= (=runtime/decode/platform-profile.ss=)
+Single canonical 3-in-1 =json-proto= contract loaded from capability-named JSON profiles under =runtime/decode/platforms/= (zero digits in filenames, zero vendor-string dispatch inside Scheme algorithms):
+- =unified-amx.json= (=metal=, unified zero-copy + matrix coprocessor)
+- =discrete-tensor.json= (=cuda=, discrete HBM + Tensor Core + L2 Persistence + async DMA)
+- =discrete-matrix.json= (=rocm=, discrete HBM + Matrix Core + Infinity Cache + async DMA)
+- =discrete-cube.json= (=ascend=, discrete HBM + AI Cube + L2/UB + async DMA, =zero-ulp-qualified?: false= until silicon audit)
+- =vulkan-compute.json= (=vulkan=, portable compute queue + staging DMA)
+- =cpu-simd.json= (=cpu=, host AVX-512/AMX/NEON/SVE, zero DMA, host LLC)
+
+Fields: =name=, =backend-id=, =device-class=, =memory-topology=, =kernel-emitter=, =bandwidth-gbps=, =ridge-batch=, =fast-cache-mib=, =device-hbm-mib=, =host-ram-mib=, =resident-ngram-cap-mb=, =dma-h2d-us=, =dma-d2h-us=, =sync-ticket-kind=, =cold-index-io-mode=, =draft-plane=, =expert-sketch-words=, =zero-ulp-qualified?=, =max-inflight-tickets=, =description=.
+
+** REQ-MPLAT-3: Backend-Agnostic =WaveActuator.= POO Protocol & Zero-Metal Runtime Core
+- =runtime/decode/platform-profile.ss= defines =WaveActuator.= POO base prototype + backend-tagged ticket validation (=ticket-matches-actuator?=) + fail-closed =0-ULP= dispatch guard.
+- =runtime/decode/metal-wave-actuator.ss= isolates the Metal FFI binding (=:tao3k/kontinuum/csrc/ffi-mtl-graph=) behind =make-metal-wave-actuator=.
+- =runtime/decode/continuation-batch.ss= exposes generic =make-continuation-forward-fn= accepting *any* =WaveActuator.= + =AcceleratorProfileContract= (inserting async DMA staging/fence when =dma-h2d-us > 0= and enforcing =zero-ulp-qualified?= fail-closed), keeping =make-metal-continuation-forward-fn= strictly as a thin compatibility wrapper.
+- =runtime/decode/engine.ss= exposes generic =make-actuator-decode-backend= accepting *any* =WaveActuator.= POO object, with =make-metal-graph-decode-backend= delegating directly to it.
+- =runtime/decode/roofline.ss= derives effective bandwidth, ridge batch, and async DMA overlap latency from =AcceleratorProfileContract= (no hardcoded M2 Pro =165.0 GB/s= assumption).
+
+** REQ-MPLAT-4: Dual-Topology Memory Admission & Vendor-Neutral Fast-Cache Locking
+- =UnifiedMemoryAdmitter.= (=unified=): enforces `model + dev_rt + dev_draft + host_rt + host_ngram <= host_ram_mib` and rejects synchronous =mmap= (`cold-index-io-mode != "sync-mmap"`) so `ru_majflt == 0`.
+- =DiscreteHbmAdmitter.= (=discrete=): enforces `model + dev_rt + dev_draft <= device_hbm_mib` *AND* `host_rt + host_ngram <= host_ram_mib`, isolating host-pinned Engram tables from scarce device HBM.
+- =check-fast-cache-working-set=: enforces `gdn_base_mb + branches * delta_mb(rank) <= fast_cache_mib` uniformly across Apple SLC, NVIDIA L2 Persistence, Huawei Ascend L2/UB, AMD Infinity Cache, and host CPU LLC.
+
+** REQ-MPLAT-5: Dynamic UTF-8 Byte-Phase =u8vector= Automaton & Dual-Hypothesis BPE (=runtime/decode/utf8-bpe-normalizer.ss=)
+- Dynamic =u8vector[vocab_size]= phase table (=bit7=invalid=, =bit6=all-cont=, =bits5..4=lead-need=, =bits1..0=trail-debt=).
+- Masks strictly draft distribution =q= (preserving exact =0-KL= under Leviathan-Chen =temp > 0=).
+- Zero-alloc Maximal-Munch BPE coalescer supporting both same-tokenizer repair and cross-tokenizer drafting, returning canonical merged spine + high-score split sibling branches with verified byte-roundtrip equality.
+
+** REQ-MPLAT-6: Compact Zero-Eviction Engram N-Gram Prior (=runtime/decode/engram-prior.ss=)
+- Unboxed open-addressed flat table (=u64vector= keys, =u32vector= token IDs, =u16vector= calibrated scores) admitted strictly through =UnifiedMemoryAdmitter.= or =DiscreteHbmAdmitter.= (`<= resident-ngram-cap-mb <= 256 MiB`).
+
+** REQ-MPLAT-7: Continuous Tenant-Regime DSpark Tree Reshaper & Canonical =0-ULP= Slot Order (=runtime/decode/plas-tree-reshaper.ss=)
+- Consumes wire-compatible =u32vector[expert-sketch-words]= bitsets (matching =server/idwr-mesh/plas-epistemic-wavefront.ss= Pillar 3 =u32vector[8]= with zero upward import into =server/=; extensible to 512+ experts via JSON config).
+- Continuous law: =active_tenants * W <= ridge_batch= -> constant-budget width/depth reshaping (DeepInfer inversion); => ridge_batch= -> DeepInfer confidence-scheduled suffix truncation.
+- Ranks sibling candidates by bandwidth-amortized survival per unique expert byte (`marginal popcnt`).
+- Sorts accepted tree nodes into canonical total order =(depth, parent_slot, utf8_bytes_lex, token_id)= guaranteeing =0-ULP= batch invariance across arbitrary arrival/thread schedules.
+
+* Multi-Platform Roadmap (Incremental Backend Bring-Up)
+
+1. *Now (this ADR + control plane)*: Complete whole-system decoupling (Layers 0, 2, 3, 4, 5), formal Lean 4 + Quint adversarial proofs covering all 6 backend classes, live Apple Metal adapter + mock-validated CUDA/Ascend/ROCm/Vulkan/CPU actuators, and 3-suite fail-closed Golden CJK regression tests.
+2. *Near-term Apple Silicon throughput push*: Wire Qwen4 native =blk.40= prompt KV prefill + dynamic 8K Vocab Shortlist (=416 MB -> 13.4 MB=) + Top-K root branching and Gemma-4 cross-tokenizer drafter through the generic =WaveActuator.= interface.
+3. *Server GPU / NPU actuator bring-up*: Bind =kont_wave_actuator_ops_t= onto =csrc/backends/cuda/= (=cudaEvent_t= + L2 persistence + async DMA), =csrc/backends/ascend/= (=aclrtEvent= + L2/UB + 0-ULP qualification test before flipping =zero-ulp-qualified?= to =true=), =csrc/backends/rocm/= (=hipEvent_t= + Infinity Cache), =csrc/backends/vulkan/= (=VkFence=), and =csrc/backends/cpu/= (AVX-512/AMX/NEON/SVE) — requiring *zero* changes to Layers 3–6 Scheme code!
+4. *Kernel IR emitter parity (Layer 1)*: Extend =compiler/abi/c-ast.ss= emitters alongside MSL to emit certified PTX/CUDA, AscendC, HIP, SPIR-V, and SIMD C kernels into the 6-tuple registry.
+
+* Formal Verification Artifacts
+
+- Lean 4 (zero-import standalone, =-DwarningAsError=true=, zero =sorry=/=admit=/=axiom=):
+  =dev/proofs/lean/PlasCjkMultiPlatformSafety.lean=
+- Quint state machine + red-team adversarial negative-control mutants:
+  =dev/proofs/quint/plas-cjk-multiplatform/plas_cjk_multiplatform.qnt=
+  =dev/proofs/quint/plas-cjk-multiplatform/plas_cjk_multiplatform_adversarial.qnt=

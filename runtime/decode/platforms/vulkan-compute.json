@@ -1,0 +1,22 @@
+{
+  "name": "vulkan-compute",
+  "backend-id": "vulkan",
+  "device-class": "discrete-gpu",
+  "memory-topology": "discrete",
+  "kernel-emitter": "spirv",
+  "bandwidth-gbps": 800,
+  "ridge-batch": 16,
+  "fast-cache-mib": 32,
+  "device-hbm-mib": 24576,
+  "host-ram-mib": 65536,
+  "resident-ngram-cap-mb": 64,
+  "dma-h2d-us": 180,
+  "dma-d2h-us": 180,
+  "sync-ticket-kind": "vulkan-fence",
+  "cold-index-io-mode": "direct-io",
+  "draft-plane": "host-cpu-simd",
+  "expert-sketch-words": 8,
+  "zero-ulp-qualified?": false,
+  "max-inflight-tickets": 4,
+  "description": "Portable Vulkan compute queue profile with staging transfer fence and fail-closed 0-ULP gate"
+}

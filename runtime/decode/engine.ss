@@ -20,12 +20,13 @@
 (import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/models/mtl-graph/json-proto
-        :tao3k/kontinuum/csrc/ffi-mtl-graph
         :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
         "types.ss"
+        "platform-profile.ss"
+        "metal-wave-actuator.ss"
         "roofline.ss"
         "suffix.ss"
         "causal-spec.ss"
@@ -47,8 +48,9 @@
   ;; Formally verified Governor primitives (Lean Theorem 5 / Quint INV-4 & INV-7)
   clamp-gamma
   next-governor-gamma
-  ;; Pluggable Backend & Engine Lifecycle
+  ;; Pluggable Multi-Platform Backend & Engine Lifecycle
   (struct-out decode-backend)
+  make-actuator-decode-backend
   make-metal-graph-decode-backend
   make-decode-engine
   decode-engine?
@@ -186,41 +188,34 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
-(def (make-metal-graph-decode-backend graph eos-ids
-                                      (mtp-draft-fn #f)
-                                      (use-scheme-amx? #t)
-                                      (pipeline-proto #f)
-                                      (kv-proto #f)
-                                      (mtp-advance-fn #f))
-  ;; Pillar 1: POO JSON-Profile stages Slot 0 + Slot 1 + zero-spill 2D-grid Scheme AMX PSOs!
-  (let ((pp (cond
-             ((not pipeline-proto) (active-graph-pipeline-profile))
-             ((string? pipeline-proto) (resolve-graph-pipeline-profile pipeline-proto))
-             (else pipeline-proto))))
-    (if use-scheme-amx?
-      (.call pp .stage-all! graph)
-      (.call pp .stage-libraries! graph)))
-  ;; Pillar 2 (Pure-Scheme Control Plane): POO EMMU-KV Prototype (`EmmuKvLinearChain.` or `EmmuKvBranchingTree.`)
-  ;; + SRFI-226 Delimited Continuation & True-SMP Fiber `BatchContinuationScheduler.` (`ADR-0151`)
-  ;; drive stateless async Metal CB tickets in `metal_graph_actuator.m` (zero blocking C batch loop!).
+;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
+;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD; ADR-0154).
+(def (make-actuator-decode-backend actuator eos-ids
+                                   (mtp-draft-fn #f)
+                                   (kv-proto #f)
+                                   (mtp-advance-fn #f)
+                                   (scheduler-proto #f)
+                                   (aux-thunk-box #f)
+                                   (require-0ulp? #f)
+                                   (profile-override #f))
   (let-values (((fwd-fn _sched-st _sched)
-                (make-metal-continuation-forward-fn
-                  graph (= 1 (c-kont-mtl-graph-has-recurrent graph)))))
-  (let* ((has-rec? (= 1 (c-kont-mtl-graph-has-recurrent graph)))
+                (make-continuation-forward-fn
+                  actuator scheduler-proto aux-thunk-box require-0ulp? profile-override)))
+  (let* ((has-rec? (.call actuator .has-recurrent?))
          (kvp      (or kv-proto (if has-rec? EmmuKvLinearChain. EmmuKvBranchingTree.)))
-         (emmu-st  (.call kvp .make-state (c-kont-mtl-graph-max-seq graph)))
+         (emmu-st  (.call kvp .make-state (.call actuator .max-seq)))
          (meta4    (make-u32vector 4 0))
          (lin-pars (make-s32vector +emmu-kv-max-nodes+ -1))
-         (cmp-fn   (lambda (plan-u8) (c-kont-mtl-graph-compact-kv-plan graph plan-u8)))
-         (spos-fn  (lambda (np) (c-kont-mtl-graph-set-pos graph np)))
-         (pos-fn   (lambda () (c-kont-mtl-graph-pos graph)))
-         (mseq-fn  (lambda () (c-kont-mtl-graph-max-seq graph)))
+         (cmp-fn   (lambda (plan-u8) (.call actuator .compact-kv-plan! plan-u8)))
+         (spos-fn  (lambda (np) (.call actuator .set-pos! np)))
+         (pos-fn   (lambda () (.call actuator .pos)))
+         (mseq-fn  (lambda () (.call actuator .max-seq)))
          (hrec-fn  (lambda () has-rec?))
-         (rsnp-fn  (lambda () (c-kont-mtl-graph-recur-snapshot graph)))
-         (rrst-fn  (lambda () (c-kont-mtl-graph-recur-restore graph)))
-         (rrpl-fn  (lambda (na) (c-kont-mtl-graph-recur-replay graph na)))
+         (rsnp-fn  (lambda () (.call actuator .recur-snapshot!)))
+         (rrst-fn  (lambda () (.call actuator .recur-restore!)))
+         (rrpl-fn  (lambda (na) (.call actuator .recur-replay! na)))
          (raw-step (lambda (tok temp seed)
-                     (let ((rc (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4)))
+                     (let ((rc (.call actuator .step! tok (exact->inexact temp) seed meta4)))
                        (if (= rc 0)
                          (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
                          (values -1 1)))))
@@ -232,9 +227,7 @@
     (do ((i 1 (+ i 1))) ((= i +emmu-kv-max-nodes+))
       (s32vector-set! lin-pars i (- i 1)))
     (make-decode-backend
-     ;; step-fn
      step-fn
-     ;; verify-batch-fn (100% Scheme POO EMMU-KV linear chain -> stateless GPU actuator)
      (lambda (toks-s32 n temp seed out-s32)
        (let-values (((na nanf)
                      (.call EmmuKvLinearChain. .verify-on-actuator!
@@ -243,7 +236,6 @@
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (mtp-advance-fn na (- na 1)))
          (values na nanf)))
-     ;; verify-tree-fn (Pillar 2+3: POO EMMU-KV prototype -> stateless GPU actuator)
      (lambda (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32)
        (let-values (((na nanf)
                      (.call kvp .verify-on-actuator!
@@ -254,23 +246,37 @@
                           (if (and sl (> na 0)) (u32vector-ref sl (- na 1)) (- na 1)))))
              (mtp-advance-fn na lslot)))
          (values na nanf)))
-     ;; set-causal-experts-fn (Pillar 3: Temporal-Causality ASCENT -> pure-Scheme EMMU-KV mask)
      (lambda (mask-u64-8 active? budget)
        (emmu-kv-tree-set-causal-experts! emmu-st mask-u64-8 active? budget)
        0)
-     ;; mtp-draft-fn (optional native blk.40 MTP predictor)
      mtp-draft-fn
-     ;; self-draft-fn (POO pure-Scheme reduced-K self-draft loop over stateless GPU actuator)
      (lambda (cur-tok max-n topk eos-id)
        (.call kvp .self-draft-on-actuator!
          emmu-st cur-tok max-n topk eos-id
          fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))
-     ;; pos-fn
      pos-fn
-     ;; max-seq-fn
      mseq-fn
-     ;; eos-ids
      eos-ids))))
+
+;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.
+(def (make-metal-graph-decode-backend graph eos-ids
+                                      (mtp-draft-fn #f)
+                                      (use-scheme-amx? #t)
+                                      (pipeline-proto #f)
+                                      (kv-proto #f)
+                                      (mtp-advance-fn #f)
+                                      (require-0ulp? #f)
+                                      (profile UnifiedAmxProfile.))
+  (let ((pp (cond
+             ((not pipeline-proto) (active-graph-pipeline-profile))
+             ((string? pipeline-proto) (resolve-graph-pipeline-profile pipeline-proto))
+             (else pipeline-proto))))
+    (if use-scheme-amx?
+      (.call pp .stage-all! graph)
+      (.call pp .stage-libraries! graph)))
+  (make-actuator-decode-backend
+    (make-metal-wave-actuator graph profile)
+    eos-ids mtp-draft-fn kv-proto mtp-advance-fn #f #f require-0ulp? profile))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Speculative Decode Engine State Machine

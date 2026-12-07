@@ -1,0 +1,22 @@
+{
+  "name": "cpu-simd",
+  "backend-id": "cpu",
+  "device-class": "cpu",
+  "memory-topology": "unified",
+  "kernel-emitter": "c-simd",
+  "bandwidth-gbps": 100,
+  "ridge-batch": 8,
+  "fast-cache-mib": 32,
+  "device-hbm-mib": 0,
+  "host-ram-mib": 65536,
+  "resident-ngram-cap-mb": 64,
+  "dma-h2d-us": 0,
+  "dma-d2h-us": 0,
+  "sync-ticket-kind": "cpu-futex",
+  "cold-index-io-mode": "nocache-pread",
+  "draft-plane": "host-cpu-simd",
+  "expert-sketch-words": 8,
+  "zero-ulp-qualified?": true,
+  "max-inflight-tickets": 2,
+  "description": "Host-resident CPU SIMD/AMX/NEON/SVE profile with zero DMA and host LLC fast cache"
+}

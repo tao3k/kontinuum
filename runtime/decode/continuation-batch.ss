@@ -26,7 +26,7 @@
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/models/mtl-graph/json-proto
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/csrc/ffi-mtl-graph)
+        "platform-profile.ss")
 
 (export
   ;; 3-in-1 json-proto policy contract & active profile
@@ -51,11 +51,12 @@
   ;; Exact unbiased stochastic speculative sampling (temp > 0, KL = 0)
   leviathan-chen-verify-step
   specinfer-tree-verify-step
-  ;; 32 GiB UMA zero-page-fault budget admission & majflt probe
+  ;; Dual-topology zero-page-fault budget admission & majflt probe
   check-uma-zero-pagefault-budget
+  check-platform-memory-budget
   process-major-page-faults
-  ;; Drop-in pure-Scheme async fiber actuator driver for `metal_graph`
-  make-metal-continuation-forward-fn)
+  ;; Backend-agnostic pure-Scheme async fiber actuator driver (ANY backend, zero C/Metal FFI!)
+  make-continuation-forward-fn)
 
 ;; -------------------------------------------------------------------------
 ;; 1. 3-in-1 json-proto Policy Contract (Zero Hardcoded Chip Names)
@@ -143,7 +144,7 @@
   final: #t)
 
 (def (process-major-page-faults)
-  (let ((v (c-kont-mtl-process-majflt)))
+  (let ((v ((current-process-majflt-probe))))
     (if (< v 0) 0 v)))
 
 (def (make-wave-scheduler-state)
@@ -444,7 +445,9 @@
                          (last?  (null? (cdr ss)))
                          (lm-arg (if last? run-lmhead 0))
                          (tk     (submit-fn op-lo op-hi cur-B cur-pos lm-arg akb)))
-                    (when (< tk 0)
+                    (when (if (wave-ticket? tk)
+                            (< (wave-ticket-slot-id tk) 0)
+                            (< tk 0))
                       (when aux-th (with-catch (lambda (_) #f) (lambda () (thread-join! aux-th))))
                       (.call self .abort-wave! st release-fn (list 'submit-failed tk op-lo op-hi)))
                     (%sched-state-strata-submitted-set! st (+ (%sched-state-strata-submitted st) 1))
@@ -505,48 +508,73 @@
       OverlapFiberScheduler.)))
 
 ;; -------------------------------------------------------------------------
-;; 7. Drop-In Pure-Scheme Async Fiber Actuator Driver for `kont_mtl_graph`
+;; 7. Backend-Agnostic Async Fiber Actuator Driver (`WaveActuator.`, ADR-0154)
+;;    Works identically on Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend
+;;    CANN, Vulkan, CPU SIMD, and deterministic test oracles!
 ;; -------------------------------------------------------------------------
 
-(def (make-metal-continuation-forward-fn graph has-rec?
-                                         (scheduler-proto #f)
-                                         (aux-thunk-box #f))
-  (let* ((sched (or scheduler-proto (active-batch-continuation-scheduler)))
+(def (make-continuation-forward-fn actuator
+                                   (scheduler-proto #f)
+                                   (aux-thunk-box #f)
+                                   (require-0ulp? #f)
+                                   (profile-override #f))
+  (let* ((prof  (or profile-override (.@ actuator profile)))
+         (pbits (.@ actuator policy-bits))
+         (_chk0 (when (not (= pbits 0))
+                  (error "WaveActuator policy_bits must be 0 (Scheme owns all policy)"
+                         (.@ actuator backend-id) pbits)))
+         (sched (or scheduler-proto (active-batch-continuation-scheduler)))
          (st    (make-wave-scheduler-state))
-         (n-ops (c-kont-mtl-graph-op-count graph))
-         (ok-fn (lambda (i) (c-kont-mtl-graph-op-kind graph i)))
-         (poll  (lambda (tk) (c-kont-mtl-graph-poll-ticket graph tk)))
-         (wait  (lambda (tk) (c-kont-mtl-graph-wait-ticket graph tk)))
-         (rel   (lambda () (c-kont-mtl-graph-release-tickets graph)))
+         (has-rec? (.call actuator .has-recurrent?))
+         (n-ops (.call actuator .op-count))
+         (ok-fn (lambda (i) (.call actuator .op-kind i)))
+         (rel   (lambda () (.call actuator .release-tickets!)))
+         (dma-us (.@ prof dma-h2d-us))
          (req-s (if has-rec?
                   (.@ sched recurrent-required-streams)
                   (.@ sched default-required-streams))))
     (values
      ;; Forward closure compatible with `runtime/emmu-kv/tree.ss` `.verify-on-actuator!`
      (lambda (toks n run-lm akb plan-u8 out-preds meta4)
-       (let* ((save-rec (cond
-                         ((and has-rec? (> n 1) (<= n 8) (not (= run-lm 0))) 2) ; ADR-0094 read-only GDN WY eval (0B S_all blit!)
-                         ((and has-rec? (> n 1) (not (= run-lm 0))) 1)
-                         (else 0)))
-              (pos0     (c-kont-mtl-graph-pos graph))
-              (aux      (and aux-thunk-box (let ((f (unbox aux-thunk-box)))
-                                             (when f (set-box! aux-thunk-box #f))
-                                             f)))
-              (res      (call-with-values
-                          (lambda ()
-                            (.call sched .run-wave!
-                              st n-ops ok-fn
-                              (lambda () (c-kont-mtl-graph-begin-wave graph toks n save-rec plan-u8))
-                              (lambda (lo hi bn bp lm a)
-                                (c-kont-mtl-graph-submit-op-range graph lo hi bn bp lm a))
-                              poll wait rel
-                              (lambda (bn lm)
-                                (c-kont-mtl-graph-end-wave graph bn lm 1 out-preds meta4))
-                              n pos0 run-lm akb aux #f #f req-s req-s #t #t))
-                          (lambda xs xs))))
-         (cond
-          ((and (pair? res) (integer? (car res))) (car res))
-          ((and (pair? res) (pair? (car res)) (eq? (caar res) 'wave-aborted)) -10)
-          (else -11))))
+       (if (not (can-dispatch-zero-ulp? prof require-0ulp?))
+         -12 ; fail-closed: backend not hardware-qualified for 0-ULP (Lean Thm 31/33)
+         (let* ((ep       (%sched-state-epoch st))
+                (save-rec (cond
+                            ((and has-rec? (> n 1) (<= n 8) (not (= run-lm 0))) 2)
+                            ((and has-rec? (> n 1) (not (= run-lm 0))) 1)
+                            (else 0)))
+                (pos0     (.call actuator .pos))
+                ;; Discrete HBM / staging backends enforce async H2D DMA fence before submit!
+                (dma-rc   (if (> dma-us 0)
+                            (let ((dtk (.call actuator .stage-h2d! toks n plan-u8 ep)))
+                              (.call sched .await-ticket!
+                                st
+                                (lambda (tk) (.call actuator .poll-dma tk ep))
+                                (lambda (tk) (.call actuator .wait-dma! tk ep))
+                                dtk))
+                            0)))
+           (if (< dma-rc 0)
+             dma-rc
+             (let* ((poll (lambda (tk) (.call actuator .poll-ticket tk ep)))
+                    (wait (lambda (tk) (.call actuator .wait-ticket! tk ep)))
+                    (aux  (and aux-thunk-box (let ((f (unbox aux-thunk-box)))
+                                               (when f (set-box! aux-thunk-box #f))
+                                               f)))
+                    (res  (call-with-values
+                            (lambda ()
+                              (.call sched .run-wave!
+                                st n-ops ok-fn
+                                (lambda () (.call actuator .begin-wave! toks n save-rec plan-u8 ep))
+                                (lambda (lo hi bn bp lm a)
+                                  (.call actuator .submit-op-range! lo hi bn bp lm a ep))
+                                poll wait rel
+                                (lambda (bn lm)
+                                  (.call actuator .end-wave! bn lm 1 out-preds meta4))
+                                n pos0 run-lm akb aux #f #f req-s req-s #t #t))
+                            (lambda xs xs))))
+               (cond
+                ((and (pair? res) (integer? (car res))) (car res))
+                ((and (pair? res) (pair? (car res)) (eq? (caar res) 'wave-aborted)) -10)
+                (else -11)))))))
      st
      sched)))

@@ -1,0 +1,22 @@
+{
+  "name": "discrete-matrix",
+  "backend-id": "rocm",
+  "device-class": "discrete-gpu",
+  "memory-topology": "discrete",
+  "kernel-emitter": "hip-rocm",
+  "bandwidth-gbps": 4200,
+  "ridge-batch": 64,
+  "fast-cache-mib": 256,
+  "device-hbm-mib": 196608,
+  "host-ram-mib": 524288,
+  "resident-ngram-cap-mb": 128,
+  "dma-h2d-us": 110,
+  "dma-d2h-us": 110,
+  "sync-ticket-kind": "rocm-hip-event",
+  "cold-index-io-mode": "pinned-host-mmap",
+  "draft-plane": "hybrid-cpu-engram-device-mtp",
+  "expert-sketch-words": 8,
+  "zero-ulp-qualified?": true,
+  "max-inflight-tickets": 8,
+  "description": "Discrete HBM matrix-core GPU profile with async DMA and large last-level fabric cache (e.g., AMD ROCm Infinity Cache)"
+}

@@ -1,0 +1,22 @@
+{
+  "name": "discrete-cube",
+  "backend-id": "ascend",
+  "device-class": "npu",
+  "memory-topology": "discrete",
+  "kernel-emitter": "ascend-c",
+  "bandwidth-gbps": 1600,
+  "ridge-batch": 48,
+  "fast-cache-mib": 64,
+  "device-hbm-mib": 65536,
+  "host-ram-mib": 262144,
+  "resident-ngram-cap-mb": 128,
+  "dma-h2d-us": 150,
+  "dma-d2h-us": 150,
+  "sync-ticket-kind": "ascend-acl-event",
+  "cold-index-io-mode": "direct-io",
+  "draft-plane": "hybrid-cpu-engram-device-mtp",
+  "expert-sketch-words": 8,
+  "zero-ulp-qualified?": false,
+  "max-inflight-tickets": 2,
+  "description": "Discrete HBM AI-Cube NPU profile with async stream events, L2/UB fast cache, and fail-closed 0-ULP gate (e.g., Huawei Ascend CANN)"
+}
