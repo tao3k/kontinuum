@@ -39,14 +39,19 @@
   IslandMeshProfile.
   CliMeshFlagsProfile.
   CliServeFlagsProfile.
+  CliRouterFlagsProfile.
+  ClusterRouterSurfaceProfile.
   GovernanceDefaultsProfile.
   ;; Prototype Composition Helpers
   island-effective-routes
   island-effective-sub-routes
   island-effective-order-constraints
+  island-effective-reserved-namespaces
   ;; Single-Source-of-Truth Derived Route Manifest & Counts
   proto-serving-route-manifest
   proto-island-order-constraints
+  proto-island-reserved-namespaces
+  proto-all-reserved-namespaces
   proto-island-manifest-count
   proto-total-manifest-count
   ;; Island-2 Derived Lists & O(1) Lookup
@@ -84,14 +89,21 @@
   proto-island-three-route-successor
   proto-strip-query
   proto-prefix-item-match?
-  ;; CLI & Governance Defaults Derived Accessors
+  ;; CLI, Cluster Router (REQ-IDWR-95) & Governance Defaults Derived Accessors
   proto-cli-mesh-canonical-flags
   proto-cli-mesh-all-flags
   proto-cli-serve-flag-env-alist
+  proto-cli-router-canonical-flags
+  proto-cli-router-all-flags
   proto-format-cli-mesh-usage
   proto-format-cli-serve-usage
+  proto-format-cli-router-usage
+  proto-cluster-router-routes
+  proto-cluster-router-route-lookup
+  proto-cluster-router-surface-summary
   proto-governance-ref
   ;; Verification, Extension Gate & Discovery Serialization
+  verify-reserved-namespace-isolation
   verify-manifest-disjoint-and-ordered
   validate-island-manifest-extension
   serving-manifest-protos-json)
@@ -140,8 +152,10 @@
       (list 'plane                   ProtoString                          "plane-three")
       (list 'description             ProtoString                          "")
       (list 'default-tenant-seal     (ProtoEnum +allowed-seal-modes+)     "none")
-      (list 'strict-allowlist        ProtoBool                            #t)
-      (list 'order-constraints       (ProtoList OrderConstraintContract)  '())
+      (list 'strict-allowlist          ProtoBool                            #t)
+      (list 'reserved-namespaces       (ProtoList ProtoNonEmptyString)      '())
+      (list 'extra-reserved-namespaces (ProtoList ProtoNonEmptyString)      '())
+      (list 'order-constraints         (ProtoList OrderConstraintContract)  '())
       (list 'extra-order-constraints (ProtoList OrderConstraintContract)  '())
       (list 'routes                  (ProtoList ServingRouteEntryContract) '())
       (list 'extra-routes            (ProtoList ServingRouteEntryContract) '())
@@ -187,8 +201,10 @@
   plane:                   "plane-three"
   description:             ""
   default-tenant-seal:     "none"
-  strict-allowlist:        #t
-  order-constraints:       '()
+  strict-allowlist:          #t
+  reserved-namespaces:       '()
+  extra-reserved-namespaces: '()
+  order-constraints:         '()
   extra-order-constraints: '()
   routes:                  '()
   extra-routes:            '()
@@ -241,6 +257,14 @@
 (def CliServeFlagsJson
   (json-proto CliSubcommandContract "./manifests/cli-serve-flags.json"))
 (.def (CliServeFlagsProfile. @ [CliServeFlagsJson CliSubcommandBase.]))
+
+(def CliRouterFlagsJson
+  (json-proto CliSubcommandContract "./manifests/cli-router-flags.json"))
+(.def (CliRouterFlagsProfile. @ [CliRouterFlagsJson CliSubcommandBase.]))
+
+(def ClusterRouterSurfaceJson
+  (json-proto ServingIslandContract "./manifests/cluster-router-surface.json"))
+(.def (ClusterRouterSurfaceProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
 
 (def GovernanceDefaultsJson
   (json-proto ServingGovernanceBudgetContract "./manifests/governance-defaults.json"))
@@ -308,6 +332,21 @@
 (def (island-effective-order-constraints proto)
   (append (.ref proto 'order-constraints) (.ref proto 'extra-order-constraints)))
 
+(def (island-effective-reserved-namespaces proto)
+  (append (.ref proto 'reserved-namespaces) (.ref proto 'extra-reserved-namespaces)))
+
+(def (%build-reserved-namespace-pairs islands)
+  (let lp ((xs islands) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (let* ((isl  (car xs))
+             (name (.ref isl 'island-name)))
+        (lp (cdr xs)
+            (let nlp ((ns (island-effective-reserved-namespaces isl)) (a acc))
+              (if (null? ns)
+                a
+                (nlp (cdr ns) (cons (cons name (car ns)) a)))))))))
+
 (def (%route-entry->manifest-hash (island-name : :string) entry)
   (hash ("island" island-name)
         ("prefix" (.ref entry 'path))
@@ -351,6 +390,9 @@
 
 (def +compiled-order-constraints+
   (%build-order-constraints +active-island-profiles+))
+
+(def +compiled-reserved-namespaces+
+  (%build-reserved-namespace-pairs +active-island-profiles+))
 
 (def +island-one-count+ (length (island-effective-routes IslandMicrokernelProfile.)))
 (def +island-two-count+ (length (island-effective-routes IslandEmmuProfile.)))
@@ -551,6 +593,14 @@
 
 (def (proto-serving-route-manifest) +compiled-manifest+)
 (def (proto-island-order-constraints) +compiled-order-constraints+)
+(def (proto-all-reserved-namespaces) +compiled-reserved-namespaces+)
+
+(def (proto-island-reserved-namespaces (island : :string))
+  (cond
+   ((string=? island "microkernel") (island-effective-reserved-namespaces IslandMicrokernelProfile.))
+   ((string=? island "emmu")        (island-effective-reserved-namespaces IslandEmmuProfile.))
+   ((string=? island "idwr")        (island-effective-reserved-namespaces IslandMeshProfile.))
+   (else '())))
 
 (def (proto-island-manifest-count (island : :string))
   (cond
@@ -735,6 +785,94 @@
                 (list "[gguf/kidx/pack flags]"))))
     (%wrap-flag-tokens "  kontinuum mesh " "                 " toks 3)))
 
+(def (proto-cli-router-canonical-flags)
+  (let lp ((xs (.ref CliRouterFlagsProfile. 'flags)) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (lp (cdr xs)
+          (if (string=? (.ref (car xs) 'group) "canonical")
+            (cons (.ref (car xs) 'flag) acc)
+            acc)))))
+
+(def (proto-cli-router-all-flags)
+  (map (lambda (f) (.ref f 'flag)) (.ref CliRouterFlagsProfile. 'flags)))
+
+(def (proto-format-cli-router-usage)
+  (let ((toks (let lp ((xs (.ref CliRouterFlagsProfile. 'flags)) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (lp (cdr xs)
+                      (if (string=? (.ref (car xs) 'group) "canonical")
+                        (cons (%format-flag-token (car xs)) acc)
+                        acc))))))
+    (%wrap-flag-tokens "  kontinuum router " "                   " toks 3)))
+
+;; Precompiled O(1) lookup tables for standalone REQ-IDWR-95 cluster router EPP
+;; surface (`./manifests/cluster-router-surface.json`). Enforces strict
+;; single-segment `prefix-item` matching (Audit F24 read-only baseline).
+(defvalues (+cr-exact-seal-tbl+ +cr-item-entries+ +cr-post-count+ +cr-get-count+ +cr-del-count+)
+  (let ((tbl   (make-hash-table))
+        (items '())
+        (pc    0)
+        (gc    0)
+        (dc    0))
+    (for-each
+      (lambda (e)
+        (let ((p     (.ref e 'path))
+              (m     (.ref e 'match))
+              (meths (.ref e 'methods))
+              (seal  (%seal->sym (.ref e 'tenant-seal))))
+          (for-each
+            (lambda (meth)
+              (cond
+               ((string=? meth "POST")   (set! pc (fx+ pc 1)))
+               ((string=? meth "GET")    (set! gc (fx+ gc 1)))
+               ((string=? meth "DELETE") (set! dc (fx+ dc 1)))))
+            meths)
+          (if (string=? m "prefix-item")
+            (set! items (cons (vector p meths seal) items))
+            (for-each
+              (lambda (meth) (hash-put! tbl (%mp-key meth p) seal))
+              meths))))
+      (island-effective-routes ClusterRouterSurfaceProfile.))
+    (values tbl (reverse items) pc gc dc)))
+
+(def (proto-cluster-router-routes)
+  (map (lambda (e) (%route-entry->manifest-hash "idwr" e))
+       (island-effective-routes ClusterRouterSurfaceProfile.)))
+
+(def (proto-cluster-router-route-lookup method raw-path)
+  (and (string? method)
+       (string? raw-path)
+       (let* ((clean (proto-strip-query raw-path))
+              (hit   (hash-get +cr-exact-seal-tbl+ (%mp-key method clean))))
+         (if hit
+           hit
+           (let lp ((items +cr-item-entries+))
+             (cond
+              ((null? items) #f)
+              ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
+                    (member method (vector-ref (car items) 1)))
+               (vector-ref (car items) 2))
+              (else (lp (cdr items)))))))))
+
+(def (proto-cluster-router-surface-summary)
+  (let* ((rts  (proto-cluster-router-routes))
+         (cs   (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
+                    (island-effective-order-constraints ClusterRouterSurfaceProfile.)))
+         (ord? (let lp ((xs cs))
+                 (cond
+                  ((null? xs) #t)
+                  ((%order-pair-ok? rts (car xs)) (lp (cdr xs)))
+                  (else #f)))))
+    (hash ("manifest_entries" (length rts))
+          ("post_count" +cr-post-count+)
+          ("get_count" +cr-get-count+)
+          ("delete_count" +cr-del-count+)
+          ("total_live_routes" (+ +cr-post-count+ +cr-get-count+ +cr-del-count+))
+          ("order_constraint_count" (length cs))
+          ("order_constraints_ok" ord?))))
+
 (def (proto-governance-ref slot)
   (.ref GovernanceDefaultsProfile. slot))
 
@@ -754,9 +892,60 @@
         (ai (%manifest-index-of manifest (cdr pair))))
     (and bi ai (fx< bi ai))))
 
+;; Verify cross-island reserved-namespace isolation (`ADR-0138`, `REQ-JPROTO-7`):
+;;   1. No two distinct islands may declare overlapping `reserved-namespaces`.
+;;   2. No concrete route in island A may overlap any reserved namespace owned
+;;      by a distinct island B (closes unused-subpath hijacking such as an
+;;      Island-3 extension injecting `/v1/emmu/unused`).
+(def (verify-reserved-namespace-isolation
+       (manifest (proto-serving-route-manifest))
+       (reserved-pairs +compiled-reserved-namespaces+))
+  (let ((viols '()))
+    ;; 1. Pairwise cross-island namespace disjointness
+    (let lp-i ((xs reserved-pairs))
+      (when (pair? xs)
+        (let ((is1 (caar xs))
+              (ns1 (cdar xs)))
+          (let lp-j ((ys (cdr xs)))
+            (when (pair? ys)
+              (let ((is2 (caar ys))
+                    (ns2 (cdar ys)))
+                (when (and (not (string=? is1 is2))
+                           (%prefixes-overlap? ns1 ns2))
+                  (set! viols
+                    (cons (hash ("kind" "namespace-namespace-overlap")
+                                ("a_island" is1) ("a_namespace" ns1)
+                                ("b_island" is2) ("b_namespace" ns2))
+                          viols))))
+              (lp-j (cdr ys)))))
+        (lp-i (cdr xs))))
+    ;; 2. Concrete route vs foreign island reserved namespace
+    (for-each
+      (lambda (entry)
+        (let ((ri (hash-get entry "island"))
+              (rp (hash-get entry "prefix")))
+          (for-each
+            (lambda (np)
+              (let ((ni (car np))
+                    (ns (cdr np)))
+                (when (and (not (string=? ri ni))
+                           (%prefixes-overlap? rp ns))
+                  (set! viols
+                    (cons (hash ("kind" "route-foreign-namespace-overlap")
+                                ("route_island" ri) ("route_prefix" rp)
+                                ("owner_island" ni) ("reserved_namespace" ns))
+                          viols)))))
+            reserved-pairs)))
+      manifest)
+    (hash ("isolated" (null? viols))
+          ("violation_count" (length viols))
+          ("violations" (reverse viols))
+          ("namespace_count" (length reserved-pairs)))))
+
 (def (verify-manifest-disjoint-and-ordered
        (manifest (proto-serving-route-manifest))
-       constraints: (constraints (proto-island-order-constraints)))
+       constraints: (constraints (proto-island-order-constraints))
+       reserved:    (reserved +compiled-reserved-namespaces+))
   (let ((collisions '())
         (seen       (make-hash-table))
         (dups       0))
@@ -781,7 +970,8 @@
                           collisions))))
               (lp-j (cdr ys)))))
         (lp-i (cdr xs))))
-    (let* ((async-ok? (%order-pair-ok? manifest '("/v1/microkernel/async/" . "/v1/microkernel/")))
+    (let* ((ns-rep    (verify-reserved-namespace-isolation manifest reserved))
+           (async-ok? (%order-pair-ok? manifest '("/v1/microkernel/async/" . "/v1/microkernel/")))
            (hz-ok?    (%order-pair-ok? manifest '("/healthz" . "/health")))
            (resp-ok?  (%order-pair-ok? manifest '("/v1/responses/" . "/v1/responses")))
            (prot-ok?  (%order-pair-ok? manifest '("/v1/protocols/" . "/v1/protocols")))
@@ -793,6 +983,10 @@
       (hash ("disjoint" (null? collisions))
             ("collision_count" (length collisions))
             ("collisions" (reverse collisions))
+            ("namespaces_isolated" (hash-get ns-rep "isolated"))
+            ("namespace_violation_count" (hash-get ns-rep "violation_count"))
+            ("namespace_violations" (hash-get ns-rep "violations"))
+            ("reserved_namespace_count" (hash-get ns-rep "namespace_count"))
             ("duplicate_count" dups)
             ("async_before_micro" async-ok?)
             ("healthz_before_health" hz-ok?)
@@ -837,6 +1031,13 @@
                  (new-ord     (if (.slot? layer 'order-constraints)
                                 (append (.ref layer 'order-constraints) add-ord)
                                 (append base-ord add-ord)))
+                 (base-ns     (island-effective-reserved-namespaces parent-proto))
+                 (add-ns      (if (.slot? layer 'extra-reserved-namespaces)
+                                (.ref layer 'extra-reserved-namespaces)
+                                '()))
+                 (new-ns      (if (.slot? layer 'reserved-namespaces)
+                                (append (.ref layer 'reserved-namespaces) add-ns)
+                                (append base-ns add-ns)))
                  (other-isls  (filter (lambda (isl)
                                         (not (string=? (.ref isl 'island-name) target-nm)))
                                       +active-island-profiles+))
@@ -848,8 +1049,13 @@
                                 (%build-order-constraints other-isls)
                                 (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
                                      new-ord)))
-                 (ver         (verify-manifest-disjoint-and-ordered ext-man constraints: ext-cs))
+                 (ext-ns      (append
+                                (%build-reserved-namespace-pairs other-isls)
+                                (map (lambda (ns) (cons target-nm ns)) new-ns)))
+                 (ver         (verify-manifest-disjoint-and-ordered
+                                ext-man constraints: ext-cs reserved: ext-ns))
                  (ok?         (and (hash-get ver "disjoint")
+                                   (hash-get ver "namespaces_isolated")
                                    (= (hash-get ver "duplicate_count") 0)
                                    (hash-get ver "all_order_constraints_ok"))))
             (if ok?
@@ -858,10 +1064,12 @@
                                         ("extends" (.ref composed 'extends))
                                         ("island_name" target-nm)
                                         ("island_route_count" (length new-routes))
+                                        ("island_reserved_namespace_count" (length new-ns))
                                         ("verification" ver)))
               (values #f #f (hash ("ok" #f)
                                   ("error" (cond
                                             ((not (hash-get ver "disjoint")) "cross-island-prefix-collision")
+                                            ((not (hash-get ver "namespaces_isolated")) "reserved-namespace-violation")
                                             ((> (hash-get ver "duplicate_count") 0) "duplicate-route-prefix")
                                             (else "order-constraint-violated")))
                                   ("verification" ver))))))))))
@@ -893,13 +1101,22 @@
                ("total_get" +i3-total-get-count+)
                ("total_delete" +i3-total-del-count+)
                ("total_live_routes" +i3-total-live-count+)))
+        ("reserved_namespaces"
+         (hash ("microkernel" (proto-island-reserved-namespaces "microkernel"))
+               ("emmu"        (proto-island-reserved-namespaces "emmu"))
+               ("idwr"        (proto-island-reserved-namespaces "idwr"))
+               ("total"       (length +compiled-reserved-namespaces+))))
         ("islands"
          (list (proto->json-hash ServingIslandContract IslandMicrokernelProfile.)
                (proto->json-hash ServingIslandContract IslandEmmuProfile.)
                (proto->json-hash ServingIslandContract IslandMeshProfile.)))
+        ("cluster_router"
+         (hash ("summary" (proto-cluster-router-surface-summary))
+               ("surface" (proto->json-hash ServingIslandContract ClusterRouterSurfaceProfile.))))
         ("cli"
-         (hash ("serve" (proto->json-hash CliSubcommandContract CliServeFlagsProfile.))
-               ("mesh"  (proto->json-hash CliSubcommandContract CliMeshFlagsProfile.))))
+         (hash ("serve"  (proto->json-hash CliSubcommandContract CliServeFlagsProfile.))
+               ("mesh"   (proto->json-hash CliSubcommandContract CliMeshFlagsProfile.))
+               ("router" (proto->json-hash CliSubcommandContract CliRouterFlagsProfile.))))
         ("governance"
          (proto->json-hash ServingGovernanceBudgetContract GovernanceDefaultsProfile.))
         ("verification" (verify-manifest-disjoint-and-ordered))))

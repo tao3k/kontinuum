@@ -2,6 +2,12 @@
   "island-id": "island-mesh-standard",
   "extends": "island-mesh-core",
   "description": "Island 3 Extended: inherits island-mesh-core and adds REQ-IDWR-93..94 OpenAI Responses, vLLM/SGLang control plane, K8s GIE/EPP protocol registry & zero-8D admin routes",
+  "extra-reserved-namespaces": [
+    "/v1/responses",
+    "/v1/protocols",
+    "/v1/routing/",
+    "/v1/cluster/"
+  ],
   "extra-order-constraints": [
     { "before": "/v1/responses/", "after": "/v1/responses" },
     { "before": "/v1/protocols/", "after": "/v1/protocols" }

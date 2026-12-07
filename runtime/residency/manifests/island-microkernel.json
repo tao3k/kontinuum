@@ -5,6 +5,14 @@
   "description": "Island 1: Epistemic Microkernel & Async Wave serving prefixes (ADR-0120..0126)",
   "default-tenant-seal": "required-u32",
   "strict-allowlist": true,
+  "reserved-namespaces": [
+    "/v1/serving/",
+    "/v1/microkernel/",
+    "/v1/cartridges/",
+    "/v1/wavefront/",
+    "/v1/traps/",
+    "/v1/lookahead/"
+  ],
   "order-constraints": [
     { "before": "/v1/microkernel/async/", "after": "/v1/microkernel/" }
   ],

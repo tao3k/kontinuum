@@ -5,6 +5,11 @@
   "description": "Island 3 Core: Dual-Model 42.66 GiB Mesh, OpenAI Chat & Probes (REQ-IDWR-72..92)",
   "default-tenant-seal": "none",
   "strict-allowlist": true,
+  "reserved-namespaces": [
+    "/v1/8d/",
+    "/v1/mesh/",
+    "/admin/"
+  ],
   "order-constraints": [
     { "before": "/healthz", "after": "/health" }
   ],

@@ -5,6 +5,9 @@
   "description": "Island 2 Core: Whole-Layer Adaptive EMMU Serving (ADR-0114..0119, ADR-0132..0133)",
   "default-tenant-seal": "required-u32",
   "strict-allowlist": true,
+  "reserved-namespaces": [
+    "/v1/emmu/"
+  ],
   "routes": [
     { "path": "/v1/emmu/unified-wave",                            "match": "exact+stream", "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0114" },
     { "path": "/v1/emmu/host/uma-headroom",                       "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0116" },

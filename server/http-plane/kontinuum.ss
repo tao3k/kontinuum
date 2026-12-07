@@ -11,6 +11,7 @@
 ;;;   kontinuum serve [flags]         True-SMP OpenAI HTTP/1.1 + SSE inference server
 ;;;   kontinuum gateway [http-port]   0-MB-GPU Delimited-Continuation SSE gateway
 ;;;   kontinuum mesh [flags]          Co-resident IDWR Mesh EMMU serving daemon
+;;;   kontinuum router [flags]        Multi-node EMMU cluster router / K8s GIE EPP coordinator
 ;;;   kontinuum desktop [worker-port] Interactive Cognitive DAG control-plane CLI
 ;;;   kontinuum help | -h | --help    Print this help message
 ;;;   kontinuum version | --version   Print version banner
@@ -18,7 +19,8 @@
 (import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
-        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main)))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main)))
 
 (export parse-kontinuum-cli-command
         apply-serve-cli-flags!
@@ -32,6 +34,7 @@
     (proto-format-cli-serve-usage) "\n"
     "  kontinuum gateway [http-port]\n"
     (proto-format-cli-mesh-usage) "\n"
+    (proto-format-cli-router-usage) "\n"
     "  kontinuum desktop [worker-port]\n"
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
@@ -79,6 +82,9 @@
    ((or (string=? (car args) "mesh")
         (string=? (car args) "mesh-serve"))
     (values 'mesh (cdr args)))
+   ((or (string=? (car args) "router")
+        (string=? (car args) "cluster-router"))
+    (values 'router (cdr args)))
    ((or (string=? (car args) "desktop")
         (string=? (car args) "cli")
         (string=? (car args) "repl"))
@@ -116,6 +122,8 @@
          (apply desktop-main (cons "serve" rest)))
         ((mesh)
          (apply mesh-main rest))
+        ((router)
+         (apply router-main rest))
         ((desktop)
          (apply desktop-main rest))
         (else
