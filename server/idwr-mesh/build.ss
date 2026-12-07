@@ -33,5 +33,6 @@
         "cross-model-emmu-transfer"
         "spectral-cluster-router"
         "paged-multiturn-bank"
+        "multitenant-paged-stress"
         "mesh-gateway"
         "idwr-mesh-serve")))

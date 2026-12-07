@@ -29,6 +29,7 @@
 (export MeshPagedMultiturnBank.
         open-paged-multiturn-bank!
         close-paged-multiturn-bank!
+        paged-multiturn-check-tenant!
         paged-multiturn-step!
         paged-multiturn-telemetry-alist
         paged-multiturn-try-http-route!
@@ -223,22 +224,27 @@
 
 (def (open-paged-multiturn-bank!)
   (.o (:: @ MeshPagedMultiturnBank.)
-      sessions: (make-table)
-      stats:    (vector
-                 0 ;; 0: chat-turns-completed
-                 2 ;; 1: k-max-cap
-                 0 ;; 2: total-clusters-created
-                 0 ;; 3: peak-active-ram-clusters
-                 0 ;; 4: total-unique-subwords
-                 0 ;; 5: cold-clusters-parked
-                 0 ;; 6: revisit-recall-triggered
-                 0 ;; 7: revisit-recall-syscalls (ALWAYS 0!)
-                 0 ;; 8: revisit-ghost-hamming
-                 0 ;; 9: revisit-ood-after
-                 0 ;; 10: revisit-early-exit
-                 0 ;; 11: disk-gguf-reads (ALWAYS 0!)
-                 0 ;; 12: total-nan-inf (ALWAYS 0!)
-                 )))
+      sessions:       (make-table)
+      session-owners: (make-table)
+      tenants:        (make-table)
+      stats:          (vector
+                       0 ;; 0: chat-turns-completed
+                       2 ;; 1: k-max-cap
+                       0 ;; 2: total-clusters-created (cumulative across sessions)
+                       0 ;; 3: peak-active-ram-clusters (per-session max <= k_max)
+                       0 ;; 4: total-unique-subwords
+                       0 ;; 5: cold-clusters-parked (cumulative evictions)
+                       0 ;; 6: revisit-recall-triggered (0/1 for REQ-IDWR-81)
+                       0 ;; 7: revisit-recall-syscalls (ALWAYS 0!)
+                       0 ;; 8: revisit-ghost-hamming
+                       0 ;; 9: revisit-ood-after
+                       0 ;; 10: revisit-early-exit
+                       0 ;; 11: disk-gguf-reads (ALWAYS 0!)
+                       0 ;; 12: total-nan-inf (ALWAYS 0!)
+                       0 ;; 13: revisit-recalls-total (additive across all tenants!)
+                       0 ;; 14: weaver-tenant-rejects (403 Forbidden!)
+                       0 ;; 15: distinct-tenants-count
+                       )))
 
 (def (close-paged-multiturn-bank! pb)
   (table-for-each
@@ -247,7 +253,19 @@
       (set-box! (.@ sbk cold-box) '()))
     (.@ pb sessions)))
 
-(def (%get-or-create-session-bank! pb p-session-id p-model-id k-max-cap)
+;; Strict Weaver Tenant Ownership Check (`REQ-IDWR-82`):
+;; enforces session-level tenant domain binding BEFORE any tensor/PackStore access!
+(def (paged-multiturn-check-tenant! pb ec session-id tenant-dom _model-id)
+  (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
+         (owner (table-ref (.@ pb session-owners) session-id #f)))
+    (if (and owner (not (= owner dom)))
+      (let ((st (.@ pb stats)))
+        (emmu-cache-record-tenant-reject! ec)
+        (vector-set! st 14 (+ (vector-ref st 14) 1))
+        #f)
+      #t)))
+
+(def (%get-or-create-session-bank! pb p-session-id p-dom p-model-id k-max-cap)
   (let* ((p-key (string-append p-session-id "|" p-model-id))
          (cur   (table-ref (.@ pb sessions) p-key #f)))
     (if cur
@@ -255,6 +273,7 @@
       (let* ((p-cap (max 2 (min 4 k-max-cap)))
              (sbk   (.o key:                 p-key
                         session-id:          p-session-id
+                        owner-domain:        p-dom
                         model-id:            p-model-id
                         k-max:               p-cap
                         clock-box:           (box 0)
@@ -267,6 +286,10 @@
                         recall-syscalls-box: (box 0)
                         peak-hot-box:        (box 0))))
         (table-set! (.@ pb sessions) p-key sbk)
+        (unless (table-ref (.@ pb session-owners) p-session-id #f)
+          (table-set! (.@ pb session-owners) p-session-id p-dom))
+        (table-set! (.@ pb tenants) p-dom #t)
+        (vector-set! (.@ pb stats) 15 (table-length (.@ pb tenants)))
         sbk))))
 
 (def (%find-best-cold cold-list in-gh)
@@ -300,9 +323,11 @@
 ;; Execute ONE live `POST /v1/chat/completions` turn against the bounded-`K_max`
 ;; Paged Spectral Bank backed by Pure Native EMMU Cache + Tier-3 PackStore!
 (def (paged-multiturn-step! pb ec session-id tenant-dom model-id wemb wts wave k-max-router hdim prompt-text k-max-cap)
-  (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
-         (sbk   (%get-or-create-session-bank! pb session-id model-id k-max-cap))
-         (cap   (.@ sbk k-max))
+  (let ((dom (if (> tenant-dom 0) tenant-dom 1001)))
+    (if (not (paged-multiturn-check-tenant! pb ec session-id dom model-id))
+      `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch"))
+      (let* ((sbk   (%get-or-create-session-bank! pb session-id dom model-id k-max-cap))
+             (cap   (.@ sbk k-max))
          (turn  (+ (unbox (.@ sbk clock-box)) 1))
          (_     (set-box! (.@ sbk clock-box) turn))
          (in-gh (%compute-wave-ghost16 wemb wave hdim))
@@ -374,16 +399,15 @@
             (set-box! (.@ sbk peak-hot-box) nhot))
           (vector-set! st 0 (+ (vector-ref st 0) 1))
           (vector-set! st 1 cap)
-          (when (> ntot (vector-ref st 2)) (vector-set! st 2 ntot))
           (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
-          (let ((evc (unbox (.@ sbk evictions-box))))
-            (when (> evc (vector-ref st 5)) (vector-set! st 5 evc)))
+          (when (= evicted? 1) (vector-set! st 5 (+ (vector-ref st 5) 1)))
           (vector-set! st 6 1)
-          (vector-set! st 7 rsys)
+          (vector-set! st 7 (+ (vector-ref st 7) rsys))
           (vector-set! st 8 bham)
-          (vector-set! st 9 ood1)
+          (vector-set! st 9 (+ (vector-ref st 9) ood1))
           (vector-set! st 10 (if (= ood1 0) 1 0))
           (vector-set! st 12 (+ (vector-ref st 12) nan1))
+          (vector-set! st 13 (+ (vector-ref st 13) 1))
           `((ood-flagged           . ,ood1)
             (dirty-mask            . ,dmask1)
             (endo-conf             . ,(if (= ood1 0) 930 400))
@@ -426,6 +450,7 @@
               (when (< off n-new)
                 (when (>= (length (unbox (.@ sbk hot-box))) cap)
                   (%evict-coldest-cluster! ec sbk dom)
+                  (vector-set! st 5 (+ (vector-ref st 5) 1))
                   (set! evicted? 1))
                 (let-values (((mat take) (%pack-cluster-mat urows n-new off hdim)))
                   (let* ((p-cid  (unbox (.@ sbk next-cid-box)))
@@ -445,6 +470,7 @@
                                      phase-box:      (box 'liquid)
                                      h-spine-box:    (box (%alist-ref pr 'h-spine-hex)))))
                     (set-box! (.@ sbk hot-box) (cons ncl (unbox (.@ sbk hot-box))))
+                    (vector-set! st 2 (+ (vector-ref st 2) 1))
                     (set! pub-res pr)
                     (set! active-cl ncl)))
                 (lp-chunk (+ off PM-CLUSTER-RANK)))))
@@ -464,11 +490,8 @@
               (set-box! (.@ sbk peak-hot-box) nhot))
             (vector-set! st 0 (+ (vector-ref st 0) 1))
             (vector-set! st 1 cap)
-            (when (> ntot (vector-ref st 2)) (vector-set! st 2 ntot))
             (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
             (when (> uniq (vector-ref st 4)) (vector-set! st 4 uniq))
-            (let ((evc (unbox (.@ sbk evictions-box))))
-              (when (> evc (vector-ref st 5)) (vector-set! st 5 evc)))
             (vector-set! st 12 (+ (vector-ref st 12) nan1))
             `((ood-flagged           . ,rep-ood)
               (dirty-mask            . ,rep-dmask)
@@ -488,7 +511,7 @@
               (paged-recalled        . 0)
               (paged-evicted         . ,evicted?)
               (paged-recall-syscalls . 0)
-              (paged-ghost-hamming   . 128)))))))))
+              (paged-ghost-hamming   . 128)))))))))))
 
 (def (paged-multiturn-telemetry-alist pb)
   (let ((st (.@ pb stats)))
@@ -504,7 +527,10 @@
       (pm-revisit-ood-after     . ,(vector-ref st 9))
       (pm-revisit-early-exit    . ,(vector-ref st 10))
       (pm-disk-gguf-reads       . ,(vector-ref st 11))
-      (pm-nan-inf               . ,(vector-ref st 12)))))
+      (pm-nan-inf               . ,(vector-ref st 12))
+      (pm-revisit-recalls-total . ,(vector-ref st 13))
+      (pm-tenant-rejects        . ,(vector-ref st 14))
+      (pm-distinct-tenants      . ,(vector-ref st 15)))))
 
 ;; HTTP inspection route (`GET /v1/mesh/emmu/paged-bank`) using 100% `:std/encoding/json`.
 (def (paged-multiturn-try-http-route! gw rl)
@@ -523,10 +549,13 @@
                   ("total_unique_subwords"    . ,(%alist-ref t 'pm-total-unique-subwords))
                   ("cold_clusters_parked"     . ,(%alist-ref t 'pm-cold-clusters-parked))
                   ("revisit_recall_triggered" . ,(%alist-ref t 'pm-revisit-recalled))
+                  ("revisit_recalls_total"    . ,(%alist-ref t 'pm-revisit-recalls-total))
                   ("revisit_recall_syscalls"  . ,(%alist-ref t 'pm-revisit-syscalls))
                   ("revisit_ghost_hamming"    . ,(%alist-ref t 'pm-revisit-hamming))
                   ("revisit_ood_after"        . ,(%alist-ref t 'pm-revisit-ood-after))
                   ("revisit_early_exit"       . ,(%alist-ref t 'pm-revisit-early-exit))
+                  ("weaver_tenant_rejects"    . ,(%alist-ref t 'pm-tenant-rejects))
+                  ("distinct_tenants"         . ,(%alist-ref t 'pm-distinct-tenants))
                   ("disk_gguf_reads"          . ,(%alist-ref t 'pm-disk-gguf-reads))
                   ("nan_inf_count"            . ,(%alist-ref t 'pm-nan-inf)))))))
     #f))

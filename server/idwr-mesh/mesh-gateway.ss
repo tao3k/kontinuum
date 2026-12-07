@@ -233,8 +233,12 @@
              (lambda (e) (mutex-unlock! mtx) (raise e))
              (lambda ()
                (let* ((t0     (time->seconds (current-time)))
-                      (slot   (%select-slot gw model-str))
-                      (wave   (.@ slot wave))
+                      (slot   (%select-slot gw model-str)))
+                 (if (and p-paged?
+                          (not (paged-multiturn-check-tenant! (.@ gw paged-bank) (.@ gw emmu-cache)
+                                                              session-id tenant-dom (.@ slot id))))
+                   `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch"))
+                   (let* ((wave   (.@ slot wave))
                       (k-max  (.@ slot k-max))
                       (H      (.@ slot hidden-dim))
                       (layers (.@ slot layers))
@@ -373,7 +377,7 @@
                    (paged-uniq   . ,(if p-paged? (%alist-ref pb-res 'paged-unique-subwords) 0))
                    (paged-recall . ,(if p-paged? (%alist-ref pb-res 'paged-recalled) 0))
                    (paged-rsys   . ,(if p-paged? (%alist-ref pb-res 'paged-recall-syscalls) 0))
-                   (paged-ham    . ,(if p-paged? (%alist-ref pb-res 'paged-ghost-hamming) 0))))))))
+                   (paged-ham    . ,(if p-paged? (%alist-ref pb-res 'paged-ghost-hamming) 0))))))))))
       (mutex-unlock! mtx)
       res)))
 
@@ -572,52 +576,65 @@
                      (paged?  (http-json-extract-bool obj "paged_bank" #f))
                      (k-cap   (http-json-extract-int obj "k_max" 2)))
                 (if stream?
-                  (begin
-                    (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
-                    (force-output conn)
-                    (let ((res (%run-8d-request! gw model prompt max-tok sess dom
-                                 (lambda (piece idx)
-                                   (display "data: " conn)
-                                   (display (http-json-encode
-                                              (list->hash-table
-                                                `(("id"      . ,(string-append "chatcmpl-" (number->string idx)))
-                                                  ("object"  . "chat.completion.chunk")
-                                                  ("model"   . ,model)
-                                                  ("choices" . ,(list (list->hash-table
-                                                                        `(("index" . 0)
-                                                                          ("delta" . ,(list->hash-table `(("content" . ,piece)))))))))))
-                                            conn)
-                                   (display "\n\n" conn)
-                                   (force-output conn))
-                                 paged-bank?: paged? k-max-cap: k-cap)))
-                      (display "data: " conn)
-                      (display (http-json-encode
-                                 (list->hash-table
-                                   `(("id"           . "chatcmpl-meta")
-                                     ("object"       . "chat.completion.chunk")
-                                     ("model"        . ,(%alist-ref res 'model))
-                                     ("choices"      . ,(list (list->hash-table
-                                                                `(("index"         . 0)
-                                                                  ("delta"         . ,(make-hash-table))
-                                                                  ("finish_reason" . "stop")))))
-                                     ("x_idwr_8d_meta" . ,(%meta-hash res)))))
-                               conn)
-                      (display "\n\ndata: [DONE]\n\n" conn)
-                      (force-output conn)))
+                  (let* ((hdr-sent (box #f))
+                         (ensure-sse-hdr!
+                           (lambda ()
+                             (unless (unbox hdr-sent)
+                               (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
+                               (force-output conn)
+                               (set-box! hdr-sent #t))))
+                         (res (%run-8d-request! gw model prompt max-tok sess dom
+                                (lambda (piece idx)
+                                  (ensure-sse-hdr!)
+                                  (display "data: " conn)
+                                  (display (http-json-encode
+                                             (list->hash-table
+                                               `(("id"      . ,(string-append "chatcmpl-" (number->string idx)))
+                                                 ("object"  . "chat.completion.chunk")
+                                                 ("model"   . ,model)
+                                                 ("choices" . ,(list (list->hash-table
+                                                                       `(("index" . 0)
+                                                                         ("delta" . ,(list->hash-table `(("content" . ,piece)))))))))))
+                                           conn)
+                                  (display "\n\n" conn)
+                                  (force-output conn))
+                                paged-bank?: paged? k-max-cap: k-cap)))
+                    (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
+                      (let ((code (%alist-ref res 'status)))
+                        (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))
+                      (begin
+                        (ensure-sse-hdr!)
+                        (display "data: " conn)
+                        (display (http-json-encode
+                                   (list->hash-table
+                                     `(("id"           . "chatcmpl-meta")
+                                       ("object"       . "chat.completion.chunk")
+                                       ("model"        . ,(%alist-ref res 'model))
+                                       ("choices"      . ,(list (list->hash-table
+                                                                  `(("index"         . 0)
+                                                                    ("delta"         . ,(make-hash-table))
+                                                                    ("finish_reason" . "stop")))))
+                                       ("x_idwr_8d_meta" . ,(%meta-hash res)))))
+                                 conn)
+                        (display "\n\ndata: [DONE]\n\n" conn)
+                        (force-output conn))))
                   (let ((res (%run-8d-request! gw model prompt max-tok sess dom #f
                                                paged-bank?: paged? k-max-cap: k-cap)))
-                    (http-write-json-response conn "200 OK"
-                      (list->hash-table
-                        `(("id"           . "chatcmpl-sync")
-                          ("object"       . "chat.completion")
-                          ("model"        . ,(%alist-ref res 'model))
-                          ("choices"      . ,(list (list->hash-table
-                                                     `(("index"         . 0)
-                                                       ("message"       . ,(list->hash-table
-                                                                             `(("role"    . "assistant")
-                                                                               ("content" . ,(%alist-ref res 'text)))))
-                                                       ("finish_reason" . "stop")))))
-                          ("x_idwr_8d_meta" . ,(%meta-hash res)))))))))
+                    (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
+                      (let ((code (%alist-ref res 'status)))
+                        (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))
+                      (http-write-json-response conn "200 OK"
+                        (list->hash-table
+                          `(("id"           . "chatcmpl-sync")
+                            ("object"       . "chat.completion")
+                            ("model"        . ,(%alist-ref res 'model))
+                            ("choices"      . ,(list (list->hash-table
+                                                       `(("index"         . 0)
+                                                         ("message"       . ,(list->hash-table
+                                                                               `(("role"    . "assistant")
+                                                                                 ("content" . ,(%alist-ref res 'text)))))
+                                                         ("finish_reason" . "stop")))))
+                            ("x_idwr_8d_meta" . ,(%meta-hash res))))))))))
              (else
               (let* ((sid (http-json-extract-str obj "session_id" "default-8d-session"))
                      (dom (http-json-extract-int obj "tenant_domain" 1001))

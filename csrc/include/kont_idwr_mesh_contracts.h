@@ -270,6 +270,58 @@ static inline int32_t kont_idwr_paged_multiturn_chat_bank_admitted(
     return 1;
 }
 
+/* REQ-IDWR-82: Multi-Tenant Concurrent POST /v1/chat/completions x Bounded-Cluster
+ * Paged Spectral Bank (K_max = 2) x Strict Weaver Tenant Isolation & Dual-Model
+ * 42.66 GiB Concurrency (233-Mutant Milestone). */
+static inline int32_t kont_idwr_multitenant_concurrent_paged_bank_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t distinct_tenants,
+    uint32_t concurrent_workers,
+    uint32_t concurrent_chat_200,
+    uint32_t deadlock_count,
+    uint32_t cross_tenant_probes,
+    uint32_t cross_tenant_403_rejects,
+    uint32_t cross_tenant_leaks,
+    uint32_t k_max_cap,
+    uint32_t peak_active_ram_per_session,
+    uint32_t total_clusters_created,
+    uint32_t cold_clusters_parked,
+    uint32_t revisit_recalls_completed,
+    uint32_t revisit_recall_syscalls,
+    uint32_t revisit_ood_after,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_MT82_SKIP_TENANT_ISOLATION_AND_CONCURRENCY
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (distinct_tenants < 2u || concurrent_workers < 4u || concurrent_chat_200 < 10u) return 0;
+    if (deadlock_count != 0u) return 0;
+    if (cross_tenant_probes < 2u || cross_tenant_403_rejects < 2u || cross_tenant_leaks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MT82_SKIP_BOUNDED_RECALL_AND_ZERO_OOD
+    if (k_max_cap < 2u || k_max_cap > 4u) return 0;
+    if (peak_active_ram_per_session == 0u || peak_active_ram_per_session > k_max_cap) return 0;
+    if (total_clusters_created < 6u || cold_clusters_parked < 2u) return 0;
+    if (revisit_recalls_completed < 2u || revisit_recall_syscalls != 0u || revisit_ood_after != 0u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_MT82_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -135,5 +135,31 @@ int main(void) {
         assert(kont_idwr_paged_multiturn_chat_bank_admitted(1u, 1u, 2u, 4u, 2u, 64u, 2u, 2u, 0u, 3u, 64u, 8u, 0u, 2u, 0u, 2u, 0u, 0u, 420u, 28u, 32768u, 0u) == 0);
         assert(kont_idwr_paged_multiturn_chat_bank_admitted(1u, 1u, 2u, 4u, 2u, 64u, 2u, 6u, 1u, 0u, 0u, 0u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 82. REQ-IDWR-82: Multi-Tenant Concurrent POST /v1/chat/completions x Bounded-Cluster Paged Spectral Bank x Weaver Tenant Isolation (`233/233` Mutants!) */
+    {
+        uint32_t t_nc = nondet_u32(), t_pd = nondet_u32(), t_dt = nondet_u32(), t_cw = nondet_u32();
+        uint32_t t_c2 = nondet_u32(), t_dl = nondet_u32(), t_cp = nondet_u32(), t_r4 = nondet_u32();
+        uint32_t t_lk = nondet_u32(), t_km = nondet_u32(), t_pa = nondet_u32(), t_tc = nondet_u32();
+        uint32_t t_pk = nondet_u32(), t_rr = nondet_u32(), t_rs = nondet_u32(), t_ro = nondet_u32();
+        uint32_t t_dk = nondet_u32(), t_nj = nondet_u32(), t_md = nondet_u32(), t_rl = nondet_u32();
+        uint32_t t_ar = nondet_u32(), t_pp = nondet_u32(), t_pm = nondet_u32(), t_hr = nondet_u32();
+        uint32_t t_nf = nondet_u32();
+        if (kont_idwr_multitenant_concurrent_paged_bank_admitted(
+                t_nc, t_pd, t_dt, t_cw, t_c2, t_dl, t_cp, t_r4, t_lk,
+                t_km, t_pa, t_tc, t_pk, t_rr, t_rs, t_ro, t_dk, t_nj,
+                t_md, t_rl, t_ar, t_pp, t_pm, t_hr, t_nf)) {
+            assert(t_nc == 1u && t_pd == 1u && t_dt >= 2u && t_cw >= 4u && t_c2 >= 10u &&
+                   t_dl == 0u && t_cp >= 2u && t_r4 >= 2u && t_lk == 0u);
+            assert(t_km >= 2u && t_km <= 4u && t_pa >= 1u && t_pa <= t_km &&
+                   t_tc >= 6u && t_pk >= 2u && t_rr >= 2u && t_rs == 0u &&
+                   t_ro == 0u && t_dk == 0u && t_nj == 1u);
+            assert(t_md >= 2u && t_rl == 0u && t_ar == 0u && t_pp >= 1u && t_pp <= 512u &&
+                   t_pm >= 1u && t_pm <= 512u && t_hr >= 4096u && t_nf == 0u);
+        }
+        assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(1u, 1u, 2u, 4u, 12u, 0u, 2u, 2u, 0u, 2u, 2u, 8u, 4u, 2u, 0u, 0u, 0u, 1u, 2u, 0u, 0u, 420u, 360u, 32768u, 0u) == 1);
+        assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(0u, 0u, 1u, 1u, 4u, 2u, 0u, 0u, 1u, 2u, 2u, 8u, 4u, 2u, 0u, 0u, 0u, 1u, 2u, 0u, 0u, 420u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(1u, 1u, 2u, 4u, 12u, 0u, 2u, 2u, 0u, 1u, 5u, 3u, 0u, 0u, 3u, 4u, 2u, 0u, 2u, 0u, 0u, 420u, 360u, 32768u, 0u) == 0);
+        assert(kont_idwr_multitenant_concurrent_paged_bank_admitted(1u, 1u, 2u, 4u, 12u, 0u, 2u, 2u, 0u, 2u, 2u, 8u, 4u, 2u, 0u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }
