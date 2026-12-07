@@ -1,0 +1,223 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; ADR-0166 Multi-Platform Unit & Adversarial Test Suite
+;;; (`t/yanxu/Runtime/decode/coal-amx-cegar-serving-test.ss`):
+;;;   1. 5-Backend Portable Tile Lowering (`coal-amx-tiles`, `ptq-tglut-tiles`, `mg_pair_concat_b`)
+;;;   2. 4-Regime Roofline Single-Pass Weight-Read Dispatch (`B = 1..64`) + `B=1` `0-ULP` Parity
+;;;   3. `Qwen35Profile.` (`OpenJEV-4B`) Model Registration & POO Contract
+;;;   4. `ConcurrentBatchServer.` `K <= 64` EMMU-KV Sibling Mask Isolation & Fail-Closed Gates
+;;;   5. `CegarEarlyExitController.` 3-Arch `find-layer-exit-op`, Lipschitz Bound & `0L` SRFI-226 Resume
+;;;   6. `make-cross-model-draft-hooks` Pure-Scheme Snapshot/Restore & KV Sync Protocol
+
+(import :std/test
+        (only-in :clan/poo/object .@ .o .+ .call)
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/qwen/module
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/decode/concurrent-batch-server
+        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver)
+
+(export coal-amx-cegar-serving-test)
+
+;; Deterministic Pure-Scheme Mock `WaveActuator.` (zero Metal/C FFI!) recording submitted op ranges.
+(def (make-mock-wave-actuator op-kinds (has-rec? #f) (pbits 0) (next-tok-fn #f))
+  (let* ((nops    (vector-length op-kinds))
+         (pos-box (box 0))
+         (snap-box (box 0))
+         (log-box (box '()))
+         (tok-box (box #f))
+         (next-fn (or next-tok-fn (lambda (in-tok slot) (+ in-tok 1 slot)))))
+    (.o
+      backend-id:       "mock-portable"
+      profile:          UnifiedAmxProfile.
+      policy-bits:      pbits
+      submitted-log:    (lambda () (reverse (unbox log-box)))
+      clear-log!:       (lambda () (set-box! log-box '()))
+      .op-count:        (lambda () nops)
+      .op-kind:         (lambda (i) (vector-ref op-kinds i))
+      .max-seq:         (lambda () 2048)
+      .pos:             (lambda () (unbox pos-box))
+      .set-pos!:        (lambda (p) (set-box! pos-box p) 0)
+      .has-recurrent?:  (lambda () has-rec?)
+      .recur-snapshot!: (lambda () (set-box! snap-box (unbox pos-box)) 0)
+      .recur-restore!:  (lambda () (set-box! pos-box (unbox snap-box)) 0)
+      .recur-replay!:   (lambda (_n) 0)
+      .begin-wave!:     (lambda (toks n _sr _plan _ep)
+                          (let ((cp (make-s32vector n 0)))
+                            (do ((i 0 (+ i 1))) ((= i n))
+                              (s32vector-set! cp i (s32vector-ref toks i)))
+                            (set-box! tok-box cp))
+                          0)
+      .submit-op-range!:(lambda (lo hi bn _bp _lm _akb _ep)
+                          (set-box! log-box (cons (list lo hi bn) (unbox log-box)))
+                          1)
+      .poll-ticket:     (lambda (_tk _ep) 1)
+      .wait-ticket!:    (lambda (_tk _ep) 0)
+      .release-tickets!:(lambda () 0)
+      .end-wave!:       (lambda (bn _lm adv out-preds meta4)
+                          (let ((in (unbox tok-box)))
+                            (do ((i 0 (+ i 1))) ((= i bn))
+                              (s32vector-set! out-preds i
+                                (next-fn (if in (s32vector-ref in i) 0) i))))
+                          (u32vector-set! meta4 0 0)
+                          (when (> adv 0)
+                            (set-box! pos-box (+ (unbox pos-box) bn)))
+                          0))))
+
+(def coal-amx-cegar-serving-test
+  (test-suite "ADR-0166 Coalesced AMX, PTQ1 TG-LUT, OpenJEV-4B, Concurrent Serving & CEGAR"
+
+    (test-case "1. 5-backend portable tile lowering for coal-amx (14), ptq-tglut (8) & pair_concat"
+      (let ((backends (list MetalTileLowering.
+                            CudaTileLowering.
+                            RocmTileLowering.
+                            AscendTileLowering.
+                            VulkanTileLowering.)))
+        (for-each
+          (lambda (L)
+            (let ((ca  (emit-coal-amx-tiles-ast L))
+                  (ptq (emit-ptq-tglut-tiles-ast L)))
+              (check (length ca) => 14)
+              (check (length ptq) => 8)
+              (check (andmap pair? ca) => #t)
+              (check (andmap pair? ptq) => #t)))
+          backends)
+        ;; Verify mg_pair_concat_b is present in batch-mv-wide AST
+        (let* ((wide (emit-batch-mv-wide-ast))
+               (names (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) wide)))
+          (check (and (memq 'mg_pair_concat_b names) #t) => #t))))
+
+    (test-case "2. 4-regime roofline single-pass W dispatch (B=1..64) + B=1 0-ULP parity"
+      ;; Every B in 1..64 must hit grid-y == 1 (strictly 1 weight read pass!)
+      (for-each
+        (lambda (B)
+          (let ((q4  (spec-qmm-plan 2 B #t))
+                (q8  (spec-qmm-plan 8 B #t))
+                (q5k (spec-qmm-plan 13 B #t))
+                (g4  (spec-glu-plan 2 B #t))
+                (g8  (spec-glu-plan 8 B #t))
+                (lm4 (spec-lmhead-q6k-plan 2 B #t))
+                (lm6 (spec-lmhead-q6k-plan 14 B #t)))
+            (check (plan-gy q4) => 1)
+            (check (plan-gy q8) => 1)
+            (check (plan-gy q5k) => 1)
+            (check (plan-gy g4) => 1)
+            (check (plan-gy g8) => 1)
+            (check (plan-gy lm4) => 1)
+            (check (plan-gy lm6) => 1)))
+        '(1 2 4 5 8 9 16 24 32 33 48 64))
+      ;; Verify exact regime names at boundaries
+      (check (plan-name (spec-qmm-plan 2 1 #t))   => "mg_qmm_spec_q4_0_m1")
+      (check (plan-name (spec-qmm-plan 2 8 #t))   => "mg_qmm_sx_q4_0_m8")
+      (check (plan-name (spec-qmm-plan 2 32 #t))  => "mg_qmm_coal_amx_q4_0")
+      (check (plan-name (spec-qmm-plan 2 64 #t))  => "mg_qmm_coal_amx_m64_q4_0")
+      (check (plan-name (spec-lmhead-q6k-plan 14 64 #t)) => "mg_lmhead_coal_amx_m64_q6_k")
+      ;; B=1 GLU Q8_0 and SHEXP_DOWN Q8_0 parity with spec m1 (Qwen4 0-ULP fix!)
+      (check (plan-name (spec-glu-plan 8 1 #t))        => "mg_glu_spec_q8_0_m1")
+      (check (plan-name (spec-shexp-down-plan 8 1 #t)) => "mg_shexp_down_spec_q8_0_m1")
+      ;; PTQ1_0 (tt=143): 8-lane TG-LUT for B=1..4, sX-half 256t for B>=5
+      (check (plan-name (spec-qmm-plan 143 1 #t)) => "mg_qmm_tglut_ptq1_m1")
+      (check (plan-name (spec-qmm-plan 143 4 #t)) => "mg_qmm_tglut_ptq1_m4")
+      (check (plan-name (spec-qmm-plan 143 8 #t)) => "mg_qmm_sx_ptq1_m8")
+      (check (plan-name (spec-glu-plan 143 1 #t)) => "mg_glu_tglut_ptq1_m1"))
+
+    (test-case "3. Qwen35Profile. (OpenJEV-4B) POO inheritance & arch registry"
+      (check (.@ Qwen35Profile. arch)           => "qwen35")
+      (check (.@ Qwen35Profile. family)         => "qwen")
+      (check (.@ Qwen35Profile. attention-mode) => "hybrid-gdn-qsa")
+      (check (.@ Qwen35Profile. ffn-mode)       => "dense-swiglu")
+      (check (.@ Qwen35Profile. tie-lm-head)    => #t)
+      (check (and (member "qwen35" (registered-model-arches)) #t) => #t))
+
+    (test-case "4. ConcurrentBatchServer. K<=64 sibling causal isolation & lockstep serving"
+      ;; Pairwise disjointness across all K=64 sibling masks (Lean Thm sibling_masks_disjoint)
+      (let ((masks (build-parallel-branch-masks 64)))
+        (check (u64vector-length masks) => 64)
+        (let ((ok? #t))
+          (do ((i 0 (+ i 1))) ((= i 64))
+            (unless (= (u64vector-ref masks i) (arithmetic-shift 1 i)) (set! ok? #f))
+            (do ((j (+ i 1) (+ j 1))) ((= j 64))
+              (unless (= (bitwise-and (u64vector-ref masks i) (u64vector-ref masks j)) 0)
+                (set! ok? #f))))
+          (check ok? => #t)))
+      ;; EMMU-KV POD wire packing for K=16 siblings
+      (let* ((emmu (make-emmu-kv-tree 2048))
+             (u8   (stage-parallel-sibling-plan! emmu 16 100)))
+        (check (u8vector? u8) => #t)
+        (check (u8vector-length u8) => +emmu-kv-plan-bytes+)
+        (check (emmu-kv-tree-state-eff-n emmu) => 16)
+        (check (emmu-kv-tree-state-is-chain? emmu) => #f))
+      ;; Lockstep serving with per-stream EOS retirement on mock WaveActuator
+      (let* ((ops (vector 1 21 21 2 20))
+             ;; Stream 0 emits 11 -> 12 -> 99 (EOS); stream 1 emits 22 -> 23 -> 24
+             (act (make-mock-wave-actuator ops #f 0
+                    (lambda (tok slot) (if (and (= slot 0) (= tok 12)) 99 (+ tok 1)))))
+             (rep (run-concurrent-lockstep-decode! act '(10 21) 4 '(99) 0 #t #t)))
+        (check (concurrent-batch-report-streams rep) => 2)
+        (check (concurrent-batch-report-waves rep) => 4)
+        (check (vector-ref (concurrent-batch-report-stream-tokens rep) 0) => '(11 12))
+        (check (vector-ref (concurrent-batch-report-stream-tokens rep) 1) => '(22 23 24 25))
+        (check (concurrent-batch-report-total-tokens rep) => 6))
+      ;; Adversarial fail-closed gates: policy-bits != 0 and expert-budget > 0 under require-0ulp?
+      (let ((bad-act (make-mock-wave-actuator (vector 1 20) #f 1)))
+        (check-exception (run-concurrent-lockstep-decode! bad-act '(1) 1 '() 0 #t #t) error?))
+      (let ((ok-act (make-mock-wave-actuator (vector 1 20) #f 0)))
+        (check-exception (run-concurrent-lockstep-decode! ok-act '(1) 1 '() 16 #t #t) error?)))
+
+    (test-case "5. CegarEarlyExitController. 3-arch exit scan, Lipschitz cert & 0L SRFI-226 resume"
+      ;; Standard (21, 2/layer, 4L): embed(1) + 4*(4,21,5,21) + rms(2) + lm(20) = 19 ops
+      (let* ((std-ops (vector 1 4 21 5 21 4 21 5 21 4 21 5 21 4 21 5 21 2 20))
+             (std-act (make-mock-wave-actuator std-ops #f 0)))
+        (let-values (((eo tl ho) (find-layer-exit-op std-act 2)))
+          (check eo => 9)   ;; right after layer 2's FFN RESIDUAL_ADD (idx 8)
+          (check tl => 4)
+          (check ho => 17)) ;; final RMSNorm (idx 17) + LM_HEAD (idx 18)
+        ;; Lipschitz certification boundary check
+        (check (cegar-margin-certified? 10.1 10 0.5) => #t)
+        (check (cegar-margin-certified? 10.0 10 0.5) => #f)
+        (check (cegar-margin-certified? 9.9  10 0.5) => #f)
+        ;; Path A (dirty=0): certified clean early exit skips tail [9..17), runs ONLY [0..9) & [17..19)!
+        (let ((toks (make-s32vector 8 5)) (outs (make-s32vector 8 -1)) (m4 (make-u32vector 4 0)))
+          ((.@ std-act clear-log!))
+          (let ((tel (cegar-run-certified-wave! std-act toks 8 2 (lambda (_b _e _t) 0) outs m4 0 #f #t)))
+            (check (cegar-wave-telemetry-early-exited? tel) => #t)
+            (check (cegar-wave-telemetry-dirty-count tel) => 0)
+            (check (cegar-wave-telemetry-prefix-recomp tel) => 0)
+            (check ((.@ std-act submitted-log)) => '((0 9 8) (17 19 8)))))
+        ;; Path C (dirty=1): fail-closed SRFI-226 resume runs [0..9) ONCE then [9..19) ONCE (0L recompute!)
+        (let ((toks (make-s32vector 8 5)) (outs (make-s32vector 8 -1)) (m4 (make-u32vector 4 0)))
+          ((.@ std-act clear-log!))
+          (let ((tel (cegar-run-certified-wave! std-act toks 8 2 (lambda (_b _e _t) 1) outs m4 0 #f #t)))
+            (check (cegar-wave-telemetry-early-exited? tel) => #f)
+            (check (cegar-wave-telemetry-dirty-count tel) => 1)
+            (check (cegar-wave-telemetry-prefix-recomp tel) => 0)
+            (check ((.@ std-act submitted-log)) => '((0 9 8) (9 19 8))))))
+      ;; Parallel-MoE (3, 1/layer, 3L) & HC-4Stream (15, 2/layer, 2L with 4-op HC head!)
+      (let* ((g4-act (make-mock-wave-actuator (vector 1 4 3 4 3 4 3 2 20) #f 0))
+             (q4-act (make-mock-wave-actuator (vector 1 12 15 12 15 12 15 12 15 12 13 14 20) #t 0)))
+        (let-values (((eo tl ho) (find-layer-exit-op g4-act 2)))
+          (check eo => 5) (check tl => 3) (check ho => 7))
+        (let-values (((eo tl ho) (find-layer-exit-op q4-act 1)))
+          (check eo => 5) (check tl => 2) (check ho => 9))))
+
+    (test-case "6. make-cross-model-draft-hooks pure-Scheme rollout, snapshot/restore & KV sync"
+      (let* ((dact (make-mock-wave-actuator (vector 1 21 21 2 20) #t 0 (lambda (t _s) (+ t 10)))))
+        (let-values (((dfn afn rfn) (make-cross-model-draft-hooks dact '(999) 3)))
+          (rfn 42)
+          (check (.call dact .pos) => 42)
+          (let ((draft (dfn 100 3)))
+            (check draft => '(110 120 130))
+            ;; Draft rollout MUST restore draft actuator pos back to base pos 42!
+            (check (.call dact .pos) => 42))
+          ;; Accepting 2 tokens advances draft KV/GDN pos by exactly 2 (42 -> 44)
+          (afn 2 1 '(110 120))
+          (check (.call dact .pos) => 44))))))

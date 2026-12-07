@@ -235,6 +235,7 @@
                     (lp)))))))))
     ;; Anti-C-Escape Rule 3: ZERO raw vendor GPU tokens in governed portable Tile IR files.
     (let ((forb-v '("device const" "simd_sum" "tg-array" "tg-barrier"
+                    "simdgroup_float8x8" "simdgroup_multiply_accumulate"
                     "threadgroup_position_in_grid" "simdgroup_index_in_threadgroup"
                     "thread_index_in_simdgroup" "__shared__" "__syncthreads"
                     "__shfl_xor_sync" "blockIdx" "gl_WorkGroupID" "subgroupAdd")))
@@ -256,7 +257,11 @@
                         (lp)))))))))
         '("kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
           "kernel/tile-pipeline/graph-ast/spec-quant-formats.ss"
-          "kernel/tile-pipeline/graph-ast/spec-quant-tiles.ss")))
+          "kernel/tile-pipeline/graph-ast/spec-quant-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/sxhalf-quant-formats.ss"
+          "kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

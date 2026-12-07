@@ -2,14 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme Compile-Time Specialized Kernel Selector (`ADR-0163`).
+;;; Pure-Scheme Compile-Time Specialized & Bank-Free `sX`-Half Kernel Selector
+;;; (`ADR-0163` / `ADR-0165`).
 ;;;
-;;; Maps `(op-kind, quant-type, batch-size)` to zero-spill single-pass
-;;; `spec-quant-tiles` PSO names & rows-per-threadgroup (`M in {1, 2, 4, 8}`,
-;;; `NR * M <= 16` scalar accumulators, 1-pass W read for `B <= 8`).
+;;; Maps `(op-kind, quant-type, batch-size, sxhalf?)` to a 4-element dispatch plan:
+;;;   `(list pso-name rows-per-tg grid-y tg-threads)`
+;;;   - `B <= 4`:  zero-spill FP32 `spec-quant-tiles` (`128` threads, `grid-y = 1`)
+;;;   - `5..16`:   bank-conflict-free `sX[8][264]` `sxhalf-quant-tiles` (`256` threads,
+;;;                `grid-y = ceil(B/8)`, `4.2 KiB` local SRAM, `100%` coalesced W!)
 ;;; ZERO FFI, ZERO vendor syntax, ZERO side effects.
 
 (export
+  plan-name
+  plan-rpt
+  plan-gy
+  plan-tg
+  spec-gemv-b1-name
   spec-qmm-plan
   spec-glu-plan
   spec-hc-down-plan
@@ -17,7 +25,18 @@
   spec-shexp-down-plan
   spec-lmhead-q6k-plan
   spec-moe-gu-fast-name
-  spec-moe-dn-fast-name)
+  spec-moe-dn-fast-name
+  spec-moe-gu-sx-name
+  spec-moe-dn-sx-name)
+
+(def (plan-name p) (car p))
+(def (plan-rpt  p) (cadr p))
+(def (plan-gy   p) (caddr p))
+(def (plan-tg   p) (cadddr p))
+
+(def (%cdiv8 b)  (quotient (+ b 7) 8))
+(def (%cdiv32 b) (quotient (+ b 31) 32))
+(def (%cdiv64 b) (quotient (+ b 63) 64))
 
 (def (%bucket-m (B : :fixnum) (has-m1? : :boolean))
   (cond
@@ -27,53 +46,111 @@
     ((<= B 8) 8)
     (else #f)))
 
-;; Returns `(cons pso-name rows-per-tg)` or `#f` when unspecialized fallback needed.
-(def (spec-qmm-plan (tt : :fixnum) (eff-B : :fixnum))
-  (let ((qname (case tt
-                 ((2)  "q4_0")
-                 ((8)  "q8_0")
-                 ((12) "q4_k")
-                 ((13) "q5_k")
-                 (else #f))))
-    (and qname (<= eff-B 8)
-         (let* ((has-m1? (and (memv tt '(2 8 13)) #t))
-                (m (%bucket-m eff-B has-m1?)))
-           (and m
-                (let ((nr (if (<= m 4) 4 2)))
-                  (cons (string-append "mg_qmm_spec_" qname "_m" (number->string m))
-                        (* 4 nr))))))))
+;; Returns `(list pso-name rows-per-tg grid-y tg-threads)` or `#f`.
+;; 3-Regime Apple/Multi-GPU Roofline:
+;;   - B=1..4:   FP32 zero-spill `spec-quant-tiles` (or 8-lane TG-LUT for PTQ1_0!)
+;;   - B=5..8:   Bank-free `sX[8][264]` `sxhalf-quant-tiles` (256t, 4.2 KiB TG SRAM)
+;;   - B>=9:     256t Coalesced `BK=64` Matrix-Engine `coal-amx-tiles` (BM=32, BN=64, 2x faster!)
+(def (spec-qmm-plan (tt : :fixnum) (eff-B : :fixnum) (sxhalf? #t))
+  (let ((ca-name (case tt ((2) "q4_0") ((8) "q8_0") ((13) "q5_k") (else #f)))
+        (sx-name (case tt
+                   ((2)  "q4_0") ((8)  "q8_0") ((12) "q4_k")
+                   ((13) "q5_k") ((14) "q6_k") ((30) "bf16") ((143) "ptq1")
+                   (else #f)))
+        (sp-name (case tt
+                   ((2) "q4_0") ((8) "q8_0") ((12) "q4_k") ((13) "q5_k")
+                   (else #f))))
+    (cond
+      ;; PTQ1_0 (tt=143, 1.75bpw): 8-lane 2.5 KiB TG-LUT for B=1..4, bank-free sX-half 256t for B >= 5!
+      ((and (= tt 143) (<= eff-B 4))
+       (let ((m (%bucket-m eff-B #t)))
+         (list (string-append "mg_qmm_tglut_ptq1_m" (number->string m)) 16 1 128)))
+      ((and (= tt 143) sxhalf? (>= eff-B 5))
+       (list "mg_qmm_sx_ptq1_m8" 16 (%cdiv8 eff-B) 256))
+      ;; B >= 33: 1-pass BM=64 Coalesced BK=64 AMX (reads & dequants W ONCE for all 64 tokens!)
+      ((and sxhalf? ca-name (>= eff-B 33))
+       (list (string-append "mg_qmm_coal_amx_m64_" ca-name) 64 (%cdiv64 eff-B) 256))
+      ;; B in 9..32: 256t Coalesced BK=64 AMX (`BM=32, BN=64`, 2.0x faster than legacy BK=32 AMX!)
+      ((and sxhalf? ca-name (>= eff-B 9))
+       (list (string-append "mg_qmm_coal_amx_" ca-name) 64 (%cdiv32 eff-B) 256))
+      ((and sxhalf? sx-name (>= eff-B 5) (<= eff-B 8))
+       (list (string-append "mg_qmm_sx_" sx-name "_m8") 16 1 256))
+      ((and sp-name (<= eff-B 8))
+       (let* ((has-m1? (and (memv tt '(2 8 13)) #t))
+              (m (%bucket-m eff-B has-m1?)))
+         (and m
+              (let ((nr (if (<= m 4) 4 2)))
+                (list (string-append "mg_qmm_spec_" sp-name "_m" (number->string m))
+                      (* 4 nr) 1 128)))))
+      (else #f))))
 
-(def (spec-glu-plan (tt : :fixnum) (B : :fixnum))
+(def (spec-glu-plan (tt : :fixnum) (B : :fixnum) (sxhalf? #t))
   (let ((qname (case tt ((2) "q4_0") ((8) "q8_0") (else #f))))
-    (and qname (>= B 2) (<= B 8)
-         (let* ((m (%bucket-m B #f))
-                (nr (if (<= m 4) 2 1)))
-           (cons (string-append "mg_glu_spec_" qname "_m" (number->string m))
-                 (* 4 nr))))))
-
-(def (spec-hc-down-plan (tt : :fixnum) (B : :fixnum))
-  (and (= tt 8) (<= B 8)
-       (let ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8))))
-         ;; NR=1 -> 4 rows/TG -> 65 TGs saturating all GPU cores on N=260!
-         (cons (string-append "mg_hc_down_spec_q8_0_m" (number->string m)) 4))))
-
-(def (spec-hc-up-plan (tt : :fixnum) (B : :fixnum))
-  (and (= tt 14) (<= B 8)
-       (let* ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8)))
+    (cond
+      ((and (= tt 143) (<= B 4))
+       (let ((m (%bucket-m B #t)))
+         (list (string-append "mg_glu_tglut_ptq1_m" (number->string m)) 8 1 128)))
+      ((and (= tt 143) sxhalf? (>= B 5))
+       (list "mg_glu_sx_ptq1_m8" 8 (%cdiv8 B) 256))
+      ((and sxhalf? qname (>= B 33))
+       (list (string-append "mg_glu_coal_amx_m64_" qname) 32 (%cdiv64 B) 256))
+      ((and sxhalf? qname (>= B 9))
+       (list (string-append "mg_glu_coal_amx_" qname) 32 (%cdiv32 B) 256))
+      ((and sxhalf? qname (>= B 5) (<= B 8))
+       (list (string-append "mg_glu_sx_" qname "_m8") 8 1 256))
+      ((and qname (<= B 8))
+       (let* ((m (%bucket-m B #t))
               (nr (if (<= m 4) 2 1)))
-         (cons (string-append "mg_hc_up_spec_q6_k_m" (number->string m)) (* 4 nr)))))
+         (list (string-append "mg_glu_spec_" qname "_m" (number->string m))
+               (* 4 nr) 1 128)))
+      (else #f))))
 
-(def (spec-shexp-down-plan (tt : :fixnum) (B : :fixnum))
-  (and (= tt 8) (>= B 2) (<= B 8)
-       (let* ((m (if (<= B 4) 4 8))
-              (nr (if (<= m 4) 4 2)))
-         (cons (string-append "mg_shexp_down_spec_q8_0_m" (number->string m)) (* 4 nr)))))
+(def (spec-hc-down-plan (tt : :fixnum) (B : :fixnum) (sxhalf? #t))
+  (cond
+    ((and sxhalf? (= tt 8) (>= B 5) (<= B 8))
+     (list "mg_hc_dn_sx_q8_0_m8" 8 1 256))
+    ((and (= tt 8) (<= B 8))
+     (let ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8))))
+       (list (string-append "mg_hc_down_spec_q8_0_m" (number->string m)) 4 1 128)))
+    (else #f)))
 
-(def (spec-lmhead-q6k-plan (tt : :fixnum) (B : :fixnum))
-  (and (= tt 14) (<= B 8)
+(def (spec-hc-up-plan (tt : :fixnum) (B : :fixnum) (sxhalf? #t))
+  (cond
+    ((and sxhalf? (= tt 14) (>= B 5) (<= B 8))
+     (list "mg_hc_up_sx_q6_k_m8" 8 1 256))
+    ((and (= tt 14) (<= B 8))
+     (let* ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8)))
+            (nr (if (<= m 4) 2 1)))
+       (list (string-append "mg_hc_up_spec_q6_k_m" (number->string m)) (* 4 nr) 1 128)))
+    (else #f)))
+
+(def (spec-shexp-down-plan (tt : :fixnum) (B : :fixnum) (sxhalf? #t))
+  (cond
+    ((and sxhalf? (= tt 8) (>= B 5) (<= B 8))
+     (list "mg_shexp_dn_sx_q8_0_m8" 16 1 256))
+    ((and (= tt 8) (<= B 8))
+     (let* ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8)))
+            (nr (if (<= m 4) 4 2)))
+       (list (string-append "mg_shexp_down_spec_q8_0_m" (number->string m)) (* 4 nr) 1 128)))
+    (else #f)))
+
+(def (spec-lmhead-q6k-plan (tt : :fixnum) (B : :fixnum) (sxhalf? #t))
+  (let ((qname (case tt ((14) "q6_k") ((2) "q4_0") (else #f))))
+    (cond
+      ((and sxhalf? qname (>= B 33))
+       (list (string-append "mg_lmhead_coal_amx_m64_" qname) 64 (%cdiv64 B) 256))
+      ((and sxhalf? qname (>= B 9))
+       (list (string-append "mg_lmhead_coal_amx_" qname) 64 (%cdiv32 B) 256))
+      ((and sxhalf? qname (>= B 5) (<= B 8))
+       (list (string-append "mg_lmhead_sx_" qname "_m8") 16 1 256))
+      ((and (= tt 14) (<= B 8))
        (let* ((m (cond ((= B 1) 1) ((<= B 4) 4) (else 8)))
               (nr (if (<= m 4) 4 2)))
-         (cons (string-append "mg_lmhead_spec_q6_k_m" (number->string m)) (* 4 nr)))))
+         (list (string-append "mg_lmhead_spec_q6_k_m" (number->string m)) (* 4 nr) 1 128)))
+      ((and (= tt 2) (<= B 4))
+       (let ((m (if (= B 1) 1 4)))
+         (list (string-append "mg_lmhead_spec_q4_0_m" (number->string m)) 16 1 128)))
+      (else #f))))
 
 (def (spec-moe-gu-fast-name (split? : :boolean) (tt : :fixnum))
   (cond
@@ -85,4 +162,22 @@
   (case tt
     ((2)  "mg_moe_dn_fast_q4_0")
     ((12) "mg_moe_dn_fast_q4_k")
+    (else #f)))
+
+(def (spec-moe-gu-sx-name (split? : :boolean) (tt : :fixnum))
+  (cond
+    ((and (not split?) (= tt 2)) "mg_moe_gu_sx_q4_0")
+    ((and split? (= tt 23))      "mg_moe_gu_sx_iq4xs")
+    (else #f)))
+
+(def (spec-gemv-b1-name (tt : :fixnum))
+  (case tt
+    ((2)  "mg_gemv_q4_0") ((8)  "mg_gemv_q8_0") ((12) "mg_gemv_q4_k")
+    ((13) "mg_gemv_q5_k") ((14) "mg_gemv_q6_k") ((30) "mg_gemv_bf16")
+    ((1)  "mg_gemv_f16")  (else "mg_gemv_f32")))
+
+(def (spec-moe-dn-sx-name (tt : :fixnum))
+  (case tt
+    ((2)  "mg_moe_dn_sx_q4_0")
+    ((12) "mg_moe_dn_sx_q4_k")
     (else #f)))

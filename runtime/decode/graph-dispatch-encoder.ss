@@ -57,7 +57,8 @@
   lm-wide-mode:         'amx
   lm-q6k-nr2?:          #f
   use-spec-quant-tiles?: #t
-  lm-spec-max-batch:    4
+  use-sxhalf-tiles?:    #t
+  lm-spec-max-batch:    64
   enable-shortlist-lm?: #t
   enable-tape-cache?:   #t
   amx-bm16-max-n:       8192
@@ -80,31 +81,11 @@
    pos0-patches     ;; temp list of byte offsets storing `pos0` during tape compile
    pos0p1-patches   ;; temp list of byte offsets storing `pos0+1` during tape compile
    policy           ;; POO DispatchPolicy.
-   ;; Native `clan/poo/object/state` transitive invalidation nodes (ZERO stale caches!):
-   ;;   - `lib-state` -> `tape-state` via `depend-on-state!`
-   ;;   - `policy-anchor` = `(.+ policy (.o))` inherits `policy` so any `.set!` / `.def!`
-   ;;     on `policy` or `DispatchPolicy.` bumps `(object-revision policy)` / anchor rev!
-   ;; Hot path checks single fixnum revisions (~1-2 us zero-alloc lookup + pos0 patch).
-   lib-state        ;; clan/poo object-state for shader library / PSO epoch
-   tape-state       ;; clan/poo object-state for compiled 256B dispatch tapes
-   policy-anchor    ;; POO descendant tracking ancestor DispatchPolicy. mutations
-   seen-lib-rev     ;; fixnum
-   seen-tape-rev    ;; fixnum
-   seen-policy-rev  ;; fixnum
-   cache-hits       ;; fixnum telemetry
-   cache-misses     ;; fixnum telemetry
-   policy-invals    ;; fixnum telemetry
-   lib-invals       ;; fixnum telemetry
-   ;; Mutable per-wave router/recurrent cursor (matches cross-stratum 8L/CB slicing!)
-   last-E
-   last-k
-   last-tw-buf
-   gdn-idx
-   ws4              ;; scratch u32vector[4]
-   ;; Optional dynamic EMMU-KV Vocab Shortlist GPU buffer
-   shortlist-buf-id ;; fixnum >= 0 when active, else -1
-   shortlist-len    ;; fixnum active V_short
-   )
+   ;; Native `clan/poo/object/state` transitive invalidation (`lib-state` -> `tape-state`).
+   lib-state tape-state policy-anchor seen-lib-rev seen-tape-rev seen-policy-rev
+   cache-hits cache-misses policy-invals lib-invals
+   last-E last-k last-tw-buf gdn-idx ws4
+   shortlist-buf-id shortlist-len)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -321,17 +302,6 @@
           (begin (hash-put! ht key id) id)
           (begin (hash-put! ht key 'none) #f))))))
 
-(def (%gemv-b1-name tt)
-  (case tt
-    ((2)  "mg_gemv_q4_0")
-    ((8)  "mg_gemv_q8_0")
-    ((12) "mg_gemv_q4_k")
-    ((13) "mg_gemv_q5_k")
-    ((14) "mg_gemv_q6_k")
-    ((30) "mg_gemv_bf16")
-    ((1)  "mg_gemv_f16")
-    (else "mg_gemv_f32")))
-
 (def (%ceil-div a b) (quotient (+ a (- b 1)) b))
 (def (%has-w? w) (and (>= w 0) (< w #x80000000)))
 
@@ -358,7 +328,8 @@
          (mv8-max (.@ pol mv8-max-batch))
          (wb-mode (.@ pol wide-batch-mode))
          (lm-mode (.@ pol lm-wide-mode))
-         (spec?   (.@ pol use-spec-quant-tiles?)))
+         (spec?   (.@ pol use-spec-quant-tiles?))
+         (sxh?    (.@ pol use-sxhalf-tiles?)))
     (case kind
       ;; 0: EMBED
       ((0)
@@ -389,29 +360,35 @@
        (%emit-th! enc (%pso enc 0 "mg_residual_add") (* u0 B) 1 1 256 1 1
                   `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)))
                   `((2 ,(* u0 B)) (3 ,f0))))
-      ;; 22: BROADCAST_CONCAT (MTP 4-stream concat; batched B>=1 for Prompt KV prefill!)
+      ;; 22: BROADCAST_CONCAT (MTP 4-stream concat or ord=2 2D pair-concat `[B,D0]||[B,D1]`)
       ((22)
        (let ((H u0) (ns (if (> u1 0) u1 1)) (ord u2)
              (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)))))
-         (let ((pid (and (> B 1) (%pso enc 1 "mg_broadcast_concat_b"))))
-           (if pid
-             (%emit-tg! enc pid (%ceil-div (* B ns 2 H) 128) 1 1 128 1 1
-                        bufs `((3 ,H) (4 ,ns) (5 ,ord) (6 ,B)))
-             (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1
-                        bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
-      ;; 4: LINEAR — specialized zero-spill M=1,2,4,8 (ADR-0163) / fallback mv4 / AMX.
+         (cond
+           ((= ord 2)
+            (%emit-tg! enc (%pso enc 1 "mg_pair_concat_b") (%ceil-div (* B (+ u0 u1)) 128) 1 1 128 1 1
+                       bufs `((3 ,u0) (4 ,u1) (5 ,B))))
+           ((and (> B 1) (%pso enc 1 "mg_broadcast_concat_b"))
+            => (lambda (pid)
+                 (%emit-tg! enc pid (%ceil-div (* B ns 2 H) 128) 1 1 128 1 1
+                            bufs `((3 ,H) (4 ,ns) (5 ,ord) (6 ,B)))))
+           (else
+            (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1
+                       bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
+      ;; 4: LINEAR — specialized FP32 M=1..4 (ADR-0163) / bank-free sX-half 256t B=5..16 (ADR-0165) / AMX.
       ((4)
        (let* ((N u0) (K u1) (add-y u2) (eff-B (* B (if (> u3 0) u3 1)))
               (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 8 12 13 14)) 16 4))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1))))
               (imms `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (7 ,tt)))
-              (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B)))
-              (sp-p (and sp (%pso enc 1 (car sp)))))
+              (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B sxh?)))
+              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
-            (%emit-tg! enc sp-p (%ceil-div N (cdr sp)) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y))))
+            (%emit-tg! enc sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
+                       bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y))))
            ((= eff-B 1)
-            (%emit-tg! enc (%pso enc 0 (%gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
+            (%emit-tg! enc (%pso enc 0 (spec-gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
            ((and (<= eff-B mv4-max) (%pso enc 1 "mg_qmm_sb"))
             => (lambda (pid) (%emit-tg! enc pid (%ceil-div N 16) 1 1 128 1 1 bufs imms)))
            ((and (eq? wb-mode 'mv8-nr1) (<= eff-B mv8-max) (memv tt '(2 8)) (%pso enc 1 "mg_qmm_mv8_nr1"))
@@ -423,16 +400,17 @@
                    (pid (%pso enc 1 "mg_qmm_amx" (if bm16? 5 0) 1 tt 1 (if bm16? 1 0))))
               (%emit-tg! enc pid (%ceil-div N 64) (%ceil-div eff-B (if bm16? 16 32)) 1 128 1 1
                          bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y))))))))
-      ;; 5: GLU_LINEAR — specialized fused single-X-load M=2,4,8 (ADR-0163) / B=1 / AMX.
+      ;; 5: GLU_LINEAR — specialized fused M=1..4 / bank-free sX-half 256t B=5..16 (ADR-0165) / AMX.
       ((5)
        (let* ((N u0) (K u1) (act u2) (tt (if (%has-w? w0) t0 2))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1))))
               (imms `((4 ,N) (5 ,K) (6 ,B) (7 ,act) (8 ,tt)))
-              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B)))
-              (sp-p (and sp (%pso enc 1 (car sp)))))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh?)))
+              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
-            (%emit-tg! enc sp-p (%ceil-div N (cdr sp)) 1 1 128 1 1 bufs `((4 ,N) (5 ,K) (6 ,B) (7 ,act))))
+            (%emit-tg! enc sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
+                       bufs `((4 ,N) (5 ,K) (6 ,B) (7 ,act))))
            ((and (= B 1) (memv tt '(2 8 12 13)))
             (let ((nm (case tt ((8) "mg_glu_q8_0") ((12) "mg_glu_q4_k") ((13) "mg_glu_q5_k") (else "mg_glu_q4_0"))))
               (%emit-tg! enc (%pso enc 0 nm) (%ceil-div N 16) 1 1 128 1 1 bufs `((4 ,N) (5 ,K) (6 ,act)))))
@@ -509,20 +487,24 @@
                        `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,expert-budget)))
             (do ((q 0 (fx+ q 1))) ((fx= q max-q))
               (let* ((fast-nm (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
+                     (sx-nm   (and (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
+                     (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
                      (pid (or (and fast-nm (%pso enc 1 fast-nm))
+                              sx-pid
                               (%pso enc 1 (if split?
                                             (if (= q 0) "mg_moe_gu_c1_iq4xs" "mg_moe_gu_amx_iq4xs")
                                             (if (= q 0) "mg_moe_gu_c1_q4_0"  "mg_moe_gu_amx_q4_0")))))
+                     (tg (if sx-pid 256 128))
                      (ioff (if (= q 0) 0 24)))
                 (if (not split?)
-                  (%emit-indir! enc pid +gpu-spec-buckets+ ioff 128 1 1
+                  (%emit-indir! enc pid +gpu-spec-buckets+ ioff tg 1 1
                                 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,+gpu-spec-buckets+) (3 ,(%h-scratch b2)))
                                 `((4 ,H) (5 ,ff-e) (6 ,eff-k) (7 ,act)))
-                  (%emit-indir! enc pid +gpu-spec-buckets+ ioff 128 1 1
+                  (%emit-indir! enc pid +gpu-spec-buckets+ ioff tg 1 1
                                 `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0))
                                   (3 ,+gpu-spec-buckets+) (4 ,(%h-scratch b2)))
                                 `((5 ,H) (6 ,ff-e) (7 ,eff-k) (8 ,act))))))))))
-      ;; 10: MOE_DOWN_ACC (B=1 direct bypass when budget=0, or fast zero-spill c1/amx)
+      ;; 10: MOE_DOWN_ACC (B=1 direct bypass when budget=0, or fast c1 / sX-half 256t hot buckets)
       ((10)
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
               (eff-k (if (> lk 0) lk u2)) (tt (if (%has-w? w0) t0 2)) (max-q (if (= B 1) 1 2)))
@@ -534,27 +516,31 @@
            (begin
              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
                (let* ((fast-nm (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
+                      (sx-nm   (and (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
+                      (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
                       (pid (or (and fast-nm (%pso enc 1 fast-nm))
+                               sx-pid
                                (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
                       (ioff (if (= q 0) 12 36)))
-                 (%emit-indir! enc pid +gpu-spec-buckets+ ioff 128 1 1
+                 (%emit-indir! enc pid +gpu-spec-buckets+ ioff (if sx-pid 256 128) 1 1
                                `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,+gpu-spec-buckets+) (3 ,+gpu-spec-moe-tmp+))
                                `((4 ,H) (5 ,ff-e) (6 ,eff-k)))))
              (%emit-th! enc (%pso enc 1 "mg_moe_down_reduce") H B 1 256 1 1
                         `((0 ,+gpu-spec-moe-tmp+) (1 ,(%h-scratch b2)) (2 ,(%h-scratch b3)))
                         `((3 ,H) (4 ,eff-k) (5 ,B)))))))
-      ;; 11: SHEXP_DOWN_ADD — B=1 direct / B=2..8 specialized zero-spill / AMX.
+      ;; 11: SHEXP_DOWN_ADD — B=1 direct / B=2..4 spec / B=5..16 sX-half 256t / AMX.
       ((11)
        (let* ((tt (if (%has-w? w0) t0 8))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (spec-shexp-down-plan tt B)))
-              (sp-p (and sp (%pso enc 1 (car sp)))))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-shexp-down-plan tt B sxh?)))
+              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
+           (sp-p
+            (%emit-tg! enc sp-p (%ceil-div u0 (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
+                       bufs `((4 ,u0) (5 ,u1) (6 ,B))))
            ((and (= B 1) (memv tt '(8 13)))
             (%emit-tg! enc (%pso enc 0 (if (= tt 13) "mg_shexp_down_add_q5_k" "mg_shexp_down_add_q8_0"))
                        (%ceil-div u0 16) 1 1 128 1 1 bufs `((4 ,u0) (5 ,u1))))
-           (sp-p
-            (%emit-tg! enc sp-p (%ceil-div u0 (cdr sp)) 1 1 128 1 1 bufs `((4 ,u0) (5 ,u1) (6 ,B))))
            (else
             (%emit-tg! enc (%pso enc 1 "mg_shexp_down_add_b_q8_0") (%ceil-div u0 64) (%ceil-div B 32) 1 128 1 1
                        bufs `((4 ,u0) (5 ,u1) (6 ,B)))))))
@@ -563,18 +549,18 @@
        (%emit-tg! enc (%pso enc 1 "mg_hc_group_rmsnorm_b") u1 B 1 256 1 1
                   `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
                   `((3 ,u0) (4 ,u1) (5 ,f0))))
-      ;; 13: HC_DOWN_INJECT — high-occupancy NR=1 (65 TGs!) for B<=8 (ADR-0163).
+      ;; 13: HC_DOWN_INJECT — B=1..4 NR=1 spec / B=5..16 sX-half 256t (ADR-0165).
       ((13)
        (let* ((N u0) (CH u1) (LR u2) (tt (if (%has-w? w0) t0 8))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (spec-hc-down-plan tt B)))
-              (sp-p (and sp (%pso enc 1 (car sp)))))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-down-plan tt B sxh?)))
+              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            ((and (= B 1) (= tt 13))
             (%emit-tg! enc (%pso enc 0 "mg_hc_down_inject_q5_k") (%ceil-div N 4) 1 1 128 1 1
                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,f0))))
            (sp-p
-            (%emit-tg! enc sp-p (%ceil-div N (cdr sp)) 1 1 128 1 1
+            (%emit-tg! enc sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0))))
            ((and (<= B mv4-max) (%pso enc 1 "mg_hc_down_sb_q8_0"))
             (%emit-tg! enc (%pso enc 1 "mg_hc_down_sb_q8_0") (%ceil-div N 16) 1 1 128 1 1
@@ -582,15 +568,16 @@
            (else
             (%emit-tg! enc (%pso enc 1 "mg_hc_down_inject_b_q8_0") (%ceil-div N 16) (%ceil-div B 16) 1 128 1 1
                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)))))))
-      ;; 14: HC_UP_MIX — specialized zero-spill Q6_K M=1,4,8 (ADR-0163).
+      ;; 14: HC_UP_MIX — B=1..4 Q6_K spec / B=5..16 single-load sX-half 256t (ADR-0165).
       ((14)
        (let* ((H u0) (LR u1) (ns u2) (tt (if (%has-w? w0) t0 14))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (spec-hc-up-plan tt B)))
-              (sp-p (and sp (%pso enc 1 (car sp)))))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-up-plan tt B sxh?)))
+              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
-            (%emit-tg! enc sp-p (%ceil-div H (cdr sp)) 1 1 128 1 1 bufs `((4 ,H) (5 ,LR) (6 ,ns) (7 ,B))))
+            (%emit-tg! enc sp-p (%ceil-div H (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
+                       bufs `((4 ,H) (5 ,LR) (6 ,ns) (7 ,B))))
            ((and (<= B mv4-max) (%pso enc 1 "mg_hc_up_mix_sb"))
             (%emit-tg! enc (%pso enc 1 "mg_hc_up_mix_sb") (%ceil-div H 16) 1 1 128 1 1
                        bufs `((4 ,H) (5 ,LR) (6 ,ns) (7 ,B) (8 ,tt))))
@@ -652,8 +639,10 @@
                                         (if b1? 1 B) 1 1 256 1 1 red-bufs `((4 ,nb)))))
                 (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0))
                             (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
-                (lm-sp   (and spec? (<= B (.@ pol lm-spec-max-batch)) (spec-lmhead-q6k-plan tt B)))
-                (lm-sp-p (and lm-sp (%pso enc 1 (car lm-sp)))))
+                (lm-sp   (and spec? (<= B (.@ pol lm-spec-max-batch))
+                              (not (and (> B mv4-max) (eq? wb-mode 'amx)))
+                              (spec-lmhead-q6k-plan tt B sxh?)))
+                (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
              (sl-pid
               (let ((nb (%ceil-div sl-len 16)))
@@ -663,8 +652,8 @@
                            `((5 ,sl-len) (6 ,V) (7 ,H) (8 ,B) (9 ,f0) (10 ,nb) (11 ,tt)))
                 (emit-red! nb #f)))
              (lm-sp-p
-              (let ((nb (%ceil-div V (cdr lm-sp))))
-                (%emit-tg! enc lm-sp-p nb 1 1 128 1 1 std-bufs `((4 ,V) (5 ,H) (6 ,B) (7 ,f0) (8 ,nb)))
+              (let ((nb (%ceil-div V (plan-rpt lm-sp))))
+                (%emit-tg! enc lm-sp-p nb (plan-gy lm-sp) 1 (plan-tg lm-sp) 1 1 std-bufs `((4 ,V) (5 ,H) (6 ,B) (7 ,f0) (8 ,nb)))
                 (emit-red! nb #f)))
              ((= B 1)
               (let ((nb (%ceil-div V 16)))

@@ -7,7 +7,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-qmm-glu-router
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-router-select
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -16,4 +19,7 @@
           (emit-batch-qmm-glu-router-ast)
           (emit-batch-router-select-ast)
           (emit-batch-mv-wide-ast)
-          (emit-spec-quant-tiles-ast)))
+          (emit-spec-quant-tiles-ast)
+          (emit-sxhalf-quant-tiles-ast)
+          (emit-coal-amx-tiles-ast)
+          (emit-ptq-tglut-tiles-ast)))

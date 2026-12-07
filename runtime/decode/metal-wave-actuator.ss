@@ -41,7 +41,10 @@
 
 (def (make-metal-wave-actuator graph (profile UnifiedAmxProfile.) (policy DispatchPolicy.))
   (let ((bid (.@ profile backend-id))
-        (tenc (make-metal-tape-encoder graph policy)))
+        (tenc (make-metal-tape-encoder graph policy))
+        (tok1 (make-s32vector 1 0))
+        (out1 (make-s32vector 1 -1))
+        (st4  (make-u32vector 4 0)))
     (make-custom-wave-actuator
       profile
       (.o
@@ -85,7 +88,21 @@
         .recur-restore!:   (lambda () (c-kont-mtl-graph-recur-restore graph))
         .recur-replay!:    (lambda (na) (c-kont-mtl-graph-recur-replay graph na))
         .step!:            (lambda (tok temp seed meta4)
-                             (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4))))))
+                             (if (= (exact->inexact temp) 0.0)
+                               (let* ((nops (c-kont-mtl-graph-op-count graph))
+                                      (p0   (c-kont-mtl-graph-pos graph))
+                                      (_    (s32vector-set! tok1 0 tok))
+                                      (rc0  (c-kont-mtl-graph-begin-wave graph tok1 1 0 #f))
+                                      (tkt  (if (= rc0 0) (graph-tape-submit-range! tenc 0 nops 1 p0 1 0) -1))
+                                      (rc1  (if (>= tkt 0) (c-kont-mtl-graph-wait-ticket graph tkt) -1))
+                                      (rc2  (if (= rc1 0) (c-kont-mtl-graph-end-wave graph 1 1 1 out1 st4) -1)))
+                                 (if (= rc2 0)
+                                   (begin
+                                     (u32vector-set! meta4 0 (s32vector-ref out1 0))
+                                     (u32vector-set! meta4 1 (u32vector-ref st4 0))
+                                     0)
+                                   -1))
+                               (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4)))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `graph` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist (unconditionally

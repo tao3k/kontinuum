@@ -49,6 +49,7 @@ static inline uint64_t kont_mtl_tensor_bytes(uint32_t tt, uint64_t ne) {
         case 20: return (ne / 32ULL) * 18ULL;
         case 23: return (ne / 256ULL) * 136ULL;
         case 30: return ne * 2ULL;
+        case 143: return (ne / 128ULL) * 28ULL;
         default: return ne * 2ULL;
     }
 }

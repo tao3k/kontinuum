@@ -329,7 +329,7 @@
               (subu8vector-move! raw-tmp 0 n out-u8 0)
               n)))))))
 
-(def (open-model-session gguf-path (max-seq-len 2048))
+(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f))
   (let ((store (c-kont-mtl-store-open gguf-path)))
     (unless store (error "open-model-session: kont_mtl_store_open failed" gguf-path))
     (let* ((arch    (mg-meta-str store "general.architecture" ""))
@@ -337,7 +337,7 @@
       (unless builder
         (c-kont-mtl-store-close store)
         (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
-      (let ((tok (c-kont-mg-tok-load gguf-path))
+      (let ((tok (c-kont-mg-tok-load (or tok-gguf-path gguf-path)))
             (g   (c-kont-mtl-graph-create store max-seq-len)))
         (unless (and tok g)
           (when tok (c-kont-mg-tok-destroy tok))

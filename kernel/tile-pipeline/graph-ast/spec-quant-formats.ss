@@ -22,7 +22,8 @@
   SpecQ4K.
   SpecQ5K.
   SpecIQ4XS.
-  SpecQ6K.)
+  SpecQ6K.
+  SpecPTQ1.)
 
 (def (%sym . parts)
   (string->symbol
@@ -365,4 +366,52 @@
                   (* ,(%sym "sc2_" tag) ,(.call L .dot 'q1 (%sym "x1_" m))))
                (* ,(%sym "sc4_" tag) ,(.call L .dot 'q2 (%sym "x2_" m))))
             (* ,(%sym "sc6_" tag) ,(.call L .dot 'q3 (%sym "x3_" m)))))))
+
+;; PTQ1_0 (tt=143): 128 ternary weights / 28B (26 packed trit bytes + FP16 scale d).
+;; 1 byte/lane across lanes 0..25 (lanes 0..15: 5 trits stride 16; 16..23: 5 trits stride 8;
+;; 24..25: 4 trits stride 2; 26..31: masked 0). Exact bit-for-bit match to `kont_dequant_ptq1_0_row`.
+(.def (SpecPTQ1. self [SpecQuantBase.])
+  name:       "ptq1"
+  type-id:    143
+  blk-shift:  7
+  blk-bytes:  28
+  k-step:     1
+  .lane-init:
+   (lambda ()
+     '((decl uint b_off  (?: (< lane (u 26)) lane (u 0)))
+       (decl uint x_base (?: (< lane (u 16)) lane
+                             (?: (< lane (u 24)) (+ (u 80) (- lane (u 16)))
+                                 (?: (< lane (u 26)) (+ (u 120) (- lane (u 24))) (u 0)))))
+       (decl uint x_str  (?: (< lane (u 16)) (u 16) (?: (< lane (u 24)) (u 8) (u 2))))
+       (decl float m_act (?: (< lane (u 26)) (f 1.0) (f 0.0)))
+       (decl float m_5   (?: (< lane (u 24)) (f 1.0) (f 0.0)))))
+  .b-start:   (lambda () '(u 0))
+  .b-offset:  (lambda () '(+ (* b (u 128)) x_base))
+  .load-x:
+   (lambda (_L m xp)
+     `((decl float ,(%sym "x0_" m) (ref ,xp (u 0)))
+       (decl float ,(%sym "x1_" m) (ref ,xp x_str))
+       (decl float ,(%sym "x2_" m) (ref ,xp (* x_str (u 2))))
+       (decl float ,(%sym "x3_" m) (ref ,xp (* x_str (u 3))))
+       (decl float ,(%sym "x4_" m) (?: (< lane (u 24)) (ref ,xp (* x_str (u 4))) (f 0.0)))))
+  .hoist-w:
+   (lambda (L tag bp)
+     (let ((p (%sym "bp_" tag)))
+       `((decl ,(.call L .gptr-ro 'uchar) ,p ,bp)
+         (decl float ,(%sym "d_" tag)  ,(.call L .ld-f16 `(+ ,p (u 26))))
+         (decl uint  ,(%sym "qb_" tag) (call uint (ref ,p b_off))))))
+  .unpack-w:
+   (lambda (_L tag)
+     (let ((qb (%sym "qb_" tag)))
+       `((decl float t0 (* (call float (- (call int (shr (* ,qb (u 3)) (u 8))) (int 1))) m_act))
+         (decl float t1 (* (call float (- (call int (shr (* (bit-and (* ,qb (u 3))  (u 255)) (u 3)) (u 8))) (int 1))) m_act))
+         (decl float t2 (* (call float (- (call int (shr (* (bit-and (* ,qb (u 9))  (u 255)) (u 3)) (u 8))) (int 1))) m_act))
+         (decl float t3 (* (call float (- (call int (shr (* (bit-and (* ,qb (u 27)) (u 255)) (u 3)) (u 8))) (int 1))) m_act))
+         (decl float t4 (* (call float (- (call int (shr (* (bit-and (* ,qb (u 81)) (u 255)) (u 3)) (u 8))) (int 1))) m_5)))))
+  .fma-one:
+   (lambda (_L tag m)
+     `(* ,(%sym "d_" tag)
+         (+ (+ (+ (* t0 ,(%sym "x0_" m)) (* t1 ,(%sym "x1_" m)))
+               (+ (* t2 ,(%sym "x2_" m)) (* t3 ,(%sym "x3_" m))))
+            (* t4 ,(%sym "x4_" m))))))
 

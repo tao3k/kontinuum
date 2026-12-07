@@ -16,6 +16,7 @@
 (export QwenBase.
         Qwen2Profile.
         Qwen3Profile.
+        Qwen35Profile.
         Qwen4Profile.)
 
 (.def (QwenBase. @ [ModelGraphBase.])
@@ -29,9 +30,13 @@
 (def Qwen3Json (json-proto ModelGraphContract "./qwen3.json"))
 (.def (Qwen3Profile. @ [Qwen3Json QwenBase.]))
 
+(def Qwen35Json (json-proto ModelGraphContract "./qwen35.json"))
+(.def (Qwen35Profile. @ [Qwen35Json QwenBase.]))
+
 (def Qwen4Json (json-proto ModelGraphContract "./qwen4.json"))
 (.def (Qwen4Profile. @ [Qwen4Json QwenBase.]))
 
 (register-model-proto! Qwen2Profile.)
 (register-model-proto! Qwen3Profile.)
+(register-model-proto! Qwen35Profile.)
 (register-model-proto! Qwen4Profile.)
