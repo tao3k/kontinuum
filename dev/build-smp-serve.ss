@@ -93,6 +93,7 @@
     "csrc/ffi-vpt-megawave"
     "csrc/ffi-tiered-pyramid-ring"
     "csrc/ffi-convergence-zerospill-wave"
+    "csrc/ffi-unified-e2e-wave"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

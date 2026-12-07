@@ -39,4 +39,5 @@
               superwave-unify
               vpt-megawave-live
               tiered-pyramid-ring
-              convergence-zerospill-wave))
+              convergence-zerospill-wave
+              unified-end2end-wave))

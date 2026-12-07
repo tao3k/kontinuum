@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0113 — Unified End-to-End Whole-Layer Pipeline Fusion (11-Lever Metal 3 MoE Ring x Causal Leaf-Tail Extraction x ARM64 I8MM Active-Subspace Q6_K Sparse LM-Head x Surgical CEGAR Margin Gate)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0113 — Unified End-to-End Whole-Layer Pipeline Fusion (Runtime.emmu +unified-end2end-wave) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0113
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0112][ADR 0112 — Adaptive Convergence-Skip & Zero-Spill Paired-AMX Mega-Wave Engine (Runtime.emmu +convergence-zerospill-wave)]]
+:SYSML_PACKAGE: KontinuumEmmuUnifiedE2eProtocols
+:END:
+
+** Context
+
+With =ADR-0112= achieving =1,265,760= 16L tok/s (=3.24 ms/wave=) across the 16-layer Metal 3 MoE
+backbone on Apple M2 Pro, Amdahl's Law shifts immediately to the vocabulary output head: projecting
+all =4,096= logical tokens through a monolithic dense =Q6_K= LM-Head destroys >99% of backbone
+speedup. Meanwhile, =ADR-0093= provides real ARM64 =I8MM (SMMLA)= fused =RMSNorm -> Q8_0= + sparse
+=Q6_K= microkernels, =ADR-0121= establishes active-subspace union coalescing, and =REQ-IDWR-67..68=
+establish surgical CEGAR micro-slice escalation. Prior to this ADR, no unified formally verified
+bridge fused the Metal 3 MoE ring output directly into causal leaf-tail extraction, active-subspace
+=Q6_K= sparse LM-Head projection, async CPU||GPU wave overlap, and closed-loop CEGAR clean-slot freeze.
+
+** Decision
+
+1. *Single-Source Pure-C11 End-to-End Contract & ARM64 I8MM Sparse LM-Head Bridge (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_unified_e2e_bridge.h][kont_emmu_unified_e2e_bridge.h]]
+     formalizes exact causal leaf-tail extraction (=tail(r) = (r+1)*seq_len - 1=, =seq_len=x cut,
+     strict tenant isolation), fail-closed empty-subspace rejection, closed-loop CEGAR margin gating
+     (=audit_exact != 0 => 100%= dirty; clean slots frozen =0-ULP=), and overlapped Amdahl bounds.
+   - [[file:../../csrc/core/substrate_unified_e2e_wave.c][substrate_unified_e2e_wave.c]]
+     drives =kont_rmsnorm_to_q8_batch_range= + =kont_lmhead_q6k_sparse_rows_range= (real ARM64
+     =I8MM SMMLA=) directly on extracted leaf tails, plus a dense full-vocab reference path for
+     honest Amdahl comparison.
+2. *Isolated Lever-E Domain FFI & Pure Hexagonal Yuanxu DI (=Runtime.emmu +unified-end2end-wave=)*:
+   - Adds [[file:../../csrc/ffi-unified-e2e-wave.ss][ffi-unified-e2e-wave.ss]] and mounts
+     =(emmu ... +unified-end2end-wave)= in [[file:../../init.ss][init.ss]] via
+     [[file:../../runtime/emmu/unified-end2end-wave.ss][unified-end2end-wave.ss]] with zero sibling
+     runtime static imports and asynchronous CPU LM-Head || Metal 3 MoE wave overlap.
+
+** Requirements & Scenarios
+
+*** Requirement: Causal Leaf-Tail, Active-Subspace Fail-Closed & Surgical CEGAR Clean-Slot Freeze
+:PROPERTIES:
+:ID: kont-adr-0113-req-1
+:REQ_ID: REQ-EMMUE2E-1
+:SYSML_REQ: REQ-EMMUE2E-1
+:END:
+
+End-to-end wave projection SHALL extract strictly disjoint causal leaf tails =(r+1)*seq_len - 1=
+under strict tenant-domain equality, SHALL reject empty or unsorted active subspaces fail-closed
+with zero =Q6_K= rows loaded, SHALL preserve clean high-margin slots bit-exact (=0-ULP= freeze)
+during surgical CEGAR merge, and SHALL escalate 100% of slots when =audit_exact != 0=.
+
+**** Scenario: Live Token-In -> Token-Out Metal 3 MoE + ARM64 I8MM Sparse LM-Head Overlap
+- WHEN a 16-layer, 128-expert =ADR-0112= Metal 3 Mega-Wave Ring produces =4,096= logical hidden
+  states (=32= requests x =128= tokens) and overlaps CPU ARM64 =I8MM= Active-Subspace =Q6_K= Sparse
+  LM-Head (=|U| = 256= out of =V = 16,384=) across waves.
+- THEN LM-Head cost collapses from dense full-vocab projection to sub-millisecond (<0.5 ms),
+  hiding completely behind the =3.24 ms= Metal 3 GPU MoE wave with =0= NaNs and =0-ULP= clean freeze.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuUnifiedE2eWaveSafety.lean][EmmuUnifiedE2eWaveSafety.lean]] (=12= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-unified-e2e-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-unified-e2e-protocols.sysml][emmu-unified-e2e-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/unified-end2end-wave.ss][unified-end2end-wave.ss]], [[file:../../t/integration/server/emmu-unified-e2e-redteam-test.ss][emmu-unified-e2e-redteam-test.ss]], [[file:../../benchmarks/emmu-unified-e2e-bench.ss][emmu-unified-e2e-bench.ss]].
