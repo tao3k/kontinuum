@@ -262,11 +262,11 @@ static kont_idwr_spectral_bank_t *sb8_build_from_matrix(const char *gguf_path,
                                                         double t0,
                                                         double out_f64_4[4],
                                                         uint64_t out_u64_6[6]) {
-    uint32_t R_exp_full = (uint32_t)et->dims[1];
-    uint32_t E_tot = (uint32_t)et->dims[2];
-    if (H != (uint32_t)et->dims[0] || (H % 32u) != 0u ||
-        rank_r == 0u || rank_r > N_rows || N_rows > 256u ||
-        n_experts_build > E_tot || rows_per_expert > R_exp_full) return NULL;
+    uint32_t R_exp_full = et ? (uint32_t)et->dims[1] : 0u;
+    uint32_t E_tot      = et ? (uint32_t)et->dims[2] : 0u;
+    if (et && H != (uint32_t)et->dims[0]) return NULL;
+    if ((H % 32u) != 0u || rank_r == 0u || rank_r > N_rows || N_rows > 256u) return NULL;
+    if (et && (n_experts_build > E_tot || rows_per_expert > R_exp_full)) return NULL;
 
     double *K = (double *)calloc((size_t)N_rows * (size_t)N_rows, sizeof(double));
     double *U = (double *)calloc((size_t)N_rows * (size_t)N_rows, sizeof(double));
@@ -347,6 +347,25 @@ static kont_idwr_spectral_bank_t *sb8_build_from_matrix(const char *gguf_path,
             double err = fabs(d - ((i == j) ? 1.0 : 0.0));
             if (err > ortho_err) ortho_err = err;
         }
+    }
+
+    if (!et) {
+        kont_idwr_spectral_bank_t *sb = (kont_idwr_spectral_bank_t *)calloc(1u, sizeof(*sb));
+        if (!sb) { free(vr); return NULL; }
+        sb->rank_r     = rank_r;
+        sb->hidden_dim = H;
+        sb->vr         = vr;
+        out_f64_4[0]   = sb8_now_ms() - t0;
+        out_f64_4[1]   = ortho_err;
+        out_f64_4[2]   = (tot_e > 1e-12) ? (100.0 * top_e / tot_e) : 0.0;
+        out_f64_4[3]   = 1.0;
+        out_u64_6[0]   = (uint64_t)rank_r;
+        out_u64_6[1]   = (uint64_t)H;
+        out_u64_6[2]   = 0ULL;
+        out_u64_6[3]   = 0ULL;
+        out_u64_6[4]   = ((uint64_t)rank_r * (uint64_t)H * 4ULL + 1023ULL) / 1024ULL;
+        out_u64_6[5]   = 0ULL;
+        return sb;
     }
 
     int fd = open(gguf_path, O_RDONLY);
@@ -460,6 +479,21 @@ kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_from_context(
     return sb8_build_from_matrix(
         gguf_path, &et, ctx_x_f32, n_ctx_tokens, (uint32_t)et.dims[0],
         rank_r, n_experts_build, rows_per_expert, t0, out_f64_4, out_u64_6);
+}
+
+kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_basis_only(
+    const float *ctx_x_f32,
+    uint32_t n_ctx_tokens,
+    uint32_t hidden_dim,
+    uint32_t rank_r,
+    double out_f64_4[4],
+    uint64_t out_u64_6[6]) {
+    if (!ctx_x_f32 || n_ctx_tokens == 0u || hidden_dim == 0u ||
+        !out_f64_4 || !out_u64_6) return NULL;
+    double t0 = sb8_now_ms();
+    return sb8_build_from_matrix(
+        NULL, NULL, ctx_x_f32, n_ctx_tokens, hidden_dim,
+        rank_r, 0u, 0u, t0, out_f64_4, out_u64_6);
 }
 
 void kont_idwr_spectral_bank_close(kont_idwr_spectral_bank_t *sb) {

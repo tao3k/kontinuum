@@ -10,6 +10,7 @@
 (export SpectralBank.
         build-spectral-bank!
         build-spectral-bank-from-context!
+        build-spectral-basis-only!
         close-spectral-bank!
         spectral-manifold-forward!
         spectral-orthogonal-upgrade!
@@ -63,6 +64,25 @@
         ortho-max-err:       (f64vector-ref f4 1)
         basis-energy-pct:    (f64vector-ref f4 2)
         coeff-compression-x: (f64vector-ref f4 3))))
+
+(def (build-spectral-basis-only! ctx-x-f32 n-ctx-tokens hidden-dim rank-r)
+  (let* ((f4 (make-f64vector 4 0.0))
+         (u6 (make-u64vector 6 0))
+         (h  (c-kont-idwr-spectral-bank-build-basis-only
+              ctx-x-f32 n-ctx-tokens hidden-dim rank-r f4 u6)))
+    (unless h (error "kont_idwr_spectral_bank_build_basis_only failed" n-ctx-tokens hidden-dim rank-r))
+    (.o (:: @ SpectralBank.)
+        handle-box:          (box h)
+        rank-r:              (u64vector-ref u6 0)
+        hidden-dim:          (u64vector-ref u6 1)
+        rows-per-expert:     0
+        n-experts-built:     0
+        per-expert-fp16-kb:  (u64vector-ref u6 4)
+        per-expert-q4-0-kb:  0
+        build-ms:            (f64vector-ref f4 0)
+        ortho-max-err:       (f64vector-ref f4 1)
+        basis-energy-pct:    (f64vector-ref f4 2)
+        coeff-compression-x: 1.0)))
 
 (def (close-spectral-bank! sb)
   (let* ((bx (.@ sb handle-box))

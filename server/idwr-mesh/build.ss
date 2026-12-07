@@ -22,4 +22,5 @@
         "bitplane-pager"
         "predictive-pager"
         "spectral-basis"
-        "unified-8d-runtime")))
+        "unified-8d-runtime"
+        "unified-8d-gateway")))

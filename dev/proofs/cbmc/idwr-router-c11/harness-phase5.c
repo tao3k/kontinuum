@@ -665,5 +665,26 @@ int main(void) {
         assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 20u, 10u, 99u, 24u, 1u, 100u, 0u) == 0);
         assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 95u, 32u, 1u, 2u, 99u, 10u, 0u) == 0);
     }
+
+    /* 72. REQ-IDWR-72: Production 8D Dual-Model 42.66 GiB OpenAI HTTP/1.1 + SSE Gateway (`203/203` Mutants!) */
+    {
+        uint32_t g_h2 = nondet_u32(), g_m2 = nondet_u32(), g_t2 = nondet_u32(), g_cr = nondet_u32();
+        uint32_t g_sc = nondet_u32(), g_sd = nondet_u32(), g_ns = nondet_u32(), g_co = nondet_u32();
+        uint32_t g_dm = nondet_u32(), g_rl = nondet_u32(), g_as = nondet_u32(), g_ar = nondet_u32();
+        uint32_t g_pp = nondet_u32(), g_pm = nondet_u32(), g_hr = nondet_u32(), g_ei = nondet_u32();
+        uint32_t g_eo = nondet_u32(), g_nl = nondet_u32(), g_nf = nondet_u32();
+        if (kont_idwr_unified_8d_gateway_admitted(g_h2, g_m2, g_t2, g_cr, g_sc, g_sd, g_ns, g_co,
+                                                  g_dm, g_rl, g_as, g_ar, g_pp, g_pm, g_hr, g_ei,
+                                                  g_eo, g_nl, g_nf)) {
+            assert(g_h2 == 1u && g_m2 == 1u && g_t2 == 1u && g_cr >= 3u && g_sc >= 8u && g_sd == 1u && g_ns == 1u);
+            assert(g_co >= 2u && g_dm >= 2u && g_rl == 0u && g_as == 0u && g_ar == 0u &&
+                   g_pp >= 1u && g_pp <= 512u && g_pm >= 1u && g_pm <= 512u && g_hr >= 4096u);
+            assert(g_ei >= 2u && g_eo >= 1u && g_nl == 1u && g_nf == 0u);
+        }
+        assert(kont_idwr_unified_8d_gateway_admitted(1u, 1u, 1u, 4u, 18u, 1u, 1u, 2u, 2u, 0u, 0u, 0u, 310u, 286u, 32768u, 4u, 1u, 1u, 0u) == 1);
+        assert(kont_idwr_unified_8d_gateway_admitted(0u, 0u, 0u, 1u, 2u, 0u, 0u, 2u, 2u, 0u, 0u, 0u, 310u, 286u, 32768u, 4u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_unified_8d_gateway_admitted(1u, 1u, 1u, 4u, 18u, 1u, 1u, 1u, 1u, 2u, 64u, 2500u, 2048u, 2048u, 512u, 4u, 1u, 1u, 0u) == 0);
+        assert(kont_idwr_unified_8d_gateway_admitted(1u, 1u, 1u, 4u, 18u, 1u, 1u, 2u, 2u, 0u, 0u, 0u, 310u, 286u, 32768u, 0u, 0u, 0u, 0u) == 0);
+    }
     return 0;
 }

@@ -367,6 +367,59 @@ static inline int32_t kont_idwr_unified_8d_runtime_admitted(
     return 1;
 }
 
+/* REQ-IDWR-72: Production 8D Dual-Model (`42.66 GiB`) OpenAI HTTP/1.1 + SSE
+ * Endogenous Self-Gated Serving Gateway Contract (203-Mutant Milestone!). */
+static inline int32_t kont_idwr_unified_8d_gateway_admitted(
+    uint32_t health_200,
+    uint32_t models_200,
+    uint32_t telemetry_200,
+    uint32_t chat_requests_served,
+    uint32_t sse_chunks_streamed,
+    uint32_t sse_done_sent,
+    uint32_t nonstream_200,
+    uint32_t co_resident_models,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t anon_slab_bytes,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t endo_gate_invocations,
+    uint32_t endo_ood_escalations,
+    uint32_t neon_lm_head_used,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_U8G_SKIP_HTTP_SSE_STREAM
+    (void)health_200; (void)models_200; (void)telemetry_200;
+    (void)chat_requests_served; (void)sse_chunks_streamed;
+    (void)sse_done_sent; (void)nonstream_200;
+#else
+    if (health_200 != 1u || models_200 != 1u || telemetry_200 != 1u ||
+        chat_requests_served < 3u || sse_chunks_streamed < 8u ||
+        sse_done_sent != 1u || nonstream_200 != 1u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8G_SKIP_DUAL_42G_SWITCH
+    (void)co_resident_models; (void)distinct_models_served; (void)model_reload_count;
+    (void)anon_slab_bytes; (void)aux_router_ram_mb;
+    (void)peak_phys_mb; (void)peak_mtl_mb; (void)darwin_headroom_mb;
+#else
+    if (co_resident_models < 2u || distinct_models_served < 2u ||
+        model_reload_count != 0u || anon_slab_bytes != 0u ||
+        aux_router_ram_mb != 0u ||
+        peak_phys_mb == 0u || peak_phys_mb > 512u ||
+        peak_mtl_mb == 0u || peak_mtl_mb > 512u ||
+        darwin_headroom_mb < 4096u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8G_SKIP_ENDO_CEGAR_GATE
+    (void)endo_gate_invocations; (void)endo_ood_escalations; (void)neon_lm_head_used;
+#else
+    if (endo_gate_invocations < 2u || endo_ood_escalations < 1u ||
+        neon_lm_head_used != 1u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

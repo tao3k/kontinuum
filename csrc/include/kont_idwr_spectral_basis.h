@@ -50,6 +50,17 @@ kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_from_context(
     double out_f64_4[4],
     uint64_t out_u64_6[6]);
 
+/* Quantization-agnostic Basis-Only Online Session-Context Spectral Basis `V_r`
+ * (ZERO disk I/O! Works identically for IQ4_XS Qwen4-35B, Q4_0 Gemma-4-26B, or
+ * any future weight format to power `kont_idwr_endogenous_self_gate`). */
+kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_basis_only(
+    const float *ctx_x_f32,
+    uint32_t n_ctx_tokens,
+    uint32_t hidden_dim,
+    uint32_t rank_r,
+    double out_f64_4[4],
+    uint64_t out_u64_6[6]);
+
 void kont_idwr_spectral_bank_close(kont_idwr_spectral_bank_t *sb);
 
 /* Read-only zero-copy accessor to orthonormal basis `V_r` for endogenous self-gating. */
