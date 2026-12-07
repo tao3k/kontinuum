@@ -45,6 +45,9 @@
   .local-arr:   (lambda (ty name len) `(local-array ,ty ,name ,len))
   .local-sync:  (lambda () '(local-barrier))
   .warp-sum:    (lambda (expr) `(call warp_sum ,expr))
+  .warp-max:    (lambda (expr) `(call warp_max ,expr))
+  .warp-min:    (lambda (expr) `(call warp_min ,expr))
+  .u16-as-f16:  (lambda (u16-expr) `(call float (call-t as_type (half) ,u16-expr)))
   .dot:         (lambda (a b) `(call dot ,a ,b))
   .gid-1d:      (lambda () 'tgid)
   .gid-x:       (lambda () '(field tgid x))
@@ -67,6 +70,9 @@
   .local-arr:   (lambda (ty name len) `(tg-array ,ty ,name ,len))
   .local-sync:  (lambda () '(tg-barrier))
   .warp-sum:    (lambda (expr) `(call simd_sum ,expr))
+  .warp-max:    (lambda (expr) `(call simd_max ,expr))
+  .warp-min:    (lambda (expr) `(call simd_min ,expr))
+  .u16-as-f16:  (lambda (u16-expr) `(call float (call-t as_type (half) ,u16-expr)))
   .kernel-1d:
    (lambda (name args body)
      `(kernel ,name
@@ -99,6 +105,9 @@
   .local-arr:   (lambda (ty name len) `(cuda-shared-array ,ty ,name ,len))
   .local-sync:  (lambda () '(call-stmt __syncthreads))
   .warp-sum:    (lambda (expr) `(call kont_cuda_warp_sum ,expr))
+  .warp-max:    (lambda (expr) `(call kont_cuda_warp_max ,expr))
+  .warp-min:    (lambda (expr) `(call kont_cuda_warp_min ,expr))
+  .u16-as-f16:  (lambda (u16-expr) `(call __half2float (call __ushort_as_half ,u16-expr)))
   .dot:         (lambda (a b) `(call kont_cuda_dot ,a ,b))
   .gid-1d:      (lambda () '(field blockIdx x))
   .gid-x:       (lambda () '(field blockIdx x))
@@ -123,7 +132,9 @@
   warp-size:    64
   warp-shift:   6
   warp-mask:    63
-  .warp-sum:    (lambda (expr) `(call kont_hip_wave_sum ,expr)))
+  .warp-sum:    (lambda (expr) `(call kont_hip_wave_sum ,expr))
+  .warp-max:    (lambda (expr) `(call kont_hip_wave_max ,expr))
+  .warp-min:    (lambda (expr) `(call kont_hip_wave_min ,expr)))
 
 ;; 4. Huawei Ascend CANN / AscendC Lowering (GM + UB + PipeBarrier + Vector reduce).
 (.def (AscendTileLowering. self [TileLoweringBase.])
@@ -139,6 +150,9 @@
   .local-arr:   (lambda (ty name len) `(ascend-ub-array ,ty ,name ,len))
   .local-sync:  (lambda () '(call-stmt kont_ascend_pipe_barrier))
   .warp-sum:    (lambda (expr) `(call kont_ascend_vec_sum ,expr))
+  .warp-max:    (lambda (expr) `(call kont_ascend_vec_max ,expr))
+  .warp-min:    (lambda (expr) `(call kont_ascend_vec_min ,expr))
+  .u16-as-f16:  (lambda (u16-expr) `(call kont_ascend_u16_to_f32 ,u16-expr))
   .gid-1d:      (lambda () '(call GetBlockIdx))
   .gid-x:       (lambda () '(call GetBlockIdxX))
   .gid-y:       (lambda () '(call GetBlockIdxY))
@@ -170,6 +184,9 @@
   .local-arr:   (lambda (ty name len) `(vk-shared-array ,ty ,name ,len))
   .local-sync:  (lambda () '(call-stmt barrier))
   .warp-sum:    (lambda (expr) `(call subgroupAdd ,expr))
+  .warp-max:    (lambda (expr) `(call subgroupMax ,expr))
+  .warp-min:    (lambda (expr) `(call subgroupMin ,expr))
+  .u16-as-f16:  (lambda (u16-expr) `(call unpackHalf2x16_lo ,u16-expr))
   .gid-1d:      (lambda () '(field gl_WorkGroupID x))
   .gid-x:       (lambda () '(field gl_WorkGroupID x))
   .gid-y:       (lambda () '(field gl_WorkGroupID y))

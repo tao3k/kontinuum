@@ -6,7 +6,8 @@
 (import :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-embed-attn
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-qmm-glu-router
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-router-select
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -14,4 +15,5 @@
   (append (emit-batch-embed-attn-ast)
           (emit-batch-qmm-glu-router-ast)
           (emit-batch-router-select-ast)
-          (emit-batch-mv-wide-ast)))
+          (emit-batch-mv-wide-ast)
+          (emit-spec-quant-tiles-ast)))

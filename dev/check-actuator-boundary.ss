@@ -254,7 +254,9 @@
                                 (set! leaks (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt) leaks))))
                             forb-v))
                         (lp)))))))))
-        '("kernel/tile-pipeline/graph-ast/batch-mv-wide.ss")))
+        '("kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
+          "kernel/tile-pipeline/graph-ast/spec-quant-formats.ss"
+          "kernel/tile-pipeline/graph-ast/spec-quant-tiles.ss")))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

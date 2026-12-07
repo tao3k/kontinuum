@@ -20,11 +20,13 @@
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/utf8-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/c4-diamond-salvage
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles)
 
 (export emmu-shortlist-c4-test)
 
@@ -409,4 +411,41 @@
           ;; Exact 0-ULP output parity AND Hot Suffix Salvage accepted 3 tokens with ZERO re-draft!
           (check got => ref)
           (check (>= (decode-telemetry-draft-accepted tel) 3) => #t)
-          (check (< (decode-telemetry-waves tel) (length ref)) => #t))))))
+          (check (< (decode-telemetry-waves tel) (length ref)) => #t))))
+
+    (test-case "17. ADR-0163 5-backend specialized zero-spill quant-tiles & PSO cross-check"
+      ;; Verify ALL 5 GPU backends lower all 36 zero-spill kernels cleanly!
+      (let* ((metal-ast (emit-spec-quant-tiles-ast MetalTileLowering.))
+             (metal-names (map (lambda (k) (symbol->string (cadr k))) metal-ast)))
+        (check (length metal-ast) => 36)
+        (for-each
+          (lambda (L)
+            (let ((ast (emit-spec-quant-tiles-ast L)))
+              (check (length ast) => 36)))
+          (all-tile-lowerings))
+        ;; Verify EVERY specialized PSO emitted by graph-dispatch-spec.ss exists in metal-names!
+        (for-each
+          (lambda (B)
+            (for-each
+              (lambda (tt)
+                (let ((p (spec-qmm-plan tt B)))
+                  (when p
+                    (check (and (member (car p) metal-names) #t) => #t)
+                    ;; Zero-spill invariant: M * NR <= 16 (NR = rows_per_tg / 4)
+                    (check (<= (* B (quotient (cdr p) 4)) 16) => #t)))
+                (let ((g (spec-glu-plan tt B)))
+                  (when g
+                    (check (and (member (car g) metal-names) #t) => #t)
+                    (check (<= (* 2 B (quotient (cdr g) 4)) 16) => #t))))
+              '(2 8 12 13))
+            (let ((hd (spec-hc-down-plan 8 B)))
+              (check (and hd (member (car hd) metal-names) (= (cdr hd) 4)) => #t))
+            (let ((hu (spec-hc-up-plan 14 B)))
+              (check (and hu (member (car hu) metal-names) #t) => #t))
+            (let ((lm (spec-lmhead-q6k-plan 14 B)))
+              (check (and lm (member (car lm) metal-names) #t) => #t)))
+          '(1 2 3 4 5 6 7 8))
+        (check (and (member (spec-moe-gu-fast-name #f 2) metal-names) #t) => #t)
+        (check (and (member (spec-moe-gu-fast-name #t 23) metal-names) #t) => #t)
+        (check (and (member (spec-moe-dn-fast-name 2) metal-names) #t) => #t)
+        (check (and (member (spec-moe-dn-fast-name 12) metal-names) #t) => #t)))))
