@@ -53,4 +53,5 @@
               audit-chain-policy-reload
               distributed-protocol-bridge
               distributed-handoff-mesh
-              cluster-quorum-failover))
+              cluster-quorum-failover
+              federated-quorum-reconciler))

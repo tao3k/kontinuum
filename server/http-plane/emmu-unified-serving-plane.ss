@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
+        :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -694,6 +695,14 @@
         (string=? path "/v1/protocols/quorum/tx/step")
         (string=? path "/v1/protocols/quorum/failover-orchestrate"))
     (dispatch-emmu-cluster-quorum-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0145: Federated Multi-Session Batch Evacuation, Split-Brain Reconciliation & SSE Re-Attach
+   ((or (string=? path "/v1/protocols/reconcile/telemetry")
+        (string=? path "/v1/protocols/reconcile/evacuate-batch")
+        (string=? path "/v1/protocols/reconcile/split-brain")
+        (string=? path "/v1/protocols/reconcile/stream-reattach"))
+    (dispatch-emmu-federated-reconciler-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; ADR-0139 / ADR-0144: Table-driven L1 json-proto Distributed Protocol Bridge

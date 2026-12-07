@@ -21,6 +21,7 @@
         "emmu-distributed-protocol-serving"
         "emmu-distributed-handoff-serving"
         "emmu-cluster-quorum-serving"
+        "emmu-federated-reconciler-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

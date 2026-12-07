@@ -25,6 +25,7 @@
         KontinuumSiliconControlProfile.
         KontinuumHandoffMeshProfile.
         KontinuumQuorumFailoverProfile.
+        KontinuumFederatedReconcilerProfile.
         MeshProtocolRegistry.
         make-protocol-registry
         protocol-registry-ids
@@ -122,6 +123,10 @@
 (def KontinuumQuorumFailoverJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-quorum-failover.json"))
 (.def (KontinuumQuorumFailoverProfile. @ [KontinuumQuorumFailoverJson KontinuumHandoffMeshProfile.]))
 
+;; Federated Quorum Reconciler inherits KontinuumQuorumFailoverProfile. (6-level POO)!
+(def KontinuumFederatedReconcilerJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-federated-reconciler.json"))
+(.def (KontinuumFederatedReconcilerProfile. @ [KontinuumFederatedReconcilerJson KontinuumQuorumFailoverProfile.]))
+
 (.def (MeshProtocolRegistry. self)
   cache-engine:     'emmu-cache
   contract-version: "serving-protocol-contract-v1"
@@ -136,15 +141,17 @@
                    "kontinuum-emmu-responses-v1"
                    "kontinuum-emmu-silicon-control-v1"
                    "kontinuum-emmu-handoff-mesh-v1"
-                   "kontinuum-emmu-quorum-failover-v1")))
-    (hash-put! tbl "openai-responses-v1"               OpenAIResponsesProfile.)
-    (hash-put! tbl "vllm-control-v1"                   VllmControlProfile.)
-    (hash-put! tbl "sglang-router-v1"                  SglangRouterProfile.)
-    (hash-put! tbl "kubernetes-gie-epp-v1"             KubernetesGieEppProfile.)
-    (hash-put! tbl "kontinuum-emmu-responses-v1"       KontinuumResponsesProfile.)
-    (hash-put! tbl "kontinuum-emmu-silicon-control-v1" KontinuumSiliconControlProfile.)
-    (hash-put! tbl "kontinuum-emmu-handoff-mesh-v1"    KontinuumHandoffMeshProfile.)
-    (hash-put! tbl "kontinuum-emmu-quorum-failover-v1" KontinuumQuorumFailoverProfile.)
+                   "kontinuum-emmu-quorum-failover-v1"
+                   "kontinuum-emmu-federated-reconciler-v1")))
+    (hash-put! tbl "openai-responses-v1"                   OpenAIResponsesProfile.)
+    (hash-put! tbl "vllm-control-v1"                       VllmControlProfile.)
+    (hash-put! tbl "sglang-router-v1"                      SglangRouterProfile.)
+    (hash-put! tbl "kubernetes-gie-epp-v1"                 KubernetesGieEppProfile.)
+    (hash-put! tbl "kontinuum-emmu-responses-v1"           KontinuumResponsesProfile.)
+    (hash-put! tbl "kontinuum-emmu-silicon-control-v1"     KontinuumSiliconControlProfile.)
+    (hash-put! tbl "kontinuum-emmu-handoff-mesh-v1"        KontinuumHandoffMeshProfile.)
+    (hash-put! tbl "kontinuum-emmu-quorum-failover-v1"     KontinuumQuorumFailoverProfile.)
+    (hash-put! tbl "kontinuum-emmu-federated-reconciler-v1" KontinuumFederatedReconcilerProfile.)
     (.o (:: @ MeshProtocolRegistry.)
         mtx:              (make-mutex 'idwr-protocol-registry)
         protos-box:       (box tbl)

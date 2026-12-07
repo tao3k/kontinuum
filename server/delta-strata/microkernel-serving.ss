@@ -422,16 +422,20 @@
 
    ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge &
    ;; Multi-Node Handoff Mesh (`ADR-0139`, `ADR-0141`, `ADR-0142`, `ADR-0144`),
-   ;; preserving upstream `ADR-0143` cluster quorum failover primary routes ---
+   ;; preserving `ADR-0143` cluster quorum failover & `ADR-0145` federated reconciler routes ---
    ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
         (and (string=? method "GET")
-             (string=? path "/v1/protocols/quorum/telemetry")
+             (or (string=? path "/v1/protocols/quorum/telemetry")
+                 (string=? path "/v1/protocols/reconcile/telemetry"))
              'none)
         (and (string=? method "POST")
              (or (string=? path "/v1/protocols/quorum/lease")
                  (string=? path "/v1/protocols/quorum/circuit/step")
                  (string=? path "/v1/protocols/quorum/tx/step")
-                 (string=? path "/v1/protocols/quorum/failover-orchestrate"))
+                 (string=? path "/v1/protocols/quorum/failover-orchestrate")
+                 (string=? path "/v1/protocols/reconcile/evacuate-batch")
+                 (string=? path "/v1/protocols/reconcile/split-brain")
+                 (string=? path "/v1/protocols/reconcile/stream-reattach"))
              'required-u32))
     => (lambda (bridge-seal)
          (let ((disp (or gw.emmu-dispatcher

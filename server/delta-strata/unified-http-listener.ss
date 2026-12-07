@@ -130,14 +130,18 @@
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
               (and (not (or (proto-protocol-bridge-primary-route? method path)
-                            ;; Upstream ADR-0143 cluster quorum failover primary routes
+                            ;; ADR-0143 cluster quorum failover & ADR-0145 federated reconciler primary routes
                             (and (string=? method "GET")
-                                 (string=? path "/v1/protocols/quorum/telemetry"))
+                                 (or (string=? path "/v1/protocols/quorum/telemetry")
+                                     (string=? path "/v1/protocols/reconcile/telemetry")))
                             (and (string=? method "POST")
                                  (or (string=? path "/v1/protocols/quorum/lease")
                                      (string=? path "/v1/protocols/quorum/circuit/step")
                                      (string=? path "/v1/protocols/quorum/tx/step")
-                                     (string=? path "/v1/protocols/quorum/failover-orchestrate")))))
+                                     (string=? path "/v1/protocols/quorum/failover-orchestrate")
+                                     (string=? path "/v1/protocols/reconcile/evacuate-batch")
+                                     (string=? path "/v1/protocols/reconcile/split-brain")
+                                     (string=? path "/v1/protocols/reconcile/stream-reattach")))))
                    (not (strict-island-three-route-allowed? method path))))
           (%with-lst-lock lst
             (lambda () (set! lst.smuggle-blocked-404 (fx+ lst.smuggle-blocked-404 1))))

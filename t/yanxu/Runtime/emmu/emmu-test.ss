@@ -58,7 +58,8 @@
             audit-chain-policy-reload
             distributed-protocol-bridge
             distributed-handoff-mesh
-            cluster-quorum-failover))))
+            cluster-quorum-failover
+            federated-quorum-reconciler))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))
