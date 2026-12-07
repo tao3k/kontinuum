@@ -15,7 +15,10 @@
 ;;;   - `clean-raw-piece`: optional byte-level cleanup (e.g. SentencePiece `<0xNN>`/U+2581).
 ;;; Zero per-model C/ObjC code is needed!
 
-(import :tao3k/kontinuum/csrc/ffi-mtl-graph)
+(import (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/csrc/ffi-mtl-graph
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+                 active-graph-pipeline-profile))
 
 (export
   ;; Constants matching `kont_mg_op_kind_t`
@@ -43,6 +46,7 @@
   +mg-op-gdn-recurrence+
   +mg-op-lm-head-argmax+
   +mg-op-residual-add+
+  +mg-op-broadcast-concat+
   ;; Store metadata & tensor discovery helpers
   mg-meta-str
   mg-meta-u32
@@ -59,6 +63,8 @@
   mg-bind-ple!
   mg-emit!
   mg-set-output!
+  mg-copy-buf!
+  mg-register-graph-mtp!
   ;; Tokenizer & wire-turn helpers for Scheme model modules
   mg-tok-encode-list
   mg-parse-turns-wire
@@ -74,6 +80,8 @@
   model-session-arch
   model-session-graph
   model-session-eos-ids
+  model-session-mtp-draft-fn
+  model-session-mtp-advance!
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!
@@ -104,6 +112,7 @@
 (def +mg-op-gdn-recurrence+    19)
 (def +mg-op-lm-head-argmax+    20)
 (def +mg-op-residual-add+      21)
+(def +mg-op-broadcast-concat+  22)
 
 (def (mg-meta-str store key (default-val ""))
   (let* ((buf (make-u8vector 512 0))
@@ -289,6 +298,15 @@
 ;;   9: finished? (bool)
 ;;  10: utf8-pend-u8 (u8vector len 8)
 ;;  11: utf8-pend-len (u32vector len 1)
+(def +graph-mtp-hooks+ (make-hash-table-eq))
+
+(def (mg-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes)
+  (c-kont-mtl-graph-copy-buf src-g src-buf src-off dst-g dst-buf dst-off n-bytes))
+
+;; Register optional native MTP hooks `(vector draft-fn advance-fn reset-fn close-fn)` for `g`.
+(def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn)
+  (hash-put! +graph-mtp-hooks+ g (vector draft-fn advance-fn reset-fn close-fn)))
+
 (def (open-model-session gguf-path (max-seq-len 2048))
   (let ((store (c-kont-mtl-store-open gguf-path)))
     (unless store (error "open-model-session: kont_mtl_store_open failed" gguf-path))
@@ -304,19 +322,28 @@
           (when g (c-kont-mtl-graph-close g))
           (c-kont-mtl-store-close store)
           (error "open-model-session: failed to create tokenizer or graph" gguf-path arch))
+        (.call (active-graph-pipeline-profile) .stage-libraries! g)
         (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
           (c-kont-mtl-graph-reset g)
-          (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
-                  0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '()))))))
+          (let ((mtp (hash-get +graph-mtp-hooks+ g)))
+            (when mtp (hash-remove! +graph-mtp-hooks+ g))
+            (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
+                    0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp)))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)
+    (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+      (when mtp
+        ((vector-ref mtp 3))
+        (vector-set! sess 13 #f)))
     (when (vector-ref sess 3) (c-kont-mg-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2) (c-kont-mtl-graph-close (vector-ref sess 2)) (vector-set! sess 2 #f))
     (when (vector-ref sess 1) (c-kont-mtl-store-close (vector-ref sess 1)) (vector-set! sess 1 #f))))
 
 (def (model-session-reset! sess)
   (c-kont-mtl-graph-reset (vector-ref sess 2))
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (when mtp ((vector-ref mtp 2))))
   (vector-set! sess 7 0)
   (vector-set! sess 8 #f)
   (vector-set! sess 9 #f)
@@ -327,6 +354,12 @@
 (def (model-session-arch sess)            (vector-ref sess 0))
 (def (model-session-graph sess)           (vector-ref sess 2))
 (def (model-session-eos-ids sess)         (vector-ref sess 5))
+(def (model-session-mtp-draft-fn sess)
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (and mtp (vector-ref mtp 0))))
+(def (model-session-mtp-advance! sess n-acc last-slot)
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (when mtp ((vector-ref mtp 1) n-acc last-slot))))
 (def (model-session-next-input-tok sess)  (vector-ref sess 7))
 (def (model-session-last-prompt-ids sess) (vector-ref sess 12))
 

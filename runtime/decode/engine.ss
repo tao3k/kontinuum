@@ -17,11 +17,14 @@
 ;;;     on both deterministic mock oracles (unit/property tests) and live `kont_mtl_graph`
 ;;;     Metal sessions (Gemma-4-26B, Qwen4-35B, or any future architecture).
 
-(import (only-in :clan/poo/object .def .@ .+)
+(import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/models/mtl-graph/json-proto
         :tao3k/kontinuum/csrc/ffi-mtl-graph
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        :tao3k/kontinuum/runtime/emmu-kv/objects
         "types.ss"
         "roofline.ss"
         "suffix.ss"
@@ -182,53 +185,87 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
-(def (make-metal-graph-decode-backend graph eos-ids (mtp-draft-fn #f) (use-scheme-amx? #t))
-  ;; Pillar 1: Dynamically synthesize & register Scheme-configured AMX PSOs (`BM=32/64`)
-  (when use-scheme-amx?
-    (stage-graph-amx-suite! graph '(q4_0 q8_0 q4_k q5_k q6_k iq4_xs) 'apple8-m2pro #t))
-  (let ((meta4 (make-u32vector 4 0))
-        (sd-out (make-s32vector 16 0)))
+(def (make-metal-graph-decode-backend graph eos-ids
+                                      (mtp-draft-fn #f)
+                                      (use-scheme-amx? #t)
+                                      (pipeline-proto #f)
+                                      (kv-proto #f)
+                                      (mtp-advance-fn #f))
+  ;; Pillar 1: POO JSON-Profile stages Slot 0 + Slot 1 + zero-spill 2D-grid Scheme AMX PSOs!
+  (let ((pp (cond
+             ((not pipeline-proto) (active-graph-pipeline-profile))
+             ((string? pipeline-proto) (resolve-graph-pipeline-profile pipeline-proto))
+             (else pipeline-proto))))
+    (if use-scheme-amx?
+      (.call pp .stage-all! graph)
+      (.call pp .stage-libraries! graph)))
+  ;; Pillar 2 (Pure-Scheme Control Plane): POO EMMU-KV Prototype (`EmmuKvLinearChain.` or `EmmuKvBranchingTree.`)
+  ;; drives stateless single-CB hardware actuator primitives in `metal_graph_tree.m`.
+  (let* ((has-rec? (= 1 (c-kont-mtl-graph-has-recurrent graph)))
+         (kvp      (or kv-proto (if has-rec? EmmuKvLinearChain. EmmuKvBranchingTree.)))
+         (emmu-st  (.call kvp .make-state (c-kont-mtl-graph-max-seq graph)))
+         (meta4    (make-u32vector 4 0))
+         (lin-pars (make-s32vector +emmu-kv-max-nodes+ -1))
+         (fwd-fn   (lambda (toks n run-lm akb plan-u8 out-preds m4)
+                     (c-kont-mtl-graph-forward-plan graph toks n run-lm akb plan-u8 out-preds m4)))
+         (cmp-fn   (lambda (plan-u8) (c-kont-mtl-graph-compact-kv-plan graph plan-u8)))
+         (spos-fn  (lambda (np) (c-kont-mtl-graph-set-pos graph np)))
+         (pos-fn   (lambda () (c-kont-mtl-graph-pos graph)))
+         (mseq-fn  (lambda () (c-kont-mtl-graph-max-seq graph)))
+         (hrec-fn  (lambda () has-rec?))
+         (rsnp-fn  (lambda () (c-kont-mtl-graph-recur-snapshot graph)))
+         (rrst-fn  (lambda () (c-kont-mtl-graph-recur-restore graph)))
+         (rrpl-fn  (lambda (na) (c-kont-mtl-graph-recur-replay graph na)))
+         (raw-step (lambda (tok temp seed)
+                     (let ((rc (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4)))
+                       (if (= rc 0)
+                         (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
+                         (values -1 1)))))
+         (step-fn  (lambda (tok temp seed)
+                     (let-values (((nxt nanf) (raw-step tok temp seed)))
+                       (when (and mtp-advance-fn (>= nxt 0) (= nanf 0))
+                         (mtp-advance-fn 1 0))
+                       (values nxt nanf)))))
+    (do ((i 1 (+ i 1))) ((= i +emmu-kv-max-nodes+))
+      (s32vector-set! lin-pars i (- i 1)))
     (make-decode-backend
      ;; step-fn
-     (lambda (tok temp seed)
-       (let ((rc (c-kont-mtl-graph-step graph tok (exact->inexact temp) seed meta4)))
-         (if (= rc 0)
-           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
-           (values -1 1))))
-     ;; verify-batch-fn
+     step-fn
+     ;; verify-batch-fn (100% Scheme POO EMMU-KV linear chain -> stateless GPU actuator)
      (lambda (toks-s32 n temp seed out-s32)
-       (let ((rc (c-kont-mtl-graph-verify-batch graph toks-s32 n (exact->inexact temp) seed out-s32 meta4)))
-         (if (= rc 0)
-           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
-           (values 0 1))))
-     ;; verify-tree-fn (Pillar 2+3: ASCENT-certified EMMU-KV tree verification + 1-CB compaction)
+       (let-values (((na nanf)
+                     (.call EmmuKvLinearChain. .verify-on-actuator!
+                       emmu-st toks-s32 lin-pars #f n 0 (exact->inexact temp) seed out-s32 meta4
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step)))
+         (when (and mtp-advance-fn (> na 0) (= nanf 0))
+           (mtp-advance-fn na (- na 1)))
+         (values na nanf)))
+     ;; verify-tree-fn (Pillar 2+3: POO EMMU-KV prototype -> stateless GPU actuator)
      (lambda (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32)
-       (let ((rc (if masks-u64-opt
-                   (c-kont-mtl-graph-verify-tree-emmu-kv graph toks-s32 pars-s32 masks-u64-opt n akb
-                                                         (exact->inexact temp) seed out-s32 meta4)
-                   (c-kont-mtl-graph-verify-tree graph toks-s32 pars-s32 n akb
-                                                 (exact->inexact temp) seed out-s32 meta4))))
-         (if (= rc 0)
-           (values (u32vector-ref meta4 0) (u32vector-ref meta4 1))
-           (values 0 1))))
-     ;; set-causal-experts-fn (Pillar 3: Temporal-Causality ASCENT -> EMMU-KV expert mask)
+       (let-values (((na nanf)
+                     (.call kvp .verify-on-actuator!
+                       emmu-st toks-s32 pars-s32 masks-u64-opt n akb (exact->inexact temp) seed out-s32 meta4
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step)))
+         (when (and mtp-advance-fn (> na 0) (= nanf 0))
+           (let ((lslot (let ((sl (emmu-kv-tree-state-acc-nodes emmu-st)))
+                          (if (and sl (> na 0)) (u32vector-ref sl (- na 1)) (- na 1)))))
+             (mtp-advance-fn na lslot)))
+         (values na nanf)))
+     ;; set-causal-experts-fn (Pillar 3: Temporal-Causality ASCENT -> pure-Scheme EMMU-KV mask)
      (lambda (mask-u64-8 active? budget)
-       (c-kont-mtl-graph-set-emmu-kv-causal-experts graph mask-u64-8 (if active? 1 0) budget))
+       (emmu-kv-tree-set-causal-experts! emmu-st mask-u64-8 active? budget)
+       0)
      ;; mtp-draft-fn (optional native blk.40 MTP predictor)
      mtp-draft-fn
-     ;; self-draft-fn (optional reduced-K Metal self-draft)
+     ;; self-draft-fn (POO pure-Scheme reduced-K self-draft loop over stateless GPU actuator)
      (lambda (cur-tok max-n topk eos-id)
-       (let* ((want (min 16 (max 0 max-n)))
-              (got  (if (> want 0)
-                      (c-kont-mtl-graph-self-draft graph cur-tok want topk eos-id sd-out)
-                      0)))
-         (let lp ((i 0) (acc '()))
-           (if (>= i got) (reverse acc)
-               (lp (+ i 1) (cons (s32vector-ref sd-out i) acc))))))
+       (.call kvp .self-draft-on-actuator!
+         emmu-st cur-tok max-n topk eos-id
+         fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))
      ;; pos-fn
-     (lambda () (c-kont-mtl-graph-pos graph))
+     pos-fn
      ;; max-seq-fn
-     (lambda () (c-kont-mtl-graph-max-seq graph))
+     mseq-fn
      ;; eos-ids
      eos-ids)))
 
@@ -336,10 +373,21 @@
          (ascent?   (.@ strat use-ascent-causal?))
          (akb-pack  (+ (if (.@ strat lossless?) 0 (.@ strat graded-topk))
                        (* (if (.@ strat lossless?) 0 (.@ strat expert-budget)) 256)))
+         (causal-fn (decode-backend-set-causal-experts-fn bk))
          (toks-in   (%decode-engine-toks-in eng))
-         (pars-in   (%decode-engine-pars-in eng))
+         (pars-in   (%decode-engine-toks-in eng))
          (toks-out  (%decode-engine-toks-out eng))
          (stoch?    (> temp 1e-4)))
+    (set! pars-in (%decode-engine-pars-in eng))
+    ;; Pillar 3: Wire live Temporal-Causality ASCENT expert budget into pure-Scheme EMMU-KV
+    (when causal-fn
+      (if (and ascent? (not (.@ strat lossless?)) (> (.@ strat expert-budget) 0))
+        (let* ((bud  (.@ strat expert-budget))
+               (plan (ascent-govern-decode-experts
+                       '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+                       '(0 1 2 3) '(4 5) '((0 . 8) (1 . 9)) '(0 1) '() '(0 1 8) bud)))
+          (causal-fn (causal-expert-budget-plan-mask-u64-8 plan) #t bud))
+        (causal-fn #f #f 0)))
     ;; Ensure first-tok is in suffix history (avoid duplicate if already tail of prompt-toks)
     (let ((last-p (let lp ((xs prompt-toks) (prev #f))
                     (if (null? xs) prev (lp (cdr xs) (car xs))))))
@@ -368,9 +416,23 @@
                                  (clamp-gamma (%decode-engine-gamma eng)
                                               (min max-g (- max-b 1))
                                               pos mseq))))
-                 (tree-n  (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
+                 (tree-n0 (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
                             (suffix-drafter-propose-tree sd cur (+ 1 cap-g) (.@ strat tree-branch) toks-in pars-in)
                             1))
+                 ;; Hybrid Tree Fusion: when Suffix proposed a tree AND native MTP is available,
+                 ;; graft the MTP rollout as a parallel root branch inside the SAME EMMU-KV tree!
+                 (tree-n  (if (and use-tree? (> tree-n0 1) (< tree-n0 (+ 1 cap-g))
+                                   (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                            (let* ((rem-room (- (+ 1 cap-g) tree-n0))
+                                   (mtp-xs   ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))))
+                              (let graft ((xs mtp-xs) (idx tree-n0) (par 0))
+                                (if (or (null? xs) (>= idx (+ 1 cap-g)))
+                                  idx
+                                  (begin
+                                    (s32vector-set! toks-in idx (car xs))
+                                    (s32vector-set! pars-in idx par)
+                                    (graft (cdr xs) (+ idx 1) idx)))))
+                            tree-n0))
                  (draft   (if (> tree-n 1) '() (%propose-draft eng cur cap-g)))
                  (dlen    (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
                  (B       (+ 1 dlen)))

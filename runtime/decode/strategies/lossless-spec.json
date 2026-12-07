@@ -8,8 +8,8 @@
   "enable-suffix?": true,
   "suffix-min-n": 2,
   "suffix-max-n": 8,
-  "enable-mtp?": false,
+  "enable-mtp?": true,
   "enable-self-draft?": false,
   "graded-topk": 0,
-  "description": "Bit-exact 0-ULP lossless speculative decode powered by zero-cost Suffix Automaton + adaptive horizon governor"
+  "description": "Bit-exact 0-ULP lossless speculative decode powered by Tier-1 Suffix Automaton + Tier-2 native GGUF MTP (when present) + adaptive horizon governor"
 }

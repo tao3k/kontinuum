@@ -121,14 +121,18 @@ typedef struct {
 typedef struct {
     id<MTLDevice>               dev;
     id<MTLLibrary>              lib;
-    /* Single-token B=1 NR=4 PSOs */
+    id<MTLLibrary>              batch_lib;
+    int                         base_psos_ready;
+    int                         batch_psos_ready;
+    /* Single-token B=1 NR=4 PSOs (loaded from Scheme kernel/tile-pipeline/) */
     id<MTLComputePipelineState> embed_gather;
     id<MTLComputePipelineState> gemv_q4_0, gemv_q8_0, gemv_q4_k, gemv_q5_k, gemv_q6_k, gemv_bf16, gemv_f16, gemv_f32;
-    id<MTLComputePipelineState> glu_q4_0, glu_q8_0, glu_q4_k;
-    id<MTLComputePipelineState> rmsnorm, rmsnorm_add, merge_norm_scale, residual_add;
+    id<MTLComputePipelineState> glu_q4_0, glu_q8_0, glu_q4_k, glu_q5_k;
+    id<MTLComputePipelineState> rmsnorm, rmsnorm_add, merge_norm_scale, residual_add, broadcast_concat;
     id<MTLComputePipelineState> qkv_prep, gqa_attn;
-    id<MTLComputePipelineState> router_topk, moe_gu_fused_q4_0, moe_gu_split_iq4xs, moe_down_q4_0, moe_down_q4_k, shexp_down_q8_0;
-    id<MTLComputePipelineState> hc_norm, hc_down_q8_0, hc_up_mix, hc_post;
+    id<MTLComputePipelineState> router_topk, moe_gu_fused_q4_0, moe_gu_split_iq4xs, moe_gu_split_q5_k;
+    id<MTLComputePipelineState> moe_down_q4_0, moe_down_q4_k, moe_down_q5_k, shexp_down_q8_0, shexp_down_q5_k;
+    id<MTLComputePipelineState> hc_norm, hc_down_q8_0, hc_down_q5_k, hc_up_mix, hc_post;
     id<MTLComputePipelineState> ple_gate_conv, gdn_conv, gdn_l2norm, gdn_recur;
     id<MTLComputePipelineState> lmhead_project, argmax_reduce;
     /* Batched B=1..64 QMM + Expert-Coalesced MoE + Causal Tree PSOs */
@@ -140,6 +144,7 @@ typedef struct {
     id<MTLComputePipelineState> moe_down_reduce, shexp_down_add_b_q8_0;
     id<MTLComputePipelineState> argmax_reduce_b;
     id<MTLComputePipelineState> hc_norm_b, hc_down_b_q8_0, hc_up_mix_b, hc_post_b;
+    id<MTLComputePipelineState> qmm_sb, glu_sb, hc_down_sb_q8_0, hc_up_mix_sb, lmhead_sb;
     id<MTLComputePipelineState> ple_gate_conv_b, gdn_conv_b, gdn_l2norm_b, gdn_recur_b;
     /* Lazy-cached function_constant(0)=kMgTT, (1)=kMgB64 PSOs [kind 0..6][ggml_type 0..31]:
      *   0=qmm_amx(B<=32), 1=glu_amx, 2=lmhead_amx(B<=32), 3=moe_dn_c1, 4=moe_dn_amx,
@@ -182,19 +187,30 @@ struct kont_mtl_graph {
 
     kont_mg_ple_host_t      ple;
 
-    /* Batched execution scratch, unified EMMU-KV tree plan & GPU indirect MoE buffers */
-    kont_emmu_kv_tree_t     emmu_kv;
+    /* Batched execution scratch, GPU POD plan transfer buffer & indirect MoE buckets */
     id<MTLBuffer>           toks_buf;
     id<MTLBuffer>           emmu_kv_plan_buf;
     id<MTLBuffer>           moe_buckets_buf;
     id<MTLBuffer>           moe_tmp_buf;
     uint64_t                moe_tmp_cap;
 
-    /* Recurrent state snapshot buffers (for exact O(1) rollback on GDN/PLE models) */
+    /* Recurrent state snapshot & fast replay buffers (stateless GPU actuator for GDN/PLE) */
     uint32_t                recur_ids[256];
     id<MTLBuffer> __strong  recur_snaps[256];
     uint32_t                n_recur;
     int                     recur_scanned;
+    int64_t                 saved_ple_x1;
+    int64_t                 saved_ple_x2;
+    uint32_t                recur_snap_pos0;
+    uint32_t                recur_wave_B;
+    int32_t                 recur_wave_toks[KONT_MG_MAX_BATCH];
+    id<MTLBuffer> __strong  recur_gdn_qkv[64];
+    id<MTLBuffer> __strong  recur_gdn_ba[64];
+    uint32_t                n_recur_gdn;
+    id<MTLBuffer>           recur_ple_h4;
+    id<MTLBuffer>           recur_ple_k;
+    id<MTLBuffer>           recur_ple_v;
+    int                     recur_inputs_saved;
 
     uint32_t                logits_buf_id;
     uint32_t                out_tok_buf_id;

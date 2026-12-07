@@ -28,6 +28,7 @@
     (fiber-scheduler)
     (batch-coalescer)
     (decode)
+    (emmu-kv)
     (recurrent-state)
     (inference-engine)
     (temporal-causality)

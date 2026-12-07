@@ -243,8 +243,12 @@
                                   (let ((b (make-metal-graph-decode-backend
                                              (model-session-graph rt)
                                              (model-session-eos-ids rt)
+                                             (model-session-mtp-draft-fn rt)
+                                             (.@ strat use-scheme-amx?)
                                              #f
-                                             (.@ strat use-scheme-amx?))))
+                                             #f
+                                             (lambda (na lslot)
+                                               (model-session-mtp-advance! rt na lslot)))))
                                     (vector-set! st 2 b)
                                     b)))
                        (eng   (make-decode-engine strat bk))

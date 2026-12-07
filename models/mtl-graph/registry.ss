@@ -39,6 +39,8 @@
   model-session-arch
   model-session-graph
   model-session-eos-ids
+  model-session-mtp-draft-fn
+  model-session-mtp-advance!
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!

@@ -40,6 +40,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 2: Off-by-one KV rollback leaves stale rejected token in KV cache!
@@ -74,6 +79,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 3: Emitting unverified draft token after mismatch breaks 0-ULP lossless parity!
@@ -108,6 +118,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 4: Batch size overflows MAX_BATCH (32) scratch buffer!
@@ -140,6 +155,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 5: Zero-progress stall when all draft tokens reject (livelock)!
@@ -172,6 +192,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 6: Legacy per-token TCP reconnect during decode streaming!
@@ -204,6 +229,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 7: Adaptive governor grows window past MAX_GAMMA!
@@ -236,6 +266,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Negative-control run tests (each MUST violate its targeted invariant & invAll)
@@ -312,6 +347,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 9: Running tree verification with uncertified cyclic/corrupt Ascent mask!
@@ -323,6 +363,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
     phase' = phase,
     hasRecurrent' = hasRecurrent,
     kvPos' = kvPos,
@@ -376,6 +421,11 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 11: Per-token uncoalesced TCP flush (triggers macOS Nagle + 100ms Delayed ACK!)
@@ -410,12 +460,22 @@ module speculative_decode_engine_adversarial {
     tcpFlushes' = tcpFlushes + lastAccepted, // BUG: flushed per token instead of per wave!
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Mutant 12: Uncached :gerbil-ascent cold Datalog re-run on an already-certified topology!
   action buggyUncachedAscentRerun: bool = all {
     ascentColdRuns' = ascentColdRuns + 1, // BUG: missed topology cache (60-110ms/wave stall)!
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
     phase' = phase,
     hasRecurrent' = hasRecurrent,
     kvPos' = kvPos,
@@ -468,10 +528,135 @@ module speculative_decode_engine_adversarial {
       .then(buggyPerTokenTcpFlush)
       .expect(not(invWaveCoalescedFlushBound) and not(invAll))
 
+  // Mutant 13: Single-TG BM=64 AMX allocating 16 simdgroup_float8x8 accumulators (AGX spill!)
+  action buggyAmx16AccSpill: bool = all {
+    maxAmxAccPerTg' = 16, // BUG: > 8 accumulators causes Apple AGX register spilling!
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
+    phase' = phase, hasRecurrent' = hasRecurrent, kvPos' = kvPos, recurDigest' = recurDigest,
+    snapValid' = snapValid, snapPos' = snapPos, snapDigest' = snapDigest,
+    emittedCount' = emittedCount, emittedExact' = emittedExact, windowGamma' = windowGamma,
+    draftTier' = draftTier, draftLen' = draftLen, draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize, lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount, fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen, rpcReconnects' = rpcReconnects, coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig, ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted, contCaptures' = contCaptures,
+    wavesDone' = wavesDone, tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns, uniqueTopologies' = uniqueTopologies,
+  }
+
+  // Mutant 14: Routing sparse MoE buckets (cnt=2..4) through barrier-heavy AMX instead of c_small!
+  action buggyMoeSparseAmxCutoff: bool = all {
+    smallBucketThreshold' = 1, // BUG: cnt=2..4 routed to heavy barrier AMX instead of register c_small!
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
+    phase' = phase, hasRecurrent' = hasRecurrent, kvPos' = kvPos, recurDigest' = recurDigest,
+    snapValid' = snapValid, snapPos' = snapPos, snapDigest' = snapDigest,
+    emittedCount' = emittedCount, emittedExact' = emittedExact, windowGamma' = windowGamma,
+    draftTier' = draftTier, draftLen' = draftLen, draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize, lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount, fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen, rpcReconnects' = rpcReconnects, coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig, ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted, contCaptures' = contCaptures,
+    wavesDone' = wavesDone, tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns, uniqueTopologies' = uniqueTopologies,
+  }
+
+  // Mutant 15: Full-model 40-layer replay on partial GDN acceptance (2x wave latency regression!)
+  action buggyFullReplayOnPartialGdn: bool = all {
+    fullReplayRollbacks' = fullReplayRollbacks + 1, // BUG: re-ran full MoE layers for GDN rollback!
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    phase' = phase, hasRecurrent' = hasRecurrent, kvPos' = kvPos, recurDigest' = recurDigest,
+    snapValid' = snapValid, snapPos' = snapPos, snapDigest' = snapDigest,
+    emittedCount' = emittedCount, emittedExact' = emittedExact, windowGamma' = windowGamma,
+    draftTier' = draftTier, draftLen' = draftLen, draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize, lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount, fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen, rpcReconnects' = rpcReconnects, coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig, ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted, contCaptures' = contCaptures,
+    wavesDone' = wavesDone, tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns, uniqueTopologies' = uniqueTopologies,
+  }
+
   run mutant12UncachedAscentRerunCaughtTest =
     init
       .then(buggyUncachedAscentRerun)
       .expect(not(invAscentCertCacheHitBound) and not(invAll))
+
+  run mutant13Amx16AccSpillCaughtTest =
+    init
+      .then(buggyAmx16AccSpill)
+      .expect(not(invAmxZeroSpill2dTileBound) and not(invAll))
+
+  run mutant14MoeSparseAmxCutoffCaughtTest =
+    init
+      .then(buggyMoeSparseAmxCutoff)
+      .expect(not(invMoeSmallBucketPartitionExact) and not(invAll))
+
+  // Mutant 16: Leaking Graph-Tree / speculative control plane logic back into C/ObjC actuators!
+  action buggyCControlPlaneLeak: bool = all {
+    cControlPlaneLeaks' = cControlPlaneLeaks + 1, // BUG: tree walk / verify_tree / model logic leaked to C!
+    cBatchShaderLeaks' = cBatchShaderLeaks,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    phase' = phase, hasRecurrent' = hasRecurrent, kvPos' = kvPos, recurDigest' = recurDigest,
+    snapValid' = snapValid, snapPos' = snapPos, snapDigest' = snapDigest,
+    emittedCount' = emittedCount, emittedExact' = emittedExact, windowGamma' = windowGamma,
+    draftTier' = draftTier, draftLen' = draftLen, draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize, lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount, fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen, rpcReconnects' = rpcReconnects, coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig, ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted, contCaptures' = contCaptures,
+    wavesDone' = wavesDone, tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns, uniqueTopologies' = uniqueTopologies,
+  }
+
+  run mutant15FullReplayOnPartialGdnCaughtTest =
+    init
+      .then(buggyFullReplayOnPartialGdn)
+      .expect(not(invFastRecurrentRollbackZeroFullReplay) and not(invAll))
+
+  // Mutant 17: Hardcoding batch/MoE MSL shaders in C headers instead of Scheme kernel/tile-pipeline!
+  action buggyHardcodedGraphBatchShaderLeak: bool = all {
+    cBatchShaderLeaks' = cBatchShaderLeaks + 1, // BUG: hardcoded MSL batch shader leaked into csrc/!
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    phase' = phase, hasRecurrent' = hasRecurrent, kvPos' = kvPos, recurDigest' = recurDigest,
+    snapValid' = snapValid, snapPos' = snapPos, snapDigest' = snapDigest,
+    emittedCount' = emittedCount, emittedExact' = emittedExact, windowGamma' = windowGamma,
+    draftTier' = draftTier, draftLen' = draftLen, draftMatchLen' = draftMatchLen,
+    lastBatchSize' = lastBatchSize, lastAccepted' = lastAccepted,
+    rollbackCount' = rollbackCount, fullAcceptCount' = fullAcceptCount,
+    rpcOpen' = rpcOpen, rpcReconnects' = rpcReconnects, coordGpuMb' = coordGpuMb,
+    activeBig' = activeBig, ascentTreeCertified' = ascentTreeCertified,
+    emmuKvCompacted' = emmuKvCompacted, contCaptures' = contCaptures,
+    wavesDone' = wavesDone, tcpFlushes' = tcpFlushes,
+    ascentColdRuns' = ascentColdRuns, uniqueTopologies' = uniqueTopologies,
+  }
+
+  run mutant16CControlPlaneLeakCaughtTest =
+    init
+      .then(buggyCControlPlaneLeak)
+      .expect(not(invPureSchemeControlPlaneBoundary) and not(invAll))
+
+  run mutant17HardcodedGraphBatchShaderLeakCaughtTest =
+    init
+      .then(buggyHardcodedGraphBatchShaderLeak)
+      .expect(not(invZeroHardcodedGraphBatchShaders) and not(invAll))
 
   // Clean end-to-end multi-tier trace: full-accept suffix + partial-accept MTP rollback + B=1 fallback + tree
   run cleanEndToEndDecodeTraceTest =

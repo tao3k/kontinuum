@@ -1,0 +1,196 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Scheme / C-Actuator Architectural Boundary Contract (`runtime/emmu-kv/contract.ss`).
+;;;
+;;; True POO Prototype Method Inheritance + 3-in-1 `json-proto` Decoder:
+;;;   - `ActuatorBoundaryPolicy.` owns `.audit` and `.assert!` as POO prototype methods
+;;;     parameterized over `self`'s inherited slots (so stricter child policies override
+;;;     ONLY delta slots like `metal-dir-max-files:` via `(.def (Child. @ [ActuatorBoundaryPolicy.]) ...)`
+;;;     with ZERO duplicated audit code!).
+;;;   - Enforces: 0 Graph-Tree/spec-control leaks in C, 0 hardcoded `kernel void` Metal
+;;;     shaders ANYWHERE in `csrc/backends/metal/`, 0 forbidden legacy files/prefixes.
+
+(import (only-in :clan/poo/object .def .@ .call .+)
+        (only-in :clan/poo/type define-type Record String List validate)
+        (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/models/mtl-graph/json-proto)
+
+(export
+  HardwareActuatorBoundaryContract
+  ActuatorBoundaryPolicy.
+  actuator-boundary-override
+  audit-c-scheme-boundary
+  assert-c-scheme-boundary!)
+
+(define-type HardwareActuatorBoundaryContract
+  (Record
+   name:                        [String]
+   version:                     [Integer]
+   pod-plan-bytes:              [Integer]
+   max-tree-nodes:              [Integer]
+   causal-expert-words:         [Integer]
+   metal-dir-max-kernels:       [Integer]
+   metal-dir-max-files:         [Integer]
+   scheme-owned-planes:         [(List String)]
+   c-actuator-allowed-prefixes: [(List String)]
+   audited-c-files:             [(List String)]
+   forbidden-metal-prefixes:    [(List String)]
+   forbidden-c-files:           [(List String)]
+   forbidden-c-symbols:         [(List String)]))
+
+(def ActuatorBoundaryJson
+  (json-proto HardwareActuatorBoundaryContract "./actuator-boundary.json"))
+
+(def (%string-join-lines lines)
+  (let ((out (open-output-string)))
+    (for-each (lambda (s) (display s out) (newline out)) lines)
+    (get-output-string out)))
+
+(def (%read-file-text (path : :string))
+  (call-with-input-file path
+    (lambda (p)
+      (let lp ((acc '()))
+        (let ((ln (read-line p)))
+          (if (eof-object? ln)
+            (%string-join-lines (reverse acc))
+            (lp (cons ln acc))))))))
+
+(def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
+  (let ((pl (string-length pfx)))
+    (and (>= (string-length s) pl)
+         (string=? (substring s 0 pl) pfx))))
+
+(def (%str-find (hay : :string) (needle : :string) (start : :fixnum := 0))
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (if (or (= nlen 0) (> (+ start nlen) hlen))
+      #f
+      (let lp ((i start))
+        (cond ((> (+ i nlen) hlen) #f)
+              ((string=? (substring hay i (+ i nlen)) needle) i)
+              (else (lp (+ i 1))))))))
+
+(def (%count-occurrences (hay : :string) (needle : :string))
+  (let ((nlen (string-length needle)))
+    (if (= nlen 0)
+      0
+      (let lp ((pos 0) (cnt 0))
+        (let ((idx (%str-find hay needle pos)))
+          (if idx (lp (+ idx nlen) (+ cnt 1)) cnt))))))
+
+(.def (ActuatorBoundaryPolicy. self [ActuatorBoundaryJson])
+  ;; POO prototype method: audits `root-dir` using `self`'s own inherited policy slots!
+  .audit:
+   (lambda ((root-dir "."))
+     (validate HardwareActuatorBoundaryContract self)
+     (let ((violations    '())
+           (forb-files    (.@ self forbidden-c-files))
+           (forb-prefixes (.@ self forbidden-metal-prefixes))
+           (aud-files     (.@ self audited-c-files))
+           (forb-syms     (.@ self forbidden-c-symbols))
+           (max-kernels   (.@ self metal-dir-max-kernels))
+           (max-files     (.@ self metal-dir-max-files))
+           (metal-dir     (path-expand "csrc/backends/metal" root-dir)))
+       (for-each
+         (lambda (rel)
+           (when (file-exists? (path-expand rel root-dir))
+             (set! violations
+               (cons (string-append "FORBIDDEN_C_FILE: " rel) violations))))
+         forb-files)
+       (for-each
+         (lambda (rel)
+           (let ((full (path-expand rel root-dir)))
+             (when (file-exists? full)
+               (let ((txt (%read-file-text full)))
+                 (for-each
+                   (lambda (sym)
+                     (when (%str-find txt sym 0)
+                       (set! violations
+                         (cons (string-append "C_CONTROL_PLANE_LEAK in " rel ": " sym)
+                               violations))))
+                   forb-syms)))))
+         aud-files)
+       (when (file-exists? metal-dir)
+         (let ((entries    (directory-files metal-dir))
+               (file-count 0)
+               (kern-count 0))
+           (for-each
+             (lambda (name)
+               (let ((full (path-expand name metal-dir)))
+                 (when (and (file-exists? full)
+                            (not (eq? (file-type full) 'directory)))
+                   (set! file-count (+ file-count 1))
+                   (for-each
+                     (lambda (pfx)
+                       (when (%str-prefix? pfx name)
+                         (set! violations
+                           (cons (string-append "FORBIDDEN_METAL_PREFIX: " name)
+                                 violations))))
+                     forb-prefixes)
+                   (let* ((txt (%read-file-text full))
+                          (nk  (%count-occurrences txt "kernel void")))
+                     (when (> nk 0)
+                       (set! kern-count (+ kern-count nk))
+                       (set! violations
+                         (cons (string-append "HARDCODED_C_METAL_SHADER in " name
+                                              ": " (number->string nk))
+                               violations)))))))
+             entries)
+           (when (> kern-count max-kernels)
+             (set! violations
+               (cons (string-append "METAL_DIR_KERNEL_CAP_EXCEEDED: "
+                                    (number->string kern-count) " > " (number->string max-kernels))
+                     violations)))
+           (when (> file-count max-files)
+             (set! violations
+               (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
+                                    (number->string file-count) " > " (number->string max-files))
+                     violations)))))
+       ;; 4. Pure c-ast + Semantic Naming gate:
+       ;;    - ZERO raw `"kernel void"` MSL strings in Scheme graph-ast / vpt-shaders
+       ;;    - ZERO hardcoded numeric split/device names (`0-9`) in pipeline filenames!
+       (for-each
+         (lambda (sub)
+           (let ((dir (path-expand sub root-dir)))
+             (when (file-exists? dir)
+               (for-each
+                 (lambda (name)
+                   (let ((full (path-expand name dir)))
+                     (when (and (file-exists? full)
+                                (not (eq? (file-type full) 'directory)))
+                       (when (let has-digit? ((i 0))
+                               (and (< i (string-length name))
+                                    (let ((ch (string-ref name i)))
+                                      (or (and (char>=? ch #\0) (char<=? ch #\9))
+                                          (has-digit? (+ i 1))))))
+                         (set! violations
+                           (cons (string-append "NUMBERED_PIPELINE_FILENAME: " sub "/" name)
+                                 violations)))
+                       (when (and (not (string=? sub "kernel/tile-pipeline/profiles"))
+                                  (%str-find (%read-file-text full) "kernel void" 0))
+                         (set! violations
+                           (cons (string-append "RAW_MSL_STRING_IN_SCHEME_AST: " sub "/" name)
+                                 violations))))))
+                 (directory-files dir)))))
+         '("kernel/tile-pipeline/graph-ast"
+           "kernel/tile-pipeline/vpt-shaders"
+           "kernel/tile-pipeline/profiles"))
+       (reverse violations)))
+
+  .assert!:
+   (lambda ((root-dir "."))
+     (let ((vs (.call self .audit root-dir)))
+       (unless (null? vs)
+         (error "SCHEME/C ACTUATOR BOUNDARY CONTRACT VIOLATION (Quint INV-15/16)" vs))
+       #t)))
+
+(def (actuator-boundary-override (base-proto : :t) (json-str : :string))
+  (.+ base-proto (json-proto-text HardwareActuatorBoundaryContract json-str)))
+
+(def (audit-c-scheme-boundary (root-dir : :string := "."))
+  (.call ActuatorBoundaryPolicy. .audit root-dir))
+
+(def (assert-c-scheme-boundary! (root-dir : :string := "."))
+  (.call ActuatorBoundaryPolicy. .assert! root-dir))

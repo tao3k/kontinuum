@@ -275,4 +275,40 @@ typedef struct {
     uint32_t tg_x_dn[KONT_APPLE_VPT_BUCKET_COUNT];
 } kont_vpt_bucket_coalesce_params_t;
 
+#include "kont_emmu_oopp_pyramid.h"
+#include "kont_emmu_ws256_fwht_lmhead.h"
+#include "kont_emmu_fused_reduce_attn2.h"
+#include "kont_emmu_dynamic_topk.h"
+
+typedef struct {
+    uint32_t batch_tokens;
+    uint32_t n_experts;
+    uint32_t top_k;
+    uint32_t hidden_dim;
+} kont_vpt_router_params_t;
+
+typedef struct {
+    uint32_t batch_tokens;
+    uint32_t top_k;
+    uint32_t hidden_dim;
+    uint32_t shared_ffn_dim;
+    uint32_t act_kind;
+    uint32_t shared_dtype;
+    uint32_t layer_idx;
+    uint32_t flags;
+} kont_vpt_full_ffn_params_t;
+
+typedef struct {
+    uint32_t prev_tokens; uint32_t next_tokens; uint32_t hidden_dim;
+    uint32_t sink_tokens; uint32_t local_tail_tokens; uint32_t use_epistemic_score;
+} kont_vpt_oopp_compact_params_t;
+
+typedef struct {
+    uint32_t layer_idx; uint32_t n_experts; uint32_t batch_tokens; uint32_t top_k;
+    uint32_t k_min; uint32_t mass_threshold_bps;
+    uint32_t hidden_dim; uint32_t ffn_dim; uint32_t act_kind; uint32_t group_cap;
+    uint32_t tau_fold_bps; uint32_t max_fold_fanin; uint32_t has_exfold;
+    uint32_t tg_x_gu[6]; uint32_t tg_x_dn[6];
+} kont_vpt_fused_b512_coalesce_params_t;
+
 #endif /* KONT_METAL_VPT_MOE_INTERNAL_H */

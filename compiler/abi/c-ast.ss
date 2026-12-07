@@ -131,7 +131,7 @@
   '(threadgroup_position_in_grid thread_position_in_grid
     thread_index_in_threadgroup thread_position_in_threadgroup
     simdgroup_index_in_threadgroup thread_index_in_simdgroup
-    threads_per_threadgroup threadgroups_per_grid))
+    simdgroups_per_threadgroup threads_per_threadgroup threadgroups_per_grid))
 
 (def (c-lower-param ty name attr (cuda? : :boolean) (is-kernel? : :boolean := #f)) => c-node
   (let ((tspec (c-lower-type-spec ty cuda? cuda? (and cuda? is-kernel?))))
@@ -194,7 +194,14 @@
 (def (c-lower-unary (op : :symbol) (arg : c-node) (cuda? : :boolean)) => c-node
   (using (r (case op
               ((neg)    (c-unary "-" arg))
+              ((not)    (c-unary "!" arg))
+              ((bit-not)(c-unary "~" arg))
+              ((deref)  (c-unary "*" arg))
               ((addr)   (c-unary "&" arg))
+              ((pre++)  (c-unary "++" arg))
+              ((pre--)  (c-unary "--" arg))
+              ((post++) (c-postfix "++" arg))
+              ((post--) (c-postfix "--" arg))
               ((sizeof) (c-sizeof arg))
               ((sqrtf)  (c-call (if cuda? 'sqrtf 'sqrt) (list arg)))
               ((rsqrt)  (c-call (if cuda? 'rsqrtf 'rsqrt) (list arg)))
@@ -230,7 +237,7 @@
                  (if cuda? (c-cond (c-binary "<" a b) a b) (c-call 'min args))))
               (else
                (let ((op-str (case op
-                               ((bit-and) "&") ((bit-or) "|") ((shl) "<<") ((shr) ">>")
+                               ((bit-and) "&") ((bit-or) "|") ((bit-xor) "^") ((shl) "<<") ((shr) ">>")
                                ((and) "&&") ((or) "||")
                                ((+ - * / % == != > >= < <=) (symbol->string op))
                                (else (error "Unsupported C/GPU binary operator" op)))))
@@ -245,7 +252,7 @@
 
 (def (c-lower-decl (const? : :boolean) ty name init (cuda? : :boolean)) => c-node
   (let-values (((space c? v? base pr) (c-parse-type-tokens ty)))
-    (if (and (not cuda?) (eq? space 'threadgroup) (eq? pr '*))
+    (if (and (not cuda?) (eq? space 'threadgroup) (eq? pr '*) (not const?) (not c?))
       (c-shared-ptr #f base name init)
       (let* ((quals (append (if (and (not cuda?) space) (list space) '())
                             (if v? '(volatile) '())
@@ -256,8 +263,8 @@
 (def (c-lower-array-decl ty name (dim0 : :fixnum) (cuda? : :boolean)) => c-node
   (c-var-decl (c-lower-type-spec ty cuda?) (list (c-declarator name dim0 #f))))
 
-(def (c-lower-const-static-array ty name (dim0 : :fixnum) (elems : :list) (cuda? : :boolean)) => c-node
-  (c-const-static-array cuda? (c-lower-type-spec ty cuda?) name dim0 elems))
+(def (c-lower-const-static-array ty name (dim0 : :fixnum) (elems : :list) (cuda? : :boolean) (top-level? : :boolean := #f)) => c-node
+  (c-const-static-array cuda? (c-lower-type-spec ty cuda?) name dim0 elems top-level?))
 
 (def (c-lower-assign-stmt (op-str : :string) (lhs : c-node) (rhs : c-node)) => c-node
   (c-expr-stmt (c-assign op-str lhs rhs)))
@@ -269,11 +276,16 @@
   (c-expr-stmt (c-lower-call callee args cuda?)))
 
 (def (c-lower-barrier (scope : :symbol) (cuda? : :boolean)) => c-node
-  (if (eq? scope 'device)
-    (c-expr-stmt (if cuda? (c-call '__threadfence '())
-                           (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_device)))))
-    (c-expr-stmt (if cuda? (c-call '__syncthreads '())
-                           (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup)))))))
+  (cond
+    ((eq? scope 'device)
+     (c-expr-stmt (if cuda? (c-call '__threadfence '())
+                            (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_device))))))
+    ((eq? scope 'simdgroup)
+     (c-expr-stmt (if cuda? (c-call '__syncwarp '())
+                            (c-call 'simdgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup))))))
+    (else
+     (c-expr-stmt (if cuda? (c-call '__syncthreads '())
+                            (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup))))))))
 
 (def (c-lower-pragma-unroll factor (cuda? : :boolean)) => c-node
   (c-directive
@@ -333,8 +345,10 @@
                    ((sizeof)
                     (let ((a (cadr expr)))
                       (c-sizeof (if (pair? a) (c-lower-type-spec a cuda?) (%sexpr->expr a cuda?)))))
-                   ((neg addr sqrtf rsqrt expf f16-bits-to-f32)
+                   ((neg not bit-not deref addr pre++ pre-- post++ post-- sqrtf rsqrt expf f16-bits-to-f32)
                     (c-lower-unary op (%sexpr->expr (cadr expr) cuda?) cuda?))
+                   ((init-list)
+                    (c-init-list (map (lambda (a) (%sexpr->expr a cuda?)) (cdr expr))))
                    ((fma)
                     (c-lower-fma (%sexpr->expr (cadr expr) cuda?)
                                  (%sexpr->expr (caddr expr) cuda?)
@@ -344,7 +358,7 @@
                                   (%sexpr->expr (list-ref expr 2) cuda?)
                                   (%sexpr->expr (list-ref expr 3) cuda?)
                                   (%sexpr->expr (list-ref expr 4) cuda?) cuda?))
-                   ((+ - * / % == != > >= < <= bit-and bit-or shl shr and or
+                   ((+ - * / % == != > >= < <= bit-and bit-or bit-xor shl shr and or
                      fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast)
                     (c-lower-binary op (map (lambda (a) (%sexpr->expr a cuda?)) (cdr expr)) cuda?))
                    ((?:)
@@ -355,6 +369,8 @@
                    ((ref2) (c-index (c-index (%sexpr->expr (cadr expr) cuda?) (%sexpr->expr (caddr expr) cuda?))
                                     (%sexpr->expr (cadddr expr) cuda?)))
                    ((field)      (c-member (%sexpr->expr (cadr expr) cuda?) (caddr expr)))
+                   ((ptr-field)  (c-member (%sexpr->expr (cadr expr) cuda?) (caddr expr) #t))
+                   ((assign)     (c-assign (cadr expr) (%sexpr->expr (caddr expr) cuda?) (%sexpr->expr (cadddr expr) cuda?)))
                    ((cast)       (c-lower-cast (cadr expr) (%sexpr->expr (caddr expr) cuda?) #f cuda?))
                    ((deref-cast) (c-lower-cast (cadr expr) (%sexpr->expr (caddr expr) cuda?) #t cuda?))
                    ((call)       (c-lower-call (cadr expr) (map (lambda (a) (%sexpr->expr a cuda?)) (cddr expr)) cuda?))
@@ -372,8 +388,12 @@
                                (%sexpr->expr (cadddr clause) cuda?)))
       ((set!) (c-assign "="   (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
       ((+=)   (c-assign "+="  (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
+      ((-=)   (c-assign "-="  (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
+      ((*=)   (c-assign "*="  (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
       ((<<=)  (c-assign "<<=" (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
+      ((>>=)  (c-assign ">>=" (%sexpr->expr (cadr clause) cuda?) (%sexpr->expr (caddr clause) cuda?)))
       ((++)   (c-unary "++" (%sexpr->expr (cadr clause) cuda?)))
+      ((--)   (c-unary "--" (%sexpr->expr (cadr clause) cuda?)))
       (else   (%sexpr->expr clause cuda?)))
     (%sexpr->expr clause cuda?)))
 
@@ -523,7 +543,7 @@
 (def (render-c-ast ast) => :string
   (c-tree->string (c-header->c-tree ast)))
 
-(def (%sexpr->stmts form (cuda? : :boolean)) => :list
+(def (%sexpr->stmts form (cuda? : :boolean) (top-level? : :boolean := #f)) => :list
   (using (r (cond
               ((c-node? form) (list form))
               ((pair? form)
@@ -533,7 +553,15 @@
                  ((pragma-unroll) (list (c-lower-pragma-unroll (if (pair? (cdr form)) (cadr form) #f) cuda?)))
                  ((struct)
                   (list (c-struct (cadr form)
-                                  (map (lambda (f) (c-struct-field (c-lower-type-spec (car f) cuda?) (cadr f))) (cddr form)))))
+                                  (map (lambda (f)
+                                         (c-struct-field (c-lower-type-spec (car f) cuda?)
+                                                         (cadr f)
+                                                         (if (pair? (cddr f)) (caddr f) #f)))
+                                       (cddr form)))))
+                 ((fn-const)
+                  (list (c-var-decl (c-lower-type-spec (cadr form) cuda?)
+                                    (list (c-declarator (caddr form) #f #f
+                                            (c-metal-attr 'function_constant (cadddr form)))))))
                  ((inline-fn)
                   (list (c-inline-fn cuda? (c-lower-type-spec (cadr form) cuda?) (caddr form)
                                      (map (lambda (p) (c-lower-param (car p) (cadr p) (if (pair? (cddr p)) (caddr p) #f) cuda? #f)) (cadddr form))
@@ -548,21 +576,40 @@
                   (list (c-lower-decl #t (cadr form) (caddr form) (%sexpr->expr (cadddr form) cuda?) cuda?)))
                  ((const-static-array)
                   (list (c-lower-const-static-array (list-ref form 1) (list-ref form 2) (list-ref form 3)
-                          (map (lambda (v) (%sexpr->expr v cuda?)) (list-ref form 4)) cuda?)))
-                 ((array-decl) (list (c-lower-array-decl (cadr form) (caddr form) (cadddr form) cuda?)))
+                          (map (lambda (v) (%sexpr->expr v cuda?)) (list-ref form 4)) cuda? top-level?)))
+                 ((array-decl)
+                  (let ((init (if (pair? (cddddr form)) (%sexpr->expr (list-ref form 4) cuda?) #f)))
+                    (list (c-var-decl (c-lower-type-spec (cadr form) cuda?)
+                                      (list (c-declarator (caddr form) (cadddr form) init))))))
+                 ((array-decl2)
+                  (list (c-var-decl (c-lower-type-spec (list-ref form 1) cuda?)
+                                    (list (c-declarator (list-ref form 2) (list-ref form 3) #f #f (list-ref form 4))))))
                  ((tg-array)   (list (c-shared-array cuda? (c-target-type-sym (cadr form) cuda?) (caddr form) (cadddr form) #f)))
                  ((tg-array2)  (list (c-shared-array cuda? (c-target-type-sym (list-ref form 1) cuda?)
                                                      (list-ref form 2) (list-ref form 3) (list-ref form 4))))
                  ((set!) (list (c-lower-assign-stmt "="   (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
                  ((+=)   (list (c-lower-assign-stmt "+="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((-=)   (list (c-lower-assign-stmt "-="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((*=)   (list (c-lower-assign-stmt "*="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((/=)   (list (c-lower-assign-stmt "/="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((&=)      (list (c-lower-assign-stmt "&="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((bit-or=) (list (c-lower-assign-stmt "|="  (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
                  ((<<=)  (list (c-lower-assign-stmt "<<=" (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
+                 ((>>=)  (list (c-lower-assign-stmt ">>=" (%sexpr->expr (cadr form) cuda?) (%sexpr->expr (caddr form) cuda?))))
                  ((++)   (list (c-lower-inc-stmt (%sexpr->expr (cadr form) cuda?))))
+                 ((--)   (list (c-expr-stmt (c-unary "--" (%sexpr->expr (cadr form) cuda?)))))
+                 ((expr-stmt) (list (c-expr-stmt (%sexpr->expr (cadr form) cuda?))))
                  ((call-stmt) (list (c-lower-call-stmt (cadr form) (map (lambda (a) (%sexpr->expr a cuda?)) (cddr form)) cuda?)))
                  ((return)    (list (c-return (if (pair? (cdr form)) (%sexpr->expr (cadr form) cuda?) #f))))
                  ((continue)  (list (c-continue)))
+                 ((break)     (list (c-break)))
                  ((tg-barrier)  (list (c-lower-barrier 'threadgroup cuda?)))
+                 ((sg-barrier)  (list (c-lower-barrier 'simdgroup cuda?)))
                  ((dev-barrier) (list (c-lower-barrier 'device cuda?)))
-                 ((block) (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cdr form))))
+                 ((while)
+                  (list (c-while (%sexpr->expr (cadr form) cuda?)
+                                 (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cddr form))))))
+                 ((block) (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda? top-level?)) (cdr form))))
                  ((scope) (list (c-block (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cdr form))))))
                  ((if)    (list (c-if (%sexpr->expr (cadr form) cuda?)
                                       (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (caddr form)))
@@ -588,7 +635,7 @@
               ((c-node-of? form 'TranslationUnit) form)
               ((and (pair? form) (memq (car form) '(gpu-unit msl-unit cuda-unit)))
                (let ((kind (case (car form) ((gpu-unit) 'portable) ((msl-unit) 'msl) ((cuda-unit) 'cuda))))
-                 (c-lower-unit kind (map (lambda (s) (%sexpr->stmts s cuda?)) (cdr form)) cuda?)))
+                 (c-lower-unit kind (map (lambda (s) (%sexpr->stmts s cuda? #t)) (cdr form)) cuda?)))
               (else (error "Top-level C/GPU IR must be a c-node TranslationUnit or unit S-expr" form))) :- c-node)
     r))
 

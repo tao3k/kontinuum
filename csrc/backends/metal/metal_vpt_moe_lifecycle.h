@@ -20,20 +20,7 @@ int kont_metal_vpt_moe_create(void *mtl_device_opaque,
         MTLCompileOptions *opts = [MTLCompileOptions new];
         opts.languageVersion = MTLLanguageVersion3_0;
         NSError *err = nil;
-        NSString *msl_src = [NSString stringWithFormat:@"%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@\n%@",
-            kKontMetalVptMslDecoders, kKontMetalVptMslK32,
-            kKontMetalVptMslFp16SplitN, kKontMetalVptMslFp16SplitM,
-            kKontMetalVptMslGemvM4, kKontMetalVptMslRouter,
-            kKontMetalVptMslFullFfn, kKontMetalVptMslWs128,
-            kKontMetalVptMslSuper32Attn, kKontMetalVptMslGdnWs64,
-            kKontMetalVptMslGdnFusedWs16, kKontMetalVptMslOoppPyramid,
-            kKontMetalVptMslSuperwave, kKontMetalVptMslWs256Fwht,
-            kKontMetalVptMslFusedReduceR64, kKontMetalVptMslEpistemicCoalesce,
-            kKontMetalVptMslOnlineExfold, kKontMetalVptMslMegawavePyramid,
-            kKontMetalVptMslRequantQ2, kKontMetalVptMslSharedMultitile,
-            kKontMetalVptMslParallelCoalesce, kKontMetalVptMslZeroSpillPaired,
-            kKontMetalVptMslConvCompactAct, kKontMetalVptMslGradedKBlockSparse,
-            kKontMetalVptMslActiveSharedSpinePure, kKontMetalVptMslConvPyramidGateCompact];
+        NSString *msl_src = kKontinuumMslVptMoePart;
         id<MTLLibrary> lib = [dev newLibraryWithSource:msl_src options:opts error:&err];
         if (!lib) return -2;
 

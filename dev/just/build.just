@@ -67,6 +67,11 @@ generate-metal-shaders: prepare-store
       "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen-moe-ast.ss $root/kernel/tile-pipeline/qwen-moe-layer-ast.ss $root/kernel/tile-pipeline/stratum-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss"; then \
       need_groups="${need_groups}mla"$'\n'; \
     fi; \
+    if group_stale vpt \
+      "$gen_dir/shaders_vpt_moe.gen.h" \
+      "$root/kernel/tile-pipeline/shader-bundles-vpt.ss $(echo $root/kernel/tile-pipeline/vpt-shaders/*.ss)"; then \
+      need_groups="${need_groups}vpt"$'\n'; \
+    fi; \
     if [ -n "$(printf '%s' "$need_groups" | sed '/^$/d')" ]; then \
       if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
         smp_core_fresh=1; \

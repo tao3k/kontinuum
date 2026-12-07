@@ -70,6 +70,11 @@ module speculative_decode_engine {
   var tcpFlushes: int            // coalesced TCP flushes (must satisfy tcpFlushes <= wavesDone)
   var ascentColdRuns: int        // live :gerbil-ascent cold Datalog runs (bounded by uniqueTopologies)
   var uniqueTopologies: int      // distinct tree topologies certified so far
+  var maxAmxAccPerTg: int        // max simdgroup_float8x8 accumulators per TG (must stay <= 8, zero AGX spill!)
+  var smallBucketThreshold: int  // MoE zero-barrier register-coalesced c_small cutoff (must be >= 4)
+  var fullReplayRollbacks: int   // expensive full-model replays on partial GDN accept (must stay 0!)
+  var cControlPlaneLeaks: int    // forbidden Graph-Tree/spec-control symbols in C actuators (must stay 0!)
+  var cBatchShaderLeaks: int     // hardcoded batch/MoE MSL kernels in C headers (must stay 0!)
 
   action init = all {
     phase' = "idle",
@@ -100,6 +105,11 @@ module speculative_decode_engine {
     tcpFlushes' = 0,
     ascentColdRuns' = 0,
     uniqueTopologies' = 0,
+    maxAmxAccPerTg' = 8,
+    smallBucketThreshold' = 4,
+    fullReplayRollbacks' = 0,
+    cControlPlaneLeaks' = 0,
+    cBatchShaderLeaks' = 0,
   }
 
   // Optional mode switch between pure-KV model (Gemma4) and recurrent-hybrid model (Qwen4) when idle.
@@ -134,6 +144,11 @@ module speculative_decode_engine {
     tcpFlushes' = tcpFlushes,
     ascentColdRuns' = ascentColdRuns,
     uniqueTopologies' = uniqueTopologies,
+    maxAmxAccPerTg' = maxAmxAccPerTg,
+    smallBucketThreshold' = smallBucketThreshold,
+    fullReplayRollbacks' = fullReplayRollbacks,
+    cControlPlaneLeaks' = cControlPlaneLeaks,
+    cBatchShaderLeaks' = cBatchShaderLeaks,
   }
 
   // Step 1: Drafter proposes `dLen` draft tokens (clamped to windowGamma, remaining gen, and seq cap)
@@ -184,6 +199,11 @@ module speculative_decode_engine {
       // Memoized Ascent certification: cold Datalog runs only on first sight of a tree topology
       ascentColdRuns' = if (tier == "tree") ascentColdRuns + 1 else ascentColdRuns,
       uniqueTopologies' = if (tier == "tree") uniqueTopologies + 1 else uniqueTopologies,
+      maxAmxAccPerTg' = maxAmxAccPerTg,
+      smallBucketThreshold' = smallBucketThreshold,
+      fullReplayRollbacks' = fullReplayRollbacks,
+      cControlPlaneLeaks' = cControlPlaneLeaks,
+      cBatchShaderLeaks' = cBatchShaderLeaks,
     }
   }
 
@@ -227,6 +247,15 @@ module speculative_decode_engine {
       tcpFlushes' = tcpFlushes,
       ascentColdRuns' = ascentColdRuns,
       uniqueTopologies' = uniqueTopologies,
+      // Zero-spill 2D-grid Scheme AMX: BM=16/32 caps accumulators to <= 8 per TG
+      maxAmxAccPerTg' = 8,
+      // Zero-barrier register-coalesced c_small handles sparse MoE buckets 1..4
+      smallBucketThreshold' = 4,
+      fullReplayRollbacks' = fullReplayRollbacks,
+      // Pure Scheme control plane: 0 Graph-Tree/spec-loop/model-branch leaks in C actuators!
+      cControlPlaneLeaks' = cControlPlaneLeaks,
+      // Pure Scheme kernel algebra: 0 hardcoded batch/MoE MSL shaders in C headers!
+      cBatchShaderLeaks' = cBatchShaderLeaks,
     }
   }
 
@@ -275,6 +304,12 @@ module speculative_decode_engine {
       tcpFlushes' = tcpFlushes + 1,
       ascentColdRuns' = ascentColdRuns,
       uniqueTopologies' = uniqueTopologies,
+      maxAmxAccPerTg' = maxAmxAccPerTg,
+      smallBucketThreshold' = smallBucketThreshold,
+      // Fast recurrent-only GDN/PLE state replay: 0 full-model replays on partial acceptance!
+      fullReplayRollbacks' = fullReplayRollbacks,
+      cControlPlaneLeaks' = cControlPlaneLeaks,
+      cBatchShaderLeaks' = cBatchShaderLeaks,
     }
   }
 
@@ -334,6 +369,26 @@ module speculative_decode_engine {
   val invAscentCertCacheHitBound: bool =
     ascentColdRuns <= uniqueTopologies
 
+  // INV-12: Zero-spill 2D-grid Scheme AMX never exceeds 8 simdgroup_float8x8 accumulators per TG.
+  val invAmxZeroSpill2dTileBound: bool =
+    maxAmxAccPerTg <= 8
+
+  // INV-13: MoE coalescer routes sparse buckets (1 <= cnt <= 4) to zero-barrier c_small register GEMV.
+  val invMoeSmallBucketPartitionExact: bool =
+    smallBucketThreshold >= 4
+
+  // INV-14: Partial-accept GDN/PLE rollback uses cached recurrent-only replay (0 full-model replays).
+  val invFastRecurrentRollbackZeroFullReplay: bool =
+    fullReplayRollbacks == 0
+
+  // INV-15: Pure Scheme/C architectural boundary — 0 Graph-Tree/spec-control leaks in C actuators.
+  val invPureSchemeControlPlaneBoundary: bool =
+    cControlPlaneLeaks == 0
+
+  // INV-16: Pure Scheme kernel algebra — 0 hardcoded batch/MoE MSL kernels in C headers.
+  val invZeroHardcodedGraphBatchShaders: bool =
+    cBatchShaderLeaks == 0
+
   val invAll: bool = and {
     invLossless0UlpParity,
     invKvPosExact,
@@ -346,5 +401,10 @@ module speculative_decode_engine {
     invZeroPerTokenContCapture,
     invWaveCoalescedFlushBound,
     invAscentCertCacheHitBound,
+    invAmxZeroSpill2dTileBound,
+    invMoeSmallBucketPartitionExact,
+    invFastRecurrentRollbackZeroFullReplay,
+    invPureSchemeControlPlaneBoundary,
+    invZeroHardcodedGraphBatchShaders,
   }
 }

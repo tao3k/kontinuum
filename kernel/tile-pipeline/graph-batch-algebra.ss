@@ -1,0 +1,13 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;; Pure homoiconic c-ast facade for Metal 3 B=1..64 core/EMMU-KV/router/AMX (ZERO raw MSL strings).
+
+(import :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-embed-attn
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-qmm-glu-router
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-router-select)
+
+(export emit-graph-batch-core-ast)
+
+(def (emit-graph-batch-core-ast)
+  (append (emit-batch-embed-attn-ast) (emit-batch-qmm-glu-router-ast) (emit-batch-router-select-ast)))

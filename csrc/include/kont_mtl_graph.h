@@ -50,7 +50,8 @@ typedef enum {
     KONT_MG_OP_GDN_RECURRENCE    = 19,
     KONT_MG_OP_LM_HEAD_ARGMAX    = 20,
     KONT_MG_OP_RESIDUAL_ADD      = 21,
-    KONT_MG_OP_COUNT             = 22
+    KONT_MG_OP_BROADCAST_CONCAT  = 22,
+    KONT_MG_OP_COUNT             = 23
 } kont_mg_op_kind_t;
 
 /* -------------------------------------------------------------------------
@@ -159,77 +160,56 @@ int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
                                      int32_t *out_next_tokens,
                                      uint32_t out_u32_4[4]);
 
-/* Exact lossless speculative verification of `[cur_token, draft_0, ..., draft_{k-1}]`
- * (`n_tokens = 1 + k`, `1 <= n_tokens <= 64`) in ONE batched Metal command buffer!
- * - Saves recurrent state (if any) before running full exact Top-K target verification.
- * - Accepts longest exact-matching prefix + 1 target bonus/correction token.
- * - Rolls back KV `pos` (O(1)) and recurrent state (exact) on partial acceptance.
- * Writes accepted tokens into `out_accepted[0..*out_n_accepted-1]` (`1 <= *out_n_accepted <= n_tokens`).
- * Writes `out_u32_4 = [n_accepted, nan_inf_flag, verify_us, new_pos]`. */
-int32_t kont_mtl_graph_verify_batch(kont_mtl_graph_t *g,
+/* Pure stateless hardware actuator primitives driven by Scheme (`runtime/emmu-kv/`).
+ * ZERO tree staging, ZERO greedy path walk, ZERO self-draft loop in C (Quint INV-15)! */
+
+/* Execute ONE batched single-CB forward pass over `tokens[0..n_tokens-1]` consuming an
+ * optional Scheme-packed 1120-byte EMMU-KV POD plan (`plan_bytes_opt` or NULL). */
+int32_t kont_mtl_graph_forward_plan(kont_mtl_graph_t *g,
                                     const int32_t *tokens,
                                     uint32_t n_tokens,
-                                    float temperature,
-                                    uint64_t rng_seed,
-                                    int32_t *out_accepted,
+                                    int32_t run_lmhead,
+                                    uint32_t active_topk_and_budget,
+                                    const void *plan_bytes_opt,
+                                    uint32_t plan_len,
+                                    int32_t *out_next_tokens,
                                     uint32_t out_u32_4[4]);
 
-/* Causal speculative TREE verification (`1 <= n_nodes <= 64`) via EMMU KV Tree!
- * - `tokens[0..n_nodes-1]` are tree node token IDs in topological order (root at 0).
- * - `parent_idx[0] == -1`; for `i > 0`, `0 <= parent_idx[i] < i`.
- * - `ascent_masks_opt` (optional `uint64_t[n_nodes]`): ASCENT-certified ancestor masks.
- * - `active_topk_and_budget == 0` is 100% lossless bit-exact target verification;
- *   non-zero packs `(eff_topk & 0xFF) | ((expert_budget & 0xFF) << 8)` for opt-in TurboGradedK.
- * - Delegates tree staging, path commit, and race-free KV compaction plan to EMMU
- *   (`kont_emmu_kv_tree.h`), executing KV compaction in 1 CB only when non-contiguous.
- * Writes `out_u32_4 = [n_accepted, nan_inf_flag, verify_us, new_pos]`. */
-int32_t kont_mtl_graph_verify_tree(kont_mtl_graph_t *g,
-                                   const int32_t *tokens,
-                                   const int32_t *parent_idx,
-                                   uint32_t n_nodes,
-                                   uint32_t active_topk_and_budget,
-                                   float temperature,
-                                   uint64_t rng_seed,
-                                   int32_t *out_accepted,
-                                   uint32_t out_u32_4[4]);
+/* Execute ONE single-CB KV compaction kernel consuming Scheme-packed 1120-byte POD plan. */
+int32_t kont_mtl_graph_compact_kv_plan(kont_mtl_graph_t *g,
+                                       const void *plan_bytes,
+                                       uint32_t plan_len);
 
-int32_t kont_mtl_graph_verify_tree_emmu_kv(kont_mtl_graph_t *g,
-                                           const int32_t *tokens,
-                                           const int32_t *parent_idx,
-                                           const uint64_t *ascent_masks_opt,
-                                           uint32_t n_nodes,
-                                           uint32_t active_topk_and_budget,
-                                           float temperature,
-                                           uint64_t rng_seed,
-                                           int32_t *out_accepted,
-                                           uint32_t out_u32_4[4]);
+/* Stateless KV position pointer & recurrent-state (GDN/PLE) hardware primitives. */
+void    kont_mtl_graph_set_pos(kont_mtl_graph_t *g, uint32_t new_pos);
+int32_t kont_mtl_graph_has_recurrent(kont_mtl_graph_t *g);
+int32_t kont_mtl_graph_recur_snapshot(kont_mtl_graph_t *g);
+int32_t kont_mtl_graph_recur_restore(kont_mtl_graph_t *g);
+int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc);
 
-/* Install Temporal-Causality ASCENT's certified 512-bit active expert mask
- * (`causal_active ∪ must_pin`) and budget into the graph's EMMU-KV tree manager. */
-int32_t kont_mtl_graph_set_emmu_kv_causal_experts(kont_mtl_graph_t *g,
-                                                  const uint64_t mask_u64_8[8],
-                                                  uint32_t mask_active,
-                                                  uint32_t expert_budget);
+/* Stateless unified-memory buffer copy between two graphs (0 model logic). */
+int32_t kont_mtl_graph_copy_buf(kont_mtl_graph_t *src_g,
+                                uint32_t src_buf_id,
+                                uint64_t src_off,
+                                kont_mtl_graph_t *dst_g,
+                                uint32_t dst_buf_id,
+                                uint64_t dst_off,
+                                uint64_t n_bytes);
+
+/* Load a Scheme-synthesized Metal shader library into `g->psos` (`lib_slot`:
+ * 0 = base B=1 library, 1 = batched B=1..64 / MoE / HC / GDN / Tree library).
+ * Zero hardcoded MSL strings live in `csrc/backends/metal/`. */
+int32_t kont_mtl_graph_load_msl_library(kont_mtl_graph_t *g,
+                                        uint32_t lib_slot,
+                                        const char *msl_src);
 
 /* Register a Scheme-synthesized AMX Metal kernel PSO (`kernel/tile-pipeline/graph-amx-algebra.ss`)
- * into `spec_psos[slot_kind][ggml_type]` (`slot_kind`: 0=qmm32, 2=lmhead32, 4=moe_dn32, 5=qmm64, 6=lmhead64).
- * Compiles once via `MTLDevice newLibraryWithSource:` and replaces built-in fallback. */
+ * into `spec_psos[slot_kind][ggml_type]` (`slot_kind`: 0=qmm32, 2=lmhead32, 5=qmm16, 6=lmhead16). */
 int32_t kont_mtl_graph_register_amx_pso(kont_mtl_graph_t *g,
                                         uint32_t slot_kind,
                                         uint32_t ggml_type,
                                         const char *msl_src,
                                         const char *fn_name);
-
-/* Lightweight zero-extra-RAM Self-Draft rollout (`1 <= n_draft <= 16`) using
- * capped `draft_topk` (e.g. 2 experts instead of 8) on the SAME resident weights.
- * Automatically snapshots & restores KV `pos` + recurrent state so target state
- * is 100% untouched! Writes `out_draft[0..n_draft-1]`. Returns count drafted. */
-int32_t kont_mtl_graph_self_draft(kont_mtl_graph_t *g,
-                                  int32_t start_token,
-                                  uint32_t n_draft,
-                                  uint32_t draft_topk,
-                                  int32_t eos_id,
-                                  int32_t *out_draft);
 
 /* -------------------------------------------------------------------------
  * 4. Shared Model-Agnostic UTF-8 Incremental Stream Sanitizer

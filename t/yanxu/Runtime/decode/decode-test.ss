@@ -14,7 +14,7 @@
 ;;;   6. Bit-exact 0-ULP lossless parity & exact KV/state rollback across all lossless profiles
 
 (import :std/test
-        (only-in :clan/poo/object .get .@ .+)
+        (only-in :clan/poo/object .get .@ .+ .call)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/models/mtl-graph/json-proto
@@ -23,11 +23,25 @@
         :tao3k/kontinuum/runtime/decode/suffix
         :tao3k/kontinuum/runtime/decode/causal-spec
         :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/contract
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging)
 
 (export decode-test)
+
+(def (string-contains (hay : :string) (needle : :string))
+  (let ((hlen (string-length hay)) (nlen (string-length needle)))
+    (if (or (= nlen 0) (> nlen hlen))
+      #f
+      (let lp ((i 0))
+        (cond ((> (+ i nlen) hlen) #f)
+              ((string=? (substring hay i (+ i nlen)) needle) i)
+              (else (lp (+ i 1))))))))
 
 (def decode-test
   (test-suite "Runtime.decode"
@@ -118,10 +132,10 @@
     (test-case "Pillar 1: Scheme AMX Algebra synthesizes Audit0ULP BM=32/64 kernels"
       (for-each
         (lambda (q)
-          (let ((k32 (compose-graph-amx-qmm q 32 'apple8-m2pro))
-                (k64 (compose-graph-amx-qmm q 64 'apple8-m2pro))
-                (l32 (compose-graph-amx-lmhead q 32 'apple8-m2pro))
-                (l64 (compose-graph-amx-lmhead q 64 'apple8-m2pro)))
+          (let ((k32 (compose-graph-amx-qmm q 32 'metal-amx))
+                (k64 (compose-graph-amx-qmm q 64 'metal-amx))
+                (l32 (compose-graph-amx-lmhead q 32 'metal-amx))
+                (l64 (compose-graph-amx-lmhead q 64 'metal-amx)))
             (check (> (string-length (staged-msl-kernel-msl-source k32)) 200) => #t)
             (check (> (string-length (staged-msl-kernel-msl-source k64)) 200) => #t)
             (check (> (string-length (staged-msl-kernel-msl-source l32)) 200) => #t)
@@ -250,4 +264,90 @@
           (check (cdr (assq 'stopped-early r2)) => #t)
           (check (cdr (assq 'pieces-emitted r2)) => 5)
           (check (unbox wasted) => 0)
-          (check (unbox cleaned?) => #t))))))
+          (check (unbox cleaned?) => #t))))
+
+    (test-case "Pure-Scheme EMMU-KV Graph Tree: staging, greedy commit, monotonic compaction & 1120B POD (Lean Thm 6 & 16)"
+      (let* ((st    (make-emmu-kv-tree 512))
+             ;; 5-node branching tree: 0 -> {1(wrong=42), 2(right=100)} -> {3(wrong=99), 4(right=200)}
+             (toks  (s32vector 10 42 100 99 200))
+             (pars  (s32vector -1 0 0 2 2))
+             (preds (s32vector 100 77 200 88 300))
+             (out   (make-s32vector 8 0))
+             (cert  (ascent-certify-spec-tree pars 5))
+             (masks (causal-spec-tree-cert-ancestor-masks cert)))
+        (check (u8vector-length (emmu-kv-tree-state-plan-u8 st)) => 1120)
+        (check (emmu-kv-stage-tree! st 12 toks pars 5 masks #f) => #t)
+        (let ((res (emmu-kv-commit-greedy-path! st preds out)))
+          ;; Verified greedy path: node 0 -> node 2 -> node 4 => emits (100, 200, 300), needs compaction!
+          (check (emmu-kv-commit-result-n-acc res) => 3)
+          (check (emmu-kv-commit-result-needs-compact? res) => #t)
+          (check (emmu-kv-commit-result-new-spine-len res) => 15)
+          (check (s32vector-ref out 0) => 100)
+          (check (s32vector-ref out 1) => 200)
+          (check (s32vector-ref out 2) => 300)
+          ;; Lean Thm 6: strictly monotonic acc_nodes = [0, 2, 4] >= [0, 1, 2]
+          (let ((acc (emmu-kv-tree-state-acc-nodes st)))
+            (check (u32vector-ref acc 0) => 0)
+            (check (u32vector-ref acc 1) => 2)
+            (check (u32vector-ref acc 2) => 4)))
+        ;; Recurrent-only (GDN/PLE) mode projects deepest chain cleanly (`is-chain? == #t`)
+        (check (emmu-kv-stage-tree! st 15 toks pars 5 #f #t) => #t)
+        (check (emmu-kv-tree-state-is-chain? st) => #t)
+        (check (emmu-kv-tree-state-eff-n st) => 3)
+        ;; Invalid forward-parent DAG must fail-closed (`#f`)
+        (check (emmu-kv-stage-tree! st 15 toks (s32vector -1 2 0 1 2) 5 #f #f) => #f)))
+
+    (test-case "Architectural Boundary Gate: Zero C control-plane leaks, Zero C Metal shaders & Zero-Spill Scheme AMX (Quint INV-12/15/16)"
+      (check (audit-c-scheme-boundary ".") => '())
+      (check (assert-c-scheme-boundary! ".") => #t)
+      ;; True POO prototype methods + incremental inheritance + 3-in-1 json-proto overrides!
+      (check (.call ActuatorBoundaryPolicy. .audit ".") => '())
+      (let ((stricter (actuator-boundary-override ActuatorBoundaryPolicy. "{\"metal-dir-max-files\": 1}")))
+        ;; Inherited .audit method uses overridden slot (max-files=1 < 68) and catches violation!
+        (check (pair? (.call stricter .audit ".")) => #t))
+      (let* ((st-lin (.call EmmuKvLinearChain. .make-state 512))
+             (toks   (s32vector 10 42 100 99 200))
+             (pars   (s32vector -1 0 0 2 2)))
+        (check (.call EmmuKvLinearChain. .stage! st-lin 15 toks pars 5 #f) => #t)
+        (check (emmu-kv-tree-state-is-chain? st-lin) => #t)
+        (check (.@ EmmuKvCausalGovernedTree. enable-causal-experts) => #t)
+        (check (.@ EmmuKvCausalGovernedTree. default-expert-budget) => 16)
+        (let ((custom-kv (emmu-kv-policy-override EmmuKvCausalGovernedTree. "{\"default-expert-budget\": 12}")))
+          (check (.@ custom-kv enable-causal-experts) => #t)
+          (check (.@ custom-kv default-expert-budget) => 12)))
+      ;; Pure-Scheme POO JSON-Profile GraphKernelPipelineBase. + capability delta profiles synthesize validated c-ast CSTs!
+      (let* ((base-p     (active-graph-pipeline-profile))
+             (dense-p    (resolve-graph-pipeline-profile "dense-amx"))
+             (rec-p      (resolve-graph-pipeline-profile "recurrent-ssm"))
+             (base-msl   (.call base-p .emit-base-msl))
+             (batch-msl  (.call base-p .emit-batch-msl))
+             (dense-msl  (.call dense-p .emit-batch-msl))
+             (rec-msl    (.call rec-p .emit-batch-msl))
+             (hot-proto  (graph-pipeline-override base-p "{\"moe-csmall-cutoff\": 2, \"gdn-mode\": \"recurrent-serial\"}"))
+             (hot-msl    (.call hot-proto .emit-batch-msl)))
+        (check (.@ base-p name) => "default")
+        (check (.@ dense-p moe-csmall-cutoff) => 1)
+        (check (.@ rec-p gdn-mode) => "recurrent-serial")
+        (check (and (string-contains base-msl "kernel void mg_gemv_q4_0") #t) => #t)
+        (check (and (string-contains base-msl "kernel void mg_gdn_recurrence") #t) => #t)
+        (check (and (string-contains base-msl "kernel void mg_broadcast_concat") #t) => #t)
+        (check (and (string-contains batch-msl "rem <= 4u") #t) => #t)
+        (check (and (string-contains dense-msl "rem <= 1u") #t) => #t)
+        (check (and (string-contains hot-msl   "rem <= 2u") #t) => #t)
+        ;; Default profile uses FP32 AMX Chunkwise WY GDN (`A_kk`); recurrent-ssm / hot-override switches AST!
+        (check (and (string-contains batch-msl "A_kk") #t) => #t)
+        (check (string-contains rec-msl "A_kk") => #f)
+        (check (string-contains hot-msl "A_kk") => #f)
+        (check (and (string-contains batch-msl "mg_q4_0_dot_csmall_v4") #t) => #t)
+        (check (and (string-contains batch-msl "mg_iq4_xs_dot_csmall_v4") #t) => #t)
+        (check (and (string-contains batch-msl "mg_q4_k_dot_csmall_v4") #t) => #t))
+      (let* ((k16 (compose-graph-amx-qmm 'q4_0 16 'metal-amx))
+             (k32 (compose-graph-amx-qmm 'q4_0 32 'metal-amx))
+             (s16 (staged-msl-kernel-msl-source k16))
+             (s32 (staged-msl-kernel-msl-source k32)))
+        (check (and (string-contains s16 "uint2 tgid") #t) => #t)
+        (check (and (string-contains s32 "uint2 tgid") #t) => #t)
+        ;; Strictly <= 8 simdgroup_float8x8 accumulators (no d00..d31 16-acc AGX spill!)
+        (check (string-contains s16 "d00") => #f)
+        (check (string-contains s32 "d00") => #f)
+        (check (string-contains s16 "c20") => #f)))))

@@ -167,6 +167,11 @@
      "kKontinuumMslQwen4MoePart" "kKontinuumAstDigestQwen4Moe"
      "qwen4_moe" emit-qwen4-moe-bundle)))
 
+(def +vpt-specs+
+  '(("shaders_vpt_moe.gen.h" "KONTINUUM_SHADERS_VPT_MOE_GEN_H"
+     "kKontinuumMslVptMoePart" "kKontinuumAstDigestVptMoe"
+     "vpt_moe" emit-vpt-moe-bundle)))
+
 (def (%run-group! (out-dir : :string) (grp : :string))
   (cond
    ((string=? grp "ptq1")  (%emit-specs! out-dir "shader-bundles-unary-quant.ss" +ptq1-specs+))
@@ -174,12 +179,14 @@
    ((string=? grp "attn")  (%emit-specs! out-dir "shader-bundles-attn.ss" +attn-specs+))
    ((string=? grp "quant") (%emit-specs! out-dir "shader-bundles-quant.ss" +quant-specs+))
    ((string=? grp "mla")   (%emit-specs! out-dir "shader-bundles-mla.ss" +mla-specs+))
+   ((string=? grp "vpt")   (%emit-specs! out-dir "shader-bundles-vpt.ss" +vpt-specs+))
    ((string=? grp "all")
     (%run-group! out-dir "ptq1")
     (%run-group! out-dir "core")
     (%run-group! out-dir "attn")
     (%run-group! out-dir "quant")
-    (%run-group! out-dir "mla"))
+    (%run-group! out-dir "mla")
+    (%run-group! out-dir "vpt"))
    (else (error "metal-shader-gen: unknown --group" grp))))
 
 (def (main . args)

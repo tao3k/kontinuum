@@ -9,7 +9,8 @@
 
 (import :std/make
         (only-in :gerbil/expander current-expander-compiling?)
-        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!))
+        (only-in :gerbil/compiler compile-module execute-pending-compile-jobs!)
+        "./check-actuator-boundary.ss")
 
 ;;; BUILD-SPEED ARCHITECTURAL GUARD (Lever E):
 ;;; Reject any `server/**/*.ss` or `bin/kontinuum-serve.ss` importing the
@@ -81,6 +82,11 @@
         (error "BUILD CONTRACT VIOLATION (Lever E): server/bin and Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi — import minimal domain FFI modules (ffi-platform / ffi-arena / ffi-model-props / ffi-engine / ffi-looped / ffi-verify) instead"
                bad))))
   (void))
+
+;;; SCHEME / C-ACTUATOR ARCHITECTURAL BOUNDARY GUARD (Quint INV-15):
+;;; Prevents Graph-Tree staging, DAG validation, greedy commit path walks, self-draft loops,
+;;; or hardcoded model-family branches from leaking into C/ObjC hardware actuators.
+;; Build-time Scheme/C boundary & zero-legacy Metal shader gate lives in `./check-actuator-boundary.ss`.
 
 (def +ffi-modules+
   '("compiler/abi/spec-tables"
@@ -605,6 +611,7 @@
                         (%resolve-server-lib-modules srcdir libdir full-scan?)))
          (_guard      (unless (eq? mode 'ffi)
                         (assert-no-server-umbrella-ffi-imports! srcdir server-mods)
+                        (assert-pure-scheme-control-plane-boundary! srcdir)
                         (%prune-stale-kernel-codegen-artifacts! libdir server-mods)))
          (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
          (deps-file   (or (getenv "KONTINUUM_SMP_BUILD_DEPS" #f)
@@ -617,7 +624,7 @@
          ;; Apple ld64 `duplicate -rpath` warnings).
          (exe-ld-opts (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir))
          (mk-ffi      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
-         (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts)))
+         (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
          (exe-mod     (if (eq? mode 'ffi)
                         "server/http-plane/kontinuum"
                         (%find-yuanxu-exe-mod srcdir libdir "kontinuum")))

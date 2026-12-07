@@ -39,6 +39,7 @@
   c-call
   c-template-call
   c-unary
+  c-postfix
   c-cast
   c-sizeof
   c-binary
@@ -291,6 +292,10 @@
   (%node 'UnaryExpr (list (%fld 'operator (list (c-tok-punct op)))
                           (%fld 'operand (list (c-wrap-prec operand 130))))))
 
+(def (c-postfix (op : :string) (operand : c-node)) => c-node
+  (%node 'PostfixExpr (list (%fld 'operand (list (c-wrap-prec operand 200)))
+                            (%fld 'operator (list (c-tok-punct op))))))
+
 (def (c-cast (ty : c-node) (operand : c-node)) => c-node
   (%node 'CastExpr (list (c-tok-punct "(") (%fld 'type (list ty)) (c-tok-punct ")")
                          (%fld 'operand (list (c-wrap-prec operand 130))))))
@@ -455,21 +460,25 @@
                               (if init (list (c-tok-punct "=") (%fld 'init (list init))) '())
                               (list (c-tok-punct ";")))))))
 
-(def (c-const-static-array (cuda? : :boolean) (ty : c-node) name (dim0 : :fixnum) (elems : :list)) => c-node
+(def (c-const-static-array (cuda? : :boolean) (ty : c-node) name (dim0 : :fixnum) (elems : :list) (top-level? : :boolean := #f)) => c-node
   (unless (and (fx> dim0 0) (= (length elems) dim0))
     (error "const-static-array requires exact dim0 initializers" name dim0))
   (%node 'ConstStaticArrayStmt
-         (append (if cuda? (list (c-tok-ident 'static)) '())
+         (append (cond (cuda?      (list (c-tok-ident 'static)))
+                       (top-level? (list (c-tok-ident 'constant)))
+                       (else       '()))
                  (list (c-tok-ident 'constexpr) (%fld 'type (list ty)) (%fld 'name (list (c-tok-ident name)))
                        (c-tok-punct "[") (%fld 'dim0 (list (c-tok-num (number->string dim0)))) (c-tok-punct "]")
                        (c-tok-punct "=") (%fld 'init (list (c-init-list elems))) (c-tok-punct ";")))))
 
-(def (c-declarator name (dim0 #f) (init #f)) => c-node
+(def (c-declarator name (dim0 #f) (init #f) (attr #f) (dim1 #f)) => c-node
   (when (and dim0 (not (and (fixnum? dim0) (fx> dim0 0))))
     (error "Array declaration requires positive dimension" name dim0))
   (%node 'Declarator
          (append (list (%fld 'name (list (c-tok-ident name))))
                  (if dim0 (list (c-tok-punct "[") (%fld 'dim0 (list (c-tok-num (number->string dim0)))) (c-tok-punct "]")) '())
+                 (if dim1 (list (c-tok-punct "[") (%fld 'dim1 (list (c-tok-num (number->string dim1)))) (c-tok-punct "]")) '())
+                 (if attr (list attr) '())
                  (if init (list (c-tok-punct "=") (%fld 'init (list init))) '()))))
 
 (def (c-var-decl (ty : c-node) (decls : :list)) => c-node
@@ -516,7 +525,7 @@
 
 (def +punct-hazards+
   '("++" "--" "<<" ">>" "==" "!=" "<=" ">=" "&&" "||"
-    "+=" "-=" "*=" "/=" "&=" "|=" "->" "::" "/*" "//"))
+    "+=" "-=" "*=" "/=" "&=" "|=" "->" "::" "/*" "//" "=-" "=+"))
 
 (def +spaced-ops+
   '("=" "+=" "-=" "*=" "/=" "&=" "|=" "<<=" ">>="
@@ -568,7 +577,7 @@
            ((CastExpr)
             (for-each (lambda (ch) (if (c-field-of? ch 'type) (for-each walk (c-field-children ch)) (walk ch)))
                       (c-node-children x)))
-           ((UnaryExpr)
+           ((UnaryExpr PostfixExpr)
             (for-each (lambda (ch)
                         (if (c-field-of? ch 'operator) (for-each (lambda (t) (tok! t #t)) (c-field-children ch)) (walk ch)))
                       (c-node-children x)))
