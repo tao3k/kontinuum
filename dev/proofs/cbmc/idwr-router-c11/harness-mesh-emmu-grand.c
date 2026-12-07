@@ -568,5 +568,36 @@ int main(void) {
         assert(kont_idwr_cluster_membership_drain_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 472u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_cluster_membership_drain_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 2u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 98. REQ-IDWR-98: Declarative Strong-Typed POO Record JSON-Proto Background Health Watch, Auto-Quarantine/Recovery & Proactive Skew-Aware Rebalance (`281/281` Mutants!) */
+    {
+        uint32_t r_nc = nondet_u32(), r_pd = nondet_u32(), r_hl = nondet_u32(), r_hi = nondet_u32();
+        uint32_t r_ih = nondet_u32(), r_ov = nondet_u32(), r_b4 = nondet_u32(), r_n3 = nondet_u32();
+        uint32_t r_cs = nondet_u32(), r_dl = nondet_u32();
+        uint32_t r_dr = nondet_u32(), r_dz = nondet_u32(), r_r2 = nondet_u32(), r_rm = nondet_u32();
+        uint32_t r_sr = nondet_u32(), r_ps = nondet_u32(), r_pe = nondet_u32(), r_xm = nondet_u32();
+        uint32_t r_sd = nondet_u32(), r_sn = nondet_u32(), r_x4 = nondet_u32(), r_qt = nondet_u32();
+        uint32_t r_qs = nondet_u32(), r_lg = nondet_u32(), r_ar = nondet_u32(), r_pv = nondet_u32();
+        uint32_t r_mk = nondet_u32(), r_rs = nondet_u32();
+        uint32_t r_md = nondet_u32(), r_mr = nondet_u32(), r_pp = nondet_u32(), r_pm = nondet_u32();
+        uint32_t r_dh = nondet_u32(), r_nf = nondet_u32();
+        if (kont_idwr_cluster_health_rebalance_admitted(
+                r_nc, r_pd, r_hl, r_hi, r_ih, r_ov, r_b4, r_n3, r_cs, r_dl,
+                r_dr, r_dz, r_r2, r_rm, r_sr, r_ps, r_pe, r_xm, r_sd, r_sn, r_x4,
+                r_qt, r_qs, r_lg, r_ar, r_pv, r_mk, r_rs,
+                r_md, r_mr, r_pp, r_pm, r_dh, r_nf)) {
+            assert(r_nc == 1u && r_pd == 1u && r_hl == 1u && r_hi == 1u && r_ih == 1u &&
+                   r_ov >= 1u && r_b4 >= 1u && r_n3 >= 1u && r_cs == 0u && r_dl == 0u);
+            assert(r_dr >= 1u && r_dz == 1u && r_r2 >= 1u && r_rm >= 1u && r_sr == 1u &&
+                   r_ps >= 1u && r_pe >= 1u && r_xm == 1u && r_sd >= 1u && r_sn == 1u &&
+                   r_x4 >= 1u && r_qt >= 1u && r_qs == 1u && r_lg >= 1u && r_ar >= 1u &&
+                   r_pv == 1u && r_mk == 1u && r_rs == 0u);
+            assert(r_md >= 2u && r_mr == 0u && r_pp >= 1u && r_pp <= 512u &&
+                   r_pm >= 1u && r_pm <= 512u && r_dh >= 4096u && r_nf == 0u);
+        }
+        assert(kont_idwr_cluster_health_rebalance_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 470u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_cluster_health_rebalance_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_health_rebalance_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 470u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_cluster_health_rebalance_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

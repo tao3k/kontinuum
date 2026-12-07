@@ -423,6 +423,71 @@ static inline int32_t kont_idwr_cluster_membership_drain_admitted(
     return 1;
 }
 
+/* REQ-IDWR-98: Declarative Strong-Typed POO Record JSON-Proto Background Health
+ * Watch, Automatic Unhealthy-Node Quarantine / Circuit-Breaker Recovery &
+ * Proactive Two-Phase Skew-Aware Affinity Rebalance (K8s GIE InferencePool /
+ * SGLang Router / Mooncake Store Aligned; 281-Mutant / 45th SysML v2 Milestone). */
+static inline int32_t kont_idwr_cluster_health_rebalance_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t hr_proto_loaded,
+    uint32_t hr_proto_inherit_ok,
+    uint32_t iface_has_hr,
+    uint32_t proto_override_200,
+    uint32_t proto_bad_400,
+    uint32_t non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t dry_run_200,
+    uint32_t dry_run_zero_mutation,
+    uint32_t rebalance_200,
+    uint32_t rebalance_moves,
+    uint32_t skew_reduced,
+    uint32_t post_rebal_sync_200,
+    uint32_t post_rebal_sse_200,
+    uint32_t post_rebal_xm_bridge_ok,
+    uint32_t post_rebal_sse_deltas,
+    uint32_t post_rebal_sse_done,
+    uint32_t xtenant_post_rebal_404,
+    uint32_t quarantine_triggered,
+    uint32_t quarantine_fast_skip_ok,
+    uint32_t last_healthy_guard_ok,
+    uint32_t auto_recovery_ok,
+    uint32_t pool_version_monotone,
+    uint32_t metrics_hr_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_HR98_SKIP_PROTO_AUTH_IFACE
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (hr_proto_loaded != 1u || hr_proto_inherit_ok != 1u || iface_has_hr != 1u) return 0;
+    if (proto_override_200 < 1u || proto_bad_400 < 1u || non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_HR98_SKIP_REBALANCE_QUARANTINE
+    if (dry_run_200 < 1u || dry_run_zero_mutation != 1u) return 0;
+    if (rebalance_200 < 1u || rebalance_moves < 1u || skew_reduced != 1u) return 0;
+    if (post_rebal_sync_200 < 1u || post_rebal_sse_200 < 1u) return 0;
+    if (post_rebal_xm_bridge_ok != 1u || post_rebal_sse_deltas < 1u || post_rebal_sse_done != 1u) return 0;
+    if (xtenant_post_rebal_404 < 1u) return 0;
+    if (quarantine_triggered < 1u || quarantine_fast_skip_ok != 1u) return 0;
+    if (last_healthy_guard_ok < 1u || auto_recovery_ok < 1u || pool_version_monotone != 1u) return 0;
+    if (metrics_hr_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_HR98_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

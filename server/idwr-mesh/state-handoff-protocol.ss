@@ -217,12 +217,16 @@
       ("cache_affinity"      . ,(.ref router-policy 'probe-endpoint))
       ("state_export"        . ,(.ref handoff-proto 'export-endpoint))
       ("state_import"        . ,(.ref handoff-proto 'import-endpoint))
+      ("state_evict"         . "/v1/cluster/state/evict")
       ("state_inventory"     . "/v1/cluster/state/inventory")
       ("state_handoff_load"  . "/admin/cluster/state-handoff/load")
       ("nodes_register"      . "/admin/cluster/nodes/register")
       ("nodes_drain"         . "/admin/cluster/nodes/drain")
       ("nodes_deregister"    . "/admin/cluster/nodes/deregister")
       ("membership_load"     . "/admin/cluster/membership/load")
+      ("health_sweep"        . "/admin/cluster/health/sweep")
+      ("rebalance"           . "/admin/cluster/rebalance")
+      ("health_rebalance_load" . "/admin/cluster/health-rebalance/load")
       ("sleep"               . "/sleep")
       ("wake_up"             . "/wake_up")
       ("is_sleeping"         . "/is_sleeping")
@@ -448,6 +452,51 @@
                     (,(.ref hproto 'source-node-header)    . ,src)
                     (,(.ref hproto 'envelope-seal-header)  . ,seal))))))))))
 
+(def (%handle-state-evict! gw rl body)
+  (let* ((lc      (.@ gw lifecycle))
+         (mtx     (.@ lc mtx))
+         (obj     (http-json-parse body))
+         (rid     (http-json-extract-str obj "response_id" ""))
+         (exp-dom (http-json-extract-int obj "expected_tenant_domain" 0)))
+    (if (= (string-length rid) 0)
+      (list "400 Bad Request"
+            (list->hash-table '(("ok" . #f) ("error" . "missing_response_id")))
+            '())
+      (let ((status
+              (dynamic-wind
+                (lambda () (mutex-lock! mtx))
+                (lambda ()
+                  (let* ((store (unbox (.@ lc responses-store-box)))
+                         (rec   (hash-get store rid)))
+                    (cond
+                     ((not rec) 'not-found)
+                     ((and (> exp-dom 0) (not (= (%aref rec 'tenant-domain 1001) exp-dom)))
+                      'tenant-mismatch)
+                     (else
+                      (hash-remove! store rid)
+                      'evicted))))
+                (lambda () (mutex-unlock! mtx)))))
+        (cond
+         ((eq? status 'not-found)
+          (list "404 Not Found"
+                (list->hash-table '(("ok" . #f) ("error" . "response_not_found")))
+                '()))
+         ((eq? status 'tenant-mismatch)
+          (audit-trail-record-event! gw "state_handoff_evict_404" 404 rl "cluster-handoff" exp-dom rid)
+          (list "404 Not Found"
+                (list->hash-table '(("ok" . #f) ("error" . "response_not_found")))
+                '()))
+         (else
+          (audit-trail-record-event! gw "state_handoff_evict" 200 rl "cluster-handoff" exp-dom rid)
+          (list "200 OK"
+                (list->hash-table
+                  `(("ok"           . #t)
+                    ("evicted"      . #t)
+                    ("cache_engine" . "emmu-cache")
+                    ("node_id"      . ,(%node-id-of gw))
+                    ("response_id"  . ,rid)))
+                '())))))))
+
 (def (%handle-admin-handoff-load! gw rl body)
   (let* ((lc   (.@ gw lifecycle))
          (mtx  (.@ lc mtx))
@@ -502,6 +551,8 @@
       (%handle-state-export! gw rl body))
      ((and post? (string=? path "/v1/cluster/state/import"))
       (%handle-state-import! gw rl body))
+     ((and post? (string=? path "/v1/cluster/state/evict"))
+      (%handle-state-evict! gw rl body))
      ((and post? (string=? path "/admin/cluster/state-handoff/load"))
       (%handle-admin-handoff-load! gw rl body))
      (else #f))))
