@@ -27,4 +27,5 @@
         "unified-8d-emmu-feedback"
         "unified-8d-emmu-escape"
         "unified-8d-wormhole-attractor"
+        "unified-8d-predictive-stress"
         "unified-8d-gateway")))
