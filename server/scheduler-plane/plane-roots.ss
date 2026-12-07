@@ -43,5 +43,6 @@
         :tao3k/kontinuum/server/delta-strata-timeline-binding
         :tao3k/kontinuum/server/delta-strata-dag-effects
         :tao3k/kontinuum/server/delta-strata-proof-audit
-        :tao3k/kontinuum/server/delta-strata-incremental-witness)
+        :tao3k/kontinuum/server/delta-strata-incremental-witness
+        :tao3k/kontinuum/server/emmu-unified-serving-plane)
 (export)

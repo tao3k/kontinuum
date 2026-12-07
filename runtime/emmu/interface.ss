@@ -40,4 +40,5 @@
               vpt-megawave-live
               tiered-pyramid-ring
               convergence-zerospill-wave
-              unified-end2end-wave))
+              unified-end2end-wave
+              adaptive-serving-wave))

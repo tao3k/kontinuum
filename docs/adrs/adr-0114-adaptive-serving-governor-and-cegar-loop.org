@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0114 — Adaptive Inline-vs-Async UMA Head Dispatch Governor, Closed-Loop Surgical CEGAR Escalation & Live IoC HTTP/SSE Unified Serving Plane
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0114 — Adaptive Whole-Layer Serving Plane & Closed-Loop Surgical CEGAR (Runtime.emmu +adaptive-serving-wave) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0114
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0113][ADR 0113 — Unified End-to-End Whole-Layer Pipeline Fusion (Runtime.emmu +unified-end2end-wave)]]
+:SYSML_PACKAGE: KontinuumEmmuAdaptiveServingProtocols
+:END:
+
+** Context
+
+Empirical silicon profiling in =ADR-0113= on Apple M2 Pro proved a critical UMA cache-coherency
+crossover: when active-subspace =Q6_K= sparse LM-Head executes in =0.15 ms= (=|U| = 256=), direct
+inline execution hits =1,009,551= 16L tok/s (=4.06 ms/wave=), whereas spawning a cross-thread
+async overlap incurs =~1.5-2.3 ms= UMA contention (=643,975= tok/s). Conversely, for wide subspaces
+or dense vocabularies (=est_lmhead_us > spawn_overhead_us=), async overlap strictly wins by hiding
+the head behind the GPU wave. Furthermore, =ADR-0112= and =ADR-0113= lacked a closed-loop surgical
+CEGAR re-verification driver and composable production HTTP/SSE routes registered in
+=server/scheduler-plane/plane-roots.ss=.
+
+** Decision
+
+1. *Single-Source Pure-C11 Adaptive Governor & CEGAR Escalation Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_adaptive_serving_governor.h][kont_emmu_adaptive_serving_governor.h]]
+     defines =kont_asg_select_head_dispatch_mode= (provably dominating both fixed-inline and
+     fixed-async: =chosen <= min(inline, async)= in nominal mode, locking =INLINE= in Audit-Exact),
+     =kont_asg_plan_cegar_escalation= (bounded =<= 1= surgical =Q4_K= round with exact conservation
+     =dirty + clean == n_reqs=), and =kont_asg_session_wave_admit=.
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +adaptive-serving-wave=)*:
+   - [[file:../../runtime/emmu/adaptive-serving-wave.ss][adaptive-serving-wave.ss]]
+     orchestrates the live closed-loop CEGAR wave (=execute-adaptive-closed-loop-cegar-wave!=) and
+     deterministic SSE streaming formatter (=format-unified-wave-sse-frames=) with zero sibling
+     runtime static imports.
+3. *Live Composable IoC HTTP/SSE Serving Plane (=Server.scheduler-plane=)*:
+   - [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     exposes =POST /v1/emmu/unified-wave= (JSON) and =POST /v1/emmu/unified-wave/stream=
+     (=text/event-stream= SSE) with fail-closed =400/403/422/429= guards, declaratively registered
+     in [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Dominant UMA Head Governor, 1-Round Surgical CEGAR & Fail-Closed HTTP/SSE Serving
+:PROPERTIES:
+:ID: kont-adr-0114-req-1
+:REQ_ID: REQ-EMMUASG-1
+:SYSML_REQ: REQ-EMMUASG-1
+:END:
+
+The adaptive serving plane SHALL strictly satisfy =chosen_cost_us <= min(inline_cost_us, async_cost_us)=
+in nominal mode and lock =INLINE= in Audit-Exact mode, SHALL terminate surgical CEGAR escalation in
+at most 1 =Q4_K= round while preserving clean slots =0-ULP= frozen, and SHALL reject zero tenant
+(=403=), empty subspaces (=422=), low RAM headroom, and critical OS pressure (=429=) fail-closed.
+
+**** Scenario: Adaptive Inline vs Async Crossover & Live Closed-Loop Surgical CEGAR Escalation
+- WHEN =POST /v1/emmu/unified-wave= receives a small subspace (=|U| = 256, LMH = 150 us=) versus a
+  large subspace (=|U| = 4,096, LMH = 3,200 us=), and when =execute-adaptive-closed-loop-cegar-wave!=
+  detects low-margin dirty requests on Apple M2 Pro Metal 3 + ARM64 =I8MM=.
+- THEN the governor selects =inline= for =150 us= (>1,000,000 16L tok/s) and =async-overlap= for
+  =3,200 us=, executes exactly 1 surgical =Audit-Exact Q4_K= verification pass for dirty slots while
+  freezing clean slots =0-ULP=, and emits deterministic SSE frames ending in =data: [DONE]=.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuAdaptiveServingGovernorSafety.lean][EmmuAdaptiveServingGovernorSafety.lean]] (=12= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-adaptive-serving-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-adaptive-serving-protocols.sysml][emmu-adaptive-serving-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Serving Plane, Tests & Benchmark: [[file:../../runtime/emmu/adaptive-serving-wave.ss][adaptive-serving-wave.ss]], [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../t/integration/server/emmu-adaptive-serving-plane-e2e-test.ss][emmu-adaptive-serving-plane-e2e-test.ss]], [[file:../../benchmarks/emmu-adaptive-serving-bench.ss][emmu-adaptive-serving-bench.ss]].
