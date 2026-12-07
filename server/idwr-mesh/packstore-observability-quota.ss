@@ -48,6 +48,13 @@
                  ("error"        . ,(%aref res 'error "request_failed"))
                  ("cache_engine" . "emmu-cache"))))
     (cond
+     ((and (= code 429) (assoc 'retry-after res))
+      (list->hash-table
+        (append base
+                `(("tenant_domain"    . ,(%aref res 'tenant-domain 0))
+                  ("retry_after_sec"  . ,(%aref res 'retry-after 1))
+                  ("rate_limit_rpm"   . ,(%aref res 'rate-limit-rpm 0))
+                  ("rate_limit_burst" . ,(%aref res 'rate-limit-burst 0))))))
      ((= code 429)
       (list->hash-table
         (append base
@@ -157,6 +164,15 @@
       (%prom-metric "kontinuum_idwr_auth_403_total" "counter"
                     "Total HTTP 403 forbidden tenant-domain or non-admin rejections"
                     (%aref t 'auth-403-rejects 0))
+      (%prom-metric "kontinuum_idwr_rate_limit_429_total" "counter"
+                    "Total HTTP 429 per-token token-bucket rate-limit rejections"
+                    (%aref t 'rate-limit-429-rejects 0))
+      (%prom-metric "kontinuum_idwr_audit_log_enabled" "gauge"
+                    "Whether append-only JSONL security/admin audit trail is enabled (1/0)"
+                    (%aref t 'audit-log-enabled 0))
+      (%prom-metric "kontinuum_idwr_audit_events_total" "counter"
+                    "Total structured JSONL security/admin audit events persisted"
+                    (%aref t 'audit-events-total 0))
       (%prom-tenant-lines tcs))))
 
 ;; Runtime online diagnostics snapshot (`GET /v1/8d/diagnostics`, 100% `:std/encoding/json`).
@@ -206,7 +222,15 @@
                 ("sighup_reloads" . ,(%aref t 'auth-policy-sighups 0))
                 ("reload_rejects" . ,(%aref t 'auth-policy-rejects 0))
                 ("auth_401"       . ,(%aref t 'auth-401-rejects 0))
-                ("auth_403"       . ,(%aref t 'auth-403-rejects 0)))))))))
+                ("auth_403"       . ,(%aref t 'auth-403-rejects 0)))))
+        ("rate_limit"
+         . ,(list->hash-table
+              `(("rate_limit_429" . ,(%aref t 'rate-limit-429-rejects 0)))))
+        ("audit_trail"
+         . ,(list->hash-table
+              `(("enabled"      . ,(= (%aref t 'audit-log-enabled 0) 1))
+                ("total_events" . ,(%aref t 'audit-events-total 0))
+                ("errors"       . ,(%aref t 'audit-errors-total 0)))))))))
 
 (def (observability-try-http-route! gw rl telemetry-thunk)
   (cond

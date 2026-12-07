@@ -77,7 +77,12 @@
       auth-policy-sighup-box:      (box 0)
       auth-policy-rejects-box:     (box 0)
       auth-401-box:                (box 0)
-      auth-403-box:                (box 0)))
+      auth-403-box:                (box 0)
+      rate-buckets-box:            (box (make-hash-table))
+      rate-429-box:                (box 0)
+      audit-log-path-box:          (box #f)
+      audit-events-box:            (box 0)
+      audit-errors-box:            (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -212,7 +217,11 @@
     (auth-policy-sighups     . ,(unbox (.@ lc auth-policy-sighup-box)))
     (auth-policy-rejects     . ,(unbox (.@ lc auth-policy-rejects-box)))
     (auth-401-rejects        . ,(unbox (.@ lc auth-401-box)))
-    (auth-403-rejects        . ,(unbox (.@ lc auth-403-box)))))
+    (auth-403-rejects        . ,(unbox (.@ lc auth-403-box)))
+    (rate-limit-429-rejects  . ,(unbox (.@ lc rate-429-box)))
+    (audit-log-enabled       . ,(if (unbox (.@ lc audit-log-path-box)) 1 0))
+    (audit-events-total      . ,(unbox (.@ lc audit-events-box)))
+    (audit-errors-total      . ,(unbox (.@ lc audit-errors-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks

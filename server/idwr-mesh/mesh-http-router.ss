@@ -153,10 +153,25 @@
                      "")))
         (list clean body bearer)))))
 
-(def (http-write-json-response conn status-str payload)
+(def (%format-extra-headers hdrs)
+  (if (or (not (pair? hdrs)) (null? hdrs))
+    ""
+    (let ((out (open-output-string)))
+      (for-each
+        (lambda (h)
+          (when (and (pair? h) (string? (car h)))
+            (display (car h) out)
+            (display ": " out)
+            (display (if (string? (cdr h)) (cdr h) (number->string (cdr h))) out)
+            (display "\r\n" out)))
+        hdrs)
+      (get-output-string out))))
+
+(def (http-write-json-response conn status-str payload extra-headers: (p-extra '()))
   (let ((json-body (if (string? payload) payload (json->string payload))))
     (display (string-append "HTTP/1.1 " status-str "\r\n"
                             "Content-Type: application/json\r\n"
+                            (%format-extra-headers p-extra)
                             "Content-Length: " (number->string (string-length json-body)) "\r\n"
                             "Connection: close\r\n\r\n"
                             json-body)

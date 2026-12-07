@@ -1,0 +1,76 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Companion C11 Bounded Model Checking (CBMC Z3) Governance Contracts Header
+ * for IDWR Mesh Production Serving (`REQ-IDWR-91+`, keeping every C header
+ * strictly under 800 lines!).
+ */
+
+#ifndef KONT_IDWR_MESH_GOVERNANCE_CONTRACTS_H
+#define KONT_IDWR_MESH_GOVERNANCE_CONTRACTS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* REQ-IDWR-91: Multi-Tenant Token-Bucket Rate Limiting (HTTP 429 + Retry-After,
+ * Zero-Downtime SIGHUP Burst Hot-Adjustment) & Append-Only Structured JSONL
+ * Security/Admin Audit Trail Governance (--audit-log-path PATH, Masked Secrets,
+ * Admin-Only GET /v1/8d/admin/audit-tail) Under Dual-Model (42.66 GiB)
+ * Co-Residency (260-Mutant / 38th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_rate_limit_audit_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t burst_allowed_200,
+    uint32_t rate_limited_429,
+    uint32_t retry_after_header_present,
+    uint32_t other_tenant_unaffected_200,
+    uint32_t sighup_burst_raised_200,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t audit_log_lines,
+    uint32_t audit_native_json_valid,
+    uint32_t audit_secret_masked,
+    uint32_t audit_events_covered,
+    uint32_t admin_audit_tail_200,
+    uint32_t non_admin_audit_tail_403,
+    uint32_t surviving_recalls,
+    uint32_t recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_RA91_SKIP_RATELIMIT_429_RETRY
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (burst_allowed_200 < 2u || rate_limited_429 < 1u || retry_after_header_present != 1u) return 0;
+    if (other_tenant_unaffected_200 < 1u || sighup_burst_raised_200 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RA91_SKIP_AUDIT_JSONL_AND_MASK
+    if (audit_log_lines < 5u || audit_native_json_valid != 1u) return 0;
+    if (audit_secret_masked != 1u || audit_events_covered != 1u) return 0;
+    if (admin_audit_tail_200 < 1u || non_admin_audit_tail_403 < 1u) return 0;
+    if (surviving_recalls < 2u || recall_syscalls != 0u || disk_gguf_reads != 0u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_RA91_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_IDWR_MESH_GOVERNANCE_CONTRACTS_H */

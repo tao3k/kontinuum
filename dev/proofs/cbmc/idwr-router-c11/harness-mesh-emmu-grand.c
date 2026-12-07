@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include "kont_idwr_wavefront_contracts.h"
 #include "kont_idwr_mesh_contracts.h"
+#include "kont_idwr_mesh_governance_contracts.h"
 
 extern uint32_t nondet_u32(void);
 
@@ -371,6 +372,33 @@ int main(void) {
         assert(kont_idwr_packstore_tenant_auth_reload_admitted(0u, 0u, 0u, 0u, 0u, 1u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 468u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_tenant_auth_reload_admitted(1u, 1u, 1u, 1u, 1u, 3u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 468u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_tenant_auth_reload_admitted(1u, 1u, 1u, 1u, 1u, 3u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
+    /* 91. REQ-IDWR-91: Multi-Tenant Token-Bucket Rate Limiting (HTTP 429 + Retry-After, SIGHUP Burst Hot-Adjust) & Append-Only JSONL Security/Admin Audit Trail (--audit-log-path, Masked Secrets, GET /v1/8d/admin/audit-tail) (`260/260` Mutants!) */
+    {
+        uint32_t r_nc = nondet_u32(), r_pd = nondet_u32(), r_ba = nondet_u32(), r_rl = nondet_u32();
+        uint32_t r_ra = nondet_u32(), r_ot = nondet_u32(), r_sb = nondet_u32(), r_cr = nondet_u32();
+        uint32_t r_dl = nondet_u32();
+        uint32_t r_al = nondet_u32(), r_aj = nondet_u32(), r_am = nondet_u32(), r_ac = nondet_u32();
+        uint32_t r_at = nondet_u32(), r_na = nondet_u32(), r_sr = nondet_u32(), r_rs = nondet_u32();
+        uint32_t r_dk = nondet_u32(), r_cl = nondet_u32();
+        uint32_t r_md = nondet_u32(), r_mr = nondet_u32(), r_ax = nondet_u32(), r_pp = nondet_u32();
+        uint32_t r_pm = nondet_u32(), r_dh = nondet_u32(), r_nf = nondet_u32();
+        if (kont_idwr_packstore_rate_limit_audit_admitted(
+                r_nc, r_pd, r_ba, r_rl, r_ra, r_ot, r_sb, r_cr, r_dl,
+                r_al, r_aj, r_am, r_ac, r_at, r_na, r_sr, r_rs, r_dk, r_cl,
+                r_md, r_mr, r_ax, r_pp, r_pm, r_dh, r_nf)) {
+            assert(r_nc == 1u && r_pd == 1u && r_ba >= 2u && r_rl >= 1u &&
+                   r_ra == 1u && r_ot >= 1u && r_sb >= 1u && r_cr == 0u && r_dl == 0u);
+            assert(r_al >= 5u && r_aj == 1u && r_am == 1u && r_ac == 1u &&
+                   r_at >= 1u && r_na >= 1u && r_sr >= 2u && r_rs == 0u &&
+                   r_dk == 0u && r_cl == 1u);
+            assert(r_md >= 2u && r_mr == 0u && r_ax == 0u && r_pp >= 1u && r_pp <= 512u &&
+                   r_pm >= 1u && r_pm <= 512u && r_dh >= 4096u && r_nf == 0u);
+        }
+        assert(kont_idwr_packstore_rate_limit_audit_admitted(1u, 1u, 2u, 1u, 1u, 1u, 1u, 0u, 0u, 7u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_rate_limit_audit_admitted(0u, 0u, 1u, 0u, 0u, 0u, 0u, 1u, 1u, 7u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_rate_limit_audit_admitted(1u, 1u, 2u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_rate_limit_audit_admitted(1u, 1u, 2u, 1u, 1u, 1u, 1u, 0u, 0u, 7u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
     return 0;
 }

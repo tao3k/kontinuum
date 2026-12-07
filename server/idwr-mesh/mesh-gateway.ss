@@ -46,6 +46,7 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
+        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy)
 
 (def (%alist-ref a k)
@@ -473,9 +474,11 @@
                          (bearer (http-req-bearer-token req))
                          (auth   (tenant-auth-authorize-request! gw rl obj bearer)))
             (if (not (%alist-ref auth 'ok))
-              (http-write-json-response conn
-                (observability-status-line (%alist-ref auth 'status))
-                (observability-error-hash auth))
+              (let ((ra (assoc 'retry-after auth)))
+                (http-write-json-response conn
+                  (observability-status-line (%alist-ref auth 'status))
+                  (observability-error-hash auth)
+                  extra-headers: (if ra (list (cons "Retry-After" (cdr ra))) '())))
               (let ((eff-quota (%alist-ref auth 'effective-quota)))
             (cond
              ((http-str-find-sub rl "GET /health" 0)
@@ -663,6 +666,8 @@
                                 max-clusters-per-tenant: eff-quota)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
+                        (when (= code 429)
+                          (audit-trail-record-event! gw "quota_429" 429 rl bearer dom (%alist-ref res 'error)))
                         (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
                       (begin
                         (ensure-sse-hdr!)
@@ -685,6 +690,8 @@
                                                max-clusters-per-tenant: eff-quota)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
+                        (when (= code 429)
+                          (audit-trail-record-event! gw "quota_429" 429 rl bearer dom (%alist-ref res 'error)))
                         (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
                       (http-write-json-response conn "200 OK"
                         (list->hash-table
@@ -715,7 +722,8 @@
                               (packstore-restart-try-http-route! gw rl body)
                               (cloud-daemon-try-http-route! gw rl body)
                               (observability-try-http-route! gw rl (lambda () (mesh-gateway-telemetry-alist gw)))
-                              (tenant-auth-try-http-route! gw rl body))))
+                              (tenant-auth-try-http-route! gw rl body)
+                              (ratelimit-audit-try-http-route! gw rl))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"

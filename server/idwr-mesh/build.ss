@@ -41,6 +41,7 @@
         "packstore-daemon-lifecycle"
         "packstore-cloud-daemon"
         "packstore-observability-quota"
+        "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
         "mesh-gateway"
         "idwr-mesh-serve")))
