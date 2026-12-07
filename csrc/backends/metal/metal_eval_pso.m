@@ -200,12 +200,6 @@ static int32_t eval_rms_common(const char *msl_source, const char *fn_name,
     }
 }
 
-int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_rms_common(s, fn, d, b, 0, NULL);
-}
-int32_t kont_metal_eval_residual_rmsnorm_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_rms_common(s, fn, d, b, 1, NULL);
-}
 
 static int32_t eval_head_rmsnorm_internal(const char *msl_source, const char *fn_name,
                                           uint32_t head_dim, uint32_t batch_size,
@@ -270,9 +264,6 @@ static int32_t eval_head_rmsnorm_internal(const char *msl_source, const char *fn
     }
 }
 
-int32_t kont_metal_eval_head_rmsnorm_candidate_0ulp(const char *s, const char *fn, uint32_t hd, uint32_t b) {
-    return eval_head_rmsnorm_internal(s, fn, hd, b, NULL);
-}
 
 static int32_t eval_q4_gemm_internal(const char *msl_source, const char *fn_name,
                                      uint32_t dim, uint32_t batch_size,
@@ -356,9 +347,6 @@ static int32_t eval_q4_gemm_internal(const char *msl_source, const char *fn_name
     }
 }
 
-int32_t kont_metal_eval_q4_gemm_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_q4_gemm_internal(s, fn, d, b, NULL);
-}
 
 static int32_t eval_flash_gqa_internal(const char *msl_source, const char *fn_name,
                                        uint32_t n_heads, uint32_t batch_size,
@@ -466,9 +454,6 @@ static int32_t eval_flash_gqa_internal(const char *msl_source, const char *fn_na
     }
 }
 
-int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *s, const char *fn, uint32_t nh, uint32_t b) {
-    return eval_flash_gqa_internal(s, fn, nh, b, NULL);
-}
 
 #include "metal_eval_fwht.h"
 

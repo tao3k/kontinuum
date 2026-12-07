@@ -22,7 +22,10 @@
     "uma-zero-pagefault-budgeting",
     "cast-gemv-bandwidth-and-batch-orchestration",
     "lossless-lmhead-cone-pruning-and-cegar-refinement",
-    "metal-objc-gpu-five-cap-sidecar-dispatch"
+    "metal-objc-gpu-five-cap-sidecar-dispatch",
+    "resumable-silicon-bank-pure-scheme-planner",
+    "streaming-silicon-fabric-pure-scheme-planner",
+    "coalesced-uint-q6k-and-hoisted-iq4xs-cast"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_mtl_store_",
@@ -91,7 +94,11 @@
     "csrc/backends/metal/metal_vpt_moe_hybrid_cb.h",
     "csrc/backends/metal/metal_vpt_moe_oopp_cb.h",
     "csrc/backends/metal/metal_vpt_moe_unified_layer.h",
-    "csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h"
+    "csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h",
+    "csrc/core/substrate_resumable_silicon_bank.c",
+    "csrc/core/substrate_streaming_silicon_fabric.c",
+    "csrc/ffi-resumable-silicon-bank.ss",
+    "csrc/ffi-streaming-silicon-fabric.ss"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",

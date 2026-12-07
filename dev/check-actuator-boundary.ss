@@ -82,7 +82,11 @@
                       "csrc/core/substrate_cluster_quorum_failover.c"
                       "csrc/core/substrate_federated_quorum_reconciler.c"
                       "csrc/core/substrate_topology_governor.c"
-                      "csrc/core/substrate_durable_streaming_checkpoint.c"))
+                      "csrc/core/substrate_durable_streaming_checkpoint.c"
+                      "csrc/core/substrate_resumable_silicon_bank.c"
+                      "csrc/core/substrate_streaming_silicon_fabric.c"
+                      "csrc/ffi-resumable-silicon-bank.ss"
+                      "csrc/ffi-streaming-silicon-fabric.ss"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_mtl_graph.h"

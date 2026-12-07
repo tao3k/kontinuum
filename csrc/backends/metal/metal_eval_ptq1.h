@@ -417,16 +417,4 @@ static int32_t eval_ptq1_multi_bm_internal(const char *msl_source, const char *f
     }
 }
 
-int32_t kont_metal_eval_ptq1_gemm_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_ptq1_gemm_bm_internal(s, fn, d, b, NULL);
-}
-
-int32_t kont_metal_eval_ptq1_swiglu_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_ptq1_swiglu_bm_internal(s, fn, d, b, NULL);
-}
-
-int32_t kont_metal_eval_ptq1_multi_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_ptq1_multi_bm_internal(s, fn, d, b, NULL);
-}
-
 #endif /* KONTINUUM_METAL_EVAL_PTQ1_H */

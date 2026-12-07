@@ -30,10 +30,6 @@
              kont_lazy_overclock_t)
   (types (kont_exec_ticket (struct "kont_exec_ticket")))
   (decls
-    "static int32_t kont_model_set_hadamard_f32_shim(kont_model_t *m, uint32_t block_size, ___SCMOBJ signs_obj) {
-      const float *sp = (signs_obj == ___FAL) ? NULL : ___CAST(const float *, ___BODY_AS(signs_obj, ___tF32VECTOR));
-      return kont_model_set_hadamard(m, block_size, sp);
-    }"
     "static int32_t kont_tok_decode_piece_u8_shim(const kont_tokenizer_t *tok, int32_t id, ___SCMOBJ dst_u8) {
       const char *p = kont_tok_decode_piece(tok, id);
       if (!p) return 0;
@@ -44,7 +40,6 @@
       return (int32_t)n;
     }"
     "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn); double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, etn, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
-    "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn); double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, etn, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }"
     "static int32_t kont_engine_sample_row_ex_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
       const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
       int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
@@ -77,9 +72,6 @@
     "static int32_t kont_spec_propose_tree_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ out_toks_s32, ___SCMOBJ out_lens_u32) {
       return kont_spec_propose_tree_branches(___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)), hist_len, max_w, min_n, max_b, ___CAST(int32_t *, ___BODY_AS(out_toks_s32, ___tS32VECTOR)), ___CAST(uint32_t *, ___BODY_AS(out_lens_u32, ___tU32VECTOR)));
     }"
-    "static int32_t kont_engine_spec_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ drafts_s32, uint32_t draft_len, int32_t det, ___SCMOBJ out_s32) {
-      return kont_engine_spec_verify_step(eng, bc, seq, cur_pos, cur_tok, ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR)), draft_len, NULL, det, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)));
-    }"
     "static int32_t kont_engine_spec_tree_verify_masked_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32, uint32_t nb, uint32_t stride, kont_bitset_t *mask, int32_t det, int32_t collect_h, ___SCMOBJ out_s32, ___SCMOBJ win_s32, ___SCMOBJ out_h_u64) {
       return kont_engine_spec_tree_verify_step(eng, bc, seq, cur_pos, cur_tok, ___CAST(const int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR)), ___CAST(const uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR)), nb, stride, mask, det, collect_h, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)), ___CAST(int32_t *, ___BODY_AS(win_s32, ___tS32VECTOR)), ___CAST(uint64_t *, ___BODY_AS(out_h_u64, ___tU64VECTOR)));
     }"
@@ -95,7 +87,6 @@
     }"
     "static int32_t kont_spec_wave_push_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t dl) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)), dl, NULL); }"
     "static int32_t kont_spec_wave_push_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t dl, kont_bitset_t *m) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)), dl, m); }"
-    "static int32_t kont_spec_wave_exec_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t ch, ___SCMOBJ t, ___SCMOBJ c, ___SCMOBJ h) { return kont_spec_wave_exec(w, eng, bc, det, ch, ___CAST(int32_t*,___BODY_AS(t,___tS32VECTOR)), ___CAST(uint32_t*,___BODY_AS(c,___tU32VECTOR)), ___CAST(uint64_t*,___BODY_AS(h,___tU64VECTOR))); }"
     "static int32_t kont_spec_wave_push_off_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR))+off, dl, NULL); }"
     "static int32_t kont_spec_wave_push_off_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl, kont_bitset_t *m) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR))+off, dl, m); }"
     "static int32_t kont_spec_wave_push_coexec_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl, kont_bitset_t *m, kont_dfa_t *dfa, kont_tokenizer_t *tk, ___SCMOBJ cfg_s32, ___SCMOBJ fp_f64, uint64_t sd, ___SCMOBJ hist_s32) {
@@ -216,21 +207,14 @@
     (c-kont-model-prefix-publish-tokens      (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_publish_tokens")
     (c-kont-model-arch-name        (kont_model_t*) nonnull-char-string "___return((char *)kont_model_arch_name(___arg1));")
     (c-kont-model-name             (kont_model_t*) nonnull-char-string "___return((char *)kont_model_name(___arg1));")
-    (c-kont-model-save-safetensors (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors")
-    (c-kont-model-load-safetensors (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) kont_model_t* "kont_model_load_safetensors")
     (c-kont-model-save-gguf        (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_gguf")
     (c-kont-model-save-safetensors-dir (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_safetensors_dir")
-    (c-kont-model-save-safetensors-fp8-block-dir (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_model_save_safetensors_fp8_block_dir")
     (c-kont-model-create-hybrid-ssm (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_hybrid_ssm")
     (c-kont-model-layer-kind       (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_layer_kind")
     (c-kont-model-save-hybrid-ssm-safetensors-dir (kont_model_t* nonnull-char-string int32 int32 int32) int32 "kont_model_save_hybrid_ssm_safetensors_dir")
-    (c-kont-model-save-hybrid-ssm-fp8-block-dir (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_model_save_hybrid_ssm_fp8_block_dir")
-    (c-kont-model-save-mxfp4-safetensors-dir (kont_model_t* nonnull-char-string) int32 "kont_model_save_mxfp4_safetensors_dir")
     (c-kont-model-attach-synthetic-looped-adapter (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32 float32 int32 unsigned-int64) int32 "kont_model_attach_synthetic_looped_adapter")
     (c-kont-model-load-looped-adapter (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32 float32) int32 "kont_model_load_looped_adapter")
     (c-kont-model-set-loop-passes  (kont_model_t* unsigned-int32) int32 "kont_model_set_loop_passes")
-    (c-kont-model-set-loop-cd      (kont_model_t* float32 unsigned-int32 unsigned-int32) int32 "kont_model_set_loop_cd")
-    (c-kont-model-set-hadamard-f32 (kont_model_t* unsigned-int32 scheme-object) int32 "kont_model_set_hadamard_f32_shim")
     (c-kont-decode-ctx-create      (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create")
     (c-kont-decode-ctx-destroy     (kont_decode_ctx_t*) void "kont_decode_ctx_destroy")
     (c-kont-model-decode-step      (kont_model_t* kont_decode_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int64) int32 "kont_model_decode_step")
@@ -248,18 +232,14 @@
     (c-kont-batch-push-unmasked-ex (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 int32) int32 "___return(kont_batch_push_ex(___arg1, ___arg2, ___arg3, ___arg4, NULL, ___arg5));")
     (c-kont-batch-exec             (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec")
     (c-kont-batch-result-token     (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token")
-    (c-kont-batch-size             (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size")
     (c-kont-batch-last-layer-op-count (kont_batch_ctx_t*) unsigned-int32 "kont_batch_last_layer_op_count")
     (c-kont-batch-spec-op-dispatches  (kont_batch_ctx_t*) unsigned-int64 "kont_batch_spec_op_dispatches")
     (c-kont-batch-last-spec-topology-digest (kont_batch_ctx_t*) unsigned-int64 "kont_batch_last_spec_topology_digest")
     ;; Unified Backend-Agnostic Inference Engine
     (c-kont-engine-create          (nonnull-char-string kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32) kont_engine_t* "kont_engine_create")
     (c-kont-engine-destroy         (kont_engine_t*) void "kont_engine_destroy")
-    (c-kont-engine-backend-id      (kont_engine_t*) int32 "kont_engine_backend_id")
     (c-kont-engine-backend-name    (kont_engine_t*) nonnull-char-string "___return((char *)kont_engine_backend_name(___arg1));")
     (c-kont-engine-device-name     (kont_engine_t*) nonnull-char-string "___return((char *)kont_engine_device_name(___arg1));")
-    (c-kont-engine-has-unified-memory (kont_engine_t*) int32 "kont_engine_has_unified_memory")
-    (c-kont-engine-working-set-mb  (kont_engine_t*) unsigned-int32 "kont_engine_working_set_mb")
     (c-kont-engine-supports-async-pipeline (kont_engine_t*) int32 "kont_engine_supports_async_pipeline")
     (c-kont-engine-zero-copy-arena (kont_engine_t*) int32 "kont_engine_zero_copy_arena")
     (c-kont-engine-hotswap-plan    (kont_engine_t* int32 int32) int32 "kont_engine_hotswap_plan")
@@ -270,10 +250,7 @@
     (c-kont-dag-desc-compute-digest-fields (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_dag_desc_compute_digest_fields")
     (c-kont-engine-active-plan-id       (kont_engine_t*) unsigned-int64 "kont_engine_active_plan_id")
     (c-kont-engine-active-plan-refcount (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_refcount")
-    (c-kont-engine-ticket-backend  (kont_exec_ticket) int32 "___return(___arg1.backend_id);")
     (c-kont-engine-ticket-slot     (kont_exec_ticket) int32 "___return(___arg1.slot_id);")
-    (c-kont-engine-ticket-queue    (kont_exec_ticket) unsigned-int64 "___return(___arg1.queue_instance);")
-    (c-kont-engine-ticket-epoch    (kont_exec_ticket) unsigned-int64 "___return(___arg1.submit_epoch);")
     (c-kont-engine-ticket-plan     (kont_exec_ticket) unsigned-int64 "___return(___arg1.plan_id);")
     (c-kont-engine-batch-await     (kont_engine_t* kont_exec_ticket kont_batch_ctx_t*) int32 "kont_engine_await_ticket")
     (c-kont-engine-batch-exec      (kont_engine_t* kont_batch_ctx_t* int32 int32) int32 "kont_engine_batch_exec")
@@ -283,18 +260,13 @@
     (c-kont-linear-active-provider-name (nonnull-char-string nonnull-char-string unsigned-int32) nonnull-char-string "___return((char *)kont_linear_active_provider_name(___arg1, ___arg2, ___arg3));")
     (c-kont-linear-active-is-0ulp  (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp")
     (c-kont-linear-mps-register-external () int32 "kont_linear_mps_register_external")
-    (c-kont-linear-mps-unregister-external () int32 "kont_linear_mps_unregister_external")
     (c-kont-linear-mps-dispatch-count () unsigned-int64 "kont_linear_mps_dispatch_count")
     (c-kont-linear-mps-fallback-count () unsigned-int64 "kont_linear_mps_fallback_count")
-    (c-kont-linear-mps-reset-stats () void "kont_linear_mps_reset_stats")
-    (c-kont-model-spec-attn-kind   (kont_model_t*) int32 "kont_model_spec_attn_kind")
-    (c-kont-model-spec-ffn-kind    (kont_model_t*) int32 "kont_model_spec_ffn_kind")
     (c-kont-model-spec-layer-op-count (kont_model_t*) unsigned-int32 "kont_model_spec_layer_op_count")
     (c-kont-model-spec-model-digest (kont_model_t*) unsigned-int64 "kont_model_spec_model_digest")
     (c-kont-model-spec-model-summary (kont_model_t*) nonnull-char-string "___return((char *)kont_model_spec_model_summary(___arg1));")
     (c-kont-engine-inflight-slots  (kont_engine_t*) int32 "kont_engine_inflight_slots")
     (c-kont-engine-batch-logits-fnv64 (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64")
-    (c-kont-engine-batch-logits-equal (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal")
     (c-kont-engine-gpu-timeline-reset (kont_engine_t*) void "kont_engine_gpu_timeline_reset")
     (c-kont-engine-gpu-cmd-count   (kont_engine_t*) unsigned-int64 "kont_engine_gpu_cmd_count")
     (c-kont-engine-gpu-active-ms-total (kont_engine_t*) double "kont_engine_gpu_active_ms_total")
@@ -303,8 +275,6 @@
     (c-kont-engine-gpu-window-ms-total (kont_engine_t*) double "kont_engine_gpu_window_ms_total")
     (c-kont-engine-gpu-gap-ms-total (kont_engine_t*) double "kont_engine_gpu_gap_ms_total")
     (c-kont-engine-gpu-host-wait-ms-total (kont_engine_t*) double "kont_engine_gpu_host_wait_ms_total")
-    (c-kont-engine-gpu-last-active-ms (kont_engine_t*) double "kont_engine_gpu_last_active_ms")
-    (c-kont-engine-gpu-last-gap-ms (kont_engine_t*) double "kont_engine_gpu_last_gap_ms")
     (c-kont-engine-lineage-gqa-batches (kont_engine_t*) unsigned-int64 "kont_engine_lineage_gqa_batches")
     (c-kont-engine-lineage-slabs-saved (kont_engine_t*) unsigned-int64 "kont_engine_lineage_slabs_saved")
     (c-kont-engine-lineage-kv-bytes-saved (kont_engine_t*) unsigned-int64 "kont_engine_lineage_kv_bytes_saved")
@@ -319,11 +289,9 @@
     (c-kont-tok-decode-piece-into-u8 (kont_tokenizer_t* int32 scheme-object) int32 "kont_tok_decode_piece_u8_shim")
     (c-kont-prefix-block-hashes-s32-slice (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_prefix_block_hashes_s32_slice_shim")
     (c-kont-tok-filter-bitset-ban-substr (kont_tokenizer_t* kont_bitset_t* UTF-8-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr")
-    (c-kont-tok-filter-bitset-allow-ascii-sql (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")
     ;; Speculative COW Tree/Wave, Lineage Pool & Deterministic Multi-Mode Sampler
     (c-kont-spec-propose-ngram-s32 (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spec_propose_s32_shim")
     (c-kont-spec-propose-tree-s32  (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_spec_propose_tree_s32_shim")
-    (c-kont-engine-spec-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 int32 scheme-object) int32 "kont_engine_spec_verify_s32_shim")
     (c-kont-engine-spec-tree-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_s32_shim")
     (c-kont-engine-spec-tree-verify-masked-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_masked_s32_shim")
     (c-kont-engine-spec-tree-parent-verify-s32 (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 scheme-object scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_spec_tree_parent_verify_s32_shim")
@@ -336,12 +304,10 @@
     (c-kont-spec-wave-push-off-masked-s32 (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_off_masked_s32_shim")
     (c-kont-spec-wave-push-coexec-s32 (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object) int32 "kont_spec_wave_push_coexec_s32_shim")
     (c-kont-spec-wave-push-coexec-ex-s32 (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_push_coexec_ex_s32_shim")
-    (c-kont-spec-wave-exec-s32     (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim")
     (c-kont-spec-wave-exec-ex-s32  (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_ex_s32_shim")
     (c-kont-lineage-pool-create    (unsigned-int32 unsigned-int32) kont_lineage_pool_t* "kont_lineage_pool_create")
     (c-kont-lineage-pool-destroy   (kont_lineage_pool_t*) void "kont_lineage_pool_destroy")
     (c-kont-lineage-pool-clear-all (kont_lineage_pool_t*) void "kont_lineage_pool_clear_all")
-    (c-kont-lineage-pool-evict     (kont_lineage_pool_t* unsigned-int64) void "kont_lineage_pool_evict")
     (c-kont-lineage-pool-append-s32 (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 int32) int32 "kont_lineage_pool_append_s32_shim")
     (c-kont-lineage-pool-propose-ex-s32 (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 scheme-object) int32 "kont_lineage_pool_propose_ex_s32_shim")
     (c-kont-lineage-pool-propose-ngram-s32 (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_lineage_pool_propose_ngram_s32_shim")
@@ -352,7 +318,6 @@
     (c-kont-sampler-uniform        (unsigned-int64 unsigned-int32) double "kont_sampler_uniform")
     (c-kont-sampler-choice-seed    (unsigned-int64 unsigned-int32) unsigned-int64 "kont_sampler_choice_seed")
     (c-kont-sample-logits-f32      (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_f32_shim")
-    (c-kont-engine-sample-row-s32  (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_s32_shim")
     (c-kont-engine-sample-row-ex-s32 (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_s32_shim")
     ;; ADR-0074: 5 GiB Floor, Headroom Overclocking & C4-Linearized 6-State Lazy Expert Loader
     (c-kont-lazy-overclock-create   (unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) kont_lazy_overclock_t* "kont_lazy_overclock_create")
@@ -401,7 +366,6 @@
     ;; Phase 22: Heartbeat Freshness, Zero-Copy Contiguous Slab Transfer & 0-ULP Import
     (c-kont-lazy-cluster-peer-heartbeat-fresh        (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_peer_heartbeat_fresh")
     (c-kont-lazy-cluster-effective-peer-safe-headroom (unsigned-int64 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) unsigned-int64 "kont_lazy_cluster_effective_peer_safe_headroom")
-    (c-kont-lazy-cluster-slab-transfer-admissible    (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_lazy_cluster_slab_transfer_admissible")
     (c-kont-model-lazy-expert-slab-bytes             (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_slab_bytes")
     (c-kont-model-lazy-export-expert-to-addr         (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_model_lazy_export_expert_to_addr_u64_shim")
     (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")
@@ -414,12 +378,7 @@
     (c-kont-lazy-set-cooldown-epochs                 (kont_lazy_overclock_t* unsigned-int64) unsigned-int64 "kont_lazy_set_cooldown_epochs")
     (c-kont-lazy-get-cooldown-epochs                 (kont_lazy_overclock_t*) unsigned-int64 "kont_lazy_get_cooldown_epochs")
     (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
-    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")
-    ;; Unified Native Loader + Expert VM + Hot/Cold Reload KEXB1 Sidecar Fusion (`REQ-EMMU-19..20`)
-    (c-kont-model-lazy-materialize-bundle            (kont_model_t* char-string) int32 "kont_model_lazy_materialize_bundle")
-    (c-kont-model-lazy-attach-bundle                 (kont_model_t* char-string unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_model_lazy_attach_bundle")
-    (c-kont-model-lazy-prefetch-sketch-lookahead     (kont_model_t* unsigned-int32 unsigned-int64 unsigned-int32) unsigned-int32 "kont_model_lazy_prefetch_sketch_lookahead")
-    (c-kont-model-lazy-drain-async-prefetch          (kont_model_t*) int32 "kont_model_lazy_drain_async_prefetch")))
+    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

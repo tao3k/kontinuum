@@ -6,11 +6,10 @@
 ;;;   Pressure-Resumable Resident Dual-Substrate Silicon Bank
 ;;;   (`runtime/emmu/resumable-silicon-bank.ss`, open-cardinality semantic naming).
 ;;;
-;;; Strictly ZERO sibling static imports (`runtime/emmu/*` isolation), ZERO
-;;; hardcoded model names or layer counts, and exact 1:1 mirror of pure-C11
-;;; contract `csrc/include/kont_emmu_resumable_silicon_bank.h`.
+;;; Pure-Scheme planner (`runtime/emmu-kv/silicon-bank-planner.ss`, ADR-0159)
+;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
-(import :tao3k/kontinuum/csrc/ffi-resumable-silicon-bank
+(import :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/csrc/ffi-escape-residency-wave
         :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
         :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
@@ -100,7 +99,15 @@
     (lambda (e) (mutex-unlock! mu) (raise e))
     (lambda () (let ((r (thunk))) (mutex-unlock! mu) r))))
 
-(def (resumable-silicon-bank-caps) (c-kont-rsb-caps))
+(def (%probe-live-uma-headroom ov-uma? ov-avail ov-press)
+  (if ov-uma?
+    (values (max 0 ov-avail) (max 0 ov-press) #t)
+    (let ((uma (make-u32vector 4 0)))
+      (if (= (c-kont-probe-uma-headroom uma) 0)
+        (values (u32vector-ref uma 0) (u32vector-ref uma 2) #t)
+        (values 0 2 #f)))))
+
+(def (resumable-silicon-bank-caps) +rsb-cap-all+)
 (def (emmu-has-resumable-silicon-bank?)
   (> (bitwise-and (resumable-silicon-bank-caps) +rsb-cap-dual-resident-bank+) 0))
 
@@ -131,7 +138,7 @@
   (cond ((= c 0) 'efficiency-bg) ((= c 1) 'utility-paced) (else 'interactive-p)))
 
 ;;; =========================================================================
-;;; 1. Pure-C11 Single-Source Policy Planners
+;;; 1. Pure-Scheme Zero-Marshaling Policy Planners (ADR-0159)
 ;;; =========================================================================
 
 (def (plan-pressure-eviction os-pressure live-avail-mib min-avail-floor-mib
@@ -148,83 +155,71 @@
       '((pressure-regime . 0) (force-drain-idle? . #f) (evict-target-count . 0))))))
 
 (def (plan-wave-lifecycle tenant
-                          audit-exact?: (audit-exact? #f)
-                          firewall-quarantined?: (fw-q? #f)
-                          override-uma?: (ov-uma? #f)
-                          override-avail-mib: (ov-avail 16384)
-                          override-pressure-level: (ov-press 0)
-                          min-avail-floor-mib: (min-floor 4096)
-                          tier-trigger-avail-mib: (tier-trig 10240)
-                          cold-tier-active?: (cold-act? #f)
-                          auto-tier-requested?: (auto-tier? #f)
-                          n-experts: (n-exp 64)
-                          n-hot-pinned: (n-hot 16)
-                          min-hot-floor: (min-hot 4)
-                          vpt-bank-count: (vpt-banks 2)
-                          idle-slots: (idle-slots 0)
-                          parked-count: (parked-cnt 0)
-                          max-parked: (max-parked +rsb-default-max-parked+)
-                          cpu-prep-us: (cpu-us 200)
-                          gpu-wave-us: (gpu-us 3000)
+                          audit-exact?: (audit-exact? #f) firewall-quarantined?: (fw-q? #f)
+                          override-uma?: (ov-uma? #f) override-avail-mib: (ov-avail 16384)
+                          override-pressure-level: (ov-press 0) min-avail-floor-mib: (min-floor 4096)
+                          tier-trigger-avail-mib: (tier-trig 10240) cold-tier-active?: (cold-act? #f)
+                          auto-tier-requested?: (auto-tier? #f) n-experts: (n-exp 64)
+                          n-hot-pinned: (n-hot 16) min-hot-floor: (min-hot 4)
+                          vpt-bank-count: (vpt-banks 2) idle-slots: (idle-slots 0)
+                          parked-count: (parked-cnt 0) max-parked: (max-parked +rsb-default-max-parked+)
+                          cpu-prep-us: (cpu-us 200) gpu-wave-us: (gpu-us 3000)
                           reserve-p-cores?: (res-p? #t))
-  (let ((in64 (u64vector (if (and (integer? tenant) (>= tenant 0)) tenant 0)
-                         (max 0 cpu-us) (max 0 gpu-us) (if res-p? 1 0)))
-        (in32 (u32vector (if audit-exact? 1 0) (if fw-q? 1 0) (if ov-uma? 1 0)
-                         (max 0 ov-avail) (max 0 ov-press)
-                         (max +rsb-min-avail-floor-mib+ min-floor) (max 0 tier-trig)
-                         (if cold-act? 1 0) (if auto-tier? 1 0)
-                         (max 0 n-exp) (max 0 n-hot) (max 0 min-hot) (max 0 vpt-banks)
-                         (max 0 idle-slots) (max 0 parked-cnt) (max 0 max-parked)))
-        (out32 (make-u32vector 10 0)))
-    (c-kont-rsb-plan-wave in64 in32 out32)
-    `((wave-action . ,(%wave-action-code->sym (u32vector-ref out32 0)))
-      (residency-action . ,(%residency-code->sym (u32vector-ref out32 1)))
-      (effective-audit-exact? . ,(= (u32vector-ref out32 2) 1))
-      (pinned-leases-required . ,(u32vector-ref out32 3))
-      (evict-idle-target . ,(u32vector-ref out32 4))
-      (admit-accel-wave? . ,(= (u32vector-ref out32 5) 1))
-      (tdp-qos-tier . ,(%qos-code->sym (u32vector-ref out32 6)))
-      (live-avail-mib . ,(u32vector-ref out32 7))
-      (live-pressure-level . ,(u32vector-ref out32 8))
-      (live-probe-ok? . ,(= (u32vector-ref out32 9) 1)))))
+  (let-values (((live-avail live-press probe-ok?)
+                (%probe-live-uma-headroom ov-uma? ov-avail ov-press)))
+    (let-values (((w-act res-act eff-audit? pinned evict-idle admit-accel? qos-tier)
+                  (rsb-plan-wave-lifecycle-pure
+                    (if (and (integer? tenant) (>= tenant 0)) tenant 0)
+                    (if audit-exact? #t #f) (if fw-q? #t #f)
+                    live-press live-avail
+                    (max +rsb-min-avail-floor-mib+ min-floor) (max 0 tier-trig)
+                    (if cold-act? #t #f) (if auto-tier? #t #f)
+                    (max 0 n-exp) (max 0 n-hot) (max 0 min-hot) (max 0 vpt-banks)
+                    (max 0 idle-slots) (max 0 parked-cnt) (max 0 max-parked)
+                    (max 0 cpu-us) (max 0 gpu-us) (if res-p? #t #f))))
+      `((wave-action . ,(%wave-action-code->sym w-act))
+        (residency-action . ,(%residency-code->sym res-act))
+        (effective-audit-exact? . ,eff-audit?)
+        (pinned-leases-required . ,pinned)
+        (evict-idle-target . ,evict-idle)
+        (admit-accel-wave? . ,admit-accel?)
+        (tdp-qos-tier . ,(%qos-code->sym qos-tier))
+        (live-avail-mib . ,live-avail)
+        (live-pressure-level . ,live-press)
+        (live-probe-ok? . ,probe-ok?)))))
 
-(def (plan-resume-decision caller-tenant owner-tenant is-parked?
-                           created-ms now-ms ttl-ms
-                           audit-exact?: (audit-exact? #f)
-                           live-firewall-quarantined?: (fw-q? #f)
-                           override-uma?: (ov-uma? #f)
-                           override-avail-mib: (ov-avail 16384)
-                           override-pressure-level: (ov-press 0)
-                           min-avail-floor-mib: (min-floor 4096)
-                           tier-trigger-avail-mib: (tier-trig 10240)
-                           cold-tier-active?: (cold-act? #f)
-                           auto-tier-requested?: (auto-tier? #f)
-                           n-experts: (n-exp 64)
-                           n-hot-pinned: (n-hot 16)
-                           min-hot-floor: (min-hot 4)
-                           vpt-bank-count: (vpt-banks 2)
-                           idle-slots: (idle-slots 0))
-  (let ((in64 (u64vector (if (and (integer? caller-tenant) (>= caller-tenant 0)) caller-tenant 0)
-                         (if (and (integer? owner-tenant) (>= owner-tenant 0)) owner-tenant 0)
-                         (max 0 created-ms) (max 0 now-ms) 0))
-        (in32 (u32vector (if is-parked? 1 0) (max 0 ttl-ms) (if audit-exact? 1 0)
-                         (if fw-q? 1 0) (if ov-uma? 1 0) (max 0 ov-avail) (max 0 ov-press)
-                         (max +rsb-min-avail-floor-mib+ min-floor) (max 0 tier-trig)
-                         (if cold-act? 1 0) (if auto-tier? 1 0)
-                         (max 0 n-exp) (max 0 n-hot) (max 0 min-hot) (max 0 vpt-banks)
-                         (max 0 idle-slots)))
-        (out32 (make-u32vector 10 0)))
-    (c-kont-rsb-plan-resume in64 in32 out32)
-    `((resume-decision . ,(%resume-decision-code->sym (u32vector-ref out32 0)))
-      (residency-action . ,(%residency-code->sym (u32vector-ref out32 1)))
-      (effective-audit-exact? . ,(= (u32vector-ref out32 2) 1))
-      (force-full-restore? . ,(= (u32vector-ref out32 3) 1))
-      (allow-escape-compaction? . ,(= (u32vector-ref out32 4) 1))
-      (pinned-leases-required . ,(u32vector-ref out32 5))
-      (evict-idle-target . ,(u32vector-ref out32 6))
-      (live-avail-mib . ,(u32vector-ref out32 7))
-      (live-pressure-level . ,(u32vector-ref out32 8))
-      (live-probe-ok? . ,(= (u32vector-ref out32 9) 1)))))
+(def (plan-resume-decision caller-tenant owner-tenant is-parked? created-ms now-ms ttl-ms
+                           audit-exact?: (audit-exact? #f) live-firewall-quarantined?: (fw-q? #f)
+                           override-uma?: (ov-uma? #f) override-avail-mib: (ov-avail 16384)
+                           override-pressure-level: (ov-press 0) min-avail-floor-mib: (min-floor 4096)
+                           tier-trigger-avail-mib: (tier-trig 10240) cold-tier-active?: (cold-act? #f)
+                           auto-tier-requested?: (auto-tier? #f) n-experts: (n-exp 64)
+                           n-hot-pinned: (n-hot 16) min-hot-floor: (min-hot 4)
+                           vpt-bank-count: (vpt-banks 2) idle-slots: (idle-slots 0))
+  (let-values (((live-avail live-press probe-ok?)
+                (%probe-live-uma-headroom ov-uma? ov-avail ov-press)))
+    (let-values (((r-dec res-act eff-audit? force-full? allow-esc? pinned evict-idle)
+                  (rsb-plan-resume-decision-pure
+                    (if (and (integer? caller-tenant) (>= caller-tenant 0)) caller-tenant 0)
+                    (if (and (integer? owner-tenant) (>= owner-tenant 0)) owner-tenant 0)
+                    (if is-parked? #t #f)
+                    (max 0 created-ms) (max 0 now-ms) (max 0 ttl-ms)
+                    (if audit-exact? #t #f) (if fw-q? #t #f)
+                    live-press live-avail
+                    (max +rsb-min-avail-floor-mib+ min-floor) (max 0 tier-trig)
+                    (if cold-act? #t #f) (if auto-tier? #t #f)
+                    (max 0 n-exp) (max 0 n-hot) (max 0 min-hot) (max 0 vpt-banks)
+                    (max 0 idle-slots))))
+      `((resume-decision . ,(%resume-decision-code->sym r-dec))
+        (residency-action . ,(%residency-code->sym res-act))
+        (effective-audit-exact? . ,eff-audit?)
+        (force-full-restore? . ,force-full?)
+        (allow-escape-compaction? . ,allow-esc?)
+        (pinned-leases-required . ,pinned)
+        (evict-idle-target . ,evict-idle)
+        (live-avail-mib . ,live-avail)
+        (live-pressure-level . ,live-press)
+        (live-probe-ok? . ,probe-ok?)))))
 
 ;;; =========================================================================
 ;;; 2. Bounded Exclusive-Lease Resident Dual-Substrate Silicon Bank

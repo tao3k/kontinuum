@@ -105,8 +105,6 @@
     "csrc/ffi-graded-sparse-serving"
     "csrc/ffi-ctx-governed-wave"
     "csrc/ffi-escape-residency-wave"
-    "csrc/ffi-resumable-silicon-bank"
-    "csrc/ffi-streaming-silicon-fabric"
     "csrc/ffi-graceful-drain-checkpoint"
     "csrc/ffi-observability-quota-drain"
     "csrc/ffi-audit-chain-policy-reload"

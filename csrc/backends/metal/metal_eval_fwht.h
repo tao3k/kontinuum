@@ -140,12 +140,6 @@ static int32_t eval_fwht_common(const char *msl_source, const char *fn_name,
     }
 }
 
-int32_t kont_metal_eval_rmsnorm_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_fwht_common(s, fn, d, b, 0, NULL);
-}
-int32_t kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_fwht_common(s, fn, d, b, 1, NULL);
-}
 
 static int32_t eval_gdn_v_perm_fwht_internal(const char *msl_source, const char *fn_name,
                                              uint32_t dim, uint32_t batch_size,
@@ -225,9 +219,6 @@ static int32_t eval_gdn_v_perm_fwht_internal(const char *msl_source, const char 
     }
 }
 
-int32_t kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_gdn_v_perm_fwht_internal(s, fn, d, b, NULL);
-}
 
 static int32_t eval_fwht_standalone_internal(const char *msl_source, const char *fn_name,
                                              uint32_t dim, uint32_t batch_size,
@@ -303,9 +294,6 @@ static int32_t eval_fwht_standalone_internal(const char *msl_source, const char 
     }
 }
 
-int32_t kont_metal_eval_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_fwht_standalone_internal(s, fn, d, b, NULL);
-}
 
 static int32_t eval_sigmoid_gate_fwht_internal(const char *msl_source, const char *fn_name,
                                                uint32_t dim, uint32_t batch_size,
@@ -393,8 +381,4 @@ static int32_t eval_sigmoid_gate_fwht_internal(const char *msl_source, const cha
         }
         return 0;
     }
-}
-
-int32_t kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
-    return eval_sigmoid_gate_fwht_internal(s, fn, d, b, NULL);
 }

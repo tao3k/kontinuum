@@ -58,7 +58,8 @@
               (let* ((dim (car cfg))
                      (bsz (cdr cfg))
                      (k   (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity 'apple8-m2pro dim #t))
-                     (rc  (c-kont-metal-eval-q4-gemm-candidate-0ulp
+                     (rc  (c-kont-metal-eval-candidate-0ulp
+                            "gemm_q4_0"
                             (staged-msl-kernel-msl-source k)
                             (staged-msl-kernel-fn-name k)
                             dim bsz))
@@ -75,7 +76,8 @@
 
           ;; 3. Negative-control mutant fail-closed rejection on live Metal GPU
           (let* ((mut (compose-msl-tile-negative-mutant-q4 512))
-                 (rc  (c-kont-metal-eval-q4-gemm-candidate-0ulp
+                 (rc  (c-kont-metal-eval-candidate-0ulp
+                        "gemm_q4_0"
                         (staged-msl-kernel-msl-source mut)
                         (staged-msl-kernel-fn-name mut)
                         512 8)))

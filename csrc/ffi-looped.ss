@@ -123,7 +123,6 @@
     (c-kont-attn-active-provider-name        (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) nonnull-char-string "___return((char *)kont_attn_active_provider_name(___arg1, ___arg2, ___arg3, ___arg4));")
     (c-kont-attn-provider-self-test          () int32 "kont_attn_provider_self_test")
     ;; Stage III: Layer-4 Dynamic Shared-Library Provider Plugin ABI
-    (c-kont-provider-load-plugin-so          (nonnull-char-string) int32 "kont_provider_load_plugin_so")
     (c-kont-provider-load-plugin-list        (nonnull-char-string int32) int32 "kont_provider_load_plugin_list")
     (c-kont-provider-unload-all-plugins      () int32 "kont_provider_unload_all_plugins")
     (c-kont-provider-loaded-plugin-count     () unsigned-int32 "kont_provider_loaded_plugin_count")
@@ -162,7 +161,6 @@
     (c-kont-weight-binding-reset             () void "kont_weight_binding_reset")
     ;; Stage X-2 (ADR-0059 §6 / ADR-0062): Pure Declarative Layer-Slice Plan & OS Prefetch/Evict ABI
     (c-kont-batch-set-layer-slice-plan       (kont_batch_ctx_t* unsigned-int32 unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice_plan")
-    (c-kont-batch-set-layer-slice            (kont_batch_ctx_t* unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice")
     (c-kont-engine-prefetch-layer-range      (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_prefetch_layer_range")
     (c-kont-engine-evict-layer-range         (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_evict_layer_range")
     (c-kont-model-cold-tail-bytes            (kont_model_t* unsigned-int32) unsigned-int64 "kont_model_cold_tail_bytes")

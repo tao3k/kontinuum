@@ -74,13 +74,15 @@
                     (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1)))
                 all60)
               ;; 1. Live GPU `memcmp == 0` 0-ULP qualification vs genesis `kont_msl_gemm_q4_0ulp_8x64`
-              (check (c-kont-metal-eval-q4-gemm-candidate-0ulp
+              (check (c-kont-metal-eval-candidate-0ulp
+                       "gemm_q4_0"
                        (staged-msl-kernel-msl-source k-good)
                        (staged-msl-kernel-fn-name k-good)
                        512 8)
                      => 1)
               ;; 2. Deliberate non-0ULP mutant MUST be rejected fail-closed (`rc == 0`)
-              (check (c-kont-metal-eval-q4-gemm-candidate-0ulp
+              (check (c-kont-metal-eval-candidate-0ulp
+                       "gemm_q4_0"
                        (staged-msl-kernel-msl-source k-mut)
                        (staged-msl-kernel-fn-name k-mut)
                        512 8)

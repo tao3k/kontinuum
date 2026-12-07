@@ -499,7 +499,7 @@
   (if (not (fx= (c-kont-metal-available) 1))
     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
     (%pack-metal-qualification
-      (c-kont-metal-eval-rmsnorm-candidate-0ulp msl-source fn-name dim batch-size))))
+      (c-kont-metal-eval-candidate-0ulp "rmsnorm_f32" msl-source fn-name dim batch-size))))
 
 (def (qualify-metal-q4-gemm-candidate! (msl-source : :string)
                                        (fn-name : :string)
@@ -509,7 +509,7 @@
   (if (not (fx= (c-kont-metal-available) 1))
     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
     (%pack-metal-qualification
-      (c-kont-metal-eval-q4-gemm-candidate-0ulp msl-source fn-name dim batch-size))))
+      (c-kont-metal-eval-candidate-0ulp "gemm_q4_0" msl-source fn-name dim batch-size))))
 
 ;;; ── 5. Context-Graph Anti-Hallucination Calibration & Weighted Ranking ───
 ;;; Directly delegates to upstream `tao3k/agentic-ai-lab`

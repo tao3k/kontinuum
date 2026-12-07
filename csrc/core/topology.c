@@ -356,51 +356,6 @@ uint64_t kont_metal_eval_last_candidate_us(void) { return 0u; }
 int32_t kont_metal_verify_msl_compiles(const char *s, const char *f) {
     (void)s; (void)f; return -2;
 }
-int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_residual_rmsnorm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_rmsnorm_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_fwht_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_head_rmsnorm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_q4_gemm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *s, const char *f, uint32_t nh, uint32_t b) {
-    (void)s; (void)f; (void)nh; (void)b; return -2;
-}
-int32_t kont_metal_eval_q2t_gemm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_q2t_swiglu_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_ptq1_gemm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_ptq1_swiglu_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
-int32_t kont_metal_eval_ptq1_multi_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
-    (void)s; (void)f; (void)d; (void)b; return -2;
-}
 int32_t kont_metal_eval_candidate_0ulp(const char *op, const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)op; (void)s; (void)f; (void)d; (void)b; return -2;
 }

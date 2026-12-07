@@ -13,7 +13,6 @@
   (decls
     "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }"
     "static int32_t kont_linear_mps_bench_real_model_f64_shim(const kont_model_t *m, uint32_t B, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; uint64_t ext_n = 0ULL; int32_t ok = kont_linear_mps_bench_real_model(m, B, iters, &mps_ms, &audit_ms, &max_d, &ext_n); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; o[3] = (double)ext_n; return ok; }"
-    "static double kont_bench_hybrid_ssm_spec_ms_shim(const char *b, int32_t dt, uint32_t w, uint32_t ctx, uint32_t steps, ___SCMOBJ meta_s32) { int32_t acc = 0, pok = 0; double ms = kont_bench_hybrid_ssm_spec_ms(b, dt, w, ctx, steps, &acc, &pok); int32_t *mp = ___CAST(int32_t *, ___BODY_AS(meta_s32, ___tS32VECTOR)); mp[0] = acc; mp[1] = pok; return ms; }"
     "static double kont_bench_hybrid_ssm_simd_lineage_ms_shim(const char *b, int32_t mode, uint32_t B, uint32_t ctx, uint32_t iters, ___SCMOBJ out_u64) { uint64_t saved = 0ULL; double ms = kont_bench_hybrid_ssm_simd_lineage_ms(b, mode, B, ctx, iters, &saved); ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = saved; return ms; }"
     "static int32_t kont_ptq1_quantize_dequant_f32_shim(___SCMOBJ src_v, ___SCMOBJ pkt_v, ___SCMOBJ deq_v, uint32_t n) { return kont_ptq1_quantize_dequant_f32(___CAST(const float *, ___BODY_AS(src_v, ___tF32VECTOR)), ___CAST(uint8_t *, ___BODY_AS(pkt_v, ___tU8VECTOR)), ___CAST(float *, ___BODY_AS(deq_v, ___tF32VECTOR)), n); }"
     "static int32_t kont_mxfp4_quantize_dequant_f32_shim(___SCMOBJ src_v, ___SCMOBJ pkt_v, ___SCMOBJ deq_v, uint32_t nb) { return kont_mxfp4_quantize_dequant_f32(___CAST(const float *, ___BODY_AS(src_v, ___tF32VECTOR)), ___CAST(uint8_t *, ___BODY_AS(pkt_v, ___tU8VECTOR)), ___CAST(float *, ___BODY_AS(deq_v, ___tF32VECTOR)), nb); }"
@@ -102,9 +101,6 @@
     (c-kont-verify-kv-quant-0ulp            (nonnull-char-string) int32 "kont_verify_kv_quant_0ulp")
     (c-kont-verify-mla-moe-0ulp             (nonnull-char-string) int32 "kont_verify_mla_moe_0ulp")
     (c-kont-verify-mla-moe-gguf-0ulp        (nonnull-char-string) int32 "kont_verify_mla_moe_gguf_0ulp")
-    (c-kont-verify-mla-moe-safetensors-0ulp (nonnull-char-string) int32 "kont_verify_mla_moe_safetensors_0ulp")
-    (c-kont-verify-fp8-block-scale-0ulp     (nonnull-char-string) int32 "kont_verify_fp8_block_scale_0ulp")
-    (c-kont-bench-mla-moe-ms                (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms")
     (c-kont-emit-mla-moe-e2e-fixture        (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture")
     (c-kont-emit-multiarch-e2e-fixture      (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture")
     ;; Hybrid SSM & Lineage-GQA Verifiers, Benchmarks & Fixture Emitters
@@ -112,16 +108,12 @@
     (c-kont-verify-hybrid-ssm-gguf-0ulp     (nonnull-char-string) int32 "kont_verify_hybrid_ssm_gguf_0ulp")
     (c-kont-verify-hybrid-ssm-spec-0ulp     (nonnull-char-string) int32 "kont_verify_hybrid_ssm_spec_0ulp")
     (c-kont-verify-hybrid-ssm-safetensors-0ulp (nonnull-char-string) int32 "kont_verify_hybrid_ssm_safetensors_0ulp")
-    (c-kont-verify-hybrid-ssm-fp8-block-0ulp (nonnull-char-string) int32 "kont_verify_hybrid_ssm_fp8_block_0ulp")
     (c-kont-verify-hybrid-ssm-simd-lineage-0ulp (nonnull-char-string) int32 "kont_verify_hybrid_ssm_simd_lineage_0ulp")
-    (c-kont-bench-hybrid-ssm-spec-ms        (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_spec_ms_shim")
     (c-kont-bench-hybrid-ssm-simd-lineage-ms (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_simd_lineage_ms_shim")
     (c-kont-emit-hybrid-ssm-e2e-fixture     (nonnull-char-string int32) int32 "kont_emit_hybrid_ssm_e2e_fixture")
     (c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture (nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_emit_hybrid_ssm_fp8_block_e2e_fixture")
-    (c-kont-verify-mxfp4-e2e-0ulp           (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp")
     (c-kont-emit-mxfp4-e2e-fixture          (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture")
     (c-kont-verify-looped-ptq1-0ulp         (nonnull-char-string) int32 "kont_verify_looped_ptq1_0ulp")
-    (c-kont-verify-looped-self-spec-0ulp    (nonnull-char-string) int32 "kont_verify_looped_self_spec_0ulp")
     (c-kont-bench-ptq1-gemm-gbs             (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32) double "kont_bench_ptq1_gemm_gbs")
     (c-kont-ptq1-quantize-dequant-f32       (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_ptq1_quantize_dequant_f32_shim")
     (c-kont-mxfp4-quantize-dequant-f32      (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_mxfp4_quantize_dequant_f32_shim")

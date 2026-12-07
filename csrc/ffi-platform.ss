@@ -731,36 +731,8 @@
     (c-kont-metal-eval-last-candidate-us ()                  unsigned-int64      "kont_metal_eval_last_candidate_us")
     (c-kont-metal-verify-msl-compiles
       (nonnull-char-string nonnull-char-string) int32 "kont_metal_verify_msl_compiles")
-    (c-kont-metal-eval-rmsnorm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp")
-    (c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_candidate_0ulp")
-    (c-kont-metal-eval-head-rmsnorm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_head_rmsnorm_candidate_0ulp")
-    (c-kont-metal-eval-rmsnorm-fwht-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_fwht_candidate_0ulp")
-    (c-kont-metal-eval-residual-rmsnorm-fwht-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp")
-    (c-kont-metal-eval-gdn-v-perm-fwht-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp")
-    (c-kont-metal-eval-sigmoid-gate-fwht-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_sigmoid_gate_fwht_candidate_0ulp")
-    (c-kont-metal-eval-fwht-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_fwht_candidate_0ulp")
-    (c-kont-metal-eval-q4-gemm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp")
-    (c-kont-metal-eval-flash-gqa-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp")
-    (c-kont-metal-eval-q2t-gemm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q2t_gemm_candidate_0ulp")
-    (c-kont-metal-eval-q2t-swiglu-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q2t_swiglu_candidate_0ulp")
-    (c-kont-metal-eval-ptq1-gemm-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_gemm_candidate_0ulp")
-    (c-kont-metal-eval-ptq1-swiglu-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_swiglu_candidate_0ulp")
-    (c-kont-metal-eval-ptq1-multi-candidate-0ulp
-      (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_ptq1_multi_candidate_0ulp")
+    ;; ADR-0158: 15 legacy per-operator `c-kont-metal-eval-*-candidate-0ulp` bindings excised;
+    ;; callers route through the single generic evaluator or the 5-cap `metal-objc-gpu` sidecar.
     (c-kont-metal-eval-candidate-0ulp
       (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_candidate_0ulp")
     (c-kont-metal-promote-certified-pso
