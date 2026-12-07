@@ -42,4 +42,5 @@
               convergence-zerospill-wave
               unified-end2end-wave
               adaptive-serving-wave
-              graded-sparse-serving))
+              graded-sparse-serving
+              ctx-governed-wave))

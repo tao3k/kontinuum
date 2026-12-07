@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0116 — Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine x Live Native Mach UMA Pressure Sensor x Unified Island-2 Serving Closure
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0116 — Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine (Runtime.emmu +ctx-governed-wave) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0116
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0115][ADR 0115 — 13-Lever Graded-K & Block-Sparse-DN Engine & Online EMA Serving Plane (Runtime.emmu +graded-sparse-serving)]]
+:SYSML_PACKAGE: KontinuumEmmuCtxGovernedWaveProtocols
+:END:
+
+** Context
+
+Following =ADR-0115=, upstream landed =REQ-EMMU-80..81= (Convergence-Compacted Active-Token
+Shared Expert, Spine-Pure Disjoint Group Partitioning, Spine-Immune Joint Convergence-Mass
+Routing, and Zero-Penalty Context Ceiling Governor) directly in the Metal 3 Mega-Wave executor,
+and =ADR-0126= unified the three serving islands. However, the live C11 ring executor still
+left =enable_active_shared_compaction=, =enable_spine_pure_partition=, dynamic =k_min=, and
+=mass_threshold_bps= unwired, no pure-C11 native Mach VM UMA headroom probe fed live OS
+memory pressure into the governor, and Island-2 session endpoints were not yet routed through
+=server/delta-strata-microkernel-serving.ss= under the strict tenant-domain seal.
+
+** Decision
+
+1. *Single-Source Pure-C11 Context-Governed Wave Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_ctx_governed_wave_bridge.h][kont_emmu_ctx_governed_wave_bridge.h]]
+     (open-cardinality digit-free naming) composes =kont_emmu_active_shared_ctx_governor.h=
+     and =kont_emmu_graded_sparse_serving_bridge.h= under =kont_cgw_plan_governed_wave=,
+     enforcing Desktop Smoothness #1 fail-closed host fallback, Audit-Exact total closure,
+     Compact-Act hardware gating, Surprisal-Lift immunity, and monotonic effective =k_min=.
+   - [[file:../../csrc/core/substrate_uma_headroom_probe.c][substrate_uma_headroom_probe.c]]
+     reads Apple Silicon Mach VM =host_statistics64= and =sysctlbyname= directly in pure C11
+     (zero shell subprocesses, zero =getenv=), and
+     [[file:../../csrc/core/substrate_convergence_zerospill_wave.c][substrate_convergence_zerospill_wave.c]]
+     wires =kont_substrate_czw_execute_ring_governed= straight into Metal 3
+     =kont_metal_vpt_execute_megawave_ring= with zero new =.m= or shader code.
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +ctx-governed-wave=) with Sealed Explicit POO Types*:
+   - Dedicated Lever-E FFI [[file:../../csrc/ffi-ctx-governed-wave.ss][ffi-ctx-governed-wave.ss]]
+     registered in =dev/build-smp-serve.ss=; hexagonal module
+     [[file:../../runtime/emmu/ctx-governed-wave.ss][ctx-governed-wave.ss]] mounted under
+     =runtime/emmu/features/ctx-governed-wave/{types,objects,interface}.ss= with strictly
+     explicit POO types (zero =Any=), zero sibling static imports, and digit-free namespaces.
+3. *Plane-3 Live Governed Serving & Unified Island-2 Closure*:
+   - Extends [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     with =POST /v1/emmu/sessions/governed-wave= and =GET /v1/emmu/host/uma-headroom=, and
+     routes all Island-2 session/host endpoints through
+     [[file:../../server/delta-strata-microkernel-serving.ss][delta-strata-microkernel-serving.ss]]
+     under the strict =1 <= tenant_domain <= 2^32 - 1= seal.
+
+** Requirements & Scenarios
+
+*** Requirement: Strict Tenant Seal, Desktop Smoothness Pressure Closure & Audit-Exact Closure
+:PROPERTIES:
+:ID: kont-adr-0116-req-1
+:REQ_ID: REQ-CGW-01
+:SYSML_REQ: REQ-CGW-01
+:END:
+
+Every governed-wave invocation SHALL fail closed with HTTP =403= whenever =tenant_domain=
+lies outside =[1, 2^32 - 1]=, SHALL fall back fail-closed to =efficiency-host= with
+=admit_accel_wave = 0= and synchronous =inline= head dispatch whenever OS pressure or low
+Mach UMA headroom triggers, SHALL lock lossless full-K and disable =use_active_shared= under
+=audit_exact=, and SHALL gate Active-Shared, Spine-Pure, and Block-Sparse DN on
+=enable_compact_act=.
+
+**** Scenario: Live Context-Governed Silicon Execution, Pressure Fallback & 8x SMP Parity
+- WHEN =POST /v1/emmu/sessions/governed-wave= and =execute-ctx-governed-full-wave!= run on
+  Apple Silicon Metal 3 + ARM64 =I8MM= across high-context nominal, Audit-Exact, OS-pressure
+  injection, Red-Team tenant-overflow, and 8-worker True-SMP multi-tenant regimes.
+- THEN nominal high-context waves activate Active-Shared Compaction, Spine-Pure Disjoint
+  Partitioning, and Joint Convergence-Mass Routing with =protected_bypassed = 0= and
+  =nan_inf_count = 0=; Audit-Exact locks lossless closure; OS pressure forces fail-closed
+  host fallback and inline head dispatch; invalid tenants return HTTP =403=; and 8x True-SMP
+  workers converge bit-identically (=1W == 8W=).
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuCtxGovernedWaveSafety.lean][EmmuCtxGovernedWaveSafety.lean]] (=12= theorems, =-DwarningAsError=true=, =0 sorry=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-ctx-governed-wave/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2 Strict #36: [[file:../../dev/sysml/compiler/structural-context/emmu-ctx-governed-wave-protocols.sysml][emmu-ctx-governed-wave-protocols.sysml]] (=Audit() = true=, =12= executable witnesses).
+- Explicit DI, Serving Plane, Live Tests & Benchmark: [[file:../../runtime/emmu/ctx-governed-wave.ss][ctx-governed-wave.ss]], [[file:../../server/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../t/integration/server/emmu-ctx-governed-wave-test.ss][emmu-ctx-governed-wave-test.ss]], [[file:../../benchmarks/emmu-ctx-governed-wave-bench.ss][emmu-ctx-governed-wave-bench.ss]].

@@ -19,6 +19,7 @@
 (import :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end2end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
+        :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/server/delta-strata-dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -33,7 +34,7 @@
     (lambda () (set! *emmu-session-ema-table* (make-hash-table)))
     (lambda () (mutex-unlock! *emmu-session-ema-mutex*))))
 
-(def (%get-or-init-tenant-ema! (tenant : :fixnum))
+(def (%get-or-init-tenant-ema! tenant)
   (or (hash-get *emmu-session-ema-table* tenant)
       (let ((st (make-online-ema-telemetry-state)))
         (hash-put! *emmu-session-ema-table* tenant st)
@@ -50,7 +51,7 @@
                (end (let lp2 ((j start))
                       (if (or (>= j n) (char=? (string-ref path j) #\&)) j (lp2 (+ j 1)))))
                (v (string->number (substring path start end))))
-          (and (fixnum? v) (>= v 0) v)))
+          (and (integer? v) (exact? v) (>= v 0) v)))
        (else (lp (+ i 1)))))))
 
 (def (%asg-json-resp (ok? : :boolean) (code : :fixnum) ht)
@@ -95,7 +96,7 @@
                  (audit?   (if (hash-get j "audit_exact") #t #f))
                  (cands-in (hash-get j "req_cand_lists")))
             (cond
-             ((or (not tenant) (= tenant 0))
+             ((not (valid-tenant-domain? tenant))
               (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
              ((or (not n-reqs) (not seq-len) (not vocab) (not hdim)
                   (not gpu-us) (not lmh-us) (not spawn-us)
@@ -182,7 +183,7 @@
                  (audit?   (if (hash-get j "audit_exact") #t #f))
                  (cands-in (hash-get j "req_cand_lists")))
             (cond
-             ((or (not tenant) (= tenant 0))
+             ((not (valid-tenant-domain? tenant))
               (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
              ((or (not n-reqs) (not seq-len) (not vocab) (not top-k) (not ffn-dim)
                   (not obs-gpu) (not obs-lmh) (not obs-spn) (not avail-mb)
@@ -249,14 +250,151 @@
                                  ("cegar_dirty_rate_bps" (cdr (assq 'dirty-rate-bps mg)))
                                  ("union_cand_count" cand-cnt)
                                  ("audit_exact" audit?))))))))))))))
+   ;; ADR-0116: Live Native Mach VM UMA Headroom & OS Pressure Probe
+   ((and (equal? method "GET")
+         (equal? path "/v1/emmu/host/uma-headroom"))
+    (let ((uma (probe-live-uma-headroom)))
+      (%asg-json-resp
+       #t 200
+       (hash ("live_avail_mib" (cdr (assq 'live-avail-mib uma)))
+             ("total_ram_mib" (cdr (assq 'total-ram-mib uma)))
+             ("os_pressure_level" (cdr (assq 'os-pressure-level uma)))
+             ("probe_ok" (cdr (assq 'ok? uma)))
+             ("hardware_governed_caps" (ctx-governed-wave-caps))))))
+   ;; ADR-0116: 16-Lever Context-Governed Active-Shared & Spine-Pure Multi-Session Wave
+   ((and (equal? method "POST")
+         (equal? path "/v1/emmu/sessions/governed-wave"))
+    (let ((j (tl-parse-json body)))
+      (if (not j)
+          (%asg-json-resp #f 400 (hash ("error" "invalid-json-body")))
+          (let* ((uma      (probe-live-uma-headroom))
+                 (live-mb  (cdr (assq 'live-avail-mib uma)))
+                 (live-pl  (cdr (assq 'os-pressure-level uma)))
+                 (tenant   (hash-get j "tenant_domain"))
+                 (n-reqs   (%parse-positive-int j "n_reqs" 32))
+                 (seq-len  (%parse-positive-int j "seq_len" 128))
+                 (vocab    (%parse-positive-int j "vocab_size" 16384))
+                 (top-k    (%parse-positive-int j "top_k" 8))
+                 (ffn-dim  (%parse-positive-int j "sparse_ffn_dim" 512))
+                 (ctx-tok  (%parse-nonneg-int j "context_tokens" 65536))
+                 (surp-bps (%parse-nonneg-int j "wave_surprisal_bps" 1500))
+                 (obs-gpu  (%parse-positive-int j "obs_gpu_us" 3200))
+                 (obs-lmh  (%parse-nonneg-int j "obs_lmhead_us" 150))
+                 (obs-spn  (%parse-nonneg-int j "obs_spawn_us" 1500))
+                 (avail-mb (if (hash-key? j "live_avail_mib")
+                               (%parse-nonneg-int j "live_avail_mib" live-mb)
+                               live-mb))
+                 (plvl     (if (hash-key? j "os_pressure_level")
+                               (%parse-nonneg-int j "os_pressure_level" live-pl)
+                               live-pl))
+                 (dirty    (%parse-nonneg-int j "dirty_count" 0))
+                 (req-kmin (%parse-positive-int j "req_k_min" 2))
+                 (mrmass   (%parse-nonneg-int j "min_router_mass_bps" 7500))
+                 (mdmass   (%parse-nonneg-int j "min_dn_energy_mass_bps" 7500))
+                 (ctau     (%parse-nonneg-int j "conv_skip_tau_bps" 200))
+                 (gceil    (%parse-nonneg-int j "graded_k_ceil_bps" 8500))
+                 (gfloor   (%parse-positive-int j "graded_k_floor" 2))
+                 (dmass    (%parse-nonneg-int j "dn_block_energy_mass_bps" 8500))
+                 (ash?     (if (hash-key? j "enable_active_shared") (if (hash-get j "enable_active_shared") #t #f) #t))
+                 (spp?     (if (hash-key? j "enable_spine_pure") (if (hash-get j "enable_spine_pure") #t #f) #t))
+                 (cact?    (if (hash-key? j "enable_compact_act") (if (hash-get j "enable_compact_act") #t #f) #t))
+                 (audit?   (if (hash-get j "audit_exact") #t #f))
+                 (cands-in (hash-get j "req_cand_lists")))
+            (cond
+             ((not (valid-tenant-domain? tenant))
+              (%asg-json-resp #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
+             ((or (not n-reqs) (not seq-len) (not vocab) (not top-k) (not ffn-dim)
+                  (not ctx-tok) (not surp-bps) (> surp-bps 10000)
+                  (not obs-gpu) (not obs-lmh) (not obs-spn)
+                  (not avail-mb) (not plvl) (not dirty)
+                  (not req-kmin) (not mrmass) (not mdmass) (not ctau)
+                  (not gceil) (not gfloor) (not dmass))
+              (%asg-json-resp #f 422 (hash ("error" "invalid-governed-wave-params"))))
+             ((or (not (list? cands-in)) (null? cands-in))
+              (%asg-json-resp #f 422 (hash ("error" "empty-active-subspace-0-rows-loaded"))))
+             (else
+              (with-catch
+                (lambda (e)
+                  (%asg-json-resp #f 422 (hash ("error" "governed-wave-contract-rejected"))))
+                (lambda ()
+                  (let* ((union-u32 (coalesce-active-subspace-union cands-in vocab))
+                         (cand-cnt  (u32vector-length union-u32))
+                         (cgw-pol   (make-ctx-governed-wave-policy
+                                      min-router-mass-bps: mrmass
+                                      min-dn-energy-mass-bps: mdmass
+                                      enable-active-shared?: ash?
+                                      enable-spine-pure?: spp?
+                                      req-k-min: req-kmin
+                                      conv-skip-tau-bps: ctau
+                                      graded-k-ceil-bps: gceil
+                                      graded-k-floor: gfloor
+                                      dn-block-energy-mass-bps: dmass
+                                      enable-compact-act?: cact?
+                                      audit-exact?: audit?))
+                         (gss-pol   (make-graded-sparse-serving-policy
+                                      conv-skip-tau-bps: ctau
+                                      graded-k-ceil-bps: gceil
+                                      graded-k-floor: gfloor
+                                      dn-block-energy-mass-bps: dmass
+                                      audit-exact?: audit?))
+                         (pgov      (plan-ctx-governed-wave
+                                      cgw-pol tenant top-k ffn-dim ctx-tok surp-bps avail-mb plvl))
+                         (admit?    (cdr (assq 'admit-accel-wave? pgov)))
+                         (eff-dirty (min dirty n-reqs))
+                         (snap
+                          (dynamic-wind
+                            (lambda () (mutex-lock! *emmu-session-ema-mutex*))
+                            (lambda ()
+                              (let* ((st (if (valid-tenant-domain? tenant) (%get-or-init-tenant-ema! tenant) #f))
+                                     (em (update-online-ema-telemetry! st obs-gpu obs-lmh obs-spn))
+                                     (dp (select-governed-ema-dispatch
+                                           admit?
+                                           (cdr (assq 'ema-gpu-us em))
+                                           (cdr (assq 'ema-lmhead-us em))
+                                           (cdr (assq 'ema-spawn-us em))
+                                           audit?))
+                                     (mg (adapt-cegar-margin! gss-pol st n-reqs eff-dirty)))
+                                (list em dp mg)))
+                            (lambda () (mutex-unlock! *emmu-session-ema-mutex*))))
+                         (em (car snap))
+                         (dp (cadr snap))
+                         (mg (caddr snap)))
+                    (%asg-json-resp
+                     #t 200
+                     (hash ("tenant_domain" tenant)
+                           ("hardware_governed_caps" (ctx-governed-wave-caps))
+                           ("admit_accel_wave" admit?)
+                           ("exec_regime" (symbol->string (cdr (assq 'exec-regime pgov))))
+                           ("retention_bps" (cdr (assq 'retention-bps pgov)))
+                           ("use_active_shared" (cdr (assq 'use-active-shared? pgov)))
+                           ("use_spine_pure" (cdr (assq 'use-spine-pure? pgov)))
+                           ("eff_router_mass_bps" (cdr (assq 'eff-router-mass-bps pgov)))
+                           ("eff_k_min" (cdr (assq 'eff-k-min pgov)))
+                           ("eff_dn_mass_bps" (cdr (assq 'eff-dn-mass-bps pgov)))
+                           ("use_blk_sparse_dn" (cdr (assq 'use-blk-sparse-dn? pgov)))
+                           ("eff_graded_ceil_bps" (cdr (assq 'eff-graded-ceil-bps pgov)))
+                           ("active_lever_count" (cdr (assq 'active-lever-count pgov)))
+                           ("dispatch_mode" (symbol->string (cdr (assq 'dispatch-mode dp))))
+                           ("forced_inline_by_pressure" (cdr (assq 'forced-inline-by-pressure? dp)))
+                           ("chosen_cost_us" (cdr (assq 'chosen-cost-us dp)))
+                           ("ema_gpu_us" (cdr (assq 'ema-gpu-us em)))
+                           ("ema_lmhead_us" (cdr (assq 'ema-lmhead-us em)))
+                           ("ema_spawn_us" (cdr (assq 'ema-spawn-us em)))
+                           ("waves_observed" (cdr (assq 'waves-observed em)))
+                           ("cegar_next_margin_milli" (cdr (assq 'next-margin-milli mg)))
+                           ("cegar_margin_action" (symbol->string (cdr (assq 'action mg))))
+                           ("live_avail_mib" avail-mb)
+                           ("os_pressure_level" plvl)
+                           ("union_cand_count" cand-cnt)
+                           ("audit_exact" audit?))))))))))))
    ;; ADR-0115: Per-Tenant Online Calibrated EMA + CEGAR Telemetry Inspection
    ((and (equal? method "GET")
          (>= (string-length path) 27)
          (string=? (substring path 0 27) "/v1/emmu/sessions/telemetry"))
     (let* ((q-ten (%extract-query-tenant-domain path))
            (j     (and (not q-ten) (> (string-length body) 0) (tl-parse-json body)))
-           (tenant (or q-ten (and j (%parse-nonneg-int j "tenant_domain" 0)) 0)))
-      (if (or (not (fixnum? tenant)) (= tenant 0))
+           (tenant (or q-ten (and j (hash-get j "tenant_domain")) 0)))
+      (if (not (valid-tenant-domain? tenant))
           (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain")))
           (let ((snap
                  (dynamic-wind

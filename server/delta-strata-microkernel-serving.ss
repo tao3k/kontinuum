@@ -390,10 +390,30 @@
         #f
         (begin (%bump! gw 'micro-core) (apply values vals)))))
 
-   ;; --- Island 2: `ADR-0114` exact routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
+   ;; --- Island 2: `ADR-0114..0116` EMMU routes with strict `F12` u32 tenant guard & `F16` SSE sanitizer ---
+   ((and (string=? method "GET") (string=? path "/v1/emmu/host/uma-headroom"))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (disp method path body)))
+
+   ((and (string=? method "GET")
+         (%srv-prefix? "/v1/emmu/sessions/telemetry" path))
+    (let ((disp (or gw.emmu-dispatcher
+                    (lambda (m p b)
+                      (dispatch-emmu-unified-wave-route m p b live-executor: live-exec)))))
+      (%bump! gw 'emmu)
+      (let ((vals (call-with-values (lambda () (disp method path body)) list)))
+        (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+          (%bump! gw 'auth-403))
+        (apply values vals))))
+
    ((and (string=? method "POST")
          (or (string=? path "/v1/emmu/unified-wave")
-             (string=? path "/v1/emmu/unified-wave/stream")))
+             (string=? path "/v1/emmu/unified-wave/stream")
+             (string=? path "/v1/emmu/sessions/wave")
+             (string=? path "/v1/emmu/sessions/governed-wave")))
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (begin (%bump! gw 'emmu) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))
