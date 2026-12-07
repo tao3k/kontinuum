@@ -18,6 +18,7 @@
         http-json-extract-bool
         http-read-request
         http-req-bearer-token
+        http-req-header
         http-write-json-response
         http-write-text-response
         http-format-mesh-telemetry-json)
@@ -103,6 +104,23 @@
     (caddr req)
     #f))
 
+(def (http-req-header req name default-val)
+  (let ((hdrs (and (pair? req) (pair? (cdr req)) (pair? (cddr req)) (pair? (cdddr req))
+                   (cadddr req))))
+    (if (pair? hdrs)
+      (let ((p (assoc (string-downcase name) hdrs)))
+        (if p (cdr p) default-val))
+      default-val)))
+
+(def (%split-header-pair h)
+  (let ((n (string-length h)))
+    (let lp ((i 0))
+      (cond ((>= i n) #f)
+            ((char=? (string-ref h i) #\:)
+             (cons (string-downcase (substring h 0 i))
+                   (%trim-header-val (substring h (+ i 1) n))))
+            (else (lp (+ i 1)))))))
+
 (def (http-read-request conn)
   (let ((line (read-line conn)))
     (if (eof-object? line)
@@ -112,12 +130,14 @@
                       (substring line 0 (- n 1))
                       line))
              (hdrs
-               (let lp ((len 0) (bearer #f))
+               (let lp ((len 0) (bearer #f) (halist '()))
                  (let ((h (read-line conn)))
-                   (cond ((eof-object? h) (cons len bearer))
-                         ((or (string=? h "") (string=? h "\r")) (cons len bearer))
+                   (cond ((eof-object? h) (list len bearer (reverse halist)))
+                         ((or (string=? h "") (string=? h "\r")) (list len bearer (reverse halist)))
                          (else
-                          (let ((lo (string-downcase h)))
+                          (let* ((lo (string-downcase h))
+                                 (kv (%split-header-pair h))
+                                 (nxt-ha (if kv (cons kv halist) halist)))
                             (cond
                              ((and (>= (string-length lo) 15)
                                    (string=? (substring lo 0 15) "content-length:"))
@@ -127,7 +147,7 @@
                                              (if (char-numeric? c)
                                                (d (+ i 1) (+ (* a 10) (- (char->integer c) 48)))
                                                (d (+ i 1) a)))))))
-                                (lp v bearer)))
+                                (lp v bearer nxt-ha)))
                              ((and (>= (string-length lo) 14)
                                    (string=? (substring lo 0 14) "authorization:"))
                               (let* ((raw (%trim-header-val (substring h 14 (string-length h))))
@@ -137,10 +157,11 @@
                                             (let ((t (%trim-header-val (substring raw 7 (string-length raw)))))
                                               (if (> (string-length t) 0) t #f))
                                             #f)))
-                                (lp len tok)))
-                             (else (lp len bearer)))))))))
+                                (lp len tok nxt-ha)))
+                             (else (lp len bearer nxt-ha)))))))))
              (clen   (car hdrs))
-             (bearer (cdr hdrs))
+             (bearer (cadr hdrs))
+             (halist (caddr hdrs))
              (body (if (> clen 0)
                      (let ((out (open-output-string)))
                        (let r ((got 0))
@@ -155,7 +176,7 @@
                                                  (else 4)))))))))
                        (get-output-string out))
                      "")))
-        (list clean body bearer)))))
+        (list clean body bearer halist)))))
 
 (def (%format-extra-headers hdrs)
   (if (or (not (pair? hdrs)) (null? hdrs))

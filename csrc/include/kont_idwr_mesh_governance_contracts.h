@@ -488,6 +488,70 @@ static inline int32_t kont_idwr_cluster_health_rebalance_admitted(
     return 1;
 }
 
+/* REQ-IDWR-99: Declarative Strong-Typed POO Record JSON-Proto Cluster-Wide
+ * Priority / Fairness Admission Control & Weighted Canary Traffic Splitting
+ * (K8s Gateway API HTTPRoute Canary + GIE InferenceObjective Priority +
+ * Per-Tenant Cluster Token-Bucket Fairness Aligned; 284-Mutant / 46th SysML v2). */
+static inline int32_t kont_idwr_cluster_traffic_governance_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t tg_proto_loaded,
+    uint32_t tg_proto_inherit_ok,
+    uint32_t iface_has_tg,
+    uint32_t proto_override_200,
+    uint32_t proto_bad_400,
+    uint32_t non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t canary_set_200,
+    uint32_t canary_split_hits,
+    uint32_t stable_split_hits,
+    uint32_t affinity_pinned_over_canary,
+    uint32_t affinity_xm_sse_200,
+    uint32_t affinity_xm_bridge_ok,
+    uint32_t affinity_sse_deltas,
+    uint32_t affinity_sse_done,
+    uint32_t canary_fallback_200,
+    uint32_t canary_resume_200,
+    uint32_t fairness_set_200,
+    uint32_t tenant_a_429,
+    uint32_t tenant_b_isolated_200,
+    uint32_t sheddable_503,
+    uint32_t critical_never_shed_200,
+    uint32_t xtenant_404,
+    uint32_t metrics_tg_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_TG99_SKIP_PROTO_AUTH_IFACE
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (tg_proto_loaded != 1u || tg_proto_inherit_ok != 1u || iface_has_tg != 1u) return 0;
+    if (proto_override_200 < 1u || proto_bad_400 < 1u || non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_TG99_SKIP_CANARY_FAIRNESS_SHED
+    if (canary_set_200 < 1u || canary_split_hits < 1u || stable_split_hits < 1u) return 0;
+    if (affinity_pinned_over_canary < 1u || affinity_xm_sse_200 < 1u) return 0;
+    if (affinity_xm_bridge_ok != 1u || affinity_sse_deltas < 1u || affinity_sse_done != 1u) return 0;
+    if (canary_fallback_200 < 1u || canary_resume_200 < 1u) return 0;
+    if (fairness_set_200 < 1u || tenant_a_429 < 1u || tenant_b_isolated_200 < 1u) return 0;
+    if (sheddable_503 < 1u || critical_never_shed_200 < 1u) return 0;
+    if (xtenant_404 < 1u || metrics_tg_ok != 1u || recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_TG99_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

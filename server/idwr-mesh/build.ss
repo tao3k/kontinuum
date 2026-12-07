@@ -49,6 +49,7 @@
         "state-handoff-protocol"
         "cluster-membership-drain"
         "cluster-health-rebalance"
+        "cluster-traffic-governance"
         "distributed-cache-affinity"
         "standard-serving-protocol"
         "mesh-gateway"
