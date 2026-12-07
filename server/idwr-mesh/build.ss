@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("epoch-burst-decoder"
-        "full-rt-rpc"
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"
@@ -41,5 +40,6 @@
         "packstore-restart-recovery"
         "packstore-daemon-lifecycle"
         "packstore-cloud-daemon"
+        "packstore-observability-quota"
         "mesh-gateway"
         "idwr-mesh-serve")))

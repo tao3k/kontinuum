@@ -653,6 +653,61 @@ static inline int32_t kont_idwr_packstore_cloud_daemon_admitted(
     return 1;
 }
 
+/* REQ-IDWR-89: Production Observability & Tenant Quota Governance:
+ * Prometheus /metrics Text Exposition (text/plain; version=0.0.4),
+ * Per-Tenant PackStore Cluster Quota & HTTP 429 Backpressure Gate
+ * (--max-clusters-per-tenant N), and Runtime Online Diagnostics Snapshot
+ * (GET /v1/8d/diagnostics) Under Dual-Model (42.66 GiB) Co-Residency
+ * (254-Mutant / 36th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_observability_quota_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t metrics_200,
+    uint32_t metrics_content_type_prom,
+    uint32_t metrics_core_series_present,
+    uint32_t diagnostics_200,
+    uint32_t diagnostics_native_json,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t quota_enforced_429,
+    uint32_t quota_reject_counter,
+    uint32_t at_quota_recall_200,
+    uint32_t other_tenant_unaffected_200,
+    uint32_t quota_released_after_retract_200,
+    uint32_t tenant_cluster_counts_accurate,
+    uint32_t surviving_recalls,
+    uint32_t recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_OQ89_SKIP_PROMETHEUS_AND_DIAG
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (metrics_200 != 1u || metrics_content_type_prom != 1u || metrics_core_series_present != 1u) return 0;
+    if (diagnostics_200 != 1u || diagnostics_native_json != 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_OQ89_SKIP_TENANT_QUOTA_AND_RECOVERY
+    if (quota_enforced_429 < 1u || quota_reject_counter < 1u || at_quota_recall_200 != 1u) return 0;
+    if (other_tenant_unaffected_200 < 1u || quota_released_after_retract_200 != 1u) return 0;
+    if (tenant_cluster_counts_accurate != 1u) return 0;
+    if (surviving_recalls < 2u || recall_syscalls != 0u || disk_gguf_reads != 0u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_OQ89_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

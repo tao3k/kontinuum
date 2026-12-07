@@ -30,6 +30,8 @@
         open-paged-multiturn-bank!
         close-paged-multiturn-bank!
         paged-multiturn-check-tenant!
+        paged-multiturn-tenant-cluster-count
+        paged-multiturn-all-tenant-counts
         paged-multiturn-retract-compact-session!
         paged-multiturn-step!
         paged-multiturn-telemetry-alist
@@ -270,6 +272,33 @@
         #f)
       #t)))
 
+;; Count live (hot + parked cold) clusters currently owned by `tenant-dom`.
+(def (paged-multiturn-tenant-cluster-count pb tenant-dom)
+  (let ((dom (if (> tenant-dom 0) tenant-dom 1001))
+        (tot 0))
+    (table-for-each
+      (lambda (_k sbk)
+        (when (= (.@ sbk owner-domain) dom)
+          (set! tot (+ tot
+                       (length (unbox (.@ sbk hot-box)))
+                       (length (unbox (.@ sbk cold-box)))))))
+      (.@ pb sessions))
+    tot))
+
+;; Return alist `((tenant-dom . live-cluster-count) ...)` across all active tenants.
+(def (paged-multiturn-all-tenant-counts pb)
+  (let ((tbl (make-table)))
+    (table-for-each
+      (lambda (_k sbk)
+        (let* ((d (.@ sbk owner-domain))
+               (n (+ (length (unbox (.@ sbk hot-box)))
+                     (length (unbox (.@ sbk cold-box))))))
+          (table-set! tbl d (+ (table-ref tbl d 0) n))))
+      (.@ pb sessions))
+    (let ((out '()))
+      (table-for-each (lambda (k v) (set! out (cons (cons k v) out))) tbl)
+      out)))
+
 ;; Online DRed Session Retraction & Atomic Tier-3 PackStore Generational Compaction
 ;; (`REQ-IDWR-83` — 236-Mutant Milestone / 30th Verified IDWR SysML v2 Package!):
 ;;   1. Enforces strict Weaver tenant ownership (`403 Forbidden` on mismatch!).
@@ -394,7 +423,8 @@
 
 ;; Execute ONE live `POST /v1/chat/completions` turn against the bounded-`K_max`
 ;; Paged Spectral Bank backed by Pure Native EMMU Cache + Tier-3 PackStore!
-(def (paged-multiturn-step! pb ec session-id tenant-dom model-id wemb wts wave k-max-router hdim prompt-text k-max-cap)
+(def (paged-multiturn-step! pb ec session-id tenant-dom model-id wemb wts wave k-max-router hdim prompt-text k-max-cap
+                            max-clusters-per-tenant: (p-quota 0))
   (let ((dom (if (> tenant-dom 0) tenant-dom 1001)))
     (if (not (paged-multiturn-check-tenant! pb ec session-id dom model-id))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch"))
@@ -503,9 +533,18 @@
      (else
       (let-values (((urows n-new) (%dedup-wave wemb wave hdim)))
         (let* ((fit-cl   (%find-fittable-hot (unbox (.@ sbk hot-box)) n-new))
-               (evicted? 0)
-               (pub-res  #f)
-               (active-cl #f))
+               (needed   (if fit-cl 0 (max 1 (quotient (+ n-new (- PM-CLUSTER-RANK 1)) PM-CLUSTER-RANK))))
+               (cur-cl   (if (> p-quota 0) (paged-multiturn-tenant-cluster-count pb dom) 0)))
+          (if (and (> p-quota 0) (> needed 0) (> (+ cur-cl needed) p-quota))
+            `((ok . #f)
+              (status . 429)
+              (error . "tenant_cluster_quota_exceeded")
+              (tenant-domain . ,dom)
+              (current-clusters . ,cur-cl)
+              (max-clusters-per-tenant . ,p-quota))
+            (let* ((evicted? 0)
+                   (pub-res  #f)
+                   (active-cl #f))
           (if fit-cl
             ;; Fit atomically into an existing open hot cluster
             (let* ((mat (unbox (.@ fit-cl mat-box)))
@@ -583,7 +622,7 @@
               (paged-recalled        . 0)
               (paged-evicted         . ,evicted?)
               (paged-recall-syscalls . 0)
-              (paged-ghost-hamming   . 128)))))))))))
+              (paged-ghost-hamming   . 128)))))))))))))
 
 (def (paged-multiturn-telemetry-alist pb)
   (let ((st (.@ pb stats)))

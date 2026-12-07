@@ -18,6 +18,7 @@
         http-json-extract-bool
         http-read-request
         http-write-json-response
+        http-write-text-response
         http-format-mesh-telemetry-json)
 
 (import :std/encoding/json)
@@ -129,6 +130,15 @@
                             json-body)
              conn)
     (force-output conn)))
+
+(def (http-write-text-response conn status-str content-type body-str)
+  (display (string-append "HTTP/1.1 " status-str "\r\n"
+                          "Content-Type: " content-type "\r\n"
+                          "Content-Length: " (number->string (string-length body-str)) "\r\n"
+                          "Connection: close\r\n\r\n"
+                          body-str)
+           conn)
+  (force-output conn))
 
 (def (http-format-mesh-telemetry-json t)
   (json->string

@@ -44,7 +44,8 @@
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
+        :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -290,10 +291,18 @@
                       (pb-res (if p-paged?
                                 (paged-multiturn-step! (.@ gw paged-bank) (.@ gw emmu-cache)
                                                        session-id tenant-dom (.@ slot id)
-                                                       wemb wts wave k-max H prompt-text p-kcap)
-                                #f))
-                      (ec-res (if p-paged?
-                                #f
+                                                       wemb wts wave k-max H prompt-text p-kcap
+                                                       max-clusters-per-tenant: (unbox (.@ (.@ gw lifecycle) max-clusters-per-tenant-box)))
+                                #f)))
+                    (if (and p-paged? (let ((okp (assoc 'ok pb-res))) (and okp (not (cdr okp)))))
+                      (begin
+                        (when (= (%alist-ref pb-res 'status) 429)
+                          (let ((lc (.@ gw lifecycle)))
+                            (set-box! (.@ lc tenant-quota-rejects-box)
+                                      (+ (unbox (.@ lc tenant-quota-rejects-box)) 1))))
+                        pb-res)
+                      (let* ((ec-res (if p-paged?
+                                       #f
                                 (emmu-cache-publish-turn! (.@ gw emmu-cache) session-id tenant-dom
                                                           (.@ slot id) wemb wave H prompt-text)))
                       (eg     (if p-paged?
@@ -397,7 +406,7 @@
                    (paged-uniq   . ,(if p-paged? (%alist-ref pb-res 'paged-unique-subwords) 0))
                    (paged-recall . ,(if p-paged? (%alist-ref pb-res 'paged-recalled) 0))
                    (paged-rsys   . ,(if p-paged? (%alist-ref pb-res 'paged-recall-syscalls) 0))
-                   (paged-ham    . ,(if p-paged? (%alist-ref pb-res 'paged-ghost-hamming) 0))))))))))
+                   (paged-ham    . ,(if p-paged? (%alist-ref pb-res 'paged-ghost-hamming) 0))))))))))))
       (mutex-unlock! mtx)
       res)))
 
@@ -442,6 +451,10 @@
              ((http-str-find-sub rl0 "GET /readyz" 0)
               (let ((rz (cloud-daemon-readyz-response gw)))
                 (http-write-json-response conn (car rz) (cdr rz))))
+             ((http-str-find-sub rl0 "GET /metrics" 0)
+              (http-write-text-response conn "200 OK"
+                "text/plain; version=0.0.4; charset=utf-8"
+                (observability-format-prometheus-metrics gw (mesh-gateway-telemetry-alist gw))))
              ((not (gateway-lifecycle-enter-request! lc))
               (http-write-json-response conn "503 Service Unavailable"
                 (list->hash-table
@@ -640,7 +653,7 @@
                                 paged-bank?: paged? k-max-cap: k-cap)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
-                        (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))
+                        (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
                       (begin
                         (ensure-sse-hdr!)
                         (display "data: " conn)
@@ -661,7 +674,7 @@
                                                paged-bank?: paged? k-max-cap: k-cap)))
                     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
                       (let ((code (%alist-ref res 'status)))
-                        (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))
+                        (http-write-json-response conn (observability-status-line code) (observability-error-hash res)))
                       (http-write-json-response conn "200 OK"
                         (list->hash-table
                           `(("id"           . "chatcmpl-sync")
@@ -689,7 +702,8 @@
                               (spectral-cluster-try-http-route! gw rl body sid dom)
                               (paged-multiturn-try-http-route! gw rl body)
                               (packstore-restart-try-http-route! gw rl body)
-                              (cloud-daemon-try-http-route! gw rl body))))
+                              (cloud-daemon-try-http-route! gw rl body)
+                              (observability-try-http-route! gw rl (lambda () (mesh-gateway-telemetry-alist gw))))))
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"

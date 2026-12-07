@@ -66,8 +66,10 @@
       periodic-ckpts-box:   (box 0)
       periodic-rots-box:    (box 0)
       periodic-errors-box:  (box 0)
-      auto-compact-thresh-box: (box 0)
-      auto-compactions-box: (box 0)))
+      auto-compact-thresh-box:     (box 0)
+      auto-compactions-box:        (box 0)
+      max-clusters-per-tenant-box: (box 0)
+      tenant-quota-rejects-box:    (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -192,8 +194,10 @@
     (periodic-checkpoints  . ,(unbox (.@ lc periodic-ckpts-box)))
     (periodic-ab-rotations . ,(unbox (.@ lc periodic-rots-box)))
     (periodic-errors       . ,(unbox (.@ lc periodic-errors-box)))
-    (auto-compact-thresh   . ,(unbox (.@ lc auto-compact-thresh-box)))
-    (auto-compactions      . ,(unbox (.@ lc auto-compactions-box)))))
+    (auto-compact-thresh     . ,(unbox (.@ lc auto-compact-thresh-box)))
+    (auto-compactions        . ,(unbox (.@ lc auto-compactions-box)))
+    (max-clusters-per-tenant . ,(unbox (.@ lc max-clusters-per-tenant-box)))
+    (tenant-quota-rejects    . ,(unbox (.@ lc tenant-quota-rejects-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks

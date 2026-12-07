@@ -12,6 +12,7 @@
 ;;;         [--qwen-kidx PATH] [--gemma-kidx PATH] [--pack-path PATH]
 ;;;         [--manifest-path PATH] [--auto-rehydrate] [--checkpoint-on-exit]
 ;;;         [--checkpoint-interval-sec N] [--auto-compact-retracted-threshold N]
+;;;         [--max-clusters-per-tenant N]
 
 (export IdwrMeshServer.
         parse-idwr-mesh-serve-args
@@ -74,6 +75,7 @@
            (p-ckpt-exit? #f)
            (p-ckpt-int 0)
            (p-ac-thresh 0)
+           (p-max-cl 0)
            (p-self-check? #f)
            (p-max-sec 0)
            (p-help? #f))
@@ -90,41 +92,44 @@
           checkpoint-on-exit?:             p-ckpt-exit?
           checkpoint-interval-sec:         p-ckpt-int
           auto-compact-retracted-threshold: p-ac-thresh
+          max-clusters-per-tenant:         p-max-cl
           self-check?:                     p-self-check?
           max-seconds:                     p-max-sec
           help?:                           p-help?)
       (let ((a (car xs)) (rest (cdr xs)))
         (cond
          ((or (string=? a "--help") (string=? a "-h"))
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec #t))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec #t))
          ((string=? a "--self-check")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh #t p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl #t p-max-sec p-help?))
          ((string=? a "--auto-rehydrate")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest #t p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest #t p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((string=? a "--checkpoint-on-exit")
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? #t p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? #t p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--checkpoint-interval-sec") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? (or (string->number (car rest)) 0) p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? (or (string->number (car rest)) 0) p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--auto-compact-retracted-threshold") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int (or (string->number (car rest)) 0) p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int (or (string->number (car rest)) 0) p-max-cl p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--max-clusters-per-tenant") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh (or (string->number (car rest)) 0) p-self-check? p-max-sec p-help?))
          ((and (string=? a "--port") (pair? rest))
-          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--max-seconds") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? (or (string->number (car rest)) 0) p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? (or (string->number (car rest)) 0) p-help?))
          ((and (string=? a "--qwen-gguf") (pair? rest))
-          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--qwen-kidx") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--gemma-gguf") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--gemma-kidx") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--pack-path") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          ((and (string=? a "--manifest-path") (pair? rest))
-          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?))
          (else
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-self-check? p-max-sec p-help?)))))))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-self-check? p-max-sec p-help?)))))))
 
 (def (%http-extract-body raw)
   (let ((p (http-str-find-sub raw "\r\n\r\n" 0)))
@@ -200,7 +205,8 @@
         (displayln "  --auto-rehydrate             Reopen existing PackStore & verify/rehydrate sealed manifest on startup")
         (displayln "  --checkpoint-on-exit                 Park all hot clusters & atomically seal/rotate manifest on clean exit")
         (displayln "  --checkpoint-interval-sec N          Periodic background checkpoint interval in seconds (0 = disabled)")
-        (displayln "  --auto-compact-retracted-threshold N Auto-compact PackStore once retracted tombstones >= N (0 = disabled)"))
+        (displayln "  --auto-compact-retracted-threshold N Auto-compact PackStore once retracted tombstones >= N (0 = disabled)")
+        (displayln "  --max-clusters-per-tenant N          Per-tenant PackStore cluster quota cap returning HTTP 429 (0 = unlimited)"))
       (let* ((auto-reh? (.@ cfg auto-rehydrate?))
              (ac-thresh (.@ cfg auto-compact-retracted-threshold))
              (_         (cloud-daemon-install-signal-handlers!))
@@ -211,6 +217,7 @@
                    pack-path: (.@ cfg pack-path)
                    fresh-pack?: (not auto-reh?))))
         (set-box! (.@ (.@ gw lifecycle) auto-compact-thresh-box) ac-thresh)
+        (set-box! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) (.@ cfg max-clusters-per-tenant))
         (when auto-reh?
           (let* ((ar (packstore-auto-rehydrate-startup! gw manifest-path: (.@ cfg manifest-path)))
                  (fb (let ((p (assoc 'fallback-used ar))) (if p (cdr p) 0)))

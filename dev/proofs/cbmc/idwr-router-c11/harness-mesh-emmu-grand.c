@@ -318,5 +318,32 @@ int main(void) {
         assert(kont_idwr_packstore_cloud_daemon_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 0u, 0u, 2u, 0u, 2u, 1u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_cloud_daemon_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 1u, 1u, 0u, 1u, 6u, 2u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 89. REQ-IDWR-89: Production Observability & Tenant Quota Governance — Prometheus /metrics, Per-Tenant PackStore Cluster Quota (HTTP 429) & Online Diagnostics Snapshot (`254/254` Mutants!) */
+    {
+        uint32_t o_nc = nondet_u32(), o_pd = nondet_u32(), o_m2 = nondet_u32(), o_mc = nondet_u32();
+        uint32_t o_ms = nondet_u32(), o_d2 = nondet_u32(), o_dj = nondet_u32(), o_cr = nondet_u32();
+        uint32_t o_dl = nondet_u32();
+        uint32_t o_q4 = nondet_u32(), o_qr = nondet_u32(), o_aq = nondet_u32(), o_ot = nondet_u32();
+        uint32_t o_rl = nondet_u32(), o_tc = nondet_u32(), o_sr = nondet_u32(), o_rs = nondet_u32();
+        uint32_t o_dk = nondet_u32(), o_cl = nondet_u32();
+        uint32_t o_md = nondet_u32(), o_mr = nondet_u32(), o_ax = nondet_u32(), o_pp = nondet_u32();
+        uint32_t o_pm = nondet_u32(), o_hr = nondet_u32(), o_nf = nondet_u32();
+        if (kont_idwr_packstore_observability_quota_admitted(
+                o_nc, o_pd, o_m2, o_mc, o_ms, o_d2, o_dj, o_cr, o_dl,
+                o_q4, o_qr, o_aq, o_ot, o_rl, o_tc, o_sr, o_rs, o_dk, o_cl,
+                o_md, o_mr, o_ax, o_pp, o_pm, o_hr, o_nf)) {
+            assert(o_nc == 1u && o_pd == 1u && o_m2 == 1u && o_mc == 1u &&
+                   o_ms == 1u && o_d2 == 1u && o_dj == 1u && o_cr == 0u && o_dl == 0u);
+            assert(o_q4 >= 1u && o_qr >= 1u && o_aq == 1u && o_ot >= 1u &&
+                   o_rl == 1u && o_tc == 1u && o_sr >= 2u && o_rs == 0u &&
+                   o_dk == 0u && o_cl == 1u);
+            assert(o_md >= 2u && o_mr == 0u && o_ax == 0u && o_pp >= 1u && o_pp <= 512u &&
+                   o_pm >= 1u && o_pm <= 512u && o_hr >= 4096u && o_nf == 0u);
+        }
+        assert(kont_idwr_packstore_observability_quota_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 3u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 469u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_observability_quota_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 3u, 1u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 469u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_observability_quota_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 469u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_observability_quota_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 3u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }
