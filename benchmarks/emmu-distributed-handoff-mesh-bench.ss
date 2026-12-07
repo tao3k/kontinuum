@@ -6,8 +6,7 @@
 ;;;   EMMU Distributed json-proto Multi-Node Handoff Mesh, Anti-Split-Brain
 ;;;   Epoch Fencing & Live Dual-Node TCP Failover Closure.
 
-(import :tao3k/kontinuum/csrc/ffi-distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
+(import :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
@@ -50,44 +49,48 @@
 (def (main . _args)
   (displayln "=== ADR-0141 Apple Silicon M2 Pro Distributed Handoff Mesh Benchmark ===")
   (let* ((caps   (distributed-handoff-mesh-caps))
-         (src-h  (c-kont-dhm-node-hash "emmu-node-alpha"))
-         (dst-h  (c-kont-dhm-node-hash "emmu-node-beta"))
+         (mesh-a (make-distributed-handoff-mesh "emmu-node-alpha"))
+         (mesh-b (make-distributed-handoff-mesh "emmu-node-beta"))
          (tkt    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-         (buf    (make-u8vector 65 0))
          (n-c11  2000))
 
-    ;; [0] Plane-1 C11 FIPS 180-4 SHA-256 Envelope Seal + Constant-Time Verify
+    ;; [0] Pure Gerbil-Scheme `:std/crypto/digest` SHA-256 Envelope Export+Accept Cycle
     (let* ((t0 (real-time))
            (verified 0))
       (let lp ((i 0))
         (when (< i n-c11)
-          (c-kont-dhm-compute-envelope-seal 1001 src-h dst-h 1 2 1 3 "bench-sess" tkt buf)
-          (let ((hex (let ((s (make-string 64)))
-                       (let cp ((k 0))
-                         (if (< k 64)
-                           (begin (string-set! s k (integer->char (u8vector-ref buf k)))
-                                  (cp (+ k 1)))
-                           s)))))
-            (when (= (c-kont-dhm-verify-envelope-seal 1001 src-h dst-h 1 2 1 3 "bench-sess" tkt hex) 1)
-              (set! verified (+ verified 1))))
+          (let ((sid (string-append "bench-sess-" (number->string i))))
+            (distributed-handoff-mesh-register-owned! mesh-a sid 1001 epoch: 1)
+            (let-values (((ok1 _s1 _r1 env)
+                          (distributed-handoff-mesh-export! mesh-a sid 1001 "emmu-node-beta"
+                                                            ticket-digest-hex: tkt)))
+              (when ok1
+                (let-values (((ok2 _s2 _r2 _ep)
+                              (distributed-handoff-mesh-accept!
+                                mesh-b sid 1001 "emmu-node-alpha"
+                                (DistributedHandoffEnvelope-source-epoch env)
+                                (DistributedHandoffEnvelope-target-epoch env)
+                                (DistributedHandoffEnvelope-hop-count env)
+                                (DistributedHandoffEnvelope-checkpoint-count env)
+                                (DistributedHandoffEnvelope-ticket-digest-hex env)
+                                (DistributedHandoffEnvelope-envelope-seal-hex env))))
+                  (when ok2 (set! verified (+ verified 1)))))))
           (lp (+ i 1))))
       (let ((us-per (/ (* (- (real-time) t0) 1000000.0) n-c11)))
-        (displayln "[0] Plane-1 C11 FIPS 180-4 SHA-256 Seal+Verify (" n-c11 "x): "
+        (displayln "[0] Pure Scheme Export+SHA256+Accept Roundtrip (" n-c11 "x): "
                    us-per " us/pair (verified=" verified ", caps=" caps ")")))
 
-    ;; [1] Plane-1 C11 Packed Export + Fenced Accept Roundtrip
+    ;; [1] Pure Scheme Peer Scoring (2000x)
     (let* ((t0 (real-time))
            (ok-cnt 0))
       (let lp ((i 0))
         (when (< i n-c11)
-          (let* ((p1 (c-kont-dhm-plan-export-packed 1001 src-h dst-h 1 0 4 1 1 3))
-                 (p2 (c-kont-dhm-validate-accept-packed 1001 src-h dst-h 1 2 0 1 4 1 1 1 0 1)))
-            (when (and (= (bitwise-and p1 1) 1) (= (bitwise-and p2 1) 1))
-              (set! ok-cnt (+ ok-cnt 1))))
+          (when (> (distributed-handoff-mesh-peer-score-milli 900 200) 0)
+            (set! ok-cnt (+ ok-cnt 1)))
           (lp (+ i 1))))
       (let ((us-per (/ (* (- (real-time) t0) 1000000.0) n-c11)))
-        (displayln "[1] Plane-1 C11 Packed Export+Accept Fence (" n-c11 "x): "
-                   us-per " us/roundtrip (admitted=" ok-cnt ")")))
+        (displayln "[1] Pure Scheme Peer Score Milli (" n-c11 "x): "
+                   us-per " us/call (admitted=" ok-cnt ")")))
 
     ;; [2] Deterministic 4-Peer Failover Selection
     (let* ((mesh  (make-distributed-handoff-mesh "emmu-node-alpha"))

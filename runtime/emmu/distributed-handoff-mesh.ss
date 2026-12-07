@@ -2,22 +2,24 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0141:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0141 (purified in ADR-0153):
 ;;;   EMMU Distributed json-proto Multi-Node Handoff Mesh, Anti-Split-Brain
 ;;;   Epoch Fencing, Bounded Hop-Loop Prevention & Deterministic Failover
 ;;;   Target Selection (`Runtime.emmu +distributed-handoff-mesh`).
 ;;;
-;;; Architectural Guarantees:
-;;;   - Zero external sibling static imports outside `runtime/emmu/*` and
-;;;     `csrc/ffi-distributed-handoff-mesh` (Lever E).
+;;; Architectural Guarantees (ADR-0153 Pure Scheme Boundary):
+;;;   - 100% Pure Gerbil-Scheme: ZERO `csrc/ffi-*` imports, ZERO hand-written C,
+;;;     ZERO bit-packed `uint64_t` marshaling, continuation-frame transparent.
+;;;   - Zero external sibling static imports outside `runtime/emmu/*`.
 ;;;   - Zero hardcoded model names or layer counts; zero env-var reads.
 ;;;   - All export/accept fencing, hop-loop `508` prevention, peer scoring,
-;;;     and FIPS 180-4 SHA-256 envelope sealing/verification delegate directly
-;;;     to Plane-1 pure C11 (`policy_bits == 0`).
+;;;     and FIPS 180-4 SHA-256 envelope sealing/verification (`:std/crypto/digest`)
+;;;     execute natively inside Gerbil-Scheme (`policy_bits == 0`).
 ;;;   - Thread-safe True-SMP mutex protecting per-session monotonic epoch
 ;;;     fencing ledger and cluster handoff counters.
 
-(import :tao3k/kontinuum/csrc/ffi-distributed-handoff-mesh
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -52,6 +54,7 @@
         DistributedHandoffMesh-selections-total
         make-distributed-handoff-mesh
         distributed-handoff-mesh-node-hash
+        distributed-handoff-mesh-peer-score-milli
         distributed-handoff-mesh-register-owned!
         distributed-handoff-mesh-session-epoch
         distributed-handoff-mesh-export!
@@ -102,16 +105,46 @@
    selections-total)
   transparent: #t)
 
+(def +dhm-node-id-domain+ (string->utf8 "kontinuum-emmu-dhm-node-id-v1:"))
+(def +dhm-envelope-domain+ (string->utf8 "kontinuum-emmu-dhm-envelope-v1:"))
+(def +dhm-sep-pipe+ (u8vector 124))
+
 (def (distributed-handoff-mesh-caps)
-  (c-kont-dhm-hardware-caps))
+  +dhm-caps-all+)
 
 (def (emmu-has-distributed-handoff-mesh?)
-  (= (c-kont-dhm-hardware-caps) +dhm-caps-all+))
+  (= (distributed-handoff-mesh-caps) +dhm-caps-all+))
+
+(def (%dhm-put-be32! buf off v)
+  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
+  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
+
+(def (%dhm-ct-hex64=? a b)
+  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
+       (let lp ((i 0) (diff 0))
+         (if (fx>= i 64)
+           (fx= diff 0)
+           (lp (fx+ i 1)
+               (fxior diff (fxxor (char->integer (string-ref a i))
+                                  (char->integer (string-ref b i)))))))))
 
 (def (distributed-handoff-mesh-node-hash (node-id : :string))
   (if (and (string? node-id) (> (string-length node-id) 0))
-    (c-kont-dhm-node-hash node-id)
+    (let* ((d (sha256 (u8vector-append +dhm-node-id-domain+ (string->utf8 node-id))))
+           (h (fxior (fxarithmetic-shift-left (u8vector-ref d 0) 24)
+                     (fxarithmetic-shift-left (u8vector-ref d 1) 16)
+                     (fxarithmetic-shift-left (u8vector-ref d 2) 8)
+                     (u8vector-ref d 3))))
+      (if (= h 0) 1 h))
     0))
+
+(def (distributed-handoff-mesh-peer-score-milli headroom-milli load-milli)
+  (let* ((h (min (%clamp-u32 headroom-milli) 1000))
+         (l (min (%clamp-u32 load-milli) 1000))
+         (avail (- 1000 l)))
+    (quotient (+ (* h 700) (* avail 300)) 1000)))
 
 (def (%clamp-max-hops n)
   (cond
@@ -125,69 +158,67 @@
    ((> n +dhm-u32-max+) +dhm-u32-max+)
    (else (inexact->exact (floor n)))))
 
-(def (%reason-code->symbol rc)
-  (case rc
-    ((0)  'ok)
-    ((1)  'invalid-tenant)
-    ((2)  'invalid-node)
-    ((3)  'self-handoff)
-    ((4)  'not-owned)
-    ((5)  'invalid-epoch)
-    ((6)  'stale-epoch)
-    ((7)  'epoch-overflow)
-    ((8)  'hop-loop-detected)
-    ((9)  'envelope-seal-tampered)
-    ((10) 'ticket-seal-invalid)
-    ((11) 'target-unavailable)
-    ((12) 'quota-exceeded)
-    ((13) 'no-healthy-peer)
-    (else 'rejected-unknown)))
+(def (%dhm-plan-export-pure td src-h dst-h src-ep hops max-h owned? draining?)
+  (let ((mh (%clamp-max-hops max-h)))
+    (cond
+     ((= td 0)                   (values #f 403 'invalid-tenant #f 0 0))
+     ((or (= src-h 0) (= dst-h 0)) (values #f 400 'invalid-node #f 0 0))
+     ((= src-h dst-h)            (values #f 400 'self-handoff #f 0 0))
+     ((not owned?)               (values #f 404 'not-owned #f 0 0))
+     ((= src-ep 0)               (values #f 400 'invalid-epoch #f 0 0))
+     ((= src-ep +dhm-u32-max+)   (values #f 409 'epoch-overflow #f 0 0))
+     ((>= hops mh)               (values #f 508 'hop-loop-detected #f 0 0))
+     (else (values #t 200 'ok draining? (+ hops 1) (+ src-ep 1))))))
 
-(def (%unpack-export packed)
-  (let ((admitted     (= (bitwise-and packed 1) 1))
-        (http-status  (bitwise-and (arithmetic-shift packed -1) #x3FF))
-        (reason-code  (bitwise-and (arithmetic-shift packed -11) #xF))
-        (during-drain (= (bitwise-and (arithmetic-shift packed -15) 1) 1))
-        (next-hop     (bitwise-and (arithmetic-shift packed -16) #xFF))
-        (target-epoch (bitwise-and (arithmetic-shift packed -24) #xFFFFFFFF)))
-    (values admitted http-status (%reason-code->symbol reason-code)
-            during-drain next-hop target-epoch)))
-
-(def (%unpack-accept packed)
-  (let ((admitted      (= (bitwise-and packed 1) 1))
-        (http-status   (bitwise-and (arithmetic-shift packed -1) #x3FF))
-        (reason-code   (bitwise-and (arithmetic-shift packed -11) #xF))
-        (transferred?  (= (bitwise-and (arithmetic-shift packed -15) 1) 1))
-        (new-epoch     (bitwise-and (arithmetic-shift packed -24) #xFFFFFFFF)))
-    (values admitted http-status (%reason-code->symbol reason-code)
-            transferred? new-epoch)))
-
-(def (%u8vec->hex-str u8 len)
-  (let ((s (make-string len)))
-    (let lp ((i 0))
-      (if (< i len)
-        (begin
-          (string-set! s i (integer->char (u8vector-ref u8 i)))
-          (lp (+ i 1)))
-        s))))
+(def (%dhm-validate-accept-pure
+       td src-h dst-h src-ep inc-ep local-ep hops max-h
+       seal-ok? tkt-ok? ready? draining? quota-ok?)
+  (let ((mh (%clamp-max-hops max-h)))
+    (cond
+     ((= td 0)                     (values #f 403 'invalid-tenant #f local-ep))
+     ((or (= src-h 0) (= dst-h 0)) (values #f 400 'invalid-node #f local-ep))
+     ((= src-h dst-h)              (values #f 400 'self-handoff #f local-ep))
+     ((or (not ready?) draining?)  (values #f 503 'target-unavailable #f local-ep))
+     ((= hops 0)                   (values #f 400 'hop-loop-detected #f local-ep))
+     ((> hops mh)                  (values #f 508 'hop-loop-detected #f local-ep))
+     ((not seal-ok?)               (values #f 422 'envelope-seal-tampered #f local-ep))
+     ((not tkt-ok?)                (values #f 422 'ticket-seal-invalid #f local-ep))
+     ((or (= src-ep 0) (= src-ep +dhm-u32-max+) (not (= inc-ep (+ src-ep 1))))
+      (values #f 400 'invalid-epoch #f local-ep))
+     ((<= inc-ep local-ep)         (values #f 409 'stale-epoch #f local-ep))
+     ((not quota-ok?)              (values #f 429 'quota-exceeded #f local-ep))
+     (else (values #t 200 'ok #t inc-ep)))))
 
 (def (%compute-seal-hex td src-h dst-h src-ep dst-ep hops ckpts sid tkt-hex)
-  (let* ((buf (make-u8vector 65 0))
-         (ok  (c-kont-dhm-compute-envelope-seal
-                (%clamp-u32 td) (%clamp-u32 src-h) (%clamp-u32 dst-h)
-                (%clamp-u32 src-ep) (%clamp-u32 dst-ep)
-                (%clamp-u32 hops) (%clamp-u32 ckpts)
-                sid tkt-hex buf)))
-    (if (= ok 1) (%u8vec->hex-str buf 64) "")))
+  (let ((td-u (%clamp-u32 td))
+        (sh-u (%clamp-u32 src-h))
+        (dh-u (%clamp-u32 dst-h)))
+    (if (or (= td-u 0) (= sh-u 0) (= dh-u 0)
+            (not (string? sid)) (= (string-length sid) 0)
+            (not (string? tkt-hex)) (= (string-length tkt-hex) 0))
+      ""
+      (let* ((sid-u8 (string->utf8 sid))
+             (tkt-u8 (string->utf8 tkt-hex))
+             (hdr (make-u8vector 32 0))
+             (tlen-buf (make-u8vector 4 0)))
+        (%dhm-put-be32! hdr 0  td-u)
+        (%dhm-put-be32! hdr 4  sh-u)
+        (%dhm-put-be32! hdr 8  dh-u)
+        (%dhm-put-be32! hdr 12 (%clamp-u32 src-ep))
+        (%dhm-put-be32! hdr 16 (%clamp-u32 dst-ep))
+        (%dhm-put-be32! hdr 20 (%clamp-u32 hops))
+        (%dhm-put-be32! hdr 24 (%clamp-u32 ckpts))
+        (%dhm-put-be32! hdr 28 (u8vector-length sid-u8))
+        (%dhm-put-be32! tlen-buf 0 (u8vector-length tkt-u8))
+        (hex-encode
+          (sha256
+            (u8vector-append +dhm-envelope-domain+ hdr sid-u8 +dhm-sep-pipe+ tlen-buf tkt-u8)))))))
 
 (def (%verify-seal-hex td src-h dst-h src-ep dst-ep hops ckpts sid tkt-hex exp-hex)
   (if (and (string? exp-hex) (= (string-length exp-hex) 64))
-    (= (c-kont-dhm-verify-envelope-seal
-         (%clamp-u32 td) (%clamp-u32 src-h) (%clamp-u32 dst-h)
-         (%clamp-u32 src-ep) (%clamp-u32 dst-ep)
-         (%clamp-u32 hops) (%clamp-u32 ckpts)
-         sid tkt-hex exp-hex)
-       1)
+    (%dhm-ct-hex64=?
+      (%compute-seal-hex td src-h dst-h src-ep dst-ep hops ckpts sid tkt-hex)
+      exp-hex)
     #f))
 
 (def (%valid-hex-digest? s)
@@ -303,15 +334,11 @@
                           (else 0)))
                (ckpts    (if owned? (%DhmSessionRecord-checkpoint-count rec) 0))
                (mid      (if owned? (%DhmSessionRecord-model-id rec) "emmu-runtime-model"))
-               (draining (%drain-coord-draining? drain-coord))
-               (packed   (c-kont-dhm-plan-export-packed
-                           (%clamp-u32 tenant-domain)
-                           src-h dst-h src-ep hops max-h
-                           (if owned? 1 0)
-                           (if draining 1 0)
-                           ckpts)))
+               (draining (%drain-coord-draining? drain-coord)))
           (let-values (((admitted? status reason during-drain? next-hop target-ep)
-                        (%unpack-export packed)))
+                        (%dhm-plan-export-pure
+                          (%clamp-u32 tenant-domain)
+                          src-h dst-h src-ep hops max-h owned? draining)))
             (if (not admitted?)
               (begin
                 (when (eq? reason 'hop-loop-detected)
@@ -391,84 +418,67 @@
                                            session-id ticket-digest-hex envelope-seal-hex))
                (tkt-ok?  (and ticket-seal-valid? (%valid-hex-digest? ticket-digest-hex)))
                (draining (%drain-coord-draining? drain-coord))
-               (ready?   (not draining))
-               ;; Pre-check all cryptographic, node, hop-loop & epoch-fencing gates BEFORE
-               ;; charging target tenant quota (prevents DoS quota-exhaustion via tampered/replayed envelopes!).
-               (pre-packed (c-kont-dhm-validate-accept-packed
-                             (%clamp-u32 tenant-domain)
-                             src-h dst-h
-                             (%clamp-u32 source-epoch)
-                             (%clamp-u32 incoming-epoch)
-                             (%clamp-u32 local-ep)
-                             (%clamp-u32 hop-count)
-                             max-h
-                             (if seal-ok? 1 0)
-                             (if tkt-ok? 1 0)
-                             (if ready? 1 0)
-                             (if draining 1 0)
-                             1))
-               (pre-ok?  (= (bitwise-and pre-packed 1) 1))
-               (quota-ok? (if (and pre-ok? (ObservabilityQuotaController? quota-ctrl))
-                            (let-values (((qok _qcode _qinfo)
-                                          (admit-tenant-silicon-quota!
-                                            quota-ctrl drain-coord
-                                            (max 1 (%clamp-u32 tenant-domain))
-                                            1 4096 64)))
-                              qok)
-                            #t))
-               (packed   (if (and pre-ok? (not quota-ok?))
-                           (c-kont-dhm-validate-accept-packed
-                             (%clamp-u32 tenant-domain)
-                             src-h dst-h
-                             (%clamp-u32 source-epoch)
-                             (%clamp-u32 incoming-epoch)
-                             (%clamp-u32 local-ep)
-                             (%clamp-u32 hop-count)
-                             max-h
-                             (if seal-ok? 1 0)
-                             (if tkt-ok? 1 0)
-                             (if ready? 1 0)
-                             (if draining 1 0)
-                             0)
-                           pre-packed)))
-          (let-values (((admitted? status reason _tx? new-ep)
-                        (%unpack-accept packed)))
-            (if (not admitted?)
-              (begin
-                (when (or (eq? reason 'envelope-seal-tampered) (eq? reason 'ticket-seal-invalid))
-                  (set! (DistributedHandoffMesh-tamper-rejects-total mesh)
-                        (+ (DistributedHandoffMesh-tamper-rejects-total mesh) 1)))
-                (when (eq? reason 'hop-loop-detected)
-                  (set! (DistributedHandoffMesh-loop-rejects-total mesh)
-                        (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
-                (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
-                      (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
-                (mutex-unlock! mu)
-                (when (AuditChainPolicyController? audit-ctrl)
-                  (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
-                    'operator-note status
-                    (string-append "handoff-accept-rejected sid=" session-id
-                                   " reason=" (symbol->string reason))))
-                (values #f status reason local-ep))
-              (begin
-                (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
-                           session-id
-                           (make-%DhmSessionRecord tenant-domain new-ep (%clamp-u32 hop-count)
-                                                   #t (%clamp-u32 checkpoint-count) model-id))
-                (set! (DistributedHandoffMesh-accepts-total mesh)
-                      (+ (DistributedHandoffMesh-accepts-total mesh) 1))
-                (mutex-unlock! mu)
-                ;; Promote transferred session to hot EMMU resident on Node-B's protocol bridge!
-                (when (DistributedProtocolBridge? protocol-bridge)
-                  (distributed-protocol-bridge-register-session!
-                    protocol-bridge session-id tenant-domain model-id
-                    checkpoint-epoch: new-ep))
-                (when (AuditChainPolicyController? audit-ctrl)
-                  (append-emmu-audit-entry! audit-ctrl tenant-domain
-                    'drain-seal 200
-                    (string-append "handoff-accepted sid=" session-id " src=" source-node-id
-                                   " epoch=" (number->string new-ep))))
-                (values #t 200 'ok new-ep)))))))))
+               (ready?   (not draining)))
+          ;; Pre-check all cryptographic, node, hop-loop & epoch-fencing gates BEFORE
+          ;; charging target tenant quota (prevents DoS quota-exhaustion via tampered/replayed envelopes!).
+          (let-values (((pre-ok? pre-status pre-reason pre-tx? pre-ep)
+                        (%dhm-validate-accept-pure
+                          (%clamp-u32 tenant-domain)
+                          src-h dst-h
+                          (%clamp-u32 source-epoch)
+                          (%clamp-u32 incoming-epoch)
+                          (%clamp-u32 local-ep)
+                          (%clamp-u32 hop-count)
+                          max-h
+                          seal-ok? tkt-ok? ready? draining #t)))
+            (let ((quota-ok? (if (and pre-ok? (ObservabilityQuotaController? quota-ctrl))
+                               (let-values (((qok _qcode _qinfo)
+                                             (admit-tenant-silicon-quota!
+                                               quota-ctrl drain-coord
+                                               (max 1 (%clamp-u32 tenant-domain))
+                                               1 4096 64)))
+                                 qok)
+                               #t)))
+              (let-values (((admitted? status reason _tx? new-ep)
+                            (if (and pre-ok? (not quota-ok?))
+                              (values #f 429 'quota-exceeded #f (%clamp-u32 local-ep))
+                              (values pre-ok? pre-status pre-reason pre-tx? pre-ep))))
+                (if (not admitted?)
+                  (begin
+                    (when (or (eq? reason 'envelope-seal-tampered) (eq? reason 'ticket-seal-invalid))
+                      (set! (DistributedHandoffMesh-tamper-rejects-total mesh)
+                            (+ (DistributedHandoffMesh-tamper-rejects-total mesh) 1)))
+                    (when (eq? reason 'hop-loop-detected)
+                      (set! (DistributedHandoffMesh-loop-rejects-total mesh)
+                            (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
+                    (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
+                          (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
+                    (mutex-unlock! mu)
+                    (when (AuditChainPolicyController? audit-ctrl)
+                      (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
+                        'operator-note status
+                        (string-append "handoff-accept-rejected sid=" session-id
+                                       " reason=" (symbol->string reason))))
+                    (values #f status reason local-ep))
+                  (begin
+                    (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
+                               session-id
+                               (make-%DhmSessionRecord tenant-domain new-ep (%clamp-u32 hop-count)
+                                                       #t (%clamp-u32 checkpoint-count) model-id))
+                    (set! (DistributedHandoffMesh-accepts-total mesh)
+                          (+ (DistributedHandoffMesh-accepts-total mesh) 1))
+                    (mutex-unlock! mu)
+                    ;; Promote transferred session to hot EMMU resident on Node-B's protocol bridge!
+                    (when (DistributedProtocolBridge? protocol-bridge)
+                      (distributed-protocol-bridge-register-session!
+                        protocol-bridge session-id tenant-domain model-id
+                        checkpoint-epoch: new-ep))
+                    (when (AuditChainPolicyController? audit-ctrl)
+                      (append-emmu-audit-entry! audit-ctrl tenant-domain
+                        'drain-seal 200
+                        (string-append "handoff-accepted sid=" session-id " src=" source-node-id
+                                       " epoch=" (number->string new-ep))))
+                    (values #t 200 'ok new-ep)))))))))))
 
 ;; Deterministic failover target peer selection delegating scoring to Plane-1 C11.
 ;; Each candidate is a hash-table with:
@@ -519,7 +529,7 @@
                       drain?
                       (not qok?))
                 (lp (cdr rest) (+ idx 1) best best-score best-hash eligible)
-                (let* ((sc    (c-kont-dhm-peer-score-milli hm lm))
+                (let* ((sc    (distributed-handoff-mesh-peer-score-milli hm lm))
                        (wins? (or (not best)
                                   (> sc best-score)
                                   (and (= sc best-score) (< nh best-hash)))))

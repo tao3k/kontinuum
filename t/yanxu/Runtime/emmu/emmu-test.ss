@@ -61,7 +61,8 @@
             cluster-quorum-failover
             federated-quorum-reconciler
             manifest-converged-topology
-            federated-bloom-inventory))))
+            federated-bloom-inventory
+            scheme-pure-boundary))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))

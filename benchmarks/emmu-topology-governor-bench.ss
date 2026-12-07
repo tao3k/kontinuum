@@ -7,8 +7,7 @@
 ;;;   Merkle Prefix-Affinity Topology Rebalance & SLA-Prioritized Multi-Tenant
 ;;;   Evacuation (`Runtime.emmu +manifest-converged-topology`).
 
-(import :tao3k/kontinuum/csrc/ffi-topology-governor
-        :tao3k/kontinuum/runtime/emmu/topology-governor
+(import :tao3k/kontinuum/runtime/emmu/topology-governor
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
@@ -79,23 +78,20 @@
     (displayln "[0] Plane-1 C11 FIPS 180-4 SHA-256 Topology Seal+Verify (" iters "x): "
                us-per " us/pair (verified=" verified ", caps=" (topology-governor-caps) ")"))
 
-  ;; [1] Plane-1 C11 AffinityScore + SlaEvac + Rebalance Packed (2000x)
+  ;; [1] Pure Scheme AffinityScore + SlaEvac + Rebalance (2000x)
   (let* ((iters 2000)
          (t0 (%now-us))
          (admitted
            (let lp ((i 0) (ok 0))
              (if (= i iters)
                ok
-               (let* ((p1 (c-kont-etg-score-prefix-affinity-packed 42 9 10 16 4 1 4 1 0 0 6000 4000))
-                      (p2 (c-kont-etg-admit-sla-evac-packed 42 2 2 4 2 2 4 2))
-                      (p3 (c-kont-etg-eval-rebalance-packed 42 (+ i 2) (+ i 1) 8500 2500 2000 20000 10000 5000 4 10 1))
-                      (all? (and (= (bitwise-and p1 1) 1)
-                                 (= (bitwise-and p2 1) 1)
-                                 (= (bitwise-and p3 1) 1))))
-                 (lp (+ i 1) (if all? (+ ok 1) ok))))))
+               (let-values (((p1 _s1 _d1 _sc1 _pb1 _r1) (topology-governor-score-affinity-pure 42 9 10 16 4 1 4 #t #f #f 6000 4000))
+                            ((p2 _s2 _c2 _i2 _b2 _df2 _r2) (topology-governor-admit-sla-evac-pure 42 2 2 4 2 2 4 2))
+                            ((p3 _s3 _a3 _sk3 _pm3 _r3) (topology-governor-eval-rebalance-pure 42 (+ i 2) (+ i 1) 8500 2500 2000 20000 10000 5000 4 10 #t)))
+                 (lp (+ i 1) (if (and p1 p2 p3) (+ ok 1) ok))))))
          (dt-us (- (%now-us) t0))
          (us-per (/ (* 1.0 dt-us) iters)))
-    (displayln "[1] Plane-1 C11 Affinity+SlaEvac+Rebalance Packed (" iters "x): "
+    (displayln "[1] Pure Scheme Affinity+SlaEvac+Rebalance (" iters "x): "
                us-per " us/cycle (admitted=" admitted ")"))
 
   ;; [2] Live 3-Node Loopback TCP Affinity Rank + SLA Live Failover + Rebalance

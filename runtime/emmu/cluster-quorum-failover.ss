@@ -2,15 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0143:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0143 (purified in ADR-0153):
 ;;;   EMMU Distributed json-proto Cluster Quorum Lease Arbitration,
 ;;;   Per-Node Circuit Breaker & Idempotent Two-Phase Handoff Orchestration
 ;;;   (`Runtime.emmu +cluster-quorum-failover`).
 ;;;
-;;; Strictly ZERO static sibling imports outside `runtime/emmu/*` and `csrc/*`,
+;;; Strictly 100% Pure Gerbil-Scheme (ZERO `csrc/ffi-*` imports, ZERO C files,
+;;; ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256),
 ;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-SMP.
 
-(import :tao3k/kontinuum/csrc/ffi-cluster-quorum-failover
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
 
 (export
@@ -60,15 +62,133 @@
   cluster-quorum-verify-tx-seal
   cluster-quorum-step-tx!
   cluster-quorum-tx-record
-  cluster-quorum-telemetry)
+  cluster-quorum-telemetry
+  cluster-quorum-evaluate-lease-pure
+  cluster-quorum-step-circuit-pure
+  cluster-quorum-step-tx-phase-pure)
 
 (def +cqf-caps-all+ 31)
+(def +cqf-max-cluster-nodes+ 64)
+(def +cqf-u32-max+ 4294967295)
+(def +cqf-tx-domain+
+  (u8vector-append (string->utf8 "kontinuum.emmu.cqf.tx.seal.v1") (u8vector 0)))
+
+(def (%cqf-put-be32! buf off v)
+  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
+  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
+
+(def (%cqf-put-be64! buf off v)
+  (%cqf-put-be32! buf off       (bitwise-and (arithmetic-shift v -32) #xffffffff))
+  (%cqf-put-be32! buf (+ off 4) (bitwise-and v #xffffffff)))
+
+(def (%cqf-ct-hex64=? a b)
+  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
+       (let lp ((i 0) (diff 0))
+         (if (fx>= i 64)
+           (fx= diff 0)
+           (lp (fx+ i 1)
+               (fxior diff (fxxor (char->integer (string-ref a i))
+                                  (char->integer (string-ref b i)))))))))
 
 (def (cluster-quorum-failover-caps)
-  (c-kont-cqf-capabilities-mask))
+  +cqf-caps-all+)
 
 (def (emmu-has-cluster-quorum-failover?)
   (= (bitwise-and (cluster-quorum-failover-caps) +cqf-caps-all+) +cqf-caps-all+))
+
+(def (cluster-quorum-evaluate-lease-pure
+       td cs vg cv cht? cur-term pterm cand-hash ttl)
+  (cond
+   ((<= td 0)
+    (values #f 403 'forbidden 'tenant-zero 0))
+   ((or (<= cs 0) (> cs +cqf-max-cluster-nodes+) (= cand-hash 0) (<= ttl 0))
+    (values #f 400 'invalid 'invalid-arg 0))
+   ((or (> vg cs) (> cv cs) (> (+ vg cv) cs))
+    (values #f 400 'invalid 'invalid-arg 0))
+   (else
+    (let ((qn (+ (quotient cs 2) 1)))
+      (cond
+       (cht?              (values #f 409 'fenced 'split-brain-conflict qn))
+       ((<= pterm cur-term) (values #f 409 'fenced 'term-stale qn))
+       ((< vg qn)         (values #f 503 'no-quorum 'quorum-lost qn))
+       (else              (values #t 200 'granted 'ok qn)))))))
+
+(def (cluster-quorum-step-circuit-pure
+       cur-state failures ft opened-at cd now-ms probe-inflight? event)
+  (cond
+   ((or (not (memq cur-state '(closed open half-open)))
+        (not (memq event '(success failure probe-tick)))
+        (<= ft 0) (<= cd 0))
+    (values #f 400 cur-state 'invalid-arg failures probe-inflight?))
+   ((eq? cur-state 'closed)
+    (cond
+     ((eq? event 'success)
+      (values #t 200 'closed 'ok 0 #f))
+     ((eq? event 'failure)
+      (let ((nf (min +cqf-u32-max+ (+ failures 1))))
+        (if (>= nf ft)
+          (values #f 503 'open 'circuit-open (min 255 ft) #f)
+          (values #t 200 'closed 'ok (min 255 nf) #f))))
+     (else
+      (values #t 200 'closed 'ok (min 255 failures) #f))))
+   ((eq? cur-state 'open)
+    (let ((elapsed? (and (>= now-ms opened-at) (>= (- now-ms opened-at) cd))))
+      (if (and elapsed? (eq? event 'probe-tick))
+        (values #t 200 'half-open 'ok (min 255 failures) #t)
+        (values #f 503 'open 'circuit-open (min 255 failures) #f))))
+   (else ;; half-open
+    (cond
+     ((eq? event 'success)
+      (values #t 200 'closed 'ok 0 #f))
+     ((eq? event 'failure)
+      (values #f 503 'open 'circuit-open (min 255 ft) #f))
+     (probe-inflight?
+      (values #f 503 'half-open 'half-open-busy (min 255 failures) #t))
+     (else
+      (values #t 200 'half-open 'ok (min 255 failures) #t))))))
+
+(def (cluster-quorum-step-tx-phase-pure
+       td cur-phase action lease-valid? seal-ok?
+       stored-hi stored-lo req-hi req-lo quorum-term req-term)
+  (let ((digest-matches? (and (= stored-hi req-hi) (= stored-lo req-lo))))
+    (cond
+     ((<= td 0)
+      (values #f 403 cur-phase #f 'tenant-zero))
+     ((or (not (memq cur-phase '(idle prepared committed aborted)))
+          (not (memq action '(prepare commit abort)))
+          (and (= req-hi 0) (= req-lo 0)))
+      (values #f 400 cur-phase #f 'invalid-arg))
+     ((not seal-ok?)
+      (values #f 422 cur-phase #f 'seal-mismatch))
+     ((or (= req-term 0) (< req-term quorum-term))
+      (values #f 409 cur-phase #f 'term-stale))
+     ((eq? cur-phase 'committed)
+      (if (eq? action 'commit)
+        (if (not digest-matches?)
+          (values #f 409 cur-phase #f 'digest-conflict)
+          (values #t 200 'committed #t 'ok))
+        (values #f 409 cur-phase #f
+                (if digest-matches? 'invalid-tx-transition 'digest-conflict))))
+     ((eq? cur-phase 'aborted)
+      (if (and (eq? action 'abort) digest-matches?)
+        (values #t 200 'aborted #t 'ok)
+        (values #f 409 cur-phase #f 'terminal-aborted)))
+     ((not lease-valid?)
+      (values #f 503 cur-phase #f 'lease-expired))
+     ((eq? cur-phase 'idle)
+      (cond
+       ((eq? action 'prepare) (values #t 200 'prepared #f 'ok))
+       ((eq? action 'abort)   (values #t 200 'aborted #f 'ok))
+       (else                  (values #f 409 cur-phase #f 'invalid-tx-transition))))
+     (else ;; prepared
+      (if (not digest-matches?)
+        (values #f 409 cur-phase #f 'digest-conflict)
+        (cond
+         ((eq? action 'prepare) (values #t 200 'prepared #t 'ok))
+         ((eq? action 'commit)  (values #t 200 'committed #f 'ok))
+         (else                  (values #t 200 'aborted #f 'ok))))))))
 
 ;;; Pure deterministic 64-bit FNV-1a (masked to non-zero positive 53-bit safe uint64)
 (def (cluster-quorum-hash-id s)
@@ -275,30 +395,26 @@
       coord
       (lambda ()
         (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
-               (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0))
-               (packed (c-kont-cqf-quorum-lease-packed
-                         td cs vg cv cht cur-term pterm cand-hash ts ttl))
-               (admitted (= (bitwise-and packed 1) 1))
-               (http-status (bitwise-and (arithmetic-shift packed -1) #x3ff))
-               (lease-status (%lease-status->sym (bitwise-and (arithmetic-shift packed -11) #x0f)))
-               (reason (%reason-code->sym (bitwise-and (arithmetic-shift packed -15) #x3f)))
-               (quorum-needed (bitwise-and (arithmetic-shift packed -21) #x7f)))
-          (if admitted
-            (let* ((exp-ms (+ ts ttl))
-                   (rec (make-QuorumLeaseRecord
-                          session-id td candidate-node-id pterm vg cs exp-ms)))
-              (hash-put! (ClusterQuorumFailoverCoordinator-leases coord) session-id rec)
-              (set! (ClusterQuorumFailoverCoordinator-leases-granted coord)
-                (+ (ClusterQuorumFailoverCoordinator-leases-granted coord) 1))
-              (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
-                                 (string-append "cqf-lease-granted:" session-id))
-              (values #t http-status lease-status reason rec quorum-needed))
-            (begin
-              (set! (ClusterQuorumFailoverCoordinator-leases-rejected coord)
-                (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
-              (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
-                                 (string-append "cqf-lease-rejected:" (symbol->string reason)))
-              (values #f http-status lease-status reason existing quorum-needed))))))))
+               (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0)))
+          (let-values (((admitted http-status lease-status reason quorum-needed)
+                        (cluster-quorum-evaluate-lease-pure
+                          td cs vg cv conflicting-higher-term? cur-term pterm cand-hash ttl)))
+            (if admitted
+              (let* ((exp-ms (+ ts ttl))
+                     (rec (make-QuorumLeaseRecord
+                            session-id td candidate-node-id pterm vg cs exp-ms)))
+                (hash-put! (ClusterQuorumFailoverCoordinator-leases coord) session-id rec)
+                (set! (ClusterQuorumFailoverCoordinator-leases-granted coord)
+                  (+ (ClusterQuorumFailoverCoordinator-leases-granted coord) 1))
+                (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
+                                   (string-append "cqf-lease-granted:" session-id))
+                (values #t http-status lease-status reason rec quorum-needed))
+              (begin
+                (set! (ClusterQuorumFailoverCoordinator-leases-rejected coord)
+                  (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
+                (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
+                                   (string-append "cqf-lease-rejected:" (symbol->string reason)))
+                (values #f http-status lease-status reason existing quorum-needed)))))))))
 
 (def (cluster-quorum-active-lease coord session-id)
   (%with-cqf-lock
@@ -333,35 +449,30 @@
         (let* ((cb (%get-or-init-circuit! coord peer-id))
                (prev-state (PeerCircuitBreaker-state cb))
                (ft (or failure-threshold (PeerCircuitBreaker-failure-threshold cb)))
-               (cd (or cooldown-ms (PeerCircuitBreaker-cooldown-ms cb)))
-               (packed (c-kont-cqf-circuit-breaker-packed
-                         (%cb-state->int prev-state)
-                         (PeerCircuitBreaker-failures cb)
-                         ft
-                         (PeerCircuitBreaker-opened-at-ms cb)
-                         cd
-                         ts
-                         (if (PeerCircuitBreaker-probe-inflight? cb) 1 0)
-                         (%cb-event->int event)))
-               (allow? (= (bitwise-and packed 1) 1))
-               (http-status (bitwise-and (arithmetic-shift packed -1) #x3ff))
-               (next-state (%int->cb-state (bitwise-and (arithmetic-shift packed -11) #x07)))
-               (reason (%reason-code->sym (bitwise-and (arithmetic-shift packed -14) #x3f)))
-               (next-failures (bitwise-and (arithmetic-shift packed -20) #xff))
-               (next-probe? (= (bitwise-and (arithmetic-shift packed -28) 1) 1))
-               (next-opened (if (and (eq? next-state 'open) (not (eq? prev-state 'open)))
-                              ts
-                              (PeerCircuitBreaker-opened-at-ms cb)))
-               (updated (make-PeerCircuitBreaker
-                          peer-id next-state next-failures ft next-opened cd next-probe?)))
-          (when (and (not (eq? prev-state 'open)) (eq? next-state 'open))
-            (set! (ClusterQuorumFailoverCoordinator-circuit-trips coord)
-              (+ (ClusterQuorumFailoverCoordinator-circuit-trips coord) 1)))
-          (when (and (eq? prev-state 'half-open) (eq? next-state 'closed))
-            (set! (ClusterQuorumFailoverCoordinator-circuit-recoveries coord)
-              (+ (ClusterQuorumFailoverCoordinator-circuit-recoveries coord) 1)))
-          (hash-put! (ClusterQuorumFailoverCoordinator-circuits coord) peer-id updated)
-          (values allow? http-status next-state reason updated))))))
+               (cd (or cooldown-ms (PeerCircuitBreaker-cooldown-ms cb))))
+          (let-values (((allow? http-status next-state reason next-failures next-probe?)
+                        (cluster-quorum-step-circuit-pure
+                          prev-state
+                          (PeerCircuitBreaker-failures cb)
+                          ft
+                          (PeerCircuitBreaker-opened-at-ms cb)
+                          cd
+                          ts
+                          (PeerCircuitBreaker-probe-inflight? cb)
+                          event)))
+            (let* ((next-opened (if (and (eq? next-state 'open) (not (eq? prev-state 'open)))
+                                  ts
+                                  (PeerCircuitBreaker-opened-at-ms cb)))
+                   (updated (make-PeerCircuitBreaker
+                              peer-id next-state next-failures ft next-opened cd next-probe?)))
+              (when (and (not (eq? prev-state 'open)) (eq? next-state 'open))
+                (set! (ClusterQuorumFailoverCoordinator-circuit-trips coord)
+                  (+ (ClusterQuorumFailoverCoordinator-circuit-trips coord) 1)))
+              (when (and (eq? prev-state 'half-open) (eq? next-state 'closed))
+                (set! (ClusterQuorumFailoverCoordinator-circuit-recoveries coord)
+                  (+ (ClusterQuorumFailoverCoordinator-circuit-recoveries coord) 1)))
+              (hash-put! (ClusterQuorumFailoverCoordinator-circuits coord) peer-id updated)
+              (values allow? http-status next-state reason updated))))))))
 
 (def (cluster-quorum-peer-circuit-state coord peer-id)
   (%with-cqf-lock
@@ -386,15 +497,6 @@
                  (>= (- ts (PeerCircuitBreaker-opened-at-ms cb))
                      (PeerCircuitBreaker-cooldown-ms cb)))))))))))
 
-(def (%u8vector-ascii->string (v : :u8vector) (len : :fixnum))
-  (let ((out (make-string len)))
-    (let lp ((i 0))
-      (if (< i len)
-        (begin
-          (string-set! out i (integer->char (u8vector-ref v i)))
-          (lp (+ i 1)))
-        out))))
-
 (def (cluster-quorum-compute-tx-seal
        tenant-domain
        session-id
@@ -404,20 +506,16 @@
        digest-hi
        digest-lo
        action)
-  (let* ((buf (make-u8vector 65 0))
-         (rc (c-kont-cqf-compute-tx-seal
-               (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0)
-               (cluster-quorum-hash-id session-id)
-               (cluster-quorum-hash-id source-node-id)
-               (cluster-quorum-hash-id target-node-id)
-               (if (and (integer? quorum-term) (>= quorum-term 0)) quorum-term 0)
-               (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0)
-               (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0)
-               (%tx-action->int action)
-               buf)))
-    (if (= rc 0)
-      (%u8vector-ascii->string buf 64)
-      "")))
+  (let ((payload (make-u8vector 60 0)))
+    (%cqf-put-be64! payload 0  (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0))
+    (%cqf-put-be64! payload 8  (cluster-quorum-hash-id session-id))
+    (%cqf-put-be64! payload 16 (cluster-quorum-hash-id source-node-id))
+    (%cqf-put-be64! payload 24 (cluster-quorum-hash-id target-node-id))
+    (%cqf-put-be64! payload 32 (if (and (integer? quorum-term) (>= quorum-term 0)) quorum-term 0))
+    (%cqf-put-be64! payload 40 (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0))
+    (%cqf-put-be64! payload 48 (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0))
+    (%cqf-put-be32! payload 56 (%tx-action->int action))
+    (hex-encode (sha256 (u8vector-append +cqf-tx-domain+ payload)))))
 
 (def (cluster-quorum-verify-tx-seal
        tenant-domain
@@ -430,17 +528,12 @@
        action
        candidate-hex)
   (and (string? candidate-hex)
-       (= (c-kont-cqf-verify-tx-seal
-            (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0)
-            (cluster-quorum-hash-id session-id)
-            (cluster-quorum-hash-id source-node-id)
-            (cluster-quorum-hash-id target-node-id)
-            (if (and (integer? quorum-term) (>= quorum-term 0)) quorum-term 0)
-            (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0)
-            (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0)
-            (%tx-action->int action)
-            candidate-hex)
-          1)))
+       (= (string-length candidate-hex) 64)
+       (%cqf-ct-hex64=?
+         (cluster-quorum-compute-tx-seal
+           tenant-domain session-id source-node-id target-node-id
+           quorum-term digest-hi digest-lo action)
+         candidate-hex)))
 
 (def (cluster-quorum-step-tx!
        coord
@@ -476,51 +569,38 @@
                 (and lease
                      (= (QuorumLeaseRecord-tenant-domain lease) td)
                      (string=? (QuorumLeaseRecord-owner-node-id lease) target-node-id)
-                     (<= ts (QuorumLeaseRecord-expires-at-ms lease))))
-               (packed (c-kont-cqf-tx-phase-packed
-                         td
-                         (%tx-phase->int cur-phase)
-                         (%tx-action->int action)
-                         (if lease-valid? 1 0)
-                         (if seal-ok? 1 0)
-                         stored-hi
-                         stored-lo
-                         dhi
-                         dlo
-                         quorum-term
-                         rt))
-               (admitted (= (bitwise-and packed 1) 1))
-               (http-status (bitwise-and (arithmetic-shift packed -1) #x3ff))
-               (next-phase (%int->tx-phase (bitwise-and (arithmetic-shift packed -11) #x07)))
-               (idempotent? (= (bitwise-and (arithmetic-shift packed -14) 1) 1))
-               (reason (%reason-code->sym (bitwise-and (arithmetic-shift packed -15) #x3f))))
-          (if admitted
-            (let ((rec (make-HandoffTxRecord
-                         tx-id session-id td source-node-id target-node-id
-                         rt next-phase dhi dlo seal-hex)))
-              (hash-put! (ClusterQuorumFailoverCoordinator-txs coord) tx-id rec)
-              (if idempotent?
-                (set! (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord)
-                  (+ (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord) 1))
-                (case next-phase
-                  ((prepared)
-                   (set! (ClusterQuorumFailoverCoordinator-tx-prepares coord)
-                     (+ (ClusterQuorumFailoverCoordinator-tx-prepares coord) 1)))
-                  ((committed)
-                   (set! (ClusterQuorumFailoverCoordinator-tx-commits coord)
-                     (+ (ClusterQuorumFailoverCoordinator-tx-commits coord) 1)))
-                  ((aborted)
-                   (set! (ClusterQuorumFailoverCoordinator-tx-aborts coord)
-                     (+ (ClusterQuorumFailoverCoordinator-tx-aborts coord) 1)))))
-              (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
-                                 (string-append "cqf-tx-" (symbol->string next-phase) ":" tx-id))
-              (values #t http-status next-phase idempotent? reason rec))
-            (begin
-              (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)
-                (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
-              (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
-                                 (string-append "cqf-tx-rejected:" (symbol->string reason)))
-              (values #f http-status cur-phase #f reason existing))))))))
+                     (<= ts (QuorumLeaseRecord-expires-at-ms lease)))))
+          (let-values (((admitted http-status next-phase idempotent? reason)
+                        (cluster-quorum-step-tx-phase-pure
+                          td cur-phase action lease-valid? seal-ok?
+                          stored-hi stored-lo dhi dlo quorum-term rt)))
+            (if admitted
+              (let ((rec (make-HandoffTxRecord
+                           tx-id session-id td source-node-id target-node-id
+                           rt next-phase dhi dlo seal-hex)))
+                (hash-put! (ClusterQuorumFailoverCoordinator-txs coord) tx-id rec)
+                (if idempotent?
+                  (set! (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord)
+                    (+ (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord) 1))
+                  (case next-phase
+                    ((prepared)
+                     (set! (ClusterQuorumFailoverCoordinator-tx-prepares coord)
+                       (+ (ClusterQuorumFailoverCoordinator-tx-prepares coord) 1)))
+                    ((committed)
+                     (set! (ClusterQuorumFailoverCoordinator-tx-commits coord)
+                       (+ (ClusterQuorumFailoverCoordinator-tx-commits coord) 1)))
+                    ((aborted)
+                     (set! (ClusterQuorumFailoverCoordinator-tx-aborts coord)
+                       (+ (ClusterQuorumFailoverCoordinator-tx-aborts coord) 1)))))
+                (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
+                                   (string-append "cqf-tx-" (symbol->string next-phase) ":" tx-id))
+                (values #t http-status next-phase idempotent? reason rec))
+              (begin
+                (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)
+                  (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
+                (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
+                                   (string-append "cqf-tx-rejected:" (symbol->string reason)))
+                (values #f http-status cur-phase #f reason existing)))))))))
 
 (def (cluster-quorum-tx-record coord tx-id)
   (%with-cqf-lock

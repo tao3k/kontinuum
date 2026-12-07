@@ -10,7 +10,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
-(import :tao3k/kontinuum/csrc/ffi-distributed-protocol-bridge
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
@@ -42,16 +43,95 @@
         distributed-protocol-bridge-telemetry)
 
 (def +dpb-caps-all+ 31)
+(def +dpb-max-milli-weight+ 10000)
+(def +dpb-max-session-id-len+ 256)
 (def +dpb-default-max-protocols+ 64)
 (def +dpb-default-same-model-milli+ 1000)
 (def +dpb-default-spectral-bridge-milli+ 850)
 (def +dpb-default-inflight-penalty-milli+ 100)
 
 (def (distributed-protocol-bridge-caps)
-  (c-kont-dpb-cap-mask))
+  +dpb-caps-all+)
 
 (def (emmu-has-distributed-protocol-bridge?)
   (= (distributed-protocol-bridge-caps) +dpb-caps-all+))
+
+;;; Pure Gerbil-Scheme deterministic contracts (ADR-0153: zero C, zero FFI).
+
+(def (%dpb-clamp-u32 v)
+  (cond ((not (integer? v)) 0)
+        ((< v 0) 0)
+        ((> v 4294967295) 4294967295)
+        (else v)))
+
+(def (%dpb-penalized-score-milli base-w inflight pen-w)
+  (let* ((base (min (%dpb-clamp-u32 base-w) +dpb-max-milli-weight+))
+         (pen  (* (%dpb-clamp-u32 inflight)
+                  (min (%dpb-clamp-u32 pen-w) +dpb-max-milli-weight+))))
+    (if (>= pen base) 0 (- base pen))))
+
+(def (%dpb-eval-affinity-pure
+       node-ready draining ckpt-res same-fam xm-ok tenant-ok
+       inflight t-act t-max same-w spec-w pen-w)
+  (cond
+   ((or (= node-ready 0) (not (= draining 0)))
+    (values 200 'draining-unavailable 'route-other-draining 0 #f #t))
+   ((and (> t-max 0) (>= t-act t-max))
+    (values 200 'quota-saturated 'route-other-quota 0 #f #f))
+   ((or (= ckpt-res 0) (= tenant-ok 0))
+    (values 200 'cold-miss 'route-any 0 #f #f))
+   ((not (= same-fam 0))
+    (values 200 'hot-emmu-resident 'route-local
+            (%dpb-penalized-score-milli same-w inflight pen-w) #t #f))
+   ((not (= xm-ok 0))
+    (values 200 'cross-model-spectral-bridge 'route-local-spectral-bridge
+            (%dpb-penalized-score-milli spec-w inflight pen-w) #t #f))
+   (else
+    (values 200 'cold-miss 'route-any 0 #f #f))))
+
+(def (%dpb-op-allowed-during-drain? op)
+  (or (eq? op 'checkpoint-telemetry)
+      (eq? op 'drain-handoff)
+      (eq? op 'audit-verify)
+      (eq? op 'policy-telemetry)))
+
+(def (%dpb-op-requires-quota? op)
+  (or (eq? op 'quota-admit)
+      (eq? op 'session-register)))
+
+(def (%dpb-negotiate-pure
+       proto-found? node-ready draining quota-exc? req-caps node-caps op tenant-domain)
+  (let ((op-code (%op-sym->code op)))
+    (cond
+     ((<= tenant-domain 0)
+      (values 403 'rejected-tenant 0 0 #f))
+     ((not proto-found?)
+      (values 404 'rejected-protocol 0 0 #f))
+     ((or (< op-code 1) (> op-code 7))
+      (values 400 'rejected-operation 0 0 #f))
+     ((and (or (= node-ready 0) (not (= draining 0)))
+           (not (%dpb-op-allowed-during-drain? op)))
+      (values 503 'rejected-draining 0 0 #f))
+     ((and quota-exc? (%dpb-op-requires-quota? op))
+      (values 429 'rejected-quota 0 0 #f))
+     (else
+      (let* ((rc (bitwise-and (%dpb-clamp-u32 req-caps) #xffffffff))
+             (nc (bitwise-and (%dpb-clamp-u32 node-caps) #xffffffff))
+             (granted (bitwise-and rc nc))
+             (missing (bitwise-and rc (bitwise-not nc))))
+        (if (not (= missing 0))
+          (values 422 'rejected-caps granted missing #f)
+          (values 200 'admitted granted 0 #t)))))))
+
+(def (%dpb-validate-extension-pure
+       schema-valid? id-nonempty? parent-found? overwrite? cur-count max-p)
+  (cond
+   ((not schema-valid?)  (values 400 'rejected-schema #f))
+   ((not id-nonempty?)   (values 400 'rejected-id #f))
+   ((not parent-found?)  (values 400 'rejected-parent #f))
+   ((and (not overwrite?) (or (<= max-p 0) (>= cur-count max-p)))
+    (values 409 'rejected-capacity #f))
+   (else                 (values 200 'admitted #t))))
 
 (def (%locality-code->sym (c : :fixnum))
   (cond
@@ -189,22 +269,34 @@
         (set! (DistributedProtocolBridge-node-id br) nid))
       (DistributedProtocolBridge-node-id br))))
 
+(def (%dpb-put-be32! buf off v)
+  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
+  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
+
+(def (%dpb-put-be64! buf off v)
+  (%dpb-put-be32! buf off       (bitwise-and (arithmetic-shift v -32) #xffffffff))
+  (%dpb-put-be32! buf (+ off 4) (bitwise-and v #xffffffff)))
+
+(def +dpb-fp-domain-sep+
+  (u8vector 75 79 78 84 45 69 77 77 85 45 68 80 66 45 70 80 45 86 49 0))
+
 (def (distributed-protocol-bridge-compute-fingerprint
        (tenant-domain : :integer)
        (checkpoint-epoch : :integer)
        (policy-epoch : :integer)
        (session-id : :string))
   (let* ((sid-u8 (%utf8->ascii-u8vec session-id))
-         (out-u8 (make-u8vector 16 0))
-         (rc     (c-kont-dpb-cluster-fingerprint
-                   (if (> tenant-domain 0) tenant-domain 0)
-                   (if (>= checkpoint-epoch 0) checkpoint-epoch 0)
-                   (if (>= policy-epoch 0) policy-epoch 0)
-                   sid-u8
-                   out-u8)))
-    (if (= rc 0)
-      (%u8vec-ascii->string out-u8 16)
-      "")))
+         (sid-len (u8vector-length sid-u8)))
+    (if (or (<= tenant-domain 0) (> sid-len +dpb-max-session-id-len+))
+      ""
+      (let ((hdr (make-u8vector 24 0)))
+        (%dpb-put-be32! hdr 0  (%dpb-clamp-u32 tenant-domain))
+        (%dpb-put-be64! hdr 4  (if (>= checkpoint-epoch 0) checkpoint-epoch 0))
+        (%dpb-put-be64! hdr 12 (if (>= policy-epoch 0) policy-epoch 0))
+        (%dpb-put-be32! hdr 20 sid-len)
+        (substring (hex-encode (sha256 (u8vector-append +dpb-fp-domain-sep+ hdr sid-u8))) 0 16)))))
 
 (def (%tenant-cache-lookup-key (tenant-domain : :integer) (cache-key : :string))
   (string-append (number->string tenant-domain) "::" cache-key))
@@ -306,83 +398,67 @@
                  (same-fam    (if (and (= tenant-ok 1)
                                        (string=? (DistributedSessionAffinity-model-family rec) req-fam))
                                 1 0))
-                 (xm-ok       (if (and (= tenant-ok 1) (= same-fam 0) cross-model-enabled?) 1 0))
-                 (in12        (u64vector
-                                node-ready
-                                draining
-                                ckpt-res
-                                same-fam
-                                xm-ok
-                                tenant-ok
-                                global-inflight
-                                tenant-active
-                                tenant-max
-                                (DistributedProtocolBridge-same-model-weight-milli br)
-                                (DistributedProtocolBridge-spectral-bridge-weight-milli br)
-                                (DistributedProtocolBridge-inflight-penalty-milli br)))
-                 (out6        (make-u64vector 6 0))
-                 (rc          (c-kont-dpb-evaluate-affinity-probe in12 out6))
-                 (http-st     (if (= rc 0) (u64vector-ref out6 0) 500))
-                 (loc-code    (if (= rc 0) (u64vector-ref out6 1) 0))
-                 (act-code    (if (= rc 0) (u64vector-ref out6 2) 0))
-                 (score-milli (if (= rc 0) (u64vector-ref out6 3) 0))
-                 (res-out     (and (= rc 0) (= (u64vector-ref out6 4) 1)))
-                 (slp-out     (and (= rc 0) (= (u64vector-ref out6 5) 1)))
-                 (loc-sym     (%locality-code->sym loc-code))
-                 (act-sym     (%action-code->sym act-code))
-                 (ckpt-ep     (if (and res-out (DistributedSessionAffinity? rec))
-                                (DistributedSessionAffinity-checkpoint-epoch rec)
-                                fence-epoch))
-                 (eff-sid     (if (and res-out (DistributedSessionAffinity? rec))
-                                (DistributedSessionAffinity-session-id rec)
-                                session-id))
-                 (aff-key     (if res-out
-                                (string-append "t" (number->string tenant-domain) ":"
-                                               (if (> (string-length prompt-cache-key) 0)
-                                                 prompt-cache-key eff-sid))
-                                ""))
-                 (fp          (if (and res-out (> tenant-domain 0))
-                                (distributed-protocol-bridge-compute-fingerprint
-                                  tenant-domain ckpt-ep policy-epoch eff-sid)
-                                "")))
-            (set! (DistributedProtocolBridge-probes-total br)
-                  (+ (DistributedProtocolBridge-probes-total br) 1))
-            (cond
-             ((eq? loc-sym 'hot-emmu-resident)
-              (set! (DistributedProtocolBridge-hot-hits-total br)
-                    (+ (DistributedProtocolBridge-hot-hits-total br) 1)))
-             ((eq? loc-sym 'cross-model-spectral-bridge)
-              (set! (DistributedProtocolBridge-spectral-hits-total br)
-                    (+ (DistributedProtocolBridge-spectral-hits-total br) 1)))
-             ((eq? loc-sym 'draining-unavailable)
-              (set! (DistributedProtocolBridge-drain-failovers-total br)
-                    (+ (DistributedProtocolBridge-drain-failovers-total br) 1)))
-             ((eq? loc-sym 'quota-saturated)
-              (set! (DistributedProtocolBridge-quota-steers-total br)
-                    (+ (DistributedProtocolBridge-quota-steers-total br) 1)))
-             (else
-              (set! (DistributedProtocolBridge-cold-misses-total br)
-                    (+ (DistributedProtocolBridge-cold-misses-total br) 1))))
-            (when (and (= ckpt-res 1) (= tenant-ok 0))
-              (set! (DistributedProtocolBridge-cross-tenant-blocked-total br)
-                    (+ (DistributedProtocolBridge-cross-tenant-blocked-total br) 1)))
-            `((http-status . ,http-st)
-              (node-id . ,(DistributedProtocolBridge-node-id br))
-              (model-family . ,req-fam)
-              (resident? . ,res-out)
-              (is-sleeping? . ,slp-out)
-              (locality . ,loc-sym)
-              (locality-wire . ,(%locality-sym->wire loc-sym))
-              (action . ,act-sym)
-              (action-wire . ,(%action-sym->wire act-sym))
-              (score-milli . ,score-milli)
-              (affinity-score . ,(/ (exact->inexact score-milli) 1000.0))
-              (cache-affinity-key . ,aff-key)
-              (cluster-fingerprint . ,fp)
-              (active-inflight . ,global-inflight)
-              (checkpoint-epoch . ,ckpt-ep)
-              (policy-epoch . ,policy-epoch)
-              (audit-chain-seq . ,audit-seq))))))))
+                 (xm-ok       (if (and (= tenant-ok 1) (= same-fam 0) cross-model-enabled?) 1 0)))
+            (let-values (((http-st loc-sym act-sym score-milli res-out slp-out)
+                          (%dpb-eval-affinity-pure
+                            node-ready draining ckpt-res same-fam xm-ok tenant-ok
+                            global-inflight tenant-active tenant-max
+                            (DistributedProtocolBridge-same-model-weight-milli br)
+                            (DistributedProtocolBridge-spectral-bridge-weight-milli br)
+                            (DistributedProtocolBridge-inflight-penalty-milli br))))
+              (let* ((ckpt-ep     (if (and res-out (DistributedSessionAffinity? rec))
+                                    (DistributedSessionAffinity-checkpoint-epoch rec)
+                                    fence-epoch))
+                     (eff-sid     (if (and res-out (DistributedSessionAffinity? rec))
+                                    (DistributedSessionAffinity-session-id rec)
+                                    session-id))
+                     (aff-key     (if res-out
+                                    (string-append "t" (number->string tenant-domain) ":"
+                                                   (if (> (string-length prompt-cache-key) 0)
+                                                     prompt-cache-key eff-sid))
+                                    ""))
+                     (fp          (if (and res-out (> tenant-domain 0))
+                                    (distributed-protocol-bridge-compute-fingerprint
+                                      tenant-domain ckpt-ep policy-epoch eff-sid)
+                                    "")))
+                (set! (DistributedProtocolBridge-probes-total br)
+                      (+ (DistributedProtocolBridge-probes-total br) 1))
+                (cond
+                 ((eq? loc-sym 'hot-emmu-resident)
+                  (set! (DistributedProtocolBridge-hot-hits-total br)
+                        (+ (DistributedProtocolBridge-hot-hits-total br) 1)))
+                 ((eq? loc-sym 'cross-model-spectral-bridge)
+                  (set! (DistributedProtocolBridge-spectral-hits-total br)
+                        (+ (DistributedProtocolBridge-spectral-hits-total br) 1)))
+                 ((eq? loc-sym 'draining-unavailable)
+                  (set! (DistributedProtocolBridge-drain-failovers-total br)
+                        (+ (DistributedProtocolBridge-drain-failovers-total br) 1)))
+                 ((eq? loc-sym 'quota-saturated)
+                  (set! (DistributedProtocolBridge-quota-steers-total br)
+                        (+ (DistributedProtocolBridge-quota-steers-total br) 1)))
+                 (else
+                  (set! (DistributedProtocolBridge-cold-misses-total br)
+                        (+ (DistributedProtocolBridge-cold-misses-total br) 1))))
+                (when (and (= ckpt-res 1) (= tenant-ok 0))
+                  (set! (DistributedProtocolBridge-cross-tenant-blocked-total br)
+                        (+ (DistributedProtocolBridge-cross-tenant-blocked-total br) 1)))
+                `((http-status . ,http-st)
+                  (node-id . ,(DistributedProtocolBridge-node-id br))
+                  (model-family . ,req-fam)
+                  (resident? . ,res-out)
+                  (is-sleeping? . ,slp-out)
+                  (locality . ,loc-sym)
+                  (locality-wire . ,(%locality-sym->wire loc-sym))
+                  (action . ,act-sym)
+                  (action-wire . ,(%action-sym->wire act-sym))
+                  (score-milli . ,score-milli)
+                  (affinity-score . ,(/ (exact->inexact score-milli) 1000.0))
+                  (cache-affinity-key . ,aff-key)
+                  (cluster-fingerprint . ,fp)
+                  (active-inflight . ,global-inflight)
+                  (checkpoint-epoch . ,ckpt-ep)
+                  (policy-epoch . ,policy-epoch)
+                  (audit-chain-seq . ,audit-seq))))))))))
 
 ;; Plane-1 fail-closed capability negotiation & unified cloud operation envelope check.
 (def (distributed-protocol-bridge-negotiate!
@@ -396,60 +472,47 @@
        audit-ctrl: (audit-ctrl #f))
   (let-values (((node-ready draining _fence-ep) (%extract-drain-flags drain-coord))
                ((_g-act tenant-active tenant-max) (%extract-quota-metrics quota-ctrl tenant-domain)))
-    (let* ((op-code    (%op-sym->code operation))
-           (quota-exc  (if (and (> tenant-max 0) (>= tenant-active tenant-max)) 1 0))
+    (let* ((quota-exc? (and (> tenant-max 0) (>= tenant-active tenant-max)))
            (req-caps   (if (and (integer? required-caps) (>= required-caps 0)) required-caps 0))
            (node-caps  (distributed-protocol-bridge-caps))
-           (in8        (u64vector
-                         (if protocol-found? 1 0)
-                         node-ready
-                         draining
-                         quota-exc
-                         req-caps
-                         node-caps
-                         op-code
-                         (if (and (integer? tenant-domain) (> tenant-domain 0)) tenant-domain 0)))
-           (out5       (make-u64vector 5 0))
-           (rc         (c-kont-dpb-negotiate-protocol in8 out5))
-           (http-st    (if (= rc 0) (u64vector-ref out5 0) 500))
-           (verdict    (%verdict-code->sym (if (= rc 0) (u64vector-ref out5 1) 3)))
-           (granted    (if (= rc 0) (u64vector-ref out5 2) 0))
-           (missing    (if (= rc 0) (u64vector-ref out5 3) req-caps))
-           (admitted?  (and (= rc 0) (= (u64vector-ref out5 4) 1))))
-      (%with-bridge-lock br
-        (lambda ()
-          (set! (DistributedProtocolBridge-negotiations-total br)
-                (+ (DistributedProtocolBridge-negotiations-total br) 1))
-          (if admitted?
-            (set! (DistributedProtocolBridge-negotiations-admitted br)
-                  (+ (DistributedProtocolBridge-negotiations-admitted br) 1))
-            (set! (DistributedProtocolBridge-negotiations-rejected br)
-                  (+ (DistributedProtocolBridge-negotiations-rejected br) 1)))))
-      (let ((audit-res
-             (if (and (AuditChainPolicyController? audit-ctrl)
-                      (integer? tenant-domain)
-                      (> tenant-domain 0))
-               (append-emmu-audit-entry!
-                 audit-ctrl
-                 tenant-domain
-                 (if admitted? 'operator-note 'quota-reject)
-                 http-st
-                 (string-append "dpb-negotiate:"
-                                (if (symbol? operation) (symbol->string operation) "unknown")
-                                ":" (symbol->string verdict)))
-               #f)))
-        `((admitted? . ,admitted?)
-          (http-status . ,http-st)
-          (verdict . ,verdict)
-          (operation . ,operation)
-          (granted-caps . ,granted)
-          (missing-caps . ,missing)
-          (node-caps . ,node-caps)
-          (node-id . ,(DistributedProtocolBridge-node-id br))
-          (audit-seq . ,(if audit-res (cdr (assq 'seq audit-res)) 0))
-          (audit-hash . ,(if audit-res (cdr (assq 'entry-hash audit-res)) "")))))))
+           (td         (if (and (integer? tenant-domain) (> tenant-domain 0)) tenant-domain 0)))
+      (let-values (((http-st verdict granted missing admitted?)
+                    (%dpb-negotiate-pure
+                      protocol-found? node-ready draining quota-exc? req-caps node-caps operation td)))
+        (%with-bridge-lock br
+          (lambda ()
+            (set! (DistributedProtocolBridge-negotiations-total br)
+                  (+ (DistributedProtocolBridge-negotiations-total br) 1))
+            (if admitted?
+              (set! (DistributedProtocolBridge-negotiations-admitted br)
+                    (+ (DistributedProtocolBridge-negotiations-admitted br) 1))
+              (set! (DistributedProtocolBridge-negotiations-rejected br)
+                    (+ (DistributedProtocolBridge-negotiations-rejected br) 1)))))
+        (let ((audit-res
+               (if (and (AuditChainPolicyController? audit-ctrl)
+                        (integer? tenant-domain)
+                        (> tenant-domain 0))
+                 (append-emmu-audit-entry!
+                   audit-ctrl
+                   tenant-domain
+                   (if admitted? 'operator-note 'quota-reject)
+                   http-st
+                   (string-append "dpb-negotiate:"
+                                  (if (symbol? operation) (symbol->string operation) "unknown")
+                                  ":" (symbol->string verdict)))
+                 #f)))
+          `((admitted? . ,admitted?)
+            (http-status . ,http-st)
+            (verdict . ,verdict)
+            (operation . ,operation)
+            (granted-caps . ,granted)
+            (missing-caps . ,missing)
+            (node-caps . ,node-caps)
+            (node-id . ,(DistributedProtocolBridge-node-id br))
+            (audit-seq . ,(if audit-res (cdr (assq 'seq audit-res)) 0))
+            (audit-hash . ,(if audit-res (cdr (assq 'entry-hash audit-res)) ""))))))))
 
-;; Plane-1 bounded declarative json-proto extension load gate + audit entry.
+;; Pure Gerbil-Scheme bounded declarative json-proto extension load gate + audit entry.
 (def (distributed-protocol-bridge-validate-extension!
        (br : DistributedProtocolBridge)
        (tenant-domain : :integer)
@@ -460,45 +523,37 @@
        (current-count : :integer)
        protocol-id: (protocol-id "")
        audit-ctrl: (audit-ctrl #f))
-  (let* ((max-p     (DistributedProtocolBridge-max-protocols br))
-         (in6       (u64vector
-                      (if schema-valid? 1 0)
-                      (if protocol-id-nonempty? 1 0)
-                      (if parent-found? 1 0)
-                      (if is-overwrite? 1 0)
-                      (if (>= current-count 0) current-count 0)
-                      max-p))
-         (out3      (make-u64vector 3 0))
-         (rc        (c-kont-dpb-validate-extension-load in6 out3))
-         (http-st   (if (= rc 0) (u64vector-ref out3 0) 400))
-         (verdict   (%ext-verdict-code->sym (if (= rc 0) (u64vector-ref out3 1) 1)))
-         (admitted? (and (= rc 0) (= (u64vector-ref out3 2) 1))))
-    (%with-bridge-lock br
-      (lambda ()
-        (if admitted?
-          (set! (DistributedProtocolBridge-extensions-admitted br)
-                (+ (DistributedProtocolBridge-extensions-admitted br) 1))
-          (set! (DistributedProtocolBridge-extensions-rejected br)
-                (+ (DistributedProtocolBridge-extensions-rejected br) 1)))))
-    (let ((audit-res
-           (if (and (AuditChainPolicyController? audit-ctrl)
-                    (integer? tenant-domain)
-                    (> tenant-domain 0))
-             (append-emmu-audit-entry!
-               audit-ctrl
-               tenant-domain
-               (if admitted? 'policy-reload 'operator-note)
-               http-st
-               (string-append "dpb-protocol-load:"
-                              (if (string? protocol-id) protocol-id "")
-                              ":" (symbol->string verdict)))
-             #f)))
-      `((admitted? . ,admitted?)
-        (http-status . ,http-st)
-        (verdict . ,verdict)
-        (max-protocols . ,max-p)
-        (audit-seq . ,(if audit-res (cdr (assq 'seq audit-res)) 0))
-        (audit-hash . ,(if audit-res (cdr (assq 'entry-hash audit-res)) ""))))))
+  (let ((max-p (DistributedProtocolBridge-max-protocols br)))
+    (let-values (((http-st verdict admitted?)
+                  (%dpb-validate-extension-pure
+                    schema-valid? protocol-id-nonempty? parent-found? is-overwrite?
+                    (if (>= current-count 0) current-count 0) max-p)))
+      (%with-bridge-lock br
+        (lambda ()
+          (if admitted?
+            (set! (DistributedProtocolBridge-extensions-admitted br)
+                  (+ (DistributedProtocolBridge-extensions-admitted br) 1))
+            (set! (DistributedProtocolBridge-extensions-rejected br)
+                  (+ (DistributedProtocolBridge-extensions-rejected br) 1)))))
+      (let ((audit-res
+             (if (and (AuditChainPolicyController? audit-ctrl)
+                      (integer? tenant-domain)
+                      (> tenant-domain 0))
+               (append-emmu-audit-entry!
+                 audit-ctrl
+                 tenant-domain
+                 (if admitted? 'policy-reload 'operator-note)
+                 http-st
+                 (string-append "dpb-protocol-load:"
+                                (if (string? protocol-id) protocol-id "")
+                                ":" (symbol->string verdict)))
+               #f)))
+        `((admitted? . ,admitted?)
+          (http-status . ,http-st)
+          (verdict . ,verdict)
+          (max-protocols . ,max-p)
+          (audit-seq . ,(if audit-res (cdr (assq 'seq audit-res)) 0))
+          (audit-hash . ,(if audit-res (cdr (assq 'entry-hash audit-res)) "")))))))
 
 (def (distributed-protocol-bridge-telemetry (br : DistributedProtocolBridge))
   (%with-bridge-lock br

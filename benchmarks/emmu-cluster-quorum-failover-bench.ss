@@ -7,8 +7,7 @@
 ;;;   Per-Node Circuit Breaker, Idempotent Two-Phase Handoff & Automatic
 ;;;   3-Node Loopback TCP Failover Orchestration.
 
-(import :tao3k/kontinuum/csrc/ffi-cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
+(import :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -61,28 +60,21 @@
                (/ (round (* 100.0 (/ dt-us iters))) 100.0)
                " us/pair (verified=" verified ", caps=" (cluster-quorum-failover-caps) ")"))
 
-  ;; [1] Plane-1 C11 Quorum Lease + Circuit Breaker + 2PC Packed FSM (2000x)
+  ;; [1] Pure Scheme Quorum Lease + Circuit Breaker + 2PC FSM (2000x)
   (let* ((iters 2000)
          (t0 (%now-us))
          (admitted
           (let lp ((i 0) (ok 0))
             (if (= i iters)
               ok
-              (let* ((q (c-kont-cqf-quorum-lease-packed 42 3 2 0 0 i (+ i 1) 999 1000 15000))
-                     (c (c-kont-cqf-circuit-breaker-packed 0 0 2 0 5000 1000 0 0))
-                     (p (c-kont-cqf-tx-phase-packed 42 0 1 1 1 11 22 11 22 1 1))
-                     (m (c-kont-cqf-tx-phase-packed 42 1 2 1 1 11 22 11 22 1 1))
-                     (r (c-kont-cqf-tx-phase-packed 42 2 2 1 1 11 22 11 22 1 1)))
-                (lp (+ i 1)
-                    (if (and (= (bitwise-and q 1) 1)
-                             (= (bitwise-and c 1) 1)
-                             (= (bitwise-and p 1) 1)
-                             (= (bitwise-and m 1) 1)
-                             (= (bitwise-and r 1) 1))
-                      (+ ok 1)
-                      ok))))))
+              (let-values (((q _qs _ql _qr _qn) (cluster-quorum-evaluate-lease-pure 42 3 2 0 #f i (+ i 1) 999 15000))
+                           ((c _cs _cn _cr _cf _cp) (cluster-quorum-step-circuit-pure 'closed 0 2 0 5000 1000 #f 'success))
+                           ((p _ps _pn _pi _pr) (cluster-quorum-step-tx-phase-pure 42 'idle 'prepare #t #t 11 22 11 22 1 1))
+                           ((m _ms _mn _mi _mr) (cluster-quorum-step-tx-phase-pure 42 'prepared 'commit #t #t 11 22 11 22 1 1))
+                           ((r _rs _rn _ri _rr) (cluster-quorum-step-tx-phase-pure 42 'committed 'commit #t #t 11 22 11 22 1 1)))
+                (lp (+ i 1) (if (and q c p m r) (+ ok 1) ok))))))
          (dt-us (max 1 (- (%now-us) t0))))
-    (displayln "[1] Plane-1 C11 Quorum+Circuit+2PC+Replay Packed (" iters "x): "
+    (displayln "[1] Pure Scheme Quorum+Circuit+2PC+Replay (" iters "x): "
                (/ (round (* 100.0 (/ dt-us iters))) 100.0)
                " us/cycle (admitted=" admitted ")"))
 

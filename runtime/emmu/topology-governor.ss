@@ -2,15 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0148:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0148 (purified in ADR-0153):
 ;;;   Table-Driven Distributed EMMU Control-Plane Route Manifest Convergence,
 ;;;   Merkle Prefix-Affinity Topology Rebalance & SLA-Prioritized Multi-Tenant
 ;;;   Evacuation (`Runtime.emmu +manifest-converged-topology`).
 ;;;
-;;; Pure hexagonal runtime core: zero external standard-library or sibling static imports,
-;;; ZERO hardcoded model names, ZERO hidden env-var policy.
+;;; 100% Pure Gerbil-Scheme runtime core (ADR-0153): ZERO `csrc/ffi-*` imports,
+;;; ZERO hand-written C, ZERO bit-packed `uint64_t` shims, `:std/crypto/digest`
+;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
-(import :tao3k/kontinuum/csrc/ffi-topology-governor
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-routes-for-buckets
@@ -66,9 +68,18 @@
   topology-governor-plan-sla-evacuation!
   topology-governor-evaluate-rebalance!
   topology-governor-last-epoch
-  topology-governor-telemetry)
+  topology-governor-telemetry
+  topology-governor-score-affinity-pure
+  topology-governor-admit-sla-evac-pure
+  topology-governor-eval-rebalance-pure)
 
 (def +etg-caps-all+ 31)
+(def +etg-max-score-bps+ 10000)
+(def +etg-max-peers+ 16)
+(def +etg-max-batch+ 64)
+(def +etg-max-cap-per-peer+ 16)
+(def +etg-max-migrations+ 32)
+(def +etg-seal-domain+ (string->utf8 "KONT-ETG-TOPOLOGY-SEAL-V1"))
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Single-Source L1 `json-proto` EMMU Distributed Control-Plane Routes
@@ -127,35 +138,85 @@
   (and (emmu-distributed-control-route-lookup method path) #t))
 
 ;;; -------------------------------------------------------------------------
-;;; 2. Capabilities & Packed Decoding Helpers
+;;; 2. Capabilities & Pure Gerbil-Scheme Deterministic Contracts (ADR-0153)
 ;;; -------------------------------------------------------------------------
 (def (topology-governor-caps)
-  (c-kont-etg-capabilities-mask))
+  +etg-caps-all+)
 
 (def (emmu-has-topology-governor?)
   (= (topology-governor-caps) +etg-caps-all+))
 
-(def (%decode-decision code)
+(def (topology-governor-score-affinity-pure
+       td shared-pfx total-pfx free-kv min-kv active-s max-s
+       healthy? draining? circuit-open? aff-w head-w)
   (cond
-   ((= code 0) 'eligible)
-   ((= code 1) 'unavailable)
-   (else 'rejected)))
+   ((= td 0)
+    (values #f 403 'rejected 0 0 1))
+   ((or (= total-pfx 0) (> shared-pfx total-pfx)
+        (= max-s 0) (> active-s max-s) (= min-kv 0)
+        (> aff-w +etg-max-score-bps+) (> head-w +etg-max-score-bps+)
+        (not (= (+ aff-w head-w) +etg-max-score-bps+)))
+    (values #f 400 'rejected 0 0 2))
+   ((or (not healthy?) draining? circuit-open?
+        (< free-kv min-kv) (>= active-s max-s))
+    (values #f 503 'unavailable 0 0 3))
+   (else
+    (let* ((p-bps (quotient (* shared-pfx +etg-max-score-bps+) total-pfx))
+           (free-slots (- max-s active-s))
+           (h-bps (quotient (* free-slots +etg-max-score-bps+) max-s))
+           (score (quotient (+ (* p-bps aff-w) (* h-bps head-w)) +etg-max-score-bps+)))
+      (values #t 200 'eligible score p-bps 0)))))
 
-(def (%decode-rebalance-action code)
+(def (topology-governor-admit-sla-evac-pure
+       td crit-req inter-req batch-req healthy-peers total-peers cap-per-peer reserved-crit)
+  (let ((total-req (+ crit-req inter-req batch-req)))
+    (cond
+     ((= td 0)
+      (values #f 403 0 0 0 0 1))
+     ((or (= total-req 0) (> total-req +etg-max-batch+)
+          (= total-peers 0) (> total-peers +etg-max-peers+)
+          (> healthy-peers total-peers)
+          (= cap-per-peer 0) (> cap-per-peer +etg-max-cap-per-peer+))
+      (values #f 400 0 0 0 0 2))
+     ((= healthy-peers 0)
+      (values #f 503 0 0 0 total-req 4))
+     (else
+      (let* ((total-cap (* healthy-peers cap-per-peer))
+             (eff-res   (min reserved-crit total-cap))
+             (crit-adm  (min crit-req total-cap))
+             (crit-flr  (max crit-adm eff-res))
+             (non-crit  (if (> total-cap crit-flr) (- total-cap crit-flr) 0))
+             (inter-adm (min inter-req non-crit))
+             (batch-adm (min batch-req (- non-crit inter-adm)))
+             (deferred  (- total-req (+ crit-adm inter-adm batch-adm))))
+        (values #t 200 crit-adm inter-adm batch-adm deferred 0))))))
+
+(def (topology-governor-eval-rebalance-pure
+       td topo-ep last-ep max-l min-l skew-thresh
+       now-ms last-ms cooldown-ms max-mig elig seal-ok?)
   (cond
-   ((= code 0) 'noop)
-   ((= code 1) 'rebalance)
-   ((= code 2) 'cooldown)
-   (else 'reject)))
-
-(def (%u8->ascii-hex u8 len)
-  (let ((s (make-string len)))
-    (let lp ((i 0))
-      (if (< i len)
-        (begin
-          (string-set! s i (integer->char (u8vector-ref u8 i)))
-          (lp (+ i 1)))
-        s))))
+   ((= td 0)
+    (values #f 403 'reject 0 0 1))
+   ((not seal-ok?)
+    (values #f 422 'reject 0 0 5))
+   ((<= topo-ep last-ep)
+    (values #f 409 'reject 0 0 6))
+   ((or (> max-l +etg-max-score-bps+) (> min-l +etg-max-score-bps+)
+        (> min-l max-l)
+        (= skew-thresh 0) (> skew-thresh +etg-max-score-bps+)
+        (= max-mig 0) (> max-mig +etg-max-migrations+)
+        (< now-ms last-ms))
+    (values #f 400 'reject 0 0 2))
+   (else
+    (let ((skew (- max-l min-l))
+          (elapsed (- now-ms last-ms)))
+      (cond
+       ((< skew skew-thresh)
+        (values #t 200 'noop skew 0 7))
+       ((< elapsed cooldown-ms)
+        (values #t 200 'cooldown skew 0 8))
+       (else
+        (values #t 200 'rebalance skew (min elig max-mig) 0)))))))
 
 (def (%clamp-u32 v)
   (if (and (exact-integer? v) (>= v 0) (<= v 4294967295)) v 0))
@@ -229,47 +290,51 @@
     (lambda () (unbox (TopologyGovernorCoordinator-last-applied-epoch-box coord)))))
 
 ;;; -------------------------------------------------------------------------
-;;; 4. FIPS 180-4 SHA-256 Topology Seal
+;;; 4. FIPS 180-4 SHA-256 Topology Seal (Pure Scheme `:std/crypto/digest`)
 ;;; -------------------------------------------------------------------------
+(def (%etg-put-be32! buf off v)
+  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
+  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
+
+(def (%etg-lower-byte b)
+  (if (and (fx>= b 65) (fx<= b 70)) (fx+ b 32) b))
+
+(def (%etg-ct-hex64-ci=? a b)
+  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
+       (let lp ((i 0) (diff 0))
+         (if (fx>= i 64)
+           (fx= diff 0)
+           (lp (fx+ i 1)
+               (fxior diff (fxxor (%etg-lower-byte (char->integer (string-ref a i)))
+                                  (%etg-lower-byte (char->integer (string-ref b i))))))))))
+
 (def (topology-governor-compute-seal tenant-domain topology-epoch max-load-bps
                                      min-load-bps eligible-sessions cluster-id)
-  (let* ((buf (make-u8vector 65 0))
-         (rc  (c-kont-etg-compute-topology-seal
-                (%clamp-u32 tenant-domain)
-                (%clamp-u32 topology-epoch)
-                (%clamp-u32 max-load-bps)
-                (%clamp-u32 min-load-bps)
-                (%clamp-u32 eligible-sessions)
-                (if (string? cluster-id) cluster-id "")
-                buf)))
-    (if (= rc 0) (%u8->ascii-hex buf 64) "")))
+  (let* ((cid-u8 (string->utf8 (if (string? cluster-id) cluster-id "")))
+         (hdr (make-u8vector 24 0)))
+    (%etg-put-be32! hdr 0  (%clamp-u32 tenant-domain))
+    (%etg-put-be32! hdr 4  (%clamp-u32 topology-epoch))
+    (%etg-put-be32! hdr 8  (%clamp-u32 max-load-bps))
+    (%etg-put-be32! hdr 12 (%clamp-u32 min-load-bps))
+    (%etg-put-be32! hdr 16 (%clamp-u32 eligible-sessions))
+    (%etg-put-be32! hdr 20 (u8vector-length cid-u8))
+    (hex-encode (sha256 (u8vector-append +etg-seal-domain+ hdr cid-u8)))))
 
 (def (topology-governor-verify-seal tenant-domain topology-epoch max-load-bps
                                     min-load-bps eligible-sessions cluster-id claimed-hex)
   (and (string? claimed-hex)
-       (= (c-kont-etg-verify-topology-seal
-            (%clamp-u32 tenant-domain)
-            (%clamp-u32 topology-epoch)
-            (%clamp-u32 max-load-bps)
-            (%clamp-u32 min-load-bps)
-            (%clamp-u32 eligible-sessions)
-            (if (string? cluster-id) cluster-id "")
-            claimed-hex)
-          1)))
+       (= (string-length claimed-hex) 64)
+       (%etg-ct-hex64-ci=?
+         (topology-governor-compute-seal
+           tenant-domain topology-epoch max-load-bps min-load-bps
+           eligible-sessions cluster-id)
+         claimed-hex)))
 
 ;;; -------------------------------------------------------------------------
 ;;; 5. Op 1: Merkle Prefix-Affinity Peer Scoring & Ranking
 ;;; -------------------------------------------------------------------------
-(def (%unpack-affinity packed peer-id)
-  (let* ((admitted?   (= (bitwise-and packed 1) 1))
-         (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-         (decision    (%decode-decision (bitwise-and (arithmetic-shift packed -11) #x3)))
-         (score-bps   (bitwise-and (arithmetic-shift packed -13) #x3FFF))
-         (prefix-bps  (bitwise-and (arithmetic-shift packed -27) #x3FFF))
-         (reason-code (bitwise-and (arithmetic-shift packed -41) #xF)))
-    (make-AffinityScoreRecord
-      peer-id admitted? http-status decision score-bps prefix-bps reason-code)))
-
 (def (topology-governor-score-peer! coord peer-id tenant-domain
                                     shared-prefix-blocks total-prefix-blocks
                                     free-kv-blocks min-required-kv-blocks
@@ -277,25 +342,25 @@
                                     peer-healthy? peer-draining? circuit-open?
                                     affinity-weight-bps: (affinity-weight-bps 6000)
                                     headroom-weight-bps: (headroom-weight-bps 4000))
-  (let* ((packed (c-kont-etg-score-prefix-affinity-packed
-                   (%clamp-u32 tenant-domain)
-                   (%clamp-u32 shared-prefix-blocks)
-                   (%clamp-u32 total-prefix-blocks)
-                   (%clamp-u32 free-kv-blocks)
-                   (%clamp-u32 min-required-kv-blocks)
-                   (%clamp-u32 active-sessions)
-                   (%clamp-u32 max-sessions)
-                   (if peer-healthy? 1 0)
-                   (if peer-draining? 1 0)
-                   (if circuit-open? 1 0)
-                   (%clamp-u32 affinity-weight-bps)
-                   (%clamp-u32 headroom-weight-bps)))
-         (rec (%unpack-affinity packed peer-id)))
-    (%with-mtx (TopologyGovernorCoordinator-mtx coord)
-      (lambda ()
-        (set-box! (TopologyGovernorCoordinator-affinity-scores-box coord)
-                  (+ (unbox (TopologyGovernorCoordinator-affinity-scores-box coord)) 1))))
-    rec))
+  (let-values (((admitted? http-status decision score-bps prefix-bps reason-code)
+                (topology-governor-score-affinity-pure
+                  (%clamp-u32 tenant-domain)
+                  (%clamp-u32 shared-prefix-blocks)
+                  (%clamp-u32 total-prefix-blocks)
+                  (%clamp-u32 free-kv-blocks)
+                  (%clamp-u32 min-required-kv-blocks)
+                  (%clamp-u32 active-sessions)
+                  (%clamp-u32 max-sessions)
+                  peer-healthy? peer-draining? circuit-open?
+                  (%clamp-u32 affinity-weight-bps)
+                  (%clamp-u32 headroom-weight-bps))))
+    (let ((rec (make-AffinityScoreRecord
+                 peer-id admitted? http-status decision score-bps prefix-bps reason-code)))
+      (%with-mtx (TopologyGovernorCoordinator-mtx coord)
+        (lambda ()
+          (set-box! (TopologyGovernorCoordinator-affinity-scores-box coord)
+                    (+ (unbox (TopologyGovernorCoordinator-affinity-scores-box coord)) 1))))
+      rec)))
 
 (def (%insert-ranked rec sorted)
   (cond
@@ -435,22 +500,16 @@
     (set! crit-ss (reverse crit-ss))
     (set! inter-ss (reverse inter-ss))
     (set! batch-ss (reverse batch-ss))
-    (let* ((packed (c-kont-etg-admit-sla-evac-packed
-                     (%clamp-u32 tenant-domain)
-                     (length crit-ss)
-                     (length inter-ss)
-                     (length batch-ss)
-                     healthy-peers
-                     total-peers
-                     (%clamp-u32 capacity-per-peer)
-                     (%clamp-u32 reserved-critical-slots)))
-           (admitted?   (= (bitwise-and packed 1) 1))
-           (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-           (crit-adm    (bitwise-and (arithmetic-shift packed -11) #x7F))
-           (inter-adm   (bitwise-and (arithmetic-shift packed -18) #x7F))
-           (batch-adm   (bitwise-and (arithmetic-shift packed -25) #x7F))
-           (deferred-n  (bitwise-and (arithmetic-shift packed -32) #x7F))
-           (reason-code (bitwise-and (arithmetic-shift packed -39) #xF)))
+    (let-values (((admitted? http-status crit-adm inter-adm batch-adm deferred-n reason-code)
+                  (topology-governor-admit-sla-evac-pure
+                    (%clamp-u32 tenant-domain)
+                    (length crit-ss)
+                    (length inter-ss)
+                    (length batch-ss)
+                    healthy-peers
+                    total-peers
+                    (%clamp-u32 capacity-per-peer)
+                    (%clamp-u32 reserved-critical-slots))))
       (if (not admitted?)
         (let ((def-ids (map (lambda (s) (%alist-ref s 'session-id "")) session-alists)))
           (%with-mtx (TopologyGovernorCoordinator-mtx coord)
@@ -506,45 +565,40 @@
     (%with-mtx (TopologyGovernorCoordinator-mtx coord)
       (lambda ()
         (let* ((last-epoch (unbox (TopologyGovernorCoordinator-last-applied-epoch-box coord)))
-               (last-ms    (unbox (TopologyGovernorCoordinator-last-rebalance-ms-box coord)))
-               (packed     (c-kont-etg-eval-rebalance-packed
-                             (%clamp-u32 tenant-domain)
-                             (%clamp-u32 topology-epoch)
-                             (%clamp-u32 last-epoch)
-                             (%clamp-u32 max-peer-load-bps)
-                             (%clamp-u32 min-peer-load-bps)
-                             (%clamp-u32 skew-threshold-bps)
-                             (%clamp-u64 now-ms)
-                             (%clamp-u64 last-ms)
-                             (%clamp-u64 cooldown-ms)
-                             (%clamp-u32 max-migrations-per-wave)
-                             (%clamp-u32 eligible-sessions)
-                             (if seal-ok? 1 0)))
-               (admitted?   (= (bitwise-and packed 1) 1))
-               (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-               (action      (%decode-rebalance-action (bitwise-and (arithmetic-shift packed -11) #x3)))
-               (skew-bps    (bitwise-and (arithmetic-shift packed -13) #x3FFF))
-               (planned     (bitwise-and (arithmetic-shift packed -27) #x3F))
-               (reason-code (bitwise-and (arithmetic-shift packed -33) #xF))
-               (rec (make-TopologyRebalanceRecord
-                      topology-epoch action http-status skew-bps planned reason-code)))
-          (set-box! (TopologyGovernorCoordinator-rebalance-evals-box coord)
-                    (+ (unbox (TopologyGovernorCoordinator-rebalance-evals-box coord)) 1))
-          (if admitted?
-            (begin
-              (set-box! (TopologyGovernorCoordinator-last-applied-epoch-box coord)
-                        (%clamp-u32 topology-epoch))
-              (when (eq? action 'rebalance)
-                (set-box! (TopologyGovernorCoordinator-last-rebalance-ms-box coord)
-                          (%clamp-u64 now-ms))
-                (set-box! (TopologyGovernorCoordinator-rebalance-triggers-box coord)
-                          (+ (unbox (TopologyGovernorCoordinator-rebalance-triggers-box coord)) 1))))
-            (set-box! (TopologyGovernorCoordinator-rebalance-rejects-box coord)
-                      (+ (unbox (TopologyGovernorCoordinator-rebalance-rejects-box coord)) 1)))
-          (when admitted?
-            (%maybe-audit! coord (%clamp-u32 tenant-domain) 'operator-note
-                           http-status (string-append "etg-topology-rebalance:" (symbol->string action))))
-          (values admitted? http-status rec))))))
+               (last-ms    (unbox (TopologyGovernorCoordinator-last-rebalance-ms-box coord))))
+          (let-values (((admitted? http-status action skew-bps planned reason-code)
+                        (topology-governor-eval-rebalance-pure
+                          (%clamp-u32 tenant-domain)
+                          (%clamp-u32 topology-epoch)
+                          (%clamp-u32 last-epoch)
+                          (%clamp-u32 max-peer-load-bps)
+                          (%clamp-u32 min-peer-load-bps)
+                          (%clamp-u32 skew-threshold-bps)
+                          (%clamp-u64 now-ms)
+                          (%clamp-u64 last-ms)
+                          (%clamp-u64 cooldown-ms)
+                          (%clamp-u32 max-migrations-per-wave)
+                          (%clamp-u32 eligible-sessions)
+                          seal-ok?)))
+            (let ((rec (make-TopologyRebalanceRecord
+                         topology-epoch action http-status skew-bps planned reason-code)))
+              (set-box! (TopologyGovernorCoordinator-rebalance-evals-box coord)
+                        (+ (unbox (TopologyGovernorCoordinator-rebalance-evals-box coord)) 1))
+              (if admitted?
+                (begin
+                  (set-box! (TopologyGovernorCoordinator-last-applied-epoch-box coord)
+                            (%clamp-u32 topology-epoch))
+                  (when (eq? action 'rebalance)
+                    (set-box! (TopologyGovernorCoordinator-last-rebalance-ms-box coord)
+                              (%clamp-u64 now-ms))
+                    (set-box! (TopologyGovernorCoordinator-rebalance-triggers-box coord)
+                              (+ (unbox (TopologyGovernorCoordinator-rebalance-triggers-box coord)) 1))))
+                (set-box! (TopologyGovernorCoordinator-rebalance-rejects-box coord)
+                          (+ (unbox (TopologyGovernorCoordinator-rebalance-rejects-box coord)) 1)))
+              (when admitted?
+                (%maybe-audit! coord (%clamp-u32 tenant-domain) 'operator-note
+                               http-status (string-append "etg-topology-rebalance:" (symbol->string action))))
+              (values admitted? http-status rec))))))))
 
 ;;; -------------------------------------------------------------------------
 ;;; 8. Telemetry

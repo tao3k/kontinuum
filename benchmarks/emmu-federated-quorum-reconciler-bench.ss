@@ -7,8 +7,7 @@
 ;;;   Post-Partition Split-Brain Reconciliation & Live SSE Stream Transparent Re-Attach
 ;;;   (`Runtime.emmu +federated-quorum-reconciler`).
 
-(import :tao3k/kontinuum/csrc/ffi-federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
+(import :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
@@ -76,23 +75,18 @@
       (displayln "[0] Plane-1 C11 FIPS 180-4 SHA-256 Re-Attach Seal+Verify (" n-iters "x): "
                  (%fmt2 (/ (* 1.0 dt-us) n-iters)) " us/pair (verified=" verified ", caps=" caps ")"))
 
-    ;; [1] Plane-1 C11 Batch-Evac + Split-Brain + Stream-Reattach Packed Cycle
+    ;; [1] Pure Scheme Batch-Evac + Split-Brain + Stream-Reattach Cycle
     (let* ((t0 (%now-us))
            (admitted
             (let lp ((i 0) (acc 0))
               (if (= i n-iters)
                 acc
-                (let* ((p1 (c-kont-fqr-plan-batch-evac-packed 4096 12 4 2 1 1 8 1))
-                       (p2 (c-kont-fqr-reconcile-split-brain-packed 4096 5 2 2 3 9 2 0))
-                       (p3 (c-kont-fqr-validate-stream-reattach-packed 4096 4096 1 0 5 5 2 2 2 0 7)))
-                  (lp (+ i 1)
-                      (if (and (= (bitwise-and p1 1) 1)
-                               (= (bitwise-and p2 1) 1)
-                               (= (bitwise-and p3 1) 1))
-                        (+ acc 1)
-                        acc))))))
+                (let-values (((p1 _s1 _e1 _a1 _d1 _c1) (federated-reconciler-plan-batch-evac-pure 4096 12 4 2 1 1 8))
+                             ((p2 _s2 _o2 _q2 _t2 _ep2) (federated-reconciler-reconcile-split-brain-pure 4096 5 2 2 3 9 2 #f))
+                             ((p3 _s3 _r3 _n3 _rc3) (federated-reconciler-validate-stream-reattach-pure 4096 4096 #t #f 5 5 2 2 2 0 7)))
+                  (lp (+ i 1) (if (and p1 p2 p3) (+ acc 1) acc))))))
            (dt-us (max 1 (- (%now-us) t0))))
-      (displayln "[1] Plane-1 C11 BatchEvac+SplitBrain+Reattach Packed (" n-iters "x): "
+      (displayln "[1] Pure Scheme BatchEvac+SplitBrain+Reattach (" n-iters "x): "
                  (%fmt2 (/ (* 1.0 dt-us) n-iters)) " us/cycle (admitted=" admitted ")"))
 
     ;; [2] Live 3-Node Isolated Loopback TCP Batch Evacuation + Split-Brain + Live SSE Re-Attach

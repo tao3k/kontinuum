@@ -2,18 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0145:
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0145 (purified in ADR-0153):
 ;;;   EMMU Distributed json-proto Multi-Session Batch Quorum Evacuation,
 ;;;   Post-Partition Split-Brain Reconciliation & Live SSE Stream Transparent Re-Attach
 ;;;   (Runtime.emmu +federated-quorum-reconciler).
 ;;;
-;;; Architectural Guarantees:
-;;;   - Zero :std/* imports, zero sibling imports outside runtime/emmu/* and csrc/*
-;;;   - Delegates all deterministic planning, reconciliation, sequence fencing &
-;;;     FIPS 180-4 SHA-256 re-attach sealing to Plane-1 pure C11 via Lever-E FFI
+;;; Architectural Guarantees (ADR-0153 Pure Scheme Boundary):
+;;;   - 100% Pure Gerbil-Scheme: ZERO `csrc/ffi-*` imports, ZERO hand-written C,
+;;;     ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256 sealing
 ;;;   - Thread-safe mutex-protected state for Gambit-SMP multi-core serving
 
-(import :tao3k/kontinuum/csrc/ffi-federated-quorum-reconciler
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
 
 (export
@@ -65,13 +65,105 @@
   federated-reconciler-compute-reattach-seal
   federated-reconciler-verify-reattach-seal
   federated-reconciler-validate-stream-reattach!
-  federated-reconciler-telemetry)
+  federated-reconciler-telemetry
+  federated-reconciler-plan-batch-evac-pure
+  federated-reconciler-reconcile-split-brain-pure
+  federated-reconciler-validate-stream-reattach-pure)
+
+(def +fqr-caps-all+ 31)
+(def +fqr-max-batch-sessions+ 64)
+(def +fqr-max-peers+ 16)
+(def +fqr-max-per-peer+ 64)
+(def +fqr-max-chunk-seq+ #x3fffffff)
+(def +fqr-reattach-domain+ (string->utf8 "KONTINUUM:FQR:REATTACH:V1:"))
 
 (def (federated-quorum-reconciler-caps)
-  (c-kont-fqr-capabilities-mask))
+  +fqr-caps-all+)
 
 (def (emmu-has-federated-quorum-reconciler?)
-  (= (c-kont-fqr-capabilities-mask) 31))
+  (= (federated-quorum-reconciler-caps) +fqr-caps-all+))
+
+(def (federated-reconciler-plan-batch-evac-pure
+       td req-count total-n healthy-n draining-n open-n max-pp)
+  (cond
+   ((<= td 0)
+    (values #f 403 'rejected 0 0 0))
+   ((or (<= req-count 0) (> req-count +fqr-max-batch-sessions+))
+    (values #f 400 'rejected 0 0 0))
+   ((or (<= total-n 0) (> total-n +fqr-max-peers+)
+        (<= max-pp 0) (> max-pp +fqr-max-per-peer+))
+    (values #f 400 'rejected 0 0 0))
+   ((or (> healthy-n total-n) (> draining-n total-n) (> open-n total-n)
+        (> (+ healthy-n draining-n open-n) total-n))
+    (values #f 400 'rejected 0 0 0))
+   ((= healthy-n 0)
+    (values #f 503 'deferred-none 0 req-count 0))
+   (else
+    (let* ((total-cap (* healthy-n max-pp))
+           (assigned  (min req-count total-cap))
+           (deferred  (- req-count assigned)))
+      (if (= assigned 0)
+        (values #f 503 'deferred-none 0 req-count 0)
+        (let ((per-peer-ceil (quotient (+ assigned (- healthy-n 1)) healthy-n)))
+          (values #t 200 (if (= deferred 0) 'planned 'partial)
+                  assigned deferred per-peer-ceil)))))))
+
+(def (federated-reconciler-reconcile-split-brain-pure
+       td ta ea pa tb eb pb digests-eq?)
+  (cond
+   ((<= td 0)
+    (values #f 403 'rejected #f 0 0))
+   ((or (> pa 3) (> pb 3) (and (= ta 0) (= tb 0)))
+    (values #f 400 'rejected #f 0 0))
+   ((> ta tb) (values #t 200 'select-a #f ta ea))
+   ((> tb ta) (values #t 200 'select-b #f tb eb))
+   ((> ea eb) (values #t 200 'select-a #f ta ea))
+   ((> eb ea) (values #t 200 'select-b #f tb eb))
+   ((and (= pa 2) (= pb 2))
+    (if digests-eq?
+      (values #t 200 'converged #f ta ea)
+      (values #f 409 'quarantine #t ta ea)))
+   ((or (and (= pa 2) (= pb 3)) (and (= pa 3) (= pb 2)))
+    (values #f 409 'quarantine #t ta ea))
+   ((= pa 2)
+    (if (or (= pb 0) digests-eq?)
+      (values #t 200 'select-a #f ta ea)
+      (values #f 409 'quarantine #t ta ea)))
+   ((= pb 2)
+    (if (or (= pa 0) digests-eq?)
+      (values #t 200 'select-b #f ta ea)
+      (values #f 409 'quarantine #t ta ea)))
+   ((and (= pa 1) (= pb 1))
+    (if digests-eq?
+      (values #t 200 'converged #f ta ea)
+      (values #f 409 'quarantine #t ta ea)))
+   ((and (= pa 3) (= pb 3)) (values #t 200 'converged #f ta ea))
+   ((= pa 3)                (values #t 200 'select-a #f ta ea))
+   ((= pb 3)                (values #t 200 'select-b #f ta ea))
+   ((= pa 1)                (values #t 200 'select-a #f ta ea))
+   ((= pb 1)                (values #t 200 'select-b #f ta ea))
+   (else                    (values #t 200 'converged #f ta ea))))
+
+(def (federated-reconciler-validate-stream-reattach-pure
+       td expected-td seal-ok? quarantined?
+       token-term cur-term token-epoch cur-epoch
+       client-ack min-ret head-seq)
+  (cond
+   ((or (= td 0) (= expected-td 0) (not (= td expected-td)))
+    (values #f 403 'rejected 0 0))
+   ((not seal-ok?)
+    (values #f 422 'bad-seal 0 0))
+   (quarantined?
+    (values #f 409 'quarantined 0 0))
+   ((or (= token-term 0) (= cur-term 0)
+        (> head-seq +fqr-max-chunk-seq+) (> min-ret head-seq))
+    (values #f 400 'rejected 0 0))
+   ((or (not (= token-term cur-term)) (not (= token-epoch cur-epoch)))
+    (values #f 409 'stale-fence 0 0))
+   ((or (> client-ack head-seq) (< client-ack min-ret))
+    (values #f 409 'seq-conflict 0 0))
+   (else
+    (values #t 200 'granted (+ client-ack 1) (- head-seq client-ack)))))
 
 (defstruct EvacuationPlanRecord
   (batch-id
@@ -250,53 +342,47 @@
          (total-n (if (exact-integer? total-peers)
                     (%fqr-safe-u32 total-peers)
                     (+ healthy-n draining-n open-n)))
-         (max-pp (%fqr-safe-u32 max-per-peer))
-         (packed (c-kont-fqr-plan-batch-evac-packed
-                  td req-count total-n healthy-n draining-n open-n max-pp
-                  (if source-draining? 1 0)))
-         (admitted? (= (bitwise-and packed 1) 1))
-         (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-         (evac-status (%fqr-evac-code->sym (bitwise-and (arithmetic-shift packed -11) #x7)))
-         (assigned-n (bitwise-and (arithmetic-shift packed -14) #xFF))
-         (deferred-n (bitwise-and (arithmetic-shift packed -22) #xFF))
-         (per-peer-ceil (bitwise-and (arithmetic-shift packed -30) #xFF))
-         (to-assign (if (and admitted? (list? session-ids))
-                      (%fqr-take session-ids assigned-n)
-                      '()))
-         (assignments (if admitted?
-                        (%fqr-assign-round-robin to-assign healthy-list max-pp)
-                        '()))
-         (deferred-list (cond
-                         ((not (list? session-ids)) '())
-                         (admitted? (%fqr-drop session-ids (length assignments)))
-                         (else session-ids))))
-    (%fqr-with-lock rec
-      (lambda ()
-        (cond
-         ((and admitted? (eq? evac-status 'planned))
-          (set! (FederatedQuorumReconciler-evac-planned-total rec)
-                (+ (FederatedQuorumReconciler-evac-planned-total rec) 1)))
-         ((and admitted? (eq? evac-status 'partial))
-          (set! (FederatedQuorumReconciler-evac-partial-total rec)
-                (+ (FederatedQuorumReconciler-evac-partial-total rec) 1)))
-         (else
-          (set! (FederatedQuorumReconciler-evac-rejected-total rec)
-                (+ (FederatedQuorumReconciler-evac-rejected-total rec) 1))))
-        (when (and (string? batch-id) (> (string-length batch-id) 0))
-          (hash-put! (FederatedQuorumReconciler-evacuation-plans rec)
-                     batch-id
-                     (make-EvacuationPlanRecord
-                      batch-id td evac-status
-                      (length assignments) (length deferred-list)
-                      assignments deferred-list)))
-        (%fqr-audit! rec td
-                     (if admitted? 'drain-seal 'quota-reject)
-                     http-status
-                     (string-append "fqr-evac:" (if (string? batch-id) batch-id "anon")
-                                    ":" (symbol->string evac-status)
-                                    ":assigned=" (number->string (length assignments))
-                                    ":deferred=" (number->string deferred-n)))))
-    (values admitted? http-status evac-status assignments deferred-list per-peer-ceil)))
+         (max-pp (%fqr-safe-u32 max-per-peer)))
+    (let-values (((admitted? http-status evac-status assigned-n deferred-n per-peer-ceil)
+                  (federated-reconciler-plan-batch-evac-pure
+                    td req-count total-n healthy-n draining-n open-n max-pp)))
+      (let* ((to-assign (if (and admitted? (list? session-ids))
+                          (%fqr-take session-ids assigned-n)
+                          '()))
+             (assignments (if admitted?
+                            (%fqr-assign-round-robin to-assign healthy-list max-pp)
+                            '()))
+             (deferred-list (cond
+                             ((not (list? session-ids)) '())
+                             (admitted? (%fqr-drop session-ids (length assignments)))
+                             (else session-ids))))
+        (%fqr-with-lock rec
+          (lambda ()
+            (cond
+             ((and admitted? (eq? evac-status 'planned))
+              (set! (FederatedQuorumReconciler-evac-planned-total rec)
+                    (+ (FederatedQuorumReconciler-evac-planned-total rec) 1)))
+             ((and admitted? (eq? evac-status 'partial))
+              (set! (FederatedQuorumReconciler-evac-partial-total rec)
+                    (+ (FederatedQuorumReconciler-evac-partial-total rec) 1)))
+             (else
+              (set! (FederatedQuorumReconciler-evac-rejected-total rec)
+                    (+ (FederatedQuorumReconciler-evac-rejected-total rec) 1))))
+            (when (and (string? batch-id) (> (string-length batch-id) 0))
+              (hash-put! (FederatedQuorumReconciler-evacuation-plans rec)
+                         batch-id
+                         (make-EvacuationPlanRecord
+                          batch-id td evac-status
+                          (length assignments) (length deferred-list)
+                          assignments deferred-list)))
+            (%fqr-audit! rec td
+                         (if admitted? 'drain-seal 'quota-reject)
+                         http-status
+                         (string-append "fqr-evac:" (if (string? batch-id) batch-id "anon")
+                                        ":" (symbol->string evac-status)
+                                        ":assigned=" (number->string (length assignments))
+                                        ":deferred=" (number->string deferred-n)))))
+        (values admitted? http-status evac-status assignments deferred-list per-peer-ceil)))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Post-Partition Split-Brain Reconciliation
@@ -317,54 +403,39 @@
          (tb (%fqr-safe-u32 term-b))
          (eb (%fqr-safe-u32 epoch-b))
          (pb (%fqr-phase->code phase-b))
-         (digests-eq (if (and (string? digest-a)
-                              (string? digest-b)
-                              (string=? digest-a digest-b))
-                       1
-                       0))
-         (packed (c-kont-fqr-reconcile-split-brain-packed
-                  td ta ea pa tb eb pb digests-eq))
-         (admitted? (= (bitwise-and packed 1) 1))
-         (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-         (outcome (%fqr-outcome-code->sym (bitwise-and (arithmetic-shift packed -11) #x7)))
-         (quarantine? (= (bitwise-and (arithmetic-shift packed -14) 1) 1))
-         (winner-term (cond
-                       ((eq? outcome 'select-a) ta)
-                       ((eq? outcome 'select-b) tb)
-                       ((or (eq? outcome 'converged) (eq? outcome 'quarantine)) ta)
-                       (else 0)))
-         (winner-epoch (cond
-                        ((eq? outcome 'select-a) ea)
-                        ((eq? outcome 'select-b) eb)
-                        ((or (eq? outcome 'converged) (eq? outcome 'quarantine)) ea)
-                        (else 0)))
-         (winner-node (cond
-                       ((eq? outcome 'select-a) node-a-id)
-                       ((eq? outcome 'select-b) node-b-id)
-                       ((eq? outcome 'converged) node-a-id)
-                       (else ""))))
-    (%fqr-with-lock rec
-      (lambda ()
-        (if quarantine?
-          (begin
-            (set! (FederatedQuorumReconciler-reconcile-quarantined-total rec)
-                  (+ (FederatedQuorumReconciler-reconcile-quarantined-total rec) 1))
-            (when (string? session-id)
-              (hash-put! (FederatedQuorumReconciler-quarantined-sessions rec) session-id #t)))
-          (when admitted?
-            (set! (FederatedQuorumReconciler-reconcile-resolved-total rec)
-                  (+ (FederatedQuorumReconciler-reconcile-resolved-total rec) 1))))
-        (when (and (string? session-id) (> (string-length session-id) 0))
-          (hash-put! (FederatedQuorumReconciler-resolutions rec)
-                     session-id
-                     (make-SplitBrainResolutionRecord
-                      session-id td outcome winner-node winner-term winner-epoch quarantine?)))
-        (%fqr-audit! rec td
-                     (if quarantine? 'quota-reject 'operator-note)
-                     http-status
-                     (string-append "fqr-reconcile:" (if (string? session-id) session-id "anon")
-                                    ":" (symbol->string outcome)))))
-    (values admitted? http-status outcome winner-node winner-term winner-epoch)))
+         (digests-eq? (and (string? digest-a)
+                           (string? digest-b)
+                           (string=? digest-a digest-b))))
+    (let-values (((admitted? http-status outcome quarantine? winner-term winner-epoch)
+                  (federated-reconciler-reconcile-split-brain-pure
+                    td ta ea pa tb eb pb digests-eq?)))
+      (let ((winner-node (cond
+                          ((eq? outcome 'select-a) node-a-id)
+                          ((eq? outcome 'select-b) node-b-id)
+                          ((eq? outcome 'converged) node-a-id)
+                          (else ""))))
+        (%fqr-with-lock rec
+          (lambda ()
+            (if quarantine?
+              (begin
+                (set! (FederatedQuorumReconciler-reconcile-quarantined-total rec)
+                      (+ (FederatedQuorumReconciler-reconcile-quarantined-total rec) 1))
+                (when (string? session-id)
+                  (hash-put! (FederatedQuorumReconciler-quarantined-sessions rec) session-id #t)))
+              (when admitted?
+                (set! (FederatedQuorumReconciler-reconcile-resolved-total rec)
+                      (+ (FederatedQuorumReconciler-reconcile-resolved-total rec) 1))))
+            (when (and (string? session-id) (> (string-length session-id) 0))
+              (hash-put! (FederatedQuorumReconciler-resolutions rec)
+                         session-id
+                         (make-SplitBrainResolutionRecord
+                          session-id td outcome winner-node winner-term winner-epoch quarantine?)))
+            (%fqr-audit! rec td
+                         (if quarantine? 'quota-reject 'operator-note)
+                         http-status
+                         (string-append "fqr-reconcile:" (if (string? session-id) session-id "anon")
+                                        ":" (symbol->string outcome)))))
+        (values admitted? http-status outcome winner-node winner-term winner-epoch)))))
 
 (def (federated-reconciler-session-quarantined? rec session-id)
   (%fqr-with-lock rec
@@ -381,33 +452,52 @@
 ;; 3. Live SSE Stream Transparent Re-Attach & FIPS 180-4 SHA-256 Sealing
 ;; -------------------------------------------------------------------------
 
+(def (%fqr-put-be32! buf off v)
+  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
+  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
+  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
+  (u8vector-set! buf (+ off 3) (bitwise-and v #xff))
+  buf)
+
+(def (%fqr-ct-hex64=? a b)
+  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
+       (let lp ((i 0) (diff 0))
+         (if (fx>= i 64)
+           (fx= diff 0)
+           (lp (fx+ i 1)
+               (fxior diff (fxxor (char->integer (string-ref a i))
+                                  (char->integer (string-ref b i)))))))))
+
 (def (federated-reconciler-compute-reattach-seal
        tenant-domain session-id target-node-id quorum-term fencing-epoch last-acked-seq)
-  (let ((buf (make-u8vector 65 0)))
-    (if (= (c-kont-fqr-compute-reattach-seal
-            (%fqr-safe-u32 tenant-domain)
-            session-id
-            target-node-id
-            (%fqr-safe-u32 quorum-term)
-            (%fqr-safe-u32 fencing-epoch)
-            (%fqr-safe-u32 last-acked-seq)
-            buf)
-           1)
-      (%fqr-u8-ascii->string buf 64)
-      "")))
+  (let ((td (%fqr-safe-u32 tenant-domain))
+        (qt (%fqr-safe-u32 quorum-term)))
+    (if (or (= td 0) (= qt 0)
+            (not (string? session-id)) (= (string-length session-id) 0)
+            (not (string? target-node-id)) (= (string-length target-node-id) 0))
+      ""
+      (let* ((sid-u8 (string->utf8 session-id))
+             (dst-u8 (string->utf8 target-node-id))
+             (b-td   (%fqr-put-be32! (make-u8vector 4 0) 0 td))
+             (b-slen (%fqr-put-be32! (make-u8vector 4 0) 0 (u8vector-length sid-u8)))
+             (b-dlen (%fqr-put-be32! (make-u8vector 4 0) 0 (u8vector-length dst-u8)))
+             (b-tail (make-u8vector 12 0)))
+        (%fqr-put-be32! b-tail 0 qt)
+        (%fqr-put-be32! b-tail 4 (%fqr-safe-u32 fencing-epoch))
+        (%fqr-put-be32! b-tail 8 (%fqr-safe-u32 last-acked-seq))
+        (hex-encode
+          (sha256
+            (u8vector-append +fqr-reattach-domain+ b-td b-slen sid-u8 b-dlen dst-u8 b-tail)))))))
 
 (def (federated-reconciler-verify-reattach-seal
        tenant-domain session-id target-node-id quorum-term fencing-epoch last-acked-seq presented-hex)
   (and (string? presented-hex)
-       (= (c-kont-fqr-verify-reattach-seal
-           (%fqr-safe-u32 tenant-domain)
-           session-id
-           target-node-id
-           (%fqr-safe-u32 quorum-term)
-           (%fqr-safe-u32 fencing-epoch)
-           (%fqr-safe-u32 last-acked-seq)
-           presented-hex)
-          1)))
+       (= (string-length presented-hex) 64)
+       (%fqr-ct-hex64=?
+         (federated-reconciler-compute-reattach-seal
+           tenant-domain session-id target-node-id
+           quorum-term fencing-epoch last-acked-seq)
+         presented-hex)))
 
 (def (federated-reconciler-register-stream!
        rec
@@ -487,34 +577,28 @@
                  (quarantined? (and (hash-get (FederatedQuorumReconciler-quarantined-sessions rec) session-id) #t))
                  (seal-ok? (federated-reconciler-verify-reattach-seal
                             td session-id node-id token-term token-epoch client-last-acked-seq
-                            presented-seal-hex))
-                 (packed (c-kont-fqr-validate-stream-reattach-packed
-                          td expected-td
-                          (if seal-ok? 1 0)
-                          (if quarantined? 1 0)
-                          (%fqr-safe-u32 token-term) cur-term
-                          (%fqr-safe-u32 token-epoch) cur-epoch
-                          (%fqr-safe-u32 client-last-acked-seq)
-                          min-ret head-seq))
-                 (admitted? (= (bitwise-and packed 1) 1))
-                 (http-status (bitwise-and (arithmetic-shift packed -1) #x3FF))
-                 (status (%fqr-reattach-code->sym (bitwise-and (arithmetic-shift packed -11) #x7)))
-                 (next-seq (bitwise-and (arithmetic-shift packed -14) #xFFFFF))
-                 (replay-count (bitwise-and (arithmetic-shift packed -34) #xFFFFF))
-                 (replay-chunks (if admitted?
-                                  (%fqr-collect-replay-chunks
-                                   (StreamReattachCheckpoint-chunks cp) next-seq)
-                                  '())))
-            (if admitted?
-              (set! (FederatedQuorumReconciler-reattach-granted-total rec)
-                    (+ (FederatedQuorumReconciler-reattach-granted-total rec) 1))
-              (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
-                    (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1)))
-            (%fqr-audit! rec expected-td
-                         (if admitted? 'quota-admit 'quota-reject)
-                         http-status
-                         (string-append "fqr-reattach:" session-id ":" (symbol->string status)))
-            (values admitted? http-status status next-seq replay-count replay-chunks)))))))
+                            presented-seal-hex)))
+            (let-values (((admitted? http-status status next-seq replay-count)
+                          (federated-reconciler-validate-stream-reattach-pure
+                            td expected-td seal-ok? quarantined?
+                            (%fqr-safe-u32 token-term) cur-term
+                            (%fqr-safe-u32 token-epoch) cur-epoch
+                            (%fqr-safe-u32 client-last-acked-seq)
+                            min-ret head-seq)))
+              (let ((replay-chunks (if admitted?
+                                     (%fqr-collect-replay-chunks
+                                      (StreamReattachCheckpoint-chunks cp) next-seq)
+                                     '())))
+                (if admitted?
+                  (set! (FederatedQuorumReconciler-reattach-granted-total rec)
+                        (+ (FederatedQuorumReconciler-reattach-granted-total rec) 1))
+                  (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
+                        (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1)))
+                (%fqr-audit! rec expected-td
+                             (if admitted? 'quota-admit 'quota-reject)
+                             http-status
+                             (string-append "fqr-reattach:" session-id ":" (symbol->string status)))
+                (values admitted? http-status status next-seq replay-count replay-chunks)))))))))
 
 (def (federated-reconciler-telemetry rec)
   (%fqr-with-lock rec

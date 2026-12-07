@@ -68,7 +68,8 @@
       +cluster-quorum-failover
       +federated-quorum-reconciler
       +manifest-converged-topology
-      +federated-bloom-inventory)
+      +federated-bloom-inventory
+      +scheme-pure-boundary)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu

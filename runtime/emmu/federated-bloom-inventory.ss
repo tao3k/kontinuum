@@ -2,20 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure AOT-Compiled Gerbil-Scheme Runtime Feature for ADR-0150:
+;;; Pure Gerbil-Scheme Runtime Feature for ADR-0150 (purified in ADR-0153):
 ;;;   Federated EMMU Merkle Prefix Bloom Inventory Gossip,
 ;;;   Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm
 ;;;   (Runtime.emmu +federated-bloom-inventory).
 ;;;
-;;; Scheme-First Architectural Purity Guarantees (aligned with REQ-IDWR-102/103):
-;;;   - ZERO new C files, ZERO new C headers, ZERO new FFI shims.
+;;; Scheme-First Architectural Purity Guarantees (ADR-0153):
+;;;   - 100% Pure Gerbil-Scheme: ZERO C files, ZERO C headers, ZERO FFI imports.
 ;;;   - Hot-path 256-bit Bloom filter uses 8 x 32-bit unboxed Gambit fixnum words
-;;;     (`u32vector`) compiled AOT to native ARM64 bitwise & popcount instructions.
-;;;   - Reuses ONLY the existing raw-byte FIPS 180-4 SHA-256 primitive
-;;;     (`c-kont-acpr-sha256-bytes`) for cryptographic gossip seals (ZERO OpenSSL).
+;;;     (`u32vector`) compiled natively while remaining continuation-transparent.
+;;;   - Cryptographic gossip seals use pure Gerbil-Scheme FIPS 180-4 SHA-256
+;;;     (`runtime/emmu/scheme-pure-crypto`, ZERO OpenSSL, ZERO FFI).
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
-(import :tao3k/kontinuum/csrc/ffi-audit-chain-policy-reload
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
 
 (export
@@ -230,8 +231,8 @@
     (if v (emmu-bloom-popcount-u32v v) 0)))
 
 ;;; -------------------------------------------------------------------------
-;;; 2. Domain-Separated FIPS 180-4 SHA-256 Gossip Seal
-;;;    Reuses existing raw-byte primitive `c-kont-acpr-sha256-bytes` — ZERO new C.
+;;; 2. Domain-Separated Pure Gerbil-Scheme FIPS 180-4 SHA-256 Gossip Seal
+;;;    Zero C, zero FFI, zero OpenSSL (`scheme-pure-crypto`).
 ;;; -------------------------------------------------------------------------
 
 (def (%put-u32-be! buf off v)
@@ -280,7 +281,6 @@
              ;; dom + len(cid)+cid + len(nid)+nid + 4*u32 + u64 + 8*u32 (bloom)
              (total (fx+ dlen 4 clen 4 nlen 16 8 32))
              (in (make-u8vector total 0))
-             (out (make-u8vector 32 0))
              (pos 0))
         (set! pos (%put-ascii! in pos dom))
         (%put-u32-be! in pos clen)
@@ -297,8 +297,7 @@
           (when (fx< wi 8)
             (%put-u32-be! in (fx+ pos (fx* wi 4)) (u32vector-ref bvec wi))
             (lp (fx+ wi 1))))
-        (c-kont-acpr-sha256-bytes in out)
-        (%u8vec32->hex64 out)))))
+        (hex-encode (sha256 in))))))
 
 (def (verify-emmu-gossip-seal?
        cluster-id node-id tenant-domain inventory-epoch

@@ -18,10 +18,10 @@
 Introduce =Runtime.emmu +cluster-quorum-failover= across all three architectural planes with strict separation between Gerbil-Scheme policy and pure-C11 deterministic kernels (=policy_bits == 0=, zero OpenSSL/libcrypto linkage, zero =Any= POO types, zero hardcoded model names):
 
 1. *Plane-1 Single-Source Pure-C11 Contract*:
-   - [[file:../../csrc/include/kont_emmu_cluster_quorum_failover.h][kont_emmu_cluster_quorum_failover.h]] (=KONT_CQF_CAPS_ALL = 31=, =kont_cqf_majority_quorum=, =kont_cqf_evaluate_quorum_lease=, =kont_cqf_step_circuit_breaker=, =kont_cqf_step_tx_phase=).
-   - [[file:../../csrc/core/substrate_cluster_quorum_failover.c][substrate_cluster_quorum_failover.c]] (domain-separated FIPS 180-4 SHA-256 =kont_cqf_compute_tx_seal=, constant-time =kont_cqf_verify_tx_seal= reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]], and bit-packed FFI helpers).
+   - =kont_emmu_cluster_quorum_failover.h= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (=KONT_CQF_CAPS_ALL = 31=, =kont_cqf_majority_quorum=, =kont_cqf_evaluate_quorum_lease=, =kont_cqf_step_circuit_breaker=, =kont_cqf_step_tx_phase=).
+   - =substrate_cluster_quorum_failover.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (domain-separated FIPS 180-4 SHA-256 =kont_cqf_compute_tx_seal=, constant-time =kont_cqf_verify_tx_seal= reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]], and bit-packed FFI helpers).
 2. *Plane-2 Minimal Domain FFI & Explicit Yuanxu DI*:
-   - [[file:../../csrc/ffi-cluster-quorum-failover.ss][ffi-cluster-quorum-failover.ss]] registered in [[file:../../dev/build-smp-serve.ss][build-smp-serve.ss]].
+   - =ffi-cluster-quorum-failover.ss= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) registered in [[file:../../dev/build-smp-serve.ss][build-smp-serve.ss]].
    - [[file:../../runtime/emmu/cluster-quorum-failover.ss][cluster-quorum-failover.ss]] (zero external sibling static imports) mounted via explicit sealed POO contracts [[file:../../runtime/emmu/features/cluster-quorum-failover/types.ss][types.ss]], [[file:../../runtime/emmu/features/cluster-quorum-failover/objects.ss][objects.ss]], and [[file:../../runtime/emmu/features/cluster-quorum-failover/interface.ss][interface.ss]] in [[file:../../runtime/emmu/interface.ss][interface.ss]], [[file:../../init.ss][init.ss]], and [[file:../../t/yanxu/Runtime/emmu/emmu-test.ss][emmu-test.ss]].
 3. *Plane-3 5-Level Declarative =json-proto= Extension & Live 3-Node TCP Failover Orchestrator*:
    - [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-quorum-failover.json][kontinuum-emmu-quorum-failover.json]] registered as =KontinuumQuorumFailoverProfile.= in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] (5-level POO inheritance, 8 built-in profiles).
@@ -29,6 +29,6 @@ Introduce =Runtime.emmu +cluster-quorum-failover= across all three architectural
 
 ** Formal & Empirical Verification
 - *Lean 4*: [[file:../../dev/proofs/lean/EmmuClusterQuorumFailoverSafety.lean][EmmuClusterQuorumFailoverSafety.lean]] (22 standalone zero-import theorems, =-DwarningAsError=true=, 0 =sorry=, zero digits in identifiers).
-- *CBMC*: [[file:../../dev/proofs/cbmc/emmu-cluster-quorum-failover/harness.c][harness.c]] (=BASE + 15/15= red-team mutants killed under Native C11 =proc_pidinfo= FunFlow OOM guard).
+- *CBMC*: =harness.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (=BASE + 15/15= red-team mutants killed under Native C11 =proc_pidinfo= FunFlow OOM guard).
 - *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-cluster-quorum-failover-protocols.sysml][emmu-cluster-quorum-failover-protocols.sysml]] (=Audit() = true=, 12 executable witnesses).
 - *Live 3-Node Silicon Proof*: [[file:../../t/integration/server/emmu-cluster-quorum-failover-test.ss][emmu-cluster-quorum-failover-test.ss]] and [[file:../../benchmarks/emmu-cluster-quorum-failover-bench.ss][emmu-cluster-quorum-failover-bench.ss]].
