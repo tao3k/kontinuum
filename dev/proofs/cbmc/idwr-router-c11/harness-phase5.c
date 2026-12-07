@@ -708,5 +708,27 @@ int main(void) {
         assert(kont_idwr_unified_8d_emmu_cache_admitted(1u, 1u, 3u, 1u, 1u, 0u, 0u, 0u, 4u, 0u, 1u, 2u, 0u, 2u, 2u, 0u, 0u, 310u, 290u, 32768u) == 0);
         assert(kont_idwr_unified_8d_emmu_cache_admitted(1u, 1u, 3u, 1u, 1u, 2u, 1u, 1u, 0u, 1u, 2u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u) == 0);
     }
+
+    /* 74. REQ-IDWR-74: Closed-Loop CEGAR Feedback × EMMU Super32 NEON × Online V_24 Absorption & DRed Rollback (`209/209` Mutants!) */
+    {
+        uint32_t f_nc = nondet_u32(), f_pd = nondet_u32(), f_ab = nondet_u32(), f_ob = nondet_u32();
+        uint32_t f_oa = nondet_u32(), f_da = nondet_u32(), f_rr = nondet_u32(), f_di = nondet_u32();
+        uint32_t f_fw = nondet_u32(), f_rs = nondet_u32(), f_tr = nondet_u32(), f_sp = nondet_u32();
+        uint32_t f_pr = nondet_u32(), f_sl = nondet_u32(), f_ie = nondet_u32(), f_dm = nondet_u32();
+        uint32_t f_rl = nondet_u32(), f_ar = nondet_u32(), f_pp = nondet_u32(), f_pm = nondet_u32();
+        uint32_t f_hr = nondet_u32();
+        if (kont_idwr_emmu_closed_loop_feedback_admitted(f_nc, f_pd, f_ab, f_ob, f_oa, f_da, f_rr, f_di,
+                                                         f_fw, f_rs, f_tr, f_sp, f_pr, f_sl, f_ie, f_dm,
+                                                         f_rl, f_ar, f_pp, f_pm, f_hr)) {
+            assert(f_nc == 1u && f_pd == 1u && f_ab >= 1u && f_ob >= 1u && f_oa == 0u && f_da == 0u);
+            assert(f_rr >= 1u && f_di >= 1u && f_fw >= 1u && f_rs == 0u && f_tr >= 1u);
+            assert(f_sp == 1u && f_pr >= 1u && f_sl >= 6u && f_ie >= 2u && f_dm >= 2u && f_rl == 0u &&
+                   f_ar == 0u && f_pp >= 1u && f_pp <= 512u && f_pm >= 1u && f_pm <= 512u && f_hr >= 4096u);
+        }
+        assert(kont_idwr_emmu_closed_loop_feedback_admitted(1u, 1u, 1u, 16u, 0u, 0u, 1u, 1u, 1u, 0u, 1u, 1u, 4u, 6u, 2u, 2u, 0u, 0u, 280u, 350u, 32768u) == 1);
+        assert(kont_idwr_emmu_closed_loop_feedback_admitted(0u, 0u, 0u, 0u, 8u, 4u, 1u, 1u, 1u, 0u, 1u, 1u, 4u, 6u, 2u, 2u, 0u, 0u, 280u, 350u, 32768u) == 0);
+        assert(kont_idwr_emmu_closed_loop_feedback_admitted(1u, 1u, 1u, 16u, 0u, 0u, 0u, 0u, 0u, 3u, 0u, 1u, 4u, 6u, 2u, 2u, 0u, 0u, 280u, 350u, 32768u) == 0);
+        assert(kont_idwr_emmu_closed_loop_feedback_admitted(1u, 1u, 1u, 16u, 0u, 0u, 1u, 1u, 1u, 0u, 1u, 0u, 0u, 2u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u) == 0);
+    }
     return 0;
 }

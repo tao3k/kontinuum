@@ -25,6 +25,9 @@
         emmu-cache-park-session!
         emmu-cache-recall-session!
         emmu-cache-compact-session!
+        emmu-cache-get-session
+        emmu-cache-next-dred-epoch!
+        emmu-cache-record-tenant-reject!
         emmu-cache-telemetry-alist
         unified-8d-emmu-cache-contract-admitted?)
 
@@ -193,20 +196,34 @@
     (vector-set! (.@ ec stats) 16 sym)))
 
 (def (%make-entry p-sid p-dom p-model p-hdim p-slot p-gen p-hsp p-phsp p-gh p-heads p-seam p-sb)
-  (.o session-id:     p-sid
-      domain:         p-dom
-      model-id:       p-model
-      hidden-dim:     p-hdim
-      slot-idx:       p-slot
-      epoch-box:      (box p-gen)
-      phase-box:      (box 'liquid)
-      turn-box:       (box 1)
-      h-spine-box:    (box p-hsp)
-      parent-sp-box:  (box p-phsp)
-      ghost-box:      (box p-gh)
-      heads-box:      (box p-heads)
-      seam-box:       (box p-seam)
-      sb-box:         (box p-sb)))
+  (.o session-id:       p-sid
+      domain:           p-dom
+      model-id:         p-model
+      hidden-dim:       p-hdim
+      slot-idx:         p-slot
+      epoch-box:        (box p-gen)
+      phase-box:        (box 'liquid)
+      turn-box:         (box 1)
+      h-spine-box:      (box p-hsp)
+      parent-sp-box:    (box p-phsp)
+      ghost-box:        (box p-gh)
+      heads-box:        (box p-heads)
+      seam-box:         (box p-seam)
+      sb-box:           (box p-sb)
+      verified-hsp-box: (box #f)
+      verified-hds-box: (box (%copy-f32 p-heads))))
+
+(def (emmu-cache-get-session ec session-id)
+  (table-ref (.@ ec sessions) session-id #f))
+
+(def (emmu-cache-next-dred-epoch! ec)
+  (let ((ep (+ (unbox (.@ ec dred-epoch-box)) 1)))
+    (set-box! (.@ ec dred-epoch-box) ep)
+    ep))
+
+(def (emmu-cache-record-tenant-reject! ec)
+  (let ((st (.@ ec stats)))
+    (vector-set! st 14 (+ (vector-ref st 14) 1))))
 
 ;; Publish or update a live 8D turn in EMMU Cache (auto-recalls if parked!).
 ;; Returns alist: (spectral-bank, slot-idx, epoch-gen, h-spine-hex, ghost-hit, phase, emmu-native).

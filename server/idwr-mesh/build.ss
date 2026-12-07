@@ -24,4 +24,5 @@
         "spectral-basis"
         "unified-8d-runtime"
         "unified-8d-emmu-cache"
+        "unified-8d-emmu-feedback"
         "unified-8d-gateway")))
