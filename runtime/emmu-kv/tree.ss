@@ -5,15 +5,14 @@
 ;;; Pure-Scheme EMMU-KV Graph Tree Engine & Stateless Hardware Actuator Driver
 ;;; (`runtime/emmu-kv/tree.ss`).
 ;;;
-;;; Replaces `csrc/core/emmu_kv_tree.c` and the control-plane half of
-;;; `csrc/backends/metal/metal_graph_tree.m` completely in Scheme:
+;;; Replaces all purged C tree/batch control files completely in Scheme:
 ;;;   - Strict topological DAG validation (`parent[0] = -1`, `0 <= parent[i] < i`)
 ;;;   - `:gerbil-ascent` 64-bit ancestor bitmask adoption & cross-check
 ;;;   - Deepest root-to-leaf chain projection for recurrent-hybrid (GDN/PLE) models
 ;;;   - Zero-allocation little-endian 1120-byte GPU POD wire packing (Lean Thm 16)
 ;;;   - Exact greedy path selection & strictly monotonic KV compaction plan
 ;;;     (`acc_nodes[i] >= i`, Lean Thm 6)
-;;;   - Pure-Scheme orchestration of stateless GPU primitives (`forward-plan`,
+;;;   - Pure-Scheme orchestration of stateless async Metal CB tickets (`continuation-batch.ss`,
 ;;;     `compact-kv-plan`, `set-pos`, `recur-snapshot/restore/replay`) and
 ;;;     reduced-K self-drafting.
 
@@ -279,8 +278,11 @@
                                            ascent-masks-opt has-rec?)))
       (if (not ok?)
         (values 0 1)
-        (begin
-          (when has-rec? (recur-snap-fn))
+        (let ((ro-gdn? (and has-rec? (fx<= (emmu-kv-tree-state-eff-n st) 8))))
+          ;; ADR-0094: for B<=8 recurrent waves, skip 60 MiB GDN S_all snapshot!
+          ;; `begin_wave(save_rec=2)` snapshots only tiny ~2.9 MiB conv1d/PLE rings in-band
+          ;; and executes `mg_gdn_recurrence_b` READ-ONLY against `S_all`.
+          (when (and has-rec? (not ro-gdn?)) (recur-snap-fn))
           (let* ((eff-n (emmu-kv-tree-state-eff-n st))
                  (preds (emmu-kv-tree-state-pred-tokens st))
                  (rc    (forward-plan-fn (emmu-kv-tree-state-eff-tokens st)
@@ -298,8 +300,9 @@
                 (when (emmu-kv-commit-result-needs-compact? res)
                   (compact-kv-fn (emmu-kv-tree-state-plan-u8 st)))
                 (set-pos-fn (emmu-kv-commit-result-new-spine-len res))
-                ;; Fast recurrent-only replay on partial acceptance (Quint INV-14: 0 full-model replays!)
-                (when (and has-rec? (fx< n-acc eff-n))
+                ;; ADR-0094 zero-rollback rank-k commit (`ro-gdn?` commits exact prefix 0..n_acc-1
+                ;; onto untouched S_0 for ANY 1 <= n_acc <= eff-n; B>8 replays on partial accept).
+                (when (and has-rec? (or ro-gdn? (fx< n-acc eff-n)))
                   (recur-restore-fn)
                   (set-pos-fn saved-pos)
                   (recur-replay-fn n-acc)

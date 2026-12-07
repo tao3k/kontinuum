@@ -28,7 +28,8 @@
         "types.ss"
         "roofline.ss"
         "suffix.ss"
-        "causal-spec.ss")
+        "causal-spec.ss"
+        "continuation-batch.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -200,14 +201,16 @@
       (.call pp .stage-all! graph)
       (.call pp .stage-libraries! graph)))
   ;; Pillar 2 (Pure-Scheme Control Plane): POO EMMU-KV Prototype (`EmmuKvLinearChain.` or `EmmuKvBranchingTree.`)
-  ;; drives stateless single-CB hardware actuator primitives in `metal_graph_tree.m`.
+  ;; + SRFI-226 Delimited Continuation & True-SMP Fiber `BatchContinuationScheduler.` (`ADR-0151`)
+  ;; drive stateless async Metal CB tickets in `metal_graph_actuator.m` (zero blocking C batch loop!).
+  (let-values (((fwd-fn _sched-st _sched)
+                (make-metal-continuation-forward-fn
+                  graph (= 1 (c-kont-mtl-graph-has-recurrent graph)))))
   (let* ((has-rec? (= 1 (c-kont-mtl-graph-has-recurrent graph)))
          (kvp      (or kv-proto (if has-rec? EmmuKvLinearChain. EmmuKvBranchingTree.)))
          (emmu-st  (.call kvp .make-state (c-kont-mtl-graph-max-seq graph)))
          (meta4    (make-u32vector 4 0))
          (lin-pars (make-s32vector +emmu-kv-max-nodes+ -1))
-         (fwd-fn   (lambda (toks n run-lm akb plan-u8 out-preds m4)
-                     (c-kont-mtl-graph-forward-plan graph toks n run-lm akb plan-u8 out-preds m4)))
          (cmp-fn   (lambda (plan-u8) (c-kont-mtl-graph-compact-kv-plan graph plan-u8)))
          (spos-fn  (lambda (np) (c-kont-mtl-graph-set-pos graph np)))
          (pos-fn   (lambda () (c-kont-mtl-graph-pos graph)))
@@ -267,7 +270,7 @@
      ;; max-seq-fn
      mseq-fn
      ;; eos-ids
-     eos-ids)))
+     eos-ids))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Speculative Decode Engine State Machine
@@ -355,7 +358,8 @@
                          (temp 0.0)
                          (seed 42)
                          (on-token-fn #f)
-                         (on-wave-end-fn #f))
+                         (on-wave-end-fn #f)
+                         (allow-stoch-spec? #f))
   (decode-engine-reset! eng prompt-toks)
   (let* ((t0       (%now-ms))
          (strat    (%decode-engine-strategy eng))
@@ -377,7 +381,7 @@
          (toks-in   (%decode-engine-toks-in eng))
          (pars-in   (%decode-engine-toks-in eng))
          (toks-out  (%decode-engine-toks-out eng))
-         (stoch?    (> temp 1e-4)))
+         (stoch?    (and (> temp 1e-4) (not allow-stoch-spec?))))
     (set! pars-in (%decode-engine-pars-in eng))
     ;; Pillar 3: Wire live Temporal-Causality ASCENT expert budget into pure-Scheme EMMU-KV
     (when causal-fn

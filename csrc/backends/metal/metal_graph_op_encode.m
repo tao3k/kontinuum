@@ -1,8 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Model-Agnostic Metal 3 Batched Multi-Token Verification, Expert-Coalesced MoE,
- * Exact Recurrent-State Rollback & Zero-Extra-RAM Self-Draft (`metal_graph_batch.m`).
+ * Pure Stateless Single-Op Multi-Row Metal 3 Encoder (`metal_graph_op_encode.m`).
+ * Encodes ONE `kont_mg_op_t` into an active `MTLComputeCommandEncoder` (`policy_bits == 0`).
+ * ALL batch slicing, fiber yielding, delimited continuations, drafting, and rollback
+ * live strictly in Scheme (`runtime/decode/continuation-batch.ss`, `runtime/emmu-kv/`).
  */
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
@@ -75,6 +77,7 @@ static inline void mgb_bind_w(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t
 
 void kont_mg_batch_release(kont_mtl_graph_t *g) {
     if (!g) return;
+    kont_mtl_graph_release_tickets(g);
     g->toks_buf = nil;
     g->emmu_kv_plan_buf = nil;
     g->moe_buckets_buf = nil;
@@ -133,6 +136,7 @@ void kont_mg_scan_recurrent_bufs(kont_mtl_graph_t *g) {
             id<MTLBuffer> snap = [g->store->dev newBufferWithLength:g->bufs[bid].length options:opts];
             if (snap) {
                 g->recur_ids[g->n_recur] = bid;
+                g->recur_is_gdn_s[g->n_recur] = (op->kind == KONT_MG_OP_GDN_RECURRENCE) ? 1u : 0u;
                 g->recur_snaps[g->n_recur] = snap;
                 g->n_recur++;
             }
@@ -155,6 +159,7 @@ void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, in
     if (g->n_recur == 0u) return;
     id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
     for (uint32_t i = 0; i < g->n_recur; ++i) {
+        if (g->wave_gdn_readonly && g->recur_is_gdn_s[i]) continue; /* ADR-0094: 0B GDN S_all blit! */
         id<MTLBuffer> live = g->bufs[g->recur_ids[i]];
         id<MTLBuffer> snap = g->recur_snaps[i];
         if (live && snap) {
@@ -165,10 +170,10 @@ void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, in
     [blit endEncoding];
 }
 
-static void mgb_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
-                          const kont_mg_op_t *op, uint32_t B, uint32_t pos0,
-                          int run_lmhead, uint32_t active_topk, uint32_t expert_budget,
-                          uint32_t *last_router_E, uint32_t *last_eff_k, uint32_t *last_top_w_buf) {
+void kont_mg_encode_batch_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
+                             const kont_mg_op_t *op, uint32_t B, uint32_t pos0,
+                             int run_lmhead, uint32_t active_topk, uint32_t expert_budget,
+                             uint32_t *last_router_E, uint32_t *last_eff_k, uint32_t *last_top_w_buf) {
     kont_mg_psos_t *P = g->psos;
     switch (op->kind) {
     case KONT_MG_OP_EMBED: {
@@ -556,6 +561,7 @@ static void mgb_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
     }
     case KONT_MG_OP_GDN_RECURRENCE: {
         uint32_t nk = op->u[0], nv = op->u[1], dk = op->u[2], gate_act = op->u[3]; float eps = op->f[0];
+        if (g->wave_gdn_readonly && B <= 8u && dk == 128u) gate_act |= 2u; /* ADR-0094 read-only WY eval */
         [enc setComputePipelineState:P->gdn_recur_b];
         [enc setBuffer:mgb_buf(g, op->bufs[0]) offset:0 atIndex:0];
         [enc setBuffer:mgb_buf(g, op->bufs[1]) offset:0 atIndex:1];
@@ -630,170 +636,6 @@ static void mgb_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
     }
     default: break;
     }
-}
-
-int32_t kont_mg_forward_batch_ex(kont_mtl_graph_t *g,
-                                 const int32_t *tokens,
-                                 uint32_t n_tokens,
-                                 int32_t run_lmhead,
-                                 uint32_t active_topk_and_budget,
-                                 const kont_emmu_kv_tree_plan_t *emmu_kv_plan,
-                                 int32_t *out_next_tokens,
-                                 uint32_t out_u32_4[4]) {
-    if (!g || !tokens || n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
-    if (!g->psos || !g->psos->batch_psos_ready) return -9;
-    if (g->pos + n_tokens >= g->max_seq) return -2;
-    @autoreleasepool {
-        double t0 = kont_mtl_now_ms();
-        uint32_t active_topk   = active_topk_and_budget & 0xFFu;
-        uint32_t expert_budget = (active_topk_and_budget >> 8u) & 0xFFu;
-        uint64_t need_moe_tmp  = (uint64_t)n_tokens * 8ULL * 8192ULL * sizeof(float);
-        if (!kont_mg_ensure_batch_scratch(g, need_moe_tmp)) return -4;
-
-        kont_emmu_kv_tree_plan_t *tm_dst = (kont_emmu_kv_tree_plan_t *)[g->emmu_kv_plan_buf contents];
-        if (emmu_kv_plan) {
-            *tm_dst = *emmu_kv_plan;
-        } else {
-            memset(tm_dst, 0, sizeof(*tm_dst));
-            tm_dst->is_tree = 0u;
-            tm_dst->spine_pos0 = g->pos;
-            tm_dst->n_nodes = n_tokens;
-        }
-
-        uint32_t *tptr = (uint32_t *)[g->toks_buf contents];
-        for (uint32_t b = 0; b < n_tokens; ++b) {
-            int32_t tk = tokens[b];
-            tptr[b] = (tk >= 0 && (g->vocab_size == 0u || (uint32_t)tk < g->vocab_size)) ? (uint32_t)tk : 0u;
-            g->recur_wave_toks[b] = tk;
-        }
-        g->recur_wave_B = n_tokens;
-        int save_recur_in = (g->n_recur > 0u && n_tokens > 1u && run_lmhead != 0);
-        if (save_recur_in) g->recur_inputs_saved = 0;
-        /* Gather host cold PLE rows for all B tokens sequentially */
-        int64_t x1 = g->ple.x_tm1, x2 = g->ple.x_tm2;
-        if (g->ple.active && g->ple.target_buf_id < g->n_bufs) {
-            float *ple_dst = (float *)[g->bufs[g->ple.target_buf_id] contents];
-            uint32_t ple_elems = (uint32_t)(g->buf_stride[g->ple.target_buf_id] / sizeof(float));
-            kont_mg_ple_host_t tmp_ple = g->ple;
-            for (uint32_t b = 0; b < n_tokens; ++b) {
-                kont_mg_ple_gather_host(&tmp_ple, tokens[b], ple_dst + (size_t)b * ple_elems);
-                tmp_ple.x_tm2 = tmp_ple.x_tm1;
-                tmp_ple.x_tm1 = (int64_t)tokens[b];
-            }
-            x1 = tmp_ple.x_tm1;
-            x2 = tmp_ple.x_tm2;
-        }
-
-        int do_prof = (getenv("KONT_MG_PROFILE") != NULL);
-        double prof_ms[32];
-        uint32_t prof_cnt[32];
-        if (do_prof) { memset(prof_ms, 0, sizeof(prof_ms)); memset(prof_cnt, 0, sizeof(prof_cnt)); }
-
-        if (!do_prof) {
-            id<MTLCommandBuffer> cb = [g->queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            uint32_t last_E = 256u, last_k = 8u, last_tw = KONT_MG_NONE_BUF, gdn_idx = 0u;
-            for (uint32_t i = 0; i < g->n_ops; ++i) {
-                const kont_mg_op_t *op = &g->ops[i];
-                if (save_recur_in && op->kind == KONT_MG_OP_PLE_GATE_CONV && g->recur_ple_h4) {
-                    [enc endEncoding];
-                    id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                    id<MTLBuffer> b0 = mgb_buf(g, op->bufs[0]), b1 = mgb_buf(g, op->bufs[1]), b2 = mgb_buf(g, op->bufs[2]);
-                    NSUInteger s0 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
-                    NSUInteger s1 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[1]];
-                    NSUInteger s2 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[2]];
-                    if (s0 > 0 && s0 <= b0.length) [bl copyFromBuffer:b0 sourceOffset:0 toBuffer:g->recur_ple_h4 destinationOffset:0 size:s0];
-                    if (s1 > 0 && s1 <= b1.length) [bl copyFromBuffer:b1 sourceOffset:0 toBuffer:g->recur_ple_k  destinationOffset:0 size:s1];
-                    if (s2 > 0 && s2 <= b2.length) [bl copyFromBuffer:b2 sourceOffset:0 toBuffer:g->recur_ple_v  destinationOffset:0 size:s2];
-                    [bl endEncoding];
-                    enc = [cb computeCommandEncoder];
-                } else if (save_recur_in && op->kind == KONT_MG_OP_GDN_CONV_SILU && gdn_idx < g->n_recur_gdn && g->recur_gdn_qkv[gdn_idx]) {
-                    /* Snapshot pre-conv qkv_gate & ba for <1.5ms 0-ULP recurrent-only replay! */
-                    uint32_t ba_bid = (i + 2u < g->n_ops && g->ops[i + 2u].kind == KONT_MG_OP_GDN_RECURRENCE)
-                                    ? g->ops[i + 2u].bufs[1] : KONT_MG_NONE_BUF;
-                    [enc endEncoding];
-                    id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                    id<MTLBuffer> bq = mgb_buf(g, op->bufs[0]);
-                    NSUInteger sq = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
-                    if (sq > 0 && sq <= bq.length) [bl copyFromBuffer:bq sourceOffset:0 toBuffer:g->recur_gdn_qkv[gdn_idx] destinationOffset:0 size:sq];
-                    if (ba_bid < g->n_bufs && g->recur_gdn_ba[gdn_idx]) {
-                        id<MTLBuffer> bb = mgb_buf(g, ba_bid);
-                        NSUInteger sb = (NSUInteger)n_tokens * g->buf_stride[ba_bid];
-                        if (sb > 0 && sb <= bb.length) [bl copyFromBuffer:bb sourceOffset:0 toBuffer:g->recur_gdn_ba[gdn_idx] destinationOffset:0 size:sb];
-                    }
-                    [bl endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    gdn_idx++;
-                }
-                mgb_encode_op(enc, g, op, n_tokens, g->pos, run_lmhead,
-                              active_topk, expert_budget, &last_E, &last_k, &last_tw);
-            }
-            [enc endEncoding];
-            [cb commit];
-            [cb waitUntilCompleted];
-            if (cb.status != MTLCommandBufferStatusCompleted) return -3;
-            if (save_recur_in) g->recur_inputs_saved = 1;
-        } else {
-            uint32_t last_E = 256u, last_k = 8u, last_tw = KONT_MG_NONE_BUF;
-            for (uint32_t i = 0; i < g->n_ops; ++i) {
-                id<MTLCommandBuffer> cb = [g->queue commandBuffer];
-                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-                mgb_encode_op(enc, g, &g->ops[i], n_tokens, g->pos, run_lmhead,
-                              active_topk, expert_budget, &last_E, &last_k, &last_tw);
-                [enc endEncoding];
-                [cb commit];
-                [cb waitUntilCompleted];
-                if (cb.status != MTLCommandBufferStatusCompleted) return -3;
-                uint32_t k = g->ops[i].kind < 32u ? g->ops[i].kind : 31u;
-                prof_ms[k] += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
-                prof_cnt[k]++;
-            }
-            double sum_ms = 0.0;
-            for (uint32_t k = 0; k < 32u; ++k) sum_ms += prof_ms[k];
-            fprintf(stderr, "[mg-profile B=%u topk=%u bud=%u total_gpu=%.2fms]", n_tokens, active_topk, expert_budget, sum_ms);
-            for (uint32_t k = 0; k < 32u; ++k) {
-                if (prof_cnt[k] > 0u && prof_ms[k] >= 0.05) {
-                    fprintf(stderr, " op%u(x%u)=%.2fms", k, prof_cnt[k], prof_ms[k]);
-                }
-            }
-            fprintf(stderr, "\n");
-        }
-        double dt_ms = kont_mtl_now_ms() - t0;
-
-        g->ple.x_tm1 = x1;
-        g->ple.x_tm2 = x2;
-        g->pos += n_tokens;
-
-        uint32_t nan_inf = 0u;
-        if (run_lmhead && g->out_tok_buf_id < g->n_bufs && g->out_val_buf_id < g->n_bufs) {
-            const uint32_t *ot = (const uint32_t *)[g->bufs[g->out_tok_buf_id] contents];
-            const float    *ov = (const float    *)[g->bufs[g->out_val_buf_id] contents];
-            for (uint32_t b = 0; b < n_tokens; ++b) {
-                if (!isfinite(ov[b])) nan_inf = 1u;
-                if (out_next_tokens) out_next_tokens[b] = (int32_t)ot[b];
-            }
-        }
-        const uint32_t *bkt = (const uint32_t *)[g->moe_buckets_buf contents];
-        uint32_t last_u = bkt ? bkt[12] : 0u;
-        if (out_u32_4) {
-            out_u32_4[0] = nan_inf;
-            out_u32_4[1] = (uint32_t)(dt_ms > 0.0 ? (dt_ms * 1000.0) : 1.0);
-            out_u32_4[2] = g->pos;
-            out_u32_4[3] = last_u * 100u;
-        }
-        return 0;
-    }
-}
-
-int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
-                                     const int32_t *tokens,
-                                     uint32_t n_tokens,
-                                     int32_t run_lmhead,
-                                     uint32_t active_topk,
-                                     int32_t *out_next_tokens,
-                                     uint32_t out_u32_4[4]) {
-    return kont_mg_forward_batch_ex(g, tokens, n_tokens, run_lmhead, active_topk, NULL,
-                                    out_next_tokens, out_u32_4);
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

@@ -1,0 +1,19 @@
+{
+  "name": "default-continuation-batch-policy",
+  "layers-per-cb": 0,
+  "poll-spin-iters": 64,
+  "yield-on-pending?": true,
+  "yield-sleep-after": 128,
+  "yield-sleep-us": 50,
+  "max-inflight-tickets": 4,
+  "overlap-aux-fiber?": true,
+  "enable-stochastic-spec?": true,
+  "prob-scale": 1000000,
+  "uma-budget-mb": 32768,
+  "resident-ngram-cap-mb": 256,
+  "ngram-deadline-us": 500,
+  "disk-query-no-cache?": true,
+  "default-required-streams": 1,
+  "recurrent-required-streams": 4,
+  "description": "Declarative ADR-0151 policy for Scheme True-SMP fiber & SRFI-226 delimited-continuation batch execution (zero hardcoded hardware names)"
+}

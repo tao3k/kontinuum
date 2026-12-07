@@ -283,7 +283,7 @@
          (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
          (max-toks      (max 1 (min 1024 (http-json-int req "max_tokens" 256))))
          (temp          (%json-float req "temperature" 0.0))
-         (strategy      (http-json-string req "decode_strategy" "lossless-spec"))
+         (strategy      (http-json-string req "decode_strategy" "tree-spec"))
          (turns-wire    (%extract-chat-turns-wire req body))
          (stream-false? (eq? (hash-get req "stream") #f)))
     (%with-serialized-big-admission! gw

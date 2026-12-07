@@ -68,8 +68,9 @@
   (uint tgid threadgroup_position_in_grid)
   (uint sg simdgroup_index_in_threadgroup)
   (uint lane thread_index_in_simdgroup))
-      (decl uint i (+ (* tgid (u 4)) sg))
-      (if (>= i H) ((return)))
+      (decl uint r0 (+ (* tgid (u 16)) (* sg (u 4))))
+      (if (>= r0 H) ((return)))
+      (decl uint CH (* n_streams H))
       (decl
         ulong
         rb
@@ -80,21 +81,30 @@
             (== ggml_type (u 13))
             (* (call ulong (shr LR (int 8))) (ul 176))
             (* (call ulong (shr LR (int 8))) (ul 210)))))
-      (decl float acc (f 0.0))
+      (decl float4 acc (call float4 (f 0.0)))
       (for (decl uint c (int 0)) (< c n_streams) (++ c)
-        (decl uint r (+ (* c H) i))
+        (decl uint base (* c H))
         (decl
-          float
+          float4
           u
           (?:
             (== ggml_type (u 8))
-            (call mg_dot_q8_0 (+ W_up (* (call ulong r) rb)) act LR lane)
+            (call mg_dot4_q8_0 W_up rb (+ base r0) CH act LR lane)
             (?:
               (== ggml_type (u 13))
-              (call mg_dot_q5_k (+ W_up (* (call ulong r) rb)) act LR lane)
-              (call mg_dot_q6_k (+ W_up (* (call ulong r) rb)) act LR lane))))
-        (if (== lane (u 0)) ((+= acc (* (call mg_sig u) (ref hh r))))))
-      (if (== lane (u 0)) ((set! (ref x i) (/ acc (call float n_streams))))))
+              (call mg_dot4_q5_k W_up rb (+ base r0) CH act LR lane)
+              (call mg_dot4_q6_k W_up rb (+ base r0) CH act LR lane))))
+        (if (== lane (u 0))
+          ((if (< (+ r0 (u 0)) H) ((+= (field acc x) (* (call mg_sig (field u x)) (ref hh (+ base (+ r0 (u 0))))))))
+           (if (< (+ r0 (u 1)) H) ((+= (field acc y) (* (call mg_sig (field u y)) (ref hh (+ base (+ r0 (u 1))))))))
+           (if (< (+ r0 (u 2)) H) ((+= (field acc z) (* (call mg_sig (field u z)) (ref hh (+ base (+ r0 (u 2))))))))
+           (if (< (+ r0 (u 3)) H) ((+= (field acc w) (* (call mg_sig (field u w)) (ref hh (+ base (+ r0 (u 3)))))))))))
+      (if (== lane (u 0))
+        ((decl float inv_ns (/ (f 1.0) (call float n_streams)))
+         (if (< (+ r0 (u 0)) H) ((set! (ref x (+ r0 (u 0))) (* (field acc x) inv_ns))))
+         (if (< (+ r0 (u 1)) H) ((set! (ref x (+ r0 (u 1))) (* (field acc y) inv_ns))))
+         (if (< (+ r0 (u 2)) H) ((set! (ref x (+ r0 (u 2))) (* (field acc z) inv_ns))))
+         (if (< (+ r0 (u 3)) H) ((set! (ref x (+ r0 (u 3))) (* (field acc w) inv_ns)))))))
     (kernel mg_hc_post_inject (((device float *) h4 (buffer 0))
   ((device const float *) y (buffer 1))
   ((device const float *) alpha (buffer 2))

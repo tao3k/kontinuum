@@ -22,6 +22,7 @@
 #define KONT_MG_NONE_WEIGHT   (-1)
 #define KONT_MG_MAX_PLE_PRIMES 32u
 #define KONT_MG_MAX_BATCH     64u
+#define KONT_MG_MAX_TICKETS   16u
 #define KONT_MG_BATCH_SCRATCH_CAP (512ULL * 1024ULL)
 
 typedef enum {
@@ -196,6 +197,7 @@ struct kont_mtl_graph {
 
     /* Recurrent state snapshot & fast replay buffers (stateless GPU actuator for GDN/PLE) */
     uint32_t                recur_ids[256];
+    uint8_t                 recur_is_gdn_s[256];
     id<MTLBuffer> __strong  recur_snaps[256];
     uint32_t                n_recur;
     int                     recur_scanned;
@@ -212,6 +214,20 @@ struct kont_mtl_graph {
     id<MTLBuffer>           recur_ple_v;
     int                     recur_inputs_saved;
 
+    /* Async non-blocking command-buffer ticket ring & Scheme-driven wave cursor (ADR-0151) */
+    id<MTLCommandBuffer> __strong ticket_cbs[KONT_MG_MAX_TICKETS];
+    uint32_t                ticket_active[KONT_MG_MAX_TICKETS];
+    uint32_t                ticket_next;
+    uint32_t                wave_last_E;
+    uint32_t                wave_last_k;
+    uint32_t                wave_last_tw;
+    uint32_t                wave_gdn_idx;
+    int                     wave_save_recur_in;
+    int                     wave_gdn_readonly;
+    double                  wave_t0_ms;
+    int64_t                 wave_ple_x1;
+    int64_t                 wave_ple_x2;
+
     uint32_t                logits_buf_id;
     uint32_t                out_tok_buf_id;
     uint32_t                out_val_buf_id;
@@ -220,7 +236,7 @@ struct kont_mtl_graph {
     uint32_t                pos;
 };
 
-/* Internal store & graph helpers shared across `metal_graph_{store,exec,batch,tree}.m`. */
+/* Internal store & graph helpers shared across `metal_graph_{store,exec,op_encode,actuator}.m`. */
 const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *store, const char *name);
 int  kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *store, const char *name, kont_mg_wref_t *out);
 void kont_mg_ple_gather_host(const kont_mg_ple_host_t *ple, int32_t tok, float *out_f32);
@@ -229,13 +245,9 @@ void kont_mg_batch_release(kont_mtl_graph_t *g);
 int  kont_mg_ensure_batch_scratch(kont_mtl_graph_t *g, uint64_t need_moe_tmp);
 void kont_mg_scan_recurrent_bufs(kont_mtl_graph_t *g);
 void kont_mg_snapshot_recurrent(kont_mtl_graph_t *g, id<MTLCommandBuffer> cb, int to_snap);
-int32_t kont_mg_forward_batch_ex(kont_mtl_graph_t *g,
-                                 const int32_t *tokens,
-                                 uint32_t n_tokens,
-                                 int32_t run_lmhead,
-                                 uint32_t active_topk_and_budget,
-                                 const kont_emmu_kv_tree_plan_t *emmu_kv_plan,
-                                 int32_t *out_next_tokens,
-                                 uint32_t out_u32_4[4]);
+void kont_mg_encode_batch_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
+                             const kont_mg_op_t *op, uint32_t B, uint32_t pos0,
+                             int run_lmhead, uint32_t active_topk, uint32_t expert_budget,
+                             uint32_t *last_router_E, uint32_t *last_eff_k, uint32_t *last_top_w_buf);
 
 #endif /* KONT_METAL_GRAPH_INTERNAL_H */

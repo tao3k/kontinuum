@@ -144,36 +144,9 @@ int32_t kont_mtl_graph_step(kont_mtl_graph_t *g,
                             uint64_t rng_seed,
                             uint32_t out_u32_4[4]);
 
-/* Execute a batched multi-token forward pass (`1 <= n_tokens <= 64`) in ONE
- * Metal command buffer with weight reuse and GPU expert-coalesced MoE.
- * `active_topk` packs `(eff_topk & 0xFF) | ((expert_budget & 0xFF) << 8)`:
- *   - `eff_topk == 0` uses the model's exact full Top-K (lossless);
- *   - `expert_budget == 0` disables batch expert capping (lossless);
- *   - `expert_budget > 0` caps unique MoE experts per layer (opt-in TurboGradedK).
- * Writes `out_next_tokens[0..n_tokens-1]` when `run_lmhead != 0`.
- * Writes `out_u32_4 = [nan_inf_flag, step_us, new_pos, unique_experts_avg_x100]`. */
-int32_t kont_mtl_graph_forward_batch(kont_mtl_graph_t *g,
-                                     const int32_t *tokens,
-                                     uint32_t n_tokens,
-                                     int32_t run_lmhead,
-                                     uint32_t active_topk,
-                                     int32_t *out_next_tokens,
-                                     uint32_t out_u32_4[4]);
-
-/* Pure stateless hardware actuator primitives driven by Scheme (`runtime/emmu-kv/`).
- * ZERO tree staging, ZERO greedy path walk, ZERO self-draft loop in C (Quint INV-15)! */
-
-/* Execute ONE batched single-CB forward pass over `tokens[0..n_tokens-1]` consuming an
- * optional Scheme-packed 1120-byte EMMU-KV POD plan (`plan_bytes_opt` or NULL). */
-int32_t kont_mtl_graph_forward_plan(kont_mtl_graph_t *g,
-                                    const int32_t *tokens,
-                                    uint32_t n_tokens,
-                                    int32_t run_lmhead,
-                                    uint32_t active_topk_and_budget,
-                                    const void *plan_bytes_opt,
-                                    uint32_t plan_len,
-                                    int32_t *out_next_tokens,
-                                    uint32_t out_u32_4[4]);
+/* Pure stateless hardware actuator primitives driven strictly by Scheme
+ * (`runtime/decode/continuation-batch.ss` + `runtime/emmu-kv/`).
+ * ZERO monolithic batch loops, ZERO tree staging, ZERO self-drafting in C (ADR-0151)! */
 
 /* Execute ONE single-CB KV compaction kernel consuming Scheme-packed 1120-byte POD plan. */
 int32_t kont_mtl_graph_compact_kv_plan(kont_mtl_graph_t *g,
@@ -186,6 +159,35 @@ int32_t kont_mtl_graph_has_recurrent(kont_mtl_graph_t *g);
 int32_t kont_mtl_graph_recur_snapshot(kont_mtl_graph_t *g);
 int32_t kont_mtl_graph_recur_restore(kont_mtl_graph_t *g);
 int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc);
+
+/* Stateless async command-buffer wave-slice actuator primitives (ADR-0151, REQ-CBF-1).
+ * Enables Scheme True-SMP fibers and SRFI-226 delimited continuations to own ALL
+ * batch slicing (8L/CB), async GPU-ticket fiber yielding, early-exit continuation
+ * capture/resume, and wave aborts with zero blocking loops or policy in C. */
+uint32_t kont_mtl_graph_op_kind(const kont_mtl_graph_t *g, uint32_t op_idx);
+int32_t  kont_mtl_graph_begin_wave(kont_mtl_graph_t *g,
+                                   const int32_t *tokens,
+                                   uint32_t n_tokens,
+                                   int32_t save_recur_in,
+                                   const void *plan_bytes_opt,
+                                   uint32_t plan_len);
+int32_t  kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g,
+                                        uint32_t op_start,
+                                        uint32_t op_end,
+                                        uint32_t n_tokens,
+                                        uint32_t pos0,
+                                        int32_t run_lmhead,
+                                        uint32_t active_topk_and_budget);
+int32_t  kont_mtl_graph_poll_ticket(kont_mtl_graph_t *g, int32_t ticket);
+int32_t  kont_mtl_graph_wait_ticket(kont_mtl_graph_t *g, int32_t ticket);
+void     kont_mtl_graph_release_tickets(kont_mtl_graph_t *g);
+int32_t  kont_mtl_graph_end_wave(kont_mtl_graph_t *g,
+                                 uint32_t n_tokens,
+                                 int32_t run_lmhead,
+                                 int32_t advance_pos,
+                                 int32_t *out_next_tokens,
+                                 uint32_t out_u32_4[4]);
+int64_t  kont_mtl_process_majflt(void);
 
 /* Stateless unified-memory buffer copy between two graphs (0 model logic). */
 int32_t kont_mtl_graph_copy_buf(kont_mtl_graph_t *src_g,

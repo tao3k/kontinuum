@@ -209,7 +209,7 @@
              (tbuf      (if (> tlen 0) (%read-exact-bytes conn tlen) (make-u8vector 0)))
              (sbuf      (if (> slen 0) (%read-exact-bytes conn slen) (make-u8vector 0)))
              (turns-str (if tbuf (utf8->string tbuf) ""))
-             (strat-nm  (if (and sbuf (> slen 0)) (utf8->string sbuf) "lossless-spec"))
+             (strat-nm  (if (and sbuf (> slen 0)) (utf8->string sbuf) "tree-spec"))
              (entry     (assv slot (.@ host profile-registry))))
         (if (not entry)
           (begin
@@ -237,7 +237,7 @@
                 (begin
                   (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
                   (force-output conn))
-                (let* ((strat (with-catch (lambda (_) (resolve-decode-strategy "lossless-spec"))
+                (let* ((strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
                                           (lambda () (resolve-decode-strategy strat-nm))))
                        (bk    (or (vector-ref st 2)
                                   (let ((b (make-metal-graph-decode-backend
@@ -380,12 +380,12 @@
 ;; Handle layout: #(conn seq vs nprompt emitted last-rss closed?)
 (def (open-remote-moe-full-stream! client slot turns-str max-tokens
                                    (temperature 0.0) (seed 42)
-                                   (strategy-name "lossless-spec"))
+                                   (strategy-name "tree-spec"))
   (let* ((seq (+ (unbox (.@ client seq-box)) 1))
          (_ (set-box! (.@ client seq-box) seq))
          (tbytes (string->utf8 turns-str))
          (tlen   (u8vector-length tbytes))
-         (sbytes (string->utf8 (if (string? strategy-name) strategy-name "lossless-spec")))
+         (sbytes (string->utf8 (if (string? strategy-name) strategy-name "tree-spec")))
          (slen   (u8vector-length sbytes))
          (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
@@ -463,7 +463,7 @@
 ;; Convenience wrapper for non-continuation callers.
 (def (remote-moe-full-stream! client slot turns-str max-tokens
                               (temperature 0.0) (seed 42)
-                              (strategy-name "lossless-spec")
+                              (strategy-name "tree-spec")
                               (on-piece-fn #f))
   (let ((h (open-remote-moe-full-stream! client slot turns-str max-tokens temperature seed strategy-name)))
     (let lp ()

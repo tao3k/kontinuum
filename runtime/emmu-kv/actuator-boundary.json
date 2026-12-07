@@ -15,7 +15,11 @@
     "emmu-kv-causal-expert-mask-packing",
     "speculative-decode-loop-and-self-draft",
     "mtp-and-hybrid-tree-proposal",
-    "recurrent-rollback-orchestration"
+    "recurrent-rollback-orchestration",
+    "continuation-driven-batch-slicing",
+    "fiber-async-ticket-scheduling",
+    "unbiased-stochastic-speculation",
+    "uma-zero-pagefault-budgeting"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_mtl_store_",
@@ -29,8 +33,6 @@
     "kont_mtl_graph_set_output",
     "kont_mtl_graph_step",
     "kont_mtl_graph_prefill",
-    "kont_mtl_graph_forward_batch",
-    "kont_mtl_graph_forward_plan",
     "kont_mtl_graph_compact_kv_plan",
     "kont_mtl_graph_set_pos",
     "kont_mtl_graph_pos",
@@ -41,6 +43,15 @@
     "kont_mtl_graph_recur_replay",
     "kont_mtl_graph_load_msl_library",
     "kont_mtl_graph_register_amx_pso",
+    "kont_mtl_graph_copy_buf",
+    "kont_mtl_graph_op_kind",
+    "kont_mtl_graph_begin_wave",
+    "kont_mtl_graph_submit_op_range",
+    "kont_mtl_graph_poll_ticket",
+    "kont_mtl_graph_wait_ticket",
+    "kont_mtl_graph_release_tickets",
+    "kont_mtl_graph_end_wave",
+    "kont_mtl_process_majflt",
     "kont_mg_tok_"
   ],
   "audited-c-files": [
@@ -49,8 +60,8 @@
     "csrc/core/mtl_graph_stubs.c",
     "csrc/backends/metal/metal_graph_internal.h",
     "csrc/backends/metal/metal_graph_exec.m",
-    "csrc/backends/metal/metal_graph_batch.m",
-    "csrc/backends/metal/metal_graph_tree.m"
+    "csrc/backends/metal/metal_graph_op_encode.m",
+    "csrc/backends/metal/metal_graph_actuator.m"
   ],
   "forbidden-metal-prefixes": [
     "metal_graph_msl_",
@@ -58,6 +69,8 @@
   ],
   "forbidden-c-files": [
     "csrc/core/emmu_kv_tree.c",
+    "csrc/backends/metal/metal_graph_tree.m",
+    "csrc/backends/metal/metal_graph_batch.m",
     "csrc/backends/metal/metal_graph_msl_quant.h",
     "csrc/backends/metal/metal_graph_msl_ops.h",
     "csrc/backends/metal/metal_graph_msl_ssm.h",
@@ -75,6 +88,9 @@
     "kont_mtl_graph_verify_batch",
     "kont_mtl_graph_verify_tree",
     "kont_mtl_graph_verify_tree_emmu_kv",
+    "kont_mtl_graph_forward_batch",
+    "kont_mtl_graph_forward_plan",
+    "kont_mg_forward_batch_ex",
     "kont_mtl_graph_self_draft",
     "kont_mtl_graph_set_emmu_kv_causal_experts",
     "kont_emmu_kv_tree_stage",

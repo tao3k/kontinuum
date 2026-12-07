@@ -30,6 +30,8 @@
 
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
   (let ((forb-files '("csrc/core/emmu_kv_tree.c"
+                      "csrc/backends/metal/metal_graph_tree.m"
+                      "csrc/backends/metal/metal_graph_batch.m"
                       "csrc/backends/metal/metal_graph_msl_quant.h"
                       "csrc/backends/metal/metal_graph_msl_ops.h"
                       "csrc/backends/metal/metal_graph_msl_ssm.h"
@@ -48,11 +50,14 @@
                       "csrc/core/mtl_graph_stubs.c"
                       "csrc/backends/metal/metal_graph_internal.h"
                       "csrc/backends/metal/metal_graph_exec.m"
-                      "csrc/backends/metal/metal_graph_batch.m"
-                      "csrc/backends/metal/metal_graph_tree.m"))
+                      "csrc/backends/metal/metal_graph_op_encode.m"
+                      "csrc/backends/metal/metal_graph_actuator.m"))
         (forb-syms  '("kont_mtl_graph_verify_batch"
                       "kont_mtl_graph_verify_tree"
                       "kont_mtl_graph_verify_tree_emmu_kv"
+                      "kont_mtl_graph_forward_batch"
+                      "kont_mtl_graph_forward_plan"
+                      "kont_mg_forward_batch_ex"
                       "kont_mtl_graph_self_draft"
                       "kont_mtl_graph_set_emmu_kv_causal_experts"
                       "kont_emmu_kv_tree_stage"

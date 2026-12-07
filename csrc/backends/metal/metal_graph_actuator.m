@@ -1,20 +1,20 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Pure Stateless Metal 3 Hardware Actuator (`metal_graph_tree.m`).
+ * Pure Stateless Metal 3 Hardware Actuator (`metal_graph_actuator.m`).
  *
  * Architectural Boundary Contract (`runtime/emmu-kv/actuator-boundary.json`,
- * Lean 4 Theorem 16, Quint INV-15):
- *   - ALL EMMU-KV tree staging, DAG validation, `:gerbil-ascent` ancestor masks,
- *     greedy path selection, compaction index planning, causal expert mask packing,
- *     self-draft loops, and rollback policies live EXCLUSIVELY in Scheme
- *     (`runtime/emmu-kv/tree.ss` + `runtime/decode/engine.ss`).
- *   - This file exposes ONLY pure stateless GPU primitives:
- *       1. `kont_mtl_graph_register_amx_pso` (Scheme AMX PSO installation)
- *       2. `kont_mtl_graph_forward_plan`     (1-CB op stream consuming 1120B POD plan)
- *       3. `kont_mtl_graph_compact_kv_plan`  (1-CB KV compaction from 1120B POD plan)
- *       4. `kont_mtl_graph_set_pos` / `has_recurrent` / `recur_snapshot` /
- *          `recur_restore` / `recur_replay`  (<1.5ms 0-ULP recurrent-only replay!)
+ * ADR-0151, Lean 4 ContinuationBatchFoldingSafety, Quint INV-1..16):
+ *   - ZERO tree logic, ZERO batch orchestration loops, ZERO policy in C!
+ *   - ALL EMMU-KV tree staging, DAG validation, greedy/stochastic verification,
+ *     stratum slicing (8L/CB), fiber yielding, and SRFI-226 delimited continuations
+ *     live strictly in Scheme (`runtime/decode/continuation-batch.ss`, `runtime/emmu-kv/`).
+ *   - Exposes ONLY thin stateless GPU primitives:
+ *       1. `kont_mtl_graph_load_msl_library` / `register_amx_pso` (PSO installation)
+ *       2. `kont_mtl_graph_begin_wave` / `submit_op_range` / `poll_ticket` /
+ *          `wait_ticket` / `release_tickets` / `end_wave` (async CB ticket ring)
+ *       3. `kont_mtl_graph_compact_kv_plan` (1-CB KV compaction from Scheme POD plan)
+ *       4. `kont_mtl_graph_set_pos` / `has_recurrent` / `recur_*` (recurrent actuators)
  */
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
@@ -168,25 +168,6 @@ int32_t kont_mtl_graph_register_amx_pso(kont_mtl_graph_t *g,
     }
 }
 
-int32_t kont_mtl_graph_forward_plan(kont_mtl_graph_t *g,
-                                    const int32_t *tokens,
-                                    uint32_t n_tokens,
-                                    int32_t run_lmhead,
-                                    uint32_t active_topk_and_budget,
-                                    const void *plan_bytes_opt,
-                                    uint32_t plan_len,
-                                    int32_t *out_next_tokens,
-                                    uint32_t out_u32_4[4]) {
-    if (!g || !tokens || n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
-    const kont_emmu_kv_tree_plan_t *plan = NULL;
-    if (plan_bytes_opt) {
-        if (plan_len < sizeof(kont_emmu_kv_tree_plan_t)) return -2;
-        plan = (const kont_emmu_kv_tree_plan_t *)plan_bytes_opt;
-    }
-    return kont_mg_forward_batch_ex(g, tokens, n_tokens, run_lmhead, active_topk_and_budget,
-                                    plan, out_next_tokens, out_u32_4);
-}
-
 int32_t kont_mtl_graph_compact_kv_plan(kont_mtl_graph_t *g,
                                        const void *plan_bytes,
                                        uint32_t plan_len) {
@@ -237,11 +218,11 @@ int32_t kont_mtl_graph_recur_snapshot(kont_mtl_graph_t *g) {
     g->recur_snap_pos0 = g->pos;
     if (g->n_recur == 0u) return 0;
     @autoreleasepool {
+        g->wave_gdn_readonly = 0; /* explicit full snapshot clears readonly-GDN mode (used for B > 8) */
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         kont_mg_snapshot_recurrent(g, cb, 1);
         [cb commit];
-        [cb waitUntilCompleted];
-        return (cb.status == MTLCommandBufferStatusCompleted) ? 0 : -2;
+        return 0;
     }
 }
 
@@ -254,8 +235,7 @@ int32_t kont_mtl_graph_recur_restore(kont_mtl_graph_t *g) {
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         kont_mg_snapshot_recurrent(g, cb, 0);
         [cb commit];
-        [cb waitUntilCompleted];
-        return (cb.status == MTLCommandBufferStatusCompleted) ? 0 : -2;
+        return 0;
     }
 }
 
@@ -265,9 +245,14 @@ int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc) {
     if (!g || n_acc == 0u) return 0;
     if (g->n_recur == 0u) return 0;
     if (!g->recur_inputs_saved || n_acc > g->recur_wave_B) {
-        /* Fallback if inputs were not captured (e.g. KONT_MG_PROFILE=1 mode). */
         uint32_t r4[4] = {0};
-        return kont_mg_forward_batch_ex(g, g->recur_wave_toks, n_acc, 0, 0u, NULL, NULL, r4);
+        int32_t rc = kont_mtl_graph_begin_wave(g, g->recur_wave_toks, n_acc, 0, NULL, 0u);
+        if (rc != 0) return rc;
+        int32_t tk = kont_mtl_graph_submit_op_range(g, 0u, g->n_ops, n_acc, g->pos, 0, 0u);
+        if (tk < 0) return tk;
+        rc = kont_mtl_graph_wait_ticket(g, tk);
+        if (rc != 0) return rc;
+        return kont_mtl_graph_end_wave(g, n_acc, 0, 1, NULL, r4);
     }
     @autoreleasepool {
         kont_mg_psos_t *P = g->psos;
@@ -333,8 +318,235 @@ int32_t kont_mtl_graph_recur_replay(kont_mtl_graph_t *g, uint32_t n_acc) {
             g->ple.x_tm2 = g->ple.x_tm1;
             g->ple.x_tm1 = (int64_t)g->recur_wave_toks[b];
         }
+        g->wave_gdn_readonly = 0;
         return 0;
     }
+}
+
+/* -------------------------------------------------------------------------
+ * Stateless Async Command-Buffer Wave-Slice Actuator (ADR-0151, REQ-CBF-1)
+ * ------------------------------------------------------------------------- */
+#include <sys/resource.h>
+
+uint32_t kont_mtl_graph_op_kind(const kont_mtl_graph_t *g, uint32_t op_idx) {
+    if (!g || op_idx >= g->n_ops) return 0xFFFFFFFFu;
+    return g->ops[op_idx].kind;
+}
+
+int32_t kont_mtl_graph_begin_wave(kont_mtl_graph_t *g,
+                                  const int32_t *tokens,
+                                  uint32_t n_tokens,
+                                  int32_t save_recur_in,
+                                  const void *plan_bytes_opt,
+                                  uint32_t plan_len) {
+    if (!g || !tokens || n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
+    if (!g->psos || !g->psos->batch_psos_ready) return -9;
+    if (g->pos + n_tokens >= g->max_seq) return -2;
+    if (plan_bytes_opt && plan_len < (uint32_t)sizeof(kont_emmu_kv_tree_plan_t)) return -2;
+    @autoreleasepool {
+        g->wave_t0_ms = kont_mtl_now_ms();
+        uint64_t need_moe_tmp = (uint64_t)n_tokens * 8ULL * 8192ULL * sizeof(float);
+        if (!kont_mg_ensure_batch_scratch(g, need_moe_tmp)) return -4;
+
+        kont_emmu_kv_tree_plan_t *tm_dst = (kont_emmu_kv_tree_plan_t *)[g->emmu_kv_plan_buf contents];
+        if (plan_bytes_opt) {
+            memcpy(tm_dst, plan_bytes_opt, sizeof(*tm_dst));
+        } else {
+            memset(tm_dst, 0, sizeof(*tm_dst));
+            tm_dst->is_tree = 0u;
+            tm_dst->spine_pos0 = g->pos;
+            tm_dst->n_nodes = n_tokens;
+        }
+
+        uint32_t *tptr = (uint32_t *)[g->toks_buf contents];
+        for (uint32_t b = 0u; b < n_tokens; ++b) {
+            int32_t tk = tokens[b];
+            tptr[b] = (tk >= 0 && (g->vocab_size == 0u || (uint32_t)tk < g->vocab_size)) ? (uint32_t)tk : 0u;
+            g->recur_wave_toks[b] = tk;
+        }
+        g->recur_wave_B = n_tokens;
+        g->wave_save_recur_in = (save_recur_in != 0 && g->n_recur > 0u && n_tokens > 1u) ? 1 : 0;
+        g->wave_gdn_readonly  = (save_recur_in == 2 && g->n_recur > 0u && n_tokens > 1u && n_tokens <= 8u) ? 1 : 0;
+        if (g->wave_save_recur_in) g->recur_inputs_saved = 0;
+        if (g->wave_gdn_readonly) {
+            g->saved_ple_x1 = g->ple.x_tm1;
+            g->saved_ple_x2 = g->ple.x_tm2;
+            g->recur_snap_pos0 = g->pos;
+        }
+
+        g->wave_last_E = 256u;
+        g->wave_last_k = 8u;
+        g->wave_last_tw = KONT_MG_NONE_BUF;
+        g->wave_gdn_idx = 0u;
+
+        int64_t x1 = g->ple.x_tm1, x2 = g->ple.x_tm2;
+        if (g->ple.active && g->ple.target_buf_id < g->n_bufs) {
+            float *ple_dst = (float *)[g->bufs[g->ple.target_buf_id] contents];
+            uint32_t ple_elems = (uint32_t)(g->buf_stride[g->ple.target_buf_id] / sizeof(float));
+            kont_mg_ple_host_t tmp_ple = g->ple;
+            for (uint32_t b = 0u; b < n_tokens; ++b) {
+                kont_mg_ple_gather_host(&tmp_ple, tokens[b], ple_dst + (size_t)b * ple_elems);
+                tmp_ple.x_tm2 = tmp_ple.x_tm1;
+                tmp_ple.x_tm1 = (int64_t)tokens[b];
+            }
+            x1 = tmp_ple.x_tm1;
+            x2 = tmp_ple.x_tm2;
+        }
+        g->wave_ple_x1 = x1;
+        g->wave_ple_x2 = x2;
+        return 0;
+    }
+}
+
+int32_t kont_mtl_graph_submit_op_range(kont_mtl_graph_t *g,
+                                       uint32_t op_start,
+                                       uint32_t op_end,
+                                       uint32_t n_tokens,
+                                       uint32_t pos0,
+                                       int32_t run_lmhead,
+                                       uint32_t active_topk_and_budget) {
+    if (!g || !g->psos || !g->psos->batch_psos_ready) return -9;
+    if (n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
+    if (op_start > op_end || op_end > g->n_ops) return -5;
+    int32_t slot = -1;
+    for (uint32_t k = 0u; k < KONT_MG_MAX_TICKETS; ++k) {
+        uint32_t cand = (g->ticket_next + k) % KONT_MG_MAX_TICKETS;
+        if (!g->ticket_active[cand]) {
+            slot = (int32_t)cand;
+            g->ticket_next = (cand + 1u) % KONT_MG_MAX_TICKETS;
+            break;
+        }
+    }
+    if (slot < 0) return -6;
+    @autoreleasepool {
+        uint32_t active_topk   = active_topk_and_budget & 0xFFu;
+        uint32_t expert_budget = (active_topk_and_budget >> 8u) & 0xFFu;
+        id<MTLCommandBuffer> cb = [g->queue commandBuffer];
+        if (!cb) return -7;
+        /* ADR-0094: for B<=8 readonly-GDN waves, snapshot only tiny ~2.9 MiB conv1d/PLE rings in-band! */
+        if (g->wave_gdn_readonly && op_start == 0u) {
+            kont_mg_snapshot_recurrent(g, cb, 1);
+        }
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        int save_rec = g->wave_save_recur_in;
+        for (uint32_t i = op_start; i < op_end; ++i) {
+            const kont_mg_op_t *op = &g->ops[i];
+            if (save_rec && op->kind == KONT_MG_OP_PLE_GATE_CONV && g->recur_ple_h4) {
+                [enc endEncoding];
+                id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                id<MTLBuffer> b0 = mgt_buf(g, op->bufs[0]), b1 = mgt_buf(g, op->bufs[1]), b2 = mgt_buf(g, op->bufs[2]);
+                NSUInteger s0 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
+                NSUInteger s1 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[1]];
+                NSUInteger s2 = (NSUInteger)n_tokens * g->buf_stride[op->bufs[2]];
+                if (s0 > 0 && s0 <= b0.length) [bl copyFromBuffer:b0 sourceOffset:0 toBuffer:g->recur_ple_h4 destinationOffset:0 size:s0];
+                if (s1 > 0 && s1 <= b1.length) [bl copyFromBuffer:b1 sourceOffset:0 toBuffer:g->recur_ple_k  destinationOffset:0 size:s1];
+                if (s2 > 0 && s2 <= b2.length) [bl copyFromBuffer:b2 sourceOffset:0 toBuffer:g->recur_ple_v  destinationOffset:0 size:s2];
+                [bl endEncoding];
+                enc = [cb computeCommandEncoder];
+            } else if (save_rec && op->kind == KONT_MG_OP_GDN_CONV_SILU && g->wave_gdn_idx < g->n_recur_gdn && g->recur_gdn_qkv[g->wave_gdn_idx]) {
+                uint32_t gi = g->wave_gdn_idx;
+                uint32_t ba_bid = (i + 2u < g->n_ops && g->ops[i + 2u].kind == KONT_MG_OP_GDN_RECURRENCE)
+                                ? g->ops[i + 2u].bufs[1] : KONT_MG_NONE_BUF;
+                [enc endEncoding];
+                id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                id<MTLBuffer> bq = mgt_buf(g, op->bufs[0]);
+                NSUInteger sq = (NSUInteger)n_tokens * g->buf_stride[op->bufs[0]];
+                if (sq > 0 && sq <= bq.length) [bl copyFromBuffer:bq sourceOffset:0 toBuffer:g->recur_gdn_qkv[gi] destinationOffset:0 size:sq];
+                if (ba_bid < g->n_bufs && g->recur_gdn_ba[gi]) {
+                    id<MTLBuffer> bb = mgt_buf(g, ba_bid);
+                    NSUInteger sb = (NSUInteger)n_tokens * g->buf_stride[ba_bid];
+                    if (sb > 0 && sb <= bb.length) [bl copyFromBuffer:bb sourceOffset:0 toBuffer:g->recur_gdn_ba[gi] destinationOffset:0 size:sb];
+                }
+                [bl endEncoding];
+                enc = [cb computeCommandEncoder];
+                g->wave_gdn_idx++;
+            }
+            kont_mg_encode_batch_op(enc, g, op, n_tokens, pos0, run_lmhead,
+                                    active_topk, expert_budget,
+                                    &g->wave_last_E, &g->wave_last_k, &g->wave_last_tw);
+        }
+        [enc endEncoding];
+        [cb commit];
+        g->ticket_cbs[slot] = cb;
+        g->ticket_active[slot] = 1u;
+        if (save_rec && op_end == g->n_ops) g->recur_inputs_saved = 1;
+        return slot;
+    }
+}
+
+int32_t kont_mtl_graph_poll_ticket(kont_mtl_graph_t *g, int32_t ticket) {
+    if (!g || ticket < 0 || (uint32_t)ticket >= KONT_MG_MAX_TICKETS) return -1;
+    if (!g->ticket_active[ticket] || !g->ticket_cbs[ticket]) return -1;
+    MTLCommandBufferStatus st = g->ticket_cbs[ticket].status;
+    if (st == MTLCommandBufferStatusCompleted) return 1;
+    if (st == MTLCommandBufferStatusError) return -3;
+    return 0;
+}
+
+int32_t kont_mtl_graph_wait_ticket(kont_mtl_graph_t *g, int32_t ticket) {
+    if (!g || ticket < 0 || (uint32_t)ticket >= KONT_MG_MAX_TICKETS) return -1;
+    if (!g->ticket_active[ticket] || !g->ticket_cbs[ticket]) return -1;
+    id<MTLCommandBuffer> cb = g->ticket_cbs[ticket];
+    if (cb.status < MTLCommandBufferStatusCompleted) {
+        [cb waitUntilCompleted];
+    }
+    MTLCommandBufferStatus st = cb.status;
+    g->ticket_cbs[ticket] = nil;
+    g->ticket_active[ticket] = 0u;
+    return (st == MTLCommandBufferStatusCompleted) ? 0 : -3;
+}
+
+void kont_mtl_graph_release_tickets(kont_mtl_graph_t *g) {
+    if (!g) return;
+    for (uint32_t k = 0u; k < KONT_MG_MAX_TICKETS; ++k) {
+        if (g->ticket_active[k] && g->ticket_cbs[k]) {
+            if (g->ticket_cbs[k].status < MTLCommandBufferStatusCompleted) {
+                [g->ticket_cbs[k] waitUntilCompleted];
+            }
+            g->ticket_cbs[k] = nil;
+            g->ticket_active[k] = 0u;
+        }
+    }
+}
+
+int32_t kont_mtl_graph_end_wave(kont_mtl_graph_t *g,
+                                uint32_t n_tokens,
+                                int32_t run_lmhead,
+                                int32_t advance_pos,
+                                int32_t *out_next_tokens,
+                                uint32_t out_u32_4[4]) {
+    if (!g || n_tokens == 0u || n_tokens > KONT_MG_MAX_BATCH) return -1;
+    double dt_ms = kont_mtl_now_ms() - g->wave_t0_ms;
+    if (advance_pos != 0) {
+        g->ple.x_tm1 = g->wave_ple_x1;
+        g->ple.x_tm2 = g->wave_ple_x2;
+        g->pos += n_tokens;
+    }
+    uint32_t nan_inf = 0u;
+    if (run_lmhead && g->out_tok_buf_id < g->n_bufs && g->out_val_buf_id < g->n_bufs) {
+        const uint32_t *ot = (const uint32_t *)[g->bufs[g->out_tok_buf_id] contents];
+        const float    *ov = (const float    *)[g->bufs[g->out_val_buf_id] contents];
+        for (uint32_t b = 0u; b < n_tokens; ++b) {
+            if (!isfinite(ov[b])) nan_inf = 1u;
+            if (out_next_tokens) out_next_tokens[b] = (int32_t)ot[b];
+        }
+    }
+    const uint32_t *bkt = g->moe_buckets_buf ? (const uint32_t *)[g->moe_buckets_buf contents] : NULL;
+    uint32_t last_u = bkt ? bkt[12] : 0u;
+    if (out_u32_4) {
+        out_u32_4[0] = nan_inf;
+        out_u32_4[1] = (uint32_t)(dt_ms > 0.0 ? (dt_ms * 1000.0) : 1.0);
+        out_u32_4[2] = g->pos;
+        out_u32_4[3] = last_u * 100u;
+    }
+    return 0;
+}
+
+int64_t kont_mtl_process_majflt(void) {
+    struct rusage ru;
+    memset(&ru, 0, sizeof(ru));
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return -1;
+    return (int64_t)ru.ru_majflt;
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

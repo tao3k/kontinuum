@@ -33,6 +33,8 @@
       (decl (device float *) S (+ S_all (* (* (call ulong hv) (call ulong dk)) (call ulong dk))))
       (decl float s_a (ref ssm_a hv))
       (decl float dtb (ref dt_bias hv))
+      (decl uint act_k (bit-and gate_act (u 1)))
+      (decl bool write_s (or (== (bit-and gate_act (u 2)) (u 0)) (> B (u 8))))
       (if (and (== tgs (u 512)) (== dk (u 128)))
         ((tg-array2 float K_ch 8 128)
           (tg-array2 float Q_ch 8 128)
@@ -172,11 +174,11 @@
     (+ (+ (ref2 sh_sq t (int 0)) (ref2 sh_sq t (int 1))) (+ (ref2 sh_sq t (int 2)) (ref2 sh_sq t (int 3)))))
   (decl float inv (call rsqrt (+ (/ tot (f 128.0)) eps)))
   (decl float z_j (ref qkv_gate (+ (+ (* (+ b0 t) qkv_stride) (* (+ (+ (* (u 2) nk) nv) hv) (u 128))) j)))
-  (decl float gg (?: (== gate_act (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
+  (decl float gg (?: (== act_k (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
   (set! (ref y_out (+ (* (+ (* (+ b0 t) nv) hv) (u 128)) j)) (* (* (* (ref2 Y0_sh t j) inv) nw) gg)))
                 ))
-            (scope
-              (decl float g_end (call exp (ref log_G (- c (u 1)))))
+            (if write_s
+              ((decl float g_end (call exp (ref log_G (- c (u 1)))))
               (decl simdgroup_float8x8 md)
               (call-stmt
                 simdgroup_load
@@ -217,7 +219,7 @@
                     (ref S (+ (+ (* rr1 (u 128)) col_sg) dj))
                     g_end
                     (ref2 U_sh sg (+ (* (+ dr0 (u 1)) (u 8)) dj))))
-                (sg-barrier)))
+                (sg-barrier))))
             (tg-barrier))
           (return)))
       (tg-array float q_sh 128)
@@ -253,7 +255,7 @@
           (if (< j off) ((+= (ref sh_sq j) (ref sh_sq (+ j off)))))
           (tg-barrier))
         (decl float inv (call rsqrt (+ (/ (ref sh_sq (int 0)) (call float dk)) eps)))
-        (decl float gg (?: (== gate_act (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
+        (decl float gg (?: (== act_k (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
         (set! (ref y_out (+ (* (+ (* b nv) hv) dk) j)) (* (* (* yj inv) nw) gg))
         (tg-barrier))))
 )

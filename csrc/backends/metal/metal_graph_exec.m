@@ -398,6 +398,34 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
     }
     case KONT_MG_OP_ROUTER_TOPK: {
         mg_router_u_t rp = { op->u[0], op->u[1], op->u[2], op->u[3], op->f[0] };
+        if (P->batch_psos_ready && P->router_norm_b && P->router_proj_b && P->router_sel_b && g->moe_tmp_buf) {
+            uint32_t B1 = 1u, eff_k = rp.K;
+            NSUInteger log_off = ((NSUInteger)rp.H * sizeof(float) + 255u) & ~(NSUInteger)255u;
+            [enc setComputePipelineState:P->router_norm_b];
+            [enc setBuffer:mg_buf(g, op->bufs[0]) offset:0 atIndex:0];
+            mg_bind_w(enc, g, op->weights[1], 1);
+            [enc setBuffer:g->moe_tmp_buf offset:0 atIndex:2];
+            [enc setBytes:&rp length:sizeof(rp) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            [enc setComputePipelineState:P->router_proj_b];
+            [enc setBuffer:g->moe_tmp_buf offset:0 atIndex:0];
+            mg_bind_w(enc, g, op->weights[0], 1);
+            mg_bind_w(enc, g, op->weights[3], 2);
+            [enc setBuffer:g->moe_tmp_buf offset:log_off atIndex:3];
+            [enc setBuffer:mg_buf(g, op->bufs[3]) offset:0 atIndex:4];
+            [enc setBytes:&rp length:sizeof(rp) atIndex:5];
+            [enc setBytes:&B1 length:4 atIndex:6];
+            [enc dispatchThreadgroups:MTLSizeMake((rp.E + 3u) / 4u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc setComputePipelineState:P->router_sel_b];
+            [enc setBuffer:g->moe_tmp_buf offset:log_off atIndex:0];
+            mg_bind_w(enc, g, op->weights[2], 1);
+            [enc setBuffer:mg_buf(g, op->bufs[1]) offset:0 atIndex:2];
+            [enc setBuffer:mg_buf(g, op->bufs[2]) offset:0 atIndex:3];
+            [enc setBytes:&rp length:sizeof(rp) atIndex:4];
+            [enc setBytes:&eff_k length:4 atIndex:5];
+            [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            break;
+        }
         uint32_t tgs = (rp.E > 128u) ? 256u : 128u;
         [enc setComputePipelineState:P->router_topk];
         [enc setBuffer:mg_buf(g, op->bufs[0]) offset:0 atIndex:0];
@@ -508,7 +536,7 @@ static void mg_encode_op(id<MTLComputeCommandEncoder> enc, kont_mtl_graph_t *g,
         [enc setBytes:&LR length:4 atIndex:5];
         [enc setBytes:&ns length:4 atIndex:6];
         [enc setBytes:&tt length:4 atIndex:7];
-        [enc dispatchThreadgroups:MTLSizeMake((H + 3u) / 4u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((H + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         break;
     }
     case KONT_MG_OP_HC_POST_INJECT: {
@@ -618,6 +646,9 @@ int32_t kont_mg_run_single_cb(kont_mtl_graph_t *g, int32_t tok_id, int run_lmhea
     if (g->ple.active && g->ple.target_buf_id < g->n_bufs) {
         kont_mg_ple_gather_host(&g->ple, tok_id, (float *)[g->bufs[g->ple.target_buf_id] contents]);
     }
+    if (g->psos->batch_psos_ready && !g->moe_tmp_buf) {
+        (void)kont_mg_ensure_batch_scratch(g, 65536ULL);
+    }
     id<MTLCommandBuffer> cb = [g->queue commandBuffer];
     id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
     for (uint32_t i = 0; i < g->n_ops; ++i) {
@@ -646,7 +677,13 @@ int32_t kont_mtl_graph_prefill(kont_mtl_graph_t *g, const int32_t *tokens, uint3
                 if (rc != 0) return rc;
             } else {
                 uint32_t st4[4] = {0};
-                int32_t rc = kont_mtl_graph_forward_batch(g, tokens + off, chunk, 0, 0u, NULL, st4);
+                int32_t rc = kont_mtl_graph_begin_wave(g, tokens + off, chunk, 0, NULL, 0u);
+                if (rc != 0) return rc;
+                int32_t tk = kont_mtl_graph_submit_op_range(g, 0u, g->n_ops, chunk, g->pos, 0, 0u);
+                if (tk < 0) return tk;
+                rc = kont_mtl_graph_wait_ticket(g, tk);
+                if (rc != 0) return rc;
+                rc = kont_mtl_graph_end_wave(g, chunk, 0, 1, NULL, st4);
                 if (rc != 0) return rc;
             }
             off += chunk;
