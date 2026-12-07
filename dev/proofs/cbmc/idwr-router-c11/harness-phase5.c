@@ -641,5 +641,29 @@ int main(void) {
         assert(kont_idwr_spectral_8d_admitted(0u, 1u, 12u, 1048576u, 300u, 0u, 1u, 4u, 32u, 0u) == 0);
         assert(kont_idwr_spectral_8d_admitted(0u, 1u, 12u, 0u, 915u, 256u, 500u, 32u, 32u, 0u) == 0);
     }
+
+    /* 71. REQ-IDWR-71: Unified 8D Endogenous Self-Gated Runtime Controller (`200/200` CBMC GRAND MILESTONE!) */
+    {
+        uint32_t u_as = nondet_u32(), u_ar = nondet_u32(), u_eg = nondet_u32(), u_od = nondet_u32();
+        uint32_t u_fw = nondet_u32(), u_co = nondet_u32(), u_dp = nondet_u32(), u_dm = nondet_u32();
+        uint32_t u_hr = nondet_u32(), u_cf = nondet_u32(), u_cd = nondet_u32(), u_cr = nondet_u32();
+        uint32_t u_bp = nondet_u32(), u_ba = nondet_u32(), u_bm = nondet_u32(), u_sc = nondet_u32();
+        uint32_t u_so = nondet_u32(), u_pm = nondet_u32(), u_nf = nondet_u32();
+        if (kont_idwr_unified_8d_runtime_admitted(u_as, u_ar, u_eg, u_od, u_fw, u_co, u_dp, u_dm,
+                                                  u_hr, u_cf, u_cd, u_cr, u_bp, u_ba, u_bm, u_sc,
+                                                  u_so, u_pm, u_nf)) {
+            assert(u_ar == 0u && u_eg >= 1u && u_eg <= 5000u && u_fw >= 1u && u_od >= 1u && u_od < u_fw);
+            assert(u_as == 0u && u_co >= 2u && u_dp >= 1u && u_dp <= 512u && u_dm >= 1u && u_dm <= 512u && u_hr >= 4096u);
+            assert(u_cf == 0u && u_cd <= 5u && u_cr >= 50u);
+            assert(u_bp >= 85u && u_ba == u_fw && u_bm <= 5u);
+            assert(u_sc >= 10u && u_so <= 5u && u_pm >= 90u && u_nf == 0u);
+        }
+        assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 95u, 32u, 1u, 24u, 1u, 100u, 0u) == 1);
+        assert(kont_idwr_unified_8d_runtime_admitted(0u, 2500u, 9000u, 0u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 95u, 32u, 1u, 24u, 1u, 100u, 0u) == 0);
+        assert(kont_idwr_unified_8d_runtime_admitted(128u, 0u, 180u, 4u, 32u, 1u, 2048u, 2048u, 512u, 0u, 0u, 67u, 95u, 32u, 1u, 24u, 1u, 100u, 0u) == 0);
+        assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 99u, 99u, 10u, 95u, 32u, 1u, 24u, 1u, 100u, 0u) == 0);
+        assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 20u, 10u, 99u, 24u, 1u, 100u, 0u) == 0);
+        assert(kont_idwr_unified_8d_runtime_admitted(0u, 0u, 180u, 4u, 32u, 2u, 290u, 286u, 32768u, 0u, 0u, 67u, 95u, 32u, 1u, 2u, 99u, 10u, 0u) == 0);
+    }
     return 0;
 }

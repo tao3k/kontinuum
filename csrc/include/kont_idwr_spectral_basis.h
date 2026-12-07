@@ -52,6 +52,12 @@ kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_from_context(
 
 void kont_idwr_spectral_bank_close(kont_idwr_spectral_bank_t *sb);
 
+/* Read-only zero-copy accessor to orthonormal basis `V_r` for endogenous self-gating. */
+int32_t kont_idwr_spectral_bank_raw_vr(const kont_idwr_spectral_bank_t *sb,
+                                       const float **out_vr,
+                                       uint32_t *out_rank_r,
+                                       uint32_t *out_hidden_dim);
+
 /* Fast 8D Manifold Forward Pass (ZERO `.gguf` cold expert pages touched!):
  *   1. Shared projection: `z = V_r * x` (`wave_tokens x r`, reusable across all experts!)
  *   2. Compact quotient matmul: `y_par = C_e * z` (`wave_tokens x rows_per_expert`)

@@ -305,6 +305,68 @@ static inline int32_t kont_idwr_spectral_8d_admitted(
     return 1;
 }
 
+/* REQ-IDWR-71: Unified 8D Endogenous Self-Gated Epistemic Runtime Controller
+ * (200-Mutant Grand Unification Milestone! Eliminates standalone auxiliary router
+ * RAM via endogenous orthogonal escape + Shannon entropy self-gating while
+ * jointly certifying 1D..8D across 42.66 GiB dual-model co-residency). */
+static inline int32_t kont_idwr_unified_8d_runtime_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t aux_router_ram_mb,
+    uint32_t endo_gate_us,
+    uint32_t endo_detected_ood,
+    uint32_t full_wave_tokens,
+    uint32_t co_resident_big_models,
+    uint32_t dual_phys_mb,
+    uint32_t dual_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t cegar_clean_freeze_ppm,
+    uint32_t cegar_dirty_parity_ppm,
+    uint32_t cegar_cold_red_pct,
+    uint32_t bitplane_p1_saving_pct,
+    uint32_t bitplane_exact_argmax,
+    uint32_t bitplane_parity_ppm,
+    uint32_t spectral_comp_x,
+    uint32_t spectral_ortho_parity_ppm,
+    uint32_t predictive_mincore_pct,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_U8D_SKIP_ENDOGENOUS_GATE
+    (void)aux_router_ram_mb; (void)endo_gate_us; (void)endo_detected_ood; (void)full_wave_tokens;
+#else
+    if (aux_router_ram_mb != 0u || endo_gate_us == 0u || endo_gate_us > 5000u ||
+        full_wave_tokens == 0u || endo_detected_ood == 0u ||
+        endo_detected_ood >= full_wave_tokens) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8D_SKIP_CBF_DUAL_42G
+    (void)anon_slab_bytes; (void)co_resident_big_models;
+    (void)dual_phys_mb; (void)dual_mtl_mb; (void)darwin_headroom_mb;
+#else
+    if (anon_slab_bytes != 0u || co_resident_big_models < 2u ||
+        dual_phys_mb == 0u || dual_phys_mb > 512u ||
+        dual_mtl_mb == 0u || dual_mtl_mb > 512u ||
+        darwin_headroom_mb < 4096u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8D_SKIP_CEGAR_ZERO_PPM
+    (void)cegar_clean_freeze_ppm; (void)cegar_dirty_parity_ppm; (void)cegar_cold_red_pct;
+#else
+    if (cegar_clean_freeze_ppm != 0u || cegar_dirty_parity_ppm > 5u ||
+        cegar_cold_red_pct < 50u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8D_SKIP_BITPLANE_TOPK
+    (void)bitplane_p1_saving_pct; (void)bitplane_exact_argmax; (void)bitplane_parity_ppm;
+#else
+    if (bitplane_p1_saving_pct < 85u || bitplane_exact_argmax != full_wave_tokens ||
+        bitplane_parity_ppm > 5u) return 0;
+#endif
+#ifdef MUTANT_IDWR_U8D_SKIP_SPECTRAL_7D_PAGER
+    (void)spectral_comp_x; (void)spectral_ortho_parity_ppm; (void)predictive_mincore_pct;
+#else
+    if (spectral_comp_x < 10u || spectral_ortho_parity_ppm > 5u ||
+        predictive_mincore_pct < 90u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

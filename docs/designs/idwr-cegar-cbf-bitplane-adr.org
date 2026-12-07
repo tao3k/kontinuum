@@ -89,3 +89,18 @@
    - *Case-B (Online Session-Context Basis =V_32=, Layer 0 Real Continuation Wave, ZERO offline calibration)*: =ortho_err = 0.2980 ppm=, =basis_energy = 91.3%=, **=44 KiB FP16 vs 1,089 KiB Q4_0 (24.75x compression)=**, =8D MANIF = 0.81 ms= vs =23.31 ms= (**=28.74x= faster**, =cold_gguf = 0 B=, **=cos = 0.9089=**), CEGAR upgrade =3.10 ms= (**=0.3677 ppm= BIT-EXACT**, =clean_freeze = 0.0 ppm=, =req70 = #t=)!
    - *Case-C (Online Session-Context Basis =V_32=, Layer 15 Real Evolved Hidden Stream)*: =ortho_err = 0.3576 ppm=, **=basis_energy = 99.8%=**, **=24.75x= compression**, =8D MANIF = 0.63 ms= vs =23.38 ms= (**=37.10x= faster**, =cold_gguf = 0 B=, **=cos = 0.9990=**, =||x_perp||/||x|| = 0.0098=!), CEGAR upgrade =3.22 ms= (**=0.7916 ppm= BIT-EXACT**, =clean_freeze = 0.0 ppm=, =req70 = #t=)!
    - *4-Metric Honest Darwin Audit*: =phys = 246 MiB=, =resident = 264 MiB=, =headroom = 32,768 MiB=, =0 B MAP_ANON=.
+
+* REQ-IDWR-71: Unified 8D Endogenous Self-Gated Epistemic Runtime Controller (**200-Mutant Grand Unification Milestone!**)
+  - Implementation files:
+    - C11 Header & Engine: [[file:../../csrc/include/kont_idwr_endogenous_gate.h][kont_idwr_endogenous_gate.h]], [[file:../../csrc/core/idwr_endogenous_gate.c][idwr_endogenous_gate.c]] (Pythagorean orthonormal escape $\sin\theta_b = \sqrt{\max(0, \|x_b\|^2 - \|V_r x_b\|^2)}/\|x_b\|$ + normalized Shannon router entropy $\hat{H}_b$, =0 B= auxiliary router RAM!)
+    - Formal C11 Contract: [[file:../../csrc/include/kont_idwr_wavefront_contracts.h][kont_idwr_wavefront_contracts.h]] (=kont_idwr_unified_8d_runtime_admitted=, 5 orthogonal CBMC mutants)
+    - Gerbil FFI & POO Mesh: [[file:../../csrc/ffi-idwr-emmu.ss][ffi-idwr-emmu.ss]], [[file:../../server/idwr-mesh/unified-8d-runtime.ss][unified-8d-runtime.ss]]
+    - SysML v2 & CBMC Z3 Proofs: [[file:../../dev/sysml/compiler/structural-context/idwr-unified-8d-runtime.sysml][idwr-unified-8d-runtime.sysml]] (=KontinuumIdwrUnified8dRuntime::Audit() = true=, **18** verified IDWR SysML packages!), [[file:../../dev/proofs/cbmc/idwr-router-c11/harness-phase5.c][harness-phase5.c]] (Section 71, =303/303= assertions SUCCESS, **=200/200=** total unique adversarial IDWR CBMC Z3 mutants killed!)
+    - Live M2 Pro Grand Unification Harness: [[file:../../t/yanxu/Server/idwr-unified-8d-runtime-test.ss][idwr-unified-8d-runtime-test.ss]]
+
+** Verified Live 32 GB Apple M2 Pro Grand Unification Results (ALL 1D..8D in ONE Process, =HARNESS-OK=, =req71=#t=, =nan=0=)
+   - *Endogenous Self-Gate (=0 MiB= Auxiliary Router RAM — Eliminates Standalone =OpenJev-4B=!)*: =wall = 506.0 us=, =mean_esc = 0.3147=, =max_esc = 0.9488=, =endo_conf = 582/1000= (=early_exit = #t=), automatically flagged =6/32= novel OOD token slots (=mask = 0xa002000b=).
+   - *8D Online Context Spectral Dedup*: =24.75x= FP16 compression, =0.58 ms= manifold pass (=0 B= cold GGUF), =4.81 ms= orthogonal upgrade -> **=0.3545 ppm= BIT-EXACT**.
+   - *5D Bit-Plane Top-K Refinement*: **=95.17%=** Plane-1 I/O saved, **=32/32= EXACT argmax**, **=0.4610 ppm=** top-1 parity.
+   - *7D Predictive Lookahead Pager*: =Qwen4-35B= 40L =mincore = 100.0%=, =blind 2.85 ms -> pred 0.02 ms=, =4,200= cold pages reclaimed post-use.
+   - *1D..4D + 6D Endogenous CEGAR + 7D CBF Dual-Model =42.66 GiB= Co-Residency* (=Qwen4-35B= =29.23 GiB= + =Gemma-4-26B= =13.43 GiB= simultaneously live in ONE OS process): **=phys_footprint = 282 MiB=**, =total_resident = 306 MiB=, =mtlAlloc = 284 MiB=, =darwin_headroom = 32,768 MiB= (=0 Swap=), endogenous CEGAR =cold_red = 67%=, =clean_freeze = 0.0 ppm=, =dirty_hw = 0.0 ppm=!

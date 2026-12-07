@@ -469,6 +469,17 @@ void kont_idwr_spectral_bank_close(kont_idwr_spectral_bank_t *sb) {
     free(sb);
 }
 
+int32_t kont_idwr_spectral_bank_raw_vr(const kont_idwr_spectral_bank_t *sb,
+                                       const float **out_vr,
+                                       uint32_t *out_rank_r,
+                                       uint32_t *out_hidden_dim) {
+    if (!sb || !sb->vr) return 0;
+    if (out_vr)         *out_vr         = sb->vr;
+    if (out_rank_r)     *out_rank_r     = sb->rank_r;
+    if (out_hidden_dim) *out_hidden_dim = sb->hidden_dim;
+    return 1;
+}
+
 /* =========================================================================
  * 2. Fast 8D Manifold Forward Pass (`z = V_r x`, `y_par = C_e z`, 0 cold I/O!)
  * ========================================================================= */

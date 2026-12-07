@@ -21,4 +21,5 @@
         "cegar-microslice-cbf"
         "bitplane-pager"
         "predictive-pager"
-        "spectral-basis")))
+        "spectral-basis"
+        "unified-8d-runtime")))
