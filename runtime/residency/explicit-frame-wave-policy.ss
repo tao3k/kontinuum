@@ -46,19 +46,19 @@
 ;; Mirrors `+trap-pin-detach-threshold-ms+` (`wait_ms > 10 ms` detaches to `'watch-only`).
 (def +frame-pin-detach-threshold-ms+       10)
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0118` x `ADR-0120..0130`
-;; x `REQ-IDWR-72..86`): 7 microkernel + 11 EMMU (+4 ADR-0118) + 5 IDWR = 23.
+;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0131`
+;; x `REQ-IDWR-72..87`): 7 microkernel + 15 EMMU (+4 ADR-0119) + 5 IDWR = 27.
 (def +frame-island-one-count+              7)
-(def +frame-island-two-count+              11)
+(def +frame-island-two-count+              15)
 (def +frame-island-three-count+            5)
-(def +frame-total-manifest-count+          23)
+(def +frame-total-manifest-count+          27)
 
 ;; Island-2 exact HTTP method+path surface (Audit F18 explicitly distinguishes
-;; the 8 strict u32 tenant-guarded POST routes from the 1 operator reaper POST).
-(def +frame-island-two-tenant-post-count+  8)
-(def +frame-island-two-reaper-post-count+  1)
-(def +frame-island-two-exact-post-count+   9)
-(def +frame-island-two-exact-get-count+    3)
+;; the 10 strict u32 tenant-guarded POST routes from the 2 operator reaper POSTs).
+(def +frame-island-two-tenant-post-count+  10)
+(def +frame-island-two-reaper-post-count+  2)
+(def +frame-island-two-exact-post-count+   12)
+(def +frame-island-two-exact-get-count+    4)
 
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
@@ -142,7 +142,7 @@
        (wavefront-winner-equiv? (hash-get rec-a "wavefront")
                                 (hash-get rec-b "wavefront"))))
 
-;; Exact Island-2 POST routes protected by strict F12 u32 `tenant_domain` seal (8).
+;; Exact Island-2 POST routes protected by strict F12 u32 `tenant_domain` seal (10).
 (def (strict-island-two-tenant-guarded-post-routes)
   '("/v1/emmu/unified-wave"
     "/v1/emmu/unified-wave/stream"
@@ -150,22 +150,26 @@
     "/v1/emmu/sessions/governed-wave"
     "/v1/emmu/sessions/firewall"
     "/v1/emmu/sessions/escape-residency-wave"
+    "/v1/emmu/sessions/resumable-wave/resume/stream"
     "/v1/emmu/sessions/resumable-wave/resume"
+    "/v1/emmu/sessions/resumable-wave/stream"
     "/v1/emmu/sessions/resumable-wave"))
 
-;; Host-level operator reaper POST route (1; Audit F18 notes no per-tenant seal).
+;; Host-level operator reaper POST routes (2; Audit F18 notes no per-tenant seal).
 (def (strict-island-two-operator-post-routes)
-  '("/v1/emmu/sessions/silicon-bank/reap"))
+  '("/v1/emmu/sessions/silicon-bank/reap"
+    "/v1/emmu/sessions/streaming-fabric/reap"))
 
 (def (strict-island-two-post-routes)
   (append (strict-island-two-tenant-guarded-post-routes)
           (strict-island-two-operator-post-routes)))
 
-;; Exact Island-2 GET routes (3; `/v1/emmu/sessions/telemetry` also accepts `?query`).
+;; Exact Island-2 GET routes (4; `/v1/emmu/sessions/telemetry` also accepts `?query`).
 (def (strict-island-two-get-routes)
   '("/v1/emmu/host/uma-headroom"
     "/v1/emmu/sessions/telemetry"
-    "/v1/emmu/sessions/silicon-bank/telemetry"))
+    "/v1/emmu/sessions/silicon-bank/telemetry"
+    "/v1/emmu/sessions/streaming-fabric/telemetry"))
 
 ;; Method-aware exact Island-2 route allowlist (rejects suffix/prefix smuggling).
 (def (strict-island-two-route-allowed? method path)

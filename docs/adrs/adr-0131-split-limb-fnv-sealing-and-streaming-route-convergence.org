@@ -1,0 +1,102 @@
+#+TITLE: ADR-0131: Split-Limb Fixnum FNV-64 Hardware-Bit Sealing, Async-Wave Modular Split & Streaming Silicon Route Convergence
+#+AUTHOR: Kontinuum True-SMP Systems Team
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+SCHEMA: kontinuum.sdd.adr.v1
+#+PHASE: 84
+#+REQUIREMENTS: REQ-SEAL-1, REQ-SEAL-2, REQ-SEAL-3, REQ-SEAL-4, REQ-SEAL-5
+
+* Context
+
+Post-rebase profiling after =ADR-0130= (push =cc25f34a=, parent =cacd534e=) showed
+two high-leverage convergence opportunities plus four newly landed upstream routes:
+
+1. *Phase A & Phase B sealing bottleneck (> 90% of zero-capture async wave time)*:
+   After =ADR-0130= reduced cross-thread async resume from =95.48 ms= to =0.780 ms=
+   via zero-capture ='explicit-frame= + ='tail-direct=, a True-SMP (=gxi -:p8=)
+   micro-profile revealed that =start-resumable-microkernel-wave!= (=1.417 ms=
+   unloaded) was dominated by =gdn-fnv64-f32vector=:
+   - =gdn-fnv64-f32vector(256)= alone took =0.568 ms= (=40.1%= of =start=);
+   - =effect-mount(tree)= took =0.709 ms= (=50.0%=), internally calling
+     =gdn-fnv64-f32vector= on =a-f32= and =b-f32= integrity seals;
+   - =effect-predict= took =0.223 ms= (=15.7%=), internally calling
+     =gdn-fnv64-f32vector= on =w-down= and =w-up= probe seals;
+   - Root cause: (a) =flonum->f32-bits= executed per-float transcendentals
+     (=fllog= and =expt=) to recover IEEE-754 single-precision bits, and
+     (b) 64-bit FNV-1a-64 (=0xCBF29CE484222325= > 61-bit Gambit fixnum ceiling
+     =2^61 - 1=) allocated =3= heap bignums per byte (=12 * n= bignums per
+     =n=-float vector).
+2. *Module size headroom in =server/delta-strata/async-microkernel-wave.ss=*:
+   At =760L= (=40L= below the =800L= ceiling), further changes would crowd the cap.
+3. *Upstream sync (=3c6a5d56..cacd534e=)*:
+   - =cacd534e= (=ADR-0119=): added 4 exact Island-2 streaming silicon fabric routes
+     in =server/delta-strata/microkernel-serving.ss= (2 SSE stream POST routes,
+     1 operator reaper POST, 1 telemetry GET). All 5 SSE returns in
+     =runtime/emmu/streaming-silicon-fabric.ss= emit exact ="text/event-stream"=,
+     matching the =F16= JSON-string-aware sanitizer in =microkernel-serving.ss:434=.
+   - =fd070ff1= (=REQ-IDWR-87=): added =--checkpoint-interval-sec N= CLI flag to
+     =server/idwr-mesh/idwr-mesh-serve.ss= with zero new HTTP routes.
+
+* Critical ADR Slot Warning
+
+Upstream =cacd534e= claimed =ADR-0119=, leaving *ZERO (=0=) free ADR slots*
+before =ADR-0120= (=adr-0120-algebraic-gdn-state-cartridges.org=). Upstream EMMU
+work MUST jump past our contiguous block (=ADR-0120..0131=) to =ADR-0132+=.
+
+* Post-Rebase Audit Findings (=3c6a5d56..cacd534e=)
+
+| ID  | Scope | Status | Finding |
+|-----+-------+--------+---------|
+| F18 | Island-2 operator reapers | Extended (=1 -> 2=) | =POST /v1/emmu/sessions/streaming-fabric/reap= joins =silicon-bank/reap= as a host-level operator reaper without per-tenant =u32= =tenant_domain= seal. Explicitly separated from the =10= strict =F12= tenant-guarded POST routes. |
+| F19 | =server/http-plane/emmu-streaming-silicon-serving.ss:151-153= | Observed (read-only) | =force_evict_count= from JSON is passed directly to =(> ev-want 0)= without an =(integer? ev-want)= guard; non-integer JSON values can raise a type error. Recorded without editing upstream file to preserve zero rebase overlap. |
+
+* Decision
+
+Keep *strictly ZERO new C / Metal / CUDA lines* (=C_METAL_CUDA=0=), zero edits to
+sibling EMMU/IDWR tracks, zero ASCII digits in new non-ADR filenames/namespaces/Lean
+theorems, and zero =server/*.ss= root files:
+
+- *REQ-SEAL-1*: Add pure Plane-2 =runtime/residency/split-limb-seal-and-route-policy.ss=
+  (=RUNTIME_IMPORTS_SERVER=0=) encoding exact split-limb 2x32-bit FNV-1a-64
+  step arithmetic, fixnum ceiling bounds (=tlo <= 1868310773325 < 2^41=,
+  =thi <= 1872605740799 < 2^42=, both =<< 2^61 - 1=), canonical quiet NaN
+  bit word (=0x7FC00000=), allocation reduction accounting, async-wave split
+  LOC budgets (=< 600L=), and Island-2 SSE/tenant/reaper route classifiers.
+- *REQ-SEAL-2*: Upgrade =gdn-fnv64-f32vector= and =gdn-fnv64-u8vector= in
+  =runtime/residency/gdn-cartridge-q8-codec.ss= to split-limb 2x32-bit pure-fixnum
+  FNV-1a-64 using the algebraic identity
+  =0x100000001B3 = 2^40 + 435=:
+  - =tlo = 435 * (lo xor byte)=
+  - =new_lo = tlo and 0xFFFFFFFF=
+  - =new_hi = (435 * hi + ((lo xor byte) and 0xFFFFFF) << 8 + (tlo >> 32)) and 0xFFFFFFFF=
+  paired with built-in Gambit =##flonum->ieee754-32= and canonical NaN
+  =0x7FC00000=. Guarded by =+fnv64-fixnum-fast?+= with exact bignum fallback on
+  32-bit hosts. Zero heap bignums inside the loop (=<= 1= join on exit) and
+  zero transcendental calls.
+- *REQ-SEAL-3*: Split =server/delta-strata/async-microkernel-wave.ss=
+  (=760L -> ~542L < 600L=) by extracting =async-wave-slot=,
+  =run-adr0113-sparse-q6k-cegar-step!=, Stage-4 narrow/fork runner, and
+  explicit-frame capsule resume/release/leak-scan helpers into zero-digit
+  =server/delta-strata/async-wave-frame.ss= (=263L < 600L=), registered in
+  =server/delta-strata/build.ss= and transparently re-exported via =(import: ...)=.
+- *REQ-SEAL-4*: Expand =serving-route-manifest= in
+  =runtime/residency/microkernel-serving-governor.ss= from =23 -> 27= disjoint
+  entries (=7= microkernel + =15= EMMU + =5= IDWR), syncing the 4 exact =ADR-0119=
+  routes (=resumable-wave/resume/stream=, =resumable-wave/stream=,
+  =streaming-fabric/reap=, =streaming-fabric/telemetry=) and =REQ-IDWR-79..87=.
+  Align =tail-effect-wave-policy.ss=, =explicit-frame-wave-policy.ss= (=10= tenant
+  POST + =2= reaper POST = =12= POST, =4= GET, =3= SSE stream POST), and
+  document =[--checkpoint-interval-sec N]= in =server/http-plane/kontinuum.ss=.
+- *REQ-SEAL-5*: Provide zero-digit Formal Trinity (=SysML v2=, pure-integer-ID
+  =Quint= model checked with =--backend=rust= for =50,000 x 60=, and =Lean 4=
+  with =30= public zero-digit theorems proving mod-=2^64= exactness across all
+  =2^72= =(hi, lo, byte)= triples) plus live loopback TCP/SSE & real-hardware
+  benchmark E2E suite.
+
+* Consequences
+
+- Every =gdn-fnv64-f32vector= / =gdn-fnv64-u8vector= caller (=ADR-0120..0130=
+  cartridges, probes, capsules, sync/async microkernel waves) accelerates with
+  zero API changes, zero C edits, and mathematically proven mod-=2^64= equivalence.
+- =async-microkernel-wave.ss= regains => 250L= of headroom below the =800L= ceiling.
+- =serving-route-manifest= stays in exact 1:1 correspondence with =microkernel-serving.ss=.
