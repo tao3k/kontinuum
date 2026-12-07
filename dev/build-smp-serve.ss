@@ -101,6 +101,7 @@
     "csrc/ffi-escape-residency-wave"
     "csrc/ffi-resumable-silicon-bank"
     "csrc/ffi-streaming-silicon-fabric"
+    "csrc/ffi-durable-streaming-checkpoint"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

@@ -14,6 +14,7 @@
         "agent-context-shield"
         "emmu-resumable-silicon-serving"
         "emmu-streaming-silicon-serving"
+        "emmu-durable-checkpoint-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

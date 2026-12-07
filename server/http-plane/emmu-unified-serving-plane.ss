@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
+        :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -40,7 +41,8 @@
       (set! *emmu-session-firewall-table* (make-hash-table)))
     (lambda () (mutex-unlock! *emmu-session-ema-mutex*)))
   (reset-emmu-resumable-silicon-serving!)
-  (reset-emmu-streaming-silicon-serving!))
+  (reset-emmu-streaming-silicon-serving!)
+  (reset-emmu-durable-checkpoint-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (dynamic-wind
@@ -632,6 +634,14 @@
         (string=? path "/v1/emmu/sessions/streaming-fabric/reap")
         (string=? path "/v1/emmu/sessions/streaming-fabric/telemetry"))
     (dispatch-emmu-streaming-silicon-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0132: Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Checkpoints
+   ((or (string=? path "/v1/emmu/sessions/durable-stream/start")
+        (string=? path "/v1/emmu/sessions/durable-stream/resume")
+        (string=? path "/v1/emmu/sessions/durable-stream/rehydrate")
+        (string=? path "/v1/emmu/sessions/durable-stream/telemetry"))
+    (dispatch-emmu-durable-checkpoint-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

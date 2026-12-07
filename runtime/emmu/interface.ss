@@ -46,4 +46,5 @@
               ctx-governed-wave
               escape-residency-wave
               resumable-silicon-bank
-              streaming-silicon-fabric))
+              streaming-silicon-fabric
+              durable-streaming-checkpoint))
