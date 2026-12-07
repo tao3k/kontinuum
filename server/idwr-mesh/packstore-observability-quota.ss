@@ -173,6 +173,15 @@
       (%prom-metric "kontinuum_idwr_audit_events_total" "counter"
                     "Total structured JSONL security/admin audit events persisted"
                     (%aref t 'audit-events-total 0))
+      (%prom-metric "kontinuum_idwr_audit_rotations_total" "counter"
+                    "Total atomic size-threshold audit log rotations completed"
+                    (%aref t 'audit-rotations-total 0))
+      (%prom-metric "kontinuum_idwr_audit_chain_seq" "gauge"
+                    "Latest SHA-256 hash-chained audit sequence number"
+                    (%aref t 'audit-chain-seq 0))
+      (%prom-metric "kontinuum_idwr_audit_tamper_detected_total" "counter"
+                    "Total audit hash-chain verification failures returning HTTP 409"
+                    (%aref t 'audit-tamper-detected 0))
       (%prom-tenant-lines tcs))))
 
 ;; Runtime online diagnostics snapshot (`GET /v1/8d/diagnostics`, 100% `:std/encoding/json`).
@@ -228,9 +237,13 @@
               `(("rate_limit_429" . ,(%aref t 'rate-limit-429-rejects 0)))))
         ("audit_trail"
          . ,(list->hash-table
-              `(("enabled"      . ,(= (%aref t 'audit-log-enabled 0) 1))
-                ("total_events" . ,(%aref t 'audit-events-total 0))
-                ("errors"       . ,(%aref t 'audit-errors-total 0)))))))))
+              `(("enabled"         . ,(= (%aref t 'audit-log-enabled 0) 1))
+                ("max_bytes"       . ,(%aref t 'audit-max-bytes 0))
+                ("rotations"       . ,(%aref t 'audit-rotations-total 0))
+                ("chain_seq"       . ,(%aref t 'audit-chain-seq 0))
+                ("tamper_detected" . ,(%aref t 'audit-tamper-detected 0))
+                ("total_events"    . ,(%aref t 'audit-events-total 0))
+                ("errors"          . ,(%aref t 'audit-errors-total 0)))))))))
 
 (def (observability-try-http-route! gw rl telemetry-thunk)
   (cond

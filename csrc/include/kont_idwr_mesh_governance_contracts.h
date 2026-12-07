@@ -69,6 +69,60 @@ static inline int32_t kont_idwr_packstore_rate_limit_audit_admitted(
     return 1;
 }
 
+/* REQ-IDWR-92: Tamper-Evident SHA-256 Hash-Chained JSONL Audit Log,
+ * Size-Threshold Atomic Rotation (--audit-max-bytes N) & Admin Online
+ * Integrity Verification (GET /v1/8d/admin/audit-verify -> HTTP 200 /
+ * HTTP 409 Conflict on Tamper) Under Dual-Model (42.66 GiB) Co-Residency
+ * (263-Mutant / 39th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_audit_hashchain_rotate_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t chained_entries,
+    uint32_t genesis_prev_ok,
+    uint32_t verify_clean_200,
+    uint32_t verify_non_admin_403,
+    uint32_t audit_secret_masked,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t rotations_completed,
+    uint32_t rotated_archive_exists,
+    uint32_t cross_rotation_chain_valid,
+    uint32_t tamper_detected_409,
+    uint32_t tamper_failed_seq,
+    uint32_t restart_chain_resumed,
+    uint32_t surviving_recalls,
+    uint32_t recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_AH92_SKIP_HASHCHAIN_AND_VERIFY
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (chained_entries < 6u || genesis_prev_ok != 1u) return 0;
+    if (verify_clean_200 < 1u || verify_non_admin_403 < 1u) return 0;
+    if (audit_secret_masked != 1u || crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AH92_SKIP_ROTATION_AND_TAMPER_409
+    if (rotations_completed < 1u || rotated_archive_exists != 1u) return 0;
+    if (cross_rotation_chain_valid != 1u || restart_chain_resumed != 1u) return 0;
+    if (tamper_detected_409 < 1u || tamper_failed_seq < 1u) return 0;
+    if (surviving_recalls < 2u || recall_syscalls != 0u || disk_gguf_reads != 0u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AH92_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

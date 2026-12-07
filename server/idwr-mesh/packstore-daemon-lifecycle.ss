@@ -81,6 +81,11 @@
       rate-buckets-box:            (box (make-hash-table))
       rate-429-box:                (box 0)
       audit-log-path-box:          (box #f)
+      audit-max-bytes-box:         (box 0)
+      audit-rotations-box:         (box 0)
+      audit-seq-box:               (box 0)
+      audit-last-hash-box:         (box "0000000000000000000000000000000000000000000000000000000000000000")
+      audit-tamper-box:            (box 0)
       audit-events-box:            (box 0)
       audit-errors-box:            (box 0)))
 
@@ -220,6 +225,10 @@
     (auth-403-rejects        . ,(unbox (.@ lc auth-403-box)))
     (rate-limit-429-rejects  . ,(unbox (.@ lc rate-429-box)))
     (audit-log-enabled       . ,(if (unbox (.@ lc audit-log-path-box)) 1 0))
+    (audit-max-bytes         . ,(unbox (.@ lc audit-max-bytes-box)))
+    (audit-rotations-total   . ,(unbox (.@ lc audit-rotations-box)))
+    (audit-chain-seq         . ,(unbox (.@ lc audit-seq-box)))
+    (audit-tamper-detected   . ,(unbox (.@ lc audit-tamper-box)))
     (audit-events-total      . ,(unbox (.@ lc audit-events-box)))
     (audit-errors-total      . ,(unbox (.@ lc audit-errors-box)))))
 

@@ -400,5 +400,32 @@ int main(void) {
         assert(kont_idwr_packstore_rate_limit_audit_admitted(1u, 1u, 2u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_rate_limit_audit_admitted(1u, 1u, 2u, 1u, 1u, 1u, 1u, 0u, 0u, 7u, 1u, 1u, 1u, 1u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 92. REQ-IDWR-92: Tamper-Evident SHA-256 Hash-Chained JSONL Audit Log, Size-Threshold Atomic Rotation (--audit-max-bytes N) & Admin Online Verification (GET /v1/8d/admin/audit-verify -> 200 / 409) (`263/263` Mutants!) */
+    {
+        uint32_t h_nc = nondet_u32(), h_pd = nondet_u32(), h_ce = nondet_u32(), h_gp = nondet_u32();
+        uint32_t h_v2 = nondet_u32(), h_v4 = nondet_u32(), h_am = nondet_u32(), h_cr = nondet_u32();
+        uint32_t h_dl = nondet_u32();
+        uint32_t h_rt = nondet_u32(), h_ra = nondet_u32(), h_xr = nondet_u32(), h_t4 = nondet_u32();
+        uint32_t h_ts = nondet_u32(), h_rr = nondet_u32(), h_sr = nondet_u32(), h_rs = nondet_u32();
+        uint32_t h_dk = nondet_u32(), h_cl = nondet_u32();
+        uint32_t h_md = nondet_u32(), h_mr = nondet_u32(), h_ax = nondet_u32(), h_pp = nondet_u32();
+        uint32_t h_pm = nondet_u32(), h_dh = nondet_u32(), h_nf = nondet_u32();
+        if (kont_idwr_packstore_audit_hashchain_rotate_admitted(
+                h_nc, h_pd, h_ce, h_gp, h_v2, h_v4, h_am, h_cr, h_dl,
+                h_rt, h_ra, h_xr, h_t4, h_ts, h_rr, h_sr, h_rs, h_dk, h_cl,
+                h_md, h_mr, h_ax, h_pp, h_pm, h_dh, h_nf)) {
+            assert(h_nc == 1u && h_pd == 1u && h_ce >= 6u && h_gp == 1u &&
+                   h_v2 >= 1u && h_v4 >= 1u && h_am == 1u && h_cr == 0u && h_dl == 0u);
+            assert(h_rt >= 1u && h_ra == 1u && h_xr == 1u && h_t4 >= 1u &&
+                   h_ts >= 1u && h_rr == 1u && h_sr >= 2u && h_rs == 0u &&
+                   h_dk == 0u && h_cl == 1u);
+            assert(h_md >= 2u && h_mr == 0u && h_ax == 0u && h_pp >= 1u && h_pp <= 512u &&
+                   h_pm >= 1u && h_pm <= 512u && h_dh >= 4096u && h_nf == 0u);
+        }
+        assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(1u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(0u, 0u, 2u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 2u, 1u, 2u, 0u, 0u, 1u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(1u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 2u, 0u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_audit_hashchain_rotate_admitted(1u, 1u, 8u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 1u, 2u, 1u, 2u, 0u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }
