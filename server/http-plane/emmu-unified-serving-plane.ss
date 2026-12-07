@@ -21,6 +21,7 @@
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
+        :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -36,6 +37,15 @@
     (lambda ()
       (set! *emmu-session-ema-table* (make-hash-table))
       (set! *emmu-session-firewall-table* (make-hash-table)))
+    (lambda () (mutex-unlock! *emmu-session-ema-mutex*)))
+  (reset-emmu-resumable-silicon-serving!))
+
+(def (%tenant-firewall-quarantined? tenant)
+  (dynamic-wind
+    (lambda () (mutex-lock! *emmu-session-ema-mutex*))
+    (lambda ()
+      (let ((fw (hash-get *emmu-session-firewall-table* tenant)))
+        (and fw (CausalFirewallState-quarantined? fw))))
     (lambda () (mutex-unlock! *emmu-session-ema-mutex*))))
 
 (def (%get-or-init-tenant-ema! tenant)
@@ -606,4 +616,12 @@
                                       ("cur_margin_milli" (list-ref snap 4))
                                       ("clean_streak" (list-ref snap 5))
                                       ("hardware_13lever_caps" (graded-sparse-serving-caps)))))))))
+   ;; ADR-0118: Pressure-Resumable Resident Dual-Substrate Silicon Bank routes
+   ((or (string=? path "/v1/emmu/sessions/resumable-wave")
+        (string=? path "/v1/emmu/sessions/resumable-wave/resume")
+        (string=? path "/v1/emmu/sessions/silicon-bank/reap")
+        (string=? path "/v1/emmu/sessions/silicon-bank/telemetry"))
+    (dispatch-emmu-resumable-silicon-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

@@ -98,6 +98,7 @@
     "csrc/ffi-graded-sparse-serving"
     "csrc/ffi-ctx-governed-wave"
     "csrc/ffi-escape-residency-wave"
+    "csrc/ffi-resumable-silicon-bank"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"

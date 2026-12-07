@@ -30,7 +30,7 @@
             (let ((fobj (.ref em feat)))
               (check (object? fobj) => #t)
               (check (.ref fobj 'feature) => feat)))
-          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv mixed-kv-tier async-overlap merkle-hybrid spec-tree-verify metal-async-ffn batched-tree-emmu superwave-unify vpt-megawave-live tiered-pyramid-ring convergence-zerospill-wave unified-end2end-wave adaptive-serving-wave graded-sparse-serving ctx-governed-wave escape-residency-wave))))
+          '(super32 strat-gdn pipeline fp16-kv int8-i8mm-kv mixed-kv-tier async-overlap merkle-hybrid spec-tree-verify metal-async-ffn batched-tree-emmu superwave-unify vpt-megawave-live tiered-pyramid-ring convergence-zerospill-wave unified-end2end-wave adaptive-serving-wave graded-sparse-serving ctx-governed-wave escape-residency-wave resumable-silicon-bank))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))

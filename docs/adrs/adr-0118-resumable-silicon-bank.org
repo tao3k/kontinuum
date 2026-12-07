@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0118 — Pressure-Resumable Resident Dual-Substrate Silicon Bank (Runtime.emmu +resumable-silicon-bank)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0118 — Pressure-Resumable Resident Dual-Substrate Silicon Bank (Runtime.emmu +resumable-silicon-bank) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0118
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0117][ADR 0117 — Escape-Velocity x Autonomous Cold-Tail VPT Residency x Causal Firewall Closed-Loop Mega-Wave Engine (Runtime.emmu +escape-residency-wave)]]
+:SYSML_PACKAGE: KontinuumEmmuResumableSiliconBankProtocols
+:END:
+
+** Context
+
+With =ADR-0117= (=149955a0=), the closed-loop Metal 3 MoE Ring + ARM64 =I8MM Q6_K= Sparse
+LM-Head engine achieved =5.41M+= effective 16L task-tok/s with autonomous cold-tail
+migration and per-tenant Causal Firewall rollback. Meanwhile, =ADR-0127= introduced a
+resident bounded =I8MM= head-handle bank without Metal 3 MoE ring residency, without live
+Mach VM UMA pressure eviction, and without Causal Firewall quarantine coupling. Two
+whole-layer serving gaps remained:
+1. Cold-opening and closing both the Metal 3 MoE Ring and the ARM64 =I8MM Q6_K= Sparse
+   LM-Head on every wave incurred multi-millisecond allocation and setup overhead, dwarfing
+   warm silicon execution time.
+2. When live macOS Mach VM UMA pressure triggered =suspend-host= (=os_pressure >= 2= or
+   =avail_mib < floor=), waves failed terminally instead of releasing all pinned silicon
+   leases, proactively evicting idle resident handles, auto-parking a zero-pin =WATCH-ONLY=
+   resumable checkpoint, and resuming cross-thread on True-SMP once pressure subsided (with
+   live Causal Firewall quarantine re-verification).
+
+** Decision
+
+1. *Single-Source Pure-C11 Resumable Dual-Substrate Silicon Bank Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_resumable_silicon_bank.h][kont_emmu_resumable_silicon_bank.h]]
+     composes =kont_emmu_escape_residency_bridge.h= into bounded dual-substrate slot
+     conservation (=kont_rsb_bank_conservation_ok=), strict same-tenant geometry coverage
+     (=kont_rsb_slot_covers_request=), live Mach VM UMA pressure-reactive idle eviction
+     (=kont_rsb_plan_pressure_eviction=), zero-pin pressure auto-park wave planning
+     (=kont_rsb_plan_wave_lifecycle=), and fail-closed cross-thread resume with live Causal
+     Firewall re-verification (=kont_rsb_plan_resume_decision=).
+   - [[file:../../csrc/core/substrate_resumable_silicon_bank.c][substrate_resumable_silicon_bank.c]]
+     fuses live Mach VM UMA headroom probes (=kont_substrate_probe_uma_headroom=) with the
+     C11 planners (=kont_substrate_rsb_caps=, =kont_substrate_rsb_plan_wave=,
+     =kont_substrate_rsb_plan_resume=) with zero new =.m= or Metal shader edits.
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +resumable-silicon-bank=) with Explicit Sealed POO Types*:
+   - Dedicated Lever-E FFI [[file:../../csrc/ffi-resumable-silicon-bank.ss][ffi-resumable-silicon-bank.ss]]
+     registered in =dev/build-smp-serve.ss=; hexagonal module
+     [[file:../../runtime/emmu/resumable-silicon-bank.ss][resumable-silicon-bank.ss]]
+     mounted under =runtime/emmu/features/resumable-silicon-bank/{types,objects,interface}.ss=
+     using strictly explicit sealed POO types (zero =Any=, explicit enum types
+     =SiliconSlotStateType=, =WaveLifecycleActionType=, =ResumeDecisionType=), zero digits
+     in namespaces/filenames, and zero sibling static imports.
+   - Executes Metal 3 + =I8MM= open/close strictly outside =bank.mu= with monotonic
+     generation tokens, double-release-proof leases, pressure-reactive idle eviction, and
+     leak-proof drain (=opened == active + idle + closed=).
+3. *Plane-3 Modular IoC Serving & Unified 3-Island Gateway Integration*:
+   - Dedicated serving module
+     [[file:../../server/http-plane/emmu-resumable-silicon-serving.ss][emmu-resumable-silicon-serving.ss]]
+     exposes =POST /v1/emmu/sessions/resumable-wave=,
+     =POST /v1/emmu/sessions/resumable-wave/resume=,
+     =POST /v1/emmu/sessions/silicon-bank/reap=, and
+     =GET /v1/emmu/sessions/silicon-bank/telemetry=, sharing live per-tenant Causal Firewall
+     state with [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     and mounted into Island-2 of [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]]
+     under the strict =1 <= tenant_domain <= 2^32 - 1= seal.
+
+** Requirements & Scenarios
+
+*** Requirement: Bounded Dual-Substrate Conservation, Zero-Pin Auto-Park & Firewall-Reverified Resume
+:PROPERTIES:
+:ID: kont-adr-0118-req-1
+:REQ_ID: REQ-RSB-01
+:SYSML_REQ: REQ-RSB-01
+:END:
+
+The resident dual-substrate silicon bank SHALL maintain
+=active + opening + idle + empty == max_slots <= 64= and =opened == active + idle + closed=
+at every quiescent instant with open/close strictly outside the bank mutex, SHALL never
+evict active or opening leases under UMA pressure while draining all idle slots under
+critical pressure, SHALL auto-park waves under =suspend-host= with =pinned_leases == 0=,
+SHALL reject cross-tenant (=403=), non-parked (=409=), and expired (=410=) resume attempts
+fail-closed, and SHALL force quarantine =0-ULP= Full-=Q4_K= execution with escape disabled
+whenever a tenant's Causal Firewall tripped while parked.
+
+**** Scenario: Live Resident Warm-Lease Speedup, Pressure Auto-Park, Cross-Thread Resume & Quarantine Guard
+- WHEN =execute-resident-resumable-wave!=, =resume-parked-silicon-wave!=, and
+  =POST /v1/emmu/sessions/{resumable-wave,resumable-wave/resume,silicon-bank/reap}= execute
+  on live Apple Silicon Metal 3 + ARM64 =I8MM= across cold miss vs warm resident cache hit,
+  UMA pressure auto-park with idle eviction, cross-thread True-SMP resume, firewall trip
+  while parked, Red-Team cross-tenant/double-resume/expired drills, and 8-worker stress.
+- THEN warm resident dual-substrate hits eliminate per-wave Metal 3 + =I8MM= open/close
+  overhead with =nan_count = 0= and =prot_bypass = 0=; pressure auto-park releases all
+  leases (=pinned_leases = 0=) and drains idle slots; cross-thread resume executes cleanly
+  after UMA recovery or enforces =0-ULP= quarantine when firewall tripped while parked;
+  and bank drain closes 100% of handles (=opened == closed=).
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuResumableSiliconBankSafety.lean][EmmuResumableSiliconBankSafety.lean]] (=14= theorems, =-DwarningAsError=true=, =0 sorry=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-resumable-silicon-bank/harness.c][harness.c]] (=BASE + 9/9= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2 Strict #38: [[file:../../dev/sysml/compiler/structural-context/emmu-resumable-silicon-bank-protocols.sysml][emmu-resumable-silicon-bank-protocols.sysml]] (=Audit() = true=, =12= executable witnesses).
+- Explicit DI, Serving Plane, Live Tests & Benchmark: [[file:../../runtime/emmu/resumable-silicon-bank.ss][resumable-silicon-bank.ss]], [[file:../../server/http-plane/emmu-resumable-silicon-serving.ss][emmu-resumable-silicon-serving.ss]], [[file:../../t/integration/server/emmu-resumable-silicon-bank-test.ss][emmu-resumable-silicon-bank-test.ss]], [[file:../../benchmarks/emmu-resumable-silicon-bank-bench.ss][emmu-resumable-silicon-bank-bench.ss]].

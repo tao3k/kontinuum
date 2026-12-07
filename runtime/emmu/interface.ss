@@ -44,4 +44,5 @@
               adaptive-serving-wave
               graded-sparse-serving
               ctx-governed-wave
-              escape-residency-wave))
+              escape-residency-wave
+              resumable-silicon-bank))
