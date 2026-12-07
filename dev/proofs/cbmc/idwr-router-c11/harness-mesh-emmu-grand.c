@@ -454,5 +454,33 @@ int main(void) {
         assert(kont_idwr_standard_serving_protocol_admitted(1u, 1u, 1u, 1u, 1u, 2u, 1u, 0u, 0u, 1u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 2u, 0u, 0u, 450u, 357u, 32768u, 0u) == 0);
         assert(kont_idwr_standard_serving_protocol_admitted(1u, 1u, 1u, 1u, 1u, 2u, 1u, 0u, 0u, 2u, 1u, 2u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 94. REQ-IDWR-94: JSON-Prototype-Driven Distributed Serving Protocol Registry, OpenAI /v1/responses Native SSE Streaming (Same-Model & Cross-Model Spectral Bridge) & SGLang/GIE/Mooncake Cache-Affinity Routing Protocol (`269/269` Mutants!) */
+    {
+        uint32_t j_nc = nondet_u32(), j_pd = nondet_u32(), j_bp = nondet_u32(), j_in = nondet_u32();
+        uint32_t j_d2 = nondet_u32(), j_i2 = nondet_u32(), j_e2 = nondet_u32(), j_e4 = nondet_u32();
+        uint32_t j_e3 = nondet_u32(), j_cs = nondet_u32(), j_dl = nondet_u32();
+        uint32_t j_sc = nondet_u32(), j_sd = nondet_u32(), j_sf = nondet_u32(), j_sn = nondet_u32();
+        uint32_t j_sx = nondet_u32(), j_ah = nondet_u32(), j_al = nondet_u32(), j_ax = nondet_u32();
+        uint32_t j_at = nondet_u32(), j_rs = nondet_u32();
+        uint32_t j_md = nondet_u32(), j_mr = nondet_u32(), j_au = nondet_u32(), j_pp = nondet_u32();
+        uint32_t j_pm = nondet_u32(), j_dh = nondet_u32(), j_nf = nondet_u32();
+        if (kont_idwr_json_proto_distributed_serving_admitted(
+                j_nc, j_pd, j_bp, j_in, j_d2, j_i2, j_e2, j_e4, j_e3, j_cs, j_dl,
+                j_sc, j_sd, j_sf, j_sn, j_sx, j_ah, j_al, j_ax, j_at, j_rs,
+                j_md, j_mr, j_au, j_pp, j_pm, j_dh, j_nf)) {
+            assert(j_nc == 1u && j_pd == 1u && j_bp >= 5u && j_in == 1u &&
+                   j_d2 >= 1u && j_i2 >= 1u && j_e2 >= 1u && j_e4 >= 1u &&
+                   j_e3 >= 1u && j_cs == 0u && j_dl == 0u);
+            assert(j_sc == 1u && j_sd >= 1u && j_sf == 1u && j_sn == 1u &&
+                   j_sx == 1u && j_ah == 1u && j_al == 1u && j_ax == 1u &&
+                   j_at == 1u && j_rs == 0u);
+            assert(j_md >= 2u && j_mr == 0u && j_au == 0u && j_pp >= 1u && j_pp <= 512u &&
+                   j_pm >= 1u && j_pm <= 512u && j_dh >= 4096u && j_nf == 0u);
+        }
+        assert(kont_idwr_json_proto_distributed_serving_admitted(1u, 1u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 1);
+        assert(kont_idwr_json_proto_distributed_serving_admitted(0u, 0u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_json_proto_distributed_serving_admitted(1u, 1u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 460u, 357u, 32768u, 0u) == 0);
+        assert(kont_idwr_json_proto_distributed_serving_admitted(1u, 1u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 4u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

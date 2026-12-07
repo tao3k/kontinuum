@@ -1,0 +1,16 @@
+{
+  "protocol-id": "kontinuum-emmu-responses-v1",
+  "extends": "openai-responses-v1",
+  "vendor": "kontinuum-emmu",
+  "cross-model-spectral-bridge": true,
+  "cache-affinity-routing": true,
+  "cache-affinity-header": "X-Cache-Affinity-Key",
+  "cache-node-header": "X-Cache-Node-ID",
+  "cache-cluster-header": "X-EMMU-Cluster-Fingerprint",
+  "extension-capabilities": [
+    "universal-spectral-basis-cross-model",
+    "emmu-packstore-zero-syscall-rehydrate",
+    "dual-co-resident-single-host",
+    "tenant-scoped-affinity-routing"
+  ]
+}

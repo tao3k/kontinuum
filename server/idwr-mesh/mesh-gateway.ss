@@ -488,9 +488,10 @@
                     (lambda ()
                       (let* ((eff-quota (%alist-ref auth 'effective-quota))
                              (sp (standard-protocol-try-http-route! gw rl body auth
-                                   (lambda (m p mt s d q) (%run-8d-request! gw m p mt s d #f paged-bank?: #t k-max-cap: 2 max-clusters-per-tenant: q))
-                                   (lambda () (mesh-gateway-telemetry-alist gw)))))
+                                   (lambda (m p mt s d q cb) (%run-8d-request! gw m p mt s d cb paged-bank?: #t k-max-cap: 2 max-clusters-per-tenant: q))
+                                   (lambda () (mesh-gateway-telemetry-alist gw)) conn: conn)))
                         (cond
+                         ((eq? sp 'streamed) #t)
                          (sp (http-write-json-response conn (car sp) (cadr sp) extra-headers: (caddr sp)))
                          ((http-str-find-sub rl "GET /health" 0)
               (http-write-json-response conn "200 OK"

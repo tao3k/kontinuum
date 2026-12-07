@@ -97,7 +97,11 @@
       responses-misses-box:        (box 0)
       responses-cross-model-box:   (box 0)
       tenant-inflight-box:         (box (make-hash-table))
-      tenant-inflight-503-box:     (box 0)))
+      tenant-inflight-503-box:     (box 0)
+      protocol-registry-box:       (box #f)
+      node-id-box:                 (box #f)
+      responses-sse-count-box:     (box 0)
+      affinity-probes-box:         (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
   (unbox (.@ lc draining-box)))
@@ -248,7 +252,9 @@
     (responses-cache-hits    . ,(unbox (.@ lc responses-hits-box)))
     (responses-cache-misses  . ,(unbox (.@ lc responses-misses-box)))
     (responses-cross-model   . ,(unbox (.@ lc responses-cross-model-box)))
-    (tenant-concurrency-503  . ,(unbox (.@ lc tenant-inflight-503-box)))))
+    (tenant-concurrency-503  . ,(unbox (.@ lc tenant-inflight-503-box)))
+    (responses-sse-streams   . ,(unbox (.@ lc responses-sse-count-box)))
+    (affinity-probes-total   . ,(unbox (.@ lc affinity-probes-box)))))
 
 (def (packstore-daemon-lifecycle-contract-admitted?
       native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks

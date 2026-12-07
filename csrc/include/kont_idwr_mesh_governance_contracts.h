@@ -182,6 +182,64 @@ static inline int32_t kont_idwr_standard_serving_protocol_admitted(
     return 1;
 }
 
+/* REQ-IDWR-94: JSON-Prototype-Driven Distributed Serving Protocol Registry,
+ * OpenAI /v1/responses Native SSE Streaming (Same-Model & Cross-Model Spectral
+ * Bridge) & SGLang/GIE/Mooncake Cache-Affinity Routing Protocol Under
+ * Dual-Model (42.66 GiB) Co-Residency (269-Mutant / 41st SysML v2 Milestone). */
+static inline int32_t kont_idwr_json_proto_distributed_serving_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t builtin_json_protos,
+    uint32_t poo_inherit_ok,
+    uint32_t proto_discovery_200,
+    uint32_t proto_item_200,
+    uint32_t ext_json_load_200,
+    uint32_t ext_invalid_schema_400,
+    uint32_t ext_non_admin_403,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t sse_created_ok,
+    uint32_t sse_delta_chunks,
+    uint32_t sse_completed_ok,
+    uint32_t sse_done_sentinel_ok,
+    uint32_t sse_cross_model_ok,
+    uint32_t affinity_headers_ok,
+    uint32_t affinity_hot_local_ok,
+    uint32_t affinity_xm_bridge_ok,
+    uint32_t affinity_xtenant_cold_ok,
+    uint32_t recall_syscalls,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_JP94_SKIP_JSON_PROTO_SCHEMA_AND_INHERIT
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (builtin_json_protos < 5u || poo_inherit_ok != 1u) return 0;
+    if (proto_discovery_200 < 1u || proto_item_200 < 1u) return 0;
+    if (ext_json_load_200 < 1u || ext_invalid_schema_400 < 1u || ext_non_admin_403 < 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_JP94_SKIP_SSE_STREAMING_AND_AFFINITY
+    if (sse_created_ok != 1u || sse_delta_chunks < 1u) return 0;
+    if (sse_completed_ok != 1u || sse_done_sentinel_ok != 1u) return 0;
+    if (sse_cross_model_ok != 1u) return 0;
+    if (affinity_headers_ok != 1u || affinity_hot_local_ok != 1u) return 0;
+    if (affinity_xm_bridge_ok != 1u || affinity_xtenant_cold_ok != 1u) return 0;
+    if (recall_syscalls != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_JP94_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
