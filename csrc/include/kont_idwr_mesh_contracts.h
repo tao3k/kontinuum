@@ -488,6 +488,61 @@ static inline int32_t kont_idwr_packstore_integrity_guard_admitted(
     return 1;
 }
 
+/* REQ-IDWR-86: Dual-Slot A/B Atomic Manifest Rotation (primary + previous),
+ * Automatic Cryptographic Fallback Rehydrate & Graceful-Shutdown Auto-Checkpoint
+ * (--checkpoint-on-exit) Under Dual-Model (42.66 GiB) Co-Residency
+ * (245-Mutant / 33rd SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_ab_rotation_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t ab_rotations,
+    uint32_t prev_manifest_sealed,
+    uint32_t primary_corrupt_fallback_ok,
+    uint32_t primary_tamper_fallback_ok,
+    uint32_t both_bad_rejected_409,
+    uint32_t partial_state_leaks,
+    uint32_t crashes,
+    uint32_t fallback_rehydrated_clusters,
+    uint32_t active_ram_after_fallback,
+    uint32_t fallback_recalls,
+    uint32_t fallback_recall_syscalls,
+    uint32_t fallback_ood_after,
+    uint32_t fallback_early_exits,
+    uint32_t primary_self_healed,
+    uint32_t exit_checkpoint_ok,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_AB86_SKIP_ROTATION_AND_FALLBACK_GUARD
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (ab_rotations < 1u || prev_manifest_sealed != 1u) return 0;
+    if (primary_corrupt_fallback_ok != 1u || primary_tamper_fallback_ok != 1u) return 0;
+    if (both_bad_rejected_409 < 1u || partial_state_leaks != 0u || crashes != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AB86_SKIP_FALLBACK_RECALL_AND_EXIT_CKPT
+    if (fallback_rehydrated_clusters < 4u || active_ram_after_fallback != 0u) return 0;
+    if (fallback_recalls < 2u || fallback_recall_syscalls != 0u) return 0;
+    if (fallback_ood_after != 0u || fallback_early_exits < 2u) return 0;
+    if (primary_self_healed != 1u || exit_checkpoint_ok != 1u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_AB86_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

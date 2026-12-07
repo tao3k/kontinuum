@@ -136,7 +136,7 @@
          (_     (unless arena (error "EMMU Cache: arena create failed")))
          (disj  (c-kont-emmu-planes-disjoint arena))
          (_     (unless (= disj 1) (error "EMMU Cache: Plane A/B not 128B-disjoint")))
-         (pack  (c-kont-emmu-pack-open p-pack-path 64 128 p-pack-bytes))
+         (pack  (c-kont-emmu-pack-open p-pack-path 256 1024 p-pack-bytes))
          (_     (unless pack
                   (c-kont-emmu-arena-free arena)
                   (error "EMMU Cache: PackStore open failed" p-pack-path)))

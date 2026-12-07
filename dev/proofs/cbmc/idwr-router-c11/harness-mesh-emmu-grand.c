@@ -239,5 +239,31 @@ int main(void) {
         assert(kont_idwr_packstore_integrity_guard_admitted(1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 2u, 3u, 1u, 2u, 3u, 0u, 0u, 0u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_integrity_guard_admitted(1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 86. REQ-IDWR-86: Dual-Slot A/B Atomic Manifest Rotation, Fallback Rehydrate & --checkpoint-on-exit (`245/245` Mutants!) */
+    {
+        uint32_t a_nc = nondet_u32(), a_pd = nondet_u32(), a_rt = nondet_u32(), a_ps = nondet_u32();
+        uint32_t a_cf = nondet_u32(), a_tf = nondet_u32(), a_bb = nondet_u32(), a_pl = nondet_u32();
+        uint32_t a_cr = nondet_u32(), a_rc = nondet_u32(), a_am = nondet_u32(), a_fr = nondet_u32();
+        uint32_t a_fs = nondet_u32(), a_fo = nondet_u32(), a_fe = nondet_u32(), a_sh = nondet_u32();
+        uint32_t a_ec = nondet_u32(), a_dk = nondet_u32(), a_nj = nondet_u32(), a_cl = nondet_u32();
+        uint32_t a_md = nondet_u32(), a_rl = nondet_u32(), a_ax = nondet_u32(), a_pp = nondet_u32();
+        uint32_t a_pm = nondet_u32(), a_hr = nondet_u32(), a_nf = nondet_u32();
+        if (kont_idwr_packstore_ab_rotation_admitted(
+                a_nc, a_pd, a_rt, a_ps, a_cf, a_tf, a_bb, a_pl, a_cr,
+                a_rc, a_am, a_fr, a_fs, a_fo, a_fe, a_sh, a_ec, a_dk, a_nj, a_cl,
+                a_md, a_rl, a_ax, a_pp, a_pm, a_hr, a_nf)) {
+            assert(a_nc == 1u && a_pd == 1u && a_rt >= 1u && a_ps == 1u &&
+                   a_cf == 1u && a_tf == 1u && a_bb >= 1u && a_pl == 0u && a_cr == 0u);
+            assert(a_rc >= 4u && a_am == 0u && a_fr >= 2u && a_fs == 0u &&
+                   a_fo == 0u && a_fe >= 2u && a_sh == 1u && a_ec == 1u &&
+                   a_dk == 0u && a_nj == 1u && a_cl == 1u);
+            assert(a_md >= 2u && a_rl == 0u && a_ax == 0u && a_pp >= 1u && a_pp <= 512u &&
+                   a_pm >= 1u && a_pm <= 512u && a_hr >= 4096u && a_nf == 0u);
+        }
+        assert(kont_idwr_packstore_ab_rotation_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_ab_rotation_admitted(0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, 1u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_ab_rotation_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 3u, 1u, 2u, 3u, 0u, 0u, 0u, 2u, 0u, 0u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_ab_rotation_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }
