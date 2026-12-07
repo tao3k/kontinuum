@@ -28,4 +28,7 @@
         "unified-8d-emmu-escape"
         "unified-8d-wormhole-attractor"
         "unified-8d-predictive-stress"
-        "unified-8d-gateway")))
+        "mesh-http-router"
+        "universal-spectral-basis"
+        "unified-8d-gateway"
+        "idwr-mesh-serve")))

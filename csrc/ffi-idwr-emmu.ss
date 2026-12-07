@@ -10,7 +10,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-idwr-emmu#"
-  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_cegar_cbf.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_endogenous_gate.h" "<stdlib.h>" "<string.h>")
+  (headers "kont_abi.h" "kont_backend.h" "kont_emmu.h" "kont_emmu_packstore.h" "kont_idwr_head.h" "kont_idwr_serving.h" "kont_idwr_dense_router.h" "kont_idwr_cegar_cbf.h" "kont_idwr_bitplane.h" "kont_idwr_predictive_pager.h" "kont_idwr_spectral_basis.h" "kont_idwr_endogenous_gate.h" "kont_idwr_mesh_contracts.h" "<stdlib.h>" "<string.h>")
   (ptr-types kont_idwr_emmu_rt_t kont_idwr_emmu_scope_t kont_emmu_packstore_t kont_idwr_sparse_pager_t kont_idwr_pingpong_lfu_t kont_idwr_metal_moe_exec_t kont_idwr_sliding_moe_t kont_idwr_zerocopy_file_moe_t kont_idwr_elastic_wavefront_t kont_idwr_spine_lda_wavefront_t kont_idwr_zc_embd_head_t kont_idwr_zc_dense_router_t kont_idwr_bitplane_pager_t kont_idwr_spectral_bank_t kont_tokenizer_t)
   (decls
     "typedef struct kont_idwr_emmu_rt { kont_model_t *m; kont_arena_t *arena; kont_engine_t *eng; kont_batch_ctx_t *bc; kont_metal_openjev_head_t *mhead; kont_openjev_head_t *chead; kont_emmu_arena_t *emmu; } kont_idwr_emmu_rt_t;"
@@ -77,6 +77,7 @@
     "static int32_t kont_idwr_e75_admitted_shim(___SCMOBJ v_u32_22) { if ((size_t)___U32VECTORSIZE(v_u32_22) < 22u) return 0; const uint32_t *a = ___CAST(const uint32_t*, ___BODY_AS(v_u32_22, ___tU32VECTOR)); return kont_idwr_emmu_escape_firewall_bitplane_admitted(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18], a[19], a[20], a[21]); }"
     "static int32_t kont_idwr_wh76_admitted_shim(___SCMOBJ v_u32_20) { if ((size_t)___U32VECTORSIZE(v_u32_20) < 20u) return 0; const uint32_t *a = ___CAST(const uint32_t*, ___BODY_AS(v_u32_20, ___tU32VECTOR)); return kont_idwr_wormhole_attractor_bifurcation_admitted(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18], a[19]); }"
     "static int32_t kont_idwr_pp77_admitted_shim(___SCMOBJ v_u32_21) { if ((size_t)___U32VECTORSIZE(v_u32_21) < 21u) return 0; const uint32_t *a = ___CAST(const uint32_t*, ___BODY_AS(v_u32_21, ___tU32VECTOR)); return kont_idwr_predictive_pager_concurrent_8d_admitted(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18], a[19], a[20]); }"
+    "static int32_t kont_idwr_ub78_admitted_shim(___SCMOBJ v_u32_23) { if ((size_t)___U32VECTORSIZE(v_u32_23) < 23u) return 0; const uint32_t *a = ___CAST(const uint32_t*, ___BODY_AS(v_u32_23, ___tU32VECTOR)); return kont_idwr_universal_basis_module_serve_admitted(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18], a[19], a[20], a[21], a[22]); }"
     "static int32_t kont_idwr_darwin_vm_probe_shim(uint32_t min_headroom_mb, ___SCMOBJ out_u32_5) { if ((size_t)___U32VECTORSIZE(out_u32_5) < 5u) return 0; return kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, ___CAST(uint32_t*, ___BODY_AS(out_u32_5, ___tU32VECTOR))); }"
     "static int32_t kont_idwr_mem_audit_4m_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t min_hr, ___SCMOBJ out_u64_6) { if ((size_t)___U64VECTORSIZE(out_u64_6) < 6u) return 0; return kont_idwr_memory_audit_4metric(ew, min_hr, ___CAST(uint64_t*, ___BODY_AS(out_u64_6, ___tU64VECTOR))); }"
     "static int32_t kont_idwr_spine_breathe_shim(kont_idwr_spine_lda_wavefront_t *ew, uint32_t target_s, ___SCMOBJ eids_u32, uint32_t stride, ___SCMOBJ out_u64_4) { if (!ew || (size_t)___U64VECTORSIZE(out_u64_4) < 4u) return 0; const uint32_t *ep = (stride > 0u && (size_t)___U32VECTORSIZE(eids_u32) >= (size_t)stride) ? ___CAST(const uint32_t*, ___BODY_AS(eids_u32, ___tU32VECTOR)) : NULL; return kont_idwr_spine_lda_breathe_slots(ew, target_s, ep, stride, ___CAST(uint64_t*, ___BODY_AS(out_u64_4, ___tU64VECTOR))); }"
@@ -238,6 +239,7 @@
     (c-kont-idwr-emmu-escape-firewall-bitplane-admitted (scheme-object) int32 "kont_idwr_e75_admitted_shim")
     (c-kont-idwr-wormhole-attractor-bifurcation-admitted (scheme-object) int32 "kont_idwr_wh76_admitted_shim")
     (c-kont-idwr-predictive-pager-concurrent-8d-admitted (scheme-object) int32 "kont_idwr_pp77_admitted_shim")
+    (c-kont-idwr-universal-basis-module-serve-admitted   (scheme-object) int32 "kont_idwr_ub78_admitted_shim")
     (c-kont-idwr-tok-load                   (nonnull-char-string) kont_tokenizer_t* "kont_tok_load")
     (c-kont-idwr-tok-destroy                (kont_tokenizer_t*) void "kont_tok_destroy")
     (c-kont-idwr-tok-vocab-size             (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size")

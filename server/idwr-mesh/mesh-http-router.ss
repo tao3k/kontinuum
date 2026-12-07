@@ -1,0 +1,180 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Pure HTTP/1.1 Request Parser & Native `:std/encoding/json`
+;;; Serializer/Extractor for the Kontinuum IDWR Mesh Pure Native EMMU Cache Gateway
+;;; (`server/idwr-mesh/mesh-http-router.ss`, `REQ-IDWR-78`).
+;;;   Uses Gerbil's standard `:std/encoding/json` (`string->json`, `json->string`,
+;;;   `JSONReadOptions`) — ZERO hand-rolled `string-append` JSON assembly!
+
+(export http-str-find-sub
+        http-json-parse
+        http-json-encode
+        http-json-escape
+        http-json-extract-str
+        http-json-extract-last-content
+        http-json-extract-int
+        http-json-extract-bool
+        http-read-request
+        http-write-json-response
+        http-format-mesh-telemetry-json)
+
+(import :std/encoding/json)
+
+(def %json-read-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%alist-ref a k)
+  (let ((p (assoc k a))) (if p (cdr p) (error "mesh-http-router missing key" k))))
+
+(def (http-str-find-sub hay needle start)
+  (let ((hn (string-length hay)) (nn (string-length needle)))
+    (if (or (= nn 0) (> (+ start nn) hn))
+      #f
+      (let lp ((i start))
+        (cond ((> (+ i nn) hn) #f)
+              ((string=? (substring hay i (+ i nn)) needle) i)
+              (else (lp (+ i 1))))))))
+
+(def (http-json-parse body)
+  (with-exception-catcher
+    (lambda (_e) (make-hash-table))
+    (lambda ()
+      (let ((obj (and (string? body)
+                      (> (string-length body) 0)
+                      (string->json body %json-read-opts))))
+        (if (hash-table? obj) obj (make-hash-table))))))
+
+(def (http-json-encode obj)
+  (json->string obj))
+
+;; Encode a string via native JSON and strip the surrounding quotes for string helpers.
+(def (http-json-escape s)
+  (let ((enc (json->string s)))
+    (substring enc 1 (- (string-length enc) 1))))
+
+(def (http-json-extract-str body key default-val)
+  (let* ((obj (if (hash-table? body) body (http-json-parse body)))
+         (v   (hash-get obj key)))
+    (if (string? v) v default-val)))
+
+(def (http-json-extract-last-content body default-val)
+  (let* ((obj  (if (hash-table? body) body (http-json-parse body)))
+         (msgs (hash-get obj "messages")))
+    (if (and (pair? msgs))
+      (let lp ((xs msgs) (last-c #f))
+        (if (null? xs)
+          (or last-c (http-json-extract-str obj "prompt" default-val))
+          (let* ((m (car xs))
+                 (c (and (hash-table? m) (hash-get m "content"))))
+            (lp (cdr xs) (if (string? c) c last-c)))))
+      (http-json-extract-str obj "prompt" default-val))))
+
+(def (http-json-extract-int body key default-val)
+  (let* ((obj (if (hash-table? body) body (http-json-parse body)))
+         (v   (hash-get obj key)))
+    (cond ((integer? v) (inexact->exact v))
+          ((number? v)  (inexact->exact (round v)))
+          (else default-val))))
+
+(def (http-json-extract-bool body key default-val)
+  (let* ((obj (if (hash-table? body) body (http-json-parse body)))
+         (v   (hash-get obj key)))
+    (if (boolean? v) v default-val)))
+
+(def (http-read-request conn)
+  (let ((line (read-line conn)))
+    (if (eof-object? line)
+      #f
+      (let* ((n (string-length line))
+             (clean (if (and (> n 0) (char=? (string-ref line (- n 1)) #\return))
+                      (substring line 0 (- n 1))
+                      line))
+             (clen
+               (let lp ((len 0))
+                 (let ((h (read-line conn)))
+                   (cond ((eof-object? h) len)
+                         ((or (string=? h "") (string=? h "\r")) len)
+                         (else
+                          (let ((lo (string-downcase h)))
+                            (if (and (>= (string-length lo) 15)
+                                     (string=? (substring lo 0 15) "content-length:"))
+                              (let ((v (let d ((i 15) (a 0))
+                                         (if (>= i (string-length lo)) a
+                                           (let ((c (string-ref lo i)))
+                                             (if (char-numeric? c)
+                                               (d (+ i 1) (+ (* a 10) (- (char->integer c) 48)))
+                                               (d (+ i 1) a)))))))
+                                (lp v))
+                              (lp len))))))))
+             (body (if (> clen 0)
+                     (let ((buf (make-string clen)))
+                       (let r ((i 0))
+                         (when (< i clen)
+                           (let ((c (read-char conn)))
+                             (unless (eof-object? c)
+                               (string-set! buf i c)
+                               (r (+ i 1))))))
+                       buf)
+                     "")))
+        (list clean body)))))
+
+(def (http-write-json-response conn status-str payload)
+  (let ((json-body (if (string? payload) payload (json->string payload))))
+    (display (string-append "HTTP/1.1 " status-str "\r\n"
+                            "Content-Type: application/json\r\n"
+                            "Content-Length: " (number->string (string-length json-body)) "\r\n"
+                            "Connection: close\r\n\r\n"
+                            json-body)
+             conn)
+    (force-output conn)))
+
+(def (http-format-mesh-telemetry-json t)
+  (json->string
+    (list->hash-table
+      `(("co_resident_models"            . ,(%alist-ref t 'co-resident-models))
+        ("co_resident_gb"                . 42.66)
+        ("aux_router_ram_mb"             . 0)
+        ("total_requests"                . ,(%alist-ref t 'total-requests))
+        ("total_tokens_streamed"         . ,(%alist-ref t 'total-tokens-streamed))
+        ("endo_gate_invocations"         . ,(%alist-ref t 'endo-gate-invocations))
+        ("endo_early_exits"              . ,(%alist-ref t 'endo-early-exits))
+        ("endo_ood_escalations"          . ,(%alist-ref t 'endo-ood-escalations))
+        ("model_reload_count"            . ,(%alist-ref t 'model-reload-count))
+        ("distinct_models_served"        . ,(%alist-ref t 'distinct-models-served))
+        ("peak_phys_mb"                  . ,(%alist-ref t 'peak-phys-mb))
+        ("peak_mtl_mb"                   . ,(%alist-ref t 'peak-mtl-mb))
+        ("darwin_headroom_mb"            . ,(%alist-ref t 'darwin-headroom-mb))
+        ("anon_slab_bytes"               . ,(%alist-ref t 'anon-slab-bytes))
+        ("neon_lm_head_used"             . ,(%alist-ref t 'neon-lm-head-used))
+        ("total_nan_inf"                 . ,(%alist-ref t 'total-nan-inf))
+        ("cache_engine"                  . "emmu-cache")
+        ("emmu_cache_native_only"        . ,(%alist-ref t 'emmu-cache-native-only))
+        ("emmu_planes_disjoint"          . ,(%alist-ref t 'planes-disjoint))
+        ("emmu_publishes"                . ,(%alist-ref t 'emmu-publishes))
+        ("emmu_ghost_hits"               . ,(%alist-ref t 'emmu-ghost-hits))
+        ("emmu_forks"                    . ,(%alist-ref t 'emmu-forks))
+        ("emmu_parks"                    . ,(%alist-ref t 'emmu-parks))
+        ("emmu_recalls"                  . ,(%alist-ref t 'emmu-recalls))
+        ("emmu_pack_dedup_hits"          . ,(%alist-ref t 'pack-dedup-hits))
+        ("emmu_pack_dedup_saved_bytes"   . ,(%alist-ref t 'pack-dedup-saved-bytes))
+        ("emmu_pack_restore_syscalls"    . ,(%alist-ref t 'pack-restore-syscalls))
+        ("emmu_compacts"                 . ,(%alist-ref t 'pack-compacts))
+        ("emmu_pack_generation"          . ,(%alist-ref t 'pack-generation))
+        ("emmu_pack_retracted_after"     . ,(%alist-ref t 'pack-retracted-after))
+        ("emmu_tenant_rejects"           . ,(%alist-ref t 'tenant-rejects))
+        ("emmu_absorbs"                  . ,(%alist-ref t 'emmu-absorbs))
+        ("emmu_reject_rollbacks"         . ,(%alist-ref t 'emmu-reject-rollbacks))
+        ("emmu_dred_invalidations"       . ,(%alist-ref t 'emmu-dred-invalidations))
+        ("emmu_firewall_rollbacks"       . ,(%alist-ref t 'emmu-firewall-rollbacks))
+        ("emmu_rollback_restore_syscalls" . ,(%alist-ref t 'emmu-rollback-restore-syscalls))
+        ("emmu_s32_neon_parity"          . ,(%alist-ref t 'emmu-s32-neon-parity))
+        ("emmu_s32_last_pruned"          . ,(%alist-ref t 'emmu-s32-last-pruned))
+        ("emmu_s32_last_sink_local_kept" . ,(%alist-ref t 'emmu-s32-last-sink-local-kept))
+        ("emmu_s32_last_iso_excluded"    . ,(%alist-ref t 'emmu-s32-last-iso-excluded))
+        ("universal_basis_transfers"     . ,(%alist-ref t 'ub-transfers))
+        ("universal_qwen_capture_bps"    . ,(%alist-ref t 'ub-qwen-capture-bps))
+        ("universal_gemma_capture_bps"   . ,(%alist-ref t 'ub-gemma-capture-bps))
+        ("universal_ood_offset_bps"      . ,(%alist-ref t 'ub-ood-offset-bps))
+        ("universal_disk_reads"          . ,(%alist-ref t 'ub-disk-reads))))))

@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include "kont_idwr_wavefront_contracts.h"
+#include "kont_idwr_mesh_contracts.h"
 
 extern uint32_t nondet_u32(void);
 
@@ -34,6 +35,28 @@ int main(void) {
         assert(kont_idwr_predictive_pager_concurrent_8d_admitted(0u, 0u, 0u, 0u, 0u, 0u, 4096u, 4096u, 4u, 1u, 0u, 1u, 0u, 1u, 2u, 0u, 0u, 280u, 353u, 32768u, 0u) == 0);
         assert(kont_idwr_predictive_pager_concurrent_8d_admitted(1u, 1u, 2u, 60u, 90u, 100u, 0u, 16384u, 1u, 0u, 500u, 0u, 4u, 0u, 2u, 0u, 0u, 280u, 353u, 32768u, 0u) == 0);
         assert(kont_idwr_predictive_pager_concurrent_8d_admitted(1u, 1u, 2u, 60u, 90u, 100u, 0u, 16384u, 4u, 1u, 0u, 1u, 0u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
+    /* 78. REQ-IDWR-78: Cross-Model Universal Spectral Basis `U_24` & Module-Owned Serve (`221/221` Mutants!) */
+    {
+        uint32_t u_nc = nondet_u32(), u_pd = nondet_u32(), u_dm = nondet_u32(), u_rk = nondet_u32();
+        uint32_t u_qc = nondet_u32(), u_gc = nondet_u32(), u_oo = nondet_u32(), u_tv = nondet_u32();
+        uint32_t u_sb = nondet_u32(), u_dr = nondet_u32(), u_sc = nondet_u32(), u_h2 = nondet_u32();
+        uint32_t u_m2 = nondet_u32(), u_t2 = nondet_u32(), u_l2 = nondet_u32(), u_tb = nondet_u32();
+        uint32_t u_md = nondet_u32(), u_rl = nondet_u32(), u_ar = nondet_u32(), u_pp = nondet_u32();
+        uint32_t u_pm = nondet_u32(), u_hr = nondet_u32(), u_nf = nondet_u32();
+        if (kont_idwr_universal_basis_module_serve_admitted(u_nc, u_pd, u_dm, u_rk, u_qc, u_gc, u_oo, u_tv, u_sb,
+                                                            u_dr, u_sc, u_h2, u_m2, u_t2, u_l2, u_tb,
+                                                            u_md, u_rl, u_ar, u_pp, u_pm, u_hr, u_nf)) {
+            assert(u_nc == 1u && u_pd == 1u && u_dm == 1024u && u_rk == 24u &&
+                   u_qc >= 8000u && u_gc >= 8000u && u_oo > 2500u && u_tv == 1u && u_sb >= 1u && u_sb <= 1024u);
+            assert(u_dr == 0u && u_sc == 1u && u_h2 == 1u && u_m2 == 1u && u_t2 == 1u && u_l2 == 1u && u_tb == 0u);
+            assert(u_md >= 2u && u_rl == 0u && u_ar == 0u && u_pp >= 1u && u_pp <= 512u &&
+                   u_pm >= 1u && u_pm <= 512u && u_hr >= 4096u && u_nf == 0u);
+        }
+        assert(kont_idwr_universal_basis_module_serve_admitted(1u, 1u, 1024u, 24u, 9800u, 9800u, 8500u, 1u, 256u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 272u, 353u, 32768u, 0u) == 1);
+        assert(kont_idwr_universal_basis_module_serve_admitted(0u, 0u, 512u, 8u, 4000u, 4000u, 100u, 0u, 4096u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 2u, 0u, 0u, 272u, 353u, 32768u, 0u) == 0);
+        assert(kont_idwr_universal_basis_module_serve_admitted(1u, 1u, 1024u, 24u, 9800u, 9800u, 8500u, 1u, 256u, 4u, 0u, 0u, 0u, 0u, 0u, 1u, 2u, 0u, 0u, 272u, 353u, 32768u, 0u) == 0);
+        assert(kont_idwr_universal_basis_module_serve_admitted(1u, 1u, 1024u, 24u, 9800u, 9800u, 8500u, 1u, 256u, 0u, 1u, 1u, 1u, 1u, 1u, 0u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
     return 0;
 }

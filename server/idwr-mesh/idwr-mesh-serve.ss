@@ -1,0 +1,176 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Module-Owned Kontinuum IDWR Mesh Dual-Model Serving CLI &
+;;; Daemon (`server/idwr-mesh/idwr-mesh-serve.ss`, `REQ-IDWR-78`).
+;;;   Managed directly inside `server/idwr-mesh/` (NO top-level `bin/` launcher,
+;;;   NO dimension-numbered filenames, explicit CLI flags only, Pure Native EMMU Cache!).
+;;;   Usage:
+;;;     gxi server/idwr-mesh/idwr-mesh-serve.ss [--port 19480] [--self-check]
+;;;         [--max-seconds 0] [--qwen-gguf PATH] [--gemma-gguf PATH]
+;;;         [--qwen-kidx PATH] [--gemma-kidx PATH] [--pack-path PATH]
+
+(export IdwrMeshServer.
+        parse-idwr-mesh-serve-args
+        run-idwr-mesh-serve-self-check!
+        main)
+
+(import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/unified-8d-gateway)
+
+(def DEFAULT-PORT 19480)
+(def DEFAULT-QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
+(def DEFAULT-QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
+(def DEFAULT-GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
+(def DEFAULT-GEMMA-KIDX "/tmp/idwr_p24_gemma26b.kidx")
+(def DEFAULT-PACK-PATH  "/tmp/idwr_mesh_serve_emmu.kpack")
+
+(.def (IdwrMeshServer. self)
+  engine-id:    'idwr-mesh-serve
+  cache-engine: 'emmu-cache
+  module-owned: #t
+  role:         'module-owned-co-resident-dual-model-serving-cli-daemon)
+
+(def (%read-all port)
+  (let ((out (open-output-string)))
+    (let lp ()
+      (let ((c (read-char port)))
+        (unless (eof-object? c) (write-char c out) (lp))))
+    (get-output-string out)))
+
+(def (%http-probe port method path body)
+  (let ((p (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+    (display (string-append method " " path " HTTP/1.1\r\n"
+                            "Host: 127.0.0.1\r\n"
+                            (if (> (string-length body) 0)
+                              (string-append "Content-Type: application/json\r\nContent-Length: "
+                                             (number->string (string-length body)) "\r\n")
+                              "")
+                            "Connection: close\r\n\r\n"
+                            body)
+             p)
+    (force-output p)
+    (let ((raw (%read-all p)))
+      (close-port p)
+      raw)))
+
+(def (parse-idwr-mesh-serve-args args)
+  (let lp ((xs args)
+           (p-port DEFAULT-PORT)
+           (p-q-gguf DEFAULT-QWEN-GGUF)
+           (p-q-kidx DEFAULT-QWEN-KIDX)
+           (p-g-gguf DEFAULT-GEMMA-GGUF)
+           (p-g-kidx DEFAULT-GEMMA-KIDX)
+           (p-pack DEFAULT-PACK-PATH)
+           (p-self-check? #f)
+           (p-max-sec 0)
+           (p-help? #f))
+    (if (null? xs)
+      (.o (:: @ IdwrMeshServer.)
+          port:        p-port
+          qwen-gguf:   p-q-gguf
+          qwen-kidx:   p-q-kidx
+          gemma-gguf:  p-g-gguf
+          gemma-kidx:  p-g-kidx
+          pack-path:   p-pack
+          self-check?: p-self-check?
+          max-seconds: p-max-sec
+          help?:       p-help?)
+      (let ((a (car xs)) (rest (cdr xs)))
+        (cond
+         ((or (string=? a "--help") (string=? a "-h"))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-self-check? p-max-sec #t))
+         ((string=? a "--self-check")
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack #t p-max-sec p-help?))
+         ((and (string=? a "--port") (pair? rest))
+          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--max-seconds") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-self-check? (or (string->number (car rest)) 0) p-help?))
+         ((and (string=? a "--qwen-gguf") (pair? rest))
+          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--qwen-kidx") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--gemma-gguf") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--gemma-kidx") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--pack-path") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-self-check? p-max-sec p-help?))
+         (else
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-self-check? p-max-sec p-help?)))))))
+
+(def (%http-extract-body raw)
+  (let ((p (http-str-find-sub raw "\r\n\r\n" 0)))
+    (if p (substring raw (+ p 4) (string-length raw)) "")))
+
+(def (run-idwr-mesh-serve-self-check! gw)
+  (let* ((port (.@ gw port))
+         (req-u (http-json-encode
+                  (list->hash-table
+                    '(("session_id"    . "serve-self-check")
+                      ("tenant_domain" . 1001)
+                      ("qwen_prompt"   . "SysML v2 CBMC Z3 formal proof.")
+                      ("gemma_prompt"  . "Apple Silicon Metal paging verification.")))))
+         (r-h  (%http-probe port "GET" "/health" ""))
+         (r-m  (%http-probe port "GET" "/v1/models" ""))
+         (r-u  (%http-probe port "POST" "/v1/8d/emmu/universal-transfer" req-u))
+         (r-t  (%http-probe port "GET" "/v1/8d/telemetry" ""))
+         (j-h  (http-json-parse (%http-extract-body r-h)))
+         (j-m  (http-json-parse (%http-extract-body r-m)))
+         (j-u  (http-json-parse (%http-extract-body r-u)))
+         (j-t  (http-json-parse (%http-extract-body r-t)))
+         (h200 (if (and (http-str-find-sub r-h "200 OK" 0)
+                        (equal? (hash-get j-h "status") "ok")) 1 0))
+         (m200 (if (and (http-str-find-sub r-m "200 OK" 0)
+                        (equal? (hash-get j-m "object") "list")) 1 0))
+         (u200 (if (and (http-str-find-sub r-u "200 OK" 0)
+                        (equal? (hash-get j-u "transfer_valid") 1)) 1 0))
+         (t200 (if (and (http-str-find-sub r-t "200 OK" 0)
+                        (equal? (hash-get j-t "cache_engine") "emmu-cache")) 1 0))
+         (ok   (and (= h200 1) (= m200 1) (= u200 1) (= t200 1))))
+    `((ok . ,ok) (health-200 . ,h200) (models-200 . ,m200)
+      (transfer-200 . ,u200) (telemetry-200 . ,t200)
+      (transfer-json . ,j-u)
+      (telemetry-json . ,j-t))))
+
+(def (main . args)
+  (let ((cfg (parse-idwr-mesh-serve-args args)))
+    (if (.@ cfg help?)
+      (begin
+        (displayln "Kontinuum IDWR Mesh Module-Owned Server (`server/idwr-mesh/idwr-mesh-serve.ss`)")
+        (displayln "  --port PORT          TCP bind port (default 19480)")
+        (displayln "  --self-check         Boot live dual-model daemon, run HTTP self-check, exit 0")
+        (displayln "  --max-seconds N      Auto-stop daemon after N seconds (0 = serve until interrupted)")
+        (displayln "  --qwen-gguf PATH     Qwen4-35B-A3B GGUF path")
+        (displayln "  --gemma-gguf PATH    Gemma-4-26B-A4B GGUF path")
+        (displayln "  --pack-path PATH     EMMU Tier-3 PackStore path"))
+      (let ((gw (open-unified-8d-gateway!
+                  (.@ cfg qwen-gguf) (.@ cfg qwen-kidx)
+                  (.@ cfg gemma-gguf) (.@ cfg gemma-kidx)
+                  port: (.@ cfg port) wave: 32 k-max: 4 pack-path: (.@ cfg pack-path))))
+        (start-unified-8d-gateway-http! gw)
+        (thread-sleep! 0.1)
+        (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
+                   " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
+        (cond
+         ((.@ cfg self-check?)
+          (let ((sc (run-idwr-mesh-serve-self-check! gw)))
+            (close-unified-8d-gateway! gw)
+            (let ((ok (cdr (assoc 'ok sc))))
+              (displayln (if ok "SERVE-SELF-CHECK-OK" "SERVE-SELF-CHECK-FAIL")
+                         " | h200=" (cdr (assoc 'health-200 sc))
+                         " | m200=" (cdr (assoc 'models-200 sc))
+                         " | u200=" (cdr (assoc 'transfer-200 sc))
+                         " | t200=" (cdr (assoc 'telemetry-200 sc)))
+              (unless ok (exit 1)))))
+         ((> (.@ cfg max-seconds) 0)
+          (thread-sleep! (.@ cfg max-seconds))
+          (close-unified-8d-gateway! gw)
+          (displayln "IDWR-MESH-SERVE-STOPPED | max_seconds=" (.@ cfg max-seconds)))
+         (else
+          (let lp ()
+            (thread-sleep! 1.0)
+            (when (unbox (.@ gw running-box)) (lp)))
+          (close-unified-8d-gateway! gw)))))))

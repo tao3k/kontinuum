@@ -36,127 +36,12 @@
         :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-feedback
         :tao3k/kontinuum/server/idwr-mesh/unified-8d-emmu-escape
         :tao3k/kontinuum/server/idwr-mesh/unified-8d-wormhole-attractor
-        :tao3k/kontinuum/server/idwr-mesh/unified-8d-predictive-stress)
+        :tao3k/kontinuum/server/idwr-mesh/unified-8d-predictive-stress
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "unified-8d-gateway missing key" k))))
-
-(def (%json-escape s)
-  (let* ((n (string-length s))
-         (out (open-output-string)))
-    (let lp ((i 0))
-      (when (< i n)
-        (let* ((c (string-ref s i))
-               (code (char->integer c)))
-          (cond ((char=? c #\\) (display "\\\\" out))
-                ((char=? c #\") (display "\\\"" out))
-                ((char=? c #\newline) (display "\\n" out))
-                ((char=? c #\return) (display "\\r" out))
-                ((char=? c #\tab) (display "\\t" out))
-                ((< code 32) (display " " out))
-                (else (write-char c out))))
-        (lp (+ i 1))))
-    (get-output-string out)))
-
-(def (%str-find-sub hay needle start)
-  (let ((hn (string-length hay)) (nn (string-length needle)))
-    (if (or (= nn 0) (> (+ start nn) hn))
-      #f
-      (let lp ((i start))
-        (cond ((> (+ i nn) hn) #f)
-              ((string=? (substring hay i (+ i nn)) needle) i)
-              (else (lp (+ i 1))))))))
-
-(def (%json-extract-str body key default-val)
-  (let* ((pat (string-append "\"" key "\""))
-         (pos (%str-find-sub body pat 0)))
-    (if (not pos)
-      default-val
-      (let* ((n (string-length body))
-             (cpos (let lp ((i (+ pos (string-length pat))))
-                     (cond ((>= i n) #f)
-                           ((char=? (string-ref body i) #\:) (+ i 1))
-                           (else (lp (+ i 1)))))))
-        (if (not cpos)
-          default-val
-          (let ((q1 (let lp ((i cpos))
-                      (cond ((>= i n) #f)
-                            ((char=? (string-ref body i) #\") (+ i 1))
-                            ((or (char=? (string-ref body i) #\space)
-                                 (char=? (string-ref body i) #\tab)
-                                 (char=? (string-ref body i) #\newline)
-                                 (char=? (string-ref body i) #\return)) (lp (+ i 1)))
-                            (else #f)))))
-            (if (not q1)
-              default-val
-              (let ((out (open-output-string)))
-                (let lp ((i q1))
-                  (cond ((>= i n) (get-output-string out))
-                        ((char=? (string-ref body i) #\\)
-                         (if (< (+ i 1) n)
-                           (let ((nx (string-ref body (+ i 1))))
-                             (write-char (cond ((char=? nx #\n) #\newline)
-                                               ((char=? nx #\r) #\return)
-                                               ((char=? nx #\t) #\tab)
-                                               (else nx)) out)
-                             (lp (+ i 2)))
-                           (get-output-string out)))
-                        ((char=? (string-ref body i) #\") (get-output-string out))
-                        (else (write-char (string-ref body i) out) (lp (+ i 1)))))))))))))
-
-(def (%json-extract-last-content body default-val)
-  (let ((pat "\"content\"") (last-pos #f))
-    (let lp ((off 0))
-      (let ((p (%str-find-sub body pat off)))
-        (if p (begin (set! last-pos p) (lp (+ p 9))) last-pos)))
-    (if last-pos
-      (%json-extract-str (substring body last-pos (string-length body)) "content" default-val)
-      (%json-extract-str body "prompt" default-val))))
-
-(def (%json-extract-int body key default-val)
-  (let* ((pat (string-append "\"" key "\""))
-         (pos (%str-find-sub body pat 0)))
-    (if (not pos)
-      default-val
-      (let* ((n (string-length body))
-             (cpos (let lp ((i (+ pos (string-length pat))))
-                     (cond ((>= i n) #f)
-                           ((char=? (string-ref body i) #\:) (+ i 1))
-                           (else (lp (+ i 1)))))))
-        (if (not cpos)
-          default-val
-          (let ((d0 (let lp ((i cpos))
-                      (cond ((>= i n) #f)
-                            ((char-numeric? (string-ref body i)) i)
-                            ((or (char=? (string-ref body i) #\space)
-                                 (char=? (string-ref body i) #\tab)) (lp (+ i 1)))
-                            (else #f)))))
-            (if (not d0)
-              default-val
-              (let lp ((i d0) (acc 0))
-                (if (and (< i n) (char-numeric? (string-ref body i)))
-                  (lp (+ i 1) (+ (* acc 10) (- (char->integer (string-ref body i)) 48)))
-                  acc)))))))))
-
-(def (%json-extract-bool body key default-val)
-  (let* ((pat (string-append "\"" key "\""))
-         (pos (%str-find-sub body pat 0)))
-    (if (not pos)
-      default-val
-      (let* ((n (string-length body))
-             (cpos (let lp ((i (+ pos (string-length pat))))
-                     (cond ((>= i n) #f)
-                           ((char=? (string-ref body i) #\:) (+ i 1))
-                           (else (lp (+ i 1)))))))
-        (if (not cpos)
-          default-val
-          (let lp ((i cpos))
-            (cond ((>= i n) default-val)
-                  ((or (char=? (string-ref body i) #\space)
-                       (char=? (string-ref body i) #\tab)) (lp (+ i 1)))
-                  ((char=? (string-ref body i) #\t) #t)
-                  ((char=? (string-ref body i) #\f) #f)
-                  (else default-val))))))))
 
 (def (%extract-top2-per-layer eids-u32 layers wave k-max n-experts)
   (let ((out (make-vector layers #f)) (lstride (* wave k-max)))
@@ -237,6 +122,7 @@
          (esc   (open-unified-8d-emmu-escape! gemma-gguf))
          (wh    (open-unified-8d-wormhole!))
          (pd    (open-unified-8d-predictive!))
+         (ub    (open-universal-spectral-basis!))
          (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
                                   qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
          (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
@@ -244,15 +130,16 @@
                                   gemma-gguf gemma-kidx 13.43 30 16 p-wave p-k-max))
          (m0    (memory-audit-4metric (.@ gslot spine-wf))))
     (.o (:: @ Unified8dServingGateway.)
-        port:           p-port
-        wave:           p-wave
-        k-max:          p-k-max
-        emmu-cache:     ec
-        emmu-feedback:  fb
-        emmu-escape:    esc
-        wormhole:       wh
-        predictive:     pd
-        qwen-slot:      qslot
+        port:            p-port
+        wave:            p-wave
+        k-max:           p-k-max
+        emmu-cache:      ec
+        emmu-feedback:   fb
+        emmu-escape:     esc
+        wormhole:        wh
+        predictive:      pd
+        universal-basis: ub
+        qwen-slot:       qslot
         gemma-slot:     gslot
         gpu-mutex:      (make-mutex 'unified-8d-gpu)
         server-box:     (box #f)
@@ -279,6 +166,7 @@
 
 (def (close-unified-8d-gateway! gw)
   (stop-unified-8d-gateway-http! gw)
+  (close-universal-spectral-basis! (.@ gw universal-basis))
   (close-unified-8d-emmu-escape! (.@ gw emmu-escape))
   (close-unified-8d-emmu-feedback! (.@ gw emmu-feedback))
   (close-unified-8d-emmu-cache! (.@ gw emmu-cache))
@@ -292,6 +180,7 @@
          (xt (emmu-escape-telemetry-alist (.@ gw emmu-escape)))
          (wt (wormhole-telemetry-alist (.@ gw wormhole)))
          (pt (predictive-telemetry-alist (.@ gw predictive)))
+         (ut (universal-basis-telemetry-alist (.@ gw universal-basis)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -313,10 +202,10 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft xt wt pt)))
+      et ft xt wt pt ut)))
 
 (def (%select-slot gw model-str)
-  (if (%str-find-sub (string-downcase model-str) "gemma" 0)
+  (if (http-str-find-sub (string-downcase model-str) "gemma" 0)
     (.@ gw gemma-slot)
     (.@ gw qwen-slot)))
 
@@ -454,51 +343,22 @@
       (mutex-unlock! mtx)
       res)))
 
-(def (%read-http-req conn)
-  (let ((line (read-line conn)))
-    (if (eof-object? line)
-      #f
-      (let* ((n (string-length line))
-             (clean (if (and (> n 0) (char=? (string-ref line (- n 1)) #\return))
-                      (substring line 0 (- n 1))
-                      line))
-             (clen
-               (let lp ((len 0))
-                 (let ((h (read-line conn)))
-                   (cond ((eof-object? h) len)
-                         ((or (string=? h "") (string=? h "\r")) len)
-                         (else
-                          (let ((lo (string-downcase h)))
-                            (if (and (>= (string-length lo) 15)
-                                     (string=? (substring lo 0 15) "content-length:"))
-                              (let ((v (let d ((i 15) (a 0))
-                                         (if (>= i (string-length lo)) a
-                                           (let ((c (string-ref lo i)))
-                                             (if (char-numeric? c)
-                                               (d (+ i 1) (+ (* a 10) (- (char->integer c) 48)))
-                                               (d (+ i 1) a)))))))
-                                (lp v))
-                              (lp len))))))))
-             (body (if (> clen 0)
-                     (let ((buf (make-string clen)))
-                       (let r ((i 0))
-                         (when (< i clen)
-                           (let ((c (read-char conn)))
-                             (unless (eof-object? c)
-                               (string-set! buf i c)
-                               (r (+ i 1))))))
-                       buf)
-                     "")))
-        (list clean body)))))
+(def (%meta-hash res)
+  (list->hash-table
+    `(("cache_engine"           . "emmu-cache")
+      ("emmu_cache_native_only" . 1)
+      ("emmu_slot"              . ,(%alist-ref res 'emmu-slot))
+      ("emmu_epoch"             . ,(%alist-ref res 'emmu-epoch))
+      ("emmu_ghost_hit"         . ,(%alist-ref res 'emmu-ghost))
+      ("path"                   . ,(%alist-ref res 'path))
+      ("endo_conf"              . ,(%alist-ref res 'endo-conf))
+      ("ood_flagged"            . ,(%alist-ref res 'ood-flagged))
+      ("aux_router_ram_mb"      . 0)
+      ("phys_mb"                . ,(%alist-ref res 'phys-mb))
+      ("mtl_mb"                 . ,(%alist-ref res 'mtl-mb)))))
 
-(def (%write-json-resp conn status-str json-body)
-  (display (string-append "HTTP/1.1 " status-str "\r\n"
-                          "Content-Type: application/json\r\n"
-                          "Content-Length: " (number->string (string-length json-body)) "\r\n"
-                          "Connection: close\r\n\r\n"
-                          json-body)
-           conn)
-  (force-output conn))
+(def (%err-hash res)
+  (list->hash-table `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))
 
 (def (%handle-client! gw conn)
   (with-exception-catcher
@@ -506,132 +366,109 @@
       (display-exception e (current-error-port))
       (with-exception-catcher (lambda (_) #f) (lambda () (close-port conn))))
     (lambda ()
-      (let ((req (%read-http-req conn)))
+      (let ((req (http-read-request conn)))
         (when req
           (let* ((rl   (car req))
-                 (body (cadr req)))
+                 (body (cadr req))
+                 (obj  (http-json-parse body)))
             (cond
-             ((%str-find-sub rl "GET /health" 0)
-              (%write-json-resp conn "200 OK"
-                "{\"status\":\"ok\",\"engine\":\"unified-8d-gateway\",\"co_resident_models\":2,\"co_resident_gb\":42.66,\"aux_router_ram_mb\":0}"))
-             ((%str-find-sub rl "GET /v1/models" 0)
-              (%write-json-resp conn "200 OK"
-                "{\"object\":\"list\",\"data\":[{\"id\":\"qwen4-35b-a3b\",\"object\":\"model\",\"size_gb\":29.23,\"layers\":40,\"vocab\":248320},{\"id\":\"gemma-4-26b-a4b\",\"object\":\"model\",\"size_gb\":13.43,\"layers\":30,\"vocab\":262144}]}"))
-             ((%str-find-sub rl "GET /v1/8d/telemetry" 0)
-              (let ((t (unified-8d-gateway-telemetry-alist gw)))
-                (%write-json-resp conn "200 OK"
-                  (string-append
-                    "{\"co_resident_models\":" (number->string (%alist-ref t 'co-resident-models))
-                    ",\"co_resident_gb\":42.66"
-                    ",\"aux_router_ram_mb\":0"
-                    ",\"total_requests\":" (number->string (%alist-ref t 'total-requests))
-                    ",\"total_tokens_streamed\":" (number->string (%alist-ref t 'total-tokens-streamed))
-                    ",\"endo_gate_invocations\":" (number->string (%alist-ref t 'endo-gate-invocations))
-                    ",\"endo_early_exits\":" (number->string (%alist-ref t 'endo-early-exits))
-                    ",\"endo_ood_escalations\":" (number->string (%alist-ref t 'endo-ood-escalations))
-                    ",\"model_reload_count\":" (number->string (%alist-ref t 'model-reload-count))
-                    ",\"distinct_models_served\":" (number->string (%alist-ref t 'distinct-models-served))
-                    ",\"peak_phys_mb\":" (number->string (%alist-ref t 'peak-phys-mb))
-                    ",\"peak_mtl_mb\":" (number->string (%alist-ref t 'peak-mtl-mb))
-                    ",\"darwin_headroom_mb\":" (number->string (%alist-ref t 'darwin-headroom-mb))
-                    ",\"anon_slab_bytes\":" (number->string (%alist-ref t 'anon-slab-bytes))
-                    ",\"neon_lm_head_used\":" (number->string (%alist-ref t 'neon-lm-head-used))
-                    ",\"total_nan_inf\":" (number->string (%alist-ref t 'total-nan-inf))
-                    ",\"cache_engine\":\"emmu-cache\""
-                    ",\"emmu_cache_native_only\":" (number->string (%alist-ref t 'emmu-cache-native-only))
-                    ",\"emmu_planes_disjoint\":" (number->string (%alist-ref t 'planes-disjoint))
-                    ",\"emmu_publishes\":" (number->string (%alist-ref t 'emmu-publishes))
-                    ",\"emmu_ghost_hits\":" (number->string (%alist-ref t 'emmu-ghost-hits))
-                    ",\"emmu_forks\":" (number->string (%alist-ref t 'emmu-forks))
-                    ",\"emmu_parks\":" (number->string (%alist-ref t 'emmu-parks))
-                    ",\"emmu_recalls\":" (number->string (%alist-ref t 'emmu-recalls))
-                    ",\"emmu_pack_dedup_hits\":" (number->string (%alist-ref t 'pack-dedup-hits))
-                    ",\"emmu_pack_dedup_saved_bytes\":" (number->string (%alist-ref t 'pack-dedup-saved-bytes))
-                    ",\"emmu_pack_restore_syscalls\":" (number->string (%alist-ref t 'pack-restore-syscalls))
-                    ",\"emmu_compacts\":" (number->string (%alist-ref t 'pack-compacts))
-                    ",\"emmu_pack_generation\":" (number->string (%alist-ref t 'pack-generation))
-                    ",\"emmu_pack_retracted_after\":" (number->string (%alist-ref t 'pack-retracted-after))
-                    ",\"emmu_tenant_rejects\":" (number->string (%alist-ref t 'tenant-rejects))
-                    ",\"emmu_absorbs\":" (number->string (%alist-ref t 'emmu-absorbs))
-                    ",\"emmu_reject_rollbacks\":" (number->string (%alist-ref t 'emmu-reject-rollbacks))
-                    ",\"emmu_dred_invalidations\":" (number->string (%alist-ref t 'emmu-dred-invalidations))
-                    ",\"emmu_firewall_rollbacks\":" (number->string (%alist-ref t 'emmu-firewall-rollbacks))
-                    ",\"emmu_rollback_restore_syscalls\":" (number->string (%alist-ref t 'emmu-rollback-restore-syscalls))
-                    ",\"emmu_s32_neon_parity\":" (number->string (%alist-ref t 'emmu-s32-neon-parity))
-                    ",\"emmu_s32_last_pruned\":" (number->string (%alist-ref t 'emmu-s32-last-pruned))
-                    ",\"emmu_s32_last_sink_local_kept\":" (number->string (%alist-ref t 'emmu-s32-last-sink-local-kept))
-                    ",\"emmu_s32_last_iso_excluded\":" (number->string (%alist-ref t 'emmu-s32-last-iso-excluded)) "}"))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/fork" 0)
-              (let* ((psid (%json-extract-str body "parent_session_id" "default-8d-session"))
-                     (csid (%json-extract-str body "child_session_id" "fork-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
+             ((http-str-find-sub rl "GET /health" 0)
+              (http-write-json-response conn "200 OK"
+                (list->hash-table
+                  '(("status"             . "ok")
+                    ("engine"             . "unified-8d-gateway")
+                    ("co_resident_models" . 2)
+                    ("co_resident_gb"     . 42.66)
+                    ("aux_router_ram_mb"  . 0)))))
+             ((http-str-find-sub rl "GET /v1/models" 0)
+              (http-write-json-response conn "200 OK"
+                (list->hash-table
+                  `(("object" . "list")
+                    ("data"   . ,(list
+                                   (list->hash-table '(("id" . "qwen4-35b-a3b") ("object" . "model") ("size_gb" . 29.23) ("layers" . 40) ("vocab" . 248320)))
+                                   (list->hash-table '(("id" . "gemma-4-26b-a4b") ("object" . "model") ("size_gb" . 13.43) ("layers" . 30) ("vocab" . 262144)))))))))
+             ((http-str-find-sub rl "GET /v1/8d/telemetry" 0)
+              (http-write-json-response conn "200 OK"
+                (http-format-mesh-telemetry-json (unified-8d-gateway-telemetry-alist gw))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/fork" 0)
+              (let* ((psid (http-json-extract-str obj "parent_session_id" "default-8d-session"))
+                     (csid (http-json-extract-str obj "child_session_id" "fork-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (emmu-cache-fork-session! (.@ gw emmu-cache) psid csid dom)))
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
-                    (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"child_session_id\":\""
-                                   (%json-escape (%alist-ref res 'child-session))
-                                   "\",\"slot_idx\":" (number->string (%alist-ref res 'slot-idx))
-                                   ",\"epoch_gen\":" (number->string (%alist-ref res 'epoch-gen))
-                                   ",\"parent_cap_gen\":" (number->string (%alist-ref res 'parent-cap-gen))
-                                   ",\"h_spine\":\"" (%alist-ref res 'h-spine-hex) "\",\"emmu_cache_native_only\":1}"))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/park" 0)
-              (let* ((sid  (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
+                  (http-write-json-response conn "200 OK"
+                    (list->hash-table
+                      `(("ok"                     . #t)
+                        ("cache_engine"           . "emmu-cache")
+                        ("child_session_id"       . ,(%alist-ref res 'child-session))
+                        ("slot_idx"               . ,(%alist-ref res 'slot-idx))
+                        ("epoch_gen"              . ,(%alist-ref res 'epoch-gen))
+                        ("parent_cap_gen"         . ,(%alist-ref res 'parent-cap-gen))
+                        ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
+                        ("emmu_cache_native_only" . 1))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/park" 0)
+              (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (emmu-cache-park-session! (.@ gw emmu-cache) sid dom)))
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
-                    (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"phase\":\"symbolic\""
-                                   ",\"dedup_hits\":" (number->string (%alist-ref res 'dedup-hits))
-                                   ",\"dedup_saved_bytes\":" (number->string (%alist-ref res 'dedup-saved-bytes))
-                                   ",\"live_entries\":" (number->string (%alist-ref res 'live-entries))
-                                   ",\"emmu_cache_native_only\":1}"))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/recall" 0)
-              (let* ((sid  (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
+                  (http-write-json-response conn "200 OK"
+                    (list->hash-table
+                      `(("ok"                     . #t)
+                        ("cache_engine"           . "emmu-cache")
+                        ("phase"                  . "symbolic")
+                        ("dedup_hits"             . ,(%alist-ref res 'dedup-hits))
+                        ("dedup_saved_bytes"      . ,(%alist-ref res 'dedup-saved-bytes))
+                        ("live_entries"           . ,(%alist-ref res 'live-entries))
+                        ("emmu_cache_native_only" . 1))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/recall" 0)
+              (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (emmu-cache-recall-session! (.@ gw emmu-cache) sid dom)))
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
-                    (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"phase\":\"liquid\""
-                                   ",\"restore_syscalls\":" (number->string (%alist-ref res 'restore-syscalls))
-                                   ",\"h_spine\":\"" (%alist-ref res 'h-spine-hex) "\",\"emmu_cache_native_only\":1}"))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/compact" 0)
-              (let* ((sid  (%json-extract-str body "retract_session_id" "fork-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
+                  (http-write-json-response conn "200 OK"
+                    (list->hash-table
+                      `(("ok"                     . #t)
+                        ("cache_engine"           . "emmu-cache")
+                        ("phase"                  . "liquid")
+                        ("restore_syscalls"       . ,(%alist-ref res 'restore-syscalls))
+                        ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
+                        ("emmu_cache_native_only" . 1))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/compact" 0)
+              (let* ((sid  (http-json-extract-str obj "retract_session_id" "fork-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (emmu-cache-compact-session! (.@ gw emmu-cache) sid dom)))
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
-                    (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"generation\":"
-                                   (number->string (%alist-ref res 'generation))
-                                   ",\"live_entries\":" (number->string (%alist-ref res 'live-entries))
-                                   ",\"retracted_entries\":" (number->string (%alist-ref res 'retracted-entries)) "}"))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/feedback" 0)
-              (let* ((sid  (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
-                     (vrd  (%json-extract-str body "verdict" "absorb"))
+                  (http-write-json-response conn "200 OK"
+                    (list->hash-table
+                      `(("ok"                . #t)
+                        ("cache_engine"      . "emmu-cache")
+                        ("generation"        . ,(%alist-ref res 'generation))
+                        ("live_entries"      . ,(%alist-ref res 'live-entries))
+                        ("retracted_entries" . ,(%alist-ref res 'retracted-entries)))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/feedback" 0)
+              (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
+                     (vrd  (http-json-extract-str obj "verdict" "absorb"))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (if (string=? vrd "reject")
@@ -640,112 +477,117 @@
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
+                  (http-write-json-response conn "200 OK"
                     (if (string=? (%alist-ref res 'verdict) "reject")
-                      (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"verdict\":\"reject\""
-                                     ",\"dred_epoch\":" (number->string (%alist-ref res 'dred-epoch))
-                                     ",\"firewall_rollbacks\":" (number->string (%alist-ref res 'firewall-rollbacks))
-                                     ",\"restore_syscalls\":" (number->string (%alist-ref res 'restore-syscalls))
-                                     ",\"restored_h_spine\":\"" (%alist-ref res 'restored-h-spine-hex) "\",\"emmu_cache_native_only\":1}")
-                      (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"verdict\":\"absorb\""
-                                     ",\"epoch_gen\":" (number->string (%alist-ref res 'epoch-gen))
-                                     ",\"anchor_unique\":" (number->string (%alist-ref res 'anchor-unique))
-                                     ",\"novel_unique\":" (number->string (%alist-ref res 'novel-unique))
-                                     ",\"disk_gguf_reads\":0,\"h_spine\":\"" (%alist-ref res 'h-spine-hex) "\",\"emmu_cache_native_only\":1}")))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/8d/emmu/super32-prune" 0)
-              (let* ((sid  (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom  (%json-extract-int body "tenant_domain" 1001))
+                      (list->hash-table
+                        `(("ok"                     . #t)
+                          ("cache_engine"           . "emmu-cache")
+                          ("verdict"                . "reject")
+                          ("dred_epoch"             . ,(%alist-ref res 'dred-epoch))
+                          ("firewall_rollbacks"     . ,(%alist-ref res 'firewall-rollbacks))
+                          ("restore_syscalls"       . ,(%alist-ref res 'restore-syscalls))
+                          ("restored_h_spine"       . ,(%alist-ref res 'restored-h-spine-hex))
+                          ("emmu_cache_native_only" . 1)))
+                      (list->hash-table
+                        `(("ok"                     . #t)
+                          ("cache_engine"           . "emmu-cache")
+                          ("verdict"                . "absorb")
+                          ("epoch_gen"              . ,(%alist-ref res 'epoch-gen))
+                          ("anchor_unique"          . ,(%alist-ref res 'anchor-unique))
+                          ("novel_unique"           . ,(%alist-ref res 'novel-unique))
+                          ("disk_gguf_reads"        . 0)
+                          ("h_spine"                . ,(%alist-ref res 'h-spine-hex))
+                          ("emmu_cache_native_only" . 1)))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/8d/emmu/super32-prune" 0)
+              (let* ((sid  (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom  (http-json-extract-int obj "tenant_domain" 1001))
                      (mtx  (.@ gw gpu-mutex))
                      (res  (begin (mutex-lock! mtx)
                                   (let ((r (emmu-feedback-super32-prune! (.@ gw emmu-cache) (.@ gw emmu-feedback) sid dom 0.0)))
                                     (mutex-unlock! mtx) r)))
                      (code (%alist-ref res 'status)))
                 (if (%alist-ref res 'ok)
-                  (%write-json-resp conn "200 OK"
-                    (string-append "{\"ok\":true,\"cache_engine\":\"emmu-cache\",\"scanned\":"
-                                   (number->string (%alist-ref res 'scanned))
-                                   ",\"eligible\":" (number->string (%alist-ref res 'eligible))
-                                   ",\"kept\":" (number->string (%alist-ref res 'kept))
-                                   ",\"pruned\":" (number->string (%alist-ref res 'pruned))
-                                   ",\"sink_local_kept\":" (number->string (%alist-ref res 'sink-local-kept))
-                                   ",\"iso_excluded\":" (number->string (%alist-ref res 'iso-excluded))
-                                   ",\"neon_scalar_parity\":" (number->string (%alist-ref res 'neon-scalar-parity))
-                                   ",\"emmu_cache_native_only\":1}"))
-                  (%write-json-resp conn (if (= code 403) "403 Forbidden" "400 Bad Request")
-                    (string-append "{\"ok\":false,\"error\":\"" (%alist-ref res 'error) "\"}")))))
-             ((%str-find-sub rl "POST /v1/chat/completions" 0)
-              (let* ((model   (%json-extract-str body "model" "qwen4-35b-a3b"))
-                     (prompt  (%json-extract-last-content body "Kontinuum 8D unified runtime."))
-                     (max-tok (%json-extract-int body "max_tokens" 6))
-                     (stream? (%json-extract-bool body "stream" #t))
-                     (sess    (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom     (%json-extract-int body "tenant_domain" 1001)))
+                  (http-write-json-response conn "200 OK"
+                    (list->hash-table
+                      `(("ok"                     . #t)
+                        ("cache_engine"           . "emmu-cache")
+                        ("scanned"                . ,(%alist-ref res 'scanned))
+                        ("eligible"               . ,(%alist-ref res 'eligible))
+                        ("kept"                   . ,(%alist-ref res 'kept))
+                        ("pruned"                 . ,(%alist-ref res 'pruned))
+                        ("sink_local_kept"        . ,(%alist-ref res 'sink-local-kept))
+                        ("iso_excluded"           . ,(%alist-ref res 'iso-excluded))
+                        ("neon_scalar_parity"     . ,(%alist-ref res 'neon-scalar-parity))
+                        ("emmu_cache_native_only" . 1))))
+                  (http-write-json-response conn (if (= code 403) "403 Forbidden" "400 Bad Request") (%err-hash res)))))
+             ((http-str-find-sub rl "POST /v1/chat/completions" 0)
+              (let* ((model   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+                     (prompt  (http-json-extract-last-content obj "Kontinuum unified runtime."))
+                     (max-tok (http-json-extract-int obj "max_tokens" 6))
+                     (stream? (http-json-extract-bool obj "stream" #t))
+                     (sess    (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom     (http-json-extract-int obj "tenant_domain" 1001)))
                 (if stream?
                   (begin
-                    (display (string-append "HTTP/1.1 200 OK\r\n"
-                                            "Content-Type: text/event-stream\r\n"
-                                            "Cache-Control: no-cache\r\n"
-                                            "Connection: close\r\n\r\n")
-                             conn)
+                    (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
                     (force-output conn)
                     (let ((res (%run-8d-request! gw model prompt max-tok sess dom
                                  (lambda (piece idx)
-                                   (display (string-append
-                                              "data: {\"id\":\"chatcmpl-8d-" (number->string idx)
-                                              "\",\"object\":\"chat.completion.chunk\",\"model\":\""
-                                              (%json-escape model)
-                                              "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                              (%json-escape piece) "\"}}]}\n\n")
+                                   (display "data: " conn)
+                                   (display (http-json-encode
+                                              (list->hash-table
+                                                `(("id"      . ,(string-append "chatcmpl-" (number->string idx)))
+                                                  ("object"  . "chat.completion.chunk")
+                                                  ("model"   . ,model)
+                                                  ("choices" . ,(list (list->hash-table
+                                                                        `(("index" . 0)
+                                                                          ("delta" . ,(list->hash-table `(("content" . ,piece)))))))))))
                                             conn)
+                                   (display "\n\n" conn)
                                    (force-output conn)))))
-                      (display (string-append
-                                 "data: {\"id\":\"chatcmpl-8d-meta\",\"object\":\"chat.completion.chunk\",\"model\":\""
-                                 (%json-escape (%alist-ref res 'model))
-                                 "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],"
-                                 "\"x_idwr_8d_meta\":{\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                                 ",\"emmu_slot\":" (number->string (%alist-ref res 'emmu-slot))
-                                 ",\"emmu_epoch\":" (number->string (%alist-ref res 'emmu-epoch))
-                                 ",\"emmu_ghost_hit\":" (number->string (%alist-ref res 'emmu-ghost))
-                                 ",\"path\":\"" (%alist-ref res 'path)
-                                 "\",\"endo_conf\":" (number->string (%alist-ref res 'endo-conf))
-                                 ",\"ood_flagged\":" (number->string (%alist-ref res 'ood-flagged))
-                                 ",\"aux_router_ram_mb\":0,\"phys_mb\":" (number->string (%alist-ref res 'phys-mb))
-                                 ",\"mtl_mb\":" (number->string (%alist-ref res 'mtl-mb)) "}}\n\n"
-                                 "data: [DONE]\n\n")
+                      (display "data: " conn)
+                      (display (http-json-encode
+                                 (list->hash-table
+                                   `(("id"           . "chatcmpl-meta")
+                                     ("object"       . "chat.completion.chunk")
+                                     ("model"        . ,(%alist-ref res 'model))
+                                     ("choices"      . ,(list (list->hash-table
+                                                                `(("index"         . 0)
+                                                                  ("delta"         . ,(make-hash-table))
+                                                                  ("finish_reason" . "stop")))))
+                                     ("x_idwr_8d_meta" . ,(%meta-hash res)))))
                                conn)
+                      (display "\n\ndata: [DONE]\n\n" conn)
                       (force-output conn)))
-                  (let* ((res (%run-8d-request! gw model prompt max-tok sess dom #f))
-                         (js  (string-append
-                                "{\"id\":\"chatcmpl-8d-sync\",\"object\":\"chat.completion\",\"model\":\""
-                                (%json-escape (%alist-ref res 'model))
-                                "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
-                                (%json-escape (%alist-ref res 'text))
-                                "\"},\"finish_reason\":\"stop\"}],"
-                                "\"x_idwr_8d_meta\":{\"cache_engine\":\"emmu-cache\",\"emmu_cache_native_only\":1"
-                                ",\"emmu_slot\":" (number->string (%alist-ref res 'emmu-slot))
-                                ",\"emmu_epoch\":" (number->string (%alist-ref res 'emmu-epoch))
-                                ",\"emmu_ghost_hit\":" (number->string (%alist-ref res 'emmu-ghost))
-                                ",\"path\":\"" (%alist-ref res 'path)
-                                "\",\"endo_conf\":" (number->string (%alist-ref res 'endo-conf))
-                                ",\"ood_flagged\":" (number->string (%alist-ref res 'ood-flagged))
-                                ",\"aux_router_ram_mb\":0,\"phys_mb\":" (number->string (%alist-ref res 'phys-mb))
-                                ",\"mtl_mb\":" (number->string (%alist-ref res 'mtl-mb)) "}}")))
-                    (%write-json-resp conn "200 OK" js)))))
+                  (let ((res (%run-8d-request! gw model prompt max-tok sess dom #f)))
+                    (http-write-json-response conn "200 OK"
+                      (list->hash-table
+                        `(("id"           . "chatcmpl-sync")
+                          ("object"       . "chat.completion")
+                          ("model"        . ,(%alist-ref res 'model))
+                          ("choices"      . ,(list (list->hash-table
+                                                     `(("index"         . 0)
+                                                       ("message"       . ,(list->hash-table
+                                                                             `(("role"    . "assistant")
+                                                                               ("content" . ,(%alist-ref res 'text)))))
+                                                       ("finish_reason" . "stop")))))
+                          ("x_idwr_8d_meta" . ,(%meta-hash res)))))))))
              (else
-              (let* ((sid (%json-extract-str body "session_id" "default-8d-session"))
-                     (dom (%json-extract-int body "tenant_domain" 1001))
-                     (mdl (%json-extract-str body "model" "qwen4-35b-a3b"))
-                     (prm (%json-extract-str body "prompt" "SysML CBMC Z3 formal proof."))
+              (let* ((sid (http-json-extract-str obj "session_id" "default-8d-session"))
+                     (dom (http-json-extract-int obj "tenant_domain" 1001))
+                     (mdl (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+                     (prm (http-json-extract-str obj "prompt" "SysML CBMC Z3 formal proof."))
                      (er  (or (emmu-escape-try-http-route!
                                 rl sid dom (.@ gw emmu-cache) (.@ gw emmu-feedback)
                                 (.@ gw emmu-escape) (.@ gw gpu-mutex))
                               (wormhole-try-http-route! gw rl mdl prm sid dom)
-                              (predictive-try-http-route! gw rl mdl prm))))
+                              (predictive-try-http-route! gw rl mdl prm)
+                              (universal-basis-try-http-route! gw rl body sid dom))))
                 (if er
-                  (%write-json-resp conn (car er) (cdr er))
-                  (%write-json-resp conn "404 Not Found" "{\"error\":\"not_found\"}"))))))))
+                  (http-write-json-response conn (car er) (cdr er))
+                  (http-write-json-response conn "404 Not Found"
+                    (list->hash-table '(("error" . "not_found")))))))))))
       (close-port conn))))
 
 (def (start-unified-8d-gateway-http! gw)
