@@ -25,6 +25,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
+        :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -44,7 +45,8 @@
   (reset-emmu-resumable-silicon-serving!)
   (reset-emmu-streaming-silicon-serving!)
   (reset-emmu-durable-checkpoint-serving!)
-  (reset-emmu-graceful-drain-serving!))
+  (reset-emmu-graceful-drain-serving!)
+  (reset-emmu-observability-quota-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (dynamic-wind
@@ -652,6 +654,15 @@
         (string=? path "/v1/emmu/sessions/durable-stream/drain/admit")
         (string=? path "/v1/emmu/sessions/durable-stream/drain/telemetry"))
     (dispatch-emmu-graceful-drain-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0134: Cloud-Native Observability, Per-Tenant Quota Backpressure & OS Signal Auto-Drain
+   ((or (string=? path "/v1/emmu/healthz")
+        (string=? path "/v1/emmu/readyz")
+        (string=? path "/v1/emmu/metrics")
+        (string=? path "/v1/emmu/sessions/quota/admit")
+        (string=? path "/v1/emmu/sessions/signal/trigger"))
+    (dispatch-emmu-observability-quota-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

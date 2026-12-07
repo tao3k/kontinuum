@@ -16,6 +16,7 @@
         "emmu-streaming-silicon-serving"
         "emmu-durable-checkpoint-serving"
         "emmu-graceful-drain-serving"
+        "emmu-observability-quota-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

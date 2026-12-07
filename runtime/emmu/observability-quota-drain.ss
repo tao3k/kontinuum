@@ -1,0 +1,589 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Plane-2 Pure Hexagonal Runtime Feature for ADR-0134:
+;;;   EMMU Cloud-Native Observability (`/v1/emmu/healthz`, `/v1/emmu/readyz`,
+;;;   Prometheus `/v1/emmu/metrics`), Per-Tenant Quota Backpressure (`HTTP 429`)
+;;;   & Async-Signal-Safe OS Signal Auto-Drain
+;;;   (`Runtime.emmu +observability-quota-drain`).
+;;;
+;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
+;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
+
+(import :tao3k/kontinuum/csrc/ffi-observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint)
+
+(export observability-quota-drain-caps
+        emmu-has-observability-quota-drain?
+        TenantQuotaUsage
+        TenantQuotaUsage?
+        TenantQuotaUsage-tenant-domain
+        TenantQuotaUsage-active-sessions
+        TenantQuotaUsage-used-bytes
+        TenantQuotaUsage-used-tokens
+        TenantQuotaUsage-admits-total
+        TenantQuotaUsage-rejects-quota-total
+        TenantQuotaUsage-rejects-drain-total
+        TenantQuotaUsage-releases-total
+        ObservabilityQuotaController
+        ObservabilityQuotaController?
+        ObservabilityQuotaController-max-sessions-per-tenant
+        ObservabilityQuotaController-max-bytes-per-tenant
+        ObservabilityQuotaController-max-tokens-per-tenant
+        make-observability-quota-controller
+        configure-tenant-quota-limits!
+        install-emmu-signal-handlers!
+        restore-emmu-signal-handlers!
+        poll-emmu-signal-state
+        emmu-signal-count
+        reset-emmu-signal-latch!
+        raise-emmu-self-signal!
+        evaluate-emmu-probes
+        admit-tenant-silicon-quota!
+        release-tenant-silicon-quota!
+        trigger-signal-auto-drain!
+        render-emmu-prometheus-metrics
+        observability-quota-telemetry)
+
+(def +oqd-caps-all+ 31)
+(def +oqd-default-max-sessions+ 4)
+(def +oqd-default-max-bytes+ (* 64 1024 1024))
+(def +oqd-default-max-tokens+ 16384)
+
+(def (observability-quota-drain-caps)
+  (c-kont-oqd-caps))
+
+(def (emmu-has-observability-quota-drain?)
+  (= (observability-quota-drain-caps) +oqd-caps-all+))
+
+(def (%read-u32-le (buf : :u8vector) (off : :fixnum))
+  (bitwise-ior
+    (u8vector-ref buf off)
+    (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
+    (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
+    (arithmetic-shift (u8vector-ref buf (+ off 3)) 24)))
+
+(def (%read-u64-le (buf : :u8vector) (off : :fixnum))
+  (bitwise-ior
+    (%read-u32-le buf off)
+    (arithmetic-shift (%read-u32-le buf (+ off 4)) 32)))
+
+(def (%signal-code->sym (code : :fixnum))
+  (cond
+   ((= code 1) 'sigterm)
+   ((= code 2) 'sigint)
+   (else 'armed)))
+
+(def (%signal-sym->code sym)
+  (cond
+   ((or (eq? sym 'sigterm) (equal? sym "sigterm") (equal? sym "SIGTERM")) 1)
+   ((or (eq? sym 'sigint)  (equal? sym "sigint")  (equal? sym "SIGINT"))  2)
+   (else 0)))
+
+(def (%drain-sym->code sym)
+  (cond
+   ((eq? sym 'active)   0)
+   ((eq? sym 'draining) 1)
+   ((eq? sym 'sealed)   2)
+   ((eq? sym 'stopped)  3)
+   (else 3)))
+
+(def (%probe-code->sym (code : :fixnum))
+  (cond
+   ((= code 0) 'ready)
+   ((= code 1) 'not-ready-signal)
+   ((= code 2) 'not-ready-draining)
+   ((= code 3) 'not-ready-unlocked)
+   (else 'not-ready-degraded)))
+
+(def (%quota-code->sym (code : :fixnum))
+  (cond
+   ((= code 0) 'admit)
+   ((= code 1) 'reject-tenant)
+   ((= code 2) 'reject-draining)
+   ((= code 3) 'reject-sessions)
+   ((= code 4) 'reject-bytes)
+   ((= code 5) 'reject-tokens)
+   (else 'reject-invalid)))
+
+;; Inline deterministic ascending sort for integer tenant keys (no external sort import).
+(def (%sort-ints xs)
+  (let insert-all ((rest xs) (sorted '()))
+    (if (null? rest)
+      sorted
+      (let ((x (car rest)))
+        (insert-all
+          (cdr rest)
+          (let ins ((s sorted))
+            (cond
+             ((null? s) (list x))
+             ((<= x (car s)) (cons x s))
+             (else (cons (car s) (ins (cdr s)))))))))))
+
+(defstruct TenantQuotaUsage
+  (tenant-domain
+   active-sessions
+   used-bytes
+   used-tokens
+   admits-total
+   rejects-quota-total
+   rejects-drain-total
+   releases-total)
+  transparent: #t)
+
+(defstruct ObservabilityQuotaController
+  (mu
+   max-sessions-per-tenant
+   max-bytes-per-tenant
+   max-tokens-per-tenant
+   tenants
+   healthz-probes-total
+   readyz-ok-total
+   readyz-unavailable-total
+   metrics-scrapes-total
+   quota-admits-total
+   quota-reject-quota-total
+   quota-reject-drain-total
+   quota-reject-tenant-total
+   quota-releases-total
+   auto-drain-triggers-total
+   last-auto-drain-sealed
+   last-auto-drain-ticket)
+  transparent: #t)
+
+(def (make-observability-quota-controller
+       max-sessions: (max-sessions +oqd-default-max-sessions+)
+       max-bytes: (max-bytes +oqd-default-max-bytes+)
+       max-tokens: (max-tokens +oqd-default-max-tokens+))
+  (make-ObservabilityQuotaController
+    (make-mutex 'emmu-observability-quota-drain)
+    (if (and (integer? max-sessions) (> max-sessions 0)) max-sessions +oqd-default-max-sessions+)
+    (if (and (integer? max-bytes) (> max-bytes 0)) max-bytes +oqd-default-max-bytes+)
+    (if (and (integer? max-tokens) (> max-tokens 0)) max-tokens +oqd-default-max-tokens+)
+    (make-hash-table)
+    0 0 0 0 0 0 0 0 0 0 0 #f))
+
+(def (%with-oqd-lock (ctrl : ObservabilityQuotaController) thunk)
+  (let ((mu (ObservabilityQuotaController-mu ctrl)))
+    (mutex-lock! mu)
+    (with-catch
+      (lambda (e) (mutex-unlock! mu) (raise e))
+      (lambda ()
+        (let ((r (thunk)))
+          (mutex-unlock! mu)
+          r)))))
+
+(def (%get-or-init-tenant-usage! (ctrl : ObservabilityQuotaController) tenant)
+  (let ((tbl (ObservabilityQuotaController-tenants ctrl)))
+    (or (hash-get tbl tenant)
+        (let ((u (make-TenantQuotaUsage tenant 0 0 0 0 0 0 0)))
+          (hash-put! tbl tenant u)
+          u))))
+
+(def (configure-tenant-quota-limits! (ctrl : ObservabilityQuotaController)
+                                     max-sessions max-bytes max-tokens)
+  (if (not (and (integer? max-sessions) (> max-sessions 0)
+                (integer? max-bytes) (> max-bytes 0)
+                (integer? max-tokens) (> max-tokens 0)))
+    #f
+    (%with-oqd-lock ctrl
+      (lambda ()
+        (set! (ObservabilityQuotaController-max-sessions-per-tenant ctrl) max-sessions)
+        (set! (ObservabilityQuotaController-max-bytes-per-tenant ctrl) max-bytes)
+        (set! (ObservabilityQuotaController-max-tokens-per-tenant ctrl) max-tokens)
+        #t))))
+
+(def (install-emmu-signal-handlers!)
+  (= (c-kont-oqd-install-signal-handlers) 0))
+
+(def (restore-emmu-signal-handlers!)
+  (= (c-kont-oqd-restore-signal-handlers) 0))
+
+(def (poll-emmu-signal-state)
+  (%signal-code->sym (c-kont-oqd-poll-signal-state)))
+
+(def (emmu-signal-count)
+  (c-kont-oqd-signal-count))
+
+(def (reset-emmu-signal-latch!)
+  (c-kont-oqd-reset-signal-latch)
+  #t)
+
+(def (raise-emmu-self-signal! sig-kind)
+  (let ((code (%signal-sym->code sig-kind)))
+    (if (= code 0)
+      #f
+      (= (c-kont-oqd-raise-self-signal code) 0))))
+
+(def (evaluate-emmu-probes (ctrl : ObservabilityQuotaController) coord bank
+                           probe-kind: (probe-kind 'readyz))
+  (let* ((sig-code (c-kont-oqd-poll-signal-state))
+         (sig-cnt  (c-kont-oqd-signal-count))
+         (has-coord? (GracefulDrainCoordinator? coord))
+         (drain-sym (if has-coord? (GracefulDrainCoordinator-drain-state coord) 'stopped))
+         (drain-code (if has-coord? (%drain-sym->code drain-sym) 3))
+         (lock-held? (and has-coord? (GracefulDrainCoordinator-lock-held? coord)))
+         (btel (if (DualSiliconBank? bank) (dual-silicon-bank-telemetry bank) #f))
+         (bank-ok? (if btel (if (cdr (assq 'conservation-ok? btel)) #t #f) #t))
+         (out-buf (make-u8vector 16 0))
+         (ready-flag (c-kont-oqd-evaluate-probes
+                       1
+                       sig-code
+                       drain-code
+                       (if lock-held? 1 0)
+                       (if bank-ok? 1 0)
+                       out-buf))
+         (liveness-http  (%read-u32-le out-buf 0))
+         (readiness-http (%read-u32-le out-buf 4))
+         (probe-stat     (%probe-code->sym (%read-u32-le out-buf 8)))
+         (should-drain?  (not (= (%read-u32-le out-buf 12) 0)))
+         (ready?         (not (= ready-flag 0)))
+         (live?          (= liveness-http 200)))
+    (%with-oqd-lock ctrl
+      (lambda ()
+        (cond
+         ((eq? probe-kind 'healthz)
+          (set! (ObservabilityQuotaController-healthz-probes-total ctrl)
+                (+ (ObservabilityQuotaController-healthz-probes-total ctrl) 1)))
+         (else
+          (if ready?
+            (set! (ObservabilityQuotaController-readyz-ok-total ctrl)
+                  (+ (ObservabilityQuotaController-readyz-ok-total ctrl) 1))
+            (set! (ObservabilityQuotaController-readyz-unavailable-total ctrl)
+                  (+ (ObservabilityQuotaController-readyz-unavailable-total ctrl) 1)))))))
+    `((liveness-ok? . ,live?)
+      (liveness-http . ,liveness-http)
+      (readiness-ok? . ,ready?)
+      (readiness-http . ,readiness-http)
+      (probe-status . ,probe-stat)
+      (should-trigger-auto-drain? . ,should-drain?)
+      (signal-state . ,(%signal-code->sym sig-code))
+      (signal-count . ,sig-cnt)
+      (drain-state . ,drain-sym)
+      (lock-held? . ,lock-held?)
+      (bank-conservation-ok? . ,bank-ok?))))
+
+(def (admit-tenant-silicon-quota! (ctrl : ObservabilityQuotaController)
+                                  coord
+                                  tenant
+                                  req-sessions
+                                  req-bytes
+                                  req-tokens)
+  (let* ((ten-u32 (if (and (integer? tenant) (exact? tenant) (>= tenant 0) (<= tenant #xffffffff))
+                    tenant 0))
+         (rs (if (and (integer? req-sessions) (exact? req-sessions) (>= req-sessions 0)) req-sessions 0))
+         (rb (if (and (integer? req-bytes) (exact? req-bytes) (>= req-bytes 0)) req-bytes 0))
+         (rt (if (and (integer? req-tokens) (exact? req-tokens) (>= req-tokens 0)) req-tokens 0))
+         (sig-code (c-kont-oqd-poll-signal-state))
+         (has-coord? (GracefulDrainCoordinator? coord))
+         (drain-code (if has-coord? (%drain-sym->code (GracefulDrainCoordinator-drain-state coord)) 3))
+         (lock-u32 (if (and has-coord? (GracefulDrainCoordinator-lock-held? coord)) 1 0)))
+    (%with-oqd-lock ctrl
+      (lambda ()
+        (let* ((max-s (ObservabilityQuotaController-max-sessions-per-tenant ctrl))
+               (max-b (ObservabilityQuotaController-max-bytes-per-tenant ctrl))
+               (max-t (ObservabilityQuotaController-max-tokens-per-tenant ctrl))
+               (usage (if (> ten-u32 0) (%get-or-init-tenant-usage! ctrl ten-u32) #f))
+               (cur-s (if usage (TenantQuotaUsage-active-sessions usage) 0))
+               (cur-b (if usage (TenantQuotaUsage-used-bytes usage) 0))
+               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0))
+               (out-buf (make-u8vector 40 0))
+               (admitted-u32 (c-kont-oqd-admit-tenant-quota
+                               ten-u32 drain-code sig-code lock-u32
+                               cur-s rs max-s
+                               cur-b rb max-b
+                               cur-t rt max-t
+                               out-buf))
+               (stat-sym (%quota-code->sym (%read-u32-le out-buf 0)))
+               (http-st  (%read-u32-le out-buf 4))
+               (retry-s  (%read-u32-le out-buf 8))
+               (admitted? (not (= admitted-u32 0)))
+               (next-s   (%read-u64-le out-buf 16))
+               (next-b   (%read-u64-le out-buf 24))
+               (next-t   (%read-u64-le out-buf 32)))
+          (cond
+           (admitted?
+            (set! (TenantQuotaUsage-active-sessions usage) next-s)
+            (set! (TenantQuotaUsage-used-bytes usage) next-b)
+            (set! (TenantQuotaUsage-used-tokens usage) next-t)
+            (set! (TenantQuotaUsage-admits-total usage)
+                  (+ (TenantQuotaUsage-admits-total usage) 1))
+            (set! (ObservabilityQuotaController-quota-admits-total ctrl)
+                  (+ (ObservabilityQuotaController-quota-admits-total ctrl) 1)))
+           ((= http-st 429)
+            (when usage
+              (set! (TenantQuotaUsage-rejects-quota-total usage)
+                    (+ (TenantQuotaUsage-rejects-quota-total usage) 1)))
+            (set! (ObservabilityQuotaController-quota-reject-quota-total ctrl)
+                  (+ (ObservabilityQuotaController-quota-reject-quota-total ctrl) 1)))
+           ((= http-st 503)
+            (when usage
+              (set! (TenantQuotaUsage-rejects-drain-total usage)
+                    (+ (TenantQuotaUsage-rejects-drain-total usage) 1)))
+            (set! (ObservabilityQuotaController-quota-reject-drain-total ctrl)
+                  (+ (ObservabilityQuotaController-quota-reject-drain-total ctrl) 1)))
+           ((= http-st 403)
+            (set! (ObservabilityQuotaController-quota-reject-tenant-total ctrl)
+                  (+ (ObservabilityQuotaController-quota-reject-tenant-total ctrl) 1))))
+          (values
+            admitted?
+            http-st
+            `((admitted? . ,admitted?)
+              (status . ,stat-sym)
+              (http-status . ,http-st)
+              (retry-after-secs . ,retry-s)
+              (tenant-domain . ,ten-u32)
+              (active-sessions . ,next-s)
+              (used-bytes . ,next-b)
+              (used-tokens . ,next-t)
+              (max-sessions . ,max-s)
+              (max-bytes . ,max-b)
+              (max-tokens . ,max-t))))))))
+
+(def (release-tenant-silicon-quota! (ctrl : ObservabilityQuotaController)
+                                    tenant
+                                    rel-sessions
+                                    rel-bytes
+                                    rel-tokens)
+  (let ((rs (if (and (integer? rel-sessions) (exact? rel-sessions) (>= rel-sessions 0)) rel-sessions 0))
+        (rb (if (and (integer? rel-bytes) (exact? rel-bytes) (>= rel-bytes 0)) rel-bytes 0))
+        (rt (if (and (integer? rel-tokens) (exact? rel-tokens) (>= rel-tokens 0)) rel-tokens 0)))
+    (%with-oqd-lock ctrl
+      (lambda ()
+        (let* ((usage (hash-get (ObservabilityQuotaController-tenants ctrl) tenant))
+               (cur-s (if usage (TenantQuotaUsage-active-sessions usage) 0))
+               (cur-b (if usage (TenantQuotaUsage-used-bytes usage) 0))
+               (cur-t (if usage (TenantQuotaUsage-used-tokens usage) 0))
+               (out-buf (make-u8vector 24 0))
+               (clamped-u32 (c-kont-oqd-release-tenant-quota cur-s rs cur-b rb cur-t rt out-buf))
+               (next-s (%read-u64-le out-buf 0))
+               (next-b (%read-u64-le out-buf 8))
+               (next-t (%read-u64-le out-buf 16)))
+          (when usage
+            (set! (TenantQuotaUsage-active-sessions usage) next-s)
+            (set! (TenantQuotaUsage-used-bytes usage) next-b)
+            (set! (TenantQuotaUsage-used-tokens usage) next-t)
+            (set! (TenantQuotaUsage-releases-total usage)
+                  (+ (TenantQuotaUsage-releases-total usage) 1)))
+          (set! (ObservabilityQuotaController-quota-releases-total ctrl)
+                (+ (ObservabilityQuotaController-quota-releases-total ctrl) 1))
+          `((tenant-domain . ,tenant)
+            (active-sessions . ,next-s)
+            (used-bytes . ,next-b)
+            (used-tokens . ,next-t)
+            (underflow-clamped? . ,(not (= clamped-u32 0)))))))))
+
+(def (trigger-signal-auto-drain! (ctrl : ObservabilityQuotaController)
+                                 coord
+                                 store
+                                 bank
+                                 sig-kind: (sig-kind 'sigterm))
+  (let ((raised? (raise-emmu-self-signal! sig-kind)))
+    (if (not raised?)
+      (values #f 400 `((error . "invalid-signal-kind")))
+      (let ((pre-probe (evaluate-emmu-probes ctrl coord bank probe-kind: 'readyz)))
+        (if (not (and (GracefulDrainCoordinator? coord)
+                      (DurableCheckpointStore? store)
+                      (DualSiliconBank? bank)))
+          (values #f 503
+                  `((error . "drain-coordinator-not-active")
+                    (probe . ,pre-probe)))
+          (if (not (eq? (GracefulDrainCoordinator-drain-state coord) 'active))
+            (values #t 200
+                    `((already-drained? . #t)
+                      (signal-state . ,(poll-emmu-signal-state))
+                      (signal-count . ,(emmu-signal-count))
+                      (probe . ,pre-probe)))
+            (let-values (((dok? dcode dinfo)
+                          (begin-graceful-drain-and-seal! coord store bank)))
+              (when dok?
+                (%with-oqd-lock ctrl
+                  (lambda ()
+                    (set! (ObservabilityQuotaController-auto-drain-triggers-total ctrl)
+                          (+ (ObservabilityQuotaController-auto-drain-triggers-total ctrl) 1))
+                    (set! (ObservabilityQuotaController-last-auto-drain-sealed ctrl)
+                          (let ((p (assq 'sealed-sessions-count dinfo)))
+                            (if p (cdr p) 0)))
+                    (set! (ObservabilityQuotaController-last-auto-drain-ticket ctrl)
+                          (let ((p (assq 'ticket dinfo)))
+                            (if p (cdr p) #f)))
+                    ;; Zero active reservations after DualSiliconBank reaches 0 active slots.
+                    (hash-for-each
+                      (lambda (_k u)
+                        (set! (TenantQuotaUsage-active-sessions u) 0)
+                        (set! (TenantQuotaUsage-used-bytes u) 0)
+                        (set! (TenantQuotaUsage-used-tokens u) 0))
+                      (ObservabilityQuotaController-tenants ctrl)))))
+              (let ((post-probe (evaluate-emmu-probes ctrl coord bank probe-kind: 'readyz)))
+                (values dok?
+                        dcode
+                        `((auto-drained? . ,dok?)
+                          (signal-state . ,(poll-emmu-signal-state))
+                          (signal-count . ,(emmu-signal-count))
+                          (pre-probe . ,pre-probe)
+                          (post-probe . ,post-probe)
+                          (drain-result . ,dinfo)))))))))))
+
+(def (observability-quota-telemetry (ctrl : ObservabilityQuotaController) coord bank)
+  (let* ((probe (evaluate-emmu-probes ctrl coord bank probe-kind: 'readyz))
+         (snap
+          (%with-oqd-lock ctrl
+            (lambda ()
+              (let* ((tbl (ObservabilityQuotaController-tenants ctrl))
+                     (keys (%sort-ints (hash-keys tbl)))
+                     (tlist
+                      (map (lambda (k)
+                             (let ((u (hash-get tbl k)))
+                               `((tenant-domain . ,k)
+                                 (active-sessions . ,(TenantQuotaUsage-active-sessions u))
+                                 (used-bytes . ,(TenantQuotaUsage-used-bytes u))
+                                 (used-tokens . ,(TenantQuotaUsage-used-tokens u))
+                                 (admits-total . ,(TenantQuotaUsage-admits-total u))
+                                 (rejects-quota-total . ,(TenantQuotaUsage-rejects-quota-total u))
+                                 (rejects-drain-total . ,(TenantQuotaUsage-rejects-drain-total u))
+                                 (releases-total . ,(TenantQuotaUsage-releases-total u)))))
+                           keys)))
+                `((max-sessions-per-tenant . ,(ObservabilityQuotaController-max-sessions-per-tenant ctrl))
+                  (max-bytes-per-tenant . ,(ObservabilityQuotaController-max-bytes-per-tenant ctrl))
+                  (max-tokens-per-tenant . ,(ObservabilityQuotaController-max-tokens-per-tenant ctrl))
+                  (healthz-probes-total . ,(ObservabilityQuotaController-healthz-probes-total ctrl))
+                  (readyz-ok-total . ,(ObservabilityQuotaController-readyz-ok-total ctrl))
+                  (readyz-unavailable-total . ,(ObservabilityQuotaController-readyz-unavailable-total ctrl))
+                  (metrics-scrapes-total . ,(ObservabilityQuotaController-metrics-scrapes-total ctrl))
+                  (quota-admits-total . ,(ObservabilityQuotaController-quota-admits-total ctrl))
+                  (quota-reject-quota-total . ,(ObservabilityQuotaController-quota-reject-quota-total ctrl))
+                  (quota-reject-drain-total . ,(ObservabilityQuotaController-quota-reject-drain-total ctrl))
+                  (quota-reject-tenant-total . ,(ObservabilityQuotaController-quota-reject-tenant-total ctrl))
+                  (quota-releases-total . ,(ObservabilityQuotaController-quota-releases-total ctrl))
+                  (auto-drain-triggers-total . ,(ObservabilityQuotaController-auto-drain-triggers-total ctrl))
+                  (last-auto-drain-sealed . ,(ObservabilityQuotaController-last-auto-drain-sealed ctrl))
+                  (tenants . ,tlist)))))))
+    (append `((caps . ,(observability-quota-drain-caps))) probe snap)))
+
+(def (%prom-line name val)
+  (string-append name " " (number->string val) "\n"))
+
+(def (%prom-metric name type help val)
+  (string-append
+    "# HELP " name " " help "\n"
+    "# TYPE " name " " type "\n"
+    (%prom-line name val)))
+
+(def (render-emmu-prometheus-metrics (ctrl : ObservabilityQuotaController) coord store bank)
+  (%with-oqd-lock ctrl
+    (lambda ()
+      (set! (ObservabilityQuotaController-metrics-scrapes-total ctrl)
+            (+ (ObservabilityQuotaController-metrics-scrapes-total ctrl) 1))))
+  (let* ((probe (evaluate-emmu-probes ctrl coord bank probe-kind: 'healthz))
+         (sig-code (c-kont-oqd-poll-signal-state))
+         (sig-cnt  (c-kont-oqd-signal-count))
+         (has-coord? (GracefulDrainCoordinator? coord))
+         (drain-code (if has-coord? (%drain-sym->code (GracefulDrainCoordinator-drain-state coord)) 3))
+         (lock-u32 (if (and has-coord? (GracefulDrainCoordinator-lock-held? coord)) 1 0))
+         (fence-ep (if has-coord? (GracefulDrainCoordinator-writer-fence-epoch coord) 0))
+         (btel (if (DualSiliconBank? bank) (dual-silicon-bank-telemetry bank) #f))
+         (rem-slots (if btel
+                      (+ (cdr (assq 'active-slots btel))
+                         (cdr (assq 'opening-slots btel))
+                         (cdr (assq 'idle-slots btel)))
+                      0))
+         (rem-handles (if btel
+                        (max 0 (- (cdr (assq 'opened-total btel))
+                                  (cdr (assq 'closed-total btel))))
+                        0))
+         (bank-ok-u32 (if (and btel (cdr (assq 'conservation-ok? btel))) 1 0))
+         (stel (if (DurableCheckpointStore? store) (durable-checkpoint-store-telemetry store) #f))
+         (saved-tot (if stel (cdr (assq 'seals-written stel)) 0))
+         (live-sess (if stel (cdr (assq 'live-session-count stel)) 0))
+         (tel (observability-quota-telemetry ctrl coord bank))
+         (tenants (cdr (assq 'tenants tel)))
+         (sp (open-output-string)))
+    (display (%prom-metric "kontinuum_emmu_liveness_up" "gauge"
+                           "EMMU process liveness probe status (1=alive)."
+                           (if (cdr (assq 'liveness-ok? probe)) 1 0)) sp)
+    (display (%prom-metric "kontinuum_emmu_readiness_up" "gauge"
+                           "EMMU serving readiness probe status (1=ready, 0=503)."
+                           (if (cdr (assq 'readiness-ok? probe)) 1 0)) sp)
+    (display (%prom-metric "kontinuum_emmu_signal_stop_latched" "gauge"
+                           "Async-signal-safe OS stop latch state (0=armed, 1=SIGTERM, 2=SIGINT)."
+                           sig-code) sp)
+    (display (%prom-metric "kontinuum_emmu_signal_received_total" "counter"
+                           "Total OS stop signals observed by async-signal-safe handler."
+                           sig-cnt) sp)
+    (display (%prom-metric "kontinuum_emmu_drain_state" "gauge"
+                           "Graceful drain FSM state (0=active, 1=draining, 2=sealed, 3=stopped)."
+                           drain-code) sp)
+    (display (%prom-metric "kontinuum_emmu_writer_lock_held" "gauge"
+                           "Kernel POSIX flock single-writer lock state (1=held, 0=released)."
+                           lock-u32) sp)
+    (display (%prom-metric "kontinuum_emmu_writer_fence_epoch" "gauge"
+                           "Monotone single-writer fencing epoch."
+                           fence-ep) sp)
+    (display (%prom-metric "kontinuum_emmu_bank_active_slots" "gauge"
+                           "Active/opening/idle resident DualSiliconBank slots."
+                           rem-slots) sp)
+    (display (%prom-metric "kontinuum_emmu_bank_open_handles" "gauge"
+                           "Open Metal 3 + ARM64 I8MM handle pairs."
+                           rem-handles) sp)
+    (display (%prom-metric "kontinuum_emmu_bank_conservation_ok" "gauge"
+                           "DualSiliconBank slot conservation invariant (1=ok)."
+                           bank-ok-u32) sp)
+    (display (%prom-metric "kontinuum_emmu_durable_checkpoints_saved_total" "counter"
+                           "Total crash-resumable dual-slot checkpoints sealed."
+                           saved-tot) sp)
+    (display (%prom-metric "kontinuum_emmu_durable_checkpoints_live_sessions" "gauge"
+                           "Live durable streaming sessions tracked in checkpoint store."
+                           live-sess) sp)
+    (display (%prom-metric "kontinuum_emmu_quota_admits_total" "counter"
+                           "Total per-tenant silicon quota admissions (HTTP 200)."
+                           (cdr (assq 'quota-admits-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_quota_reject_backpressure_total" "counter"
+                           "Total per-tenant silicon quota rejections (HTTP 429)."
+                           (cdr (assq 'quota-reject-quota-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_quota_reject_draining_total" "counter"
+                           "Total quota rejections due to drain/signal/unlock (HTTP 503)."
+                           (cdr (assq 'quota-reject-drain-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_quota_reject_tenant_total" "counter"
+                           "Total fail-closed zero-tenant rejections (HTTP 403)."
+                           (cdr (assq 'quota-reject-tenant-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_quota_releases_total" "counter"
+                           "Total saturating tenant quota releases."
+                           (cdr (assq 'quota-releases-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_auto_drain_triggers_total" "counter"
+                           "Total OS-signal auto-drain executions completed."
+                           (cdr (assq 'auto-drain-triggers-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_probe_healthz_total" "counter"
+                           "Total liveness probe evaluations."
+                           (cdr (assq 'healthz-probes-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_probe_readyz_ok_total" "counter"
+                           "Total readiness probes returning HTTP 200."
+                           (cdr (assq 'readyz-ok-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_probe_readyz_unavailable_total" "counter"
+                           "Total readiness probes returning HTTP 503."
+                           (cdr (assq 'readyz-unavailable-total tel))) sp)
+    (display (%prom-metric "kontinuum_emmu_metrics_scrapes_total" "counter"
+                           "Total Prometheus metrics scrapes served."
+                           (cdr (assq 'metrics-scrapes-total tel))) sp)
+    (unless (null? tenants)
+      (display "# HELP kontinuum_emmu_tenant_active_sessions Active silicon sessions per tenant.\n" sp)
+      (display "# TYPE kontinuum_emmu_tenant_active_sessions gauge\n" sp)
+      (for-each
+        (lambda (t)
+          (let ((tid (number->string (cdr (assq 'tenant-domain t))))
+                (val (cdr (assq 'active-sessions t))))
+            (display (string-append "kontinuum_emmu_tenant_active_sessions{tenant=\"" tid "\"} "
+                                    (number->string val) "\n") sp)))
+        tenants)
+      (display "# HELP kontinuum_emmu_tenant_quota_rejects_total Per-tenant HTTP 429 backpressure rejections.\n" sp)
+      (display "# TYPE kontinuum_emmu_tenant_quota_rejects_total counter\n" sp)
+      (for-each
+        (lambda (t)
+          (let ((tid (number->string (cdr (assq 'tenant-domain t))))
+                (val (cdr (assq 'rejects-quota-total t))))
+            (display (string-append "kontinuum_emmu_tenant_quota_rejects_total{tenant=\"" tid "\"} "
+                                    (number->string val) "\n") sp)))
+        tenants))
+    (get-output-string sp)))

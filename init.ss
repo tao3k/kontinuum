@@ -35,7 +35,7 @@
     (evolution)
     (substrate-bridge)
     (wave-pipeline)
-    (emmu +super-warp +strat-gdn +pipeline +half-precision-kv +int-matmul-kv +mixed-kv-tier +async-overlap +merkle-hybrid +spec-tree-verify +metal-async-ffn +batched-tree-emmu +superwave-unify +vpt-megawave-live +tiered-pyramid-ring +convergence-zerospill-wave +unified-end-to-end-wave +adaptive-serving-wave +graded-sparse-serving +ctx-governed-wave +escape-residency-wave +resumable-silicon-bank +streaming-silicon-fabric +durable-streaming-checkpoint +graceful-drain-checkpoint)
+    (emmu +super-warp +strat-gdn +pipeline +half-precision-kv +int-matmul-kv +mixed-kv-tier +async-overlap +merkle-hybrid +spec-tree-verify +metal-async-ffn +batched-tree-emmu +superwave-unify +vpt-megawave-live +tiered-pyramid-ring +convergence-zerospill-wave +unified-end-to-end-wave +adaptive-serving-wave +graded-sparse-serving +ctx-governed-wave +escape-residency-wave +resumable-silicon-bank +streaming-silicon-fabric +durable-streaming-checkpoint +graceful-drain-checkpoint +observability-quota-drain)
     (wave-compiler +int-matmul +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──

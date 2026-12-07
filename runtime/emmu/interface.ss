@@ -48,4 +48,5 @@
               resumable-silicon-bank
               streaming-silicon-fabric
               durable-streaming-checkpoint
-              graceful-drain-checkpoint))
+              graceful-drain-checkpoint
+              observability-quota-drain))

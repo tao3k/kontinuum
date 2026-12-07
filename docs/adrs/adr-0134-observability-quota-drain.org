@@ -1,0 +1,53 @@
+# -*- mode: org; coding: utf-8 -*-
+#+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: ADR 0134 — EMMU Cloud-Native Observability, Per-Tenant Quota Backpressure & Async-Signal-Safe OS Signal Auto-Drain (Runtime.emmu +observability-quota-drain)
+#+STARTUP: showall
+
+* ADR 0134 — EMMU Cloud-Native Observability, Per-Tenant Quota Backpressure & Async-Signal-Safe OS Signal Auto-Drain (Runtime.emmu +observability-quota-drain) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0134
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0133
+:SDD_SCOPE: plane-1-c11, plane-2-yuanxu-emmu, plane-3-http-sse
+:END:
+
+** Context & Problem Statement
+
+[[file:adr-0133-graceful-drain-checkpoint.org][ADR-0133]] delivered single-writer POSIX =flock(LOCK_EX | LOCK_NB)= fencing, a 4-state Drain Lifecycle FSM (=ACTIVE -> DRAINING -> SEALED -> STOPPED=), and FIPS 180-4 SHA-256 signed 72-byte handoff tickets over live Apple Silicon Metal 3 + ARM64 I8MM streaming sessions. Operating EMMU serving nodes under Kubernetes, =launchd=, and multi-tenant production traffic exposes four remaining operational gaps:
+
+1. *Coupled liveness vs readiness hazards*: Without separated =/v1/emmu/healthz= and =/v1/emmu/readyz= probes, orchestrators either keep routing new traffic during drain or issue premature =SIGKILL= mid-checkpoint-drain if liveness drops alongside readiness.
+2. *Noisy-neighbor multi-tenant quota starvation*: Without overflow-safe per-tenant active-session, byte-budget, and token-budget ceilings returning =HTTP 429 Too Many Requests= with =retry_after_secs=, one tenant can saturate the resident =DualSiliconBank= and starve sibling tenants.
+3. *Manual-only drain trigger*: Production orchestrators deliver OS =SIGTERM= / =SIGINT=; EMMU requires a 100% POSIX async-signal-safe stop-latch (=sigaction= writing only =volatile sig_atomic_t=) that immediately drops readiness to =503= (while keeping liveness =200=) and drives automatic graceful checkpoint sealing and zero-leak silicon handle drain.
+4. *Missing unified Prometheus 0.0.4 exposition*: Operators need a single live =GET /v1/emmu/metrics= endpoint aggregating =DualSiliconBank= ([[file:adr-0118-resumable-silicon-bank.org][ADR-0118]]), =DurableCheckpointStore= ([[file:adr-0132-durable-streaming-checkpoint.org][ADR-0132]]), =GracefulDrainCoordinator= ([[file:adr-0133-graceful-drain-checkpoint.org][ADR-0133]]), signal latch state, probe counts, and per-tenant quota / =429= telemetry.
+
+** Decision — Whole-Layer Multiplicative 3-Plane Architecture
+
+We introduce =Runtime.emmu +observability-quota-drain= across all three planes while upholding Extreme Separation of Gerbil-Scheme and C Frameworks (=policy_bits == 0=, zero OpenSSL, zero env-var reads, zero new Objective-C/Metal shaders, zero digits in non-ADR filenames/namespaces, and strictly zero untyped wildcards in POO types):
+
+1. *Plane-1 Pure C11 Single-Source Contract & Async-Signal-Safe Actuator*:
+   - [[file:../../csrc/include/kont_emmu_observability_quota_drain.h][kont_emmu_observability_quota_drain.h]] & [[file:../../csrc/core/substrate_observability_quota_drain.c][substrate_observability_quota_drain.c]]
+   - Separated Liveness/Readiness contract (=kont_oqd_evaluate_probes=): liveness returns =200 OK= whenever =process_alive != 0= (surviving =SIGTERM= / =DRAINING= / =SEALED=); readiness returns =200 OK= iff =process_alive && armed && ACTIVE && writer_lock_held && bank_conservation_ok=, else =503 Service Unavailable=.
+   - Overflow-safe per-tenant quota admission (=kont_oqd_admit_tenant_quota=): fail-closed =403= on =tenant_domain == 0=, =400= on zero ceilings, =503= on drain/signal/unlock, =429= with =retry_after_secs >= 1= on session/byte/token overflow without mutating usage, and saturating non-underflowing release (=kont_oqd_release_tenant_quota=).
+   - 100% POSIX async-signal-safe =sigaction= handler for =SIGTERM=/=SIGINT= touching only =volatile sig_atomic_t= with monotone sticky latching (=kont_oqd_classify_signal_latch=).
+2. *Plane-2 Explicit Yuanxu DI (=Runtime.emmu +observability-quota-drain=)*:
+   - [[file:../../csrc/ffi-observability-quota-drain.ss][ffi-observability-quota-drain.ss]] (Lever-E isolated FFI), [[file:../../runtime/emmu/observability-quota-drain.ss][observability-quota-drain.ss]], and [[file:../../runtime/emmu/features/observability-quota-drain/types.ss][types.ss]] / [[file:../../runtime/emmu/features/observability-quota-drain/objects.ss][objects.ss]] / [[file:../../runtime/emmu/features/observability-quota-drain/interface.ss][interface.ss]] mounted explicitly in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]] and [[file:../../init.ss][init.ss]].
+   - Explicit sealed POO types (=ObservabilityQuotaControllerType=, =TenantQuotaUsageType=) and enum types (=SignalStopStateType=, =ProbeReadinessStatusType=, =QuotaAdmissionStatusType=), zero untyped wildcards, zero sibling static imports outside =runtime/emmu/*=.
+3. *Plane-3 Modular Live Loopback TCP/HTTP1.1 IoC Adapter*:
+   - [[file:../../server/http-plane/emmu-observability-quota-serving.ss][emmu-observability-quota-serving.ss]] registered in [[file:../../server/http-plane/build.ss][server/http-plane/build.ss]], routed via [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]] and Island-2 of [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]]:
+     - =GET  /v1/emmu/healthz=
+     - =GET  /v1/emmu/readyz=
+     - =GET  /v1/emmu/metrics= (=text/plain; version=0.0.4; charset=utf-8=)
+     - =POST /v1/emmu/sessions/quota/admit=
+     - =POST /v1/emmu/sessions/signal/trigger=
+
+** Verification & Gate Compliance
+
+- *Gate 1 Formal Trinity*:
+  - Lean 4 (=18/18= standalone zero-import theorems, =-DwarningAsError=true=, =0 sorry=): [[file:../../dev/proofs/lean/EmmuObservabilityQuotaDrainSafety.lean][EmmuObservabilityQuotaDrainSafety.lean]]
+  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-observability-quota-drain/harness.c][harness.c]]
+  - SysML v2 Strict #42 (=KontinuumEmmuObservabilityQuotaDrainProtocols::Audit() = true=, 12 witnesses): [[file:../../dev/sysml/compiler/structural-context/emmu-observability-quota-drain-protocols.sysml][emmu-observability-quota-drain-protocols.sysml]]
+- *Gate 2 Real Apple M2 Pro Silicon Proof*:
+  - Live Apple Silicon (Metal 3 + ARM64 I8MM) + Loopback TCP/HTTP1.1 + Real POSIX =raise(SIGTERM)= Auto-Drain + Per-Tenant =429= Backpressure + Prometheus 0.0.4 + 8-Thread True-SMP Test: [[file:../../t/integration/server/emmu-observability-quota-drain-test.ss][emmu-observability-quota-drain-test.ss]]
+  - Live Apple M2 Pro Silicon Benchmark: [[file:../../benchmarks/emmu-observability-quota-drain-bench.ss][emmu-observability-quota-drain-bench.ss]]

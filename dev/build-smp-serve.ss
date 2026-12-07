@@ -103,6 +103,7 @@
     "csrc/ffi-streaming-silicon-fabric"
     "csrc/ffi-durable-streaming-checkpoint"
     "csrc/ffi-graceful-drain-checkpoint"
+    "csrc/ffi-observability-quota-drain"
     "csrc/ffi-model-props"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
