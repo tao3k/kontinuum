@@ -26,7 +26,7 @@ BUNDLE_NAME="kontinuum-workstation-${OS_NAME}-${ARCH_NAME}"
 BUNDLE_DIR="${OUT_BASE}/${BUNDLE_NAME}"
 TARBALL="${OUT_BASE}/${BUNDLE_NAME}.tar.gz"
 
-SERVE_BIN="${ROOT_DIR}/.gerbil/bin/kontinuum-serve"
+SERVE_BIN="${ROOT_DIR}/.gerbil/bin/kontinuum"
 RUNTIME_DIR="${ROOT_DIR}/.gerbil/runtime"
 
 if [ ! -x "${SERVE_BIN}" ]; then
@@ -37,8 +37,8 @@ fi
 rm -rf "${BUNDLE_DIR}" "${TARBALL}"
 mkdir -p "${BUNDLE_DIR}/bin" "${BUNDLE_DIR}/libexec" "${BUNDLE_DIR}/lib"
 
-cp "${SERVE_BIN}" "${BUNDLE_DIR}/libexec/kontinuum-serve"
-chmod 0755 "${BUNDLE_DIR}/libexec/kontinuum-serve"
+cp "${SERVE_BIN}" "${BUNDLE_DIR}/libexec/kontinuum"
+chmod 0755 "${BUNDLE_DIR}/libexec/kontinuum"
 
 if [ -x "${RUNTIME_DIR}/kontinuum-metal-eval-worker" ]; then
   cp "${RUNTIME_DIR}/kontinuum-metal-eval-worker" "${BUNDLE_DIR}/libexec/kontinuum-metal-eval-worker"
@@ -112,7 +112,7 @@ queue = []
 
 for name in sorted(os.listdir(libexec_dir)):
     bpath = os.path.join(libexec_dir, name)
-    orig = orig_serve if name == "kontinuum-serve" else os.path.join(runtime_dir, name)
+    orig = orig_serve if name == "kontinuum" else os.path.join(runtime_dir, name)
     queue.append((bpath, orig))
 
 copied_libs = {}
@@ -180,7 +180,7 @@ else
   # Linux ELF staging (`$ORIGIN/../lib`)
   cp "${RUNTIME_DIR}/libkontinuum_substrate.so" "${BUNDLE_DIR}/lib/" 2>/dev/null || true
   if command -v patchelf >/dev/null 2>&1; then
-    patchelf --set-rpath '$ORIGIN/../lib' "${BUNDLE_DIR}/libexec/kontinuum-serve"
+    patchelf --set-rpath '$ORIGIN/../lib' "${BUNDLE_DIR}/libexec/kontinuum"
   fi
 fi
 
@@ -190,7 +190,7 @@ cat << 'CLI_EOF' > "${BUNDLE_DIR}/bin/kontinuum"
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SERVE="${ROOT}/libexec/kontinuum-serve"
+SERVE="${ROOT}/libexec/kontinuum"
 WORKER="${ROOT}/libexec/kontinuum-metal-eval-worker"
 
 usage() {

@@ -24,4 +24,5 @@
         "sse-bridge"
         "microkernel-serving"
         "subspace-head-bank"
+        "subspace-head-bank-governor"
         "unified-http-listener")))

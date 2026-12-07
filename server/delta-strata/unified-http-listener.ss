@@ -17,9 +17,11 @@
 ;;; and graceful shutdown with automatic head-bank drain.
 
 (import :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
+        :tao3k/kontinuum/server/delta-strata/subspace-head-bank-governor
         :tao3k/kontinuum/server/delta-strata/microkernel-serving)
 
 (export (struct-out unified-serving-http-listener)
@@ -29,7 +31,7 @@
         unified-serving-http-listener-telemetry)
 
 (defstruct unified-serving-http-listener
-  (mu gateway head-bank server-handle port strict-sse?
+  (mu gateway head-bank budget-governor server-handle port strict-sse?
    slab-pool live-emmu-executor
    req-total ok-200 bad-400 forbid-403 notfound-404 smuggle-blocked-404
    sse-strict-502 sse-frames-out sse-quoted-preserved sse-bare-sanitized
@@ -84,6 +86,30 @@
                       ("telemetry" (i8mm-head-bank-telemetry bk)))))))))))
    (else #f)))
 
+(def (%dispatch-budget-governor-route gov (method : :string) (path : :string) (body : :string))
+  (cond
+   ((and (string=? method "GET") (string=? path "/v1/serving/emmu-caps"))
+    (%lst-json #t 200 (probe-governed-emmu-cap-matrix)))
+   ((not gov) #f)
+   ((and (string=? method "GET") (string=? path "/v1/serving/head-bank/budget"))
+    (%lst-json #t 200 (head-bank-governor-telemetry gov)))
+   ((and (string=? method "POST") (string=? path "/v1/serving/head-bank/trim"))
+    (let* ((trimmed-empty? (fx= (string-length body) 0))
+           (j (if trimmed-empty? (hash) (tl-parse-json body))))
+      (if (not (hash-table? j))
+        (%lst-json #f 400 (hash ("error" "invalid-json-body")))
+        (let ((tbytes (hash-get j "target_bytes")))
+          (if (and tbytes (or (not (integer? tbytes)) (not (exact? tbytes)) (< tbytes 0)))
+            (%lst-json #f 400 (hash ("error" "invalid-target-bytes")))
+            (let-values (((closed-n freed-b eff-b)
+                          (head-bank-governor-trim! gov target-bytes: tbytes)))
+              (%lst-json #t 200
+                (hash ("trimmed_slots" closed-n)
+                      ("freed_bytes" freed-b)
+                      ("target_budget_bytes" eff-b)
+                      ("budget_telemetry" (head-bank-governor-telemetry gov))))))))))
+   (else #f)))
+
 ;; Canonical 3-value HTTP/1.1 handler wrapped around `unified-serving-gateway`.
 ;; Safe to invoke both directly in-process and from the live TCP accept loop.
 (def (handle-unified-serving-http-request (lst : unified-serving-http-listener)
@@ -100,26 +126,36 @@
          ((not tok?)
           (%record-status! lst tcode)
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
-         ((not (strict-idwr-emmu-route-allowed? path))
+         ((or (not (strict-idwr-emmu-route-allowed? path))
+              (not (strict-island-three-route-allowed? method path)))
           (%with-lst-lock lst
             (lambda () (set! lst.smuggle-blocked-404 (fx+ lst.smuggle-blocked-404 1))))
           (%record-status! lst 404)
           (%lst-json #f 404 (hash ("error" "not_found") ("guard" "adr-0127-f13-exact-allowlist"))))
          (else
           (let* ((bk lst.head-bank)
+                 (gov lst.budget-governor)
+                 (dispatch-target (if (string=? q-or-err "")
+                                    path
+                                    (string-append path "?" q-or-err)))
                  (bk-vals (if bk
                             (call-with-values
                               (lambda () (%dispatch-head-bank-route bk method path body))
                               list)
-                            '(#f))))
-            (if (not (and (pair? bk-vals) (eq? (car bk-vals) #f) (null? (cdr bk-vals))))
-              (let ((c (car bk-vals)))
+                            '(#f)))
+                 (gov-vals (if (and (pair? bk-vals) (eq? (car bk-vals) #f) (null? (cdr bk-vals)))
+                             (call-with-values
+                               (lambda () (%dispatch-budget-governor-route gov method path body))
+                               list)
+                             bk-vals)))
+            (if (not (and (pair? gov-vals) (eq? (car gov-vals) #f) (null? (cdr gov-vals))))
+              (let ((c (car gov-vals)))
                 (%record-status! lst c)
-                (apply values bk-vals))
+                (apply values gov-vals))
               (let ((vals (call-with-values
                             (lambda ()
                               (dispatch-unified-microkernel-serving-route
-                                lst.gateway method path body
+                                lst.gateway method dispatch-target body
                                 slab-pool: lst.slab-pool
                                 live-emmu-executor: lst.live-emmu-executor
                                 sanitize-sse?: #f))
@@ -156,6 +192,7 @@
 ;; listener wrapping `unified-serving-gateway` and optional resident `i8mm-head-bank`.
 (def (start-unified-serving-http-listener! (gw : unified-serving-gateway)
                                            head-bank: (bk #f)
+                                           budget-governor: (gov #f)
                                            port: (port 0)
                                            max-body-bytes: (max-body +max-rest-body-bytes+)
                                            read-timeout-sec: (rtimeout +default-rest-read-timeout-sec+)
@@ -163,18 +200,20 @@
                                            strict-sse?: (strict-sse? #f)
                                            slab-pool: (slab-pool #f)
                                            live-emmu-executor: (live-exec #f))
-  (let ((lst (make-unified-serving-http-listener
-               (make-mutex 'unified-serving-http-listener)
-               gw bk #f 0 (if strict-sse? #t #f)
-               slab-pool live-exec
-               0 0 0 0 0 0 0 0 0 0 0)))
+  (let* ((eff-bk (or bk (and gov (head-bank-governor-bank gov))))
+         (lst (make-unified-serving-http-listener
+                (make-mutex 'unified-serving-http-listener)
+                gw eff-bk gov #f 0 (if strict-sse? #t #f)
+                slab-pool live-exec
+                0 0 0 0 0 0 0 0 0 0 0)))
     (let ((sh (start-byte-framed-loopback-server!
                 (lambda (m target body)
                   (handle-unified-serving-http-request lst m target body))
                 port
                 max-body-bytes: max-body
                 read-timeout-sec: rtimeout
-                max-conns: max-conns)))
+                max-conns: max-conns
+                preserve-query?: #t)))
       (unified-serving-http-listener-server-handle-set! lst sh)
       (unified-serving-http-listener-port-set! lst (vector-ref sh 1))
       lst)))

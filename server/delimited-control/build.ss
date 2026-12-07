@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Declarative Yuanxu Build role for `Server.delimited-control`.
-;;; Declares the unified desktop CLI directly via the Gerbil `exe:` slot
-;;; (no separate `bin/` clutter).
+;;; `cli` is compiled as a library module and dispatched by the single unified
+;;; `kontinuum` binary declared in `server/http-plane/build.ss` (`desktop` / `gateway`).
 (.def Build
   defbuild-script:
   (.o spec:
@@ -21,4 +21,4 @@
         "http-session-routes"
         "http-proof-routes"
         "http-sse"
-        (exe: "cli" bin: "kontinuum"))))
+        "cli")))

@@ -74,7 +74,8 @@
         (set! targets (cons p targets))))
     (for-each add-target! (%collect-ss-files (string-append srcdir "/server")))
     (for-each (lambda (m) (add-target! (string-append srcdir "/" m ".ss"))) lib-mods)
-    (add-target! (string-append srcdir "/bin/kontinuum-serve.ss"))
+    (add-target! (string-append srcdir "/server/http-plane/kontinuum-serve.ss"))
+    (add-target! (string-append srcdir "/server/http-plane/kontinuum.ss"))
     (let ((bad (filter %file-imports-umbrella-ffi? (reverse targets))))
       (unless (null? bad)
         (error "BUILD CONTRACT VIOLATION (Lever E): server/bin and Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi — import minimal domain FFI modules (ffi-platform / ffi-arena / ffi-model-props / ffi-engine / ffi-looped / ffi-verify) instead"
@@ -233,6 +234,17 @@
         (let* ((p (path-expand "build.ss" (path-expand (car ents) sdir)))
                (t (or (%file-mtime p) 0)))
           (lp (cdr ents) (if (> t best) t best)))))))
+
+(def (%find-yuanxu-exe-mod (norm-srcdir : :string) (libdir : :string) (bin-name : :string)) => :string
+  (let lp ((xs (%read-cached-server-roots norm-srcdir libdir)))
+    (if (null? xs)
+      (error "Yuanxu Server __std-make-spec missing declared exe: slot" bin-name)
+      (let ((e (car xs)))
+        (if (and (pair? e) (eq? (car e) 'exe:) (pair? (cdr e)) (string? (cadr e))
+                 (let ((bt (memq bin: (cddr e))))
+                   (and bt (pair? (cdr bt)) (equal? (cadr bt) bin-name))))
+          (cadr e)
+          (lp (cdr xs)))))))
 
 (def (%read-cached-server-roots (norm-srcdir : :string) (libdir : :string)) => :list
   (let* ((cache-path (path-expand ".yuanxu-server-roots.cache" libdir))
@@ -583,8 +595,11 @@
          (exe-ld-opts (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir))
          (mk-ffi      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
          (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts)))
-         (exe-spec    `(exe: "bin/kontinuum-serve"
-                             bin: "kontinuum-serve"
+         (exe-mod     (if (eq? mode 'ffi)
+                        "server/http-plane/kontinuum"
+                        (%find-yuanxu-exe-mod srcdir libdir "kontinuum")))
+         (exe-spec    `(exe: ,exe-mod
+                             bin: "kontinuum"
                              "-cc-options" ,cc-opts
                              "-ld-options" ,exe-ld-opts))
          (all-mods    (if (eq? mode 'ffi)
@@ -623,8 +638,8 @@
                (bundle-ok?  (and (not bundle-stale?)
                                  (file-exists? (string-append libdir "/libgerbil-bundle.o1"))))
                (exe-stale?  (and (eq? mode 'serve)
-                                 (let* ((bin-t    (%file-mtime (string-append bindir "/kontinuum-serve")))
-                                        (entry-t  (%file-mtime (string-append srcdir "/bin/kontinuum-serve.ss")))
+                                 (let* ((bin-t    (%file-mtime (string-append bindir "/kontinuum")))
+                                        (entry-t  (%file-mtime (string-append srcdir "/" exe-mod ".ss")))
                                         (bundle-t (%file-mtime (string-append libdir "/libgerbil-bundle.o1"))))
                                    (or (> dirty-count 0)
                                        bundle-stale?
@@ -671,7 +686,7 @@
                       target-spec)))
               (displayln "[build-smp-serve] incremental dirty set: "
                          (length eff-spec) "/" (length all-mods) " targets"
-                         (if exe-stale? " (incl. kontinuum-serve exe)" ""))
+                         (if exe-stale? " (incl. kontinuum exe)" ""))
               (make eff-spec
                     srcdir: srcdir
                     libdir: libdir

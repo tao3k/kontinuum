@@ -20,7 +20,8 @@
 
 (import :tao3k/kontinuum/csrc/ffi-unified-e2e-wave
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
-        :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy)
+        :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        :tao3k/kontinuum/runtime/residency/head-bank-budget-policy)
 
 (export (struct-out i8mm-head-slot)
         (struct-out i8mm-head-lease)
@@ -29,6 +30,8 @@
         i8mm-head-bank-acquire!
         i8mm-head-bank-release!
         i8mm-head-bank-reap-idle!
+        i8mm-head-bank-trim-to-bytes!
+        i8mm-head-bank-byte-telemetry
         i8mm-head-bank-drain!
         i8mm-head-bank-telemetry
         run-resident-adr0113-sparse-q6k-cegar-step!
@@ -168,9 +171,49 @@
               (cons (list i (i8mm-head-slot-state s) (i8mm-head-slot-last-used-ms s))
                     acc)))))))
 
+(def (%slot-total-bytes (s : i8mm-head-slot))
+  (let ((st (i8mm-head-slot-state s)))
+    (if (eq? st 'empty)
+      0
+      (estimate-head-handle-total-bytes
+        (i8mm-head-slot-vocab-size s)
+        (i8mm-head-slot-hidden-dim s)
+        (i8mm-head-slot-max-reqs s)
+        (i8mm-head-slot-max-cands s)))))
+
+(def (%slot-descs-with-bytes (slots : :vector))
+  (let ((n (vector-length slots)))
+    (let lp ((i (fx- n 1)) (acc '()))
+      (if (fx< i 0)
+        acc
+        (let ((s (vector-ref slots i)))
+          (lp (fx- i 1)
+              (cons (list i
+                          (i8mm-head-slot-state s)
+                          (i8mm-head-slot-last-used-ms s)
+                          (%slot-total-bytes s))
+                    acc)))))))
+
+(def (%reserve-opening-slot! (s : i8mm-head-slot) t v hd mr mc now)
+  (let ((g (fx+ (i8mm-head-slot-gen s) 1)))
+    (i8mm-head-slot-state-set! s 'opening)
+    (i8mm-head-slot-gen-set! s g)
+    (i8mm-head-slot-tenant-u32-set! s t)
+    (i8mm-head-slot-vocab-size-set! s v)
+    (i8mm-head-slot-hidden-dim-set! s hd)
+    (i8mm-head-slot-max-reqs-set! s mr)
+    (i8mm-head-slot-max-cands-set! s mc)
+    (i8mm-head-slot-handle-set! s 0)
+    (i8mm-head-slot-last-used-ms-set! s now)
+    (i8mm-head-slot-use-count-set! s 0)
+    g))
+
 ;; Acquire an exclusive single-owner lease for `(tenant-u32, vocab-size, hidden-dim)`
 ;; covering at least `(req-reqs, req-cands)`. On cold miss, opens a handle sized to
-;; `(alloc-max-reqs, alloc-max-cands)`.
+;; `(alloc-max-reqs, alloc-max-cands)`. When `budget-bytes:` is a non-negative exact
+;; integer (`ADR-0128`), atomically evicts the fewest oldest idle LRU victims needed
+;; so `active + opening + idle + incoming <= budget-bytes`, closing detached handles
+;; strictly outside `bank.mu`.
 ;; Returns `(values #t 200 lease)` or `(values #f http-code error-string)`.
 (def (i8mm-head-bank-acquire! (bk : i8mm-head-bank)
                               tenant-u32
@@ -179,7 +222,8 @@
                               req-reqs
                               req-cands
                               alloc-max-reqs: (alloc-mr #f)
-                              alloc-max-cands: (alloc-mc #f))
+                              alloc-max-cands: (alloc-mc #f)
+                              budget-bytes: (budget-bytes #f))
   (let ((mr (if alloc-mr (max req-reqs alloc-mr) req-reqs))
         (mc (if alloc-mc (max req-cands alloc-mc) req-cands)))
     (let-values (((vok? vcode vmsg)
@@ -196,8 +240,12 @@
             (not (integer? req-cands)) (not (exact? req-cands)) (< req-cands 1))
         (%with-bank-lock bk (lambda () (set! bk.reject-400 (fx+ bk.reject-400 1))))
         (values #f 400 "invalid-i8mm-head-request-counts"))
+       ((and budget-bytes (or (not (integer? budget-bytes)) (not (exact? budget-bytes)) (< budget-bytes 0)))
+        (%with-bank-lock bk (lambda () (set! bk.reject-400 (fx+ bk.reject-400 1))))
+        (values #f 400 "invalid-head-bank-budget-bytes"))
        (else
         (let* ((now ((i8mm-head-bank-clock-fn bk)))
+               (need-b (estimate-head-handle-total-bytes vocab-size hidden-dim mr mc))
                (decision
                  (%with-bank-lock bk
                    (lambda ()
@@ -209,7 +257,8 @@
                        (let ((hit-idx (%find-covering-idle-slot
                                         bk.slots tenant-u32 vocab-size hidden-dim
                                         req-reqs req-cands)))
-                         (if hit-idx
+                         (cond
+                          (hit-idx
                            (let* ((s (vector-ref bk.slots hit-idx))
                                   (g (fx+ (i8mm-head-slot-gen s) 1)))
                              (i8mm-head-slot-state-set! s 'active)
@@ -223,40 +272,63 @@
                                      (i8mm-head-slot-max-reqs s)
                                      (i8mm-head-slot-max-cands s)
                                      (i8mm-head-slot-handle s)
-                                     #t (box #f))))
+                                     #t (box #f)))))
+                          (budget-bytes
+                           (let-values (((pst dst victims _freed)
+                                         (plan-multi-lru-byte-eviction
+                                           (%slot-descs-with-bytes bk.slots)
+                                           need-b budget-bytes)))
+                             (if (eq? pst 'ok)
+                               (let ((old-hs
+                                       (let evlp ((vs victims) (acc '()))
+                                         (if (null? vs)
+                                           acc
+                                           (let* ((vs-slot (vector-ref bk.slots (car vs)))
+                                                  (oh (i8mm-head-slot-handle vs-slot)))
+                                             (%reset-slot! vs-slot)
+                                             (set! bk.closed (fx+ bk.closed 1))
+                                             (set! bk.evictions (fx+ bk.evictions 1))
+                                             (evlp (cdr vs) (cons oh acc)))))))
+                                 (let* ((ds (vector-ref bk.slots dst))
+                                        (g (%reserve-opening-slot! ds tenant-u32 vocab-size hidden-dim mr mc now)))
+                                   (list 'open dst g old-hs)))
+                               (begin
+                                 (set! bk.reject-503 (fx+ bk.reject-503 1))
+                                 (list 'reject 503
+                                       (case pst
+                                         ((over-budget-single) "head-bank-request-exceeds-byte-budget")
+                                         ((over-budget-active) "head-bank-active-bytes-exceed-budget")
+                                         (else "head-bank-all-slots-active")))))))
+                          (else
                            (let ((emp-idx (%find-empty-slot bk.slots)))
                              (if emp-idx
                                (let* ((s (vector-ref bk.slots emp-idx))
-                                      (g (fx+ (i8mm-head-slot-gen s) 1)))
-                                 (i8mm-head-slot-state-set! s 'opening)
-                                 (i8mm-head-slot-gen-set! s g)
-                                 (list 'open emp-idx g 0))
+                                      (g (%reserve-opening-slot! s tenant-u32 vocab-size hidden-dim mr mc now)))
+                                 (list 'open emp-idx g '()))
                                (let ((lru-idx (select-lru-eviction-slot-index
                                                 (%slot-descs-for-lru bk.slots))))
                                  (if lru-idx
                                    (let* ((s (vector-ref bk.slots lru-idx))
-                                          (old-h (i8mm-head-slot-handle s))
-                                          (g (fx+ (i8mm-head-slot-gen s) 1)))
+                                          (old-h (i8mm-head-slot-handle s)))
                                      (%reset-slot! s)
-                                     (i8mm-head-slot-state-set! s 'opening)
-                                     (i8mm-head-slot-gen-set! s g)
-                                     (set! bk.closed (fx+ bk.closed 1))
-                                     (set! bk.evictions (fx+ bk.evictions 1))
-                                     (list 'open lru-idx g old-h))
+                                     (let ((g (%reserve-opening-slot! s tenant-u32 vocab-size hidden-dim mr mc now)))
+                                       (set! bk.closed (fx+ bk.closed 1))
+                                       (set! bk.evictions (fx+ bk.evictions 1))
+                                       (list 'open lru-idx g (list old-h))))
                                    (begin
                                      (set! bk.reject-503 (fx+ bk.reject-503 1))
-                                     (list 'reject 503 "head-bank-all-slots-active"))))))))))))))
+                                     (list 'reject 503 "head-bank-all-slots-active")))))))))))))))
           (case (car decision)
             ((reject) (values #f (cadr decision) (caddr decision)))
             ((hit)    (values #t 200 (cadr decision)))
             ((open)
-             (let ((sid   (cadr decision))
-                   (gen   (caddr decision))
-                   (old-h (cadddr decision))
-                   (ofn   (i8mm-head-bank-open-fn bk))
-                   (cfn   (i8mm-head-bank-close-fn bk)))
-               ;; Execute C11 close & open strictly OUTSIDE `bank.mu`.
-               (%safe-close-handle! cfn old-h)
+             (let ((sid    (cadr decision))
+                   (gen    (caddr decision))
+                   (old-hs (cadddr decision))
+                   (ofn    (i8mm-head-bank-open-fn bk))
+                   (cfn    (i8mm-head-bank-close-fn bk)))
+               ;; Execute all C11 closes & open strictly OUTSIDE `bank.mu`.
+               (for-each (lambda (h) (%safe-close-handle! cfn h)) old-hs)
                (let ((new-h (with-catch (lambda (_) 0)
                               (lambda () (ofn vocab-size hidden-dim mr mc)))))
                  (if (or (not (integer? new-h)) (<= new-h 0))
@@ -358,6 +430,49 @@
     (let ((cfn (i8mm-head-bank-close-fn bk)))
       (for-each (lambda (h) (%safe-close-handle! cfn h)) to-close))
     (length to-close)))
+
+;; Actively trim oldest `'idle` slots until total committed bytes <= `target-bytes`.
+;; Active and `'opening` slots are untouched. Returns `(values closed-count freed-bytes)`.
+(def (i8mm-head-bank-trim-to-bytes! (bk : i8mm-head-bank) (target-bytes : :integer))
+  (let ((res
+          (%with-bank-lock bk
+            (lambda ()
+              (let-values (((victims freed _rem)
+                            (plan-idle-trim-victims (%slot-descs-with-bytes bk.slots)
+                                                    (max 0 target-bytes))))
+                (let lp ((vs victims) (hs '()))
+                  (if (null? vs)
+                    (cons hs freed)
+                    (let* ((s (vector-ref bk.slots (car vs)))
+                           (h (i8mm-head-slot-handle s)))
+                      (%reset-slot! s)
+                      (set! bk.closed (fx+ bk.closed 1))
+                      (set! bk.evictions (fx+ bk.evictions 1))
+                      (lp (cdr vs) (cons h hs))))))))))
+    (let ((cfn (i8mm-head-bank-close-fn bk))
+          (hs  (car res)))
+      (for-each (lambda (h) (%safe-close-handle! cfn h)) hs)
+      (values (length hs) (cdr res)))))
+
+;; Snapshot exact active/opening/idle total bytes (`w_q6k` + mutable scratch).
+(def (i8mm-head-bank-byte-telemetry (bk : i8mm-head-bank))
+  (%with-bank-lock bk
+    (lambda ()
+      (let ((n (vector-length bk.slots)))
+        (let lp ((i 0) (ab 0) (ob 0) (ib 0))
+          (if (fx>= i n)
+            (hash ("active_bytes" ab)
+                  ("opening_bytes" ob)
+                  ("idle_bytes" ib)
+                  ("committed_bytes" (+ ab ob ib)))
+            (let* ((s (vector-ref bk.slots i))
+                   (st (i8mm-head-slot-state s))
+                   (sb (%slot-total-bytes s)))
+              (cond
+               ((eq? st 'active)  (lp (fx+ i 1) (+ ab sb) ob ib))
+               ((eq? st 'opening) (lp (fx+ i 1) ab (+ ob sb) ib))
+               ((eq? st 'idle)    (lp (fx+ i 1) ab ob (+ ib sb)))
+               (else              (lp (fx+ i 1) ab ob ib))))))))))
 
 ;; Initiate graceful drain: reject future acquires (`503`), close all `'idle` slots
 ;; immediately; any in-flight `'active` handle closes automatically upon release.

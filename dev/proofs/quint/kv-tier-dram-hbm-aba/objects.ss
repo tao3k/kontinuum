@@ -24,7 +24,7 @@
     scope-paths: '("csrc/core/arena.c"
                    "csrc/core/arena_dram.c"
                    "csrc/verify/verify_kv_quant.c"
-                   "bin/kontinuum-serve.ss"
+                   "server/http-plane/kontinuum-serve.ss"
                    "models/oracles/core-oracles.ss"
                    "server/smp-plane/smp-pool.ss")
     quint-spec: "dev/proofs/quint/kv-tier-dram-hbm-aba/kv_tier_dram_hbm_aba.qnt"

@@ -317,8 +317,9 @@
         (values #f 400 "" "forbidden-path-traversal"))
        (else (values #t 200 path query)))))))
 
-;; Exact allowlist for Island 3 `/v1/8d/emmu/*` routes (`REQ-IDWR-73..75`),
-;; closing `F13` / `F13-ext` suffix smuggling without editing `server/idwr-mesh/*`.
+;; Exact allowlist for Island 3 `/v1/8d/emmu/*` and `/v1/mesh/emmu/*` routes
+;; (`REQ-IDWR-73..80`), closing `F13` / `F13-ext` / `F13-ext2` suffix smuggling
+;; without editing `server/idwr-mesh/*`.
 (def +idwr-emmu-exact-routes+
   '("/v1/8d/emmu/fork"
     "/v1/8d/emmu/park"
@@ -328,14 +329,23 @@
     "/v1/8d/emmu/super32-prune"
     "/v1/8d/emmu/escape"
     "/v1/8d/emmu/firewall-drill"
-    "/v1/8d/emmu/bitplane-upgrade"))
+    "/v1/8d/emmu/bitplane-upgrade"
+    "/v1/8d/emmu/wormhole-route"
+    "/v1/8d/emmu/predictive-prefetch"
+    "/v1/8d/emmu/universal-transfer"
+    "/v1/mesh/emmu/cross-model-transfer"
+    "/v1/mesh/emmu/cluster-transfer"))
 
 (def (strict-idwr-emmu-exact-routes)
   +idwr-emmu-exact-routes+)
 
+(def (%path-has-pfx? (pfx : :string) (path : :string))
+  (let ((n (string-length pfx)))
+    (and (fx>= (string-length path) n)
+         (string=? (substring path 0 n) pfx))))
+
 (def (strict-idwr-emmu-route-allowed? (path : :string))
-  (let ((pfx "/v1/8d/emmu/"))
-    (if (and (fx>= (string-length path) (string-length pfx))
-             (string=? (substring path 0 (string-length pfx)) pfx))
-      (and (member path +idwr-emmu-exact-routes+) #t)
-      #t)))
+  (if (or (%path-has-pfx? "/v1/8d/emmu/" path)
+          (%path-has-pfx? "/v1/mesh/emmu/" path))
+    (and (member path +idwr-emmu-exact-routes+) #t)
+    #t))

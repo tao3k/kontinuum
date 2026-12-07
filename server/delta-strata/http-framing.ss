@@ -145,7 +145,8 @@
   (set-box! bx (+ (unbox bx) 1))
   (mutex-unlock! mtx))
 
-(def (%serve-conn! conn handler (max-body : :fixnum) rtimeout st-mtx to408-b trunc400-b)
+(def (%serve-conn! conn handler (max-body : :fixnum) rtimeout st-mtx to408-b trunc400-b
+                   (preserve-query? #f))
   (with-catch void
     (lambda ()
       (let ((timed-out? (box #f)))
@@ -171,7 +172,9 @@
                     (let-values (((c ct b) (make-http-error-response 400 'malformed-request-line)))
                       (write-http-response! conn c ct b))
                     (let ((method (car parts))
-                          (target (car (%split-ch (cadr parts) #\?)))
+                          (target (if preserve-query?
+                                    (cadr parts)
+                                    (car (%split-ch (cadr parts) #\?))))
                           (clen   0)
                           (cl-seen? #f)
                           (bad-cl? #f)
@@ -230,7 +233,8 @@
                                          (port : :fixnum := 0)
                                          max-body-bytes: (max-body +max-rest-body-bytes+)
                                          read-timeout-sec: (rtimeout +default-rest-read-timeout-sec+)
-                                         max-conns: (max-conns +default-rest-max-conns+))
+                                         max-conns: (max-conns +default-rest-max-conns+)
+                                         preserve-query?: (preserve-query? #f))
   (unless (and (fixnum? max-conns) (fx>= max-conns 1))
     (error "start-byte-framed-loopback-server!: max-conns must be >= 1" max-conns))
   (let* ((srv       (open-tcp-server (list server-address: "127.0.0.1"
@@ -282,7 +286,8 @@
                                             (lambda ()
                                               (unwind-protect
                                                 (%serve-conn! conn handler max-body rtimeout
-                                                              st-mtx to408-b trunc-b)
+                                                              st-mtx to408-b trunc-b
+                                                              preserve-query?)
                                                 (begin
                                                   (with-catch void (lambda () (close-port conn)))
                                                   (mutex-lock! st-mtx)

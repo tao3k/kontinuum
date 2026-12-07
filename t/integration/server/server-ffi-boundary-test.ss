@@ -110,7 +110,7 @@
   (test-suite "ADR-0071 & Lever E: Domain FFI, Single-Source Metal Codegen & Anti-Silo Hot-Path Gates"
     (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, smp-pool decoupled & kont_abi*.h < 600L"
       (let* ((srv-files (%collect-ss "server"))
-             (all-files (append '("bin/kontinuum-serve.ss"
+             (all-files (append '("server/http-plane/kontinuum-serve.ss"
                                   "runtime/evolution/engine.ss"
                                   "compiler/contract-decoder/dfa-compiler.ss")
                                 srv-files))
@@ -124,10 +124,13 @@
         (check (> (length srv-files) 40) => #t)
         (check offenders => '())
         (check (%file-has-exact-import? "server/smp-plane/smp-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
-        ;; Domain FFI fanout budgets (preventing future umbrella re-coupling):
-        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
-        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-verify") 5) => #t)
-        (check (<= (%count-importers srv-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t)
+        ;; Domain FFI fanout budgets (preventing future umbrella re-coupling;
+        ;; excludes `kontinuum-serve.ss` entrypoint moved from top-level `bin/`):
+        (let ((srv-lib-files (filter (lambda (f) (not (string=? f "server/http-plane/kontinuum-serve.ss")))
+                                     srv-files)))
+          (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
+          (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 5) => #t)
+          (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t))
         ;; ADR-0071 Step 0 (`maxAbiHeaderLines < 800`, strict `< 600` budget):
         (check (>= (length abi-files) 4) => #t)
         (for-each
@@ -200,7 +203,7 @@
     (test-case "REQ-NO-UNWIRED-HOTPATH-SILOS: governor, dual-slot & moe-strata wired in live HTTP server & scheduler"
       (for-each
         (lambda (mod)
-          (check (%file-has-exact-import? "bin/kontinuum-serve.ss" mod) => #t)
+          (check (%file-has-exact-import? "server/http-plane/kontinuum-serve.ss" mod) => #t)
           (check (%file-has-exact-import? "server/scheduler-plane/scheduler-core.ss" mod) => #t))
         '(":tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor"
           ":tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline"
@@ -232,7 +235,7 @@
         (check (not (not (string-contains drv "__std-make-spec"))) => #t)
         (check (string-contains drv "+server-lib-modules+") => #f)
         (check (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/kernel/tile-pipeline/shader-bundles"))
-                       (cons "bin/kontinuum-serve.ss" srv-files)) => '())
+                       (cons "server/http-plane/kontinuum-serve.ss" srv-files)) => '())
         (check (not (not (string-contains drv "%compute-dirty-modules"))) => #t)
         (check (not (not (string-contains bjust "generate-metal-shaders"))) => #t)
         (check (not (not (string-contains bjust "-MMD -MF"))) => #t)

@@ -338,7 +338,7 @@
           (check (.ref audit-bd 'refuted-use-identities) => '("use:cand-c")))))
 
     (test-case "Sealed 5-Route Canonical OpenAI Entrypoint Contract (Zero Legacy Routes, Zero Any)"
-      (let* ((serve-src (call-with-input-file "bin/kontinuum-serve.ss"
+      (let* ((serve-src (call-with-input-file "server/http-plane/kontinuum-serve.ss"
                           (lambda (p)
                             (let lp ((acc '()))
                               (let ((ln (read-line p)))

@@ -276,7 +276,8 @@
   (or (string=? path "/health")
       (string=? path "/v1/models")
       (string=? path "/v1/chat/completions")
-      (%srv-prefix? "/v1/8d/" path)))
+      (%srv-prefix? "/v1/8d/" path)
+      (%srv-prefix? "/v1/mesh/" path)))
 
 ;; Canonical 3-value IoC HTTP/SSE gateway unifying all serving islands:
 ;;   - Returns `#f` for unmatched paths (incl. path-suffix smuggling attempts!).
@@ -423,9 +424,11 @@
                   (values (car vals) "text/event-stream" san))
                 (apply values vals))))))))
 
-   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..74` OpenAI/8D gateway ---
+   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..80` OpenAI/Mesh gateway ---
    ((and (procedure? gw.idwr-dispatcher) (%is-idwr-exact-or-prefix? path))
-    (if (and (string=? method "POST") (%srv-prefix? "/v1/8d/emmu/" path))
+    (if (and (string=? method "POST")
+             (or (%srv-prefix? "/v1/8d/emmu/" path)
+                 (%srv-prefix? "/v1/mesh/emmu/" path)))
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))

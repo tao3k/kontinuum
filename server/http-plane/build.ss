@@ -3,6 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Declarative Yuanxu Build role for `Server.http-plane`.
+;;; Declares the SOLE unified `kontinuum` binary via the Gerbil `exe:` slot
+;;; (`serve | gateway | mesh | desktop` subcommands; zero top-level `bin/`).
 (.def Build
   defbuild-script:
   (.o spec:
@@ -10,4 +12,6 @@
         "route-contract"
         "metrics-routes"
         "agent-context-shield"
-        "emmu-unified-serving-plane")))
+        "emmu-unified-serving-plane"
+        "kontinuum-serve"
+        (exe: "kontinuum" bin: "kontinuum"))))

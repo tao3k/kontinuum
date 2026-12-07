@@ -129,7 +129,7 @@ verify-script script model_dir=".cache/models/Qwen2.5-3B-Instruct" workers="4": 
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       "{{ script }}"; \
-    KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
+    KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
       "$out_bin" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 
