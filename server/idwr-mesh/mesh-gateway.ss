@@ -42,7 +42,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer
         :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "mesh-gateway missing key" k))))
@@ -121,61 +122,75 @@
 (def (open-mesh-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx
                                port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
                                pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
-                               fresh-pack?: (p-fresh-pack? #t))
-  (let* ((ec    (open-mesh-emmu-cache! p-pack fresh?: p-fresh-pack?))
-         (fb    (open-mesh-emmu-feedback!))
-         (esc   (open-mesh-emmu-escape! gemma-gguf))
-         (wh    (open-unified-8d-wormhole!))
-         (pd    (open-unified-8d-predictive!))
-         (ub    (open-universal-spectral-basis!))
-         (cm    (open-cross-model-emmu-transfer!))
-         (cr    (open-spectral-cluster-router!))
-         (pb    (open-paged-multiturn-bank!))
-         (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
-                                  qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
-         (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
-         (gslot (%open-model-slot "gemma-4-26b-a4b" "Gemma-4-26B-A4B"
-                                  gemma-gguf gemma-kidx 13.43 30 16 p-wave p-k-max))
-         (m0    (memory-audit-4metric (.@ gslot spine-wf))))
-    (.o (:: @ Unified8dServingGateway.)
-        port:            p-port
-        wave:            p-wave
-        k-max:           p-k-max
-        emmu-cache:      ec
-        emmu-feedback:   fb
-        emmu-escape:     esc
-        wormhole:        wh
-        predictive:      pd
-        universal-basis: ub
-        cross-transfer:  cm
-        cluster-router:  cr
-        paged-bank:      pb
-        qwen-slot:       qslot
-        gemma-slot:     gslot
-        gpu-mutex:      (make-mutex 'unified-8d-gpu)
-        server-box:     (box #f)
-        thread-box:     (box #f)
-        running-box:    (box #f)
-        stats:          (vector
-                         0 ;; 0: total-requests
-                         0 ;; 1: total-tokens-streamed
-                         0 ;; 2: endo-invocations
-                         0 ;; 3: endo-early-exits
-                         0 ;; 4: endo-cegar-escalations
-                         0 ;; 5: model-reload-count (ALWAYS 0!)
-                         0 ;; 6: served-qwen-count
-                         0 ;; 7: served-gemma-count
-                         (%alist-ref m0 'phys-footprint-mb)   ;; 8: peak-phys-mb
-                         (%alist-ref m0 'mtl-alloc-mb)        ;; 9: peak-mtl-mb
-                         (%alist-ref m0 'darwin-headroom-mb)  ;; 10: min-headroom-mb
-                         (%alist-ref m0 'resident-mb)         ;; 11: last-resident-mb
-                         0 ;; 12: anon-slab-bytes
-                         0 ;; 13: total-nan-inf
-                         0 ;; 14: neon-lm-head-used
-                         0 ;; 15: last-endo-us
-                         ))))
+                               fresh-pack?: (p-fresh-pack? #t)
+                               lock-pack?: (p-lock-pack? #t))
+  (let ((lock-fd (if p-lock-pack?
+                   (let ((fd (packstore-writer-lock-acquire! p-pack)))
+                     (unless fd (error "mesh-gateway: packstore writer lock busy" 'packstore_lock_busy p-pack))
+                     fd)
+                   -1)))
+    (with-exception-catcher
+      (lambda (e)
+        (when (>= lock-fd 0) (c-kont-idwr-pack-lock-release lock-fd))
+        (raise e))
+      (lambda ()
+        (let* ((ec    (open-mesh-emmu-cache! p-pack fresh?: p-fresh-pack?))
+               (fb    (open-mesh-emmu-feedback!))
+               (esc   (open-mesh-emmu-escape! gemma-gguf))
+               (wh    (open-unified-8d-wormhole!))
+               (pd    (open-unified-8d-predictive!))
+               (ub    (open-universal-spectral-basis!))
+               (cm    (open-cross-model-emmu-transfer!))
+               (cr    (open-spectral-cluster-router!))
+               (pb    (open-paged-multiturn-bank!))
+               (lc    (make-gateway-lifecycle-state p-pack lock-fd))
+               (qslot (%open-model-slot "qwen4-35b-a3b" "Qwen4-35B-A3B"
+                                        qwen-gguf qwen-kidx 29.23 40 24 p-wave p-k-max))
+               (_     (cbf-admit-or-breathe! (.@ qslot spine-wf) 220 380 min-headroom-mb: 4096))
+               (gslot (%open-model-slot "gemma-4-26b-a4b" "Gemma-4-26B-A4B"
+                                        gemma-gguf gemma-kidx 13.43 30 16 p-wave p-k-max))
+               (m0    (memory-audit-4metric (.@ gslot spine-wf))))
+          (.o (:: @ Unified8dServingGateway.)
+              port:            p-port
+              wave:            p-wave
+              k-max:           p-k-max
+              emmu-cache:      ec
+              emmu-feedback:   fb
+              emmu-escape:     esc
+              wormhole:        wh
+              predictive:      pd
+              universal-basis: ub
+              cross-transfer:  cm
+              cluster-router:  cr
+              paged-bank:      pb
+              lifecycle:       lc
+              qwen-slot:       qslot
+              gemma-slot:      gslot
+              gpu-mutex:       (make-mutex 'unified-8d-gpu)
+              server-box:      (box #f)
+              thread-box:      (box #f)
+              running-box:     (box #f)
+              stats:           (vector
+                                0 ;; 0: total-requests
+                                0 ;; 1: total-tokens-streamed
+                                0 ;; 2: endo-invocations
+                                0 ;; 3: endo-early-exits
+                                0 ;; 4: endo-cegar-escalations
+                                0 ;; 5: model-reload-count (ALWAYS 0!)
+                                0 ;; 6: served-qwen-count
+                                0 ;; 7: served-gemma-count
+                                (%alist-ref m0 'phys-footprint-mb)   ;; 8: peak-phys-mb
+                                (%alist-ref m0 'mtl-alloc-mb)        ;; 9: peak-mtl-mb
+                                (%alist-ref m0 'darwin-headroom-mb)  ;; 10: min-headroom-mb
+                                (%alist-ref m0 'resident-mb)         ;; 11: last-resident-mb
+                                0 ;; 12: anon-slab-bytes
+                                0 ;; 13: total-nan-inf
+                                0 ;; 14: neon-lm-head-used
+                                0 ;; 15: last-endo-us
+                                )))))))
 
 (def (close-mesh-gateway! gw)
+  (stop-periodic-checkpoint-scheduler! gw)
   (stop-mesh-gateway-http! gw)
   (close-paged-multiturn-bank! (.@ gw paged-bank))
   (close-spectral-cluster-router! (.@ gw cluster-router))
@@ -185,7 +200,8 @@
   (close-mesh-emmu-feedback! (.@ gw emmu-feedback))
   (close-mesh-emmu-cache! (.@ gw emmu-cache))
   (%close-model-slot! (.@ gw gemma-slot))
-  (%close-model-slot! (.@ gw qwen-slot)))
+  (%close-model-slot! (.@ gw qwen-slot))
+  (packstore-writer-lock-release! (.@ gw lifecycle)))
 
 (def (mesh-gateway-telemetry-alist gw)
   (let* ((st (.@ gw stats))
@@ -198,6 +214,7 @@
          (ct (cross-model-transfer-telemetry-alist (.@ gw cross-transfer)))
          (mt (spectral-cluster-telemetry-alist (.@ gw cluster-router)))
          (pt2 (paged-multiturn-telemetry-alist (.@ gw paged-bank)))
+         (lt  (gateway-lifecycle-telemetry-alist (.@ gw lifecycle)))
          (dm (+ (if (> (vector-ref st 6) 0) 1 0)
                 (if (> (vector-ref st 7) 0) 1 0))))
     (append
@@ -219,7 +236,7 @@
         (total-nan-inf          . ,(vector-ref st 13))
         (neon-lm-head-used      . ,(vector-ref st 14))
         (last-endo-us           . ,(vector-ref st 15)))
-      et ft xt wt pt ut ct mt pt2)))
+      et ft xt wt pt ut ct mt pt2 lt)))
 
 (def (%select-slot gw model-str)
   (if (http-str-find-sub (string-downcase model-str) "gemma" 0)
@@ -413,11 +430,21 @@
       (display-exception e (current-error-port))
       (with-exception-catcher (lambda (_) #f) (lambda () (close-port conn))))
     (lambda ()
-      (let ((req (http-read-request conn)))
+      (let ((req (http-read-request conn))
+            (lc  (.@ gw lifecycle)))
         (when req
-          (let* ((rl   (car req))
-                 (body (cadr req))
-                 (obj  (http-json-parse body)))
+          (if (not (gateway-lifecycle-enter-request! lc))
+            (http-write-json-response conn "503 Service Unavailable"
+              (list->hash-table
+                '(("ok"           . #f)
+                  ("error"        . "gateway_draining")
+                  ("cache_engine" . "emmu-cache"))))
+            (dynamic-wind
+              (lambda () #f)
+              (lambda ()
+                (let* ((rl   (car req))
+                       (body (cadr req))
+                       (obj  (http-json-parse body)))
             (cond
              ((http-str-find-sub rl "GET /health" 0)
               (http-write-json-response conn "200 OK"
@@ -655,7 +682,8 @@
                 (if er
                   (http-write-json-response conn (car er) (cdr er))
                   (http-write-json-response conn "404 Not Found"
-                    (list->hash-table '(("error" . "not_found")))))))))))
+                    (list->hash-table '(("error" . "not_found"))))))))))
+              (lambda () (gateway-lifecycle-leave-request! lc))))))
       (close-port conn))))
 
 (def (start-mesh-gateway-http! gw)

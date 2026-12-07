@@ -38,6 +38,7 @@
         ((http-str-find-sub raw "HTTP/1.1 400" 0) 400)
         ((http-str-find-sub raw "HTTP/1.1 404" 0) 404)
         ((http-str-find-sub raw "HTTP/1.1 409" 0) 409)
+        ((http-str-find-sub raw "HTTP/1.1 503" 0) 503)
         (else 0)))
 
 (def (%http-body raw)

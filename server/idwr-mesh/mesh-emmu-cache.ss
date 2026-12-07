@@ -216,7 +216,8 @@
       seam-box:         (box p-seam)
       sb-box:           (box p-sb)
       verified-hsp-box: (box #f)
-      verified-hds-box: (box (if p-heads (%copy-f32 p-heads) #f))))
+      verified-hds-box: (box (if p-heads (%copy-f32 p-heads) #f))
+      packed-hsp-box:   (box #f)))
 
 (def (emmu-cache-get-session ec session-id)
   (table-ref (.@ ec sessions) session-id #f))
@@ -265,6 +266,7 @@
                             (%copy-u8 ghost16)
                             #f #f #f)))
       (set-box! (.@ ent phase-box) 'symbolic)
+      (set-box! (.@ ent packed-hsp-box) (%copy-u8 hsp32))
       (table-set! (.@ ec sessions) session-id ent)
       (%recount-phases! ec)
       `((ok . #t) (session-id . ,session-id) (slot-idx . ,slot)
@@ -423,25 +425,32 @@
      ((not (eq? (unbox (.@ ent phase-box)) 'liquid))
       `((ok . #f) (status . 409) (error . "session_not_liquid")))
      (else
-      (let* ((slot  (.@ ent slot-idx))
-             (hdim  (.@ ent hidden-dim))
-             (tiers (make-u8vector EMMU-CACHE-N-HEADS EMMU-CACHE-TIER-SLOW-FP16))
-             (pstat (make-u64vector 10 0))
-             (vok   (c-kont-emmu-verify-milestone arena slot))
-             (pok   (c-kont-emmu-pack-put pack dom
-                                          (unbox (.@ ent h-spine-box))
-                                          (unbox (.@ ent parent-sp-box))
-                                          (unbox (.@ ent ghost-box))
-                                          tiers
-                                          (unbox (.@ ent heads-box))
-                                          EMMU-CACHE-N-HEADS hdim
-                                          (unbox (.@ ent seam-box))
-                                          EMMU-CACHE-SEAM-ELEMS pstat))
-             (eok   (if (and (= vok 1) (= pok 1))
-                      (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000))
-                      0)))
+      (let* ((slot   (.@ ent slot-idx))
+             (hdim   (.@ ent hidden-dim))
+             (hsp    (unbox (.@ ent h-spine-box)))
+             (phsp-p (unbox (.@ ent packed-hsp-box)))
+             (same-packed? (and phsp-p (equal? phsp-p hsp)))
+             (tiers  (make-u8vector EMMU-CACHE-N-HEADS EMMU-CACHE-TIER-SLOW-FP16))
+             (pstat  (make-u64vector 10 0))
+             (vok    (c-kont-emmu-verify-milestone arena slot))
+             (pok    (if same-packed?
+                       (begin (c-kont-emmu-pack-stats pack pstat) 1)
+                       (c-kont-emmu-pack-put pack dom
+                                             hsp
+                                             (unbox (.@ ent parent-sp-box))
+                                             (unbox (.@ ent ghost-box))
+                                             tiers
+                                             (unbox (.@ ent heads-box))
+                                             EMMU-CACHE-N-HEADS hdim
+                                             (unbox (.@ ent seam-box))
+                                             EMMU-CACHE-SEAM-ELEMS pstat)))
+             (eok    (if (and (= vok 1) (= pok 1))
+                       (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000))
+                       0)))
         (if (= eok 1)
           (begin
+            (unless same-packed?
+              (set-box! (.@ ent packed-hsp-box) (%copy-u8 hsp)))
             ;; Free live RAM spectral basis & heads (phys_pinned = 0!)
             (let ((sb (unbox (.@ ent sb-box))))
               (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f)))
@@ -522,6 +531,7 @@
       (let* ((ep    (+ (unbox (.@ ec dred-epoch-box)) 1))
              (_     (set-box! (.@ ec dred-epoch-box) ep))
              (_     (c-kont-emmu-dred-invalidate arena (.@ ent slot-idx) ep))
+             (_     (set-box! (.@ ent packed-hsp-box) #f))
              (rok   (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box))))
              (pstat (make-u64vector 10 0))
              (cok   (if (= rok 1) (c-kont-emmu-pack-compact pack pstat) 0)))

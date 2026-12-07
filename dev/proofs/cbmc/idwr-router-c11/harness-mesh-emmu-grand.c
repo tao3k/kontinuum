@@ -265,5 +265,31 @@ int main(void) {
         assert(kont_idwr_packstore_ab_rotation_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 3u, 1u, 2u, 3u, 0u, 0u, 0u, 2u, 0u, 0u, 2u, 0u, 0u, 465u, 356u, 32768u, 0u) == 0);
         assert(kont_idwr_packstore_ab_rotation_admitted(1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 8u, 0u, 2u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
     }
+    /* 87. REQ-IDWR-87: Production Daemon Lifecycle Guard — flock Single-Writer Lock, Periodic Checkpoint & Graceful HTTP Drain (`248/248` Mutants!) */
+    {
+        uint32_t d_nc = nondet_u32(), d_pd = nondet_u32(), d_la = nondet_u32(), d_sr = nondet_u32();
+        uint32_t d_lr = nondet_u32(), d_cr = nondet_u32(), d_dl = nondet_u32();
+        uint32_t d_pc = nondet_u32(), d_pr = nondet_u32(), d_id = nondet_u32(), d_ir = nondet_u32();
+        uint32_t d_53 = nondet_u32(), d_fe = nondet_u32(), d_rh = nondet_u32(), d_rc = nondet_u32();
+        uint32_t d_rs = nondet_u32(), d_dk = nondet_u32(), d_nj = nondet_u32(), d_cl = nondet_u32();
+        uint32_t d_md = nondet_u32(), d_rl = nondet_u32(), d_ax = nondet_u32(), d_pp = nondet_u32();
+        uint32_t d_pm = nondet_u32(), d_hr = nondet_u32(), d_nf = nondet_u32();
+        if (kont_idwr_packstore_daemon_lifecycle_admitted(
+                d_nc, d_pd, d_la, d_sr, d_lr, d_cr, d_dl,
+                d_pc, d_pr, d_id, d_ir, d_53, d_fe, d_rh, d_rc, d_rs, d_dk, d_nj, d_cl,
+                d_md, d_rl, d_ax, d_pp, d_pm, d_hr, d_nf)) {
+            assert(d_nc == 1u && d_pd == 1u && d_la == 1u && d_sr == 1u &&
+                   d_lr == 1u && d_cr == 0u && d_dl == 0u);
+            assert(d_pc >= 2u && d_pr >= 1u && d_id >= 1u && d_ir == 0u && d_53 >= 1u &&
+                   d_fe == 1u && d_rh >= 4u && d_rc >= 2u && d_rs == 0u &&
+                   d_dk == 0u && d_nj == 1u && d_cl == 1u);
+            assert(d_md >= 2u && d_rl == 0u && d_ax == 0u && d_pp >= 1u && d_pp <= 512u &&
+                   d_pm >= 1u && d_pm <= 512u && d_hr >= 4096u && d_nf == 0u);
+        }
+        assert(kont_idwr_packstore_daemon_lifecycle_admitted(1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 8u, 2u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 1);
+        assert(kont_idwr_packstore_daemon_lifecycle_admitted(0u, 0u, 0u, 0u, 0u, 1u, 1u, 2u, 1u, 1u, 0u, 1u, 1u, 8u, 2u, 0u, 0u, 1u, 1u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_daemon_lifecycle_admitted(1u, 1u, 1u, 1u, 1u, 0u, 0u, 1u, 0u, 0u, 2u, 0u, 0u, 2u, 1u, 2u, 2u, 0u, 0u, 2u, 0u, 0u, 469u, 356u, 32768u, 0u) == 0);
+        assert(kont_idwr_packstore_daemon_lifecycle_admitted(1u, 1u, 1u, 1u, 1u, 0u, 0u, 2u, 1u, 1u, 0u, 1u, 1u, 8u, 2u, 0u, 0u, 1u, 1u, 1u, 2u, 2500u, 2048u, 2048u, 512u, 1u) == 0);
+    }
     return 0;
 }

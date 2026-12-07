@@ -543,6 +543,60 @@ static inline int32_t kont_idwr_packstore_ab_rotation_admitted(
     return 1;
 }
 
+/* REQ-IDWR-87: Production Daemon Lifecycle Guard: Cross-Process Single-Writer
+ * PackStore Kernel Lock (flock), Periodic Background Checkpoint Scheduler
+ * (--checkpoint-interval-sec N) & Graceful-Shutdown In-Flight HTTP Request
+ * Drain Under Dual-Model (42.66 GiB) Co-Residency
+ * (248-Mutant / 34th SysML v2 Milestone). */
+static inline int32_t kont_idwr_packstore_daemon_lifecycle_admitted(
+    uint32_t emmu_cache_native_only,
+    uint32_t planes_disjoint,
+    uint32_t writer_lock_acquired,
+    uint32_t second_writer_rejected,
+    uint32_t lock_released_reacquired,
+    uint32_t crashes,
+    uint32_t deadlocks,
+    uint32_t periodic_checkpoints,
+    uint32_t periodic_ab_rotations,
+    uint32_t inflight_drained,
+    uint32_t inflight_remaining_after_drain,
+    uint32_t drain_503_rejects,
+    uint32_t final_exit_checkpoint_ok,
+    uint32_t post_drain_rehydrate_clusters,
+    uint32_t post_drain_recalls,
+    uint32_t post_drain_recall_syscalls,
+    uint32_t disk_gguf_reads,
+    uint32_t native_json_only,
+    uint32_t cli_flags_parsed_ok,
+    uint32_t distinct_models_served,
+    uint32_t model_reload_count,
+    uint32_t aux_router_ram_mb,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t darwin_headroom_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_DL87_SKIP_WRITER_LOCK_AND_ISOLATION
+    if (emmu_cache_native_only != 1u || planes_disjoint != 1u) return 0;
+    if (writer_lock_acquired != 1u || second_writer_rejected != 1u || lock_released_reacquired != 1u) return 0;
+    if (crashes != 0u || deadlocks != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_DL87_SKIP_PERIODIC_CKPT_AND_DRAIN
+    if (periodic_checkpoints < 2u || periodic_ab_rotations < 1u) return 0;
+    if (inflight_drained < 1u || inflight_remaining_after_drain != 0u || drain_503_rejects < 1u) return 0;
+    if (final_exit_checkpoint_ok != 1u) return 0;
+    if (post_drain_rehydrate_clusters < 4u || post_drain_recalls < 2u || post_drain_recall_syscalls != 0u) return 0;
+    if (disk_gguf_reads != 0u || native_json_only != 1u || cli_flags_parsed_ok != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_DL87_SKIP_42G_DUAL_CBF_AND_NAN
+    if (distinct_models_served < 2u || model_reload_count != 0u || aux_router_ram_mb != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u) return 0;
+    if (peak_mtl_mb == 0u || peak_mtl_mb > 512u) return 0;
+    if (darwin_headroom_mb < 4096u) return 0;
+    if (nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

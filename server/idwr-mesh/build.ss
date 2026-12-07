@@ -38,5 +38,6 @@
         "packstore-integrity-guard"
         "packstore-ab-rotation"
         "packstore-restart-recovery"
+        "packstore-daemon-lifecycle"
         "mesh-gateway"
         "idwr-mesh-serve")))
