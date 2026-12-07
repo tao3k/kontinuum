@@ -54,28 +54,13 @@
       (* sign (+ 1.0 (/ (exact->inexact frac) 8388608.0))
          (expt 2.0 (exact->inexact (- exp 127))))))))
 
+;; Native IEEE-754 single-precision bit extraction (`ADR-0135`, `REQ-CONV-4`):
+;; eliminates per-float `fllog`/`expt` transcendentals for all 7 runtime/server
+;; callers while canonicalizing any NaN payload to quiet NaN `#x7FC00000`.
 (def (flonum->f32-bits (v : :flonum)) => :integer
-  (cond
-   ((flnan? v) #x7FC00000)
-   ((fl= v 0.0) (if (fl< (fl/ 1.0 v) 0.0) #x80000000 0))
-   ((flinfinite? v) (if (fl< v 0.0) #xFF800000 #x7F800000))
-   (else
-    (let* ((neg? (fl< v 0.0))
-           (av   (flabs v))
-           (sbit (if neg? #x80000000 0))
-           (e    (inexact->exact (flfloor (fl/ (fllog av) (fllog 2.0))))))
-      (cond
-       ((< e -126)
-        (let ((frac (min #x7FFFFF (max 0 (inexact->exact (flround (fl* av (expt 2.0 149.0))))))))
-          (bitwise-ior sbit frac)))
-       ((> e 127)
-        (bitwise-ior sbit #x7F800000))
-       (else
-        (let* ((mant (fl/ av (expt 2.0 (exact->inexact e))))
-               (raw  (inexact->exact (flround (fl* (fl- mant 1.0) 8388608.0)))))
-          (if (>= raw #x800000)
-            (bitwise-ior sbit (arithmetic-shift (+ e 128) 23))
-            (bitwise-ior sbit (arithmetic-shift (+ e 127) 23) (max 0 raw))))))))))
+  (if (flnan? v)
+    #x7FC00000
+    (##flonum->ieee754-32 v)))
 
 ;; Exact IEEE-754 binary16 (F16) decode/encode (normal, subnormal, zero, signed).
 (def (f16-bits->flonum (h : :fixnum)) => :flonum

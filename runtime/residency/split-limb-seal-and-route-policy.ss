@@ -74,21 +74,21 @@
 ;; Canonical quiet NaN bit pattern for IEEE-754 single-precision floats.
 (def +canonical-float-nan-bits+ #x7FC00000)
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0131`
-;; x `REQ-IDWR-72..87`): 7 microkernel + 15 EMMU (+4 ADR-0119) + 5 IDWR = 27.
+;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
+;; x `REQ-IDWR-72..92`): 7 microkernel + 23 EMMU + 8 IDWR = 38.
 (def +seal-island-one-count+              7)
-(def +seal-island-two-count+              15)
-(def +seal-island-three-count+            5)
-(def +seal-total-manifest-count+          27)
+(def +seal-island-two-count+              23)
+(def +seal-island-three-count+            8)
+(def +seal-total-manifest-count+          38)
 
 ;; Exact Island-2 HTTP method+path surface (Audit F18 extended: 2 host-level
-;; operator reaper POST routes vs 10 strict u32 tenant-guarded POST routes,
-;; 3 of which emit F16-sanitized `text/event-stream` SSE bodies).
-(def +seal-island-two-tenant-post-count+  10)
+;; operator reaper POST routes vs 16 strict u32 tenant-guarded POST routes,
+;; 5 of which emit F16-sanitized `text/event-stream` SSE bodies).
+(def +seal-island-two-tenant-post-count+  16)
 (def +seal-island-two-reaper-post-count+  2)
-(def +seal-island-two-exact-post-count+   12)
-(def +seal-island-two-exact-get-count+    4)
-(def +seal-island-two-sse-stream-count+   3)
+(def +seal-island-two-exact-post-count+   18)
+(def +seal-island-two-exact-get-count+    6)
+(def +seal-island-two-sse-stream-count+   5)
 
 ;; Modular split line-count budgets for `server/delta-strata/`.
 (def +async-wave-core-loc-ceiling+        600)
@@ -153,11 +153,13 @@
     +canonical-float-nan-bits+
     (bitwise-and raw-bits +fnv-limb-mask+)))
 
-;; Exact Island-2 POST routes emitting F16-sanitized `text/event-stream` SSE payloads (3).
+;; Exact Island-2 POST routes emitting F16-sanitized `text/event-stream` SSE payloads (5).
 (def (island-two-sse-stream-routes)
   '("/v1/emmu/unified-wave/stream"
     "/v1/emmu/sessions/resumable-wave/stream"
-    "/v1/emmu/sessions/resumable-wave/resume/stream"))
+    "/v1/emmu/sessions/resumable-wave/resume/stream"
+    "/v1/emmu/sessions/durable-stream/start"
+    "/v1/emmu/sessions/durable-stream/resume"))
 
 (def (island-two-route-sse-sanitized? method path)
   (and (string? method)

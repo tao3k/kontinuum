@@ -56,14 +56,14 @@
 (def +valid-wavefront-dispatch-modes+
   '(multishot tail-direct))
 
-;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0131`
-;; x `REQ-IDWR-72..87`).
+;; Exact 3-island route manifest cardinalities (`ADR-0114..0119` x `ADR-0120..0133 + ADR-0135`
+;; x `REQ-IDWR-72..92`).
 (def +island-one-manifest-count+     7)
-(def +island-two-manifest-count+     15)
-(def +island-three-manifest-count+   5)
-(def +total-manifest-count+          27)
-(def +island-three-exact-post-count+ 17)
-(def +island-three-exact-get-count+  2)
+(def +island-two-manifest-count+     23)
+(def +island-three-manifest-count+   8)
+(def +total-manifest-count+          38)
+(def +island-three-exact-post-count+ 20)
+(def +island-three-exact-get-count+  5)
 (def +head-bank-core-loc-ceiling+    600)
 
 (def (classify-microkernel-effect-tag tag (wf-mode 'multishot))

@@ -214,14 +214,26 @@
          (and (<= tot peak-bytes)
               (or shrank? (<= tot effective-budget-bytes))))))
 
-;; Exact 17-route Island-3 POST allowlist covering `REQ-IDWR-73..85`
-;; (12 `/v1/8d/emmu/*` + 5 `/v1/mesh/emmu/*`, single source of truth).
-(def (strict-island-three-post-routes)
-  (strict-idwr-emmu-exact-routes))
+;; Additional Island-3 prefix-hosted POST routes (`REQ-IDWR-88` & `REQ-IDWR-90`).
+;; NOTE: `/v1/8d/packstore/retract-lazy` requires strict F12 `u32` `tenant_domain`
+;; sealing inside `microkernel-serving.ss` (closes Audit F20).
+(def +island-three-packstore-admin-post-routes+
+  '("/v1/8d/packstore/retract-lazy"
+    "/v1/8d/packstore/auto-compact"
+    "/v1/8d/admin/reload-policy"))
 
-;; Exact 2-route Island-3 GET allowlist covering `REQ-IDWR-72` & `REQ-IDWR-81..84`.
+;; Exact 20-route Island-3 prefix-hosted POST allowlist covering `REQ-IDWR-73..92`
+;; (12 `/v1/8d/emmu/*` + 5 `/v1/mesh/emmu/*` + 2 `/v1/8d/packstore/*` + 1 `/v1/8d/admin/*`).
+(def (strict-island-three-post-routes)
+  (append (strict-idwr-emmu-exact-routes)
+          +island-three-packstore-admin-post-routes+))
+
+;; Exact 5-route Island-3 prefix-hosted GET allowlist covering `REQ-IDWR-72..92`.
 (def +island-three-exact-get-routes+
   '("/v1/8d/telemetry"
+    "/v1/8d/diagnostics"
+    "/v1/8d/admin/audit-tail"
+    "/v1/8d/admin/audit-verify"
     "/v1/mesh/emmu/paged-bank"))
 
 (def (strict-island-three-get-routes)
@@ -233,7 +245,8 @@
          (string=? (substring s 0 pn) pfx))))
 
 ;; Method-aware exact Island-3 allowlist neutralizing substring `http-str-find-sub`
-;; across `/v1/8d/*` and `/v1/mesh/*` (`F13` / `F13-ext` / `F13-ext2` / `F13-ext3`).
+;; across `/v1/8d/*`, `/v1/mesh/*`, probes, metrics & OpenAI endpoints
+;; (`F13` / `F13-ext..ext4`, `REQ-IDWR-72..92`, `ADR-0135`).
 ;; Returns `#t` for non-Island-3 paths so Island 1 & Island 2 dispatch unaffected.
 (def (strict-island-three-route-allowed? (method : :string) (path : :string))
   (cond
@@ -241,15 +254,18 @@
     (cond
      ((member path +island-three-exact-get-routes+)
       (string=? method "GET"))
-     ((member path (strict-idwr-emmu-exact-routes))
+     ((or (member path (strict-idwr-emmu-exact-routes))
+          (member path +island-three-packstore-admin-post-routes+))
       (string=? method "POST"))
      (else #f)))
-   ((string=? path "/v1/models")
+   ((or (string=? path "/healthz")
+        (string=? path "/readyz")
+        (string=? path "/metrics")
+        (string=? path "/health")
+        (string=? path "/v1/models"))
     (string=? method "GET"))
    ((string=? path "/v1/chat/completions")
     (string=? method "POST"))
-   ((string=? path "/health")
-    (string=? method "GET"))
    (else #t)))
 
 ;; Summarize fixnum capability flags across `ADR-0113..0116` + live Mach UMA probe.

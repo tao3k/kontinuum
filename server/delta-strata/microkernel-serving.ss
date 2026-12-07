@@ -272,12 +272,27 @@
         ((idwr)        (set! gw.idwr-hits (fx+ gw.idwr-hits 1)))
         ((auth-403)    (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))))
 
-(def (%is-idwr-exact-or-prefix? (path : :string))
-  (or (string=? path "/health")
-      (string=? path "/v1/models")
-      (string=? path "/v1/chat/completions")
+(def (%is-idwr-exact-get-probe? (path : :string))
+  (or (string=? path "/healthz")
+      (string=? path "/readyz")
+      (string=? path "/metrics")
+      (string=? path "/health")
+      (string=? path "/v1/models")))
+
+(def (%is-idwr-exact-or-prefix? (method : :string) (path : :string))
+  (or (and (string=? method "GET") (%is-idwr-exact-get-probe? path))
+      (and (string=? method "POST") (string=? path "/v1/chat/completions"))
       (%srv-prefix? "/v1/8d/" path)
       (%srv-prefix? "/v1/mesh/" path)))
+
+;; Strict F12 `u32` `tenant_domain` guard selector for Island-3 POST routes
+;; (`ADR-0135`, `REQ-CONV-3`: includes `packstore/retract-lazy` + `?query`
+;; variants to close Audit F20 against implicit `1001` fallback).
+(def (%idwr-post-requires-tenant-seal? (path : :string))
+  (or (%srv-prefix? "/v1/8d/emmu/" path)
+      (%srv-prefix? "/v1/mesh/emmu/" path)
+      (string=? path "/v1/8d/packstore/retract-lazy")
+      (%srv-prefix? "/v1/8d/packstore/retract-lazy?" path)))
 
 ;; Canonical 3-value IoC HTTP/SSE gateway unifying all serving islands:
 ;;   - Returns `#f` for unmatched paths (incl. path-suffix smuggling attempts!).
@@ -442,6 +457,9 @@
                                (dispatch-emmu-unified-wave-route m p b live-executor: live-exec))))
                    (vals (call-with-values (lambda () (disp method path body)) list)))
               (%bump! gw 'emmu)
+              (when (and (pair? vals) (fixnum? (car vals)) (fx= (car vals) 403))
+                (%with-gw-lock gw
+                  (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
               (if (and san-sse?
                        (fx= (length vals) 3)
                        (string=? (cadr vals) "text/event-stream")
@@ -453,11 +471,10 @@
                   (values (car vals) "text/event-stream" san))
                 (apply values vals))))))))
 
-   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..80` OpenAI/Mesh gateway ---
-   ((and (procedure? gw.idwr-dispatcher) (%is-idwr-exact-or-prefix? path))
+   ;; --- Island 3: Optional IoC hook for `REQ-IDWR-72..92` OpenAI/Mesh/Probe gateway ---
+   ((and (procedure? gw.idwr-dispatcher) (%is-idwr-exact-or-prefix? method path))
     (if (and (string=? method "POST")
-             (or (%srv-prefix? "/v1/8d/emmu/" path)
-                 (%srv-prefix? "/v1/mesh/emmu/" path)))
+             (%idwr-post-requires-tenant-seal? path))
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (begin (%bump! gw 'idwr) (%srv-json #f 400 (hash ("error" "invalid-json-body"))))

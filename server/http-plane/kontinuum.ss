@@ -31,8 +31,11 @@
     "  kontinuum serve [--port N] [--model-dir PATH] [--dtype D] [--backend B] [--format F]\n"
     "                  [--linear-mode M] [--kv-dtype K] [--max-seq-len N]\n"
     "  kontinuum gateway [http-port]\n"
-    "  kontinuum mesh [--port 19480] [--self-check] [--max-seconds N] [--checkpoint-on-exit]\n"
-    "                 [--checkpoint-interval-sec N] [gguf/kidx/pack flags]\n"
+    "  kontinuum mesh [--port 19480] [--self-check] [--max-seconds N] [--auto-rehydrate]\n"
+    "                 [--checkpoint-on-exit] [--checkpoint-interval-sec N]\n"
+    "                 [--auto-compact-retracted-threshold N] [--max-clusters-per-tenant N]\n"
+    "                 [--tenant-policy-file PATH] [--audit-log-path PATH]\n"
+    "                 [--audit-max-bytes N] [gguf/kidx/pack flags]\n"
     "  kontinuum desktop [worker-port]\n"
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
