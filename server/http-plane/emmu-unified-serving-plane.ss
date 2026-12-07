@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
+        :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -699,9 +700,17 @@
            (and fn
                 (fn method path body
                     firewall-quarantined?-fn: %tenant-firewall-quarantined?)))))
-   ;; ADR-0148 Table-Driven Converged EMMU Distributed Control-Plane Dispatch (`topology`)
-   ((eq? (emmu-distributed-control-path-group path) 'topology)
-    (dispatch-emmu-topology-governor-route
-      method path body
-      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0148 / ADR-0150 Table-Driven Converged EMMU Distributed Control-Plane Dispatch
+   ((emmu-distributed-control-path-group path)
+    => (lambda (grp)
+         (case grp
+           ((topology)
+            (dispatch-emmu-topology-governor-route
+              method path body
+              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           ((inventory)
+            (dispatch-emmu-federated-bloom-route
+              method path body
+              firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           (else #f))))
    (else #f)))

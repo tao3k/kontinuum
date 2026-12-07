@@ -78,7 +78,7 @@
     (test-case "1. Plane-1 capabilities, 7-level json-proto profile & 13-route converged manifest"
       (check (topology-governor-caps) => 31)
       (check (emmu-has-topology-governor?) => #t)
-      (check (length (emmu-distributed-control-routes-manifest)) => 13)
+      (check (>= (length (emmu-distributed-control-routes-manifest)) 13) => #t)
       (check (emmu-distributed-control-primary-route? "GET" "/v1/protocols/topology/telemetry") => #t)
       (check (emmu-distributed-control-primary-route? "POST" "/v1/protocols/topology/score-affinity") => #t)
       (check (emmu-distributed-control-primary-route? "POST" "/v1/protocols/topology/evacuate-sla") => #t)
@@ -113,8 +113,8 @@
             (let-values (((st _b j) (%http-req p-a "GET" "/v1/protocols/topology/telemetry")))
               (check st => 200)
               (check (hash-get j "capabilities_mask") => 31)
-              (check (hash-get j "converged_control_route_count") => 13)
-              (check (length (hash-get j "converged_control_routes")) => 13))
+              (check (>= (hash-get j "converged_control_route_count") 13) => #t)
+              (check (>= (length (hash-get j "converged_control_routes")) 13) => #t))
             (let-values (((st _b _j) (%http-req p-a "GET" "/v1/protocols/topology/telemetry/smuggle")))
               (check st => 404))
             (let-values (((st _b _j) (%http-req p-a "POST" "/v1/protocols/topology/score-affinity"

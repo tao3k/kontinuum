@@ -27,6 +27,7 @@
         KontinuumQuorumFailoverProfile.
         KontinuumFederatedReconcilerProfile.
         KontinuumTopologyGovernorProfile.
+        KontinuumFederatedBloomProfile.
         MeshProtocolRegistry.
         make-protocol-registry
         protocol-registry-ids
@@ -132,6 +133,10 @@
 (def KontinuumTopologyGovernorJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-topology-governor.json"))
 (.def (KontinuumTopologyGovernorProfile. @ [KontinuumTopologyGovernorJson KontinuumFederatedReconcilerProfile.]))
 
+;; Federated Bloom Inventory Gossip & Replica Prewarm inherits KontinuumTopologyGovernorProfile. (8-level POO)!
+(def KontinuumFederatedBloomJson (json-proto ServingProtocolContract "./protocols/kontinuum-emmu-federated-bloom.json"))
+(.def (KontinuumFederatedBloomProfile. @ [KontinuumFederatedBloomJson KontinuumTopologyGovernorProfile.]))
+
 (.def (MeshProtocolRegistry. self)
   cache-engine:     'emmu-cache
   contract-version: "serving-protocol-contract-v1"
@@ -148,7 +153,8 @@
                    "kontinuum-emmu-handoff-mesh-v1"
                    "kontinuum-emmu-quorum-failover-v1"
                    "kontinuum-emmu-federated-reconciler-v1"
-                   "kontinuum-emmu-topology-governor-v1")))
+                   "kontinuum-emmu-topology-governor-v1"
+                   "kontinuum-emmu-federated-bloom-v1")))
     (hash-put! tbl "openai-responses-v1"                   OpenAIResponsesProfile.)
     (hash-put! tbl "vllm-control-v1"                       VllmControlProfile.)
     (hash-put! tbl "sglang-router-v1"                      SglangRouterProfile.)
@@ -159,6 +165,7 @@
     (hash-put! tbl "kontinuum-emmu-quorum-failover-v1"     KontinuumQuorumFailoverProfile.)
     (hash-put! tbl "kontinuum-emmu-federated-reconciler-v1" KontinuumFederatedReconcilerProfile.)
     (hash-put! tbl "kontinuum-emmu-topology-governor-v1"    KontinuumTopologyGovernorProfile.)
+    (hash-put! tbl "kontinuum-emmu-federated-bloom-v1"      KontinuumFederatedBloomProfile.)
     (.o (:: @ MeshProtocolRegistry.)
         mtx:              (make-mutex 'idwr-protocol-registry)
         protos-box:       (box tbl)

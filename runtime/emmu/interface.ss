@@ -55,4 +55,5 @@
               distributed-handoff-mesh
               cluster-quorum-failover
               federated-quorum-reconciler
-              manifest-converged-topology))
+              manifest-converged-topology
+              federated-bloom-inventory))

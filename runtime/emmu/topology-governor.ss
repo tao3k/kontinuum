@@ -69,7 +69,8 @@
 ;;; -------------------------------------------------------------------------
 ;;; 1. Declarative Single-Source EMMU Distributed Control-Plane Route Table
 ;;;    Converges ADR-0143 (5 quorum routes), ADR-0145 (4 reconcile routes),
-;;;    and ADR-0148 (4 topology governor routes) — 13 primary routes total.
+;;;    ADR-0148 (4 topology governor routes), and ADR-0150 (4 Bloom inventory
+;;;    gossip & replica prewarm routes) — 17 primary routes total.
 ;;;    Each entry: (method path seal-mode group adr-tag)
 ;;; -------------------------------------------------------------------------
 (def +emmu-distributed-control-routes+
@@ -85,7 +86,11 @@
     ("GET"  "/v1/protocols/topology/telemetry"          none         topology  "ADR-0148")
     ("POST" "/v1/protocols/topology/score-affinity"     required-u32 topology  "ADR-0148")
     ("POST" "/v1/protocols/topology/evacuate-sla"       required-u32 topology  "ADR-0148")
-    ("POST" "/v1/protocols/topology/rebalance"          required-u32 topology  "ADR-0148")))
+    ("POST" "/v1/protocols/topology/rebalance"          required-u32 topology  "ADR-0148")
+    ("GET"  "/v1/protocols/inventory/telemetry"         none         inventory "ADR-0150")
+    ("POST" "/v1/protocols/inventory/gossip"            required-u32 inventory "ADR-0150")
+    ("POST" "/v1/protocols/inventory/discover-peers"    required-u32 inventory "ADR-0150")
+    ("POST" "/v1/protocols/inventory/prewarm"           required-u32 inventory "ADR-0150")))
 
 (def (emmu-distributed-control-routes-manifest)
   +emmu-distributed-control-routes+)

@@ -60,7 +60,8 @@
             distributed-handoff-mesh
             cluster-quorum-failover
             federated-quorum-reconciler
-            manifest-converged-topology))))
+            manifest-converged-topology
+            federated-bloom-inventory))))
 
     (test-case "Runtime.emmu +pipeline compiles fused Plane-A->Plane-B and dual-engine overlap plans"
       (let* ((em    (.get Runtime emmu))
