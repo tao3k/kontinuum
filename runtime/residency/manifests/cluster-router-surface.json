@@ -2,7 +2,7 @@
   "island-id": "cluster-router-epp-surface",
   "island-name": "idwr",
   "plane": "plane-three-cluster-router-epp",
-  "description": "Standalone multi-node EMMU cluster router / K8s GIE EPP coordinator HTTP surface (REQ-IDWR-95, ADR-0138)",
+  "description": "Standalone multi-node EMMU cluster router / K8s GIE EPP coordinator HTTP surface (REQ-IDWR-95..96, ADR-0138..0140)",
   "default-tenant-seal": "none",
   "strict-allowlist": true,
   "reserved-namespaces": [
@@ -20,6 +20,7 @@
     { "path": "/readyz",                     "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "probe-get",             "adr": "REQ-IDWR-95" },
     { "path": "/metrics",                    "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "probe-get",             "adr": "REQ-IDWR-95" },
     { "path": "/v1/cluster/policy",          "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "cluster-policy-get",    "adr": "REQ-IDWR-95" },
+    { "path": "/v1/cluster/interface",       "match": "exact",       "methods": ["GET"],           "tenant-seal": "none",         "sse": false, "role": "cluster-interface-get", "adr": "REQ-IDWR-96" },
     { "path": "/admin/cluster/nodes",        "match": "exact",       "methods": ["GET"],           "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-get",     "adr": "REQ-IDWR-95" },
     { "path": "/admin/cluster/reload-policy","match": "exact",       "methods": ["POST"],          "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post",    "adr": "REQ-IDWR-95" },
     { "path": "/v1/responses/",              "match": "prefix-item", "methods": ["GET", "DELETE"], "tenant-seal": "none",         "sse": false, "role": "openai-responses-item", "adr": "REQ-IDWR-95" },

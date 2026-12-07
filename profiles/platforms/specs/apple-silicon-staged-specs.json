@@ -1,0 +1,929 @@
+{
+  "base": [
+    {
+      "op-key": "rmsnorm-f32",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "residual-rmsnorm-f32",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "head-rmsnorm-f32",
+      "dim-role": "head",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "rmsnorm-fwht-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "residual-rmsnorm-fwht-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "gdn-v-perm-fwht-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "sigmoid-gate-fwht-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "fwht-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "q4-amx-8x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ],
+  "gqa": [
+    {
+      "op-key": "flash-gqa-s8-merge",
+      "dim-role": "n-heads",
+      "dim-align": 2,
+      "min-dim": 2,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ],
+  "ptq-raw": [
+    {
+      "op-key": "ptq1-gemm-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 4,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-fused-swiglu-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 4,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-fused-multi-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 4,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ],
+  "qtwo": [
+    {
+      "op-key": "q2t-gemm-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "q2t-fused-swiglu-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ],
+  "ssm-gqa": [
+    {
+      "op-key": "ssm-f32-ab-bm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ssm-conv1d-d4-par-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 4,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "qwen35-split-qg-0ulp",
+      "dim-role": "head",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "qwen35-sigmoid-gate-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "qwen35-gdn-v-perm-0ulp",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ],
+  "ptq-amx": [
+    {
+      "op-key": "ptq1-amx-gemm-8x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-gemm-16x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-gemm-24x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 24,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-8x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-16x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-24x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 24,
+      "promotable": false,
+      "audit-zero-ulp": true
+    }
+  ],
+  "ptq-roofline": [
+    {
+      "op-key": "ptq1-amx-gemm-16x32-clut",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-gemm-32x32-clut",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 32,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-16x32-clut",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-32x32-clut",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 32,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-b1-gemv-nr4",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 1,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-b1-swiglu-nr4",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 1,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-b1-multi-nr4",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 1,
+      "promotable": false,
+      "audit-zero-ulp": true
+    }
+  ],
+  "ptq-fast": [
+    {
+      "op-key": "ptq1-gemm-bm4-tglut-nr4",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-gemm-bm8-tglut-nr2",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-swiglu-bm4-tglut-nr2",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-swiglu-bm8-tglut-nr1",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-swiglu-64x32",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "ptq1-amx-gemm-64x64",
+      "dim-role": "hidden",
+      "dim-align": 128,
+      "min-dim": 128,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    }
+  ],
+  "vpt-amx": [
+    {
+      "op-key": "vpt-amx-gate-up-mixed-8x32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-down-mixed-8x32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-gate-up-mixed-32x32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-down-mixed-32x32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-gate-up-8x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-down-8x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 8,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-gate-up-16x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-down-16x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-gate-up-32x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 32,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-down-32x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 32,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-gate-up-64x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-down-64x64",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-mesh2d-gu-64x32",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-fp16-k64-mesh2d-dn-64x32",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gemv-fp16-gu-m4",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gemv-fp16-dn-m4",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gemv-sw8-blk32-gu",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gemv-sw8-blk32-dn",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 4,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-router-topk-softmax",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-rmsnorm-shgate",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-shared-expert-q8-q4",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-fused-ffn-reduce-residual",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-ws128-2bar-gu",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 128,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-ws128-2bar-dn",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 128,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-concurrent-full-ffn-dynk",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 128,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-super32-flash-attn",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-shared-expert-ws128-2bar",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 128,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-unified-transformer-cb",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gdn-chunked-wy-gpu",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-ws64-2bar-gu-dn",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-hybrid-single-cb-overlap",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gdn-halfcore-split",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-router-dynk-coalesce-fused",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-ws16-2bar-gu-dn",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 16,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-super32-epistemic-head-role",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-oopp-pyramid-compactor",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-router-dynk-exfold-b512",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gdn-4sg-parallel-delta",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-amx-ws256-2bar-gu-dn",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gdn-gram-amx-f32",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 32,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-fwht-1bit-attn-d256",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-sparse-lm-head-q4",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-fused-reduce-next-rmsnorm",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 512,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-router-logits-amx-m64-h",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-router-weight-stationary",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 128,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-oopp-superwave-compactor",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": false,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-hetero-pcore-gpu-pingpong",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-async-cb-overlapped-pipeline",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-tdp-ecore-paced-hetero",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-epistemic-bypass-coalesce",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-online-exfold-slc-centroid",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 1024,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gpu-coalesce-indirect",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-gpu-coalesce-bucketed",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-megawave-slc-serpentine",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-megawave-pyramid-radix",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-tiered-mixed-precision-ring",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-cold-migration-decoupled-dag",
+      "dim-role": "hidden",
+      "dim-align": 32,
+      "min-dim": 32,
+      "bm": 256,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-parallel-coalesce-zerospill",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-convergence-skip-compact-act",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-active-shared-ctx-governor",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-conv-pyramid-gate-compact",
+      "dim-role": "hidden",
+      "dim-align": 64,
+      "min-dim": 64,
+      "bm": 64,
+      "promotable": true,
+      "audit-zero-ulp": true
+    },
+    {
+      "op-key": "vpt-canonical-reduce",
+      "dim-role": "hidden",
+      "dim-align": 4,
+      "min-dim": 4,
+      "bm": 8,
+      "promotable": true,
+      "audit-zero-ulp": true
+    }
+  ]
+}

@@ -3,11 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-File Modular Model Profile for `deepseek-ai/DeepSeek-V3` (671B MLA +
-;;; Sparse-MoE, zero C / Obj-C / Metal / kernel edits):
-;;;   Adding or removing an open-source model family requires ONLY adding or
-;;;   removing this declarative Scheme file under `profiles/inference/`.
+;;; Sparse-MoE, zero C / Obj-C / Metal / kernel edits; migrated to canonical
+;;; Plane-1 L1 `json-proto` prototypes in `ADR-0140`, `REQ-JPROTO-12`):
+;;;   All 4 prototypes embed zero-digit L1 JSON files under `./specs/` and
+;;;   compose via real POO prototype inheritance (`@ [JsonLayer Parent.]`).
 
 (import (only-in :clan/poo/object .def .@ .call .has?)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/models/profile/binding-core
                  +global-weight-bindings+
                  +common-layer-weight-bindings+
@@ -16,7 +18,8 @@
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
-        "configs.ss")
+        "configs.ss"
+        "model-spec-contracts.ss")
 
 (export DeepSeekV3ModelProfile.
         DeepSeekV3Q4ModelProfile.
@@ -34,60 +37,25 @@
           +mla-weight-bindings+
           +sparse-moe-weight-bindings+))
 
-;; Canonical DeepSeek-V3 671B (`FP8_E4M3`) ModelProfile:
-;;   61L MLA (`kv_lora_rank=512`, `qk_nope=128`, `qk_rope=64`) + Sparse-MoE
-;;   (256 routed experts Top-8 + 1 shared expert, `d_exp=2048`), Sigmoid+Aux-Free
-;;   routing bias, and 1L native MTP head.
-(.def (DeepSeekV3ModelProfile. @ ModelProfile.)
-  profile-id: 'deepseek-v3-671b-mla-moe
-  family: 'deepseek-v3
-  state-kind: 'mla-latent
-  decoupled-ssm?: #f
-  ssm-slot-bytes: 0
-  kv-block-bytes: 65536
-  n-layers: 61
-  weight-dtype: 'fp8_e4m3
-  attention-kind: 'mla
-  ffn-kind: 'sparse-moe
-  hidden-dim: 7168
-  n-heads: 128
-  n-kv-heads: 1
-  head-dim: 128
-  vocab-size: 129280
-  kv-lora-rank: 512
-  qk-nope-dim: 128
-  qk-rope-dim: 64
-  n-routed-experts: 256
-  n-experts-per-tok: 8
-  moe-ffn-dim: 2048
-  shared-ffn-dim: 2048
-  moe-routing-kind: 'sigmoid-bias
-  has-mtp-head?: #t
-  mtp-layers: 1
-  default-spec-window: 4
-  default-prefill-chunk: 512
-  prefix-publish-policy: 'exact-boundary
-  tier3-cartridge-mode: 'kslab-only
+(def DeepSeekMlaBaseJson
+  (json-proto ModelFamilySpecContract "./specs/deepseek-mla-base.json"))
+(def DeepSeekMlaQfourJson
+  (json-proto ModelFamilySpecContract "./specs/deepseek-mla-qfour.json"))
+(def DeepSeekMlaMxfpJson
+  (json-proto ModelFamilySpecContract "./specs/deepseek-mla-mxfp.json"))
+(def DeepSeekMlaSpecJson
+  (json-proto SpecPolicyContract "./specs/deepseek-mla-spec.json"))
+
+;; Canonical DeepSeek-V3 671B (`FP8_E4M3`) ModelProfile composed over `ModelProfile.`:
+(.def (DeepSeekV3ModelProfile. @ [DeepSeekMlaBaseJson ModelProfile.])
   weight-bindings: +deepseek-v3-weight-bindings+)
 
-;; Quantization variants via 2-line prototype inheritance:
-(.def (DeepSeekV3Q4ModelProfile. @ DeepSeekV3ModelProfile.)
-  profile-id: 'deepseek-v3-671b-mla-moe-q4
-  weight-dtype: 'q4_0)
-
-(.def (DeepSeekV3Mxfp4ModelProfile. @ DeepSeekV3ModelProfile.)
-  profile-id: 'deepseek-v3-671b-mla-moe-mxfp4
-  weight-dtype: 'mxfp4)
+;; Quantization variants via 2-slot JSON POO prototype inheritance:
+(.def (DeepSeekV3Q4ModelProfile. @ [DeepSeekMlaQfourJson DeepSeekV3ModelProfile.]))
+(.def (DeepSeekV3Mxfp4ModelProfile. @ [DeepSeekMlaMxfpJson DeepSeekV3ModelProfile.]))
 
 ;; DeepSeek-V3 speculative policy profile (native 1L MTP + bounded unique-expert cap):
-(.def (DeepSeekV3SpecProfile. @ GqaCodeEditSpecProfile.)
-  profile-id: 'deepseek-v3-mtp-spec
-  max-w: 4
-  default-window: 4
-  max-window: 4
-  w-candidates: '(2 4)
-  max-verify-rows: 64
-  moe-unique-expert-cap: 32)
+(.def (DeepSeekV3SpecProfile. @ [DeepSeekMlaSpecJson GqaCodeEditSpecProfile.]))
 
 (def (deepseek-v3-profile-lowered (prof DeepSeekV3ModelProfile.))
   (.call prof .lower))

@@ -704,6 +704,22 @@
                                   (map mk-mod (if (eq? mode 'ffi) '() (filter (lambda (m) (hash-get d2 m)) server-mods)))
                                   (if exe-stale? (list exe-spec) '()))))
                       target-spec)))
+              (for-each
+                (lambda (entry)
+                  (when (and (pair? entry) (pair? (cdr entry)) (string? (cadr entry))
+                             (memq (car entry) '(gxc: gsc:)))
+                    (let* ((m     (cadr entry))
+                           (src   (string-append srcdir "/" m ".ss"))
+                           (ssi   (string-append libdir "/tao3k/kontinuum/" m ".ssi"))
+                           (ssi-t (%file-mtime ssi)))
+                      (when ssi-t
+                        (let-values (((_ld _ed incs _ok?) (%read-module-deps src (path-normalize srcdir))))
+                          (when (ormap (lambda (inc)
+                                         (let ((it (%file-mtime inc)))
+                                           (or (not it) (> it ssi-t))))
+                                       incs)
+                            (with-catch void (lambda () (delete-file ssi)))))))))
+                eff-spec)
               (displayln "[build-smp-serve] incremental dirty set: "
                          (length eff-spec) "/" (length all-mods) " targets"
                          (if exe-stale? " (incl. kontinuum exe)" ""))

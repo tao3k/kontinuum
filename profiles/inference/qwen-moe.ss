@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-File Modular POO Profile for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`,
-;;; HF SHA 849378c8, ADR-0073):
-;;;   Adding or removing a model family requires ONLY adding or removing this
-;;;   one declarative Scheme file (`qwen4-moe.ss`, zero extra Yuanxu subdomains).
+;;; HF SHA 849378c8, ADR-0073; migrated to canonical Plane-1 L1 `json-proto`
+;;; prototypes in `ADR-0140`, `REQ-JPROTO-12`).
 
 (import (only-in :clan/poo/object .def .@ .call .has?)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/models/profile/binding-core
                  +hc-qsa-ple-weight-bindings+
                  +wbt-meta-rope-neox+
@@ -19,7 +19,8 @@
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
         "configs.ss"
-        "headroom-overclock.ss")
+        "headroom-overclock.ss"
+        "model-spec-contracts.ss")
 
 (export Qwen4MoeModelProfile.
         Qwen4MoeMxfp4ModelProfile.
@@ -31,74 +32,25 @@
         qwen4-moe-weight-binding-table
         qwen4-moe-plan-program)
 
+(def QwenMoeBaseJson
+  (json-proto ModelFamilySpecContract "./specs/qwen-moe-base.json"))
+(def QwenMoeMxfpJson
+  (json-proto ModelFamilySpecContract "./specs/qwen-moe-mxfp.json"))
+(def QwenMoePtqJson
+  (json-proto ModelFamilySpecContract "./specs/qwen-moe-ptq.json"))
+(def QwenMoeSpecJson
+  (json-proto SpecPolicyContract "./specs/qwen-moe-spec.json"))
+
 ;; Canonical Qwen/Qwen4-35B-A3B (`Q4_0`) POO ModelProfile:
-;;   40L = 10 x (3 GDN + 1 QSA), H=2048, 16Q/2KV (d=256), 256 routed experts
-;;   (Top-8, d_exp=512) + 1 shared expert, 4-stream HC (lr=256), single-layer
-;;   `layers.1` PLE cold-strata (<= 256 MiB Zipf hot cap), 1L native MTP.
-(.def (Qwen4MoeModelProfile. @ ModelProfile.)
-  profile-id: 'qwen4-35b-a3b-moe
-  family: 'qwen4-moe
-  state-kind: 'ssm-snapshot
-  decoupled-ssm?: #t
-  ssm-slot-bytes: 11534336
-  kv-block-bytes: 131072
-  n-layers: 40
-  weight-dtype: 'q4_0
-  prefix-publish-policy: 'exact-boundary
-  tier3-cartridge-mode: 'kslab-plus-kssm
-  default-spec-window: 6
-  default-prefill-chunk: 512
-  ;; Modular Qwen4-MoE capability slots (delegated via `ModelRuntimeConfigContract`):
-  hidden-dim: 2048
-  n-heads: 16
-  n-kv-heads: 2
-  head-dim: 256
-  vocab-size: 248320
-  hc-count: 4
-  hc-lowrank: 256
-  zero-centered-rmsnorm?: #t
-  ple-layer-ids: '(1)
-  ple-head-dim: 128
-  ple-seed: 1234
-  ple-hot-cap-mb: 256
-  qsa-compress-ratio: 4
-  qsa-indexer-heads: 4
-  qsa-indexer-dim: 128
-  qsa-block-budget: 512
-  qsa-sink-blocks: 4
-  qsa-local-blocks: 32
-  n-routed-experts: 256
-  n-experts-per-tok: 8
-  moe-ffn-dim: 512
-  shared-ffn-dim: 512
-  has-mtp-head?: #t
-  mtp-layers: 1
-  attention-kind: 'hybrid-deltanet
-  ffn-kind: 'sparse-moe
-  qsa-every: 4
+(.def (Qwen4MoeModelProfile. @ [QwenMoeBaseJson ModelProfile.])
   weight-bindings: +hc-qsa-ple-weight-bindings+)
 
-;; Quantization variants via 2-line POO prototype inheritance:
-(.def (Qwen4MoeMxfp4ModelProfile. @ Qwen4MoeModelProfile.)
-  profile-id: 'qwen4-35b-a3b-moe-mxfp4
-  weight-dtype: 'mxfp4)
+;; Quantization variants via 2-slot JSON POO prototype inheritance:
+(.def (Qwen4MoeMxfp4ModelProfile. @ [QwenMoeMxfpJson Qwen4MoeModelProfile.]))
+(.def (Qwen4MoePtq1ModelProfile. @ [QwenMoePtqJson Qwen4MoeModelProfile.]))
 
-(.def (Qwen4MoePtq1ModelProfile. @ Qwen4MoeModelProfile.)
-  profile-id: 'qwen4-35b-a3b-moe-ptq1
-  weight-dtype: 'ptq1_0)
-
-;; C1-hardened Qwen4-MoE speculative policy profile (dynamic W* <= 6 bounded by
-;; unique-expert DRAM break-even + PLE prefetch burst queue cap):
-(.def (Qwen4MoeSpecProfile. @ HybridSsmSpecProfile.)
-  profile-id: 'qwen4-moe-mtp-spec
-  max-w: 6
-  default-window: 6
-  max-window: 6
-  ssm-ring-max-mib: 256
-  w-candidates: '(2 4 6)
-  max-verify-rows: 64
-  ple-prefetch-q-cap: 16
-  moe-unique-expert-cap: 24)
+;; C1-hardened Qwen4-MoE speculative policy profile:
+(.def (Qwen4MoeSpecProfile. @ [QwenMoeSpecJson HybridSsmSpecProfile.]))
 
 ;; Model-level dynamic extension of the hardware-blind `HeadroomOverclockEngine.`:
 (.def (Qwen4MoeOverclockPolicy. @ MoeHeadroomOverclockPolicy.)

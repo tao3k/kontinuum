@@ -25,7 +25,8 @@
     "csrc/ffi-mtl-graph"))
 
 (def +idwr-base-libs+
-  '("profiles/inference/openjev-compact"
+  '("profiles/inference/json-proto-codec"
+    "profiles/inference/openjev-compact"
     "models/mtl-graph/dsl"
     "models/mtl-graph/json-proto"
     "models/mtl-graph/contract"

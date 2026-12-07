@@ -13,7 +13,7 @@
 ;;;     inheritance (`@ [ChildJson Parent.]`), so absent JSON keys inherit intact.
 
 (import (only-in :clan/poo/object .def)
-        "./json-proto-codec.ss"
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  make-plan-op
                  emit-plan-bytecode
