@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
+        :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -46,7 +47,8 @@
   (reset-emmu-streaming-silicon-serving!)
   (reset-emmu-durable-checkpoint-serving!)
   (reset-emmu-graceful-drain-serving!)
-  (reset-emmu-observability-quota-serving!))
+  (reset-emmu-observability-quota-serving!)
+  (reset-emmu-audit-policy-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (dynamic-wind
@@ -663,6 +665,14 @@
         (string=? path "/v1/emmu/sessions/quota/admit")
         (string=? path "/v1/emmu/sessions/signal/trigger"))
     (dispatch-emmu-observability-quota-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; ADR-0136: Tamper-Evident FIPS 180-4 SHA-256 Audit Chain & SIGHUP Zero-Downtime Policy Hot-Reload
+   ((or (string=? path "/v1/emmu/audit/append")
+        (string=? path "/v1/emmu/audit/verify")
+        (string=? path "/v1/emmu/policy/reload")
+        (string=? path "/v1/emmu/policy/telemetry"))
+    (dispatch-emmu-audit-policy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

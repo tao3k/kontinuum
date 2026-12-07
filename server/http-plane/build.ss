@@ -17,6 +17,7 @@
         "emmu-durable-checkpoint-serving"
         "emmu-graceful-drain-serving"
         "emmu-observability-quota-serving"
+        "emmu-audit-policy-serving"
         "emmu-unified-serving-plane"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"))))

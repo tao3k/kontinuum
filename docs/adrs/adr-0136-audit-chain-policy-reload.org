@@ -1,0 +1,51 @@
+# -*- mode: org; coding: utf-8 -*-
+#+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: ADR 0136 — EMMU Tamper-Evident FIPS 180-4 SHA-256 Hash-Chained Operational Audit Trail & SIGHUP Zero-Downtime Policy Hot-Reload (Runtime.emmu +audit-chain-policy-reload)
+#+STARTUP: showall
+
+* ADR 0136 — EMMU Tamper-Evident FIPS 180-4 SHA-256 Hash-Chained Operational Audit Trail & SIGHUP Zero-Downtime Policy Hot-Reload (Runtime.emmu +audit-chain-policy-reload) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0136
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0134
+:SDD_SCOPE: plane-1-c11, plane-2-yuanxu-emmu, plane-3-http-sse
+:END:
+
+** Context & Problem Statement
+
+[[file:adr-0134-observability-quota-drain.org][ADR-0134]] established separated =/v1/emmu/healthz= / =/v1/emmu/readyz= probes, Prometheus 0.0.4 metrics, overflow-safe per-tenant quota backpressure (=HTTP 429=), and async-signal-safe =SIGTERM=/=SIGINT= auto-drain over live Apple Silicon Metal 3 + ARM64 I8MM sessions. Two critical production governance gaps remain on Island-2 EMMU Silicon Serving:
+
+1. *Absence of tamper-evident operational auditability*: Operators and security auditors need a cryptographically verifiable record of quota admissions/rejections, policy reloads, and drain seals where any 1-bit modification, truncation, or log reordering fails closed (=HTTP 422=), even across bounded-size log rotations (=.jsonl -> .jsonl.1=), with zero external OpenSSL dependency.
+2. *Static per-tenant quota ceilings requiring process restarts*: Adjusting per-tenant session/byte/token ceilings or audit rotation limits during traffic spikes currently requires restarting the serving node; production operators require strictly monotone =policy_epoch= zero-downtime hot-reload (via both HTTP API and async-signal-safe POSIX =SIGHUP=) that preserves the active policy intact on any invalid (=400=) or stale (=409=) reload.
+
+** Decision — Whole-Layer Multiplicative 3-Plane Architecture
+
+We introduce =Runtime.emmu +audit-chain-policy-reload= across all three planes while upholding Extreme Separation of Gerbil-Scheme and C Frameworks (=policy_bits == 0=, zero OpenSSL, zero env-var reads, zero new Objective-C/Metal shaders, zero digits in non-ADR filenames/namespaces, and strictly zero untyped wildcards in POO types):
+
+1. *Plane-1 Pure C11 Single-Source Contract & Async-Signal-Safe SIGHUP Actuator*:
+   - [[file:../../csrc/include/kont_emmu_audit_chain_policy_reload.h][kont_emmu_audit_chain_policy_reload.h]] & [[file:../../csrc/core/substrate_audit_chain_policy_reload.c][substrate_audit_chain_policy_reload.c]] (reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]]).
+   - Domain-separated FIPS 180-4 SHA-256 hash chaining (=kont_acpr_compute_entry_hash=) and constant-time fail-closed verification (=kont_acpr_verify_chain_link= -> =200= valid vs =422= on sequence gap, previous-hash mismatch, or 1-bit tamper).
+   - Overflow-safe atomic =.1= rotation threshold planner (=kont_acpr_plan_audit_rotation=) preserving exact chain continuity across the =emmu-audit.jsonl.1= -> =emmu-audit.jsonl= boundary.
+   - Fail-closed zero-downtime policy reload validator (=kont_acpr_validate_policy_reload= -> =200= applied, =400= invalid limits, =409= stale epoch preserving active policy) and 100% POSIX async-signal-safe =sigaction(SIGHUP)= counter touching only =volatile sig_atomic_t= (=kont_acpr_classify_sighup_latch=).
+2. *Plane-2 Explicit Yuanxu DI (=Runtime.emmu +audit-chain-policy-reload=)*:
+   - [[file:../../csrc/ffi-audit-chain-policy-reload.ss][ffi-audit-chain-policy-reload.ss]] (Lever-E isolated FFI), [[file:../../runtime/emmu/audit-chain-policy-reload.ss][audit-chain-policy-reload.ss]], and [[file:../../runtime/emmu/features/audit-chain-policy-reload/types.ss][types.ss]] / [[file:../../runtime/emmu/features/audit-chain-policy-reload/objects.ss][objects.ss]] / [[file:../../runtime/emmu/features/audit-chain-policy-reload/interface.ss][interface.ss]] mounted explicitly in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]] and [[file:../../init.ss][init.ss]].
+   - Explicit sealed POO types (=AuditChainPolicyControllerType=) and enum types (=AuditChainVerifyStatusType=, =PolicyReloadStatusType=, =AuditEventKindType=), zero untyped wildcards, zero external sibling static imports outside =runtime/emmu/*=.
+   - Composes directly with [[file:../../runtime/emmu/observability-quota-drain.ss][observability-quota-drain.ss]] to hot-update live =ObservabilityQuotaController= ceilings in-flight without dropping active sessions.
+3. *Plane-3 Modular Live Loopback TCP/HTTP1.1 IoC Adapter*:
+   - [[file:../../server/http-plane/emmu-audit-policy-serving.ss][emmu-audit-policy-serving.ss]] registered in [[file:../../server/http-plane/build.ss][server/http-plane/build.ss]], routed via [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]] and Island-2 of [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]]:
+     - =POST /v1/emmu/audit/append=
+     - =GET  /v1/emmu/audit/verify=
+     - =POST /v1/emmu/policy/reload=
+     - =GET  /v1/emmu/policy/telemetry=
+
+** Verification & Gate Compliance
+
+- *Gate 1 Formal Trinity*:
+  - Lean 4 (=18/18= standalone zero-import theorems, =-DwarningAsError=true=, =0 sorry=): [[file:../../dev/proofs/lean/EmmuAuditChainPolicyReloadSafety.lean][EmmuAuditChainPolicyReloadSafety.lean]]
+  - CBMC 6.11.0 (=BASE + 10/10= Red-Team mutants killed via Native C11 =proc_pidinfo= × FunFlow OOM Guard): [[file:../../dev/proofs/cbmc/emmu-audit-chain-policy-reload/harness.c][harness.c]]
+  - SysML v2 Strict #43 (=KontinuumEmmuAuditChainPolicyReloadProtocols::Audit() = true=, 12 witnesses): [[file:../../dev/sysml/compiler/structural-context/emmu-audit-chain-policy-reload-protocols.sysml][emmu-audit-chain-policy-reload-protocols.sysml]]
+- *Gate 2 Real Apple M2 Pro Silicon Proof*:
+  - Live Loopback TCP/HTTP1.1 + Real POSIX =raise(SIGHUP)= Zero-Downtime Policy Hot-Reload (=429 -> 200=) + Atomic =.1= Rotation + Red-Team 1-Bit Tamper (=422=) + 8-Thread True-SMP Concurrent Chain Integrity Test: [[file:../../t/integration/server/emmu-audit-chain-policy-reload-test.ss][emmu-audit-chain-policy-reload-test.ss]]
+  - Live Apple M2 Pro Silicon Benchmark: [[file:../../benchmarks/emmu-audit-chain-policy-reload-bench.ss][emmu-audit-chain-policy-reload-bench.ss]]
