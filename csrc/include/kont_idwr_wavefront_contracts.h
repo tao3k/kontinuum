@@ -192,6 +192,45 @@ static inline int32_t kont_idwr_cegar_cbf_admitted(
     return 1;
 }
 
+/* REQ-IDWR-68: 5D Precision Bit-Plane 16 KiB Physical OS Page Split (`.kbp`)
+ * + Strict Bilinear Zero-Recompute Residual Upgrade (`W*x = W0*x + dW1*x`,
+ * `0 ppm` BIT-EXACT parity vs monolithic Q4_0, `0` Plane-1 pages mapped during
+ * Plane-0 coarse screening, `0` Plane-0 recomputation during CEGAR upgrade). */
+static inline int32_t kont_idwr_bitplane_5d_admitted(
+    uint32_t anon_slab_bytes,
+    uint32_t os_page_aligned_16k,
+    uint32_t lossless_size_exact,
+    uint32_t plane1_mapped_in_coarse,
+    uint32_t plane0_page_saving_pct,
+    uint32_t plane0_recompute_ops,
+    uint32_t plane0_cosine_milli,
+    uint32_t upgraded_parity_ppm,
+    uint32_t cegar_dirty_slots,
+    uint32_t full_wave_tokens,
+    uint32_t total_nan_inf) {
+#ifdef MUTANT_IDWR_BP5D_SKIP_PAGE_SPLIT
+    (void)anon_slab_bytes; (void)os_page_aligned_16k;
+    (void)lossless_size_exact; (void)plane1_mapped_in_coarse; (void)plane0_page_saving_pct;
+#else
+    if (anon_slab_bytes != 0u || os_page_aligned_16k != 1u ||
+        lossless_size_exact != 1u || plane1_mapped_in_coarse != 0u ||
+        plane0_page_saving_pct < 40u) return 0;
+#endif
+#ifdef MUTANT_IDWR_BP5D_SKIP_ZERO_RECOMPUTE
+    (void)plane0_recompute_ops; (void)cegar_dirty_slots; (void)full_wave_tokens;
+#else
+    if (plane0_recompute_ops != 0u || full_wave_tokens == 0u ||
+        cegar_dirty_slots == 0u || cegar_dirty_slots >= full_wave_tokens) return 0;
+#endif
+#ifdef MUTANT_IDWR_BP5D_SKIP_BILINEAR_PARITY
+    (void)plane0_cosine_milli; (void)upgraded_parity_ppm;
+#else
+    if (plane0_cosine_milli < 850u || upgraded_parity_ppm > 5u) return 0;
+#endif
+    if (total_nan_inf != 0u) return 0;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

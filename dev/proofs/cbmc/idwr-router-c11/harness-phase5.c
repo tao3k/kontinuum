@@ -592,5 +592,22 @@ int main(void) {
         assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 4u, 0u, 0u, 65u, 0u, 2u, 512u, 305u, 290u, 16384u, 0u) == 0);
         assert(kont_idwr_cegar_cbf_admitted(0u, 32u, 4u, 0u, 0u, 65u, 1u, 1u, 512u, 2048u, 2048u, 512u, 0u) == 0);
     }
+
+    /* 68. REQ-IDWR-68: 5D Precision Bit-Plane 16 KiB Physical OS Page Split + Strict Bilinear Zero-Recompute Residual */
+    {
+        uint32_t b_as = nondet_u32(), b_pa = nondet_u32(), b_le = nondet_u32();
+        uint32_t b_p1 = nondet_u32(), b_sv = nondet_u32(), b_rc = nondet_u32();
+        uint32_t b_cs = nondet_u32(), b_pp = nondet_u32(), b_ds = nondet_u32();
+        uint32_t b_fw = nondet_u32(), b_nf = nondet_u32();
+        if (kont_idwr_bitplane_5d_admitted(b_as, b_pa, b_le, b_p1, b_sv, b_rc, b_cs, b_pp, b_ds, b_fw, b_nf)) {
+            assert(b_as == 0u && b_pa == 1u && b_le == 1u && b_p1 == 0u && b_sv >= 40u);
+            assert(b_rc == 0u && b_fw >= 1u && b_ds >= 1u && b_ds < b_fw);
+            assert(b_cs >= 850u && b_pp <= 5u && b_nf == 0u);
+        }
+        assert(kont_idwr_bitplane_5d_admitted(0u, 1u, 1u, 0u, 44u, 0u, 950u, 0u, 4u, 32u, 0u) == 1);
+        assert(kont_idwr_bitplane_5d_admitted(128u, 0u, 0u, 121u, 0u, 0u, 950u, 0u, 4u, 32u, 0u) == 0);
+        assert(kont_idwr_bitplane_5d_admitted(0u, 1u, 1u, 0u, 44u, 1024u, 950u, 0u, 32u, 32u, 0u) == 0);
+        assert(kont_idwr_bitplane_5d_admitted(0u, 1u, 1u, 0u, 44u, 0u, 400u, 500u, 4u, 32u, 0u) == 0);
+    }
     return 0;
 }

@@ -18,4 +18,5 @@
         "zerocopy-head-and-breath"
         "epistemic-4d-pipeline"
         "zerocopy-dense-router"
-        "cegar-microslice-cbf")))
+        "cegar-microslice-cbf"
+        "bitplane-pager")))
