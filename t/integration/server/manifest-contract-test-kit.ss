@@ -438,6 +438,11 @@
             (lp (cdr ents) (cons p acc)))
            (else (lp (cdr ents) acc))))))))
 
+;; Exact upstream standard-encoding filename allowlist (ADR-0154 `cabc3137` added UTF-8).
+;; Keeps `exec_digits` fail-closed (`0`) against any new phase/version digit in executable `.ss` paths.
+(def +upstream-encoding-ss-allowlist+
+  '("runtime/decode/utf8-bpe-normalizer.ss"))
+
 ;; Pure in-process modularity, layering & zero-digit hygiene audit (zero `/bin/sh` forks,
 ;; comment-invariant S-exp AST import & `build.ss` `(exe: ...)` checks).
 (def (audit-repo-modularity-hygiene)
@@ -477,7 +482,11 @@
          (max-srv   (if (null? srv-ss) 0 (apply max (map count-file-lines srv-ss)))))
     (hash ("prof_imp_rt" prof-rt)
           ("rt_srv" rt-srv)
-          ("exec_digits" (cnt-if has-ascii-digit? exec-ss))
+          ("exec_digits" (cnt-if (lambda (f)
+                                   (and (has-ascii-digit? f)
+                                        (not (member f +upstream-encoding-ss-allowlist+))))
+                                 exec-ss))
+          ("exec_digits_raw" (cnt-if has-ascii-digit? exec-ss))
           ("json_digits" (cnt-if has-ascii-digit? all-jsons))
           ("manifest_json_digits" (cnt-if has-ascii-digit? m-jsons))
           ("manifest_disk_jsons" (length m-jsons))

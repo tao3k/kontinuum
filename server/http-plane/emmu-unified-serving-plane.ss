@@ -16,10 +16,10 @@
 ;;;
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix? %str-find-substr)
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-classify-path)
-        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
-                 emmu-distributed-control-path-group)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
@@ -82,18 +82,15 @@
         fw)))
 
 (def (%extract-query-tenant-domain (path : :string))
-  (let ((n (string-length path))
-        (needle "tenant_domain="))
-    (let lp ((i 0))
-      (cond
-       ((> (+ i (string-length needle)) n) #f)
-       ((string=? (substring path i (+ i (string-length needle))) needle)
-        (let* ((start (+ i (string-length needle)))
-               (end (let lp2 ((j start))
-                      (if (or (>= j n) (char=? (string-ref path j) #\&)) j (lp2 (+ j 1)))))
-               (v (string->number (substring path start end))))
-          (and (integer? v) (exact? v) (>= v 0) v)))
-       (else (lp (+ i 1)))))))
+  (let* ((needle "tenant_domain=")
+         (idx    (%str-find-substr path needle 0)))
+    (and idx
+         (let* ((n     (string-length path))
+                (start (fx+ idx (string-length needle)))
+                (end   (let lp2 ((j start))
+                         (if (or (fx>= j n) (char=? (string-ref path j) #\&)) j (lp2 (fx+ j 1)))))
+                (v     (string->number (substring path start end))))
+           (and (integer? v) (exact? v) (>= v 0) v)))))
 
 (def (%asg-json-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((out (hash-copy ht)))
@@ -601,8 +598,7 @@
                            ("union_cand_count" cand-cnt))))))))))))
    ;; ADR-0115: Per-Tenant Online Calibrated EMA + CEGAR Telemetry Inspection
    ((and (equal? method "GET")
-         (>= (string-length path) 27)
-         (string=? (substring path 0 27) "/v1/emmu/sessions/telemetry"))
+         (%has-prefix? "/v1/emmu/sessions/telemetry" path))
     (let* ((q-ten (%extract-query-tenant-domain path))
            (j     (and (not q-ten) (> (string-length body) 0) (tl-parse-json body)))
            (tenant (or q-ten (and j (hash-get j "tenant_domain")) 0)))
@@ -686,9 +682,10 @@
     (dispatch-emmu-audit-policy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
-   ;; ADR-0139..0152: Single-probe zero-allocation O(1) role-bucket dispatch
+   ;; ADR-0139..0155: Single-probe zero-allocation O(1) role-bucket dispatch
    ;; driven by L1 json-proto `DistributedProtocolBridgeProfile.bridge-role-buckets`
-   ;; (incl. 4-hop `topology` child overlay; strict single-segment on `/v1/protocols/{id}`).
+   ;; (incl. 4-hop `topology` + 5-hop `inventory` child overlays; strict single-segment
+   ;; on `/v1/protocols/{id}`).
    ;; NOTE: Each arm invokes its `kw-lambda` directly (never via a joined local `fn`)
    ;; so `gxc` emits a direct static `...__%` call per bucket and avoids joining
    ;; distinct `kw-lambda` types to the trailing branch.
@@ -707,12 +704,11 @@
            ((topology)
             (dispatch-emmu-topology-governor-route
               method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+           ((inventory)
+            (dispatch-emmu-federated-bloom-route
+              method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
            ((protocol)
             (dispatch-emmu-distributed-protocol-route
               method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
            (else #f))))
-   ;; ADR-0150 upstream Bloom inventory gossip routes (direct static kw-lambda call)
-   ((eq? (emmu-distributed-control-path-group path) 'inventory)
-    (dispatch-emmu-federated-bloom-route
-      method path body firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    (else #f)))

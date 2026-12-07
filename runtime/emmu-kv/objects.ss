@@ -14,7 +14,7 @@
 (import (only-in :clan/poo/object .def .@ .call .+)
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/contract
         :tao3k/kontinuum/runtime/emmu-kv/tree)

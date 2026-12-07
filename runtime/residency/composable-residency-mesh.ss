@@ -225,14 +225,23 @@
   (let ((hlen (string-length haystack))
         (nlen (string-length needle)))
     (cond
-      ((= nlen 0) #t)
-      ((> nlen hlen) #f)
+      ((fx= nlen 0) #t)
+      ((fx> nlen hlen) #f)
       (else
-       (let lp ((i 0))
-         (cond
-           ((> (+ i nlen) hlen) #f)
-           ((string=? (substring haystack i (+ i nlen)) needle) #t)
-           (else (lp (+ i 1)))))))))
+       (let ((lim (fx- hlen nlen))
+             (c0  (string-ref needle 0)))
+         (let lp ((i 0))
+           (cond
+             ((fx> i lim) #f)
+             ((and (char=? (string-ref haystack i) c0)
+                   (let chk ((j 1))
+                     (cond
+                       ((fx>= j nlen) #t)
+                       ((char=? (string-ref haystack (fx+ i j)) (string-ref needle j))
+                        (chk (fx+ j 1)))
+                       (else #f))))
+              #t)
+             (else (lp (fx+ i 1))))))))))
 
 (def ResidencyBoundaryContract.
   (.o (:: @ [])

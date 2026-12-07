@@ -14,7 +14,7 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/csrc/ffi-mtl-graph
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract)
 
 (export

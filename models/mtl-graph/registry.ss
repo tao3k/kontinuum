@@ -8,7 +8,7 @@
 ;;; `register-model-json-file!` and `json-proto`.
 
 (import :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/models/qwen/module

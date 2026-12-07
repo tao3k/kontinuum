@@ -17,7 +17,9 @@
 ;;; launch completely isolated Node-A & Node-B live loopback TCP servers with
 ;;; zero shared global mutable state.
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix?)
+        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
@@ -330,8 +332,8 @@
           (hash-put! d "hardware_dhm_caps" (distributed-handoff-mesh-caps))
           (%dhm-json #t 200 d)))
        ((and (string=? method "GET")
-             (> (string-length path) 14)
-             (string=? (substring path 0 14) "/v1/protocols/"))
+             (fx> (string-length path) 14)
+             (%has-prefix? "/v1/protocols/" path))
         (let* ((pid (substring path 14 (string-length path)))
                (item (protocol-registry-item-json reg pid)))
           (if item

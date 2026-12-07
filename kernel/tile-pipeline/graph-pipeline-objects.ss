@@ -23,7 +23,7 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/csrc/ffi-mtl-graph
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
         :tao3k/kontinuum/kernel/tile-pipeline/graph-base-ops

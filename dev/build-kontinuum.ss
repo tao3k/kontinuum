@@ -31,7 +31,6 @@
     "runtime/residency/serving-manifest-index"
     "runtime/residency/serving-manifest-proto"
     "models/mtl-graph/dsl"
-    "models/mtl-graph/json-proto"
     "models/mtl-graph/contract"
     "models/mtl-graph/compiler"
     "models/qwen/module"

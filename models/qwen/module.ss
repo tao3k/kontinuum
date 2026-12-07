@@ -9,7 +9,7 @@
 ;;;   `QwenBase.` via standard POO prototype inheritance.
 
 (import (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/models/mtl-graph/compiler)
 

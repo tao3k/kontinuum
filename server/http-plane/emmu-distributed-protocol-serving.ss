@@ -17,7 +17,9 @@
 ;;;   - `POST /v1/protocols/negotiate`    (Plane-1 fail-closed cap negotiation & dispatch)
 ;;;   - `POST /v1/routing/cache-affinity` (K8s GIE EPP / SGLang drain-aware affinity probe)
 
-(import :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix?)
+        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -176,11 +178,6 @@
             ("cluster_fingerprint" fp))))
    (else (hash ("error" "unsupported_operation")))))
 
-(def (%path-prefix? (pfx : :string) (path : :string))
-  (let ((n (string-length pfx)))
-    (and (>= (string-length path) n)
-         (string=? (substring path 0 n) pfx))))
-
 (def (dispatch-emmu-distributed-protocol-route
        (method : :string)
        (path : :string)
@@ -207,7 +204,7 @@
         (%dpb-json #t 200 tel)))
 
      ;; 3. Single composed json-proto protocol item
-     ((and (string=? method "GET") (%path-prefix? "/v1/protocols/" path))
+     ((and (string=? method "GET") (%has-prefix? "/v1/protocols/" path))
       (let* ((pid  (substring path 14 (string-length path)))
              (item (protocol-registry-item-json reg pid)))
         (if item

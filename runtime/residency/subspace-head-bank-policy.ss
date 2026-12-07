@@ -10,6 +10,8 @@
 ;;; zero C/Metal/CUDA changes, zero sibling directory edits.
 
 (import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +head-bank-max-slots-limit+
@@ -271,14 +273,19 @@
         (values (substring raw-target 0 i) (substring raw-target (fx+ i 1) n)))
        (else (lp (fx+ i 1)))))))
 
+(def (%seg-is-dotdot? (path : :string) (lo : :fixnum) (hi : :fixnum))
+  (and (fx= (fx- hi lo) 2)
+       (char=? (string-ref path lo) #\.)
+       (char=? (string-ref path (fx+ lo 1)) #\.)))
+
 (def (%has-dotdot-segment? (path : :string))
   (let ((n (string-length path)))
     (let lp ((i 0) (seg-start 0))
       (cond
        ((fx>= i n)
-        (string=? (substring path seg-start n) ".."))
+        (%seg-is-dotdot? path seg-start n))
        ((char=? (string-ref path i) #\/)
-        (if (string=? (substring path seg-start i) "..")
+        (if (%seg-is-dotdot? path seg-start i)
           #t
           (lp (fx+ i 1) (fx+ i 1))))
        (else (lp (fx+ i 1) seg-start))))))
@@ -327,14 +334,9 @@
 (def (strict-idwr-emmu-exact-routes)
   +idwr-emmu-exact-routes+)
 
-(def (%path-has-pfx? (pfx : :string) (path : :string))
-  (let ((n (string-length pfx)))
-    (and (fx>= (string-length path) n)
-         (string=? (substring path 0 n) pfx))))
-
 (def (strict-idwr-emmu-route-allowed? (path : :string))
-  (if (or (%path-has-pfx? "/v1/8d/emmu/" path)
-          (%path-has-pfx? "/v1/mesh/emmu/" path))
+  (if (or (%has-prefix? "/v1/8d/emmu/" path)
+          (%has-prefix? "/v1/mesh/emmu/" path))
     (and (or (string=? path "/v1/mesh/emmu/paged-bank")
              (member path +idwr-emmu-exact-routes+))
          #t)

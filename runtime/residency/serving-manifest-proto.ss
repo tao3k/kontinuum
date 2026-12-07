@@ -44,6 +44,7 @@
   DistributedProtocolBridgeBaseProfile.
   DistributedProtocolBridgeQuorumProfile.
   DistributedProtocolBridgeReconcileProfile.
+  DistributedProtocolBridgeTopologyProfile.
   DistributedProtocolBridgeProfile.
   ClusterStateHandoffSurfaceProfile.
   GovernanceDefaultsProfile.
@@ -374,9 +375,9 @@
 
 ;; Distributed protocol bridge: generic `bridge-role-buckets` POO slot (`ADR-0149`);
 ;; `ADR-0139 + ADR-0141` 10-entry base kept immutable; `ADR-0143` quorum failover
-;; (`ADR-0146`), `ADR-0145` federated reconciler (`ADR-0147`), and `ADR-0148`
-;; topology governor (`ADR-0152`, via `extra-bridge-role-buckets`) layered as
-;; lossless 4-hop child POO delta overlays.
+;; (`ADR-0146`), `ADR-0145` federated reconciler (`ADR-0147`), `ADR-0148` topology
+;; governor (`ADR-0152`), and `ADR-0150` Bloom inventory gossip (`ADR-0155`, via
+;; `extra-bridge-role-buckets`) layered as lossless 5-hop child POO delta overlays.
 (def DistributedProtocolBridgeJson
   (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
 (def ProtocolBridgeQuorumOverlayJson
@@ -385,6 +386,8 @@
   (json-proto ServingIslandContract "./manifests/protocol-bridge-reconcile-overlay.json"))
 (def ProtocolBridgeTopologyOverlayJson
   (json-proto ServingIslandContract "./manifests/protocol-bridge-topology-overlay.json"))
+(def ProtocolBridgeInventoryOverlayJson
+  (json-proto ServingIslandContract "./manifests/protocol-bridge-inventory-overlay.json"))
 (.def (DistributedProtocolBridgeBaseProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
   bridge-role-buckets: +default-bridge-role-buckets+
   compiled-bridge:     (%compile-bridge-index self)
@@ -404,11 +407,16 @@
   (compose-island-overlay ProtocolBridgeQuorumOverlayJson DistributedProtocolBridgeBaseProfile.))
 (def DistributedProtocolBridgeReconcileProfile.
   (compose-island-overlay ProtocolBridgeReconcileOverlayJson DistributedProtocolBridgeQuorumProfile.))
-(def DistributedProtocolBridgeProfile.
+(def DistributedProtocolBridgeTopologyProfile.
   (compose-island-overlay
     (proto-compose (.o extra-bridge-role-buckets: '((topology . "bridge-primary-topology-")))
                    ProtocolBridgeTopologyOverlayJson)
     DistributedProtocolBridgeReconcileProfile.))
+(def DistributedProtocolBridgeProfile.
+  (compose-island-overlay
+    (proto-compose (.o extra-bridge-role-buckets: '((inventory . "bridge-primary-inventory-")))
+                   ProtocolBridgeInventoryOverlayJson)
+    DistributedProtocolBridgeTopologyProfile.))
 
 ;; REQ-IDWR-96..98 stateful handoff surface inherits all behavior from `ServingIslandBase.`.
 (def ClusterStateHandoffSurfaceJson

@@ -15,7 +15,7 @@
 (import (only-in :clan/poo/object .def .@ .call .+)
         (only-in :clan/poo/type define-type Record String List validate)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/models/mtl-graph/json-proto)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
   HardwareActuatorBoundaryContract
@@ -59,18 +59,32 @@
 
 (def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
   (let ((pl (string-length pfx)))
-    (and (>= (string-length s) pl)
-         (string=? (substring s 0 pl) pfx))))
+    (and (fx>= (string-length s) pl)
+         (let lp ((i 0))
+           (cond
+            ((fx>= i pl) #t)
+            ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
+            (else #f))))))
 
 (def (%str-find (hay : :string) (needle : :string) (start : :fixnum := 0))
   (let ((hlen (string-length hay))
         (nlen (string-length needle)))
-    (if (or (= nlen 0) (> (+ start nlen) hlen))
+    (if (or (fx= nlen 0) (fx< start 0) (fx> (fx+ start nlen) hlen))
       #f
-      (let lp ((i start))
-        (cond ((> (+ i nlen) hlen) #f)
-              ((string=? (substring hay i (+ i nlen)) needle) i)
-              (else (lp (+ i 1))))))))
+      (let ((lim (fx- hlen nlen))
+            (c0  (string-ref needle 0)))
+        (let lp ((i start))
+          (cond
+           ((fx> i lim) #f)
+           ((and (char=? (string-ref hay i) c0)
+                 (let chk ((j 1))
+                   (cond
+                    ((fx>= j nlen) #t)
+                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
+                     (chk (fx+ j 1)))
+                    (else #f))))
+            i)
+           (else (lp (fx+ i 1)))))))))
 
 (def (%count-occurrences (hay : :string) (needle : :string))
   (let ((nlen (string-length needle)))

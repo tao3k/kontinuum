@@ -12,7 +12,9 @@
 ;;;   - `POST /v1/protocols/inventory/discover-peers`
 ;;;   - `POST /v1/protocols/inventory/prewarm`
 
-(import :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+                 proto-protocol-bridge-role-path?)
+        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
         :tao3k/kontinuum/runtime/emmu/topology-governor
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
@@ -393,7 +395,7 @@
                      firewall-quarantined?-fn: fw-fn))
         (mesh (EmmuFederatedBloomNodeBundle-mesh bundle)))
     (lambda (method path body)
-      (if (eq? (emmu-distributed-control-path-group path) 'inventory)
+      (if (proto-protocol-bridge-role-path? 'inventory path)
         (dispatch-emmu-federated-bloom-route
           method path body mesh: mesh firewall-quarantined?-fn: fw-fn)
         (topo-disp method path body)))))

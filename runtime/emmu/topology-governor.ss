@@ -17,14 +17,13 @@
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-routes-for-buckets
                  proto-protocol-bridge-classify-path
-                 proto-protocol-bridge-route-lookup))
+                 proto-protocol-bridge-primary-route?))
 
 (export
   ;; Capabilities & declarative converged control-plane route manifest
   topology-governor-caps
   emmu-has-topology-governor?
   emmu-distributed-control-routes-manifest
-  emmu-distributed-control-route-lookup
   emmu-distributed-control-primary-route?
   emmu-distributed-control-path-group
   ;; Pure domain structs
@@ -83,59 +82,29 @@
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Single-Source L1 `json-proto` EMMU Distributed Control-Plane Routes
-;;;    Projects ADR-0143 (5 quorum), ADR-0145 (4 reconcile), and ADR-0148
-;;;    (4 topology governor) directly from `DistributedProtocolBridgeProfile.`
-;;;    (13 primary routes, zero duplicated Scheme route literals), plus the
-;;;    4 upstream ADR-0150 Bloom `inventory` routes (17 primary routes total),
-;;;    with zero-allocation O(1) hash-table lookups (`ADR-0152`, `REQ-JPROTO-44`).
+;;;    Projects ADR-0143 (5 quorum), ADR-0145 (4 reconcile), ADR-0148
+;;;    (4 topology governor), and ADR-0150 (4 Bloom inventory gossip) directly
+;;;    from `DistributedProtocolBridgeProfile.` (17 primary routes total, zero
+;;;    duplicated Scheme route literals) with zero-allocation O(1) hash-table
+;;;    lookups (`ADR-0152`, `ADR-0155`, `REQ-JPROTO-44`, `REQ-JPROTO-47`).
 ;;;    Each entry: (method path seal-mode group adr-tag)
 ;;; -------------------------------------------------------------------------
 (def +emmu-distributed-control-buckets+
-  '(quorum reconcile topology))
-
-(def +emmu-inventory-control-routes+
-  '(("GET"  "/v1/protocols/inventory/telemetry"         none         inventory "ADR-0150")
-    ("POST" "/v1/protocols/inventory/gossip"            required-u32 inventory "ADR-0150")
-    ("POST" "/v1/protocols/inventory/discover-peers"    required-u32 inventory "ADR-0150")
-    ("POST" "/v1/protocols/inventory/prewarm"           required-u32 inventory "ADR-0150")))
-
-(def +emmu-inventory-route-tbl+
-  (let ((ht (make-hash-table)))
-    (for-each
-      (lambda (r)
-        (let ((meth (car r)) (path (cadr r)) (seal (caddr r)))
-          (hash-put! ht path (cons (cons meth seal) (or (hash-get ht path) '())))))
-      +emmu-inventory-control-routes+)
-    ht))
-
-(def (%inventory-route-seal method path)
-  (let ((entries (hash-get +emmu-inventory-route-tbl+ path)))
-    (and entries
-         (let ((hit (assoc method entries)))
-           (and hit (cdr hit))))))
+  '(quorum reconcile topology inventory))
 
 (def +emmu-distributed-control-routes+
-  (append (proto-protocol-bridge-routes-for-buckets +emmu-distributed-control-buckets+)
-          +emmu-inventory-control-routes+))
+  (proto-protocol-bridge-routes-for-buckets +emmu-distributed-control-buckets+))
 
 (def (emmu-distributed-control-routes-manifest)
   +emmu-distributed-control-routes+)
 
 (def (emmu-distributed-control-path-group path)
   (let ((b (proto-protocol-bridge-classify-path path)))
-    (cond
-     ((and b (memq b +emmu-distributed-control-buckets+)) b)
-     ((hash-get +emmu-inventory-route-tbl+ path) 'inventory)
-     (else #f))))
-
-(def (emmu-distributed-control-route-lookup method path)
-  (or (%inventory-route-seal method path)
-      (let ((b (proto-protocol-bridge-classify-path path)))
-        (and b (memq b +emmu-distributed-control-buckets+)
-             (proto-protocol-bridge-route-lookup method path #t)))))
+    (and b (memq b +emmu-distributed-control-buckets+) b)))
 
 (def (emmu-distributed-control-primary-route? method path)
-  (and (emmu-distributed-control-route-lookup method path) #t))
+  (and (emmu-distributed-control-path-group path)
+       (proto-protocol-bridge-primary-route? method path)))
 
 ;;; -------------------------------------------------------------------------
 ;;; 2. Capabilities & Pure Gerbil-Scheme Deterministic Contracts (ADR-0153)

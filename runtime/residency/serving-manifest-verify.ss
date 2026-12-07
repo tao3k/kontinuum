@@ -16,9 +16,11 @@
 (import (only-in :clan/poo/object .ref))
 
 (export
-  ;; Zero-Allocation Prefix Helpers
+  ;; Zero-Allocation Prefix & Substring Helpers (`ADR-0152`, `ADR-0155`)
   %has-prefix?
   %prefixes-overlap?
+  %str-find-substr
+  %str-contains?
   ;; Fail-Closed Protocol-Bridge Role-Bucket Validator
   validate-bridge-role-buckets!
   ;; CLI Usage Formatting
@@ -49,6 +51,32 @@
 (def (%prefixes-overlap? (a : :string) (b : :string))
   (or (%has-prefix? a b)
       (%has-prefix? b a)))
+
+(def (%str-find-substr (hay : :string) (needle : :string) (from : :fixnum := 0))
+  (let ((hn (string-length hay))
+        (nn (string-length needle)))
+    (cond
+     ((fx< from 0) #f)
+     ((fx= nn 0) (and (fx<= from hn) from))
+     ((fx> (fx+ from nn) hn) #f)
+     (else
+      (let ((lim (fx- hn nn))
+            (c0  (string-ref needle 0)))
+        (let outer ((i from))
+          (cond
+           ((fx> i lim) #f)
+           ((and (char=? (string-ref hay i) c0)
+                 (let inner ((j 1))
+                   (cond
+                    ((fx>= j nn) #t)
+                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
+                     (inner (fx+ j 1)))
+                    (else #f))))
+            i)
+           (else (outer (fx+ i 1))))))))))
+
+(def (%str-contains? (hay : :string) (needle : :string))
+  (and (%str-find-substr hay needle 0) #t))
 
 ;;; =========================================================================
 ;;; 2. Fail-Closed Protocol-Bridge Role-Bucket Validator

@@ -28,9 +28,9 @@
 
 (import :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
-                 emmu-distributed-control-route-lookup)
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -42,12 +42,6 @@
         new-unified-serving-gateway
         unified-serving-gateway-telemetry
         dispatch-unified-microkernel-serving-route)
-
-(def (%srv-prefix? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx))
-        (sn (string-length s)))
-    (and (fx>= sn pn)
-         (string=? (substring s 0 pn) pfx))))
 
 (def (%srv-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
@@ -365,7 +359,7 @@
           (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))
 
    ;; --- Island 1a: `/v1/microkernel/async/*` STRICTLY BEFORE `/v1/microkernel/*` ---
-   ((%srv-prefix? "/v1/microkernel/async/" path)
+   ((%has-prefix? "/v1/microkernel/async/" path)
     (let ((vals (call-with-values
                   (lambda () (dispatch-async-microkernel-route gw.wave-table method path body))
                   list)))
@@ -374,11 +368,11 @@
         (begin (%bump! gw 'micro-async) (apply values vals)))))
 
    ;; --- Island 1b: `/v1/microkernel/*` & `/v1/{cartridges,wavefront,traps,lookahead}/*` ---
-   ((or (%srv-prefix? "/v1/microkernel/" path)
-        (%srv-prefix? "/v1/cartridges/" path)
-        (%srv-prefix? "/v1/wavefront/" path)
-        (%srv-prefix? "/v1/traps/" path)
-        (%srv-prefix? "/v1/lookahead/" path))
+   ((or (%has-prefix? "/v1/microkernel/" path)
+        (%has-prefix? "/v1/cartridges/" path)
+        (%has-prefix? "/v1/wavefront/" path)
+        (%has-prefix? "/v1/traps/" path)
+        (%has-prefix? "/v1/lookahead/" path))
     (let* ((env  (async-microkernel-wave-table-env gw.wave-table))
            (vals (call-with-values
                    (lambda () (dispatch-epistemic-microkernel-route env method path body slab-pool: slab-pool))
@@ -424,13 +418,11 @@
 
    ;; --- Island 2 Table-Driven L1 `json-proto` Distributed Protocol Bridge,
    ;; Multi-Node Handoff Mesh, Quorum Failover, Federated Reconciler &
-   ;; Topology Governor (`ADR-0139`, `ADR-0141..0152`): all 20 primary routes
-   ;; (base + quorum + reconcile + topology 4-hop child overlays) execute
-   ;; unconditionally on Island 2 (`required-u32` on POST); 3 fallback routes
-   ;; execute when `gw.idwr-dispatcher` is absent (single zero-alloc O(1) probe) ---
-   ((or (proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
-        ;; Upstream ADR-0150 Bloom inventory gossip routes (zero-alloc O(1) lookup)
-        (emmu-distributed-control-route-lookup method path))
+   ;; Topology Governor & Bloom Inventory (`ADR-0139`, `ADR-0141..0155`): all 24
+   ;; primary routes (base + quorum + reconcile + topology + inventory 5-hop child
+   ;; overlays) execute unconditionally on Island 2 (`required-u32` on POST);
+   ;; 3 fallback routes execute when `gw.idwr-dispatcher` is absent (single zero-alloc O(1) probe) ---
+   ((proto-protocol-bridge-route-lookup method path (procedure? gw.idwr-dispatcher))
     => (lambda (bridge-seal)
          (let ((disp (or gw.emmu-dispatcher
                          (lambda (m p b)

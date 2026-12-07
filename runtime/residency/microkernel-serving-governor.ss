@@ -63,12 +63,6 @@
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
 
-(def (%str-has-prefix? pfx s)
-  (let ((pn (string-length pfx))
-        (sn (string-length s)))
-    (and (>= sn pn)
-         (string=? (substring s 0 pn) pfx))))
-
 ;;; =========================================================================
 ;;; 1. Fail-Closed 64-Bit-Safe `u32` Tenant Seal (`REQ-SERV-1`, Audit `F12`)
 ;;; =========================================================================

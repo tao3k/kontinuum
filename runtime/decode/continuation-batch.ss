@@ -24,7 +24,7 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call .cc)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/concurrency/control
         "platform-profile.ss")
 

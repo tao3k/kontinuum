@@ -30,7 +30,6 @@
         :std/encoding/json
         (only-in :clan/poo/object .@ .call .def .o .ref .slot?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (prefix-in :tao3k/kontinuum/models/mtl-graph/json-proto mtljp.)
         (prefix-in :tao3k/kontinuum/server/idwr-mesh/protocol-json-proto srvjp.)
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -365,18 +364,16 @@
              => #t))
 
     (test-case "REQ-JPROTO-25: 50 canonical zero-digit JSON prototypes, zero mop & modularity gates"
-      ;; Three-in-one codec unification across all 4 mounts (`eq?` procedure identity!)
+      ;; Deleted legacy forwarding shims (`ADR-0152`, `ADR-0155`); single canonical Plane-1 codec
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
-      (check (eq? json-proto-datum mtljp.json-proto-datum) => #t)
+      (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
       (check (eq? json-proto-datum srvjp.json-proto-datum) => #t)
-      (check (eq? json-proto-text  mtljp.json-proto-text) => #t)
       (check (eq? proto-compose    srvjp.proto-compose) => #t)
       (check (eq? proto->json-hash srvjp.proto->json-hash) => #t)
-      ;; Zero `:clan/poo/mop` imports across all 4 codec surfaces & lean core modules
+      ;; Zero `:clan/poo/mop` imports across active codec surfaces & lean core modules
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
-          "models/mtl-graph/json-proto.ss"
           "server/idwr-mesh/protocol-json-proto.ss"
           "profiles/inference/headroom-overclock.ss"
           "profiles/inference/concurrency-core.ss"

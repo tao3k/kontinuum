@@ -63,12 +63,6 @@
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
 
-(def (%str-has-prefix? pfx s)
-  (let ((pn (string-length pfx))
-        (sn (string-length s)))
-    (and (>= sn pn)
-         (string=? (substring s 0 pn) pfx))))
-
 (def (valid-async-suspend-mode? mode)
   (and (symbol? mode)
        (and (memq mode +valid-async-suspend-modes+) #t)))

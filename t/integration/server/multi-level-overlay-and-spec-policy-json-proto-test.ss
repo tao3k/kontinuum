@@ -374,6 +374,7 @@
              => 'invalid-rolling-cold-layers))
 
     (test-case "REQ-JPROTO-30: Zero :clan/poo/mop, 56 canonical zero-digit JSON protos & modularity gates"
+      (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
@@ -381,7 +382,6 @@
           "profiles/inference/headroom-overclock.ss"
           "profiles/inference/concurrency-core.ss"
           "runtime/residency/serving-manifest-proto.ss"
-          "models/mtl-graph/json-proto.ss"
           "server/idwr-mesh/protocol-json-proto.ss"))
       (let-values (((m-js p-js _i-js all) (sexp-scan-canonical-json-protos)))
         (let* ((hyg         (audit-repo-modularity-hygiene))

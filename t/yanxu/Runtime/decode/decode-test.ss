@@ -17,7 +17,7 @@
         (only-in :clan/poo/object .get .@ .+ .call)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/models/mtl-graph/json-proto
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/roofline
         :tao3k/kontinuum/runtime/decode/suffix

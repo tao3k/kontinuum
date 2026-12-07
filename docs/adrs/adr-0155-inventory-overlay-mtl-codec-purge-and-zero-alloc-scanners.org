@@ -1,0 +1,55 @@
+#+TITLE: ADR-0155: 5-Hop Bloom Inventory Overlay, MTL Codec Shim Purge & Zero-Allocation Hot-Path String Scanners
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+REQUIREMENTS: REQ-JPROTO-46, REQ-JPROTO-47, REQ-JPROTO-48, REQ-JPROTO-49, REQ-JPROTO-50
+
+* Context
+Following ~ADR-0152~ (4-hop ~topology~ overlay, zero-allocation two-level route indexes, and
+~runtime/residency/json-proto-codec.ss~ removal), upstream ~ADR-0150~ (~b8f5dad0~) introduced 4
+federated Merkle prefix Bloom ~inventory~ gossip routes inside ~runtime/emmu/topology-governor.ss~
+and fallback probes across ~microkernel-serving.ss~, ~unified-http-listener.ss~, and
+~emmu-unified-serving-plane.ss~. Simultaneously, the thin forwarding shim
+~models/mtl-graph/json-proto.ss~ remained across 10 production callers (including
+~runtime/decode/continuation-batch.ss~ from ~ADR-0151~), and 15 hot-path sites across
+~runtime/residency/~, ~server/http-plane/~, ~server/delta-strata/~, and ~runtime/emmu-kv/~ still
+allocated transient heap strings via ~(string=? (substring ...) ...)~ per request/segment.
+
+* Decision
+1. *REQ-JPROTO-46 (5-Hop Lossless Bloom Inventory Child Overlay)*: Add zero-digit
+   ~runtime/residency/manifests/protocol-bridge-inventory-overlay.json~ stacking the 4 ~ADR-0150~
+   ~inventory~ routes onto immutable ~DistributedProtocolBridgeTopologyProfile.~ (~20p + 3f = 23~)
+   via generic ~extra-bridge-role-buckets: '((inventory . "bridge-primary-inventory-"))~, yielding
+   ~24 primary + 3 fallback = 27~ live routes, ~23~ order constraints, and ~6~ pairwise-disjoint
+   role buckets (~handoff~, ~quorum~, ~reconcile~, ~topology~, ~inventory~, default ~protocol~).
+2. *REQ-JPROTO-47 (Zero-Legacy Control-Plane Fallback Purge)*: Remove temporary
+   ~+emmu-inventory-control-routes+~, ~+emmu-inventory-route-tbl+~, ~%inventory-route-seal~, and
+   ~emmu-distributed-control-route-lookup~ from ~runtime/emmu/topology-governor.ss~; derive all 17
+   distributed control routes (~quorum 5 + reconcile 4 + topology 4 + inventory 4~) purely from
+   ~proto-protocol-bridge-routes-for-buckets~; remove all ~emmu-distributed-control-*~ fallback
+   imports/branches from ~microkernel-serving.ss~, ~unified-http-listener.ss~, and
+   ~emmu-unified-serving-plane.ss~ (emitting 6 distinct direct static ~...__%~ calls inside one
+   ~case bucket~ probe); migrate ~emmu-federated-bloom-serving.ss~ to
+   ~(proto-protocol-bridge-role-path? 'inventory path)~.
+3. *REQ-JPROTO-48 (MTL Forwarding Shim Purge)*: Delete ~models/mtl-graph/json-proto.ss~, drop it
+   from ~dev/build-kontinuum.ss~ (~+idwr-base-libs+~: 16 -> 15 modules), and migrate every caller
+   directly onto the canonical Plane-1 codec ~:tao3k/kontinuum/profiles/inference/json-proto-codec~.
+   Unauthorized ~server/idwr-mesh/protocol-json-proto.ss~ stays untouched (~IDWR_MESH=0~).
+4. *REQ-JPROTO-49 (Zero-Allocation Hot-Path String Scanners)*: Export pure ~fx~ char-loop
+   ~%str-find-substr~ and ~%str-contains?~ beside ~%has-prefix?~ in
+   ~runtime/residency/serving-manifest-verify.ss~ (~<300L~) and eliminate all 15
+   ~(string=? (substring ...) ...)~ allocations across ~runtime/residency/~, ~server/http-plane/~,
+   ~server/delta-strata/~, and ~runtime/emmu-kv/~ (including per-segment ~%has-dotdot-segment?~ and
+   ~%extract-query-tenant-domain~).
+5. *REQ-JPROTO-50 (60 Canonical Zero-Digit JSONs & Formal Trinity)*: Enforce ~60~ canonical
+   zero-digit JSON prototypes (~18 manifests + 6 platforms + 36 inference~, ~0~ orphans), dual
+   ~<800L~ residency/server gates, ~EXE_SLOTS=1~, zero C/FFI edits, SysML v2 ~Audit() = true~,
+   pure-integer Quint (~50,000 x 60 --backend=rust~), and 30 pure-core public Lean 4 theorems.
+
+* Consequences
+- Zero hardcoded ~/v1/protocols/~ route literals in ~runtime/emmu/topology-governor.ss~ and zero
+  duplicate control-plane probes across the 3 server hot-path entry modules.
+- Single Plane-1 codec import path across ~Profiles~, ~Kernel~, ~Runtime~, ~Models~,
+  ~Server/delta-strata~, and ~Server/http-plane~; only unauthorized
+  ~server/idwr-mesh/protocol-json-proto.ss~ remains as a follow-up cleanup target.
+- Zero transient substring allocations during HTTP target dotdot checks, route prefix guards, and
+  query ~tenant_domain~ extraction in the 4 audited hot directories.

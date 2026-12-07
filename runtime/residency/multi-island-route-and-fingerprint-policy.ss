@@ -12,7 +12,9 @@
 ;;;   - `dev/proofs/quint/multi-island-route-and-fingerprint-convergence/multi_island_route_and_fingerprint_convergence.qnt`
 ;;;   - `dev/sysml/compiler/structural-context/multi-island-route-and-fingerprint-convergence.sysml`
 
-(import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+                 %has-prefix? %str-contains?)
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
@@ -107,24 +109,6 @@
 (def (%exact-int? v)
   (and (integer? v) (exact? v)))
 
-(def (%str-prefix? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx)))
-    (and (fx>= (string-length s) pn)
-         (string=? (substring s 0 pn) pfx))))
-
-(def (%str-contains? (hay : :string) (needle : :string))
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (cond
-     ((fx= nn 0) #t)
-     ((fx> nn hn) #f)
-     (else
-      (let lp ((i 0))
-        (cond
-         ((fx> (fx+ i nn) hn) #f)
-         ((string=? (substring hay i (fx+ i nn)) needle) #t)
-         (else (lp (fx+ i 1)))))))))
-
 (def (island-three-probe-get-routes)
   (proto-island-three-probe-get-routes))
 
@@ -158,8 +142,8 @@
        (string? path)
        (string=? method "POST")
        (or (eq? (proto-island-three-route-lookup method path) 'required-u32)
-           (%str-prefix? "/v1/8d/emmu/" path)
-           (%str-prefix? "/v1/mesh/emmu/" path))))
+           (%has-prefix? "/v1/8d/emmu/" path)
+           (%has-prefix? "/v1/mesh/emmu/" path))))
 
 ;; Query-aware `optional-u32` tenant seal selector (`Audit F22`, `ADR-0137`):
 ;; `POST /v1/responses` and `POST /v1/routing/cache-affinity`.
