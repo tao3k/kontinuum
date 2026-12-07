@@ -266,11 +266,11 @@
 
     (test-case "REQ-JPROTO-14: REQ-IDWR-96 cluster-router surface sync & mooncake state-handoff parity"
       (let ((sum (proto-cluster-router-surface-summary)))
-        (check (hash-get sum "manifest_entries") => 12)
-        (check (hash-get sum "post_count") => 2)
+        (check (hash-get sum "manifest_entries") => 16)
+        (check (hash-get sum "post_count") => 6)
         (check (hash-get sum "get_count") => 10)
         (check (hash-get sum "delete_count") => 1)
-        (check (hash-get sum "total_live_routes") => 13)
+        (check (hash-get sum "total_live_routes") => 17)
         (check (hash-get sum "order_constraint_count") => 2)
         (check (hash-get sum "order_constraints_ok") => #t))
       (check (proto-cluster-router-route-lookup "GET" "/v1/cluster/interface") => 'none)
@@ -312,7 +312,7 @@
              (on-disk (string->number
                         (%run-shell-trimmed
                           "fd -e json . runtime/residency/manifests profiles | wc -l"))))
-        (check (length m-js) => 10)
+        (check (length m-js) => 12)
         (check (length c-js) => 2)
         (check (length a-js) => 4)
         (check (length o-js) => 5)
@@ -320,8 +320,8 @@
         (check (length l-js) => 4)
         (check (length q-js) => 4)
         (check (length g-js) => 7)
-        (check (length all) => 40)
-        (check on-disk => 40)
+        (check (length all) => 42)
+        (check on-disk => 42)
         (for-each (lambda (f) (check (file-exists? f) => #t)) all))
       ;; Mount layering, zero-digit & single-binary invariants
       (let* ((prof-rt     (string->number
@@ -342,7 +342,7 @@
              (max-loc     (string->number
                             (%run-shell-trimmed
                               "fd -e ss . server -X wc -l | awk '$2 != \"total\" {print $1}' | sort -rn | head -n 1"))))
-        (displayln "ADR-0140-MODULARITY-GATE | canonical_jsons=40 | prof_imp_rt=" prof-rt
+        (displayln "ADR-0140-MODULARITY-GATE | canonical_jsons=42 | prof_imp_rt=" prof-rt
                    " | rt_srv=" rt-srv
                    " | exec_digits=" exec-digits
                    " | json_digits=" json-digits

@@ -4,23 +4,26 @@
 ;;;
 ;;; Plane-1 Canonical Yuanxu `json-proto` L1 JSON -> Partial POO Prototype
 ;;; Decoder & Typed Recursive Serializer
-;;; (`profiles/inference/json-proto-codec.ss`, `ADR-0137..0138`, `REQ-JPROTO-1`,
-;;; `REQ-JPROTO-6`).
+;;; (`profiles/inference/json-proto-codec.ss`, `ADR-0137..0138`, `ADR-0142`,
+;;; `REQ-JPROTO-1`, `REQ-JPROTO-6`, `REQ-JPROTO-17`).
 ;;;
 ;;; Lives in Plane 1 (`mount: Profiles`, lowest mount in `init.ss`) with ZERO
-;;; repo imports — imports ONLY `:std/encoding/json` and `:clan/poo/object` —
-;;; so `profiles/` (Plane 1), `runtime/` (Plane 2, via transparent re-export in
-;;; `runtime/residency/json-proto-codec.ss`), and `server/` (Plane 3) share one
-;;; lightweight codec with zero upward mount dependencies:
-;;;   - `ProtoString`, `ProtoNonEmptyString`, `ProtoSymbol`, `ProtoBool`,
-;;;     `ProtoInteger`, `ProtoReal`, `ProtoEnum`, `ProtoSymbolEnum`;
-;;;   - First-class `(ProtoList (ProtoRecord ...))` nested prototype arrays
-;;;     with default hydration and recursive `proto->json-hash` projection;
-;;;   - Compile-time L1 JSON embedding via `(json-proto Contract "./file.json")`
-;;;     so `gxi` and AOT True-SMP binaries behave identically;
-;;;   - Fail-closed rejection of invalid JSON, non-object roots, unknown slot
-;;;     keys, empty non-empty strings/symbols, out-of-enum values, and type
-;;;     mismatches;
+;;; repo imports and ZERO `:clan/poo/mop` CLOS overhead — backed directly by
+;;; `tao3k/gerbil-poo#24` (`bec01433`, via `agentic-ai-lab@0ce15a63`):
+;;;   - Re-exports real `:clan/poo/type` algebraic contracts (`Record`,
+;;;     `String`, `Bool`, `List`, `Union`, `Exactly`, `OrFalse`, `Enum`,
+;;;     `validate`, `element?`, `TypeError?`, `<-json`, `json<-`, `sexp<-`,
+;;;     `:sexp`) and `:clan/poo/number` (`Integer`, `Real`);
+;;;   - Backs Plane-1 helpers (`ProtoString`, `ProtoNonEmptyString`,
+;;;     `ProtoSymbol`, `ProtoBool`, `ProtoInteger`, `ProtoReal`, `ProtoEnum`,
+;;;     `ProtoSymbolEnum`, `ProtoList`, `ProtoRecord`) directly on `:clan/poo/type`
+;;;     with uniform `.element?` / `.validate` / `.<-json` / `.json<-` / `validate:`
+;;;     protocol slots, keeping strict `finite?` guards on `ProtoReal` (since
+;;;     `:clan/poo/number` `Real` permits non-finite floats) and exact
+;;;     string/symbol preservation on `ProtoEnum`/`ProtoSymbolEnum`;
+;;;   - Accepts BOTH raw `:clan/poo/type` `Record` contracts AND `ProtoRecord`
+;;;     contracts seamlessly across `json-proto`, `json-proto-at`,
+;;;     `json-proto-datum`, `json-proto-text`, and recursive `proto->json-hash`;
 ;;;   - Absent keys define NO slot, enabling clean POO prototype composition
 ;;;     `(.def (Child. @ [JsonLayer Parent.]))` and `(proto-compose child base)`.
 
@@ -28,9 +31,31 @@
         (only-in :clan/poo/object
                  object? .+ .o .ref .slot? .all-slots make-object
                  $constant-slot-spec $computed-slot-spec
-                 NoApplicableMethod? NoApplicableMethod-slot))
+                 NoApplicableMethod? NoApplicableMethod-slot)
+        (only-in :clan/poo/type
+                 Record String Bool List Union Exactly OrFalse Enum
+                 validate element? TypeError?
+                 <-json json<- sexp<- :sexp)
+        (only-in :clan/poo/number Integer Real))
 
-(export ProtoString
+(export Record
+        String
+        Bool
+        Integer
+        Real
+        List
+        Union
+        Exactly
+        OrFalse
+        Enum
+        validate
+        element?
+        TypeError?
+        <-json
+        json<-
+        sexp<-
+        :sexp
+        ProtoString
         ProtoNonEmptyString
         ProtoSymbol
         ProtoBool
@@ -50,86 +75,148 @@
 (def %jp-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
+;; Wrap a `:clan/poo/type` algebraic base contract with uniform Plane-1
+;; `.element?` / `.validate` / `.<-json` / `.json<-` / `validate:` slots.
+;; Parameter names intentionally avoid `.o` slot names (`#<CyclicSlot>` guard).
+(def (%make-proto-scalar kind-sym base-type pred-fn decode-fn encode-fn err-msg)
+  (let ((vfn (lambda (raw)
+               (let ((decoded (decode-fn raw)))
+                 (if (pred-fn decoded)
+                   decoded
+                   (error err-msg raw))))))
+    (.o kind: kind-sym
+        base: base-type
+        .element?: pred-fn
+        .validate: (lambda (x (ctx '()))
+                     (if (pred-fn x) x (error err-msg x ctx)))
+        .<-json: vfn
+        .json<-: encode-fn
+        validate: vfn)))
+
 (def ProtoString
-  (.o kind: 'string
-      validate: (lambda (v)
-                  (if (string? v)
-                    v
-                    (error "json-proto: expected string" v)))))
+  (%make-proto-scalar
+    'string
+    String
+    (lambda (v) (element? String v))
+    (lambda (v) (validate String (<-json String v)))
+    (lambda (v) (json<- String v))
+    "json-proto: expected string"))
 
 (def ProtoNonEmptyString
-  (.o kind: 'non-empty-string
-      validate: (lambda (v)
-                  (if (and (string? v) (fx> (string-length v) 0))
-                    v
-                    (error "json-proto: expected non-empty string" v)))))
+  (%make-proto-scalar
+    'non-empty-string
+    String
+    (lambda (v) (and (element? String v) (fx> (string-length v) 0)))
+    (lambda (v) (validate String (<-json String v)))
+    (lambda (v) (json<- String v))
+    "json-proto: expected non-empty string"))
 
 (def ProtoSymbol
-  (.o kind: 'symbol
-      validate: (lambda (v)
-                  (cond
-                   ((and (string? v) (fx> (string-length v) 0))
-                    (string->symbol v))
-                   ((symbol? v) v)
-                   (else
-                    (error "json-proto: expected non-empty symbol string" v))))))
+  (%make-proto-scalar
+    'symbol
+    String
+    symbol?
+    (lambda (v)
+      (cond
+       ((and (element? String v) (fx> (string-length v) 0))
+        (string->symbol (validate String (<-json String v))))
+       ((symbol? v) v)
+       (else (error "json-proto: expected non-empty symbol string" v))))
+    (lambda (v) (if (symbol? v) (symbol->string v) (json<- String v)))
+    "json-proto: expected non-empty symbol string"))
 
 (def ProtoBool
-  (.o kind: 'bool
-      validate: (lambda (v)
-                  (if (boolean? v)
-                    v
-                    (error "json-proto: expected bool" v)))))
+  (%make-proto-scalar
+    'bool
+    Bool
+    (lambda (v) (element? Bool v))
+    (lambda (v) (validate Bool (<-json Bool v)))
+    (lambda (v) (json<- Bool v))
+    "json-proto: expected bool"))
 
 (def ProtoInteger
-  (.o kind: 'integer
-      validate: (lambda (v)
-                  (if (and (integer? v) (exact? v))
-                    v
-                    (error "json-proto: expected exact integer" v)))))
+  (%make-proto-scalar
+    'integer
+    Integer
+    (lambda (v) (and (element? Integer v) (exact? v)))
+    (lambda (v)
+      (unless (and (integer? v) (exact? v))
+        (error "json-proto: expected exact integer" v))
+      (validate Integer (<-json Integer v)))
+    (lambda (v) (json<- Integer v))
+    "json-proto: expected exact integer"))
 
+;; `:clan/poo/number` `Real` permits `+inf.0`/`-inf.0`/`+nan.0`, so enforce
+;; strict `finite?` fail-closed here while delegating base validation to `Real`.
 (def ProtoReal
-  (.o kind: 'real
-      validate: (lambda (v)
-                  (if (and (real? v) (finite? v))
-                    v
-                    (error "json-proto: expected finite real" v)))))
+  (%make-proto-scalar
+    'real
+    Real
+    (lambda (v) (and (element? Real v) (finite? v)))
+    (lambda (v)
+      (unless (and (real? v) (finite? v))
+        (error "json-proto: expected finite real" v))
+      (validate Real (<-json Real v)))
+    (lambda (v) (json<- Real v))
+    "json-proto: expected finite real"))
 
-;; Note: in `:clan/poo/object`, parameter names MUST NOT shadow `.o` slot names
-;; (self-referential `.o` bindings would raise `#<CyclicSlot>` at runtime).
 (def (ProtoEnum allowed-vals)
   (unless (and (list? allowed-vals) (pair? allowed-vals))
     (error "json-proto: ProtoEnum requires non-empty allowed list" allowed-vals))
-  (.o kind: 'enum
-      allowed: allowed-vals
-      validate: (lambda (v)
-                  (if (and (string? v) (member v allowed-vals))
-                    v
-                    (error "json-proto: value not in allowed enum"
-                           (list 'value v) (list 'allowed allowed-vals))))))
+  (let* ((union-type (apply Union (map Exactly allowed-vals)))
+         (pred (lambda (v) (and (string? v) (element? union-type v))))
+         (vfn  (lambda (v)
+                 (if (and (string? v) (element? union-type v))
+                   (validate union-type (<-json union-type v))
+                   (error "json-proto: value not in allowed enum"
+                          (list 'value v) (list 'allowed allowed-vals))))))
+    (.o kind: 'enum
+        base: union-type
+        allowed: allowed-vals
+        .element?: pred
+        .validate: (lambda (x (ctx '())) (if (pred x) x (vfn x)))
+        .<-json: vfn
+        .json<-: (lambda (v) (json<- union-type v))
+        validate: vfn)))
 
 (def (ProtoSymbolEnum allowed-entries)
   (unless (and (list? allowed-entries) (pair? allowed-entries))
     (error "json-proto: ProtoSymbolEnum requires non-empty allowed list" allowed-entries))
-  (let ((allowed-strs (map (lambda (x)
-                             (cond
-                              ((string? x) x)
-                              ((symbol? x) (symbol->string x))
-                              (else (error "json-proto: invalid enum member" x))))
-                           allowed-entries)))
+  (let* ((allowed-strs (map (lambda (x)
+                              (cond
+                               ((string? x) x)
+                               ((symbol? x) (symbol->string x))
+                               (else (error "json-proto: invalid enum member" x))))
+                            allowed-entries))
+         (union-type (apply Union (map Exactly allowed-strs)))
+         (pred (lambda (v) (and (symbol? v) (element? union-type (symbol->string v)))))
+         (vfn  (lambda (v)
+                 (let ((s (cond ((string? v) v)
+                                ((symbol? v) (symbol->string v))
+                                (else #f))))
+                   (if (and s (element? union-type s))
+                     (string->symbol (validate union-type (<-json union-type s)))
+                     (error "json-proto: symbol value not in allowed enum"
+                            (list 'value v) (list 'allowed allowed-strs)))))))
     (.o kind: 'symbol-enum
+        base: union-type
         allowed: allowed-strs
-        validate: (lambda (v)
-                    (let ((s (cond ((string? v) v)
-                                   ((symbol? v) (symbol->string v))
-                                   (else #f))))
-                      (if (and s (member s allowed-strs))
-                        (string->symbol s)
-                        (error "json-proto: symbol value not in allowed enum"
-                               (list 'value v) (list 'allowed allowed-strs))))))))
+        .element?: pred
+        .validate: (lambda (x (ctx '())) (if (pred x) x (vfn x)))
+        .<-json: vfn
+        .json<-: (lambda (v) (if (symbol? v) (symbol->string v) (json<- union-type v)))
+        validate: vfn)))
 
 (def (%record-type? type)
   (and (object? type) (.slot? type 'effective-slots) (.slot? type 'proto)))
+
+(def (%list-elem-type type)
+  (cond
+   ((and (object? type) (.slot? type 'kind) (eq? (.ref type 'kind) 'list) (.slot? type 'elem))
+    (.ref type 'elem))
+   ((and (object? type) (.slot? type 'type) (.slot? type '.Length))
+    (.ref type 'type))
+   (else #f)))
 
 (def (%inherited-or superfun slot fallback)
   (try (superfun)
@@ -153,10 +240,26 @@
                (else (lp (cdr names) rows))))
      supers: '() defaults: '())))
 
+(def (%decode-value type val source slot)
+  (cond
+   ((%record-type? type)
+    (.+ (%record-defaults type) (%record-proto type val source)))
+   ((and (object? type) (.slot? type 'validate))
+    ((.ref type 'validate) val))
+   (else
+    (let ((et (%list-elem-type type)))
+      (if (and et (%record-type? et))
+        (begin
+          (unless (list? val)
+            (error "json-proto: expected JSON array" val))
+          (let ((base (%record-defaults et)))
+            (map (lambda (item) (.+ base (%record-proto et item source))) val)))
+        (validate type (<-json type val)))))))
+
 (def (%decode-leaf type val source slot)
-  (try ((.ref type 'validate) val)
+  (try (%decode-value type val source slot)
        (catch (e)
-         (error "json-proto: value does not satisfy slot Type"
+         (error "json-proto: value does not satisfy Contract Type"
                 (list 'source source) (list 'slot slot) (list 'value val) (list 'cause e)))))
 
 (def (%slot-spec type datum source slot)
@@ -185,23 +288,36 @@
                  (hash-keys datum))
      supers: '() defaults: '())))
 
-;; Build a POO list contract supporting both scalar/enum/symbol elements and
-;; nested `ProtoRecord` elements (each record element hydrates defaults).
+;; Build a POO list contract supporting scalar, enum, symbol, raw `:clan/poo/type`,
+;; and nested `ProtoRecord`/`Record` elements (each record element hydrates defaults).
 (def (ProtoList elem-type)
-  (.o kind: 'list
-      elem: elem-type
-      validate: (lambda (v)
-                  (unless (list? v)
-                    (error "json-proto: expected JSON array" v))
-                  (if (%record-type? elem-type)
-                    (let ((base (%record-defaults elem-type)))
-                      (map (lambda (item)
-                             (.+ base (%record-proto elem-type item "<array-element>")))
-                           v))
-                    (let ((ev (.ref elem-type 'validate)))
-                      (map ev v))))))
+  (let ((vfn (lambda (v)
+               (unless (list? v)
+                 (error "json-proto: expected JSON array" v))
+               (if (%record-type? elem-type)
+                 (let ((base (%record-defaults elem-type)))
+                   (map (lambda (item)
+                          (.+ base (%record-proto elem-type item "<array-element>")))
+                        v))
+                 (map (lambda (item) (%decode-value elem-type item "<array-element>" 'element)) v))))
+        (pred (lambda (v)
+                (and (list? v)
+                     (let lp ((xs v))
+                       (cond
+                        ((null? xs) #t)
+                        ((%record-type? elem-type) (and (object? (car xs)) (lp (cdr xs))))
+                        ((and (object? elem-type) (.slot? elem-type '.element?))
+                         (and (element? elem-type (car xs)) (lp (cdr xs))))
+                        (else (lp (cdr xs)))))))))
+    (.o kind: 'list
+        elem: elem-type
+        .element?: pred
+        .validate: (lambda (x (ctx '())) (if (pred x) x (error "json-proto: invalid list" x ctx)))
+        .<-json: vfn
+        .json<-: (lambda (v) (map (lambda (it) (%encode-slot-val elem-type it)) v))
+        validate: vfn)))
 
-;; Build a POO Record Contract with `effective-slots` matching `:clan/poo/type`
+;; Build a POO Record Contract with `effective-slots` aligned with `:clan/poo/type`
 ;; `Record`. `specs` is a list of `(slot-symbol type default-val)`.
 (def (ProtoRecord specs)
   (let ((slot-objs
@@ -253,16 +369,21 @@
   (.+ parent child-layer))
 
 (def (%encode-slot-val type val)
-  (cond
-   ((and (%record-type? type) (object? val))
-    (proto->json-hash type val))
-   ((and (object? type) (.slot? type 'kind) (eq? (.ref type 'kind) 'list) (list? val))
-    (let ((et (.ref type 'elem)))
-      (map (lambda (it) (%encode-slot-val et it)) val)))
-   ((list? val)
-    (map (lambda (it) (if (symbol? it) (symbol->string it) it)) val))
-   ((symbol? val) (symbol->string val))
-   (else val)))
+  (let ((et (%list-elem-type type)))
+    (cond
+     ((and (%record-type? type) (object? val))
+      (proto->json-hash type val))
+     ((and et (list? val))
+      (map (lambda (it) (%encode-slot-val et it)) val))
+     ((list? val)
+      (map (lambda (it) (if (symbol? it) (symbol->string it) it)) val))
+     ((symbol? val) (symbol->string val))
+     ((and (object? type) (.slot? type '.json<-))
+      (let ((j (json<- type val)))
+        (if (or (string? j) (number? j) (boolean? j) (list? j) (hash-table? j))
+          j
+          val)))
+     (else val))))
 
 (def (proto->json-hash contract proto)
   (let ((slots (.ref contract 'effective-slots))

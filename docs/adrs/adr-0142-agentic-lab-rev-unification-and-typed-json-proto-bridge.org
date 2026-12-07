@@ -1,0 +1,46 @@
+#+TITLE: ADR-0142: Unified Agentic AI Lab PR #34 REV Cohort, Typed :clan/poo/type json-proto Codec & ADR-0139 / REQ-IDWR-97 Route Manifest Convergence
+#+STATUS: Proposed
+#+DATE: 2026-12-07
+#+AUTHOR: kontinuum contributors
+#+REQUIREMENTS: REQ-JPROTO-16, REQ-JPROTO-17, REQ-JPROTO-18, REQ-JPROTO-19, REQ-JPROTO-20
+
+* Context
+Following ~ADR-0140~ (~2e85487b~, 100% Plane-1 platform and model-family L1 ~json-proto~ completion across 40 canonical zero-digit JSON prototypes), three architectural gaps remained:
+1. *Transitive dependency REV drift*: ~gerbil.pkg~ still pinned ~tao3k/agentic-ai-lab@cef7c42a~, predating both RFC 169 role normalization (~temporal-causality/*/funs.ss~ -> ~func.ss~, ~ai-agentic-context/prototypes.ss~) and the unified 2026-12-07 POO dependency cohort rooted at ~agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3~ (PR ~#34~, ~research/ascent-poo-flow~), which transitively aligns every diamond edge onto a single ~gerbil-poo@bec01433~ revision (~tao3k/gerbil-poo#24~ exporting ~<-json~, ~json<-~, ~sexp<-~, ~:sexp~ from ~:clan/poo/type~ without pulling ~:clan/poo/mop~ CLOS overhead).
+2. *Plane-1 codec split*: ~profiles/inference/json-proto-codec.ss~ still implemented ad-hoc ~.o~ validator closures instead of building directly on real ~:clan/poo/type~ algebraic contracts (~Record~, ~String~, ~Bool~, ~List~, ~Union~, ~Exactly~, ~OrFalse~, ~Enum~, ~validate~, ~element?~, ~TypeError?~, ~<-json~, ~json<-~) and ~:clan/poo/number~ (~Integer~, ~Real~).
+3. *Hardcoded upstream route additions*: ~ADR-0139~ (~f60e4b3e~) added 45 hardcoded lines for 6 distributed protocol bridge routes in ~server/delta-strata/microkernel-serving.ss~ (with an unsegmented ~%srv-prefix? "/v1/protocols/"~ check on fallback) plus a hardcoded bypass in ~server/delta-strata/unified-http-listener.ss~, while ~REQ-IDWR-97~ (~2eaead40~) added 4 dynamic cluster membership/drain POST routes in ~server/idwr-mesh/cluster-membership-drain.ss~ and ~REQ-IDWR-96..97~ exposed 5 stateful handoff routes in ~server/idwr-mesh/state-handoff-protocol.ss~.
+
+* Decision
+1. *~REQ-JPROTO-16~ (Single Unified REV Root & RFC 169 Inference-Boundary DAG)*:
+   - Pin ~gerbil.pkg~ to ~github.com/tao3k/agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3~, converging the entire diamond dependency graph:
+     - ~core~ (~gebril-yuanxu~): ~c39bfeadf7af2fef0ccfe6d3fc411fd92d8b6105~ (PR ~#23~) -> ~gerbil-poo@bec014339e2c3cf04ccffbfeadcfe9093b05c5b5~ (PR ~#24~)
+     - ~gerbil-ascent~: ~48d2867f7c2a76f4079ccd991acbb31351cb1b56~ (PR ~#2~) -> ~gebril-yuanxu@c39bfead~
+     - ~orgize~: ~ca6f715a89261517437271d40a4cdb4e92fc979a~ (PR ~#22~) -> ~gerbil-parser@e29a7a85f89f60ed630eb04423a195cc3d69465d~ (PR ~#24~) -> ~gebril-yuanxu@c39bfead~
+   - Migrate ~runtime/temporal-causality/store.ss~ from legacy ~time/funs~ and ~truth-maintenance/funs~ to RFC 169 ~time/func~ and ~truth-maintenance/func~.
+   - Update ~dev/just/build.just~ (~build-smp-upstream~) to enforce RFC 169 sentinels (~time/func.ssi~, ~truth-maintenance/func.ssi~, ~ai-agentic-context/prototypes.ssi~), evict stale legacy ~funs.{ssi,scm}~ artifacts on rebuild, and compile the minimal closed 21-module inference-boundary DAG (ordering ~func~ strictly before ~objects~, adding ~prototypes~, and omitting unused ~ai-agentic-context/{funs-features,objects}~ which transitively pull ~org-contract/*~).
+2. *~REQ-JPROTO-17~ (Plane-1 ~:clan/poo/type~ Algebraic Codec Unification)*:
+   - Upgrade ~profiles/inference/json-proto-codec.ss~ (transparently re-exported in Plane 2 by ~runtime/residency/json-proto-codec.ss~) to import and re-export real ~:clan/poo/type~ and ~:clan/poo/number~ algebraic contracts with strictly zero ~:clan/poo/mop~ imports and zero repo imports (~PROFILES_IMP_RT=0~, ~RT_IMP_SRV=0~).
+   - Back ~ProtoString~, ~ProtoNonEmptyString~, ~ProtoSymbol~, ~ProtoBool~, ~ProtoInteger~, ~ProtoReal~, ~ProtoEnum~, ~ProtoSymbolEnum~, ~ProtoList~, and ~ProtoRecord~ directly on ~:clan/poo/type~ (~String~, ~Bool~, ~Integer~, ~Real~, ~Union~, ~Exactly~), exposing uniform ~.element?~, ~.validate~, ~.<-json~, ~.json<-~, and ~validate:~ protocol slots.
+   - Retain a strict ~finite?~ fail-closed guard on ~ProtoReal~ (since ~:clan/poo/number~ ~Real~ admits ~+inf.0~ and ~+nan.0~) and string/symbol-preserving ~Union/Exactly~ backing on ~ProtoEnum~/~ProtoSymbolEnum~ (since ~:clan/poo/type~ ~Enum~ decodes JSON strings to integer indices).
+   - Accept both raw ~:clan/poo/type~ ~Record~ contracts and ~ProtoRecord~ contracts across ~json-proto~, ~json-proto-at~, ~json-proto-datum~, ~json-proto-text~, and recursive ~proto->json-hash~.
+3. *~REQ-JPROTO-18~ (Table-Driven ~ADR-0139~ Distributed Protocol Bridge)*:
+   - Add zero-digit L1 manifest ~runtime/residency/manifests/distributed-protocol-bridge.json~ (6 routes: 3 primary always executed on Island 2 with ~required-u32~ tenant seal on ~POST /v1/protocols/{load,negotiate}~, 3 fallback executed on Island 2 only when ~gw.idwr-dispatcher~ is absent; strict order ~/v1/protocols/telemetry < /v1/protocols/ < /v1/protocols~).
+   - Replace the 45 hardcoded bridge lines in ~server/delta-strata/microkernel-serving.ss~ with table-driven ~proto-protocol-bridge-route-lookup~ (tightening fallback ~/v1/protocols/{id}~ to strict single-segment ~proto-prefix-item-match?~) and replace the hardcoded listener bypass in ~server/delta-strata/unified-http-listener.ss~ with ~proto-protocol-bridge-primary-route?~.
+   - Preserve strict cross-island disjointness across core Islands 1, 2, and 3 (7 + 32 + 25 = 64 manifest entries, ~namespaces_isolated = #t~).
+4. *~REQ-JPROTO-19~ (~REQ-IDWR-97~ Dynamic Membership & ~REQ-IDWR-96~ State Handoff Manifests)*:
+   - Extend ~runtime/residency/manifests/cluster-router-surface.json~ with the 4 ~REQ-IDWR-97~ admin-bearer POST routes (~/admin/cluster/nodes/{register,drain,deregister}~, ~/admin/cluster/membership/load~): 12 -> 16 entries, 2 -> 6 POST, 10 GET, 1 DELETE, 13 -> 17 live routes, 2 order constraints satisfied.
+   - Add zero-digit L1 manifest ~runtime/residency/manifests/cluster-state-handoff-surface.json~ covering the 5 routes of ~state-handoff-protocol.ss~ (~/v1/cluster/interface~, ~/v1/cluster/state/{inventory,export,import}~, ~/admin/cluster/state-handoff/load~).
+   - Expose ~protocol_bridge~ and ~cluster_state_handoff~ alongside ~cluster_router~ in ~GET /v1/serving/protos~.
+5. *~REQ-JPROTO-20~ (Canonical Zero-Digit Prototype Accounting & Formal Trinity)*:
+   - Canonical zero-digit L1 JSON prototypes grow from 40 to 42 (12 manifests + 6 platform specs + 24 inference specs, 0 orphans, 0 ASCII digits, 0 ~poo~ filename substrings).
+   - Zero edits to C/Metal/CUDA sources, ~docs/README.org~, or ~server/idwr-mesh/*~ (open read-only findings ~F24~ and ~F25~ remain unedited pending explicit approval).
+
+* Formal Artifacts
+- SysML v2: ~dev/sysml/compiler/structural-context/agentic-lab-rev-and-typed-json-proto.sysml~ (~KontinuumAgenticLabRevAndTypedJsonProto::Audit() = true~)
+- Quint: ~dev/proofs/quint/agentic-lab-rev-and-typed-json-proto/agentic_lab_rev_and_typed_json_proto.qnt~ (50,000 traces x 60 steps, ~--backend=rust~, 10 invariants)
+- Lean 4: ~dev/proofs/lean/AgenticLabRevAndTypedJsonProtoSafety.lean~ (30 public theorems, 0 private, 0 unverified axioms/placeholders, 0 theorem-name digits; 753 cumulative authored public theorems)
+- True-SMP E2E test: ~t/integration/server/agentic-lab-rev-and-typed-json-proto-test.ss~
+
+* Consequences
+- Positive: One pinned dependency SHA unifies the full upstream POO cohort; Plane-1 and Plane-2 share authentic ~:clan/poo/type~ algebraic contracts without ~:clan/poo/mop~ bloat; ~microkernel-serving.ss~ drops 16 net lines while closing embedded-slash smuggling on Island-2 fallback ~/v1/protocols/{id}~; all upstream ~ADR-0139~ and ~REQ-IDWR-96..97~ routes are discoverable via ~GET /v1/serving/protos~.
+- Trade-offs / Honest Boundaries: Local dev environments whose ~ghq/github.com/tao3k/agentic-ai-lab~ still sits at ~cef7c42a~ must refresh via ~just deps~ or ~AGENTIC_AI_LAB_UPSTREAM_ROOT~ (or stage exact commit ~0ce15a63~ under ~.gerbil/smp-home/src/agentic-ai-lab~). Standalone ~server/idwr-mesh/protocol-json-proto.ss~ remains untouched under the ~IDWR_MESH=0~ boundary; consolidating it onto a transparent re-export of Plane-1 ~json-proto-codec.ss~ can follow once ~server/idwr-mesh/*~ edits are authorized.

@@ -7,8 +7,8 @@
 ;;; Live Resident Bi-Temporal Fact Store, Selective Mid-Flight Branch
 ;;; Invalidation Engine, and Monotonic Idempotent External-Write Ledger,
 ;;; directly powered by upstream `tao3k/agentic-ai-lab` (ASCENT + POO):
-;;;   - `modules/temporal-causality/time/{objects,funs,bitemporal-cone}`
-;;;   - `modules/temporal-causality/truth-maintenance/{objects,funs}`
+;;;   - `modules/temporal-causality/time/{objects,func,bitemporal-cone}`
+;;;   - `modules/temporal-causality/truth-maintenance/{objects,func}`
 ;;;
 ;;; Pure domain module — zero HTTP or JSON-library coupling.
 ;;;
@@ -21,14 +21,14 @@
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/objects
                  agentic-ai-lab-temporal-instant
                  agentic-ai-lab-temporal-axes)
-        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/funs
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/func
                  agentic-ai-lab-temporal-compare)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/bitemporal-cone
                  agentic-ai-lab-bitemporal-mutation
                  agentic-ai-lab-bitemporal-cone-assess)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/objects
                  agentic-ai-lab-temporal-derivation)
-        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/funs
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func
                  agentic-ai-lab-temporal-dependency-index
                  agentic-ai-lab-temporal-reverse-dependency-plan))
 

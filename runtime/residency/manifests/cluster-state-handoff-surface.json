@@ -1,0 +1,15 @@
+{
+  "island-id": "cluster-state-handoff-surface",
+  "island-name": "idwr",
+  "plane": "plane-three-idwr-mesh",
+  "description": "REQ-IDWR-96..97 Mooncake/LMCache zero-loss stateful handoff HTTP surface delegated by distributed-cache-affinity (server/idwr-mesh/state-handoff-protocol.ss)",
+  "default-tenant-seal": "none",
+  "strict-allowlist": true,
+  "routes": [
+    { "path": "/v1/cluster/interface",          "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "state-handoff-get",        "adr": "REQ-IDWR-96" },
+    { "path": "/v1/cluster/state/inventory",    "match": "exact", "methods": ["GET"],  "tenant-seal": "admin-bearer", "sse": false, "role": "state-handoff-admin-get",  "adr": "REQ-IDWR-97" },
+    { "path": "/v1/cluster/state/export",       "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "state-handoff-admin-post", "adr": "REQ-IDWR-96" },
+    { "path": "/v1/cluster/state/import",       "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "state-handoff-admin-post", "adr": "REQ-IDWR-96" },
+    { "path": "/admin/cluster/state-handoff/load", "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "state-handoff-admin-post", "adr": "REQ-IDWR-96" }
+  ]
+}

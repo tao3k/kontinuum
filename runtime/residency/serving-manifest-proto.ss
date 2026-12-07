@@ -41,6 +41,8 @@
   CliServeFlagsProfile.
   CliRouterFlagsProfile.
   ClusterRouterSurfaceProfile.
+  DistributedProtocolBridgeProfile.
+  ClusterStateHandoffSurfaceProfile.
   GovernanceDefaultsProfile.
   ;; Prototype Composition Helpers
   island-effective-routes
@@ -101,6 +103,13 @@
   proto-cluster-router-routes
   proto-cluster-router-route-lookup
   proto-cluster-router-surface-summary
+  proto-protocol-bridge-routes
+  proto-protocol-bridge-primary-route?
+  proto-protocol-bridge-route-lookup
+  proto-protocol-bridge-surface-summary
+  proto-cluster-state-handoff-routes
+  proto-cluster-state-handoff-route-lookup
+  proto-cluster-state-handoff-surface-summary
   proto-governance-ref
   ;; Verification, Extension Gate & Discovery Serialization
   verify-reserved-namespace-isolation
@@ -265,6 +274,14 @@
 (def ClusterRouterSurfaceJson
   (json-proto ServingIslandContract "./manifests/cluster-router-surface.json"))
 (.def (ClusterRouterSurfaceProfile. @ [ClusterRouterSurfaceJson ServingIslandBase.]))
+
+(def DistributedProtocolBridgeJson
+  (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
+(.def (DistributedProtocolBridgeProfile. @ [DistributedProtocolBridgeJson ServingIslandBase.]))
+
+(def ClusterStateHandoffSurfaceJson
+  (json-proto ServingIslandContract "./manifests/cluster-state-handoff-surface.json"))
+(.def (ClusterStateHandoffSurfaceProfile. @ [ClusterStateHandoffSurfaceJson ServingIslandBase.]))
 
 (def GovernanceDefaultsJson
   (json-proto ServingGovernanceBudgetContract "./manifests/governance-defaults.json"))
@@ -873,6 +890,128 @@
           ("order_constraint_count" (length cs))
           ("order_constraints_ok" ord?))))
 
+;; Precompiled O(1) lookup tables for ADR-0139 Unified Distributed Protocol
+;; Bridge (`./manifests/distributed-protocol-bridge.json`): primary routes
+;; execute on Island 2 unconditionally; fallback routes execute on Island 2
+;; only when Island 3 `idwr-dispatcher` is absent, with strict single-segment
+;; `proto-prefix-item-match?` on `/v1/protocols/{id}`.
+(defvalues (+pb-primary-tbl+ +pb-fallback-tbl+ +pb-fallback-items+
+            +pb-primary-count+ +pb-fallback-count+ +pb-post-count+ +pb-get-count+)
+  (let ((ptbl  (make-hash-table))
+        (ftbl  (make-hash-table))
+        (items '())
+        (pric  0)
+        (falc  0)
+        (pc    0)
+        (gc    0))
+    (for-each
+      (lambda (e)
+        (let* ((p     (.ref e 'path))
+               (m     (.ref e 'match))
+               (meths (.ref e 'methods))
+               (role  (.ref e 'role))
+               (prim? (%has-prefix? "bridge-primary-" role))
+               (seal  (%seal->sym (.ref e 'tenant-seal))))
+          (for-each
+            (lambda (meth)
+              (if prim? (set! pric (fx+ pric 1)) (set! falc (fx+ falc 1)))
+              (cond
+               ((string=? meth "POST") (set! pc (fx+ pc 1)))
+               ((string=? meth "GET")  (set! gc (fx+ gc 1)))))
+            meths)
+          (cond
+           (prim?
+            (for-each (lambda (meth) (hash-put! ptbl (%mp-key meth p) seal)) meths))
+           ((string=? m "prefix-item")
+            (set! items (cons (vector p meths seal) items)))
+           (else
+            (for-each (lambda (meth) (hash-put! ftbl (%mp-key meth p) seal)) meths)))))
+      (island-effective-routes DistributedProtocolBridgeProfile.))
+    (values ptbl ftbl (reverse items) pric falc pc gc)))
+
+(def (proto-protocol-bridge-routes)
+  (map (lambda (e) (%route-entry->manifest-hash "emmu" e))
+       (island-effective-routes DistributedProtocolBridgeProfile.)))
+
+(def (proto-protocol-bridge-primary-route? method raw-path)
+  (and (string? method)
+       (string? raw-path)
+       (let ((clean (proto-strip-query raw-path)))
+         (and (hash-get +pb-primary-tbl+ (%mp-key method clean)) #t))))
+
+(def (proto-protocol-bridge-route-lookup method raw-path idwr-present?)
+  (and (string? method)
+       (string? raw-path)
+       (let* ((clean (proto-strip-query raw-path))
+              (phit  (hash-get +pb-primary-tbl+ (%mp-key method clean))))
+         (cond
+          (phit phit)
+          (idwr-present? #f)
+          ((hash-get +pb-fallback-tbl+ (%mp-key method clean)) => values)
+          (else
+           (let lp ((items +pb-fallback-items+))
+             (cond
+              ((null? items) #f)
+              ((and (proto-prefix-item-match? (vector-ref (car items) 0) clean)
+                    (member method (vector-ref (car items) 1)))
+               (vector-ref (car items) 2))
+              (else (lp (cdr items))))))))))
+
+(def (proto-protocol-bridge-surface-summary)
+  (let* ((rts  (proto-protocol-bridge-routes))
+         (cs   (map (lambda (c) (cons (.ref c 'before) (.ref c 'after)))
+                    (island-effective-order-constraints DistributedProtocolBridgeProfile.)))
+         (ord? (let lp ((xs cs))
+                 (cond
+                  ((null? xs) #t)
+                  ((%order-pair-ok? rts (car xs)) (lp (cdr xs)))
+                  (else #f)))))
+    (hash ("manifest_entries" (length rts))
+          ("primary_count" +pb-primary-count+)
+          ("fallback_count" +pb-fallback-count+)
+          ("post_count" +pb-post-count+)
+          ("get_count" +pb-get-count+)
+          ("total_live_routes" (+ +pb-post-count+ +pb-get-count+))
+          ("order_constraint_count" (length cs))
+          ("order_constraints_ok" ord?))))
+
+;; Precompiled O(1) lookup tables for REQ-IDWR-96..97 Mooncake/LMCache stateful
+;; handoff surface (`./manifests/cluster-state-handoff-surface.json`).
+(defvalues (+sh-exact-seal-tbl+ +sh-post-count+ +sh-get-count+)
+  (let ((tbl (make-hash-table))
+        (pc  0)
+        (gc  0))
+    (for-each
+      (lambda (e)
+        (let ((p     (.ref e 'path))
+              (meths (.ref e 'methods))
+              (seal  (%seal->sym (.ref e 'tenant-seal))))
+          (for-each
+            (lambda (meth)
+              (cond
+               ((string=? meth "POST") (set! pc (fx+ pc 1)))
+               ((string=? meth "GET")  (set! gc (fx+ gc 1))))
+              (hash-put! tbl (%mp-key meth p) seal))
+            meths)))
+      (island-effective-routes ClusterStateHandoffSurfaceProfile.))
+    (values tbl pc gc)))
+
+(def (proto-cluster-state-handoff-routes)
+  (map (lambda (e) (%route-entry->manifest-hash "idwr" e))
+       (island-effective-routes ClusterStateHandoffSurfaceProfile.)))
+
+(def (proto-cluster-state-handoff-route-lookup method raw-path)
+  (and (string? method)
+       (string? raw-path)
+       (hash-get +sh-exact-seal-tbl+ (%mp-key method (proto-strip-query raw-path)))))
+
+(def (proto-cluster-state-handoff-surface-summary)
+  (let ((rts (proto-cluster-state-handoff-routes)))
+    (hash ("manifest_entries" (length rts))
+          ("post_count" +sh-post-count+)
+          ("get_count" +sh-get-count+)
+          ("total_live_routes" (+ +sh-post-count+ +sh-get-count+)))))
+
 (def (proto-governance-ref slot)
   (.ref GovernanceDefaultsProfile. slot))
 
@@ -1113,6 +1252,12 @@
         ("cluster_router"
          (hash ("summary" (proto-cluster-router-surface-summary))
                ("surface" (proto->json-hash ServingIslandContract ClusterRouterSurfaceProfile.))))
+        ("protocol_bridge"
+         (hash ("summary" (proto-protocol-bridge-surface-summary))
+               ("surface" (proto->json-hash ServingIslandContract DistributedProtocolBridgeProfile.))))
+        ("cluster_state_handoff"
+         (hash ("summary" (proto-cluster-state-handoff-surface-summary))
+               ("surface" (proto->json-hash ServingIslandContract ClusterStateHandoffSurfaceProfile.))))
         ("cli"
          (hash ("serve"  (proto->json-hash CliSubcommandContract CliServeFlagsProfile.))
                ("mesh"   (proto->json-hash CliSubcommandContract CliMeshFlagsProfile.))

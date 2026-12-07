@@ -18,6 +18,8 @@
 
 (import :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+                 proto-protocol-bridge-primary-route?)
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
@@ -127,12 +129,12 @@
           (%record-status! lst tcode)
           (%lst-json #f tcode (hash ("error" q-or-err) ("guard" "adr-0127-http-target"))))
          ((or (not (strict-idwr-emmu-route-allowed? path))
-              (and (not (or (and (string=? method "GET")
+              (and (not (or (proto-protocol-bridge-primary-route? method path)
+                            ;; Upstream ADR-0141 multi-node handoff mesh primary routes
+                            (and (string=? method "GET")
                                  (string=? path "/v1/protocols/handoff/telemetry"))
                             (and (string=? method "POST")
-                                 (or (string=? path "/v1/protocols/load")
-                                     (string=? path "/v1/protocols/negotiate")
-                                     (string=? path "/v1/protocols/handoff/export")
+                                 (or (string=? path "/v1/protocols/handoff/export")
                                      (string=? path "/v1/protocols/handoff/accept")
                                      (string=? path "/v1/protocols/handoff/select-peer")))))
                    (not (strict-island-three-route-allowed? method path))))
