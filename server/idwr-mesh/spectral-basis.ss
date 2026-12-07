@@ -3,9 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: 8D Manifold Holographic Spectral Deduplication —
-;;; Zero-Calibration Router-Manifold Shared Orthonormal Basis `V_r` + Compact
+;;; Pure-Scheme Cyclic Jacobi PCA Orthonormal Basis `V_r` + Compact Q4_0
 ;;; Per-Expert Spectral Quotient `C_e = W_e V_r^T` + Exact Zero-Recompute
-;;; Orthogonal Residual Upgrade (`server/idwr-mesh/spectral-basis.ss`, `REQ-IDWR-70`).
+;;; Orthogonal Residual Upgrade (`server/idwr-mesh/spectral-basis.ss`,
+;;; `REQ-IDWR-70` / `REQ-IDWR-111`: ZERO C GGUF parser & ZERO C Jacobi FFI!).
 
 (export SpectralBank.
         build-spectral-bank!
@@ -25,16 +26,19 @@
   engine-id:       'spectral-basis
   role:            'eight-dimensional-router-manifold-spectral-deduplication
   handle-box:      #f
+  vr-f32:          #f
   rank-r:          0
+  hidden-dim:      0
   rows-per-expert: 0)
 
-;; REQ-IDWR-103: Build SpectralBank from a pre-parsed Scheme GGUF index (ZERO C GGUF parsing!).
-(def (build-spectral-bank-from-index! gidx router-tensor exps-tensor rank-r n-experts rows-per-expert)
-  (let-values (((h f4 u6)
-                (gguf-index->spectral-bank-build gidx router-tensor exps-tensor
-                                                 rank-r n-experts rows-per-expert)))
+;; Pure-Scheme Jacobi PCA + Pure-Numeric Q4_0 projection (ZERO C GGUF parsing!).
+(def (build-spectral-bank-from-index! gidx router-tensor exps-tensor r-k n-experts rpe)
+  (let-values (((h f4 u6 vr-vec)
+                (gguf-index->spectral-bank-build+vr gidx router-tensor exps-tensor
+                                                    r-k n-experts rpe)))
     (.o (:: @ SpectralBank.)
         handle-box:          (box h)
+        vr-f32:              vr-vec
         rank-r:              (u64vector-ref u6 0)
         hidden-dim:          (u64vector-ref u6 1)
         rows-per-expert:     (u64vector-ref u6 2)
@@ -46,54 +50,62 @@
         basis-energy-pct:    (f64vector-ref f4 2)
         coeff-compression-x: (f64vector-ref f4 3))))
 
-(def (build-spectral-bank! gguf-path router-tensor exps-tensor rank-r n-experts rows-per-expert)
+(def (build-spectral-bank! gguf-path router-tensor exps-tensor r-k n-experts rpe)
   (let ((gidx (if (string? gguf-path)
-                (gguf-parse-header-scheme gguf-path)
+                (gguf-parse-header-scheme-cached gguf-path)
                 gguf-path)))
-    (build-spectral-bank-from-index! gidx router-tensor exps-tensor rank-r n-experts rows-per-expert)))
+    (build-spectral-bank-from-index! gidx router-tensor exps-tensor r-k n-experts rpe)))
 
+;; Pure-Scheme Jacobi PCA on live session context + Pure-Numeric Q4_0 projection!
 (def (build-spectral-bank-from-context! gguf-path exps-tensor ctx-x-f32 n-ctx-tokens
-                                        rank-r n-experts rows-per-expert)
-  (let* ((f4 (make-f64vector 4 0.0))
-         (u6 (make-u64vector 6 0))
-         (h  (c-kont-idwr-spectral-bank-build-ctx
-              gguf-path exps-tensor ctx-x-f32 n-ctx-tokens rank-r n-experts rows-per-expert f4 u6)))
-    (unless h (error "kont_idwr_spectral_bank_build_from_context failed" exps-tensor))
-    (.o (:: @ SpectralBank.)
-        handle-box:          (box h)
-        rank-r:              (u64vector-ref u6 0)
-        hidden-dim:          (u64vector-ref u6 1)
-        rows-per-expert:     (u64vector-ref u6 2)
-        n-experts-built:     (u64vector-ref u6 3)
-        per-expert-fp16-kb:  (u64vector-ref u6 4)
-        per-expert-q4-0-kb:  (u64vector-ref u6 5)
-        build-ms:            (f64vector-ref f4 0)
-        ortho-max-err:       (f64vector-ref f4 1)
-        basis-energy-pct:    (f64vector-ref f4 2)
-        coeff-compression-x: (f64vector-ref f4 3))))
+                                        r-k n-experts rpe)
+  (let* ((gidx (if (string? gguf-path)
+                 (gguf-parse-header-scheme-cached gguf-path)
+                 gguf-path))
+         (meta (gguf-index->spectral-exps-wire gidx exps-tensor))
+         (hdim (u64vector-ref meta 6)))
+    (let-values (((vr-vec oerr epct pca-ms)
+                  (scheme-jacobi-orthonormal-basis ctx-x-f32 n-ctx-tokens hdim r-k)))
+      (let* ((f4 (make-f64vector 4 0.0))
+             (u6 (make-u64vector 6 0))
+             (h  (c-kont-idwr-spectral-bank-build-at-offsets
+                  (gguf-index-path gidx) meta vr-vec r-k n-experts rpe f4 u6)))
+        (unless h (error "kont_idwr_spectral_bank_build_at_offsets (ctx) failed" exps-tensor))
+        (.o (:: @ SpectralBank.)
+            handle-box:          (box h)
+            vr-f32:              vr-vec
+            rank-r:              (u64vector-ref u6 0)
+            hidden-dim:          (u64vector-ref u6 1)
+            rows-per-expert:     (u64vector-ref u6 2)
+            n-experts-built:     (u64vector-ref u6 3)
+            per-expert-fp16-kb:  (u64vector-ref u6 4)
+            per-expert-q4-0-kb:  (u64vector-ref u6 5)
+            build-ms:            (+ (f64vector-ref f4 0) pca-ms)
+            ortho-max-err:       oerr
+            basis-energy-pct:    epct
+            coeff-compression-x: (f64vector-ref f4 3))))))
 
-(def (build-spectral-basis-only! ctx-x-f32 n-ctx-tokens hidden-dim rank-r)
-  (let* ((f4 (make-f64vector 4 0.0))
-         (u6 (make-u64vector 6 0))
-         (h  (c-kont-idwr-spectral-bank-build-basis-only
-              ctx-x-f32 n-ctx-tokens hidden-dim rank-r f4 u6)))
-    (unless h (error "kont_idwr_spectral_bank_build_basis_only failed" n-ctx-tokens hidden-dim rank-r))
+;; 100% Pure-Scheme Quantization-Agnostic Orthonormal Basis (ZERO C FFI!)
+(def (build-spectral-basis-only! ctx-x-f32 n-ctx-tokens h-dim r-k)
+  (let-values (((vr-vec oerr epct pca-ms)
+                (scheme-jacobi-orthonormal-basis ctx-x-f32 n-ctx-tokens h-dim r-k)))
     (.o (:: @ SpectralBank.)
-        handle-box:          (box h)
-        rank-r:              (u64vector-ref u6 0)
-        hidden-dim:          (u64vector-ref u6 1)
+        handle-box:          (box #f)
+        vr-f32:              vr-vec
+        rank-r:              r-k
+        hidden-dim:          h-dim
         rows-per-expert:     0
         n-experts-built:     0
-        per-expert-fp16-kb:  (u64vector-ref u6 4)
+        per-expert-fp16-kb:  (quotient (+ (* r-k h-dim 4) 1023) 1024)
         per-expert-q4-0-kb:  0
-        build-ms:            (f64vector-ref f4 0)
-        ortho-max-err:       (f64vector-ref f4 1)
-        basis-energy-pct:    (f64vector-ref f4 2)
+        build-ms:            pca-ms
+        ortho-max-err:       oerr
+        basis-energy-pct:    epct
         coeff-compression-x: 1.0)))
 
 (def (close-spectral-bank! sb)
   (let* ((bx (.@ sb handle-box))
-         (h  (unbox bx)))
+         (h  (and bx (unbox bx))))
     (when h
       (c-kont-idwr-spectral-bank-close h)
       (set-box! bx #f))))
@@ -122,14 +134,14 @@
         y-par-f32:               yp
         z-f32:                   z)))
 
-(def (spectral-orthogonal-upgrade! sb gguf-path exps-tensor expert-idx x-f32 z-f32
+(def (spectral-orthogonal-upgrade! sb gguf-path _exps-tensor expert-idx x-f32 z-f32
                                    dirty-mask-u32 wave-tokens io-y-f32)
   (let* ((h  (unbox (.@ sb handle-box)))
          (_  (unless h (error "SpectralBank closed")))
          (f4 (make-f64vector 4 0.0))
          (u6 (make-u64vector 6 0)))
     (unless (= (c-kont-idwr-spectral-ortho-upgrade
-                h gguf-path exps-tensor expert-idx x-f32 z-f32
+                h gguf-path expert-idx x-f32 z-f32
                 dirty-mask-u32 wave-tokens io-y-f32 f4 u6)
                1)
       (error "kont_idwr_spectral_orthogonal_upgrade failed" expert-idx))

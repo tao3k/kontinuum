@@ -21,6 +21,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
+        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
 (.def (CegarMicrosliceCbf. self)
@@ -282,20 +283,19 @@
                   dirty-slots:         n-dirty
                   nan-inf:             v-nan))))))))
 
-;; 100% AOT Scheme Control-Barrier Function (CBF) Dynamic Residency Barrier Controller!
+;; 100% Pure-Scheme Control-Barrier Function (CBF) Dynamic Residency Barrier Controller!
 (def (cbf-admit-or-breathe! sw-parked incoming-est-mb barrier-limit-mb
                             min-headroom-mb: (min-headroom-mb 4096))
   (let* ((h    (%sw-handle sw-parked))
-         (a0   (make-u64vector 6 0))
+         (aud0 (memory-audit-4metric sw-parked min-headroom-mb))
          (b4   (make-u64vector 4 0))
          (dum  (make-u32vector 1 0)))
-    (unless (= 1 (c-kont-idwr-memory-audit-4metric h min-headroom-mb a0))
-      (error "cbf-admit-or-breathe!: initial memory audit failed"))
-    (let ((mtl-before (u64vector-ref a0 2))
+    (let ((mtl-before (cdr (assq 'mtl-alloc-mb aud0)))
           (cur-slots  (c-kont-slda-hw-wave-epoch-bump h))
+          (aud        aud0)
           (breathed   0))
       (let lp ((cs cur-slots))
-        (when (and (> (+ (u64vector-ref a0 2) incoming-est-mb) barrier-limit-mb)
+        (when (and (> (+ (cdr (assq 'mtl-alloc-mb aud)) incoming-est-mb) barrier-limit-mb)
                    (> cs 0))
           (let ((ns (- cs 1)))
             (when (= 1 (c-kont-idwr-spine-lda-breathe-slots h ns dum 0 b4))
@@ -314,12 +314,11 @@
                         (vector-set! sv L nw))
                       (slp (fx+ L 1))))))
               (set! breathed (+ breathed 1))
-              (unless (= 1 (c-kont-idwr-memory-audit-4metric h min-headroom-mb a0))
-                (error "cbf-admit-or-breathe!: post-breathe audit failed"))
+              (set! aud (memory-audit-4metric sw-parked min-headroom-mb))
               (lp ns)))))
-      (let* ((v-mtl-after  (u64vector-ref a0 2))
-             (v-phys-after (u64vector-ref a0 0))
-             (v-headroom   (u64vector-ref a0 3))
+      (let* ((v-mtl-after  (cdr (assq 'mtl-alloc-mb aud)))
+             (v-phys-after (cdr (assq 'phys-footprint-mb aud)))
+             (v-headroom   (cdr (assq 'darwin-headroom-mb aud)))
              (v-projected  (+ v-mtl-after incoming-est-mb))
              (v-admitted?  (and (<= v-projected barrier-limit-mb)
                                 (<= v-phys-after (max barrier-limit-mb 512))

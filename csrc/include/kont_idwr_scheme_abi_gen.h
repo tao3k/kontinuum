@@ -76,6 +76,8 @@
 #define KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION 1u /* REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version */
 #define KONT_IDWR_EMMU_DEFFI_ABI_VERSION 1u /* REQ-IDWR-110 complete EMMU/ref/legacy FFI eradication ABI version */
 #define KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL 60u /* Strict ceiling on hardware-only 4-domain native sidecar FFI bindings */
+#define KONT_IDWR_ZERO_C_GGUF_PARSER_ABI_VERSION 1u /* REQ-IDWR-111 zero-C-GGUF-parser & pure-Scheme Jacobi/Gate ABI version */
+#define KONT_IDWR_MAX_WAVE6_FFI_TOTAL 56u /* Strict Wave-6 ceiling on hardware-only native sidecar FFI bindings */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -96,6 +98,8 @@ _Static_assert((KONT_IDWR_SIDECAR_CAP_OUT_U64_WORDS == 8u), "Generic native side
 _Static_assert((KONT_IDWR_CAP_OP_SIGNAL_RELOAD_CONSUME == 11u), "Capability sidecar query opcode table must cover ops 1..11 cleanly");
 _Static_assert((KONT_IDWR_EMMU_DEFFI_ABI_VERSION == 1u), "REQ-IDWR-110 complete EMMU FFI eradication ABI version must equal 1");
 _Static_assert((KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL <= 60u), "Hardware-only native sidecar FFI ceiling must stay <= 60 bindings");
+_Static_assert((KONT_IDWR_ZERO_C_GGUF_PARSER_ABI_VERSION == 1u), "REQ-IDWR-111 zero-C-GGUF-parser ABI version must equal 1");
+_Static_assert((KONT_IDWR_MAX_WAVE6_FFI_TOTAL <= 56u), "Wave-6 hardware-only native sidecar FFI ceiling must stay <= 56 bindings");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */

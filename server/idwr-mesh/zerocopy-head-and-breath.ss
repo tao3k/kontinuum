@@ -8,6 +8,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
 
@@ -89,17 +90,18 @@
       (head-is-tied           . ,(= 1 (u64vector-ref u8 6)))
       (dtype                  . ,(u64vector-ref u8 7)))))
 
+;; REQ-IDWR-111: 100% Pure-Scheme 4-Metric Honest Darwin Memory Audit composing the
+;; 4-Domain Native Sidecar Capability Facade (ZERO dedicated `memory-audit` C FFI!).
 (def (memory-audit-4metric sw (min-headroom-mb 2048))
-  (let* ((h  (unbox (.@ sw handle-box)))
-         (u6 (make-u64vector 6 0))
-         (ok (c-kont-idwr-memory-audit-4metric h min-headroom-mb u6)))
-    (unless (= ok 1) (error "memory-audit-4metric failed"))
-    `((phys-footprint-mb . ,(u64vector-ref u6 0))
-      (resident-mb       . ,(u64vector-ref u6 1))
-      (mtl-alloc-mb      . ,(u64vector-ref u6 2))
-      (darwin-headroom-mb . ,(u64vector-ref u6 3))
-      (internal-anon-mb  . ,(u64vector-ref u6 4))
-      (external-file-mb  . ,(u64vector-ref u6 5)))))
+  (let* ((mem   (cap-darwin-memory-breakdown))
+         (vm    (cap-darwin-vm-probe min-headroom-mb))
+         (mtl   (if sw (cdr (assq 'alloc-mb (cap-metal-alloc-info))) 0)))
+    `((phys-footprint-mb  . ,(cdr (assq 'phys-footprint-mb mem)))
+      (resident-mb        . ,(cdr (assq 'resident-mb mem)))
+      (mtl-alloc-mb       . ,mtl)
+      (darwin-headroom-mb . ,(cdr (assq 'avail-ram-mb vm)))
+      (internal-anon-mb   . ,(cdr (assq 'internal-anon-mb mem)))
+      (external-file-mb   . ,(cdr (assq 'external-file-mb mem))))))
 
 (def (spine-breathe-slots! sw target-slots (expand-eids-u32 #f) (expand-stride 0))
   (let* ((h   (unbox (.@ sw handle-box)))

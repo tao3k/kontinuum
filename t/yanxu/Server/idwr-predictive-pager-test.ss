@@ -153,11 +153,10 @@
                " | plane0_recomp=" (.@ tk plane0-recompute-ops)
                " | EXACT_ARGMAX=" matched "/" wave
                " | top1_parity=" (fmt4 max-ppm) " ppm")
-    (let ((u6 (make-u64vector 6 0)))
-      (c-kont-idwr-memory-audit-4metric #f 4096 u6)
+    (let ((aud (memory-audit-4metric #f 4096)))
       (displayln "[STAGE-4 Formal REQ-IDWR-69 Contract] req69=" ok69
-                 " phys=" (u64vector-ref u6 0) " MiB resident=" (u64vector-ref u6 1) " MiB"
-                 " headroom=" (u64vector-ref u6 3) " MiB nan=" nan))
+                 " phys=" (cdr (assq 'phys-footprint-mb aud)) " MiB resident=" (cdr (assq 'resident-mb aud)) " MiB"
+                 " headroom=" (cdr (assq 'darwin-headroom-mb aud)) " MiB nan=" nan))
     (unless (and ok69 (= matched wave) (< max-ppm 1.0) (>= sv-pct 85) (>= mc-pct 90) (= nan 0))
       (error "REQ-IDWR-69 verification assertion failed!"
              (list ok69: ok69 matched: matched max-ppm: max-ppm sv-pct: sv-pct mc-pct: mc-pct)))

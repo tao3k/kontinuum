@@ -63,39 +63,6 @@ struct kont_idwr_bitplane_pager {
 #define kbp_now_ms      idwr_now_ms
 #define kbp_fp16_to_f32 zch_fp16_to_f32_inline
 
-typedef struct {
-    const char *want;
-    int         found;
-    uint32_t    ttype;
-    uint64_t    cols, rows, rel_off;
-} kbp_scan_ctx_t;
-
-static void kbp_scan_cb(const char *tname, uint32_t nd, const uint64_t dims[4],
-                        uint32_t dt, uint64_t rel_off, void *vctx) {
-    kbp_scan_ctx_t *c = (kbp_scan_ctx_t *)vctx;
-    if (strcmp(tname, c->want) != 0) return;
-    uint64_t prod = 1ULL;
-    for (uint32_t d = 1u; d < nd; ++d) prod *= dims[d];
-    c->found = 1; c->ttype = dt; c->cols = dims[0]; c->rows = prod; c->rel_off = rel_off;
-}
-
-static int kbp_locate_gguf_q4_0(const char *gguf_path, const char *tensor_name,
-                                uint64_t *out_file_off, uint64_t *out_n_rows,
-                                uint64_t *out_n_cols, uint64_t *out_bytes) {
-    int fd = open(gguf_path, O_RDONLY);
-    if (fd < 0) return 0;
-    kbp_scan_ctx_t c = {tensor_name, 0, 0u, 0ULL, 0ULL, 0ULL};
-    uint64_t base = 0ULL;
-    int ok = idwr_gguf_legacy_scan_fd(fd, kbp_scan_cb, &c, &base);
-    close(fd);
-    if (!ok || !c.found || c.ttype != KBP_GGML_Q4_0 || (c.cols % 32ULL) != 0ULL) return 0;
-    *out_file_off = base + c.rel_off;
-    *out_n_rows   = c.rows;
-    *out_n_cols   = c.cols;
-    *out_bytes    = c.rows * (c.cols / 32ULL) * 18ULL;
-    return 1;
-}
-
 /* =========================================================================
  * 1. Lossless 16 KiB OS-Page-Aligned Bit-Plane Splitter (`.gguf` -> `.kbp`)
  * ========================================================================= */
@@ -576,7 +543,9 @@ static void *kbp_ref_worker(void *arg) {
 }
 
 int32_t kont_idwr_bitplane_ref_q4_0_matmul(const char *gguf_path,
-                                           const char *tensor_name,
+                                           uint64_t file_off,
+                                           uint64_t n_rows,
+                                           uint64_t n_cols,
                                            const float *x_f32,
                                            uint32_t wave_tokens,
                                            uint32_t row_start,
@@ -584,13 +553,11 @@ int32_t kont_idwr_bitplane_ref_q4_0_matmul(const char *gguf_path,
                                            uint32_t n_threads,
                                            float *out_yref_f32,
                                            double out_f64_2[2]) {
-    if (!gguf_path || !tensor_name || !x_f32 || !out_yref_f32 || !out_f64_2 ||
+    if (!gguf_path || !x_f32 || !out_yref_f32 || !out_f64_2 ||
+        n_rows == 0ULL || n_cols == 0ULL || (n_cols % 32ULL) != 0ULL ||
         wave_tokens == 0u || row_count == 0u) return 0;
-    uint64_t file_off = 0ULL, n_rows = 0ULL, n_cols = 0ULL, src_bytes = 0ULL;
-    if (!kbp_locate_gguf_q4_0(gguf_path, tensor_name, &file_off, &n_rows, &n_cols, &src_bytes)) {
-        return 0;
-    }
     if ((uint64_t)row_start + (uint64_t)row_count > n_rows) return 0;
+    uint64_t src_bytes = n_rows * (n_cols / 32ULL) * 18ULL;
 
     int gfd = open(gguf_path, O_RDONLY);
     if (gfd < 0) return 0;

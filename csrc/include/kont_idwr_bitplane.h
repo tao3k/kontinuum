@@ -73,11 +73,13 @@ int32_t kont_idwr_bitplane_upgrade_plane1(kont_idwr_bitplane_pager_t *bp,
                                           double out_f64_4[4],
                                           uint64_t out_u64_6[6]);
 
-/* Exact monolithic GGML Q4_0 reference matmul directly on `gguf_path` (`PROT_READ|MAP_SHARED`)
- * for ground-truth cosine similarity & `<= 1 ppm` BIT-EXACT algebraic verification.
+/* Exact monolithic GGML Q4_0 reference matmul at Scheme-resolved file offset
+ * (`PROT_READ|MAP_SHARED`, ZERO C GGUF parsing!) for `<= 1 ppm` algebraic verification.
  * `out_f64_2 = {wall_ms, ref_l2}`. */
 int32_t kont_idwr_bitplane_ref_q4_0_matmul(const char *gguf_path,
-                                           const char *tensor_name,
+                                           uint64_t file_off,
+                                           uint64_t n_rows,
+                                           uint64_t n_cols,
                                            const float *x_f32,
                                            uint32_t wave_tokens,
                                            uint32_t row_start,

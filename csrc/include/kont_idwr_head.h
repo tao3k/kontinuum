@@ -302,11 +302,8 @@ void kont_idwr_spine_lda_close(kont_idwr_spine_lda_wavefront_t *ew);
 
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
-/* Elastic Spine Breathing + Zero-Copy Row `token_embd` & Tiled `output.weight` LM-Head +
- * 4-Metric Honest Darwin Memory Audit (`csrc/core/idwr_zerocopy_head_and_breath.c`, `REQ-IDWR-63`). */
-int32_t kont_idwr_memory_audit_4metric(kont_idwr_spine_lda_wavefront_t *ew,
-                                       uint32_t min_headroom_mb,
-                                       uint64_t out_u64_6[6]);
+/* Elastic Spine Breathing + Zero-Copy Row `token_embd` & Tiled `output.weight` LM-Head
+ * (`csrc/core/idwr_zerocopy_head_and_breath.c`, `REQ-IDWR-63`). */
 int32_t kont_idwr_spine_lda_breathe_slots(kont_idwr_spine_lda_wavefront_t *ew,
                                           uint32_t target_slots_per_layer,
                                           const uint32_t *expand_eids_l_s,

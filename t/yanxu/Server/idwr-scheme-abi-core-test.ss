@@ -14,6 +14,7 @@
 ;;;   3. Gemma-4-26B-A4B GGUF (13.43 GiB, 30L, 128 experts, Q4_0)
 
 (import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/scheme-tensor-abi
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
@@ -330,11 +331,10 @@
          (hds-ok?  (verify-expert-planner-and-fiber-hds!)))
     (let-values (((qw-ok? qw-bad)           (verify-wave2-qwen-config!))
                  ((cat-ok? plas-ok? rad-ok?) (verify-wave3-catalog-and-schedulers!)))
-      (let* ((mem6 (make-u64vector 6 0))
-             (_    (c-kont-idwr-memory-audit-4metric #f 4096 mem6))
-             (phys (u64vector-ref mem6 0))
-             (res  (u64vector-ref mem6 1))
-             (hr   (u64vector-ref mem6 3))
+      (let* ((aud  (memory-audit-4metric #f 4096))
+             (phys (cdr (assq 'phys-footprint-mb aud)))
+             (res  (cdr (assq 'resident-mb aud)))
+             (hr   (cdr (assq 'darwin-headroom-mb aud)))
              (v17  (u32vector 1 1 0 30 (if oj-ok? 1 0)
                               2 5 (if gguf-ok? 1 0)
                               (if hds-ok? 1 0) (if qw-ok? 1 0) qw-bad

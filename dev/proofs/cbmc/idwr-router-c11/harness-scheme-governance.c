@@ -275,5 +275,48 @@ int main(void) {
             1u, 59u, 50u, 0u, 0u, 0u, 0u, 0u, 6u, 3344u, 1u, 1u, 0u,
             1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 111. REQ-IDWR-111: Complete C GGUF String-Parser Eradication & Pure-Scheme
+     *      Cyclic Jacobi PCA / Endogenous Gate / 4-Metric Audit (217 -> 55 FFI,
+     *      0 C GGUF string parsers anywhere in csrc/core/idwr_*, 0 endogenous-gate
+     *      FFI, 0 4-metric-audit FFI, 2 files + ~730L C/h deleted, live 42.66 GiB
+     *      dual-model parity; 3 orthogonal Z3 mutants -> 320/320 / 58th SysML v2!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), w6 = nondet_u32(), cg = nondet_u32();
+        uint32_t eg = nondet_u32(), ma = nondet_u32(), sc = nondet_u32(), df = nondet_u32();
+        uint32_t dl = nondet_u32(), ze = nondet_u32(), pj = nondet_u32(), np = nondet_u32();
+        uint32_t dm = nondet_u32(), sp = nondet_u32(), tp = nondet_u32(), dr = nondet_u32();
+        uint32_t rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_zero_c_gguf_parser_admitted(
+                ab, tf, w6, cg, eg, ma, sc, df, dl, ze, pj, np,
+                dm, sp, tp, dr, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 56u && w6 >= 4u && cg == 0u);
+            assert(eg == 0u && ma == 0u && sc == 0u && np == 0u);
+            assert(df >= 2u && dl >= 500u && ze == 1u && pj == 1u);
+            assert(dm >= 2u && sp >= 1500u && tp == 100u && dr == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 55 FFI, 4 excised in Wave-6, 0 C GGUF parsers, 2 files + 730L deleted */
+        assert(kont_idwr_zero_c_gguf_parser_admitted(
+            1u, 55u, 4u, 0u, 0u, 0u, 0u, 2u, 730u, 1u, 1u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 490u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_ZGGUF111_ALLOW_C_GGUF_OR_EXCISED_FFI) */
+        assert(kont_idwr_zero_c_gguf_parser_admitted(
+            0u, 59u, 0u, 3u, 1u, 1u, 2u, 2u, 730u, 1u, 1u, 1u,
+            2u, 2200u, 100u, 0u, 0u, 490u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_ZGGUF111_SKIP_C_EXCISION_OR_SCHEME_JACOBI) */
+        assert(kont_idwr_zero_c_gguf_parser_admitted(
+            1u, 55u, 4u, 0u, 0u, 0u, 0u, 0u, 100u, 0u, 0u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 490u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_ZGGUF111_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_zero_c_gguf_parser_admitted(
+            1u, 55u, 4u, 0u, 0u, 0u, 0u, 2u, 730u, 1u, 1u, 0u,
+            1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

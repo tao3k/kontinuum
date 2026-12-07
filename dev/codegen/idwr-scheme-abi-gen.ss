@@ -108,7 +108,9 @@
     ("KONT_IDWR_SIDECAR_CAP_ABI_VERSION"          1 "REQ-IDWR-108 capability-oriented native sidecar ABI version")
     ("KONT_IDWR_FFI_CONVERGENCE_ABI_VERSION"      1 "REQ-IDWR-109 zero-admitted-FFI pure-Scheme convergence ABI version")
     ("KONT_IDWR_EMMU_DEFFI_ABI_VERSION"           1 "REQ-IDWR-110 complete EMMU/ref/legacy FFI eradication ABI version")
-    ("KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL"     60 "Strict ceiling on hardware-only 4-domain native sidecar FFI bindings")))
+    ("KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL"     60 "Strict ceiling on hardware-only 4-domain native sidecar FFI bindings")
+    ("KONT_IDWR_ZERO_C_GGUF_PARSER_ABI_VERSION"   1 "REQ-IDWR-111 zero-C-GGUF-parser & pure-Scheme Jacobi/Gate ABI version")
+    ("KONT_IDWR_MAX_WAVE6_FFI_TOTAL"             56 "Strict Wave-6 ceiling on hardware-only native sidecar FFI bindings")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -155,7 +157,11 @@
          ((== KONT_IDWR_EMMU_DEFFI_ABI_VERSION 1)
           "REQ-IDWR-110 complete EMMU FFI eradication ABI version must equal 1")
          ((<= KONT_IDWR_MAX_HARDWARE_ONLY_FFI_TOTAL 60)
-          "Hardware-only native sidecar FFI ceiling must stay <= 60 bindings")))))
+          "Hardware-only native sidecar FFI ceiling must stay <= 60 bindings")
+         ((== KONT_IDWR_ZERO_C_GGUF_PARSER_ABI_VERSION 1)
+          "REQ-IDWR-111 zero-C-GGUF-parser ABI version must equal 1")
+         ((<= KONT_IDWR_MAX_WAVE6_FFI_TOTAL 56)
+          "Wave-6 hardware-only native sidecar FFI ceiling must stay <= 56 bindings")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

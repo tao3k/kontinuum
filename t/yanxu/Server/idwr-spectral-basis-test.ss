@@ -150,12 +150,11 @@
          (rc   (eval-spectral-bank! "Case-C Online Context Basis V_32 (Layer 15, 24.8x FP16 Comp)"
                                     sb-c gguf "blk.15.ffn_gate_up_exps.weight" qh15 wave 704 dirty-mask))
          (_    (close-spectral-bank! sb-c)))
-    (let ((u6 (make-u64vector 6 0)))
-      (c-kont-idwr-memory-audit-4metric #f 4096 u6)
+    (let ((aud (memory-audit-4metric #f 4096)))
       (displayln "-----------------------------------------------------------------------")
-      (displayln "[4-METRIC DARWIN AUDIT] phys=" (u64vector-ref u6 0) " MiB"
-                 " resident=" (u64vector-ref u6 1) " MiB"
-                 " headroom=" (u64vector-ref u6 3) " MiB (0 B MAP_ANON residual slab!)"))
+      (displayln "[4-METRIC DARWIN AUDIT] phys=" (cdr (assq 'phys-footprint-mb aud)) " MiB"
+                 " resident=" (cdr (assq 'resident-mb aud)) " MiB"
+                 " headroom=" (cdr (assq 'darwin-headroom-mb aud)) " MiB (0 B MAP_ANON residual slab!)"))
     (unless (and (< (list-ref ra 2) 5.0) (= (list-ref ra 3) 0.0) (= (list-ref ra 4) 0)
                  (car rb) (< (list-ref rb 2) 5.0) (= (list-ref rb 3) 0.0) (= (list-ref rb 4) 0)
                  (car rc) (< (list-ref rc 2) 5.0) (= (list-ref rc 3) 0.0) (= (list-ref rc 4) 0))

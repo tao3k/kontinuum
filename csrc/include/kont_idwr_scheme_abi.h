@@ -79,12 +79,12 @@ int32_t kont_idwr_bitplane_split_at_offset(const char *gguf_path,
                                            const char *kbp_path,
                                            uint64_t out_u64_8[8]);
 
-/* Wave 1.2e: Zero-string Spectral Basis builder at Scheme-resolved router + expert offsets.
- *   `meta_u64_10` has `KONT_IDWR_SB_META_U64_WORDS` (10) entries:
- *     [0..4] router: (abs_off, dim0, dim1, dtype, 0)
- *     [5..9] exps:   (abs_off, dim0, dim1, dim2, dtype) */
+/* Wave 1.2e / Wave 6 (`REQ-IDWR-111`): Zero-string Spectral Basis Q4_0 quotient projector.
+ *   Scheme computes orthonormal `vr_f32` (`rank_r x H`) via pure-Scheme Cyclic Jacobi PCA
+ *   and supplies `meta_u64_10[5..9]` = `(abs_off, dim0=H, dim1=R_exp_full, dim2=E_tot, dtype=2)`. */
 kont_idwr_spectral_bank_t *kont_idwr_spectral_bank_build_at_offsets(const char *gguf_path,
                                                                     const uint64_t meta_u64_10[10],
+                                                                    const float *vr_f32,
                                                                     uint32_t rank_r,
                                                                     uint32_t n_experts_build,
                                                                     uint32_t rows_per_expert,

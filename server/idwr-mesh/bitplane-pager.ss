@@ -40,7 +40,7 @@
 
 (def (bitplane-split-gguf-tensor! gguf-path tensor-name kbp-path)
   (let ((gidx (if (string? gguf-path)
-                (gguf-parse-header-scheme gguf-path)
+                (gguf-parse-header-scheme-cached gguf-path)
                 gguf-path)))
     (bitplane-split-from-index! gidx tensor-name kbp-path)))
 
@@ -106,15 +106,24 @@
 
 (def (bitplane-ref-q4-0-matmul! gguf-path tensor-name x-f32 wave-tokens row-start row-count
                                 n-threads: (n-threads 8))
-  (let ((yref (make-f32vector (* wave-tokens row-count) 0.0))
-        (f2   (make-f64vector 2 0.0)))
-    (unless (= (c-kont-idwr-bitplane-ref-q4-0-matmul
-                gguf-path tensor-name x-f32 wave-tokens row-start row-count n-threads yref f2)
-               1)
-      (error "kont_idwr_bitplane_ref_q4_0_matmul failed" tensor-name))
-    (.o wall-ms: (f64vector-ref f2 0)
-        ref-l2:  (f64vector-ref f2 1)
-        y-f32:   yref)))
+  (let* ((gidx (if (string? gguf-path)
+                 (gguf-parse-header-scheme-cached gguf-path)
+                 gguf-path))
+         (t    (gguf-index-find gidx tensor-name)))
+    (unless (and t (fx= (gguf-tensor-dtype t) 2))
+      (error "bitplane-ref-q4-0-matmul!: Q4_0 tensor not found" tensor-name))
+    (let* ((n-cols (gguf-tensor-d0 t))
+           (n-rows (* (gguf-tensor-d1 t) (gguf-tensor-d2 t) (gguf-tensor-d3 t)))
+           (yref   (make-f32vector (* wave-tokens row-count) 0.0))
+           (f2     (make-f64vector 2 0.0)))
+      (unless (= (c-kont-idwr-bitplane-ref-q4-0-matmul
+                  (gguf-index-path gidx) (gguf-tensor-abs-off t) n-rows n-cols
+                  x-f32 wave-tokens row-start row-count n-threads yref f2)
+                 1)
+        (error "kont_idwr_bitplane_ref_q4_0_matmul failed" tensor-name))
+      (.o wall-ms: (f64vector-ref f2 0)
+          ref-l2:  (f64vector-ref f2 1)
+          y-f32:   yref))))
 
 (def (bitplane-5d-contract-admitted? anon-bytes page-aligned-16k lossless-exact
                                      plane1-mapped-coarse plane0-saving-pct

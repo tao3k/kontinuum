@@ -42,10 +42,12 @@
   NativeSidecarBoundaryReport.
   FfiSurfaceConvergenceReport.
   EmmuFfiEradicationReport.
+  ZeroCGgufParserReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
   cap-darwin-phys-footprint-kb
+  cap-darwin-memory-breakdown
   cap-posix-page-size
   cap-metal-alloc-info
   cap-metal-wavefront-upload-act!
@@ -58,7 +60,10 @@
   ffi-surface-convergence-report->json
   emmu-ffi-eradication-admitted?
   audit-emmu-ffi-eradication
-  emmu-ffi-eradication-report->json)
+  emmu-ffi-eradication-report->json
+  zero-c-gguf-parser-admitted?
+  audit-zero-c-gguf-parser
+  zero-c-gguf-parser-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -154,6 +159,14 @@
 (def (cap-darwin-phys-footprint-kb)
   (let ((u8 (cap-query-raw! +sidecar-domain-darwin-mach-vm+ +cap-op-phys-footprint-kb+ 0)))
     (u64vector-ref u8 0)))
+
+(def (cap-darwin-memory-breakdown)
+  (let ((u8 (cap-query-raw! +sidecar-domain-darwin-mach-vm+ +cap-op-phys-footprint-kb+ 0)))
+    `((phys-footprint-kb . ,(u64vector-ref u8 0))
+      (phys-footprint-mb . ,(u64vector-ref u8 1))
+      (resident-mb       . ,(u64vector-ref u8 2))
+      (internal-anon-mb  . ,(u64vector-ref u8 3))
+      (external-file-mb  . ,(u64vector-ref u8 4)))))
 
 (def (cap-posix-page-size)
   (let ((u8 (cap-query-raw! +sidecar-domain-posix-zerocopy-io+ +cap-op-page-size+ 0)))
@@ -492,3 +505,73 @@
   (call-with-output-string
     (lambda (p)
       (write-json p (proto->json-hash EmmuFfiEradicationReport. rep)))))
+
+;; ----------------------------------------------------------------------------
+;; REQ-IDWR-111 (Wave-6): Zero C GGUF String Parser + Pure-Scheme Jacobi/Gate/Audit
+;; ----------------------------------------------------------------------------
+(def ZeroCGgufParserReport.
+  (Record
+    total-ffi-count:              [Integer]
+    wave-six-ffi-excised:         [Integer]
+    cumulative-ffi-excised:       [Integer]
+    c-gguf-scanner-refs:          [Integer]
+    endogenous-gate-ffi-count:    [Integer]
+    mem-audit-ffi-count:          [Integer]
+    spectral-ctx-basis-ffi-count: [Integer]
+    deleted-wave-six-files:       [Integer]
+    zero-endogenous-header:       [Bool]
+    pure-scheme-jacobi-ready:     [Bool]
+    new-per-component-ffi:        [Integer]))
+
+(def (zero-c-gguf-parser-admitted?
+       abi-check-ok total-ffi wave-six-excised c-gguf-refs endo-ffi mem-audit-ffi
+       spec-ctx-basis-ffi deleted-files deleted-c-lines zero-endo-hdr
+       pure-scheme-jacobi-ok new-per-comp dual-models-hot min-hw-speedup-x1000
+       token-parity-pct max-drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 56)
+       (>= wave-six-excised 4)
+       (= c-gguf-refs 0) (= endo-ffi 0) (= mem-audit-ffi 0)
+       (= spec-ctx-basis-ffi 0) (= new-per-comp 0)
+       (>= deleted-files 2) (>= deleted-c-lines 500)
+       (= zero-endo-hdr 1) (= pure-scheme-jacobi-ok 1)
+       (>= dual-models-hot 2) (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100) (= max-drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (audit-zero-c-gguf-parser (repo-root "."))
+  (let* ((ffi-txt   (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (zch-txt   (%read-file-text (string-append repo-root "/csrc/core/idwr_zc_embd_head_internal.h")))
+         (sb-txt    (%read-file-text (string-append repo-root "/csrc/core/idwr_spectral_basis.c")))
+         (bp-txt    (%read-file-text (string-append repo-root "/csrc/core/idwr_bitplane_pager.c")))
+         (tot-ffi   (%count-ffi-fns ffi-txt))
+         (c-gguf    (+ (%count-substring zch-txt "idwr_gguf_legacy_scan_fd")
+                       (%count-substring sb-txt  "sb8_locate_pair")
+                       (%count-substring bp-txt  "kbp_locate_gguf_q4_0")))
+         (endo-ffi  (%count-substring ffi-txt "(c-kont-idwr-endogenous-self-gate"))
+         (maud-ffi  (%count-substring ffi-txt "(c-kont-idwr-memory-audit-4metric"))
+         (sctx-ffi  (+ (%count-substring ffi-txt "(c-kont-idwr-spectral-bank-build-ctx")
+                       (%count-substring ffi-txt "(c-kont-idwr-spectral-bank-build-basis-only")))
+         (del-files (+ (if (file-exists? (string-append repo-root "/csrc/core/idwr_endogenous_gate.c")) 0 1)
+                       (if (file-exists? (string-append repo-root "/csrc/include/kont_idwr_endogenous_gate.h")) 0 1)))
+         (zero-eh?  (not (%string-contains? ffi-txt "kont_idwr_endogenous_gate.h")))
+         (scm-jac?  (not (%string-contains? sb-txt "sb8_jacobi_eigen")))
+         (new-pc    (if (%string-contains? ffi-txt "zero-c-gguf") 1 0)))
+    (.o (:: @ ZeroCGgufParserReport.)
+        total-ffi-count:              tot-ffi
+        wave-six-ffi-excised:         (max 0 (- 59 tot-ffi))
+        cumulative-ffi-excised:       (max 0 (- 217 tot-ffi))
+        c-gguf-scanner-refs:          c-gguf
+        endogenous-gate-ffi-count:    endo-ffi
+        mem-audit-ffi-count:          maud-ffi
+        spectral-ctx-basis-ffi-count: sctx-ffi
+        deleted-wave-six-files:       del-files
+        zero-endogenous-header:       zero-eh?
+        pure-scheme-jacobi-ready:     scm-jac?
+        new-per-component-ffi:        new-pc)))
+
+(def (zero-c-gguf-parser-report->json rep)
+  (call-with-output-string
+    (lambda (p)
+      (write-json p (proto->json-hash ZeroCGgufParserReport. rep)))))

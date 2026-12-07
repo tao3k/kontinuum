@@ -26,48 +26,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#if defined(__APPLE__)
-#include <mach/mach.h>
-#include <mach/task_info.h>
-#endif
-
 /* Existing Q6_K row dequantizer in `csrc/core/dtype_traits.c` */
 extern void kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems);
 
 /* =========================================================================
- * 1. 4-Metric Honest Darwin Memory Audit
- * ========================================================================= */
-int32_t kont_idwr_memory_audit_4metric(kont_idwr_spine_lda_wavefront_t *ew,
-                                       uint32_t min_headroom_mb,
-                                       uint64_t out_u64_6[6]) {
-    if (!out_u64_6) return 0;
-    uint64_t phys_kb = 0ULL, res_kb = 0ULL, internal_kb = 0ULL, external_kb = 0ULL;
-#if defined(__APPLE__)
-    task_vm_info_data_t vm;
-    mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &cnt) == KERN_SUCCESS) {
-        phys_kb     = (uint64_t)vm.phys_footprint / 1024ULL;
-        res_kb      = (uint64_t)vm.resident_size  / 1024ULL;
-        internal_kb = (uint64_t)vm.internal       / 1024ULL;
-        external_kb = (uint64_t)vm.external       / 1024ULL;
-    }
-#endif
-    uint64_t mtl_mb = (ew && ew->mtl_dev)
-        ? (kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL))
-        : 0ULL;
-    uint32_t pr[5] = {0, 0, 0, 0, 0};
-    (void)kont_idwr_darwin_vm_pressure_probe(min_headroom_mb, pr);
-    out_u64_6[0] = phys_kb / 1024ULL;     /* Activity Monitor Physical Footprint (MiB) */
-    out_u64_6[1] = res_kb / 1024ULL;      /* Total Process Resident Size (MiB) */
-    out_u64_6[2] = mtl_mb;                /* Metal currentAllocatedSize (MiB) */
-    out_u64_6[3] = (uint64_t)pr[0];       /* Darwin VM free/reclaimable headroom (MiB) */
-    out_u64_6[4] = internal_kb / 1024ULL; /* Private anonymous/internal pages (MiB) */
-    out_u64_6[5] = external_kb / 1024ULL; /* File-backed clean external pages (MiB) */
-    return 1;
-}
-
-/* =========================================================================
- * 2. Elastic Spine Breathing (`2/L <-> 1/L <-> 0/L`) under Darwin VM Pressure
+ * 1. Elastic Spine Breathing (`2/L <-> 1/L <-> 0/L`) under Darwin VM Pressure
  * ========================================================================= */
 static void slda_unmap_local_stratum(slda_stratum_t *st, int drop_pages) {
     if (!st || !st->active) return;

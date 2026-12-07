@@ -277,9 +277,25 @@ int32_t kont_idwr_sidecar_cap_query(uint32_t domain,
         return 1;
     }
     if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_PHYS_FOOTPRINT_KB) {
-        uint64_t kb = kont_idwr_process_phys_footprint_kb();
-        out_u64_8[0] = kb;
-        out_u64_8[1] = kb / 1024ULL;
+        uint64_t phys_kb = 0ULL, res_kb = 0ULL, internal_kb = 0ULL, external_kb = 0ULL;
+#if defined(__APPLE__)
+        task_vm_info_data_t vm;
+        mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &cnt) == KERN_SUCCESS) {
+            phys_kb     = (uint64_t)vm.phys_footprint / 1024ULL;
+            res_kb      = (uint64_t)vm.resident_size  / 1024ULL;
+            internal_kb = (uint64_t)vm.internal       / 1024ULL;
+            external_kb = (uint64_t)vm.external       / 1024ULL;
+        }
+#else
+        phys_kb = kont_idwr_process_phys_footprint_kb();
+        res_kb  = phys_kb;
+#endif
+        out_u64_8[0] = phys_kb;
+        out_u64_8[1] = phys_kb / 1024ULL;
+        out_u64_8[2] = res_kb / 1024ULL;
+        out_u64_8[3] = internal_kb / 1024ULL;
+        out_u64_8[4] = external_kb / 1024ULL;
         return 1;
     }
     if (domain == KONT_IDWR_SIDECAR_DOMAIN_DARWIN_MACH_VM && op == KONT_IDWR_CAP_OP_SIGNAL_INSTALL_STOP) {

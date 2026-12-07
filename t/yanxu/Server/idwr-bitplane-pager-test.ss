@@ -134,12 +134,11 @@
     ;; Case 2: Dense Attention Q Projection `blk.0.attn_q.weight` (`4,096 x 2,816` = `6.19 MiB` REAL Q4_0!)
     (run-tensor-case! "Gemma-4-26B Dense Attn-Q (6.19 MiB)" gguf "blk.0.attn_q.weight"
                       "/tmp/idwr_gemma26b_blk0_attnq.kbp" embw wave 0 4096 dirty-mask)
-    (let ((u6 (make-u64vector 6 0)))
-      (c-kont-idwr-memory-audit-4metric #f 4096 u6)
+    (let ((aud (memory-audit-4metric #f 4096)))
       (displayln "-----------------------------------------------------------------------")
-      (displayln "[4-METRIC DARWIN AUDIT] phys=" (u64vector-ref u6 0) " MiB"
-                 " resident=" (u64vector-ref u6 1) " MiB"
-                 " headroom=" (u64vector-ref u6 3) " MiB (0 B MAP_ANON weight slab!)"))
+      (displayln "[4-METRIC DARWIN AUDIT] phys=" (alist-ref aud 'phys-footprint-mb) " MiB"
+                 " resident=" (alist-ref aud 'resident-mb) " MiB"
+                 " headroom=" (alist-ref aud 'darwin-headroom-mb) " MiB (0 B MAP_ANON weight slab!)"))
     (displayln "HARNESS-OK")))
 
 (run-req68-live-suite!)
