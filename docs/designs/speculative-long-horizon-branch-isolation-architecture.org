@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Speculative Parallel Long-Horizon Branching & Defect M8 Isolation Firewall
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Speculative Parallel Long-Horizon Branching & Defect M8 Isolation Firewall :design:sdd:
+:PROPERTIES:
+:ID: kont-design-speculative-long-horizon-branch-isolation
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: SpeculativeLongHorizonBranchIsolation
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SpeculativeLongHorizonBranchIsolationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/speculative_long_horizon_branch_isolation_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Firewall (Defect M8)
+
+Sequential trial-and-error across `B` candidate sub-horizon plans incurs `O(B * K_max)` wall-clock latency. Parallel SMP exploration collapses latency by factor `B`, but unisolated parallel execution introduces *Cross-Plane Defect M8*: losing speculative branches mutate shared Ascent/Lineage state or replay stale deltas into the winning causal cone (`crossBranchLeaks > 0`). Kontinuum neutralizes Defect M8 via epoch-sandboxed parallel branch cones (`activeBranches <= 8`), atomic verified-winner commit fenced to `branchBaseEpoch == committedEpoch`, and `O(1)` epoch-bump bulk excision of all losing siblings.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.evolution= & =Runtime.concurrency= | Bounded SMP speculative fan-out (`activeBranches <= 8`), isolated branch sandboxes, and atomic winner epoch commit | `activeBranches <= 8`, `crossBranchLeaks == 0`, monotonic `committedEpoch` | [[file:../../runtime/evolution/long-horizon-coordinator.ss][long-horizon-coordinator.ss]] |
+| =Std.algorithms= (`+long-horizon-lineage-ascent-evolution`) | Epoch-fenced bitwise delta commit, `O(1)` sibling loser excision, and monotonic committed-mask retention | `unverifiedCommitAllowed == 0`, `committedFactLossAllowed == 0` | [[file:../../std/algorithms/long-horizon-lineage-ascent-evolution.ss][long-horizon-lineage-ascent-evolution.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Bounded Parallel Branch Fan-Out
+:PROPERTIES:
+:ID: kont-design-slbi-req-1
+:SYSML_REQ: REQ-SLBI-1
+:REQ_MODALITY: MUST
+:END:
+
+Speculative SMP parallel branching MUST enforce `activeBranches <= 8` and reject over-capacity forks fail-closed.
+
+**** Scenario: Over-Capacity Fork Is Refused Fail-Closed
+- WHEN `6` speculative branches are already active and a fork of `4` additional branches is requested
+- THEN `activeBranches` remains `6` and `rejectedStale` increments by `1`.
+
+*** Requirement: Defect M8 Zero Cross-Branch Leakage
+:PROPERTIES:
+:ID: kont-design-slbi-req-2
+:SYSML_REQ: REQ-SLBI-2
+:REQ_MODALITY: MUST
+:END:
+
+Sandboxed speculative branches MUST NOT mutate shared committed state prior to verified winner selection, enforcing `crossBranchLeaks == 0` across all traces.
+
+**** Scenario: Delayed Losing Sibling Replay Is Blocked After Winner Commit
+- WHEN `4` branches fork at epoch `1`, a verified winner commits fact `10` (advancing epoch to `2` and excising `3` losers), and a delayed sibling attempts to commit fact `99` at epoch `1`
+- THEN `committedFacts` remains `{10}`, `rejectedStale == 1`, and `crossBranchLeaks == 0`.
+
+*** Requirement: Atomic Epoch-Fenced Winner Commit
+:PROPERTIES:
+:ID: kont-design-slbi-req-3
+:SYSML_REQ: REQ-SLBI-3
+:REQ_MODALITY: MUST
+:END:
+
+Winner commit MUST require `branchBaseEpoch == committedEpoch`, `verified == true`, and `activeBranches > 0`, atomically advancing `committedEpoch` and bulk-excising all sibling losers in `O(1)`.
+
+**** Scenario: Unverified Winner Commit Is Rejected Fail-Closed
+- WHEN `3` speculative branches are active and an unverified commit (`verified == false`) arrives at the current epoch
+- THEN `committedFacts` remains unchanged, `activeBranches == 3`, and `rejectedStale == 1`.
+
+*** Requirement: Monotonic Committed Fact Retention
+:PROPERTIES:
+:ID: kont-design-slbi-req-4
+:SYSML_REQ: REQ-SLBI-4
+:REQ_MODALITY: MUST
+:END:
+
+Sibling excision and bulk abort MUST monotonically preserve all previously committed facts while delivering strict `B`-fold parallel wall-clock latency reduction for `B >= 2`.
+
+**** Scenario: Multi-Wave Parallel Exploration Retains Prior Committed Facts
+- WHEN wave `1` commits fact `1` across `4` branches and wave `2` commits fact `2` across `4` branches
+- THEN `committedFacts == {1, 2}`, `committedWinners == 2`, `excisedLosers == 6`, and `committedEpoch == 3`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SpeculativeLongHorizonBranchIsolationSafety.lean][SpeculativeLongHorizonBranchIsolationSafety.lean]] (8/8 theorems: Defect M8 unisolated-leakage witness, arbitrary-trace induction proving `crossBranchLeaks == 0`, delayed sibling replay block, unverified commit rejection, monotonic committed-bit retention, and `B`-fold parallel latency dominance, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/speculative_long_horizon_branch_isolation_spec.qnt][speculative_long_horizon_branch_isolation_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations, `seed=0x9f348e2874921013`).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/speculative-long-horizon-branch-isolation.sysml][speculative-long-horizon-branch-isolation.sysml]] (`SpeculativeLongHorizonBranchIsolation`, `REQ-SLBI-1..4`, `Audit() = true`).

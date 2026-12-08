@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Twenty-One Fundamental Ceilings Broken & Verified Gain Boundaries
+#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Twenty-Four Fundamental Ceilings Broken & Verified Gain Boundaries
 #+PROPERTY: ARTIFACT_CLASS architecture
 #+OPTIONS: toc:2
 
-* Architecture Audit: Red-Blue Adversarial Reflection, Twenty-One Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
+* Architecture Audit: Red-Blue Adversarial Reflection, Twenty-Four Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
 :PROPERTIES:
 :ID: kont-arch-red-blue-ceiling-break-audit
 :ARTIFACT_KIND: architecture
@@ -21,9 +21,9 @@
 :QUINT_SPEC: dev/proofs/quint/red_blue_adversarial_stress_spec.qnt
 :END:
 
-** 1. Twenty-One Fundamental Ceilings Broken (Beyond Bandwidth, Single-Node Silicon & Long-Horizon Agent Collapse)
+** 1. Twenty-Four Fundamental Ceilings Broken (Beyond Bandwidth, Single-Node Silicon & Open-World Infinite-Horizon Collapse)
 
-Kontinuum does not merely optimize local inference throughput; it dismantles twenty-one structural ceilings hard-wired into mainstream Transformer engines, single-vendor accelerators, stateless long-horizon agents, static compilers, and forward-only runtimes:
+Kontinuum does not merely optimize local inference throughput; it dismantles twenty-four structural ceilings hard-wired into mainstream Transformer engines, single-vendor accelerators, stateless/open-world long-horizon agents, static compilers, and forward-only runtimes:
 
 | # | Fundamental Ceiling Broken | Root Structural Cause in Mainstream Systems | Kontinuum Architectural Breakthrough | Fundamental Problem Solved |
 |---|---|---|---|---|
@@ -48,6 +48,9 @@ Kontinuum does not merely optimize local inference throughput; it dismantles twe
 | *19* | *Long-Horizon Compounding Drift `(1 - eps)^H -> 0` & Dead-Branch Transcript Pollution* | Unverified flat autoregressive/ReAct chains accumulate unbounded drift across `H` steps and retain failed backtracking branches in linear context until memory and signal collapse | *Lineage Bi-Temporal Causal-Provenance DAG* (verifier-fenced sub-horizon cap `K_max = 8`, exact `0` drift reset on verified milestone seal, pre-read Dusa `bot` excision with `0` dead reads, constant `<= 4096 B` active frontier) | Breaks exponential long-horizon drift collapse and transcript bloat across arbitrary horizon `H` ([[file:../designs/long-horizon-lineage-causal-collapse-architecture.org][spec]]) |
 | *20* | *Cyclic Non-Monotonic Planning Oscillation, `O(H^2)` Subgoal Re-Derivation & Defect M6 Phantom Leakage* | Unstratified symbolic-neural loops oscillate forever on negated cycles, re-derive known subgoals from scratch, and leak retracted stale-epoch facts across backtracking boundaries | *Ascent Stratified Semi-Naive Monotonic Fixpoint* (finite Herbrand Lyapunov bound `<= D` productive steps, `0` redundant derivations, bitwise-OR SMP confluence, Defect M6 `factEpoch == lineageEpoch and branchAlive` fence) | Exact finite confluent long-horizon subgoal closure with `0` phantom derivations under arbitrary retractions ([[file:../designs/ascent-monotonic-long-horizon-fixpoint-architecture.org][spec]]) |
 | *21* | *Delayed Long-Horizon Credit Assignment Collapse & Defect M7 Goodhart Policy Regression* | Blind global-reward mutation over long horizons misattributes credit across `H` steps and accepts unsealed proxy-gaming policies that silently destroy earlier solved milestones | *Lineage-Attributed Credit Assignment & Dual-Sealed Pareto Evolution* (causal-cone gene blame, Ascent regression firewall `regressed == 0`, bounded trust region `<= 16`, dual-sealed Pareto promotion with atomic rollback) | Monotonic non-regressing long-horizon policy self-improvement across arbitrary generations with `0` Goodhart regressions ([[file:../designs/lineage-attributed-long-horizon-evolution-architecture.org][spec]]) |
+| *22* | *Single-Level `O(M)` Milestone-Table Growth & Mid-Compaction Crash Amnesia* | Even with sub-horizon sealing, `10^4..10^6`-step multi-day tasks overflow flat `O(M)` milestone tables in RAM and lose committed work when power fails mid-overwrite | *Hierarchical Multi-Scale Milestone Folding & Alternating A/B Atomic Checkpoints* (fixed-slot `<= 8` radix ring `<= 2048 B`, standby-bank atomic flip, exact `durable == active + folded` conservation) | Strictly constant `O(1)` infinite-horizon RAM ceiling with `0` lost milestones and `0` corrupt recoveries across arbitrary crashes ([[file:../designs/hierarchical-long-horizon-resume-architecture.org][spec]]) |
+| *23* | *Sequential `O(B * K)` Long-Horizon Trial-and-Error & Defect M8 Cross-Branch Side-Effect Pollution* | Sequential plan search wastes `B`-fold wall-clock latency, while naïve parallel SMP branching leaks losing-branch dirty mutations and delayed replays into the winning causal cone | *Epoch-Sandboxed Speculative Parallel Branching* (`activeBranches <= 8`, verified winner commit fenced to `branchBaseEpoch == committedEpoch`, `O(1)` epoch-bump sibling excision) | Strict `B`-fold parallel wall-clock speedup with `0` Defect M8 cross-branch leaks and monotonic committed fact retention ([[file:../designs/speculative-long-horizon-branch-isolation-architecture.org][spec]]) |
+| *24* | *Closed-World Static-Assumption Fragility & Defect M9 Stale-World Commit / Restart Amnesia* | External repo/API mutations during multi-hour tasks cause closed-world planners to commit against obsolete seals (`staleWorldCommits > 0`) or wipe all unaffected verified progress on restart | *World-Epoch Invalidation Fence & Surgical Dirty-Cone Re-Verification* (`worldEpoch` commit gate, bitwise surgical overlap invalidation, disjoint clean-cone preservation, universe conservation) | Zero Defect M9 stale-world commits and zero wasted clean-cone restarts across open-world non-stationary tasks ([[file:../designs/non-stationary-long-horizon-world-drift-architecture.org][spec]]) |
 
 ** 2. Red-Team vs. Blue-Team Adversarial Stress-Test Matrix
 

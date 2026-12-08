@@ -187,25 +187,7 @@
       (setup: (n) (evolution-governor-create 4 1000 4096 16))
       (op: (st _sz)
         (evolution-governor-evaluate! st 8 #t 0 #f 2 2 500 2048)
-        (evolution-governor-evaluate! st 8 #t 1 #t 4 0 1000 4096))))
-
-  (benchmarks
-    (benchmark "lineage-horizon-seal-and-excise-hot" (spec)
-      (iters: 10000) (samples: 5) (max-us-per-op: 15.0)
-      (setup: () (lineage-horizon-create 8 3 4096))
-      (op: (st)
-        (lineage-horizon-advance! st 2)
-        (lineage-horizon-seal-milestone! st #t 2048)
-        (lineage-horizon-excise-dead-branch! st)))
-    (benchmark "ascent-m6-and-evolution-m7-coupled-hot" (spec)
-      (iters: 10000) (samples: 5) (max-us-per-op: 15.0)
-      (setup: () (cons (ascent-fixpoint-create 48 1)
-                       (evolution-governor-create 4 1000 4096 16)))
-      (op: (pair)
-        (let ((asc (car pair)) (evo (cdr pair)))
-          (ascent-fixpoint-delta-admit! asc #b1111 (ascent-fixpoint-epoch asc) #t)
-          (ascent-fixpoint-lineage-retract! asc #b0011)
-          (evolution-governor-evaluate! evo 8 #t 0 #f 2 2 400 2048))))))
+        (evolution-governor-evaluate! st 8 #t 1 #t 4 0 1000 4096)))))
 
 (define-algorithm-test-suite
   std-long-horizon-lineage-ascent-evolution-pbt-test

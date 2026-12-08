@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Open-World Non-Stationary Drift & Defect M9 Surgical Dirty-Cone Re-Verification
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Open-World Non-Stationary Drift & Defect M9 Surgical Dirty-Cone Re-Verification :design:sdd:
+:PROPERTIES:
+:ID: kont-design-non-stationary-long-horizon-world-drift
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: NonStationaryLongHorizonWorldDrift
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/NonStationaryLongHorizonWorldDriftSafety.lean
+:QUINT_SPEC: dev/proofs/quint/non_stationary_long_horizon_world_drift_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Firewall (Defect M9)
+
+Real multi-hour and multi-day autonomous tasks execute in open, non-stationary environments where external repository files, APIs, or tool dependencies mutate mid-flight. Closed-world planners suffer *Cross-Plane Defect M9*: downstream steps blindly commit against a milestone whose external precondition shifted (`staleWorldCommits > 0`). Conversely, naïve full-task restarts discard unaffected verified milestones (`cleanConeWasted > 0`). Kontinuum solves both extremes via a monotonic `worldEpoch` invalidation fence combined with bitwise surgical dirty-cone invalidation and targeted re-verification.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.temporal-causality= & =Runtime.evolution= | External world-epoch tracking, surgical overlapping-mask dirty-cone invalidation, and fenced commit gating | `staleWorldCommits == 0`, `cleanConeWasted == 0`, monotonic `worldEpoch >= 1` | [[file:../../runtime/temporal-causality/store.ss][store.ss]], [[file:../../runtime/evolution/long-horizon-coordinator.ss][long-horizon-coordinator.ss]] |
+| =Std.algorithms= (`+long-horizon-lineage-ascent-evolution`) | Disjoint sealed/dirty bitmask maintenance, universe conservation, and surgical re-verification clearance | `(sealedMask &&& dirtyMask) == 0`, `sealedMask \|\|\| dirtyMask == UNIVERSE` | [[file:../../std/algorithms/long-horizon-lineage-ascent-evolution.ss][long-horizon-lineage-ascent-evolution.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Defect M9 Zero Stale-World Commits
+:PROPERTIES:
+:ID: kont-design-nlwd-req-1
+:SYSML_REQ: REQ-NLWD-1
+:REQ_MODALITY: MUST
+:END:
+
+Every commit MUST verify `sealWorldEpoch == worldEpoch`, zero overlap with `dirtyMask`, and full coverage in `sealedMask`, enforcing `staleWorldCommits == 0`.
+
+**** Scenario: Stale World-Epoch Commit Is Deterministically Blocked
+- WHEN an external shift impacts `{1, 2}` (advancing `worldEpoch` to `2`) and a commit arrives stamped with stale `worldEpoch == 1`
+- THEN `blockedStaleCommits == 1`, `successfulCommits == 0`, and `staleWorldCommits == 0`.
+
+*** Requirement: Surgical Clean-Cone Preservation
+:PROPERTIES:
+:ID: kont-design-nlwd-req-2
+:SYSML_REQ: REQ-NLWD-2
+:REQ_MODALITY: MUST
+:END:
+
+External mutations MUST invalidate strictly the overlapping subset into `dirtyMask`, preserving every disjoint clean milestone untouched (`cleanConeWasted == 0`).
+
+**** Scenario: Disjoint Clean Cone Commits Without Full-Task Restart
+- WHEN an external shift invalidates `{1, 2}` and a commit targets disjoint clean milestones `{3, 4, 5, 6}` at `worldEpoch == 2`
+- THEN the clean commit succeeds immediately (`successfulCommits == 1`, `cleanConeWasted == 0`).
+
+*** Requirement: Strict Sealed/Dirty Disjoint Conservation
+:PROPERTIES:
+:ID: kont-design-nlwd-req-3
+:SYSML_REQ: REQ-NLWD-3
+:REQ_MODALITY: MUST
+:END:
+
+Across all cascading world shifts and surgical re-verifications, `sealedMask` and `dirtyMask` MUST remain strictly disjoint while conserving their bitwise union.
+
+**** Scenario: Cascading Shifts and Partial Re-Verification Conserve Milestone Universe
+- WHEN `{1}` shifts, `{4, 5}` shifts, and `{1}` is surgically re-verified
+- THEN `sealedSet == {1, 2, 3, 6}`, `dirtySet == {4, 5}`, disjointness holds, and no milestone is dropped.
+
+*** Requirement: Monotonic Surgical Recovery Convergence
+:PROPERTIES:
+:ID: kont-design-nlwd-req-4
+:SYSML_REQ: REQ-NLWD-4
+:REQ_MODALITY: MUST
+:END:
+
+Verifier-confirmed surgical re-verification of the dirty cone MUST clear `dirtyMask` back to `0` and restore full commit eligibility without restarting clean milestones; failed re-verification MUST leave the dirty cone blocked.
+
+**** Scenario: Verified Surgical Re-Verification Restores Full Commit Eligibility
+- WHEN `{2, 3}` is invalidated by an external shift and subsequently passes surgical re-verification
+- THEN `dirtySet == {}`, `sealedSet == UNIVERSE`, and full-universe commit succeeds at `worldEpoch == 2`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/NonStationaryLongHorizonWorldDriftSafety.lean][NonStationaryLongHorizonWorldDriftSafety.lean]] (10/10 theorems: Defect M9 stale-world witness, arbitrary-trace induction proving `staleWorldCommits == 0` and disjointness, exact clean-cone preservation, universe conservation, stale-epoch blocking, and full dirty-cone recovery completeness, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/non_stationary_long_horizon_world_drift_spec.qnt][non_stationary_long_horizon_world_drift_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations, `seed=0x1daeb24b2ef95ac5`).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/non-stationary-long-horizon-world-drift.sysml][non-stationary-long-horizon-world-drift.sysml]] (`NonStationaryLongHorizonWorldDrift`, `REQ-NLWD-1..4`, `Audit() = true`).

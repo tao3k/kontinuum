@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Hierarchical Multi-Scale Milestone Folding & Crash-Resumable Infinite-Horizon Memory
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Hierarchical Multi-Scale Milestone Folding & Crash-Resumable Infinite-Horizon Memory :design:sdd:
+:PROPERTIES:
+:ID: kont-design-hierarchical-long-horizon-resume
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: HierarchicalLongHorizonResume
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/HierarchicalLongHorizonResumeSafety.lean
+:QUINT_SPEC: dev/proofs/quint/hierarchical_long_horizon_resume_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Crash Failure-Mode Bounds
+
+Even after sub-horizon drift collapse bounds each verified segment, a `10^4`-to-`10^6`-step multi-day autonomous task accumulates thousands of sealed milestones. A single-level flat milestone table still grows linearly `O(M)` until RAM exhaustion, while a single-slot checkpoint overwrite suffers catastrophic crash amnesia if power fails mid-compaction. Kontinuum breaks both ceilings via fixed-slot radix-`r` hierarchical milestone folding (`activeSlots <= 8`, `<= 2048 B` active ring footprint independent of total horizon `H`) coupled with alternating A/B atomic checkpoint banks (`activeBank in {0, 1}`) that guarantee `lostMilestones == 0` and `corruptRecoveries == 0` across arbitrary crash-restart traces.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= (`+long-horizon-lineage-ascent-evolution`, `+content-packstore`) | Fixed-slot hierarchical radix folding ring slab (`<= 8` active slots, `<= 2048 B`) and exact milestone conservation | `activeSlots <= 8`, `durableMilestones == activeSlots + foldedMilestones` | [[file:../../std/algorithms/long-horizon-lineage-ascent-evolution.ss][long-horizon-lineage-ascent-evolution.ss]], [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]] |
+| =Runtime.evolution= & =Runtime.emmu= | Alternating A/B standby-bank atomic durable checkpoint commit and deterministic `atomicResume` recovery | `activeBank in {0, 1}`, `lostMilestones == 0`, `corruptRecoveries == 0`, monotonic `committedEpoch` | [[file:../../runtime/evolution/long-horizon-coordinator.ss][long-horizon-coordinator.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Constant Ring Memory Ceiling
+:PROPERTIES:
+:ID: kont-design-hlhr-req-1
+:SYSML_REQ: REQ-HLHR-1
+:REQ_MODALITY: MUST
+:END:
+
+Hierarchical radix folding MUST bound active milestone ring slots at `activeSlots <= 8` (`<= 2048 B`) independent of total horizon length `H` and verified milestone count `M`.
+
+**** Scenario: Full-Ring Auto-Compaction Keeps Active Slots Constant
+- WHEN `8` verified milestones fill the active ring and a 9th verified milestone commits
+- THEN the `8` active slots automatically fold into `foldedMilestones == 8`, `activeSlots` resets to `1`, and `durableMilestones == 9`.
+
+*** Requirement: Alternating A/B Atomic Checkpoint
+:PROPERTIES:
+:ID: kont-design-hlhr-req-2
+:SYSML_REQ: REQ-HLHR-2
+:REQ_MODALITY: MUST
+:END:
+
+Every durable milestone commit MUST write exclusively to the standby bank before flipping `activeBank`, ensuring mid-write power failure never modifies the active committed bank (`corruptRecoveries == 0`).
+
+**** Scenario: Mid-Write Standby Bank Corruption Leaves Active Bank Intact
+- WHEN `3` verified milestones are committed and a crash corrupts the standby bank mid-write
+- THEN `activeBank` retains `durableMilestones == 3` and `committedEpoch == 4` without corruption.
+
+*** Requirement: Zero Crash Milestone Loss
+:PROPERTIES:
+:ID: kont-design-hlhr-req-3
+:SYSML_REQ: REQ-HLHR-3
+:REQ_MODALITY: MUST
+:END:
+
+Crash recovery via `atomicResume` MUST deterministically restore the exact latest committed `durableMilestones` and `committedEpoch` with `lostMilestones == 0`.
+
+**** Scenario: Repeated Crash Storm Preserves Monotonic Durable Milestones
+- WHEN `3` interleaved commit-and-crash-resume cycles execute across alternating banks A and B
+- THEN `durableMilestones == 3`, `lostMilestones == 0`, and `corruptRecoveries == 0`.
+
+*** Requirement: Exact Hierarchical Milestone Conservation
+:PROPERTIES:
+:ID: kont-design-hlhr-req-4
+:SYSML_REQ: REQ-HLHR-4
+:REQ_MODALITY: MUST
+:END:
+
+Across all automatic compactions and explicit radix folds, `durableMilestones` MUST strictly equal `activeSlots + foldedMilestones` with zero accounting drift.
+
+**** Scenario: Explicit Radix Fold Conserves Total Verified Milestones
+- WHEN `4` active milestones undergo an explicit radix-`4` fold
+- THEN `activeSlots == 0`, `foldedMilestones == 4`, and `durableMilestones == 4`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/HierarchicalLongHorizonResumeSafety.lean][HierarchicalLongHorizonResumeSafety.lean]] (9/9 theorems: flat table `O(M)` No-Go, single-slot crash-loss No-Go, arbitrary-trace induction proving `O(1)` ring RAM ceiling, zero crash loss, round-trip identity, and flat-table memory dominance, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/hierarchical_long_horizon_resume_spec.qnt][hierarchical_long_horizon_resume_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/hierarchical-long-horizon-resume.sysml][hierarchical-long-horizon-resume.sysml]] (`HierarchicalLongHorizonResume`, `REQ-HLHR-1..4`, `Audit() = true`).

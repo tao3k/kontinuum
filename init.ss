@@ -40,7 +40,8 @@
       +epistemic-frontier-kernels
       +lineage-pool
       +single-node-lowmem-energy-engine
-      +long-horizon-lineage-ascent-evolution)
+      +long-horizon-lineage-ascent-evolution
+      +long-horizon-resumable-branch-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
