@@ -413,7 +413,7 @@
             (displayln "[STD-SINGLE-STREAM-OVERLAP] OK | waves=100 | actor_spawns="
                        (latent-propagator-state-ov-spawns st)
                        " | us_per_wave=" us-per-wave)))
-        (latent-propagator-close-overlap! st))
+        (latent-propagator-close-overlap! st)))
 
     (test-case "Std.Types & Std.Ops SSOT + unified Gerbil nursery parallel-for-each-range!"
       (check (element? DTypeSymbol 'mxfp4) => #t)
