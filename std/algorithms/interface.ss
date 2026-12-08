@@ -27,7 +27,9 @@
           kontinuum.cap.ngram-engram
           kontinuum.cap.latent-micro-propagator
           kontinuum.cap.spec-roofline
-          kontinuum.cap.plas-tree-reshaper)
+          kontinuum.cap.plas-tree-reshaper
+          kontinuum.cap.utf-bpe-normalizer
+          kontinuum.cap.lossless-gemv-cegar-planner)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -45,7 +47,9 @@
                           ngram-engram: impl.OpenAddressedEngramPrior.
                           latent-micro-propagator: impl.LatentMicroPropagatorBase.
                           spec-roofline: impl.SpeculativeRooflineSolver.
-                          plas-tree-reshaper: impl.PlasTreeReshaper.)))
+                          plas-tree-reshaper: impl.PlasTreeReshaper.
+                          utf-bpe-normalizer: impl.UtfBpeNormalizer.
+                          lossless-gemv-cegar-planner: impl.LosslessGemvCegarPlanner.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -59,4 +63,6 @@
               ngram-engram
               latent-micro-propagator
               spec-roofline
-              plas-tree-reshaper))
+              plas-tree-reshaper
+              utf-bpe-normalizer
+              lossless-gemv-cegar-planner))

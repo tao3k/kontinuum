@@ -10,10 +10,10 @@
         (only-in :clan/poo/object .o .@ .+ .call)
         :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
+        :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/continuation-batch
-        :tao3k/kontinuum/runtime/decode/utf8-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/engram-prior)
 
 (export plas-cjk-test)

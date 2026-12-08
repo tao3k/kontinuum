@@ -32,7 +32,9 @@
       +ngram-engram
       +latent-micro-propagator
       +spec-roofline
-      +plas-tree-reshaper)
+      +plas-tree-reshaper
+      +utf-bpe-normalizer
+      +lossless-gemv-cegar-planner)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

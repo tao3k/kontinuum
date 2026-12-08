@@ -17,7 +17,9 @@
         "ngram-engram.ss"
         "latent-micro-propagator.ss"
         "spec-roofline.ss"
-        "plas-tree-reshaper.ss")
+        "plas-tree-reshaper.ss"
+        (only-in "utf-bpe-normalizer.ss" UtfBpeNormalizer.)
+        (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.))
 
 (export
   SmoothRooflineOptimizer.
@@ -35,4 +37,6 @@
   SpeculativeRooflineSolver.
   PlasTreeReshaper.
   SingleUserConstantBudgetReshaper.
-  CloudConfidenceTruncateReshaper.)
+  CloudConfidenceTruncateReshaper.
+  UtfBpeNormalizer.
+  LosslessGemvCegarPlanner.)

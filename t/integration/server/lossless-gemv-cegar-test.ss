@@ -23,7 +23,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/c/tree
-        :tao3k/kontinuum/runtime/decode/lossless-gemv-cegar-planner
+        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
         :tao3k/kontinuum/runtime/decode/metal-gpu-capability)
 
 (export lossless-gemv-cegar-test)

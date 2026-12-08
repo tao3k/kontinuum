@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call)
         "platform-profile.ss"
         "continuation-batch.ss"
-        "lossless-gemv-cegar-planner.ss")
+        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner)
 
 (export
   (struct-out cegar-wave-telemetry)

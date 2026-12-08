@@ -13,14 +13,14 @@
 ;;;     integer vocabulary token IDs (`forced-skeleton-tokens`, `hot-vocab-tokens`).
 ;;;   - Diamond linearization delegates directly to Gerbil's native runtime
 ;;;     `:gerbil/runtime/c3` `c4-linearize*` and `clan/poo` multiple inheritance.
-;;;   - UTF-8 cross-token byte phase verification reuses `utf8-bpe-normalizer.ss`
+;;;   - UTF-8 cross-token byte phase verification reuses `std/algorithms/utf-bpe-normalizer.ss`
 ;;;     (backed by official `:std/encoding/utf8`).
 ;;;   - Hardware-agnostic across all 6 backends (`metal`, `cuda`, `rocm`,
 ;;;     `ascend`, `vulkan`, `cpu`).
 
 (import (only-in :gerbil/runtime/c3 c4-linearize*)
         (only-in :clan/poo/object .def .o .@ .+ .call)
-        :tao3k/kontinuum/runtime/decode/utf8-bpe-normalizer
+        :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
 (export
