@@ -13,6 +13,7 @@
 ;;;   - `REQ-ANIP-1`, `REQ-ANIP-6`, `REQ-ANIP-7`.
 
 (import :std/sync/concurrent
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
@@ -42,12 +43,18 @@
         scheduler-fastpath-record-dag-skip!
         scheduler-fastpath-record-tuner-skip!
         scheduler-fastpath-reset!
-        scheduler-fastpath-metrics)
+        scheduler-fastpath-metrics
+        server-vsync-frame-bank
+        server-vsync-admit-fg!
+        server-vsync-admit-bg!
+        server-vsync-reset-frame!
+        server-vsync-metrics)
 
 (def +LOCAL-CREDIT-NODE+ "local")
 
 (defstruct %server-credit-state
   ((ledger           : credit-ledger)
+   (frame-bank       : frame-quantum-bank)
    (req-leases-ct    : :object)   ;; ConcurrentTable[req-id -> credit-lease]
    (parked-leases-ct : :object)   ;; ConcurrentTable[cont-id -> credit-lease]
    (stat-admitted-b  : :object)
@@ -81,6 +88,7 @@
             (credit-ledger-set-capacity! lg +LOCAL-CREDIT-NODE+ (server-credit-default-capacity st))
             (make-%server-credit-state
               lg
+              (frame-quantum-bank-create)
               (make-concurrent-table 128 equal? equal?-hash)
               (new-eq-concurrent-table 128)
               (make-fx-counter 0)
@@ -340,3 +348,45 @@
           ("decode_host_us_total" dus)
           ("decode_host_step_count" dst)
           ("avg_decode_host_step_us" davg))))
+
+;; ============================================================================
+;; Post-Bandwidth 120Hz Global FrameQuantumBank (`+epistemic-governor`)
+;; Attached to `%server-credit-state` sidecar (preserves `make-server-state` ABI).
+;; ============================================================================
+
+(def (server-vsync-frame-bank (st : server-state)) => frame-quantum-bank
+  (%server-credit-state-frame-bank (%get-credit-state st)))
+
+(def (server-vsync-admit-fg! (st : server-state) (requested-us : :fixnum)) => :fixnum
+  (frame-bank-admit-fg! (server-vsync-frame-bank st) requested-us))
+
+(def (server-vsync-admit-bg! (st : server-state)
+                             (requested-us : :fixnum)
+                             (fg-waiting : :fixnum)
+                             (host-pressure : :fixnum)) => :fixnum
+  (let ((fb (server-vsync-frame-bank st)))
+    (frame-quantum-bank-fg-waiting-set! fb (fxmax 0 fg-waiting))
+    (frame-quantum-bank-host-pressure-set! fb (fxmax 0 host-pressure))
+    (frame-bank-admit-bg! fb requested-us)))
+
+(def (server-vsync-reset-frame! (st : server-state)
+                                (fg-waiting 0)
+                                (host-pressure 0)) => :void
+  (frame-bank-reset-tick! (server-vsync-frame-bank st) fg-waiting host-pressure)
+  (void))
+
+(def (server-vsync-metrics (st : server-state))
+  (let* ((fb (server-vsync-frame-bank st))
+         (fg (frame-quantum-bank-fg-used-us fb))
+         (bg (frame-quantum-bank-bg-used-us fb))
+         (hd (frame-bank-ui-headroom-us fb)))
+    (hash ("frame_budget_us" +vsync-frame-us+)
+          ("frame_epoch" (frame-quantum-bank-frame-epoch fb))
+          ("fg_used_us" fg)
+          ("bg_used_us" bg)
+          ("remaining_us" (frame-bank-remaining-us fb))
+          ("ui_headroom_us" hd)
+          ("fg_deferred" (frame-quantum-bank-fg-deferred fb))
+          ("bg_denials" (frame-quantum-bank-bg-denied-cnt fb))
+          ("invariants_ok" (and (fx<= (fx+ fg bg) +vsync-frame-bank-cap-us+)
+                                (fx>= hd (fx+ +vsync-ui-reserve-us+ +vsync-slc-guard-us+)))))))

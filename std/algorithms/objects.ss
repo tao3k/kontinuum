@@ -26,7 +26,8 @@
         "lineage-pool.ss"
         (only-in "single-node-lowmem-energy-engine.ss" SingleNodeLowmemEnergyEngine.)
         (only-in "long-horizon-lineage-ascent-evolution.ss" LongHorizonLineageAscentEvolution.)
-        (only-in "long-horizon-resumable-branch-governor.ss" LongHorizonResumableBranchGovernor.))
+        (only-in "long-horizon-resumable-branch-governor.ss" LongHorizonResumableBranchGovernor.)
+        (only-in "epistemic-slab-packstore.ss" EpistemicSlabPackStore.))
 
 (export
   SmoothRooflineOptimizer.
@@ -53,4 +54,5 @@
   LineagePoolDrafter.
   SingleNodeLowmemEnergyEngine.
   LongHorizonLineageAscentEvolution.
-  LongHorizonResumableBranchGovernor.)
+  LongHorizonResumableBranchGovernor.
+  EpistemicSlabPackStore.)

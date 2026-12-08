@@ -23,8 +23,7 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
-        :tao3k/kontinuum/runtime/decode/engram-prior
-        :tao3k/kontinuum/runtime/decode/l2-latent-propagator)
+        :tao3k/kontinuum/runtime/decode/platform-profile)
 
 (export
   std-testing-framework-soundness-test
@@ -477,12 +476,12 @@
       (op: (fx)
         (latent-sketch-hidden-slice-into! (car fx) 2560 2560 (cdr fx) 32)))))
 
-;; POO child spec inheriting `LatentPropagatorSpec.` against `L2LatentMicroPropagator.`!
-(define-algorithm-spec DecodeLatentPropagatorSpec. [LatentPropagatorSpec.]
-  (engine: L2LatentMicroPropagator.)
-  (feature: 'l2-latent-micro-propagator)
+;; POO child spec inheriting `LatentPropagatorSpec.` against `LatentMicroPropagatorBase.`!
+(define-algorithm-spec BoundedLatentPropagatorSpec. [LatentPropagatorSpec.]
+  (engine: LatentMicroPropagatorBase.)
+  (feature: 'latent-micro-propagator)
   (properties
-    (property "child-adapter-creates-bounded-memory-instance" (spec)
+    (property "core-engine-creates-bounded-memory-instance" (spec)
       (trials: 8) (seed: 1250)
       ((dim (gen-one-of '(16 32))))
       (let ((st (.call (.@ spec engine) create dim 128 #f)))
@@ -682,9 +681,9 @@
       (check (= (length (.@ DecodeEngramPriorSpec. complexity-laws))
                 (length (.@ NgramEngramSpec. complexity-laws))) => #t)
       (check (eq? (.@ DecodeEngramPriorSpec. engine) EngramPriorTable.) => #t)
-      (check (> (length (.@ DecodeLatentPropagatorSpec. properties))
+      (check (> (length (.@ BoundedLatentPropagatorSpec. properties))
                 (length (.@ LatentPropagatorSpec. properties))) => #t)
-      (check (eq? (.@ DecodeLatentPropagatorSpec. engine) L2LatentMicroPropagator.) => #t))))
+      (check (eq? (.@ BoundedLatentPropagatorSpec. engine) LatentMicroPropagatorBase.) => #t))))
 
 ;; =========================================================================
 ;; 3. Declarative Hygienic Test Suite Across All 12 Std.Algorithms + Children
@@ -705,7 +704,7 @@
   NgramEngramSpec.
   DecodeEngramPriorSpec.
   LatentPropagatorSpec.
-  DecodeLatentPropagatorSpec.
+  BoundedLatentPropagatorSpec.
   SpeculativeRooflineSpec.
   PlasTreeReshaperSpec.
   SingleUserReshaperSpec.

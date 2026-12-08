@@ -41,7 +41,8 @@
       +lineage-pool
       +single-node-lowmem-energy-engine
       +long-horizon-lineage-ascent-evolution
-      +long-horizon-resumable-branch-governor)
+      +long-horizon-resumable-branch-governor
+      +epistemic-slab-packstore)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

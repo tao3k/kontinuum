@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/mid-layer-compactor
-        :tao3k/kontinuum/runtime/decode/l2-latent-propagator
+        :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/emmu-kv/tree)
 
 (export zero-graph-four-pillars-test)
@@ -45,8 +45,8 @@
                 'q6k-msb3-cauchy-schwarz-max-stable-gumbel-pruner)
           (list MidLayerDeadBranchCompactor. 'mid-layer-dead-branch-compaction
                 'prefix-closed-mid-layer-activation-and-kv-compactor)
-          (list L2LatentMicroPropagator. 'l2-latent-micro-propagator
-                'embedding-free-l2-rls-propagator-with-srfi226-phase-overlap))))
+          (list LatentMicroPropagatorBase. 'latent-micro-propagator
+                'embedding-free-rls-bigram-propagator-with-persistent-actor-overlap))))
 
     (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (14), Zero-Shift (15) & Coalesced LM-Head (4)"
       (for-each
@@ -134,29 +134,30 @@
                (plan  (build-compacted-tree-plan ttree toks parents 8 (u32vector 0 2 5 7) 16)))
           (check (u8vector-length plan) => 1120))))
 
-    (test-case "6. Pillars 3 & 4 P-Core L2 Latent Propagator, RLS Learning & Async Overlap"
-      (let* ((st (make-l2-latent-propagator 32 512))
+    (test-case "6. Pillars 3 & 4 P-Core Latent Micro-Propagator, RLS Learning & Async Overlap"
+      (let* ((st (make-latent-propagator-core 32 512 #f))
              (h0 (make-f32vector 128 0.0))
              (h1 (make-f32vector 128 0.0))
              (h2 (make-f32vector 128 0.0)))
-        (check (< (l2-propagator-memory-bytes st) (* 4 1024 1024)) => #t)
+        (check (< (latent-propagator-memory-bytes st) (* 4 1024 1024)) => #t)
         (do ((i 0 (+ i 1))) ((= i 128))
           (f32vector-set! h0 i (exact->inexact (sin (* 0.1 (+ i 1)))))
           (f32vector-set! h1 i (exact->inexact (cos (* 0.1 (+ i 1)))))
           (f32vector-set! h2 i (exact->inexact (sin (* 0.2 (+ i 1))))))
-        (l2-propagator-reset! st '(10 20 30 40 50 10 20))
-        (l2-propagator-observe-verified! st 10 h0 128)
-        (l2-propagator-observe-verified! st 20 h1 128)
-        (l2-propagator-observe-verified! st 30 h2 128)
+        (latent-propagator-reset! st '(10 20 30 40 50 10 20))
+        (latent-propagator-observe-verified! st 10 h0 128)
+        (latent-propagator-observe-verified! st 20 h1 128)
+        (latent-propagator-observe-verified! st 30 h2 128)
         ;; Suffix hit proposes '(30 40 50)
-        (let ((prop (l2-propagator-propose st 4 0.0 0)))
+        (let ((prop (latent-propagator-propose st 4 0.0 0)))
           (check (pair? prop) => #t))
-        ;; Async overlap fiber completes cleanly with valid list
-        (let* ((hdl (l2-propagator-launch-overlap! st 4 0.0 0))
-               (res (l2-propagator-join-overlap! st hdl)))
+        ;; Async overlap actor completes cleanly with valid list
+        (let* ((hdl (latent-propagator-launch-overlap! st 4 0.0 0))
+               (res (latent-propagator-join-overlap! st hdl)))
           (check (list? res) => #t))
         ;; Anisotropy-immune cold-prose gate: low-margin single-count embeddings do NOT spam drafts!
-        (l2-propagator-reset! st '(901 902 903))
+        (latent-propagator-reset! st '(901 902 903))
         (do ((k 0 (+ k 1))) ((= k 20))
-          (l2-propagator-observe-verified! st (+ 1000 k) h0 128))
-        (check (l2-propagator-propose st 4 0.0 0) => '())))))
+          (latent-propagator-observe-verified! st (+ 1000 k) h0 128))
+        (check (latent-propagator-propose st 4 0.0 0) => '())
+        (latent-propagator-close-overlap! st)))))

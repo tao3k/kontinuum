@@ -36,7 +36,8 @@
           kontinuum.cap.lineage-pool
           kontinuum.cap.single-node-lowmem-energy-engine
           kontinuum.cap.long-horizon-lineage-ascent-evolution
-          kontinuum.cap.long-horizon-resumable-branch-governor)
+          kontinuum.cap.long-horizon-resumable-branch-governor
+          kontinuum.cap.epistemic-slab-packstore)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -63,7 +64,8 @@
                           lineage-pool: impl.LineagePoolDrafter.
                           single-node-lowmem-energy-engine: impl.SingleNodeLowmemEnergyEngine.
                           long-horizon-lineage-ascent-evolution: impl.LongHorizonLineageAscentEvolution.
-                          long-horizon-resumable-branch-governor: impl.LongHorizonResumableBranchGovernor.)))
+                          long-horizon-resumable-branch-governor: impl.LongHorizonResumableBranchGovernor.
+                          epistemic-slab-packstore: impl.EpistemicSlabPackStore.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -86,4 +88,5 @@
               lineage-pool
               single-node-lowmem-energy-engine
               long-horizon-lineage-ascent-evolution
-              long-horizon-resumable-branch-governor))
+              long-horizon-resumable-branch-governor
+              epistemic-slab-packstore))

@@ -21,6 +21,7 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call .cc)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
@@ -51,6 +52,9 @@
   admitter-for-profile
   check-platform-memory-budget
   check-fast-cache-working-set
+  make-engram-table-admitted
+  EngramPriorTable.
+  make-engram-prior
   ;; Fail-Closed 0-ULP, 6-Tuple Kernel & Heterogeneous Mesh Guards
   can-dispatch-zero-ulp?
   kernel-six-tuple-admitted?
@@ -380,3 +384,44 @@
               policy-bits: 0
               profile:     prof)
           overrides-obj)))
+
+;; Platform memory-budget admitted Engram Prior binding over `Std.Algorithms` `+ngram-engram`.
+(def (make-engram-table-admitted profile
+                                 (requested-slots : :fixnum)
+                                 model-mb dev-rt-mb dev-dr-mb host-rt-mb
+                                 (max-order 4)
+                                 (max-fanout 3)
+                                 (io-override #f))
+  (let* ((cap (if (fx<= requested-slots 16) 16 (engram-next-pow2 requested-slots)))
+         (mb  (engram-capacity-footprint-mb cap))
+         (rep (check-platform-memory-budget
+                profile model-mb dev-rt-mb dev-dr-mb host-rt-mb mb io-override)))
+    (if (not (memory-admission-report-admitted? rep))
+      (values #f rep)
+      (values (make-engram-table-raw cap max-order max-fanout rep) rep))))
+
+(.def (EngramPriorTable. self [OpenAddressedEngramPrior.])
+  profile: UnifiedAmxProfile.
+  table:   #f
+  .admitted?:     (lambda () (not (not (.@ self table))))
+  .footprint-mb:  (lambda () (let ((t (.@ self table))) (if t (engram-table-footprint-mb t) 0)))
+  .entry-count:   (lambda () (let ((t (.@ self table))) (if t (unbox (engram-table-count-box t)) 0)))
+  .seed-sequence!:
+  (lambda (seq (base-score 750))
+    (engram-insert-sequence! (.@ self table) seq base-score))
+  .query-into!:
+  (lambda (ctx ctx-len out-toks out-scores max-out)
+    (engram-query-into! (.@ self table) ctx ctx-len out-toks out-scores max-out))
+  .query:
+  (lambda (ctx (max-out 4))
+    (engram-query-list (.@ self table) ctx max-out)))
+
+(def (make-engram-prior profile requested-slots model-mb dev-rt-mb dev-dr-mb host-rt-mb
+                        (max-order 4) (max-fanout 3) (io-override #f))
+  (let-values (((tbl rep)
+                (make-engram-table-admitted
+                  profile requested-slots model-mb dev-rt-mb dev-dr-mb host-rt-mb
+                  max-order max-fanout io-override)))
+    (values
+      (and tbl (.+ EngramPriorTable. (.o profile: profile table: tbl)))
+      rep)))

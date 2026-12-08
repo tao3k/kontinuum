@@ -27,6 +27,10 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
+        (only-in :tao3k/kontinuum/std/algorithms/epistemic-governor
+                 evolve-policy-safe
+                 policy-within-envelope?
+                 make-default-sealed-policy)
         :tao3k/kontinuum/runtime/evolution/overclock-pareto)
 
 (export (struct-out overclock-telemetry-window)
@@ -53,7 +57,8 @@
         self-evolution-daemon?
         start-self-evolution-daemon!
         trigger-self-evolution-tick!
-        stop-self-evolution-daemon!)
+        stop-self-evolution-daemon!
+        self-evolution-evolve-epistemic-policy)
 
 (def %evo-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -733,3 +738,12 @@
   (with-catch void (lambda () (thread-send (self-evolution-daemon-thread d) (vector 'stop))))
   (with-catch void (lambda () (thread-join! (self-evolution-daemon-thread d))))
   (void))
+
+;; Sealed local post-bandwidth epistemic policy evolution (`+epistemic-governor`).
+;; Enforces `kMin >= 3`, shrink-only `trustRadius <= 16`, `1 <= treeWidth <= 16`,
+;; `800 <= sliceUs <= 1500`, and `distributedActive == #f` (single-machine sealed).
+(def (self-evolution-evolve-epistemic-policy cur-policy prop-policy)
+  (let ((next (evolve-policy-safe cur-policy prop-policy)))
+    (if (policy-within-envelope? next)
+      next
+      cur-policy)))

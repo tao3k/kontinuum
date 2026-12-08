@@ -30,8 +30,10 @@
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/runtime/decode/engram-prior
-        :tao3k/kontinuum/runtime/decode/l2-latent-propagator
+        :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
+        :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
+        :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer)
@@ -85,8 +87,10 @@
       (check (element? AlgorithmContract OpenAddressedEngramPrior.) => #t)
       (check (element? AlgorithmContract LatentMicroPropagatorBase.) => #t)
       (check (element? AlgorithmContract LineagePoolDrafter.) => #t)
+      (check (element? AlgorithmContract EpistemicTlbSlab.) => #t)
+      (check (element? AlgorithmContract EpistemicGovernor.) => #t)
+      (check (element? AlgorithmContract EpistemicSlabPackStore.) => #t)
       (check (element? AlgorithmContract EngramPriorTable.) => #t)
-      (check (element? AlgorithmContract L2LatentMicroPropagator.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
       (check (element? AlgorithmContract CsrSccGraphAnalyzer.) => #t)
       (check (.@ UnifiedTileEngine. feature-name) => 'roofline-tile-engine)

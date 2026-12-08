@@ -27,13 +27,13 @@
         :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         "types.ss"
         "platform-profile.ss"
         "metal-wave-actuator.ss"
         "causal-spec.ss"
         "continuation-batch.ss"
-        "c4-diamond-salvage.ss"
-        "l2-latent-propagator.ss")
+        "c4-diamond-salvage.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -369,7 +369,7 @@
     (when (pair? prompt-toks)
       (suffix-drafter-ingest-list! sd prompt-toks))
     (when l2p
-      (l2-propagator-reset! l2p prompt-toks))
+      (latent-propagator-reset! l2p prompt-toks))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
     (set! (%decode-engine-suffix-miss-streak eng) 0)
@@ -455,8 +455,8 @@
                       ;; Tier-2D: Embedding-Free P-Core L2 Latent Micro-Propagator (`0.0 GB/s` DRAM)
                       ;; Only consulted once hidden-state RLS sketches exist (never bypasses suffix backoff!).
                       (let ((l2p (%decode-engine-l2-prop eng)))
-                        (values (if (and l2p (l2-propagator-state-has-prev-sketch? l2p))
-                                  (l2-propagator-propose l2p (min cap-gamma 4) 0.0 0)
+                        (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
+                                  (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
                                   '())
                                 #f)))))))))))))
 
@@ -610,7 +610,7 @@
                       (when on-wave-end-fn (on-wave-end-fn))
                       (suffix-drafter-ingest! sd nxt)
                       (let ((l2p (%decode-engine-l2-prop eng)))
-                        (when l2p (l2-propagator-observe-verified! l2p nxt #f 0))))
+                        (when l2p (latent-propagator-observe-verified! l2p nxt #f 0))))
                     (if stop?
                       (let* ((dt (max 0.001 (- (%now-ms) t0)))
                              (w1 (+ waves 1))
@@ -706,5 +706,5 @@
                                 (when on-token-fn (on-token-fn tk))
                                 (suffix-drafter-ingest! sd tk)
                                 (let ((l2p (%decode-engine-l2-prop eng)))
-                                  (when l2p (l2-propagator-observe-verified! l2p tk #f 0)))
+                                  (when l2p (latent-propagator-observe-verified! l2p tk #f 0)))
                                 (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))))

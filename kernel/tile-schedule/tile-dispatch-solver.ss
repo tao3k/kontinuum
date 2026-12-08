@@ -33,7 +33,9 @@
   solve-moe-hot-tile-name
   select-recurrent-commit-policy
   profile-prefer-snap-over-ro-gdn?
-  flush-tile-dispatch-cache!)
+  flush-tile-dispatch-cache!
+  tile-dispatch-vsync-admissible?
+  solve-vsync-microquantum-plan)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
@@ -559,7 +561,29 @@
                         (tile-kernel-descriptor-tile-m best)
                         (tile-kernel-descriptor-sram-bytes best)
                         (tile-kernel-descriptor-live-mma-accumulators best))))))))
-       (if (eq? cached 'none) #f cached))))
+       (if (eq? cached 'none) #f cached)))
+
+  .solve-vsync-microquantum-plan:
+   (lambda (profile op-kind dtype-or-id B N K
+            (requested-slice-us 1200)
+            (fixed-overhead-us 60)
+            (in-flight-cmdbufs 1)
+            (proposed-tree-width 16)
+            (sxhalf? #t)
+            (require-0ulp-body? #t))
+     (let* ((slice-us  (clamp-vsync-slice-us requested-slice-us))
+            (clamped-w (vsync-tree-width-clamp proposed-tree-width
+                         (fxmax 1 (fxquotient slice-us (fxmax 1 (fxmin 16 proposed-tree-width))))))
+            (eff-b     (fxmax 1 (fxmin B clamped-w)))
+            (plan      (.call self .solve-plan profile op-kind dtype-or-id eff-b N K sxhalf? require-0ulp-body?))
+            (admit?    (and plan
+                            (vsync-microquantum-admissible? slice-us in-flight-cmdbufs fixed-overhead-us)))
+            (no-alloc? (l3-dispatch-no-allocate? (fxmax 0 (fxquotient (fx* N K) 2)))))
+       (list (cons 'plan plan)
+             (cons 'admissible? admit?)
+             (cons 'slice-us slice-us)
+             (cons 'tree-width clamped-w)
+             (cons 'l3-no-allocate? no-alloc?)))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Clean Functional Entrypoints Delegating to `UnifiedTileEngine.`
@@ -580,3 +604,21 @@
 
 (def (profile-prefer-snap-over-ro-gdn? profile) => :boolean
   (eq? (select-recurrent-commit-policy profile) 'async-snapshot-zero-replay))
+
+(def (tile-dispatch-vsync-admissible? (slice-us : :fixnum)
+                                      (fixed-overhead-us : :fixnum)
+                                      (in-flight-cmdbufs : :fixnum)) => :boolean
+  (vsync-microquantum-admissible? slice-us in-flight-cmdbufs fixed-overhead-us))
+
+(def (solve-vsync-microquantum-plan profile (op-kind : :symbol) dtype-or-id
+                                    (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                                    (requested-slice-us 1200)
+                                    (fixed-overhead-us 60)
+                                    (in-flight-cmdbufs 1)
+                                    (proposed-tree-width 16)
+                                    (sxhalf? #t)
+                                    (require-0ulp-body? #t))
+  (.call UnifiedTileEngine. .solve-vsync-microquantum-plan
+         profile op-kind dtype-or-id B N K
+         requested-slice-us fixed-overhead-us in-flight-cmdbufs
+         proposed-tree-width sxhalf? require-0ulp-body?))

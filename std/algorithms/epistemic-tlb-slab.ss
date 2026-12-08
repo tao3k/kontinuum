@@ -72,6 +72,9 @@
   +tlb-state-probation+
   +tlb-state-graduated+
   +tlb-state-revoked+
+  +cell-off-rule-id+
+  +cell-off-guard-ir+
+  +cell-off-state+
   mask-sixty-bit
   unboxed-fixnum-word?
   pad-words-for-cacheline
