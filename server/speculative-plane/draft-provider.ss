@@ -27,6 +27,8 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
+        :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
@@ -47,6 +49,8 @@
         propose-self-spec-topk-tree-frontier!
         draft-provider-propose-frontier!
         draft-provider-vsync-width-cap
+        draft-provider-observe-verified-token!
+        draft-provider-cold-novelty-bypass?
         draft-provider-telemetry
         reset-draft-provider-metrics!)
 
@@ -76,6 +80,58 @@
 (def *dp-lineage-scratch-waves* (make-atomic-fxbox 0))
 (def *dp-m8-branch-waves*       (make-atomic-fxbox 0))
 (def *dp-hot-suffix-salvages*   (make-atomic-fxbox 0))
+(def *dp-closed-set-l2-hits*    (make-atomic-fxbox 0))
+(def *dp-cold-novelty-bypasses* (make-atomic-fxbox 0))
+(def *dp-l2-ranker-hits*        (make-atomic-fxbox 0))
+(def *dp-l2-ranker-tries*       (make-atomic-fxbox 0))
+(def *dp-l2-ranker-mu*          (make-mutex 'kont-draft-provider-l2-ranker))
+(def *dp-l2-ranker*             (make-latent-propagator-core 32 512 #f))
+
+;; Feed verified tokens into the P-Core L2 closed-set micro-propagator (`0.0 GB/s` DRAM)
+;; and track online break-even hit rate (`hits * c_L3 > tries * c_rank`).
+(def (draft-provider-observe-verified-token! (tok-id : :fixnum)
+                                             (proposed-hit? : :boolean := #f)
+                                             (was-closed-set-try? : :boolean := #f)) => :void
+  (when was-closed-set-try?
+    (atomic-fxbox-fetch-add! *dp-l2-ranker-tries* 1 (memory-order relaxed))
+    (when proposed-hit?
+      (atomic-fxbox-fetch-add! *dp-l2-ranker-hits* 1 (memory-order relaxed))))
+  (when (fx>= tok-id 0)
+    (mutex-lock! *dp-l2-ranker-mu*)
+    (latent-propagator-observe-verified! *dp-l2-ranker* tok-id #f 0)
+    (mutex-unlock! *dp-l2-ranker-mu*))
+  (void))
+
+;; Blue-Team R1 cold-novelty fast-bypass predicate (`< 1 us`, zero serial drafting tax).
+(def (draft-provider-cold-novelty-bypass? (has-dfa? : :boolean)
+                                          (fingerprint-known? : :boolean)
+                                          (recent-nsr-pct : :fixnum)) => :boolean
+  (cold-novelty-fast-bypass? fingerprint-known? has-dfa? recent-nsr-pct))
+
+;; Rank `2 <= deg <= 16` closed DFA legal candidates using the P-Core L2 micro-propagator
+;; strictly gated by online break-even admission, placing the top-ranked legal token first.
+(def (%dp-rank-closed-set-in-place! (bbuf : :s32vector) (deg : :fixnum)) => :boolean
+  (let ((hits  (atomic-fxbox-ref *dp-l2-ranker-hits* (memory-order acquire)))
+        (tries (atomic-fxbox-ref *dp-l2-ranker-tries* (memory-order acquire))))
+    (if (and (fx>= deg 2) (fx<= deg 16)
+             (or (fx< tries 4) (closed-set-ranker-admitted? hits tries 16000 15)))
+      (begin
+        (mutex-lock! *dp-l2-ranker-mu*)
+        (let-values (((best-tok _top _sec)
+                      (latent-propagator-rank-closed-set *dp-l2-ranker* bbuf deg 0.0 1)))
+          (mutex-unlock! *dp-l2-ranker-mu*)
+          (when (fx>= best-tok 0)
+            (let lp ((i 0))
+              (when (fx< i deg)
+                (if (fx= (s32vector-ref bbuf i) best-tok)
+                  (when (fx> i 0)
+                    (let ((t0 (s32vector-ref bbuf 0)))
+                      (s32vector-set! bbuf 0 best-tok)
+                      (s32vector-set! bbuf i t0)))
+                  (lp (fx+ i 1))))))
+          (atomic-fxbox-fetch-add! *dp-closed-set-l2-hits* 1 (memory-order relaxed))
+          #t))
+      #f)))
 
 ;; 8-slot lock-free CAS scratch pool for zero-alloc multi-branch lineage tree drafting.
 ;; Each slot stores #(busy-atomic-fxbox lp-scratch btoks-s32 blens-u32).
@@ -168,6 +224,10 @@
   (atomic-fxbox-set! *dp-lineage-scratch-waves* 0 (memory-order release))
   (atomic-fxbox-set! *dp-m8-branch-waves* 0 (memory-order release))
   (atomic-fxbox-set! *dp-hot-suffix-salvages* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-closed-set-l2-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-cold-novelty-bypasses* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-l2-ranker-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-l2-ranker-tries* 0 (memory-order release))
   (void))
 
 ;; Lean Thm 4 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`): confidence-adaptive
@@ -234,14 +294,17 @@
       (let ((n-branches (if (fx> added 0) 1 0))
             (rem-d (fx- mw stem-len)))
         (when (and (not hit-eos?) (fx> rem-d 0) (fx>= end-s 0))
-          (let* ((bbuf (make-s32vector mb 0))
-                 (deg  (emmu-dfa-state-allowed-tokens-s32! dfa tok vocab-size end-s mb bbuf)))
-            (when (and (fx>= deg 2) (fx<= deg mb))
-              (let ((b-added 0)
+          (let* ((bbuf (make-s32vector 16 0))
+                 (deg  (emmu-dfa-state-allowed-tokens-s32! dfa tok vocab-size end-s 16 bbuf)))
+            (when (and (fx>= deg 2) (fx<= deg 16))
+              (when (fx> deg mb)
+                (%dp-rank-closed-set-in-place! bbuf deg))
+              (let ((b-lim (fxmin deg mb))
+                    (b-added 0)
                     (sub-buf (make-s32vector (fxmax 1 (fx- rem-d 1)) 0))
                     (sub-meta (make-s32vector 2 0)))
                 (let blp ((b 0))
-                  (when (fx< b deg)
+                  (when (fx< b b-lim)
                     (let ((btok (s32vector-ref bbuf b)))
                       (when (and (fx>= btok 0) (or (fx< eos 0) (not (fx= btok eos))))
                         (let ((bnid (spec-tree-atomic-append! f tail-node btok)))
@@ -546,6 +609,9 @@
                               (%fire-frontier-lookahead! f dr-t 'self-spec-topk-tree)
                               (values f nb-t dr-t 'self-spec-topk-tree))
                             (begin
+                              (when (and (not r.dfa)
+                                         (draft-provider-cold-novelty-bypass? #f #f 0))
+                                (atomic-fxbox-fetch-add! *dp-cold-novelty-bypasses* 1 (memory-order relaxed)))
                               (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
                               (values f 0 0 'root-only))))))))))))))))
 
@@ -566,4 +632,6 @@
           ("lineage_scratch_waves" (atomic-fxbox-ref *dp-lineage-scratch-waves* (memory-order acquire)))
           ("m8_branch_waves"       (atomic-fxbox-ref *dp-m8-branch-waves* (memory-order acquire)))
           ("hot_suffix_salvages"   (atomic-fxbox-ref *dp-hot-suffix-salvages* (memory-order acquire)))
+          ("closed_set_l2_hits"    (atomic-fxbox-ref *dp-closed-set-l2-hits* (memory-order acquire)))
+          ("cold_novelty_bypasses" (atomic-fxbox-ref *dp-cold-novelty-bypasses* (memory-order acquire)))
           ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))

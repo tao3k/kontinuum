@@ -98,7 +98,8 @@
                         (include-usage? #f)
                         (sampling #f)
                         (priority-boost 0)
-                        (scope-in #f))
+                        (scope-in #f)
+                        (on-complete-fn #f))
   => :void
   (using (s st :- server-state)
     (let* ((scope (if (kv-scope? scope-in)
@@ -115,8 +116,8 @@
                                    stop-seqs sampling priority-boost scope)))
         (enqueue-request! s req)
         (if stream?
-          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
-          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec))))))
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs on-complete-fn)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec on-complete-fn))))))
 
 (def (make-http-router (st : server-state) (evo-engine : evolution-engine))
   => ServerMux
@@ -362,7 +363,13 @@
                                               ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                               live-prod-key spec-w spec-b ad-cut verify-logits?
                                               eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                              stop-seqs include-usage? sampling prio-boost scope)))))))))))))))))))))))
+                                              stop-seqs include-usage? sampling prio-boost scope
+                                              (lambda (_reason answer-text)
+                                                (observe-epistemic-l2-completion!
+                                                  (default-post-bandwidth-live-bridge)
+                                                  prompt-str contract-dig
+                                                  (sampling-params-temperature sampling)
+                                                  n-choices contaminated? answer-text eff-obj)))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

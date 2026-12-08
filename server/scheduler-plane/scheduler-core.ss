@@ -44,6 +44,7 @@
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export compute-idle-coalesce-target
@@ -535,6 +536,7 @@
                            (let* ((ow (reverse wave))
                                   (wl (length ow)))
                              (when (fx> wl 0)
+                               (vsync-pre-wave-admit! (default-vsync-pre-wave-guard) 1200 0 #t)
                                (set! ordered-wave ow)
                                (set! wlen wl)
                                (set! dec-submit-s (now-s))
@@ -774,6 +776,10 @@
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (post-bandwidth-scheduler-tick!
           (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
+        (vsync-pre-wave-begin-frame!
+          (default-vsync-pre-wave-guard)
+          (if (or (pair? active) (pair? s.pending-reqs)) 1 0)
+          (if (> step-gpu-ms 3.0) 1 0))
         (loop)))))))))
         (lambda ()
           (moe-strata-attach-fiber-min-epoch-probe! #f)

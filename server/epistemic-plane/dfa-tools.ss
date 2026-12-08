@@ -406,7 +406,8 @@
                      tool-spec
                      rf-spec
                      (include-usage? #f)
-                     (stop-seqs '()))
+                     (stop-seqs '())
+                     (on-complete-fn #f))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -490,22 +491,31 @@
                          (kont-meta (attach-dfa-meta!
                                       (build-kont-response-meta info plen c4-receipt sse-ms)
                                       info rf-spec)))
-                    (if (or (eq? mode 'tool) (eq? mode 'matching))
-                      (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
-                                         text
-                                         (apply string-append (reverse buf-pieces))))
-                             (full-text (trim-at-stop-sequences raw-text stop-seqs))
-                             (tcalls (extract-openai-tool-calls tool-spec req-id full-text)))
-                        (if tcalls
-                          (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
-                          (begin
-                            (%emit-prose-chunk! full-text)
-                            (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj))))
-                      (begin
-                        (when (and (not stopped?) (fx> (string-length pending) 0))
-                          (%emit-prose-chunk! (trim-at-stop-sequences pending stop-seqs)))
-                        (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
-                    (write-sse-done! writer))))))))))))
+                    (let ((emitted-tools? #f))
+                      (if (or (eq? mode 'tool) (eq? mode 'matching))
+                        (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
+                                           text
+                                           (apply string-append (reverse buf-pieces))))
+                               (full-text (trim-at-stop-sequences raw-text stop-seqs))
+                               (tcalls (extract-openai-tool-calls tool-spec req-id full-text)))
+                          (if tcalls
+                            (begin
+                              (set! emitted-tools? #t)
+                              (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj))
+                            (begin
+                              (%emit-prose-chunk! full-text)
+                              (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj))))
+                        (begin
+                          (when (and (not stopped?) (fx> (string-length pending) 0))
+                            (%emit-prose-chunk! (trim-at-stop-sequences pending stop-seqs)))
+                          (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
+                      (write-sse-done! writer)
+                      (when (and (procedure? on-complete-fn)
+                                 (eq? reason 'stop)
+                                 (not emitted-tools?)
+                                 (string? text)
+                                 (fx> (string-length text) 0))
+                        (with-catch void (lambda () (on-complete-fn reason text))))))))))))))))
 
 (def (serve-sync-req! (st : server-state)
                       (resp : ResponseHandler)
@@ -515,7 +525,8 @@
                       (plen : :fixnum)
                       c4-receipt
                       tool-spec
-                      rf-spec)
+                      rf-spec
+                      (on-complete-fn #f))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -540,5 +551,11 @@
                  (lp-obj (and lp-p (pair? (cdr lp-p))
                               (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
             (write-completion-response! resp is-chat? req-id s.model-name
-                                        reason text plen n-gen kont-meta tcalls lp-obj)))
+                                        reason text plen n-gen kont-meta tcalls lp-obj)
+            (when (and (procedure? on-complete-fn)
+                       (eq? reason 'stop)
+                       (not tcalls)
+                       (string? text)
+                       (fx> (string-length text) 0))
+              (with-catch void (lambda () (on-complete-fn reason text))))))
          (else (wait-done)))))))

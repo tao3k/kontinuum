@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
 
 (export post-bandwidth-refactor-pbt-test)
 

@@ -12,6 +12,7 @@
         "frontier-governance"
         "multi-choice"
         "plan-repair"
+        "post-bandwidth-decode-bridge"
         "probationary-distiller"
         "program-verifiers"
         "sampler-config"

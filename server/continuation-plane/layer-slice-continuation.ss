@@ -27,7 +27,8 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor)
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge)
 
 (export +KONT-SLICE-ENTRY-EMBED+
         +KONT-SLICE-ENTRY-LOAD-X+
@@ -53,6 +54,7 @@
         perform-wave-exec!
         run-cooperative-hot-cold-wave!
         live-slice-fiber-min-parked-epoch
+        layer-slice-certify-early-exit?
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics)
 
@@ -125,7 +127,25 @@
         ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
         ("live_sliced_spec_waves"    (fx-counter-ref %slice-live-spec-waves))
         ("live_sliced_spec_rows"     (fx-counter-ref %slice-live-spec-rows))
-        ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))))
+        ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))
+        ("stratum_early_exit_probes" (cdr (assq 'probes (stratum-early-exit-telemetry))))
+        ("stratum_early_exits"       (cdr (assq 'certified-exits (stratum-early-exit-telemetry))))
+        ("stratum_recurrent_blocks"  (cdr (assq 'recurrent-barrier-blocks (stratum-early-exit-telemetry))))))
+
+;; Margin-certified depth-adaptive stratum early-exit gate (`margin > 2 * remBound`,
+;; recurrent sync barrier, `<= 40 us` check overhead, `<= 1500 us` VSync slice bound).
+(def (layer-slice-certify-early-exit? (layer : :fixnum)
+                                      (total-layers : :fixnum)
+                                      (top1-logit : :flonum)
+                                      (top2-logit : :flonum)
+                                      (rem-lipschitz-bound : :flonum)
+                                      (recurrent? : :boolean)
+                                      (recurrent-sync-layer : :fixnum)
+                                      (check-overhead-us : :fixnum := 15)
+                                      (slice-us : :fixnum := 1200)) => :boolean
+  (stratum-margin-certified-early-exit?
+    layer total-layers top1-logit top2-logit rem-lipschitz-bound
+    recurrent? recurrent-sync-layer check-overhead-us slice-us))
 
 ;;; =========================================================================
 ;;; 2. Pure Declarative Multi-Segment Slice Plan Compiler
