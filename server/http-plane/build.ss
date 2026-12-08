@@ -47,6 +47,7 @@
         "emmu-federated-bloom-serving"
         "emmu-certified-continuation-orchestrator"
         "emmu-unified-serving-plane"
+        "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
         "decision-head-adapter"
         "kontinuum-serve"

@@ -370,12 +370,10 @@
                                               live-prod-key spec-w spec-b ad-cut verify-logits?
                                               eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
                                               stop-seqs include-usage? sampling prio-boost scope
-                                              (lambda (_reason answer-text)
-                                                (observe-epistemic-l2-completion!
-                                                  (default-post-bandwidth-live-bridge)
-                                                  prompt-str contract-dig
-                                                  (sampling-params-temperature sampling)
-                                                  n-choices contaminated? answer-text eff-obj)))))))))))))))))))))))))
+                                              (make-epistemic-l2-distill-callback
+                                                prompt-str contract-dig
+                                                (sampling-params-temperature sampling)
+                                                n-choices contaminated? eff-obj))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

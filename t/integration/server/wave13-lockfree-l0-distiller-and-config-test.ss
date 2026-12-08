@@ -240,10 +240,19 @@
                       (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'short-circuit-disabled)
           (check ans => #f))
-        ;; O(1) rollback immediately restores thermal-cap-mw=22500 and re-enables L0 short-circuit!
+        ;; O(1) rollback restores thermal-cap-mw=22500 & re-enables short-circuit;
+        ;; Ceiling XXXI M23c advances semantic policy-epoch across `fact-projection-mode`
+        ;; flips (`dfa -> disabled -> dfa`), so the pre-reload epoch-1 slot fails closed
+        ;; (`config-epoch-stale`) until re-installed under the restored policy epoch!
         (dynamic-config-rollback! rt 'serving)
         (check (post-bandwidth-sync-dynamic-config! br) => #t)
         (check (post-bandwidth-live-bridge-thermal-cap-mw br) => 22500)
+        (let-values (((st ans _s _e _g)
+                      (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
+          (check st => 'config-epoch-stale)
+          (check ans => #f))
+        (post-bandwidth-install-short-circuit!
+          br ph ch 0 (lambda (_ctx) "CACHED_CFG_OK") 303 303)
         (let-values (((st ans _s _e _g)
                       (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'l0-short-circuit)

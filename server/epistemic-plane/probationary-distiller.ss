@@ -28,6 +28,9 @@
   probationary-distiller-create
   probationary-distiller-k-threshold
   probationary-distiller-set-k!
+  probationary-distiller-auto-seal-every
+  probationary-distiller-set-auto-seal-every!
+  probationary-distiller-note-promotion-and-check-seal!
   probationary-distiller-observe!
   probationary-distiller-purge-cone!
   probationary-distiller-candidate-count
@@ -36,30 +39,39 @@
 
 (def +distiller-default-max-entries+ 256)
 (def +distiller-default-k+ 3)
+(def +distiller-default-auto-seal-every+ 8)
 
 ;; Candidate record: #(cone-mask answer-text count seq)
 (defstruct probationary-distiller
-  ((mu            : :t)
-   (max-entries   : :fixnum)
-   (k-box         : :t)        ;; atomic-fxbox in [1, 16]
-   (table         : :t)        ;; bounded hash: composite-key -> #(cone answer count seq)
-   (seq-box       : :t)        ;; monotonic sequence for bounded oldest-eviction
-   (observations  : :t)
-   (promotions    : :t)
-   (drift-resets  : :t)
-   (cone-purges   : :t)
-   (evictions     : :t))
+  ((mu                    : :t)
+   (max-entries           : :fixnum)
+   (k-box                 : :t) ;; atomic-fxbox in [1, 16]
+   (auto-seal-every-box   : :t) ;; atomic-fxbox in [0, 1024] (0 = disabled)
+   (promotions-since-seal : :t) ;; atomic-fxbox
+   (auto-seals            : :t) ;; atomic-fxbox
+   (table                 : :t) ;; bounded hash: composite-key -> #(cone answer count seq)
+   (seq-box               : :t) ;; monotonic sequence for bounded oldest-eviction
+   (observations          : :t)
+   (promotions            : :t)
+   (drift-resets          : :t)
+   (cone-purges           : :t)
+   (evictions             : :t))
   final: #t)
 
 (def (probationary-distiller-create (max-entries : :fixnum := +distiller-default-max-entries+)
-                                    (k-threshold : :fixnum := +distiller-default-k+))
+                                    (k-threshold : :fixnum := +distiller-default-k+)
+                                    (auto-seal-every : :fixnum := +distiller-default-auto-seal-every+))
   => probationary-distiller
   (let ((cap (fxmax 8 (fxmin 4096 max-entries)))
-        (k   (fxmax 1 (fxmin 16 k-threshold))))
+        (k   (fxmax 1 (fxmin 16 k-threshold)))
+        (as  (fxmax 0 (fxmin 1024 auto-seal-every))))
     (make-probationary-distiller
       (make-mutex 'probationary-distiller)
       cap
       (make-atomic-fxbox k)
+      (make-atomic-fxbox as)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
       (make-hash-table)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
@@ -75,6 +87,33 @@
   (let ((clamped (fxmax 1 (fxmin 16 new-k))))
     (atomic-fxbox-set! d.k-box clamped (memory-order release))
     clamped))
+
+(def (probationary-distiller-auto-seal-every (d : probationary-distiller)) => :fixnum
+  (atomic-fxbox-ref d.auto-seal-every-box (memory-order acquire)))
+
+(def (probationary-distiller-set-auto-seal-every! (d : probationary-distiller)
+                                                  (every-n : :fixnum)) => :fixnum
+  (let ((clamped (fxmax 0 (fxmin 1024 every-n))))
+    (atomic-fxbox-set! d.auto-seal-every-box clamped (memory-order release))
+    clamped))
+
+;; Bounded PackStore persistence trigger (ADR-0200 Wave-14):
+;; Returns `#t` strictly every `auto-seal-every` upward promotions (never seals when 0).
+(def (probationary-distiller-note-promotion-and-check-seal! (d : probationary-distiller)) => :boolean
+  (let ((cadence (atomic-fxbox-ref d.auto-seal-every-box (memory-order acquire))))
+    (if (fx<= cadence 0)
+      #f
+      (let ((mu d.mu) (trigger? #f))
+        (mutex-lock! mu)
+        (let ((nxt (fx+ (atomic-fxbox-ref d.promotions-since-seal (memory-order acquire)) 1)))
+          (if (fx>= nxt cadence)
+            (begin
+              (atomic-fxbox-set! d.promotions-since-seal 0 (memory-order release))
+              (atomic-fxbox-fetch-add! d.auto-seals 1 (memory-order relaxed))
+              (set! trigger? #t))
+            (atomic-fxbox-set! d.promotions-since-seal nxt (memory-order release))))
+        (mutex-unlock! mu)
+        trigger?))))
 
 (def (%distiller-key (prompt-hash : :fixnum) (contract-hash : :fixnum) (cone-mask : :fixnum))
   (list prompt-hash contract-hash cone-mask))
@@ -178,13 +217,16 @@
     n))
 
 (def (probationary-distiller-telemetry (d : probationary-distiller)) => :list
-  `((k-threshold   . ,(probationary-distiller-k-threshold d))
-    (candidates    . ,(probationary-distiller-candidate-count d))
-    (observations  . ,(atomic-fxbox-ref d.observations (memory-order acquire)))
-    (promotions    . ,(atomic-fxbox-ref d.promotions (memory-order acquire)))
-    (drift-resets  . ,(atomic-fxbox-ref d.drift-resets (memory-order acquire)))
-    (cone-purges   . ,(atomic-fxbox-ref d.cone-purges (memory-order acquire)))
-    (evictions     . ,(atomic-fxbox-ref d.evictions (memory-order acquire)))))
+  `((k-threshold           . ,(probationary-distiller-k-threshold d))
+    (auto-seal-every       . ,(probationary-distiller-auto-seal-every d))
+    (promotions-since-seal . ,(atomic-fxbox-ref d.promotions-since-seal (memory-order acquire)))
+    (auto-seals            . ,(atomic-fxbox-ref d.auto-seals (memory-order acquire)))
+    (candidates            . ,(probationary-distiller-candidate-count d))
+    (observations          . ,(atomic-fxbox-ref d.observations (memory-order acquire)))
+    (promotions            . ,(atomic-fxbox-ref d.promotions (memory-order acquire)))
+    (drift-resets          . ,(atomic-fxbox-ref d.drift-resets (memory-order acquire)))
+    (cone-purges           . ,(atomic-fxbox-ref d.cone-purges (memory-order acquire)))
+    (evictions             . ,(atomic-fxbox-ref d.evictions (memory-order acquire)))))
 
 ;; Pure declarative translation from a `Profiles.Config` `ServingConfigDomain.` POO
 ;; prototype into live `PostBandwidthLiveBridge` control parameters (`0` FFI):
