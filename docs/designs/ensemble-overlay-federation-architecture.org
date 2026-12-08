@@ -1,0 +1,112 @@
+#+TITLE: Ensemble Network Overlay, Sub-Cluster Partitioning, and Dynamic Federation / De-Federation / Re-Federation Architecture
+#+AUTHOR: Kontinuum Architecture Team
+#+DATE: 2026-12-08
+#+STARTUP: overview
+
+* 1. Architectural Thesis: Gerbil Ensemble + GossipSub Lineage as Kontinuum's Network-Layer Core
+
+Kontinuum's distributed transport fabric sits directly on Gerbil Scheme's =:std/ensemble/network= actor layer (mutual TLS, Ed25519 DID identity, UCAN capability leases, binary =:std/actor/serde= framing, and wait-free =ConcurrentTable= ETS-style local dispatch tables). Because Gerbil Scheme's author (=vyzo= / Dimitris Vyzovitis) also designed *libp2p GossipSub*, Gerbil Ensemble naturally inherits a battle-tested decentralized pubsub and actor-overlay philosophy: *no centralized coordinator, bounded-degree mesh dissemination, lazy anti-entropy metadata gossip, and resilient local state tables*.
+
+=REQ-IDWR-119= (Wave-14) elevates this lineage into a *first-class network-layer distributed architecture* directly inside top-level =Runtime.evolution= ([[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]]), formally modeled in SysML v2 ([[file:../../dev/sysml/compiler/structural-context/idwr-ensemble-overlay-federation.sysml][idwr-ensemble-overlay-federation.sysml]], 66th verified IDWR package) with *zero additional C FFI bindings* (=18 -> 18=, =new_ffi = 0=) and *zero server/HTTP coupling* in the core runtime module.
+
+The network layer guarantees four foundational properties:
+1. *Sub-Cluster Partitioning (Topic-Scoped Mesh Isolation)*: Heterogeneous inference nodes partition into hardware-, model-, or tenant-scoped sub-clusters (for example, =cluster-apple-m2-moe=, =cluster-hopper-fp8=, or isolated tenant rings). Unbridged cross-subcluster envelopes are rejected fail-closed at *Stage 0* with a *0-byte SRFI-226 abort* — preventing cross-architecture policy pollution.
+2. *Explicit Cross-SubCluster Federation Bridges*: Operators or autonomous agents may dynamically open or close signed inter-subcluster bridges. Bridged envelopes remain *untrusted hints*: they must still clear all local cryptographic, frozen-slot, and hardware qualification gates on the receiver.
+3. *Dynamic De-Federation (Sovereign Detachment)*: Any node can transition instantaneously into =defederated-sovereign= mode. Inbound gossip (even from former same-cluster peers) is blocked fail-closed with *0-byte SRFI-226 abort*, outbound gossip is silenced (=0= envelopes exported), and local ETS/lineage champions plus live =42.66 GiB= dual-model serving and local online auto-evolution continue uninterrupted at =100%= bit-exact parity (=0 ppm= drift, =reloads = 0=, =<= 512 MiB= RAM).
+4. *Dynamic Re-Federation (Epoch-Stamped Rejoin & Anti-Entropy Catch-Up)*: A sovereign node can dynamically re-join a sub-cluster, advancing its monotonic =federation_epoch=, running GossipSub-inspired lazy =IHave/IWant= digest reconciliation, and admitting only peer champions that pass the full *4-Stage Zero-Trust Qualification Gate* on local hardware.
+
+* 2. Four-Plane Distributed Network Architecture
+
+#+begin_example
++======================================================================================+
+| Plane 4: Unified Top-Level Runtime.evolution Zero-Trust 4-Stage Qualification Gate   |
+|   Stage 0: Ensemble Overlay Gate (Sovereignty + Sub-Cluster / Bridge Admission, 0 B) |
+|   Stage 1: Dual-Lane 128-Bit Content Digest Verification (SRFI-226 0 B)              |
+|   Stage 2: Local Evolvable. POO Frozen-Slot Re-Sealing (SRFI-226 0 B)                |
+|   Stage 3: Local Hardware Oracle Pareto Qualification (100% Parity, <= 512 MiB)      |
++======================================================================================+
+                                         ^
+                                         | typed json-proto envelopes
++======================================================================================+
+| Plane 3: Dynamic Federation Lifecycle State Machine (federation_epoch monotonic)     |
+|   [federated] <===(join/bridge)===> [subcluster-partitioned]                         |
+|        |                                      |                                      |
+|   (defederate!)                          (defederate!)                               |
+|        v                                      v                                      |
+|   [defederated-sovereign]  ---(refederate!)---> [re-federating] ---> [federated]     |
+|   (Local ETS/Lineage + Live Serving 100% Active; Inbound/Outbound Gossip = 0 B Gate) |
++======================================================================================+
+                                         ^
+                                         | GossipSub bounded-degree mesh (D_lo<=D<=D_hi)
++======================================================================================+
+| Plane 2: Topic-Scoped Sub-Cluster Overlay Mesh (Eager Push + Lazy IHave/IWant)       |
+|   Sub-Cluster A ("cluster-alpha")  <===[Signed Bridge]===>  Sub-Cluster B ("beta")   |
+|     Peer A1 <---> Peer A2 (D=4)                               Peer B1 <---> Peer B2  |
+|   Default-Deny Inter-SubCluster Isolation unless Explicit Bridge Admitted            |
++======================================================================================+
+                                         ^
+                                         | mTLS + Ed25519 DID + UCAN + binary serde
++======================================================================================+
+| Plane 1: Gerbil :std/ensemble/network Actor Links & ETS-Style Local Custody Tables   |
+|   Wait-Free ConcurrentTable Dispatch + Append-Only Persistent LineageRegistryManifest|
+|   18-Primitive Hardware Sidecar Bedrock (Metal 3 AMX + ARM64 NEON, <= 512 MiB RAM)   |
++======================================================================================+
+#+end_example
+
+* 3. GossipSub-Inspired Dissemination Parameters (Domain 5 =EvolvableEnsembleOverlayPolicy.=)
+
+Rather than hard-coding network overlay heuristics, =REQ-IDWR-119= declares a *5th independent top-level =Evolvable.= POO + =json-proto= domain* inside [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]]:
+
+#+begin_src scheme
+(:: @ [EnsembleOverlayPolicy. Evolvable.])
+#+end_src
+
+| Slot Name | Category | Bounds / Invariant | Role in Network Overlay |
+|---+---+---+---|
+| =mesh_degree_d= | *Evolvable Gene* | =[2, 8]= (must satisfy =D_lo <= D <= D_hi=) | Target eager-push peer count per sub-cluster topic mesh |
+| =mesh_degree_low= | *Evolvable Gene* | =[1, 4]= | Lower watermark triggering GRAFT peer recruitment |
+| =mesh_degree_high= | *Evolvable Gene* | =[4, 12]= | Upper watermark triggering PRUNE peer shedding |
+| =gossip_lazy_factor= | *Evolvable Gene* | =[1, 6]= | Lazy =IHave/IWant= metadata fanout for anti-entropy |
+| =anti_entropy_interval_ms= | *Evolvable Gene* | =[500, 30000]= | Periodic digest reconciliation cadence across ETS tables |
+| =require_zero_trust_digest= | *SEALED (=frozen_slots=)* | =#t= (immutable) | Rejects unsigned or tampered bundles via SRFI-226 =0 B= |
+| =require_frozen_seal= | *SEALED (=frozen_slots=)* | =#t= (immutable) | Forces Stage 2 local =Evolvable.= frozen-slot validation |
+| =allow_defederated_import= | *SEALED (=frozen_slots=)* | =#f= (immutable) | Guarantees sovereign detachment cannot accept remote state |
+| =require_parity_pct= | *SEALED (=frozen_slots=)* | =100= (immutable) | Enforces bit-exact token parity on local hardware |
+| =max_drift_ppm= | *SEALED (=frozen_slots=)* | =0= (immutable) | Zero-drift numerical ceiling |
+| =max_phys_mb= | *SEALED (=frozen_slots=)* | =512= (immutable) | Hard physical RAM ceiling on 32 GB Apple Silicon hosts |
+
+Any agent or peer attempting to mutate a sealed slot (e.g., setting =allow_defederated_import = #t= or relaxing =require_parity_pct=) is stopped by =evolution-derive-checked-child= via SRFI-226 =abort-to-control-prompt= with *0 bytes copied*.
+
+* 4. Dynamic Federation Lifecycle State Machine
+
+| State | Outbound Gossip | Inbound Same-Cluster | Inbound Foreign Sub-Cluster | Local Serving & Local Evolution |
+|---+---+---+---+---|
+| =federated= | Signed sub-cluster bundle + =IHave= digests | Admitted to Stages 1-3 | Admitted *only* if explicit bridge open, else Stage 0 =0 B= reject | Active (=100%= parity, =reloads = 0=) |
+| =subcluster-partitioned= | Signed intra-subcluster bundle only | Admitted to Stages 1-3 | *Blocked* at Stage 0 (=subcluster-partition-blocked=, =0 B=) | Active (=100%= parity, =reloads = 0=) |
+| =defederated-sovereign= | *Silenced* (=0= envelopes exported) | *Blocked* at Stage 0 (=defederated-sovereign=, =0 B=) | *Blocked* at Stage 0 (=defederated-sovereign=, =0 B=) | *Fully Autonomous & Uninterrupted* (=100%= parity, =reloads = 0=) |
+| =re-federating= -> =federated= | Resumed under incremented =federation_epoch= | Anti-entropy =IHave/IWant= catch-up -> Stages 1-3 | Per explicit bridge table -> Stages 1-3 | Active; promotes only locally qualified Pareto champions |
+
+** 4.1 Transition Semantics
+- =ensemble-join-subcluster! (ov cluster-id peers)=: Binds the node to topic-scoped sub-cluster =cluster-id=, refreshes mesh peer links up to =mesh_degree_high=, increments =federation_epoch=, and sets state to =federated= (or =subcluster-partitioned= when no cross-cluster bridges are open).
+- =ensemble-bridge-subclusters! (ov remote-cluster-id enable?)=: Explicitly admits or revokes a remote sub-cluster in the bridge allowlist without affecting local ETS/lineage state.
+- =ensemble-defederate! (ov reason)=: Immediately detaches the node into =defederated-sovereign=, increments =federation_epoch=, clears active bridge routing, preserves all locally promoted champions in =LineageRegistryManifest=, and enforces Stage 0 =0 B= rejection on all network gossip while local serving continues with zero model reloads.
+- =ensemble-refederate! (ov cluster-id peers)=: Transitions =defederated-sovereign -> re-federating -> federated= under a new =federation_epoch=, re-establishes bounded-degree sub-cluster links, and accepts anti-entropy bundles strictly through the 4-stage zero-trust qualification pipeline.
+
+* 5. Failure-Mode & Threat Resilience Matrix
+
+| Scenario | Enforcement Layer | Guaranteed Outcome |
+|---|---|---|
+| Foreign sub-cluster pushes incompatible MoE policy (e.g., Hopper FP8 -> Apple M2 Pro) | Stage 0 (=subcluster-partition-blocked=) | Rejected before digest/hardware work; =0 B= SRFI-226 abort; =promoted = 0= |
+| Sovereign node receives replay or unsolicited gossip after =defederate!= | Stage 0 (=defederated-sovereign=) | Rejected immediately (=0 B= SRFI-226); local decode continues at =100%= parity |
+| Byzantine peer tampers with bundle digest or envelope payload | Stage 1 (=digest-seal=) | Rejected fail-closed (=0 B= SRFI-226); =promoted = 0= |
+| Compromised peer re-signs valid digest smuggling frozen =k_max= or undeclared slot | Stage 2 (=frozen-slot-seal=) | Rejected by =evolution-derive-checked-child= (=0 B= SRFI-226); =promoted = 0= |
+| Authentic peer champion underperforms or violates parity/memory on local hardware | Stage 3 (=local-oracle-qualify=) | Rejected by local hardware oracle; local champion untouched |
+| Re-federated node catches up after prolonged partition | Stage 0-3 + =LineageRegistryManifest= | Verified champions atomically promoted as =origin: "ensemble-federated:<cluster>:<peer>"= |
+
+* 6. Formal Verification & Implementation Traceability
+- *SysML v2 Structural & Witness Model (66th IDWR Package)*: [[file:../../dev/sysml/compiler/structural-context/idwr-ensemble-overlay-federation.sysml][idwr-ensemble-overlay-federation.sysml]] (=sysml -validate -strict= =0= warnings, =KontinuumIdwrEnsembleOverlayFederation::Audit() = true=)
+- *Top-Level =Runtime.evolution= Overlay Controller*: [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] (ZERO HTTP/MESH/FFI imports; composes [[file:../../runtime/evolution/declarative-engine.ss][declarative-engine.ss]], [[file:../../runtime/evolution/lineage-registry.ss][lineage-registry.ss]], and [[file:../../runtime/evolution/federated-lineage.ss][federated-lineage.ss]])
+- *Thin MESH HTTP Domain Adapter*: [[file:../../server/idwr-mesh/plas-policy-evolution.ss][plas-policy-evolution.ss]] (=GET /v1/plas/policy/ensemble/status=, =POST /v1/plas/policy/ensemble/transition=, =POST /v1/plas/policy/ensemble/gossip=)
+- *ABI Codegen & CBMC Z3 Proofs (344/344 Mutants Killed)*: [[file:../../dev/codegen/idwr-scheme-abi-gen.ss][idwr-scheme-abi-gen.ss]], [[file:../../csrc/include/kont_idwr_scheme_abi_gen.h][kont_idwr_scheme_abi_gen.h]], [[file:../../csrc/include/kont_idwr_scheme_governance_contracts.h][kont_idwr_scheme_governance_contracts.h]], [[file:../../dev/proofs/cbmc/idwr-router-c11/harness-scheme-governance.c][harness-scheme-governance.c]]
+- *Live 32 GB Apple M2 Pro Dual-Model Qualification Harness*: [[file:../../t/yanxu/Server/idwr-ensemble-overlay-federation-test.ss][idwr-ensemble-overlay-federation-test.ss]]
+- *Parent ADR*: [[file:idwr-cegar-cbf-bitplane-adr.org][idwr-cegar-cbf-bitplane-adr.org]]

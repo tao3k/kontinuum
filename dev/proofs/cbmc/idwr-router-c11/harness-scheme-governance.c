@@ -630,5 +630,50 @@ int main(void) {
             1u, 18u, 0u, 4u, 1u, 2u, 1u, 1u, 0u, 2u, 1u, 3200u, 90u,
             70u, 410u, 2u, 1024u, 1024u, 1u) == 0);
     }
+    /* 119. REQ-IDWR-119 (Wave-14): Ensemble Network Overlay, Sub-Cluster
+     *      Partitioning, Dynamic Federation / De-Federation / Re-Federation &
+     *      GossipSub-Inspired Dissemination (`+0` new FFI -> 18 total;
+     *      `domains >= 5`, `overlay_sealed >= 1`, `partition_blk >= 1`,
+     *      `defed_blk >= 1`, `defed_serve = 1`, `refed_prom >= 1`,
+     *      `rb_bytes = 0`, `hw_qual = 1`, `post_spd >= 1500`, `post_acc >= 75`,
+     *      `100%` parity, `0 ppm` drift, `<= 512 MiB` RAM; 3 orthogonal Z3
+     *      mutants -> 344/344 / 66th SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), nf_ffi = nondet_u32(), gd = nondet_u32();
+        uint32_t os = nondet_u32(), pb = nondet_u32(), db = nondet_u32(), ds = nondet_u32();
+        uint32_t rp = nondet_u32(), rbb = nondet_u32(), hq = nondet_u32(), sp = nondet_u32();
+        uint32_t ac = nondet_u32(), tp = nondet_u32(), dp = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nan = nondet_u32();
+        if (kont_idwr_ensemble_overlay_federation_admitted(
+                ab, tf, nf_ffi, gd, os, pb, db, ds, rp, rbb, hq, sp, ac,
+                tp, dp, rl, pp, pm, nan)) {
+            assert(ab == 1u && tf >= 1u && tf <= 18u && nf_ffi == 0u);
+            assert(gd >= 5u && os >= 1u);
+            assert(pb >= 1u && db >= 1u && ds == 1u);
+            assert(rp >= 1u && rbb == 0u && hq == 1u && sp >= 1500u && ac >= 75u);
+            assert(tp == 100u && dp == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nan == 0u);
+        }
+
+        /* Positive witness: 18 FFI (+0 new), 5 domains, subcluster + defed + refed */
+        assert(kont_idwr_ensemble_overlay_federation_admitted(
+            1u, 18u, 0u, 5u, 1u, 1u, 1u, 1u, 2u, 0u, 1u, 2350u, 95u,
+            100u, 0u, 0u, 470u, 92u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_ENS119_ALLOW_NEW_FFI_OR_UNDER_FIVE_DOMAINS) */
+        assert(kont_idwr_ensemble_overlay_federation_admitted(
+            0u, 22u, 4u, 4u, 0u, 1u, 1u, 1u, 2u, 0u, 1u, 2350u, 95u,
+            100u, 0u, 0u, 470u, 92u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_ENS119_SKIP_OVERLAY_PARTITION_OR_DEFED_GATE) */
+        assert(kont_idwr_ensemble_overlay_federation_admitted(
+            1u, 18u, 0u, 5u, 1u, 0u, 0u, 0u, 0u, 4096u, 0u, 900u, 40u,
+            100u, 0u, 0u, 470u, 92u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_ENS119_SKIP_PARITY_OR_MEM_CEILING) */
+        assert(kont_idwr_ensemble_overlay_federation_admitted(
+            1u, 18u, 0u, 5u, 1u, 1u, 1u, 1u, 2u, 0u, 1u, 2350u, 95u,
+            72u, 390u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

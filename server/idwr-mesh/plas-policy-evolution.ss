@@ -41,9 +41,14 @@
         plas-policy-lineage-hydrate!
         plas-policy-gossip-export
         plas-policy-gossip-import!
+        plas-ensemble-overlay
+        plas-ensemble-status
+        plas-ensemble-transition!
+        plas-ensemble-receive-gossip!
         plas-policy-evolution-admitted?
         plas-policy-lineage-autoevolve-admitted?
         plas-federated-lineage-gossip-admitted?
+        plas-ensemble-overlay-federation-admitted?
         plas-evolution-report->json
         plas-handle-policy-evolve-http!
         plas-handle-policy-active-http
@@ -57,7 +62,8 @@
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
-        :tao3k/kontinuum/runtime/evolution/federated-lineage)
+        :tao3k/kontinuum/runtime/evolution/federated-lineage
+        :tao3k/kontinuum/runtime/evolution/ensemble-federation)
 
 ;; ============================================================================
 ;; Domain 1: Declarative `Evolvable.` Extensions for PLAS Streaming Policies
@@ -330,6 +336,32 @@
        target-ids: (filter-ids #f))
   (federated-export-bundle *plas-lineage-registry* peer-id target-ids: filter-ids))
 
+(def (%make-local-hw-eval gw ps prompt repo-root)
+  (let ((mtx (.@ ps state-mtx)))
+    (lambda (tid cand-pol)
+      (let ((slot (if (%is-gemma-model? tid) (.@ gw gemma-slot) (.@ gw qwen-slot))))
+        (mutex-lock! mtx)
+        (let* ((m (with-exception-catcher
+                    (lambda (e) (mutex-unlock! mtx) (raise e))
+                    (lambda ()
+                      (let ((r (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root)))
+                        (mutex-unlock! mtx) r))))
+               (spd-m   (.@ m spec_speedup_milli))
+               (acc-pct (.@ m draft_accept_pct))
+               (phys-mb (.@ m peak_phys_mb)))
+          (.o score_milli:     (%pareto-score-milli spd-m acc-pct phys-mb)
+              speedup_milli:   spd-m
+              accept_pct:      acc-pct
+              parity_pct:      (.@ m exact_token_parity_pct)
+              drift_ppm:       (.@ m max_logit_drift_ppm)
+              peak_phys_mb:    phys-mb
+              peak_mtl_mb:     (.@ m peak_mtl_mb)
+              nan_inf:         (.@ m nan_inf)
+              total_ffi_count: (.@ m total_ffi_count)
+              new_ffi_count:   (.@ m new_ffi_count)
+              extra_ok:        #t
+              extra_reason:    "ok"))))))
+
 (def (plas-policy-gossip-import!
        gw ps bundle-or-json
        local-peer-id: (local-peer "mesh-node-local")
@@ -338,36 +370,60 @@
        manifest-path: (mpath #f)
        require-dominance?: (req-dom? #t)
        repo-root: (repo-root "."))
-  (let* ((mtx (.@ ps state-mtx))
-         (local-eval!
-         (lambda (tid cand-pol)
-           (let ((slot (if (%is-gemma-model? tid) (.@ gw gemma-slot) (.@ gw qwen-slot))))
-             (mutex-lock! mtx)
-             (let* ((m (with-exception-catcher
-                         (lambda (e) (mutex-unlock! mtx) (raise e))
-                         (lambda ()
-                           (let ((r (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root)))
-                             (mutex-unlock! mtx) r))))
-                    (spd-m   (.@ m spec_speedup_milli))
-                    (acc-pct (.@ m draft_accept_pct))
-                    (phys-mb (.@ m peak_phys_mb)))
-               (.o score_milli:     (%pareto-score-milli spd-m acc-pct phys-mb)
-                   speedup_milli:   spd-m
-                   accept_pct:      acc-pct
-                   parity_pct:      (.@ m exact_token_parity_pct)
-                   drift_ppm:       (.@ m max_logit_drift_ppm)
-                   peak_phys_mb:    phys-mb
-                   peak_mtl_mb:     (.@ m peak_mtl_mb)
-                   nan_inf:         (.@ m nan_inf)
-                   total_ffi_count: (.@ m total_ffi_count)
-                   new_ffi_count:   (.@ m new_ffi_count)
-                   extra_ok:        #t
-                   extra_reason:    "ok"))))))
-    (federated-import-bundle!
-      *plas-lineage-registry* bundle-or-json local-peer local-eval!
-      federation-policy: fed-pol
-      manifest-path: mpath
-      require-dominance?: req-dom?)))
+  (federated-import-bundle!
+    *plas-lineage-registry* bundle-or-json local-peer
+    (%make-local-hw-eval gw ps prompt repo-root)
+    federation-policy: fed-pol
+    manifest-path: mpath
+    require-dominance?: req-dom?))
+
+;; ============================================================================
+;; Ensemble Overlay Sub-Cluster & Dynamic Federation / De-Federation Adapter
+;;   Delegated cleanly to top-level `runtime/evolution/ensemble-federation.ss`.
+;; ============================================================================
+(def *plas-ensemble-overlay*
+  (make-ensemble-overlay *plas-lineage-registry*
+                         node-id: "mesh-node-local"
+                         subcluster-id: "cluster-alpha"
+                         peers: '("mesh-peer-alpha" "mesh-peer-beta")
+                         initial-state: "subcluster-partitioned"))
+
+(def (plas-ensemble-overlay) *plas-ensemble-overlay*)
+
+(def (plas-ensemble-status)
+  (ensemble-overlay-status *plas-ensemble-overlay*))
+
+(def (plas-ensemble-transition! action
+                                cluster-id: (cid "cluster-alpha")
+                                remote-cluster-id: (rcid "cluster-beta")
+                                enable?: (enable? #t)
+                                peers: (peers '())
+                                reason: (reason "operator-transition"))
+  (cond
+   ((string=? action "join-subcluster")
+    (ensemble-join-subcluster! *plas-ensemble-overlay* cid peers))
+   ((string=? action "bridge")
+    (ensemble-bridge-subclusters! *plas-ensemble-overlay* rcid enable?))
+   ((string=? action "defederate")
+    (ensemble-defederate! *plas-ensemble-overlay* reason))
+   ((string=? action "refederate")
+    (ensemble-refederate! *plas-ensemble-overlay* cid peers))
+   (else
+    (ensemble-defederate! *plas-ensemble-overlay* (string-append "unknown-action:" action)))))
+
+(def (plas-ensemble-receive-gossip!
+       gw ps bundle-or-json source-cluster-id
+       prompt: (prompt "Qualify ensemble overlay champion policy on local Apple Silicon Metal 3 AMX and ARM64 NEON hardware.")
+       federation-policy: (fed-pol EvolvableFederationPolicy.)
+       manifest-path: (mpath #f)
+       require-dominance?: (req-dom? #t)
+       repo-root: (repo-root "."))
+  (ensemble-receive-gossip!
+    *plas-ensemble-overlay* bundle-or-json source-cluster-id
+    (%make-local-hw-eval gw ps prompt repo-root)
+    federation-policy: fed-pol
+    manifest-path: mpath
+    require-dominance?: req-dom?))
 
 (def (plas-run-online-auto-evolve! slot prompt
                                    force?: (force? #f)
@@ -446,6 +502,23 @@
        (= srfi-rollback-bytes 0)
        (>= valid-envelopes-promoted 1) (= local-hw-qualified 1)
        (>= post-import-speedup-milli 1500) (>= post-import-accept-pct 75)
+       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (plas-ensemble-overlay-federation-admitted?
+       abi-check-ok total-ffi new-ffi generic-domains-proven overlay-sealed-rejects
+       subcluster-partition-blocked defederated-inbound-blocked defederated-local-serve-ok
+       refederated-promoted srfi-rollback-bytes local-hw-qualified
+       post-refed-speedup-milli post-refed-accept-pct
+       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
+       (>= generic-domains-proven 5) (>= overlay-sealed-rejects 1)
+       (>= subcluster-partition-blocked 1) (>= defederated-inbound-blocked 1)
+       (= defederated-local-serve-ok 1)
+       (>= refederated-promoted 1) (= srfi-rollback-bytes 0) (= local-hw-qualified 1)
+       (>= post-refed-speedup-milli 1500) (>= post-refed-accept-pct 75)
        (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
        (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
        (= nan-inf 0)))
@@ -578,5 +651,43 @@
                        manifest-path: mpath
                        require-dominance?: req-dom?)))
       (cons "200 OK" (proto->json-hash FederatedSyncReport rep))))
+
+   ((%route-match? rl "GET" "/v1/plas/policy/ensemble/status")
+    (cons "200 OK" (proto->json-hash EnsembleOverlayStatus (plas-ensemble-status))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/ensemble/transition")
+    (let* ((obj    (http-json-parse body))
+           (act    (http-json-extract-str obj "action" "defederate"))
+           (cid    (http-json-extract-str obj "subcluster_id" "cluster-alpha"))
+           (rcid   (http-json-extract-str obj "remote_subcluster_id" "cluster-beta"))
+           (en?    (if (and (hash-table? obj) (hash-key? obj "enable"))
+                     (eq? (hash-get obj "enable") #t)
+                     #t))
+           (peers  (let ((p (and (hash-table? obj) (hash-get obj "peers"))))
+                     (if (list? p) p '())))
+           (reason (http-json-extract-str obj "reason" "http-ensemble-transition"))
+           (tr     (plas-ensemble-transition!
+                     act cluster-id: cid remote-cluster-id: rcid
+                     enable?: en? peers: peers reason: reason)))
+      (cons "200 OK" (proto->json-hash EnsembleLifecycleTransition tr))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/ensemble/gossip")
+    (let* ((obj      (http-json-parse body))
+           (scid     (http-json-extract-str obj "source_subcluster_id" "cluster-alpha"))
+           (prompt   (http-json-extract-str obj "prompt" "Qualify ensemble overlay champion policy on local Apple Silicon Metal 3 AMX and ARM64 NEON hardware."))
+           (mpath    (let ((m (and (hash-table? obj) (hash-get obj "manifest_path"))))
+                       (if (and (string? m) (> (string-length m) 0)) m #f)))
+           (req-dom? (if (and (hash-table? obj) (hash-key? obj "require_dominance"))
+                       (eq? (hash-get obj "require_dominance") #t)
+                       #t))
+           (b-raw    (if (and (hash-table? obj) (hash-table? (hash-get obj "bundle")))
+                       (hash-get obj "bundle")
+                       obj))
+           (rep      (plas-ensemble-receive-gossip!
+                       gw ps b-raw scid
+                       prompt: prompt
+                       manifest-path: mpath
+                       require-dominance?: req-dom?)))
+      (cons "200 OK" (proto->json-hash EnsembleGossipSyncReport rep))))
 
    (else #f)))
