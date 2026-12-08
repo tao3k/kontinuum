@@ -284,14 +284,24 @@
       (decl uint D (field p head_dim))
       (decl uint R (field p rot_dim))
       (decl uint half_r (shr R (int 1)))
+      (decl uint mode (ptr-field tm is_tree))
       (decl
         uint
         pos_b
         (?:
-          (!= (ptr-field tm is_tree) (u 0))
-          (+ (field p pos) (ref (ptr-field tm depth) b))
+          (== mode (u 2))
+          (+ (ptr-field tm spine_pos0) (ref (ptr-field tm depth) b))
+          (?:
+            (!= mode (u 0))
+            (+ (field p pos) (ref (ptr-field tm depth) b))
+            (+ (field p pos) b))))
+      (decl
+        uint
+        kv_pos
+        (?:
+          (== mode (u 2))
+          (+ (+ (ptr-field tm spine_pos0) (* b (ptr-field tm reserved))) (ref (ptr-field tm depth) b))
           (+ (field p pos) b)))
-      (decl uint kv_pos (+ (field p pos) b))
       (decl uint kv_slot (?: (> kv_cap (u 0)) (% kv_pos kv_cap) kv_pos))
       (decl bool has_v (!= (bit-and (field p flags) (u 1)) (u 0)))
       (decl bool v_nw (!= (bit-and (field p flags) (u 2)) (u 0)))
@@ -418,7 +428,14 @@
         (set! (ref acc k) (f 0.0)))
       (decl uint pos0 (- (field p t_end) (u 1)))
       (decl uint is_tree (ptr-field tm is_tree))
-      (decl uint eff_end (?: is_tree (+ (+ pos0 (ref (ptr-field tm depth) b)) (u 1)) (+ (field p t_end) b)))
+      (decl bool cb_mode (== is_tree (u 2)))
+      (decl uint cb_p (ptr-field tm spine_pos0))
+      (decl uint cb_s (ptr-field tm reserved))
+      (decl uint cb_d (ref (ptr-field tm depth) b))
+      (decl uint eff_end
+        (?: cb_mode
+            (+ (+ cb_p cb_d) (u 1))
+            (?: (!= is_tree (u 0)) (+ (+ pos0 cb_d) (u 1)) (+ (field p t_end) b))))
       (decl
         uint
         t_start
@@ -426,15 +443,20 @@
           (and (> (field p kv_cap) (u 0)) (> eff_end (field p kv_cap)))
           (- eff_end (field p kv_cap))
           (u 0)))
-      (decl uint t_lim (?: is_tree (+ pos0 (ptr-field tm n_nodes)) (+ (field p t_end) b)))
-      (decl uint t_loop_start (?: is_tree (call min t_start pos0) t_start))
-      (decl ulong bmask (?: is_tree (ref (ptr-field tm ancestor_mask) b) (ul 0)))
+      (decl uint t_lim
+        (?: cb_mode
+            (+ (+ cb_p cb_d) (u 1))
+            (?: (!= is_tree (u 0)) (+ pos0 (ptr-field tm n_nodes)) (+ (field p t_end) b))))
+      (decl uint t_loop_start
+        (?: cb_mode t_start (?: (!= is_tree (u 0)) (call min t_start pos0) t_start)))
+      (decl ulong bmask (?: (== is_tree (u 1)) (ref (ptr-field tm ancestor_mask) b) (ul 0)))
       (decl float m_sg (neg (f 1e+30)))
       (decl float l_sg (f 0.0))
       (for (decl uint t (+ t_loop_start sg)) (< t t_lim) (+= t (u 4))
-        (if (and is_tree (>= t pos0))
+        (if (and (== is_tree (u 1)) (>= t pos0))
           ((decl uint j (- t pos0)) (if (== (bit-and (shr bmask j) (ul 1)) (ul 0)) ((continue)))))
-        (decl uint slot (?: (> (field p kv_cap) (u 0)) (% t (field p kv_cap)) t))
+        (decl uint phys_t (?: (and cb_mode (>= t cb_p)) (+ (+ cb_p (* b cb_s)) (- t cb_p)) t))
+        (decl uint slot (?: (> (field p kv_cap) (u 0)) (% phys_t (field p kv_cap)) phys_t))
         (decl
           ulong
           base

@@ -387,6 +387,10 @@
            (sp-p
             (%emit-tg! enc sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) 1 (plan-tg sp) 1 1
                        bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y))))
+           ((and (= tt 0) (> eff-B 1) (<= N 64) (%pso enc 1 "mg_qmm_f32_narrow_b"))
+            => (lambda (pid)
+                 (%emit-tg! enc pid (%ceil-div N 4) (%ceil-div eff-B 4) 1 128 1 1
+                            bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)))))
            ((= eff-B 1)
             (%emit-tg! enc (%pso enc 0 (spec-gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
            ((and (<= eff-B mv4-max) (%pso enc 1 "mg_qmm_sb"))

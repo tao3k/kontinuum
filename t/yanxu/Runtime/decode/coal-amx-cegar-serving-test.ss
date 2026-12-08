@@ -15,8 +15,11 @@
         (only-in :clan/poo/object .@ .o .+ .call)
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/qwen/module
         :tao3k/kontinuum/runtime/emmu-kv/types
@@ -107,20 +110,25 @@
                 (g8  (spec-glu-plan 8 B #t))
                 (lm4 (spec-lmhead-q6k-plan 2 B #t))
                 (lm6 (spec-lmhead-q6k-plan 14 B #t)))
-            (check (plan-gy q4) => 1)
-            (check (plan-gy q8) => 1)
-            (check (plan-gy q5k) => 1)
-            (check (plan-gy g4) => 1)
-            (check (plan-gy g8) => 1)
+            (check (plan-gy q4) => (if (<= B 32) 1 2))
+            (check (plan-gy q8) => (if (<= B 32) 1 2))
+            (check (plan-gy q5k) => (if (<= B 32) 1 2))
+            (check (plan-gy g4) => (if (<= B 32) 1 2))
+            (check (plan-gy g8) => (if (<= B 32) 1 2))
             (check (plan-gy lm4) => 1)
             (check (plan-gy lm6) => 1)))
         '(1 2 4 5 8 9 16 24 32 33 48 64))
-      ;; Verify exact regime names at boundaries
+      ;; Verify exact ADR-0167 5-regime names (`B=1..4` FP32 spec, `B=5..64` body FP32-acc `m8/m16/m32`, `LM_HEAD` 1-pass `m64`!)
       (check (plan-name (spec-qmm-plan 2 1 #t))   => "mg_qmm_spec_q4_0_m1")
-      (check (plan-name (spec-qmm-plan 2 8 #t))   => "mg_qmm_sx_q4_0_m8")
-      (check (plan-name (spec-qmm-plan 2 32 #t))  => "mg_qmm_coal_amx_q4_0")
-      (check (plan-name (spec-qmm-plan 2 64 #t))  => "mg_qmm_coal_amx_m64_q4_0")
-      (check (plan-name (spec-lmhead-q6k-plan 14 64 #t)) => "mg_lmhead_coal_amx_m64_q6_k")
+      (check (plan-name (spec-qmm-plan 2 4 #t))   => "mg_qmm_spec_q4_0_m4")
+      (check (plan-name (spec-qmm-plan 2 8 #t))   => "mg_qmm_camx_m8_q4_0")
+      (check (plan-name (spec-qmm-plan 2 16 #t))  => "mg_qmm_camx_m16_q4_0")
+      (check (plan-name (spec-qmm-plan 2 32 #t))  => "mg_qmm_camx_m32_q4_0")
+      (check (plan-name (spec-qmm-plan 2 64 #t))  => "mg_qmm_camx_m32_q4_0")
+      (check (plan-name (spec-lmhead-q6k-plan 14 8 #t))  => "mg_lmhead_camx_m8_q6_k")
+      (check (plan-name (spec-lmhead-q6k-plan 14 16 #t)) => "mg_lmhead_camx_m16_q6_k")
+      (check (plan-name (spec-lmhead-q6k-plan 14 32 #t)) => "mg_lmhead_camx_m32_q6_k")
+      (check (plan-name (spec-lmhead-q6k-plan 14 64 #t)) => "mg_lmhead_camx_m64_q6_k")
       ;; B=1 GLU Q8_0 and SHEXP_DOWN Q8_0 parity with spec m1 (Qwen4 0-ULP fix!)
       (check (plan-name (spec-glu-plan 8 1 #t))        => "mg_glu_spec_q8_0_m1")
       (check (plan-name (spec-shexp-down-plan 8 1 #t)) => "mg_shexp_down_spec_q8_0_m1")
@@ -220,4 +228,84 @@
             (check (.call dact .pos) => 42))
           ;; Accepting 2 tokens advances draft KV/GDN pos by exactly 2 (42 -> 44)
           (afn 2 1 '(110 120))
-          (check (.call dact .pos) => 44))))))
+          (check (.call dact .pos) => 44))))
+
+    (test-case "7. ADR-0167 5-backend compact-amx (29) + cegar-surgical (3) lowering & PSO cross-check"
+      (let* ((backends (all-tile-lowerings))
+             (all-ast  (emit-graph-batch-core-ast))
+             (all-names (map (lambda (f) (and (pair? f) (pair? (cdr f)) (symbol? (cadr f)) (symbol->string (cadr f)))) all-ast)))
+        (for-each
+          (lambda (L)
+            (let ((cm (emit-compact-amx-tiles-ast L))
+                  (cs (emit-cegar-surgical-tiles-ast L)))
+              (check (length cm) => 29)
+              (check (length cs) => 3)
+              (check (andmap pair? cm) => #t)
+              (check (andmap pair? cs) => #t)))
+          backends)
+        ;; Every compact-amx PSO selected across B=1..64 exists in the compiled graph AST!
+        (for-each
+          (lambda (B)
+            (for-each
+              (lambda (p) (check (and p (member (plan-name p) all-names) #t) => #t))
+              (list (spec-qmm-plan 2 B #t) (spec-qmm-plan 8 B #t) (spec-qmm-plan 13 B #t)
+                    (spec-glu-plan 2 B #t) (spec-glu-plan 8 B #t)
+                    (spec-lmhead-q6k-plan 2 B #t) (spec-lmhead-q6k-plan 14 B #t))))
+          '(4 8 16 32 64))
+        (check (and (member "mg_qmm_f32_narrow_b" all-names) #t) => #t)
+        (check (and (member "mg_cegar_gather_dirty_b" all-names) #t) => #t)
+        (check (and (member "mg_cegar_scatter_dirty_b" all-names) #t) => #t)
+        (check (and (member "mg_cegar_scatter_toks_b" all-names) #t) => #t)))
+
+    (test-case "8. ADR-0167 Multi-Wave Independent-KV Continuous Batching (is_tree=2) & fail-closed guards"
+      ;; POD wire packing: is_tree=2, spine_pos0=P, reserved=S, per-stream depth
+      (let* ((emmu (make-emmu-kv-tree 2048))
+             (depths (u32vector 0 1 2 3))
+             (u8 (stage-continuous-batch-plan! emmu 4 32 64 2048 depths))
+             (rd-u32 (lambda (off)
+                       (bitwise-ior (u8vector-ref u8 off)
+                                    (arithmetic-shift (u8vector-ref u8 (+ off 1)) 8)
+                                    (arithmetic-shift (u8vector-ref u8 (+ off 2)) 16)
+                                    (arithmetic-shift (u8vector-ref u8 (+ off 3)) 24)))))
+        (check (rd-u32 +emmu-kv-off-is-tree+) => 2)
+        (check (rd-u32 +emmu-kv-off-spine-pos0+) => 32)
+        (check (rd-u32 +emmu-kv-off-reserved+) => 64)
+        (check (rd-u32 +emmu-kv-off-n-nodes+) => 4)
+        ;; Adversarial capacity violation: P + K*S > kv_cap MUST raise!
+        (check-exception (stage-continuous-batch-plan! emmu 64 32 64 2048 0) error?)
+        ;; Adversarial depth >= S MUST raise!
+        (check-exception (stage-continuous-batch-plan! emmu 4 32 4 2048 (u32vector 0 1 4 0)) error?))
+      ;; Multi-wave continuous batch execution over mock WaveActuator (prefix P stays immutable!)
+      (let* ((act (make-mock-wave-actuator (vector 1 21 21 2 20) #f 0
+                    (lambda (tok slot) (+ tok 10 (* slot 1)))))
+             (_   (.call act .set-pos! 16))
+             (rep (run-multi-wave-continuous-batch! act '(100 200 300 400) 4 '() 0 #t 512)))
+        (check (concurrent-batch-report-streams rep) => 4)
+        (check (concurrent-batch-report-waves rep) => 4)
+        (check (concurrent-batch-report-total-tokens rep) => 16)
+        (check (.call act .pos) => 16) ;; shared prefix P=16 MUST remain immutable!
+        (check (vector-ref (concurrent-batch-report-stream-tokens rep) 0) => '(110 120 130 140))
+        (check (vector-ref (concurrent-batch-report-stream-tokens rep) 3) => '(413 426 439 452)))
+      ;; Lean Thm recurrent_blocks_multi_wave_cb: recurrent GDN model MUST fail closed!
+      (let ((rec-act (make-mock-wave-actuator (vector 1 21 20) #t 0)))
+        (check-exception (run-multi-wave-continuous-batch! rec-act '(1 2) 2 '() 0 #t) error?)))
+
+    (test-case "9. ADR-0167 Surgical mixed-dirty CEGAR index compaction & clean-slot invariance"
+      ;; Mask 0b1010010 = slots {1, 4, 6} dirty out of B=8
+      (let* ((didx (cegar-build-dirty-indices 8 #b1010010))
+             (preds (s32vector 10 11 12 13 14 15 16 17))
+             (dpreds (s32vector 911 914 916)))
+        (check (u32vector-length didx) => 3)
+        (check (u32vector-ref didx 0) => 1)
+        (check (u32vector-ref didx 1) => 4)
+        (check (u32vector-ref didx 2) => 6)
+        (cegar-surgical-merge-preds! preds dpreds didx 8)
+        ;; Clean slots {0, 2, 3, 5, 7} preserved bit-for-bit; dirty slots {1, 4, 6} refined!
+        (check (s32vector-ref preds 0) => 10)
+        (check (s32vector-ref preds 1) => 911)
+        (check (s32vector-ref preds 2) => 12)
+        (check (s32vector-ref preds 3) => 13)
+        (check (s32vector-ref preds 4) => 914)
+        (check (s32vector-ref preds 5) => 15)
+        (check (s32vector-ref preds 6) => 916)
+        (check (s32vector-ref preds 7) => 17)))))

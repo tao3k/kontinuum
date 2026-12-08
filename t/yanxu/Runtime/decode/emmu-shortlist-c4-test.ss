@@ -459,25 +459,29 @@
           (lambda (L)
             (check (length (emit-sxhalf-quant-tiles-ast L)) => 19))
           (all-tile-lowerings))
-        ;; Verify B in 5..8 routes to 256-thread gy=1 sX-half PSOs & B=16 routes to coal-amx (2/8/13) or legacy AMX (#f)!
+        ;; Verify ADR-0165/0167 hybrid routing: Q4_K/Q6_K/BF16 -> 256t sX-half at B=8;
+        ;; Q4_0/Q8_0/Q5_K -> 128t compact-AMX (`BM=8/16/32/64`) for B >= 4!
         (for-each
           (lambda (tt)
             (let ((p8 (spec-qmm-plan tt 8 #t))
                   (p16 (spec-qmm-plan tt 16 #t)))
-              (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
               (if (memv tt '(2 8 13))
-                (check (and p16 (= (plan-tg p16) 256) (= (plan-gy p16) 1)) => #t)
-                (check p16 => #f))))
+                (begin
+                  (check (and p8 (= (plan-tg p8) 128) (= (plan-gy p8) 1)) => #t)
+                  (check (and p16 (= (plan-tg p16) 128) (= (plan-gy p16) 1)) => #t))
+                (begin
+                  (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
+                  (check p16 => #f)))))
           '(2 8 12 13 14 30))
         (for-each
           (lambda (tt)
             (let ((g8 (spec-glu-plan tt 8 #t)))
-              (check (and g8 (member (plan-name g8) metal-names) (= (plan-tg g8) 256)) => #t)))
+              (check (and g8 (= (plan-tg g8) 128) (= (plan-gy g8) 1)) => #t)))
           '(2 8))
         (check (and (member (plan-name (spec-hc-down-plan 8 8 #t)) metal-names) #t) => #t)
         (check (and (member (plan-name (spec-hc-up-plan 14 8 #t)) metal-names) #t) => #t)
         (check (and (member (plan-name (spec-shexp-down-plan 8 8 #t)) metal-names) #t) => #t)
-        (check (and (member (plan-name (spec-lmhead-q6k-plan 14 8 #t)) metal-names) #t) => #t)
+        (check (and (spec-lmhead-q6k-plan 14 8 #t) (= (plan-tg (spec-lmhead-q6k-plan 14 8 #t)) 128)) => #t)
         (check (and (member (spec-moe-gu-sx-name #f 2) metal-names) #t) => #t)
         (check (and (member (spec-moe-gu-sx-name #t 23) metal-names) #t) => #t)
         (check (and (member (spec-moe-dn-sx-name 2) metal-names) #t) => #t)

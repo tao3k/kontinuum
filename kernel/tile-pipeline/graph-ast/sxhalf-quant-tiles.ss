@@ -330,7 +330,7 @@
         (decl uint u (ref (ptr-field Bkt idx_amx) ,(.call L .gid-y)))
         (decl uint e (ref (ptr-field Bkt unique_exp) u))
         (decl uint s0 (ref (ptr-field Bkt exp_off) u))
-        (decl uint cnt (call min (u 16) (- (ref (ptr-field Bkt exp_off) (+ u (u 1))) s0)))
+        (decl uint cnt (call min (u 64) (- (ref (ptr-field Bkt exp_off) (+ u (u 1))) s0)))
         (decl uint nb (shr H (int ,(.@ Q blk-shift))))
         (decl ulong rb (* (call ulong nb) (ul ,(.@ Q blk-bytes))))
         ,@(if split?
@@ -385,7 +385,7 @@
         (decl uint u (ref (ptr-field Bkt idx_amx) ,(.call L .gid-y)))
         (decl uint e (ref (ptr-field Bkt unique_exp) u))
         (decl uint s0 (ref (ptr-field Bkt exp_off) u))
-        (decl uint cnt (call min (u 16) (- (ref (ptr-field Bkt exp_off) (+ u (u 1))) s0)))
+        (decl uint cnt (call min (u 64) (- (ref (ptr-field Bkt exp_off) (+ u (u 1))) s0)))
         (decl uint nb (shr ff_e (int ,(.@ Q blk-shift))))
         (decl ulong rb (* (call ulong nb) (ul ,(.@ Q blk-bytes))))
         (decl ,(.call L .gptr-ro 'uchar) Wd (+ Wd_all (* (* (call ulong e) (call ulong H)) rb)))

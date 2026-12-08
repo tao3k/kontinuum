@@ -25,7 +25,9 @@
   ConcurrentBatchServer.
   build-parallel-branch-masks
   stage-parallel-sibling-plan!
-  run-concurrent-lockstep-decode!)
+  stage-continuous-batch-plan!
+  run-concurrent-lockstep-decode!
+  run-multi-wave-continuous-batch!)
 
 (defstruct concurrent-batch-report
   ((streams        : :fixnum)
@@ -146,15 +148,137 @@
                           (set! wave-new (+ wave-new 1)))))))
                 (loop (+ w 1) (+ emitted wave-new) (+ epoch 1))))))))))
 
+(def (%u8-put-u32-le! u off v)
+  (u8vector-set! u off          (bitwise-and v #xFF))
+  (u8vector-set! u (+ off 1)    (bitwise-and (arithmetic-shift v -8)  #xFF))
+  (u8vector-set! u (+ off 2)    (bitwise-and (arithmetic-shift v -16) #xFF))
+  (u8vector-set! u (+ off 3)    (bitwise-and (arithmetic-shift v -24) #xFF)))
+
+;; Pack an ADR-0167 Multi-Wave Independent-KV Continuous Batching POD plan (`is_tree = 2`):
+;;   - `prefix-p`: shared immutable prompt prefix length (`P >= 0`)
+;;   - `stream-s`: disjoint per-stream KV suffix stride (`S >= 1`, `P + K * S <= kv-cap`)
+;;   - `depths-u32`: per-stream suffix step index (`0 <= depth[b] < S`)
+;; Certified by Lean 4 (`cb_kv_write_disjoint`, `cb_kv_prefix_protected`, `cb_kv_bounds_safe`).
+(def (stage-continuous-batch-plan! (emmu : emmu-kv-tree-state)
+                                   (K : :fixnum) (prefix-p : :fixnum)
+                                   (stream-s : :fixnum) (kv-cap : :fixnum)
+                                   depths-u32)
+  (when (or (< K 1) (> K 64) (< prefix-p 0) (< stream-s 1)
+            (> (+ prefix-p (* K stream-s)) kv-cap))
+    (error "stage-continuous-batch-plan!: KV capacity violation P + K*S > kv_cap"
+           prefix-p K stream-s kv-cap))
+  (let ((depths (emmu-kv-tree-state-depths emmu)))
+    (do ((s 0 (+ s 1))) ((= s K))
+      (let ((d (if (u32vector? depths-u32) (u32vector-ref depths-u32 s) depths-u32)))
+        (when (or (< d 0) (>= d stream-s))
+          (error "stage-continuous-batch-plan!: stream depth out of [0..S-1]" s d stream-s))
+        (u32vector-set! depths s d)))
+    (set! (emmu-kv-tree-state-eff-n emmu) K)
+    (set! (emmu-kv-tree-state-is-chain? emmu) #f)
+    (let ((u (emmu-kv-pack-plan-u8! emmu prefix-p 0)))
+      ;; Override `is_tree = 2` (Continuous Batching) and `reserved = S` (per-stream stride)!
+      (%u8-put-u32-le! u +emmu-kv-off-is-tree+ 2)
+      (%u8-put-u32-le! u +emmu-kv-off-reserved+ stream-s)
+      u)))
+
+;; Execute `steps` multi-wave independent-KV continuous batching waves across `K`
+;; concurrent streams (`1 <= K <= 64`) over ANY non-recurrent `WaveActuator.`.
+;; Every stream `b` owns private KV slots `[P + b*S .. P + (b+1)*S)` and reads
+;; shared prefix `[0 .. P)` + its own private history `[P + b*S .. P + b*S + d]`
+;; with mathematically proven ZERO cross-stream contamination (`0-ULP` vs solo B=1!).
+(def (run-multi-wave-continuous-batch! actuator init-toks (steps : :fixnum)
+                                       (eos-ids '())
+                                       (expert-budget 0)
+                                       (require-0ulp? #t)
+                                       (kv-cap-override #f))
+  (let* ((prof  (.@ actuator profile))
+         (pbits (.@ actuator policy-bits))
+         (_chk0 (when (not (= pbits 0))
+                  (error "run-multi-wave-continuous-batch!: actuator policy_bits must be 0" pbits)))
+         ;; Lean Theorem `recurrent_blocks_multi_wave_cb`: fail-closed on recurrent GDN models!
+         (_chk1 (when (.call actuator .has-recurrent?)
+                  (error "run-multi-wave-continuous-batch!: multi-wave independent-KV CB requires non-recurrent model")))
+         (_chk2 (when (and require-0ulp? (> expert-budget 0))
+                  (error "run-multi-wave-continuous-batch!: expert-budget > 0 forbidden under require-0ulp?" expert-budget)))
+         (_chk3 (unless (can-dispatch-zero-ulp? prof require-0ulp?)
+                  (error "run-multi-wave-continuous-batch!: backend not qualified for 0-ULP" (.@ prof backend-id))))
+         (K     (min 64 (max 1 (if (s32vector? init-toks) (s32vector-length init-toks) (length init-toks)))))
+         (mseq  (.call actuator .max-seq))
+         (kvcap (if kv-cap-override (min mseq kv-cap-override) mseq))
+         (P     (.call actuator .pos))
+         (S     (quotient (max 0 (- kvcap P)) K))
+         (_chk4 (when (< S 1)
+                  (error "run-multi-wave-continuous-batch!: insufficient KV capacity for K streams" P K kvcap)))
+         (max-w (min steps S))
+         (toks  (make-s32vector K 0))
+         (outs  (make-s32vector K -1))
+         (meta4 (make-u32vector 4 0))
+         (depths (make-u32vector K 0))
+         (done? (make-vector K #f))
+         (hist  (make-vector K '()))
+         (nops  (.call actuator .op-count))
+         (akb   (%pack-akb 0 expert-budget))
+         (emmu  (make-emmu-kv-tree mseq))
+         (mf0   (process-major-page-faults))
+         (t0    (%now-ms)))
+    (if (s32vector? init-toks)
+      (do ((i 0 (+ i 1))) ((= i K)) (s32vector-set! toks i (s32vector-ref init-toks i)))
+      (let lp ((xs init-toks) (i 0))
+        (when (and (pair? xs) (< i K))
+          (s32vector-set! toks i (car xs))
+          (lp (cdr xs) (+ i 1)))))
+    (let loop ((w 0) (emitted 0) (epoch 1))
+      (let ((any-alive? (let chk ((i 0))
+                          (cond ((>= i K) #f)
+                                ((not (vector-ref done? i)) #t)
+                                (else (chk (+ i 1)))))))
+        (if (or (>= w max-w) (not any-alive?))
+          (let* ((dt   (max 0.001 (- (%now-ms) t0)))
+                 (mf1  (process-major-page-faults))
+                 (atps (/ (* (exact->inexact emitted) 1000.0) dt))
+                 (ptps (/ atps (exact->inexact K)))
+                 (outv (make-vector K '())))
+            (do ((i 0 (+ i 1))) ((= i K))
+              (vector-set! outv i (reverse (vector-ref hist i))))
+            (make-concurrent-batch-report K emitted w dt atps ptps (max 0 (- mf1 mf0)) outv))
+          (let* ((plan-u8 (stage-continuous-batch-plan! emmu K P S kvcap depths))
+                 (rc0 (.call actuator .begin-wave! toks K 0 plan-u8 epoch))
+                 (tk  (if (= rc0 0) (.call actuator .submit-op-range! 0 nops K P 1 akb epoch) #f))
+                 (rc1 (if tk (.call actuator .wait-ticket! tk epoch) -1))
+                 ;; Do NOT advance global `pos0` (`adv = 0`): prefix `P` remains immutable, `depths[b]` tracks each stream!
+                 (rc2 (if (= rc1 0) (.call actuator .end-wave! K 1 0 outs meta4) -1)))
+            (if (or (not (= rc2 0)) (> (u32vector-ref meta4 0) 0))
+              (begin
+                (.call actuator .release-tickets!)
+                (loop max-w emitted (+ epoch 1)))
+              (let ((wave-new 0))
+                (do ((i 0 (+ i 1))) ((= i K))
+                  (unless (vector-ref done? i)
+                    (let ((nt (s32vector-ref outs i)))
+                      (u32vector-set! depths i (+ (u32vector-ref depths i) 1))
+                      (if (and (pair? eos-ids) (memv nt eos-ids))
+                        (vector-set! done? i #t)
+                        (begin
+                          (vector-set! hist i (cons nt (vector-ref hist i)))
+                          (s32vector-set! toks i nt)
+                          (set! wave-new (+ wave-new 1)))))))
+                (loop (+ w 1) (+ emitted wave-new) (+ epoch 1))))))))))
+
 (.def (ConcurrentBatchServer. self)
-  name:              "concurrent-batch-server"
-  max-batch:         64
-  expert-budget:     0
-  isolated-branches?: #t
-  lossless?:         #t
-  .run-waves!:       (lambda (actuator init-toks steps (eos-ids '()))
-                       (run-concurrent-lockstep-decode!
-                         actuator init-toks steps eos-ids
-                         (.@ self expert-budget)
-                         (.@ self isolated-branches?)
-                         (.@ self lossless?))))
+  name:                  "concurrent-batch-server"
+  max-batch:             64
+  expert-budget:         0
+  isolated-branches?:    #t
+  lossless?:             #t
+  .run-waves!:           (lambda (actuator init-toks steps (eos-ids '()))
+                           (run-concurrent-lockstep-decode!
+                             actuator init-toks steps eos-ids
+                             (.@ self expert-budget)
+                             (.@ self isolated-branches?)
+                             (.@ self lossless?)))
+  .run-continuous-waves!:(lambda (actuator init-toks steps (eos-ids '()) (kv-cap-override #f))
+                           (run-multi-wave-continuous-batch!
+                             actuator init-toks steps eos-ids
+                             (.@ self expert-budget)
+                             (.@ self lossless?)
+                             kv-cap-override)))

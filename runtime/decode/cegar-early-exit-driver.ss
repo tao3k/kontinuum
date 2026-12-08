@@ -27,6 +27,8 @@
   CegarEarlyExitController.
   find-layer-exit-op
   cegar-margin-certified?
+  cegar-build-dirty-indices
+  cegar-surgical-merge-preds!
   cegar-run-certified-wave!
   make-cross-model-draft-hooks)
 
@@ -252,6 +254,30 @@
       (lambda (prompt-pos)
         (set-box! base-pos-box prompt-pos)
         (.call draft-actuator .set-pos! prompt-pos)))))
+
+;; Extract strictly increasing dirty slot indices `dirty_idx[0..m-1]` from `dirty-mask`
+;; (ADR-0167 Surgical Mixed-Dirty CEGAR, Lean Thm `surgical_cegar_exact_all_slots`).
+(def (cegar-build-dirty-indices (B : :fixnum) (dirty-mask : :integer))
+  (let* ((n (min 64 (max 0 B)))
+         (m (let cnt ((i 0) (c 0))
+              (if (>= i n) c
+                (cnt (+ i 1) (if (not (zero? (bitwise-and dirty-mask (arithmetic-shift 1 i)))) (+ c 1) c)))))
+         (idx (make-u32vector m 0)))
+    (let lp ((i 0) (j 0))
+      (when (< i n)
+        (if (not (zero? (bitwise-and dirty-mask (arithmetic-shift 1 i))))
+          (begin (u32vector-set! idx j i) (lp (+ i 1) (+ j 1)))
+          (lp (+ i 1) j))))
+    idx))
+
+;; Merge `[m]` compacted tail predictions back into `[B]` `out-preds` strictly at `dirty-idx[0..m-1]`,
+;; preserving every certified clean slot bit-for-bit untouched (mirrors `mg_cegar_scatter_toks_b`).
+(def (cegar-surgical-merge-preds! out-preds dirty-preds dirty-idx (B : :fixnum))
+  (let ((m (u32vector-length dirty-idx)))
+    (do ((j 0 (+ j 1))) ((= j m) out-preds)
+      (let ((slot (u32vector-ref dirty-idx j)))
+        (when (and (>= slot 0) (< slot B))
+          (s32vector-set! out-preds slot (s32vector-ref dirty-preds j)))))))
 
 (.def (CegarEarlyExitController. self)
   name:              "cegar-early-exit-controller"
