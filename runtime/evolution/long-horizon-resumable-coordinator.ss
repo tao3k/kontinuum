@@ -25,6 +25,7 @@
 
 (import :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         "long-horizon-coordinator.ss")
 
 (export
@@ -33,9 +34,17 @@
   lh-rt-resume-ring
   lh-rt-branch-gov
   lh-rt-world-drift
+  lh-rt-effect-ledger
+  lh-rt-handoff-firewall
   lh-rt-episode-step!
   lh-rt-fork-speculative-branches!
   lh-rt-commit-branch-winner!
+  lh-rt-stage-tool-effect!
+  lh-rt-abort-tool-staging!
+  lh-rt-retry-idempotent-tool!
+  lh-rt-guarded-rewind-compensate-tools!
+  lh-rt-emit-handoff-envelope
+  lh-rt-admit-handoff-envelope!
   lh-rt-seal-durable-milestone!
   lh-rt-seal-thinking-milestone!
   lh-rt-simulate-crash-and-resume!
@@ -69,14 +78,17 @@
        (resume-max-slots +HLHR-DEFAULT-MAX-SLOTS+)
        (resume-slot-bytes +HLHR-DEFAULT-SLOT-BYTES+)
        (max-branches +SLBI-DEFAULT-MAX-BRANCHES+)
-       (init-world-mask #b11111111))
-  (let ((base  (make-long-horizon-coordinator
-                 k-max max-step-drift max-active-bytes domain-cap 1 1000 4096 16))
-        (ring  (resume-ring-create resume-max-slots resume-slot-bytes))
-        (bgov  (branch-gov-create max-branches))
-        (wdr   (world-drift-create init-world-mask))
-        (telem (make-s64vector 10 0)))
-    (vector base ring bgov wdr telem (box '()))))
+       (init-world-mask #b11111111)
+       (max-handoff-slots +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+))
+  (let ((base    (make-long-horizon-coordinator
+                   k-max max-step-drift max-active-bytes domain-cap 1 1000 4096 16))
+        (ring    (resume-ring-create resume-max-slots resume-slot-bytes))
+        (bgov    (branch-gov-create max-branches))
+        (wdr     (world-drift-create init-world-mask))
+        (telem   (make-s64vector 10 0))
+        (ledger  (tool-effect-ledger-create))
+        (handoff (causal-handoff-create max-handoff-slots init-world-mask)))
+    (vector base ring bgov wdr telem (box '()) ledger handoff)))
 
 (def (lh-rt-base rt) (vector-ref rt 0))
 (def (lh-rt-resume-ring rt) (vector-ref rt 1))
@@ -84,6 +96,8 @@
 (def (lh-rt-world-drift rt) (vector-ref rt 3))
 (def (%lh-rt-telem rt) (vector-ref rt 4))
 (def (%lh-rt-hist-box rt) (vector-ref rt 5))
+(def (lh-rt-effect-ledger rt) (vector-ref rt 6))
+(def (lh-rt-handoff-firewall rt) (vector-ref rt 7))
 
 ;; Advance one sub-horizon reasoning step under M6 + Lineage bounds.
 (def (lh-rt-episode-step! rt step-drift delta-fact-mask fact-epoch branch-alive?)
@@ -105,16 +119,52 @@
       0)))
 
 ;; Atomically commit the verified speculative branch winner under Defect M8 fence,
-;; bulk-excising all sibling losers before any subsequent read.
-(def (lh-rt-commit-branch-winner! rt branch-epoch delta-mask verified?)
-  (let* ((bgov (lh-rt-branch-gov rt))
+;; bulk-excising all sibling losers and lock-stepping M10 staged tool promotion.
+(def (lh-rt-commit-branch-winner! rt branch-epoch delta-mask verified? (tool-pos 0))
+  (let* ((bgov   (lh-rt-branch-gov rt))
+         (ledger (lh-rt-effect-ledger rt))
          (before-excised (branch-gov-excised-losers bgov))
-         (ok? (branch-gov-commit-winner! bgov branch-epoch verified? delta-mask))
+         (ok?    (branch-gov-commit-winner! bgov branch-epoch verified? delta-mask))
          (after-excised (branch-gov-excised-losers bgov))
-         (t (%lh-rt-telem rt)))
+         (t      (%lh-rt-telem rt)))
     (when (fx> after-excised before-excised)
       (s64vector-set! t 3 (fx+ (s64vector-ref t 3) (fx- after-excised before-excised))))
+    (if ok?
+      (when (fx> (tool-effect-ledger-staged-mask ledger) 0)
+        (tool-effect-ledger-commit-winner!
+          ledger (tool-effect-ledger-epoch ledger) #t tool-pos))
+      (when (fx> (tool-effect-ledger-staged-mask ledger) 0)
+        (tool-effect-ledger-abort-staging! ledger)))
     ok?))
+
+;; Plane 7 (Ceiling XXV / M10): Dry-run speculative tool staging & compensation ledger.
+(def (lh-rt-stage-tool-effect! rt eff-bit (irreversible? #f))
+  (tool-effect-ledger-stage! (lh-rt-effect-ledger rt) eff-bit irreversible?))
+
+(def (lh-rt-abort-tool-staging! rt)
+  (tool-effect-ledger-abort-staging! (lh-rt-effect-ledger rt)))
+
+(def (lh-rt-retry-idempotent-tool! rt eff-bit (irreversible? #f) (tool-pos 0))
+  (tool-effect-ledger-retry-idempotent!
+    (lh-rt-effect-ledger rt) eff-bit irreversible? tool-pos))
+
+;; Plane 7 x M15 x M18b: Guarded rewind floor check + atomic inverse compensation.
+(def (lh-rt-guarded-rewind-compensate-tools! rt target-pos sse-flushed-pos rewind-mask)
+  (tool-effect-ledger-guarded-rewind-compensate!
+    (lh-rt-effect-ledger rt) target-pos sse-flushed-pos rewind-mask))
+
+;; Plane 8 (Ceiling XXVI / M11 + M16 + M18a): Constant-size typed causal-contract handoff.
+(def (lh-rt-emit-handoff-envelope rt (fact-subset #f) (payload-slots 1) (verified? #t) (think-closed? #t))
+  (causal-handoff-emit-envelope
+    (lh-rt-handoff-firewall rt)
+    (lh-rt-effect-ledger rt)
+    fact-subset payload-slots verified? think-closed?))
+
+(def (lh-rt-admit-handoff-envelope! rt env)
+  (causal-handoff-admit-envelope!
+    (lh-rt-handoff-firewall rt)
+    env
+    (lh-rt-effect-ledger rt)))
 
 ;; Seal a verified milestone across ALL 6 planes:
 ;;   1. Check Defect M9 open-world drift gate (`world-drift-attempt-commit!`).
@@ -167,24 +217,27 @@
         rt claim-world-epoch claim-mask verified? folded-bytes summary-text))))
 
 ;; Inject an asynchronous mid-write power/process crash and verify atomic A/B resume
-;; restores 100% of durable milestones with 0 corruption.
+;; restores 100% of durable milestones with 0 corruption while dropping volatile M10 staging.
 (def (lh-rt-simulate-crash-and-resume! rt)
-  (let ((ring (lh-rt-resume-ring rt))
-        (t    (%lh-rt-telem rt)))
+  (let ((ring   (lh-rt-resume-ring rt))
+        (ledger (lh-rt-effect-ledger rt))
+        (t      (%lh-rt-telem rt)))
     (resume-ring-crash-mid-write! ring 1)
+    (tool-effect-ledger-crash-resume! ledger)
     (let ((ok? (resume-ring-atomic-resume! ring)))
       (when ok?
         (s64vector-set! t 1 (fx+ (s64vector-ref t 1) 1)))
       ok?)))
 
 ;; Inject an open-world external environment shift invalidating `invalidated-mask`
-;; (Ceiling XXIV + Defect M9), preserving all disjoint clean-cone milestones.
+;; (Ceiling XXIV + M9 lock-stepped with Ceiling XXVI + M11 handoff firewall).
 (def (lh-rt-apply-world-drift! rt invalidated-mask)
+  (causal-handoff-world-shift! (lh-rt-handoff-firewall rt) invalidated-mask)
   (world-drift-external-shift! (lh-rt-world-drift rt) invalidated-mask))
 
-;; Surgically re-verify ONLY the dirty cone (`reverify-mask`), wasting 0 cycles on
-;; the unaffected clean cone.
+;; Surgically re-verify ONLY the dirty cone (`reverify-mask`), lock-stepping M9 + M11.
 (def (lh-rt-surgical-reverify! rt reverify-mask)
+  (causal-handoff-surgical-reverify! (lh-rt-handoff-firewall rt) reverify-mask)
   (world-drift-surgical-reverify! (lh-rt-world-drift rt) reverify-mask #t))
 
 ;; Drive a real multi-episode live LLM loop through the unified 6-plane governor.
@@ -329,12 +382,14 @@
             (lp (fx+ step 1) (fx+ seg-steps 1)))))))))
 
 (def (lh-rt-summary rt)
-  (let* ((base (lh-rt-base rt))
-         (bs   (lh-coord-summary base))
-         (ring (lh-rt-resume-ring rt))
-         (bgov (lh-rt-branch-gov rt))
-         (wdr  (lh-rt-world-drift rt))
-         (t    (%lh-rt-telem rt)))
+  (let* ((base    (lh-rt-base rt))
+         (bs      (lh-coord-summary base))
+         (ring    (lh-rt-resume-ring rt))
+         (bgov    (lh-rt-branch-gov rt))
+         (wdr     (lh-rt-world-drift rt))
+         (ledger  (lh-rt-effect-ledger rt))
+         (handoff (lh-rt-handoff-firewall rt))
+         (t       (%lh-rt-telem rt)))
     (list
       (cons 'total-steps (s64vector-ref bs 0))
       (cons 'sealed-milestones (s64vector-ref bs 1))
@@ -367,4 +422,14 @@
       (cons 'world-clean-cone-wasted (world-drift-clean-cone-wasted wdr))
       (cons 'world-dirty-mask (world-drift-dirty-mask wdr))
       (cons 'm16-unclosed-think-blocked (s64vector-ref t 8))
-      (cons 'm16-contaminated-milestones (s64vector-ref t 9)))))
+      (cons 'm16-contaminated-milestones (s64vector-ref t 9))
+      (cons 'effect-ledger-safe? (tool-effect-ledger-safe? ledger))
+      (cons 'handoff-firewall-safe? (causal-handoff-safe? handoff))
+      (cons 'tool-blocked-replays (tool-effect-ledger-blocked-replays ledger))
+      (cons 'tool-compensations (tool-effect-ledger-compensations-count ledger))
+      (cons 'tool-irreversible-floor (tool-effect-ledger-irreversible-floor ledger))
+      (cons 'tool-floor-breaches-blocked (tool-effect-ledger-blocked-floor-breaches ledger))
+      (cons 'handoff-accepted (causal-handoff-accepted-count handoff))
+      (cons 'handoff-rejected (causal-handoff-rejected-count handoff))
+      (cons 'handoff-ghost-tool-blocked (causal-handoff-ghost-tool-blocked handoff))
+      (cons 'handoff-unclosed-think-blocked (causal-handoff-unclosed-think-blocked handoff)))))

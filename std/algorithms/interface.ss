@@ -39,7 +39,8 @@
           kontinuum.cap.long-horizon-resumable-branch-governor
           kontinuum.cap.epistemic-slab-packstore
           kontinuum.cap.diamond-suffix-salvage
-          kontinuum.cap.still-ring-slab)
+          kontinuum.cap.still-ring-slab
+          kontinuum.cap.tool-effect-and-causal-handoff)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -69,7 +70,8 @@
                           long-horizon-resumable-branch-governor: impl.LongHorizonResumableBranchGovernor.
                           epistemic-slab-packstore: impl.EpistemicSlabPackStore.
                           diamond-suffix-salvage: impl.DiamondWaveComposer.
-                          still-ring-slab: impl.StillByteRingSlab.)))
+                          still-ring-slab: impl.StillByteRingSlab.
+                          tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -95,4 +97,5 @@
               long-horizon-resumable-branch-governor
               epistemic-slab-packstore
               diamond-suffix-salvage
-              still-ring-slab))
+              still-ring-slab
+              tool-effect-and-causal-handoff))

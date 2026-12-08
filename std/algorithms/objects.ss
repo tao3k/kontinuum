@@ -29,7 +29,8 @@
         (only-in "long-horizon-resumable-branch-governor.ss" LongHorizonResumableBranchGovernor.)
         (only-in "epistemic-slab-packstore.ss" EpistemicSlabPackStore.)
         (only-in "diamond-suffix-salvage.ss" DiamondWaveComposer.)
-        (only-in "still-ring-slab.ss" StillByteRingSlab.))
+        (only-in "still-ring-slab.ss" StillByteRingSlab.)
+        (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -59,4 +60,5 @@
   LongHorizonResumableBranchGovernor.
   EpistemicSlabPackStore.
   DiamondWaveComposer.
-  StillByteRingSlab.)
+  StillByteRingSlab.
+  ToolEffectAndHandoffEngine.)

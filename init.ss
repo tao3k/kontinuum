@@ -44,7 +44,8 @@
       +long-horizon-resumable-branch-governor
       +epistemic-slab-packstore
       +diamond-suffix-salvage
-      +still-ring-slab)
+      +still-ring-slab
+      +tool-effect-and-causal-handoff)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

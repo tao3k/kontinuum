@@ -1,0 +1,139 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceilings XXV-XXVI & Joint Defect M18 — Idempotent External Tool-Effect Compensation, O(1) Multi-Agent Causal-Contract Handoff & GDN Rewind-Floor Coupling
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceilings XXV-XXVI & Defect M18: External Tool-Effect Compensation, Multi-Agent Causal Handoff & GDN Rewind-Floor Coupling :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-external-tool-effect-and-causal-handoff
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-arch-init-components-post-bandwidth-rethink][Post-Bandwidth Component Matrix]]
+:SYSML_PACKAGE: ExternalToolEffectAndCausalHandoff
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/JointToolEffectHandoffAndRewindSafety.lean
+:QUINT_SPEC: dev/proofs/quint/joint_tool_effect_handoff_rewind_spec.qnt
+:END:
+
+** 1. Scope & Cross-Plane Defects Exposed by Formal Verification (M10, M11, M18)
+
+Long-horizon multi-agent workflows combine speculative branching (Ceiling XXIII / M8),
+crash-resumable checkpoints (Ceiling XXII), open-world drift (Ceiling XXIV / M9),
+external tool execution (Ceiling XXV / M10), heterogeneous specialist handoffs
+(Ceiling XXVI / M11), and hybrid GDN+GQA surgical `<think>` rewind (Ceiling XXVIII / M15-M16).
+Formal verification exposes three tightly coupled cross-plane defects:
+
+1. *Defect M10 (Zombie Side-Effect Replay & Orphaned Speculative Tool Mutation)*:
+   Re-running an un-keyed external tool after crash/resume causes duplicate mutations
+   (`doubleExecutions > 0`), while executing external mutations inside an uncommitted
+   speculative branch leaks orphaned side effects when the branch aborts
+   (`orphanedBranchEffects > 0`).
+2. *Defect M11 (Cross-Agent Epoch/Fact Desynchronization & O(H) Transcript Contamination)*:
+   Forwarding raw multi-turn chat transcripts between specialist agents (`OpenJEV-4B`
+   planner -> `Qwen4-35B` coder) grows payload linearly `O(H)` and leaks retracted
+   hypotheses, while admitting envelopes without exact `worldEpoch` equality and
+   zero `dirtyMask` overlap introduces cross-agent phantom facts (`crossAgentPhantoms > 0`).
+3. *Defect M18 (Coupled M10 x M11 x M15 x M16 Ghost-Tool Handoff & Uncompensated Rewind Breach)*:
+   - *M18a*: Forwarding an uncommitted speculative tool bit, an already-compensated
+     rolled-back tool bit, or an unclosed `<think>` fragment inside a handoff envelope
+     leaks ghost tool state to downstream agents (`ghostToolHandoffs > 0`).
+   - *M18b*: Rewinding hybrid GDN+Lineage recurrent state past an irreversible
+     committed tool floor (`targetPos < max(sseFlushedPos, irreversibleFloorPos)`)
+     or without atomically compensating live compensable tools leaves external world
+     state permanently diverged from model state (`uncompensatedRewindBreaches > 0`).
+
+** 2. Zero-C11-FFI Pillar-1 Architecture & Requirements (`REQ-TECH-1..5`)
+
+This design lands zero-FFI =Std.Algorithms= Engine #27 (`+tool-effect-and-causal-handoff`),
+backed by immortal flat 128B single-cache-line `still` `u64vector` slabs with compile-time
+offset addressing (`0 ns` GC scan, `0 B/op` hot probes), and wires it live across:
+- =Std.algorithms= ([[file:../../std/algorithms/tool-effect-and-causal-handoff.ss][tool-effect-and-causal-handoff.ss]]):
+  `ToolEffectLedger.` (M10 + M18b) and `CausalHandoffFirewall.` (M11 + M16 + M18a).
+- =Runtime.evolution= ([[file:../../runtime/evolution/long-horizon-resumable-coordinator.ss][long-horizon-resumable-coordinator.ss]]):
+  upgrades the 6-plane coordinator to an 8-plane unified long-horizon runtime governor
+  lock-stepping Ceilings XIX-XXVI + M6-M11 + M16 + M18.
+- =Reasoning.temporal-causality= ([[file:../../reasoning/temporal-causality/think-stream.ss][think-stream.ss]]):
+  couples `ascent-think-stream` unified rewind floor (`max(sseFlushed, irreversibleFloorPos)`)
+  directly to `ToolEffectLedger.` atomic inverse compensation before GDN rewind admission.
+- =Server.epistemic-plane= ([[file:../../server/epistemic-plane/short-circuit-serving.ss][short-circuit-serving.ss]]):
+  mounts `ToolEffectLedger.` + `CausalHandoffFirewall.` into live short-circuit serving
+  alongside zero-alloc `epistemic-serving-plane-handle-fast!`.
+
+*** Requirement: Dry-Run Speculative Tool Staging & Idempotent Outbox (M10)
+:PROPERTIES:
+:ID: kont-design-tech-req-1
+:SYSML_REQ: REQ-TECH-1
+:REQ_MODALITY: MUST
+:END:
+
+Speculative branches MUST stage external tool mutations exclusively in the volatile
+dry-run journal until a verified M8 winner commit matching `ledgerEpoch`, and crash
+retries MUST deduplicate against `committedMask | compensatedMask`
+(`doubleExecutions == 0`, `orphanedBranchEffects == 0`).
+
+*** Requirement: Exact Inverse Compensation & Disjoint Outbox Invariant (M10)
+:PROPERTIES:
+:ID: kont-design-tech-req-2
+:SYSML_REQ: REQ-TECH-2
+:REQ_MODALITY: MUST
+:END:
+
+Compensating live compensable tools MUST atomically move targeted bits from
+`committedMask` to `compensatedMask` while bumping `ledgerEpoch` so
+`(committedMask & compensatedMask) == 0` holds across arbitrary traces.
+
+*** Requirement: O(1) Typed Causal-Contract Handoff Firewall (M11)
+:PROPERTIES:
+:ID: kont-design-tech-req-3
+:SYSML_REQ: REQ-TECH-3
+:REQ_MODALITY: MUST
+:END:
+
+Cross-agent handoffs MUST use constant-size typed envelopes (`payloadSlots <= maxEnvelopeSlots`)
+enforcing `env.verified == true`, `env.worldEpoch == receiver.worldEpoch`, and
+`(env.factMask & dirtyMask) == 0` (`staleHandoffs == 0`, `crossAgentPhantoms == 0`).
+
+*** Requirement: Zero Ghost/Compensated Tool & Closed-Think Handoff Firewall (M18a + M16)
+:PROPERTIES:
+:ID: kont-design-tech-req-4
+:SYSML_REQ: REQ-TECH-4
+:REQ_MODALITY: MUST
+:END:
+
+Admitted handoff envelopes MUST satisfy `env.thinkClosed == true`,
+`(env.toolEffectMask & compensatedMask) == 0`, and
+`maskDiff(env.toolEffectMask, committedMask) == 0` (`ghostToolHandoffs == 0`).
+
+*** Requirement: Irreversible Tool Floor & Compensable GDN Rewind Coupling (M18b + M15)
+:PROPERTIES:
+:ID: kont-design-tech-req-5
+:SYSML_REQ: REQ-TECH-5
+:REQ_MODALITY: MUST
+:END:
+
+Hybrid GDN+Lineage surgical rewind MUST fail closed whenever
+`targetPos < max(sseFlushedPos, irreversibleFloorPos)` or `rewindMask` intersects
+`irreversibleMask`, and MUST atomically compensate targeted compensable tools prior
+to restoring recurrent state (`uncompensatedRewindBreaches == 0`).
+
+** 3. Formal Verification & Evidence
+
+- *Lean 4*:
+  [[file:../../dev/proofs/lean/ExternalToolEffectCompensationSafety.lean][ExternalToolEffectCompensationSafety.lean]] (Ceiling XXV / M10, 8 theorems),
+  [[file:../../dev/proofs/lean/MultiAgentCausalHandoffSafety.lean][MultiAgentCausalHandoffSafety.lean]] (Ceiling XXVI / M11, 8 theorems),
+  [[file:../../dev/proofs/lean/JointToolEffectHandoffAndRewindSafety.lean][JointToolEffectHandoffAndRewindSafety.lean]] (Joint M10 x M11 x M15 x M16 x M18, 10 theorems, `-DwarningAsError=true`, `0` sorry, `0` axioms).
+- *Quint*:
+  [[file:../../dev/proofs/quint/external_tool_effect_compensation_spec.qnt][external_tool_effect_compensation_spec.qnt]],
+  [[file:../../dev/proofs/quint/multi_agent_causal_handoff_spec.qnt][multi_agent_causal_handoff_spec.qnt]],
+  [[file:../../dev/proofs/quint/joint_tool_effect_handoff_rewind_spec.qnt][joint_tool_effect_handoff_rewind_spec.qnt]] (6/6 adversarial tests + 100,000 random trace steps, `0` violations).
+- *SysML v2*:
+  [[file:../../dev/sysml/compiler/structural-context/external-tool-effect-and-causal-handoff.sysml][external-tool-effect-and-causal-handoff.sysml]] (`REQ-TECH-1..5`, `sysml -strict -validate` 0 errors).
+- *Std.Testing POO PBT, Complexity & 8-Plane E2E*:
+  [[file:../../t/yanxu/Std/std-wave-twelve-tool-handoff-rewind-pbt-test.ss][std-wave-twelve-tool-handoff-rewind-pbt-test.ss]].

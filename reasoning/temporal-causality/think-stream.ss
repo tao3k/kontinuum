@@ -11,6 +11,7 @@
 ;;; request IDs and pass a tokenizer decode/encode closure.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :std/sync/completion
         "store.ss"
         "think-deduction.ss")
@@ -30,6 +31,9 @@
         ascent-think-advance-floors!
         ascent-think-unified-rewind-floor
         ascent-think-request-rewind!
+        ascent-think-sync-effect-ledger!
+        ascent-think-guarded-rewind-with-ledger!
+        ascent-think-emit-certified-handoff
         ascent-think-consume-pending-rewind!
         temporal-causality-retract-and-rewind-think!
         ascent-think-observe-certified-fact!
@@ -340,6 +344,64 @@
             (set! s.rewind-requested? #t)
             (fx-counter-add! *at-live-rewinds* 1)
             'rewind-admitted)))))))
+
+;; Joint M10 x M15 x M18b: Sync `committed-tool-pos` floor directly from
+;; `ToolEffectLedger.` irreversible tool watermark.
+(def (ascent-think-sync-effect-ledger! (req-id : :string) ledger) => :fixnum
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (or (not (ascent-think-stream? st))
+            (not (tool-effect-ledger? ledger)))
+      0
+      (using (s st :- ascent-think-stream)
+        (let ((irrev-fl (:- (tool-effect-ledger-irreversible-floor ledger) :fixnum)))
+          (when (fx> irrev-fl s.committed-tool-pos)
+            (set! s.committed-tool-pos irrev-fl))
+          (fxmax s.sse-flushed-pos s.committed-tool-pos))))))
+
+;; Joint M10 x M15 x M18b Guarded Surgical Rewind + Atomic Inverse Compensation:
+;; 1. Checks unified floor `max(sse-flushed-pos, irreversible-floor)` and rejects
+;;    any overlap with `irreversible-mask` fail-closed (`'unresolved`).
+;; 2. Atomically compensates targeted compensable tools in `ledger` BEFORE
+;;    admitting the GDN/Lineage rewind request.
+(def (ascent-think-guarded-rewind-with-ledger! (req-id : :string)
+                                               ledger
+                                               (target-pos : :fixnum)
+                                               (rewind-mask : :fixnum)) => :symbol
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (or (not (ascent-think-stream? st))
+            (not (tool-effect-ledger? ledger)))
+      'none
+      (using (s st :- ascent-think-stream)
+        (let ((irrev-fl (:- (tool-effect-ledger-irreversible-floor ledger) :fixnum)))
+          (when (fx> irrev-fl s.committed-tool-pos)
+            (set! s.committed-tool-pos irrev-fl))
+          (let ((floor (fxmax s.sse-flushed-pos s.committed-tool-pos)))
+            (cond
+             ((fx< target-pos floor) 'unresolved)
+             ((fx>= s.rewinds-used s.max-rewinds) 'unresolved)
+             ((not (tool-effect-ledger-guarded-rewind-compensate!
+                     ledger target-pos s.sse-flushed-pos rewind-mask))
+              'unresolved)
+             (else
+              (set! s.rewinds-used (fx+ s.rewinds-used 1))
+              (set! s.rewind-requested? #t)
+              (fx-counter-add! *at-live-rewinds* 1)
+              'rewind-admitted))))))))
+
+;; Joint M11 x M16 x M18a: Emit a typed constant-size Causal-Contract Handoff
+;; Envelope whose `think-closed?` flag strictly reflects `s.closed?` (so any
+;; mid-`<think>` handoff is blocked fail-closed by downstream firewalls).
+(def (ascent-think-emit-certified-handoff (req-id : :string)
+                                          firewall
+                                          (ledger #f)
+                                          (fact-subset #f)
+                                          (payload-slots : :fixnum := 1))
+  (let* ((st (lookup-req-ascent-think-stream req-id))
+         (closed? (if (ascent-think-stream? st)
+                    (using (s st :- ascent-think-stream) s.closed?)
+                    #f)))
+    (causal-handoff-emit-envelope
+      firewall ledger fact-subset payload-slots #t closed?)))
 
 ;; M17: Bounded-wave rewind consumer called from `spec-batch.ss` after each decode wave.
 ;; Atomically checks & clears `rewind-requested?` so zero rewind signals are dropped.

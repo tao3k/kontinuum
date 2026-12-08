@@ -24,6 +24,8 @@
         (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
+        :tao3k/kontinuum/std/algorithms/still-ring-slab
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
@@ -41,6 +43,11 @@
   epistemic-serving-plane-ingest-port!
   epistemic-serving-plane-flush-port!
   epistemic-serving-plane-handle!
+  epistemic-serving-plane-handle-fast!
+  epistemic-serving-plane-stage-tool!
+  epistemic-serving-plane-commit-tools!
+  epistemic-serving-plane-guarded-rewind!
+  epistemic-serving-plane-admit-handoff!
   epistemic-serving-plane-flush-elevator!
   epistemic-serving-plane-cascade!
   epistemic-serving-plane-seal-checkpoint!
@@ -53,8 +60,13 @@
    (abi-id            : :string)
    (store-dir         : :string)
    (emmu              : :t)       ;; `ShortCircuitEmmu.` POO instance
+   (slab              : :t)       ;; cached `gambit-emmu-slab` (0 POO overhead on fast path)
+   (tx-ring           : :t)       ;; cached immortal `still` tx ring
+   (online-flag       : :t)       ;; atomic-fxbox (1 once boot barrier open)
    (coord             : :t)       ;; `long-horizon-coordinator`
    (frame-bank        : frame-quantum-bank)
+   (effect-ledger     : :t)       ;; immortal 128B `still` ToolEffectLedger
+   (handoff-firewall  : :t)       ;; immortal 128B `still` CausalHandoffFirewall
    (perm-dfa          : :t)       ;; optional mounted `perm-byte-dfa`
    (total-reqs        : :t)       ;; atomic-fxbox
    (silent-steps      : :t)       ;; atomic-fxbox (0 B DRAM steps)
@@ -74,22 +86,28 @@
                                      (grammar-id : :string)
                                      (abi-id : :string)
                                      (max-cells : :fixnum := 256))
-  (make-epistemic-serving-plane
-    module-id model-id grammar-id abi-id store-dir
-    (make-short-circuit-emmu-instance module-id max-cells)
-    (make-long-horizon-coordinator)
-    (frame-quantum-bank-create)
-    #f
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0)))
+  (let* ((emmu    (make-short-circuit-emmu-instance module-id max-cells))
+         (st      (.@ emmu state))
+         (slab    (hash-ref st 'slab))
+         (tx-ring (hash-ref st 'tx-ring)))
+    (make-epistemic-serving-plane
+      module-id model-id grammar-id abi-id store-dir
+      emmu slab tx-ring (make-atomic-fxbox 0)
+      (make-long-horizon-coordinator)
+      (frame-quantum-bank-create)
+      (tool-effect-ledger-create)
+      (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ #b1111)
+      #f
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0))))
 
 (def (epistemic-serving-plane-mount-perm-dfa! (sp : epistemic-serving-plane)
                                               (dfa : perm-byte-dfa)) => :void
@@ -97,17 +115,21 @@
   (void))
 
 (def (epistemic-serving-plane-online? (sp : epistemic-serving-plane)) => :boolean
-  (epistemic-boot-barrier-ready? sp.emmu))
+  (and (fx= (atomic-fxbox-ref sp.online-flag (memory-order acquire)) 1)
+       (epistemic-boot-barrier-ready? sp.emmu)))
 
 ;; REQ-EZPR-5 Boot Barrier: derives 4-tuple provenance seal via `Runtime.evidence`,
 ;; hydrates & re-binds canonical closures, and atomically opens the serving plane.
 (def (epistemic-serving-plane-boot! (sp : epistemic-serving-plane)
                                     (policy-epoch : :fixnum)
                                     (resolve-morphism #f))
-  (let ((seal (evidence-store-build-provenance-seal
-                sp.model-id sp.grammar-id sp.abi-id policy-epoch)))
-    (epistemic-boot-barrier-hydrate-and-open!
-      sp.emmu sp.store-dir seal resolve-morphism)))
+  (let* ((seal (evidence-store-build-provenance-seal
+                 sp.model-id sp.grammar-id sp.abi-id policy-epoch))
+         (res  (epistemic-boot-barrier-hydrate-and-open!
+                 sp.emmu sp.store-dir seal resolve-morphism)))
+    (when (epistemic-boot-barrier-ready? sp.emmu)
+      (atomic-fxbox-set! sp.online-flag 1 (memory-order release)))
+    res))
 
 (def (epistemic-serving-plane-reset-vsync-frame! (sp : epistemic-serving-plane)
                                                  (frame-epoch : :fixnum)
@@ -282,6 +304,98 @@
                              (batch-size   := (.@ ev batch-size))
                              (value        := val)))))))))))))))
 
+;; Fixed-arity zero-dispatch core for L0 Short-Circuit Serving (`0 GC`).
+(def (%epistemic-serving-plane-handle-fast-core!
+       sp split-merkle-spine choice-context intent-schema invariant-mask
+       fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits)
+  (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
+    (values 'boot-barrier-not-ready -1 #f)
+    (begin
+      (atomic-fxbox-fetch-add! (epistemic-serving-plane-total-reqs sp) 1 (memory-order relaxed))
+      (let* ((dfa (epistemic-serving-plane-perm-dfa sp))
+             (dfa-ok?
+               (if (and dfa (u8vector? dfa-bytes))
+                 (let ((st (byte-dfa-perm-match-bytes
+                             dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
+                   (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
+                     (begin
+                       (atomic-fxbox-fetch-add! (epistemic-serving-plane-dfa-accepted sp) 1 (memory-order relaxed))
+                       #t)
+                     (begin
+                       (atomic-fxbox-fetch-add! (epistemic-serving-plane-dfa-rejected sp) 1 (memory-order relaxed))
+                       #f)))
+                 #t)))
+        (if (not dfa-ok?)
+          (values 'perm-dfa-rejected -1 #f)
+          (if intent-open?
+            (values 'l2-fault -1 #f)
+            (let* ((slab (epistemic-serving-plane-slab sp))
+                   (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
+                                           (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
+                                  (##fxand choice-context #xFFFFF)))
+                   (slot (gambit-emmu-slab-dir-lookup slab key)))
+              (if (##fx< slot 0)
+                (values 'l2-fault -1 #f)
+                (let-values (((hit? handler)
+                              (gambit-emmu-slab-lookup-tlb
+                                slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
+                  (if (eq? hit? 'l0-hit)
+                    (let ((val (handler ctx)))
+                      (gambit-emmu-slab-record-clean-hit! slab slot)
+                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-silent-steps sp) 1 (memory-order relaxed))
+                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-verified-commits sp) 1 (memory-order relaxed))
+                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-entropy-centibits sp) entropy-centibits (memory-order relaxed))
+                      (when (u8vector? tx-frame-u8)
+                        (still-byte-ring-try-enqueue-slice!
+                          (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
+                      (values 'l0-short-circuit slot val))
+                    (values 'l2-fault slot #f)))))))))))
+
+;; Zero-Alloc Flat Fast Path for L0 Short-Circuit Serving:
+;; Bypasses POO `.call`/`.o` dict allocations on the hot path by driving
+;; `byte-dfa-perm-match-bytes`, `gambit-emmu-slab-dir-lookup`,
+;; `gambit-emmu-slab-lookup-tlb`, `gambit-emmu-slab-record-clean-hit!`, and
+;; `still-byte-ring-try-enqueue-slice!` directly. Returns `(values status slot val)`.
+(def (epistemic-serving-plane-handle-fast! sp
+                                           split-merkle-spine
+                                           choice-context
+                                           intent-schema
+                                           invariant-mask
+                                           fwht-lanes
+                                           intent-open?
+                                           ctx
+                                           (dfa-bytes #f)
+                                           (tx-frame-u8 #f)
+                                           (entropy-centibits 100))
+  (%epistemic-serving-plane-handle-fast-core!
+    sp split-merkle-spine choice-context intent-schema invariant-mask
+    fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits))
+
+;; External tool-effect staging, winner commit & guarded rewind compensation
+;; directly on the serving plane's immortal 128B `still` ledger.
+(def (epistemic-serving-plane-stage-tool! (sp : epistemic-serving-plane)
+                                          (eff-bit : :fixnum)
+                                          (irreversible? : :boolean := #f)) => :boolean
+  (tool-effect-ledger-stage! sp.effect-ledger eff-bit irreversible?))
+
+(def (epistemic-serving-plane-commit-tools! (sp : epistemic-serving-plane)
+                                            (branch-epoch : :fixnum)
+                                            (verified? : :boolean)
+                                            (tool-pos : :fixnum := 0)) => :boolean
+  (tool-effect-ledger-commit-winner! sp.effect-ledger branch-epoch verified? tool-pos))
+
+(def (epistemic-serving-plane-guarded-rewind! (sp : epistemic-serving-plane)
+                                              (target-pos : :fixnum)
+                                              (sse-flushed-pos : :fixnum)
+                                              (rewind-mask : :fixnum)) => :boolean
+  (tool-effect-ledger-guarded-rewind-compensate!
+    sp.effect-ledger target-pos sse-flushed-pos rewind-mask))
+
+;; Admit typed O(1) causal-contract handoff envelope from a specialist agent,
+;; enforcing world-epoch, dirty-cone, think-closed, and live-tool checks.
+(def (epistemic-serving-plane-admit-handoff! (sp : epistemic-serving-plane) env) => :boolean
+  (causal-handoff-admit-envelope! sp.handoff-firewall env sp.effect-ledger))
+
 ;; Execute an AOT tail-call morphism cascade with live SRFI-226 L2 fault suspension
 ;; gated by the 120Hz FrameQuantumBank!
 (def (epistemic-serving-plane-cascade! (sp : epistemic-serving-plane)
@@ -345,6 +459,8 @@
         (dfa-accepted     := (atomic-fxbox-ref sp.dfa-accepted (memory-order acquire)))
         (dfa-rejected     := (atomic-fxbox-ref sp.dfa-rejected (memory-order acquire)))
         (vsync-denied     := (atomic-fxbox-ref sp.vsync-denied (memory-order acquire)))
-        (vcv-bits-per-sec := vcv)
-        (nsr-ratio        := nsr)
-        (emmu-stats       := (.call sp.emmu stats)))))
+        (vcv-bits-per-sec    := vcv)
+        (nsr-ratio           := nsr)
+        (effect-ledger-safe? := (tool-effect-ledger-safe? sp.effect-ledger))
+        (handoff-safe?       := (causal-handoff-safe? sp.handoff-firewall))
+        (emmu-stats          := (.call sp.emmu stats)))))
