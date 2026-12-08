@@ -9,6 +9,7 @@
       '("dag-compiler"
         "dfa-tools"
         "fact-store"
+        "frontier-governance"
         "multi-choice"
         "plan-repair"
         "program-verifiers"

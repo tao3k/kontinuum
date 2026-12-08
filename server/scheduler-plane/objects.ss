@@ -12,4 +12,5 @@
     "dual-slot-pipeline"
     "pareto-kdt-governor"
     "runtime-profile"
-    "cadence-evolution-bootstrap"))
+    "cadence-evolution-bootstrap"
+    "epistemic-frame-scheduler"))

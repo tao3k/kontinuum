@@ -17,6 +17,7 @@
       (propose-ex! := lineage-pool-propose-ex!)
       (propose-ngram! := lineage-pool-propose-ngram!)
       (propose-tree! := lineage-pool-propose-tree!)
+      (propose-vsync! := lineage-pool-propose-vsync!)
       (hits := lineage-pool-hits)
       (appends := lineage-pool-appends)
       (active-lineages := lineage-pool-active-lineages)

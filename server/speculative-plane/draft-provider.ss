@@ -27,6 +27,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool
+        :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
@@ -43,6 +44,7 @@
         propose-mtp-head-frontier!
         propose-self-spec-topk-tree-frontier!
         draft-provider-propose-frontier!
+        draft-provider-vsync-width-cap
         draft-provider-telemetry
         reset-draft-provider-metrics!)
 
@@ -378,16 +380,24 @@
               (set! root-fork #f))))
         (values n-branches added)))))
 
-;; Canonical pluggable provider chain (Step2DraftProviderMixedDepthMoe.lean Thm 1):
-;;   LineageSuffix (0 ms) -> ExternalTinyDraft/MTPHead -> SelfSpecTopKTree (cold T=1) -> root-only.
+;; Post-Bandwidth Dual-Constraint 120Hz VSync Tree-Width Clamp (`W <= 16`, `<= 1500 us`).
+(def (draft-provider-vsync-width-cap (req-w : :fixnum) (per-tok-us : :fixnum := 90)) => :fixnum
+  (if (fx<= req-w 0)
+    0
+    (vsync-tree-width-clamp req-w (fxmax 1 per-tok-us))))
+
+;; Canonical pluggable provider chain (Step2DraftProviderMixedDepthMoe.lean Thm 1,
+;; Post-Bandwidth ADR-0192 VSync-clamped `W <= 16`):
+;;   Symbolic-DFA (Tier 0) -> LineageSuffix (Tier 1) -> External/MTP -> SelfSpecTopKTree -> root-only.
 ;; Returns `(values frontier n-branches exact-drafted-nodes provider-id)`.
 (def (draft-provider-propose-frontier! (st : server-state) (req : gen-req)
-                                       (cur-pos : :fixnum) (max-w : :fixnum)
+                                       (cur-pos : :fixnum) (max-w0 : :fixnum)
                                        (eos : :fixnum) (det : :fixnum)
                                        (max-b : :fixnum := 3))
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let* ((cap (fxmin +spec-tree-max-nodes+ (fxmax 2 (fx+ 1 (fx* max-b max-w)))))
+    (let* ((max-w (draft-provider-vsync-width-cap max-w0 90))
+           (cap (fxmin +spec-tree-max-nodes+ (fxmax 2 (fx+ 1 (fx* max-b max-w)))))
            (f (create-spec-tree-frontier r.last-tok cap))
            (V (if s.model (c-kont-model-vocab-size s.model) 0)))
       ;; Tier 0.5 / 1.5 (ADR-0073 Planes A & C): 0-ms Symbolic Byte-DFA Jump-Forward & Fan-Out Tree

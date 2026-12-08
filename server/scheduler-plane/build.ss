@@ -21,4 +21,5 @@
         "runtime-profile"
         "hw-calibration"
         "cadence-evolution-bootstrap"
+        "epistemic-frame-scheduler"
         "plane-roots")))
