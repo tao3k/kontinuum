@@ -1,0 +1,88 @@
+#+TITLE: ADR-0188: Wave-9 Zero-Legacy SHM Slab-Ring & Striped AEAD TCP C/FFI Eradication (-37 Net FFI: 539 -> 502 Total, -3,445L C/H/CBMC)
+#+OPTIONS: toc:nil num:nil
+
+* ADR-0188: Wave-9 Zero-Legacy SHM Slab-Ring & Striped AEAD TCP C/FFI Eradication
+:PROPERTIES:
+:ID: kont-adr-0188
+:SDD_TYPE: architecture-decision-record
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_DATE: 2026-12-08
+:SDD_PARENT: kont-adr-0187
+:END:
+
+** Requirements
+- =REQ-JPROTO-116=: Complete physical eradication of the remaining legacy C
+  SHM slab-ring state machine (=shm_slab_ring.c=), C batch/M5b helper code
+  (=shm_batch_ops.c=), and C =dlopen(libcrypto)= striped TCP data plane
+  (=shm_offheap_io.c=, =shm_evp_loader.h=), leaving strictly zero
+  =kont_shm_*=, =kont_offheap_*=, or =kont_m5b_*= symbols in
+  =libkontinuum_substrate.dylib=.
+- =REQ-JPROTO-117=: Confine =csrc/ffi-shm.ss= strictly to hardware/OS-leveraged
+  primitives (=51 -> 14= FFI, =-37= net FFI): 6 OpenJev-4B Metal/CPU neural head
+  bindings, 3 Apple Silicon =sysctl=/Mach QoS probes, and 5 minimal domain-agnostic
+  POSIX =mmap= OS syscall primitives (file-backed =MAP_SHARED= cross-process
+  rings + anonymous =MAP_PRIVATE | MAP_ANON= page-aligned VM staging buffers).
+- =REQ-JPROTO-118=: Own all slab-ring state transitions (No-UAF 14-bit pin guard,
+  No-ABA 48-bit monotonic epoch bump, atomic partial-acquire batch rollback) in
+  pure Scheme (=runtime/emmu-kv/shm-slab-engine.ss=), reusing
+  =crc32c-4lane-digest64= from =:tao3k/kontinuum/std/ops/hash-ops= and native
+  =parallel-for-each-range!= from =:tao3k/kontinuum/runtime/concurrency/nursery=,
+  with zero FFI imports in =runtime/emmu-kv/=.
+- =REQ-JPROTO-119=: Own the multi-lane striped TCP + OpenSSL 3 Encrypt-then-MAC
+  AEAD (=AES-256-CTR= + =HMAC-SHA256= with domain-separated subkeys and
+  constant-time tag verification) directly in Gerbil native stdlib
+  (=:std/io=, =:std/crypto/cipher=, =:std/crypto/hmac=, True-SMP OS threads) in
+  =runtime/emmu-kv/offheap-tcp-lane.ss=, preserving fail-closed wrong-key and
+  missing-key rejection across live multi-lane transfers.
+- =REQ-JPROTO-120=: Eliminate the final FFI import from
+  =server/actor-protocol/epistemic-mmu.ss= (migrating =emmu-domain-from-kv-scope=
+  to =crc32c-4lane-digest64= in =std/ops/hash-ops.ss=), avoid any redundant
+  concurrency layer under =std/algorithms/=, and enforce structural non-regression
+  in =dev/check-actuator-boundary.ss=.
+
+** Context
+After Wave-8 (=ADR-0187=) eradicated the C pthread SPSC worker ring and parallel
+spin-barrier (=559 -> 539= FFI) and established =std/ops/hash-ops.ss= and
+=runtime/concurrency/nursery.ss=, =csrc/ffi-shm.ss= still carried =51= FFI
+bindings backed by =3= legacy C sources (=1,734L=):
+1. =shm_offheap_io.c= (791L, 12 FFI) + =shm_evp_loader.h= re-implemented POSIX
+   sockets, pthreads, and =dlopen("libcrypto.3.dylib")= despite Gerbil stdlib
+   natively providing =:std/io= TCP and OpenSSL 3 =:std/crypto/{cipher,hmac}=.
+2. =shm_slab_ring.c= (775L) + =shm_batch_ops.c= (168L) (30 FFI) kept the slab
+   state machine, CRC32C digest, batch helpers, and anonymous =mmap= page
+   allocator in C solely because Gambit stdlib lacked POSIX =mmap=.
+3. Only 9 bindings in =csrc/ffi-shm.ss= carried genuine hardware/OS compute or
+   topology leverage (6 OpenJev-4B Metal/CPU head + 3 Apple Silicon =sysctl=/QoS),
+   plus the minimal 5-primitive OS =mmap= syscall boundary needed for real
+   2-OS-process =MAP_SHARED= rings and page-aligned =uintptr_t= handoff.
+
+** Decision
+1. *Wave-9 Zero-Legacy Eradication (-37 Net FFI, 12 Deleted Files, -3,445L)*:
+   Physically delete 3 C source files (=shm_slab_ring.c=, =shm_batch_ops.c=,
+   =shm_offheap_io.c=; 1,734L), 5 headers (=shm_evp_loader.h=,
+   =kont_shm_slab_ring.h=, =kont_shm_offheap_io.h=, =kont_offheap_session.h=,
+   =kont_merkle_kv.h=), and 4 obsolete CBMC harnesses. Reduce =csrc/ffi-shm.ss=
+   from =51 -> 14= FFI (6 OpenJev-4B + 3 Silicon QoS + 5 domain-agnostic POSIX
+   =mmap= primitives), reducing repo-wide =csrc/ffi*.ss= FFI from =539 -> 502=
+   (=506 -> 469= explicit non-macro bindings).
+2. *Two Zero-FFI Pure-Scheme Engines Under =runtime/emmu-kv/=*:
+   - =runtime/emmu-kv/shm-slab-engine.ss=: pure-Scheme =MAP_SHARED= slab state
+     machine and atomic partial-acquire batch rollback over injected 5-op
+     =shm-mmap-ops=, reusing =crc32c-4lane-digest64= from =std/ops/hash-ops.ss=.
+   - =runtime/emmu-kv/offheap-tcp-lane.ss=: pure-Scheme True-SMP striped TCP +
+     OpenSSL 3 Encrypt-then-MAC AEAD (=AES-256-CTR= + =HMAC-SHA256=).
+3. *Zero-FFI Closure for =server/actor-protocol/epistemic-mmu.ss= & Real OS VM
+   Pages for M5b*:
+   - Migrate =epistemic-mmu.ss= to =crc32c-4lane-digest64= (0 FFI imports).
+   - Back =m5b-alloc-page-buf!= / =m5b-free-page-buf!= via =c-kont-mmap-open=
+     (=mode=2=, =MAP_PRIVATE | MAP_ANON=, =sysconf(_SC_PAGESIZE)= aligned).
+4. *Structural Boundary Enforcement*:
+   Extend =dev/check-actuator-boundary.ss= Rule 4 to forbid =csrc/core/shm_*.c=,
+   =csrc/core/spsc_*.c=, and =(c-kont-{shm,oh,spsc,m5b}-= regressions.
+
+** Formal & Live Verification
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/zero-legacy-shm-slab-and-aead-tcp-excision-protocols.sysml][zero-legacy-shm-slab-and-aead-tcp-excision-protocols.sysml]] (=Audit() = true=, =-strict=).
+- Quint: [[file:../../dev/proofs/quint/zero-legacy-shm-slab-and-aead-tcp-excision/zero_legacy_shm_slab_and_aead_tcp_excision.qnt][zero_legacy_shm_slab_and_aead_tcp_excision.qnt]] (=50,000 x 60=, =--backend=rust=, =invAll=).
+- Lean 4: [[file:../../dev/proofs/lean/ZeroLegacyShmSlabAndAeadTcpExcisionSafety.lean][ZeroLegacyShmSlabAndAeadTcpExcisionSafety.lean]] (=30/30= public theorems, =-DwarningAsError=true=).
+- Live M2 Pro True-SMP: clean =build-native-lib= (=EXCISED_DYLIB_SYMS=0=, =OTOOL_CRYPTO_SSL_HITS=0=), =build-smp-ffi=, =check-actuator-boundary.ss=, and all live =--no-cache= SHM/TCP/Overlap/EMMU/Residency-Mesh suites (=CACHED=0=, =UNDEF_FFI_WARNINGS=0=).

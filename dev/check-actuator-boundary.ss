@@ -125,7 +125,11 @@
                       "csrc/backends/cuda/cuda_graph_capture.cuh"
                       "csrc/ffi-mtl-graph.ss"
                       "csrc/core/offheap_session_kdf.c"
-                      "csrc/core/epoch_ledger.c"))
+                      "csrc/core/epoch_ledger.c"
+                      "csrc/core/shm_slab_ring.c"
+                      "csrc/core/shm_batch_ops.c"
+                      "csrc/core/shm_offheap_io.c"
+                      "csrc/core/spsc_worker_ring.c"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_gpu_device.h"
@@ -354,10 +358,12 @@
                               (%sub-contains? cl "-self-test"))
                       (set! leaks (cons (string-append "NON_PROD_VERIFY_FFI_LEAK: " rel) leaks)))
                     (when (or (%sub-contains? cl "(c-kont-spsc-")
-                              (%sub-contains? cl "(c-kont-shm-par-")
+                              (%sub-contains? cl "(c-kont-shm-")
+                              (%sub-contains? cl "(c-kont-oh-")
+                              (%sub-contains? cl "(c-kont-m5b-")
                               (%sub-contains? cl "-batch-par")
                               (%sub-contains? cl "-batch-adaptive"))
-                      (set! leaks (cons (string-append "C_CONCURRENCY_POOL_FFI_OVERLAP: " rel) leaks))))
+                      (set! leaks (cons (string-append "C_CONCURRENCY_SHM_TCP_FFI_OVERLAP: " rel) leaks))))
                   (lp))))))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"

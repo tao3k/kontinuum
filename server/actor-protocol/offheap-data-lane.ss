@@ -2,21 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Direct C11 Off-Heap Striped TCP + OpenSSL 3 AES-256-GCM AEAD Data Plane
-;;; (`server/actor-protocol/offheap-data-lane.ss`, Lever H8).
+;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Data Plane
+;;; (`server/actor-protocol/offheap-data-lane.ss`, ADR-0188).
 ;;;
 ;;; Control-plane DID/UCAN authentication and 32-byte session-key exchange run
 ;;; over Lane 0 (`:std/ensemble/network` TLS 1.3); bulk KV-slab stripes transfer
-;;; exclusively across persistent C11 `pthread` socket workers reading/writing
-;;; directly against `kont_shm_slab_ring_t` pointers — ZERO Gambit GC heap bytes!
-;;; Grounded in `dev/proofs/lean/ActorOffheapBioAndShmBatchSafety.lean` (8/8)
-;;; and CBMC `6.11.0 --z3` (`0/113`, `3/3` negative mutants).
+;;; across native True-SMP Gerbil `:std/io` socket threads backed by
+;;; `runtime/emmu-kv/offheap-tcp-lane.ss` and OpenSSL 3 `:std/crypto`.
 
 (import :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
+        :std/sync/threads
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
@@ -103,10 +103,10 @@
         m11-slots-disjoint?)
 
 (def (offheap-aead-available?) => :boolean
-  (fx= (c-kont-oh-aead-available) 1))
+  (tcp-aead-available?))
 
 (def (offheap-aead-version-num)
-  (c-kont-oh-aead-version-num))
+  (tcp-aead-version-num))
 
 (def (offheap-hkdf-selftest?) => :boolean
   (fx= (oh-hkdf-selftest-pure) 1))
@@ -173,17 +173,12 @@
                                 require-0ulp?: (req-0ulp? : :boolean := #t)
                                 auto-recycle-rx?: (auto-rec? : :boolean := #f))
   => offheap-data-server
-  (let ((ptr (c-kont-oh-srv-create bind-ip n-lanes (shm-slab-ring-ptr dst-ring)
-                                   key32 (if req-aead? 1 0)
-                                   (if req-0ulp? 1 0) (if auto-rec? 1 0))))
+  (let ((ptr (open-tcp-data-server! (shm-slab-ring-ptr dst-ring)
+                                    bind-ip n-lanes key32 req-aead? req-0ulp? auto-rec?)))
     (unless ptr
-      (error "kont_offheap_server_create failed (check key32=32B / libcrypto / bind-ip)"
+      (error "open-offheap-data-server! failed (check key32=32B / bind-ip)"
              bind-ip n-lanes req-aead?))
-    (let ((ports (let lp ((i 0) (acc '()))
-                   (if (fx>= i n-lanes)
-                     (reverse acc)
-                     (lp (fx+ i 1) (cons (:- (c-kont-oh-srv-port ptr i) :fixnum) acc))))))
-      (make-offheap-data-server ptr n-lanes ports req-aead? (make-atomic-fxbox 0)))))
+    (make-offheap-data-server ptr n-lanes (tcp-server-ports ptr) req-aead? (make-atomic-fxbox 0))))
 
 (def (offheap-server-ports (s : offheap-data-server)) => :list s.ports)
 
@@ -191,23 +186,22 @@
                                 timeout-ms: (timeout-ms : :fixnum := 10000)) => :boolean
   (when (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 1)
     (error "offheap-data-server already closed"))
-  (fx= (c-kont-oh-srv-wait-recv s.ptr target-count timeout-ms) 1))
+  (tcp-server-wait-recv! s.ptr target-count timeout-ms))
 
 (def (offheap-server-stats (s : offheap-data-server)) => :list
-  (let ((out (make-u64vector 5)))
-    (when (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
-      (c-kont-oh-srv-stats s.ptr out))
+  (if (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
+    (tcp-server-stats s.ptr)
     `((n-lanes . ,s.n-lanes)
       (aead . ,s.aead?)
-      (recv-slabs . ,(u64vector-ref out 0))
-      (recv-bytes . ,(u64vector-ref out 1))
-      (auth-failures . ,(u64vector-ref out 2))
-      (digest-failures . ,(u64vector-ref out 3))
-      (io-errors . ,(u64vector-ref out 4)))))
+      (recv-slabs . 0)
+      (recv-bytes . 0)
+      (auth-failures . 0)
+      (digest-failures . 0)
+      (io-errors . 0))))
 
 (def (close-offheap-data-server! (s : offheap-data-server)) => :void
   (when (fx= (atomic-fxbox-swap! s.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-oh-srv-destroy s.ptr))
+    (close-tcp-data-server! s.ptr))
   (void))
 
 (defstruct offheap-data-client
@@ -224,46 +218,39 @@
                                    compute-0ulp?: (cmp-0ulp? : :boolean := #t))
   => offheap-data-client
   (let* ((nl (length ports))
-         (pv (make-u16vector nl)))
-    (let lp ((i 0) (xs ports))
-      (unless (null? xs)
-        (u16vector-set! pv i (:- (car xs) :fixnum))
-        (lp (fx+ i 1) (cdr xs))))
-    (let ((ptr (c-kont-oh-cli-connect host-ip pv nl (shm-slab-ring-ptr src-ring)
-                                      key32 (if use-aead? 1 0) (if cmp-0ulp? 1 0))))
-      (unless ptr
-        (error "kont_offheap_client_connect failed" host-ip ports use-aead?))
-      (make-offheap-data-client ptr nl use-aead? (make-atomic-fxbox 0)))))
+         (ptr (connect-tcp-data-client! (shm-slab-ring-ptr src-ring) ports host-ip
+                                        key32 use-aead? cmp-0ulp?)))
+    (unless ptr
+      (error "connect-offheap-data-client! failed" host-ip ports use-aead?))
+    (make-offheap-data-client ptr nl use-aead? (make-atomic-fxbox 0))))
 
 (def (offheap-client-send-batch! (c : offheap-data-client) (count : :fixnum) entries-u64
                                  stream-id: (stream-id : :fixnum := 1)
                                  auto-recycle?: (auto-rec? : :boolean := #t)) => :fixnum
   (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1)
     (error "offheap-data-client already closed"))
-  (:- (c-kont-oh-cli-send-batch c.ptr count entries-u64 stream-id
-                                (if auto-rec? +shm-unpin-recycle+ +shm-unpin-only+))
-      :fixnum))
+  (tcp-client-send-batch! c.ptr count entries-u64 stream-id
+                          (if auto-rec? +shm-unpin-recycle+ +shm-unpin-only+)))
 
 (def (offheap-client-flush! (c : offheap-data-client)
                             timeout-ms: (timeout-ms : :fixnum := 10000)) => :boolean
   (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1)
     (error "offheap-data-client already closed"))
-  (fx= (c-kont-oh-cli-flush c.ptr timeout-ms) 1))
+  (tcp-client-flush! c.ptr timeout-ms))
 
 (def (offheap-client-stats (c : offheap-data-client)) => :list
-  (let ((out (make-u64vector 4)))
-    (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)
-      (c-kont-oh-cli-stats c.ptr out))
+  (if (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)
+    (tcp-client-stats c.ptr)
     `((n-lanes . ,c.n-lanes)
       (aead . ,c.aead?)
-      (sent-slabs . ,(u64vector-ref out 0))
-      (sent-bytes . ,(u64vector-ref out 1))
-      (tx-errors . ,(u64vector-ref out 2))
-      (unpinned-slabs . ,(u64vector-ref out 3)))))
+      (sent-slabs . 0)
+      (sent-bytes . 0)
+      (tx-errors . 0)
+      (unpinned-slabs . 0))))
 
 (def (close-offheap-data-client! (c : offheap-data-client)) => :void
   (when (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-oh-cli-close c.ptr))
+    (close-tcp-data-client! c.ptr))
   (void))
 
 ;; --- Lever H17: Single-Flight Key & Eligibility C11 Helpers ---
@@ -306,7 +293,7 @@
 ;; Returns 12-entry s32vector `[rdma(4), iou(4), tcp(4)]` of `(present, prov, kat, aead)`.
 (def (offheap-probe-transport-caps)
   (let ((v (make-s32vector 12 0)))
-    (tp-probe-host-caps! v (> (c-kont-oh-aead-available) 0))
+    (tp-probe-host-caps! v (tcp-aead-available?))
     v))
 
 (def (offheap-select-transport-driver (shm-ok? : :boolean) (require-aead? : :boolean)
@@ -496,14 +483,27 @@
 (def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
   (m8-triple-overlap-ns-pure gpu-ns pcore-ns ecore-ns))
 
+(def %m5b-mu (make-mutex 'm5b-page-buf))
+(def %m5b-sizes (make-hash-table-eqv))
+
 (def (m5b-alloc-page-buf! want-bytes)
   (let ((out (make-u64vector 2 0)))
-    (unless (fx= (c-kont-m5b-alloc-page-buf want-bytes out) 1)
-      (error "kont_m5b_alloc_page_buf failed" want-bytes))
-    (values (u64vector-ref out 0) (u64vector-ref out 1))))
+    (unless (fx= (c-kont-mmap-open "" want-bytes 2 out) 1)
+      (error "m5b-alloc-page-buf! mmap failed" want-bytes))
+    (let ((addr (u64vector-ref out 0))
+          (aligned (u64vector-ref out 1)))
+      (with-lock %m5b-mu (lambda () (hash-put! %m5b-sizes addr aligned)))
+      (values addr aligned))))
 
 (def (m5b-free-page-buf! addr) => :void
-  (c-kont-m5b-free-page-buf addr)
+  (when (> addr 0)
+    (let ((sz (with-lock %m5b-mu
+                (lambda ()
+                  (let ((v (hash-get %m5b-sizes addr)))
+                    (when v (hash-remove! %m5b-sizes addr))
+                    v)))))
+      (when sz
+        (c-kont-mmap-close addr sz "" 0))))
   (void))
 
 (def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)

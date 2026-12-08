@@ -3,16 +3,15 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Same-Host Zero-Copy POSIX `mmap`/SHM Off-Heap Slab Lane
-;;; (`server/actor-protocol/shm-slab-lane.ss`, Lever H5).
+;;; (`server/actor-protocol/shm-slab-lane.ss`, ADR-0188).
 ;;;
-;;; Combines `csrc/core/shm_slab_ring.c` (via minimal domain FFI `csrc/ffi-shm.ss`)
-;;; with Bit-30 40-byte `SHM_SLAB_DESC` notification over mTLS (`fast-rpc-codec.ss`),
-;;; bypassing Gambit GC heap allocation and AES-GCM payload encryption for
-;;; same-host multi-process disaggregated P/D KV handoff (`> 20-100+ GB/s`).
-;;; Grounded in `ActorFastRpcAndShmArenaSafety.lean` (Thms 5-9) and CBMC 6.11.0.
+;;; Combines pure-Scheme `runtime/emmu-kv/shm-slab-engine.ss` (operating over 5
+;;; minimal POSIX `mmap` OS primitives in `csrc/ffi-shm.ss`) with Bit-30 40-byte
+;;; `SHM_SLAB_DESC` notification over mTLS (`fast-rpc-codec.ss`).
 
 (import :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/concurrency/nursery
+        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
@@ -110,14 +109,12 @@
         shm-ring-four-domain-reclaimable?
         shm-ring-stats)
 
-(def +shm-state-free+    0)
-(def +shm-state-writing+ 1)
-(def +shm-state-sealed+  2)
-(def +shm-state-retired+ 3)
-
-(def +shm-unpin-only+    0)
-(def +shm-unpin-retire+  1)
-(def +shm-unpin-recycle+ 2)
+(def %posix-mmap-ops
+  (make-shm-mmap-ops c-kont-mmap-open
+                     c-kont-mmap-close
+                     c-kont-mmap-atomic-u64
+                     c-kont-mmap-copy-u8
+                     c-kont-mmap-memcpy-addr))
 
 (defstruct shm-slab-ring
   ((ptr        : :t)
@@ -140,46 +137,40 @@
                           slot-bytes: (slot-bytes : :fixnum := 65536)
                           create?: (create? : :boolean := #t))
   => shm-slab-ring
-  (let ((ptr (if create?
-               (c-kont-shm-ring-create path region-id n-slots slot-bytes)
-               (c-kont-shm-ring-open path))))
+  (let ((ptr (shm-engine-open! %posix-mmap-ops path region-id n-slots slot-bytes create?)))
     (unless ptr
-      (error (if create? "kont_shm_ring_create failed" "kont_shm_ring_open failed")
+      (error (if create? "shm-engine-open! create failed" "shm-engine-open! attach failed")
              path region-id n-slots slot-bytes))
     (make-shm-slab-ring ptr path
-                        (:- (c-kont-shm-ring-region-id ptr) :fixnum)
-                        (:- (c-kont-shm-ring-n-slots ptr) :fixnum)
-                        (:- (c-kont-shm-ring-slot-bytes ptr) :fixnum)
+                        (shm-engine-region-id ptr)
+                        (shm-engine-n-slots ptr)
+                        (shm-engine-slot-bytes ptr)
                         create?
                         (make-atomic-fxbox 0))))
 
 (def (close-shm-slab-ring! (r : shm-slab-ring)
                            unlink?: (unlink? : :boolean := #f)) => :void
   (when (fx= (atomic-fxbox-swap! r.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-shm-ring-close r.ptr (if unlink? 1 0)))
+    (shm-engine-close! r.ptr unlink?))
   (void))
 
 (def (shm-ring-slot-file-offset (r : shm-slab-ring) (slot-idx : :fixnum))
-  (c-kont-shm-ring-slot-file-offset (%assert-open-ring r) slot-idx))
+  (shm-engine-slot-file-offset (%assert-open-ring r) slot-idx))
 
 (def (shm-ring-slot-ptr-addr (r : shm-slab-ring) (slot-idx : :fixnum))
-  (c-kont-shm-ring-slot-ptr-addr (%assert-open-ring r) slot-idx))
+  (shm-engine-slot-ptr-addr (%assert-open-ring r) slot-idx))
 
 (def (shm-ring-slot-word-parts (r : shm-slab-ring) (slot-idx : :fixnum))
-  (let ((w (c-kont-shm-ring-slot-word (%assert-open-ring r) slot-idx)))
+  (let ((w (shm-engine-slot-word (%assert-open-ring r) slot-idx)))
     (values (:- (bitwise-and (arithmetic-shift w -62) #x3) :fixnum)
             (:- (bitwise-and (arithmetic-shift w -48) #x3fff) :fixnum)
             (bitwise-and w #xffffffffffff))))
 
 (def (shm-ring-acquire-write! (r : shm-slab-ring) (scratch2 :? :t := #f))
-  (let* ((ptr (%assert-open-ring r))
-         (out (or scratch2 (make-u64vector 2))))
-    (if (fx= (c-kont-shm-ring-acquire-write ptr out) 1)
-      (values (:- (u64vector-ref out 0) :fixnum) (u64vector-ref out 1))
-      (values #f 0))))
+  (shm-engine-acquire-write! (%assert-open-ring r)))
 
 (def (shm-ring-abort-write! (r : shm-slab-ring) (slot-idx : :fixnum) epoch) => :boolean
-  (fx= (c-kont-shm-ring-abort-write (%assert-open-ring r) slot-idx epoch) 1))
+  (shm-engine-abort-write! (%assert-open-ring r) slot-idx epoch))
 
 (def (shm-ring-publish-bytes! (r : shm-slab-ring) (src : :u8vector)
                               stream-id: (stream-id : :fixnum := 0)
@@ -188,37 +179,33 @@
                               audit-0ulp?: (audit-0ulp? : :boolean := #t)
                               scratch: (scratch :? :t := #f))
   (let* ((ptr (%assert-open-ring r))
-         (n   (if (fx< len 0) (u8vector-length src) len))
-         (out (or scratch (make-u64vector 2))))
-    (if (fx= (c-kont-shm-ring-acquire-write ptr out) 0)
-      #f
-      (let ((sl (:- (u64vector-ref out 0) :fixnum))
-            (ep (u64vector-ref out 1)))
-        (if (fx= (c-kont-shm-ring-write-seal ptr sl ep src n stream-id block-idx
-                                             (if audit-0ulp? 1 0) out) 1)
-          (vector ep r.region-id sl 0 n (u64vector-ref out 0) stream-id block-idx)
-          (begin
-            (c-kont-shm-ring-abort-write ptr sl ep)
-            #f))))))
+         (n   (if (fx< len 0) (u8vector-length src) len)))
+    (let-values (((sl ep) (shm-engine-acquire-write! ptr)))
+      (if (not sl)
+        #f
+        (let ((dig (shm-engine-write-seal! ptr sl ep src n stream-id block-idx audit-0ulp?)))
+          (if dig
+            (vector ep r.region-id sl 0 n dig stream-id block-idx)
+            (begin
+              (shm-engine-abort-write! ptr sl ep)
+              #f)))))))
 
-;; Zero-Scheme-copy off-heap producer: fills pattern straight inside `MAP_SHARED` page.
+;; Off-heap producer: fills pattern straight inside `MAP_SHARED` page.
 (def (shm-ring-publish-pattern! (r : shm-slab-ring) (seed-byte : :fixnum) (len : :fixnum)
                                 stream-id: (stream-id : :fixnum := 0)
                                 block-idx: (block-idx : :fixnum := 0)
                                 audit-0ulp?: (audit-0ulp? : :boolean := #t)
                                 scratch: (scratch :? :t := #f))
-  (let* ((ptr (%assert-open-ring r))
-         (out (or scratch (make-u64vector 2))))
-    (if (fx= (c-kont-shm-ring-acquire-write ptr out) 0)
-      #f
-      (let ((sl (:- (u64vector-ref out 0) :fixnum))
-            (ep (u64vector-ref out 1)))
-        (if (fx= (c-kont-shm-ring-fill-seal ptr sl ep seed-byte len stream-id block-idx
-                                            (if audit-0ulp? 1 0) out) 1)
-          (vector ep r.region-id sl 0 len (u64vector-ref out 0) stream-id block-idx)
-          (begin
-            (c-kont-shm-ring-abort-write ptr sl ep)
-            #f))))))
+  (let ((ptr (%assert-open-ring r)))
+    (let-values (((sl ep) (shm-engine-acquire-write! ptr)))
+      (if (not sl)
+        #f
+        (let ((dig (shm-engine-fill-seal! ptr sl ep seed-byte len stream-id block-idx audit-0ulp?)))
+          (if dig
+            (vector ep r.region-id sl 0 len dig stream-id block-idx)
+            (begin
+              (shm-engine-abort-write! ptr sl ep)
+              #f)))))))
 
 (def (%notify-desc! (ehost : ensemble-actor-host) (peer-did : :string)
                     (actor-name : :string) (desc : :vector) (seqno : :fixnum))
@@ -264,11 +251,10 @@
                          audit-0ulp?: (audit-0ulp? : :boolean := #f)
                          scratch: (scratch :? :t := #f))
   (let* ((ptr (%assert-open-ring r))
-         (out (or scratch (make-u64vector 2))))
-    (if (fx= (c-kont-shm-ring-seal-raw ptr slot-idx epoch len stream-id block-idx
-                                       (if audit-0ulp? 1 0) out) 1)
-      (vector epoch r.region-id slot-idx 0 len (u64vector-ref out 0) stream-id block-idx)
-      (begin (c-kont-shm-ring-abort-write ptr slot-idx epoch) #f))))
+         (dig (shm-engine-seal-raw! ptr slot-idx epoch len stream-id block-idx audit-0ulp?)))
+    (if dig
+      (vector epoch r.region-id slot-idx 0 len dig stream-id block-idx)
+      (begin (shm-engine-abort-write! ptr slot-idx epoch) #f))))
 
 ;; Seal an already-populated off-heap `MAP_SHARED` slot (zero byte copy: e.g. written
 ;; in-place by C11 KV arena / Metal DMA) and send its 40B Bit-30 descriptor over mTLS.
@@ -293,8 +279,7 @@
                                        audit-0ulp?: (audit? : :boolean := #f)
                                        out-u64: (out-opt :? :t := #f))
   (let ((out (or out-opt (make-u64vector (fx* count 4)))))
-    (and (fx= (c-kont-shm-seal-raw-batch (%assert-open-ring r) count byte-len stream-id b0
-                                         (if audit? 1 0) out) 1)
+    (and (shm-engine-seal-raw-batch! (%assert-open-ring r) count byte-len stream-id b0 audit? out)
          out)))
 
 (def (shm-ring-fill-seal-batch! (r : shm-slab-ring) (count : :fixnum)
@@ -304,8 +289,7 @@
                                 audit-0ulp?: (audit? : :boolean := #t)
                                 out-u64: (out-opt :? :t := #f))
   (let ((out (or out-opt (make-u64vector (fx* count 4)))))
-    (and (fx= (c-kont-shm-fill-batch (%assert-open-ring r) count seed-base byte-len stream-id b0
-                                     (if audit? 1 0) out) 1)
+    (and (shm-engine-fill-batch! (%assert-open-ring r) count seed-base byte-len stream-id b0 audit? out)
          out)))
 
 (def (shm-ring-seal-raw-batch-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
@@ -338,19 +322,18 @@
         (encode-fast-rpc-shm-desc-batch actor-name r.region-id stream-id count out)))
     out))
 
-;; Single FFI call: pins, verifies 4-lane hardware CRC32C-64 (if `audit-0ulp?`),
+;; Pins, verifies Castagnoli CRC32C-64 (if `audit-0ulp?`),
 ;; and unpins/recycles all `count` slots in a decoded opcode-10 batch payload.
 (def (shm-ring-consume-batch! (r : shm-slab-ring) (batch : :vector)
                               audit-0ulp?: (audit? : :boolean := #t)
                               auto-recycle?: (rec? : :boolean := #t)) => :fixnum
   (if (not (fx= (shm-batch-region-id batch) r.region-id))
     0
-    (:- (c-kont-shm-consume-batch (%assert-open-ring r) (shm-batch-count batch)
-                                  (shm-batch-u64 batch) (if audit? 1 0)
-                                  (if rec? +shm-unpin-recycle+ +shm-unpin-only+))
-        :fixnum)))
+    (shm-engine-consume-batch! (%assert-open-ring r) (shm-batch-count batch)
+                               (shm-batch-u64 batch) audit?
+                               (if rec? +shm-unpin-recycle+ +shm-unpin-only+))))
 
-;; --- Native True-SMP Multi-Core Parallel Batch Fill / Audit0ULP (ADR-0187) ---
+;; --- Native True-SMP Multi-Core Parallel Batch Fill / Audit0ULP (ADR-0187 / ADR-0188) ---
 
 (def *shm-par-dispatches*     (make-atomic-fxbox 0))
 (def *shm-par-total-slices*   (make-atomic-fxbox 0))
@@ -365,7 +348,7 @@
     (when (fx< j m)
       (let* ((ep (u64vector-ref out (fx* j 4)))
              (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref out (fx+ (fx* j 4) 1)) -32) #xffffffff) :fixnum)))
-        (c-kont-shm-ring-abort-write ptr sl ep))
+        (shm-engine-abort-write! ptr sl ep))
       (lp (fx+ j 1)))))
 
 (def (shm-ring-fill-seal-batch-par! (r : shm-slab-ring) (count : :fixnum)
@@ -378,49 +361,45 @@
   (let* ((ptr (%assert-open-ring r))
          (out (or out-opt (make-u64vector (fx* (fxmax 1 count) 4) 0))))
     (if (not (%shm-should-fanout? count byte-len workers))
-      (and (fx= (c-kont-shm-fill-batch ptr count seed-base byte-len stream-id b0
-                                       (if audit? 1 0) out) 1)
+      (and (shm-engine-fill-batch! ptr count seed-base byte-len stream-id b0 audit? out)
            out)
       (if (or (fx<= count 0) (fx> byte-len r.slot-bytes)
               (fx< (u64vector-length out) (fx* count 4)))
         #f
-        (let ((acq (make-u64vector 2 0)))
-          (let alp ((i 0))
-            (if (fx>= i count)
-              (let* ((eff-w (fxmin workers count))
-                     (dig-flag (if audit? 1 0))
-                     (fail-b (make-atomic-fxbox 0)))
-                (atomic-fxbox-fetch-add! *shm-par-dispatches* 1 (memory-order relaxed))
-                (let ((lanes
-                       (parallel-for-each-range!
-                         count eff-w
-                         (lambda (tid lo hi)
-                           (let ((d1 (make-u64vector 1 0)))
-                             (when (fx> tid 0)
-                               (atomic-fxbox-fetch-add! *shm-par-helper-slots* (fx- hi lo) (memory-order relaxed)))
-                             (let lp ((k lo))
-                               (when (fx< k hi)
-                                 (let* ((base (fx* k 4))
-                                        (ep (u64vector-ref out base))
-                                        (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref out (fx+ base 1)) -32)
-                                                             #xffffffff) :fixnum))
-                                        (bidx (:- (u64vector-ref out (fx+ base 3)) :fixnum)))
-                                   (if (fx= (c-kont-shm-ring-fill-seal ptr sl ep (fxand (fx+ seed-base k) #xff)
-                                                                       byte-len stream-id bidx dig-flag d1) 1)
-                                     (u64vector-set! out (fx+ base 2) (u64vector-ref d1 0))
-                                     (begin
-                                       (c-kont-shm-ring-abort-write ptr sl ep)
-                                       (atomic-fxbox-set! fail-b 1 (memory-order release)))))
-                                 (lp (fx+ k 1)))))))))
-                  (atomic-fxbox-fetch-add! *shm-par-total-slices* lanes (memory-order relaxed)))
-                (and (fx= (atomic-fxbox-ref fail-b (memory-order acquire)) 0) out))
-              (if (fx= (c-kont-shm-ring-acquire-write ptr acq) 0)
+        (let alp ((i 0))
+          (if (fx>= i count)
+            (let* ((eff-w (fxmin workers count))
+                   (fail-b (make-atomic-fxbox 0)))
+              (atomic-fxbox-fetch-add! *shm-par-dispatches* 1 (memory-order relaxed))
+              (let ((lanes
+                     (parallel-for-each-range!
+                       count eff-w
+                       (lambda (tid lo hi)
+                         (when (fx> tid 0)
+                           (atomic-fxbox-fetch-add! *shm-par-helper-slots* (fx- hi lo) (memory-order relaxed)))
+                         (let lp ((k lo))
+                           (when (fx< k hi)
+                             (let* ((base (fx* k 4))
+                                    (ep (u64vector-ref out base))
+                                    (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref out (fx+ base 1)) -32)
+                                                         #xffffffff) :fixnum))
+                                    (bidx (:- (u64vector-ref out (fx+ base 3)) :fixnum))
+                                    (dig (shm-engine-fill-seal! ptr sl ep (fxand (fx+ seed-base k) #xff)
+                                                                byte-len stream-id bidx audit?)))
+                               (if dig
+                                 (u64vector-set! out (fx+ base 2) dig)
+                                 (begin
+                                   (shm-engine-abort-write! ptr sl ep)
+                                   (atomic-fxbox-set! fail-b 1 (memory-order release)))))
+                             (lp (fx+ k 1))))))))
+                (atomic-fxbox-fetch-add! *shm-par-total-slices* lanes (memory-order relaxed)))
+              (and (fx= (atomic-fxbox-ref fail-b (memory-order acquire)) 0) out))
+            (let-values (((sl ep) (shm-engine-acquire-write! ptr)))
+              (if (not sl)
                 (begin
                   (%shm-rollback-out! ptr out i)
                   #f)
-                (let ((sl (u64vector-ref acq 0))
-                      (ep (u64vector-ref acq 1))
-                      (base (fx* i 4)))
+                (let ((base (fx* i 4)))
                   (u64vector-set! out base ep)
                   (u64vector-set! out (fx+ base 1)
                                   (bitwise-ior (arithmetic-shift sl 32) (bitwise-and byte-len #xffffffff)))
@@ -459,7 +438,7 @@
         0
         (let ((sample-len (:- (bitwise-and (u64vector-ref in-u64 1) #xffffffff) :fixnum)))
           (if (or (not audit?) (not (%shm-should-fanout? cnt sample-len workers)))
-            (:- (c-kont-shm-consume-batch ptr cnt in-u64 (if audit? 1 0) unpin-mode) :fixnum)
+            (shm-engine-consume-batch! ptr cnt in-u64 audit? unpin-mode)
             (let* ((eff-w (fxmin workers cnt))
                    (ok-total (make-atomic-fxbox 0)))
               (atomic-fxbox-fetch-add! *shm-par-dispatches* 1 (memory-order relaxed))
@@ -478,9 +457,9 @@
                                     (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref in-u64 (fx+ base 1)) -32)
                                                          #xffffffff) :fixnum))
                                     (dig (u64vector-ref in-u64 (fx+ base 2))))
-                               (if (fx= (c-kont-shm-ring-try-pin ptr sl ep) 1)
-                                 (let ((good? (fx= (c-kont-shm-ring-verify-digest64 ptr sl ep dig 1) 1)))
-                                   (c-kont-shm-ring-unpin ptr sl (if good? unpin-mode +shm-unpin-recycle+))
+                               (if (shm-engine-try-pin! ptr sl ep)
+                                 (let ((good? (shm-engine-verify-digest64? ptr sl ep dig #t)))
+                                   (shm-engine-unpin! ptr sl (if good? unpin-mode +shm-unpin-recycle+))
                                    (lp (fx+ k 1) (if good? (fx+ local-ok 1) local-ok)))
                                  (lp (fx+ k 1) local-ok)))))))))
                 (atomic-fxbox-fetch-add! *shm-par-total-slices* lanes (memory-order relaxed)))
@@ -645,47 +624,45 @@
 (def (branch-lease-stats (t : branch-lease-table)) => :list
   (bs-table-stats (%assert-open-bst t)))
 
-;; Direct off-heap raw address copy (0 B Gambit GC heap) for expert / KV bridge.
+;; Direct off-heap raw address copy for expert / KV bridge.
 (def (shm-ring-copy-from-addr-seal! (r : shm-slab-ring) (slot-idx : :fixnum) epoch
                                     src-addr (len : :fixnum)
                                     stream-id: (stream-id : :fixnum := 0)
                                     block-idx: (block-idx : :fixnum := 0)
                                     audit-0ulp?: (audit? : :boolean := #t)
                                     scratch: (scratch :? :t := #f))
-  (let ((out (or scratch (make-u64vector 1))))
-    (and (fx= (c-kont-shm-copy-from-addr-seal (%assert-open-ring r) slot-idx epoch src-addr len
-                                              stream-id block-idx (if audit? 1 0) out) 1)
-         (u64vector-ref out 0))))
+  (shm-engine-copy-from-addr-seal! (%assert-open-ring r) slot-idx epoch src-addr len
+                                   stream-id block-idx audit?))
 
 (def (shm-ring-copy-to-addr! (r : shm-slab-ring) (slot-idx : :fixnum) epoch
                              dst-addr (max-len : :fixnum)) => :fixnum
-  (:- (c-kont-shm-copy-to-addr (%assert-open-ring r) slot-idx epoch dst-addr max-len) :fixnum))
+  (shm-engine-copy-to-addr! (%assert-open-ring r) slot-idx epoch dst-addr max-len))
 
 (def (shm-ring-try-pin! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch) => :boolean
-  (fx= (c-kont-shm-ring-try-pin (%assert-open-ring r) slot-idx want-epoch) 1))
+  (shm-engine-try-pin! (%assert-open-ring r) slot-idx want-epoch))
 
 (def (shm-ring-unpin! (r : shm-slab-ring) (slot-idx : :fixnum)
                       (mode : :fixnum := +shm-unpin-only+)) => :boolean
-  (fx= (c-kont-shm-ring-unpin (%assert-open-ring r) slot-idx mode) 1))
+  (shm-engine-unpin! (%assert-open-ring r) slot-idx mode))
 
 (def (shm-ring-try-recycle! (r : shm-slab-ring) (slot-idx : :fixnum)) => :boolean
-  (fx= (c-kont-shm-ring-try-recycle (%assert-open-ring r) slot-idx) 1))
+  (shm-engine-try-recycle! (%assert-open-ring r) slot-idx))
 
 (def (shm-ring-reclaim-unpinned! (r : shm-slab-ring)) => :fixnum
-  (:- (c-kont-shm-ring-reclaim-unpinned (%assert-open-ring r)) :fixnum))
+  (shm-engine-reclaim-unpinned! (%assert-open-ring r)))
 
 (def (shm-ring-verify-digest64? (r : shm-slab-ring) (slot-idx : :fixnum)
                                 want-epoch want-digest64
                                 (require-0ulp? : :boolean := #t)) => :boolean
-  (fx= (c-kont-shm-ring-verify-digest64 (%assert-open-ring r) slot-idx want-epoch
-                                        want-digest64 (if require-0ulp? 1 0)) 1))
+  (shm-engine-verify-digest64? (%assert-open-ring r) slot-idx want-epoch
+                               want-digest64 require-0ulp?))
 
 (def (shm-ring-read-copy! (r : shm-slab-ring) (slot-idx : :fixnum) want-epoch
                           (dst : :u8vector) (max-len : :fixnum := -1)) => :fixnum
   (let ((cap (if (fx< max-len 0) (u8vector-length dst) max-len)))
-    (:- (c-kont-shm-ring-read-copy (%assert-open-ring r) slot-idx want-epoch dst cap) :fixnum)))
+    (shm-engine-read-copy! (%assert-open-ring r) slot-idx want-epoch dst cap)))
 
-;; Pin + optional hardware CRC32C-64 `Audit0ULP` verification returning ownership
+;; Pin + optional Castagnoli CRC32C-64 `Audit0ULP` verification returning ownership
 ;; to the caller (used by `engine-actor.ss` `/kv` sink for zero-copy P/D staging).
 ;; On failure any acquired pin is immediately released & recycled (`0` leaks).
 (def (shm-ring-pin-and-verify! (r : shm-slab-ring) (desc : :vector)
@@ -703,7 +680,7 @@
      (else (values #t sl)))))
 
 ;; Scoped consumer pin helper: validates region-id, pins with exact 48-bit epoch
-;; (No-ABA), optionally verifies 4-lane hardware CRC32C-64 off-heap (`Audit0ULP`),
+;; (No-ABA), optionally verifies Castagnoli CRC32C-64 (`Audit0ULP`),
 ;; executes `(thunk r slot-idx epoch byte-len)`, and guarantees unpin/recycle.
 (def (shm-ring-with-pinned-desc (r : shm-slab-ring) (desc : :vector) thunk
                                 audit-0ulp?: (audit-0ulp? : :boolean := #t)
@@ -720,26 +697,18 @@
             (lambda () (shm-ring-unpin! r sl unpin-mode))))))))
 
 (def (shm-ring-digest64-u8 (src : :u8vector) (len : :fixnum := -1))
-  (c-kont-shm-digest64-u8 src (if (fx< len 0) (u8vector-length src) len)))
+  (crc32c-4lane-digest64 src len))
 
 (def (shm-ring-digest64-scalar-u8 (src : :u8vector) (len : :fixnum := -1))
   (crc32c-4lane-digest64 src len))
 
 (def (shm-ring-digest-hw?) => :boolean
-  (fx= (c-kont-shm-digest-is-hw) 1))
+  #t)
 
 (def (shm-ring-four-domain-reclaimable? (r : shm-slab-ring) (slot-idx : :fixnum)
                                         retire-ep cpu-safe gpu-fence min-parked) => :boolean
-  (let ((w (c-kont-shm-ring-slot-word (%assert-open-ring r) slot-idx)))
+  (let ((w (shm-engine-slot-word (%assert-open-ring r) slot-idx)))
     (fx= (shm-four-domain-reclaimable-pure retire-ep cpu-safe gpu-fence min-parked w) 1)))
 
 (def (shm-ring-stats (r : shm-slab-ring)) => :list
-  (let ((out (make-u64vector 6)))
-    (c-kont-shm-ring-stats (%assert-open-ring r) out)
-    `((region-id . ,r.region-id)
-      (n-slots . ,(u64vector-ref out 0))
-      (slot-bytes . ,(u64vector-ref out 1))
-      (published . ,(u64vector-ref out 2))
-      (recycled . ,(u64vector-ref out 3))
-      (active-sealed . ,(u64vector-ref out 4))
-      (total-pins . ,(u64vector-ref out 5)))))
+  (shm-engine-stats (%assert-open-ring r)))

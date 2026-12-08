@@ -39,7 +39,8 @@
     "std-algorithms-stratified-quant-interval-pruner-packstore-residency-vm",
     "std-algorithms-single-stream-suffix-engram-latent-propagator",
     "std-testing-hygienic-poo-pbt-complexity-bench",
-    "std-algorithms-spec-roofline-plas-tree-reshaper-full-convergence"
+    "std-algorithms-spec-roofline-plas-tree-reshaper-full-convergence",
+    "zero-legacy-shm-slab-ring-and-striped-aead-tcp-pure-scheme"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_gguf_store_",
@@ -112,7 +113,11 @@
     "csrc/backends/cuda/cuda_graph_capture.cuh",
     "csrc/ffi-mtl-graph.ss",
     "csrc/core/offheap_session_kdf.c",
-    "csrc/core/epoch_ledger.c"
+    "csrc/core/epoch_ledger.c",
+    "csrc/core/shm_slab_ring.c",
+    "csrc/core/shm_batch_ops.c",
+    "csrc/core/shm_offheap_io.c",
+    "csrc/core/spsc_worker_ring.c"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",

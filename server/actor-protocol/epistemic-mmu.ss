@@ -7,14 +7,14 @@
 ;;;   De-KV-ified unified hybrid state manager (75% GDN recurrent state +
 ;;;   25% QSA/GQA attention payload + Phase 4 0-FLOP Ascent symbolic tuples +
 ;;;   SRFI-226 virtual continuation capabilities).
-;;;   Zero `Any` types, `< 220L`, backed directly by single-source C11
-;;;   `csrc/core/emmu.c` (`kont_emmu.h`) verified by Lean 4 + Quint + CBMC 22/22.
+;;;   Pure-Scheme implementation backed by `runtime/emmu-kv/epistemic-arena.ss`
+;;;   and `:tao3k/kontinuum/std/ops/hash-ops` (`0` FFI imports).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/content-packstore
-        (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
+        (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-4lane-digest64))
 
 (export (struct-out emmu-arena)
         (struct-out emmu-virt-cap)
@@ -95,11 +95,11 @@
 ;; a non-zero internal 32-bit `emmu_domain_tag` without leaking `kv` internally.
 (def (emmu-domain-from-kv-scope (kv-scope : :string)) => :fixnum
   (let* ((bytes (string->bytes kv-scope))
-         (d64   (c-kont-shm-digest64-u8 bytes (u8vector-length bytes)))
+         (d64   (crc32c-4lane-digest64 bytes (u8vector-length bytes)))
          (tag32 (bitwise-and d64 #x7FFFFFFF)))
     (if (= tag32 0) 1 tag32)))
 
-;; Pure C11 FIPS 180-4 SHA-256 Split-Merkle Envelope:
+;; FIPS 180-4 SHA-256 Split-Merkle Envelope:
 ;; Returns `(values h-spine-u8v h-dirty-u8v)` (each 32 bytes).
 (def (emmu-split-merkle (domain-tag : :fixnum)
                         (spine-sig : :string)
