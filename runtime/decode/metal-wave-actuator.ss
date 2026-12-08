@@ -25,7 +25,8 @@
   make-metal-draft-shortlist-toggle
   make-metal-continuation-forward-fn
   metal-process-major-page-faults
-  gpu-prog-run-step!)
+  gpu-prog-run-step!
+  gpu-prog-sync-forced-span!)
 
 (def (make-metal-tape-encoder prog (policy DispatchPolicy.))
   (new-graph-tape-encoder
@@ -91,6 +92,29 @@
         (u32vector-set! meta4 2 (u32vector-ref st4 1))
         (u32vector-set! meta4 3 (u32vector-ref st4 2))
         0))))
+
+;; Single-wave coalesced KV/GDN/PLE prefix sync for Tier-0/L0 silent forced spans.
+;; Ingests `toks-s32[0..n)` (`1 <= n <= 64`) in ONE GPU wave (`save_rec = 0`, zero
+;; snapshot/restore overhead). When `run-lmhead = 0` (intermediate forced chunks),
+;; skips `lm_head` completely (`0 B` LM-Head DRAM traffic!) and returns `0`; when
+;; `run-lmhead = 1` (final chunk before bifurcation), returns the exact 0-ULP
+;; next-token argmax at slot `n - 1` (or `-1` on hardware error/NaN).
+(def (gpu-prog-sync-forced-span! prog tenc (toks-s32 : :s32vector) (n : :fixnum)
+                                 (run-lmhead : :fixnum := 1)) => :fixnum
+  (if (or (fx<= n 0) (fx> n 64))
+    -1
+    (let* ((nops (gpu-prog-op-count prog))
+           (p0   (gpu-prog-pos prog))
+           (lm?  (not (fx= run-lmhead 0)))
+           (outn (if lm? (make-s32vector n -1) #f))
+           (st4  (make-u32vector 4 0))
+           (rc0  (gpu-prog-begin-wave! prog toks-s32 n 0 #f))
+           (tkt  (if (= rc0 0) (graph-tape-submit-range! tenc 0 nops n p0 run-lmhead 0) -1))
+           (rc1  (if (>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
+           (rc2  (if (= rc1 0) (gpu-prog-end-wave! prog n run-lmhead 1 outn st4) -1)))
+      (if (and (= rc2 0) (= (u32vector-ref st4 0) 0))
+        (if lm? (s32vector-ref outn (fx- n 1)) 0)
+        -1))))
 
 ;; Online adaptive survivor-rate monitor: disables Pillar 1 automatically if an
 ;; anisotropic model exceeds 16% vocab survivors for 2 consecutive waves.

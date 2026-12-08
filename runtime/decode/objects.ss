@@ -7,7 +7,8 @@
 (import :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         "types.ss"
-        "engine.ss")
+        "engine.ss"
+        "post-bandwidth-orchestrator.ss")
 
 (export
   registered-decode-strategies
@@ -17,7 +18,11 @@
   required-tau-for-tps
   +hw-spec-gemma4-26b+
   +hw-spec-qwen4-35b+
-  run-decode-lossless-parity-check)
+  run-decode-lossless-parity-check
+  PostBandwidthDecodeOrchestrator.
+  make-default-epistemic-hooks
+  margin-certified-depth-exit-admissible?
+  post-bandwidth-decode-run!)
 
 ;; Built-in deterministic mock-oracle 0-ULP parity self-check:
 ;; Verifies that ANY lossless strategy emits bit-identical tokens to `b1-baseline`

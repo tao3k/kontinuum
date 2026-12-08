@@ -1,0 +1,76 @@
+#+TITLE: ADR-0197: Post-Bandwidth Forced-First Decode Orchestrator, 120Hz VSync Zero-Spin Scheduler, Coalesced `0-ULP` Prefix Sync, and Tier-2 Closed-Set L2 Ranker
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Rebased on ADR-0190..0196; Lean 4 7/7, Quint 8/8, Positive-Allowlist Boundary, gxtest, Live Apple M2 Pro Silicon 12/12 `0-ULP=#t`)
+
+* Post-Bandwidth Forced-First Decode Orchestrator & Closed-Set L2 Ranker :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0197
+:FEATURE_NAME: post-bandwidth-epistemic-decode, vsync-pareto-micro-quantum-scheduler, closed-set-l2-latent-ranker, coalesced-forced-span-prefix-sync
+:IMPLEMENTATION_NAME: four-tier-forced-first-tlb-vsync-decode-orchestrator, zero-spin-frame-quantum-bank-vsync-scheduler, engram-bigram-rls-closed-set-l2-ranker, zero-lmhead-intermediate-coalesced-kv-gdn-sync
+:YUANXU_MODULE: (Std (algorithms +latent-micro-propagator +epistemic-tlb-slab +epistemic-governor)) (Runtime (decode +post-bandwidth-epistemic-decode))
+:POO_CONTRACTS: PostBandwidthDecodeOrchestrator, VsyncParetoMicroQuantumScheduler, LatentMicroPropagator, EpistemicTlbSlab, ShortCircuitEmmu, UnifiedTileEngine, WaveActuator
+:FORMAL_SCOPE: hybrid-disjoint
+:FORMAL_PROOFS: dev/proofs/lean/PostBandwidthAttentionAndDraftingSafety.lean, dev/proofs/lean/KernelVsyncRooflineAndSlcMicroCoreSafety.lean, dev/proofs/lean/EpistemicMmuShortCircuitTranslationSafety.lean, dev/proofs/lean/EmmuZeroCopyPersistenceRecoverySafety.lean, dev/proofs/lean/MarginCertifiedDepthAdaptiveExitSafety.lean, dev/proofs/lean/MultiActorEpistemicAdmissionQosSafety.lean, dev/proofs/lean/SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean, dev/proofs/quint/post_bandwidth_epistemic_convergence_spec.qnt, dev/proofs/quint/post_bandwidth_attention_and_drafting_spec.qnt, dev/proofs/quint/kernel_vsync_roofline_and_slc_microcore_spec.qnt, dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt, dev/proofs/quint/emmu_zero_copy_persistence_recovery_spec.qnt, dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt, dev/proofs/quint/multi_actor_epistemic_admission_qos_spec.qnt, dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt
+:END:
+
+** Context
+1. **Paradigm Shift Beyond Bandwidth-Bound Autoregressive Scaling**:
+   While ADR-0189 closed the narrow-batch silicon kernel floor on Apple M2 Pro (`200 GB/s` UMA), physical DRAM bandwidth caps pure unconstrained token-by-token neural decoding (`~31-38 tok/s` on `Qwen4-35B-A3B`, `~38-43 tok/s` on `Gemma-4-26B-A4B`, `~50 tok/s` on `OpenJEV-4B`). Upstream Wave-10A landed 18 pure-Scheme `Std.Algorithms` engines (`+epistemic-tlb-slab`, `+epistemic-governor`, upgraded `smooth-roofline`, `residency-vm`, `interval-pruner`, `+utf-bpe-normalizer`, `+lossless-gemv-cegar-planner`) under the **Post-Bandwidth Epistemic Convergence** paradigm: optimizing **Verified Convergence Velocity (`VCV`)**, **DRAM Neural Silence Ratio (`NSR >= 85%-95%`)**, and **Epistemic Amortization Slope (`EAS`)** under 120Hz host UI co-existence (`8333 us` VSync period, `[800, 1500] us` GPU micro-quanta, `in-flight <= 2`, `No-Allocate` SLC bypass, `<= 24 MiB` SLC residency, global `FrameQuantumBank <= 4000 us`).
+2. **Wave-10B Objective**:
+   Wire Wave-10A's formally verified pure-Scheme algorithms end-to-end into live `Std.Algorithms`, `Kernel.tile-schedule`, `Runtime.decode`, `Runtime.emmu`, and `Runtime.evolution` with **ZERO new C/FFI**, **ZERO `*graph*` C files**, **ZERO `c-ast`/`gpu-dsl` leakage**, strict **canonical symbolic Feature/Implementation naming**, and **100% live Apple M2 Pro `0-ULP` parity** across all three production models (`OpenJEV-4B`, `Gemma-4-26B-A4B`, `Qwen4-35B-A3B`).
+
+** Formal Architecture & Implementation Contract (100% Pure Scheme, Zero C/FFI Additions)
+Built cleanly on top of upstream ADR-0190..0195 canonical foundations (`ShortCircuitEmmu.`, `+epistemic-slab-packstore`, `solve-vsync-microquantum-plan`, `self-evolution-evolve-epistemic-policy`, and direct `Std.Algorithms` imports without thin decode wrappers):
+1. **Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`std/algorithms/latent-micro-propagator.ss`, `737L`)**:
+   - Added `latent-propagator-rank-closed-set` (`O(|C| * d)` for `2 <= |C| <= 16` at `0.0 GB/s` external DRAM bandwidth using P-Core L2-resident Engram + Bigram + Rank-1 Sherman-Morrison RLS, returning `(values best-tok top-score runner-up-score)`) with deterministic tie-breaking and online break-even admission (`closed-set-ranker-admitted?`).
+2. **120Hz VSync Zero-Spin Cooperative Micro-Quantum Scheduler (`runtime/decode/continuation-batch.ss`, `627L`)**:
+   - Added POO `VsyncParetoMicroQuantumScheduler.` (inheriting `StratumSliceScheduler.` with `max-inflight-tickets: 2`, `no-allocate-slc?: #t`, `poll-spin-iters: 0`) and `vsync-admit-slice-or-yield!` enforcing global `FrameQuantumBank` admission + `> 15%` slice-jitter cooperative `(thread-yield!)`, complementing `UnifiedTileEngine.solve-vsync-microquantum-plan`.
+3. **Zero-LMHead Coalesced Forced-Span Prefix Sync (`runtime/decode/metal-wave-actuator.ss`, `272L`; `runtime/decode/engine.ss`, `711L`)**:
+   - Added `gpu-prog-sync-forced-span!` (`(prog tenc toks-s32 n (run-lmhead 1))`): ingests `1 <= n <= 64` silent forced tokens in ONE coalesced GPU wave (`save_rec = 0`, zero snapshot/restore), skipping `lm_head` completely (`run-lmhead = 0`, `0 B` LM-Head DRAM!) on every intermediate chunk and computing exact `0-ULP` argmax at `out[n - 1]` strictly on the final chunk before an irreducible bifurcation (`|O(C)| > 1`).
+   - Exported `decode-backend-recurrent?` from `runtime/decode/engine.ss` so the orchestrator enforces the pure-FP32 `mv4` exact-order ceiling (`B <= 4`) on recurrent GDN/HC models (`Qwen4-35B-A3B`) while allowing `B <= 32` coalesced sync on pure attention/MoE models (`OpenJEV-4B`, `Gemma-4-26B-A4B`).
+4. **Four-Tier Forced-First Post-Bandwidth Decode Orchestrator (`runtime/decode/post-bandwidth-orchestrator.ss`, `445L`; `runtime/decode/objects.ss`, `118L`)**:
+   - Built `PostBandwidthDecodeOrchestrator.` (`feature: 'post-bandwidth-epistemic-decode`, `impl: 'four-tier-forced-first-tlb-vsync-decode-orchestrator`) over any model-blind `decode-backend`:
+     - **Tier L0**: `EpistemicTlbSlab.` Dual-Anchor FWHT Guard + Blue-Team R2 `SpecComplete`/`IntentOpen` firewall (`~1.3-1.9 us/probe`, `0` GPU wakeups, `0 B` DRAM).
+     - **Tier 0**: `|O(C)| = 1` Forced Deterministic Span P-Core materialization + lazy coalesced KV/GDN/PLE prefix sync (`%flush-pending-and-cur!`) + zero-overshoot boundary trimming (`%trim-draft-before-forced`) guaranteeing strict `0-ULP` constrained parity against sequential `B=1`.
+     - **Blue-Team R1 Fast-Bypass**: `< 1 us` `cold-novelty-fast-bypass?` eliminating serial L1/L2 double-tax on unconstrained novel prose (`NSR = 0%`).
+     - **Tier 1 / Tier 2**: `+suffix-automaton` + closed-set L2 ranker behind online break-even + `W <= 16` VSync cap.
+     - **Ceiling IX**: `margin-certified-depth-exit-admissible?` enforcing `margin > 2 * remBound`, recurrent state sync barrier, `<= 40 us` check overhead, and `<= 1500 us` slice bound.
+
+** 5-Gate Verification Evidence
+- **Gate 1 — Lean 4 (`0 sorry`, `0 axiom`)**: All `7` Post-Bandwidth Lean 4 proof modules (`PostBandwidthAttentionAndDraftingSafety`, `KernelVsyncRooflineAndSlcMicroCoreSafety`, `EpistemicMmuShortCircuitTranslationSafety`, `EmmuZeroCopyPersistenceRecoverySafety`, `MarginCertifiedDepthAdaptiveExitSafety`, `MultiActorEpistemicAdmissionQosSafety`, `SymbolicRoutingAndBoundedPolicyEvolutionSafety`) PASS `lean -DwarningAsError=true`.
+- **Gate 2 — Quint Model Checking & Tests**: All `8` Post-Bandwidth Quint specifications PASS (`5` via `quint test` including `10,000`-sample property traces; `3` via `quint run --max-samples=2000 --max-steps=20`, `0` violations).
+- **Gate 3 — Anti-C-Escape & Zero-Graph Hygiene**: `(assert-pure-scheme-control-plane-boundary! ".")` PASS (`BOUNDARY_PASS`); `0` `*graph*` files under `csrc/`; `0` legacy `mtl_graph` symbols in `libkontinuum_substrate.dylib`; `0` ADR numbers in new/modified Wave-10B code/tests; all `11` modified/new files strictly `<= 752L` (`<= 800L` hard cap).
+- **Gate 4 — Hygienic `Std.Testing` PBT, Complexity & Regression Suites (`gxtest --no-cache`)**: **`5/5` suites PASS**:
+  - `t/yanxu/Runtime/decode/post-bandwidth-refactor-pbt-test.ss` (`285L`: `O(1)` complexity + `< 15 us/op` micro-bench + stateful `0-ULP` constrained parity + R1/R2 + Ceiling IX + A/B superblock disk bit-rot & branch-drift fault injection + bounded local evolution)
+  - `t/yanxu/Runtime/decode/zero-graph-four-pillars-test.ss`
+  - `t/yanxu/Runtime/decode/continuation-batch-test.ss`
+  - `t/yanxu/Std/std-post-bandwidth-epistemic-pbt-test.ss` (`epistemic-tlb-probe-slot`: `1.67-1.99 us/op`, `O(1)`; `frame-bank-admit-fg!`: `0.97 us/op`, `O(1)`)
+  - `t/yanxu/Std/algorithms-and-contracts-test.ss`
+
+** Live Apple M2 Pro Silicon Proof (`12/12 = 100% ALL_0ULP=#t`, Single-Stream)
+Each model is benchmarked sequentially (never concurrently on 32 GB UMA) against exact sequential `B=1` constrained ground truth on live Metal silicon:
+
+| Model (Apple M2 Pro, 32 GB UMA) | Regime (`0-ULP` Verified) | Sequential `B=1` Ref | Post-Bandwidth Wave-10B | Speedup (GPU Waves) | `NSR` | Exact Parity |
+|---------------------------------+---------------------------+----------------------+-------------------------+---------------------+-------+--------------|
+| `OpenJEV-4B-Q4_0` | `tool-call-json` (`n=77`) | `51.9 tok/s` (`77w`) | **`130.5 tok/s`** | **`2.51x`** (`11w`) | `84.4%` | **`0ULP=#t`** |
+| `OpenJEV-4B-Q4_0` | `ast-code-edit` (`n=90`) | `50.3 tok/s` (`90w`) | **`121.2 tok/s`** | **`2.41x`** (`10w`) | `86.7%` | **`0ULP=#t`** |
+| `OpenJEV-4B-Q4_0` | `l0-tlb-morphism` (`n=71`) | `~50 tok/s` (`71w`) | **`114,675.1 tok/s`** | **`0` GPU waves** | `100%` (`0 B`) | **`exact=#t`** |
+| `OpenJEV-4B-Q4_0` | `cold-novelty-prose` (`n=32`) | `49.5 tok/s` | **`52.7 tok/s`** | `1.06x` (`R1=32`) | `0.0%` | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B-Q4_0` | `tool-call-json` (`n=86`) | `37.8 tok/s` (`86w`) | **`97.7 tok/s`** | **`2.59x`** (`11w`) | `86.0%` | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B-Q4_0` | `ast-code-edit` (`n=126`) | `35.5 tok/s` (`126w`) | **`121.1 tok/s`** | **`3.41x`** (`14w`) | `90.5%` | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B-Q4_0` | `l0-tlb-morphism` (`n=96`) | `~37 tok/s` (`96w`) | **`276,523.2 tok/s`** | **`0` GPU waves** | `100%` (`0 B`) | **`exact=#t`** |
+| `Gemma-4-26B-A4B-Q4_0` | `cold-novelty-prose` (`n=32`) | `42.8 tok/s` | **`43.4 tok/s`** | `1.02x` (`R1=32`) | `0.0%` | **`0ULP=#t`** |
+| `Qwen4-35B-A3B-IQ4_XS` | `tool-call-json` (`n=77`) | `28.1-30.7 tok/s` (`77w`) | **`51.9-62.6 tok/s`** | **`1.85x-2.04x`** (`22w`, `B<=4`) | `84.4%` | **`0ULP=#t`** |
+| `Qwen4-35B-A3B-IQ4_XS` | `ast-code-edit` (`n=90`) | `29.1 tok/s` (`90w`) | **`51.3 tok/s`** | **`1.76x`** (`31w`, `B<=4`) | `86.7%` | **`0ULP=#t`** |
+| `Qwen4-35B-A3B-IQ4_XS` | `l0-tlb-morphism` (`n=71`) | `~31 tok/s` (`71w`) | **`71,859.6-247,503 tok/s`** | **`0` GPU waves** | `100%` (`0 B`) | **`exact=#t`** |
+| `Qwen4-35B-A3B-IQ4_XS` | `cold-novelty-prose` (`n=32`) | `31.9-34.7 tok/s` | **`29.8-35.9 tok/s`** | `0.94x-1.04x` (`R1=32`) | `0.0%` | **`0ULP=#t`** |
+
+** Silicon Key Discovery (`Qwen4-35B-A3B` Recurrent Sync Ceiling `B <= 4`)
+- On pure attention/MoE models (`OpenJEV-4B`, `Gemma-4-26B`), coalesced forced-span sync at `B <= 32` (`run-lmhead = 0` on intermediate chunks) maintains `100% 0-ULP` parity and delivers `97.7-130.5 tok/s` single-stream (`2.41x-3.41x`).
+- On `Qwen4-35B-A3B` (`30` recurrent GDN + `4`-stream HC layers), live diagnostic sweeps (`cap = 8/4/3/1`) revealed that `B = 8` crosses `mv4-max-batch = 4` into `mv4-2d`/`m8` K-reduction ordering, causing a 1-ULP tie-break flip at token `27` (`59.3 tok/s`), whereas `B <= 4` is **strictly `0-ULP=#t` AND faster** (`62.6 tok/s` vs `59.3 tok/s` on cool silicon) because `<= 4` tokens/wave avoids `64`-expert MoE scatter thrashing on M2 Pro's `200 GB/s` bus.
+
+** Roadmap Toward `200-300+ tok/s` Effective Single-Stream Velocity (Wave-10C)
+1. **End-to-End Live RPC Wiring (`server/idwr-mesh/full-rt-rpc.ss` + `Compiler.contract-decoder`)**: Connect live JSON-Schema / Tree-Sitter Byte-DFA `|O(C)| = 1` forced-span extraction and `EpistemicTlbSlab.` morphism dispatch directly into the OpenAI/Anthropic streaming chat endpoint.
+2. **Ceiling VII Non-Autoregressive Graph-Diff Morphisms & Ceiling IV Batched Decision Panels**: Resolve `2-4` independent coding/schema bifurcations per single `B=4` GPU miss instead of serial `B=1` wakes (`10` remaining free-token waves -> `2-3` waves -> `220-350+ tok/s` effective velocity on `Gemma-4-26B` / `Qwen4-35B`).
+3. **Ceiling IX Live Margin-Certified Depth-Adaptive Early Exit (`16L/24L`) + Native `blk.40` MTP Sync**: Combine `blk.40` native MTP (`alpha = 1.60-1.64` on cold prose) with exact recurrent-safe `16L/24L` early-exit probes (`margin > 2 * remBound`) to lift even unconstrained free-text spans while preserving `0-ULP=#t`.

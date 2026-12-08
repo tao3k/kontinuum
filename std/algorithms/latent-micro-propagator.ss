@@ -42,6 +42,7 @@
   latent-propagator-observe-verified!
   latent-propagator-propose-into!
   latent-propagator-propose
+  latent-propagator-rank-closed-set
   latent-propagator-select-prefix-spine
   latent-propagator-launch-overlap!
   latent-propagator-join-overlap!
@@ -650,6 +651,75 @@
       (when act (thread-join! act))))
   st)
 
+;; Post-Bandwidth Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).
+;; Scores strictly inside the DFA/AST legal candidate slice `legal-s32[0..n-legal)`
+;; at `0.0 GB/s` external DRAM using Engram + L2 Bigram + Rank-1 Sherman-Morrison RLS.
+;; Returns `(values best-tok best-score second-score)` (`best-tok = -1` if `n-legal <= 0`).
+(def (latent-propagator-rank-closed-set (st : latent-propagator-state)
+                                        (legal-s32 : :s32vector)
+                                        (n-legal : :fixnum)
+                                        (temp 0.0) (seed 0))
+  (let ((n (fxmin n-legal (s32vector-length legal-s32))))
+    (if (fx<= n 0)
+      (values -1 -inf.0 -inf.0)
+      (if (fx= n 1)
+        (values (s32vector-ref legal-s32 0) 1.0 -inf.0)
+        (let* ((d       (latent-propagator-state-latent-dim st))
+               (eng     (latent-propagator-state-engram st))
+               (rls     (latent-propagator-state-rls st))
+               (ring    (latent-propagator-state-ctx-ring st))
+               (clen    (latent-propagator-state-ctx-len st))
+               (ht      (latent-propagator-state-tok->slot st))
+               (vecs    (latent-propagator-state-proto-vecs st))
+               (rls-ok? (and (latent-propagator-state-has-prev-sketch? st)
+                             (fx>= (rls-projector-state-updates rls) 4)))
+               (out-t   (latent-propagator-state-scratch-out-t st))
+               (out-s   (latent-propagator-state-scratch-out-s st))
+               (z-nxt   (latent-propagator-state-scratch-z-nxt st))
+               (e-hit   (and eng (fx>= clen 3)
+                             (fx> (engram-query-into! eng ring clen out-t out-s 1) 0)
+                             (u32vector-ref out-t 0)))
+               (b-hit   (and (fx>= clen 2)
+                             (%bigram-query st
+                                            (s32vector-ref ring (fx- clen 2))
+                                            (s32vector-ref ring (fx- clen 1))
+                                            1)))
+               (temp-f  (exact->inexact temp)))
+          (when rls-ok?
+            (rls-projector-predict! rls (latent-propagator-state-prev-sketch st) z-nxt)
+            (let ((ss (let slp ((j 0) (a 0.0))
+                        (if (fx>= j d) a
+                          (let ((v (f64vector-ref z-nxt j)))
+                            (slp (fx+ j 1) (fl+ a (fl* v v))))))))
+              (when (fl> ss 1.0e-12)
+                (let ((inv (fl/ 1.0 (flsqrt ss))))
+                  (do ((j 0 (fx+ j 1))) ((fx>= j d))
+                    (f64vector-set! z-nxt j (fl* (f64vector-ref z-nxt j) inv)))))))
+          (let lp ((i 0) (bt (s32vector-ref legal-s32 0)) (bs -inf.0) (ss2 -inf.0))
+            (if (fx>= i n)
+              (values bt bs ss2)
+              (let* ((tk   (s32vector-ref legal-s32 i))
+                     (slot (hash-get ht tk))
+                     (cos  (if (and rls-ok? slot)
+                             (let ((base (fx* slot d)))
+                               (let dp ((j 0) (a 0.0))
+                                 (if (fx>= j d) a
+                                   (dp (fx+ j 1)
+                                       (fl+ a (fl* (f64vector-ref vecs (fx+ base j))
+                                                   (f64vector-ref z-nxt j)))))))
+                             0.0))
+                     (eb   (if (and e-hit (fx= tk e-hit)) 1.25 0.0))
+                     (bb   (if (and b-hit (fx= tk b-hit)) 0.75 0.0))
+                     (gumb (if (fl> temp-f 1.0e-6)
+                             (let ((u (exact->inexact (fxand (fx+ (fx* tk 26544357) seed) 65535))))
+                               (gumbel-sample-max 1 temp-f (fl/ (fl+ u 0.5) 65536.0)))
+                             0.0))
+                     (sc   (fl+ cos (fl+ eb (fl+ bb gumb)))))
+                (cond
+                  ((fl> sc bs)  (lp (fx+ i 1) tk sc bs))
+                  ((fl> sc ss2) (lp (fx+ i 1) bt bs sc))
+                  (else         (lp (fx+ i 1) bt bs ss2)))))))))))
+
 (.def (LatentMicroPropagatorBase. self [AlgorithmEngineBase.])
   feature-name:        'latent-micro-propagator
   implementation-name: 'embedding-free-rls-bigram-propagator-with-persistent-actor-overlap
@@ -659,6 +729,7 @@
   observe!:            latent-propagator-observe-verified!
   propose-into!:       latent-propagator-propose-into!
   propose:             latent-propagator-propose
+  rank-closed-set:     latent-propagator-rank-closed-set
   select-spine:        latent-propagator-select-prefix-spine
   launch-overlap!:     latent-propagator-launch-overlap!
   join-overlap!:       latent-propagator-join-overlap!

@@ -53,6 +53,7 @@
   next-governor-gamma
   ;; Pluggable Multi-Platform Backend & Engine Lifecycle
   (struct-out decode-backend)
+  decode-backend-recurrent?
   make-actuator-decode-backend
   make-metal-graph-decode-backend
   make-decode-engine

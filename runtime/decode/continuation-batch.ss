@@ -26,6 +26,7 @@
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "platform-profile.ss")
 
@@ -48,6 +49,8 @@
   StratumSliceScheduler.
   EarlyExitContinuationScheduler.
   OverlapFiberScheduler.
+  VsyncParetoMicroQuantumScheduler.
+  vsync-admit-slice-or-yield!
   active-batch-continuation-scheduler
   ;; Exact unbiased stochastic speculative sampling (temp > 0, KL = 0)
   leviathan-chen-verify-step
@@ -499,14 +502,54 @@
           overlap-aux-fiber?: #t
           description: "Single-CB minimum-overhead async ticket scheduler yielding True-SMP fibers")))
 
+;; Post-Bandwidth 120Hz VSync Pareto Micro-Quantum Scheduler:
+;; Enforces `[800, 1500] us` micro-quanta, `inFlight <= 2`, mandatory streaming
+;; `No-Allocate` SLC bypass, global `FrameQuantumBank` admission (`<= 4000 us`),
+;; and `> 15%` slice-jitter cooperative breath yield (`0` busy-spin cores).
+(def VsyncParetoMicroQuantumScheduler.
+  (.+ StratumSliceScheduler.
+      (.o name: "vsync-pareto-micro-quantum-scheduler"
+          feature-name: 'vsync-pareto-micro-quantum-scheduler
+          implementation-name: 'frame-bank-governed-no-allocate-vsync-slice-scheduler
+          layers-per-cb: 4
+          max-inflight-tickets: +vsync-max-in-flight+
+          vsync-slice-min-us: +vsync-slice-min-us+
+          vsync-slice-max-us: +vsync-slice-max-us+
+          no-allocate-slc?: #t
+          jitter-yield-pct-cap: +vsync-jitter-pct-cap+
+          poll-spin-iters: 0
+          yield-on-pending?: #t
+          overlap-aux-fiber?: #t
+          description: "120Hz VSync Pareto [800,1500]us micro-quantum scheduler with No-Allocate SLC bypass")))
+
+;; Cooperative zero-spin VSync admission + `> 15%` jitter breath yield helper.
+;; Returns `(values granted-us yielded?)`.
+(def (vsync-admit-slice-or-yield! (bank : frame-quantum-bank)
+                                  (req-us : :fixnum)
+                                  (actual-prev-us : :fixnum := 0)
+                                  (baseline-us : :fixnum := 0)
+                                  (background? : :boolean := #f))
+  (let* ((jitter? (vsync-jitter-yield? actual-prev-us baseline-us))
+         (_ (when jitter? (thread-yield!)))
+         (granted (if background?
+                    (frame-bank-admit-bg! bank req-us)
+                    (frame-bank-admit-fg! bank req-us))))
+    (when (fx= granted 0)
+      (thread-yield!))
+    (values granted (or jitter? (fx= granted 0)))))
+
 (def (active-batch-continuation-scheduler)
-  (let ((env-lpcb (getenv "KONT_LAYERS_PER_CB" #f)))
-    (if (and env-lpcb (> (string-length env-lpcb) 0))
-      (let ((n (string->number env-lpcb)))
-        (if (and n (integer? n) (> n 0))
-          (.+ BatchContinuationScheduler. (.o layers-per-cb: (inexact->exact n)))
-          OverlapFiberScheduler.))
-      OverlapFiberScheduler.)))
+  (let ((vsync?   (getenv "KONT_VSYNC_MICROQUANTUM" #f))
+        (env-lpcb (getenv "KONT_LAYERS_PER_CB" #f)))
+    (cond
+      ((and vsync? (not (string=? vsync? "0")) (not (string=? vsync? "")))
+       VsyncParetoMicroQuantumScheduler.)
+      ((and env-lpcb (> (string-length env-lpcb) 0))
+       (let ((n (string->number env-lpcb)))
+         (if (and n (integer? n) (> n 0))
+           (.+ BatchContinuationScheduler. (.o layers-per-cb: (inexact->exact n)))
+           OverlapFiberScheduler.)))
+      (else OverlapFiberScheduler.))))
 
 ;; -------------------------------------------------------------------------
 ;; 7. Backend-Agnostic Async Fiber Actuator Driver (`WaveActuator.`, ADR-0154)
