@@ -641,6 +641,7 @@
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
+           (decision-head (decision-head-load-dir model-dir))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
            (_ (when has-draft-dir?
@@ -705,6 +706,10 @@
                    "")
                  (if (not (string=? (self-spec-mode) "off"))
                    (string-append " | SelfSpec: " (self-spec-mode))
+                   "")
+                 (if (decision-head? decision-head)
+                   (string-append " | DecisionHead: loaded (mode="
+                                  (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")")
                    "")
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
                  (if (serve-ensemble-handle? ens-hdl)

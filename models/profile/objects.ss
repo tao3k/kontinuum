@@ -16,12 +16,14 @@
         "../spec/objects.ss"
         "../../compiler/graph-ir/plan-bytecode.ss"
         "binding-core.ss"
+        "decision-head-profile.ss"
         "types.ss")
 
 (export ModelProfile.
         derive-model-profile
         lower-model-profile
-        lower-model-plan)
+        lower-model-plan
+        (import: "decision-head-profile.ss"))
 
 ;; Base declarative POO config prototype: mixes cleanly with any `ModelSpec.`
 ;; (`LlamaSpec.`, `Qwen2Spec.`, `Qwen3Spec.`, `HybridDeltaNetGQASpec.`, `SparseMLAMoESpec.`),
@@ -42,6 +44,7 @@
   force-q-gate?: #f
   explicit-rope-policy?: #f
   explicit-ssm-q-scale?: #f
+  decision-head-profile: #f
   weight-bindings: +universal-default-weight-bindings+)
 
 (def (model-profile-meta-flags cfg) => :fixnum

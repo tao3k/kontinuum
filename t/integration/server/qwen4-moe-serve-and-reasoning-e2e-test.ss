@@ -265,7 +265,7 @@
         (lambda (f) (when (file-exists? f) (check (%file-imports-server? f) => #f)))
         '("reasoning/temporal-causality/think-deduction.ss"
           "reasoning/temporal-causality/think-stream.ss"
-          "reasoning/temporal-causality/openjev-decision-head.ss"
+          "reasoning/temporal-causality/decision-head.ss"
           "reasoning/temporal-causality/objects.ss"
           "reasoning/temporal-causality/interface.ss"
           "reasoning/temporal-causality/types.ss"))

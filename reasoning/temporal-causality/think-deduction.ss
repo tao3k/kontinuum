@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Domain `Reasoning` / Subdomain `ascent-think` (ADR-0073 Plane B):
+;;; Top-Level Domain `Reasoning` / Subdomain `temporal-causality` (ADR-0073 Plane B):
 ;;; Pure Embedded `:gerbil-ascent` Semi-Naive Datalog `<think>` Deduction &
 ;;; `ContinuationChoiceElimination.lean` Exact Receipt Choice Elimination
 ;;; (`reasoning/temporal-causality/think-deduction.ss`).
@@ -22,6 +22,8 @@
         ascent-short-circuit-net-gain?
         ascent-format-clean-think-close
         ascent-format-role-boundary-update
+        ascent-think-post-close-echo-token?
+        ascent-think-sanitize-post-close-answer
         ascent-deduce-certified-think-state
         ascent-decide-from-receipts
         ascent-use-dred-incremental?
@@ -37,6 +39,7 @@
         *at-receipt-ambig*
         *at-uncertified-blocks*
         *at-net-negative-blocks*
+        *at-echo-tags-suppressed*
         reset-ascent-think-deduction-metrics!)
 
 ;; Declarative task knowledge specification for in-flight `<think>` deduction:
@@ -75,6 +78,7 @@
 (def *at-receipt-ambig*           (make-fx-counter 0))
 (def *at-uncertified-blocks*      (make-fx-counter 0))
 (def *at-net-negative-blocks*     (make-fx-counter 0))
+(def *at-echo-tags-suppressed*    (make-fx-counter 0))
 
 ;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
 (def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
@@ -106,6 +110,7 @@
   (fx-counter-set! *at-receipt-ambig* 0)
   (fx-counter-set! *at-uncertified-blocks* 0)
   (fx-counter-set! *at-net-negative-blocks* 0)
+  (fx-counter-set! *at-echo-tags-suppressed* 0)
   (void))
 
 ;;; =========================================================================
@@ -401,6 +406,49 @@
       update-text
       "<|im_end|>\n<|im_start|>assistant\n"
       (if open-think-after? "<think>\n" "<think>\n\n</think>\n\n"))))
+
+;; M19: Post-Close `</think>` De-Echo Hygiene — detects an echoed `</think>`
+;; token after the thinking phase has already closed (naturally, via certified
+;; decision_head collapse, or via thinking-max-tokens forced budget closure).
+(def (%strip-outer-ws (s : :string)) => :string
+  (let* ((n (string-length s))
+         (ws? (lambda (c) (or (char=? c #\space) (char=? c #\newline)
+                              (char=? c #\return) (char=? c #\tab))))
+         (i (let lp ((k 0)) (if (and (fx< k n) (ws? (string-ref s k))) (lp (fx+ k 1)) k)))
+         (j (let lp ((k n)) (if (and (fx> k i) (ws? (string-ref s (fx- k 1)))) (lp (fx- k 1)) k))))
+    (substring s i j)))
+
+(def (ascent-think-post-close-echo-token? (think-closed? : :boolean)
+                                          (tok-id : :fixnum)
+                                          (think-end-id : :fixnum)
+                                          (piece-str : :string := ""))
+  => :boolean
+  (if (and think-closed?
+           (or (and (fx>= think-end-id 0) (fx= tok-id think-end-id))
+               (string=? (%strip-outer-ws piece-str) "</think>")))
+    (begin
+      (fx-counter-add! *at-echo-tags-suppressed* 1)
+      #t)
+    #f))
+
+;; M19: Strip any stray `</think>` echo tags cleanly from post-close answer text
+;; before SSE streaming or M16 durable milestone sealing.
+(def (ascent-think-sanitize-post-close-answer (text : :string)) => :string
+  (let* ((tag "</think>")
+         (tlen (string-length tag))
+         (n (string-length text)))
+    (let lp ((i 0) (chunks '()))
+      (let ((pos (let find ((k i))
+                   (cond
+                     ((fx> (fx+ k tlen) n) #f)
+                     ((string=? (substring text k (fx+ k tlen)) tag) k)
+                     (else (find (fx+ k 1)))))))
+        (if pos
+          (begin
+            (fx-counter-add! *at-echo-tags-suppressed* 1)
+            (lp (fx+ pos tlen) (cons (substring text i pos) chunks)))
+          (%strip-outer-ws
+            (apply string-append (reverse (cons (substring text i n) chunks)))))))))
 
 ;; M13 + M14: Certified `<think>` deduction wrapper enforcing:
 ;;   1. Certified fact-projection mode (`dfa-constrained | decision-head-sidecar | tool-boundary`),

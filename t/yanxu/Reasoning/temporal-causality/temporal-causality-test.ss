@@ -5,7 +5,10 @@
 ;;; Yuanxu qualification test for `Reasoning.temporal-causality` (directly backed
 ;;; by upstream `tao3k/agentic-ai-lab` bi-temporal cone & truth-maintenance).
 (import :std/test
-        "../../../../reasoning/temporal-causality/store.ss")
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/models/profile/objects
+        "../../../../reasoning/temporal-causality/store.ss"
+        "../../../../reasoning/temporal-causality/think-deduction.ss")
 (export temporal-causality-test)
 
 (def temporal-causality-test
@@ -57,4 +60,35 @@
                       (member "F-DERIVED" retracted)
                       (member "F-CONCL" retracted) #t) => #t)
           ;; Evidence depending ONLY on F-CONCL is now bi-temporally dirty!
-          (check (fact-store-cone-dirty? fs '("F-CONCL") 10 5 10 6) => #t))))))
+          (check (fact-store-cone-dirty? fs '("F-CONCL") 10 5 10 6) => #t))))
+
+    (test-case "M19 post-close </think> de-echo filter suppresses duplicate close tags cleanly"
+      (reset-ascent-think-deduction-metrics!)
+      ;; While still inside `<think>` (`think-closed? = #f`), closing tag is NOT an echo!
+      (check (ascent-think-post-close-echo-token? #f 248069 248069 "</think>") => #f)
+      ;; Once closed (`think-closed? = #t`), both token-id and literal tag echoes are suppressed!
+      (check (ascent-think-post-close-echo-token? #t 248069 248069 "</think>") => #t)
+      (check (ascent-think-post-close-echo-token? #t 999 248069 " </think>\n") => #t)
+      (check (ascent-think-post-close-echo-token? #t 42 248069 "Node B") => #f)
+      (check (ascent-think-sanitize-post-close-answer "</think>\nNode B is primary.</think>")
+             => "Node B is primary."))
+
+    (test-case "ModelProfile and DecisionHeadProfile compose via POO with zero hardcoded model dims"
+      (check (.@ ModelProfile. decision-head-profile) => #f)
+      (check (.@ DecisionHeadProfile. input-dim) => #f)
+      (check (.@ DecisionHeadProfile. set-layers) => #f)
+      (let* ((dhp (derive-decision-head-profile
+                    DecisionHeadProfile.
+                    '((head-profile-id . custom-32b-head)
+                      (input-dim . 5120)
+                      (set-dim . 1024)
+                      (set-layers . 4)
+                      (set-heads . 16)
+                      (ffn-dim . 4096))))
+             (mp  (derive-model-profile
+                    ModelProfile.
+                    (list (cons 'profile-id 'custom-32b-decision)
+                          (cons 'decision-head-profile dhp)))))
+        (check (.@ dhp head-profile-id) => 'custom-32b-head)
+        (check (.@ dhp set-layers) => 4)
+        (check (.@ (.@ mp decision-head-profile) input-dim) => 5120)))))

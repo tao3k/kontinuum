@@ -5,15 +5,18 @@
 ;;; Unified Yuanxu `objects` role for `Reasoning.temporal-causality`:
 ;;; consolidates Bi-Temporal Fact Store (`store.ss`), Stratified Causal Expert
 ;;; Triggering (`expert-trigger.ss`), Live `<think>` Ascent Deduction &
-;;; Streaming Rewind (`think-deduction.ss`, `think-stream.ss`), and Real
-;;; Non-Autoregressive `OpenJEV-4B` Decision Head (`openjev-decision-head.ss`).
+;;; Streaming Rewind (`think-deduction.ss`, `think-stream.ss`), and Generic
+;;; Model-Profile-Driven Non-Autoregressive Decision Head (`decision-head.ss`,
+;;; `decision-head-metal.ss`).
 (import "store.ss"
         "expert-trigger.ss"
         "think-deduction.ss"
         "think-stream.ss"
-        "openjev-decision-head.ss")
+        "decision-head.ss"
+        "decision-head-metal.ss")
 (export (import: "store.ss")
         (import: "expert-trigger.ss")
         (import: "think-deduction.ss")
         (import: "think-stream.ss")
-        (import: "openjev-decision-head.ss"))
+        (import: "decision-head.ss")
+        (import: "decision-head-metal.ss"))

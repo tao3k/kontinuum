@@ -127,3 +127,11 @@ bench-openjev-long-horizon-evo cfg_dir=config_dir:
       DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
       GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
       "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/benchmarks/openjev-long-horizon-evolution-e2e-bench) (run-openjev-long-horizon-evolution-e2e! "{{ cfg_dir }}")'
+
+# Live Apple Metal OpenJEV-4B Ceiling XXIX E2E: Metal UMA Decision-Head (~1 ms) + Combined Multi-Turn Closure + `.data/config` Pareto Evolution.
+[group('serve')]
+bench-openjev-ceiling29 cfg_dir=config_dir:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/benchmarks/openjev-ceiling29-metal-decision-head-evo-bench) (run-openjev-ceiling29-unified-bench! "{{ cfg_dir }}")'

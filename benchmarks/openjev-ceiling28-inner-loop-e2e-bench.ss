@@ -144,12 +144,12 @@
         (thunk)))
     (install-live-ascent-think-coprocessor!)
     (let* ((th0   (now-ms))
-           (dhead (openjev-decision-head-load head-path 1.0))
+           (dhead (decision-head-load-dir (path-directory head-path)))
            (hload-ms (- (now-ms) th0))
            (tb0   (now-ms))
            (sess  (open-model-session gguf 2048 tokg))
            (boot-ms (- (now-ms) tb0)))
-      (displayln "Loaded REAL decision_head.safetensors (" (aget (openjev-decision-head-info dhead) 'file-bytes)
+      (displayln "Loaded REAL decision_head.safetensors (" (aget (decision-head-info dhead) 'file-bytes)
                  " bytes, 30 F32 tensors) in " (fmt-num hload-ms) " ms (0 C/FFI!)")
       (displayln "Booted OpenJEV-4B Q4_0 ONCE: " (fmt-num boot-ms) " ms (0 weight reloads hereafter)")
       (unwind-protect
@@ -210,16 +210,16 @@
             (unless (eq? blk-neg 'net-negative-short-circuit-blocked)
               (error "M13 guard failed: net-negative short-circuit must be blocked" blk-neg))
             (let-values (((verdict best-i best-p probs head-ms score-tot-ms)
-                          (openjev-decision-head-project-to-ascent!
+                          (decision-head-project-to-ascent!
                             dhead sess rid state-ok question opt-specs
                             0.55 180 3 28 enc-clean)))
               ;; Permutation equivariance verification (swapped option order `[BLOCKED, APPROVED]`!)
               (let-values (((rev-i rev-probs _rev-lg _rhms _rtms)
-                            (openjev-decision-head-score-session!
+                            (decision-head-score-session!
                               dhead sess state-ok question (list opt-block opt-approve))))
                 ;; Counterfactual BLOCKED case verification!
                 (let-values (((bad-i bad-probs _bad-lg _bhms _btms)
-                              (openjev-decision-head-score-session!
+                              (decision-head-score-session!
                                 dhead sess state-bad question (list opt-approve opt-block))))
                   (let* ((perm-diff (abs (- (f64vector-ref probs 0) (f64vector-ref rev-probs 1))))
                          (sbuf      (make-s32vector 16 0))
