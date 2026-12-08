@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/server/delta-strata/ascent-policy-cone)
 
 (export fnv64-witness-mix
         audit-policy-layer-radix-receipt
@@ -349,7 +350,8 @@
                     ("bad_merge_nodes"  bad-merge)
                     ("bad_prune_edges"  bad-prune)
                     ("session_count"    (hash-length hist-ht))
-                    ("prune_edge_count" (length pedges)))))))
+                    ("prune_edge_count" (length pedges))
+                    ("adj_ht"           adj-ht))))))
 
 ;; Full proof-carrying Merkle DAG audit of a `PolicyBoundTimelineProto.` via
 ;; `:std/algorithm/{graph,scc,witness}`. Fails closed with `422` if any FNV-64 chain,
@@ -546,6 +548,19 @@
                               (cond ((null? xs) (tl-sort-strings acc))
                                     ((hash-key? dsh (car xs)) (lp (cdr xs) acc))
                                     (else (lp (cdr xs) (cons (car xs) acc))))))
+                     (adj-ht (hash-get counts "adj_ht"))
+                     (dep-edges
+                       (let ((acc '()))
+                         (for-each
+                           (lambda (ck)
+                             (for-each
+                               (lambda (pk) (set! acc (cons (cons pk ck) acc)))
+                               (or (and adj-ht (hash-get adj-ht ck)) '())))
+                           keys)
+                         acc))
+                     (node-doms
+                       (map (lambda (k) (cons k (hash-get (hash-get node-ht k) "domain_tag")))
+                            keys))
                      (res   (hash ("total_nodes"      (length keys))
                                   ("seed_count"       (length seeds))
                                   ("dirty_count"      (length dirty))
@@ -556,7 +571,8 @@
                                   ("dirty_sessions"   dsess)
                                   ("clean_sessions"   csess)
                                   ("tenant_isolated"  iso?)
-                                  ("domain_tag"       (or dtag "all")))))
+                                  ("domain_tag"       (or dtag "all"))
+                                  ("ascent_engine"    "gerbil-ascent-semi-naive"))))
                 (when (and old-lfp new-lfp)
                   (let-values (((kv-ok? kv-code kv-rep)
                                 (compute-sublayer-kv-dirty-range old-lfp new-lfp)))
@@ -564,11 +580,20 @@
                       (hash-put! res "sublayer_kv_dirty" kv-rep)
                       (hash-put! res "sublayer_kv_dirty_error"
                                  (hash ("status" kv-code) ("detail" kv-rep))))))
-                (if iso?
-                  (values #t 200 res)
-                  (begin
+                (let-values (((asc-ok? asc-code asc-rep)
+                              (ascent-verify-dirty-cone-parity
+                                keys dep-edges seeds node-doms dtag dirty)))
+                  (hash-put! res "ascent_verified" (and asc-ok? #t))
+                  (cond
+                   ((not iso?)
                     (hash-put! res "error" "cross-tenant-dirty-cone-leak")
-                    (values #f 403 res))))))))))))
+                    (values #f 403 res))
+                   ((not asc-ok?)
+                    (hash-put! res "error" (or (hash-get asc-rep "error") "ascent-dirty-cone-verification-failed"))
+                    (hash-put! res "ascent_report" asc-rep)
+                    (values #f asc-code res))
+                   (else
+                    (values #t 200 res)))))))))))))
 
 (def (%json-audit-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((out (make-hash-table)))

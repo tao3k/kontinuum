@@ -29,7 +29,10 @@
 (export ascent-compile-memtree-guards
         make-cdcl-clause-store
         cdcl-store-learn!
+        cdcl-store-learn-many!
         cdcl-store-conflicts
+        cdcl-store-count
+        ascent-verify-tx-dag-conflicts
         AscentPrunerEngine.
         AscentCdclCriticEngine.
         make-ascent-pruner-engine
@@ -81,50 +84,73 @@
             %dred-prog)
           (lambda () (mutex-unlock! %dred-prog-mu))))))
 
+(def (%ascent-valid-u32? x) => :boolean
+  (and (integer? x) (exact? x) (>= x 0) (<= x #xffffffff)))
+
 ;; Compiles `(node-domains, retracted-ids, derivation-edges, delegations, req-domain)`
 ;; through `:gerbil-ascent` semi-naive Datalog into the exact flat `guard-u32` vector
 ;; `[dom0 alive0 dom1 alive1 ...]` consumed by C11 `kont_idwr_emmu_memtree_recall`.
+;; Fails closed on invalid `req-domain`, out-of-range node IDs, or malformed edge/delegation pairs.
 ;; Returns `(values guard-u32 tainted-count authorized-doms)`.
 (def (ascent-compile-memtree-guards (node-domains : :u32vector)
                                     (retracted-nodes : :list)
                                     (derivation-edges : :list)
                                     (delegations : :list)
-                                    (req-domain : :fixnum))
-  (let* ((n-nodes  (u32vector-length node-domains))
-         (prog     (%get-dred-memtree-program))
-         (sess     (relational-open-program-session prog))
-         (ret-rows (map list retracted-nodes))
-         (drv-rows (map (lambda (e) (list (car e) (cdr e))) derivation-edges))
-         (del-rows (map (lambda (e) (list (car e) (cdr e))) delegations)))
-    (relational-program-transaction!
-      sess
-      `((node_retracted   . ,ret-rows)
-        (derived_from     . ,drv-rows)
-        (req_tenant       . ((,req-domain)))
-        (domain_delegates . ,del-rows)))
-    (let* ((res       (relational-program-session-run sess))
-           (taint-set (make-hash-table))
-           (auth-set  (make-hash-table))
-           (tainted   (relational-program-query res 'tainted))
-           (auths     (relational-program-query res 'authorized_dom))
-           (guard-u32 (make-u32vector (fx* n-nodes 2) 0))
-           (t-cnt     0))
-      (for-each (lambda (r) (hash-put! taint-set (car r) #t)) tainted)
-      (for-each (lambda (r) (hash-put! auth-set  (car r) #t)) auths)
-      (do ((i 0 (fx+ i 1))) ((fx= i n-nodes))
-        (let* ((raw-dom  (u32vector-ref node-domains i))
-               (is-taint (hash-get taint-set i))
-               ;; If `raw-dom` delegated read access to `req-domain`, project to `req-domain`
-               ;; for C11 tenant guard; otherwise keep `raw-dom` so unauthorized tenants fail closed.
-               (eff-dom  (cond
-                           ((fx= raw-dom 0) 0)
-                           ((hash-get auth-set raw-dom) req-domain)
-                           (else raw-dom)))
-               (alive    (if is-taint 0 1)))
-          (when is-taint (set! t-cnt (fx+ t-cnt 1)))
-          (u32vector-set! guard-u32 (fx* i 2) eff-dom)
-          (u32vector-set! guard-u32 (fx+ (fx* i 2) 1) alive)))
-      (values guard-u32 t-cnt (map car auths)))))
+                                    req-domain)
+  (let ((n-nodes (u32vector-length node-domains)))
+    (unless (%ascent-valid-u32? req-domain)
+      (error "ascent-compile-memtree-guards: req-domain must be exact u32" req-domain))
+    (for-each
+      (lambda (r)
+        (unless (and (fixnum? r) (fx>= r 0) (fx< r n-nodes))
+          (error "ascent-compile-memtree-guards: retracted node out of range" r n-nodes)))
+      retracted-nodes)
+    (for-each
+      (lambda (e)
+        (unless (and (pair? e)
+                     (fixnum? (car e)) (fx>= (car e) 0) (fx< (car e) n-nodes)
+                     (fixnum? (cdr e)) (fx>= (cdr e) 0) (fx< (cdr e) n-nodes))
+          (error "ascent-compile-memtree-guards: invalid derivation edge" e n-nodes)))
+      derivation-edges)
+    (for-each
+      (lambda (e)
+        (unless (and (pair? e) (%ascent-valid-u32? (car e)) (%ascent-valid-u32? (cdr e)))
+          (error "ascent-compile-memtree-guards: invalid delegation pair" e)))
+      delegations)
+    (let* ((prog     (%get-dred-memtree-program))
+           (sess     (relational-open-program-session prog))
+           (ret-rows (map list retracted-nodes))
+           (drv-rows (map (lambda (e) (list (car e) (cdr e))) derivation-edges))
+           (del-rows (map (lambda (e) (list (car e) (cdr e))) delegations)))
+      (relational-program-transaction!
+        sess
+        `((node_retracted   . ,ret-rows)
+          (derived_from     . ,drv-rows)
+          (req_tenant       . ((,req-domain)))
+          (domain_delegates . ,del-rows)))
+      (let* ((res       (relational-program-session-run sess))
+             (taint-set (make-hash-table))
+             (auth-set  (make-hash-table))
+             (tainted   (relational-program-query res 'tainted))
+             (auths     (relational-program-query res 'authorized_dom))
+             (guard-u32 (make-u32vector (fx* n-nodes 2) 0))
+             (t-cnt     0))
+        (for-each (lambda (r) (hash-put! taint-set (car r) #t)) tainted)
+        (for-each (lambda (r) (hash-put! auth-set  (car r) #t)) auths)
+        (do ((i 0 (fx+ i 1))) ((fx= i n-nodes))
+          (let* ((raw-dom  (u32vector-ref node-domains i))
+                 (is-taint (hash-get taint-set i))
+                 ;; If `raw-dom` delegated read access to `req-domain`, project to `req-domain`
+                 ;; for C11 tenant guard; otherwise keep `raw-dom` so unauthorized tenants fail closed.
+                 (eff-dom  (cond
+                             ((fx= raw-dom 0) 0)
+                             ((hash-get auth-set raw-dom) req-domain)
+                             (else raw-dom)))
+                 (alive    (if is-taint 0 1)))
+            (when is-taint (set! t-cnt (fx+ t-cnt 1)))
+            (u32vector-set! guard-u32 (fx* i 2) eff-dom)
+            (u32vector-set! guard-u32 (fx+ (fx* i 2) 1) alive)))
+        (values guard-u32 t-cnt (map car auths))))))
 
 ;;; =========================================================================
 ;;; 2. Compiled `:gerbil-ascent` Kernel #2: Pre-GPU Pruning & CDCL Backjumping
@@ -170,17 +196,171 @@
             %cdcl-prog)
           (lambda () (mutex-unlock! %cdcl-prog-mu))))))
 
-;; Shared mutable CDCL learned conflict-clause store connecting Critic -> Pruner.
+;; True-SMP thread-safe mutex-guarded CDCL learned conflict-clause store (`ADR-0173`).
+;; Prevents read-modify-write lost updates across parallel verifier threads.
+;; Layout: #(cdcl-clause-store mutex conflicts-box)
+(def (%cdcl-store-check! store)
+  (unless (and (vector? store) (fx= (vector-length store) 3)
+               (eq? (vector-ref store 0) 'cdcl-clause-store))
+    (error "expected cdcl-clause-store" store)))
+
 (def (make-cdcl-clause-store (initial-conflicts : :list := '()))
-  (box initial-conflicts))
+  (let ((dedup '()))
+    (for-each (lambda (t) (unless (member t dedup) (set! dedup (cons t dedup))))
+              initial-conflicts)
+    (vector 'cdcl-clause-store (make-mutex 'kont-cdcl-store) (box (reverse dedup)))))
 
 (def (cdcl-store-learn! store tag)
-  (let ((cur (unbox store)))
-    (unless (member tag cur)
-      (set-box! store (cons tag cur)))))
+  (%cdcl-store-check! store)
+  (let ((mu (vector-ref store 1))
+        (bx (vector-ref store 2)))
+    (mutex-lock! mu)
+    (dynamic-wind
+      (lambda () (void))
+      (lambda ()
+        (let ((cur (unbox bx)))
+          (if (member tag cur)
+            #f
+            (begin
+              (set-box! bx (cons tag cur))
+              #t))))
+      (lambda () (mutex-unlock! mu)))))
+
+(def (cdcl-store-learn-many! store (tags : :list))
+  (%cdcl-store-check! store)
+  (let ((mu (vector-ref store 1))
+        (bx (vector-ref store 2)))
+    (mutex-lock! mu)
+    (dynamic-wind
+      (lambda () (void))
+      (lambda ()
+        (let ((added 0))
+          (for-each
+            (lambda (tag)
+              (let ((cur (unbox bx)))
+                (unless (member tag cur)
+                  (set-box! bx (cons tag cur))
+                  (set! added (fx+ added 1)))))
+            tags)
+          added))
+      (lambda () (mutex-unlock! mu)))))
 
 (def (cdcl-store-conflicts store)
-  (unbox store))
+  (%cdcl-store-check! store)
+  (let ((mu (vector-ref store 1))
+        (bx (vector-ref store 2)))
+    (mutex-lock! mu)
+    (dynamic-wind
+      (lambda () (void))
+      (lambda () (append (unbox bx) '()))
+      (lambda () (mutex-unlock! mu)))))
+
+(def (cdcl-store-count store) => :fixnum
+  (length (cdcl-store-conflicts store)))
+
+;;; =========================================================================
+;;; 2b. Compiled `:gerbil-ascent` Kernel #3: Transactional Patch-DAG Verifier
+;;; =========================================================================
+(def (%make-tx-dag-conflict-program)
+  (relational-program
+    (relation patch_dep (p1 p2) '())
+    (relation patch_writes (p path) '())
+    (relation diff_patch (p1 p2) '())
+
+    (relation patch_reach (u v))
+    (relation patch_cycle (p))
+    (relation write_conflict (path p1 p2))
+
+    ;; Transitive dependency closure & cycle detection across patch units
+    (rule (patch_reach ?u ?v)
+      (patch_dep ?u ?v))
+    (rule (patch_reach ?u ?w)
+      (patch_reach ?u ?v)
+      (patch_dep ?v ?w))
+    (rule (patch_cycle ?p)
+      (patch_reach ?p ?p))
+
+    ;; Independent (unordered) multi-writer conflict on the same workspace path
+    (rule (write_conflict ?path ?p1 ?p2)
+      (patch_writes ?p1 ?path)
+      (patch_writes ?p2 ?path)
+      (diff_patch ?p1 ?p2)
+      (not (patch_reach ?p1 ?p2))
+      (not (patch_reach ?p2 ?p1)))
+
+    (limits 2048 16384 65536)))
+
+(def %tx-dag-prog-mu (make-mutex 'kont-idwr-ascent-tx-dag))
+(def %tx-dag-prog #f)
+
+(def (%get-tx-dag-conflict-program)
+  (or %tx-dag-prog
+      (begin
+        (mutex-lock! %tx-dag-prog-mu)
+        (dynamic-wind
+          (lambda () (void))
+          (lambda ()
+            (unless %tx-dag-prog (set! %tx-dag-prog (%make-tx-dag-conflict-program)))
+            %tx-dag-prog)
+          (lambda () (mutex-unlock! %tx-dag-prog-mu))))))
+
+;; Verify a multi-patch workspace transaction via live `:gerbil-ascent` Semi-Naive Datalog:
+;;   - `patch-deps`: list of `(before-patch . after-patch)` ordering edges
+;;   - `patch-writes`: list of `(patch-id . rel-path-string)` write declarations
+;; Returns `(values ok? cycle-patches write-conflicts)`.
+(def (ascent-verify-tx-dag-conflicts (patch-deps : :list) (patch-writes : :list))
+  (let* ((sym->id (make-hash-table))
+         (id->sym (make-hash-table))
+         (next-id 1)
+         (intern! (lambda (x)
+                    (or (hash-get sym->id x)
+                        (let ((n next-id))
+                          (set! next-id (fx+ n 1))
+                          (hash-put! sym->id x n)
+                          (hash-put! id->sym n x)
+                          n))))
+         (patch-ids (make-hash-table))
+         (dep-rows
+           (map (lambda (e)
+                  (let ((u (intern! (car e))) (v (intern! (cdr e))))
+                    (hash-put! patch-ids u #t)
+                    (hash-put! patch-ids v #t)
+                    (list u v)))
+                patch-deps))
+         (wrt-rows
+           (map (lambda (e)
+                  (let ((p (intern! (car e))) (f (intern! (cdr e))))
+                    (hash-put! patch-ids p #t)
+                    (list p f)))
+                patch-writes))
+         (pids (hash-keys patch-ids))
+         (diff-rows
+           (let ((acc '()))
+             (for-each
+               (lambda (a)
+                 (for-each
+                   (lambda (b)
+                     (when (fx< a b)
+                       (set! acc (cons (list a b) acc))))
+                   pids))
+               pids)
+             acc))
+         (prog (%get-tx-dag-conflict-program))
+         (sess (relational-open-program-session prog)))
+    (relational-program-transaction!
+      sess
+      `((patch_dep    . ,dep-rows)
+        (patch_writes . ,wrt-rows)
+        (diff_patch   . ,diff-rows)))
+    (let* ((res  (relational-program-session-run sess))
+           (cycs (map (lambda (r) (hash-get id->sym (car r)))
+                      (relational-program-query res 'patch_cycle)))
+           (cfgs (map (lambda (r)
+                        (list (hash-get id->sym (car r))
+                              (hash-get id->sym (cadr r))
+                              (hash-get id->sym (caddr r))))
+                      (relational-program-query res 'write_conflict))))
+      (values (and (null? cycs) (null? cfgs)) cycs cfgs))))
 
 ;; Evaluate Datalog pruning over `cand-idxs` given symbolic tags, implications, forbidden & learned tags.
 (def (%ascent-eval-prune cand-idxs cand-tags-fn implications forbidden-tags learned-tags prov-vec ctx)

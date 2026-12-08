@@ -35,6 +35,8 @@
 
 (export tx-string-fnv64
         tx-file-fnv64
+        tx-workspace-safe-rel-path?
+        tx-workspace-resolve-path
         make-tx-workspace
         tx-workspace-write!
         tx-workspace-rollback!
@@ -83,20 +85,87 @@
     (tx-string-fnv64 (%read-file-string path))
     #f))
 
-(def (%join-path (root : :string) (rel : :string))
-  (if (and (> (string-length rel) 0) (char=? (string-ref rel 0) #\/))
-    rel
-    (string-append root "/" rel)))
+;; Fail-closed relative path predicate (`ADR-0173`, `REQ-JPROTO-84`):
+;; rejects non-strings, empty paths, leading `/`, NUL bytes, backslashes, `:`
+;; drive prefixes, empty segments (`//`), `.` and `..` traversal segments.
+(def (tx-workspace-safe-rel-path? rel) => :boolean
+  (if (and (string? rel)
+           (let ((n (string-length rel)))
+             (and (fx> n 0)
+                  (not (char=? (string-ref rel 0) #\/))
+                  (not (char=? (string-ref rel (fx- n 1)) #\/))
+                  (let lp ((i 0) (seg-start 0))
+                    (if (fx>= i n)
+                      (let ((slen (fx- i seg-start)))
+                        (and (fx> slen 0)
+                             (not (and (fx= slen 1) (char=? (string-ref rel seg-start) #\.)))
+                             (not (and (fx= slen 2)
+                                       (char=? (string-ref rel seg-start) #\.)
+                                       (char=? (string-ref rel (fx+ seg-start 1)) #\.)))))
+                      (let ((ch (string-ref rel i)))
+                        (cond
+                         ((or (char=? ch #\nul) (char=? ch #\\) (char=? ch #\:)) #f)
+                         ((char=? ch #\/)
+                          (let ((slen (fx- i seg-start)))
+                            (and (fx> slen 0)
+                                 (not (and (fx= slen 1) (char=? (string-ref rel seg-start) #\.)))
+                                 (not (and (fx= slen 2)
+                                           (char=? (string-ref rel seg-start) #\.)
+                                           (char=? (string-ref rel (fx+ seg-start 1)) #\.)))
+                                 (lp (fx+ i 1) (fx+ i 1)))))
+                         (else (lp (fx+ i 1) seg-start)))))))))
+    #t #f))
+
+(def (%canonical-dir-no-slash (dir : :string)) => :string
+  (let* ((norm (path-normalize dir))
+         (n    (string-length norm)))
+    (if (and (fx> n 1) (char=? (string-ref norm (fx- n 1)) #\/))
+      (substring norm 0 (fx- n 1))
+      norm)))
+
+(def (%path-is-symlink? (p : :string)) => :boolean
+  (if (with-catch
+        (lambda (_) #f)
+        (lambda () (eq? (file-info-type (file-info p #f)) 'symbolic-link)))
+    #t #f))
+
+;; Resolve `rel` strictly inside `root-dir`, rejecting traversal and symlink escapes.
+(def (tx-workspace-resolve-path (root-dir : :string) rel) => :string
+  (unless (tx-workspace-safe-rel-path? rel)
+    (error "tx-workspace: unsafe relative path rejected fail-closed" rel))
+  (let* ((croot  (%canonical-dir-no-slash root-dir))
+         (prefix (string-append croot "/"))
+         (parts  (string-split rel #\/))
+         (deepest croot))
+    ;; Reject any existing symlink at any intermediate component or target leaf,
+    ;; tracking the deepest existing ancestor for canonical prefix verification.
+    (let lp ((ps parts) (cur croot))
+      (when (pair? ps)
+        (let ((next (string-append cur "/" (car ps))))
+          (when (%path-is-symlink? next)
+            (error "tx-workspace: symlink escape rejected fail-closed" rel next))
+          (when (file-exists? next)
+            (set! deepest next))
+          (lp (cdr ps) next))))
+    (let ((norm-anc (%canonical-dir-no-slash deepest)))
+      (unless (or (string=? norm-anc croot)
+                  (and (fx> (string-length norm-anc) (string-length prefix))
+                       (string-prefix? prefix norm-anc)))
+        (error "tx-workspace: canonical ancestor escapes workspace root" rel norm-anc croot))
+      (string-append prefix rel))))
 
 (def (make-tx-workspace (root-dir : :string))
-  (unless (file-exists? root-dir) (create-directory root-dir))
-  (vector 'tx-workspace root-dir (make-hash-table) (make-hash-table)))
+  (unless (file-exists? root-dir) (create-directory* root-dir))
+  (vector 'tx-workspace (%canonical-dir-no-slash root-dir) (make-hash-table) (make-hash-table)))
 
-(def (tx-workspace-write! ws (rel-path : :string) (content : :string))
+(def (tx-workspace-write! ws rel-path (content : :string))
   (let* ((root (vector-ref ws 1))
          (snaps (vector-ref ws 2))
          (posts (vector-ref ws 3))
-         (full (%join-path root rel-path)))
+         (full (tx-workspace-resolve-path root rel-path))
+         (parent (path-directory full)))
+    (unless (file-exists? parent)
+      (create-directory* parent))
     (unless (hash-get snaps rel-path)
       (if (file-exists? full)
         (let ((orig (%read-file-string full)))
@@ -120,7 +189,7 @@
                (existed? (car info))
                (orig (cadr info))
                (orig-dig (caddr info))
-               (full (%join-path root rel)))
+               (full (tx-workspace-resolve-path root rel)))
           (if existed?
             (begin
               (%write-file-atomic! full orig)
@@ -147,7 +216,7 @@
       (lambda (kv)
         (let* ((rel (car kv))
                (want-dig (cdr kv))
-               (full (%join-path root rel)))
+               (full (tx-workspace-resolve-path root rel)))
           (when (equal? (tx-file-fnv64 full) want-dig)
             (set! exact (fx+ exact 1)))))
       entries)
@@ -264,7 +333,7 @@
                     (%run-cmd-capture cbin
                       (list "-fsyntax-only" "-Wall" "-Werror" "-std=c11"
                             (string-append "-I" root-dir)
-                            (%join-path root-dir rel-c-file)))))
+                            (tx-workspace-resolve-path root-dir rel-c-file)))))
         (cond
           (ok (values #t 'clang-ws-clean))
           ((%substr? out "undeclared") (values #f 'clang-undeclared-identifier))
@@ -281,7 +350,7 @@
                       (list "--z3" "--bounds-check"
                             "--signed-overflow-check" "--unsigned-overflow-check"
                             (string-append "-I" root-dir)
-                            (%join-path root-dir rel-c-file)))))
+                            (tx-workspace-resolve-path root-dir rel-c-file)))))
         (cond
           (ok (values #t 'cbmc-ws-proven))
           ((or (%substr? out "arithmetic overflow") (%substr? out "underflow"))
@@ -300,7 +369,7 @@
                     (%run-cmd-capture sbin
                       (list "-strict" "-no-record-cache" "-validate"
                             "-calc" audit-calc
-                            (%join-path root-dir rel-sysml-file)))))
+                            (tx-workspace-resolve-path root-dir rel-sysml-file)))))
         (cond
           ((and ok (%substr? out "= true")) (values #t 'sysml-ws-valid))
           ((%substr? out "= false") (values #f 'sysml-audit-false))

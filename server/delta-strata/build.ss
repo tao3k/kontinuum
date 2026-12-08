@@ -9,6 +9,7 @@
       '("dag-sealing"
         "timeline-binding"
         "dag-effects"
+        "ascent-policy-cone"
         "proof-audit"
         "incremental-witness"
         "pressure-policy"
