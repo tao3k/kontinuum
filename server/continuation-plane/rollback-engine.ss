@@ -10,7 +10,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -60,7 +60,7 @@
       (set! r.in-repair? #f))
     (when (and r.contract (fx> r.repairs-used 0))
       (set! r.cow-copy-delta
-            (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) r.cow-copy-base))))
+            (max 0 (- (emmu-arena-cow-copy-blocks s.arena) r.cow-copy-base))))
     (when (and r.stream? r.contract (pair? r.sse-buf))
       (if (and r.accepted? (not (memq reason '(cancelled timeout oom))))
         (flush-sse-buf! r)
@@ -122,7 +122,7 @@
                (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
-               (peak-slabs (c-kont-arena-peak-live-blocks s.arena)))
+               (peak-slabs (emmu-arena-peak-live-blocks s.arena)))
           (smp-post-emit-done! s r
             (append
               dfa-meta
@@ -196,7 +196,7 @@
         (let ((t-pin0 (now-s))
               (now (now-ms)))
           (when has-session?
-            (let ((bid (c-kont-seq-block-at r.seq 0)))
+            (let ((bid (emmu-seq-block-at r.seq 0)))
               (when (fx>= bid 0)
                 ;; Release any previous session entry BEFORE inserting the new
                 ;; `(r.phash, bid)` so an exact-prompt repeat (`old.phash == r.phash`) never
@@ -206,7 +206,7 @@
                     (release-pinned-entry! s old #t)))
                 (radix-insert! s.radix r.phash bid now)
                 (radix-pin-ttl! s.radix r.phash now r.tool-ttl-ms)
-                (let ((forked (c-kont-seq-fork r.seq)))
+                (let ((forked (emmu-seq-fork r.seq)))
                   (when forked
                     (hash-put! s.session-seqs r.session-id
                                (make-hbm-pinned-session forked
@@ -215,7 +215,7 @@
                                                         (+ now r.tool-ttl-ms)
                                                         r.producer-key
                                                         now
-                                                        (c-kont-seq-block-count forked)
+                                                        (emmu-seq-block-count forked)
                                                         r.spine-hash
                                                         r.gov))))
                 (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed)))))
@@ -275,7 +275,7 @@
       (set! r.ckpt-dfa-state r.dfa-state))))
 
 (def (effective-step-bitset! (st : server-state) (req : gen-req))
-  => (Maybe :foreign)
+  => :t
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let ((base-bs
@@ -286,7 +286,7 @@
                (if (null? banned-digits)
                  r.bitset
                  (let ((sbs (or r.step-bitset
-                                (let ((created (c-kont-bitset-create (c-kont-model-vocab-size s.model))))
+                                (let ((created (emmu-bitset-create (c-kont-model-vocab-size s.model))))
                                   (set! r.step-bitset created)
                                   created))))
                    (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
@@ -301,8 +301,8 @@
            (ctx-rule (and r.contract (make-contextual-rule violation r.contract)))
            (t-bs0 (now-s)))
       (unless r.bitset
-        (let ((bs (c-kont-bitset-create V)))
-          (c-kont-bitset-set-all bs)
+        (let ((bs (emmu-bitset-create V)))
+          (emmu-bitset-set-all! bs)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
       (when r.bitset
@@ -341,7 +341,7 @@
       (when r.in-repair?
         (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0))))
       (when (fx= r.repairs-used 0)
-        (set! r.cow-copy-base (c-kont-arena-cow-copy-blocks s.arena)))
+        (set! r.cow-copy-base (emmu-arena-cow-copy-blocks s.arena)))
       ;; 0. Discard buffered tentative SSE tokens & clear tentative fact deps (never leak!)
       (discard-sse-buf! s r)
       (fact-store-unbind-req! s.facts r.id)
@@ -351,7 +351,7 @@
       ;; 2. Release invalid suffix COW slabs
       (let ((t-rel0 (now-s)))
         (when r.seq
-          (c-kont-seq-release-all r.seq)
+          (emmu-seq-release-all! r.seq)
           (set! r.seq #f))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
       ;; 3. Resume validated clause checkpoint via compile-time specialized

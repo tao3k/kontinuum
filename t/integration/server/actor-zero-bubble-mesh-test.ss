@@ -24,7 +24,7 @@
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/runtime/concurrency/atomic
@@ -112,7 +112,7 @@
          (vsz (c-kont-tok-vocab-size tok))
          (m (c-kont-model-create 2 64 4 2 vsz 64 4 9401))
          (kv-b (c-kont-model-kv-block-bytes m))
-         (arena (c-kont-arena-create arena-blocks kv-b))
+         (arena (emmu-arena-create arena-blocks kv-b))
          (eng (c-kont-engine-create "cpu" m arena 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (bctx-pf (c-kont-batch-ctx-create m 32 64))
@@ -590,7 +590,7 @@
                             (with-catch void (lambda () (c-kont-batch-ctx-destroy (list-ref x 1))))
                             (with-catch void (lambda () (c-kont-batch-ctx-destroy (list-ref x 2))))
                             (with-catch void (lambda () (c-kont-engine-destroy (list-ref x 3))))
-                            (with-catch void (lambda () (c-kont-arena-destroy (list-ref x 4))))
+                            (with-catch void (lambda () (emmu-arena-destroy! (list-ref x 4))))
                             (with-catch void (lambda () (c-kont-model-destroy (list-ref x 5))))
                             (with-catch void (lambda () (c-kont-tok-destroy (list-ref x 6))))
                             (%rm-rf-tmp (list-ref x 7)))
@@ -713,7 +713,7 @@
                 (let-values (((hseq hblks _hms hkind) (kv-disk-take-prefetched-prefix! "hyd-take")))
                   (check (or (eq? hkind 'zero-wait) (eq? hkind 'partial-wait)) => #t)
                   (check (and hseq (fx> hblks 0)) => #t)
-                  (c-kont-seq-release-all hseq))
+                  (emmu-seq-release-all! hseq))
                 ;; Second take is strictly one-shot ('none)
                 (let-values (((hseq2 _hb2 _hm2 hkind2) (kv-disk-take-prefetched-prefix! "hyd-take")))
                   (check hseq2 => #f)
@@ -727,14 +727,14 @@
               (request-server-shutdown! st)
               (thread-join! sched-th)
               (sweep-expired-sessions! st #t)
-              (check (c-kont-arena-live-blocks arena) => 0)))
+              (check (emmu-arena-live-blocks arena) => 0)))
           (lambda ()
             (with-catch void (lambda () (shutdown-kv-disk-store!)))
             (with-catch void (lambda () (radix-destroy! radix)))
             (with-catch void (lambda () (c-kont-batch-ctx-destroy bctx)))
             (with-catch void (lambda () (c-kont-batch-ctx-destroy bctx-pf)))
             (with-catch void (lambda () (c-kont-engine-destroy eng)))
-            (with-catch void (lambda () (c-kont-arena-destroy arena)))
+            (with-catch void (lambda () (emmu-arena-destroy! arena)))
             (with-catch void (lambda () (c-kont-model-destroy m)))
             (with-catch void (lambda () (c-kont-tok-destroy tok)))
             (%rm-rf-tmp disk-dir)

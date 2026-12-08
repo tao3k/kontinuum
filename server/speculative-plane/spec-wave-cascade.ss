@@ -13,7 +13,9 @@
 ;;; / Seqlock Memo / NEON CopySpec cascade with `gc = 0` and bit-exact
 ;;; `1-worker == W-worker` parity.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
@@ -229,8 +231,8 @@
           (if (fx> dfa-nw 0)
             (%chain-continuation-after-forced!
               slab model-digest quant-mode hist hlen out-drafts dfa-nw max-w)
-            (let ((mtp-nw (if (and model (fx= (c-kont-model-has-mtp-head model) 1))
-                            (c-kont-model-mtp-propose-s32
+            (let ((mtp-nw (if (and model (fx= (model-has-mtp-head model) 1))
+                            (model-mtp-propose-s32!
                               model #f last-tok (fxmin 8 max-w) eos out-drafts)
                             0)))
               (if (fx> mtp-nw 0)

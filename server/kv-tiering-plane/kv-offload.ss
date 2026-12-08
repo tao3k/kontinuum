@@ -17,7 +17,7 @@
         :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -63,10 +63,10 @@
 (def (configure-kv-dram-pool! (st : server-state))
   => :void
   (using (s st :- server-state)
-    (c-kont-arena-set-dram-pool-config s.arena
+    (emmu-arena-dram-set-pool-config! s.arena
                                        (if (kv-dram-pool-enabled?) 1 0)
                                        (kv-tiering-dram-cap s))
-    (c-kont-arena-set-dram-cow-dedup s.arena
+    (emmu-arena-dram-set-cow-dedup! s.arena
                                      (if (kv-dram-cow-dedup-enabled?) 1 0)))
   (void))
 
@@ -127,7 +127,7 @@
   => :void
   (using (s st :- server-state)
     (let ((cap (kv-tiering-dram-cap s)))
-      (when (fx> (fx+ (c-kont-arena-dram-live-blocks s.arena) need-blks) cap)
+      (when (fx> (fx+ (emmu-arena-dram-live-blocks s.arena) need-blks) cap)
         (let ((cands '()))
           (hash-for-each
             (lambda (sid (ps :- pinned-session))
@@ -143,7 +143,7 @@
             s.spine-seqs)
           (let evlp ((xs (sort-lru-candidates cands) :- :list))
             (when (and (pair? xs)
-                       (fx> (fx+ (c-kont-arena-dram-live-blocks s.arena) need-blks) cap))
+                       (fx> (fx+ (emmu-arena-dram-live-blocks s.arena) need-blks) cap))
               (let* ((it (car xs))
                      (kind (vector-ref it 0))
                      (key (vector-ref it 1))
@@ -173,7 +173,7 @@
           (atomic-fxbox-set! ps.off-state 0 (memory-order release))
           (when is-sess?
             (radix-release! s.radix ps.phash))
-          (if (fx= (c-kont-seq-offload-commit off ps.seq) 1)
+          (if (fx= (emmu-seq-offload-commit! off ps.seq) 1)
             (begin
               (set! ps.seq #f)
               (set! ps.offload off)
@@ -183,13 +183,13 @@
               nblks)
             (begin
               (when is-sess?
-                (let ((bid0 (c-kont-seq-block-at ps.seq 0)))
+                (let ((bid0 (emmu-seq-block-at ps.seq 0)))
                   (when (fx>= bid0 0)
                     (let ((now (now-ms)))
                       (radix-insert! s.radix ps.phash bid0 now)
                       (when (> ps.expire-ms now)
                         (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now)))))))
-              (c-kont-offload-seq-destroy off)
+              (emmu-offload-seq-destroy! off)
               0))))
        ((fx= ost 3)
         (abort-pinned-offload! ps)
@@ -211,7 +211,7 @@
          ((and (fx= ost 4) ps.off-pending)
           (let* ((rem (fxmax 0 (fx- ps.off-total ps.off-cursor)))
                  (rc (if (fx> rem 0)
-                       (c-kont-seq-offload-copy-slice ps.off-pending ps.seq ps.off-cursor rem)
+                       (emmu-seq-offload-copy-slice! ps.off-pending ps.seq ps.off-cursor rem)
                        0)))
             (if (fx>= rc 0)
               (begin
@@ -221,20 +221,20 @@
               (begin (abort-pinned-offload! ps) 0))))
          (else
           (when (fx= ost 3) (abort-pinned-offload! ps))
-          (let ((nblks (c-kont-seq-block-count ps.seq)))
+          (let ((nblks (emmu-seq-block-count ps.seq)))
             (if (fx<= nblks 0)
               0
               (begin
                 (evict-dram-for-cap! s nblks)
                 (let ((t0 (now-s))
-                      (off0 (c-kont-arena-offloaded-blocks s.arena)))
+                      (off0 (emmu-arena-dram-offloaded-blocks s.arena)))
                   ;; Mandatory radix root refcount release BEFORE freeing HBM blocks (Quint Spec #17).
                   (when is-session?
                     (radix-release! s.radix ps.phash))
-                  (let ((off (c-kont-seq-offload-to-dram ps.seq)))
+                  (let ((off (emmu-seq-offload-to-dram ps.seq)))
                     (if off
                       (let ((dt (fl* (fl- (now-s) t0) 1000.0))
-                            (phys-copied (fxmax 0 (- (c-kont-arena-offloaded-blocks s.arena) off0))))
+                            (phys-copied (fxmax 0 (- (emmu-arena-dram-offloaded-blocks s.arena) off0))))
                         (set! ps.seq #f)
                         (set! ps.offload off)
                         (set! ps.block-count nblks)
@@ -246,7 +246,7 @@
                       (begin
                         ;; Offload malloc failure fallback: re-pin radix block 0 so state stays consistent.
                         (when is-session?
-                          (let ((bid0 (c-kont-seq-block-at ps.seq 0)))
+                          (let ((bid0 (emmu-seq-block-at ps.seq 0)))
                             (when (fx>= bid0 0)
                               (let ((now (now-ms)))
                                 (radix-insert! s.radix ps.phash bid0 now)
@@ -280,7 +280,7 @@
         (scan-tbl! s.spine-seqs 'spine)
         (scan-tbl! s.session-seqs 'session)
         (cond
-         ((fx>= (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free) #t)
+         ((fx>= (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free) #t)
          (in-flight? #f)
          (else
           (let lp ((xs (if (kv-dram-cow-dedup-enabled?)
@@ -289,14 +289,14 @@
                        :- :list))
             => :boolean
             (cond
-             ((fx>= (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free) #t)
+             ((fx>= (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free) #t)
              ((null? xs) #f)
              (else
               (let* ((it (car xs))
                      (is-sess? (eq? (vector-ref it 0) 'session))
                      (ps (:- (vector-ref it 2) pinned-session))
                      (nblks (if (pinned-session-seq ps)
-                              (c-kont-seq-block-count (pinned-session-seq ps))
+                              (emmu-seq-block-count (pinned-session-seq ps))
                               0))
                      ;; If this session's shared spine already offloaded under COW dedup,
                      ;; almost all blocks are 0-copy dedup hits -> finish immediately!
@@ -311,7 +311,7 @@
                   (lp (cdr xs)))
                  (else
                   (evict-dram-for-cap! s nblks)
-                  (let ((off (c-kont-seq-offload-begin (pinned-session-seq ps))))
+                  (let ((off (emmu-seq-offload-begin (pinned-session-seq ps))))
                     (if (not off)
                       #f
                       (let ((comp (make-completion)))
@@ -333,7 +333,7 @@
 (def (offload-cold-kv-for-headroom! (st : server-state) (need-free : :fixnum))
   => :fixnum
   (using (s st :- server-state)
-    (let* ((live0 (c-kont-arena-live-blocks s.arena))
+    (let* ((live0 (emmu-arena-live-blocks s.arena))
            (free0 (fxmax 0 (fx- s.arena-blocks live0))))
       (if (fx>= free0 need-free)
         0
@@ -355,7 +355,7 @@
                          (sort-lru-candidates cands))
                        :- :list))
             (when (and (pair? xs)
-                       (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free))
+                       (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free))
               (let* ((it (car xs))
                      (kind (vector-ref it 0))
                      (key (vector-ref it 1))
@@ -373,17 +373,17 @@
           ;; Secondary safety reclamation: if HBM is still short after offloading all `ps.seq`,
           ;; drop any already-completed (`pf-state == 2`) unclaimed speculative `pf-seq`
           ;; (keeping its intact DRAM `ps.offload` copy for safe synchronous/next restore).
-          (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free)
+          (when (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free)
             (let ((reclaim-ready!
                    (lambda (tbl)
                      (hash-for-each
                        (lambda (_k (ps :- pinned-session))
-                         (when (and (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free)
+                         (when (and (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free)
                                     (not ps.seq) ps.pf-seq
                                     (let ((pst (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
                                       (or (fx= pst 2) (fx= pst 4))))
-                           (set! moved (fx+ moved (c-kont-seq-block-count ps.pf-seq)))
-                           (c-kont-seq-release-all ps.pf-seq)
+                           (set! moved (fx+ moved (emmu-seq-block-count ps.pf-seq)))
+                           (emmu-seq-release-all! ps.pf-seq)
                            (set! ps.pf-seq #f)
                            (set! ps.pf-done #f)
                            (set! ps.pf-cursor 0)

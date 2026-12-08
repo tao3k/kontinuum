@@ -10,7 +10,8 @@
 ;;;   B. COW Fork Branching Baseline (`c-kont-seq-fork`)
 ;;;   C. Gambit Native Green-Thread Fork/Join Baseline (`make-thread` + `thread-join!` per branch)
 
-(import :std/control
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
         :std/sync/atomic
         :std/sync/nursery
         :tao3k/kontinuum/csrc/ffi
@@ -22,10 +23,10 @@
 (def %eff-branch (make-effect 'kont-ms-branch))
 
 (def (make-prefixed-root arena prefix-blocks)
-  (let ((r (c-kont-seq-create arena (+ prefix-blocks 2))))
+  (let ((r (emmu-seq-create arena (+ prefix-blocks 2))))
     (let loop ((k 0))
       (when (fx< k prefix-blocks)
-        (c-kont-seq-append-new-block r)
+        (emmu-seq-append-new-block! r)
         (loop (fx+ k 1))))
     r))
 
@@ -36,11 +37,11 @@
       (let ((sum
              (with-handler
                (((%eff-branch k pair)
-                 (let* ((s1 (c-kont-seq-fork my-root))
-                        (r1 (with-finally (lambda () (c-kont-seq-release-all s1))
+                 (let* ((s1 (emmu-seq-fork my-root))
+                        (r1 (with-finally (lambda () (emmu-seq-release-all! s1))
                                           (lambda () (resume-multishot k (car pair)))))
-                        (s2 (c-kont-seq-fork my-root))
-                        (r2 (with-finally (lambda () (c-kont-seq-release-all s2))
+                        (s2 (emmu-seq-fork my-root))
+                        (r2 (with-finally (lambda () (emmu-seq-release-all! s2))
                                           (lambda () (resume-multishot k (cdr pair))))))
                    (fx+ r1 r2)))
                 (return: (v) v))
@@ -61,15 +62,15 @@
                (if (null? a-vals)
                  acc-a
                  (let* ((a (car a-vals))
-                        (sa (c-kont-seq-fork my-root))
-                        (sub (with-finally (lambda () (c-kont-seq-release-all sa))
+                        (sa (emmu-seq-clone-eager my-root))
+                        (sub (with-finally (lambda () (emmu-seq-release-all! sa))
                                (lambda ()
                                  (let branch-b ((b-vals '(10 20)) (acc-b 0))
                                    (if (null? b-vals)
                                      acc-b
                                      (let* ((b (car b-vals))
-                                            (sb (c-kont-seq-fork sa))
-                                            (v (with-finally (lambda () (c-kont-seq-release-all sb))
+                                            (sb (emmu-seq-clone-eager sa))
+                                            (v (with-finally (lambda () (emmu-seq-release-all! sb))
                                                  (lambda () (fx+ a b)))))
                                        (branch-b (cdr b-vals) (fx+ acc-b v)))))))))
                    (branch-a (cdr a-vals) (fx+ acc-a sub)))))))
@@ -83,21 +84,21 @@
     (if (fx< ti trees)
       (let* ((run-a
               (lambda (a)
-                (let* ((sa (c-kont-seq-fork my-root))
+                (let* ((sa (emmu-seq-fork my-root))
                        (tb1 (thread-start!
                              (make-thread
                               (lambda ()
-                                (let ((sb (c-kont-seq-fork sa)))
-                                  (with-finally (lambda () (c-kont-seq-release-all sb))
+                                (let ((sb (emmu-seq-fork sa)))
+                                  (with-finally (lambda () (emmu-seq-release-all! sb))
                                     (lambda () (fx+ a 10))))))))
                        (tb2 (thread-start!
                              (make-thread
                               (lambda ()
-                                (let ((sb (c-kont-seq-fork sa)))
-                                  (with-finally (lambda () (c-kont-seq-release-all sb))
+                                (let ((sb (emmu-seq-fork sa)))
+                                  (with-finally (lambda () (emmu-seq-release-all! sb))
                                     (lambda () (fx+ a 20))))))))
                        (r (fx+ (thread-join! tb1) (thread-join! tb2))))
-                  (c-kont-seq-release-all sa)
+                  (emmu-seq-release-all! sa)
                   r)))
              (ta1 (thread-start! (make-thread (lambda () (run-a 1)))))
              (ta2 (thread-start! (make-thread (lambda () (run-a 2)))))
@@ -109,7 +110,7 @@
 (def (bench-multishot-cow-vs-baselines hw workers budget-ms)
   (let* ((prefix-blocks 4)
          (block-bytes 16384) ;; 4 x 16 KB = 64 KB real KV prefix per sequence
-         (arena (c-kont-arena-create (* workers 64) block-bytes))
+         (arena (emmu-arena-create (* workers 64) block-bytes))
          (roots (make-vector workers #f)))
     (let ri ((i 0))
       (when (fx< i workers)
@@ -186,10 +187,10 @@
                  (wloop (fx+ wi 1))))))
           (let* ((gt-s (max 0.000001 (- (now-s) tg0)))
                  (gt-m-s (/ (/ (exact->inexact (atomic-fxbox-ref gt-counter (memory-order acquire))) 1000000.0) gt-s))
-                 (live-with-roots (c-kont-arena-live-blocks arena)))
-            (let rf ((i 0)) (when (fx< i workers) (c-kont-seq-release-all (vector-ref roots i)) (rf (fx+ i 1))))
-            (let ((live-after (c-kont-arena-live-blocks arena)))
-              (c-kont-arena-destroy arena)
+                 (live-with-roots (emmu-arena-live-blocks arena)))
+            (let rf ((i 0)) (when (fx< i workers) (emmu-seq-release-all! (vector-ref roots i)) (rf (fx+ i 1))))
+            (let ((live-after (emmu-arena-live-blocks arena)))
+              (emmu-arena-destroy! arena)
               (unless (and (fx= kont-leaves expected-leaves)
                            (fx= live-with-roots (* workers prefix-blocks))
                            (fx= live-after 0))

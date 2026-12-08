@@ -20,8 +20,9 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -140,10 +141,10 @@
 (def (propose-mtp-head-frontier! model (root-tok : :fixnum) (max-w : :fixnum)
                                  (eos : :fixnum) (f : spec-tree-frontier))
   (let ((w (fxmax 0 (fxmin 8 max-w))))
-    (if (or (fx<= w 0) (not model) (fx= (c-kont-model-has-mtp-head model) 0))
+    (if (or (fx<= w 0) (not model) (fx= (model-has-mtp-head model) 0))
       (values 0 0)
       (let* ((buf (make-s32vector w -1))
-             (got (c-kont-model-mtp-propose-s32 model #f root-tok w eos buf))
+             (got (model-mtp-propose-s32! model #f root-tok w eos buf))
              (added 0))
         (let lp ((i 0) (par 0))
           (when (and (fx< i got) (fx>= par 0))
@@ -171,7 +172,7 @@
            (mb   (fxmax 1 (fxmin 4 max-b)))
            (jbuf (make-s32vector mw 0))
            (meta (make-s32vector 2 0))
-           (jk   (c-kont-dfa-jump-forward-s32 dfa tok vocab-size dfa-state mw jbuf meta))
+           (jk   (emmu-dfa-jump-forward-s32! dfa tok vocab-size dfa-state mw jbuf meta))
            (end-s (s32vector-ref meta 0))
            (hit-eos? (not (fx= (s32vector-ref meta 1) 0)))
            (stem-len (if (and hit-eos? (fx> jk 0)) (fx- jk 1) jk))
@@ -190,7 +191,7 @@
             (rem-d (fx- mw stem-len)))
         (when (and (not hit-eos?) (fx> rem-d 0) (fx>= end-s 0))
           (let* ((bbuf (make-s32vector mb 0))
-                 (deg  (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size end-s mb bbuf)))
+                 (deg  (emmu-dfa-state-allowed-tokens-s32! dfa tok vocab-size end-s mb bbuf)))
             (when (and (fx>= deg 2) (fx<= deg mb))
               (let ((b-added 0)
                     (sub-buf (make-s32vector (fxmax 1 (fx- rem-d 1)) 0))
@@ -204,9 +205,9 @@
                             (set! added (fx+ added 1))
                             (set! b-added (fx+ b-added 1))
                             (when (fx> rem-d 1)
-                              (let ((ns (c-kont-dfa-step-token dfa tok end-s btok)))
+                              (let ((ns (emmu-dfa-step-token dfa tok end-s btok)))
                                 (when (fx>= ns 0)
-                                  (let* ((sk (c-kont-dfa-jump-forward-s32
+                                  (let* ((sk (emmu-dfa-jump-forward-s32!
                                                dfa tok vocab-size ns (fx- rem-d 1) sub-buf sub-meta))
                                          (s-eos? (not (fx= (s32vector-ref sub-meta 1) 0)))
                                          (slen (if (and s-eos? (fx> sk 0)) (fx- sk 1) sk)))
@@ -273,7 +274,7 @@
         (dynamic-wind
           void
           (lambda ()
-            (set! root-fork (c-kont-seq-fork seq))
+            (set! root-fork (emmu-seq-fork seq))
             (when (and root-fork (not (fx= (c-kont-model-set-loop-passes model 1) 0)))
               (set! switched? #t)
               (c-kont-batch-reset bctx)
@@ -281,7 +282,7 @@
                 (when (fx= (c-kont-engine-batch-exec eng bctx det 3) 1)
                   (let* ((top-ids (make-s32vector k-req -1))
                          (top-pr  (make-f32vector k-req 0.0))
-                         (got (c-kont-engine-row-topk-s32 eng 0 k-req top-ids top-pr))
+                         (got (engine-row-topk-s32-for-eng! eng 0 k-req top-ids top-pr))
                          (p0  (if (fx> got 0) (f32vector-ref top-pr 0) 0.0))
                          (k-eff (fxmin got (adaptive-topk-branch-k k-req p0 0.30 0.55))))
                     ;; Depth 1: append top-K_eff distinct non-EOS child tokens under root 0.
@@ -320,7 +321,7 @@
                        (let ((fk-ok? #t))
                          (let flp ((b 0))
                            (when (and fk-ok? (fx< b n-branches))
-                             (let ((bf (c-kont-seq-fork root-fork)))
+                             (let ((bf (emmu-seq-fork root-fork)))
                                (if bf
                                  (vector-set! bforks b bf)
                                  (set! fk-ok? #f)))
@@ -369,11 +370,11 @@
               (when (fx< b k-req)
                 (let ((bf (vector-ref bforks b)))
                   (when bf
-                    (c-kont-seq-release-all bf)
+                    (emmu-seq-release-all! bf)
                     (vector-set! bforks b #f)))
                 (cl (fx+ b 1))))
             (when root-fork
-              (c-kont-seq-release-all root-fork)
+              (emmu-seq-release-all! root-fork)
               (set! root-fork #f))))
         (values n-branches added)))))
 
@@ -427,7 +428,7 @@
                     ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).
                     (let-values (((nb-m dr-m)
                                   (if (and (fx> max-w 0)
-                                           (fx= (c-kont-model-has-mtp-head s.model) 1))
+                                           (fx= (model-has-mtp-head s.model) 1))
                                     (propose-mtp-head-frontier! s.model r.last-tok max-w eos f)
                                     (values 0 0))))
                       (if (fx> dr-m 0)
@@ -442,8 +443,8 @@
                                                (fx> (c-kont-model-loop-passes s.model) 1)
                                                ;; Guard decoupled SSM slot headroom before forking K branches
                                                (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
-                                                   (fx>= (fx- (c-kont-arena-ssm-capacity s.arena)
-                                                              (c-kont-arena-ssm-live-slots s.arena))
+                                                   (fx>= (fx- (emmu-arena-ssm-capacity s.arena)
+                                                              (emmu-arena-ssm-live-slots s.arena))
                                                          (fx+ 1 max-b))))
                                         (propose-self-spec-topk-tree-frontier!
                                           s.engine s.model s.bctx r.seq cur-pos r.last-tok

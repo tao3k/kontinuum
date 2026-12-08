@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/std/algorithms/content-packstore
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
 

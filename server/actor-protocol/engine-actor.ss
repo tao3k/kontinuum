@@ -21,7 +21,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -94,7 +94,7 @@
 
 (def (%live-pd-telemetry (st : server-state)) => :list
   (using (s st :- server-state)
-    (let* ((live (c-kont-arena-live-blocks s.arena))
+    (let* ((live (emmu-arena-live-blocks s.arena))
            (free (fxmax 0 (fx- s.arena-blocks live)))
            (dm   (kv-disk-store-metrics))
            (kt   (registry-kt-epoch (default-continuation-registry))))
@@ -246,7 +246,7 @@
                                             (disk-hit-blocks . ,(hash-ref dm "hit_blocks" 0))
                                             (disk-restore-hits . ,(hash-ref dm "restore_hits" 0))
                                             (disk-corrupt-rejects . ,(hash-ref dm "corrupt_rejects" 0))
-                                            (live-cow-slabs . ,(c-kont-arena-live-blocks s.arena)))))
+                                            (live-cow-slabs . ,(emmu-arena-live-blocks s.arena)))))
                                    (serve))
                                   (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))

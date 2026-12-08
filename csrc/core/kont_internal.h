@@ -21,8 +21,10 @@
 
 #include "kont_abi.h"
 #include "kont_dag_desc.h"
+#include "kont_bitset_neon.h"
 
 #include <pthread.h>
+#include <stdlib.h>
 #ifdef __cplusplus
 #include <atomic>
 #define KONT_ATOMIC(T) std::atomic<T>
@@ -56,110 +58,32 @@ static inline size_t kont_q4_matrix_bytes(uint32_t N, uint32_t K) {
     return qs + (size_t)N * nb * sizeof(uint16_t);
 }
 
-typedef struct {
-    KONT_ATOMIC(uint32_t) refcount;
-    KONT_ATOMIC(int32_t)  tier;
-    KONT_ATOMIC(int32_t)  state_kind;
-    uint32_t              slot_index;
-    /* Phase Q (Quint Spec #21 & Lean Thm 69): ABA-safe generation & COW-DRAM mirror slot. */
-    KONT_ATOMIC(uint64_t) gen;
-    KONT_ATOMIC(int32_t)  dram_slot;
-} kont_slab_meta_t;
-
-struct kont_arena {
-    uint32_t              max_blocks;
-    uint32_t              bytes_per_block;
-    size_t                slab_alloc_bytes;
-    KONT_ATOMIC(uint32_t) live_blocks;
-    KONT_ATOMIC(uint32_t) peak_live_blocks;
-    KONT_ATOMIC(uint32_t) scan_cursor;
-    KONT_ATOMIC(uint64_t) cow_copy_blocks;
-    KONT_ATOMIC(uint64_t) cow_copy_bytes;
-    KONT_ATOMIC(uint32_t) dram_live_blocks;
-    KONT_ATOMIC(uint64_t) offloaded_blocks;
-    KONT_ATOMIC(uint64_t) restored_blocks;
-    kont_slab_meta_t     *meta;
-    uint8_t              *slab_mem;
-    /* Phase P1 (Quint Spec #20 & Lean Thms 66--67): Zero-Page-Fault Reusable Host-DRAM Slab Pool.
-     * Pointer-stable 64-slab chunks allow lock-free concurrent Stage-2 SMP memcpy readers. */
-    pthread_mutex_t       dram_pool_mu;
-    int32_t               dram_pool_enabled;
-    int32_t               dram_cow_dedup_enabled;
-    uint32_t              dram_pool_cap;
-    uint32_t              dram_pool_num_chunks;
-    uint32_t              dram_pool_alloc_blocks;
-    uint32_t              dram_pool_free_top;
-    uint8_t              *dram_pool_chunks[KONT_DRAM_POOL_MAX_CHUNKS];
-    int32_t              *dram_pool_free_stack;
-    /* Phase Q1 (Quint Spec #21 & Lean Thms 69--70): Lazy per-DRAM-slot refcount & HBM mirror metadata. */
-    uint32_t             *dram_slot_ref;
-    int32_t              *dram_to_hbm_bid;
-    uint64_t             *dram_to_hbm_gen;
-    KONT_ATOMIC(uint64_t) dram_pool_hits;
-    KONT_ATOMIC(uint64_t) dram_pool_misses;
-    KONT_ATOMIC(uint64_t) dram_dedup_offload_hits;
-    KONT_ATOMIC(uint64_t) dram_reconverge_restore_hits;
-    KONT_ATOMIC(uint64_t) live_prefix_segs;
-    uint8_t               slab_mem_is_mmap;
-    /* Decoupled O(1) COW Hybrid-SSM State Pool (optional; NULL when coupled). */
-    kont_arena_t         *ssm_pool;
-};
-
-/* Immutable persistent page-table prefix segment (`O(1)` logical COW fork &
- * `O(1)` non-final sibling discard). Once created, `block_ids[0..snap_blocks-1]`
- * is read-only forever until `refcount` reaches 0. Slabs `[0..parent_blocks-1]`
- * are owned by `parent_seg`; slabs `[parent_blocks..owned_blocks-1]` are owned
- * directly by this segment (1 slab refcount unit each) and released once when
- * the last owner's segment refcount drops to 0. */
-typedef struct kont_pt_seg {
-    KONT_ATOMIC(uint32_t) refcount;
-    kont_arena_t         *arena;
-    struct kont_pt_seg   *parent_seg;
-    uint32_t              parent_blocks;
-    uint32_t              owned_blocks;
-    uint32_t              snap_blocks;
-    uint32_t              capacity;
-    int32_t              *block_ids;
-} kont_pt_seg_t;
-
-struct kont_offload_seq {
-    kont_arena_t *arena;
-    uint32_t      num_blocks;
-    uint32_t      bytes_per_block;
-    uint8_t      *dram_mem;
-    int32_t      *pool_slot_ids;
-    uint8_t       from_pool;
-    /* ADR-0013 Stage 3A (Quint Spec #23 & Lean Thms 75--76):
-     * Transient sliced-offload staging state (freed on commit/destroy). */
-    uint8_t      *need_copy;
-    uint64_t     *saved_gen;
-    uint32_t      physical_new_dram;
-    uint32_t      copied_cursor;
-    uint8_t       staging;
-};
-
-struct kont_qwen4_session;
+/* Stateless POD view helpers (`struct kont_arena`, `struct kont_seq`, `struct kont_bitset`
+ * defined in `kont_abi.h`, ADR-0189). ZERO C allocator/refcount/COW! */
 struct kont_qwen4_session *kont_qwen4_session_clone(const struct kont_qwen4_session *src);
 int32_t kont_qwen4_session_rewind_pos(struct kont_qwen4_session *sess, uint32_t p_min);
 void kont_qwen4_session_destroy(struct kont_qwen4_session *sess);
 
-struct kont_seq {
-    kont_arena_t  *arena;
-    uint32_t       max_blocks;
-    uint32_t       num_blocks;
-    int32_t       *block_ids;
-    kont_pt_seg_t *prefix_seg;
-    uint32_t       prefix_blocks;
-    uint8_t        block_ids_owned;
-    uint8_t       *restore_reconverged;
-    int32_t        ssm_slot_id;
-    struct kont_qwen4_session *qwen4_sess;
-};
+static inline int32_t kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx) {
+    return (seq && seq->block_ids && blk_idx < seq->num_blocks && seq->block_ids[blk_idx] >= 0)
+           ? seq->block_ids[blk_idx] : -1;
+}
 
-int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx);
-int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
-int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq);
-uint32_t kont_arena_high_water_live_index(const kont_arena_t *arena);
+static inline int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq) {
+    return (seq && seq->ssm_slot_id >= 0) ? seq->ssm_slot_id : -1;
+}
+
+static inline uint32_t kont_arena_high_water_live_index(const kont_arena_t *arena) {
+    return arena ? arena->high_water_live_index : 0u;
+}
+
+static inline uint32_t kont_seq_block_count(const kont_seq_t *seq) {
+    return seq ? seq->num_blocks : 0u;
+}
+
+static inline int32_t kont_seq_block_at(const kont_seq_t *seq, uint32_t idx) {
+    return (seq && seq->block_ids && idx < seq->num_blocks) ? seq->block_ids[idx] : -1;
+}
 uint64_t kont_mincore_page_aligned_extent(const void *base, size_t size);
 uint64_t kont_mincore_resident_bytes_early_exit(const void *base, size_t size,
                                                 uint64_t other_bytes, uint64_t reclaim_bytes,
@@ -181,11 +105,60 @@ uint64_t kont_metal_advise_cold_weights(void *bctx, int32_t level);
 uint64_t kont_metal_looped_zero_copy_bytes(const void *bctx);
 #endif
 
-struct kont_bitset {
-    uint32_t  vocab_size;
-    uint32_t  n_words;
-    uint64_t *words;
-};
+static inline void kont_bitset_clear_all(kont_bitset_t *bs) {
+    if (!bs || !bs->words) return;
+    for (uint32_t i = 0u; i < bs->n_words; ++i) bs->words[i] = 0ULL;
+}
+
+static inline void kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id) {
+    if (!bs || !bs->words || token_id >= bs->vocab_size) return;
+    bs->words[token_id >> 6] |= (1ULL << (token_id & 63u));
+}
+
+static inline void kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id) {
+    if (!bs || !bs->words || token_id >= bs->vocab_size) return;
+    bs->words[token_id >> 6] &= ~(1ULL << (token_id & 63u));
+}
+
+static inline int32_t kont_bitset_allows(const kont_bitset_t *bs, int32_t token_id) {
+    if (!bs) return 1;
+    if (!bs->words || token_id < 0 || (uint32_t)token_id >= bs->vocab_size) return 0;
+    return ((bs->words[(uint32_t)token_id >> 6] >> ((uint32_t)token_id & 63u)) & 1ULL) ? 1 : 0;
+}
+
+static inline int32_t kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size) {
+    if (!logits || vocab_size == 0u) return -1;
+    if (!bs || !bs->words) {
+#if defined(KONT_BITSET_HAS_NEON)
+        return kont_neon_argmax_unmasked_f32(logits, vocab_size);
+#else
+        int32_t best = -1; float bv = 0.0f;
+        for (uint32_t v = 0u; v < vocab_size; ++v) {
+            float lv = logits[v];
+            if (!isfinite(lv)) continue;
+            if (best < 0 || lv > bv) { bv = lv; best = (int32_t)v; }
+        }
+        return best;
+#endif
+    }
+    uint32_t limit = (bs->vocab_size < vocab_size) ? bs->vocab_size : vocab_size;
+    int32_t best = -1; float bv = 0.0f;
+    uint32_t n_words = (limit + 63u) >> 6;
+    for (uint32_t w = 0u; w < n_words; ++w) {
+        uint64_t m = bs->words[w];
+        uint32_t base = w << 6;
+        if (m == 0ULL) continue;
+        while (m) {
+            uint32_t bit = (uint32_t)__builtin_ctzll(m);
+            uint32_t idx = base + bit;
+            if (idx >= limit) break;
+            float lv = logits[idx];
+            if (isfinite(lv) && (best < 0 || lv > bv)) { bv = lv; best = (int32_t)idx; }
+            m &= (m - 1ULL);
+        }
+    }
+    return best;
+}
 
 typedef struct {
     const void  *data;
@@ -285,7 +258,15 @@ struct kont_mtp_head {
     float               *final_norm;      /* [H] */
     kont_weight_tensor_t wt_fc;           /* [H, 2*H] */
 };
-void kont_mtp_head_destroy(struct kont_mtp_head *mh);
+static inline void kont_mtp_head_destroy(struct kont_mtp_head *mh) {
+    if (!mh) return;
+    free(mh->pre_fc_norm_emb);
+    free(mh->pre_fc_norm_hid);
+    free(mh->final_norm);
+    if (mh->wt_fc.owned) free((void *)mh->wt_fc.data);
+    if (mh->wt_fc.scale_owned) free((void *)mh->wt_fc.scale_inv);
+    free(mh);
+}
 struct kont_qwen4_model;
 void kont_qwen4_model_destroy(struct kont_qwen4_model *model);
 
@@ -506,10 +487,6 @@ typedef struct {
 } kont_hf_shards_t;
 
 /* Internal cross-module helpers */
-void          kont_arena_dram_init(kont_arena_t *a);
-void          kont_arena_dram_destroy(kont_arena_t *a);
-void          kont_arena_clear_hbm_dram_link(kont_arena_t *a, int32_t bid);
-int32_t       kont_slab_retain_if_live_gen(kont_arena_t *a, int32_t bid, uint64_t expected_gen);
 int           kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits);
 int           kont_batch_ensure_looped_stage_bufs(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows);
 int32_t       kont_hybrid_ssm_capture_prelude_core0_row(const kont_model_t *m, const kont_seq_t *seq,
@@ -636,7 +613,7 @@ int32_t       kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_c
 int           kont_hf_dir_is_hybrid_ssm(const char *model_dir);
 kont_model_t *kont_load_hf_dir_hybrid_ssm(const char *model_dir, kont_dtype_t target_dtype,
                                           uint32_t tokens_per_block);
-int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
+
 float        *kont_alloc_aligned_f32(size_t count);
 uint16_t     *kont_alloc_aligned_u16(size_t count);
 uint8_t      *kont_alloc_aligned_u8(size_t nbytes);

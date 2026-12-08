@@ -262,7 +262,7 @@
 (def (sample-engine-batch-row! (eng : :foreign)
                                (tok : :foreign)
                                (batch-idx : :fixnum)
-                               (mask :? :foreign)
+                               (mask :? :t)
                                (rev-gen-ids : :list)
                                (sp : sampling-params)
                                (step : :fixnum))

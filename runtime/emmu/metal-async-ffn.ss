@@ -11,7 +11,8 @@
 ;;; non-blocking hardware parallelism!
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C/Metal Substrate [0]).
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph)
@@ -29,14 +30,14 @@
 
 (def (emmu-metal-async-ffn-available?) => :boolean
   (and (substrate-has-emmu-metal-async-ffn?)
-       (fx= (c-kont-substrate-emmu-metal-ffn-is-available) 1)))
+       (fx= (emmu-ffn-is-available) 1)))
 
 (def (init-emmu-metal-async-ffn-pool! (max-B : :fixnum)
                                       (max-M : :fixnum)
                                       (max-K : :fixnum)
                                       (w-gate-f32 : :f32vector)
                                       (w-up-f32 : :f32vector)) => :void
-  (let ((ok (c-kont-substrate-emmu-metal-ffn-init-pool max-B max-M max-K w-gate-f32 w-up-f32)))
+  (let ((ok (emmu-ffn-init-pool! max-B max-M max-K w-gate-f32 w-up-f32)))
     (unless (fx= ok 1)
       (error "init-emmu-metal-async-ffn-pool!: failed to initialize UMA Metal FFN pool"
              max-B max-M max-K))))
@@ -49,7 +50,7 @@
                                    (act-kind : :fixnum)
                                    (weaver-domain : :fixnum)
                                    (expected-domain : :fixnum)) => :void
-  (let ((ok (c-kont-substrate-emmu-metal-ffn-submit-async
+  (let ((ok (emmu-ffn-submit-async!
               slot-id x-f32 B M K act-kind weaver-domain expected-domain)))
     (unless (fx= ok 1)
       (error "submit-emmu-metal-async-ffn!: fail-closed rejection (FSM/tenant/bounds)"
@@ -60,7 +61,7 @@
                                   (B : :fixnum)
                                   (M : :fixnum)
                                   (expected-domain : :fixnum)) => :void
-  (let ((ok (c-kont-substrate-emmu-metal-ffn-await
+  (let ((ok (emmu-ffn-await!
               slot-id out-f32 B M expected-domain)))
     (unless (fx= ok 1)
       (error "await-emmu-metal-async-ffn!: fail-closed rejection (FSM/tenant/shape)"

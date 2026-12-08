@@ -17,7 +17,7 @@
         predictive-5d-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)
 
 (def +neon-bp-plane1-cand+ 2)
@@ -35,7 +35,7 @@
   role:      'scheme-foundation-actor-predictive-pager-and-topk-refinement)
 
 (def (%span-op sp op)
-  (c-kont-idwr-os-span-op
+  (idwr-os-span-op!
     (vector-ref sp 5) (vector-ref sp 0) (vector-ref sp 1)
     (vector-ref sp 2) (vector-ref sp 3) (vector-ref sp 6) op))
 
@@ -69,7 +69,7 @@
               (let ((e (u32vector-ref eids-u32 (+ base i))))
                 (unless (memv e seen)
                   (set! seen (cons e seen))
-                  (when (= 1 (c-kont-idwr-os-span-mmap pager L e out7))
+                  (when (= 1 (idwr-os-span-mmap! pager L e out7))
                     (let ((sp (vector (u64vector-ref out7 0) (u64vector-ref out7 1)
                                       (u64vector-ref out7 2) (u64vector-ref out7 3)
                                       (u64vector-ref out7 4) (u64vector-ref out7 5)
@@ -242,7 +242,7 @@
                 (lj (fx+ j 1)))))
           (lb (fx+ b 1))))
       ;; Phase 2: Stateless NEON sparse Plane-1 residual ONLY on candidate rows!
-      (unless (= 1 (c-kont-idwr-neon-bitplane-op
+      (unless (= 1 (idwr-neon-bitplane-op!
                      +neon-bp-plane1-cand+ "" kbp hdr x-f32 wave-tokens row-start row-count
                      topk-cand c-rows n-threads c-vals (make-u64vector 8 0)))
         (error "kont_idwr_neon_bitplane_op (Plane-1 Top-K cand) failed" topk-cand))

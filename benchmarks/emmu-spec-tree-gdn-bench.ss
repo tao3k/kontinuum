@@ -11,7 +11,8 @@
 ;;;      - `Gemma-4-26B`   (`(30, 0)` -> 30L 1,024x Mixed KV GQA + 30L Q4_K_M Fused GeGLU)
 ;;;      Comparing `K=1` baseline vs `K=8` speculative tree (`0-ULP` verified!).
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/wave-executor
@@ -147,7 +148,7 @@
          (w-sz   (fx* M-ffn (fx* (fxquotient Kdim 256) 144)))
          (w-gate (make-u8vector w-sz 17))
          (w-up   (make-u8vector w-sz 23))
-         (pre-b  (:- (c-kont-substrate-q8k-prepack-bytes B2-tot Kdim) :fixnum))
+         (pre-b  (:- (simd-q8k-prepack-bytes B2-tot Kdim) :fixnum))
          (pre0   (make-u8vector pre-b 0))
          (pre1   (make-u8vector pre-b 0))
          (rdom-h (make-u32vector B2-tot 42))
@@ -169,8 +170,8 @@
     (quantize-emmu-q4-kv-slab! ks32 tok-sz hd k4 k4s)
     (quantize-emmu-q4-kv-slab! vs32 tok-sz hd v4 v4s)
     (quantize-emmu-gdn-q8-state! sf32 nh-gdn dv dk si8 ssc)
-    (c-kont-substrate-q8k-prepack-acts q0 B2-tot Kdim pre0)
-    (c-kont-substrate-q8k-prepack-acts q1 B2-tot Kdim pre1)
+    (simd-q8k-prepack-acts! q0 B2-tot Kdim pre0)
+    (simd-q8k-prepack-acts! q1 B2-tot Kdim pre1)
     (let m-lp ((m 0 :- :fixnum))
       (when (fx< m 12)
         (let ((blk (fx+ 10 (fx* m 18))))
@@ -198,7 +199,7 @@
                    ;; Execute Q8_0 I8MM spec-tree readout for all B2-req requests in this micro-batch!
                    (let r-lp ((rq 0 :- :fixnum))
                      (when (fx< rq B2-req)
-                       (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
+                       (emmu-gdn-q8-spec-tree-range!
                          si8 ssc (if (fx= mb 0) gq0 gq1) gk gv gal gbe
                          par amask #f nh-gdn lo hi K-tree 0 dk dv 42 42
                          (if (fx= mb 0) g0 g1))
@@ -208,7 +209,7 @@
                (let ((lo (fx* sidx per-p))
                      (hi (fxmin npairs (fx+ (fx* sidx per-p) per-p))))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                   (emmu-s32-mixed-kv-2d-range!
                      (if (fx= mb 0) q0 q1) kmin kmax bdom bseq btier
                      k8 k8s v8 v8s k4 k4s v4 v4s
                      B2-tot nq nkv lo hi nb bt hd 42 rdom-h 2 2 0.25 inv-sd
@@ -218,7 +219,7 @@
                (let ((rlo (fx* sidx per-r))
                      (rhi (fxmin M-ffn (fx+ (fx* sidx per-r) per-r))))
                  (when (fx< rlo rhi)
-                   (c-kont-substrate-fused-glu-q4k-prepacked-range
+                   (simd-fused-glu-q4k-prepacked-range!
                      (if (fx= mb 0) pre0 pre1) B2-tot w-gate w-up M-ffn Kdim rlo rhi act-kind 0
                      (if (fx= mb 0) f0 f1))))))
            (run-serial!

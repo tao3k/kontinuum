@@ -10,7 +10,7 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
-        :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave)
 
@@ -110,7 +110,7 @@
   (if ov-uma?
     (values (%u32-nonneg ov-avail) (%u32-nonneg ov-press) (if ov-probe-ok? #t #f))
     (let ((uma (make-u32vector 4 0)))
-      (if (= (c-kont-probe-uma-headroom uma) 0)
+      (if (= (host-probe-uma-headroom! uma) 0)
         (values (u32vector-ref uma 0) (u32vector-ref uma 2) #t)
         (values 0 2 #f)))))
 

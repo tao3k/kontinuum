@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/lane-actuators
@@ -390,8 +390,8 @@
                     (let-values (((host-avail host-pressure)
                                   (if (procedure? probe-fn)
                                     (probe-fn)
-                                    (values (:- (c-kont-hw-available-ram-bytes) :integer)
-                                            (:- (c-kont-hw-vm-pressure-level) :fixnum)))))
+                                    (values (:- (host-hw-available-ram-bytes) :integer)
+                                            (:- (host-hw-vm-pressure-level) :fixnum)))))
                       (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
                              (res (trigger-self-evolution-tick! dm win extra mets)))
                         (set-box! last-b res)
@@ -477,8 +477,8 @@
                   (let-values (((host-avail host-pressure)
                                 (if (procedure? probe-fn)
                                   (probe-fn)
-                                  (values (:- (c-kont-hw-available-ram-bytes) :integer)
-                                          (:- (c-kont-hw-vm-pressure-level) :fixnum)))))
+                                  (values (:- (host-hw-available-ram-bytes) :integer)
+                                          (:- (host-hw-vm-pressure-level) :fixnum)))))
                     (let* ((usable  (:- (usable-bytes-fn) :integer))
                            (fl      (:- (floor-bytes-fn) :integer))
                            (res-b   (:- (reserve-bytes-fn) :integer))

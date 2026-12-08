@@ -14,7 +14,7 @@
 ;;;       `< 1 ppm` BIT-EXACT zero-recompute orthogonal residual upgrade on dirty slots!).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router

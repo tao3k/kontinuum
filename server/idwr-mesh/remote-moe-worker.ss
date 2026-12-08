@@ -13,7 +13,7 @@
 ;;;     so Coordinator holds `0 MB` GPU weights and Worker never co-loads 2 big MoEs.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
@@ -207,7 +207,7 @@
         (pp (unbox (.@ host ple-pager-box)))
         (fr (.@ host full-rt-state)))
     (when sc (sliding-moe-close! sc) (set-box! (.@ host sched-box) #f))
-    (when pp (c-kont-idwr-pager-close pp) (set-box! (.@ host ple-pager-box) #f))
+    (when pp (idwr-pager-close! pp) (set-box! (.@ host ple-pager-box) #f))
     (when fr (full-rt-worker-close! fr)))
   (set-box! (.@ host active-slot-box) 0)
   (set-box! (.@ host active-spec-box) #f))

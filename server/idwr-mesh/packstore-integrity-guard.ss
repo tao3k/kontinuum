@@ -26,7 +26,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def)
         :std/encoding/json
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (def MANIFEST-FORMAT-V1 "kontinuum-packstore-manifest-v1")
 (def MANIFEST-SEAL-SIG  "kontinuum-packstore-manifest-seal-v1")

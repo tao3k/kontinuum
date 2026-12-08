@@ -20,7 +20,7 @@
 ;;;   4. Gated by 100% pure-Scheme `ffi-surface-convergence-admitted?` (ZERO C FFI shim!).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
@@ -74,7 +74,7 @@
     (must (= 1 (c-kont-idwr-darwin-vm-pressure-probe 4096 u5)) "darwin-vm-probe ok")
     (must (> (u32vector-ref u5 0) 8192) "total RAM > 8 GiB")
     ;; 3. POSIX flock acquire + sidecar-routed lock release
-    (let ((fd (c-kont-idwr-os-flock-acquire lck)))
+    (let ((fd (idwr-os-flock-acquire! lck)))
       (must (>= fd 0) "pack lock acquire")
       (c-kont-idwr-pack-lock-release fd))
     (when (file-exists? lck) (delete-file lck))

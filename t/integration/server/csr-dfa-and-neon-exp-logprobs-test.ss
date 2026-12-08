@@ -10,7 +10,7 @@
 ;;;   - M15c: Wait-Free 16 KiB SPSC Multi-State Cold Byte-DFA Compilation (`w=1/4/8/auto`)
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
@@ -38,27 +38,27 @@
 (def (build-json-like-dfa n-states)
   ;; Builds a multi-state Byte-DFA mixing narrow (1-byte), numeric (11-byte),
   ;; and wide ASCII-printable states to stress all First-Byte CSR regimes.
-  (let ((dfa (c-kont-dfa-create n-states 0)))
+  (let ((dfa (emmu-dfa-create n-states 0)))
     (let lp ((s 0))
       (when (fx< s n-states)
         (let ((nxt (modulo (fx+ s 1) n-states)))
           (cond
            ((fx= (modulo s 4) 0)
             ;; Narrow literal state: '{' or '"'
-            (c-kont-dfa-set-trans dfa s (char->integer #\{) nxt)
-            (c-kont-dfa-set-trans dfa s (char->integer #\") nxt))
+            (byte-dfa-set-trans! dfa s (char->integer #\{) nxt)
+            (byte-dfa-set-trans! dfa s (char->integer #\") nxt))
            ((fx= (modulo s 4) 1)
             ;; Numeric state: '0'..'9' and '-'
-            (c-kont-dfa-set-trans-range dfa s (char->integer #\0) (char->integer #\9) nxt)
-            (c-kont-dfa-set-trans dfa s (char->integer #\-) nxt))
+            (byte-dfa-set-trans-range! dfa s (char->integer #\0) (char->integer #\9) nxt)
+            (byte-dfa-set-trans! dfa s (char->integer #\-) nxt))
            ((fx= (modulo s 4) 2)
             ;; Lowercase identifier state: 'a'..'z' and '_'
-            (c-kont-dfa-set-trans-range dfa s (char->integer #\a) (char->integer #\z) nxt)
-            (c-kont-dfa-set-trans dfa s (char->integer #\_) nxt))
+            (byte-dfa-set-trans-range! dfa s (char->integer #\a) (char->integer #\z) nxt)
+            (byte-dfa-set-trans! dfa s (char->integer #\_) nxt))
            (else
             ;; Wide printable ASCII state + accepting
-            (c-kont-dfa-set-trans-range dfa s 32 126 nxt)
-            (c-kont-dfa-set-accept dfa s 1))))
+            (byte-dfa-set-trans-range! dfa s 32 126 nxt)
+            (byte-dfa-set-accept! dfa s 1))))
         (lp (fx+ s 1))))
     dfa))
 
@@ -73,20 +73,20 @@
           (check (fx> V 256) => #t)
           (let st-lp ((s 0))
             (when (fx< s 24)
-              (let* ((bs (c-kont-dfa-get-state-mask dfa tok V s))
+              (let* ((bs (emmu-dfa-get-state-mask dfa tok V s))
                      (expected-cnt
                       (let t-lp ((id 0) (cnt 0))
                         (if (fx>= id V) cnt
-                          (let* ((step-ok (fx>= (c-kont-dfa-step-token dfa tok s id) 0))
-                                 (bit-ok  (fx= (c-kont-bitset-allows bs id) 1)))
+                          (let* ((step-ok (fx>= (emmu-dfa-step-token dfa tok s id) 0))
+                                 (bit-ok  (fx= (emmu-bitset-allows? bs id) 1)))
                             (check bit-ok => step-ok)
                             (t-lp (fx+ id 1) (if step-ok (fx+ cnt 1) cnt)))))))
-                (check (c-kont-bitset-popcount bs) => expected-cnt))
+                (check (emmu-bitset-popcount bs) => expected-cnt))
               (st-lp (fx+ s 1))))
           ;; Verify vocab_size mismatch still fails closed (returns #f)
-          (check (c-kont-dfa-get-state-mask dfa tok (fx+ V 8) 0) => #f)
+          (check (emmu-dfa-get-state-mask dfa tok (fx+ V 8) 0) => #f)
           (finally
-            (c-kont-dfa-destroy dfa)
+            (emmu-dfa-destroy! dfa)
             (c-kont-tok-destroy tok)))))
 
     (test-case "M15c: True-SMP multi-state cold DFA compilation parity across w=1/4/8/auto"
@@ -122,10 +122,10 @@
             (check (u32vector-ref oob-pop 1) => 0)
             (check (u32vector-ref oob-pop 2) => (u32vector-ref p1 0)))
           (finally
-            (c-kont-dfa-destroy d1)
-            (c-kont-dfa-destroy d4)
-            (c-kont-dfa-destroy d8)
-            (c-kont-dfa-destroy da)
+            (emmu-dfa-destroy! d1)
+            (emmu-dfa-destroy! d4)
+            (emmu-dfa-destroy! d8)
+            (emmu-dfa-destroy! da)
             (c-kont-tok-destroy tok)))))
 
     (test-case "M15b: NEON FP64 Cody-Waite Pass-2 logprobs matches exact scalar libm exp() within 1e-12"

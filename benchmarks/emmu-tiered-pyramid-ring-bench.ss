@@ -12,7 +12,7 @@
 ;;;        Open `N=2`-Bank Disjoint Async Ring (`kont_metal_vpt_execute_megawave_ring`).
 
 (import :tao3k/kontinuum/runtime/emmu/tiered-pyramid-ring
-        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb c-kont-hw-available-ram-bytes))
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes))
 
 (def (fmt2 x)
   (let* ((v (inexact->exact (round (* x 100.0))))
@@ -52,8 +52,8 @@
       (lp-r (fx+ r 1)))))
 
 (def (main)
-  (let* ((total-mb (c-kont-hw-ram-mb))
-         (avail-mb (quotient (c-kont-hw-available-ram-bytes) (* 1024 1024))))
+  (let* ((total-mb (host-hw-ram-mb))
+         (avail-mb (quotient (host-hw-available-ram-bytes) (* 1024 1024))))
     (displayln "=== ADR-0111 Live Apple M2 Pro Metal 3 Tiered Q4_K/Q2_EMMU Pyramidal Ring Benchmark ===")
     (displayln "Live Host RAM: " avail-mb " / " total-mb " MiB"))
 

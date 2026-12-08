@@ -15,7 +15,8 @@
 ;;;      flags toggled strictly via `c-kont-engine-install-scheme-dag`, zero env vars)
 ;;;      with bit-exact `fnv64` logits parity and zero COW slab leaks.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -28,7 +29,7 @@
   (let ((seqs (make-vector B #f)))
     (let init ((b 0))
       (when (fx< b B)
-        (vector-set! seqs b (c-kont-seq-create arena 8))
+        (vector-set! seqs b (emmu-seq-create arena 8))
         (init (fx+ b 1))))
     (let step ((p 0))
       (when (fx< p 6)
@@ -47,7 +48,7 @@
                       (reverse acc)))))
       (let rel ((b 0))
         (when (fx< b B)
-          (c-kont-seq-release-all (vector-ref seqs b))
+          (emmu-seq-release-all! (vector-ref seqs b))
           (rel (fx+ b 1))))
       hashes)))
 
@@ -97,7 +98,7 @@
 
     (test-case "Fail-closed custody non-downgrade, bounds, and forged digest rejection on C11 engine"
       (let* ((m     (c-kont-model-create 2 128 4 2 256 64 8 8801))
-             (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+             (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
              (eng   (c-kont-engine-create "cpu" m arena 4 32))
              (good  (compile-scheme-dag 'cpu-c11 #t 16 5 'mixed 'gqa-dense 2 #f '()))
              (fast  (compile-scheme-dag 'cpu-c11 #f 16 6 'mixed 'gqa-dense 2 #f '())))
@@ -153,14 +154,14 @@
         (check (= (c-kont-engine-active-dag-digest eng) (lowered-dag-digest good)) => #t)
         (check (c-kont-engine-active-dag-generation eng) => 5)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
     (test-case "Live CPU GQA Scheme DAG hot-swap (serial vs parallel) achieves bit-exact 0-ULP parity"
       (let* ((B     8)
              (V     64)
              (m     (c-kont-model-create 2 128 4 2 256 V 8 8802))
-             (arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (eng   (c-kont-engine-create "cpu" m arena B 32))
              (bctx  (c-kont-batch-ctx-create m B 32))
              (d-ser (compile-scheme-dag 'cpu-c11 #t 16 1 'mixed 'gqa-dense 2 #f
@@ -175,8 +176,8 @@
             (check (c-kont-engine-active-dag-generation eng) => 2)))
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
     (test-case "Live Metal MLA+MoE Scheme DAG hot-swap (MoE 4sg/Fused-GU/Fused-RMS & AMX B=1==B=8) achieves 0-ULP parity"
@@ -186,7 +187,7 @@
                (m     (c-kont-model-create-mla-moe 2 128 4 48 32 16 8 2 96 64 V 8 8803))
                (_     (c-kont-model-set-kv-dtype m 6))
                (_     (c-kont-model-set-moe-routing-kind m 1))
-               (arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+               (arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
                (eng   (c-kont-engine-create "metal" m arena B 32))
                (bctx  (c-kont-batch-ctx-create m B 32))
                ;; MoE fusion/4sg toggle with AMX MLA held fixed -> bit-exact 0-ULP
@@ -218,13 +219,13 @@
                 (check (hash-ref hp "hot_loop_env_scans") => 0))))
           (c-kont-batch-ctx-destroy bctx)
           (c-kont-engine-destroy eng)
-          (check (c-kont-arena-live-blocks arena) => 0)
-          (c-kont-arena-destroy arena)
+          (check (emmu-arena-live-blocks arena) => 0)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy m))))
 
     (test-case "Closed-loop hysteresis DAG regime controller suppresses single-wave flap and hot-swaps in O(1)"
       (let* ((m     (c-kont-model-create 2 128 4 2 256 64 8 8804))
-             (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+             (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
              (eng   (c-kont-engine-create "cpu" m arena 4 32)))
         (reset-server-dag-controller!)
         ;; Initial install on 'mixed (generates generation 1 -> hotswaps=1)
@@ -263,7 +264,7 @@
             (check (>= (hash-ref hp "o1_repairs") 2) => #t)
             (check (hash-ref hp "cuda_splitk_gqa") => #f)))
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
     (test-case "Live Gambit-SMP smp-parallel-stage-step-bitsets! matches serial 100% bit-exact and catches UNSAT"
@@ -285,17 +286,17 @@
                (vector-set! jobs i #f))
               ((fx= i 7)
                ;; Empty bitset -> fail-closed UNSAT (`popcount == 0`)
-               (let ((bs (c-kont-bitset-create V)))
-                 (c-kont-bitset-clear-all bs)
+               (let ((bs (emmu-bitset-create V)))
+                 (emmu-bitset-clear-all! bs)
                  (vector-set! base-bss i bs)
                  (vector-set! jobs i (vector #f -1 bs #f))))
               (else
-               (let ((bs (c-kont-bitset-create V))
-                     (sbs (c-kont-bitset-create V)))
-                 (c-kont-bitset-set-all bs)
+               (let ((bs (emmu-bitset-create V))
+                     (sbs (emmu-bitset-create V)))
+                 (emmu-bitset-set-all! bs)
                  (let blp ((k 0))
                    (when (fx< k (fx* (fx+ i 1) 17))
-                     (c-kont-bitset-ban bs (fxmodulo (fx* (fx+ i 3) (fx+ k 11)) V))
+                     (emmu-bitset-ban! bs (fxmodulo (fx* (fx+ i 3) (fx+ k 11)) V))
                      (blp (fx+ k 1))))
                  (vector-set! base-bss i bs)
                  (vector-set! step-bss i sbs)
@@ -316,6 +317,6 @@
               (cmp (fx+ i 1)))))
         (let cleanup ((i 0))
           (when (fx< i R)
-            (when (vector-ref base-bss i) (c-kont-bitset-destroy (vector-ref base-bss i)))
-            (when (vector-ref step-bss i) (c-kont-bitset-destroy (vector-ref step-bss i)))
+            (when (vector-ref base-bss i) (emmu-bitset-destroy! (vector-ref base-bss i)))
+            (when (vector-ref step-bss i) (emmu-bitset-destroy! (vector-ref step-bss i)))
             (cleanup (fx+ i 1))))))))

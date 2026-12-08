@@ -2,15 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone Build-Time Scheme/C Actuator & Zero-Legacy Metal Boundary Gate
+;;; Standalone Build-Time Positive-Allowlist Boundary Gate
 ;;; (`dev/check-actuator-boundary.ss`, invoked by root `build.ss --server`).
 ;;;
-;;; Enforces (aligned with `runtime/emmu-kv/actuator-boundary.json`, Lean Thms 16–17,
-;;; Quint INV-15..16):
-;;;   - 0 forbidden C control-plane / legacy shader files (`emmu_kv_tree.c`, `metal_*_msl_*.h`, dead VPT headers)
-;;;   - 0 Graph-Tree / speculative control-plane / per-model symbols in `metal_graph_*`
-;;;   - 0 hardcoded `kernel void` shaders ANYWHERE in `csrc/backends/metal/`
-;;;   - Strictly `<= 67` files in `csrc/backends/metal/`
+;;; Enforces strictly what IS allowed to exist in `csrc/` (zero deleted-file
+;;; graveyards):
+;;;   - Exact positive allowlists for `csrc/*.ss`, `csrc/include/`, `csrc/core/`, `csrc/verify/`
+;;;   - Strict monotonic ceiling `<= 252` explicit FFI bindings across `csrc/ffi*.ss`
+;;;   - Strictly `<= 52` files & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
+;;;   - `std/` has `0` `csrc/ffi` imports; `runtime/emmu-kv/` allows only `profile-bundle.ss`
 ;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
 
 (export assert-pure-scheme-control-plane-boundary!
@@ -68,138 +68,90 @@
               ((%str-sfx? ".ss" name) (proc full rel))))))
       (directory-files dir))))
 
+(def (%check-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list)
+                       (ext : :t) leaks)
+  (if (not (file-exists? dir))
+    leaks
+    (let ((acc leaks))
+      (for-each
+        (lambda (name)
+          (let ((full (string-append dir "/" name)))
+            (when (and (file-exists? full)
+                       (not (eq? (file-type full) 'directory))
+                       (or (not ext) (%str-sfx? ext name)))
+              (unless (member name allowed)
+                (set! acc (cons (string-append "UNALLOWLISTED_CSRC_FILE: " rel-pfx "/" name) acc))))))
+        (directory-files dir))
+      acc)))
+
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
-  (let ((forb-files '("csrc/core/emmu_kv_tree.c"
-                      "csrc/backends/metal/metal_graph_tree.m"
-                      "csrc/backends/metal/metal_graph_batch.m"
-                      "csrc/backends/metal/metal_graph_op_encode.m"
-                      "csrc/backends/metal/metal_graph_msl_quant.h"
-                      "csrc/backends/metal/metal_graph_msl_ops.h"
-                      "csrc/backends/metal/metal_graph_msl_ssm.h"
-                      "csrc/backends/metal/metal_graph_msl_batch.h"
-                      "csrc/backends/metal/metal_graph_msl_batch_moe.h"
-                      "csrc/backends/metal/metal_vpt_moe_async.h"
-                      "csrc/backends/metal/metal_vpt_moe_bucketed.h"
-                      "csrc/backends/metal/metal_vpt_moe_full_ffn.h"
-                      "csrc/backends/metal/metal_vpt_moe_hybrid_cb.h"
-                      "csrc/backends/metal/metal_vpt_moe_oopp_cb.h"
-                      "csrc/backends/metal/metal_vpt_moe_unified_layer.h"
-                      "csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h"
-                      "csrc/core/substrate_distributed_protocol_bridge.c"
-                      "csrc/core/substrate_distributed_handoff_mesh.c"
-                      "csrc/core/substrate_cluster_quorum_failover.c"
-                      "csrc/core/substrate_federated_quorum_reconciler.c"
-                      "csrc/core/substrate_topology_governor.c"
-                      "csrc/core/substrate_durable_streaming_checkpoint.c"
-                      "csrc/core/substrate_resumable_silicon_bank.c"
-                      "csrc/core/substrate_streaming_silicon_fabric.c"
-                      "csrc/ffi-resumable-silicon-bank.ss"
-                      "csrc/ffi-streaming-silicon-fabric.ss"
-                      "csrc/ffi-observability-quota-drain.ss"
-                      "csrc/core/substrate_observability_quota_drain.c"
-                      "csrc/include/kont_emmu_observability_quota_drain.h"
-                      "csrc/ffi-audit-chain-policy-reload.ss"
-                      "csrc/core/substrate_audit_chain_policy_reload.c"
-                      "csrc/include/kont_emmu_audit_chain_policy_reload.h"
-                      "csrc/ffi-graceful-drain-checkpoint.ss"
-                      "csrc/core/substrate_graceful_drain_checkpoint.c"
-                      "csrc/include/kont_emmu_graceful_drain_checkpoint.h"
-                      "csrc/core/branch_steal_ops.c"
-                      "csrc/include/kont_branch_steal.h"
-                      "csrc/core/scheduler.c"
-                      "csrc/core/idwr_router.c"
-                      "csrc/core/single_flight_and_transport.c"
-                      "csrc/include/kont_single_flight.h"
-                      "csrc/core/merkle_kv_chain.c"
-                      ;; Zero-Graph C/FFI Purification: permanently forbid C-side Graph legacy!
-                      "csrc/include/kont_mtl_graph.h"
-                      "csrc/include/kont_graph_capture.h"
-                      "csrc/core/mtl_graph_stubs.c"
-                      "csrc/core/graph_capture_cache.c"
-                      "csrc/core/prim_graph_engine.c"
-                      "csrc/core/prim_graph_exec.c"
-                      "csrc/backends/metal/metal_graph_internal.h"
-                      "csrc/backends/metal/metal_graph_exec.m"
-                      "csrc/backends/metal/metal_graph_actuator.m"
-                      "csrc/backends/metal/metal_graph_store.m"
-                      "csrc/backends/cuda/cuda_graph_capture.cuh"
-                      "csrc/ffi-mtl-graph.ss"
-                      "csrc/core/offheap_session_kdf.c"
-                      "csrc/core/epoch_ledger.c"
-                      "csrc/core/shm_slab_ring.c"
-                      "csrc/core/shm_batch_ops.c"
-                      "csrc/core/shm_offheap_io.c"
-                      "csrc/core/spsc_worker_ring.c"))
-        (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
-        (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
-                      "csrc/include/kont_gpu_device.h"
-                      "csrc/include/kont_gpu_dispatch.h"
-                      "csrc/core/gpu_device_stubs.c"
-                      "csrc/backends/metal/metal_device_internal.h"
-                      "csrc/backends/metal/metal_device_actuator.m"
-                      "csrc/backends/metal/metal_gguf_store.m"
-                      "csrc/ffi-gpu-device.ss"))
-        (forb-syms  '("kont_mtl_graph_"
-                      "kont_mg_op_kind"
-                      "kont_graph_cache_"
-                      "kont_graph_capture_"
-                      "kont_mg_forward_batch_ex"
-                      "kont_mg_encode_batch_op"
-                      "kont_emmu_kv_tree_stage"
-                      "kont_emmu_kv_tree_commit_path"
-                      "kont_emmu_kv_tree_set_causal_experts"
-                      "kont_emmu_kv_tree_init"
-                      "kont_emmu_kv_tree_reset"
-                      "\"gemma4\"" "\"qwen4\"" "\"qwen3\"" "\"llama\""))
+  (let ((allowed-ss
+         '("build.ss" "ffi.ss" "ffi-syntax.ss" "ffi-engine.ss" "ffi-gpu-device.ss"
+           "ffi-looped.ss" "ffi-model-props.ss" "ffi-platform.ss" "ffi-shm.ss"))
+        (allowed-inc
+         '("kont_abi.h" "kont_abi_eval_slice.h" "kont_activation_neon.h" "kont_backend.h"
+           "kont_backend_defaults.h" "kont_bitset_neon.h" "kont_container_bounds.h"
+           "kont_cpu_pool_sync.h" "kont_dag_desc.h" "kont_dag_flags_gen.h"
+           "kont_dtype_matrix_gen.h" "kont_frontier_fusion.h" "kont_gemm_4b4r_neon.h"
+           "kont_gpu_device.h" "kont_gpu_dispatch.h" "kont_gqa_group4_neon.h"
+           "kont_hotpath_kernels.h" "kont_lazy_expert_overclock.h" "kont_linear_backend.h"
+           "kont_metal_mmap_window.h" "kont_model_spec.h" "kont_plan_bytecode.h"
+           "kont_profile_dispatch.h" "kont_provider_plugin.h" "kont_qwen4_engine.h"
+           "kont_qwen4_loader.h" "kont_qwen4_moe.h" "kont_qwen4_qsa_neon.h"
+           "kont_sampler.h" "kont_sampler_neon_exp.h" "kont_silicon_concurrency.h"
+           "kont_tensor.h" "kont_weight_binding.h"))
+        (allowed-core
+         '("cpu_gqa_simd.h" "dag_desc.c" "dtype_traits.c" "engine_facade.c"
+           "frontier_fusion_plan.c" "gpu_device_stubs.c" "hybrid_ssm.c" "hybrid_ssm_cpu.c"
+           "hybrid_ssm_cpu_workers.h" "hybrid_ssm_tree_workers.h" "kont_internal.h"
+           "kont_sha256.h" "layer_slice.c" "layer_slice_bounds.h" "lazy_expert_model.c"
+           "lazy_expert_overclock.c" "lazy_expert_slab_xfer.c" "lazy_expert_telemetry.c"
+           "lineage_cluster.c" "looped_depth.c" "looped_depth.h" "looped_depth_loader.c"
+           "mla_moe.c" "mla_moe_fixtures.c" "mla_moe_scratch.h" "model.c" "model_spec.c"
+           "moe_strata_cache.c" "moe_strata_cache.h" "plan_bytecode.c" "platform_catalog.c"
+           "prim_attn_geglu.c" "prim_hc_ple_qsa.c" "profile_dispatch.c" "qwen35_ops.h"
+           "qwen4_moe_ref_engine.c" "qwen4_moe_ref_exec.c" "registry.c" "sampler.c"
+           "silicon_concurrency.c" "substrate_process_guard.c" "topology.c" "weight_binding.c"))
+        (allowed-verify '("accel_ci_stubs.h" "cuda_vmm_ci_stub.h"))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
-        (max-files  67)
+        (max-files  52)
+        (max-ffi    252)
         (leaks      '()))
-    (for-each
-      (lambda (rel)
-        (when (file-exists? (string-append srcdir "/" rel))
-          (set! leaks (cons (string-append "FORBIDDEN_C_FILE: " rel) leaks))))
-      forb-files)
-    ;; Zero-Graph C/FFI Hard Boundary: forbid ANY `*graph*` filename anywhere under `csrc/`.
-    (let scan-csrc ((dir (string-append srcdir "/csrc")) (rel "csrc"))
-      (when (file-exists? dir)
-        (for-each
-          (lambda (name)
-            (let* ((full (string-append dir "/" name))
-                   (r    (string-append rel "/" name)))
-              (cond
-                ((eq? (file-type full) 'directory) (scan-csrc full r))
-                ((%sub-contains? (string-downcase name) "graph")
-                 (set! leaks (cons (string-append "FORBIDDEN_C_GRAPH_FILENAME: " r) leaks))))))
-          (directory-files dir))))
-    (for-each
-      (lambda (rel)
-        (let ((full (string-append srcdir "/" rel)))
-          (when (file-exists? full)
-            (call-with-input-file full
-              (lambda (p)
-                (let lp ()
-                  (let ((ln (read-line p)))
-                    (unless (eof-object? ln)
-                      (for-each
-                        (lambda (sym)
-                          (when (%sub-contains? ln sym)
-                            (set! leaks (cons (string-append rel " :: " sym) leaks))))
-                        forb-syms)
-                      (lp)))))))))
-      aud-files)
+    ;; 1. Positive directory allowlists for `csrc/`
+    (set! leaks (%check-allowlist (string-append srcdir "/csrc") "csrc" allowed-ss ".ss" leaks))
+    (set! leaks (%check-allowlist (string-append srcdir "/csrc/include") "csrc/include" allowed-inc #f leaks))
+    (set! leaks (%check-allowlist (string-append srcdir "/csrc/core") "csrc/core" allowed-core #f leaks))
+    (set! leaks (%check-allowlist (string-append srcdir "/csrc/verify") "csrc/verify" allowed-verify #f leaks))
+    ;; 2. Monotonic ceiling on explicit FFI declarations across `csrc/ffi*.ss`
+    (let ((ffi-cnt 0))
+      (for-each
+        (lambda (name)
+          (when (and (%str-pfx? "ffi" name) (%str-sfx? ".ss" name))
+            (let ((full (string-append srcdir "/csrc/" name)))
+              (when (file-exists? full)
+                (call-with-input-file full
+                  (lambda (p)
+                    (let lp ()
+                      (let ((ln (read-line p)))
+                        (unless (eof-object? ln)
+                          (let ((cl (%strip-comment ln)))
+                            (when (and (%str-pfx? "    (c-kont-" cl)
+                                       (not (%sub-contains? cl "(def ")))
+                              (set! ffi-cnt (+ ffi-cnt 1))))
+                          (lp))))))))))
+        allowed-ss)
+      (when (> ffi-cnt max-ffi)
+        (set! leaks (cons (string-append "EXPLICIT_FFI_CAP_EXCEEDED: "
+                                         (number->string ffi-cnt) " > " (number->string max-ffi))
+                          leaks))))
+    ;; 3. Metal actuator directory cap & 0 hardcoded `kernel void` shaders
     (when (file-exists? metal-dir)
       (let ((n-files 0))
         (for-each
           (lambda (name)
             (let ((full (string-append metal-dir "/" name)))
-              (when (and (file-exists? full)
-                         (not (eq? (file-type full) 'directory)))
+              (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
                 (set! n-files (+ n-files 1))
-                (for-each
-                  (lambda (pfx)
-                    (when (%str-pfx? pfx name)
-                      (set! leaks (cons (string-append "FORBIDDEN_METAL_PREFIX: " name) leaks))))
-                  forb-pfxs)
                 (call-with-input-file full
                   (lambda (p)
                     (let lp ()
@@ -213,6 +165,7 @@
           (set! leaks (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
                                            (number->string n-files) " > " (number->string max-files))
                             leaks)))))
+    ;; 4. Pure c-ast + semantic naming gate
     (for-each
       (lambda (sub)
         (let ((dir (string-append srcdir "/" sub)))
@@ -220,8 +173,7 @@
             (for-each
               (lambda (name)
                 (let ((full (string-append dir "/" name)))
-                  (when (and (file-exists? full)
-                             (not (eq? (file-type full) 'directory)))
+                  (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
                     (when (let has-digit? ((i 0))
                             (and (< i (string-length name))
                                  (let ((ch (string-ref name i)))
@@ -242,7 +194,29 @@
         "kernel/tile-pipeline/vpt-shaders"
         "kernel/tile-pipeline/profiles"
         "runtime/decode/platforms"))
-    ;; Anti-C-Escape Rule 1: ZERO `c-ast` / `gpu-dsl` imports in CPU control-plane Scheme dirs (recursive).
+    ;; 5. Pure-Scheme boundary: `std/` has 0 `csrc/ffi` imports; `runtime/emmu-kv/` allows only `profile-bundle.ss`
+    (%for-each-ss (string-append srcdir "/std") "std"
+      (lambda (full rel)
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ()
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
+                    (set! leaks (cons (string-append "STD_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
+                  (lp))))))))
+    (%for-each-ss (string-append srcdir "/runtime/emmu-kv") "runtime/emmu-kv"
+      (lambda (full rel)
+        (unless (string=? rel "runtime/emmu-kv/profile-bundle.ss")
+          (call-with-input-file full
+            (lambda (p)
+              (let lp ()
+                (let ((ln (read-line p)))
+                  (unless (eof-object? ln)
+                    (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
+                      (set! leaks (cons (string-append "EMMU_KV_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
+                    (lp)))))))))
+    ;; 6. Three Mechanical Anti-C-Escape Hard Boundaries
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
@@ -253,14 +227,14 @@
                   (let ((ln (read-line p)))
                     (unless (eof-object? ln)
                       (let ((cl (%strip-comment ln)))
-                        (for-each
-                          (lambda (imp)
-                            (when (%sub-contains? cl imp)
-                              (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
-                          '("compiler/abi/c-ast" "compiler/abi/gpu-dsl")))
+                        (when (%sub-contains? cl "compiler/abi/")
+                          (for-each
+                            (lambda (imp)
+                              (when (%sub-contains? cl imp)
+                                (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
+                            '("compiler/abi/c-ast" "compiler/abi/gpu-dsl"))))
                       (lp)))))))))
       '("std" "runtime/decode" "runtime/emmu-kv" "server/idwr-mesh"))
-    ;; Anti-C-Escape Rule 2: ZERO control-plane policy symbols inside GPU kernel AST modules (recursive).
     (let ((forb-ctrl '("rollback_wave" "accept_reject" "lfu_evict" "lru_evict"
                        "engram_lookup" "bpe_merge" "utf8_decode" "tree_stage"
                        "kv_compact_policy" "c4_linearize")))
@@ -278,7 +252,6 @@
                             (set! leaks (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok) leaks))))
                         forb-ctrl))
                     (lp)))))))))
-    ;; Anti-C-Escape Rule 3: ZERO raw vendor GPU tokens in governed portable Tile IR files.
     (let ((forb-v '("device const" "simd_sum" "tg-array" "tg-barrier"
                     "simdgroup_float8x8" "simdgroup_multiply_accumulate"
                     "threadgroup_position_in_grid" "simdgroup_index_in_threadgroup"
@@ -312,21 +285,7 @@
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
-    ;; Anti-C-Escape Rule 4: Positive Structural Plane Boundaries.
-    ;; - Top-level `std/` plane is 100% pure Scheme + POO (ZERO `csrc/ffi*` imports).
-    ;; - Production Scheme planes (`std/`, `runtime/`, `server/`, `compiler/`, `kernel/`, `models/`)
-    ;;   MUST NOT carry redundant `smp` filenames (True-SMP is native to Gerbil threads/Actors).
-    (%for-each-ss (string-append srcdir "/std") "std"
-      (lambda (full rel)
-        (call-with-input-file full
-          (lambda (p)
-            (let lp ()
-              (let ((ln (read-line p)))
-                (unless (eof-object? ln)
-                  (let ((cl (%strip-comment ln)))
-                    (when (%sub-contains? cl "csrc/ffi")
-                      (set! leaks (cons (string-append "STD_FFI_BOUNDARY_VIOLATION: " rel) leaks))))
-                  (lp))))))))
+    ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames (True-SMP is native).
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
@@ -335,7 +294,7 @@
               (set! leaks (cons (string-append "REDUNDANT_SMP_PROD_FILENAME: " rel) leaks))))))
       '("std" "runtime" "server" "compiler" "kernel" "models"))
     (unless (null? leaks)
-      (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
+      (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))
   (void))
 
@@ -348,8 +307,8 @@
                                   (else #f)))
                           raw-spec)))
     (when (member "csrc/ffi" mods)
-      (error "BUILD CONTRACT VIOLATION (Lever E): Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi"))
+      (error "BUILD CONTRACT VIOLATION: Yuanxu Server __std-make-spec MUST NOT import umbrella :tao3k/kontinuum/csrc/ffi"))
     (let ((leaks (filter (lambda (m) (%str-pfx? "kernel/tile-pipeline/shader-bundle" m)) mods)))
       (unless (null? leaks)
-        (error "BUILD CONTRACT VIOLATION (Lever E): Yuanxu Server __std-make-spec MUST NOT pull build-time shader-bundle codegen modules"
+        (error "BUILD CONTRACT VIOLATION: Yuanxu Server __std-make-spec MUST NOT pull build-time shader-bundle codegen modules"
                leaks)))))

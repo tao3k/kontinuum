@@ -12,7 +12,7 @@
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/engine)

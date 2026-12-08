@@ -7,7 +7,8 @@
 ;;; 32 KiB TG SRAM & Audit0ULP AST Custody, Live `Q4_0 8x64 AMX` 0-ULP GPU
 ;;; Parity (`memcmp == 0`), Negative Mutant Rejection & Live Atomic PSO Promotion.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
@@ -62,7 +63,7 @@
                (k-good (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity 'apple8-m2pro 512 #t))
                (k-mut  (compose-msl-tile-negative-mutant-q4 512))
                (model  (c-kont-model-create 2 512 8 2 1024 256 16 42))
-               (arena  (c-kont-arena-create 128 (c-kont-model-kv-block-bytes model)))
+               (arena  (emmu-arena-create 128 (c-kont-model-kv-block-bytes model)))
                (eng    (c-kont-engine-create "metal" model arena 8 128)))
           (dynamic-wind
             (lambda () (void))
@@ -103,5 +104,5 @@
                 (evolution-engine-reset-worker! evo)))
             (lambda ()
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy model))))))))

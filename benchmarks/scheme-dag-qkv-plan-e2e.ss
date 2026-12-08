@@ -13,7 +13,9 @@
 ;;;   4. Verify dual-path speculative Byte-DFA `'mask-failed` fail-closed parity
 ;;;      between C11 `c-kont-spec-wave-exec-ex-s32` and Scheme `smp-exec-spec-wave-core!`.
 
-(import :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/compute-plane/worker-pool
@@ -22,11 +24,11 @@
 
 (def (verify-backend-qkv-plan backend-name)
   (let* ((m   (c-kont-model-create 1 512 8 2 1024 1024 16 42))
-         (ar  (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+         (ar  (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
          (eng (c-kont-engine-create backend-name m ar 8 128))
          (bc  (c-kont-batch-ctx-create m 8 128))
-         (s1  (c-kont-seq-create ar 16))
-         (s2  (c-kont-seq-create ar 16))
+         (s1  (emmu-seq-create ar 16))
+         (s2  (emmu-seq-create ar 16))
          (dag-fused (compile-scheme-dag backend-name #t 16 1 'mixed 'gqa-dense 1 #f
                                         '((metal-fused-qkv? . #t))))
          (dag-split (compile-scheme-dag backend-name #t 16 2 'mixed 'gqa-dense 1 #f
@@ -94,12 +96,12 @@
                        " audit0ulp_exact=" (= h-fused h-split)
                        " fnv64=" h-fused " tok=" tok-fused
                        " 40step_fused_ms=" ms-fused " 40step_split_ms=" ms-split)))
-        (c-kont-seq-release-all s1)
-        (c-kont-seq-release-all s2)
+        (emmu-seq-release-all! s1)
+        (emmu-seq-release-all! s2)
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy eng)
-        (let ((live (c-kont-arena-live-blocks ar)))
-          (c-kont-arena-destroy ar)
+        (let ((live (emmu-arena-live-blocks ar)))
+          (emmu-arena-destroy! ar)
           (c-kont-model-destroy m)
           (unless (and ok? (fx= live 0))
             (error "backend QKV plan verification failed" backend-name live)))))))
@@ -109,13 +111,13 @@
   ;; (`smp-exec-spec-wave-core!`) fail closed (`-1`, zero slab leaks) when an
   ;; active Byte-DFA has an invalid state `-1` (never falling back to unconstrained!).
   (let* ((m   (c-kont-model-create 1 64 4 2 128 128 16 42))
-         (ar  (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+         (ar  (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
          (eng (c-kont-engine-create "cpu" m ar 8 64))
          (bc  (c-kont-batch-ctx-create m 8 64))
          (tok (c-kont-tok-create-synthetic-bpe))
-         (dfa (c-kont-dfa-create 2 0))
-         (s1  (c-kont-seq-create ar 16))
-         (s2  (c-kont-seq-create ar 16))
+         (dfa (emmu-dfa-create 2 0))
+         (s1  (emmu-seq-create ar 16))
+         (s2  (emmu-seq-create ar 16))
          (dr  (make-s32vector 4 1))
          (out-t (make-s32vector 16 0))
          (out-c (make-u32vector 2 0))
@@ -131,24 +133,24 @@
          (rc-smp (smp-exec-spec-wave-core!
                    eng m bc tok 8 64 #f (vector desc0 desc1) -1 1 #f 8
                    out-t out-c out-w out-h out-lp out-tc out-ti out-tl 4))
-         (wave (c-kont-spec-wave-create 4 4))
+         (wave (spec-wave-create 4 4))
          (cfg-s32 (s32vector -1 -1 0 0 0 0 0 0))
          (fp-f64  (f64vector 0.0 1.0 1.0)))
-    (c-kont-spec-wave-push-coexec-ex-s32
-      wave s1 0 1 dr 0 2 #f dfa tok cfg-s32 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 1 (make-s32vector 0 0) (make-s32vector 0 0) (make-f64vector 0 0.0) 0)
-    (let ((rc-c11 (c-kont-spec-wave-exec-ex-s32
+    (spec-wave-push-coexec-s32!
+      wave s1 0 1 dr 0 2 #f dfa tok cfg-s32 fp-f64 1 (make-s32vector 0 0))
+    (let ((rc-c11 (engine-spec-wave-exec-ex-s32!
                     wave eng bc 1 0 out-t out-c out-w out-h out-lp out-tc out-ti out-tl)))
       (displayln "  [DUAL-PATH MASK-FAILED] c11_rc=" rc-c11 " smp_rc=" rc-smp
                  " parity=" (and (fx= rc-c11 -1) (fx= rc-smp -1)))
-      (c-kont-spec-wave-destroy wave)
-      (c-kont-seq-release-all s1)
-      (c-kont-seq-release-all s2)
-      (c-kont-dfa-destroy dfa)
+      (spec-wave-destroy! wave)
+      (emmu-seq-release-all! s1)
+      (emmu-seq-release-all! s2)
+      (emmu-dfa-destroy! dfa)
       (c-kont-tok-destroy tok)
       (c-kont-batch-ctx-destroy bc)
       (c-kont-engine-destroy eng)
-      (let ((live (c-kont-arena-live-blocks ar)))
-        (c-kont-arena-destroy ar)
+      (let ((live (emmu-arena-live-blocks ar)))
+        (emmu-arena-destroy! ar)
         (c-kont-model-destroy m)
         (unless (and (fx= rc-c11 -1) (fx= rc-smp -1) (fx= live 0))
           (error "dual-path mask-failed fail-closed mismatch" rc-c11 rc-smp live))))))

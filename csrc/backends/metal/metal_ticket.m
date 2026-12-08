@@ -40,12 +40,6 @@ static inline void ticket_flush_enc(id<MTLComputeCommandEncoder> __strong *enc_p
 }
 
 static void release_slot_pins(kont_metal_cmd_slot_t *slot) {
-    for (uint32_t j = 0u; j < slot->pinned_count; ++j) {
-        if (slot->pinned_seqs[j]) {
-            kont_seq_release_all(slot->pinned_seqs[j]);
-            slot->pinned_seqs[j] = NULL;
-        }
-    }
     slot->pinned_count = 0u;
 }
 
@@ -136,23 +130,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             }
         }
 
-        /* Pass 1b (Quint `invNoGpuUseAfterFree`): retain COW pins until fence retirement. */
+        /* Pass 1b: Pure Scheme owns slab/seq refcounts & pins active sequences across flight. */
         slot->pinned_count = 0u;
-        for (uint32_t b = 0; b < B; ++b) {
-            kont_seq_t *seq = bc->seqs[b];
-            int seen = 0;
-            for (uint32_t k = 0; k < b; ++k) {
-                if (bc->seqs[k] == seq) { seen = 1; break; }
-            }
-            if (!seen) {
-                kont_seq_t *pin = kont_seq_fork(seq);
-                if (!pin) {
-                    release_slot_pins(slot);
-                    return invalid_ticket;
-                }
-                slot->pinned_seqs[slot->pinned_count++] = pin;
-            }
-        }
 
         if (m->qwen4_model && mc->prim_exec) {
             kont_exec_ticket_t qt = kont_metal_prim_submit_slot(rt, mc, slot, slot_id, plan, bc,

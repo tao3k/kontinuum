@@ -11,7 +11,7 @@
 ;;;     gxi -:p4 t/yanxu/Server/idwr-ascent-spine-migration-test.ss qwen35b
 ;;;     gxi -:p4 t/yanxu/Server/idwr-ascent-spine-migration-test.ss gemma26b
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/ascent-spine-migration)
@@ -143,7 +143,7 @@
                     (unless req61
                       (error "REQ-IDWR-61 verification failed!" label mtl-pk thm16-ok hy-skips migs post-hit post-cbs))))))
             (finally (close-spine-lda-wavefront! sw)))))
-      (finally (c-kont-idwr-pager-close pager)))))
+      (finally (idwr-pager-close! pager)))))
 
 (def (run-ascent-spine-migration-live!)
   (let* ((argv (command-line))

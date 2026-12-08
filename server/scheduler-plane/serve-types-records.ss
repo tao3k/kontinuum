@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -105,8 +105,8 @@
 ;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010 / ADR-0013 Stage 3A).
 ;;; `pf-state` & `off-state`: 0 = idle, 1 = SMP slice in flight, 2 = ready to commit, 3 = failed, 4 = slice-paused.
 (defstruct pinned-session
-  ((seq            :? :foreign)  ;; HBM kont_seq_t* when resident in HBM, #f when offloaded to DRAM
-   (offload        :? :foreign)  ;; Host DRAM kont_offload_seq_t* when offloaded, #f when in HBM
+  ((seq            :? :t)  ;; HBM kont_seq_t* when resident in HBM, #f when offloaded to DRAM
+   (offload        :? :t)  ;; Host DRAM kont_offload_seq_t* when offloaded, #f when in HBM
    (pvec           :  :vector)
    (phash          :  :integer)
    (expire-ms      :  :integer)
@@ -114,12 +114,12 @@
    (last-access-ms :- :integer)
    (block-count    :- :fixnum)
    (spine-hash     :  :integer)  ;; Shared C4 spine lineage hash (> 0) for Q2 group-coherent spill
-   (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during sliced/async restore
+   (pf-seq         :? :t)        ;; Disjoint reserved HBM emmu-seq during sliced/async restore
    (pf-state       :  AtomicFxBox)
    (pf-done        :? Completion)
    (pf-cursor      :- :fixnum)   ;; Next block index for sliced DRAM->HBM restore
    (pf-total       :- :fixnum)   ;; Total blocks for sliced DRAM->HBM restore
-   (off-pending    :? :foreign)  ;; Staging kont_offload_seq_t* during sliced HBM->DRAM offload
+   (off-pending    :? :t)        ;; Staging dram-offload-seq during sliced HBM->DRAM offload
    (off-state      :  AtomicFxBox)
    (off-done       :? Completion)
    (off-cursor     :- :fixnum)   ;; Next block index for sliced HBM->DRAM offload
@@ -128,7 +128,7 @@
    (gov            :  kv-scope))
   final: #t)
 
-(def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
+(def (make-hbm-pinned-session (seq : :t) (pvec : :vector) (phash : :integer)
                               (expire-ms : :integer) (producer-key : :string)
                               (now : :integer) (block-count : :fixnum)
                               (spine-hash : :integer := 0)
@@ -144,7 +144,7 @@
    (plen                :  :fixnum)
    (leader-id           :  :string)
    (siblings            :- :list)      ;; follower gen-reqs (indices 1..n-1)
-   (prefix-seq          :? :foreign)   ;; Zero-KV-copy COW `kont_seq_t*` snapshot (`O(prefix_blocks)` metadata)
+   (prefix-seq          :? :t)        ;; Zero-KV-copy COW `emmu-seq` snapshot (`O(prefix_blocks)` metadata)
    (shared-prompt-slabs :- :fixnum)
    (unforked-count      :- :fixnum)
    (fanned-out?         :- :boolean)
@@ -177,10 +177,10 @@
    (contract         :? plan-contract)
    (cancelled?       :  AtomicFxBox)
    ;; Scheduler-owned mutable fields (touched only on scheduler thread once admitted):
-   (seq              :? :foreign)
-   (bitset           :? :foreign)
-   (step-bitset      :? :foreign)
-   (dfa              :? :foreign)
+   (seq              :? :t)
+   (bitset           :? :t)
+   (step-bitset      :? :t)
+   (dfa              :? :t)
    (dfa-owned?       :- :boolean)
    (dfa-state        :- :fixnum)
    (ckpt-dfa-state   :- :fixnum)
@@ -281,7 +281,7 @@
    (model            :  :foreign)
    (tok              :  :foreign)
    (digit-table      :  :vector)
-   (arena            :  :foreign)
+   (arena            :  :t)
    (engine           :  :foreign)
    (bctx             :  :foreign)
    (bctx-pf          :  :foreign)
@@ -597,20 +597,20 @@
   => :void
   (using (r req :- gen-req)
     (when r.step-bitset
-      (c-kont-bitset-destroy r.step-bitset)
+      (emmu-bitset-destroy! r.step-bitset)
       (set! r.step-bitset #f))
     (when (and r.dfa r.dfa-owned?)
-      (c-kont-dfa-destroy r.dfa))
+      (emmu-dfa-destroy! r.dfa))
     (set! r.dfa #f)
     (set! r.dfa-owned? #f)
     (when r.bitset
-      (c-kont-bitset-destroy r.bitset)
+      (emmu-bitset-destroy! r.bitset)
       (set! r.bitset #f))
     (when r.ckpt
       (release-unified-checkpoint! r.ckpt)
       (set! r.ckpt #f))
     (when r.seq
-      (c-kont-seq-release-all r.seq)
+      (emmu-seq-release-all! r.seq)
       (set! r.seq #f))))
 
 (def (flush-sse-buf! (req : gen-req))

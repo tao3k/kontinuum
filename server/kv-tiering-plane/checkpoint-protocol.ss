@@ -39,7 +39,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax)
@@ -89,7 +89,7 @@
    (revoked-flag           :  AtomicFxBox)
    (oneshot-claim          :  AtomicFxBox)
    ;; Model recurrent state (KV / MLA / SSM):
-   (kv-seq                 :? :foreign)
+   (kv-seq                 :? :t)
    (state-kind             :  :symbol)     ;; 'paged-kv | 'mla-latent | 'ssm-snapshot
    (cut-policy             :  :symbol)     ;; 'keep | 'replay
    (materialized-kv-pos    :  :fixnum)     ;; last position materialized in KV/SSM slabs
@@ -118,7 +118,7 @@
   final: #t)
 
 (defstruct checkpoint-restore-view
-  ((seq                    :? :foreign)    ;; live COW handle on 'keep; #f on 'replay
+  ((seq                    :? :t)    ;; live COW handle on 'keep; #f on 'replay
    (branch-id              :  :string)
    (incarnation            :  :fixnum)
    (generation             :  :fixnum)
@@ -176,7 +176,7 @@
        generation: (generation : :fixnum := 0)
        prompt-tag-name: (prompt-tag-name : :symbol := 'kont-unified-checkpoint)
        prompt-tag: (prompt-tag #f)
-       source-seq: (source-seq :? :foreign := #f)
+       source-seq: (source-seq :? :t := #f)
        state-kind: (state-kind : :symbol := 'paged-kv)
        cut-policy: (cut-policy : :symbol := 'keep)
        materialized-kv-pos: (materialized-kv-pos : :fixnum)
@@ -212,11 +212,11 @@
     (error "Unified checkpoint 'keep policy requires live source-seq" branch-id))
   (let* ((t0 (now-s))
          (forked (if (eq? cut-policy 'keep)
-                   (c-kont-seq-fork source-seq)
+                   (emmu-seq-fork source-seq)
                    #f)))
     (when (and (eq? cut-policy 'keep) (not forked))
       (error "Unified checkpoint COW prefix fork failed" branch-id))
-    (let* ((n-blocks (if forked (c-kont-seq-block-count forked) 0))
+    (let* ((n-blocks (if forked (emmu-seq-block-count forked) 0))
            (cap-us (* (- (now-s) t0) 1000000.0))
            (tag (or prompt-tag (make-continuation-prompt-tag prompt-tag-name))))
       (make-unified-checkpoint
@@ -291,7 +291,7 @@
       (let* ((t0 (now-s))
              (kv-handle c.kv-seq)
              (fresh-seq (if (eq? c.cut-policy 'keep)
-                          (and kv-handle (c-kont-seq-fork kv-handle))
+                          (and kv-handle (emmu-seq-fork kv-handle))
                           #f)))
         (when (and (eq? c.cut-policy 'keep) (not fresh-seq))
           (error "Unified checkpoint COW fork returned NULL" c.branch-id))
@@ -352,7 +352,7 @@
         (values 0 0.0))
       (let* ((t0 (now-s))
              (kv-handle c.kv-seq)
-             (n (c-kont-seq-release-all kv-handle))
+             (n (emmu-seq-release-all! kv-handle))
              (rel-us (* (- (now-s) t0) 1000000.0)))
         (set! c.kv-seq #f)
         (set! c.released? #t)

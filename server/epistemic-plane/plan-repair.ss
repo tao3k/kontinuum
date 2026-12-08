@@ -9,7 +9,7 @@
 ;;;   C11 FFI vocab-bitset masking and OpenAI repair receipt builder.
 ;;;   Strictly ZERO `Any` types.
 
-(import :tao3k/kontinuum/csrc/ffi-arena
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
  :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator)
 
@@ -25,7 +25,7 @@
         apply-contextual-digit-mask!
         build-repair-receipt-obj)
 
-(def (apply-repair-bans! (tok : :foreign) (bs : :foreign) (ban-strings :~ (list-of? string?) :- :list))
+(def (apply-repair-bans! (tok : :foreign) (bs : :t) (ban-strings :~ (list-of? string?) :- :list))
   => :fixnum
   (let ((total 0))
     (for-each
@@ -69,32 +69,32 @@
         (lp (fx+ id 1))))
     tbl))
 
-(def (apply-contextual-digit-mask! (step-bs : :foreign)
-                                   (base-bs :? :foreign)
+(def (apply-contextual-digit-mask! (step-bs : :t)
+                                   (base-bs :? :t)
                                    (digit-table : :vector)
                                    (mask-spec : :list))
-  => :foreign
+  => :t
   (if (and (pair? mask-spec) (eq? (car mask-spec) 'allow))
     (begin
-      (c-kont-bitset-clear-all step-bs)
+      (emmu-bitset-clear-all! step-bs)
       (for-each
         (lambda ((d :- :fixnum))
           (for-each
-            (lambda ((id :- :fixnum)) (c-kont-bitset-allow step-bs id))
+            (lambda ((id :- :fixnum)) (emmu-bitset-allow! step-bs id))
             (vector-ref digit-table (fx+ 11 d))))
         (cdr mask-spec))
       (when base-bs
-        (c-kont-bitset-intersect step-bs step-bs base-bs)))
+        (emmu-bitset-intersect! step-bs step-bs base-bs)))
     (let ((banned-digits (if (and (pair? mask-spec) (eq? (car mask-spec) 'ban))
                            (cdr mask-spec)
                            mask-spec)))
-      (c-kont-bitset-set-all step-bs)
+      (emmu-bitset-set-all! step-bs)
       (when base-bs
-        (c-kont-bitset-intersect step-bs step-bs base-bs))
+        (emmu-bitset-intersect! step-bs step-bs base-bs))
       (for-each
         (lambda ((d :- :fixnum))
           (for-each
-            (lambda ((id :- :fixnum)) (c-kont-bitset-ban step-bs id))
+            (lambda ((id :- :fixnum)) (emmu-bitset-ban! step-bs id))
             (vector-ref digit-table d)))
         banned-digits)))
   step-bs)

@@ -19,7 +19,8 @@
 ;;;    enforcing fail-closed Weaver tenant, epoch-fence, and disjoint write-region guards.
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -168,7 +169,7 @@
            (per     (fxquotient (fx+ nq (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nq (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-s32-fused-prune-batched-attn-range
+        (let ((ok (emmu-s32-fused-prune-batched-attn-range!
                     q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32
                     k-slab v-slab B nq nkv 0 nq nb bt hd wdom req-domains
                     nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
@@ -181,7 +182,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nq (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-s32-fused-prune-batched-attn-range
+                     (ok (emmu-s32-fused-prune-batched-attn-range!
                            q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32
                            k-slab v-slab B nq nkv lo hi nb bt hd wdom req-domains
                            nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))

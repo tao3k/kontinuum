@@ -16,7 +16,8 @@
 ;;;      for Compute DAG bits 20 (`cuda_ptq1_q2t`) & 21 (`cuda_gdn_state_f16`),
 ;;;      including fail-closed rejection when bit 21 is forged under `Audit0ULP`.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
@@ -108,7 +109,7 @@
 
     (test-case "Live engine DAG install & health payload enforce CUDA Q2T (bit 20) & fail-closed FP16 GDN (bit 21)"
       (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 8 8 3 "" 0 0 0 0 32 8 101))
-             (a (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+             (a (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
              (eng (c-kont-engine-create "cpu" m a 8 32)))
         (reset-server-dag-controller!)
         ;; Audit0ULP: bit 20 ON, bit 21 OFF.
@@ -154,5 +155,5 @@
           (check (hash-ref hp "cuda_ptq1_q2t") => #t)
           (check (hash-ref hp "cuda_gdn_state_f16") => #t))
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))))

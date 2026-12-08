@@ -16,7 +16,8 @@
 ;;;        telemetry accounting (`live_sliced_waves`, `slice_segments_executed`,
 ;;;        `slice_prefetch_submitted`, `slice_evict_submitted`, `slice_yields_total`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -53,7 +54,7 @@
          (V (c-kont-tok-vocab-size tok))
          (m (c-kont-model-create n-layers 128 4 2 256 V 4 9062))
          (bpb (c-kont-model-kv-block-bytes m))
-         (a (c-kont-arena-create 64 bpb))
+         (a (emmu-arena-create 64 bpb))
          (eng (c-kont-engine-create backend-name m a 8 64))
          (bctx (c-kont-batch-ctx-create m 8 64))
          (bctx-pf (c-kont-batch-ctx-create m 8 64))
@@ -88,7 +89,7 @@
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy a)
+  (emmu-arena-destroy! a)
   (c-kont-model-destroy m)
   (c-kont-tok-destroy tok))
 
@@ -148,8 +149,8 @@
               ;; At normal pressure (`rolling-cold-layers == 0`), active cuts MUST be empty (zero overhead)!
               (check (active-layer-slice-cuts m eng) => '())
               ;; Run unsliced baseline across 4 prompt tokens (prefill compute_logits=2) + 1 decode token (compute_logits=3)
-              (let* ((s-ref (c-kont-seq-create a 8))
-                     (s-slc (c-kont-seq-create a 8))
+              (let* ((s-ref (emmu-seq-create a 8))
+                     (s-slc (emmu-seq-create a 8))
                      (prompt '#(1 2 3 4)))
                 ;; Reference unsliced prefill (compute_logits=2 selective final) + decode (compute_logits=3)
                 (c-kont-batch-reset bctx-pf)
@@ -205,9 +206,9 @@
                   (check (online-profile-tuner-tick! st '() 1610 #f) => #f) ;; hysteresis 1/2
                   (check (online-profile-tuner-tick! st '() 1620 #f) => #t) ;; hysteresis 2/2 -> restored!
                   (check (active-layer-slice-cuts m eng) => '()))
-                (c-kont-seq-release-all s-ref)
-                (c-kont-seq-release-all s-slc)
-                (check (c-kont-arena-live-blocks a) => 0)))
+                (emmu-seq-release-all! s-ref)
+                (emmu-seq-release-all! s-slc)
+                (check (emmu-arena-live-blocks a) => 0)))
             (lambda ()
               (memory-governor-set-test-probe! #f)
               (%destroy-stage12-env! tok m a eng bctx bctx-pf radix))))))))

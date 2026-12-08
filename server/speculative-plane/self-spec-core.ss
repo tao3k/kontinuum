@@ -5,7 +5,9 @@
 ;;; Core Single-Request Self-Speculation, Dynamic-Depth Effect Handlers & Metrics
 ;;; (`server/speculative-plane/self-spec-core.ss`, split from `server/speculative-plane/self-spec.ss`).
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/atomic
@@ -411,7 +413,7 @@
                                   (vector c.actor-id 'dynamic-pre cur-pos win pf-comp)
                                   (lambda () 'inline))))
                (t0 (now-s))
-               (dn (c-kont-engine-dynamic-depth-s32
+               (dn (engine-dynamic-depth-s32!
                      s.engine s.bctx r.seq cur-pos r.last-tok
                      %self-spec-target-passes win %self-spec-margin %self-spec-prob
                      det c.acc-buf c.dd-meta-u32 c.dd-mg-f32))
@@ -485,7 +487,7 @@
                                   (vector c.actor-id 'looped-pre-verify cur-pos eff-draft-w pf-comp)
                                   (lambda () 'inline))))
                (t0 (now-s))
-               (acc (c-kont-engine-looped-self-spec-s32
+               (acc (engine-looped-self-spec-s32!
                       s.engine s.bctx r.seq cur-pos r.last-tok
                       1 eff-draft-w %self-spec-margin
                       c.pf-buf pf-len det c.acc-buf c.dr-u32))
@@ -542,7 +544,7 @@
 
 (def (self-spec-health-payload model)
   (hash ("mode" %self-spec-mode)
-        ("has_mtp_head" (and model (= (c-kont-model-has-mtp-head model) 1)))
+        ("has_mtp_head" (and model (= (model-has-mtp-head model) 1)))
         ("loop_passes" (if model (c-kont-model-loop-passes model) 1))
         ("loop_max_passes" (if model (c-kont-model-loop-max-passes model) 1))
         ("margin_thresh" %self-spec-margin)

@@ -20,7 +20,7 @@
 
 (import :std/vector/u8vector
         (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (def +kbp-magic+          #x3150424B)
@@ -102,7 +102,7 @@
            (dummy-c (make-u32vector 1 0))
            (dummy-o (make-u64vector 8 0))
            (t0      (%now-ms)))
-      (unless (= 1 (c-kont-idwr-neon-bitplane-op
+      (unless (= 1 (idwr-neon-bitplane-op!
                      +neon-bp-plane0+ "" kbp hdr x-f32 wave-tokens row-start row-count
                      0 dummy-c n-threads y0 dummy-o))
         (error "kont_idwr_neon_bitplane_op (Plane-0) failed" row-start row-count))
@@ -147,7 +147,7 @@
            (dummy-c (make-u32vector 1 0))
            (dummy-o (make-u64vector 8 0))
            (t0      (%now-ms)))
-      (unless (= 1 (c-kont-idwr-neon-bitplane-op
+      (unless (= 1 (idwr-neon-bitplane-op!
                      +neon-bp-plane1-msk+ "" kbp hdr x-f32 wave-tokens row-start row-count
                      dirty-mask-u32 dummy-c n-threads io-y-f32 dummy-o))
         (error "kont_idwr_neon_bitplane_op (Plane-1) failed" dirty-mask-u32 row-start))
@@ -194,7 +194,7 @@
            (n-rows (* (gguf-tensor-d1 t) (gguf-tensor-d2 t) (gguf-tensor-d3 t)))
            (yref   (make-f32vector (* wave-tokens row-count) 0.0))
            (t0     (%now-ms)))
-      (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+      (unless (= 1 (idwr-neon-file-quant-matmul!
                      (gguf-index-path gidx) (gguf-tensor-abs-off t) +neon-dtype-q4-0+
                      n-rows n-cols x-f32 wave-tokens row-start row-count n-threads 0 yref 0))
         (error "kont_idwr_neon_file_quant_matmul (Q4_0 ref) failed" tensor-name))

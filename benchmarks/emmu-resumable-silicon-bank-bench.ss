@@ -12,9 +12,8 @@
 ;;;   [3] UMA Critical Pressure Auto-Park + Idle Drain + Cross-Thread True-SMP Resume
 ;;;   [4] Firewall Tripped While Parked -> Forced 0-ULP Full-Q4_K Quarantine Resume
 
-(import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
-        :tao3k/kontinuum/csrc/ffi-escape-residency-wave
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank)
 
 (def (now-ms) (* (time->seconds (current-time)) 1000.0))

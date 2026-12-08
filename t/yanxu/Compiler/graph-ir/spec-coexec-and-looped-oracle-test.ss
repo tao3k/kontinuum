@@ -13,7 +13,8 @@
 ;;;      Compute DAG Bits 18 & 19 (`KONT_DAG_CUDA_SELECTIVE_LOGITS`,
 ;;;      `KONT_DAG_CUDA_LOOPED_DEPTH`) Scheme-vs-C11 FNV-64 Digest Parity (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object
@@ -49,8 +50,8 @@
                          (sd (list-ref tup 3))
                          (lg (make-f32vector V 0.0))
                          (u8m (if (= mmode 0) #f (make-u8vector V 0)))
-                         (bs (if (= mmode 0) #f (c-kont-bitset-create V))))
-                    (when bs (c-kont-bitset-clear-all bs))
+                         (bs (if (= mmode 0) #f (emmu-bitset-create V))))
+                    (when bs (emmu-bitset-clear-all! bs))
                     (let lp ((i 0))
                       (when (< i V)
                         (let ((val (cond
@@ -66,14 +67,14 @@
                                          (else #f))))
                             (when allow?
                               (u8vector-set! u8m i 1)
-                              (c-kont-bitset-allow bs i))))
+                              (emmu-bitset-allow! bs i))))
                         (lp (+ i 1))))
                     (let* ((o-tok (oracle-masked-argmax-f32 lg u8m))
-                           (c-tok (c-kont-bitset-apply-and-argmax-f32 bs lg V))
+                           (c-tok (emmu-bitset-apply-and-argmax-f32 bs lg V))
                            (allows-ok? (or (not bs)
                                            (< c-tok 0)
-                                           (= (c-kont-bitset-allows bs c-tok) 1))))
-                      (when bs (c-kont-bitset-destroy bs))
+                                           (= (emmu-bitset-allows? bs c-tok) 1))))
+                      (when bs (emmu-bitset-destroy! bs))
                       (and (= o-tok c-tok)
                            allows-ok?
                            (or (not (= mmode 3)) (= c-tok -1))

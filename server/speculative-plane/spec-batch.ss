@@ -14,7 +14,8 @@
 ;;;   - SplitMix64 seeded deterministic sampling & calibrated `logprobs` (`w=W == w=0`)
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -168,7 +169,7 @@
 
 (def (ensure-spec-wave!)
   (unless *shared-spec-wave*
-    (set! *shared-spec-wave* (c-kont-spec-wave-create *wave-max-reqs* *wave-max-w*)))
+    (set! *shared-spec-wave* (spec-wave-create *wave-max-reqs* *wave-max-w*)))
   *shared-spec-wave*)
 
 ;; Per-request staged metadata for one coalesced speculative wave.
@@ -228,7 +229,7 @@
       (f64vector-set! *spec-coexec-f64* 3 rep-p)
       (f64vector-set! *spec-coexec-f64* 4 pres-p)
       (f64vector-set! *spec-coexec-f64* 5 freq-p)
-      (c-kont-spec-wave-push-coexec-ex-s32
+      (spec-wave-push-coexec-ex-s32!
         wave r.seq cur-pos r.last-tok drafts draft-off dlen
         r.bitset r.dfa s.tok *spec-coexec-cfg* *spec-coexec-f64* seed *spec-coexec-hist*
         bids bvals))))
@@ -351,7 +352,7 @@
             (spec-cascade-propose-wave-smp!
               jobs s.model s.tok V eos lpool mdig qmode
               *smp-wave-drafts* *smp-wave-draft-lens* *wave-max-stride* desired-w))))
-      (c-kont-spec-wave-reset wave)
+      (spec-wave-reset! wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme True-SMP
       ;; cooperative speculative verification (`server/compute-plane/spec-verify.ss`).
@@ -454,16 +455,16 @@
                                  (push-coexec-wave-entry!
                                    wave s r cur-pos drafts-buf drafts-off dlen eos))
                                 ((and has-off? r.bitset)
-                                 (c-kont-spec-wave-push-off-masked-s32
+                                 (spec-wave-push-off-masked-s32!
                                    wave r.seq cur-pos r.last-tok drafts-buf drafts-off dlen r.bitset))
                                 (has-off?
-                                 (c-kont-spec-wave-push-off-s32
+                                 (spec-wave-push-off-s32!
                                    wave r.seq cur-pos r.last-tok drafts-buf drafts-off dlen))
                                 (r.bitset
-                                 (c-kont-spec-wave-push-masked-s32
+                                 (spec-wave-push-masked-s32!
                                    wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen r.bitset))
                                 (else
-                                 (c-kont-spec-wave-push-s32
+                                 (spec-wave-push-s32!
                                    wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen)))))
                       (if (fx< rc 0)
                         (begin
@@ -624,7 +625,7 @@
     (hash-put! ht 'c11-fast
       (lambda (s wave smp-items eos need-hash? out-stride)
         (using (st s :- server-state)
-          (c-kont-spec-wave-exec-ex-s32
+          (engine-spec-wave-exec-ex-s32!
             wave st.engine st.bctx st.deterministic-gemm (if need-hash? 1 0)
             *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
             *shared-out-hashes* *shared-out-chosen-lps*

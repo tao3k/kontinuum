@@ -9,7 +9,7 @@
 ;;;   2. `M15a + M15c`: First-Byte CSR + Wait-Free 16KiB SPSC Cold Byte-DFA
 ;;;      multi-state compilation (`64` JSON-like states, `w=1/4/8`).
 
-(import :tao3k/kontinuum/csrc/ffi-arena
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/server/compute-plane/batch-prep
@@ -89,15 +89,15 @@
           (tr (fx+ t 1)))))))
 
 (def (make-bench-dfa N)
-  (let ((dfa (c-kont-dfa-create N 0)))
+  (let ((dfa (emmu-dfa-create N 0)))
     (let lp ((s 0))
       (when (fx< s N)
         (let ((nxt (modulo (fx+ s 1) N)))
           (cond
-           ((fx= (modulo s 4) 0) (c-kont-dfa-set-trans dfa s (char->integer #\") nxt))
-           ((fx= (modulo s 4) 1) (c-kont-dfa-set-trans-range dfa s (char->integer #\0) (char->integer #\9) nxt))
-           ((fx= (modulo s 4) 2) (c-kont-dfa-set-trans-range dfa s (char->integer #\a) (char->integer #\z) nxt))
-           (else (c-kont-dfa-set-trans-range dfa s 32 126 nxt) (c-kont-dfa-set-accept dfa s 1))))
+           ((fx= (modulo s 4) 0) (byte-dfa-set-trans! dfa s (char->integer #\") nxt))
+           ((fx= (modulo s 4) 1) (byte-dfa-set-trans-range! dfa s (char->integer #\0) (char->integer #\9) nxt))
+           ((fx= (modulo s 4) 2) (byte-dfa-set-trans-range! dfa s (char->integer #\a) (char->integer #\z) nxt))
+           (else (byte-dfa-set-trans-range! dfa s 32 126 nxt) (byte-dfa-set-accept! dfa s 1))))
         (lp (fx+ s 1))))
     dfa))
 
@@ -112,8 +112,8 @@
       (when (fx< i N) (s32vector-set! states i i) (lp (fx+ i 1))))
     ;; Warm M15a CSR once on `tok`
     (let ((dw (make-bench-dfa 4)))
-      (c-kont-dfa-get-state-mask dw tok V 0)
-      (c-kont-dfa-destroy dw))
+      (emmu-dfa-get-state-mask dw tok V 0)
+      (emmu-dfa-destroy! dw))
     (displayln "=== M15a+M15c Cold 64-State JSON Byte-DFA Compile (V=" V " N=" N ") ===")
     (let tr ((t 1))
       (when (fx<= t 5)
@@ -131,8 +131,8 @@
           (displayln "  trial " t
                      ": M15c_w1=" (fmt1 (- t1 t0)) "us (gc=" (fx- g1 g0) ")"
                      " | M15c_w8=" (fmt1 (- t2 t1)) "us (" (fmt2 (/ (- t1 t0) (- t2 t1))) "x, exact=" (equal? p1 p8) ", gc=" (fx- g2 g1) ")")
-          (c-kont-dfa-destroy d1)
-          (c-kont-dfa-destroy d8))
+          (emmu-dfa-destroy! d1)
+          (emmu-dfa-destroy! d8))
         (tr (fx+ t 1))))
     (c-kont-tok-destroy tok)))
 

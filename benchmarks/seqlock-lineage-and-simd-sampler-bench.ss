@@ -12,7 +12,8 @@
 ;;;      serial `w=1` vs mutex `smp-pool` (`w=4`) vs `M13` SPSC (`w=4` & `w=8`),
 ;;;      verifying `exact=#t` & `gc=0`!
 
-(import :std/sync/threads
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/csrc/ffi-engine

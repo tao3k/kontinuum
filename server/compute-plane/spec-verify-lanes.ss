@@ -7,7 +7,7 @@
 ;;; split from `server/compute-plane/spec-verify.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
@@ -76,14 +76,14 @@
         nv))))
 
 (def (%adopt-committed-fork! dst-seq scratch (keep-blks : :fixnum)) => :boolean
-  (let* ((sc-blks (c-kont-seq-block-count scratch))
+  (let* ((sc-blks (emmu-seq-block-count scratch))
          (kb (fxmin keep-blks sc-blks))
-         (committed (c-kont-seq-fork-prefix scratch kb)))
+         (committed (emmu-seq-fork-prefix scratch kb)))
     (if (not committed)
       #f
-      (if (fx= (c-kont-seq-adopt dst-seq committed) 0)
+      (if (fx= (emmu-seq-adopt! dst-seq committed) 0)
         (begin
-          (c-kont-seq-release-all committed)
+          (emmu-seq-release-all! committed)
           #f)
         #t))))
 
@@ -141,14 +141,14 @@
     ;; Unified 4-state root mask resolution (ADR-0051, matches `spec_batch.c:128-150`):
     ;; active DFA MUST NEVER silently fall back to unconstrained `base-m`!
     (let* ((dfa-bs   (if (and dfa tok (fx>= cur-s 0))
-                       (c-kont-dfa-get-state-mask dfa tok V cur-s)
+                       (emmu-dfa-get-state-mask dfa tok V cur-s)
                        #f))
            (inter-nonempty? #f)
            (inter    (if (and dfa dfa-bs base-m)
-                       (let ((bs (c-kont-bitset-create V)))
+                       (let ((bs (emmu-bitset-create V)))
                          (when bs
                            (set! inter-nonempty?
-                                 (fx> (c-kont-bitset-intersect-nonempty bs dfa-bs base-m) 0))
+                                 (fx> (emmu-bitset-intersect-nonempty! bs dfa-bs base-m) 0))
                            (set! tmps (cons bs tmps)))
                          bs)
                        #f))
@@ -158,7 +158,7 @@
                       (else base-m)))
            (pop0     (cond
                       ((and dfa base-m inter) (if inter-nonempty? 1 0))
-                      (m0 (c-kont-bitset-has-any m0))
+                      (m0 (emmu-bitset-has-any? m0))
                       (else 0)))
            (outcome0 (smp-spec-resolve-mask-outcome
                        (not (not dfa)) (not (not dfa-bs))
@@ -187,27 +187,27 @@
                      (cond
                       ((or (fx< dj 0) (fx>= dj V)) j)
                       ((and (fx>= eos 0) (fx= dj eos)) j)
-                      ((and mj (fx= (c-kont-bitset-allows mj dj) 0)) j)
+                      ((and mj (fx= (emmu-bitset-allows? mj dj) 0)) j)
                       (dfa
                        (let ((ns (if (and tok (fx>= st 0))
-                                   (c-kont-dfa-step-token dfa tok st dj)
+                                   (emmu-dfa-step-token dfa tok st dj)
                                    -1)))
                          (if (fx< ns 0)
                            j
-                           (let* ((dbs   (c-kont-dfa-get-state-mask dfa tok V ns))
+                           (let* ((dbs   (emmu-dfa-get-state-mask dfa tok V ns))
                                   (inter1-nonempty? #f)
                                   (inter1 (if (and dbs base-m)
-                                            (let ((bs (c-kont-bitset-create V)))
+                                            (let ((bs (emmu-bitset-create V)))
                                               (when bs
                                                 (set! inter1-nonempty?
-                                                      (fx> (c-kont-bitset-intersect-nonempty bs dbs base-m) 0))
+                                                      (fx> (emmu-bitset-intersect-nonempty! bs dbs base-m) 0))
                                                 (set! tmps (cons bs tmps)))
                                               bs)
                                             #f))
                                   (mj1    (if base-m inter1 dbs))
                                   (pop1   (cond
                                            ((and dbs base-m inter1) (if inter1-nonempty? 1 0))
-                                           (mj1 (c-kont-bitset-has-any mj1))
+                                           (mj1 (emmu-bitset-has-any? mj1))
                                            (else 0)))
                                   (out1   (smp-spec-resolve-mask-outcome
                                             #t (not (not dbs))

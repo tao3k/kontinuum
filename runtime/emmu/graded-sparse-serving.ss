@@ -15,7 +15,7 @@
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-graded-sparse-serving)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +gss-cap-graded-k-routing+
         +gss-cap-blk-sparse-dn+
@@ -403,7 +403,7 @@
     (u32vector-set! cfg 23 (GradedSparseServingPolicy-graded-k-floor pol))
     (u32vector-set! cfg 24 (GradedSparseServingPolicy-dn-block-energy-mass-bps pol))
     (u32vector-set! cfg 25 (GradedSparseServingPolicy-dn-min-active-blocks pol))
-    (let ((rc (c-kont-czw-execute-ring-v13
+    (let ((rc (czw-execute-ring-v13!
                engine-handle-u64 x-logical-f32 tokens-u32 req-domains-u32
                req-policy-seals-u64 logical-spine-u32 logical-surprisal-f32
                cfg base-epoch y-final-f32 out-f64 out-u32)))

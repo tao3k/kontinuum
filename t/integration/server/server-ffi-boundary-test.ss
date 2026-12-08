@@ -131,8 +131,8 @@
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
           (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 0) => #t)
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t))
-        ;; ADR-0071 Step 0 (`maxAbiHeaderLines < 800`, strict `< 600` budget):
-        (check (>= (length abi-files) 4) => #t)
+        ;; ADR-0071 & ADR-0189 (`maxAbiHeaderLines < 600`, pruned to minimal 2-header ABI):
+        (check (>= (length abi-files) 2) => #t)
         (for-each
           (lambda (h)
             (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))

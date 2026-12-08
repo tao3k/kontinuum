@@ -14,7 +14,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -323,7 +323,7 @@
       (close-spine-lda-wavefront! sw)
       (set-box! (.@ act exec-box) #f))
     (when pg
-      (c-kont-idwr-pager-close pg)
+      (idwr-pager-close! pg)
       (set-box! (.@ act pager-box) #f))
     (set-box! (.@ act active-big-box) 0)))
 
@@ -510,7 +510,7 @@
   (let ((sw (unbox (.@ sc sched-box)))
         (pg (unbox (.@ sc pager-box))))
     (when sw (close-spine-lda-wavefront! sw) (set-box! (.@ sc sched-box) #f))
-    (when pg (c-kont-idwr-pager-close pg) (set-box! (.@ sc pager-box) #f))))
+    (when pg (idwr-pager-close! pg) (set-box! (.@ sc pager-box) #f))))
 
 (def (sliding-moe-run! sc layer-expert-lists win-layers (mode 'sliding))
   (let* ((sw (unbox (.@ sc sched-box)))

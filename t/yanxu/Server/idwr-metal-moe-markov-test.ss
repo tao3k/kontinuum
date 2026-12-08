@@ -9,7 +9,7 @@
 ;;;   Strictly enforces Single-Active-Big-MoE (`active_big_models <= 1`) on 32 GB Mac.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)

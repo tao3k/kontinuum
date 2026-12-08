@@ -16,7 +16,8 @@
 ;;;     ARM64 I8MM (`SMMLA`) / `SDOT` `Q4_K_M` super-block & fused GLU microkernels.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -149,9 +150,9 @@
            (trows   p.tile-rows)
            (mode    (if (fx> override-mode 0) override-mode p.c-mode))
            (workers p.workers)
-           (need-b  (:- (c-kont-substrate-q8k-prepack-bytes B K) :fixnum))
+           (need-b  (:- (simd-q8k-prepack-bytes B K) :fixnum))
            (pre-u8  (make-u8vector need-b 0))
-           (pack-ok (c-kont-substrate-q8k-prepack-acts x-f32 B K pre-u8)))
+           (pack-ok (simd-q8k-prepack-acts! x-f32 B K pre-u8)))
       (unless (fx= pack-ok 1)
         (error "execute-q4k-gemm-plan-smp!: Q8_K activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
@@ -160,7 +161,7 @@
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
                    (rhi (fxmin M (fx+ rlo trows)))
-                   (ok  (c-kont-substrate-gemm-q4k-prepacked-range
+                   (ok  (simd-gemm-q4k-prepacked-range!
                           pre-u8 B w-q4k-u8 M K rlo rhi mode out-f32)))
               (unless (fx= ok 1)
                 (error "execute-q4k-gemm-plan-smp!: C Q4_K_M range microkernel rejected arguments"
@@ -184,9 +185,9 @@
            (ak      p.act-kind)
            (mode    (if (fx> override-mode 0) override-mode p.c-mode))
            (workers p.workers)
-           (need-b  (:- (c-kont-substrate-q8k-prepack-bytes B K) :fixnum))
+           (need-b  (:- (simd-q8k-prepack-bytes B K) :fixnum))
            (pre-u8  (make-u8vector need-b 0))
-           (pack-ok (c-kont-substrate-q8k-prepack-acts x-f32 B K pre-u8)))
+           (pack-ok (simd-q8k-prepack-acts! x-f32 B K pre-u8)))
       (unless (fx= pack-ok 1)
         (error "execute-fused-ffn-wave-plan-smp!: Q8_K activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
@@ -195,7 +196,7 @@
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
                    (rhi (fxmin M (fx+ rlo trows)))
-                   (ok  (c-kont-substrate-fused-glu-q4k-prepacked-range
+                   (ok  (simd-fused-glu-q4k-prepacked-range!
                           pre-u8 B w-gate-u8 w-up-u8 M K rlo rhi ak mode out-f32)))
               (unless (fx= ok 1)
                 (error "execute-fused-ffn-wave-plan-smp!: C fused GLU microkernel rejected arguments"

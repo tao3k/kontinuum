@@ -9,7 +9,7 @@
 ;;; Typed AOT policy module: ZERO `Any` types and ZERO Metal coupling.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -85,7 +85,7 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let* ((backend (c-kont-engine-backend-name s.engine))
-           (live-blks (c-kont-arena-live-blocks s.arena))
+           (live-blks (emmu-arena-live-blocks s.arena))
            (inflight (c-kont-engine-inflight-slots s.engine))
            (clause-toks (fxmax 16 (fx+ r.plen r.decode-step)))
            (pf-us (if (and (> r.prefill-ms 0.0) (fx> r.plen 0))
@@ -136,7 +136,7 @@
       ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
       ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
       (offload-cold-kv-for-headroom! s need-blks)
-      (let ((new-seq (c-kont-seq-create s.arena s.max-seq-len)))
+      (let ((new-seq (emmu-seq-create s.arena s.max-seq-len)))
         (if (not new-seq)
           (begin
             (set! r.seq #f)
@@ -178,14 +178,14 @@
                         (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
                           (if (not ticket)
                             (begin
-                              (c-kont-seq-release-all new-seq)
+                              (emmu-seq-release-all! new-seq)
                               (set! r.seq #f)
                               #f)
                             (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
                               (if (fx= ran take)
                                 (step-lp (fx+ pos take))
                                 (begin
-                                  (c-kont-seq-release-all new-seq)
+                                  (emmu-seq-release-all! new-seq)
                                   (set! r.seq #f)
                                   #f)))))))))))))))))
 

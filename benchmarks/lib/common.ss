@@ -5,7 +5,8 @@
 ;;; Shared formatting, timing, wave execution, OS-thread histogram, and host
 ;;; hardware topology helpers used across Kontinuum's SMP & Metal benchmarks.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi)
 
@@ -101,12 +102,12 @@
 
 ;;; Probe live host hardware topology via native C11 sysctl/sysconf + Metal queries.
 (def (probe-host-hardware)
-  (let* ((p-cores (max 1 (c-kont-hw-pcore-count)))
-         (e-cores (max 0 (c-kont-hw-ecore-count)))
-         (total-cores (max p-cores (c-kont-hw-total-cores)))
-         (ram-mb (max 512 (c-kont-hw-ram-mb)))
-         (cacheline (max 32 (c-kont-hw-cacheline-bytes)))
-         (l2-kb (max 256 (c-kont-hw-l2-cache-kb)))
+  (let* ((p-cores (max 1 (host-hw-pcore-count)))
+         (e-cores (max 0 (host-hw-ecore-count)))
+         (total-cores (max p-cores (host-hw-total-cores)))
+         (ram-mb (max 512 (host-hw-ram-mb)))
+         (cacheline (max 32 (host-hw-cacheline-bytes)))
+         (l2-kb (max 256 (host-hw-l2-cache-kb)))
          (vm-procs (##current-vm-processor-count))
          (gpu-mb (c-kont-backend-working-set-mb "auto")))
     `((p-cores . ,p-cores)

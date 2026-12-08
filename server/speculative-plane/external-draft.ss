@@ -23,9 +23,10 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -208,8 +209,8 @@
         (atomic-fxbox-fetch-add! *ed-rollbacks* 1 (memory-order relaxed))
         (if need-reset?
           (begin
-            (when d.seq (c-kont-seq-release-all d.seq))
-            (set! d.seq (c-kont-seq-create e.arena (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb))))
+            (when d.seq (emmu-seq-release-all! d.seq))
+            (set! d.seq (emmu-seq-create e.arena (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb))))
             (set! d.len 0)
             (set! lcp 0))
           (let* ((old-blks (fxquotient (fx+ d.len e.tpb -1) e.tpb))
@@ -217,11 +218,11 @@
             (when (and d.seq (fx> old-blks keep-blks))
               (if (fx= keep-blks 0)
                 (begin
-                  (c-kont-seq-release-all d.seq)
-                  (set! d.seq (c-kont-seq-create e.arena (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))))
-                (let ((nf (c-kont-seq-fork-prefix d.seq keep-blks)))
+                  (emmu-seq-release-all! d.seq)
+                  (set! d.seq (emmu-seq-create e.arena (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))))
+                (let ((nf (emmu-seq-fork-prefix d.seq keep-blks)))
                   (when nf
-                    (c-kont-seq-release-all d.seq)
+                    (emmu-seq-release-all! d.seq)
                     (set! d.seq nf)))))
             (set! d.len lcp))))
       (if (not d.seq)
@@ -250,7 +251,7 @@
                           (w-req : :fixnum) (eos : :fixnum) (f : spec-tree-frontier))
   (using ((e ec :- ext-draft-ctx)
           (d dr :- ext-draft-req))
-    (let ((work-seq (if e.is-ssm? (c-kont-seq-fork d.seq) d.seq))
+    (let ((work-seq (if e.is-ssm? (emmu-seq-fork d.seq) d.seq))
           (own-fork? e.is-ssm?)
           (gate? (> e.min-prob 0.0))
           (conf-f32 (if (> e.min-prob 0.0) (make-f32vector 4 0.0) #f))
@@ -276,7 +277,7 @@
                       (set! d.len (fx+ pos 1)))
                     (let* ((nt (c-kont-batch-result-token e.bctx 0))
                            (p1 (if (and gate?
-                                        (fx= (c-kont-engine-row-confidence-f32 e.engine 0 conf-f32) 1))
+                                        (fx= (engine-row-confidence-f32-for-eng! e.engine 0 conf-f32) 1))
                                  (f32vector-ref conf-f32 1)
                                  1.0)))
                       (if (and gate? (< p1 e.min-prob))
@@ -292,7 +293,7 @@
                               (lp (fx+ step 1) nt nid))))))))))
             (values (if (fx> added 0) 1 0) added steps-run stop0-bp))
           (lambda ()
-            (when own-fork? (c-kont-seq-release-all work-seq))))))))
+            (when own-fork? (emmu-seq-release-all! work-seq))))))))
 
 ;; Propose coalesced top-K branching tree (`K=2..4`, depth `w-req`) via O(1) COW forks.
 (def (%ed-propose-topk-tree! (ec : ext-draft-ctx) (dr : ext-draft-req)
@@ -310,7 +311,7 @@
       (dynamic-wind
         void
         (lambda ()
-          (set! root-fork (c-kont-seq-fork d.seq))
+          (set! root-fork (emmu-seq-fork d.seq))
           (when (and root-fork (fx< cur-pos e.max-seq))
             (c-kont-batch-reset e.bctx)
             (when (and (fx>= (c-kont-batch-push-unmasked e.bctx root-fork cur-pos root-tok) 0)
@@ -318,7 +319,7 @@
               (atomic-fxbox-fetch-add! *ed-draft-steps* 1 (memory-order relaxed))
               (let* ((top-ids (make-s32vector k-req -1))
                      (top-pr  (make-f32vector k-req 0.0))
-                     (got (c-kont-engine-row-topk-s32 e.engine 0 k-req top-ids top-pr)))
+                     (got (engine-row-topk-s32-for-eng! e.engine 0 k-req top-ids top-pr)))
                 (let ilp ((i 0))
                   (when (fx< i got)
                     (let ((tid (s32vector-ref top-ids i)))
@@ -334,7 +335,7 @@
                   (let ((fk-ok? #t))
                     (let flp ((b 0))
                       (when (and fk-ok? (fx< b nb))
-                        (let ((bf (c-kont-seq-fork root-fork)))
+                        (let ((bf (emmu-seq-fork root-fork)))
                           (if bf (vector-set! bforks b bf) (set! fk-ok? #f)))
                         (flp (fx+ b 1))))
                     (when fk-ok?
@@ -379,10 +380,10 @@
               (let ((bf (vector-ref bforks b)))
                 (when bf
                   (vector-set! bforks b #f)
-                  (c-kont-seq-release-all bf)))
+                  (emmu-seq-release-all! bf)))
               (clp (fx+ b 1))))
           (when root-fork
-            (c-kont-seq-release-all root-fork)
+            (emmu-seq-release-all! root-fork)
             (set! root-fork #f)))))))
 
 (def (%ed-propose-frontier! st req (cur-pos : :fixnum) (max-w : :fixnum)
@@ -411,7 +412,7 @@
                              (dr0 (hash-get e.reqs rid))
                              (dr  (or dr0
                                       (let* ((mb (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))
-                                             (sq (c-kont-seq-create e.arena mb)))
+                                             (sq (emmu-seq-create e.arena mb)))
                                         (and sq
                                              (let ((nd (make-ext-draft-req
                                                          sq
@@ -501,7 +502,7 @@
       #f
       (let* ((tpb (fxmax 1 (c-kont-model-tokens-per-block draft-model)))
              (is-ssm? (fx= (c-kont-model-state-kind draft-model) 2))
-             (arena (c-kont-arena-create (fxmax 16 arena-blocks) (c-kont-model-kv-block-bytes draft-model)))
+             (arena (emmu-arena-create (fxmax 16 arena-blocks) (c-kont-model-kv-block-bytes draft-model)))
              (mb (fxmax 8 max-batch))
              (ms (fxmax 16 max-seq))
              (eng (and arena (c-kont-engine-create backend draft-model arena mb ms)))
@@ -510,7 +511,7 @@
           (begin
             (when bc (c-kont-batch-ctx-destroy bc))
             (when eng (c-kont-engine-destroy eng))
-            (when arena (c-kont-arena-destroy arena))
+            (when arena (emmu-arena-destroy! arena))
             #f)
           (begin
             (shutdown-external-draft!)
@@ -596,7 +597,7 @@
               (hash-remove! e.reqs req-id)
               (using (d dr :- ext-draft-req)
                 (when d.seq
-                  (c-kont-seq-release-all d.seq)
+                  (emmu-seq-release-all! d.seq)
                   (set! d.seq #f))))))))
     (mutex-unlock! *ed-mu*))
   (void))
@@ -614,12 +615,12 @@
           (lambda (_k dr)
             (using (d dr :- ext-draft-req)
               (when d.seq
-                (c-kont-seq-release-all d.seq)
+                (emmu-seq-release-all! d.seq)
                 (set! d.seq #f))))
           e.reqs)
         (when e.bctx (c-kont-batch-ctx-destroy e.bctx))
         (when e.engine (c-kont-engine-destroy e.engine))
-        (when e.arena (c-kont-arena-destroy e.arena))
+        (when e.arena (emmu-arena-destroy! e.arena))
         (when (and e.owns-model? e.model) (c-kont-model-destroy e.model)))))
   (void))
 
@@ -637,7 +638,7 @@
                       ("adaptive"         e.adaptive?)
                       ("dag_installed"    e.dag-installed?)
                       ("live_draft_seqs"  (hash-length e.reqs))
-                      ("live_draft_slabs" (c-kont-arena-live-blocks e.arena))))
+                      ("live_draft_slabs" (emmu-arena-live-blocks e.arena))))
               (hash ("attached"         #f)
                     ("model"            #f)
                     ("vocab_size"       0)

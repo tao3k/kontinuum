@@ -16,7 +16,8 @@
 ;;;   2. Live 27B silicon roofline probes on Apple Metal (`PTQ1_0` GB/s at
 ;;;      `H=5120, FFN=17408` + Hybrid-SSM Lineage-GQA speedup & KV slab savings).
 
-(import :std/os/pid
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -61,21 +62,21 @@
       (error "Failed to emit 64-layer GGUF benchmark fixture" gguf-path))
     (let* ((m      (c-kont-model-load gguf-path "" "" tpb))
            (mmap-b (c-kont-model-mmap-bytes m))
-           (arena  (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+           (arena  (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
            (eng    (c-kont-engine-create "metal" m arena 8 64))
            (bc-ref (c-kont-batch-ctx-create m 8 64))
            (bc-slc (c-kont-batch-ctx-create m 8 64))
            (bc-hot (c-kont-batch-ctx-create m 8 64))
-           (seq-ref (c-kont-seq-create arena 8))
-           (seq-slc (c-kont-seq-create arena 8))
-           (seq-hot (c-kont-seq-create arena 8))
+           (seq-ref (emmu-seq-create arena 8))
+           (seq-slc (emmu-seq-create arena 8))
+           (seq-hot (emmu-seq-create arena 8))
            (sched  (create-kont-fiber-scheduler 'bench-64l-wave)))
       (dynamic-wind
         void
         (lambda ()
-          (c-kont-seq-append-new-block seq-ref)
-          (c-kont-seq-append-new-block seq-slc)
-          (c-kont-seq-append-new-block seq-hot)
+          (emmu-seq-append-new-block! seq-ref)
+          (emmu-seq-append-new-block! seq-slc)
+          (emmu-seq-append-new-block! seq-hot)
           ;; Warmup 1 step so Metal PSOs are cached
           (c-kont-batch-reset bc-ref)
           (c-kont-batch-push bc-ref seq-ref 0 5 #f)
@@ -100,7 +101,7 @@
                 (lp (+ i 1))))
             (let* ((unsliced-ms (/ (* (- (now-s) t0) 1000.0) (exact->inexact steps)))
                    (res-all-kb  (c-kont-engine-mmap-resident-kb eng))
-                   (rss-all-kb  (c-kont-process-rss-kb))
+                   (rss-all-kb  (host-process-rss-kb))
                    ;; Measure SRFI-226 rolling sliced [0..52) -> F_RDADVISE -> [52..64) -> MADV_DONTNEED
                    (t1 (now-s))
                    (slc-fnv 0)
@@ -115,7 +116,7 @@
                   (lp (+ i 1))))
               (let* ((sliced-ms   (/ (* (- (now-s) t1) 1000.0) (exact->inexact steps)))
                      (res-ev-kb   (c-kont-engine-mmap-resident-kb eng))
-                     (rss-ev-kb   (c-kont-process-rss-kb))
+                     (rss-ev-kb   (host-process-rss-kb))
                      (exact?      (and (= ref-tok slc-tok) (= ref-fnv slc-fnv)))
                      (reclaim-kb  (max 0 (- res-all-kb res-ev-kb)))
                      (reclaim-pct (if (> res-all-kb 0)
@@ -128,8 +129,8 @@
                      (spec-rows   (+ spec-w 1))
                      (bc-spec-ref (c-kont-batch-ctx-create m 8 64))
                      (bc-spec-slc (c-kont-batch-ctx-create m 8 64))
-                     (seq-sp-ref  (c-kont-seq-fork seq-ref))
-                     (seq-sp-slc  (c-kont-seq-fork seq-slc))
+                     (seq-sp-ref  (emmu-seq-fork seq-ref))
+                     (seq-sp-slc  (emmu-seq-fork seq-slc))
                      (spec-exact? #t)
                      (spec-ref-ms 0.0)
                      (spec-slc-ms 0.0))
@@ -164,8 +165,8 @@
                             (set! spec-exact? #f))
                           (vlp (+ k 1))))))
                   (lambda ()
-                    (c-kont-seq-release-all seq-sp-ref)
-                    (c-kont-seq-release-all seq-sp-slc)
+                    (emmu-seq-release-all! seq-sp-ref)
+                    (emmu-seq-release-all! seq-sp-slc)
                     (c-kont-batch-ctx-destroy bc-spec-ref)
                     (c-kont-batch-ctx-destroy bc-spec-slc)))
                 (let* ((spec-ms-per-tok (/ spec-slc-ms (exact->inexact spec-rows)))
@@ -218,17 +219,17 @@
                                (/ (exact->inexact mmap-b) 1048576.0))
                             (- sliced-ms unsliced-ms)))))))))
         (lambda ()
-          (c-kont-seq-release-all seq-ref)
-          (c-kont-seq-release-all seq-slc)
-          (c-kont-seq-release-all seq-hot)
+          (emmu-seq-release-all! seq-ref)
+          (emmu-seq-release-all! seq-slc)
+          (emmu-seq-release-all! seq-hot)
           (c-kont-batch-ctx-destroy bc-ref)
           (c-kont-batch-ctx-destroy bc-slc)
           (c-kont-batch-ctx-destroy bc-hot)
           (c-kont-engine-destroy eng)
-          (let ((live (c-kont-arena-live-blocks arena)))
+          (let ((live (emmu-arena-live-blocks arena)))
             (displayln "  arena_live_blocks_after_teardown=" live)
             (unless (= live 0) (error "Slab leak detected!" live)))
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy m)
           (when (file-exists? gguf-path) (delete-file gguf-path))
           (smp-exec-shutdown!))))))

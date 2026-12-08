@@ -7,7 +7,8 @@
 ;;; Parallel Persist/Hydrate (Zero-Leak Speculative Cutoff + O_NOFOLLOW), and
 ;;; Scheme Compute DAG Bits 25--26 (CUDA Split-8 Flash-MLA & Q8_0 GDN State).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
@@ -137,16 +138,16 @@
              (n-blks 16)
              (n-toks (* n-blks tpb))
              (toks (make-u32vector n-toks 0))
-             (arena (c-kont-arena-create 64 bpb))
-             (ds (c-kont-disk-store-create dir (* 8 1024 1024) bpb tpb 6 0 0))
-             (seq (c-kont-seq-create arena 32)))
+             (arena (emmu-arena-create 64 bpb))
+             (ds (emmu-disk-store-create dir (* 8 1024 1024) bpb tpb 6 0 0))
+             (seq (emmu-seq-create arena 32)))
         (let lp ((i 0))
           (when (fx< i n-toks)
             (u32vector-set! toks i (+ 500 i))
             (lp (fx+ i 1))))
         (let lp ((b 0))
           (when (fx< b n-blks)
-            (check (>= (c-kont-seq-append-new-block seq) 0) => #t)
+            (check (>= (emmu-seq-append-new-block! seq) 0) => #t)
             (lp (fx+ b 1))))
         (let ((pw0 (smp-disk-persist-waves-count))
               (hw0 (smp-disk-hydrate-waves-count)))
@@ -161,12 +162,12 @@
             (check l1 => n-blks)
             (check l4 => n-blks)
             (check (fx> (smp-disk-hydrate-waves-count) hw0) => #t)
-            (c-kont-seq-release-all s1)
-            (c-kont-seq-release-all s4)))
+            (emmu-seq-release-all! s1)
+            (emmu-seq-release-all! s4)))
 
         ;; Corrupt block 5 reserved header byte -> parallel hydrate stops at prefix=5 & releases trailing 6..15 (0 leaks!)
         (let* ((keys (make-u8vector (* n-blks 32) 0))
-               (_nk  (c-kont-disk-store-derive-chain-keys ds toks n-toks "unit-audit|v1" keys n-blks))
+               (_nk  (emmu-disk-store-derive-chain-keys! ds toks n-toks "unit-audit|v1" keys n-blks))
                (h5   (%bytes->hex64 keys (* 5 32)))
                (p5   (string-append dir "/" (substring h5 0 2) "/" h5 ".kslab"))
                (h7   (%bytes->hex64 keys (* 7 32)))
@@ -182,17 +183,17 @@
               (lambda (op) (write-subu8vector raw 0 (+ 64 bpb) op))))
           (let-values (((sc lc) (smp-parallel-disk-hydrate-prefix! ds arena 32 toks n-toks "unit-audit|v1" 4 4)))
             (check lc => 5)
-            (c-kont-seq-release-all sc))
+            (emmu-seq-release-all! sc))
           ;; Replace block 7 with symlink -> O_NOFOLLOW rejects with -2 & zero slab leak
           (delete-file p7)
           (create-symbolic-link "/etc/hosts" p7)
-          (let ((cr0 (c-kont-disk-store-corrupt-rejects ds)))
-            (check (c-kont-disk-store-load-block-keyed ds arena keys (* 7 32)) => -2)
-            (check (> (c-kont-disk-store-corrupt-rejects ds) cr0) => #t)))
+          (let ((cr0 (emmu-disk-store-corrupt-rejects ds)))
+            (check (emmu-disk-store-load-block-keyed! ds arena keys (* 7 32)) => -2)
+            (check (> (emmu-disk-store-corrupt-rejects ds) cr0) => #t)))
 
-        (c-kont-seq-release-all seq)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-disk-store-destroy ds)
-        (c-kont-arena-destroy arena)
+        (emmu-seq-release-all! seq)
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-disk-store-destroy! ds)
+        (emmu-arena-destroy! arena)
         (shutdown-default-smp-pool!)
         (shell-command (string-append "rm -rf '" dir "'"))))))

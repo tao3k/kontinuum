@@ -20,7 +20,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -503,7 +503,7 @@
                               (set! pf-cnt (fx+ pf-cnt 1)))))))
                     active))
                (mean-ctx (if (fx> pf-cnt 0) (fxquotient ctx-sum pf-cnt) 128))
-               (live-blks (c-kont-arena-live-blocks s.arena))
+               (live-blks (emmu-arena-live-blocks s.arena))
                (free-slabs (fxmax 0 (fx- s.arena-blocks live-blks))))
           (let-values (((budget clamped-itl? wide-chunk?)
                         (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs stream-dec?)))
@@ -640,7 +640,7 @@
                                  (not rr.verify-logits?)
                                  (fx<= rr.plen s.tokens-per-block)
                                  (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                                 (fx<= (c-kont-arena-ssm-capacity s.arena) 7)
+                                 (fx<= (emmu-arena-ssm-capacity s.arena) 7)
                                  (pair? rr.prefix-entries))
                         (let* ((e0 (car rr.prefix-entries))
                                (ph (and (pair? e0) (car e0)))

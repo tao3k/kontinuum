@@ -9,7 +9,7 @@
 ;;;   with real GGUF BPE embeddings (`B=32`, CEGAR `B_bad=4` dirty slice)!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)

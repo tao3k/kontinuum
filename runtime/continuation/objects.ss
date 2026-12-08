@@ -7,7 +7,8 @@
 ;;; effects, and composable inference runners delegating low-level SRFI-226/230
 ;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
 
-(import "./types.ss"
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime "./types.ss"
         "./funcs.ss"
         "../concurrency/objects.ss"
         :tao3k/kontinuum/csrc/ffi)
@@ -140,7 +141,7 @@
                                                      (with-cow-fork seq 1
                                                        (lambda (child)
                                                          (set! expanded (+ expanded 1))
-                                                         (set! peak-phys (max peak-phys (c-kont-arena-live-blocks arena)))
+                                                         (set! peak-phys (max peak-phys (emmu-arena-live-blocks arena)))
                                                          (k child)))))
                                                  branches))))
                                   (+ d 1)))

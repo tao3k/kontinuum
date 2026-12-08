@@ -14,7 +14,7 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -63,7 +63,7 @@
         -1))
     (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
 
-(def (vm-prefill-range! (s : server-state) (seq : :foreign)
+(def (vm-prefill-range! (s : server-state) (seq : :t)
                         (pvec : :vector) (start-pos : :fixnum) (end-pos : :fixnum)
                         (direct? : :boolean := #t))
   => :boolean
@@ -98,7 +98,7 @@
         (lp (fx+ i 1))))
     out))
 
-(def (%vm-pin-one-spine! (s : server-state) (seq : :foreign) (pvec : :vector)
+(def (%vm-pin-one-spine! (s : server-state) (seq : :t) (pvec : :vector)
                          (phash : :integer) (tok-len : :fixnum) (cur-pos : :fixnum)
                          (producer-key : :string) (scope : kv-scope)
                          (ttl-ms : :fixnum) (now : :integer))
@@ -110,7 +110,7 @@
            (pub-toks (if decoupled-ssm?
                        (if (and (fx> raw-pub 0) (fx= cur-pos raw-pub)) raw-pub 0)
                        raw-pub))
-           (avail-blks (c-kont-seq-block-count seq))
+           (avail-blks (emmu-seq-block-count seq))
            (keep-blks (cond
                        ((fx<= pub-toks 0) 0)
                        (decoupled-ssm? avail-blks)
@@ -136,11 +136,11 @@
             (if (and decoupled-ssm? (not (ensure-ssm-spine-headroom! s phash)))
               0
               (let ((forked (if decoupled-ssm?
-                              (c-kont-seq-fork seq)
-                              (c-kont-seq-fork-prefix seq keep-blks))))
+                              (emmu-seq-fork seq)
+                              (emmu-seq-fork-prefix seq keep-blks))))
                 (if (not forked)
                   0
-                  (let ((blks (c-kont-seq-block-count forked)))
+                  (let ((blks (emmu-seq-block-count forked)))
                     (hash-put! s.spine-seqs phash
                                (make-hbm-pinned-session
                                  forked
@@ -266,7 +266,7 @@
                              (hbm-blks (cond
                                         (decoupled-ssm?
                                          (if decoupled-ok?
-                                           (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
+                                           (using (ps best-ps :- pinned-session) (emmu-seq-block-count ps.seq))
                                            0))
                                         ((fx> hbm-start 0) (model-prefix-keep-blocks s.model hbm-start))
                                         (else 0)))
@@ -304,12 +304,12 @@
                                                       producer-key scope ttl-ms now)))
                                             (when (fx> pb hyd-pin-mx) (set! hyd-pin-mx pb)))))
                                       strata)))
-                                (when dseq (c-kont-seq-release-all dseq))))))
+                                (when dseq (emmu-seq-release-all! dseq))))))
                         (when (and (not work-seq) best-ps (fx> hbm-start 0) (fx> hbm-blks 0))
                           (using (ps best-ps :- pinned-session)
                             (let ((forked (if decoupled-ssm?
-                                            (c-kont-seq-fork ps.seq)
-                                            (c-kont-seq-fork-prefix ps.seq hbm-blks))))
+                                            (emmu-seq-fork ps.seq)
+                                            (emmu-seq-fork-prefix ps.seq hbm-blks))))
                               (when forked
                                 (set! work-seq forked)
                                 (set! cached-toks hbm-start)
@@ -319,7 +319,7 @@
                                 (atomic-fxbox-fetch-add! %vm-spine-hits 1 (memory-order relaxed))
                                 (atomic-fxbox-fetch-add! %vm-spine-cached-tokens hbm-start (memory-order relaxed))))))
                         (unless work-seq
-                          (set! work-seq (c-kont-seq-create s.arena max-blks))
+                          (set! work-seq (emmu-seq-create s.arena max-blks))
                           (set! cached-toks 0))))
                     (vector work-seq cached-toks spine-hit? disk-restored? hbm-blks-out hyd-pin-mx))))
               :vector))
@@ -339,7 +339,7 @@
          ((null? rem)
           (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cur end-pos direct?))
             (when work-seq
-              (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+              (vm-run-quantum! s direct? (lambda () (emmu-seq-release-all! work-seq) #t)))
             (error "Continuation VM shared-prefix tail prefill failed" cur plen)))
          ((fx<= (:- (cdar rem) :fixnum) cur)
           (seg-lp cur (cdr rem)))
@@ -347,7 +347,7 @@
           (let ((stop-tl (:- (cdar rem) :fixnum)))
             (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cur stop-tl direct?))
               (when work-seq
-                (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+                (vm-run-quantum! s direct? (lambda () (emmu-seq-release-all! work-seq) #t)))
               (error "Continuation VM decoupled-SSM stratum prefill failed" cur stop-tl))
             (let ((pb (:- (vm-run-quantum! s direct?
                             (lambda ()
@@ -376,7 +376,7 @@
       (begin
         (unless (and work-seq (vm-prefill-range! s work-seq pvec-safe cached-toks end-pos direct?))
           (when work-seq
-            (vm-run-quantum! s direct? (lambda () (c-kont-seq-release-all work-seq) #t)))
+            (vm-run-quantum! s direct? (lambda () (emmu-seq-release-all! work-seq) #t)))
           (error "Continuation VM shared-prefix prefill failed" cached-toks plen))
         (when (and has-c4? (not decoupled-ssm?))
           (let ((pb (:- (vm-run-quantum! s direct?
@@ -407,7 +407,7 @@
 
 ;; Encode one multi-turn RLVR verifier feedback delta for a suspended branch.
 ;; Returns `#f` when empty or exceeding `max-seq-len`, else `#(job-or-#f new-pos new-in-tok fb-vec)`.
-(def (vm-prepare-feedback-delta (s : server-state) (seq : :foreign) (pos : :fixnum)
+(def (vm-prepare-feedback-delta (s : server-state) (seq : :t) (pos : :fixnum)
                                 (in-tok : :fixnum) (fb-prefix : :string) (diag : :string))
   (let* ((fb-vec (encode-to-vector s.tok (string-append fb-prefix diag "\n")))
          (fb-len (vector-length fb-vec)))

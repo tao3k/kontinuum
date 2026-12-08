@@ -13,7 +13,7 @@
 ;;;        executes ALL 30L Gemma-4 OR ALL 41L Qwen4 in ONE single Metal 3 AMX CommandBuffer!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
 

@@ -11,7 +11,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -254,7 +254,7 @@
                                                       acc
                                                       (let ((sq (using (ar (car xs) :- gen-req) ar.seq)))
                                                         (ulp (cdr xs)
-                                                             (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
+                                                             (if (and sq (fx= (emmu-seq-ssm-is-sole-owner sq) 1))
                                                                acc
                                                                (fx+ acc 1))))))))
                                             (decoupled-ssm-admission-fits?
@@ -342,7 +342,7 @@
               (set! has-fanout? hf) (set! has-need-pf? hnp) (set! has-sf-wait? hsf)))
           (when (fx> n-act 0)
             (let ((wave-need (fx+ pf-chunk-blks n-act 4)))
-              (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
+              (when (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) wave-need)
                 (offload-cold-kv-for-headroom! s wave-need))))
           (drive-async-prefetches! s active)
           (atomic-fxbox-set! s.active-reqs n-act (memory-order release))
@@ -443,12 +443,12 @@
                                    (when (and (null? r.repair-rules)
                                               (or (and r.dfa (fx>= r.dfa-state 0)) r.bitset))
                                      (when (and r.dfa (fx>= r.dfa-state 0)
-                                                (fx< (c-kont-dfa-cached-masks r.dfa)
-                                                     (c-kont-dfa-num-states r.dfa)))
+                                                (fx< (byte-dfa-cached-masks r.dfa)
+                                                     (byte-dfa-num-states r.dfa)))
                                        (set! any-cold-dfa? #t))
                                      (let ((sbs (if (and r.dfa (fx>= r.dfa-state 0) r.bitset)
                                                   (or r.step-bitset
-                                                      (let ((created (c-kont-bitset-create V)))
+                                                      (let ((created (emmu-bitset-create V)))
                                                         (set! r.step-bitset created)
                                                         created))
                                                   #f)))
@@ -475,12 +475,12 @@
                                                             (bbs (vector-ref job 2))
                                                             (sbs (vector-ref job 3))
                                                             (dbs (if (and dfa (fx>= ds 0))
-                                                                   (c-kont-dfa-get-state-mask dfa s.tok V ds)
+                                                                   (emmu-dfa-get-state-mask dfa s.tok V ds)
                                                                    #f))
-                                                            (ebs (cond ((and dbs bbs sbs) (c-kont-bitset-intersect sbs dbs bbs) sbs)
+                                                            (ebs (cond ((and dbs bbs sbs) (emmu-bitset-intersect! sbs dbs bbs) sbs)
                                                                        (dbs dbs) (else bbs))))
                                                        (vector-set! smp-bs-vec idx ebs)
-                                                       (s32vector-set! smp-pop-vec idx (if ebs (c-kont-bitset-popcount ebs) -1)))))
+                                                       (s32vector-set! smp-pop-vec idx (if ebs (emmu-bitset-popcount ebs) -1)))))
                                                  (lp (fx+ idx 1)))))
                                            1 (smp-exec-cutoff 'cold-dfa) (smp-exec-pool-workers))
                                      (scheduler-fastpath-record-cold-dfa-ws!)))
@@ -505,7 +505,7 @@
                                               (effective-step-bitset! s r)))
                                         (bs-pop (cond
                                                   (from-smp? (s32vector-ref smp-pop-vec i))
-                                                  (bs (c-kont-bitset-popcount bs))
+                                                  (bs (emmu-bitset-popcount bs))
                                                   (else -1))))
                                    (cond
                                     ((or (fx>= pos s.max-seq-len) (not r.seq))

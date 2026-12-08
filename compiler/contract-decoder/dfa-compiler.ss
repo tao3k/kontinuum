@@ -19,7 +19,7 @@
 ;;;   Pruning (dead-state free) -> C11 `kont_dfa_t*` with lazy per-state 152k
 ;;;   BPE vocabulary bitset masks.
 
-(import :tao3k/kontinuum/csrc/ffi-arena
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast)
 
 (export (struct-out response-format-spec)
@@ -500,7 +500,7 @@
                   (set! live-count (fx+ live-count 1)))
                 (lp (fx+ u 1))))
             (let* ((start-id (vector-ref remap 0))
-                   (cdfa (c-kont-dfa-create live-count start-id)))
+                   (cdfa (emmu-dfa-create live-count start-id)))
               (unless cdfa
                 (error "failed to allocate C11 kont_dfa_t"))
               (let lp ((u 0 :- :fixnum))
@@ -508,12 +508,12 @@
                   (let ((ru (vector-ref remap u)))
                     (when (fx>= ru 0)
                       (when (vector-ref dfa-acc u)
-                        (c-kont-dfa-set-accept cdfa ru 1))
+                        (byte-dfa-set-accept! cdfa ru 1))
                       (for-each
                         (lambda (e)
                           (let ((rv (vector-ref remap (caddr e))))
                             (when (fx>= rv 0)
-                              (c-kont-dfa-set-trans-range cdfa ru (car e) (cadr e) rv))))
+                              (byte-dfa-set-trans-range! cdfa ru (car e) (cadr e) rv))))
                         (vector-ref dfa-trans u))))
                   (lp (fx+ u 1))))
               cdfa)))))))

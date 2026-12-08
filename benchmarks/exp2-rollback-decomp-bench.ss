@@ -17,7 +17,8 @@
 ;;;   3. recompute_ms — GPU prefill + decode work after rejection
 ;;;   4. release_ms   — GPU sync & COW slab reclamation
 
-(import :std/control
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common)
 (export main)
@@ -129,8 +130,8 @@
 
 (def (verify-and-build-repair-bitset tok V text forbidden-substr)
   (if (string-contains-ci? text forbidden-substr)
-    (let ((bs (c-kont-bitset-create V)))
-      (c-kont-bitset-set-all bs)
+    (let ((bs (emmu-bitset-create V)))
+      (emmu-bitset-set-all! bs)
       (c-kont-tok-filter-bitset-ban-substr tok bs forbidden-substr)
       (c-kont-tok-filter-bitset-ban-substr tok bs "Paris")
       (c-kont-tok-filter-bitset-ban-substr tok bs "PARIS")
@@ -149,9 +150,9 @@
          (sum-recompute 0.0) (sum-release 0.0) (sum-initial 0.0)
          (successes 0) (rollbacks 0) (recomputed-toks 0) (ckpt-step-seen 0)
          (sample-bad "") (sample-fixed ""))
-    (c-kont-arena-reset-stats arena)
+    (emmu-arena-reset-stats! arena)
     (let ((cached-prompt-seq (if warm?
-                               (let ((s (c-kont-seq-create arena max-blks)))
+                               (let ((s (emmu-seq-create arena max-blks)))
                                  (prefill-range! mctx bctx s pvec 0 (fx- plen 1) chunk-sz #f)
                                  s)
                                #f)))
@@ -160,8 +161,8 @@
           (let* ((t-ep0 (now-s))
                  (t-init0 (now-s))
                  (seq0 (if warm?
-                         (c-kont-seq-fork cached-prompt-seq)
-                         (c-kont-seq-create arena max-blks)))
+                         (emmu-seq-fork cached-prompt-seq)
+                         (emmu-seq-create arena max-blks)))
                  (first0 (if warm?
                            (begin
                              (c-kont-batch-reset bctx)
@@ -183,7 +184,7 @@
                            (not ckpt-seq)
                            (fx>= s 6)
                            (string-contains-ci? (c-kont-tok-decode-piece tok cur) "\n"))
-                  (set! ckpt-seq (c-kont-seq-fork seq0))
+                  (set! ckpt-seq (emmu-seq-fork seq0))
                   (set! ckpt-step s)
                   (set! ckpt-pos (fx+ plen s -1))
                   (set! ckpt-last-tok cur))
@@ -196,7 +197,7 @@
                   (glp (fx+ s 1) nt))))
             ;; Fallback if no newline emitted yet: checkpoint at prompt boundary
             (when (and ckpt? (not ckpt-seq))
-              (set! ckpt-seq (c-kont-seq-fork seq0))
+              (set! ckpt-seq (emmu-seq-fork seq0))
               (set! ckpt-step 0)
               (set! ckpt-pos (fx- plen 1))
               (set! ckpt-last-tok (vector-ref pvec (fx- plen 1))))
@@ -213,8 +214,8 @@
               (set! sum-check (+ sum-check chk-ms))
               (if valid0?
                 (let ((t-rel0 (now-s)))
-                  (c-kont-seq-release-all seq0)
-                  (when ckpt-seq (c-kont-seq-release-all ckpt-seq))
+                  (emmu-seq-release-all! seq0)
+                  (when ckpt-seq (emmu-seq-release-all! ckpt-seq))
                   (set! sum-release (+ sum-release (* (- (now-s) t-rel0) 1000.0)))
                   (set! successes (fx+ successes 1)))
                 (begin
@@ -222,10 +223,10 @@
                   (cond
                    ((eq? strategy 'external-resubmit)
                     (let* ((t-rel0 (now-s))
-                           (_ (c-kont-seq-release-all seq0))
+                           (_ (emmu-seq-release-all! seq0))
                            (rel1-ms (* (- (now-s) t-rel0) 1000.0))
                            (t-rst0 (now-s))
-                           (seq1 (c-kont-seq-create arena max-blks))
+                           (seq1 (emmu-seq-create arena max-blks))
                            (rst-ms (* (- (now-s) t-rst0) 1000.0))
                            (t-rec0 (now-s))
                            (first1 (begin
@@ -242,8 +243,8 @@
                            (chk2-ms (* (- (now-s) t-chk2) 1000.0))
                            (t-rel2 (now-s)))
                       (when (fx= it 0) (set! sample-fixed txt1))
-                      (c-kont-seq-release-all seq1)
-                      (c-kont-bitset-destroy bs)
+                      (emmu-seq-release-all! seq1)
+                      (emmu-bitset-destroy! bs)
                       (let ((rel2-ms (* (- (now-s) t-rel2) 1000.0)))
                         (set! recomputed-toks (fx+ recomputed-toks (fx+ plen (cdr g1))))
                         (set! sum-check (+ sum-check chk2-ms))
@@ -254,10 +255,10 @@
 
                    ((eq? strategy 'prefix-cache)
                     (let* ((t-rel0 (now-s))
-                           (_ (c-kont-seq-release-all seq0))
+                           (_ (emmu-seq-release-all! seq0))
                            (rel1-ms (* (- (now-s) t-rel0) 1000.0))
                            (t-rst0 (now-s))
-                           (seq1 (c-kont-seq-fork cached-prompt-seq))
+                           (seq1 (emmu-seq-fork cached-prompt-seq))
                            (rst-ms (* (- (now-s) t-rst0) 1000.0))
                            (t-rec0 (now-s))
                            (first1 (begin
@@ -273,8 +274,8 @@
                            (chk2-ms (* (- (now-s) t-chk2) 1000.0))
                            (t-rel2 (now-s)))
                       (when (fx= it 0) (set! sample-fixed txt1))
-                      (c-kont-seq-release-all seq1)
-                      (c-kont-bitset-destroy bs)
+                      (emmu-seq-release-all! seq1)
+                      (emmu-bitset-destroy! bs)
                       (let ((rel2-ms (* (- (now-s) t-rel2) 1000.0)))
                         (set! recomputed-toks (fx+ recomputed-toks (fx+ 1 (cdr g1))))
                         (set! sum-check (+ sum-check chk2-ms))
@@ -285,13 +286,13 @@
 
                    (ckpt?
                     (let* ((t-rel0 (now-s))
-                           (_ (c-kont-seq-release-all seq0))
+                           (_ (emmu-seq-release-all! seq0))
                            (rel1-ms (* (- (now-s) t-rel0) 1000.0))
                            (t-rst0 (now-s))
                            (resumed-seq
                             (with-handler
                               (((%eff-rollback-ckpt k payload)
-                                (resume-multishot k (c-kont-seq-fork payload)))
+                                (resume-multishot k (emmu-seq-fork payload)))
                                (return: (v) v))
                               (perform %eff-rollback-ckpt ckpt-seq)))
                            (rst-ms (* (- (now-s) t-rst0) 1000.0))
@@ -311,9 +312,9 @@
                            (chk2-ms (* (- (now-s) t-chk2) 1000.0))
                            (t-rel2 (now-s)))
                       (when (fx= it 0) (set! sample-fixed txt1))
-                      (c-kont-seq-release-all resumed-seq)
-                      (c-kont-seq-release-all ckpt-seq)
-                      (c-kont-bitset-destroy bs)
+                      (emmu-seq-release-all! resumed-seq)
+                      (emmu-seq-release-all! ckpt-seq)
+                      (emmu-bitset-destroy! bs)
                       (let ((rel2-ms (* (- (now-s) t-rel2) 1000.0)))
                         (set! recomputed-toks (fx+ recomputed-toks (cdr g1)))
                         (set! sum-check (+ sum-check chk2-ms))
@@ -324,7 +325,7 @@
             (set! sum-total (+ sum-total (* (- (now-s) t-ep0) 1000.0))))
           (tloop (fx+ it 1))))
       (when cached-prompt-seq
-        (c-kont-seq-release-all cached-prompt-seq))
+        (emmu-seq-release-all! cached-prompt-seq))
       (let* ((n (exact->inexact trials))
              (avg-tot (/ sum-total n))
              (avg-init (/ sum-initial n))
@@ -348,8 +349,8 @@
                    " | recompute_ms=" (fmt2 avg-rec) " (" (fmt2 (* 100.0 (/ avg-rec rb-total))) "%)"
                    " | release_ms=" (fmt2 avg-rel) " (" (fmt2 (* 100.0 (/ avg-rel rb-total))) "%)"
                    " | recomputed_toks=" (quotient recomputed-toks trials)
-                   " | cow_copy_blks=" (c-kont-arena-cow-copy-blocks arena)
-                   " | live_after=" (c-kont-arena-live-blocks arena))
+                   " | cow_copy_blks=" (emmu-arena-cow-copy-blocks arena)
+                   " | live_after=" (emmu-arena-live-blocks arena))
         (when (eq? strategy 'kontinuum-resume)
           (displayln "  [Sample Bad Output]   " (object->string sample-bad))
           (displayln "  [Sample Fixed Output] " (object->string sample-fixed)))))))
@@ -373,7 +374,7 @@
     (let* ((tok (c-kont-tok-load (string-append model-dir "/tokenizer.json")))
            (model (c-kont-model-load model-dir format-req dtype tpb))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create 1024 kv-bytes))
+           (arena (emmu-arena-create 1024 kv-bytes))
            (mctx (c-kont-engine-create backend model arena gpu-batch 4608))
            (bctx (c-kont-batch-ctx-create model gpu-batch 4608)))
       (for-each
@@ -387,6 +388,6 @@
         '(512 2048))
       (c-kont-batch-ctx-destroy bctx)
       (c-kont-engine-destroy mctx)
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (c-kont-model-destroy model)
       (c-kont-tok-destroy tok))))

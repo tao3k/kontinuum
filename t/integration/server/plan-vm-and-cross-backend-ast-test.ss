@@ -14,7 +14,8 @@
 ;;;     Metal MSL (live-compiled on `MTLDevice`) AND NVIDIA CUDA C++ (live
 ;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :std/test
         :std/os/pid
@@ -42,12 +43,12 @@
 
 (def (%run-model-trace backend model plan-or-false steps)
   (let* ((bpb  (c-kont-model-kv-block-bytes model))
-         (a    (c-kont-arena-create 32 bpb))
+         (a    (emmu-arena-create 32 bpb))
          (_    (when (= (c-kont-model-ssm-decoupled model) 1)
-                 (c-kont-arena-attach-ssm-pool a 16 (c-kont-model-ssm-pool-slot-bytes model))))
+                 (emmu-arena-attach-ssm-pool! a 16 (c-kont-model-ssm-pool-slot-bytes model))))
          (eng  (c-kont-engine-create backend model a 8 32))
          (bctx (c-kont-batch-ctx-create model 8 32))
-         (seq  (c-kont-seq-create a 8)))
+         (seq  (emmu-seq-create a 8)))
     (dynamic-wind
       void
       (lambda ()
@@ -71,10 +72,10 @@
                       (lhash    (c-kont-engine-batch-logits-fnv64 eng 0)))
                   (lp (+ pos 1) next-tok (cons (cons next-tok lhash) acc))))))))
       (lambda ()
-        (c-kont-seq-release-all seq)
+        (emmu-seq-release-all! seq)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)))))
+        (emmu-arena-destroy! a)))))
 
 (def (%cuda-syntax-check-source! src fn-tag)
   (let* ((dir     (string-append "/tmp/kont-p4-cuda-chk-" (number->string (getpid)) "-" fn-tag))
@@ -209,10 +210,10 @@
     (test-case "2. P3 Fail-closed VM custody rejects mismatched unrolled Hybrid SSM layer schedule"
       (let* ((m-ssm (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 64 4 8104))
              (bpb   (c-kont-model-kv-block-bytes m-ssm))
-             (a     (c-kont-arena-create 16 bpb))
+             (a     (emmu-arena-create 16 bpb))
              (eng   (c-kont-engine-create "cpu" m-ssm a 4 16))
              (bctx  (c-kont-batch-ctx-create m-ssm 4 16))
-             (seq   (c-kont-seq-create a 4))
+             (seq   (emmu-seq-create a 4))
              ;; Deliberately invert layer 0 (SSM) to `gqa` and layer 3 (GQA) to `ssm`!
              (bad-p (compile-plan-bytecode 'hybrid-ssm-moe 4 'cpu-portable #t 'mixed 1 #f '(gqa ssm ssm ssm))))
         (dynamic-wind
@@ -226,10 +227,10 @@
             ;; VM MUST fail closed (rc == 0) when unrolled schedule disagrees with physical layer kind!
             (check (c-kont-engine-batch-exec eng bctx 1 1) => 0))
           (lambda ()
-            (c-kont-seq-release-all seq)
+            (emmu-seq-release-all! seq)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m-ssm)))))
 
     (test-case "3. Typed Structural Cross-Backend GPU AST emits live-compiled Metal MSL & zero-warning CUDA C++"
@@ -315,7 +316,7 @@
              (_        (when (file-exists? tok-path) (delete-file tok-path)))
              (m        (c-kont-model-create 2 64 4 2 128 64 4 9042))
              (bpb      (c-kont-model-kv-block-bytes m))
-             (a        (c-kont-arena-create 16 bpb))
+             (a        (emmu-arena-create 16 bpb))
              (eng      (c-kont-engine-create "cpu" m a 4 16))
              (bctx     (c-kont-batch-ctx-create m 4 16))
              (bctx-pf  (c-kont-batch-ctx-create m 4 16))
@@ -386,7 +387,7 @@
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)))))
 

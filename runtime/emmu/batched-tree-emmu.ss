@@ -8,7 +8,8 @@
 ;;; 100% Model-Agnostic & Parameterized (`B`, `n-q-heads`, `n-kv-heads`, `head-dim`,
 ;;; `B-req`, `n-gdn-heads`, `K-tree`). Layer Rank 2.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -110,7 +111,7 @@
            (per    (fxquotient (fx+ nq (fx- w 1)) w))
            (slices (fxquotient (fx+ nq (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-s32-8q-smmla-mixed-kv-range
+        (let ((ok (emmu-s32-8q-mixed-kv-range!
                     q-batch k-min k-max bdom bseq btier
                     k8 k8s v8 v8s k4 k4s v4 v4s
                     p.batch-size nq p.n-kv-heads 0 nq p.n-blocks p.blk-tokens p.head-dim
@@ -124,7 +125,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nq (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-s32-8q-smmla-mixed-kv-range
+                     (ok (emmu-s32-8q-mixed-kv-range!
                            q-batch k-min k-max bdom bseq btier
                            k8 k8s v8 v8s k4 k4s v4 v4s
                            p.batch-size nq p.n-kv-heads lo hi p.n-blocks p.blk-tokens p.head-dim
@@ -176,7 +177,7 @@
       (unless (fx= t.k p.k-tree)
         (error "execute-emmu-batched-tree-gdn-smp!: topology K mismatch" t.k p.k-tree))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-gdn-q8-i8mm-batched-req-range
+        (let ((ok (emmu-gdn-q8-batched-req-range!
                     state-i8-all state-scales-all q-all k-all v-all alpha-all beta-all
                     t.parent t.ancestor-mask p.b-req p.n-heads 0 total p.k-tree p.dk p.dv
                     p.wave-domain req-domains out-all)))
@@ -188,7 +189,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin total (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-gdn-q8-i8mm-batched-req-range
+                     (ok (emmu-gdn-q8-batched-req-range!
                            state-i8-all state-scales-all q-all k-all v-all alpha-all beta-all
                            t.parent t.ancestor-mask p.b-req p.n-heads lo hi p.k-tree p.dk p.dv
                            p.wave-domain req-domains out-all)))

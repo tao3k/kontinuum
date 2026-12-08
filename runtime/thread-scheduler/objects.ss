@@ -7,7 +7,8 @@
 ;;; channel RPC with trace marks, and work-stealing COW scoring on top of
 ;;; `Runtime.concurrency`.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         "../concurrency/objects.ss"
         "types.ss")
 
@@ -31,25 +32,25 @@
       (let ((s (vector-ref seqs i)))
         (when s
           (vector-set! seqs i #f)
-          (c-kont-seq-release-all s)))
+          (emmu-seq-release-all! s)))
       (rel (fx+ i 1))))
-  (c-kont-seq-release-all root))
+  (emmu-seq-release-all! root))
 
-(def (%fork-seqs (root : :foreign) (n : :fixnum))
+(def (%fork-seqs (root : :t) (n : :fixnum))
   => :vector
   (let ((seqs (make-vector n #f)))
     (let lp ((i 0))
       (when (fx< i n)
-        (vector-set! seqs i (c-kont-seq-fork root))
+        (vector-set! seqs i (emmu-seq-fork root))
         (lp (fx+ i 1))))
     seqs))
 
 ;;; Structured thread nursery cancellation with deterministic zero-leak COW reclamation.
 (def (run-nursery-cow-cancellation-scenario (num-threads : :fixnum := 64) (cancel-at : :fixnum := 20))
   => thread-nursery-report
-  (let* ((arena (c-kont-arena-create (+ (* num-threads 2) 16) 4096))
-         (root (c-kont-seq-create arena 16))
-         (_ (begin (c-kont-seq-append-new-block root) (c-kont-seq-append-new-block root)))
+  (let* ((arena (emmu-arena-create (+ (* num-threads 2) 16) 4096))
+         (root (emmu-seq-create arena 16))
+         (_ (begin (emmu-seq-append-new-block! root) (emmu-seq-append-new-block! root)))
          (seqs (%fork-seqs root num-threads))
          (completed (make-fx-counter 0))
          (cancelled (make-fx-counter 0))
@@ -68,17 +69,17 @@
                       ((nursery-is-cancelled? nursery)
                        (fx-counter-add! cancelled 1))
                       ((fx= tid cancel-at)
-                       (c-kont-seq-append-new-block branch)
-                       (fx-counter-max! peak-live (c-kont-arena-live-blocks arena))
+                       (emmu-seq-append-new-block! branch)
+                       (fx-counter-max! peak-live (emmu-arena-live-blocks arena))
                        (cancel-nursery! nursery)
                        (fx-counter-add! cancelled 1))
                       (else
-                       (c-kont-seq-append-new-block branch)
-                       (fx-counter-max! peak-live (c-kont-arena-live-blocks arena))
+                       (emmu-seq-append-new-block! branch)
+                       (fx-counter-max! peak-live (emmu-arena-live-blocks arena))
                        (fx-counter-add! completed 1))))))
                (loop (fx+ i 1))))))))
-    (let ((live-after (c-kont-arena-live-blocks arena)))
-      (c-kont-arena-destroy arena)
+    (let ((live-after (emmu-arena-live-blocks arena)))
+      (emmu-arena-destroy! arena)
       (make-thread-nursery-report
         num-threads
         (fx-counter-ref completed)
@@ -93,8 +94,8 @@
   (let* ((tokens-per-block 4)
          (model (c-kont-model-create 2 64 4 2 128 64 tokens-per-block 1337))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create (+ (* num-branches 4) 16) kv-bytes))
-         (root (c-kont-seq-create arena 16))
+         (arena (emmu-arena-create (+ (* num-branches 4) 16) kv-bytes))
+         (root (emmu-seq-create arena 16))
          (prefill-ctx (c-kont-decode-ctx-create model 64))
          (all-ok (make-fx-counter 1))
          (total-toks (make-fx-counter 0)))
@@ -102,7 +103,7 @@
       (when (fx< p tokens-per-block)
         (prefill (fx+ p 1) (c-kont-model-decode-step model prefill-ctx root p tok 0))))
     (c-kont-decode-ctx-destroy prefill-ctx)
-    (let ((prefix-blocks (c-kont-seq-block-count root))
+    (let ((prefix-blocks (emmu-seq-block-count root))
           (seqs (%fork-seqs root num-branches)))
       (with-cleanup
        (lambda () (%release-seqs! seqs root))
@@ -131,8 +132,8 @@
                                     (fx-counter-set! all-ok 0))
                                   (dloop (fx+ s 1) out-tok))))))))))
                  (bloop (fx+ b 1))))))))
-      (let ((live-after (c-kont-arena-live-blocks arena)))
-        (c-kont-arena-destroy arena)
+      (let ((live-after (emmu-arena-live-blocks arena)))
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy model)
         (make-thread-decode-batch-report
           num-branches
@@ -187,9 +188,9 @@
 ;;; Work-stealing parallel COW branch scoring + atomic reduction.
 (def (run-parallel-cow-scoring (num-tasks : :fixnum := 64))
   => thread-parallel-report
-  (let* ((arena (c-kont-arena-create (+ (* num-tasks 2) 16) 4096))
-         (root (c-kont-seq-create arena 16))
-         (_ (c-kont-seq-append-new-block root))
+  (let* ((arena (emmu-arena-create (+ (* num-tasks 2) 16) 4096))
+         (root (emmu-seq-create arena 16))
+         (_ (emmu-seq-append-new-block! root))
          (seqs (%fork-seqs root num-tasks))
          (done (make-fx-counter 0))
          (sum  (make-fx-counter 0)))
@@ -198,11 +199,11 @@
      (lambda ()
        (parallel-range 0 num-tasks
          (lambda (idx)
-           (c-kont-seq-append-new-block (vector-ref seqs idx))
+           (emmu-seq-append-new-block! (vector-ref seqs idx))
            (fx-counter-add! sum (fx+ idx 1))
            (fx-counter-add! done 1)))))
-    (let ((live-after (c-kont-arena-live-blocks arena)))
-      (c-kont-arena-destroy arena)
+    (let ((live-after (emmu-arena-live-blocks arena)))
+      (emmu-arena-destroy! arena)
       (make-thread-parallel-report
         num-tasks
         (fx-counter-ref done)

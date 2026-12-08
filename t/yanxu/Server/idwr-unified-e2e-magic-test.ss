@@ -10,7 +10,7 @@
 ;;;     Stage 4: Zero-Cache-Pollution `F_NOCACHE` `256 B` Cold `PLE` Lookup (`11.52 GB` Shard-2!)
 ;;;     Stage 5: Full-Depth 30L `Gemma-4-26B` & 40L `Qwen4-35B` Zero-Copy 1-CB Metal 3 AMX!
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
 
 (def (must cond msg . args)

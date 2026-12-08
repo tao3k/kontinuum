@@ -18,9 +18,10 @@
 ;;;      tenant-authenticated candidate-indexed sparse LoRA overlay (`peft-adapter-bundle`),
 ;;;      and canonical deterministic Top-K via `vocab-topk-better?` (`1W == NW` `0-ULP`).
 
-(import (only-in :clan/poo/object .@)
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 c-kont-substrate-q8-prepack-bytes)
+                 simd-q8-prepack-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
@@ -349,7 +350,7 @@
                                      ("narrow"      nrep)
                                      ("bandwidth"   bw)))
                 (let* ((plan   (compile-vocab-wave-plan B V H (fxmin k-top V) C softcap desired-w))
-                       (pre-n  (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+                       (pre-n  (:- (simd-q8-prepack-bytes B H) :fixnum))
                        (pre-u8 (make-u8vector pre-n 0))
                        (out    (make-f32vector (fx* B C) 0.0)))
                   (execute-rmsnorm-to-q8-smp! x-f32 wn-f32 B H eps pre-u8 slab-pool

@@ -16,7 +16,7 @@
 
 (export main)
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp)
 

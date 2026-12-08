@@ -22,7 +22,8 @@
 ;;;      - Enforces deadband anti-thrash NOOP, cooldown NOOP, RT-1 sink/local anchor immunity,
 ;;;        `max-hot-interior` budget cap (`<= 1`), and real C11 Seqlock `+4` commit (`seq: 8 -> 12 -> 16`)!
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/encoding/json
         :std/os/pid
         :clan/poo/object
@@ -353,7 +354,7 @@
              (v-wn  (%synth-f32 H 1031 0.8))
              (v-w   (%synth-q6k V H 1033))
              (v-cnd (make-u32vector C 0))
-             (pre-n (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+             (pre-n (:- (simd-q8-prepack-bytes B H) :fixnum))
              (spine (make-protected-spine-mask '(0 1 15)))
              (extbl (make-exfold-table '((0 9 2 10000 80))))
              (reg   (make-delta-stratum-registry 20000 #t))

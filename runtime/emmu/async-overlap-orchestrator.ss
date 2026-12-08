@@ -10,7 +10,8 @@
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor)
@@ -170,7 +171,7 @@
                                (n-sink : :fixnum)
                                (n-local : :fixnum)
                                (target-tier : :fixnum)) => :boolean
-  (let ((ok (c-kont-substrate-emmu-migrate-block-tier
+  (let ((ok (emmu-migrate-block-tier!
               blk-dom-u32 blk-seq-u32 blk-tier-u8
               k8-u8 k8-scales v8-u8 v8-scales
               k4-u8 k4-scales v4-u8 v4-scales

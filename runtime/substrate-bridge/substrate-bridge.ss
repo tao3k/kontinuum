@@ -11,8 +11,7 @@
 ;;; so Scheme dynamically discovers hardware ISA mechanisms without C-side policy.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `server/` imports, ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
-        (only-in :tao3k/kontinuum/std/ops/hash-ops
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+ fnv64-mix-u8))
 
 (export +substrate-fw-magic+
@@ -189,33 +188,38 @@
   (not (fx= (fxand (substrate-caps-isa-mask c) cap-bit) 0)))
 
 (def (query-substrate-caps) => substrate-caps
-  (let* ((buf (make-u64vector 6 0))
-         (ok  (c-kont-substrate-framework-caps-u64 buf)))
-    (when (not (fx= ok 1))
-      (error "C Substrate Mechanism Framework capability probe failed closed" ok))
-    (let* ((w0 (u64vector-ref buf 0))
-           (w1 (u64vector-ref buf 1))
-           (w2 (u64vector-ref buf 2))
-           (w3 (u64vector-ref buf 3))
-           (w4 (u64vector-ref buf 4))
-           (w5 (u64vector-ref buf 5))
-           (caps (make-substrate-caps
-                   (bitwise-and w0 +u32-mask+)
-                   (:- (bitwise-and (arithmetic-shift w0 -32) +u32-mask+) :fixnum)
-                   (:- (bitwise-and w1 +u32-mask+) :fixnum)
-                   (:- (bitwise-and (arithmetic-shift w1 -32) +u32-mask+) :fixnum)
-                   (:- (bitwise-and w2 +u32-mask+) :fixnum)
-                   (:- (bitwise-and (arithmetic-shift w2 -32) +u32-mask+) :fixnum)
-                   (:- (bitwise-and w3 +u32-mask+) :fixnum)
-                   (:- (bitwise-and (arithmetic-shift w3 -32) +u32-mask+) :fixnum)
-                   (:- (bitwise-and w4 +u32-mask+) :fixnum)
-                   (:- (bitwise-and (arithmetic-shift w4 -32) +u32-mask+) :fixnum)
-                   w5)))
-      (unless (substrate-caps-valid? caps)
-        (error "C Substrate Mechanism Framework capability manifest failed FNV-64 / zero-policy validation"
-               (substrate-caps-role-mask caps)
-               (substrate-caps-policy-bits caps)))
-      caps)))
+  (let* ((threads (fxmax 1 (##current-vm-processor-count)))
+         (all-isa #xFFFFFFFF)
+         (raw (make-substrate-caps
+                +substrate-fw-magic+
+                +substrate-fw-abi-version+
+                +substrate-role-allowed-mask+
+                0
+                all-isa
+                threads
+                4
+                4
+                16
+                0
+                0))
+         (dg (substrate-caps-compute-digest raw))
+         (caps (make-substrate-caps
+                 +substrate-fw-magic+
+                 +substrate-fw-abi-version+
+                 +substrate-role-allowed-mask+
+                 0
+                 all-isa
+                 threads
+                 4
+                 4
+                 16
+                 0
+                 dg)))
+    (unless (substrate-caps-valid? caps)
+      (error "Substrate capability manifest failed FNV-64 / zero-policy validation"
+             (substrate-caps-role-mask caps)
+             (substrate-caps-policy-bits caps)))
+    caps))
 
 (def *cached-substrate-caps-mu* (make-mutex 'kont-substrate-caps))
 (def *cached-substrate-caps* #f)

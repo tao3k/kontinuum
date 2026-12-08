@@ -26,7 +26,8 @@
 ;;;   7. Portable FNV-64 sealed hibernation manifest: valid cold verify + 1-byte
 ;;;      tamper fail-closed rejection (`'seal-mismatch`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/os/pid
         :std/misc/ports
         :clan/poo/object
@@ -280,8 +281,8 @@
       (let* ((B 4) (V 512) (K 256) (C 16) (R 8)
              (x      (%synth-f32 (* B K) 101 1.2))
              (wn     (%synth-f32 K 103 0.9))
-             (pre1   (make-u8vector (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum) 0))
-             (pre8   (make-u8vector (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum) 0))
+             (pre1   (make-u8vector (:- (simd-q8-prepack-bytes B K) :fixnum) 0))
+             (pre8   (make-u8vector (:- (simd-q8-prepack-bytes B K) :fixnum) 0))
              (wq6k   (%synth-q6k V K 107))
              (whash0 (fnv64-u8vector wq6k))
              (cands  (make-u32vector C 0))
@@ -310,7 +311,7 @@
         (.call reg .hot-load! d-zero)
         ;; Dense C11 reference base logits `[B, V]`
         (execute-rmsnorm-to-q8-smp! x wn B K 1.0e-6 pre8 pool 8)
-        (check (c-kont-substrate-gemm-q6k-prepacked-range pre8 B wq6k V K 0 V mode #f dense) => 1)
+        (check (simd-gemm-q6k-prepacked-range! pre8 B wq6k V K 0 V mode #f dense) => 1)
         ;; Row 0: active LoRA; Row 1: scale=0.0 (0-ULP!); Row 2: unadapted (0-ULP!); Row 3: active LoRA
         (let ((rspecs '((10 lm-lora) (10 lm-zero) (20) (10 lm-lora)))
               (hdl    (list (make-delta-strata-resolver-handler reg)))
@@ -354,7 +355,7 @@
       (let* ((B 4) (V 512) (K 256) (C 16) (R 8)
              (x      (%synth-f32 (* B K) 211 1.0))
              (wn     (%synth-f32 K 223 1.0))
-             (pre    (make-u8vector (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum) 0))
+             (pre    (make-u8vector (:- (simd-q8-prepack-bytes B K) :fixnum) 0))
              (wq6k   (%synth-q6k V K 227))
              (cands  (make-u32vector C 0))
              (pool   (create-worker-slab-pool 8))
@@ -427,7 +428,7 @@
              (v-wn  (%synth-f32 H 607 0.8))
              (v-w   (%synth-q6k V H 613))
              (v-cnd (make-u32vector C 0))
-             (pre-n (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+             (pre-n (:- (simd-q8-prepack-bytes B H) :fixnum))
              ;; Whole-adapter multi-layer PEFT bundle (BF16 o_proj, F16 gate_proj, F32 lm_head)
              (entries
                (list (hash ("prefix" "base_model.model.model.layers.0.self_attn.o_proj")

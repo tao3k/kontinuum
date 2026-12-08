@@ -9,20 +9,21 @@
 ;;;      multi-step (pos 0..23) B=1 == B=4 0-ULP invariance on Gemma-4 & Qwen4
 ;;;   3. NeoX RoPE 4-wide NEON rotation bit-exact parity across heads & steps
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi)
 
 (export lockfree-pool-gqa-kv-and-rope-test)
 
 (def (run-q8-kv-multistep-parity! m steps)
-  (let* ((a  (c-kont-arena-create 128 (c-kont-model-kv-block-bytes m)))
+  (let* ((a  (emmu-arena-create 128 (c-kont-model-kv-block-bytes m)))
          (e  (c-kont-engine-create "cpu" m a 8 64))
          (bc (c-kont-batch-ctx-create m 8 64))
-         (s0 (c-kont-seq-create a 64))
-         (s1 (c-kont-seq-create a 64))
-         (s2 (c-kont-seq-create a 64))
-         (s3 (c-kont-seq-create a 64))
-         (s4 (c-kont-seq-create a 64)))
+         (s0 (emmu-seq-create a 64))
+         (s1 (emmu-seq-create a 64))
+         (s2 (emmu-seq-create a 64))
+         (s3 (emmu-seq-create a 64))
+         (s4 (emmu-seq-create a 64)))
     (let loop ((pos 0))
       (when (< pos steps)
         (let ((tok (+ 5 (modulo (* pos 11) 23))))
@@ -42,11 +43,11 @@
             (check (c-kont-engine-batch-logits-fnv64 e 0) => h1)
             (check (c-kont-engine-batch-logits-fnv64 e 3) => h1)))
         (loop (+ pos 1))))
-    (for-each c-kont-seq-release-all (list s0 s1 s2 s3 s4))
+    (for-each emmu-seq-release-all! (list s0 s1 s2 s3 s4))
     (c-kont-batch-ctx-destroy bc)
     (c-kont-engine-destroy e)
-    (check (c-kont-arena-live-blocks a) => 0)
-    (c-kont-arena-destroy a)))
+    (check (emmu-arena-live-blocks a) => 0)
+    (emmu-arena-destroy! a)))
 
 (def lockfree-pool-gqa-kv-and-rope-test
   (test-suite "Lock-Free Adaptive-Spin CPU Pool, 4-Acc NEON GQA Q8_0 KV & NeoX RoPE"

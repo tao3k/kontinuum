@@ -17,7 +17,8 @@
 ;;;   4. `INV-UNIFIED-LINEAR-DISPATCH`: live Metal `B=1` Hybrid-SSM `OpenJEV-4B`
 ;;;      Q4_0 throughput gate (`>= 25 tok/s`) + `Audit0ULP` custody sanity check.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :clan/poo/object .o .@ .+ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -237,11 +238,11 @@
     (c-kont-model-set-weight-mem-mode m 1)
     (c-kont-model-set-ssm-pool-config m 2 1)
     (c-kont-model-set-kv-dtype m (dtype-parse "q8_0"))
-    (let* ((a   (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
-           (_   (c-kont-arena-attach-ssm-pool a 4 (c-kont-model-ssm-pool-slot-bytes m)))
+    (let* ((a   (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
+           (_   (emmu-arena-attach-ssm-pool! a 4 (c-kont-model-ssm-pool-slot-bytes m)))
            (eng (c-kont-engine-create "metal" m a 16 1024))
            (bc  (c-kont-batch-ctx-create m 16 1024))
-           (seq (c-kont-seq-create a 1))
+           (seq (emmu-seq-create a 1))
            (vs  (c-kont-model-vocab-size m)))
       (try
         ;; Install canonical FastCommodity Scheme Compute DAG + Plan Bytecode
@@ -279,7 +280,7 @@
         (finally
           (c-kont-batch-ctx-destroy bc)
           (c-kont-engine-destroy eng)
-          (c-kont-arena-destroy a)
+          (emmu-arena-destroy! a)
           (c-kont-model-destroy m)))))
   (displayln "INV_4_UNIFIED_LINEAR_DISPATCH_OK"))
 

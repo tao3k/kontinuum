@@ -10,7 +10,7 @@
 ;;;     gxi -:p4 t/yanxu/Server/idwr-spine-lda-wavefront-test.ss qwen35b
 ;;;     gxi -:p4 t/yanxu/Server/idwr-spine-lda-wavefront-test.ss gemma26b
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/elastic-wavefront-moe
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
@@ -159,7 +159,7 @@
                 (force-output)
                 (unless req60
                   (error "REQ-IDWR-60 verification failed!" label mtl-pk dr-l2 cos-l2 sp-hit sc-ok)))))))
-      (finally (c-kont-idwr-pager-close pager)))))
+      (finally (idwr-pager-close! pager)))))
 
 (def (run-spine-lda-live!)
   (let* ((argv (command-line))

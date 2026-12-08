@@ -35,7 +35,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
@@ -61,7 +61,7 @@
 
 (def (%make-live-test-state name arena-blocks kv-bytes)
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 3030))
-         (arena (c-kont-arena-create arena-blocks kv-bytes))
+         (arena (emmu-arena-create arena-blocks kv-bytes))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
          (radix (radix-create arena 16))
@@ -85,11 +85,11 @@
     (values st arena eng bctx radix m)))
 
 (def (%destroy-live-test-state! arena eng bctx radix m)
-  (check (c-kont-arena-live-blocks arena) => 0)
+  (check (emmu-arena-live-blocks arena) => 0)
   (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy arena)
+  (emmu-arena-destroy! arena)
   (c-kont-model-destroy m))
 
 (def (%make-mtls-node root-cap root-did expire)
@@ -130,16 +130,16 @@
               (check (unbox seen-bytes) => 0))
 
             ;; Insert 4 real C11 COW blocks into `radix` and drop sequence ownership so ONLY `radix` retains them!
-            (let ((seq (c-kont-seq-create arena 8)))
+            (let ((seq (emmu-seq-create arena 8)))
               (let lp ((i 0))
                 (when (fx< i 4)
-                  (let ((bid (c-kont-seq-append-new-block seq)))
+                  (let ((bid (emmu-seq-append-new-block! seq)))
                     (check (fx>= bid 0) => #t)
                     (check (radix-insert! radix (+ 1001 i) bid 1000) => 1))
                   (lp (fx+ i 1))))
-              (c-kont-seq-release-all seq))
+              (emmu-seq-release-all! seq))
             (check (radix-live-entries radix) => 4)
-            (check (c-kont-arena-live-blocks arena) => 4)
+            (check (emmu-arena-live-blocks arena) => 4)
 
             ;; Live production bootstrap wired to ALL 3 real physical subsystems
             ;; (`kv-paged` C11 KV DRAM + `cow-prefix` C11 Radix LRU + `spec-tree` live window!)
@@ -205,7 +205,7 @@
                     (check (hash-get rx "target_entries") => 0)
                     (check (hash-get rx "evicted_total") => 4)
                     (check (radix-live-entries radix) => 0)
-                    (check (c-kont-arena-live-blocks arena) => 0)
+                    (check (emmu-arena-live-blocks arena) => 0)
                     (check (hash-get sp "spec_window_cap") => 1)
                     (check (self-spec-window) => 1)
                     (check (>= (hash-get sp "collapse_count") 1) => #t)))

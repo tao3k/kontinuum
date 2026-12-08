@@ -18,7 +18,7 @@
 ;;;       arbitrary domain/regime shifts!).
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
 
@@ -152,7 +152,7 @@
             (when (and (pair? ps) (fx< s n-slots))
               (let ((old-eid (vector-ref cur-sp s)))
                 (if (hash-get evic-ht (%layer-sym L old-eid))
-                  (let ((rc (c-kont-slda-hw-slot-ctrl
+                  (let ((rc (slda-hw-slot-ctrl!
                               h 1 L s (car ps) cool (if emergency? 1 0) (make-u32vector 1 0) 0 u4)))
                     (cond
                       ((= rc 1)

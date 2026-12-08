@@ -27,7 +27,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
@@ -48,7 +48,7 @@
 
 (def (%make-min-server-state (name : :string) (blocks : :fixnum := 64) (bpb : :fixnum := 4096))
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 3030))
-         (arena (c-kont-arena-create blocks bpb))
+         (arena (emmu-arena-create blocks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
          (radix (radix-create arena 16))
@@ -172,7 +172,7 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))
 
     (test-case "2. Atomic Cross-Restart Durability & Stricter-Host Fail-Closed Guard (Lean 4 Thm 16)"
@@ -215,7 +215,7 @@
                         (lambda () (.call orch .shutdown!)))))
                   (lambda ()
                     (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
-                    (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m)))))
+                    (c-kont-engine-destroy eng) (emmu-arena-destroy! arena) (c-kont-model-destroy m)))))
             (check (file-exists? regp) => #t)
             ;; Instance 2 (same-reserve host): restores BOTH champions on boot and O(1) recalls Regime A on Wave 1!
             (let-values (((st arena eng bctx radix m) (%make-min-server-state "serve-p42-inst2" 64 4096)))
@@ -250,7 +250,7 @@
                       (lambda () (.call orch .shutdown!)))))
                 (lambda ()
                   (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
-                  (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m))))
+                  (c-kont-engine-destroy eng) (emmu-arena-destroy! arena) (c-kont-model-destroy m))))
             ;; Instance 3 (stricter host: min-reserve = 16 MiB > persisted 4 MiB): fail-closed rejects ALL under-reserved entries!
             (let* ((rules (:- (.@ (make-default-tri-subsystem-mutator) rules) :list))
                    (rm3   (make-regime-champion-memory rules))
@@ -387,7 +387,7 @@
                                       (set-adaptive-prefill-chunk-cap! 0))))))
                             (lambda ()
                               (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
-                              (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m)))))))
+                              (c-kont-engine-destroy eng) (emmu-arena-destroy! arena) (c-kont-model-destroy m)))))))
                   (lambda ()
                     (stop-federated-strategy-gossip-actor! gact-b)))))
             (lambda ()

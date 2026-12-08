@@ -14,7 +14,8 @@
 ;;;   4. 151,936-Token (Qwen2.5 Production Vocab) XGrammar-Aligned Bitset Masking Latency
 ;;;   5. Fast-Path C11 RadixTree + Continuum TTL Pinning & Autellix PLAS vs FIFO Speedup
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :std/sync/atomic
@@ -57,8 +58,8 @@
          (model (c-kont-model-create n-layers hidden-dim n-heads n-kv-heads
                                      ffn-dim vocab-size tokens-per-block 2026))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 512 kv-bytes))
-         (root (c-kont-seq-create arena 16))
+         (arena (emmu-arena-create 512 kv-bytes))
+         (root (emmu-seq-create arena 16))
          (prefill-bctx (c-kont-batch-ctx-create model 1 64)))
     ;; Shared prompt prefill (8 tokens -> 1 COW block shared across all B fibers)
     (let pfill ((p 0) (tok 1))
@@ -113,15 +114,15 @@
                         (hi (fx+ lo 1)))
                    (nursery-spawn n
                      (lambda ()
-                       (let ((seq (c-kont-seq-fork root))
-                             (bs (c-kont-bitset-create vocab-size))
+                       (let ((seq (emmu-seq-fork root))
+                             (bs (emmu-bitset-create vocab-size))
                              (reply-ch (make-channel 1)))
-                         (c-kont-bitset-allow bs lo)
-                         (c-kont-bitset-allow bs hi)
+                         (emmu-bitset-allow! bs lo)
+                         (emmu-bitset-allow! bs hi)
                          (with-finally
                            (lambda ()
-                             (c-kont-seq-release-all seq)
-                             (c-kont-bitset-destroy bs))
+                             (emmu-seq-release-all! seq)
+                             (emmu-bitset-destroy! bs))
                            (lambda ()
                              (let dloop ((s 0) (tok 1) (ok? #t))
                                (if (fx< s decode-steps)
@@ -143,12 +144,12 @@
                        " (" total-tokens " tok): "
                        (fmt-fixed tok-s 1) " tok/sec | "
                        (fmt-fixed ms-step 2) " ms/step | mask-compliant=#t | live-slabs="
-                       (c-kont-arena-live-blocks arena)))))
+                       (emmu-arena-live-blocks arena)))))
       '(1 8 16 32 64))
 
-    (c-kont-seq-release-all root)
-    (let ((live-after (c-kont-arena-live-blocks arena)))
-      (c-kont-arena-destroy arena)
+    (emmu-seq-release-all! root)
+    (let ((live-after (emmu-arena-live-blocks arena)))
+      (emmu-arena-destroy! arena)
       (c-kont-model-destroy model)
       (unless (fx= live-after 0)
         (error "Coalescer zero-leak invariant failed" live-after))

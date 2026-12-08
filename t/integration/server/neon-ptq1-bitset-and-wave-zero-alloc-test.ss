@@ -7,8 +7,9 @@
 ;;;   2. Fused NEON bitset intersection non-empty & O(1) early-exit `has_any`
 ;;;   3. Reusable speculative-wave scratch bitset slab & O(1) step-history prepend
 
-(import :std/test
-        :tao3k/kontinuum/csrc/ffi-arena
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export neon-ptq1-bitset-and-wave-zero-alloc-test)
@@ -17,47 +18,47 @@
   (test-suite "Single-Host NEON PTQ1_0, 16-Wide Exact Bitset Argmax & Zero-Alloc Wave"
     (test-case "Gemma-4 V=262,144 bitset has_any & fused intersect_nonempty parity"
       (let* ((V 262144)
-             (a (c-kont-bitset-create V))
-             (b (c-kont-bitset-create V))
-             (d (c-kont-bitset-create V)))
+             (a (emmu-bitset-create V))
+             (b (emmu-bitset-create V))
+             (d (emmu-bitset-create V)))
         (check (and a b d #t) => #t)
-        (check (c-kont-bitset-has-any a) => 0)
-        (check (c-kont-bitset-popcount a) => 0)
+        (check (emmu-bitset-has-any? a) => 0)
+        (check (emmu-bitset-popcount a) => 0)
 
         ;; Single bit at very last token (tail word 4095).
-        (c-kont-bitset-allow a (- V 1))
-        (check (c-kont-bitset-has-any a) => 1)
-        (check (c-kont-bitset-popcount a) => 1)
+        (emmu-bitset-allow! a (- V 1))
+        (check (emmu-bitset-has-any? a) => 1)
+        (check (emmu-bitset-popcount a) => 1)
 
         ;; Disjoint intersection returns 0 and clears dst.
-        (c-kont-bitset-allow b 0)
-        (c-kont-bitset-allow b 131072)
-        (check (c-kont-bitset-intersect-nonempty d a b) => 0)
-        (check (c-kont-bitset-has-any d) => 0)
-        (check (c-kont-bitset-popcount d) => 0)
+        (emmu-bitset-allow! b 0)
+        (emmu-bitset-allow! b 131072)
+        (check (emmu-bitset-intersect-nonempty! d a b) => 0)
+        (check (emmu-bitset-has-any? d) => 0)
+        (check (emmu-bitset-popcount d) => 0)
 
         ;; Overlap strictly at tail token `V - 1`.
-        (c-kont-bitset-allow b (- V 1))
-        (check (c-kont-bitset-intersect-nonempty d a b) => 1)
-        (check (c-kont-bitset-popcount d) => 1)
-        (check (c-kont-bitset-allows d (- V 1)) => 1)
+        (emmu-bitset-allow! b (- V 1))
+        (check (emmu-bitset-intersect-nonempty! d a b) => 1)
+        (check (emmu-bitset-popcount d) => 1)
+        (check (emmu-bitset-allows? d (- V 1)) => 1)
 
         ;; Dense bitset population check.
-        (c-kont-bitset-set-all a)
-        (c-kont-bitset-set-all b)
-        (c-kont-bitset-ban b 17)
-        (c-kont-bitset-ban b 262143)
-        (check (c-kont-bitset-intersect-nonempty d a b) => 1)
-        (check (c-kont-bitset-popcount d) => (- V 2))
+        (emmu-bitset-set-all! a)
+        (emmu-bitset-set-all! b)
+        (emmu-bitset-ban! b 17)
+        (emmu-bitset-ban! b 262143)
+        (check (emmu-bitset-intersect-nonempty! d a b) => 1)
+        (check (emmu-bitset-popcount d) => (- V 2))
 
-        (c-kont-bitset-destroy a)
-        (c-kont-bitset-destroy b)
-        (c-kont-bitset-destroy d)))
+        (emmu-bitset-destroy! a)
+        (emmu-bitset-destroy! b)
+        (emmu-bitset-destroy! d)))
 
     (test-case "Qwen4 V=151,665 adversarial argmax (lowest-index ties, NaN, +/-Inf, dense & empty masks)"
       (let* ((V 151665)
              (lg (make-f32vector V -10.0))
-             (bs (c-kont-bitset-create V))
+             (bs (emmu-bitset-create V))
              (nan-val (/ 0.0 0.0))
              (pinf (/ 1.0 0.0))
              (ninf (/ -1.0 0.0)))
@@ -72,46 +73,46 @@
         (f32vector-set! lg 16 pinf)
         (f32vector-set! lg 72 ninf)
         (f32vector-set! lg 151663 nan-val)
-        (check (c-kont-bitset-apply-and-argmax-f32 #f lg V) => 73)
+        (check (emmu-bitset-apply-and-argmax-f32 #f lg V) => 73)
 
         ;; Dense ban-mask (all words ~0ULL except banning 73) -> next lowest tie 74.
-        (c-kont-bitset-set-all bs)
-        (c-kont-bitset-ban bs 73)
-        (check (c-kont-bitset-apply-and-argmax-f32 bs lg V) => 74)
+        (emmu-bitset-set-all! bs)
+        (emmu-bitset-ban! bs 73)
+        (check (emmu-bitset-apply-and-argmax-f32 bs lg V) => 74)
 
         ;; Ban 74 and 89 -> tail non-multiple-of-64 index 151664 wins.
-        (c-kont-bitset-ban bs 74)
-        (c-kont-bitset-ban bs 89)
-        (check (c-kont-bitset-apply-and-argmax-f32 bs lg V) => 151664)
+        (emmu-bitset-ban! bs 74)
+        (emmu-bitset-ban! bs 89)
+        (check (emmu-bitset-apply-and-argmax-f32 bs lg V) => 151664)
 
         ;; Empty mask MUST fail-closed with -1.
-        (c-kont-bitset-clear-all bs)
-        (check (c-kont-bitset-apply-and-argmax-f32 bs lg V) => -1)
+        (emmu-bitset-clear-all! bs)
+        (check (emmu-bitset-apply-and-argmax-f32 bs lg V) => -1)
 
         ;; Non-finite-only allowed subset MUST fail-closed with -1.
-        (c-kont-bitset-allow bs 0)
-        (c-kont-bitset-allow bs 1)
-        (c-kont-bitset-allow bs 72)
-        (check (c-kont-bitset-apply-and-argmax-f32 bs lg V) => -1)
+        (emmu-bitset-allow! bs 0)
+        (emmu-bitset-allow! bs 1)
+        (emmu-bitset-allow! bs 72)
+        (check (emmu-bitset-apply-and-argmax-f32 bs lg V) => -1)
 
         ;; All-non-finite unmasked vector MUST fail-closed with -1.
         (let ((all-bad (make-f32vector 131 nan-val)))
           (f32vector-set! all-bad 3 pinf)
           (f32vector-set! all-bad 99 ninf)
-          (check (c-kont-bitset-apply-and-argmax-f32 #f all-bad 131) => -1))
+          (check (emmu-bitset-apply-and-argmax-f32 #f all-bad 131) => -1))
 
-        (c-kont-bitset-destroy bs)))
+        (emmu-bitset-destroy! bs)))
 
     (test-case "Reusable wave bitset slab & O(1) prepend step-history multi-wave parity"
       (let* ((V 256)
              (m (c-kont-model-create 2 64 4 2 128 V 16 12345))
-             (a (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (a (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (e (c-kont-engine-create "cpu" m a 32 64))
              (bc (c-kont-batch-ctx-create m 32 64))
-             (wave (c-kont-spec-wave-create 4 8))
-             (s1 (c-kont-seq-create a 8))
-             (s2 (c-kont-seq-create a 8))
-             (bm (c-kont-bitset-create V))
+             (wave (spec-wave-create 4 8))
+             (s1 (emmu-seq-create a 8))
+             (s2 (emmu-seq-create a 8))
+             (bm (emmu-bitset-create V))
              (drafts (make-s32vector 8 0))
              (hist (make-s32vector 16 0))
              (cfg (make-s32vector 9 0))
@@ -134,8 +135,8 @@
              (out-tc2   (make-s32vector 36 0))
              (out-ti2   (make-s32vector 720 0))
              (out-tl2   (make-f64vector 720 0.0)))
-        (c-kont-bitset-set-all bm)
-        (c-kont-bitset-ban bm 0)
+        (emmu-bitset-set-all! bm)
+        (emmu-bitset-ban! bm 0)
         (let lp ((i 0))
           (when (< i 8)
             (s32vector-set! drafts i (+ 10 i))
@@ -164,21 +165,21 @@
           (let round-lp ((rd 0))
             (when (< rd 3)
               (s32vector-set! cfg 6 (+ 10 rd))
-              (c-kont-spec-wave-reset wave)
-              (check (>= (c-kont-spec-wave-push-coexec-ex-s32
+              (spec-wave-reset! wave)
+              (check (>= (spec-wave-push-coexec-ex-s32!
                            wave s1 pos1 tok1 drafts 0 6 bm
                            #f #f cfg fp64-6 777 hist bids bvals)
                          0) => #t)
-              (check (c-kont-spec-wave-exec-ex-s32
+              (check (engine-spec-wave-exec-ex-s32!
                        wave e bc 1 1 out-toks1 out-cnts1 out-eff1 out-h1
                        out-clp1 out-tc1 out-ti1 out-tl1) => 1)
 
-              (c-kont-spec-wave-reset wave)
-              (check (>= (c-kont-spec-wave-push-coexec-ex-s32
+              (spec-wave-reset! wave)
+              (check (>= (spec-wave-push-coexec-ex-s32!
                            wave s2 pos2 tok2 drafts 0 6 bm
                            #f #f cfg fp64-6 777 hist bids bvals)
                          0) => #t)
-              (check (c-kont-spec-wave-exec-ex-s32
+              (check (engine-spec-wave-exec-ex-s32!
                        wave e bc 1 1 out-toks2 out-cnts2 out-eff2 out-h2
                        out-clp2 out-tc2 out-ti2 out-tl2) => 1)
 
@@ -196,11 +197,11 @@
                 (set! pos2 (+ pos2 c2)))
               (round-lp (+ rd 1)))))
 
-        (c-kont-bitset-destroy bm)
-        (c-kont-seq-release-all s1)
-        (c-kont-seq-release-all s2)
-        (c-kont-spec-wave-destroy wave)
+        (emmu-bitset-destroy! bm)
+        (emmu-seq-release-all! s1)
+        (emmu-seq-release-all! s2)
+        (spec-wave-destroy! wave)
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy e)
-        (c-kont-arena-destroy a)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))))

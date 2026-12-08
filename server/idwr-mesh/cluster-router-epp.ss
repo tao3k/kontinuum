@@ -24,7 +24,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol

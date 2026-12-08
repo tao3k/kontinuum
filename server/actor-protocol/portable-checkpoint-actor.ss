@@ -24,7 +24,7 @@
 
 (import :std/actor
         :std/control
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
@@ -81,7 +81,7 @@
         -1))
     (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
 
-(def (%prefill-range! (s : server-state) (seq : :foreign)
+(def (%prefill-range! (s : server-state) (seq : :t)
                       (tvec : :vector) (start-pos : :fixnum) (end-pos : :fixnum))
   => :boolean
   (let ((chunk (fxmax 1 (fxmin 64 s.prefill-chunk))))
@@ -99,8 +99,8 @@
               (lp hi)
               #f)))))))
 
-(def (%decode-one! (s : server-state) (seq : :foreign)
-                   (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+(def (%decode-one! (s : server-state) (seq : :t)
+                   (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset s.bctx)
   (if mask
@@ -111,7 +111,7 @@
       (c-kont-batch-result-token s.bctx 0)
       -1)))
 
-(def (%ban-substr-variants! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (%ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -133,17 +133,17 @@
            (pvec (c-kont-tok-encode-vector s.tok prompt-str))
            (plen (vector-length pvec))
            (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
-           (slabs-before (c-kont-arena-live-blocks s.arena))
+           (slabs-before (emmu-arena-live-blocks s.arena))
            (scope (default-kv-scope "1:0:1:16"))
            (scope-key (kv-scope-composite-scope-key scope))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f))
       (unwind-protect
         (begin
-          (set! work-seq (c-kont-seq-create s.arena max-blocks))
+          (set! work-seq (emmu-seq-create s.arena max-blocks))
           (unless (and work-seq (fx> plen 0) (%prefill-range! s work-seq pvec 0 (fx- plen 1)))
             (error "Portable checkpoint capture prefill failed" req-id plen))
-          (let* ((start-dfa (c-kont-dfa-start-state dfa))
+          (let* ((start-dfa (byte-dfa-start-state dfa))
                  (p-lim (fxmax 1 prefix-max-steps))
                  (pref-res
                   (let lp ((pos (fx- plen 1) :- :fixnum)
@@ -155,13 +155,13 @@
                            (txt "" :- :string))
                     (if (fx>= step p-lim)
                       (vector pos in-tok dstate (reverse rev-mat) (reverse rev-gen) txt)
-                      (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
+                      (let* ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V dstate))
                              (out-tok (%decode-one! s work-seq pos in-tok dfa-bs)))
                         (if (or (fx< out-tok 0) (fx= out-tok eos))
                           (vector pos in-tok dstate (reverse rev-mat) (reverse rev-gen) txt)
                           (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                  (ntxt (string-append txt piece))
-                                 (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok))
+                                 (ndfa (emmu-dfa-step-token dfa s.tok dstate out-tok))
                                  ;; `in-tok` was just materialized into KV at `pos`;
                                  ;; `out-tok` becomes the new `pending-input-tok` at `pos + 1`.
                                  (nmat (cons in-tok rev-mat))
@@ -196,9 +196,9 @@
                       (kv-disk-persist-prefix! work-seq all-mat-vec ckpt-pos scope-key)
                       0))
                    (cap-ms (* (- (now-s) t0) 1000.0)))
-              (c-kont-seq-release-all work-seq)
+              (emmu-seq-release-all! work-seq)
               (set! work-seq #f)
-              (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+              (let ((slabs-after (emmu-arena-live-blocks s.arena)))
                 (unless (fx= slabs-after slabs-before)
                   (error "Portable checkpoint capture leaked COW slabs" slabs-before slabs-after))
                 (make-portable-checkpoint-descriptor
@@ -246,8 +246,8 @@
                   capture-kt: (registry-kt-epoch (or (current-continuation-registry)
                                                      (default-continuation-registry))))))))
         (begin
-          (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
-          (c-kont-dfa-destroy dfa))))))
+          (when work-seq (emmu-seq-release-all! work-seq) (set! work-seq #f))
+          (emmu-dfa-destroy! dfa))))))
 
 (def (%resume-portable-direct! (st : server-state)
                                (desc : :list)
@@ -283,7 +283,7 @@
       (if (not ok?)
         `((accepted . #f)
           (rejected-reason . ,reason)
-          (live-cow-slabs . ,(c-kont-arena-live-blocks s.arena)))
+          (live-cow-slabs . ,(emmu-arena-live-blocks s.arena)))
         (let* ((t-all0 (now-s))
                (V (c-kont-model-vocab-size s.model))
                (eos (c-kont-tok-eos-id s.tok))
@@ -300,22 +300,22 @@
                (ckpt-fact-rev (%al-get desc 'fact-revision 0))
                (ckpt-receipts (%al-get desc 'external-receipt-count 0))
                (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
-               (slabs-before (c-kont-arena-live-blocks s.arena))
+               (slabs-before (emmu-arena-live-blocks s.arena))
                (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
-               (ban-bs (c-kont-bitset-create V))
-               (step-bs (c-kont-bitset-create V))
+               (ban-bs (emmu-bitset-create V))
+               (step-bs (emmu-bitset-create V))
                (work-seq #f)
                (ckpt #f)
                (branch-seq #f))
           (unwind-protect
             (begin
-              (c-kont-bitset-set-all ban-bs)
+              (emmu-bitset-set-all! ban-bs)
               ;; Step 1: Hydrate ALL full blocks (`floor(mat-pos / tpb)`) from custody-isolated Tier-3 disk!
               (let-values (((disk-seq loaded-blks disk-ms)
                             (if (kv-disk-store-enabled?)
                               (kv-disk-restore-prefix! s.arena max-blocks mat-vec (fx+ mat-pos 1) scope-key)
                               (values #f 0 0.0))))
-                (set! work-seq (or disk-seq (c-kont-seq-create s.arena max-blocks)))
+                (set! work-seq (or disk-seq (emmu-seq-create s.arena max-blocks)))
                 (unless work-seq
                   (error "Portable checkpoint resume failed to allocate sequence" branch-id))
                 ;; Step 2: Replay ONLY the partial tail `< tokens_per_block` tokens `[hydrated .. mat-pos - 1]`!
@@ -351,7 +351,7 @@
                                  kv-scope-key: scope-key
                                  committed-output-pos: cur-committed-pos
                                  external-receipt-count: (fxmax cur-receipts ckpt-receipts)))
-                    (c-kont-seq-release-all work-seq)
+                    (emmu-seq-release-all! work-seq)
                     (set! work-seq #f)
                     ;; Step 3: SRFI-226 delimited suffix repair loop resuming directly at `ckpt-dfa-state`!
                     (let* ((t-suf0 (now-s))
@@ -382,20 +382,20 @@
                                                       (first-tok -1 :- :fixnum))
                                               (if (fx>= step suf-budget)
                                                 (list 'accept (string-append prefix-txt suf-txt)
-                                                      (fx= (c-kont-dfa-is-accept dfa dstate) 1) pos)
-                                                (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
-                                                       (_ (c-kont-bitset-intersect step-bs dfa-bs ban-bs)))
-                                                  (when (fx= (c-kont-bitset-popcount step-bs) 0)
+                                                      (fx= (byte-dfa-is-accept? dfa dstate) 1) pos)
+                                                (let* ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V dstate))
+                                                       (_ (emmu-bitset-intersect! step-bs dfa-bs ban-bs)))
+                                                  (when (fx= (emmu-bitset-popcount step-bs) 0)
                                                     (abort-unified-checkpoint-prompt
                                                       ckpt (list 'viol 'dfa-unsat first-tok -1 suf-txt)))
                                                   (let ((out-tok (%decode-one! s cur-seq pos in-tok step-bs)))
                                                     (if (or (fx< out-tok 0) (fx= out-tok eos))
                                                       (list 'accept (string-append prefix-txt suf-txt)
-                                                            (fx= (c-kont-dfa-match-utf8 dfa (string-append prefix-txt suf-txt)) 1)
+                                                            (fx= (byte-dfa-match-utf8 dfa (string-append prefix-txt suf-txt)) 1)
                                                             pos)
                                                       (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                                              (nsuf (string-append suf-txt piece))
-                                                             (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok))
+                                                             (ndfa (emmu-dfa-step-token dfa s.tok dstate out-tok))
                                                              (ftok (if (fx< first-tok 0) out-tok first-tok))
                                                              (npos (fx+ pos 1)))
                                                         (cond
@@ -411,16 +411,16 @@
                                                           (abort-unified-checkpoint-prompt
                                                             ckpt (list 'viol 'live-fact-retraction ftok out-tok nsuf)))
                                                          ((or (fx>= (fx+ step 1) suf-budget)
-                                                              (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                                                              (fx= (byte-dfa-is-accept? dfa ndfa) 1))
                                                           (let ((ftxt (string-append prefix-txt nsuf)))
                                                             (list 'accept ftxt
-                                                                  (fx= (c-kont-dfa-match-utf8 dfa ftxt) 1)
+                                                                  (fx= (byte-dfa-match-utf8 dfa ftxt) 1)
                                                                   npos)))
                                                          (else
                                                           (dec npos out-tok ndfa (fx+ step 1) nsuf ftok))))))))))
                                           (lambda (payload) payload)))))
                                 (when branch-seq
-                                  (c-kont-seq-release-all branch-seq)
+                                  (emmu-seq-release-all! branch-seq)
                                   (set! branch-seq #f))
                                 (if (eq? (car outcome) 'accept)
                                   (let* ((full-txt (list-ref outcome 1))
@@ -449,7 +449,7 @@
                                       (list #f (string-append prefix-txt (list-ref outcome 4))
                                             repairs (reverse (cons vreason viol-list)) 'max-repairs-exceeded)
                                       (begin
-                                        (when (fx>= ftok 0) (c-kont-bitset-ban ban-bs ftok))
+                                        (when (fx>= ftok 0) (emmu-bitset-ban! ban-bs ftok))
                                         (when (and (eq? vreason 'forbidden-substr)
                                                    forbidden-substr
                                                    (fx> (string-length forbidden-substr) 0))
@@ -460,7 +460,7 @@
                            (tot-ms (* (- (now-s) t-all0) 1000.0)))
                       (release-unified-checkpoint! ckpt)
                       (set! ckpt #f)
-                      (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+                      (let ((slabs-after (emmu-arena-live-blocks s.arena)))
                         (unless (fx= slabs-after slabs-before)
                           (error "Portable checkpoint resume leaked COW slabs" slabs-before slabs-after))
                         `((accepted . ,(list-ref res 0))
@@ -479,12 +479,12 @@
                           (total-resume-ms . ,tot-ms)
                           (live-cow-slabs . ,slabs-after))))))))
             (begin
-              (when branch-seq (c-kont-seq-release-all branch-seq) (set! branch-seq #f))
+              (when branch-seq (emmu-seq-release-all! branch-seq) (set! branch-seq #f))
               (when ckpt (release-unified-checkpoint! ckpt) (set! ckpt #f))
-              (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
-              (c-kont-bitset-destroy step-bs)
-              (c-kont-bitset-destroy ban-bs)
-              (c-kont-dfa-destroy dfa)))))))))
+              (when work-seq (emmu-seq-release-all! work-seq) (set! work-seq #f))
+              (emmu-bitset-destroy! step-bs)
+              (emmu-bitset-destroy! ban-bs)
+              (emmu-dfa-destroy! dfa)))))))))
 
 (def (capture-portable-checkpoint-actor! (st : server-state)
                                          (req-id : :string)

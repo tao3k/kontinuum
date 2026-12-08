@@ -11,7 +11,7 @@
         mesh-runtime-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (.def (Unified8dRuntimeController. self)
   engine-id: 'mesh-runtime
@@ -55,9 +55,9 @@
            (esc-vec  (make-f32vector wave-tokens 0.0))
            (xsq-vec  (make-f32vector wave-tokens 0.0))
            (z-vec    (make-f32vector (fx* wave-tokens R) 0.0))
-           (_        (unless (and (= 1 (c-kont-idwr-neon-f32-gemm
+           (_        (unless (and (= 1 (idwr-neon-f32-gemm!
                                          x-f32 0 x-f32 0 wave-tokens 1 H 8 xsq-vec 0))
-                                  (= 1 (c-kont-idwr-neon-f32-gemm
+                                  (= 1 (idwr-neon-f32-gemm!
                                          x-f32 0 vr 0 wave-tokens R H 1 z-vec 0)))
                        (error "endogenous-self-gate!: NEON basis projection failed")))
            (dmask    0)

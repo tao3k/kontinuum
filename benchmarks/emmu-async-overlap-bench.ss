@@ -8,7 +8,8 @@
 ;;;     - Engine 1 (FFN-I8MM): ADR-0091 Q4_K_M Fused Gate+Up+SwiGLU/GeGLU SMMLA
 ;;;   Verified `0-ULP` bit-exact vs serial across 10-layer `Qwen4-35B-A3B` & `Gemma-4-26B`!
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
@@ -60,7 +61,7 @@
          (w-sz   (fx* M-ffn (fx* (fxquotient K 256) 144)))
          (w-gate (make-u8vector w-sz 17))
          (w-up   (make-u8vector w-sz 23))
-         (pre-b  (:- (c-kont-substrate-q8k-prepack-bytes B2 K) :fixnum))
+         (pre-b  (:- (simd-q8k-prepack-bytes B2 K) :fixnum))
          (pre0   (make-u8vector pre-b 0))
          (pre1   (make-u8vector pre-b 0))
          (rdom-h (make-u32vector B2 42))
@@ -79,8 +80,8 @@
     (quantize-emmu-int8-kv-slab! vs32 tok-sz hd v8 v8s)
     (quantize-emmu-q4-kv-slab! ks32 tok-sz hd k4 k4s)
     (quantize-emmu-q4-kv-slab! vs32 tok-sz hd v4 v4s)
-    (c-kont-substrate-q8k-prepack-acts q0 B2 K pre0)
-    (c-kont-substrate-q8k-prepack-acts q1 B2 K pre1)
+    (simd-q8k-prepack-acts! q0 B2 K pre0)
+    (simd-q8k-prepack-acts! q1 B2 K pre1)
     (let m-lp ((m 0 :- :fixnum))
       (when (fx< m 12)
         (let ((blk (fx+ 10 (fx* m 18))))
@@ -107,7 +108,7 @@
                       (av (if (fx= mb 0) a0 a1))
                       (kv (if (fx= mb 0) ko0 ko1)))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                   (emmu-s32-mixed-kv-2d-range!
                      qv kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
                      B2 nq nkv lo hi nb bt hd 42 rdom-h 2 2 0.25 inv-sd av kv)))))
            (ffn-fn
@@ -117,7 +118,7 @@
                       (pv  (if (fx= mb 0) pre0 pre1))
                       (fv  (if (fx= mb 0) f0 f1)))
                  (when (fx< rlo rhi)
-                   (c-kont-substrate-fused-glu-q4k-prepacked-range
+                   (simd-fused-glu-q4k-prepacked-range!
                      pv B2 w-gate w-up M-ffn K rlo rhi act-kind 0 fv)))))
            (run-serial!
              (lambda ()
@@ -140,7 +141,7 @@
                  plan pool
                  (lambda (L mb i) (emmu-fn a0-a a1-a L mb i))
                  (lambda (L mb)
-                   (c-kont-substrate-fused-glu-q4k-prepacked-range
+                   (simd-fused-glu-q4k-prepacked-range!
                      (if (fx= mb 0) pre0 pre1) B2 w-gate w-up M-ffn K 0 M-ffn act-kind 0
                      (if (fx= mb 0) f0-a f1-a)))))))
       (run-serial!)

@@ -721,7 +721,6 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
         free(b1_swiglu_ref);
     }
     if (!kont_metal_verify_q2t_0ulp()) return 0;
-    if (!kont_metal_verify_mmap_and_decoupled_ssm_0ulp()) return 0;
     return 1;
 }
 

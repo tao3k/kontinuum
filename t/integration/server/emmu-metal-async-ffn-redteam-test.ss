@@ -5,7 +5,8 @@
 ;;; ADR-0107 Red-Team / Blue-Team & Heterogeneous CPU-EMMU || Metal-GPU UMA
 ;;; Qualification Suite (`Runtime.emmu +metal-async-ffn`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -177,13 +178,13 @@
           (let ((gdn-fn
                   (lambda (g0 g1 _L mb sidx)
                     (let ((lo (fx* sidx 2)) (hi (fx+ (fx* sidx 2) 2)))
-                      (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
+                      (emmu-gdn-q8-spec-tree-range!
                         si8 ssc (if (fx= mb 0) gq0 gq1) gk gv gal gbe
                         par amask #f nh-gdn lo hi K-tree 0 dk dv 42 42
                         (if (fx= mb 0) g0 g1)))))
                 (gqa-fn
                   (lambda (a0 a1 _L mb sidx)
-                    (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                    (emmu-s32-mixed-kv-2d-range!
                       (if (fx= mb 0) q0 q1) kmin kmax bdom bseq btier
                       k8 k8s v8 v8s k4 k4s v4 v4s
                       B-mb nq nkv sidx (fx+ sidx 1) nb bt hd 42 rdom-h 2 2 0.25 inv-sd

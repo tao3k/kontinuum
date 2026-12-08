@@ -12,7 +12,7 @@
         :std/sync/completion
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -141,7 +141,7 @@
              (ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
              (ssm-sb   (c-kont-model-ssm-pool-slot-bytes s.model))
              (max-b    (* (max 1 max-mb) 1048576))
-             (ds       (c-kont-disk-store-create
+             (ds       (emmu-disk-store-create
                          root-dir max-b s.bytes-per-block s.tokens-per-block
                          kv-dt sk (if do-fsync? 1 0))))
         (if ds
@@ -168,7 +168,7 @@
   (kv-disk-drain-all-persists!)
   (kv-disk-drain-all-prefetches!)
   (when *disk-store*
-    (c-kont-disk-store-destroy *disk-store*)
+    (emmu-disk-store-destroy! *disk-store*)
     (set! *disk-store* #f)
     (set! *disk-root-dir* "")
     (set! *disk-engine-prefix* "")
@@ -193,18 +193,18 @@
 ;; 32-byte Merkle chain keys once, then executes FIPS 180-4 SHA-256 + atomic
 ;; temp-file write + POSIX rename across disjoint `[lo, hi)` block ranges.
 (def (smp-parallel-disk-persist-prefix! ds
-                                        (seq : :foreign)
+                                        (seq : :t)
                                         (tok-u32 : :u32vector)
                                         (n-tokens : :fixnum)
                                         (dom-key : :string)
                                         (min-parallel : :fixnum := 4)
                                         (workers : :fixnum := -1))
   => :fixnum
-  (let ((seq-blks (c-kont-seq-block-count seq)))
+  (let ((seq-blks (emmu-seq-block-count seq)))
     (if (or (not ds) (fx<= n-tokens 0) (fx<= seq-blks 0))
       0
       (let* ((keys-u8 (make-u8vector (fx* seq-blks 32) 0))
-             (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 seq-blks)))
+             (n-full  (emmu-disk-store-derive-chain-keys! ds tok-u32 n-tokens dom-key keys-u8 seq-blks)))
         (if (fx<= n-full 0)
           0
           (let* ((rc-s32 (make-s32vector n-full 0))
@@ -214,7 +214,7 @@
                              (let lp ((b lo))
                                (when (fx< b hi)
                                  (s32vector-set! rc-s32 b
-                                   (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
+                                   (emmu-disk-store-put-block-keyed! ds seq b keys-u8 (fx* b 32)))
                                  (lp (fx+ b 1)))))
                            min-parallel workers)))
             (when ran-p? (fx-counter-add! *disk-smp-persist-waves* 1))
@@ -232,7 +232,7 @@
 ;; assembles ONLY the contiguous verified prefix `[0..k-1]` and releases all
 ;; trailing speculative blocks `[k..n_full-1]` fail-closed with zero HBM leaks.
 (def (smp-parallel-disk-hydrate-prefix! ds
-                                        (arena : :foreign)
+                                        (arena : :t)
                                         (max-blocks : :fixnum)
                                         (tok-u32 : :u32vector)
                                         (n-tokens : :fixnum)
@@ -242,7 +242,7 @@
   (if (or (not ds) (fx<= n-tokens 0) (fx<= max-blocks 0))
     (values #f 0)
     (let* ((keys-u8 (make-u8vector (fx* max-blocks 32) 0))
-           (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 max-blocks)))
+           (n-full  (emmu-disk-store-derive-chain-keys! ds tok-u32 n-tokens dom-key keys-u8 max-blocks)))
       (if (fx<= n-full 0)
         (values #f 0)
         (let* ((bids-s32 (make-s32vector n-full -1))
@@ -252,16 +252,16 @@
                              (let lp ((b lo))
                                (when (fx< b hi)
                                  (s32vector-set! bids-s32 b
-                                   (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
+                                   (emmu-disk-store-load-block-keyed! ds arena keys-u8 (fx* b 32)))
                                  (lp (fx+ b 1)))))
                            min-parallel workers)))
           (when ran-p? (fx-counter-add! *disk-smp-hydrate-waves* 1))
-          (let ((seq (c-kont-seq-assemble-from-blocks arena max-blocks bids-s32 n-full)))
+          (let ((seq (emmu-seq-assemble-from-blocks arena max-blocks bids-s32 n-full)))
             (if seq
-              (values seq (c-kont-seq-block-count seq))
+              (values seq (emmu-seq-block-count seq))
               (values #f 0))))))))
 
-(def (%persist-u32-with-optional-ssm! (seq : :foreign) (u32 : :u32vector)
+(def (%persist-u32-with-optional-ssm! (seq : :t) (u32 : :u32vector)
                                       (lim : :fixnum) (dom : :string) (workers : :fixnum))
   => :fixnum
   (let ((n (smp-parallel-disk-persist-prefix! *disk-store* seq u32 lim dom 4 workers)))
@@ -270,23 +270,23 @@
       (if (and *disk-ssm-decoupled?*
                (fx> *disk-tokens-per-block* 0)
                (fx= (fxmodulo lim *disk-tokens-per-block*) 0))
-        (let ((s (c-kont-disk-store-put-seq-prefix *disk-store* seq u32 lim dom)))
+        (let ((s (emmu-disk-store-put-seq-prefix! *disk-store* seq u32 lim dom)))
           (if (fx< s 0) -1 (fx+ n s)))
         n))))
 
-(def (%hydrate-u32-with-optional-ssm! (arena : :foreign) (max-blocks : :fixnum)
+(def (%hydrate-u32-with-optional-ssm! (arena : :t) (max-blocks : :fixnum)
                                       (u32 : :u32vector) (lim : :fixnum)
                                       (dom : :string) (workers : :fixnum))
   (if *disk-ssm-decoupled?*
     (let* ((out (make-u32vector 1 0))
-           (seq (c-kont-disk-store-load-prefix *disk-store* arena max-blocks u32 lim dom out))
+           (seq (emmu-disk-store-load-prefix! *disk-store* arena max-blocks u32 lim dom out))
            (cnt (u32vector-ref out 0)))
       (if (and seq (fx> cnt 0))
         (values seq cnt)
         (values #f 0)))
     (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 lim dom 4 workers)))
 
-(def (kv-disk-persist-prefix! (seq : :foreign)
+(def (kv-disk-persist-prefix! (seq : :t)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
                               (scope-key : :string))
@@ -312,7 +312,7 @@
           n
           (begin
             (when snap
-              (c-kont-seq-release-all snap)
+              (emmu-seq-release-all! snap)
               (atomic-fxbox-fetch-add! *disk-async-released* 1 (memory-order relaxed)))
             (lp (fx+ n 1))))))))
 
@@ -321,7 +321,7 @@
 ;; executes SHA-256 + atomic temp-file write + POSIX rename concurrently behind GPU
 ;; decode waves, and returns `#t` if queued asynchronously (`#f` if skipped/inline).
 (def (kv-disk-persist-prefix-async! (req-id : :string)
-                                    (seq : :foreign)
+                                    (seq : :t)
                                     (pvec : :vector)
                                     (n-tokens : :fixnum)
                                     (scope-key : :string)
@@ -332,7 +332,7 @@
             (fx<= n-tokens 0)
             (fx< n-tokens *disk-tokens-per-block*))
       #f
-      (let ((snap (c-kont-seq-fork seq)))
+      (let ((snap (emmu-seq-fork seq)))
         (if (not snap)
           (let ((w (kv-disk-persist-prefix! seq pvec n-tokens scope-key)))
             (when (and cartridge? (fx> w 0)) (record-disk-cartridge-persist!))
@@ -412,7 +412,7 @@
 ;; active waves (`kont_slab_alloc` is C11 lock-free CAS). Exact one-shot ownership
 ;; via `claimed-b` (`0 -> 1` swap) guarantees zero double-free and zero slab leaks.
 (def (kv-disk-prefetch-prefix-async! (req-id : :string)
-                                     (arena : :foreign)
+                                     (arena : :t)
                                      (max-blocks : :fixnum)
                                      (pvec : :vector)
                                      (n-tokens : :fixnum)
@@ -423,7 +423,7 @@
     (if (or (not ds) *disk-ssm-decoupled?*
             (fx<= max-blocks 0)
             (fx< eff-n *disk-tokens-per-block*)
-            (fx= (c-kont-disk-store-entry-count ds) 0)
+            (fx= (emmu-disk-store-entry-count ds) 0)
             (concurrent-table-ref *disk-hydrate-ct* req-id #f))
       #f
       (let* ((u32 (%pvec->u32vector pvec eff-n))
@@ -502,7 +502,7 @@
         (let ((seq (car (unbox res-box))))
           (set-box! res-box (cons #f 0))
           (when seq
-            (c-kont-seq-release-all seq)
+            (emmu-seq-release-all! seq)
             (atomic-fxbox-fetch-add! *disk-hyd-discarded* 1 (memory-order relaxed))))))))
 
 ;; Immediately release an unused speculative prefetch (e.g. HBM hit, cancel, or timeout).
@@ -526,7 +526,7 @@
 (def (kv-disk-prefetch-pending-reqs! (st : server-state) (scope-key-fn : :procedure)) => :fixnum
   (let ((ds *disk-store*))
     (if (or (not ds) *disk-ssm-decoupled?*
-            (fx= (c-kont-disk-store-entry-count ds) 0))
+            (fx= (emmu-disk-store-entry-count ds) 0))
       0
       (using (s st :- server-state)
         (let ((pend s.pending-reqs))
@@ -534,7 +534,7 @@
             0
             (let* ((tpb (fxmax 1 s.tokens-per-block))
                    (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
-                   (free-blks (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))))
+                   (free-blks (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))))
                    (min-headroom (fxmax 4 (fxquotient s.arena-blocks 4))))
               (if (fx< free-blks min-headroom)
                 0
@@ -548,7 +548,7 @@
                         (lp (cdr xs) (fx+ kicked 1))
                         (lp (cdr xs) kicked)))))))))))))
 
-(def (kv-disk-restore-prefix! (arena : :foreign)
+(def (kv-disk-restore-prefix! (arena : :t)
                               (max-blocks : :fixnum)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
@@ -574,7 +574,7 @@
 ;; persists ALL `floor(n-spine-tokens / tpb)` full immutable Stratum-0/1 Spine
 ;; blocks (plus matching `.kssm` snapshot on decoupled SSM pools) under a
 ;; 4-tuple scope-fenced domain key via True-SMP parallel SHA-256 persistence.
-(def (kv-disk-pin-cartridge! (seq : :foreign)
+(def (kv-disk-pin-cartridge! (seq : :t)
                              (tok-u32 : :u32vector)
                              (n-spine-tokens : :fixnum)
                              (scope-key : :string)
@@ -593,7 +593,7 @@
 ;; hydrates ALL `floor(n-spine-tokens / tpb)` full Spine blocks (plus verified
 ;; `.kssm` snapshot on decoupled SSM pools) directly into a fresh arena with
 ;; FIPS 180-4 SHA-256 integrity verification and zero last-block drop.
-(def (kv-disk-hydrate-cartridge! (arena : :foreign)
+(def (kv-disk-hydrate-cartridge! (arena : :t)
                                  (max-blocks : :fixnum)
                                  (tok-u32 : :u32vector)
                                  (n-spine-tokens : :fixnum)
@@ -650,15 +650,15 @@
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
             ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
-            ("used_bytes" (c-kont-disk-store-used-bytes ds))
-            ("max_bytes" (c-kont-disk-store-max-bytes ds))
-            ("entries" (c-kont-disk-store-entry-count ds))
-            ("put_blocks" (c-kont-disk-store-put-blocks ds))
-            ("hit_blocks" (c-kont-disk-store-hit-blocks ds))
-            ("miss_lookups" (c-kont-disk-store-miss-lookups ds))
-            ("dedup_skips" (c-kont-disk-store-dedup-skips ds))
-            ("evictions" (c-kont-disk-store-evictions ds))
-            ("corrupt_rejects" (c-kont-disk-store-corrupt-rejects ds))
+            ("used_bytes" (emmu-disk-store-used-bytes ds))
+            ("max_bytes" (emmu-disk-store-max-bytes ds))
+            ("entries" (emmu-disk-store-entry-count ds))
+            ("put_blocks" (emmu-disk-store-put-blocks ds))
+            ("hit_blocks" (emmu-disk-store-hit-blocks ds))
+            ("miss_lookups" (emmu-disk-store-miss-lookups ds))
+            ("dedup_skips" (emmu-disk-store-dedup-skips ds))
+            ("evictions" (emmu-disk-store-evictions ds))
+            ("corrupt_rejects" (emmu-disk-store-corrupt-rejects ds))
             ("restore_hits" (atomic-fxbox-ref *disk-restore-hits* (memory-order acquire)))
             ("persist_calls" (atomic-fxbox-ref *disk-persist-calls* (memory-order acquire)))
             ("cartridge_hits" (atomic-fxbox-ref *disk-cartridge-hits* (memory-order acquire)))

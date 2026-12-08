@@ -13,7 +13,8 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/actor
         :tao3k/kontinuum/csrc/ffi-engine
@@ -252,7 +253,7 @@
         (s32vector-set! tok-s32 i (:- (vector-ref ts i) :fixnum))
         (s32vector-set! par-s32 i (:- (vector-ref ps i) :fixnum))
         (lp (fx+ i 1))))
-    (let* ((n-acc (c-kont-engine-spec-tree-parent-verify-s32
+    (let* ((n-acc (engine-spec-tree-parent-verify-s32!
                     eng bc seq cur-pos tok-s32 par-s32 n det out-acc-s32 meta-s32))
            (win-n (s32vector-ref meta-s32 0))
            (lin-a (s32vector-ref meta-s32 1)))

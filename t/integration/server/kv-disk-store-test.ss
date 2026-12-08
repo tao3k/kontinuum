@@ -5,7 +5,8 @@
 ;;; Pure-Scheme True-SMP unit suite for Tier-3 Content-Addressed Persistent
 ;;; Disk KV Store (`server/kv-tiering-plane/kv-disk-store.ss` + `csrc/core/arena_disk.c`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store)
 
@@ -32,35 +33,35 @@
              (bpb 4096)
              (tpb 4)
              (toks (u32vector 10 20 30 40 50 60 70 80 90))
-             (arena (c-kont-arena-create 16 bpb)))
+             (arena (emmu-arena-create 16 bpb)))
         (try
-          (let* ((seq (c-kont-seq-create arena 8))
-                 (_b0 (c-kont-seq-append-new-block seq))
-                 (_b1 (c-kont-seq-append-new-block seq))
-                 (ds1 (c-kont-disk-store-create dir (* 4 (+ 64 bpb)) bpb tpb 4 0 0))
-                 (w1  (c-kont-disk-store-put-seq-prefix ds1 seq toks 9 "d1|p1|r1|prod"))
-                 (w2  (c-kont-disk-store-put-seq-prefix ds1 seq toks 9 "d1|p1|r1|prod")))
+          (let* ((seq (emmu-seq-create arena 8))
+                 (_b0 (emmu-seq-append-new-block! seq))
+                 (_b1 (emmu-seq-append-new-block! seq))
+                 (ds1 (emmu-disk-store-create dir (* 4 (+ 64 bpb)) bpb tpb 4 0 0))
+                 (w1  (emmu-disk-store-put-seq-prefix! ds1 seq toks 9 "d1|p1|r1|prod"))
+                 (w2  (emmu-disk-store-put-seq-prefix! ds1 seq toks 9 "d1|p1|r1|prod")))
             (check w1 => 2)
             (check w2 => 0)
-            (check (>= (c-kont-disk-store-dedup-skips ds1) 2) => #t)
-            (c-kont-disk-store-destroy ds1)
-            (c-kont-seq-release-all seq)
-            (check (c-kont-arena-live-blocks arena) => 0)
+            (check (>= (emmu-disk-store-dedup-skips ds1) 2) => #t)
+            (emmu-disk-store-destroy! ds1)
+            (emmu-seq-release-all! seq)
+            (check (emmu-arena-live-blocks arena) => 0)
             ;; Reopen after simulated restart
-            (let* ((ds2 (c-kont-disk-store-create dir (* 4 (+ 64 bpb)) bpb tpb 4 0 0))
+            (let* ((ds2 (emmu-disk-store-create dir (* 4 (+ 64 bpb)) bpb tpb 4 0 0))
                    (out (make-u32vector 1 0))
-                   (miss (c-kont-disk-store-load-prefix ds2 arena 8 toks 8 "d2|p1|r1|prod" out))
+                   (miss (emmu-disk-store-load-prefix! ds2 arena 8 toks 8 "d2|p1|r1|prod" out))
                    (_ (begin (check miss => #f)
                              (check (u32vector-ref out 0) => 0)
-                             (check (c-kont-arena-live-blocks arena) => 0)))
-                   (hit (c-kont-disk-store-load-prefix ds2 arena 8 toks 8 "d1|p1|r1|prod" out)))
+                             (check (emmu-arena-live-blocks arena) => 0)))
+                   (hit (emmu-disk-store-load-prefix! ds2 arena 8 toks 8 "d1|p1|r1|prod" out)))
               (check (not (not hit)) => #t)
               (check (u32vector-ref out 0) => 2)
-              (check (c-kont-seq-block-count hit) => 2)
-              (check (c-kont-arena-live-blocks arena) => 2)
-              (c-kont-seq-release-all hit)
-              (c-kont-disk-store-destroy ds2)
-              (check (c-kont-arena-live-blocks arena) => 0)))
+              (check (emmu-seq-block-count hit) => 2)
+              (check (emmu-arena-live-blocks arena) => 2)
+              (emmu-seq-release-all! hit)
+              (emmu-disk-store-destroy! ds2)
+              (check (emmu-arena-live-blocks arena) => 0)))
           (finally
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (%rm-rf! dir)))))))

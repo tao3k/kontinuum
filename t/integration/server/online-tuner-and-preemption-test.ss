@@ -6,7 +6,8 @@
 ;;; Self-Tuning Controller (`server/scheduler-plane/online-profile-tuner.ss`) & Live SRFI-226
 ;;; Hard-Watermark (92%) Delimited-Continuation Request Preemption & Resume.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -45,8 +46,8 @@
          (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
          (bpb (c-kont-model-kv-block-bytes m))
          (ssb (c-kont-model-ssm-pool-slot-bytes m))
-         (a (c-kont-arena-create 64 bpb))
-         (_ (check (c-kont-arena-attach-ssm-pool a 16 ssb) => 0))
+         (a (emmu-arena-create 64 bpb))
+         (_ (check (emmu-arena-attach-ssm-pool! a 16 ssb) => 0))
          (eng (c-kont-engine-create "cpu" m a 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (bctx-pf (c-kont-batch-ctx-create m 32 64))
@@ -80,7 +81,7 @@
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy a)
+  (emmu-arena-destroy! a)
   (c-kont-model-destroy m)
   (c-kont-tok-destroy tok))
 
@@ -208,7 +209,7 @@
             ;; even if waiter precedes leader or carries equal/higher priority, and 1-anchor resume drains it.
             (let ((r-waiter (%mk-test-req st "req-sf-waiter" 0))
                   (r-leader (%mk-test-req st "req-sf-leader" 0))
-                  (lseq     (c-kont-seq-create a 2)))
+                  (lseq     (emmu-seq-create a 2)))
               (gen-req-seq-set! r-leader lseq)
               (let ((rem (preempt-low-priority-reqs-on-pressure! (list r-waiter r-leader) 2)))
                 (check (length rem) => 1)
@@ -219,6 +220,6 @@
                   (check (eq? (car one) r-waiter) => #t)
                   (check (online-tuner-preempted-count) => 0)))
               (gen-req-seq-set! r-leader #f)
-              (c-kont-seq-release-all lseq)))
+              (emmu-seq-release-all! lseq)))
           (lambda ()
             (%destroy-tuner-env! tok m a eng bctx bctx-pf radix)))))))

@@ -11,7 +11,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/time/timeout
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -80,7 +80,7 @@
     (await-pinned-offload! ps)
     (set! ps.off-done #f)
     (when ps.off-pending
-      (c-kont-offload-seq-destroy ps.off-pending)
+      (emmu-offload-seq-destroy! ps.off-pending)
       (set! ps.off-pending #f))
     (set! ps.off-cursor 0)
     (set! ps.off-total 0)
@@ -95,7 +95,7 @@
     (await-pinned-prefetch! ps)
     (set! ps.pf-done #f)
     (when ps.pf-seq
-      (c-kont-seq-release-all ps.pf-seq)
+      (emmu-seq-release-all! ps.pf-seq)
       (set! ps.pf-seq #f))
     (set! ps.pf-cursor 0)
     (set! ps.pf-total 0)
@@ -104,10 +104,10 @@
     (when ps.seq
       (when is-session?
         (radix-release! s.radix ps.phash))
-      (c-kont-seq-release-all ps.seq)
+      (emmu-seq-release-all! ps.seq)
       (set! ps.seq #f))
     (when ps.offload
-      (c-kont-offload-seq-destroy ps.offload)
+      (emmu-offload-seq-destroy! ps.offload)
       (set! ps.offload #f))
     (void)))
 
@@ -166,11 +166,11 @@
   (using (s st :- server-state)
     (if (not (fx= (c-kont-model-ssm-decoupled s.model) 1))
       #t
-      (let* ((cap (c-kont-arena-ssm-capacity s.arena))
+      (let* ((cap (emmu-arena-ssm-capacity s.arena))
              (act (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
              (reserve (fxmin (fxmax 1 (fxquotient cap 3)) (fxmax 1 (fx+ act 1)))))
         (let evict-lp ()
-          (let ((free-now (fxmax 0 (fx- cap (c-kont-arena-ssm-live-slots s.arena)))))
+          (let ((free-now (fxmax 0 (fx- cap (emmu-arena-ssm-live-slots s.arena)))))
             (if (fx>= free-now reserve)
               #t
               (let ((vic-k #f)
@@ -210,7 +210,7 @@
                       (else raw-pub)))
            (keep-blks (cond
                        (decoupled-ssm?
-                        (if (and (fx> pub-toks 0) r.seq) (c-kont-seq-block-count r.seq) 0))
+                        (if (and (fx> pub-toks 0) r.seq) (emmu-seq-block-count r.seq) 0))
                        ((fx> pub-toks 0) (model-prefix-keep-blocks s.model pub-toks))
                        (else 0))))
       (when (and (> phash 0) (fx> pub-toks 0) (fx> keep-blks 0) r.seq)
@@ -228,8 +228,8 @@
               (hash-remove! s.spine-seqs phash))
             (when (or (not decoupled-ssm?) (ensure-ssm-spine-headroom! s phash))
               (let ((forked (if decoupled-ssm?
-                              (c-kont-seq-fork r.seq)
-                              (c-kont-seq-fork-prefix r.seq keep-blks))))
+                              (emmu-seq-fork r.seq)
+                              (emmu-seq-fork-prefix r.seq keep-blks))))
                 (when forked
                   (hash-put! s.spine-seqs phash
                              (make-hbm-pinned-session forked
@@ -238,7 +238,7 @@
                                                       (+ now ttl)
                                                       r.producer-key
                                                       now
-                                                      (c-kont-seq-block-count forked)
+                                                      (emmu-seq-block-count forked)
                                                       phash
                                                       r.gov))))))
            (else

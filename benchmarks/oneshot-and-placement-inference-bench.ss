@@ -30,7 +30,8 @@
 ;;;        spills cleanly to `serve-audit-2` while strictly excluding `serve-fast-3` (`Audit0ULP`).
 ;;;      - Clean `SIGTERM` teardown (`live_cow_slabs == 0`).
 
-(import :std/actor
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/actor
         :std/control
         :std/io
         :std/net/address
@@ -234,7 +235,7 @@
   => :fixnum
   (c-kont-engine-batch-exec eng bctx 1 compute-logits))
 
-(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :foreign)
+(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :t)
                       (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -252,8 +253,8 @@
             (lp hi)
             #f))))))
 
-(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :foreign)
-                  (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :t)
+                  (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset bctx)
   (if mask
@@ -263,7 +264,7 @@
     (c-kont-batch-result-token bctx 0)
     -1))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -291,21 +292,21 @@
            (txt prefix-txt :- :string))
     (if (fx>= step max-steps)
       (vector pos in-tok dstate step (reverse rev-ids) txt)
-      (let ((dfa-bs (c-kont-dfa-get-state-mask dfa tok V dstate)))
-        (c-kont-bitset-intersect step-bs dfa-bs ban-bs)
-        (if (fx= (c-kont-bitset-popcount step-bs) 0)
+      (let ((dfa-bs (emmu-dfa-get-state-mask dfa tok V dstate)))
+        (emmu-bitset-intersect! step-bs dfa-bs ban-bs)
+        (if (fx= (emmu-bitset-popcount step-bs) 0)
           (vector pos in-tok dstate step (reverse rev-ids) txt)
           (let ((out-tok (decode-one! eng bctx seq pos in-tok step-bs)))
             (if (or (fx< out-tok 0) (fx= out-tok eos))
               (vector pos in-tok dstate step (reverse rev-ids) txt)
               (let* ((piece (c-kont-tok-decode-piece tok out-tok))
                      (ntxt (string-append txt piece))
-                     (ndfa (c-kont-dfa-step-token dfa tok dstate out-tok))
+                     (ndfa (emmu-dfa-step-token dfa tok dstate out-tok))
                      (nids (cons out-tok rev-ids))
                      (npos (fx+ pos 1))
                      (nstep (fx+ step 1)))
                 (if (or (fx< ndfa 0)
-                        (fx= (c-kont-dfa-is-accept dfa ndfa) 1)
+                        (fx= (byte-dfa-is-accept? dfa ndfa) 1)
                         (and stop-delim (str-contains-ci? ntxt stop-delim)))
                   (vector npos out-tok (if (fx>= ndfa 0) ndfa dstate) nstep (reverse nids) ntxt)
                   (lp npos out-tok ndfa nstep nids ntxt))))))))))
@@ -315,10 +316,10 @@
                                 warm-dirty-seq warm-dirty-pvec
                                 arm-name mode-sym)
   (let* ((tag (make-continuation-prompt-tag 'kont-inf-bridge))
-         (start-dfa (c-kont-dfa-start-state dfa))
-         (ban-bs (c-kont-bitset-create V))
-         (step-bs (c-kont-bitset-create V))
-         (slabs0 (c-kont-arena-live-blocks arena))
+         (start-dfa (byte-dfa-start-state dfa))
+         (ban-bs (emmu-bitset-create V))
+         (step-bs (emmu-bitset-create V))
+         (slabs0 (emmu-arena-live-blocks arena))
          ;; 16 episodes: indices 3, 7, 11, 15 trigger semantic repair (25%), rest clean (75%)
          (total-episodes 16)
          (ep-latencies '())
@@ -338,11 +339,11 @@
                    (pvec (if repair? warm-dirty-pvec warm-clean-pvec))
                    (plen (vector-length pvec))
                    (t-ep0 (now-s))
-                   (work-seq (c-kont-seq-fork warm-seq))
+                   (work-seq (emmu-seq-fork warm-seq))
                    (ckpt #f)
                    (final-txt ""))
               (begin
-                (c-kont-bitset-set-all ban-bs)
+                (emmu-bitset-set-all! ban-bs)
                   ;; Stage A: Decode verified prefix up to `"action":`
                   (let* ((tg0 (now-s))
                          (pref (decode-loop! eng bctx tok dfa V eos work-seq
@@ -428,14 +429,14 @@
                             (ban-substr-variants! tok ban-bs %forbidden-action)
                             (if (eq? mode-sym 'warm-no-midckpt)
                               ;; Arm 3: Re-enter at warm prompt prefix boundary (no mid-gen ckpt)
-                              (let ((bseq (c-kont-seq-fork warm-seq)))
+                              (let ((bseq (emmu-seq-fork warm-seq)))
                                 (set! final-txt
                                       (call-with-continuation-prompt
                                         (lambda ()
                                           (k-cont (vector bseq (fx- plen 1) (vector-ref pvec (fx- plen 1)) start-dfa "")))
                                         tag values))
                                 (let ((tl0 (now-s)))
-                                  (c-kont-seq-release-all bseq)
+                                  (emmu-seq-release-all! bseq)
                                   (set! tot-reclaim-us (+ tot-reclaim-us (* (- (now-s) tl0) 1000000.0)))))
                               ;; Arm 1 & Arm 2: Restore Unified Checkpoint (`O(prefix_blocks)` metadata, 0 KV copy)
                               (let* ((rv (restore-unified-checkpoint! ckpt
@@ -456,7 +457,7 @@
                                                           ptxt)))
                                         tag values))
                                 (let ((tl0 (now-s)))
-                                  (c-kont-seq-release-all rseq)
+                                  (emmu-seq-release-all! rseq)
                                   (set! tot-reclaim-us (+ tot-reclaim-us (* (- (now-s) tl0) 1000000.0))))))))))
                 (let ((tl0 (now-s)))
                   (when ckpt
@@ -466,23 +467,23 @@
                   (when work-seq
                     (let ((ws work-seq))
                       (set! work-seq #f)
-                      (c-kont-seq-release-all ws)))
+                      (emmu-seq-release-all! ws)))
                   (set! tot-reclaim-us (+ tot-reclaim-us (* (- (now-s) tl0) 1000000.0))))
-                (unless (and (fx= (c-kont-dfa-match-utf8 dfa final-txt) 1)
+                (unless (and (fx= (byte-dfa-match-utf8 dfa final-txt) 1)
                              (not (str-contains-ci? final-txt %forbidden-action)))
                   (error "Inference bridge episode failed validation" arm-name ep final-txt)))
               (set! ep-latencies (cons (* (- (now-s) t-ep0) 1000.0) ep-latencies)))
             (ep-lp (fx+ ep 1))))))
       (begin
-        (c-kont-bitset-destroy step-bs)
-        (c-kont-bitset-destroy ban-bs)))
+        (emmu-bitset-destroy! step-bs)
+        (emmu-bitset-destroy! ban-bs)))
     (let* ((wall-ms (* (- (now-s) t-arm0) 1000.0))
            (sorted (sort-floats ep-latencies))
            (p50 (percentile-ms sorted 0.50))
            (p95 (percentile-ms sorted 0.95))
            (pmax (percentile-ms sorted 1.0))
            (tps (/ (exact->inexact tot-gen-toks) (max 0.001 (/ wall-ms 1000.0))))
-           (slabs1 (c-kont-arena-live-blocks arena)))
+           (slabs1 (emmu-arena-live-blocks arena)))
       (unless (fx= slabs1 slabs0)
         (error "Inference bridge leaked COW slabs" arm-name slabs0 slabs1))
       (displayln
@@ -507,15 +508,15 @@
          (V (c-kont-model-vocab-size model))
          (eos (c-kont-tok-eos-id tok))
          (bpb (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 512 bpb))
+         (arena (emmu-arena-create 512 bpb))
          (eng (c-kont-engine-create "auto" model arena 64 2048))
          (bctx (c-kont-batch-ctx-create model 64 2048))
          (dfa (compile-regex->c-dfa (parse-regex-string %dfa-json-plan)))
          (digest (string-append (c-kont-model-name model) ":" (c-kont-engine-backend-name eng) ":audit-0ulp"))
          (clean-pvec (c-kont-tok-encode-vector tok (make-episode-prompt #f)))
          (dirty-pvec (c-kont-tok-encode-vector tok (make-episode-prompt #t)))
-         (warm-clean (c-kont-seq-create arena 128))
-         (warm-dirty (c-kont-seq-create arena 128)))
+         (warm-clean (emmu-seq-create arena 128))
+         (warm-dirty (emmu-seq-create arena 128)))
     (unwind-protect
       (begin
         (unless (and (prefill-prompt! eng bctx warm-clean clean-pvec (vector-length clean-pvec))
@@ -531,12 +532,12 @@
           warm-clean clean-pvec warm-dirty dirty-pvec
           "warm_prefix_no_midckpt" 'warm-no-midckpt))
       (begin
-        (c-kont-seq-release-all warm-dirty)
-        (c-kont-seq-release-all warm-clean)
-        (c-kont-dfa-destroy dfa)
+        (emmu-seq-release-all! warm-dirty)
+        (emmu-seq-release-all! warm-clean)
+        (emmu-dfa-destroy! dfa)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-tok-destroy tok)
         (c-kont-model-destroy model)))))
 

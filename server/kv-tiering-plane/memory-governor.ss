@@ -27,7 +27,7 @@
 ;;; Strictly ZERO `Any` / `:t` types, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -428,7 +428,7 @@
                   (if (procedure? override)
                     (let-values (((p m) (override)))
                       (values p m 0))
-                    (let* ((phys-kb (c-kont-process-rss-kb))
+                    (let* ((phys-kb (host-process-rss-kb))
                            (ext-kb  (c-kont-engine-mmap-extent-kb engine))
                            (ext-mb  (quotient (+ ext-kb 1023) 1024))
                            (rec-kb  (if (and (fx> rc 0) (fx> cold-raw 0))

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep-lanes
         :tao3k/kontinuum/server/compute-plane/batch-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export smp-prep-runtime-kind
@@ -159,24 +159,24 @@
    (lambda (_idx spec)
      (let* ((allows (car spec))
             (bans (cdr spec))
-            (bs-a (c-kont-bitset-create vocab-size))
-            (bs-b (c-kont-bitset-create vocab-size))
-            (bs-out (c-kont-bitset-create vocab-size)))
-       (c-kont-bitset-clear-all bs-a)
+            (bs-a (emmu-bitset-create vocab-size))
+            (bs-b (emmu-bitset-create vocab-size))
+            (bs-out (emmu-bitset-create vocab-size)))
+       (emmu-bitset-clear-all! bs-a)
        (for-each (lambda (tok)
                    (when (and (fx>= tok 0) (fx< tok vocab-size))
-                     (c-kont-bitset-allow bs-a tok)))
+                     (emmu-bitset-allow! bs-a tok)))
                  allows)
-       (c-kont-bitset-set-all bs-b)
+       (emmu-bitset-set-all! bs-b)
        (for-each (lambda (tok)
                    (when (and (fx>= tok 0) (fx< tok vocab-size))
-                     (c-kont-bitset-ban bs-b tok)))
+                     (emmu-bitset-ban! bs-b tok)))
                  bans)
-       (c-kont-bitset-intersect bs-out bs-a bs-b)
-       (let ((cnt (c-kont-bitset-popcount bs-out)))
-         (c-kont-bitset-destroy bs-a)
-         (c-kont-bitset-destroy bs-b)
-         (c-kont-bitset-destroy bs-out)
+       (emmu-bitset-intersect! bs-out bs-a bs-b)
+       (let ((cnt (emmu-bitset-popcount bs-out)))
+         (emmu-bitset-destroy! bs-a)
+         (emmu-bitset-destroy! bs-b)
+         (emmu-bitset-destroy! bs-out)
          cnt)))
    masks-spec-vec
    workers))
@@ -511,7 +511,7 @@
           (< (s32vector-length states-s32) n-states)
           (< (u32vector-length out-pop-u32) n-states))
     0
-    (let* ((num-states (:- (c-kont-dfa-num-states dfa) :fixnum))
+    (let* ((num-states (:- (byte-dfa-num-states dfa) :fixnum))
            (eff-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
            (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
       (fx-counter-add! *smp-parallel-bitset-waves* 1)
@@ -522,8 +522,8 @@
             (when (fx< i hi)
               (let ((st (s32vector-ref states-s32 i)))
                 (if (and (fx>= st 0) (fx< st num-states))
-                  (let ((bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
-                    (u32vector-set! out-pop-u32 i (if bs (c-kont-bitset-popcount bs) 0)))
+                  (let ((bs (emmu-dfa-get-state-mask dfa tok vocab-size st)))
+                    (u32vector-set! out-pop-u32 i (if bs (emmu-bitset-popcount bs) 0)))
                   (u32vector-set! out-pop-u32 i 0)))
               (lp (fx+ i 1)))))
         active-w: eff-w)

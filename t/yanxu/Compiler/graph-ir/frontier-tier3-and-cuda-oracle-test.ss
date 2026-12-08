@@ -10,7 +10,8 @@
 ;;;   5. CUDA Split-8 Bounded-SMEM Flash-MLA Partition + Split-SoA `Q8_0` GDN State +
 ;;;      Scheme DAG Bits 25--26 & Unknown Bit 27 Rejection (40 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
@@ -137,14 +138,14 @@
                   (let* ((n (car tc))
                          (mask (cadr tc))
                          (max-b (caddr tc))
-                         (arena (c-kont-arena-create 64 256))
+                         (arena (emmu-arena-create 64 256))
                          (bids-s32 (make-s32vector n -1))
                          (bids-vec (make-vector n -1)))
                     (let lp ((i 0))
                       (when (< i n)
                         (let ((hit? (not (= (modulo (+ mask (* i 7)) 4) 0))))
                           (if hit?
-                            (let ((bid (c-kont-slab-alloc arena)))
+                            (let ((bid (emmu-slab-alloc! arena)))
                               (s32vector-set! bids-s32 i bid)
                               (vector-set! bids-vec i bid))
                             (let ((neg (if (= (modulo i 2) 0) -1 -2)))
@@ -153,12 +154,12 @@
                         (lp (+ i 1))))
                     (let-values (((exp-pref exp-rel exp-tot)
                                   (oracle-tier3-assemble-prefix-and-leaks bids-vec max-b)))
-                      (let* ((seq (c-kont-seq-assemble-from-blocks arena max-b bids-s32 n))
-                             (live-after-asm (c-kont-arena-live-blocks arena))
-                             (got-pref (if seq (c-kont-seq-block-count seq) 0)))
-                        (when seq (c-kont-seq-release-all seq))
-                        (let ((live-after-rel (c-kont-arena-live-blocks arena)))
-                          (c-kont-arena-destroy arena)
+                      (let* ((seq (emmu-seq-assemble-from-blocks arena max-b bids-s32 n))
+                             (live-after-asm (emmu-arena-live-blocks arena))
+                             (got-pref (if seq (emmu-seq-block-count seq) 0)))
+                        (when seq (emmu-seq-release-all! seq))
+                        (let ((live-after-rel (emmu-arena-live-blocks arena)))
+                          (emmu-arena-destroy! arena)
                           (and (= (+ exp-pref exp-rel) exp-tot)
                                (= got-pref exp-pref)
                                (= live-after-asm exp-pref)

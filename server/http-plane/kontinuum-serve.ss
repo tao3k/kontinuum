@@ -19,7 +19,7 @@
         :std/net/http/server
         :std/time/timeout
         :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -538,10 +538,10 @@
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_MAX_MEM_MB budget exceeded before arena creation"
                        min-commit-mb max-mem-mb arena-blocks kv-bytes ssm-slot-bytes)))
-           (arena (c-kont-arena-create arena-blocks kv-bytes))
+           (arena (emmu-arena-create arena-blocks kv-bytes))
            (_ (when (and (fx= ssm-decoupled 1) (fx> ssm-slots 0) (fx> ssm-slot-bytes 0))
-                (unless (fx= (c-kont-arena-attach-ssm-pool arena ssm-slots ssm-slot-bytes) 0)
-                  (c-kont-arena-destroy arena)
+                (unless (fx= (emmu-arena-attach-ssm-pool! arena ssm-slots ssm-slot-bytes) 0)
+                  (emmu-arena-destroy! arena)
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Failed to attach decoupled SSM pool" ssm-slots ssm-slot-bytes))))
@@ -549,10 +549,10 @@
                             gpu-batch
                             (fxmax gpu-batch (env-int "KONTINUUM_SPEC_VERIFY_ROWS" 384))))
            (engine (c-kont-engine-create backend-req model arena eff-gpu-batch max-seq-len))
-           (rss-after-init-mb (quotient (c-kont-process-rss-kb) 1024))
+           (rss-after-init-mb (quotient (host-process-rss-kb) 1024))
            (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
                 (c-kont-engine-destroy engine)
-                (c-kont-arena-destroy arena)
+                (emmu-arena-destroy! arena)
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_MAX_MEM_MB physical footprint budget exceeded"
@@ -661,7 +661,7 @@
                    (string-append " | StagedMSL: " (number->string (hash-get staged-info "promoted"))
                                   " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")")
                    "")
-                 " | Footprint: " (quotient (c-kont-process-rss-kb) 1024) " MB"
+                 " | Footprint: " (quotient (host-process-rss-kb) 1024) " MB"
                  " | MmapRes: " (quotient (c-kont-engine-mmap-resident-kb engine) 1024) "/"
                  (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
                  (if (fx> max-mem-mb 0)
@@ -672,7 +672,7 @@
                                   (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
                                         ((fx= (c-kont-model-ssm-state-mode model) 1) "f16")
                                         (else "f32"))
-                                  "x" (number->string (c-kont-arena-ssm-capacity arena)))
+                                  "x" (number->string (emmu-arena-ssm-capacity arena)))
                    "")
                  (if (not (string=? (self-spec-mode) "off"))
                    (string-append " | SelfSpec: " (self-spec-mode))
@@ -699,12 +699,12 @@
       (smp-exec-shutdown!)
       (sweep-expired-sessions! st #t)
       (c-kont-engine-reclaim-idle-gpu-mem engine)
-      (c-kont-arena-trim-dram-pool arena)
+      (emmu-arena-dram-trim-pool! arena)
       (shutdown-kv-disk-store!)
       (clear-lineage-pool!)
-      (let ((live-hbm (c-kont-arena-live-blocks arena))
-            (live-ssm (c-kont-arena-ssm-live-slots arena))
-            (live-dram (c-kont-arena-dram-live-blocks arena)))
+      (let ((live-hbm (emmu-arena-live-blocks arena))
+            (live-ssm (emmu-arena-ssm-live-slots arena))
+            (live-dram (emmu-arena-dram-live-blocks arena)))
         (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm
                    " ssm_live_slots=" live-ssm
                    " dram_live_slabs=" live-dram)
@@ -716,7 +716,7 @@
         (c-kont-batch-ctx-destroy bctx-pf)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy engine)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy model)
         (c-kont-tok-destroy tok)
         (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0))

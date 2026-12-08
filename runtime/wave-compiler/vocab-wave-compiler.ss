@@ -22,7 +22,8 @@
 ;;;        in Gerbil-Scheme (`1W == 8W` exact `0-ULP` bit-identity).
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler)
@@ -151,7 +152,7 @@
                     (fxmin w-eff pairs)
                     1)))
     (if (fx= slices 1)
-      (let ((ok (c-kont-substrate-rmsnorm-to-q8-prepack-range
+      (let ((ok (simd-rmsnorm-to-q8-prepack-range!
                   x-f32 w-norm-f32 batch hidden-dim eps 0 batch prepack-u8)))
         (unless (fx= ok 1)
           (error "execute-rmsnorm-to-q8-smp!: C fused norm->q8 failed" batch hidden-dim))
@@ -163,7 +164,7 @@
             (let* ((blo (fx* (fx* sidx pairs-per-slice) 2))
                    (bhi (fxmin batch (fx* (fx* (fx+ sidx 1) pairs-per-slice) 2))))
               (when (fx< blo bhi)
-                (let ((ok (c-kont-substrate-rmsnorm-to-q8-prepack-range
+                (let ((ok (simd-rmsnorm-to-q8-prepack-range!
                             x-f32 w-norm-f32 batch hidden-dim eps blo bhi prepack-u8)))
                   (unless (fx= ok 1)
                     (error "execute-rmsnorm-to-q8-smp!: C slice failed" blo bhi))))))
@@ -263,7 +264,7 @@
            (n-act   (fxquotient (fx+ V (fx- sh-rows 1)) sh-rows))
            (bk      (fx* B k-top)))
       (if (fx= n-act 1)
-        (let ((ok (c-kont-substrate-lmhead-q6k-stream-topk-range
+        (let ((ok (simd-lmhead-q6k-stream-topk-range!
                     prepack-u8 B w-q6k-u8 V K 0 V k-top 0.0 mode out-ids out-scores)))
           (unless (fx= ok 1)
             (error "execute-vocab-stream-topk-smp!: single-shard C kernel failed" V K mode))
@@ -281,7 +282,7 @@
             (lambda (_wid _slab sidx)
               (let* ((vlo (fx* sidx sh-rows))
                      (vhi (fxmin V (fx+ vlo sh-rows)))
-                     (ok  (c-kont-substrate-lmhead-q6k-stream-topk-range
+                     (ok  (simd-lmhead-q6k-stream-topk-range!
                             prepack-u8 B w-q6k-u8 V K vlo vhi k-top 0.0 mode
                             (:- (vector-ref sh-ids sidx) :u32vector)
                             (:- (vector-ref sh-sc  sidx) :f32vector))))
@@ -316,7 +317,7 @@
         (lambda (_wid _slab sidx)
           (let* ((clo (fx* sidx sh-rows))
                  (chi (fxmin C (fx+ clo sh-rows)))
-                 (ok  (c-kont-substrate-lmhead-q6k-sparse-rows-range
+                 (ok  (simd-lmhead-q6k-sparse-rows-range!
                         prepack-u8 B w-q6k-u8 V K cand-ids C clo chi cap mode out-f32)))
             (unless (fx= ok 1)
               (error "execute-vocab-sparse-rows-smp!: C sparse slice failed" clo chi mode))))

@@ -12,7 +12,8 @@
 ;;;     per-branch rollback, SRFI-230 atomic CAS unique winner + O(1) loser slab
 ;;;     prune) verified BOTH locally AND over `:std/ensemble/network`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/actor
         :std/io
         :std/net/address
@@ -58,7 +59,7 @@
          (model (c-kont-model-load mdir "auto" "q4_0" 16))
          (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 256 kv-bytes))
+         (arena (emmu-arena-create 256 kv-bytes))
          (engine (c-kont-engine-create "auto" model arena 64 512))
          (bctx (c-kont-batch-ctx-create model 64 512))
          (bctx-pf (c-kont-batch-ctx-create model 64 512))

@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :clan/poo/object
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init
@@ -104,11 +105,11 @@
                                                     ("required" (list "code")))))))))
              (pat-dfa (compile-response-format->c-dfa pat-rf)))
         (try
-          (check (c-kont-dfa-match-utf8 pat-dfa "{\"code\":\"foo-bar\"}") => 1)
-          (check (c-kont-dfa-match-utf8 pat-dfa "{\"code\":\"foo\"bar\"}") => 0)
-          (check (c-kont-dfa-match-utf8 pat-dfa "{\"code\":\"foo\\bar\"}") => 0)
-          (check (c-kont-dfa-match-utf8 pat-dfa "{\"code\":\"foo\nbar\"}") => 0)
-          (finally (c-kont-dfa-destroy pat-dfa))))
+          (check (byte-dfa-match-utf8 pat-dfa "{\"code\":\"foo-bar\"}") => 1)
+          (check (byte-dfa-match-utf8 pat-dfa "{\"code\":\"foo\"bar\"}") => 0)
+          (check (byte-dfa-match-utf8 pat-dfa "{\"code\":\"foo\\bar\"}") => 0)
+          (check (byte-dfa-match-utf8 pat-dfa "{\"code\":\"foo\nbar\"}") => 0)
+          (finally (emmu-dfa-destroy! pat-dfa))))
       ;; 3. Object with 2 required + 8 optional fields enforces ALL required fields in O(m+k) states
       (let* ((props (hash ("req1" (hash ("type" "integer")))
                           ("req2" (hash ("type" "string") ("nullable" #t)))
@@ -129,12 +130,12 @@
                                                     ("required" (list "req1" "req2")))))))))
              (obj-dfa (compile-response-format->c-dfa obj-rf)))
         (try
-          (check (c-kont-dfa-match-utf8 obj-dfa "{}") => 0)
-          (check (c-kont-dfa-match-utf8 obj-dfa "{\"req1\":1}") => 0)
-          (check (c-kont-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":null}") => 1)
-          (check (c-kont-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":\"ok\",\"opt3\":\"hi\",\"opt7\":true}") => 1)
-          (check (c-kont-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":42}") => 0)
-          (finally (c-kont-dfa-destroy obj-dfa))))
+          (check (byte-dfa-match-utf8 obj-dfa "{}") => 0)
+          (check (byte-dfa-match-utf8 obj-dfa "{\"req1\":1}") => 0)
+          (check (byte-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":null}") => 1)
+          (check (byte-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":\"ok\",\"opt3\":\"hi\",\"opt7\":true}") => 1)
+          (check (byte-dfa-match-utf8 obj-dfa "{\"req1\":1,\"req2\":42}") => 0)
+          (finally (emmu-dfa-destroy! obj-dfa))))
       ;; 4. Typed additionalProperties map schema (Record<string, integer>)
       (let* ((map-rf (parse-response-format
                        (hash ("type" "json_schema")
@@ -144,10 +145,10 @@
                                                     ("additionalProperties" (hash ("type" "integer"))))))))))
              (map-dfa (compile-response-format->c-dfa map-rf)))
         (try
-          (check (c-kont-dfa-match-utf8 map-dfa "{}") => 1)
-          (check (c-kont-dfa-match-utf8 map-dfa "{\"a\":1,\"b\":-42}") => 1)
-          (check (c-kont-dfa-match-utf8 map-dfa "{\"a\":\"bad\"}") => 0)
-          (finally (c-kont-dfa-destroy map-dfa))))
+          (check (byte-dfa-match-utf8 map-dfa "{}") => 1)
+          (check (byte-dfa-match-utf8 map-dfa "{\"a\":1,\"b\":-42}") => 1)
+          (check (byte-dfa-match-utf8 map-dfa "{\"a\":\"bad\"}") => 0)
+          (finally (emmu-dfa-destroy! map-dfa))))
       ;; 5. Inverted bounds raise errors cleanly
       (check (with-catch (lambda (_e) 'err) (lambda () (parse-regex-string "a{5,2}"))) => 'err)
       (check (with-catch (lambda (_e) 'err)

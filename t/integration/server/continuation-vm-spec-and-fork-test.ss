@@ -15,7 +15,8 @@
 ;;;      O(1) COW counterfactual top-K fork, CAS winner + loser pruning, trunk
 ;;;      token conservation, and exact 0 leaked COW slabs.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -103,7 +104,7 @@
              (tpb 8)
              (m (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 96 V tpb 8842))
              (bpb (c-kont-model-kv-block-bytes m))
-             (a (c-kont-arena-create 512 bpb))
+             (a (emmu-arena-create 512 bpb))
              (eng (c-kont-engine-create "cpu" m a 64 96))
              (bctx (c-kont-batch-ctx-create m 64 96))
              (bctx-pf (c-kont-batch-ctx-create m 64 96))
@@ -134,7 +135,7 @@
               (%check-trajs-0ulp (hash-ref g-base "trajectories") (hash-ref g-sp2 "trajectories"))
               (check (hash-ref g-sp1 "live_cow_slabs_delta") => 0)
               (check (hash-ref g-sp2 "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (2) Seeded Stochastic T=0.7 `rlvr_group` G=4 (with sub-wave packing stress `speculative_w=4`):
             ;; exact 0-ULP parity across BOTH cold pool and warm sibling Lineage Pool!
@@ -150,7 +151,7 @@
               (%check-trajs-0ulp (hash-ref s-base "trajectories") (hash-ref s-sp1 "trajectories"))
               (%check-trajs-0ulp (hash-ref s-base "trajectories") (hash-ref s-sp2 "trajectories"))
               (check (hash-ref s-sp2 "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (3) Cross-tenant Lineage Pool isolation: distinct `kv_scope` has distinct lineage key!
             (let* ((pvec '#(1 2 3 4 5))
@@ -189,7 +190,7 @@
                              ((memv (car xs) seen) #f)
                              (else (uniq (cdr xs) (cons (car xs) seen))))) => #t)
               (check (hash-ref fk-res "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (5) High-confidence single-trunk avoidance: tiny threshold (0.000001) avoids unnecessary fork!
             (let* ((nf-spec (parse-inference-program-spec
@@ -232,12 +233,12 @@
                   (request-server-shutdown! st)
                   (thread-join! sched-th 10.0)
                   (reset-server-shutdown!))))
-            (check (c-kont-arena-live-blocks a) => 0))
+            (check (emmu-arena-live-blocks a) => 0))
           (begin
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)))))))

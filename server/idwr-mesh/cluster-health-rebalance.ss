@@ -37,7 +37,7 @@
         cluster-health-rebalance-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
         :tao3k/kontinuum/profiles/inference/json-proto-codec

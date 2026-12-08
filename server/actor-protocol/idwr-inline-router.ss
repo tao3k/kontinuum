@@ -14,7 +14,7 @@
         :std/crypto/digest
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-shm
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
@@ -311,12 +311,12 @@
 
 ;; Real `decision_head.safetensors` zero-copy mmap loader + folded bilinear AMX evaluator.
 (def (idwr-openjev-head-open (path : :string))
-  (let ((h (c-kont-openjev-head-open path)))
+  (let ((h (openjev-head-open path)))
     (unless h (error "kont_openjev_head_open failed" path))
     h))
 
 (def (idwr-openjev-head-close! head)
-  (when head (c-kont-openjev-head-close head))
+  (when head (openjev-head-close! head))
   (void))
 
 (def (idwr-openjev-head-eval! head question-h-f32 option-h-f32 (num-options : :fixnum)
@@ -324,7 +324,7 @@
                               quant-bits:  (qbits : :fixnum := 32))
   (let ((op (make-f32vector 21 0.0))
         (om (make-u32vector 3 0)))
-    (unless (fx= (c-kont-openjev-head-eval head question-h-f32 option-h-f32
+    (unless (fx= (openjev-head-eval! head question-h-f32 option-h-f32
                                            num-options (exact->inexact temp) qbits op om)
                  1)
       (error "kont_openjev_head_eval failed" num-options qbits))
@@ -332,12 +332,12 @@
 
 ;; Apple Silicon Metal GPU FP16 (`18.9 MB`, M_TILE=4) single-CB evaluator for real `decision_head.safetensors`.
 (def (idwr-metal-openjev-head-open (path : :string))
-  (let ((mh (c-kont-metal-openjev-head-open path)))
+  (let ((mh (openjev-head-open path)))
     (unless mh (error "kont_metal_openjev_head_open failed" path))
     mh))
 
 (def (idwr-metal-openjev-head-close! mhead)
-  (when mhead (c-kont-metal-openjev-head-close mhead))
+  (when mhead (openjev-head-close! mhead))
   (void))
 
 (def (idwr-metal-openjev-head-eval! mhead question-h-f32 option-h-f32 (num-options : :fixnum)
@@ -346,7 +346,7 @@
   (let ((op (make-f32vector 21 0.0))
         (om (make-u32vector 3 0))
         (hw (make-f64vector 1 0.0)))
-    (unless (fx= (c-kont-metal-openjev-head-eval mhead question-h-f32 option-h-f32
+    (unless (fx= (openjev-head-eval! mhead question-h-f32 option-h-f32
                                                  num-options (exact->inexact temp) nwaves op om hw)
                  1)
       (error "kont_metal_openjev_head_eval failed" num-options nwaves))
@@ -486,7 +486,7 @@
 (def (idwr-sparse-pager-close! pager)
   (when pager
     (gguf-sparse-pager-unregister! pager)
-    (c-kont-idwr-pager-close pager)))
+    (idwr-pager-close! pager)))
 
 (def (idwr-sparse-pager-stats pager)
   (gguf-sparse-pager-stats pager))
@@ -495,10 +495,10 @@
   (let ((n (u32vector-length expert-ids)) (sp (make-u64vector 7 0)) (ok 0))
     (let lp ((i 0))
       (when (fx< i n)
-        (when (fx= (c-kont-idwr-os-span-mmap pager layer-idx (u32vector-ref expert-ids i) sp) 1)
-          (c-kont-idwr-os-span-op (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+        (when (fx= (idwr-os-span-mmap! pager layer-idx (u32vector-ref expert-ids i) sp) 1)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
                                   (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 1)
-          (c-kont-idwr-os-span-op (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
                                   (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 5)
           (set! ok (fx+ ok 1)))
         (lp (fx+ i 1))))
@@ -507,13 +507,13 @@
 (def (idwr-sparse-pager-touch-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
   (let ((t0 (* (time->seconds (current-time)) 1e6))
         (sp (make-u64vector 7 0)))
-    (unless (fx= (c-kont-idwr-os-span-mmap pager layer-idx expert-id sp) 1)
+    (unless (fx= (idwr-os-span-mmap! pager layer-idx expert-id sp) 1)
       (error "os-span-mmap touch expert failed" layer-idx expert-id))
     (let* ((fd (u64vector-ref sp 0)) (ptr (u64vector-ref sp 1)) (ml (u64vector-ref sp 2))
            (fo (u64vector-ref sp 3)) (bl  (u64vector-ref sp 4)) (ps (u64vector-ref sp 5))
-           (cs (c-kont-idwr-os-span-op fd ptr ml fo bl ps 2)))
-      (c-kont-idwr-os-span-op fd ptr ml fo bl ps 4)
-      (c-kont-idwr-os-span-op fd ptr ml fo bl ps 5)
+           (cs (idwr-os-span-op! fd ptr ml fo bl ps 2)))
+      (idwr-os-span-op! fd ptr ml fo bl ps 4)
+      (idwr-os-span-op! fd ptr ml fo bl ps 5)
       `((checksum . ,cs) (bytes . ,bl)
         (us . ,(- (* (time->seconds (current-time)) 1e6) t0))))))
 

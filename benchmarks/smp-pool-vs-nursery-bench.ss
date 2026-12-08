@@ -10,7 +10,8 @@
 ;;; Reports median AND max/p95 tail latency across 9 trials and asserts 100%
 ;;; bit-exact draft checksum parity (`serial == nursery == persistent_pool`).
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/batch-prep)

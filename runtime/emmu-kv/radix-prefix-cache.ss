@@ -11,7 +11,8 @@
 ;;; linear scan) while retaining exact `c-kont-slab-retain` / `c-kont-slab-release`
 ;;; reference-count accounting on the underlying slab arena.
 
-(import :tao3k/kontinuum/csrc/ffi-arena)
+(import :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset)
 
 (export
   radix-cache
@@ -71,7 +72,7 @@
                 (tbl   (radix-cache-entries r)))
             (hash-for-each
               (lambda (_k e)
-                (c-kont-slab-release arena (radix-entry-block-id e)))
+                (emmu-slab-release! arena (radix-entry-block-id e)))
               tbl)
             (hash-clear! tbl)
             (radix-cache-closed?-set! r #t)))))
@@ -96,7 +97,7 @@
              ((fx>= (hash-length tbl) (radix-cache-capacity r))
               0)
              (else
-              (if (fx< (c-kont-slab-retain (radix-cache-arena r) block-id) 0)
+              (if (fx< (emmu-slab-retain! (radix-cache-arena r) block-id) 0)
                 0
                 (begin
                   (hash-put! tbl prefix-hash (make-radix-entry block-id now-ms 0))
@@ -151,7 +152,7 @@
             (if (not e)
               0
               (begin
-                (c-kont-slab-release (radix-cache-arena r) (radix-entry-block-id e))
+                (emmu-slab-release! (radix-cache-arena r) (radix-entry-block-id e))
                 (hash-remove! tbl prefix-hash)
                 1))))))))
 
@@ -184,7 +185,7 @@
                   (if (not victim-entry)
                     evicted
                     (begin
-                      (c-kont-slab-release arena (radix-entry-block-id victim-entry))
+                      (emmu-slab-release! arena (radix-entry-block-id victim-entry))
                       (hash-remove! tbl victim-key)
                       (lp (fx+ evicted 1)))))))))))))
 
@@ -202,50 +203,50 @@
 (def (arena-bench-cow-ops (ops : :fixnum))
   (if (fx<= ops 0)
     0
-    (let ((a (c-kont-arena-create 256 4096)))
+    (let ((a (emmu-arena-create 256 4096)))
       (if (not a)
         0
-        (let ((root (c-kont-slab-alloc a)))
+        (let ((root (emmu-slab-alloc! a)))
           (let lp ((i 0) (acc 0))
             (if (fx>= i ops)
               (begin
-                (c-kont-slab-release a root)
-                (let ((live (c-kont-arena-live-blocks a)))
-                  (c-kont-arena-destroy a)
+                (emmu-slab-release! a root)
+                (let ((live (emmu-arena-live-blocks a)))
+                  (emmu-arena-destroy! a)
                   (if (fx= live 0) acc 0)))
-              (let* ((r1 (c-kont-slab-retain a root))
-                     (r2 (c-kont-slab-release a root)))
+              (let* ((r1 (emmu-slab-retain! a root))
+                     (r2 (emmu-slab-release! a root)))
                 (lp (fx+ i 1) (+ acc r1 r2))))))))))
 
 (def (bitset-bench-152k (iters : :fixnum))
   (if (fx<= iters 0)
     0
     (let* ((v 151936)
-           (ci-cache (c-kont-bitset-create v))
-           (cd-mask  (c-kont-bitset-create v))
-           (merged   (c-kont-bitset-create v))
+           (ci-cache (vocab-bitset-create v))
+           (cd-mask  (vocab-bitset-create v))
+           (merged   (vocab-bitset-create v))
            (logits   (make-f32vector v 0.0)))
       (if (or (not ci-cache) (not cd-mask) (not merged))
         (begin
-          (when ci-cache (c-kont-bitset-destroy ci-cache))
-          (when cd-mask  (c-kont-bitset-destroy cd-mask))
-          (when merged   (c-kont-bitset-destroy merged))
+          (when ci-cache (vocab-bitset-destroy! ci-cache))
+          (when cd-mask  (vocab-bitset-destroy! cd-mask))
+          (when merged   (vocab-bitset-destroy! merged))
           0)
         (begin
           (let init ((i 0))
             (when (fx< i v)
               (f32vector-set! logits i (flsin (fl* (exact->inexact (fx+ i 1)) 0.013)))
-              (when (fx= (fxmodulo i 73) 0) (c-kont-bitset-allow ci-cache i))
-              (when (not (fx= (fxmodulo i 3) 0)) (c-kont-bitset-allow cd-mask i))
+              (when (fx= (fxmodulo i 73) 0) (vocab-bitset-allow! ci-cache i))
+              (when (not (fx= (fxmodulo i 3) 0)) (vocab-bitset-allow! cd-mask i))
               (init (fx+ i 1))))
           (let lp ((it 0) (acc 0))
             (if (fx>= it iters)
               (begin
-                (c-kont-bitset-destroy ci-cache)
-                (c-kont-bitset-destroy cd-mask)
-                (c-kont-bitset-destroy merged)
+                (vocab-bitset-destroy! ci-cache)
+                (vocab-bitset-destroy! cd-mask)
+                (vocab-bitset-destroy! merged)
                 acc)
               (begin
-                (c-kont-bitset-intersect merged ci-cache cd-mask)
-                (let ((tok (c-kont-bitset-apply-and-argmax-f32 merged logits v)))
+                (vocab-bitset-intersect! merged ci-cache cd-mask)
+                (let ((tok (vocab-bitset-apply-and-argmax-f32 merged logits v)))
                   (lp (fx+ it 1) (+ acc (if (fx>= tok 0) tok 0))))))))))))

@@ -15,7 +15,7 @@
 ;;;     2. Live 2-Bank Async Metal 3 Overlap || 4 E-Core TDP-Paced `ATTN-3` Stage-0!
 
 (import :tao3k/kontinuum/runtime/emmu/vpt-megawave-live
-        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb c-kont-hw-available-ram-bytes)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
 (def (fmt1 x)
@@ -63,8 +63,8 @@
       (lp-r (fx+ r 1)))))
 
 (def (main)
-  (let* ((total-mb (c-kont-hw-ram-mb))
-         (avail-mb (quotient (c-kont-hw-available-ram-bytes) (* 1024 1024))))
+  (let* ((total-mb (host-hw-ram-mb))
+         (avail-mb (quotient (host-hw-available-ram-bytes) (* 1024 1024))))
     (displayln "=== ADR-0110 Live Apple M2 Pro Metal 3 VPT Mega-Wave Whole-Layer Benchmark ===")
     (displayln "Live Host RAM: " avail-mb " / " total-mb " MiB"))
 

@@ -23,7 +23,7 @@
         (only-in :clan/poo/object .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -79,7 +79,7 @@
          (mib    1048576))
     (if (> env-mb 0)
       (* env-mb mib)
-      (let* ((ram-mb (:- (c-kont-hw-ram-mb) :integer))
+      (let* ((ram-mb (:- (host-hw-ram-mb) :integer))
              (eff-mb (if (> ram-mb 0) ram-mb 4096))
              (min-b  (* 256 mib))
              (pct-b  (quotient (* eff-mb mib 15) 100)))
@@ -184,10 +184,10 @@
                                (let ((bmb (memory-governor-budget-mb)))
                                  (if (fx> bmb 0)
                                    (* bmb mib)
-                                   (* (max 1024 (:- (c-kont-hw-ram-mb) :integer)) mib))))))
+                                   (* (max 1024 (:- (host-hw-ram-mb) :integer)) mib))))))
            (eff-floor    (or floor-bytes-fn
                              (lambda ()
-                               (+ (* (c-kont-process-rss-kb) 1024)
+                               (+ (* (host-process-rss-kb) 1024)
                                   (if s.engine
                                     (* (c-kont-engine-mmap-resident-kb s.engine) 1024)
                                     0)))))
@@ -344,8 +344,8 @@
                                         (vd  (if (hash-table? vs) (or (hash-get vs "demotions_to_compact_total") 0) 0))
                                         (vp  (if (hash-table? vs) (or (hash-get vs "promotions_to_hot_total") 0) 0))
                                         (vh  (if (hash-table? vs) (or (hash-get vs "hysteresis_blocks_total") 0) 0)))
-                                   (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
-                                         ("kv_dram_misses"              (c-kont-arena-dram-pool-misses s.arena))
+                                   (hash ("kv_dram_hits"                (emmu-arena-dram-pool-hits s.arena))
+                                         ("kv_dram_misses"              (emmu-arena-dram-pool-misses s.arena))
                                          ("radix_live_entries"          (radix-live-entries s.radix))
                                          ("radix_evicted_total"         (or (and (hash-table? rx)
                                                                                  (hash-get rx "evicted_total"))

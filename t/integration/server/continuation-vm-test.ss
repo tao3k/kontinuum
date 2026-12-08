@@ -7,7 +7,8 @@
 ;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
 ;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -182,7 +183,7 @@
              (tpb 8)
              (m (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 V tpb 7771))
              (bpb (c-kont-model-kv-block-bytes m))
-             (a (c-kont-arena-create 256 bpb))
+             (a (emmu-arena-create 256 bpb))
              (eng (c-kont-engine-create "cpu" m a 32 64))
              (bctx (c-kont-batch-ctx-create m 32 64))
              (bctx-pf (c-kont-batch-ctx-create m 32 64))
@@ -228,7 +229,7 @@
               (check (> (hash-ref rw-res "cow_prefix_blocks_saved") 0) => #t)
               (check (> (hash-ref rw-res "loop_escalations") 0) => #t)
               (check (hash-ref rw-res "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (C) `race_verified` (`K=4`): unique CAS winner commits 1 linear effect & prunes 3 losers!
             (let* ((rc-spec (parse-inference-program-spec
@@ -248,7 +249,7 @@
               (check (hash-ref rc-res "prompt_prefills") => 1)
               (check (hash-ref rc-res "reprefilled_prompt_tokens") => 0)
               (check (hash-ref rc-res "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (D) 0-ULP RLVR/GRPO Group Rollout (`G=8`, `temp=0.7`) bit-exact vs standalone `G=1`!
             (let* ((base-seed 20260401)
@@ -300,7 +301,7 @@
               (check (> (hash-ref mt-res "coalesced_feedback_waves") 0) => #t)
               (check (hash-ref (car trajs) "turns_done") => 2)
               (check (hash-ref mt-res "live_cow_slabs_delta") => 0)
-              (check (c-kont-arena-live-blocks a) => 0))
+              (check (emmu-arena-live-blocks a) => 0))
 
             ;; (F) Global Spine O(1) COW Reuse inside Continuation VM (`warm_spine == cold` 0-ULP!)
             (let* ((c4-rcpt (hash ("spine_hash" 987654321)
@@ -335,12 +336,12 @@
                     (lp (+ i 1)))))
               ;; Sweep global spines cleanly -> exact 0 live slabs!
               (sweep-global-spines! st (+ (now-ms) 9999999) #t)
-              (check (c-kont-arena-live-blocks a) => 0)))
+              (check (emmu-arena-live-blocks a) => 0)))
           (begin
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)))))))

@@ -56,4 +56,8 @@
               federated-quorum-reconciler
               manifest-converged-topology
               federated-bloom-inventory
-              scheme-pure-boundary))
+              scheme-pure-boundary
+              epistemic-tlb
+              upward-compiler
+              residual-state
+              fault-elevator))

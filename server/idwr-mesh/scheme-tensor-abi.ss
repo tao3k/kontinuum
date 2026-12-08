@@ -14,7 +14,7 @@
         :std/vector/u8vector
         (only-in :clan/poo/object .o .ref .slot? .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (export OpenJevHeadContract
         QwenModelConfigContract

@@ -14,7 +14,8 @@
 ;;;   5. Multi-Core Parallel Multi-Layer Transformer Decode over Shared COW KV Slabs
 ;;;      (Apple Accelerate AMX BLAS + Zero-Copy Grammar Bitmasking + 0 ULP Invariance)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :std/control
         :std/sync/atomic
         :std/sync/nursery
@@ -64,26 +65,26 @@
   (let* ((waves 100)
          (per-wave 1000)
          (total-tasks (* waves per-wave))
-         (arena (c-kont-arena-create 4096 256))
-         (root (c-kont-seq-create arena 8))
+         (arena (emmu-arena-create 4096 256))
+         (root (emmu-seq-create arena 8))
          (completed (make-atomic-fxbox 0))
          (t0 (now-s)))
-    (c-kont-seq-append-new-block root)
+    (emmu-seq-append-new-block! root)
     (let nloop ((ni 0))
       (when (fx< ni waves)
         (parallel-for 0 per-wave
           (lambda (_fi)
-            (let ((seq (c-kont-seq-fork root)))
+            (let ((seq (emmu-seq-fork root)))
               (with-finally
-                (lambda () (c-kont-seq-release-all seq))
+                (lambda () (emmu-seq-release-all! seq))
                 (lambda ()
-                  (c-kont-seq-append-new-block seq)
+                  (emmu-seq-append-new-block! seq)
                   (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))))))
           workers: workers)
         (nloop (fx+ ni 1))))
     (let* ((elapsed (max 0.000001 (- (now-s) t0)))
            (rate (/ (exact->inexact total-tasks) elapsed))
-           (live-with-root (c-kont-arena-live-blocks arena)))
+           (live-with-root (emmu-arena-live-blocks arena)))
       ;; Deterministic structured nursery cancellation across 2,000 concurrent threads;
       ;; parent owns `cancel-seqs` so hard `thread-group-kill!` reclaims 100% of COW slabs.
       (let* ((n-cancel 2000)
@@ -92,7 +93,7 @@
              (cancel-seen (make-atomic-fxbox 0)))
         (let init ((i 0))
           (when (fx< i n-cancel)
-            (vector-set! cancel-seqs i (c-kont-seq-fork root))
+            (vector-set! cancel-seqs i (emmu-seq-fork root))
             (init (fx+ i 1))))
         (with-finally
           (lambda ()
@@ -101,7 +102,7 @@
                 (let ((s (vector-ref cancel-seqs i)))
                   (when s
                     (vector-set! cancel-seqs i #f)
-                    (c-kont-seq-release-all s)))
+                    (emmu-seq-release-all! s)))
                 (rel (fx+ i 1)))))
           (lambda ()
             (with-nursery
@@ -118,12 +119,12 @@
                            (atomic-fxbox-fetch-add! cancel-seen 1 (memory-order relaxed))
                            (atomic-fxbox-fetch-add! cancel-done 1 (memory-order relaxed))))))
                    (cloop (fx+ i 1))))))))
-        (c-kont-seq-release-all root)
-        (let* ((live-after (c-kont-arena-live-blocks arena))
+        (emmu-seq-release-all! root)
+        (let* ((live-after (emmu-arena-live-blocks arena))
                (done-count (atomic-fxbox-ref completed (memory-order acquire)))
                (cancel-count (max (atomic-fxbox-ref cancel-seen (memory-order acquire))
                                   (fx- n-cancel (atomic-fxbox-ref cancel-done (memory-order acquire))))))
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (unless (and (fx= done-count total-tasks)
                        (fx= live-with-root 1)
                        (fx= live-after 0)
@@ -141,12 +142,12 @@
 
 (def (bench-continuation-and-lexa workers)
   ;; Part 2A: Native SRFI-226 multi-shot delimited continuation COW tree fork
-  (let* ((arena (c-kont-arena-create 4096 256))
-         (root (c-kont-seq-create arena 8))
+  (let* ((arena (emmu-arena-create 4096 256))
+         (root (emmu-seq-create arena 8))
          (trees 200)
          (leaf-count 0)
          (t0 (now-s)))
-    (c-kont-seq-append-new-block root)
+    (emmu-seq-append-new-block! root)
     (let tloop ((ti 0))
       (when (fx< ti trees)
         (let ((results
@@ -154,11 +155,11 @@
                  (((%eff-fork k branches)
                    (apply append
                           (map (lambda (b)
-                                 (let ((child (c-kont-seq-fork (car b))))
+                                 (let ((child (emmu-seq-fork (car b))))
                                    (with-finally
-                                     (lambda () (c-kont-seq-release-all child))
+                                     (lambda () (emmu-seq-release-all! child))
                                      (lambda ()
-                                       (c-kont-seq-append-new-block child)
+                                       (emmu-seq-append-new-block! child)
                                        (resume-multishot k (cons child (cdr b)))))))
                                branches)))
                   (return: (v) (list v)))
@@ -168,11 +169,11 @@
                    (fx+ (cdr b1) (cdr b2))))))
           (set! leaf-count (fx+ leaf-count (length results))))
         (tloop (fx+ ti 1))))
-    (c-kont-seq-release-all root)
+    (emmu-seq-release-all! root)
     (let* ((elapsed-tree (max 0.000001 (- (now-s) t0)))
-           (live-after (c-kont-arena-live-blocks arena))
+           (live-after (emmu-arena-live-blocks arena))
            (us-per-leaf (/ (* elapsed-tree 1000000.0) (exact->inexact leaf-count))))
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       ;; Part 2B: Multi-core Lexa O(1) tail capability token-dispatch fast path
       (let* ((ops-per-worker 500000)
              (total-cap-ops (* workers ops-per-worker))
@@ -318,9 +319,9 @@
          (model (c-kont-model-create n-layers hidden-dim n-heads n-kv-heads
                                      ffn-dim vocab-size tokens-per-block 2026))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create (+ (* branches 4) 16) kv-bytes))
+         (arena (emmu-arena-create (+ (* branches 4) 16) kv-bytes))
          (prefill-ctx (c-kont-decode-ctx-create model 64))
-         (root (c-kont-seq-create arena 16))
+         (root (emmu-seq-create arena 16))
          (batch-inv-ok? (= (c-kont-verify-batch-invariance-f32 1024 64) 1))
          (mask-errors (make-atomic-fxbox 0))
          (tok-count (make-atomic-fxbox 0)))
@@ -342,10 +343,10 @@
                (nursery-spawn n
                  (lambda ()
                    (let ((ctx (c-kont-decode-ctx-create model 64))
-                         (seq (c-kont-seq-fork root)))
+                         (seq (emmu-seq-fork root)))
                      (with-finally
                        (lambda ()
-                         (c-kont-seq-release-all seq)
+                         (emmu-seq-release-all! seq)
                          (c-kont-decode-ctx-destroy ctx))
                        (lambda ()
                          (let dloop ((s 0) (cur-tok 1))
@@ -361,10 +362,10 @@
              (total-toks (atomic-fxbox-ref tok-count (memory-order acquire)))
              (m-errs (atomic-fxbox-ref mask-errors (memory-order acquire)))
              (tok-per-sec (/ (exact->inexact total-toks) elapsed)))
-        (c-kont-seq-release-all root)
-        (let ((live-after (c-kont-arena-live-blocks arena)))
+        (emmu-seq-release-all! root)
+        (let ((live-after (emmu-arena-live-blocks arena)))
           (c-kont-decode-ctx-destroy prefill-ctx)
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy model)
           (unless (and (fx= total-toks (* branches decode-steps))
                        (fx= m-errs 0)
@@ -381,7 +382,7 @@
          (workers (or (and env-w (string->number env-w))
                       (##current-vm-processor-count)))
          (procs (##current-vm-processor-count))
-         (backend (backend-name (c-kont-backend-kind))))
+         (backend (backend-name (host-backend-kind))))
     (displayln "=== Kontinuum Phase-1B True-SMP Unified-Thread Nursery / Actor / SRFI-226 + C11/Accelerate Benchmark ===")
     (displayln "  VM processors: " procs " | Active SMP workers: " workers " | Native backend: " backend)
     (bench-100k-cow-fibers workers)

@@ -7,7 +7,8 @@
 ;;; Hot-Swap Propagation, Lane A/B/C Execution, and SRFI-226 Delimited-
 ;;; Continuation Memory-Pressure Preemption & 1-Shot Guard Custody.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -45,8 +46,8 @@
          (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
          (bpb (c-kont-model-kv-block-bytes m))
          (ssb (c-kont-model-ssm-pool-slot-bytes m))
-         (a (c-kont-arena-create 64 bpb))
-         (_ (check (c-kont-arena-attach-ssm-pool a 16 ssb) => 0))
+         (a (emmu-arena-create 64 bpb))
+         (_ (check (emmu-arena-attach-ssm-pool! a 16 ssb) => 0))
          (eng (c-kont-engine-create "cpu" m a 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (bctx-pf (c-kont-batch-ctx-create m 32 64))
@@ -79,7 +80,7 @@
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy a)
+  (emmu-arena-destroy! a)
   (c-kont-model-destroy m)
   (c-kont-tok-destroy tok))
 

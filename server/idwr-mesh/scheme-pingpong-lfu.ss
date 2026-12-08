@@ -13,7 +13,7 @@
 
 (export scheme-pingpong-lfu-bench!)
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (def +pingpong-slot-bytes+ (* 32 1024 1024))
 
@@ -35,7 +35,7 @@
   (let* ((ne           (u32vector-length eids))
          (l1-cap-bytes (* l1-cap 1024 1024))
          (u4           (make-u64vector 4 0))
-         (pair         (c-kont-idwr-os-nocopy-pair-open +pingpong-slot-bytes+ l1-cap-bytes u4)))
+         (pair         (idwr-os-nocopy-pair-open +pingpong-slot-bytes+ l1-cap-bytes u4)))
     (unless pair (error "kont_idwr_os_nocopy_pair_open failed" l1-cap))
     (let* ((gpu0         (u64vector-ref u4 0))
            (gpu1         (u64vector-ref u4 1))
@@ -103,7 +103,7 @@
                                    (and (l1-evict-one!) (alp))))))
                      (if (not so)
                        #f
-                       (when (= 1 (c-kont-idwr-os-nocopy-xfer exp-pg pair 1 slot-idx off so nbytes o2))
+                       (when (= 1 (idwr-os-nocopy-xfer! exp-pg pair 1 slot-idx off so nbytes o2))
                          (set! l1-tick (+ l1-tick 1))
                          (hash-put! l1-tab k (vector nbytes 1 l1-tick so))
                          (set! l1-used (+ l1-used nbytes))
@@ -118,14 +118,14 @@
                           (ent (and use-l1? (hash-get l1-tab k))))
                      (if ent
                        (let ((nb (vector-ref ent 0)))
-                         (unless (= 1 (c-kont-idwr-os-nocopy-xfer exp-pg pair 2 slot-idx off (vector-ref ent 3) nb o2))
+                         (unless (= 1 (idwr-os-nocopy-xfer! exp-pg pair 2 slot-idx off (vector-ref ent 3) nb o2))
                            (error "os_nocopy_xfer hit failed" ly eid))
                          (set! l1-tick (+ l1-tick 1))
                          (vector-set! ent 1 (+ (vector-ref ent 1) 1))
                          (vector-set! ent 2 l1-tick)
                          (lp (+ j 1) (+ off nb) (+ hits 1) misses))
                        (begin
-                         (unless (= 1 (c-kont-idwr-os-nocopy-xfer exp-pg pair 0 ly eid slot-idx off o2))
+                         (unless (= 1 (idwr-os-nocopy-xfer! exp-pg pair 0 ly eid slot-idx off o2))
                            (error "os_nocopy_xfer load failed" ly eid))
                          (let ((got (u64vector-ref o2 0)))
                            (when promote-l1? (l1-insert! ly eid slot-idx off got))
@@ -163,7 +163,7 @@
                              (let ((lo2 (make-u64vector 2 0)))
                                (let jlp ((j 0) (off 0))
                                  (when (< j ne)
-                                   (c-kont-idwr-os-nocopy-xfer exp-pg pair 0 ly (u32vector-ref eids j) sidx off lo2)
+                                   (idwr-os-nocopy-xfer! exp-pg pair 0 ly (u32vector-ref eids j) sidx off lo2)
                                    (jlp (+ j 1) (+ off (u64vector-ref lo2 0))))))
                              (thread-send reply-th (cons 'done ly))
                              (plp))))))))
@@ -218,5 +218,5 @@
             (phys-footprint-mb  . ,phys-mb)))
         (finally
           (hash-clear! l1-tab)
-          (c-kont-idwr-os-nocopy-pair-close pair)
+          (idwr-os-nocopy-pair-close! pair)
           (##gc))))))

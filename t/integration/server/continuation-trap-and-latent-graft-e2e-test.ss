@@ -29,10 +29,11 @@
 ;;;   7. Composable IoC HTTP routes (`GET /v1/traps/telemetry`, `POST /v1/traps/tax-savings`,
 ;;;      `POST /v1/traps/reap`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/os/pid
         (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 c-kont-substrate-q8-prepack-bytes)
+                 simd-q8-prepack-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
@@ -386,7 +387,7 @@
             (check (%f32-exact-eq? sa sref) => #t)
             ;; Verify grafted 256-dim vector feeds cleanly into real ADR-0093 NEON RMSNorm->Q8_0
             (let* ((wn (make-f32vector 256 1.0))
-                   (pn (:- (c-kont-substrate-q8-prepack-bytes 1 256) :fixnum))
+                   (pn (:- (simd-q8-prepack-bytes 1 256) :fixnum))
                    (q8 (make-u8vector pn 0)))
               (execute-rmsnorm-to-q8-smp! ho wn 1 256 1.0e-5 q8 pool 1)
               (check (> pn 0) => #t)))

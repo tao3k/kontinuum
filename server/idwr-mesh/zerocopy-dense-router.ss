@@ -16,7 +16,7 @@
         idwr-zc-dense-router-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (def +zdr-layer-words+ 17)
@@ -125,7 +125,7 @@
                  (lwin  (%page-round-up r-len)))
             (when (> ldb peak-db) (set! peak-db ldb))
             ;; 1. Stateless ARM64 NEON F32 Router Matmul: logits[wave_tokens, E]
-            (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+            (unless (= 1 (idwr-neon-file-quant-matmul!
                            gguf r-off +zdr-dtype-f32+ E H cur-h wave-tokens 0 E 4 0 logits 0))
               (error "ZeroCopyDenseRouter NEON F32 router matmul failed" L))
             ;; Reset seen_top2
@@ -193,8 +193,8 @@
                               (%page-round-up (%tloc-len lw (fx+ lo 12)))))
                 (let lh ((d 0))
                   (when (fx< d H) (f32vector-set! h0-tmp d (f32vector-ref cur-h d)) (lh (fx+ d 1))))
-                (unless (and (= 1 (c-kont-idwr-neon-file-quant-matmul gguf g-off g-dt F H h0-tmp 1 0 F 4 0 sh-g 0))
-                             (= 1 (c-kont-idwr-neon-file-quant-matmul gguf u-off u-dt F H h0-tmp 1 0 F 4 0 sh-u 0)))
+                (unless (and (= 1 (idwr-neon-file-quant-matmul! gguf g-off g-dt F H h0-tmp 1 0 F 4 0 sh-g 0))
+                             (= 1 (idwr-neon-file-quant-matmul! gguf u-off u-dt F H h0-tmp 1 0 F 4 0 sh-u 0)))
                   (error "ZeroCopyDenseRouter NEON Shared-Expert gate/up failed" L))
                 ;; SiLU(g) * u in pure Scheme
                 (let lf ((f 0))
@@ -204,7 +204,7 @@
                            (silu (fl/ gv (fl+ 1.0 (flexp (fl- gv))))))
                       (f32vector-set! sh-g f (fl* silu uv)))
                     (lf (fx+ f 1))))
-                (unless (= 1 (c-kont-idwr-neon-file-quant-matmul gguf d-off d-dt H F sh-g 1 0 H 4 0 sh-d 0))
+                (unless (= 1 (idwr-neon-file-quant-matmul! gguf d-off d-dt H F sh-g 1 0 H 4 0 sh-d 0))
                   (error "ZeroCopyDenseRouter NEON Shared-Expert down failed" L))
                 ;; Residual + RMSNorm
                 (let ((sq 0.0))

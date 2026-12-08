@@ -6,10 +6,11 @@
 ;;;   Lock-free batch post-step SSE worker, 0-ULP COW speculative decode,
 ;;;   and C4 prefix-tree boundary extraction. Strictly ZERO `Any` / `:t`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
         :std/sync/concurrent
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool
@@ -302,9 +303,9 @@
       (sweep-subblock-prompt-cache! force-all? now)
       (when (and force-all? clear-lineage?) (clear-lineage-pool!))
       (when (and (or force-all? (and (fx= (hash-length s.session-seqs) 0) (fx= (hash-length s.spine-seqs) 0)))
-                 (fx= (c-kont-arena-dram-live-blocks s.arena) 0)
-                 (fx> (c-kont-arena-dram-pool-alloc-blocks s.arena) 0))
-        (c-kont-arena-trim-dram-pool s.arena))
+                 (fx= (emmu-arena-dram-live-blocks s.arena) 0)
+                 (fx> (emmu-arena-dram-pool-alloc-blocks s.arena) 0))
+        (emmu-arena-dram-trim-pool! s.arena))
       (radix-evict-lru! s.radix (if force-all? (+ now 86400000) now) 256) (void))))
 
 (def (admit-req! (st : server-state) (req : gen-req))
@@ -328,8 +329,8 @@
       (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
       (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
-        (let ((bs (c-kont-bitset-create V)))
-          (c-kont-bitset-set-all bs)
+        (let ((bs (emmu-bitset-create V)))
+          (emmu-bitset-set-all! bs)
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
@@ -375,7 +376,7 @@
              (keep-blks (cond
                          (decoupled-ssm?
                           (if decoupled-full-hit?
-                            (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
+                            (using (ps best-ps :- pinned-session) (emmu-seq-block-count ps.seq))
                             0))
                          ((fx> start-pos 0) (model-prefix-keep-blocks s.model start-pos))
                          (else 0)))
@@ -434,7 +435,7 @@
                             (pin-one-prefix-hash! s r ph tl now)))))
                     r.prefix-entries))
                   (when dseq
-                    (c-kont-seq-release-all dseq)))))))
+                    (emmu-seq-release-all! dseq)))))))
         (unless disk-hydrated?
           ;; Stage XVIII-1/2 (ADR-0069): Exact-prompt sub-block O(1) COW snapshot (`0` prefill waves)
           ;; takes precedence over partial `plen - 1` sub-block Radix seeding; on miss, checks
@@ -469,13 +470,13 @@
                        (set! r.dram-restored? from-dram?)
                        (set! r.dram-restore-ms rest-ms)
                        (set! r.global-spine-hit? use-glob?)
-                       (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
+                       (set! r.seq (emmu-seq-fork-prefix ps.seq keep-blks))
                        (set! r.prefill-pos start-pos)
                        (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                        (when use-glob?
                          (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
                      (begin
-                       (set! r.seq (c-kont-seq-create s.arena max-blks))
+                       (set! r.seq (emmu-seq-create s.arena max-blks))
                        (set! r.prefill-pos 0))))))
               (else
                (let-values (((ext-seq ext-len)
@@ -490,7 +491,7 @@
                      (set! r.ttl-cached ext-len)
                      (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
                    (begin
-                     (set! r.seq (c-kont-seq-create s.arena max-blks))
+                     (set! r.seq (emmu-seq-create s.arena max-blks))
                      (set! r.prefill-pos 0))))))))
         (bind-contract-watch-facts! s r)))))
 
@@ -604,11 +605,11 @@
                (_cpu-pre (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- t-gpu0 t-cpu0) 1000.0))))
                (collect-h (if r.verify-logits? 1 0))
                (acc (if r.bitset
-                      (c-kont-engine-spec-tree-verify-masked-s32
+                      (engine-spec-tree-verify-masked-s32!
                         s.engine s.bctx r.seq cur-pos r.last-tok
                         btoks blens num-b stride r.bitset s.deterministic-gemm collect-h
                         out-acc win-box out-hashes)
-                      (c-kont-engine-spec-tree-verify-s32
+                      (engine-spec-tree-verify-s32!
                         s.engine s.bctx r.seq cur-pos r.last-tok
                         btoks blens num-b stride s.deterministic-gemm collect-h
                         out-acc win-box out-hashes)))
@@ -777,7 +778,7 @@
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
            (eseq (atomic-fxbox-fetch-add! %ascent-enqueue-seq 1 (memory-order relaxed)))
            (pboost (if (fixnum? priority-boost) (fxmax -2 (fxmin 2 priority-boost)) 0))
-           (dfa-start (if cdfa (c-kont-dfa-start-state cdfa) -1))
+           (dfa-start (if cdfa (byte-dfa-start-state cdfa) -1))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key
                   (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract

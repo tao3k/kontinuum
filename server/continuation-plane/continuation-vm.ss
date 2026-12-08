@@ -24,7 +24,7 @@
 (import :std/control
         :std/sync/atomic
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
@@ -76,7 +76,7 @@
       (lp (cdr xs) (fxmax mx (vm-branch-loop-depth (car xs)))))))
 
 (def (%apply-sampled-token! (s : server-state) (b : vm-branch) (sp : program-spec)
-                            (dfa :? :foreign) (eos : :fixnum) (nt : :fixnum)
+                            (dfa :? :t) (eos : :fixnum) (nt : :fixnum)
                             (clp : :flonum) (row-fnv : :integer) (step-cap : :fixnum)
                             (cur-total-toks : :fixnum) (max-toks : :fixnum))
   => :fixnum
@@ -99,7 +99,7 @@
       (let* ((piece (c-kont-tok-decode-piece s.tok nt))
              (ntxt (string-append br.text piece))
              (ndfa (if (and dfa (fx>= br.dfa-state 0))
-                     (c-kont-dfa-step-token dfa s.tok br.dfa-state nt)
+                     (emmu-dfa-step-token dfa s.tok br.dfa-state nt)
                      br.dfa-state))
              (ntot (fx+ cur-total-toks 1)))
         (set! br.pos (fx+ br.pos 1)) (set! br.in-tok nt)
@@ -113,7 +113,7 @@
         (cond
          ((and dfa (fx< ndfa 0))
           (set! br.status 'suspended) (set! br.finish-reason 'constraint_unsat) (set! br.diagnostic "dfa_dead_state"))
-         ((and dfa (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+         ((and dfa (fx= (byte-dfa-is-accept? dfa ndfa) 1))
           (set! br.status 'suspended) (set! br.finish-reason 'stop))
          ((and (pair? ps.clause-delimiters) (%text-hits-delimiter? ntxt ps.clause-delimiters))
           (set! br.status 'suspended) (set! br.finish-reason 'stop))
@@ -124,14 +124,14 @@
 (def (%clone-uncertainty-sibling! (s : server-state) (trunk : vm-branch) (sib-idx : :fixnum)
                                   (base-seed : :integer) (V : :fixnum))
   (using (t trunk :- vm-branch)
-    (let ((sseq (and t.seq (c-kont-seq-fork t.seq))))
+    (let ((sseq (and t.seq (emmu-seq-fork t.seq))))
       (if (not sseq)
         #f
-        (let ((sbbs (c-kont-bitset-create V))
-              (ssbs (c-kont-bitset-create V)))
+        (let ((sbbs (emmu-bitset-create V))
+              (ssbs (emmu-bitset-create V)))
           (if t.ban-bs
-            (c-kont-bitset-intersect sbbs t.ban-bs t.ban-bs)
-            (c-kont-bitset-set-all sbbs))
+            (emmu-bitset-intersect! sbbs t.ban-bs t.ban-bs)
+            (emmu-bitset-set-all! sbbs))
           (make-vm-branch
             sib-idx (bitwise-and (+ base-seed sib-idx) #xffffffffffffffff)
             sseq sbbs ssbs t.has-bans?
@@ -148,7 +148,7 @@
 ;; logprobs, raw FP32 `logits_chain_fnv64`, Byte-DFA masking, SplitMix64 0-ULP
 ;; sampling, delimiter/EOS cuts, and optional zero-recompute SRFI-226 margin fork).
 (def (vm-gen-until! (s : server-state) (branches : :list) (spec : program-spec)
-                    (dfa :? :foreign) (eos : :fixnum) (step-cap : :fixnum)
+                    (dfa :? :t) (eos : :fixnum) (step-cap : :fixnum)
                     (total-toks-used : :fixnum)
                     (direct? : :boolean := #t)
                     (orig-loop-passes : :fixnum := 1)
@@ -179,14 +179,14 @@
                                 (set! b.status 'suspended) (set! b.finish-reason 'length))
                                (else
                                 (let* ((dfa-bs (and dfa (fx>= b.dfa-state 0)
-                                                    (c-kont-dfa-get-state-mask dfa s.tok V b.dfa-state)))
+                                                    (emmu-dfa-get-state-mask dfa s.tok V b.dfa-state)))
                                        (eff-bs (cond
                                                 ((and dfa-bs b.has-bans? b.ban-bs b.step-bs)
-                                                 (c-kont-bitset-intersect b.step-bs dfa-bs b.ban-bs) b.step-bs)
+                                                 (emmu-bitset-intersect! b.step-bs dfa-bs b.ban-bs) b.step-bs)
                                                 (dfa-bs dfa-bs)
                                                 ((and b.has-bans? b.ban-bs) b.ban-bs)
                                                 (else #f))))
-                                  (if (and eff-bs (fx= (c-kont-bitset-popcount eff-bs) 0))
+                                  (if (and eff-bs (fx= (emmu-bitset-popcount eff-bs) 0))
                                     (begin (set! b.status 'suspended)
                                            (set! b.finish-reason 'constraint_unsat)
                                            (set! b.diagnostic "empty_constraint_intersection"))
@@ -290,7 +290,7 @@
 
 ;; 0-ULP Cross-Sibling Lineage-Shared Speculative wave step.
 (def (vm-gen-until-spec! (s : server-state) (branches : :list) (spec : program-spec)
-                         (dfa :? :foreign) (eos : :fixnum) (step-cap : :fixnum)
+                         (dfa :? :t) (eos : :fixnum) (step-cap : :fixnum)
                          (total-toks-used : :fixnum) (direct? : :boolean)
                          (orig-loop-passes : :fixnum) (lineage-key : :integer))
   (using (sp spec :- program-spec)
@@ -425,7 +425,7 @@
 (def (execute-continuation-program-direct! (st : server-state) (req-id : :string)
                                            (prompt-str : :string) (spec : program-spec)
                                            (producer-key : :string) (scope : kv-scope)
-                                           (req-cdfa :? :foreign := #f)
+                                           (req-cdfa :? :t := #f)
                                            (c4-receipt :~ opt-hash-table? := #f)
                                            (direct? : :boolean := #t))
   (using ((s st :- server-state)
@@ -442,11 +442,11 @@
            (orig-loop-passes (c-kont-model-loop-passes s.model))
            (lineage-key (vm-compute-lineage-key pvec-safe c4-receipt scope))
            (had-concurrent-sse? (and (not direct?) (fx> (atomic-fxbox-ref s.active-reqs (memory-order acquire)) 0)))
-           (slabs-before (:- (vm-run-quantum! s direct? (lambda () (c-kont-arena-live-blocks s.arena))) :fixnum))
+           (slabs-before (:- (vm-run-quantum! s direct? (lambda () (emmu-arena-live-blocks s.arena))) :fixnum))
            (own-dfa (and (not req-cdfa) sp.dfa-regex (fx> (string-length sp.dfa-regex) 0)
                          (compile-regex->c-dfa (parse-regex-string sp.dfa-regex))))
            (eff-dfa (or req-cdfa own-dfa))
-           (dfa-start (if eff-dfa (c-kont-dfa-start-state eff-dfa) -1))
+           (dfa-start (if eff-dfa (byte-dfa-start-state eff-dfa) -1))
            (is-rlvr? (string=? sp.strategy "rlvr_group"))
            (use-unc-fork? (and (not is-rlvr?) (fx> sp.branches 1)
                                (or (string=? sp.strategy "fork_on_uncertainty")
@@ -460,11 +460,11 @@
                 (program-budget-max-branches bud)
                 (program-budget-max-rewinds bud)
                 (program-budget-max-wall-ms bud))
-        (when own-dfa (c-kont-dfa-destroy own-dfa))
+        (when own-dfa (emmu-dfa-destroy! own-dfa))
         (error "C11 CBMC #41 program budget custody rejected parameters" req-id))
       (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
       (when (fx>= plen s.max-seq-len)
-        (when own-dfa (c-kont-dfa-destroy own-dfa))
+        (when own-dfa (emmu-dfa-destroy! own-dfa))
         (error "Prompt exceeds server max_seq_len" plen s.max-seq-len))
       (unwind-protect
         (begin
@@ -482,7 +482,7 @@
                    (stage2
                     (:- (vm-run-quantum! s direct?
                           (lambda ()
-                            (let* ((pb (c-kont-seq-block-count work-seq))
+                            (let* ((pb (emmu-seq-block-count work-seq))
                                    (rc (capture-unified-checkpoint!
                                          branch-id: req-id incarnation: 1 generation: 0
                                          prompt-tag-name: 'kont-continuation-vm-rewind
@@ -499,7 +499,7 @@
                                          committed-output-pos: 0
                                          external-receipt-count: (fact-store-write-count s.facts))))
                               (set! root-ckpt rc)
-                              (c-kont-seq-release-all work-seq)
+                              (emmu-seq-release-all! work-seq)
                               (set! work-seq #f)
                               (let ((brs (vm-fork-k! s rc init-k sp.base-seed sp.branch-initial-bans
                                                      state-kind producer-key orig-loop-passes pvec-safe)))
@@ -651,7 +651,7 @@
                               (when (and (not direct?)
                                          (fx> (atomic-fxbox-ref s.active-reqs (memory-order acquire)) 0))
                                 (set! had-concurrent-sse? #t))
-                              (c-kont-arena-live-blocks s.arena)))
+                              (emmu-arena-live-blocks s.arena)))
                           :fixnum))
                      (spawned (length branches))
                      (saved-blks (program-cow-prefix-blocks-saved spawned pref-blks))
@@ -703,17 +703,17 @@
             (vm-run-quantum! s direct?
               (lambda ()
                 (for-each %destroy-branch! branches)
-                (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
+                (when work-seq (emmu-seq-release-all! work-seq) (set! work-seq #f))
                 (when root-ckpt (release-unified-checkpoint! root-ckpt) (set! root-ckpt #f))
                 #t)))
-          (when own-dfa (c-kont-dfa-destroy own-dfa)))))))
+          (when own-dfa (emmu-dfa-destroy! own-dfa)))))))
 
 ;; Thread-safe public execution entrypoint: cooperatively interleaves single GPU
 ;; wave quanta with live continuous-batching SSE traffic while running external
 ;; True-SMP CPU verifiers & BPE outside the scheduler thread.
 (def (execute-continuation-program! (st : server-state) (req-id : :string) (prompt-str : :string)
                                     (spec : program-spec) (producer-key : :string) (scope : kv-scope)
-                                    (req-cdfa :? :foreign := #f) (direct? : :boolean := #f)
+                                    (req-cdfa :? :t := #f) (direct? : :boolean := #f)
                                     (c4-receipt :~ opt-hash-table? := #f))
   (if direct?
     (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa c4-receipt #t)
@@ -726,7 +726,7 @@
 (def (serve-continuation-program! (st : server-state) (resp : ResponseHandler) (is-chat? : :boolean)
                                   (req-id : :string) (prompt-str : :string) (spec : program-spec)
                                   (c4-receipt :~ opt-hash-table?) (producer-key : :string)
-                                  (scope : kv-scope) (cdfa :? :foreign := #f) (dfa-owned? : :boolean := #f))
+                                  (scope : kv-scope) (cdfa :? :t := #f) (dfa-owned? : :boolean := #f))
   => :void
   (using (sp spec :- program-spec)
     (unwind-protect
@@ -739,4 +739,4 @@
           (let ((res (execute-continuation-program! st req-id prompt-str sp producer-key scope cdfa #f c4-receipt)))
             (vm-write-program-http-response! st resp is-chat? req-id sp.strategy producer-key c4-receipt res))))
       (when (and cdfa dfa-owned?)
-        (c-kont-dfa-destroy cdfa)))))
+        (emmu-dfa-destroy! cdfa)))))

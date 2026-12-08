@@ -11,7 +11,9 @@
 ;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/speculative-plane/spec-tree-actors.ss`)
 ;;;      + 4-Worker `Spec-Tree-Actor-Pool` + SRFI-226 Deep Algebraic Effects
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/actor
         :std/sync/atomic
         :std/sync/completion
@@ -143,11 +145,11 @@
           (lambda (be)
             (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 16 16 4 "SSSA" 0 0 64 32 64 4 20260419))
                    (_ (c-kont-model-set-kv-dtype m 4)) ;; Q8_0 KV
-                   (ar (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+                   (ar (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
                    (eng (c-kont-engine-create be m ar 32 64))
                    (bc (c-kont-batch-ctx-create m 32 64))
-                   (s-ser (c-kont-seq-create ar 16))
-                   (s-tr  (c-kont-seq-create ar 16)))
+                   (s-ser (emmu-seq-create ar 16))
+                   (s-tr  (emmu-seq-create ar 16)))
               ;; Prefill 3 tokens (pos 0,1,2) so cur_pos=3 crosses tpb=4 block boundary!
               (let plp ((p 0) (toks '(5 11 23)))
                 (when (pair? toks)
@@ -202,11 +204,11 @@
                           (check nt => ns)
                           (check ht => hs)
                           (flp (fx+ k 1) ns nt)))))))
-              (c-kont-seq-release-all s-tr)
-              (c-kont-seq-release-all s-ser)
+              (emmu-seq-release-all! s-tr)
+              (emmu-seq-release-all! s-ser)
               (c-kont-batch-ctx-destroy bc)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy ar)
+              (emmu-arena-destroy! ar)
               (c-kont-model-destroy m)))
           backends)
         (stop-spec-tree-actor-pool! tree-pool)))
@@ -256,10 +258,10 @@
       ;; Cold SelfSpecTopKTree produces non-trivial multi-branch SpecFrontier (zero extra RAM)
       (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 16 16 4 "SSSA" 0 0 64 32 64 4 20261206))
              (_ (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 4 3 4 4 4 8.0 1 0.5 0 8822) => 1))
-             (ar (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (ar (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (eng (c-kont-engine-create (if (fx> (c-kont-metal-available) 0) "metal" "cpu") m ar 16 32))
              (bc (c-kont-batch-ctx-create m 16 32))
-             (seq (c-kont-seq-create ar 16))
+             (seq (emmu-seq-create ar 16))
              (f (create-spec-tree-frontier 7 16)))
         (c-kont-batch-reset bc)
         (c-kont-batch-push-unmasked bc seq 0 5)
@@ -269,11 +271,11 @@
           (check added => 9) ;; 3 branches x depth 3 = 9 drafted nodes on a COLD prompt!
           (check (spec-tree-finalize! f) => 3)
           (check (c-kont-model-loop-passes m) => 3))
-        (c-kont-seq-release-all seq)
-        (check (c-kont-arena-live-blocks ar) => 0)
+        (emmu-seq-release-all! seq)
+        (check (emmu-arena-live-blocks ar) => 0)
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy ar)
+        (emmu-arena-destroy! ar)
         (c-kont-model-destroy m))
       ;; BUG G: MoE lookahead actor handles bad message with error reply & stays alive!
       (let* ((tbl (create-moe-strata-table 2 8 4096 (* 8 4096) (* 8 4096)))
@@ -366,15 +368,15 @@
       (let* ((mm (c-kont-model-create-hybrid-ssm 2 32 4 2 1 4 8 8 4 "SA" 0 0 64 32 48 4 7788))
              (b1 (make-s32vector 4 -1))
              (b2 (make-s32vector 4 -1)))
-        (check (c-kont-model-has-mtp-head mm) => 0)
-        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b1) => 0)
-        (check (c-kont-model-attach-synthetic-mtp-head mm 7788) => 1)
-        (check (c-kont-model-has-mtp-head mm) => 1)
-        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b1) => 3)
-        (check (c-kont-model-mtp-propose-s32 mm #f 5 3 -1 b2) => 3)
+        (check (model-has-mtp-head mm) => 0)
+        (check (model-mtp-propose-s32! mm #f 5 3 -1 b1) => 0)
+        (check (model-attach-synthetic-mtp-head! mm 7788) => 1)
+        (check (model-has-mtp-head mm) => 1)
+        (check (model-mtp-propose-s32! mm #f 5 3 -1 b1) => 3)
+        (check (model-mtp-propose-s32! mm #f 5 3 -1 b2) => 3)
         (check (s32vector-ref b1 0) => (s32vector-ref b2 0))
         (check (and (fx>= (s32vector-ref b1 0) 0) (fx< (s32vector-ref b1 0) 48)) => #t)
-        (check (c-kont-model-mtp-propose-s32 mm #f 48 3 -1 b1) => 0)
+        (check (model-mtp-propose-s32! mm #f 48 3 -1 b1) => 0)
         (let ((f (create-spec-tree-frontier 5 8)))
           (let-values (((nb added) (propose-mtp-head-frontier! mm 5 3 -1 f)))
             (check nb => 1)

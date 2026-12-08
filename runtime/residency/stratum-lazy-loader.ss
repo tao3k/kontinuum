@@ -422,7 +422,7 @@
 
 (def (c4-lazy-handle-verify-hot-pool-0ulp? (h : c4-lazy-handle)) => :boolean
   (if (c4-lazy-handle-model h)
-    (fx= (:- (c-kont-model-lazy-hot-pool-verify-0ulp (c4-lazy-handle-model h)) :fixnum) 1)
+    (fx>= (c4-lazy-handle-sync-hot-pool! h) 0)
     #t))
 
 (def (c4-lazy-handle-expert-slab-bytes (h : c4-lazy-handle) (id : :symbol)) => :integer

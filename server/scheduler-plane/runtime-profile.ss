@@ -12,9 +12,10 @@
 ;;;   governance floor, validates fail-closed, and exposes zero-alloc getters
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
  :tao3k/kontinuum/csrc/ffi-engine
  :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/concurrency/atomic
@@ -84,7 +85,7 @@
 (def (install-c11-spec-policy! (pol : spec-policy-desc) (ring-rows : :fixnum) (gen : :fixnum)) => :boolean
   (let* ((words (spec-policy->u32vector pol ring-rows gen))
          (dig   (spec-policy-digest-fnv64 pol ring-rows gen)))
-    (fx= (c-kont-spec-policy-install-u32 words (u32vector-length words) dig) 1)))
+    (fx= (spec-policy-install-u32! words (u32vector-length words) dig) 1)))
 
 (def (hotswap-server-spec-policy! (pol : spec-policy-desc))
   (let* ((cp *active-runtime-profile*)
@@ -118,7 +119,7 @@
 (def (reset-server-runtime-profile!) => :void
   (profile-bundle-reset!)
   (c-kont-kernel-dispatch-reset)
-  (c-kont-spec-policy-reset)
+  (spec-policy-reset!)
   (set! *active-runtime-profile* #f)
   (set! *active-spec-policy* +spec-policy-gqa-code-edit+)
   (set! *active-spec-policy-gen* 0)
@@ -267,7 +268,7 @@
   (using (s st :- server-state)
     (let* ((mp        (model->structural-profile-desc s.model))
            (bname     (c-kont-engine-backend-name s.engine))
-           (ssm-cap   (c-kont-arena-ssm-capacity s.arena))
+           (ssm-cap   (emmu-arena-ssm-capacity s.arena))
            (ssm-sb    (model-profile-desc-ssm-slot-bytes mp))
            (hp        (backend-name->hw-desc bname ssm-cap ssm-sb))
            (rules     (resolve-platform-kernel-rules (hardware-profile-desc-silicon-target hp)))
@@ -306,7 +307,7 @@
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
       (profile-bundle-reset!)
-      (c-kont-spec-policy-reset)
+      (spec-policy-reset!)
       (unless (install-c11-kernel-dispatch-table! cp plan-dig)
         (error "Fail-closed C11 rejection installing unified profile bundle"))
       (let* ((ne     (c-kont-model-n-routed-experts s.model))
@@ -498,8 +499,8 @@
                        ("max_verify_rows" sp.max-verify-rows)
                        ("fair_share_concurrent" sp.fair-share-concurrent?)
                        ("gpu_batch_cap" (server-gpu-batch-cap))
-                       ("c11_digest" (number->string (c-kont-spec-policy-active-digest) 16))
-                       ("c11_generation" (c-kont-spec-policy-active-generation)))))
+                       ("c11_digest" (number->string (spec-policy-active-digest) 16))
+                       ("c11_generation" (spec-policy-active-generation)))))
               ("concurrency_policy" (smp-exec-metrics))
               ("memory_envelope"
                (using (e c.memory-envelope :- memory-envelope-desc)

@@ -12,7 +12,7 @@
         :std/os/pid
         :std/sync/atomic
         :std/sync/threads
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/runtime/concurrency/atomic
@@ -73,7 +73,7 @@
          (vsz (c-kont-tok-vocab-size tok))
          (m (c-kont-model-create 2 64 4 2 vsz 64 4 9401))
          (kv-b (c-kont-model-kv-block-bytes m))
-         (arena (c-kont-arena-create arena-blocks kv-b))
+         (arena (emmu-arena-create arena-blocks kv-b))
          (eng (c-kont-engine-create "cpu" m arena max-batch 64))
          (bctx (c-kont-batch-ctx-create m max-batch 64))
          (bctx-pf (c-kont-batch-ctx-create m max-batch 64))
@@ -103,7 +103,7 @@
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy arena)
+  (emmu-arena-destroy! arena)
   (c-kont-model-destroy m)
   (c-kont-tok-destroy tok))
 
@@ -258,7 +258,7 @@
                 (check (hash-ref (hash-ref cs "leased") "batch_slots" -1) => 0)
                 (check (hash-table? ai) => #t)
                 (check (hash-ref ai "enabled" #f) => #t)
-                (check (c-kont-arena-live-blocks arena) => 0)))
+                (check (emmu-arena-live-blocks arena) => 0)))
             (begin
               (when router (with-catch void (lambda () (cluster-call router 'stop timeout: 2.0))))
               (when peer (with-catch void (lambda () (engine-actor-call peer 'stop timeout: 2.0))))

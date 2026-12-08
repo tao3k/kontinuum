@@ -20,7 +20,8 @@
 ;;;      over `ADR-0094` Chunked-WY across True-SMP workers (`1W == 8W` 0-ULP).
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -188,7 +189,7 @@
            (per     (fxquotient (fx+ nkv (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nkv (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-super32-attn-range
+        (let ((ok (emmu-super32-attn-range!
                     q-f32 k-slab v-slab nq nkv 0 nkv nb bt hd kept-u32 nk inv-sd out-f32)))
           (unless (fx= ok 1)
             (error "execute-emmu-super32-attn-smp!: C EMMU Super32 attn failed" nq nkv nk))
@@ -199,7 +200,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nkv (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-super32-attn-range
+                     (ok (emmu-super32-attn-range!
                            q-f32 k-slab v-slab nq nkv lo hi nb bt hd kept-u32 nk inv-sd out-f32)))
                 (unless (fx= ok 1)
                   (error "execute-emmu-super32-attn-smp!: C slice failed" lo hi nk))))
@@ -268,7 +269,7 @@
       (unless (and (fx>= commit-len 0) (fx<= commit-len T))
         (error "execute-emmu-strat-gdn-wy-smp!: invalid commit-len" commit-len T))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-strat-gdn-wy-range
+        (let ((ok (emmu-strat-gdn-wy-range!
                     tiers-u8 packed-u8 offs-u32 caps-u32 parent-s-f32
                     q-f32 k-f32 v-f32 alpha-f32 beta-f32
                     nh 0 nh T commit-len dk dv delta-f32 out-f32)))
@@ -281,7 +282,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nh (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-strat-gdn-wy-range
+                     (ok (emmu-strat-gdn-wy-range!
                            tiers-u8 packed-u8 offs-u32 caps-u32 parent-s-f32
                            q-f32 k-f32 v-f32 alpha-f32 beta-f32
                            nh lo hi T commit-len dk dv delta-f32 out-f32)))
@@ -375,7 +376,7 @@
            (per     (fxquotient (fx+ nq (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nq (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-super32-batched-attn-range
+        (let ((ok (emmu-super32-batched-attn-range!
                     q-batch-f32 k-slab v-slab B nq nkv 0 nq nb bt hd wdom
                     req-domains kept-u32 nk vis-mask-u8 inv-sd out-batch-f32)))
           (unless (fx= ok 1)
@@ -387,7 +388,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nq (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-super32-batched-attn-range
+                     (ok (emmu-super32-batched-attn-range!
                            q-batch-f32 k-slab v-slab B nq nkv lo hi nb bt hd wdom
                            req-domains kept-u32 nk vis-mask-u8 inv-sd out-batch-f32)))
                 (unless (fx= ok 1)

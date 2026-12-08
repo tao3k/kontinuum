@@ -11,7 +11,7 @@
 ;;;     gxi t/yanxu/Server/idwr-depth-width-wavefront-test.ss qwen35b
 ;;;     gxi t/yanxu/Server/idwr-depth-width-wavefront-test.ss gemma26b
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront)
@@ -116,7 +116,7 @@
               (unless req62
                 (error "REQ-IDWR-62 verification failed!" label mtl-pk ee-skip ee-spd recomp esc-ppm hard-ok)))
             (finally (close-spine-lda-wavefront! sw)))))
-      (finally (c-kont-idwr-pager-close pager)))))
+      (finally (idwr-pager-close! pager)))))
 
 (def (run-4d-live!)
   (let* ((argv (command-line))

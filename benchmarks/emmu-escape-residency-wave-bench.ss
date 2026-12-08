@@ -6,8 +6,8 @@
 ;;;   Escape-Velocity Residual Compaction x Autonomous Cold-Tail VPT Residency
 ;;;   x Anti-Trap Causal Firewall Closed-Loop Mega-Wave Engine.
 
-(import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave)
 
@@ -87,8 +87,8 @@
                      auto-tier-requested?: #t min-hot-floor: 8
                      min-router-mass-bps: 7000 min-dn-energy-mass-bps: 7500
                      enable-active-shared?: #t enable-spine-pure?: #t req-k-min: 2))
-         (eng (c-kont-czw-open n-layers n-experts hdim sffn shffn b-log top-k 2 1024 1024))
-         (hd  (c-kont-e2e-head-open vocab hdim n-reqs 256)))
+         (eng (czw-open n-layers n-experts hdim sffn shffn b-log top-k 2 1024 1024))
+         (hd  (e2e-head-open vocab hdim n-reqs 256)))
     (dynamic-wind
       void
       (lambda ()
@@ -164,5 +164,5 @@
                                      (max 1.0 (cdr (assq 'full-raw-e2e-tok-s r-base))))) "x")
               (displayln "BENCH_ADR0117_ESCAPE_RESIDENCY_WAVE_OK")))))
       (lambda ()
-        (c-kont-e2e-head-close hd)
-        (c-kont-czw-close eng)))))
+        (e2e-head-close! hd)
+        (czw-close! eng)))))

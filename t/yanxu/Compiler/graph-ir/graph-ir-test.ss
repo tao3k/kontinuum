@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -930,20 +931,20 @@
                            (allows (list (modulo sd V) (modulo (+ sd 19) V) (modulo (+ sd 41) V) (+ V 5)))
                            (bans   (list (modulo (+ sd 19) V) (+ V 9)))
                            (orc-pop (oracle-dfa-bitset-intersect-popcount V allows bans))
-                           (bs-a (c-kont-bitset-create V))
-                           (bs-b (c-kont-bitset-create V))
-                           (bs-o (c-kont-bitset-create V))
+                           (bs-a (emmu-bitset-create V))
+                           (bs-b (emmu-bitset-create V))
+                           (bs-o (emmu-bitset-create V))
                            (_ (begin
-                                (c-kont-bitset-clear-all bs-a)
-                                (for-each (lambda (x) (when (< x V) (c-kont-bitset-allow bs-a x))) allows)
-                                (c-kont-bitset-set-all bs-b)
-                                (for-each (lambda (x) (when (< x V) (c-kont-bitset-ban bs-b x))) bans)
-                                (c-kont-bitset-intersect bs-o bs-a bs-b)))
-                           (c-pop (c-kont-bitset-popcount bs-o))
+                                (emmu-bitset-clear-all! bs-a)
+                                (for-each (lambda (x) (when (< x V) (emmu-bitset-allow! bs-a x))) allows)
+                                (emmu-bitset-set-all! bs-b)
+                                (for-each (lambda (x) (when (< x V) (emmu-bitset-ban! bs-b x))) bans)
+                                (emmu-bitset-intersect! bs-o bs-a bs-b)))
+                           (c-pop (emmu-bitset-popcount bs-o))
                            (_ (begin
-                                (c-kont-bitset-destroy bs-a)
-                                (c-kont-bitset-destroy bs-b)
-                                (c-kont-bitset-destroy bs-o)))
+                                (emmu-bitset-destroy! bs-a)
+                                (emmu-bitset-destroy! bs-b)
+                                (emmu-bitset-destroy! bs-o)))
                            (bs-ok? (= orc-pop c-pop))
                            ;; 3. Regime-aware repair == cold compile + Audit0ULP custody non-downgrade
                            (d-base (compile-dag 'cuda-sm90 aud? 16 1 'mixed 'gqa-dense 4 #f '()))

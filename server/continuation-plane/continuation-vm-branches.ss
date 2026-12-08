@@ -9,7 +9,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json
@@ -134,9 +134,9 @@
 (defstruct vm-branch
   ((idx                  :  :fixnum)
    (seed                 :- :integer)
-   (seq                  :? :foreign)
-   (ban-bs               :? :foreign)
-   (step-bs              :? :foreign)
+   (seq                  :? :t)
+   (ban-bs               :? :t)
+   (step-bs              :? :t)
    (has-bans?            :- :boolean)
    (status               :- :symbol)     ;; 'active | 'suspended | 'verified | 'cancelled | 'exhausted | 'budget_exhausted
    (finish-reason        :- :symbol)     ;; 'stop | 'length | 'verified | 'cancelled | 'budget_exhausted | 'constraint_unsat
@@ -174,7 +174,7 @@
   => :void
   (using (b br :- vm-branch)
     (when b.seq
-      (c-kont-seq-release-all b.seq)
+      (emmu-seq-release-all! b.seq)
       (set! b.seq #f)))
   (void))
 
@@ -183,14 +183,14 @@
   (using (b br :- vm-branch)
     (%release-branch-seq! b)
     (when b.step-bs
-      (c-kont-bitset-destroy b.step-bs)
+      (emmu-bitset-destroy! b.step-bs)
       (set! b.step-bs #f))
     (when b.ban-bs
-      (c-kont-bitset-destroy b.ban-bs)
+      (emmu-bitset-destroy! b.ban-bs)
       (set! b.ban-bs #f)))
   (void))
 
-(def (%ban-substr-on-bitset! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (%ban-substr-on-bitset! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -230,11 +230,11 @@
                      current-committed-pos: 0 current-external-receipts: ext-cnt
                      current-fact-revision: 0 next-generation: 0))
                (bseq (checkpoint-restore-view-seq rv))
-               (bbs (c-kont-bitset-create V)) (sbs (c-kont-bitset-create V))
+               (bbs (emmu-bitset-create V)) (sbs (emmu-bitset-create V))
                (iban (and (pair? bans) (string? (car bans)) (car bans)))
                (has-b? (and iban (fx> (string-length iban) 0) #t))
                (bseed (bitwise-and (+ base-seed i) #xffffffffffffffff)))
-          (c-kont-bitset-set-all bbs)
+          (emmu-bitset-set-all! bbs)
           (when has-b? (%ban-substr-on-bitset! s.tok bbs iban))
           (lp (fx+ i 1) (if (pair? bans) (cdr bans) '())
               (let ((init-pos (checkpoint-restore-view-materialized-kv-pos rv)))
@@ -365,7 +365,7 @@
                             current-fact-revision: 0
                             next-generation: next-rew)))
                  (when (and b.ban-bs (fx>= r-tok 0))
-                   (c-kont-bitset-ban b.ban-bs r-tok)
+                   (emmu-bitset-ban! b.ban-bs r-tok)
                    (set! b.has-bans? #t))
                  (when (and b.ban-bs r-hint (fx> (string-length r-hint) 0))
                    (%ban-substr-on-bitset! s.tok b.ban-bs r-hint)

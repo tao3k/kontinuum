@@ -6,7 +6,8 @@
 ;;;   Tenant-Bound Merkle-Sealed Super32 Prefix Deduplication + Parameterized Hybrid
 ;;;   GDN + GQA Layer-Graph Ping-Pong Dual-Engine Overlap (`+merkle-hybrid`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -184,7 +185,7 @@
              ;; FFN buffers
              (w-sz   (fx* M-ffn (fx* (fxquotient K 256) 144)))
              (w-gate (make-u8vector w-sz 13)) (w-up (make-u8vector w-sz 19))
-             (pre-b  (:- (c-kont-substrate-q8k-prepack-bytes B2 K) :fixnum))
+             (pre-b  (:- (simd-q8k-prepack-bytes B2 K) :fixnum))
              (pre0   (make-u8vector pre-b 0)) (pre1 (make-u8vector pre-b 0))
              (rdom-h (make-u32vector B2 11)) (rdom-f (make-u32vector B 11))
              (inv-sd (fl/ 1.0 (flsqrt (exact->inexact hd))))
@@ -209,13 +210,13 @@
         (quantize-emmu-int8-kv-slab! vs32 tok-sz hd v8 v8s)
         (quantize-emmu-q4-kv-slab! ks32 tok-sz hd k4 k4s)
         (quantize-emmu-q4-kv-slab! vs32 tok-sz hd v4 v4s)
-        (c-kont-substrate-q8k-prepack-acts q0 B2 K pre0)
-        (c-kont-substrate-q8k-prepack-acts q1 B2 K pre1)
+        (simd-q8k-prepack-acts! q0 B2 K pre0)
+        (simd-q8k-prepack-acts! q1 B2 K pre1)
         (let* ((gdn-fn
                  (lambda (g0 g1 _L mb sidx)
                    (let ((lo (fx* sidx 2))
                          (hi (fx+ (fx* sidx 2) 2)))
-                     (c-kont-substrate-emmu-strat-gdn-wy-range
+                     (emmu-strat-gdn-wy-range!
                        tiers pack offs caps par-s (if (fx= mb 0) gq0 gq1)
                        gk gv gal gbe nh-gdn lo hi B2 0 dk dv
                        (if (fx= mb 0) gd0 gd1) (if (fx= mb 0) g0 g1)))))
@@ -223,7 +224,7 @@
                  (lambda (a0 a1 _L mb sidx)
                    (let ((lo sidx)
                          (hi (fx+ sidx 1)))
-                     (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                     (emmu-s32-mixed-kv-2d-range!
                        (if (fx= mb 0) q0 q1) kmin kmax bdom bseq btier
                        k8 k8s v8 v8s k4 k4s v4 v4s
                        B2 nq nkv lo hi nb bt hd 11 rdom-h 2 2 0.25 inv-sd
@@ -232,7 +233,7 @@
                  (lambda (f0 f1 _L mb sidx)
                    (let ((rlo (fx* sidx 64))
                          (rhi (fx+ (fx* sidx 64) 64)))
-                     (c-kont-substrate-fused-glu-q4k-prepacked-range
+                     (simd-fused-glu-q4k-prepacked-range!
                        (if (fx= mb 0) pre0 pre1) B2 w-gate w-up M-ffn K rlo rhi 0 0
                        (if (fx= mb 0) f0 f1))))))
           ;; Serial baseline
@@ -261,7 +262,7 @@
             (lambda (L mb i) (gdn-fn g0-a g1-a L mb i))
             (lambda (L mb i) (gqa-fn a0-a a1-a L mb i))
             (lambda (_L mb)
-              (c-kont-substrate-fused-glu-q4k-prepacked-range
+              (simd-fused-glu-q4k-prepacked-range!
                 (if (fx= mb 0) pre0 pre1) B2 w-gate w-up M-ffn K 0 M-ffn 0 0
                 (if (fx= mb 0) f0-a f1-a)))
             'async-dual)

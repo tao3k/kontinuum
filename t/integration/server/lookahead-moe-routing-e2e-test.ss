@@ -6,10 +6,11 @@
 ;;; Lookahead MoE Routing, CPU Slack-Window Async Q2_0_EMMU Warmup & Non-Blocking
 ;;; Distributed EP Prefetch (`ADR-0123`, `REQ-LOOK-1..5`, Phase 76).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/sync/atomic
         (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 c-kont-substrate-q8-prepack-bytes)
+                 simd-q8-prepack-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
@@ -160,7 +161,7 @@
               (check (>= cbps 9900) => #t))
             ;; Also execute real ARM64 NEON ADR-0093 RMSNorm->Q8 prepack on h4 to verify live substrate harmony.
             (let* ((wn   (make-f32vector 64 1.0))
-                   (q8b  (c-kont-substrate-q8-prepack-bytes 1 64))
+                   (q8b  (simd-q8-prepack-bytes 1 64))
                    (pre  (make-u8vector q8b 0))
                    (pool (create-worker-slab-pool 1)))
               (execute-rmsnorm-to-q8-smp! h4 wn 1 64 1.0e-5 pre pool 1)

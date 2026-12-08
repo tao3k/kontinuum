@@ -16,7 +16,7 @@
 
 (import :std/test
         :std/os/pid
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
@@ -45,17 +45,17 @@
 ;;   4 -'a'> 5 -'x'> 7 -'}'> 8 [accept] (branch 0: token 3 -> forced suffix 26, 2, EOS)
 ;;   4 -'b'> 6 -'y'> 7 -'}'> 8 [accept] (branch 1: token 4 -> forced suffix 27, 2, EOS)
 (def (%build-json-choice-dfa)
-  (let ((dfa (c-kont-dfa-create 9 0)))
-    (c-kont-dfa-set-trans dfa 0 (char->integer #\{) 1)
-    (c-kont-dfa-set-trans dfa 1 (char->integer #\o) 2)
-    (c-kont-dfa-set-trans dfa 2 (char->integer #\k) 3)
-    (c-kont-dfa-set-trans dfa 3 (char->integer #\:) 4)
-    (c-kont-dfa-set-trans dfa 4 (char->integer #\a) 5)
-    (c-kont-dfa-set-trans dfa 4 (char->integer #\b) 6)
-    (c-kont-dfa-set-trans dfa 5 (char->integer #\x) 7)
-    (c-kont-dfa-set-trans dfa 6 (char->integer #\y) 7)
-    (c-kont-dfa-set-trans dfa 7 (char->integer #\}) 8)
-    (c-kont-dfa-set-accept dfa 8 1)
+  (let ((dfa (emmu-dfa-create 9 0)))
+    (byte-dfa-set-trans! dfa 0 (char->integer #\{) 1)
+    (byte-dfa-set-trans! dfa 1 (char->integer #\o) 2)
+    (byte-dfa-set-trans! dfa 2 (char->integer #\k) 3)
+    (byte-dfa-set-trans! dfa 3 (char->integer #\:) 4)
+    (byte-dfa-set-trans! dfa 4 (char->integer #\a) 5)
+    (byte-dfa-set-trans! dfa 4 (char->integer #\b) 6)
+    (byte-dfa-set-trans! dfa 5 (char->integer #\x) 7)
+    (byte-dfa-set-trans! dfa 6 (char->integer #\y) 7)
+    (byte-dfa-set-trans! dfa 7 (char->integer #\}) 8)
+    (byte-dfa-set-accept! dfa 8 1)
     dfa))
 
 (def dfa-jump-forward-and-symbolic-draft-test
@@ -110,7 +110,7 @@
           (check dlen => 2)
           (check (> (hash-ref (dfa-cache-metrics) "dfa_jump_forward_waves") 0) => #t)
           (check (>= (hash-ref (dfa-cache-metrics) "dfa_jump_forward_tokens") 2) => #t))
-        (c-kont-dfa-destroy dfa)
+        (emmu-dfa-destroy! dfa)
         (c-kont-tok-destroy tok)))
 
     (test-case "Plane C: Tier-1.5 Symbolic DFA multi-branch SpecFrontier tree with per-branch forced suffixes"
@@ -136,7 +136,7 @@
             (check (vector-ref fr.tokens  5) => 3)   ;; "a"
             (check (vector-ref fr.parents 8) => 4)
             (check (vector-ref fr.tokens  8) => 4))) ;; "b"
-        (c-kont-dfa-destroy dfa)
+        (emmu-dfa-destroy! dfa)
         (c-kont-tok-destroy tok)))
 
     (test-case "Live 0-ULP Parity: Plane A Jump-Forward 1-wave coalesced verify matches Serial B=1 masked decode"
@@ -148,20 +148,20 @@
              (tpb 8)
              (m (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 V tpb 7373))
              (bpb (c-kont-model-kv-block-bytes m))
-             (a (c-kont-arena-create 128 bpb))
+             (a (emmu-arena-create 128 bpb))
              (eng (c-kont-engine-create "cpu" m a 64 64))
              (bctx (c-kont-batch-ctx-create m 64 64)))
         (when (file-exists? tok-path) (delete-file tok-path))
         ;; Shared 4-token prompt prefix
-        (let ((root (c-kont-seq-create a 16)))
+        (let ((root (emmu-seq-create a 16)))
           (let pf ((p 0))
             (when (< p 4)
               (c-kont-batch-reset bctx)
               (c-kont-batch-push-unmasked bctx root p (+ 3 p))
               (check (c-kont-engine-batch-exec eng bctx 1 0) => 1)
               (pf (+ p 1))))
-          (let* ((seq-jf  (c-kont-seq-fork root))
-                 (seq-ser (c-kont-seq-fork root))
+          (let* ((seq-jf  (emmu-seq-fork root))
+                 (seq-ser (emmu-seq-fork root))
                  (drafts  (make-s32vector 8 0))
                  (dlen    (dfa-jump-forward-spec-drafts! dfa tok V 0 8 drafts))
                  (stride  (+ dlen 1))
@@ -179,12 +179,12 @@
             (let ((ser-toks (make-s32vector 5 -1)))
               (let slp ((step 0) (st 0) (in-tok 6))
                 (when (< step 5)
-                  (let* ((mask (c-kont-dfa-get-state-mask dfa tok V st))
+                  (let* ((mask (emmu-dfa-get-state-mask dfa tok V st))
                          (_ (c-kont-batch-reset bctx))
                          (_ (c-kont-batch-push bctx seq-ser (+ 4 step) in-tok mask))
                          (_ (check (c-kont-engine-batch-exec eng bctx 1 1) => 1))
                          (nt (c-kont-batch-result-token bctx 0))
-                         (ns (c-kont-dfa-step-token dfa tok st nt)))
+                         (ns (emmu-dfa-step-token dfa tok st nt)))
                     (s32vector-set! ser-toks step nt)
                     (slp (+ step 1) ns nt))))
               ;; Bit-exact 0-ULP token-for-token match across all 5 tokens (4 forced + 1 branching):
@@ -192,13 +192,13 @@
                 (when (< i 5)
                   (check (s32vector-ref ot i) => (s32vector-ref ser-toks i))
                   (cmp (+ i 1)))))
-            (c-kont-seq-release-all seq-jf)
-            (c-kont-seq-release-all seq-ser))
-          (c-kont-seq-release-all root))
-        (check (c-kont-arena-live-blocks a) => 0)
+            (emmu-seq-release-all! seq-jf)
+            (emmu-seq-release-all! seq-ser))
+          (emmu-seq-release-all! root))
+        (check (emmu-arena-live-blocks a) => 0)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)
-        (c-kont-dfa-destroy dfa)
+        (emmu-dfa-destroy! dfa)
         (c-kont-tok-destroy tok)))))

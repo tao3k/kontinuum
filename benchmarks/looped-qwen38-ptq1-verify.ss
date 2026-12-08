@@ -16,7 +16,8 @@
 ;;;      (`PTQ1_0` 1.75b vs `MXFP4` 4.25b vs `Q4_0` 4.50b vs `F16` 16.0b) +
 ;;;      `Looped-Qwen3.8-27B` 32GB macOS Memory Budget Accounting.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :tao3k/kontinuum/models/looped-depth/oracles
         :tao3k/kontinuum/csrc/ffi
@@ -127,7 +128,7 @@
       (error "failed to attach looped adapter"))
     (let* ((slots (c-kont-model-logical-cache-slots m))
            (bpb (c-kont-model-kv-block-bytes m))
-           (arena (c-kont-arena-create 128 bpb))
+           (arena (emmu-arena-create 128 bpb))
            (eng (c-kont-engine-create "metal" m arena 8 32))
            (eng-mx (make-mutex 'looped-engine-mx))
            (prompt '(3 17 42 7 19 55 11 29))
@@ -162,7 +163,7 @@
                 (make-thread
                  (lambda ()
                    (let* ((tag (make-continuation-prompt-tag 'loop-depth-escalate))
-                          (root (c-kont-seq-create arena 16))
+                          (root (emmu-seq-create arena 16))
                           (t1-tok (run-seq-tokens root prompt 0 1))
                           (escalated-pair
                            (call-with-continuation-prompt
@@ -173,21 +174,21 @@
                               (unless (eq? reason 'escalate-to-T3)
                                 (error "unexpected abort reason" reason))
                               ;; 1. Escalating T=1 -> T=3 requires re-hydrating extra pass slots
-                              (let* ((s3 (c-kont-seq-create arena 16))
+                              (let* ((s3 (emmu-seq-create arena 16))
                                      (tok3-full (run-seq-tokens s3 prompt 0 3))
                                      ;; 2. Warm O(1) COW prefix-segment rollback on T=3 at block 1 (pos=4):
                                      ;;    resumes pos=4..7 with ZERO recompute of pos=0..3!
-                                     (rb3 (c-kont-seq-fork-prefix s3 1))
+                                     (rb3 (emmu-seq-fork-prefix s3 1))
                                      (tok3-warm (run-seq-tokens rb3 (drop-n prompt 4) 4 3)))
-                                (c-kont-seq-release-all rb3)
-                                (c-kont-seq-release-all s3)
+                                (emmu-seq-release-all! rb3)
+                                (emmu-seq-release-all! s3)
                                 (cons tok3-full tok3-warm))))))
-                     (c-kont-seq-release-all root)
+                     (emmu-seq-release-all! root)
                      (list wid t1-tok (car escalated-pair) (cdr escalated-pair)))))))
              (iota-n 4)))
            (results (map thread-join! threads))
-           (live-blks (c-kont-arena-live-blocks arena))
-           (live-segs 0))
+           (live-blks (emmu-arena-live-blocks arena))
+           (live-segs (emmu-arena-prefix-seg-live arena)))
       ;; Validate pass-watermark fail-closed guard on Portable Checkpoint Descriptor
       (let* ((desc-ok (make-portable-checkpoint-descriptor
                        branch-id: "looped-b0"
@@ -240,7 +241,7 @@
                                 results))
             (error "SMP SRFI-226 adaptive depth escalation verification failed"))))
       (c-kont-engine-destroy eng)
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (c-kont-model-destroy m))))
 
 (def (main . args)

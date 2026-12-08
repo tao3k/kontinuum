@@ -9,7 +9,7 @@
 (import :std/encoding/json
         :std/algorithm/witness
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane

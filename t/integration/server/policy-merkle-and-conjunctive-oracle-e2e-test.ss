@@ -28,7 +28,8 @@
 ;;;   5. Live `epi-attn` `hot_blocks`/`warm_blocks`/`kv_bytes` telemetry refresh in
 ;;;      `execute-unified-hybrid-oopp-wave/sse-guarded!` after `'emmu/migrate-block-tiers`.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/os/pid
         :clan/poo/object
         :tao3k/kontinuum/csrc/ffi-platform
@@ -315,7 +316,7 @@
                       (make-emmu-mixed-kv-tier-table nkv nb 2 2) 2 2 0.4 4))
              (M-ffn 64) (V 512) (C 16)
              (v-cnd (make-u32vector C 0))
-             (pre-n (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+             (pre-n (:- (simd-q8-prepack-bytes B H) :fixnum))
              (hpol  (compile-emmu-tier-hysteresis-policy 1500 300 2 4))
              (gov   (make-emmu-slab-demotion-governor nkv nb bt hd a-k32 a-v32
                       n-sink: 2 n-local: 2 k-min-u16: kmin k-max-u16: kmax

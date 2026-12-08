@@ -16,7 +16,7 @@
 ;;;     Online GPU ExFold + Serpentine SLC, and Open `N`-Bank (`N in [2..4]`) Ring.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +tpr-cap-on-gpu-q2-requant+
         +tpr-cap-pyramid-merkle+
@@ -90,7 +90,7 @@
                                        (n-banks : :fixnum := 2)
                                        (ram-budget-mib : :fixnum := 512)
                                        (min-headroom-mib : :fixnum := 2048))
-  (let ((h (c-kont-tpr-open
+  (let ((h (tpr-open
              n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
              max-batch top-k n-banks ram-budget-mib min-headroom-mib)))
     (if (= h 0)
@@ -103,7 +103,7 @@
   (let* ((bx (tiered-pyramid-ring-engine-handle-box eng))
          (h  (unbox bx)))
     (when (> h 0)
-      (c-kont-tpr-close h)
+      (tpr-close! h)
       (set-box! bx 0))))
 
 (defstruct tpr-requant-report
@@ -120,7 +120,7 @@
       #f
       (let ((f2 (make-f64vector 2 0.0))
             (u2 (make-u64vector 2 0)))
-        (let ((ok (c-kont-tpr-requant-q2 h n-hot-experts f2 u2)))
+        (let ((ok (tpr-requant-q2! h n-hot-experts f2 u2)))
           (if (fx= ok 1)
             (make-tpr-requant-report
               (f64vector-ref f2 0) (f64vector-ref f2 1)
@@ -129,7 +129,7 @@
 
 (def (restore-tiered-vpt-full-q4k! (eng :~ tiered-pyramid-ring-engine?)) => :boolean
   (let ((h (unbox (tiered-pyramid-ring-engine-handle-box eng))))
-    (and (> h 0) (fx= (c-kont-tpr-restore-q4k h) 1))))
+    (and (> h 0) (fx= (tpr-restore-q4k! h) 1))))
 
 (defstruct tpr-ring-exec-result
   ((total-gpu-ms    : :flonum)
@@ -204,7 +204,7 @@
         (u32vector-set! cfg 15 flags)
         (u32vector-set! cfg 16 tenant-domain)
         (u32vector-set! cfg 17 n-hot)
-        (let ((ok (c-kont-tpr-execute-ring
+        (let ((ok (tpr-execute-ring!
                     h x-logical tokens req-domains req-policy-seals
                     logical-spine-bits logical-surprisal cfg base-epoch
                     y-final-out f3 u6)))

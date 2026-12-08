@@ -13,7 +13,6 @@
 
 #include "kont_internal.h"
 #include "kont_lazy_expert_overclock.h"
-#include "kont_emmu_expert_bundle.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -216,10 +215,7 @@ void kont_model_detach_lazy_overclock(kont_model_t *m) {
     m->lazy_hot_pool_slabs     = NULL;
     m->lazy_hot_pool_slab_lens = NULL;
     if (m->lazy_oc) {
-        if (m->lazy_oc->kexb_bundle) {
-            kont_emmu_bundle_close((kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle);
-            m->lazy_oc->kexb_bundle = NULL;
-        }
+        m->lazy_oc->kexb_bundle = NULL;
         kont_lazy_overclock_destroy(m->lazy_oc);
         m->lazy_oc = NULL;
     }
@@ -350,10 +346,7 @@ int32_t kont_model_lazy_load_expert(kont_model_t *m, uint32_t layer, uint32_t ex
     const int32_t ok = kont_lazy_load_expert(m->lazy_oc, layer, expert, -1, NULL, 0ULL);
     if (ok == 1 && prev_st == KONT_LAZY_COLD_MMAP) {
         kont_lazy_expert_extents_t *ext = model_slot_extents_mut(m, layer, expert);
-        if (m->lazy_oc->kexb_bundle) {
-            (void)kont_emmu_bundle_prefetch_sync((kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle,
-                                                 layer, expert);
-        } else if (m->mmap_base && m->mmap_size > 0u) {
+        if (m->mmap_base && m->mmap_size > 0u) {
             int fd = m->lazy_mmap_fd_open ? m->lazy_mmap_fd : -1;
             kont_lazy_advise_extents_prefetch(fd, m->mmap_base, (uint64_t)m->mmap_size, ext);
         }
@@ -424,15 +417,7 @@ int32_t kont_model_lazy_complete_drain_qsbr(kont_model_t *m,
     if (ok == 1 && export_to_warm == 0) {
         kont_lazy_expert_extents_t *ext = model_slot_extents_mut(m, layer, expert);
         uint64_t advised = 0ULL;
-        if (m->lazy_oc->kexb_bundle) {
-            kont_emmu_bundle_t *b = (kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle;
-            kont_emmu_bundle_view_t v;
-            if (kont_emmu_bundle_view_expert(b, layer, expert, 0u, &v) == 0 &&
-                kont_emmu_bundle_reclaim_expert(b, layer, expert) == 0) {
-                advised = v.aligned_len;
-                KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->bundle_exact_reclaims, 1ULL, memory_order_relaxed);
-            }
-        } else if (m->mmap_base && m->mmap_size > 0u) {
+        if (m->mmap_base && m->mmap_size > 0u) {
             advised = kont_lazy_advise_extents_dontneed(m->mmap_base, (uint64_t)m->mmap_size, ext);
         }
         if (advised > 0ULL) {
@@ -508,20 +493,6 @@ void kont_model_lazy_wave_enter(kont_model_t *m, uint32_t layer,
             (void)kont_model_lazy_pin_expert(m, layer, e);
         }
     }
-    /* Cross-layer async E-core lookahead: overlap Layer L+1..L+depth DMA with Layer L compute */
-    if (m->lazy_oc->kexb_bundle && m->lazy_oc->kexb_lookahead_depth > 0u) {
-        kont_emmu_bundle_t *b = (kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle;
-        uint32_t max_l = layer + m->lazy_oc->kexb_lookahead_depth;
-        if (max_l >= m->lazy_oc->n_layers) max_l = m->lazy_oc->n_layers - 1u;
-        for (uint32_t nl = layer + 1u; nl <= max_l; ++nl) {
-            for (uint32_t i = 0u; i < n_ids; ++i) {
-                if (kont_emmu_bundle_enqueue_prefetch(b, nl, expert_ids[i]) == 0) {
-                    KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->bundle_async_lookahead_issued,
-                                          1ULL, memory_order_relaxed);
-                }
-            }
-        }
-    }
 }
 
 void kont_model_lazy_wave_exit(kont_model_t *m, uint32_t layer,
@@ -586,15 +557,6 @@ int32_t kont_model_lazy_sync_hot_pool(kont_model_t *m) {
         const uint64_t idx = (uint64_t)l * (uint64_t)m->lazy_oc->n_experts + (uint64_t)e;
         if (act < 0) {
             hot_pool_free_slab_idx(m, idx);
-        } else if (act > 0 && m->lazy_oc->kexb_bundle) {
-            /* Zero-copy KEXB1 hot-pool promotion: 0 anonymous heap bytes, 0 memcpy! */
-            kont_emmu_bundle_t *b = (kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle;
-            kont_emmu_bundle_view_t v;
-            if (kont_emmu_bundle_view_expert(b, l, e, 0u, &v) == 0) {
-                (void)kont_emmu_bundle_enqueue_prefetch(b, l, e);
-                KONT_ATOMIC_FETCH_ADD(&m->lazy_oc->bundle_saved_heap_bytes,
-                                      v.aligned_len, memory_order_relaxed);
-            }
         } else if (act > 0 && m->lazy_hot_pool_slabs && m->mmap_base && m->mmap_size > 0u) {
             const kont_lazy_expert_extents_t *ext = model_slot_extents(m, l, e);
             if (ext && kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) {
@@ -623,57 +585,4 @@ int32_t kont_model_lazy_sync_hot_pool(kont_model_t *m) {
         total_actions++;
     }
     return total_actions;
-}
-
-int32_t kont_model_lazy_hot_pool_verify_0ulp(const kont_model_t *m) {
-    if (!m || !m->lazy_oc) return 0;
-    kont_lazy_overclock_stats_t st;
-    kont_lazy_overclock_get_stats(m->lazy_oc, &st);
-    if (st.hot_pool_bytes > st.oc_lane_bytes[KONT_OC_AMX_PRETRANS]) return 0;
-    const uint64_t total = (uint64_t)m->lazy_oc->n_layers * (uint64_t)m->lazy_oc->n_experts;
-    uint32_t checked = 0u;
-    for (uint64_t i = 0ULL; i < total; ++i) {
-        if (m->lazy_oc->hot_pool_flags[i] == 0u) continue;
-        checked++;
-        if (m->lazy_oc->kexb_bundle) {
-            const uint32_t l = (uint32_t)(i / m->lazy_oc->n_experts);
-            const uint32_t e = (uint32_t)(i % m->lazy_oc->n_experts);
-            kont_emmu_bundle_view_t v;
-            if (kont_emmu_bundle_view_expert((const kont_emmu_bundle_t *)m->lazy_oc->kexb_bundle,
-                                             l, e, 1u, &v) != 0) {
-                return 0;
-            }
-            if (m->mmap_base && m->mmap_size > 0u) {
-                const kont_lazy_expert_extents_t *ext = model_slot_extents(m, l, e);
-                if (ext && kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) {
-                    const uint8_t *ptrs[3] = { v.gate_ptr, v.up_ptr, v.down_ptr };
-                    const uint32_t lens[3] = { v.gate_bytes, v.up_bytes, v.down_bytes };
-                    for (uint32_t s = 0u; s < ext->count && s < 3u; ++s) {
-                        if (!ptrs[s] || lens[s] != ext->len[s]) return 0;
-                        if (memcmp(ptrs[s], (const uint8_t *)m->mmap_base + ext->off[s],
-                                   (size_t)ext->len[s]) != 0) {
-                            return 0;
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if (m->mmap_base && m->mmap_size > 0u && m->lazy_hot_pool_slabs && m->lazy_hot_pool_slabs[i]) {
-            const uint32_t l = (uint32_t)(i / m->lazy_oc->n_experts);
-            const uint32_t e = (uint32_t)(i % m->lazy_oc->n_experts);
-            const kont_lazy_expert_extents_t *ext = model_slot_extents(m, l, e);
-            if (!ext || !kont_lazy_extents_all_in_bounds(ext, (uint64_t)m->mmap_size)) return 0;
-            const uint8_t *slab = (const uint8_t *)m->lazy_hot_pool_slabs[i];
-            uint64_t cur = 0ULL;
-            for (uint32_t s = 0u; s < ext->count; ++s) {
-                if (cur + ext->len[s] > m->lazy_hot_pool_slab_lens[i]) return 0;
-                if (memcmp(slab + cur, (const uint8_t *)m->mmap_base + ext->off[s], (size_t)ext->len[s]) != 0) {
-                    return 0;
-                }
-                cur += ext->len[s];
-            }
-        }
-    }
-    return (checked == st.hot_pool_slots) ? 1 : 0;
 }

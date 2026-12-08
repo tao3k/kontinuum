@@ -14,7 +14,8 @@
 ;;;   [3] Adaptive Parallel Sharded Fiber <-> Actor Messages (`->`) + Kernel Sys Telemetry
 ;;;   [4] Adaptive Simultaneously Live Suspended Fibers (RAM-bounded, Zero Lost-Wakeup)
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :std/sync/nursery
         :std/actor
         :tao3k/kontinuum/csrc/ffi
@@ -32,12 +33,12 @@
   (let* ((max-p 64)
          (hist (make-proc-hist max-p))
          (per-wave (plan-l2-wave-size hw workers 256 128 1024))
-         (arena (c-kont-arena-create (* workers 2048) 128))
+         (arena (emmu-arena-create (* workers 2048) 128))
          (roots (make-vector workers #f)))
     (let ri ((i 0))
       (when (fx< i workers)
-        (let ((r (c-kont-seq-create arena 4)))
-          (c-kont-seq-append-new-block r)
+        (let ((r (emmu-seq-create arena 4)))
+          (emmu-seq-append-new-block! r)
           (vector-set! roots i r))
         (ri (fx+ i 1))))
     ;; Calibrate 1-core COW task retain/release throughput (~15 ms)
@@ -46,8 +47,8 @@
                      (lambda (n)
                        (parallel-for 0 n
                          (lambda (_i)
-                           (let ((s (c-kont-seq-fork probe-root)))
-                             (c-kont-seq-release-all s)))
+                           (let ((s (emmu-seq-fork probe-root)))
+                             (emmu-seq-release-all! s)))
                          workers: 1))
                      512 65536))
            (align (* workers per-wave))
@@ -71,9 +72,9 @@
                        (let floop ((i 0))
                          (when (fx< i per-wave)
                            (let* ((pid (current-proc-slot max-p))
-                                  (seq (c-kont-seq-fork my-root)))
+                                  (seq (emmu-seq-fork my-root)))
                              (atomic-fxbox-fetch-add! (vector-ref hist pid) 1 (memory-order relaxed))
-                             (c-kont-seq-release-all seq)
+                             (emmu-seq-release-all! seq)
                              (atomic-fxbox-fetch-add! done 1 (memory-order relaxed)))
                            (floop (fx+ i 1))))
                        (wloop (fx+ w 1)))))))
@@ -85,10 +86,10 @@
              (m-per-s (/ (/ (exact->inexact completed) 1000000.0) elapsed))
              (gc-ms (* (- (caddr gc1) (caddr gc0)) 1000.0))
              (nb-gc (- (cadddr gc1) (cadddr gc0)))
-             (live-with-roots (c-kont-arena-live-blocks arena)))
-        (let rf ((i 0)) (when (fx< i workers) (c-kont-seq-release-all (vector-ref roots i)) (rf (fx+ i 1))))
-        (let ((live-after (c-kont-arena-live-blocks arena)))
-          (c-kont-arena-destroy arena)
+             (live-with-roots (emmu-arena-live-blocks arena)))
+        (let rf ((i 0)) (when (fx< i workers) (emmu-seq-release-all! (vector-ref roots i)) (rf (fx+ i 1))))
+        (let ((live-after (emmu-arena-live-blocks arena)))
+          (emmu-arena-destroy! arena)
           (unless (and (fx= completed actual-total) (fx= live-with-roots workers) (fx= live-after 0))
             (error "Adaptive COW tasks invariant failed" completed actual-total live-with-roots live-after))
           (displayln "  [1] Adaptive Parallel COW Tasks (" completed " tasks, wave=" per-wave

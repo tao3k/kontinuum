@@ -22,7 +22,8 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -469,7 +470,7 @@
 ;; Calls `(on-exhaust! i)` on execution failure, `(on-margin! i mg)` on top-2 margin check,
 ;; and `(on-tok! i nt clp row-fnv cur-tot)` returning `0|1` (and `(is-active? i)` predicate).
 (def (vm-run-spec-rows! (st : server-state) (rows-vec : :vector) (spec : program-spec)
-                        (dfa :? :foreign) (eos : :fixnum) (step-cap : :fixnum)
+                        (dfa :? :t) (eos : :fixnum) (step-cap : :fixnum)
                         (total-toks-used : :fixnum) (direct? : :boolean)
                         (orig-lp : :fixnum) (eff-lp : :fixnum) (lkey : :integer)
                         (is-active? : :procedure) (on-exhaust! : :procedure)

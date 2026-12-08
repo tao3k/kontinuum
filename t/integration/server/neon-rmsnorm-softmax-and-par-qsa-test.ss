@@ -9,20 +9,21 @@
 ;;;   3. Qwen4 SwiGLU power-of-two dim=128 multi-step B=1 == B=4 0-ULP parity
 ;;;   4. Direct deterministic RMSNorm + GEMM batch invariance across prime/chunk dims
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi)
 
 (export neon-rmsnorm-softmax-and-par-qsa-test)
 
 (def (run-multistep-parity-check! m steps)
-  (let* ((a  (c-kont-arena-create 128 (c-kont-model-kv-block-bytes m)))
+  (let* ((a  (emmu-arena-create 128 (c-kont-model-kv-block-bytes m)))
          (e  (c-kont-engine-create "cpu" m a 8 64))
          (bc (c-kont-batch-ctx-create m 8 64))
-         (s0 (c-kont-seq-create a 64))
-         (s1 (c-kont-seq-create a 64))
-         (s2 (c-kont-seq-create a 64))
-         (s3 (c-kont-seq-create a 64))
-         (s4 (c-kont-seq-create a 64)))
+         (s0 (emmu-seq-create a 64))
+         (s1 (emmu-seq-create a 64))
+         (s2 (emmu-seq-create a 64))
+         (s3 (emmu-seq-create a 64))
+         (s4 (emmu-seq-create a 64)))
     (let loop ((pos 0))
       (when (< pos steps)
         (let ((tok (+ 3 (modulo (* pos 7) 19))))
@@ -44,11 +45,11 @@
             (check (c-kont-engine-batch-logits-fnv64 e 0) => h1)
             (check (c-kont-engine-batch-logits-fnv64 e 3) => h1)))
         (loop (+ pos 1))))
-    (for-each c-kont-seq-release-all (list s0 s1 s2 s3 s4))
+    (for-each emmu-seq-release-all! (list s0 s1 s2 s3 s4))
     (c-kont-batch-ctx-destroy bc)
     (c-kont-engine-destroy e)
-    (check (c-kont-arena-live-blocks a) => 0)
-    (c-kont-arena-destroy a)))
+    (check (emmu-arena-live-blocks a) => 0)
+    (emmu-arena-destroy! a)))
 
 (def neon-rmsnorm-softmax-and-par-qsa-test
   (test-suite "Single-Host NEON Pairwise RMSNorm, Estrin Softmax & Parallel QSA"

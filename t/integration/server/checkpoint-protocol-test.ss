@@ -13,7 +13,8 @@
 ;;;     fact-mutation fresh-generation rule, structural vs semantic commit separation,
 ;;;     and exact zero-leak C11 COW slab conservation on a real Hybrid SSM arena.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)
 
@@ -40,12 +41,12 @@
       (let* ((m (c-kont-model-create-hybrid-ssm 4 128 4 2 1 4 32 32 4 "SSSA" 4 2 96 64 128 4 4242))
              (sk (model-state-kind->symbol (c-kont-model-state-kind m)))
              (blk-bytes (c-kont-model-kv-block-bytes m))
-             (arena (c-kont-arena-create 32 blk-bytes))
-             (seq (c-kont-seq-create arena 16)))
+             (arena (emmu-arena-create 32 blk-bytes))
+             (seq (emmu-seq-create arena 16)))
         (check sk => 'ssm-snapshot)
-        (check (fx>= (c-kont-seq-append-new-block seq) 0) => #t)
-        (check (fx>= (c-kont-seq-append-new-block seq) 0) => #t)
-        (check (c-kont-arena-live-blocks arena) => 2)
+        (check (fx>= (emmu-seq-append-new-block! seq) 0) => #t)
+        (check (fx>= (emmu-seq-append-new-block! seq) 0) => #t)
+        (check (emmu-arena-live-blocks arena) => 2)
         ;; Reject incoherent cuts upfront
         (check (expect-error
                  (lambda ()
@@ -89,7 +90,7 @@
                       producer-digest: "hybrid-ssm-v1"
                       committed-output-pos: 4
                       external-receipt-count: 3)))
-          (c-kont-seq-release-all seq)
+          (emmu-seq-release-all! seq)
           (check (unified-checkpoint-state-kind ckpt) => 'ssm-snapshot)
           (check (unified-checkpoint-cut-policy ckpt) => 'keep)
           (check (unified-checkpoint-prefix-block-count ckpt) => 2)
@@ -133,7 +134,7 @@
             (check (checkpoint-restore-view-kv-data-copied-bytes rv) => 0)
             (check (checkpoint-restore-view-prefix-block-count rv) => 2)
             (check (and (checkpoint-restore-view-seq rv) #t) => #t)
-            (c-kont-seq-release-all (checkpoint-restore-view-seq rv)))
+            (emmu-seq-release-all! (checkpoint-restore-view-seq rv)))
           ;; Structural validity alone never admits commit when semantic validator rejects
           (let ((v-bad (checkpoint-commit-admissible?
                          ckpt
@@ -150,8 +151,8 @@
             (check (checkpoint-commit-verdict-reason v-bad) => 'semantic-validator-rejected))
           ;; Release restores exact zero live COW slabs
           (release-unified-checkpoint! ckpt)
-          (check (c-kont-arena-live-blocks arena) => 0)
-          (c-kont-arena-destroy arena)
+          (check (emmu-arena-live-blocks arena) => 0)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy m))))
 
     (test-case "replay cut-policy enforces identical state-kind and boundary guards with zero pinned slabs"

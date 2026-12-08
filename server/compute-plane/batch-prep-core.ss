@@ -10,7 +10,7 @@
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/compute-plane/worker-pool
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export *smp-parallel-bitset-waves*
@@ -254,15 +254,15 @@
                        (base-bs (vector-ref job 2))
                        (step-bs (vector-ref job 3))
                        (dfa-bs (if (and dfa (fx>= dfa-state 0))
-                                 (c-kont-dfa-get-state-mask dfa tok vocab-size dfa-state)
+                                 (emmu-dfa-get-state-mask dfa tok vocab-size dfa-state)
                                  #f))
                        (eff-bs (cond
                                  ((and dfa-bs base-bs step-bs)
-                                  (c-kont-bitset-intersect step-bs dfa-bs base-bs)
+                                  (emmu-bitset-intersect! step-bs dfa-bs base-bs)
                                   step-bs)
                                  (dfa-bs dfa-bs)
                                  (else base-bs)))
-                       (pop (if eff-bs (c-kont-bitset-popcount eff-bs) -1)))
+                       (pop (if eff-bs (emmu-bitset-popcount eff-bs) -1)))
                   (vector-set! out-bs idx eff-bs)
                   (s32vector-set! out-pop idx pop)))))))
     (if (fx= w 1)

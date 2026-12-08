@@ -14,7 +14,7 @@
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export UnifiedE2EWavePolicy
         make-unified-e2e-wave-policy
@@ -124,7 +124,7 @@
             (cons 'expected-dirty-all? audit?)))))
 
 (def (open-e2e-lmhead-ctx (pol : UnifiedE2EWavePolicy))
-  (let ((h (c-kont-e2e-head-open
+  (let ((h (e2e-head-open
             (UnifiedE2EWavePolicy-vocab-size pol)
             (UnifiedE2EWavePolicy-hidden-dim pol)
             (UnifiedE2EWavePolicy-max-reqs pol)
@@ -135,7 +135,7 @@
 
 (def (close-e2e-lmhead-ctx! handle)
   (when (and (integer? handle) (> handle 0))
-    (c-kont-e2e-head-close handle)))
+    (e2e-head-close! handle)))
 
 (def (project-e2e-leaf-tails-sparse!
       handle
@@ -157,7 +157,7 @@
                             (UnifiedE2EWavePolicy-k-top pol)
                             (UnifiedE2EWavePolicy-margin-tau-milli pol)
                             (if (UnifiedE2EWavePolicy-audit-exact? pol) 1 0)))
-         (rc (c-kont-e2e-proj-sparse
+         (rc (e2e-proj-sparse!
               handle y-logical req-domains cand-ids cfg
               (UnifiedE2EWavePolicy-softcap pol)
               t1-ids t1-s t2-s dmask f64-3 u32-4)))
@@ -183,7 +183,7 @@
   (let* ((t1-ids (make-u32vector n-rows 0))
          (t1-s   (make-f32vector n-rows 0.0))
          (f64-2  (make-f64vector 2 0.0))
-         (rc (c-kont-e2e-proj-dense
+         (rc (e2e-proj-dense!
               handle x-rows n-rows
               (UnifiedE2EWavePolicy-k-top pol)
               (UnifiedE2EWavePolicy-softcap pol)
@@ -205,7 +205,7 @@
   (let* ((out-ids (make-u32vector n-reqs 0))
          (out-s   (make-f32vector n-reqs 0.0))
          (u32-1   (make-u32vector 1 0))
-         (rc (c-kont-e2e-merge-cegar
+         (rc (e2e-merge-cegar!
               fast-ids fast-scores verified-ids verified-scores
               dirty-mask n-reqs out-ids out-s u32-1)))
     (unless (= rc 0)

@@ -18,7 +18,8 @@
 ;;;   3. Pillar 3: Layer-4 Bare-Device-Pointer External Linear & Attention Provider ABI
 ;;;      custody (`Audit0ULP` fail-closed vs `FastCommodity` CUDA provider routing).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
@@ -29,13 +30,13 @@
 (export plan-bytecode-and-msl-staging-test)
 
 (def (run-single-step-fnv64 eng arena bctx tok-id)
-  (let ((seq (c-kont-seq-create arena 4)))
+  (let ((seq (emmu-seq-create arena 4)))
     (c-kont-batch-reset bctx)
     (c-kont-batch-push-unmasked bctx seq 0 tok-id)
     (let ((ran (c-kont-engine-batch-exec eng bctx 1 1)))
       (unless (fx= ran 1) (error "Unexpected batch exec" ran))
       (let ((h (c-kont-engine-batch-logits-fnv64 eng 0)))
-        (c-kont-seq-release-all seq)
+        (emmu-seq-release-all! seq)
         h))))
 
 (def plan-bytecode-and-msl-staging-test
@@ -86,7 +87,7 @@
         (check (verify-plan-liveness-and-custody bad-alias 1 #t) => 'scratch-slot-alias-violation)
         (check (verify-plan-liveness-and-custody bad-0ulp  1 #t) => 'audit-0ulp-violation))
       (let* ((m     (c-kont-model-create 2 128 4 2 256 64 8 9101))
-             (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+             (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
              (eng   (c-kont-engine-create "cpu" m arena 4 32))
              (bctx  (c-kont-batch-ctx-create m 4 32))
              (base-h (run-single-step-fnv64 eng arena bctx 13))
@@ -109,14 +110,14 @@
           (check (= plan-h base-h) => #t))
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
     (test-case "Pillar 2: Live Apple Metal Scheme MSL Staging -> Subprocess 0-ULP -> PSO Promotion"
       (when (fx= (c-kont-backend-available "metal") 1)
         (let* ((m     (c-kont-model-create 2 512 8 2 1024 64 16 9202))
-               (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+               (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
                (eng   (c-kont-engine-create "metal" m arena 4 32))
                (bctx  (c-kont-batch-ctx-create m 4 32))
                (evo   (make-live-evolution-engine 16 4))
@@ -173,6 +174,6 @@
             (check (c-kont-metal-pso-generation) => 0))
           (c-kont-batch-ctx-destroy bctx)
           (c-kont-engine-destroy eng)
-          (check (c-kont-arena-live-blocks arena) => 0)
-          (c-kont-arena-destroy arena)
+          (check (emmu-arena-live-blocks arena) => 0)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy m))))))

@@ -22,6 +22,8 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/std/algorithms/lineage-pool
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -69,8 +71,8 @@
          (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
          (bpb (c-kont-model-kv-block-bytes m))
          (ssb (c-kont-model-ssm-pool-slot-bytes m))
-         (a (c-kont-arena-create 128 bpb))
-         (_ (check (c-kont-arena-attach-ssm-pool a ssm-slots ssb) => 0))
+         (a (emmu-arena-create 128 bpb))
+         (_ (check (emmu-arena-attach-ssm-pool! a ssm-slots ssb) => 0))
          (eng (c-kont-engine-create "cpu" m a 64 128))
          (bctx (c-kont-batch-ctx-create m 64 128))
          (bctx-pf (c-kont-batch-ctx-create m 64 128))
@@ -101,7 +103,7 @@
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy a)
+  (emmu-arena-destroy! a)
   (c-kont-model-destroy m)
   (c-kont-tok-destroy tok))
 
@@ -162,8 +164,8 @@
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 8 4)))
         (try
           (let* ((pvec '#(1 2 3 4))
-                 (seq-ref (c-kont-seq-create a 16))
-                 (seq-spc (c-kont-seq-create a 16)))
+                 (seq-ref (emmu-seq-create a 16))
+                 (seq-spc (emmu-seq-create a 16)))
             ;; Prefill 3 tokens `[0..2]` on both; next token at `pos=3` is the final slot of block 0 (`tpb=4`).
             (c-kont-batch-reset bctx)
             (for-each (lambda (i) (c-kont-batch-push-unmasked bctx seq-ref i (vector-ref pvec i))) '(0 1 2))
@@ -214,10 +216,10 @@
                       (check ts => tr)
                       (check hs => hr)
                       (lp (+ step 1) (+ pos 1) tr ts))))))
-            (c-kont-seq-release-all seq-ref)
-            (c-kont-seq-release-all seq-spc)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0))
+            (emmu-seq-release-all! seq-ref)
+            (emmu-seq-release-all! seq-spc)
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0))
           (finally (%destroy-env! tok m a eng bctx bctx-pf radix)))))
 
     (test-case "mid-prefill decoupled-SSM HBM Global Spine clamping, exact 0-ULP hit, diverged fallback & LRU headroom"
@@ -309,8 +311,8 @@
 
             ;; Clean sweep releases all pinned KV slabs and SSM slots (0 leaks).
             (sweep-global-spines! st (now-ms) #t)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0))
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0))
           (finally (%destroy-env! tok m a eng bctx bctx-pf radix)))))
 
     (test-case "Tier-3 SHA-256 decoupled-SSM disk cartridge cold-restart hydration & fail-closed .kssm tamper rejection"
@@ -337,7 +339,7 @@
                 (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
                 (let ((ref-tok (c-kont-batch-result-token bctx 0))
                       (ref-fnv (c-kont-engine-batch-logits-fnv64 eng 0)))
-                  (c-kont-seq-release-all seq-cold)
+                  (emmu-seq-release-all! seq-cold)
 
                   ;; Verify `.kssm` cartridge file actually exists on disk!
                   (let ((kssm-path (%find-first-file-with-suffix disk-dir ".kssm")))
@@ -345,8 +347,8 @@
 
                     ;; 2. Simulate COLD SERVER RESTART: wipe all HBM spines & reopen disk store from disk!
                     (sweep-global-spines! st (now-ms) #t)
-                    (check (c-kont-arena-live-blocks a) => 0)
-                    (check (c-kont-arena-ssm-live-slots a) => 0)
+                    (check (emmu-arena-live-blocks a) => 0)
+                    (check (emmu-arena-ssm-live-slots a) => 0)
                     (shutdown-kv-disk-store!)
                     (check (configure-kv-disk-store! st disk-dir 64 #f) => #t)
 
@@ -362,7 +364,7 @@
                       (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
                       (check (c-kont-batch-result-token bctx 0) => ref-tok)
                       (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)
-                      (c-kont-seq-release-all seq-hyd))
+                      (emmu-seq-release-all! seq-hyd))
 
                     ;; 4. Follow-up call MUST hit freshly re-pinned HBM Global Spine (`spine-hit?=#t`, `disk-restored?=#f`)!
                     (let-values (((seq-hbm c2 _p2 sh2 dr2 _np2)
@@ -375,7 +377,7 @@
                       (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
                       (check (c-kont-batch-result-token bctx 0) => ref-tok)
                       (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)
-                      (c-kont-seq-release-all seq-hbm))
+                      (emmu-seq-release-all! seq-hbm))
 
                     ;; 5. Adversarial 1-byte `.kssm` corruption -> MUST fail closed (`dseq=#f`), increment
                     ;;    `corrupt_rejects`, and release ALL KV slabs & SSM slots with ZERO leak!
@@ -388,8 +390,8 @@
                       (check dseq => #f)
                       (check dblk => 0)
                       (check (>= (hash-ref (kv-disk-store-metrics) "corrupt_rejects") 1) => #t)
-                      (check (c-kont-arena-live-blocks a) => 0)
-                      (check (c-kont-arena-ssm-live-slots a) => 0))))))
+                      (check (emmu-arena-live-blocks a) => 0)
+                      (check (emmu-arena-ssm-live-slots a) => 0))))))
             (finally
               (%destroy-env! tok m a eng bctx bctx-pf radix)
               (%rm-rf! disk-dir))))))
@@ -458,8 +460,8 @@
             (check (c-kont-batch-ensure-spec-ssm-ring bctx m 4) => 1)
             (check (> (c-kont-batch-advise-spec-ssm-ring-idle bctx m 0) 0) => #t)
             (sweep-global-spines! st (now-ms) #t)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0)
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0)
             ;; Stage XVII-3: `sweep-expired-sessions!` with `clear-lineage? = #f` preserves
             ;; the CPU Lineage bigram pool across Tier-2 hard memory pressure, while `#t` clears it.
             (let ((lp-pool (ensure-lineage-pool!))
@@ -511,8 +513,8 @@
               (reclaim-req-resources! rl)
               (reclaim-req-resources! rf))
             (reset-memory-governor!)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0))
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0))
           (finally
             (reset-memory-governor!)
             (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
@@ -529,30 +531,30 @@
       ;; 5b. Sole-owner take/restore C ABI + 0-free-slot in-place speculative verification!
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 1 4)))
         (try
-          (let* ((s0 (c-kont-seq-create a 4))
+          (let* ((s0 (emmu-seq-create a 4))
                  (pv (encode-to-vector tok "abcdefgh"))
-                 (b0 (c-kont-arena-ssm-inplace-borrows)))
+                 (b0 (emmu-arena-ssm-inplace-borrows)))
             (c-kont-batch-reset bctx)
             (c-kont-batch-push-unmasked bctx s0 0 (vector-ref pv 0))
             (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
-            (check (c-kont-arena-ssm-live-slots a) => 1) ;; 1/1 FULL — 0 free SSM slots!
-            (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
+            (check (emmu-arena-ssm-live-slots a) => 1) ;; 1/1 FULL — 0 free SSM slots!
+            (check (emmu-seq-ssm-is-sole-owner s0) => 1)
             ;; Take & restore round-trip on sole owner
-            (let ((sc (c-kont-seq-fork s0)))
-              (check (c-kont-seq-ssm-is-sole-owner s0) => 0)
-              (check (c-kont-seq-take-sole-ssm-slot sc s0) => 1)
-              (check (c-kont-seq-ssm-is-sole-owner sc) => 1)
-              (check (> (c-kont-arena-ssm-inplace-borrows) b0) => #t)
-              (check (c-kont-seq-restore-ssm-slot s0 sc) => 1)
-              (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
-              (c-kont-seq-release-all sc))
+            (let ((sc (emmu-seq-fork s0)))
+              (check (emmu-seq-ssm-is-sole-owner s0) => 0)
+              (check (emmu-seq-take-sole-ssm-slot! sc s0) => 1)
+              (check (emmu-seq-ssm-is-sole-owner sc) => 1)
+              (check (> (emmu-arena-ssm-inplace-borrows) b0) => #t)
+              (check (emmu-seq-restore-ssm-slot! s0 sc) => 1)
+              (check (emmu-seq-ssm-is-sole-owner s0) => 1)
+              (emmu-seq-release-all! sc))
             ;; Shared sequence (refcount == 2 pre-fork) MUST refuse `take-sole-ssm-slot`
-            (let* ((alias (c-kont-seq-fork s0))
-                   (sc2   (c-kont-seq-fork s0)))
-              (check (c-kont-seq-take-sole-ssm-slot sc2 s0) => 0)
-              (c-kont-seq-release-all sc2)
-              (c-kont-seq-release-all alias))
-            (check (c-kont-seq-ssm-is-sole-owner s0) => 1)
+            (let* ((alias (emmu-seq-fork s0))
+                   (sc2   (emmu-seq-fork s0)))
+              (check (emmu-seq-take-sole-ssm-slot! sc2 s0) => 0)
+              (emmu-seq-release-all! sc2)
+              (emmu-seq-release-all! alias))
+            (check (emmu-seq-ssm-is-sole-owner s0) => 1)
             ;; Live `smp-exec-spec-wave-core!` with 0 FREE SSM SLOTS (`live=1, cap=1`),
             ;; crossing a KV block boundary (`pos=2, w=3 -> pos=5` on `tpb=4`)!
             (c-kont-batch-reset bctx)
@@ -563,18 +565,18 @@
                    (ot (make-s32vector 8 0)) (oc (make-u32vector 1 0)) (ow (make-u32vector 1 0))
                    (oh (make-u64vector 8 0)) (ol (make-f64vector 8 0.0))
                    (tc (make-s32vector 8 0)) (ti (make-s32vector 8 0)) (tl (make-f64vector 8 0.0))
-                   (bb (c-kont-arena-ssm-inplace-borrows)))
+                   (bb (emmu-arena-ssm-inplace-borrows)))
               (check (smp-exec-spec-wave-core!
                        eng m bctx tok 8 32 (lambda (_t _b) 0) (vector desc)
                        0 1 #f 8 ot oc ow oh ol tc ti tl 1)
                      => 1)
               (check (>= (u32vector-ref oc 0) 1) => #t)
-              (check (> (c-kont-arena-ssm-inplace-borrows) bb) => #t)
-              (check (c-kont-arena-ssm-live-slots a) => 1)
-              (check (c-kont-seq-ssm-is-sole-owner s0) => 1))
-            (c-kont-seq-release-all s0)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0))
+              (check (> (emmu-arena-ssm-inplace-borrows) bb) => #t)
+              (check (emmu-arena-ssm-live-slots a) => 1)
+              (check (emmu-seq-ssm-is-sole-owner s0) => 1))
+            (emmu-seq-release-all! s0)
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0))
           (finally (%destroy-env! tok m a eng bctx bctx-pf radix))))
       ;; 5c. Unified `%sb-cache` + `s.spine-seqs` single-slot dedup on `ssm-cap = 6` + full `plen` extension!
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-decoupled-ssm-env 6 64)))
@@ -598,7 +600,7 @@
               (reclaim-req-resources! r1))
             ;; Redundant `(plen - 1)` spine MUST have been dropped -> ONLY 1 SSM slot held (in `%sb-cache`)!
             (check (hash-length (server-state-spine-seqs st)) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 1)
+            (check (emmu-arena-ssm-live-slots a) => 1)
             ;; Exact repeat hits `%sb-cache` FIRST -> 0 prefill tokens (`prefill-pos == 12`, `decode-step == 1`)!
             (let-values (((r2 _pl2) (build-gen-req st "u2" p1 4 #f #f #f #f #f #f #f "1:0:1:4" 0 1 0 #f #f)))
               (admit-req! st r2)
@@ -619,8 +621,8 @@
               (check (gen-req-ttl-cached r4) => 0)
               (reclaim-req-resources! r4))
             (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
-            (check (c-kont-arena-live-blocks a) => 0)
-            (check (c-kont-arena-ssm-live-slots a) => 0))
+            (check (emmu-arena-live-blocks a) => 0)
+            (check (emmu-arena-ssm-live-slots a) => 0))
           (finally
             (sweep-subblock-prompt-cache! #t (+ (now-ms) 999999))
             (%destroy-env! tok m a eng bctx bctx-pf radix)))))
@@ -673,16 +675,16 @@
                                  (_ (check (c-kont-model-attach-synthetic-looped-adapter
                                              m 1 3 3 3 8 8 8 16.0 1 0.5 0 9192) => 1))
                                  (_ (check (c-kont-model-set-ssm-pool-config m 0 1) => 0))
-                                 (a (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
-                                 (_ (check (c-kont-arena-attach-ssm-pool a ssm-cap (c-kont-model-ssm-pool-slot-bytes m)) => 0))
+                                 (a (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
+                                 (_ (check (emmu-arena-attach-ssm-pool! a ssm-cap (c-kont-model-ssm-pool-slot-bytes m)) => 0))
                                  (e (c-kont-engine-create "cpu" m a 32 64))
                                  (bc (c-kont-batch-ctx-create m 32 64)))
                             (values m a e bc)))))
         (let-values (((m1 a1 e1 bc1) (mk-looped 1))
                      ((m4 a4 e4 bc4) (mk-looped 4)))
           (try
-            (let ((s1 (c-kont-seq-create a1 8))
-                  (s4 (c-kont-seq-create a4 8))
+            (let ((s1 (emmu-seq-create a1 8))
+                  (s4 (emmu-seq-create a4 8))
                   (alias4 #f) ;; pins s4 refcount=2 to force unborrowed reference path!
                   (pf-empty (make-s32vector 16 0))
                   (acc1 (make-s32vector 18 0)) (dr1 (make-u32vector 1 0))
@@ -692,20 +694,20 @@
               (check (c-kont-engine-batch-exec e1 bc1 1 1) => 2)
               (c-kont-batch-reset bc4) (c-kont-batch-push-unmasked bc4 s4 0 1) (c-kont-batch-push-unmasked bc4 s4 1 2)
               (check (c-kont-engine-batch-exec e4 bc4 1 1) => 2)
-              (check (c-kont-arena-ssm-live-slots a1) => 1) ;; 1/1 FULL — 0 FREE SSM SLOTS!
-              (check (c-kont-seq-ssm-is-sole-owner s1) => 1)
-              (set! alias4 (c-kont-seq-fork s4))
-              (check (c-kont-seq-ssm-is-sole-owner s4) => 0)
+              (check (emmu-arena-ssm-live-slots a1) => 1) ;; 1/1 FULL — 0 FREE SSM SLOTS!
+              (check (emmu-seq-ssm-is-sole-owner s1) => 1)
+              (set! alias4 (emmu-seq-fork s4))
+              (check (emmu-seq-ssm-is-sole-owner s4) => 0)
               ;; Run cold T=1->T=3 self-spec step crossing KV block boundary (`pos=2, w=3 -> 5` on `tpb=4`)!
-              (let* ((b-before (c-kont-arena-ssm-inplace-borrows))
-                     (n1 (c-kont-engine-looped-self-spec-s32 e1 bc1 s1 2 3 1 3 0.0 pf-empty 0 1 acc1 dr1))
-                     (b-after  (c-kont-arena-ssm-inplace-borrows))
-                     (n4 (c-kont-engine-looped-self-spec-s32 e4 bc4 s4 2 3 1 3 0.0 pf-empty 0 1 acc4 dr4)))
+              (let* ((b-before (emmu-arena-ssm-inplace-borrows))
+                     (n1 (engine-looped-self-spec-s32! e1 bc1 s1 2 3 1 3 0.0 pf-empty 0 1 acc1 dr1))
+                     (b-after  (emmu-arena-ssm-inplace-borrows))
+                     (n4 (engine-looped-self-spec-s32! e4 bc4 s4 2 3 1 3 0.0 pf-empty 0 1 acc4 dr4)))
                 (check (>= n1 1) => #t)
                 (check n1 => n4)
                 (check (> b-after b-before) => #t)
-                (check (c-kont-arena-ssm-live-slots a1) => 1)
-                (check (c-kont-seq-ssm-is-sole-owner s1) => 1)
+                (check (emmu-arena-ssm-live-slots a1) => 1)
+                (check (emmu-seq-ssm-is-sole-owner s1) => 1)
                 (let cmp ((i 0))
                   (when (< i n1)
                     (check (s32vector-ref acc1 i) => (s32vector-ref acc4 i))
@@ -713,24 +715,24 @@
                 ;; Second cold step verifies post-commit Coda & Prelude+Core0 SSM state stays bit-exact!
                 (let* ((pos2 (+ 2 n1))
                        (tok2 (s32vector-ref acc1 (- n1 1)))
-                       (k1 (c-kont-engine-looped-self-spec-s32 e1 bc1 s1 pos2 tok2 1 3 0.0 pf-empty 0 1 acc1 dr1))
-                       (k4 (c-kont-engine-looped-self-spec-s32 e4 bc4 s4 pos2 tok2 1 3 0.0 pf-empty 0 1 acc4 dr4)))
+                       (k1 (engine-looped-self-spec-s32! e1 bc1 s1 pos2 tok2 1 3 0.0 pf-empty 0 1 acc1 dr1))
+                       (k4 (engine-looped-self-spec-s32! e4 bc4 s4 pos2 tok2 1 3 0.0 pf-empty 0 1 acc4 dr4)))
                   (check (>= k1 1) => #t)
                   (check k1 => k4)
                   (let cmp2 ((i 0))
                     (when (< i k1)
                       (check (s32vector-ref acc1 i) => (s32vector-ref acc4 i))
                       (cmp2 (+ i 1))))))
-              (when alias4 (c-kont-seq-release-all alias4))
-              (c-kont-seq-release-all s1)
-              (c-kont-seq-release-all s4)
-              (check (c-kont-arena-live-blocks a1) => 0)
-              (check (c-kont-arena-ssm-live-slots a1) => 0)
-              (check (c-kont-arena-live-blocks a4) => 0)
-              (check (c-kont-arena-ssm-live-slots a4) => 0))
+              (when alias4 (emmu-seq-release-all! alias4))
+              (emmu-seq-release-all! s1)
+              (emmu-seq-release-all! s4)
+              (check (emmu-arena-live-blocks a1) => 0)
+              (check (emmu-arena-ssm-live-slots a1) => 0)
+              (check (emmu-arena-live-blocks a4) => 0)
+              (check (emmu-arena-ssm-live-slots a4) => 0))
             (finally
-              (c-kont-batch-ctx-destroy bc1) (c-kont-engine-destroy e1) (c-kont-arena-destroy a1) (c-kont-model-destroy m1)
-              (c-kont-batch-ctx-destroy bc4) (c-kont-engine-destroy e4) (c-kont-arena-destroy a4) (c-kont-model-destroy m4)))))
+              (c-kont-batch-ctx-destroy bc1) (c-kont-engine-destroy e1) (emmu-arena-destroy! a1) (c-kont-model-destroy m1)
+              (c-kont-batch-ctx-destroy bc4) (c-kont-engine-destroy e4) (emmu-arena-destroy! a4) (c-kont-model-destroy m4)))))
 
     (test-case "7. Stage XX idle micro-coalesce, zero-retention mmap Coda & multi-actor cold RESUME_CORE1 skip"
       ;; 7a. Budget-aware idle coalesce target & bounded [0.0, 0.008] s pure-condvar wait
@@ -754,23 +756,23 @@
       (let ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 2 64 32 4 "SSSA" 0 0 0 0 64 4 7799)))
         (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 3 3 8 8 4 8.0 1 0.25 1 9099) => 1)
         (check (c-kont-model-set-ssm-pool-config m 0 1) => 0)
-        (let* ((a  (c-kont-arena-create 16 (c-kont-model-kv-block-bytes m)))
-               (_  (c-kont-arena-attach-ssm-pool a 2 (c-kont-model-ssm-pool-slot-bytes m)))
+        (let* ((a  (emmu-arena-create 16 (c-kont-model-kv-block-bytes m)))
+               (_  (emmu-arena-attach-ssm-pool! a 2 (c-kont-model-ssm-pool-slot-bytes m)))
                (e  (c-kont-engine-create "cpu" m a 8 32))
                (bc (c-kont-batch-ctx-create m 8 32)))
           (try
-            (let ((s (c-kont-seq-create a 8))
+            (let ((s (emmu-seq-create a 8))
                   (out (make-s32vector 4 0))
                   (meta (make-u32vector 2 0))
                   (mg (make-f32vector 1 0.0)))
               (c-kont-batch-reset bc)
               (c-kont-batch-push-unmasked bc s 0 5)
               (check (c-kont-engine-batch-exec e bc 1 1) => 1)
-              (check (c-kont-engine-dynamic-depth-s32 e bc s 1 7 3 1 1000.0 0.9999 1 out meta mg) => 1)
+              (check (engine-dynamic-depth-s32! e bc s 1 7 3 1 1000.0 0.9999 1 out meta mg) => 1)
               (check (> (c-kont-batch-advise-spec-ssm-ring-idle bc m 0) 0) => #t)
-              (c-kont-seq-release-all s)
-              (check (c-kont-arena-live-blocks a) => 0)
-              (check (c-kont-arena-ssm-live-slots a) => 0))
+              (emmu-seq-release-all! s)
+              (check (emmu-arena-live-blocks a) => 0)
+              (check (emmu-arena-ssm-live-slots a) => 0))
             (finally
               (c-kont-batch-ctx-destroy bc) (c-kont-engine-destroy e)
-              (c-kont-arena-destroy a) (c-kont-model-destroy m)))))))))
+              (emmu-arena-destroy! a) (c-kont-model-destroy m)))))))))

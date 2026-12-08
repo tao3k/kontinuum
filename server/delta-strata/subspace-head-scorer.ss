@@ -10,7 +10,7 @@
 ;;; and extended with optional `budget-bytes:` passthrough so per-wave scorers
 ;;; directly honor `ADR-0128` dynamic byte budgets.
 
-(import :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank)
@@ -84,7 +84,7 @@
                 (i8mm-head-bank-release! bk lease-or-err)
                 (values #f 500 (error-message e)))
               (lambda ()
-                (let ((rc (c-kont-e2e-proj-sparse
+                (let ((rc (e2e-proj-sparse!
                             (i8mm-head-lease-handle lease-or-err)
                             y-logical-f32 req-domains-u32 cand-ids-u32
                             cfg softcap t1-ids t1-s t2-s dmask f64-3 u32-4)))
@@ -98,7 +98,7 @@
                               (let ((o-ids (make-u32vector n-reqs 0))
                                     (o-s   (make-f32vector n-reqs 0.0))
                                     (u1    (make-u32vector 1 0)))
-                                (let ((mrc (c-kont-e2e-merge-cegar
+                                (let ((mrc (e2e-merge-cegar!
                                              t1-ids t1-s ver-ids ver-s dmask n-reqs o-ids o-s u1)))
                                   (hash ("merge_rc" mrc)
                                         ("out_ids_u32" o-ids)

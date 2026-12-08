@@ -20,7 +20,8 @@
 ;;;     `gate`/`up` intermediate buffers and zero separate residual-add pass.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
@@ -119,9 +120,9 @@
            (mode    (if (fx> override-mode 0) override-mode p.c-mode))
            (workers p.workers)
            ;; Reuse ADR-0090 Q8_0 contiguous prepacker (even_odd_for_q4 = 0)
-           (need-b  (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+           (need-b  (:- (simd-q8-prepack-bytes B K) :fixnum))
            (pre-u8  (make-u8vector need-b 0))
-           (pack-ok (c-kont-substrate-q8-prepack-acts x-f32 B K 0 pre-u8)))
+           (pack-ok (simd-q8-prepack-acts! x-f32 B K 0 pre-u8)))
       (unless (fx= pack-ok 1)
         (error "execute-q6k-gemm-plan-smp!: Q8_0 activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
@@ -130,7 +131,7 @@
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
                    (rhi (fxmin M (fx+ rlo trows)))
-                   (ok  (c-kont-substrate-gemm-q6k-prepacked-range
+                   (ok  (simd-gemm-q6k-prepacked-range!
                           pre-u8 B w-q6k-u8 M K rlo rhi mode
                           (if has-res? res-f32 #f) out-f32)))
               (unless (fx= ok 1)

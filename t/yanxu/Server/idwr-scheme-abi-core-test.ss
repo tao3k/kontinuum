@@ -13,7 +13,7 @@
 ;;;   2. Qwen4-35B-A3B shard-1 GGUF (29.23 GiB total, 40L, 256 experts)
 ;;;   3. Gemma-4-26B-A4B GGUF (13.43 GiB, 30L, 128 experts, Q4_0)
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/scheme-tensor-abi
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
@@ -69,9 +69,9 @@
                       (vector-length (gguf-index-tensors g-cached)))
                    (= (gguf-index-file-bytes g-idx) (gguf-index-file-bytes g-cached)))))
         (assert-true "sparse pager byte-exact parity" pager-parity?)
-        (c-kont-idwr-pager-close pg-q-s)
-        (c-kont-idwr-pager-close pg-g-s)
-        (c-kont-idwr-pager-close pg-g-c)
+        (idwr-pager-close! pg-q-s)
+        (idwr-pager-close! pg-g-s)
+        (idwr-pager-close! pg-g-c)
 
           ;; Actuator 2: Pure-Scheme Dense Router wire (Gemma-4-26B, 30L — ZERO C struct!)
           (let ((dr (gguf-index->dense-router-open g-idx 30)))
@@ -84,7 +84,7 @@
                  (ef64 (make-f64vector 4 0.0))
                  (eu64 (make-u64vector 8 0)))
             (assert-true "embd lookup stateless neon"
-                         (= 1 (c-kont-idwr-neon-lm-head-op
+                         (= 1 (idwr-neon-lm-head-op!
                                 (gguf-index-path g-idx) (car eh) 0 4 (* 4 2816) 0 0
                                 tids (make-f32vector 1 0.0) (make-u32vector 1 0) emb ef64 eu64))))
 

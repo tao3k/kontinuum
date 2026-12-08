@@ -11,7 +11,7 @@
 ;;;   gxi t/yanxu/Server/idwr-zerocopy-dense-router-test.ss qwen35b
 ;;;   gxi t/yanxu/Server/idwr-zerocopy-dense-router-test.ss gemma26b
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -107,7 +107,7 @@
          (mtl  (alist-ref moe 'peak-mtl-mb))
          (m1   (memory-audit-4metric sw))
          (_    (close-spine-lda-wavefront! sw))
-         (_    (c-kont-idwr-pager-close pgr))
+         (_    (idwr-pager-close! pgr))
          ;; 5. Full-Model 100% Zero-Copy Working Set = Peak Layer Dense + Metal MoE Spine + 17 MiB LM-Head Tile
          (fmws (+ plmb mtl 17))
          (nan  (+ (alist-ref dr-r 'nan-inf) (alist-ref moe 'nan-inf)))

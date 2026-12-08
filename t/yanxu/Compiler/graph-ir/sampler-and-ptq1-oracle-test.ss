@@ -10,7 +10,8 @@
 ;;;   2. Persistent-Pool Gambit-SMP Parallel Batch Sampler (`W=1 == W=4`) &
 ;;;      CUDA Algebraic-Collapse `PTQ1_0` Compute DAG Flag Lowering (80 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -65,7 +66,7 @@
                                          (sampler-choice-seed sd (+ 1 (modulo sd 7))))))
                          (logits (make-f32vector V 0.0))
                          (mask-u8 (if (= mmode 0) #f (make-u8vector V 0)))
-                         (bs (if (= mmode 0) #f (c-kont-bitset-create V)))
+                         (bs (if (= mmode 0) #f (emmu-bitset-create V)))
                          (h0 (modulo sd V))
                          (h1 (modulo (+ sd 3) V))
                          (hist-list (list h0 h1 h0))
@@ -107,13 +108,13 @@
                     (when nan?
                       (f32vector-set! logits (modulo (+ sd 1) V) +nan.0))
                     (when bs
-                      (c-kont-bitset-clear-all bs)
+                      (emmu-bitset-clear-all! bs)
                       (when (= mmode 1)
                         (let lp ((i 0))
                           (when (< i V)
                             (when (= (modulo (+ i sd) 2) 0)
                               (u8vector-set! mask-u8 i 1)
-                              (c-kont-bitset-allow bs i))
+                              (emmu-bitset-allow! bs i))
                             (lp (+ i 1))))))
                     (let* ((c-tok (c-kont-sample-logits-ex-f32
                                     logits V bs hist-s32 3 fp64 top-k sd step top-n
@@ -140,7 +141,7 @@
                                           (< (abs (- (f64vector-ref c-tlps k)
                                                      (vector-ref s-tlps k))) 1e-9)
                                           (cmp (+ k 1))))))))
-                      (when bs (c-kont-bitset-destroy bs))
+                      (when bs (emmu-bitset-destroy! bs))
                       (and u-ok? cs-ok? tok-ok? lp-ok? top-ok?))))
                 spec-smp
                 name: 'scheme-vs-c11-sampler-oracle-parity

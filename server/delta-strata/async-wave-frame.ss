@@ -11,11 +11,11 @@
 ;;; circular imports and zero ASCII digits in module filenames. Re-exported
 ;;; transparently by `async-microkernel-wave.ss`.
 
-(import (only-in :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
-                 c-kont-e2e-head-open
-                 c-kont-e2e-head-close
-                 c-kont-e2e-proj-sparse
-                 c-kont-e2e-merge-cegar)
+(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+                 e2e-head-open
+                 e2e-head-close!
+                 e2e-proj-sparse!
+                 e2e-merge-cegar!)
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -68,7 +68,7 @@
           (fx< (f32vector-length y-logical-f32) need-f32))
       (values #f 400 "invalid-adr0113-sparse-head-params"))
      (else
-      (let ((h (c-kont-e2e-head-open vocab-size hidden-dim n-reqs cc)))
+      (let ((h (e2e-head-open vocab-size hidden-dim n-reqs cc)))
         (if (or (not (integer? h)) (<= h 0))
           (values #f 503 "adr0113-head-open-failed")
           (let ((t1-ids (make-u32vector n-reqs 0))
@@ -81,13 +81,13 @@
                                    cc k-top marg-tau (if audit-exact? 1 0))))
             (with-catch
               (lambda (e)
-                (c-kont-e2e-head-close h)
+                (e2e-head-close! h)
                 (values #f 500 (error-message e)))
               (lambda ()
-                (let ((rc (c-kont-e2e-proj-sparse
+                (let ((rc (e2e-proj-sparse!
                             h y-logical-f32 req-domains-u32 cand-ids-u32
                             cfg softcap t1-ids t1-s t2-s dmask f64-3 u32-4)))
-                  (c-kont-e2e-head-close h)
+                  (e2e-head-close! h)
                   (if (not (= rc 0))
                     (values #f 422 (hash ("error" "adr0113-proj-sparse-failed") ("rc" rc)))
                     (let ((merged-info
@@ -97,7 +97,7 @@
                               (let ((o-ids (make-u32vector n-reqs 0))
                                     (o-s   (make-f32vector n-reqs 0.0))
                                     (u1    (make-u32vector 1 0)))
-                                (let ((mrc (c-kont-e2e-merge-cegar
+                                (let ((mrc (e2e-merge-cegar!
                                              t1-ids t1-s ver-ids ver-s dmask n-reqs o-ids o-s u1)))
                                   (hash ("merge_rc" mrc)
                                         ("out_ids_u32" o-ids)

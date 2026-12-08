@@ -2,21 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Hardware/OS-Only Domain FFI (`csrc/ffi-shm.ss`, ADR-0188):
+;;; Hardware/OS-Only Domain FFI (`csrc/ffi-shm.ss`, ADR-0189):
 ;;;   - 5 minimal domain-agnostic POSIX `mmap` OS syscall primitives
 ;;;     (file-backed `MAP_SHARED` cross-process page sharing and anonymous
 ;;;     page-aligned `MAP_PRIVATE | MAP_ANON` VM staging buffers).
 ;;;   - 3 Apple Silicon OS `sysctl`/Mach QoS probes.
-;;;   - 6 OpenJev-4B Metal/CPU neural decision-head bindings.
+;;;   - 1 Host hardware/process telemetry OS probe (`c-kont-host-telemetry-u64`).
 ;;;
 ;;; All slab-ring state machines, batch orchestration, striped AEAD TCP lanes,
-;;; and Castagnoli CRC32C-64 digests live in pure Scheme.
+;;; OpenJev decision heads, and Castagnoli CRC32C-64 digests live in pure Scheme.
 
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "<fcntl.h>" "<stdatomic.h>" "<stdint.h>" "<string.h>" "<sys/mman.h>" "<sys/stat.h>" "<unistd.h>" "kont_silicon_concurrency.h" "kont_idwr.h" "kont_idwr_head.h")
-  (ptr-types kont_openjev_head_t kont_metal_openjev_head_t)
+  (headers "<fcntl.h>" "<stdatomic.h>" "<stdint.h>" "<string.h>" "<sys/mman.h>" "<sys/stat.h>" "<unistd.h>" "kont_abi.h" "kont_silicon_concurrency.h")
   (decls
     "static int32_t kont_mmap_open_shim(const char *path, uint64_t total_bytes, int32_t mode, ___SCMOBJ out_u64) {
       if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0;
@@ -81,8 +80,23 @@
       if (dst != 0ULL && src != 0ULL && len > 0ULL) memcpy((void*)(uintptr_t)dst, (const void*)(uintptr_t)src, (size_t)len);
     }"
     "static int32_t kont_sil_probe_u64_shim(___SCMOBJ out12) { if ((size_t)___U64VECTORSIZE(out12) < 12u) return 0; return kont_silicon_probe_u64(___CAST(uint64_t*, ___BODY_AS(out12, ___tU64VECTOR))); }"
-    "static int32_t kont_oj_eval_shim(kont_openjev_head_t *h, ___SCMOBJ qh, ___SCMOBJ oh, uint32_t k, double temp, uint32_t qbits, ___SCMOBJ out_p, ___SCMOBJ out_m) { if (!h || k < 2u || k > 20u || (size_t)___F32VECTORSIZE(qh) < 2560u || (size_t)___F32VECTORSIZE(oh) < (size_t)k*2560u || (size_t)___F32VECTORSIZE(out_p) < 21u || (size_t)___U32VECTORSIZE(out_m) < 3u) return 0; kont_idwr_result_t r; int32_t ok = (qbits == 0u || qbits >= 32u) ? kont_openjev_head_eval_f32(h, ___CAST(const float*, ___BODY_AS(qh, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(oh, ___tF32VECTOR)), k, (float)temp, &r) : kont_openjev_head_eval_quant_f32(h, ___CAST(const float*, ___BODY_AS(qh, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(oh, ___tF32VECTOR)), k, (float)temp, qbits, &r); if (!ok) return 0; float *op = ___CAST(float*, ___BODY_AS(out_p, ___tF32VECTOR)); for (uint32_t i = 0u; i < 20u; ++i) op[i] = r.probs[i]; op[20] = r.confidence; uint32_t *om = ___CAST(uint32_t*, ___BODY_AS(out_m, ___tU32VECTOR)); om[0]=r.chosen_slot; om[1]=r.num_options; om[2]=r.flags; return 1; }"
-    "static int32_t kont_metal_oj_eval_shim(kont_metal_openjev_head_t *mh, ___SCMOBJ qh, ___SCMOBJ oh, uint32_t k, double temp, uint32_t nwaves, ___SCMOBJ out_p, ___SCMOBJ out_m, ___SCMOBJ out_hw) { if (!mh || k < 2u || k > 20u || (size_t)___F32VECTORSIZE(qh) < 2560u || (size_t)___F32VECTORSIZE(oh) < (size_t)k*2560u || (size_t)___F32VECTORSIZE(out_p) < 21u || (size_t)___U32VECTORSIZE(out_m) < 3u || (size_t)___F64VECTORSIZE(out_hw) < 1u) return 0; kont_idwr_result_t r; double hw_us = 0.0; if (!kont_metal_openjev_head_eval(mh, ___CAST(const float*, ___BODY_AS(qh, ___tF32VECTOR)), ___CAST(const float*, ___BODY_AS(oh, ___tF32VECTOR)), k, (float)temp, nwaves, &r, &hw_us)) return 0; float *op = ___CAST(float*, ___BODY_AS(out_p, ___tF32VECTOR)); for (uint32_t i = 0u; i < 20u; ++i) op[i] = r.probs[i]; op[20] = r.confidence; uint32_t *om = ___CAST(uint32_t*, ___BODY_AS(out_m, ___tU32VECTOR)); om[0]=r.chosen_slot; om[1]=r.num_options; om[2]=r.flags; ___CAST(double*, ___BODY_AS(out_hw, ___tF64VECTOR))[0] = hw_us; return 1; }")
+    "static int32_t kont_host_telemetry_u64_shim(___SCMOBJ out12) {
+      if ((size_t)___U64VECTORSIZE(out12) < 12u) return 0;
+      uint64_t *o = ___CAST(uint64_t*, ___BODY_AS(out12, ___tU64VECTOR));
+      o[0]  = (uint64_t)(uint32_t)kont_backend_kind();
+      o[1]  = (uint64_t)kont_hw_pcore_count();
+      o[2]  = (uint64_t)kont_hw_ecore_count();
+      o[3]  = (uint64_t)kont_hw_total_cores();
+      o[4]  = (uint64_t)kont_hw_ram_mb();
+      o[5]  = kont_hw_available_ram_bytes();
+      o[6]  = (uint64_t)kont_hw_vm_pressure_level();
+      o[7]  = (uint64_t)kont_hw_cacheline_bytes();
+      o[8]  = (uint64_t)kont_hw_l2_cache_kb();
+      o[9]  = kont_process_rss_kb();
+      o[10] = kont_process_peak_rss_kb();
+      o[11] = 0ULL;
+      return 1;
+    }")
   (fns
     ;; Minimal Domain-Agnostic POSIX mmap OS Primitives (5)
     (c-kont-mmap-open                 (nonnull-char-string unsigned-int64 int32 scheme-object) int32 "kont_mmap_open_shim")
@@ -90,14 +104,8 @@
     (c-kont-mmap-atomic-u64           (unsigned-int64 unsigned-int64 int32 unsigned-int64 unsigned-int64) unsigned-int64 "kont_mmap_atomic_u64_shim")
     (c-kont-mmap-copy-u8              (unsigned-int64 unsigned-int64 scheme-object unsigned-int32 unsigned-int32 int32) int32 "kont_mmap_copy_u8_shim")
     (c-kont-mmap-memcpy-addr          (unsigned-int64 unsigned-int64 unsigned-int64) void "kont_mmap_memcpy_addr_shim")
-    ;; Apple Silicon Platform Topology & Mach QoS OS Probes (3)
+    ;; Apple Silicon Platform Topology, Mach QoS & Host Hardware Probes (4)
     (c-kont-silicon-probe-u64         (scheme-object) int32 "kont_sil_probe_u64_shim")
     (c-kont-silicon-apply-lane-qos    (unsigned-int32) int32 "kont_silicon_apply_lane_qos")
     (c-kont-silicon-current-qos       () unsigned-int32 "kont_silicon_current_qos_class")
-    ;; Single-Backbone OpenJev-4B Native Metal/CPU Decision Head (6)
-    (c-kont-openjev-head-open         (nonnull-char-string) kont_openjev_head_t* "kont_openjev_head_open")
-    (c-kont-openjev-head-close        (kont_openjev_head_t*) void "kont_openjev_head_close")
-    (c-kont-openjev-head-eval         (kont_openjev_head_t* scheme-object scheme-object unsigned-int32 double unsigned-int32 scheme-object scheme-object) int32 "kont_oj_eval_shim")
-    (c-kont-metal-openjev-head-open   (nonnull-char-string) kont_metal_openjev_head_t* "kont_metal_openjev_head_open")
-    (c-kont-metal-openjev-head-close  (kont_metal_openjev_head_t*) void "kont_metal_openjev_head_close")
-    (c-kont-metal-openjev-head-eval   (kont_metal_openjev_head_t* scheme-object scheme-object unsigned-int32 double unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_metal_oj_eval_shim")))
+    (c-kont-host-telemetry-u64        (scheme-object) int32 "kont_host_telemetry_u64_shim")))

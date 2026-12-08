@@ -613,47 +613,6 @@ kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_bl
     return kont_load_hf_dir_profile(model_dir, KONT_DTYPE_F16, tokens_per_block, 0u);
 }
 
-int32_t kont_verify_safetensors_roundtrip(const char *path) {
-    if (!path) return 0;
-    kont_model_t *m1 = kont_model_create(2, 64, 4, 2, 128, 64, 4, 9001ULL);
-    if (!m1) return 0;
-    if (!kont_model_save_safetensors(m1, path)) {
-        kont_model_destroy(m1);
-        return 0;
-    }
-    kont_model_t *m2 = kont_model_load_safetensors(path, 2, 64, 4, 2, 128, 64, 4);
-    unlink(path);
-    if (!m2) {
-        kont_model_destroy(m1);
-        return 0;
-    }
-    kont_arena_t *a1 = kont_arena_create(16, kont_model_kv_block_bytes(m1));
-    kont_arena_t *a2 = kont_arena_create(16, kont_model_kv_block_bytes(m2));
-    kont_decode_ctx_t *c1 = kont_decode_ctx_create(m1, 32);
-    kont_decode_ctx_t *c2 = kont_decode_ctx_create(m2, 32);
-    kont_seq_t *s1 = kont_seq_create(a1, 8);
-    kont_seq_t *s2 = kont_seq_create(a2, 8);
-
-    int ok = 1;
-    int32_t t1 = 1, t2 = 1;
-    for (uint32_t p = 0; p < 6; ++p) {
-        t1 = kont_model_decode_step(m1, c1, s1, p, t1, 0ULL);
-        t2 = kont_model_decode_step(m2, c2, s2, p, t2, 0ULL);
-        if (t1 < 0 || t1 != t2) { ok = 0; break; }
-    }
-    if (ok && memcmp(c1->logits, c2->logits, 64u * sizeof(float)) != 0) ok = 0;
-
-    kont_seq_release_all(s1);
-    kont_seq_release_all(s2);
-    kont_decode_ctx_destroy(c1);
-    kont_decode_ctx_destroy(c2);
-    kont_arena_destroy(a1);
-    kont_arena_destroy(a2);
-    kont_model_destroy(m1);
-    kont_model_destroy(m2);
-    return ok;
-}
-
 static int32_t safetensors_probe(const char *path) {
     if (!path || path[0] == '\0') return 0;
     size_t len = strlen(path);

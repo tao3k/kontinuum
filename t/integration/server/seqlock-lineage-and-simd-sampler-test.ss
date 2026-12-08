@@ -17,7 +17,8 @@
 ;;; Grounded in `SingleHostSeqlockLineageAndSimdSamplerSafety.lean` (130/130)
 ;;; and CBMC `seqlock-lineage-and-simd-sampler-c11/harness.c` (91/91).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/sync/threads
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/csrc/ffi-engine

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/residency-vm
         (only-in :clan/poo/object .o .@ .call .has?)
-        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb c-kont-process-rss-kb)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-process-rss-kb)
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu)
 
 (export EmmuMemoryResidencyPolicy.
@@ -40,9 +40,9 @@
         emmu-vm-slot-mincore-bytes
         emmu-vm-get-stats)
 
-(def (emmu-host-phys-mem-bytes) (* (c-kont-hw-ram-mb) 1048576))
+(def (emmu-host-phys-mem-bytes) (* (host-hw-ram-mb) 1048576))
 (def (emmu-os-page-bytes) (host-os-page-bytes))
-(def (emmu-proc-phys-footprint-bytes) (* (c-kont-process-rss-kb) 1024))
+(def (emmu-proc-phys-footprint-bytes) (* (host-process-rss-kb) 1024))
 
 (defstruct emmu-residency-plan
   ((profile-id               : :symbol)

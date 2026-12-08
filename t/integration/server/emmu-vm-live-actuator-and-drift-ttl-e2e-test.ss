@@ -21,7 +21,7 @@
         :std/os/pid
         :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
@@ -59,7 +59,7 @@
 
 (def (%make-live-test-state name arena-blocks kv-bytes)
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 3053))
-         (arena (c-kont-arena-create arena-blocks kv-bytes))
+         (arena (emmu-arena-create arena-blocks kv-bytes))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
          (radix (radix-create arena 16))
@@ -86,7 +86,7 @@
   (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
-  (c-kont-arena-destroy arena)
+  (emmu-arena-destroy! arena)
   (c-kont-model-destroy m))
 
 (def (%make-strat nm lw)

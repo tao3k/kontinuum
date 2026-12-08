@@ -7,7 +7,8 @@
 ;;; HTTP/1.1 PEFT REST Control Plane & Stage-Ordered SSE Disconnect Zero-Rollback
 ;;; GDN Delimited Abort (`C_METAL_CUDA_FILES_CHANGED=0`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/os/pid
         :std/encoding/json
         :std/misc/ports
@@ -379,7 +380,7 @@
              (v-wn  (%synth-f32 H 607 0.8))
              (v-w   (%synth-q6k V H 613))
              (v-cnd (make-u32vector C 0))
-             (pre-n (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+             (pre-n (:- (simd-q8-prepack-bytes B H) :fixnum))
              (spine (make-protected-spine-mask '(0 1 15)))
              (extbl (make-exfold-table '((0 9 2 10000 80))))
              (cp    (make-delta-strata-control-plane 50000 #t)))
@@ -565,7 +566,7 @@
              (v-wn  (%synth-f32 H 857 0.8))
              (v-w   (%synth-q6k V H 859))
              (v-cnd (make-u32vector C 0))
-             (pre-n (:- (c-kont-substrate-q8-prepack-bytes B H) :fixnum))
+             (pre-n (:- (simd-q8-prepack-bytes B H) :fixnum))
              (spine (make-protected-spine-mask '(0 1 15)))
              (extbl (make-exfold-table '((0 9 2 10000 80))))
              (reg   (make-delta-stratum-registry 20000 #t))

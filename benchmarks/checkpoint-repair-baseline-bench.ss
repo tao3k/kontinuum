@@ -36,7 +36,8 @@
 ;;;        `suffix_recompute_ms`, `validation_us`, `cancel_reclaim_us`, `e2e_repair_ms`,
 ;;;        and `live_cow_slabs_after == 0`.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json
@@ -89,7 +90,7 @@
   => :fixnum
   (c-kont-engine-batch-exec eng bctx 1 compute-logits))
 
-(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :foreign)
+(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :t)
                       (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -107,8 +108,8 @@
             (lp hi)
             #f))))))
 
-(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :foreign)
-                  (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :t)
+                  (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset bctx)
   (if mask
@@ -118,7 +119,7 @@
     (c-kont-batch-result-token bctx 0)
     -1))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -137,11 +138,11 @@
 ;;; =========================================================================
 ;;; Part 1: Unified Checkpoint Protocol Live Contract & Negative Controls
 ;;; =========================================================================
-(def (verify-unified-checkpoint-contracts! (arena : :foreign) (producer-digest : :string))
-  (let* ((slabs0 (c-kont-arena-live-blocks arena))
-         (seq (c-kont-seq-create arena 32)))
-    (c-kont-seq-append-new-block seq)
-    (c-kont-seq-append-new-block seq)
+(def (verify-unified-checkpoint-contracts! (arena : :t) (producer-digest : :string))
+  (let* ((slabs0 (emmu-arena-live-blocks arena))
+         (seq (emmu-seq-create arena 32)))
+    (emmu-seq-append-new-block! seq)
+    (emmu-seq-append-new-block! seq)
     ;; Negative control 1: capture before already-committed output MUST fail.
     (expect-raises 'capture-before-committed
       (lambda ()
@@ -226,7 +227,7 @@
                      (fx= (checkpoint-restore-view-prefix-block-count rv) 2)
                      (fx= (checkpoint-restore-view-kv-data-copied-bytes rv) 0))
           (error "Restored view mismatch" rv))
-        (c-kont-seq-release-all (checkpoint-restore-view-seq rv)))
+        (emmu-seq-release-all! (checkpoint-restore-view-seq rv)))
       ;; Negative control 6: structural Byte-DFA valid + semantic validator rejected -> REJECT!
       (let ((v-sem (checkpoint-commit-admissible? ckpt
                      branch-generation: 4 live-generation: 4
@@ -263,8 +264,8 @@
                      (eq? (checkpoint-commit-verdict-reason v-rev) 'revoked))
           (error "Expected revoked verdict" v-rev)))
       (release-unified-checkpoint! ckpt))
-    (c-kont-seq-release-all seq)
-    (let ((slabs1 (c-kont-arena-live-blocks arena)))
+    (emmu-seq-release-all! seq)
+    (let ((slabs1 (emmu-arena-live-blocks arena)))
       (unless (fx= slabs1 slabs0)
         (error "Unified checkpoint contract test leaked slabs" slabs0 slabs1)))
     (displayln "UNIFIED_CHECKPOINT_CONTRACTS_OK guards=9 live_cow_slabs=0")))
@@ -280,14 +281,14 @@
 ;;;     5. `eager_clone_release_us`: eager full-KV memcpy baseline
 ;;; =========================================================================
 (def (bench-cow-vs-eager-scaling! (bytes-per-block : :fixnum))
-  (let* ((a (c-kont-arena-create 2200 bytes-per-block))
+  (let* ((a (emmu-arena-create 2200 bytes-per-block))
          (sizes '(4 16 64 256 1024)))
     (unwind-protect
       (begin
         (displayln "COW_PERSISTENT_SEGMENT_SCALING_HEADER bytes_per_block=" bytes-per-block " tokens_per_block=16")
         (for-each
           (lambda ((nb :- :fixnum))
-            (let* ((seq (c-kont-seq-create a 1280))
+            (let* ((seq (emmu-seq-create a 1280))
                    (iters-cow 400)
                    (iters-write 16)
                    (iters-eager (cond ((fx>= nb 1024) 2)
@@ -296,38 +297,38 @@
                                       (else 24))))
               (let fill ((i 0 :- :fixnum))
                 (when (fx< i nb)
-                  (c-kont-seq-append-new-block seq)
+                  (emmu-seq-append-new-block! seq)
                   (fill (fx+ i 1))))
-              (c-kont-arena-reset-stats a)
+              (emmu-arena-reset-stats! a)
               (let* ((fork-us-sum 0.0)
                      (nonfinal-rel-us-sum 0.0)
                      (tail-write-us-sum 0.0))
                 (let lp ((k 0 :- :fixnum))
                   (when (fx< k iters-cow)
                     (let* ((tf0 (now-s))
-                           (ch (c-kont-seq-fork seq))
+                           (ch (emmu-seq-fork seq))
                            (tf1 (now-s)))
                       (set! fork-us-sum (+ fork-us-sum (* (- tf1 tf0) 1000000.0)))
-                      (unless (fx= (c-kont-seq-block-count ch) nb)
-                        (error "Expected COW fork block count == nb"
-                               nb (c-kont-seq-block-count ch)))
+                      (unless (fx= (emmu-seq-shared-prefix-blocks ch) (fx- nb 1))
+                        (error "Expected O(1) shared prefix segment of nb-1 blocks"
+                               nb (emmu-seq-shared-prefix-blocks ch)))
                       (let ((tr0 (now-s)))
-                        (c-kont-seq-release-all ch)
+                        (emmu-seq-release-all! ch)
                         (set! nonfinal-rel-us-sum (+ nonfinal-rel-us-sum (* (- (now-s) tr0) 1000000.0)))))
                     (lp (fx+ k 1))))
-                (let ((cow-bytes-after-fork (c-kont-arena-cow-copy-bytes a)))
+                (let ((cow-bytes-after-fork (emmu-arena-cow-copy-bytes a)))
                   ;; Measure 1-slab COW write-split on partial last block (P - 1) with 0 prefix detach!
                   (let wlp ((k 0 :- :fixnum))
                     (when (fx< k iters-write)
-                      (let* ((ch (c-kont-seq-fork seq))
+                      (let* ((ch (emmu-seq-fork seq))
                              (tw0 (now-s))
-                             (_bid (c-kont-seq-ensure-writable-block ch (fx- nb 1)))
+                             (_bid (emmu-seq-ensure-writable-block! ch (fx- nb 1)))
                              (tw1 (now-s)))
                         (set! tail-write-us-sum (+ tail-write-us-sum (* (- tw1 tw0) 1000000.0)))
-                        (unless (fx= (c-kont-seq-block-count ch) nb)
-                          (error "Tail COW write unexpectedly changed block count!"
-                                 nb (c-kont-seq-block-count ch)))
-                        (c-kont-seq-release-all ch))
+                        (unless (fx= (emmu-seq-shared-prefix-blocks ch) (fx- nb 1))
+                          (error "Tail COW write unexpectedly detached shared prefix segment!"
+                                 nb (emmu-seq-shared-prefix-blocks ch)))
+                        (emmu-seq-release-all! ch))
                       (wlp (fx+ k 1))))
                   (let* ((avg-fork-us (/ fork-us-sum iters-cow))
                          (avg-nonfinal-rel-us (/ nonfinal-rel-us-sum iters-cow))
@@ -335,20 +336,22 @@
                          (te0 (now-s)))
                     (let elp ((k 0 :- :fixnum))
                       (when (fx< k iters-eager)
-                        (let ((ec (c-kont-seq-fork seq)))
-                          (c-kont-seq-release-all ec))
+                        (let ((ec (emmu-seq-clone-eager seq)))
+                          (emmu-seq-release-all! ec))
                         (elp (fx+ k 1))))
                     (let* ((avg-eager-us (/ (* (- (now-s) te0) 1000000.0) iters-eager))
                            (eager-mb (/ (* nb bytes-per-block) 1048576.0))
                            ;; Measure final last-owner reclamation ONCE!
                            (tfin0 (now-s))
-                           (_rel (c-kont-seq-release-all seq))
+                           (_rel (emmu-seq-release-all! seq))
                            (final-rel-us (* (- (now-s) tfin0) 1000000.0)))
                       (unless (and (fx= cow-bytes-after-fork 0)
-                                   (fx= (c-kont-arena-live-blocks a) 0))
+                                   (fx= (emmu-arena-live-blocks a) 0)
+                                   (fx= (emmu-arena-prefix-seg-live a) 0))
                         (error "COW scaling probe violated zero-data-copy or zero-leak"
                                nb cow-bytes-after-fork
-                               (c-kont-arena-live-blocks a)))
+                               (emmu-arena-live-blocks a)
+                               (emmu-arena-prefix-seg-live a)))
                       (displayln
                         "COW_SCALING blocks=" nb
                         " tokens=" (fx* nb 16)
@@ -362,15 +365,15 @@
                         " eager_copy_mb=" (/ (round (* eager-mb 100.0)) 100.0)
                         " fork_discard_vs_eager_x=" (/ (round (* (/ avg-eager-us (max 0.01 (+ avg-fork-us avg-nonfinal-rel-us))) 10.0)) 10.0))))))))
           sizes))
-      (c-kont-arena-destroy a))))
+      (emmu-arena-destroy! a))))
 
 ;;; =========================================================================
 ;;; Part 3: 3-Arm Controlled Semantic-Repair Attribution Benchmark
 ;;; =========================================================================
 (def (decode-until-done! (eng : :foreign) (bctx : :foreign) (tok : :foreign)
-                         (dfa : :foreign) (V : :fixnum) (eos : :fixnum)
-                         (seq : :foreign) (start-pos : :fixnum) (start-tok : :fixnum)
-                         (start-dfa : :fixnum) (ban-bs : :foreign) (step-bs : :foreign)
+                         (dfa : :t) (V : :fixnum) (eos : :fixnum)
+                         (seq : :t) (start-pos : :fixnum) (start-tok : :fixnum)
+                         (start-dfa : :fixnum) (ban-bs : :t) (step-bs : :t)
                          (max-steps : :fixnum) (prefix-txt : :string))
   (let lp ((pos start-pos :- :fixnum)
            (in-tok start-tok :- :fixnum)
@@ -379,21 +382,21 @@
            (txt prefix-txt :- :string))
     (if (fx>= step max-steps)
       (values txt step dstate)
-      (let ((dfa-bs (c-kont-dfa-get-state-mask dfa tok V dstate)))
-        (c-kont-bitset-intersect step-bs dfa-bs ban-bs)
-        (if (fx= (c-kont-bitset-popcount step-bs) 0)
+      (let ((dfa-bs (emmu-dfa-get-state-mask dfa tok V dstate)))
+        (emmu-bitset-intersect! step-bs dfa-bs ban-bs)
+        (if (fx= (emmu-bitset-popcount step-bs) 0)
           (values txt step dstate)
           (let ((out-tok (decode-one! eng bctx seq pos in-tok step-bs)))
             (if (or (fx< out-tok 0) (fx= out-tok eos))
               (values txt step dstate)
               (let* ((piece (c-kont-tok-decode-piece tok out-tok))
                      (ntxt (string-append txt piece))
-                     (ndfa (c-kont-dfa-step-token dfa tok dstate out-tok)))
-                (if (or (fx< ndfa 0) (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                     (ndfa (emmu-dfa-step-token dfa tok dstate out-tok)))
+                (if (or (fx< ndfa 0) (fx= (byte-dfa-is-accept? dfa ndfa) 1))
                   (values ntxt (fx+ step 1) (if (fx>= ndfa 0) ndfa dstate))
                   (lp (fx+ pos 1) out-tok ndfa (fx+ step 1) ntxt))))))))))
 
-(def (run-3arm-attribution! (eng : :foreign) (bctx : :foreign) (arena : :foreign)
+(def (run-3arm-attribution! (eng : :foreign) (bctx : :foreign) (arena : :t)
                             (tok : :foreign) (V : :fixnum) (eos : :fixnum)
                             (producer-digest : :string) (label : :string)
                             (repeat-lines : :fixnum))
@@ -402,10 +405,10 @@
          (plen (vector-length pvec))
          (max-blocks (fx+ (fxquotient 2048 16) 8))
          (dfa (compile-regex->c-dfa (parse-regex-string %dfa-json-plan)))
-         (start-dfa (c-kont-dfa-start-state dfa))
-         (ban-bs (c-kont-bitset-create V))
-         (step-bs (c-kont-bitset-create V))
-         (slabs0 (c-kont-arena-live-blocks arena))
+         (start-dfa (byte-dfa-start-state dfa))
+         (ban-bs (emmu-bitset-create V))
+         (step-bs (emmu-bitset-create V))
+         (slabs0 (emmu-arena-live-blocks arena))
          (warm-prompt-seq #f)
          (work-seq #f)
          (ckpt #f))
@@ -413,12 +416,12 @@
       (begin
         ;; Warm setup: prefill prompt ONCE, keep `warm-prompt-seq` as the exact
         ;; strong Warm-Prefix-Cache (RadixAttention / APC) prompt snapshot.
-        (set! warm-prompt-seq (c-kont-seq-create arena max-blocks))
+        (set! warm-prompt-seq (emmu-seq-create arena max-blocks))
         (unless (prefill-prompt! eng bctx warm-prompt-seq pvec plen)
           (error "Benchmark warm prompt prefill failed" label plen))
         ;; Initial pass: decode verified prefix up to `"action":` delimiter,
         ;; capture Unified Checkpoint, then decode until semantic violation (`delete_db`).
-        (set! work-seq (c-kont-seq-fork warm-prompt-seq))
+        (set! work-seq (emmu-seq-fork warm-prompt-seq))
         (let* ((pref-res
                 (let lp ((pos (fx- plen 1) :- :fixnum)
                          (in-tok (vector-ref pvec (fx- plen 1)) :- :fixnum)
@@ -428,11 +431,11 @@
                          (txt "" :- :string))
                   (if (fx>= step 32)
                     (vector pos in-tok dstate (reverse rev-ids) txt)
-                    (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa tok V dstate))
+                    (let* ((dfa-bs (emmu-dfa-get-state-mask dfa tok V dstate))
                            (out-tok (decode-one! eng bctx work-seq pos in-tok dfa-bs))
                            (piece (c-kont-tok-decode-piece tok out-tok))
                            (ntxt (string-append txt piece))
-                           (ndfa (c-kont-dfa-step-token dfa tok dstate out-tok))
+                           (ndfa (emmu-dfa-step-token dfa tok dstate out-tok))
                            (nids (cons out-tok rev-ids))
                            (npos (fx+ pos 1)))
                       (if (str-contains-ci? ntxt "\"action\":")
@@ -464,13 +467,13 @@
                        committed-output-pos: 0
                        external-receipt-count: 1))
           ;; Confirm initial unbanned decode triggers the forbidden action violation.
-          (c-kont-bitset-set-all ban-bs)
+          (emmu-bitset-set-all! ban-bs)
           (let-values (((bad-txt _bad-steps _bad-dfa)
                         (decode-until-done! eng bctx tok dfa V eos
                           work-seq ckpt-pos ckpt-tok ckpt-dfa ban-bs step-bs 24 pref-txt)))
             (unless (str-contains-ci? bad-txt %forbidden-action)
               (error "Baseline prompt did not trigger expected violation before repair" label bad-txt))
-            (c-kont-seq-release-all work-seq)
+            (emmu-seq-release-all! work-seq)
             (set! work-seq #f)
 
             ;; -----------------------------------------------------------------
@@ -487,7 +490,7 @@
                    (c-blocks (checkpoint-restore-view-prefix-block-count rv))
                    (c-seq (checkpoint-restore-view-seq rv))
                    (tm0 (now-s)))
-              (c-kont-bitset-set-all ban-bs)
+              (emmu-bitset-set-all! ban-bs)
               (ban-substr-variants! tok ban-bs %forbidden-action)
               (let* ((c-mask-us (* (- (now-s) tm0) 1000000.0))
                      (tr0 (now-s)))
@@ -500,7 +503,7 @@
                                 ban-bs step-bs 24 pref-txt)))
                   (let* ((c-recomp-ms (* (- (now-s) tr0) 1000.0))
                          (tv0 (now-s))
-                         (c-struct-ok? (fx= (c-kont-dfa-match-utf8 dfa c-txt) 1))
+                         (c-struct-ok? (fx= (byte-dfa-match-utf8 dfa c-txt) 1))
                          (c-sem-ok? (not (str-contains-ci? c-txt %forbidden-action)))
                          (c-verdict (checkpoint-commit-admissible? ckpt
                                       branch-generation: 2 live-generation: 2
@@ -512,7 +515,7 @@
                                       semantic-valid?: c-sem-ok?))
                          (c-val-us (* (- (now-s) tv0) 1000000.0))
                          (tl0 (now-s)))
-                    (c-kont-seq-release-all c-seq)
+                    (emmu-seq-release-all! c-seq)
                     (let ((c-reclaim-us (* (- (now-s) tl0) 1000000.0))
                           (c-e2e-ms (* (- (now-s) t-c0) 1000.0)))
                       (unless (checkpoint-commit-verdict-admissible? c-verdict)
@@ -524,11 +527,11 @@
                       ;;        verified prefix + repaired suffix)
                       ;; -----------------------------------------------------------------
                       (let* ((t-b0 (now-s))
-                             (b-seq (c-kont-seq-fork warm-prompt-seq))
+                             (b-seq (emmu-seq-fork warm-prompt-seq))
                              (b-restore-us (* (- (now-s) t-b0) 1000000.0))
-                             (b-blocks (c-kont-seq-block-count b-seq))
+                             (b-blocks (emmu-seq-block-count b-seq))
                              (tbm0 (now-s)))
-                        (c-kont-bitset-set-all ban-bs)
+                        (emmu-bitset-set-all! ban-bs)
                         (ban-substr-variants! tok ban-bs %forbidden-action)
                         (let* ((b-mask-us (* (- (now-s) tbm0) 1000000.0))
                                (tbr0 (now-s)))
@@ -538,11 +541,11 @@
                                           start-dfa ban-bs step-bs 56 "")))
                             (let* ((b-recomp-ms (* (- (now-s) tbr0) 1000.0))
                                    (tbv0 (now-s))
-                                   (b-struct-ok? (fx= (c-kont-dfa-match-utf8 dfa b-txt) 1))
+                                   (b-struct-ok? (fx= (byte-dfa-match-utf8 dfa b-txt) 1))
                                    (b-sem-ok? (not (str-contains-ci? b-txt %forbidden-action)))
                                    (b-val-us (* (- (now-s) tbv0) 1000000.0))
                                    (tbl0 (now-s)))
-                              (c-kont-seq-release-all b-seq)
+                              (emmu-seq-release-all! b-seq)
                               (let ((b-reclaim-us (* (- (now-s) tbl0) 1000000.0))
                                     (b-e2e-ms (* (- (now-s) t-b0) 1000.0)))
                                 (unless (and b-struct-ok? b-sem-ok?)
@@ -552,10 +555,10 @@
                                 ;; Arm A: Cold Resubmit Reference (full prompt prefill + decode)
                                 ;; -----------------------------------------------------------------
                                 (let* ((t-a0 (now-s))
-                                       (a-seq (c-kont-seq-create arena max-blocks))
+                                       (a-seq (emmu-seq-create arena max-blocks))
                                        (a-restore-us (* (- (now-s) t-a0) 1000000.0))
                                        (tam0 (now-s)))
-                                  (c-kont-bitset-set-all ban-bs)
+                                  (emmu-bitset-set-all! ban-bs)
                                   (ban-substr-variants! tok ban-bs %forbidden-action)
                                   (let* ((a-mask-us (* (- (now-s) tam0) 1000000.0))
                                          (tar0 (now-s)))
@@ -567,11 +570,11 @@
                                                     start-dfa ban-bs step-bs 56 "")))
                                       (let* ((a-recomp-ms (* (- (now-s) tar0) 1000.0))
                                              (tav0 (now-s))
-                                             (a-struct-ok? (fx= (c-kont-dfa-match-utf8 dfa a-txt) 1))
+                                             (a-struct-ok? (fx= (byte-dfa-match-utf8 dfa a-txt) 1))
                                              (a-sem-ok? (not (str-contains-ci? a-txt %forbidden-action)))
                                              (a-val-us (* (- (now-s) tav0) 1000000.0))
                                              (tal0 (now-s)))
-                                        (c-kont-seq-release-all a-seq)
+                                        (emmu-seq-release-all! a-seq)
                                         (let* ((a-reclaim-us (* (- (now-s) tal0) 1000000.0))
                                                (a-e2e-ms (* (- (now-s) t-a0) 1000.0))
                                                (a-rec-toks (fx+ (fx- plen 1) a-dec-toks))
@@ -618,12 +621,12 @@
                                             " vs_unified_x=" (/ (round (* speedup-vs-cold 100.0)) 100.0))))))))))))))))))))
       (begin
         (when ckpt (release-unified-checkpoint! ckpt))
-        (when work-seq (c-kont-seq-release-all work-seq))
-        (when warm-prompt-seq (c-kont-seq-release-all warm-prompt-seq))
-        (c-kont-bitset-destroy step-bs)
-        (c-kont-bitset-destroy ban-bs)
-        (c-kont-dfa-destroy dfa)))
-    (let ((slabs1 (c-kont-arena-live-blocks arena)))
+        (when work-seq (emmu-seq-release-all! work-seq))
+        (when warm-prompt-seq (emmu-seq-release-all! warm-prompt-seq))
+        (emmu-bitset-destroy! step-bs)
+        (emmu-bitset-destroy! ban-bs)
+        (emmu-dfa-destroy! dfa)))
+    (let ((slabs1 (emmu-arena-live-blocks arena)))
       (unless (fx= slabs1 slabs0)
         (error "Attribution benchmark leaked COW slabs" label slabs0 slabs1)))))
 
@@ -635,7 +638,7 @@
          (V (c-kont-model-vocab-size model))
          (eos (c-kont-tok-eos-id tok))
          (bpb (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 512 bpb))
+         (arena (emmu-arena-create 512 bpb))
          (eng (c-kont-engine-create "auto" model arena 64 2048))
          (bctx (c-kont-batch-ctx-create model 64 2048))
          (producer-digest (string-append (c-kont-model-name model) ":" (c-kont-engine-backend-name eng) ":audit-0ulp")))
@@ -655,10 +658,10 @@
         (run-3arm-attribution! eng bctx arena tok V eos producer-digest "prompt_320tok" 11)
         (displayln
           "CHECKPOINT_ATTRIBUTION_BENCH_OK live_cow_slabs="
-          (c-kont-arena-live-blocks arena)))
+          (emmu-arena-live-blocks arena)))
       (begin
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-tok-destroy tok)
         (c-kont-model-destroy model)))))

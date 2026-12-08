@@ -15,7 +15,7 @@
 ;;;     4 E-Core `ATTN-3` Stage-0 workers via `dynamic-wave-execute-tdp-paced-smp!`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-vpt-megawave
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
 (export +vpt-megawave-cap-merkle-4096+
@@ -90,20 +90,20 @@
                                 (top-k : :fixnum)
                                 (ram-budget-mib : :fixnum := 256)
                                 (min-headroom-mib : :fixnum := 2048))
-  (let ((h (c-kont-vpt-megawave-open
+  (let ((h (vpt-megawave-open
              n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
              max-batch top-k ram-budget-mib min-headroom-mib)))
     (if (= h 0)
       #f
       (make-vpt-megawave-engine
         (box h) n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
-        max-batch top-k (c-kont-vpt-megawave-weight-bytes h)))))
+        max-batch top-k (vpt-megawave-weight-bytes h)))))
 
 (def (close-vpt-megawave-engine! (eng :~ vpt-megawave-engine?)) => :void
   (let* ((bx (vpt-megawave-engine-handle-box eng))
          (h  (unbox bx)))
     (when (> h 0)
-      (c-kont-vpt-megawave-close h)
+      (vpt-megawave-close! h)
       (set-box! bx 0))))
 
 (defstruct vpt-megawave-submit-receipt
@@ -157,7 +157,7 @@
         (u32vector-set! cfg 10 min-hot-tokens)
         (u32vector-set! cfg 11 flags)
         (u32vector-set! cfg 12 tenant-domain)
-        (let ((ok (c-kont-vpt-megawave-submit-async
+        (let ((ok (vpt-megawave-submit-async!
                     h x-logical tokens req-domains req-policy-seals
                     logical-spine-bits logical-surprisal cfg epoch st4)))
           (if (fx= ok 1)
@@ -186,7 +186,7 @@
       #f
       (let ((m2 (make-f64vector 2 0.0))
             (c5 (make-u32vector 5 0)))
-        (let ((ok (c-kont-vpt-megawave-await h slot expected-domain y-logical-out m2 c5)))
+        (let ((ok (vpt-megawave-await! h slot expected-domain y-logical-out m2 c5)))
           (if (fx= ok 1)
             (make-vpt-megawave-await-result
               (f64vector-ref m2 0) (f64vector-ref m2 1)
@@ -208,7 +208,7 @@
     (if (= h 0)
       #f
       (let* ((ms1 (make-f64vector 1 0.0))
-             (ok  (c-kont-vpt-megawave-refresh-exfold
+             (ok  (vpt-megawave-refresh-exfold!
                     h slot layer-start layer-count
                     max-pin exp-b slc-b slc-t min-cos ms1)))
         (if (fx= ok 1)

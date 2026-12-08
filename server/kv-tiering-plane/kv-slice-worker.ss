@@ -11,7 +11,7 @@
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/compute-plane/worker-executor)
@@ -175,7 +175,7 @@
          (tot (:- (vector-ref msg 6) :fixnum))
          (comp (:- (vector-ref msg 7) Completion))
          (t0 (now-s))
-         (rc (c-kont-seq-copy-dram-slice dst-seq off start-blk cnt))
+         (rc (emmu-seq-copy-dram-slice! dst-seq off start-blk cnt))
          (dt (* (- (now-s) t0) 1000.0))
          (end-blk (fxmin tot (fx+ start-blk cnt)))
          (next-st (if (fx= rc 1)
@@ -200,7 +200,7 @@
          (tot (:- (vector-ref msg 6) :fixnum))
          (comp (:- (vector-ref msg 7) Completion))
          (t0 (now-s))
-         (rc (c-kont-seq-offload-copy-slice off src-seq start-blk cnt))
+         (rc (emmu-seq-offload-copy-slice! off src-seq start-blk cnt))
          (dt (* (- (now-s) t0) 1000.0))
          (end-blk (fxmin tot (fx+ start-blk cnt)))
          (next-st (if (fx>= rc 0)

@@ -16,7 +16,7 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -168,7 +168,7 @@
                        (fxmin 640 (fxmin arena-toks (fxmax ctx-len (fx- s.max-seq-len 8))))))
            (ctx-blks (fxmax 1 (fxquotient (fx+ ctx-len (fx- tpb 1)) tpb)))
            (ssm-cap (if (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                      (fxmax 2 (c-kont-arena-ssm-capacity s.arena))
+                      (fxmax 2 (emmu-arena-ssm-capacity s.arena))
                       s.arena-blocks))
            (max-fork-slabs (fxmin (fxmax 1 (fx- ssm-cap 2))
                                   (fxmax 1 (fx- s.arena-blocks (fx+ ctx-blks 2)))))
@@ -182,7 +182,7 @@
                                (large-slab? (fxmin 64 (fxmin gpu-batch pf-arena-toks)))
                                (else (fxmin gpu-batch pf-arena-toks))))
            (base-max-blks (fxmax 16 (fx+ (fxquotient (fx+ ctx-long (fx- tpb 1)) tpb) 8)))
-           (base-seq (if skip-calib? #f (c-kont-seq-create s.arena base-max-blks))))
+           (base-seq (if skip-calib? #f (emmu-seq-create s.arena base-max-blks))))
       (set! *pf-chunk-mode* pf-mode)
       (let ((cl-env (getenv "KONTINUUM_PREFILL_CLOSED_LOOP" #f)))
         (set! *pf-closed-loop?*
@@ -221,7 +221,7 @@
                     (let ((best-ms 999999.0))
                       (let rlp-c ((rep 0 :- :fixnum))
                         (when (fx< rep b-reps)
-                          (let ((fk (c-kont-seq-fork base-seq)))
+                          (let ((fk (emmu-seq-fork base-seq)))
                             (when fk
                               (c-kont-batch-reset s.bctx)
                               (let push-c ((j 0 :- :fixnum))
@@ -233,7 +233,7 @@
                                      (dt (* (- (now-s) t0) 1000.0)))
                                 (when (and (fx= ran b-raw) (fx> rep 0) (fl< dt best-ms))
                                   (set! best-ms dt)))
-                              (c-kont-seq-release-all fk)))
+                              (emmu-seq-release-all! fk)))
                           (rlp-c (fx+ rep 1))))
                       (if (fl< best-ms 99999.0)
                         (f64vector-set! *hw-t-anchors* idx best-ms)
@@ -254,7 +254,7 @@
                         (let ((forks (make-vector b #f)))
                           (let flp ((j 0 :- :fixnum))
                             (when (fx< j b)
-                              (vector-set! forks j (c-kont-seq-fork base-seq))
+                              (vector-set! forks j (emmu-seq-fork base-seq))
                               (flp (fx+ j 1))))
                           (c-kont-batch-reset s.bctx)
                           (let push-lp ((j 0 :- :fixnum))
@@ -271,7 +271,7 @@
                           (let rel-lp ((j 0 :- :fixnum))
                             (when (fx< j b)
                               (let ((fk (vector-ref forks j)))
-                                (when fk (c-kont-seq-release-all fk)))
+                                (when fk (emmu-seq-release-all! fk)))
                               (rel-lp (fx+ j 1)))))
                         (rlp (fx+ rep 1))))
                     (when (fl< best-ms 99999.0)
@@ -293,7 +293,7 @@
           (let ((best-long 999999.0))
             (let rlp2 ((rep 0 :- :fixnum))
               (when (fx< rep 4)
-                (let ((fk (c-kont-seq-fork base-seq)))
+                (let ((fk (emmu-seq-fork base-seq)))
                   (when fk
                     (c-kont-batch-reset s.bctx)
                     (c-kont-batch-push-unmasked s.bctx fk ctx-long 42)
@@ -302,14 +302,14 @@
                            (dt (* (- (now-s) t0) 1000.0)))
                       (when (and (fx> rep 0) (< dt best-long))
                         (set! best-long dt)))
-                    (c-kont-seq-release-all fk)))
+                    (emmu-seq-release-all! fk)))
                 (rlp2 (fx+ rep 1))))
             (let* ((t1 (f64vector-ref *hw-t-anchors* 0))
                    (dk (fl/ (fixnum->flonum (fx- ctx-long ctx-len)) 1000.0)))
               (when (and (fl< best-long 99999.0) (fl> dk 0.1))
                 (set! *hw-kv-ms-per-k* (flmax 0.5 (flmin 25.0 (fl/ (flmax 0.0 (fl- best-long t1)) dk))))))))
 
-        (c-kont-seq-release-all base-seq)
+        (emmu-seq-release-all! base-seq)
 
         ;; Phase L1: probe real prefill chunk latencies across `C in {32, 64, 128, 256}`
         ;; (up to `pf-probe-cap`) on fresh temporary sequences (0 leaked slabs!).
@@ -322,7 +322,7 @@
                   (let ((best-ms 999999.0))
                     (let rlp3 ((rep 0 :- :fixnum))
                       (when (fx< rep pf-reps)
-                        (let ((pf-seq (c-kont-seq-create s.arena 32)))
+                        (let ((pf-seq (emmu-seq-create s.arena 32)))
                           (when pf-seq
                             (c-kont-batch-reset s.bctx-pf)
                             (let fill ((j 0 :- :fixnum))
@@ -334,7 +334,7 @@
                                    (dt (* (- (now-s) t0) 1000.0)))
                               (when (and (fx= ran c) (fx> rep 0) (fl< dt best-ms))
                                 (set! best-ms dt)))
-                            (c-kont-seq-release-all pf-seq)))
+                            (emmu-seq-release-all! pf-seq)))
                         (rlp3 (fx+ rep 1))))
                     (when (fl< best-ms 99999.0)
                       (f64vector-set! *hw-pf-t-ms* idx best-ms)))
@@ -344,7 +344,7 @@
               (plp-c (fx+ idx 1)))))
 
         (c-kont-engine-gpu-timeline-reset s.engine)
-        (c-kont-arena-reset-stats s.arena)
+        (emmu-arena-reset-stats! s.arena)
 
         ;; Enforce monotonicity across anchors (reject isolated OS spikes where T(B_i) > T(B_{i+1})).
         (let ((n (vector-length *hw-b-anchors*)))

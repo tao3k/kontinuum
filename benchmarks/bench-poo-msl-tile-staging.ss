@@ -9,7 +9,8 @@
 ;;; bit-exact `Q4_0 8x64 AMX` 0-ULP GPU verification (`memcmp == 0`, `B=1==B=N`),
 ;;; negative-control mutant rejection, and cold/warm CAS PSO promotion.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/engine
@@ -34,7 +35,7 @@
   ;; 2. Live Apple M2 Pro Metal GPU `memcmp == 0` qualification across dim={512, 1024, 2048} & B={1, 8, 16}
   (when (= (c-kont-backend-available "metal") 1)
     (let* ((model (c-kont-model-create 2 512 8 2 1024 256 16 42))
-           (arena (c-kont-arena-create 128 (c-kont-model-kv-block-bytes model)))
+           (arena (emmu-arena-create 128 (c-kont-model-kv-block-bytes model)))
            (eng   (c-kont-engine-create "metal" model arena 8 128)))
       (dynamic-wind
         (lambda () (void))
@@ -106,6 +107,6 @@
               (evolution-engine-reset-worker! evo1))))
         (lambda ()
           (c-kont-engine-destroy eng)
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy model)))))
   (displayln "POO_MSL_TILE_STAGING_ALL_OK"))

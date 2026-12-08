@@ -28,8 +28,7 @@
 ;;;   - `'epistemic/vocab-epilogue`
 ;;;   - `'epistemic/ttt-escalate`
 
-(import :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler

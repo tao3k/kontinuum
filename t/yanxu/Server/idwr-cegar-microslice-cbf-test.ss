@@ -10,7 +10,7 @@
 ;;;   under Control-Barrier Function (CBF) governance (`< 512 MiB` RAM, `0 Swap`)!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -282,9 +282,9 @@
                             " dirty_hw_parity=" (fmt2 q-dppm) " ppm"))
          ;; Close BOTH models cleanly & verify zero Metal leak!
          (_      (close-spine-lda-wavefront! g-sw))
-         (_      (c-kont-idwr-pager-close g-pgr))
+         (_      (idwr-pager-close! g-pgr))
          (_      (close-spine-lda-wavefront! q-sw))
-         (_      (c-kont-idwr-pager-close q-pgr))
+         (_      (idwr-pager-close! q-pgr))
          (best-red (max q-red g-red))
          (ok67   (cegar-cbf-contract-admitted?
                    0 wave 4

@@ -9,7 +9,7 @@
 ;;; over stateless `c-kont-idwr-neon-lm-head-op` + `c-kont-slda-hw-slot-ctrl`!).
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
@@ -72,7 +72,7 @@
          (u8  (make-u64vector 8 0))
          (buf (or out-f32 +lm-dum-f32+))
          (cap (if out-f32 (f32vector-length out-f32) 0))
-         (ok  (c-kont-idwr-neon-lm-head-op
+         (ok  (idwr-neon-lm-head-op!
                 gp ed +neon-lm-mode-embd+ n cap 0 0
                 tids-u32 +lm-dum-f32+ +lm-dum-u32+ buf f4 u8)))
     (unless (= ok 1) (error "ZeroCopyEmbdHead stateless lookup failed" gp))
@@ -121,7 +121,7 @@
   (let* ((h   (unbox (.@ sw handle-box)))
          (u4  (make-u64vector 4 0))
          (ev  (or expand-eids-u32 +lm-dum-u32+))
-         (ok  (c-kont-slda-hw-slot-ctrl h 2 target-slots expand-stride 0 0 0 ev 0 u4)))
+         (ok  (slda-hw-slot-ctrl! h 2 target-slots expand-stride 0 0 0 ev 0 u4)))
     (unless (= ok 1) (error "spine-breathe-slots! failed" target-slots))
     (let ((sv (.@ sw spine-eids-vec)))
       (when sv
@@ -160,7 +160,7 @@
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))
          (u8   (make-u64vector 8 0))
-         (ok   (c-kont-idwr-neon-lm-head-op
+         (ok   (idwr-neon-lm-head-op!
                  gp hd +neon-lm-mode-full+ wave-tokens tile-mb n-threads 0
                  +lm-dum-u32+ hidden-wave-f32 ids lgs f4 u8)))
     (unless (= ok 1) (error "NEON wavefront LM-Head failed" gp))
@@ -188,7 +188,7 @@
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))
          (u8   (make-u64vector 8 0))
-         (ok   (c-kont-idwr-neon-lm-head-op
+         (ok   (idwr-neon-lm-head-op!
                  gp hd +neon-lm-mode-short+ wave-tokens start-id count n-threads
                  +lm-dum-u32+ hidden-wave-f32 ids lgs f4 u8)))
     (unless (= ok 1) (error "NEON shortlist LM-Head failed" gp))

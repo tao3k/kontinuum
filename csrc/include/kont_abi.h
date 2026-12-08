@@ -52,12 +52,38 @@ typedef enum {
 #define KONT_ALAYER_GLOBAL     (1u << 1)
 #define KONT_ALAYER_K_EQ_V     (1u << 2)
 
+struct kont_qwen4_session;
+
+/* Stateless POD views over Scheme-owned slab/page-table/bitset buffers (ADR-0189). */
+struct kont_arena {
+    uint32_t      max_blocks;
+    uint32_t      bytes_per_block;
+    size_t        slab_alloc_bytes;
+    uint8_t      *slab_mem;
+    uint8_t       slab_mem_is_mmap;
+    uint32_t      high_water_live_index;
+    kont_arena_t *ssm_pool;
+};
+
+struct kont_seq {
+    kont_arena_t              *arena;
+    uint32_t                   max_blocks;
+    uint32_t                   num_blocks;
+    int32_t                   *block_ids;
+    int32_t                    ssm_slot_id;
+    struct kont_qwen4_session *qwen4_sess;
+};
+
+struct kont_bitset {
+    uint32_t  vocab_size;
+    uint32_t  n_words;
+    uint64_t *words;
+};
+
 typedef struct kont_ring        kont_ring_t;
 typedef struct kont_seq         kont_seq_t;
-typedef struct kont_offload_seq kont_offload_seq_t;
-typedef struct kont_disk_store  kont_disk_store_t;
 typedef struct kont_decode_ctx  kont_decode_ctx_t;
-typedef struct kont_bitset     kont_bitset_t;
+typedef struct kont_bitset      kont_bitset_t;
 typedef struct kont_radix      kont_radix_t;
 typedef struct kont_plas       kont_plas_t;
 typedef struct kont_tokenizer  kont_tokenizer_t;
@@ -78,123 +104,10 @@ uint64_t kont_process_rss_kb(void);
 uint64_t kont_process_peak_rss_kb(void);
 
 /* =========================================================================
- * 2. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
+ * 2. Pure-Scheme Owned KV/MLA/SSM Slab Arena, EMMU, SIMD, IDWR, DFA, Lineage
+ *    (All C control-plane / arena / EMMU / SIMD / IDWR excised in ADR-0191;
+ *     C/Metal kernels only read stateless POD views of Scheme-owned slabs.)
  * ========================================================================= */
-kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block);
-void          kont_arena_destroy(kont_arena_t *arena);
-int32_t       kont_slab_alloc(kont_arena_t *arena);
-int32_t       kont_slab_retain(kont_arena_t *arena, int32_t block_id);
-int32_t       kont_slab_release(kont_arena_t *arena, int32_t block_id);
-uint32_t      kont_slab_refcount(kont_arena_t *arena, int32_t block_id);
-int32_t       kont_slab_set_tier(kont_arena_t *arena, int32_t block_id, int32_t tier);
-int32_t       kont_slab_get_tier(kont_arena_t *arena, int32_t block_id);
-int32_t       kont_slab_set_state_kind(kont_arena_t *arena, int32_t block_id, int32_t state_kind);
-int32_t       kont_slab_get_state_kind(kont_arena_t *arena, int32_t block_id);
-uint32_t      kont_arena_live_blocks(kont_arena_t *arena);
-uint32_t      kont_arena_peak_live_blocks(kont_arena_t *arena);
-uint64_t      kont_arena_cow_copy_blocks(kont_arena_t *arena);
-uint64_t      kont_arena_cow_copy_bytes(kont_arena_t *arena);
-void          kont_arena_reset_stats(kont_arena_t *arena);
-uint64_t      kont_arena_bench_cow_ops(uint32_t ops);
-
-kont_seq_t   *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks);
-kont_seq_t   *kont_seq_fork(kont_seq_t *parent);
-kont_seq_t   *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks);
-kont_seq_t   *kont_seq_clone_eager(kont_seq_t *parent);
-int32_t       kont_seq_append_new_block(kont_seq_t *seq);
-int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);
-uint32_t      kont_seq_block_count(const kont_seq_t *seq);
-int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
-uint32_t      kont_seq_shared_prefix_blocks(const kont_seq_t *seq);
-uint32_t      kont_seq_prefix_seg_refcount(const kont_seq_t *seq);
-uint64_t      kont_arena_prefix_seg_live(kont_arena_t *arena);
-int32_t       kont_seq_release_all(kont_seq_t *seq);
-int           kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
-kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
-kont_seq_t   *kont_seq_reserve_for_restore(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
-int32_t       kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq, const kont_offload_seq_t *off);
-kont_seq_t   *kont_seq_restore_from_dram(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
-void          kont_offload_seq_destroy(kont_offload_seq_t *off);
-uint32_t      kont_offload_seq_block_count(const kont_offload_seq_t *off);
-uint32_t      kont_arena_dram_live_blocks(kont_arena_t *arena);
-uint64_t      kont_arena_offloaded_blocks(kont_arena_t *arena);
-uint64_t      kont_arena_restored_blocks(kont_arena_t *arena);
-void          kont_arena_set_dram_pool_config(kont_arena_t *arena, int32_t enabled, uint32_t cap_blocks);
-uint32_t      kont_arena_trim_dram_pool(kont_arena_t *arena);
-uint32_t      kont_arena_dram_pool_alloc_blocks(kont_arena_t *arena);
-uint32_t      kont_arena_dram_pool_free_blocks(kont_arena_t *arena);
-uint64_t      kont_arena_dram_pool_hits(kont_arena_t *arena);
-uint64_t      kont_arena_dram_pool_misses(kont_arena_t *arena);
-int32_t       kont_verify_dram_pool_reuse_0ulp(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles);
-uint64_t      kont_bench_dram_pool_cycles(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles, int32_t pooled);
-void          kont_arena_set_dram_cow_dedup(kont_arena_t *arena, int32_t enabled);
-uint64_t      kont_arena_dram_dedup_offload_hits(kont_arena_t *arena);
-uint64_t      kont_arena_dram_reconverge_restore_hits(kont_arena_t *arena);
-uint32_t      kont_offload_seq_restore_new_hbm_blocks(kont_arena_t *arena, const kont_offload_seq_t *off);
-int32_t       kont_verify_cow_dram_dedup_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
-                                              uint32_t priv_blocks, uint32_t block_bytes, uint32_t cycles);
-uint64_t      kont_bench_cow_dram_dedup(uint32_t n_siblings, uint32_t shared_blocks,
-                                        uint32_t priv_blocks, uint32_t block_bytes,
-                                        uint32_t cycles, int32_t dedup_on);
-/* ADR-0013 Stage 3A (Quint Spec #23 & Lean Thms 75--77): Sliced Pipelined HBM<->DRAM Primitives */
-kont_offload_seq_t *kont_seq_offload_begin(kont_seq_t *seq);
-int32_t       kont_seq_offload_copy_slice(kont_offload_seq_t *off, const kont_seq_t *seq,
-                                          uint32_t start_blk, uint32_t count);
-int32_t       kont_seq_offload_commit(kont_offload_seq_t *off, kont_seq_t *seq);
-int32_t       kont_seq_copy_dram_slice(kont_seq_t *dst_seq, const kont_offload_seq_t *off,
-                                       uint32_t start_blk, uint32_t count);
-int32_t       kont_verify_sliced_kv_tiering_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
-                                                 uint32_t priv_blocks, uint32_t block_bytes,
-                                                 uint32_t slice_blocks);
-/* ADR-0017 (Quint Spec #25 & Lean Thms 83--86): Tier-3 Content-Addressed Persistent Disk KV Store */
-kont_disk_store_t *kont_disk_store_create(const char *root_dir,
-                                          uint64_t max_bytes,
-                                          uint32_t bytes_per_block,
-                                          uint32_t tokens_per_block,
-                                          uint32_t kv_dtype,
-                                          uint32_t state_kind,
-                                          int32_t do_fsync);
-void          kont_disk_store_destroy(kont_disk_store_t *ds);
-int32_t       kont_disk_store_put_seq_prefix(kont_disk_store_t *ds,
-                                             const kont_seq_t *seq,
-                                             const uint32_t *tokens,
-                                             uint32_t n_tokens,
-                                             const char *domain_key);
-kont_seq_t   *kont_disk_store_load_prefix(kont_disk_store_t *ds,
-                                          kont_arena_t *arena,
-                                          uint32_t max_blocks,
-                                          const uint32_t *tokens,
-                                          uint32_t n_tokens,
-                                          const char *domain_key,
-                                          uint32_t *out_loaded_blocks);
-void          kont_sha256_hash_bytes(const uint8_t *buf, size_t len, uint8_t out_32[32]);
-int32_t       kont_disk_store_derive_chain_keys(const kont_disk_store_t *ds,
-                                                const uint32_t *tokens,
-                                                uint32_t n_tokens,
-                                                const char *domain_key,
-                                                uint8_t *out_keys_32,
-                                                uint32_t max_blocks);
-int32_t       kont_disk_store_put_block_keyed(kont_disk_store_t *ds,
-                                              const kont_seq_t *seq,
-                                              uint32_t blk_idx,
-                                              const uint8_t key[32]);
-int32_t       kont_disk_store_load_block_keyed(kont_disk_store_t *ds,
-                                               kont_arena_t *arena,
-                                               const uint8_t key[32]);
-kont_seq_t   *kont_seq_assemble_from_blocks(kont_arena_t *arena,
-                                            uint32_t max_blocks,
-                                            const int32_t *bids,
-                                            uint32_t n_blocks);
-uint64_t      kont_disk_store_used_bytes(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_max_bytes(const kont_disk_store_t *ds);
-uint32_t      kont_disk_store_entry_count(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_put_blocks(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_hit_blocks(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_miss_lookups(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_dedup_skips(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_evictions(const kont_disk_store_t *ds);
-uint64_t      kont_disk_store_corrupt_rejects(const kont_disk_store_t *ds);
-int32_t       kont_verify_tier3_disk_kv_0ulp(const char *backend_name);
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)
@@ -207,25 +120,7 @@ uint64_t      kont_ring_fence_epoch(kont_ring_t *ring);
 uint64_t      kont_ring_current_epoch(kont_ring_t *ring);
 uint64_t      kont_ring_bench_c(uint32_t ops);
 
-/* =========================================================================
- * 4. 0-ULP Reference Verifiers & Arbitrary-Size Vocab Bitset Masking
- * ========================================================================= */
-int32_t       kont_verify_batch_invariance_f32(uint32_t hidden_dim, uint32_t batch_size);
-int32_t       kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size);
-
-kont_bitset_t *kont_bitset_create(uint32_t vocab_size);
-void           kont_bitset_destroy(kont_bitset_t *bs);
-void           kont_bitset_clear_all(kont_bitset_t *bs);
-void           kont_bitset_set_all(kont_bitset_t *bs);
-void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
-void           kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id);
-void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
-int32_t        kont_bitset_intersect_nonempty(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
-int32_t        kont_bitset_has_any(const kont_bitset_t *bs);
-uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
-int32_t        kont_bitset_allows(const kont_bitset_t *bs, int32_t token_id);
-int32_t        kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
-uint64_t       kont_bitset_bench_152k(uint32_t iters);
+/* Pure-Scheme Owned Bitset POD View (stateless hardware argmax only, inline in kont_internal.h) */
 
 /* =========================================================================
  * 5. Universal Model Lifecycle, Pluggable Format Loader & Batch Staging
@@ -522,12 +417,80 @@ uint32_t          kont_batch_size(const kont_batch_ctx_t *bctx);
 int32_t           kont_verify_cow_tree_decode(uint32_t n_layers, uint32_t hidden_dim, uint32_t vocab_size);
 int32_t           kont_verify_partial_block_cow_isolation(void);
 
+/* =========================================================================
+ * 6. Tokenizer, Quantized Matrix Traits & Batch Telemetry (ADR-0189)
+ * ========================================================================= */
+uint64_t      kont_dtype_matrix_bytes_u64(int32_t dtype_int, uint32_t rows, uint32_t cols);
+int32_t       kont_dtype_quant_mxfp4_rows_f32(const float *src_f32, uint8_t *dst_u8,
+                                              uint32_t row_lo, uint32_t row_hi, uint32_t cols);
+int32_t       kont_dtype_dequant_rows_f32(int32_t dtype_int, const uint8_t *src_u8, float *dst_f32,
+                                          uint32_t row_lo, uint32_t row_hi, uint32_t cols);
+
+typedef struct kont_tok_ops {
+    const char *name;
+    int32_t   (*encode_into)(const kont_tokenizer_t *tok, const char *text, size_t text_len,
+                             int32_t *out_ids, int32_t max_ids);
+    const char *(*decode_piece)(const kont_tokenizer_t *tok, int32_t token_id);
+    uint32_t  (*vocab_size)(const kont_tokenizer_t *tok);
+    int32_t   (*eos_id)(const kont_tokenizer_t *tok);
+    uint32_t  (*filter_ban_substr)(const kont_tokenizer_t *tok, kont_bitset_t *bs, const char *substr);
+    uint32_t  (*filter_allow_ascii_sql)(const kont_tokenizer_t *tok, kont_bitset_t *bs);
+    void      (*destroy)(kont_tokenizer_t *tok);
+} kont_tok_ops_t;
+
+kont_tokenizer_t *kont_tok_load(const char *tokenizer_path);
+kont_tokenizer_t *kont_tok_create_synthetic_bpe(void);
+uint32_t          kont_bpe_decode_utf8_cp_packed(const uint8_t *buf, uint32_t len);
+int32_t           kont_st_hdr_bounds_valid(uint64_t file_size, uint64_t hdr_len, uint64_t max_hdr);
+int32_t           kont_st_shard_filename_safe(const char *fname);
+int64_t           kont_gguf_align_up_checked(uint64_t pos, uint64_t alignment, uint64_t file_size);
+uint64_t          kont_format_fnv64_span(const uint8_t *buf, uint64_t buf_len,
+                                         uint64_t off, uint64_t len);
+void              kont_tok_destroy(kont_tokenizer_t *tok);
+uint32_t          kont_tok_vocab_size(const kont_tokenizer_t *tok);
+int32_t           kont_tok_eos_id(const kont_tokenizer_t *tok);
+int32_t           kont_tok_encode_into(const kont_tokenizer_t *tok, const char *text, size_t text_len,
+                                       int32_t *out_ids, int32_t max_ids);
+int32_t           kont_tok_encode(const kont_tokenizer_t *tok, const char *text,
+                                  int32_t *out_ids, int32_t max_ids);
+const char       *kont_tok_decode_piece(const kont_tokenizer_t *tok, int32_t token_id);
+int32_t           kont_tok_special_ids(const kont_tokenizer_t *tok, int32_t *out_ids, uint32_t max_ids);
+uint32_t          kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *tok,
+                                                    kont_bitset_t *bs, const char *substr);
+uint32_t          kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *tok,
+                                                         kont_bitset_t *bs);
+
+uint32_t          kont_cpu_pool_thread_count(void);
+int32_t           kont_lineage_build_plan_flat(const int32_t *page_table,
+                                               const uint32_t *positions,
+                                               uint32_t B,
+                                               uint32_t max_blks,
+                                               uint32_t tpb,
+                                               uint32_t *out_lineage_rows,
+                                               uint32_t *out_tg_shared_blks,
+                                               uint32_t *out_tg_rows,
+                                               uint32_t *out_n_groups,
+                                               uint64_t *out_slabs_saved);
+uint32_t          kont_batch_last_layer_op_count(const kont_batch_ctx_t *bc);
+uint64_t          kont_batch_spec_op_dispatches(const kont_batch_ctx_t *bc);
+uint64_t          kont_batch_last_spec_topology_digest(const kont_batch_ctx_t *bc);
+const float      *kont_engine_batch_logits_ptr(const kont_engine_t *eng, uint32_t batch_idx);
+int32_t           kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
+                                                   uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                                   uint32_t ring_slot, int allow_tail_fastpath,
+                                                   uint32_t win_pos);
+int32_t           kont_model_attach_moe_strata(kont_model_t *m, uint64_t expert_bytes,
+                                               uint64_t hot_cap_bytes, uint64_t warm_cap_bytes);
+uint32_t          kont_model_moe_strata_reclaim(kont_model_t *m);
+uint32_t          kont_model_moe_strata_reclaim_tri(kont_model_t *m, uint64_t min_parked_epoch);
+void              kont_model_moe_strata_set_min_parked_epoch(kont_model_t *m, uint64_t min_parked_epoch);
+uint64_t          kont_model_moe_strata_reclaim_skipped_parked(const kont_model_t *m);
+int32_t           kont_model_moe_strata_stats_flat(const kont_model_t *m, uint64_t *out_u64_15);
+
 #ifdef __cplusplus
 }
 #endif
 
-#include "kont_abi_kv_lineage.h"
 #include "kont_abi_eval_slice.h"
-#include "kont_abi_spec_tree.h"
 
 #endif /* KONT_ABI_H */

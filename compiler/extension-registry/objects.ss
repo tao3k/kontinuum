@@ -11,7 +11,8 @@
 ;;; and dispatches the lowest-cost approved plan directly to audited C11/AMX
 ;;; execution with full C_token attribution and zero-leak KV verification.
 
-(import :gerbil-ascent/program/api
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :gerbil-ascent/program/api
         :tao3k/kontinuum/csrc/ffi
         (only-in "../graph-ir/objects.ss"
                  make-transformer-decode-graph
@@ -160,9 +161,9 @@
            (decode-steps 4)
            (model (c-kont-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create (+ (* batch-size 4) 16) kv-bytes))
+           (arena (emmu-arena-create (+ (* batch-size 4) 16) kv-bytes))
            (bctx (c-kont-batch-ctx-create model batch-size 64))
-           (root (c-kont-seq-create arena 16))
+           (root (emmu-seq-create arena 16))
            (seqs (make-vector batch-size #f))
            (masks (make-vector batch-size #f))
            (cur-toks (make-vector batch-size 1))
@@ -178,11 +179,11 @@
       ;; Fork B sequences sharing root COW slab + per-sequence vocab bitset
       (let init ((b 0))
         (when (< b batch-size)
-          (let ((bs (c-kont-bitset-create vocab-size))
+          (let ((bs (emmu-bitset-create vocab-size))
                 (lo (+ 4 (* (modulo b 8) 6))))
-            (c-kont-bitset-allow bs lo)
-            (c-kont-bitset-allow bs (+ lo 1))
-            (vector-set! seqs b (c-kont-seq-fork root))
+            (emmu-bitset-allow! bs lo)
+            (emmu-bitset-allow! bs (+ lo 1))
+            (vector-set! seqs b (emmu-seq-fork root))
             (vector-set! masks b bs))
           (init (+ b 1))))
       ;; Timed execution of approved C11 kernel plan
@@ -215,13 +216,13 @@
                           #t)))
           (let free-b ((b 0))
             (when (< b batch-size)
-              (c-kont-seq-release-all (vector-ref seqs b))
-              (c-kont-bitset-destroy (vector-ref masks b))
+              (emmu-seq-release-all! (vector-ref seqs b))
+              (emmu-bitset-destroy! (vector-ref masks b))
               (free-b (+ b 1))))
-          (c-kont-seq-release-all root)
-          (let ((live-after (c-kont-arena-live-blocks arena)))
+          (emmu-seq-release-all! root)
+          (let ((live-after (emmu-arena-live-blocks arena)))
             (c-kont-batch-ctx-destroy bctx)
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (c-kont-model-destroy model)
             (make-approved-plan-report
               (regime-context-name regime)

@@ -6,9 +6,10 @@
 ;;; `/metrics` response builders, bi-temporal fact-update dispatch, and
 ;;; ProducerDigest epoch-key formatting.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -127,7 +128,7 @@
 (def (build-health-payload (st : server-state) (ep :~ hash-table?)
                            (sealed-ev-count : :fixnum) (causal-bypass-hits : :fixnum))
   (using (s st :- server-state)
-    (let* ((rss-mb (quotient (c-kont-process-rss-kb) 1024))
+    (let* ((rss-mb (quotient (host-process-rss-kb) 1024))
            (mmap-mb (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024)))
            (q2t-mmap-b (c-kont-engine-q2t-mmap-bytes s.engine))
            (q2t-mmap-mb (quotient q2t-mmap-b (* 1024 1024)))
@@ -156,12 +157,12 @@
             ("ssm_decoupled" (= (c-kont-model-ssm-decoupled s.model) 1))
             ("ssm_state_mode" (ssm-state-mode->string (c-kont-model-ssm-state-mode s.model)))
             ("ssm_slot_bytes" (c-kont-model-ssm-pool-slot-bytes s.model))
-            ("ssm_live_slots" (c-kont-arena-ssm-live-slots s.arena))
-            ("ssm_inplace_borrows" (c-kont-arena-ssm-inplace-borrows))
-            ("ssm_slots_capacity" (c-kont-arena-ssm-capacity s.arena))
+            ("ssm_live_slots" (emmu-arena-ssm-live-slots s.arena))
+            ("ssm_inplace_borrows" (emmu-arena-ssm-inplace-borrows))
+            ("ssm_slots_capacity" (emmu-arena-ssm-capacity s.arena))
             ("arch" (c-kont-model-arch-name s.model))
             ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
-            ("has_mtp_head" (= (c-kont-model-has-mtp-head s.model) 1))
+            ("has_mtp_head" (= (model-has-mtp-head s.model) 1))
             ("self_spec" (self-spec-health-payload s.model))
             ("model_spec"
              (hash ("summary" (string-append (c-kont-model-arch-name s.model)
@@ -231,17 +232,17 @@
             ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
             ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
             ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
-            ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
-            ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
+            ("live_cow_slabs" (emmu-arena-live-blocks s.arena))
+            ("peak_cow_slabs" (emmu-arena-peak-live-blocks s.arena))
             ("arena_blocks_capacity" s.arena-blocks)
             ("bytes_per_slab" s.bytes-per-block)
             ("kv_dtype" (dtype-name (c-kont-model-kv-dtype s.model)))
-            ("hbm_live_bytes" (* (c-kont-arena-live-blocks s.arena) s.bytes-per-block))
-            ("hbm_peak_bytes" (* (c-kont-arena-peak-live-blocks s.arena) s.bytes-per-block))
+            ("hbm_live_bytes" (* (emmu-arena-live-blocks s.arena) s.bytes-per-block))
+            ("hbm_peak_bytes" (* (emmu-arena-peak-live-blocks s.arena) s.bytes-per-block))
             ("kv_tiering" (kv-tiering-metrics s))
             ("kv_disk_tier" (kv-disk-store-metrics))
-            ("cow_copy_blocks" (c-kont-arena-cow-copy-blocks s.arena))
-            ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
+            ("cow_copy_blocks" (emmu-arena-cow-copy-blocks s.arena))
+            ("cow_copy_bytes" (emmu-arena-cow-copy-bytes s.arena))
             ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
             ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
             ("global_spine_hits" (atomic-fxbox-ref s.global-spine-hits (memory-order acquire)))
@@ -325,14 +326,14 @@
             ("ssm_decoupled" (= (c-kont-model-ssm-decoupled s.model) 1))
             ("ssm_state_mode" (ssm-state-mode->string (c-kont-model-ssm-state-mode s.model)))
             ("ssm_slot_bytes" (c-kont-model-ssm-pool-slot-bytes s.model))
-            ("ssm_live_slots" (c-kont-arena-ssm-live-slots s.arena))
-            ("ssm_inplace_borrows" (c-kont-arena-ssm-inplace-borrows))
-            ("ssm_slots_capacity" (c-kont-arena-ssm-capacity s.arena))
-            ("rss_kb" (c-kont-process-rss-kb))
-            ("rss_mb" (quotient (c-kont-process-rss-kb) 1024))
+            ("ssm_live_slots" (emmu-arena-ssm-live-slots s.arena))
+            ("ssm_inplace_borrows" (emmu-arena-ssm-inplace-borrows))
+            ("ssm_slots_capacity" (emmu-arena-ssm-capacity s.arena))
+            ("rss_kb" (host-process-rss-kb))
+            ("rss_mb" (quotient (host-process-rss-kb) 1024))
             ("mmap_file_mb" (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024)))
             ("mmap_resident_mb" (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024))
-            ("true_unified_mb" (+ (quotient (c-kont-process-rss-kb) 1024)
+            ("true_unified_mb" (+ (quotient (host-process-rss-kb) 1024)
                                   (quotient (c-kont-engine-mmap-resident-kb s.engine) 1024)))
             ("looped_zero_copy_mb" (quotient (c-kont-engine-looped-zero-copy-bytes s.engine) (* 1024 1024)))
             ("memory_governor" (memory-governor-metrics s))
@@ -343,10 +344,10 @@
             ("q2t_mmap_bytes" (c-kont-engine-q2t-mmap-bytes s.engine))
             ("q2t_mmap_mb" (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))
-            ("est_total_ram_mb" (+ (quotient (c-kont-process-rss-kb) 1024)
+            ("est_total_ram_mb" (+ (quotient (host-process-rss-kb) 1024)
                                    (max (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024))
                                         (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))))
-            ("peak_rss_kb" (c-kont-process-peak-rss-kb))
+            ("peak_rss_kb" (host-process-peak-rss-kb))
             ("adr74_overclock" (current-overclock-telemetry-payload))))))
 
 (def (apply-fact-update-one! (st : server-state) (obj :~ hash-table?))

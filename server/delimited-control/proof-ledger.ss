@@ -22,7 +22,7 @@
         :std/algorithm/graph
         :std/algorithm/scc
         :std/algorithm/witness
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner)

@@ -7,7 +7,8 @@
 ;;; Non-EOS Special-Token Bijection & Vocab-Mismatch Fail-Closed Safety, and
 ;;; Scheme Compute DAG Bit 27 (CUDA Bounded-SMEM Lineage-Batched Flash-MLA).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
@@ -33,16 +34,16 @@
         op))))
 
 (def (%build-cyclic-dfa n-states)
-  (let ((dfa (c-kont-dfa-create n-states 0)))
+  (let ((dfa (emmu-dfa-create n-states 0)))
     (let lp ((s 0))
       (when (fx< s n-states)
         (let ((nxt (fxmodulo (fx+ s 1) n-states)))
-          (c-kont-dfa-set-trans dfa s (char->integer #\<) nxt)
-          (c-kont-dfa-set-trans dfa s (char->integer #\|) nxt)
-          (c-kont-dfa-set-trans dfa s (char->integer #\>) nxt)
-          (c-kont-dfa-set-trans-range dfa s (char->integer #\a) (char->integer #\z) nxt)
+          (byte-dfa-set-trans! dfa s (char->integer #\<) nxt)
+          (byte-dfa-set-trans! dfa s (char->integer #\|) nxt)
+          (byte-dfa-set-trans! dfa s (char->integer #\>) nxt)
+          (byte-dfa-set-trans-range! dfa s (char->integer #\a) (char->integer #\z) nxt)
           (when (fx= (fxand s 1) 0)
-            (c-kont-dfa-set-accept dfa s 1)))
+            (byte-dfa-set-accept! dfa s 1)))
         (lp (fx+ s 1))))
     dfa))
 
@@ -120,8 +121,8 @@
         (check (not (not tok)) => #t)
         (check (c-kont-tok-eos-id tok) => 2)
         ;; Fail-closed state count cap (`KONT_DFA_MAX_STATES = 65536`)
-        (check (c-kont-dfa-create 0 0) => #f)
-        (check (c-kont-dfa-create (+ +oracle-dfa-max-states+ 1) 0) => #f)
+        (check (emmu-dfa-create 0 0) => #f)
+        (check (emmu-dfa-create (+ +oracle-dfa-max-states+ 1) 0) => #f)
 
         (let* ((dfa-s (%build-cyclic-dfa nst))
                (dfa-p (%build-cyclic-dfa nst))
@@ -130,42 +131,42 @@
                (pops-s (smp-parallel-precompile-dfa-all-states! dfa-s tok V nst 1))
                (pops-p (smp-parallel-precompile-dfa-all-states! dfa-p tok V nst 4)))
           (check (fx> (smp-dfa-precompile-waves-count) w0) => #t)
-          (check (c-kont-dfa-cached-masks dfa-s) => nst)
-          (check (c-kont-dfa-cached-masks dfa-p) => nst)
-          (check (c-kont-dfa-num-states dfa-p) => nst)
+          (check (byte-dfa-cached-masks dfa-s) => nst)
+          (check (byte-dfa-cached-masks dfa-p) => nst)
+          (check (byte-dfa-num-states dfa-p) => nst)
           ;; Bit-exact W=1 == W=4 popcounts and full step_token <-> get_state_mask bijection!
           (let lp ((s 0))
             (when (fx< s nst)
               (check (s32vector-ref pops-p s) => (s32vector-ref pops-s s))
-              (let ((bs (c-kont-dfa-get-state-mask dfa-p tok V s)))
+              (let ((bs (emmu-dfa-get-state-mask dfa-p tok V s)))
                 (check (not (not bs)) => #t)
                 ;; Non-EOS special token id=3 ("<|sys|>") MUST be rejected by both APIs!
-                (check (c-kont-bitset-allows bs 3) => 0)
-                (check (c-kont-dfa-step-token dfa-p tok s 3) => -1)
+                (check (emmu-bitset-allows? bs 3) => 0)
+                (check (emmu-dfa-step-token dfa-p tok s 3) => -1)
                 ;; Regular '<' token id=5 MUST be allowed by both APIs!
-                (check (c-kont-bitset-allows bs 5) => 1)
-                (check (>= (c-kont-dfa-step-token dfa-p tok s 5) 0) => #t)
+                (check (emmu-bitset-allows? bs 5) => 1)
+                (check (>= (emmu-dfa-step-token dfa-p tok s 5) 0) => #t)
                 ;; EOS id=2 allowed iff state is accepting (even states)
-                (check (c-kont-bitset-allows bs 2) => (if (fx= (fxand s 1) 0) 1 0))
-                (check (>= (c-kont-dfa-step-token dfa-p tok s 2) 0) => (fx= (fxand s 1) 0)))
+                (check (emmu-bitset-allows? bs 2) => (if (fx= (fxand s 1) 0) 1 0))
+                (check (>= (emmu-dfa-step-token dfa-p tok s 2) 0) => (fx= (fxand s 1) 0)))
               (lp (fx+ s 1))))
 
           ;; Fail-closed vocab mismatch rejection on pinned DFA
-          (check (c-kont-dfa-get-state-mask dfa-p tok (+ V 4) 0) => #f)
-          (check (c-kont-dfa-get-state-mask dfa-p tok (- V 1) 0) => #f)
+          (check (emmu-dfa-get-state-mask dfa-p tok (+ V 4) 0) => #f)
+          (check (emmu-dfa-get-state-mask dfa-p tok (- V 1) 0) => #f)
 
           ;; Same-state concurrent CAS contention across 4 OS threads -> cached_masks == 1, exact popcount
           (let ((dup-states (make-vector 16 0))
                 (dup-pops   (make-s32vector 16 0)))
             (smp-parallel-precompile-dfa-states! dfa-r tok V dup-states dup-pops 2 4)
-            (check (c-kont-dfa-cached-masks dfa-r) => 1)
+            (check (byte-dfa-cached-masks dfa-r) => 1)
             (let lp ((i 0))
               (when (fx< i 16)
                 (check (s32vector-ref dup-pops i) => (s32vector-ref pops-s 0))
                 (lp (fx+ i 1)))))
 
-          (c-kont-dfa-destroy dfa-r)
-          (c-kont-dfa-destroy dfa-p)
-          (c-kont-dfa-destroy dfa-s)
+          (emmu-dfa-destroy! dfa-r)
+          (emmu-dfa-destroy! dfa-p)
+          (emmu-dfa-destroy! dfa-s)
           (c-kont-tok-destroy tok)
           (shutdown-default-smp-pool!))))))

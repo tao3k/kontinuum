@@ -7,8 +7,7 @@
 ;;; Anti-Trap Causal Firewall Closed-Loop Mega-Wave Engine).
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
@@ -124,8 +123,8 @@
              (b-log (* n-reqs seq-len))
              (top-k 4)
              (vocab 4096)
-             (czw (c-kont-czw-open n-layers n-experts hdim sffn shffn b-log top-k 2 256 512))
-             (hd  (c-kont-e2e-head-open vocab hdim n-reqs 256)))
+             (czw (czw-open n-layers n-experts hdim sffn shffn b-log top-k 2 256 512))
+             (hd  (e2e-head-open vocab hdim n-reqs 256)))
         (check (> czw 0) => #t)
         (check (> hd 0) => #t)
         (dynamic-wind
@@ -206,8 +205,8 @@
                 (check (cdr (assq 'rc w4)) => -12)
                 (check (cdr (assq 'residency-action w4)) => 'suspend-host))))
           (lambda ()
-            (c-kont-e2e-head-close hd)
-            (c-kont-czw-close czw)))))
+            (e2e-head-close! hd)
+            (czw-close! czw)))))
 
     (test-case "3. Plane-3 Unified 3-Island Gateway closure, Causal Firewall drill & Red-Team guards"
       (reset-emmu-session-telemetry!)

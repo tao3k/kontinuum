@@ -8,7 +8,7 @@
 
 (import :std/sync/atomic
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -72,7 +72,7 @@
   => :fixnum
   (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx< state 0) (fx< max-k 0))
     -1
-    (c-kont-dfa-state-allowed-tokens-s32 dfa tok vocab-size state max-k out-s32)))
+    (emmu-dfa-state-allowed-tokens-s32! dfa tok vocab-size state max-k out-s32)))
 
 ;;; C2 x C1 Forced-Decode PLE Burst Chunking (`EscapeVelocityComposition.lean` Seam C2 x C1):
 ;;; Bounds forced-span chunk length `L_c <= floor(PREFETCH_Q_CAP / coldPerTok)` so cold PLE
@@ -97,7 +97,7 @@
     (let* ((cap  (fxmin (fxmin max-len 63) (s32vector-length out-s32)))
            (meta (make-s32vector 2 0))
            (k    (if (fx> cap 0)
-                   (c-kont-dfa-jump-forward-s32 dfa tok vocab-size state cap out-s32 meta)
+                   (emmu-dfa-jump-forward-s32! dfa tok vocab-size state cap out-s32 meta)
                    0)))
       (values k (s32vector-ref meta 0) (not (fx= (s32vector-ref meta 1) 0))))))
 
@@ -169,9 +169,9 @@
              (compile-one!
               (lambda (idx)
                 (let* ((st (:- (vector-ref states-vec idx) :fixnum))
-                       (bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
+                       (bs (emmu-dfa-get-state-mask dfa tok vocab-size st)))
                   (s32vector-set! out-popcounts-s32 idx
-                    (if bs (c-kont-bitset-popcount bs) -1)))))
+                    (if bs (emmu-bitset-popcount bs) -1)))))
              (ran-parallel?
               (smp-exec-parallel-range!
                 'cold-dfa n
@@ -193,7 +193,7 @@
                                               (max-states : :fixnum := 64)
                                               (workers : :fixnum := -1))
   => :s32vector
-  (let* ((nst (if dfa (c-kont-dfa-num-states dfa) 0))
+  (let* ((nst (if dfa (byte-dfa-num-states dfa) 0))
          (lim (if (and (fx> max-states 0) (fx< max-states nst)) max-states nst))
          (states (make-vector lim 0))
          (pops   (make-s32vector lim 0)))
@@ -230,7 +230,7 @@
               (if again
                 (begin
                   (mutex-unlock! %dfa-cache-mu)
-                  (c-kont-dfa-destroy compiled)
+                  (emmu-dfa-destroy! compiled)
                   (values again #f))
                 (let ((cached? (fx< (hash-length %dfa-cache) %dfa-cache-max)))
                   (when cached?
@@ -241,7 +241,7 @@
 (def (destroy-owned-dfa! cdfa (owned? : :boolean))
   => :void
   (when (and cdfa owned?)
-    (c-kont-dfa-destroy cdfa)))
+    (emmu-dfa-destroy! cdfa)))
 
 ;;; Axis-5 canonical structured contract digest (`response_format` + OpenAI `tools`).
 ;;; Returns `""` when unconstrained; otherwise uniquely identifies the structured
@@ -309,19 +309,19 @@
           (r req :- gen-req))
     (if (and r.dfa (fx>= r.dfa-state 0))
       (let* ((V (c-kont-model-vocab-size s.model))
-             (dfa-bs (c-kont-dfa-get-state-mask r.dfa s.tok V r.dfa-state)))
+             (dfa-bs (emmu-dfa-get-state-mask r.dfa s.tok V r.dfa-state)))
         (atomic-fxbox-fetch-add! %dfa-masked-steps-cnt 1 (memory-order relaxed))
         (if (and dfa-bs base-bs)
           (let ((sbs (or r.step-bitset
-                         (let ((created (c-kont-bitset-create V)))
+                         (let ((created (emmu-bitset-create V)))
                            (set! r.step-bitset created)
                            created))))
-            (c-kont-bitset-intersect sbs dfa-bs base-bs)
-            (when (fx= (c-kont-bitset-popcount sbs) 0)
+            (emmu-bitset-intersect! sbs dfa-bs base-bs)
+            (when (fx= (emmu-bitset-popcount sbs) 0)
               (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
             sbs)
           (begin
-            (when (and dfa-bs (fx= (c-kont-bitset-popcount dfa-bs) 0))
+            (when (and dfa-bs (fx= (emmu-bitset-popcount dfa-bs) 0))
               (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
             (or dfa-bs base-bs))))
       base-bs)))
@@ -331,13 +331,13 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (when (and r.dfa (fx>= r.dfa-state 0))
-      (set! r.dfa-state (c-kont-dfa-step-token r.dfa s.tok r.dfa-state tok-id)))))
+      (set! r.dfa-state (emmu-dfa-step-token r.dfa s.tok r.dfa-state tok-id)))))
 
 (def (req-dfa-meta-alist (req : gen-req))
   (using (r req :- gen-req)
-    (let ((states (if r.dfa (c-kont-dfa-num-states r.dfa) 0))
+    (let ((states (if r.dfa (byte-dfa-num-states r.dfa) 0))
           (acc? (and r.dfa (fx>= r.dfa-state 0)
-                     (= (c-kont-dfa-is-accept r.dfa r.dfa-state) 1))))
+                     (= (byte-dfa-is-accept? r.dfa r.dfa-state) 1))))
       `((dfa-states . ,states)
         (dfa-accepted? . ,(if acc? #t #f))))))
 
@@ -355,7 +355,7 @@
   (when rf-spec
     (hash-put! kont-meta "structured_output"
                (hash ("type" (symbol->string (response-format-spec-kind rf-spec)))
-                     ("dfa_states" (if cdfa (c-kont-dfa-num-states cdfa) 0))
+                     ("dfa_states" (if cdfa (byte-dfa-num-states cdfa) 0))
                      ("dfa_accepted" #t)
                      ("from_causal_bypass" #t))))
   kont-meta)

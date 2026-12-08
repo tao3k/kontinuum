@@ -26,7 +26,7 @@
         packstore-daemon-lifecycle-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
 (.def (MeshPackstoreDaemonLifecycle. self)
@@ -38,7 +38,7 @@
 
 (def (packstore-writer-lock-acquire! pack-path)
   (let* ((lpath (packstore-lock-path pack-path))
-         (fd    (c-kont-idwr-os-flock-acquire lpath)))
+         (fd    (idwr-os-flock-acquire! lpath)))
     (if (>= fd 0) fd #f)))
 
 (def (packstore-writer-lock-release! lc)

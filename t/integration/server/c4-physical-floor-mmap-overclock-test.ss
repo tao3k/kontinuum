@@ -19,7 +19,7 @@
         :std/os/pid
         (only-in :clan/poo/object .def .call)
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)
 
@@ -145,10 +145,10 @@
     (%write-gguf-v3! path kvs (reverse tensors))))
 
 (def (%run-trace backend model steps start-tok)
-  (let* ((arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (seq   (c-kont-seq-create arena 16)))
+         (seq   (emmu-seq-create arena 16)))
     (dynamic-wind
       void
       (lambda ()
@@ -165,18 +165,18 @@
                               (c-kont-engine-batch-logits-fnv64 eng 0))
                         acc))))))
       (lambda ()
-        (c-kont-seq-release-all seq)
+        (emmu-seq-release-all! seq)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def (%run-b4-fnv64 backend model steps start-tok)
-  (let* ((arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (seqs  (list (c-kont-seq-create arena 16) (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16) (c-kont-seq-create arena 16))))
+         (seqs  (list (emmu-seq-create arena 16) (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16) (emmu-seq-create arena 16))))
     (dynamic-wind
       void
       (lambda ()
@@ -193,11 +193,11 @@
               (check (c-kont-engine-batch-exec eng bctx 1 1) => 4)
               (lp (fx+ pos 1) (c-kont-batch-result-token bctx 0))))))
       (lambda ()
-        (for-each c-kont-seq-release-all seqs)
+        (for-each emmu-seq-release-all! seqs)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def c4-physical-floor-mmap-overclock-test
   (test-suite "Phase 16-17: 3-Segment Physical mmap, mincore RSS Drop, Auto-Wave Touch & HeadroomGovernorProto"

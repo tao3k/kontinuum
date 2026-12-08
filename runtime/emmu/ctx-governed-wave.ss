@@ -12,8 +12,7 @@
 ;;; contract `csrc/include/kont_emmu_ctx_governed_wave_bridge.h`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +cgw-cap-active-shared+
         +cgw-cap-spine-pure+
@@ -98,7 +97,7 @@
 
 (def (probe-live-uma-headroom)
   (let* ((out (make-u32vector 3 0))
-         (rc  (with-catch (lambda (_) -1) (lambda () (c-kont-probe-uma-headroom out)))))
+         (rc  (with-catch (lambda (_) -1) (lambda () (host-probe-uma-headroom! out)))))
     (if (= rc 0)
         (list (cons 'ok? #t)
               (cons 'live-avail-mib (u32vector-ref out 0))
@@ -406,7 +405,7 @@
     (u32vector-set! cfg 31 (CtxGovernedWavePolicy-hard-ceiling-ctx-tokens pol))
     (u32vector-set! cfg 32 (CtxGovernedWavePolicy-min-router-mass-bps pol))
     (u32vector-set! cfg 33 (CtxGovernedWavePolicy-min-dn-energy-mass-bps pol))
-    (let ((rc (c-kont-czw-execute-ring-governed
+    (let ((rc (czw-execute-ring-governed!
                 handle x-logical tokens req-domains req-policy-seals
                 logical-spine-bits logical-surprisal cfg ep y-final-out f64 u15)))
       (unless (= rc 0)
@@ -473,7 +472,7 @@
          (hu32   (make-u32vector 4 0))
          (hcfg   (u32vector n-reqs seq-len tenant n-cands 4 mtau
                             (if (CtxGovernedWavePolicy-audit-exact? pol) 1 0)))
-         (rc-h   (c-kont-e2e-proj-sparse
+         (rc-h   (e2e-proj-sparse!
                    head-handle y-final-out req-domains union-cands hcfg
                    0.0 t1-ids t1-s t2-s dmask hf64 hu32)))
     (unless (= rc-h 0) (error "execute-ctx-governed-full-wave!: sparse head score failed" rc-h))

@@ -7,7 +7,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .get .@ .call .o)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -24,7 +24,7 @@
 (export model-profiles-zero-c-onboarding-test)
 
 (def (%run-decode-trace eng arena bctx steps start-tok)
-  (let ((seq (c-kont-seq-create arena 8)))
+  (let ((seq (emmu-seq-create arena 8)))
     (dynamic-wind
       void
       (lambda ()
@@ -41,12 +41,12 @@
                       (lhash    (c-kont-engine-batch-logits-fnv64 eng 0)))
                   (lp (fx+ pos 1) next-tok (cons (cons next-tok lhash) acc))))))))
       (lambda ()
-        (c-kont-seq-release-all seq)))))
+        (emmu-seq-release-all! seq)))))
 
 (def (%verify-live-plan-0ulp! backend-str model plan-backend plan-fn prof gen start-tok)
   (let* ((nl    (c-kont-model-n-layers model))
          (plan  (plan-fn prof nl plan-backend #t 'mixed gen))
-         (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes model)))
+         (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend-str model arena 4 32))
          (bctx  (c-kont-batch-ctx-create model 4 32)))
     (dynamic-wind
@@ -79,8 +79,8 @@
       (lambda ()
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def model-profiles-zero-c-onboarding-test
   (test-suite "Phase 12: Zero-C-Edit Multi-Model Open-Source Profile Showcase"

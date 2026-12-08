@@ -24,7 +24,7 @@
 (import :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
@@ -147,12 +147,12 @@
     (%write-gguf-v3! path kvs (reverse tensors))))
 
 (def (%run-b1-and-b4 backend model steps (on-wave! #f))
-  (let* ((arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (s1    (c-kont-seq-create arena 16))
-         (s4    (list (c-kont-seq-create arena 16) (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16) (c-kont-seq-create arena 16))))
+         (s1    (emmu-seq-create arena 16))
+         (s4    (list (emmu-seq-create arena 16) (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16) (emmu-seq-create arena 16))))
     (dynamic-wind
       void
       (lambda ()
@@ -181,12 +181,12 @@
           (check h1 => h4)
           h1))
       (lambda ()
-        (c-kont-seq-release-all s1)
-        (for-each c-kont-seq-release-all s4)
+        (emmu-seq-release-all! s1)
+        (for-each emmu-seq-release-all! s4)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def (%sum-cdr alist)
   (let lp ((xs alist) (s 0))
@@ -344,7 +344,7 @@
                     (lambda (bs us) (.call orch1 .observe-wave! bs us)))
                   ;; Register open physical `kv-paged` DRAM KV Pool Lane Actuator onto `gov1`!
                   (let* ((kv-blk-b (c-kont-model-kv-block-bytes model1))
-                         (kv-arena (c-kont-arena-create 16 kv-blk-b))
+                         (kv-arena (emmu-arena-create 16 kv-blk-b))
                          (kv-act   (make-kv-dram-lane-actuator kv-arena kv-blk-b 4 512 'kv-paged)))
                     (.call gov1 .register-lane-actuator! kv-act)
                     ;; Named 6-lane reconciliation binds slots 4 (`kv-paged`) & 5 (`federated-slab`) physically in C11
@@ -368,7 +368,7 @@
                       ;; Verify non-truncation bound explicitly (Lean 4 Theorem 6)
                       (check (compute-safe-kv-dram-cap-blocks 0 kv-blk-b 4 512 12) => 12)
                       (check (compute-safe-kv-dram-cap-blocks 0 0 4 512 2) => 4))
-                    (c-kont-arena-destroy kv-arena))
+                    (emmu-arena-destroy! kv-arena))
                   ;; Drive REAL CPU & Metal B=1/B=4 0-ULP waves through `live-pareto-kdt-observe-wave!`
                   (let ((ref-cpu (%run-b1-and-b4 "cpu" model1 3
                                    (lambda (bs us) (live-pareto-kdt-observe-wave! bs us))))

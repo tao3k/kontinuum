@@ -8,7 +8,9 @@
 ;;;   3. Parallel Pass-3 multi-request (R=8, W=6, V=512) host sampling/logprobs
 ;;;      bit-exact parity against solo inline waves and Scheme True-SMP verifier
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/compute-plane/spec-verify)
@@ -23,14 +25,14 @@
              (m (c-kont-model-create 2 64 4 2 F V 8 4242))
              (ok-act (c-kont-model-set-ffn-act-kind m 1))
              (ok-sc  (c-kont-model-set-scalar-controls m 2.0 50.0 30.0))
-             (a (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (a (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (e (c-kont-engine-create "cpu" m a 8 32))
              (bc (c-kont-batch-ctx-create m 8 32))
-             (s0 (c-kont-seq-create a 8))
-             (s1 (c-kont-seq-create a 8))
-             (s2 (c-kont-seq-create a 8))
-             (s3 (c-kont-seq-create a 8))
-             (s4 (c-kont-seq-create a 8)))
+             (s0 (emmu-seq-create a 8))
+             (s1 (emmu-seq-create a 8))
+             (s2 (emmu-seq-create a 8))
+             (s3 (emmu-seq-create a 8))
+             (s4 (emmu-seq-create a 8)))
         (check ok-act => 0)
         (check ok-sc => 0)
         ;; B=1 reference
@@ -50,11 +52,11 @@
           (check (c-kont-batch-result-token bc 3) => tok1)
           (check (c-kont-engine-batch-logits-fnv64 e 0) => h1)
           (check (c-kont-engine-batch-logits-fnv64 e 3) => h1))
-        (for-each c-kont-seq-release-all (list s0 s1 s2 s3 s4))
+        (for-each emmu-seq-release-all! (list s0 s1 s2 s3 s4))
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy e)
-        (check (c-kont-arena-live-blocks a) => 0)
-        (c-kont-arena-destroy a)
+        (check (emmu-arena-live-blocks a) => 0)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))
 
     (test-case "Parallel Pass-3 R=8 multi-request stochastic wave matches solo inline bit-for-bit"
@@ -67,11 +69,11 @@
              ;; actively triggering parallel Pass-3 across the persistent pthread pool!
              (Vp 2048)
              (m (c-kont-model-create 1 32 4 2 64 Vp 8 9001))
-             (a (c-kont-arena-create 128 (c-kont-model-kv-block-bytes m)))
+             (a (emmu-arena-create 128 (c-kont-model-kv-block-bytes m)))
              (eng (c-kont-engine-create "cpu" m a 64 32))
              (bc (c-kont-batch-ctx-create m 64 32))
-             (wave-par (c-kont-spec-wave-create R W))
-             (wave-solo (c-kont-spec-wave-create 1 W))
+             (wave-par (spec-wave-create R W))
+             (wave-solo (spec-wave-create 1 W))
              (p-seqs (make-vector R #f))
              (s-seqs (make-vector R #f))
              (drafts (make-s32vector (* R W) 0))
@@ -98,8 +100,8 @@
              (stlps (make-f64vector (* stride 20) 0.0)))
         (let init ((r 0))
           (when (< r R)
-            (vector-set! p-seqs r (c-kont-seq-create a 8))
-            (vector-set! s-seqs r (c-kont-seq-create a 8))
+            (vector-set! p-seqs r (emmu-seq-create a 8))
+            (vector-set! s-seqs r (emmu-seq-create a 8))
             (let dj ((j 0))
               (when (< j W)
                 (s32vector-set! drafts (+ (* r W) j) (+ 10 (* r 7) j))
@@ -116,26 +118,26 @@
         (f64vector-set! f64 3 1.15) (f64vector-set! f64 4 0.20) (f64vector-set! f64 5 0.10)
 
         ;; 1. Execute R=8 coalesced wave with parallel Pass-3.
-        (c-kont-spec-wave-reset wave-par)
+        (spec-wave-reset! wave-par)
         (let push-lp ((r 0))
           (when (< r R)
             (s32vector-set! cfg 6 (+ 1 r))
-            (check (>= (c-kont-spec-wave-push-coexec-ex-s32
+            (check (>= (spec-wave-push-coexec-ex-s32!
                          wave-par (vector-ref p-seqs r) 0 (+ 5 r) drafts (* r W) W #f #f #f
                          cfg f64 (+ 1000 r) hbuf ebids ebvals) 0) => #t)
             (push-lp (+ r 1))))
-        (check (c-kont-spec-wave-exec-ex-s32
+        (check (engine-spec-wave-exec-ex-s32!
                  wave-par eng bc 1 1 ptoks pcnts peff phash pclps ptcnt ptids ptlps) => R)
 
         ;; 2. Execute each request solo (inline Pass-3) and verify bit-exact equality!
         (let cmp-lp ((r 0))
           (when (< r R)
             (s32vector-set! cfg 6 (+ 1 r))
-            (c-kont-spec-wave-reset wave-solo)
-            (check (>= (c-kont-spec-wave-push-coexec-ex-s32
+            (spec-wave-reset! wave-solo)
+            (check (>= (spec-wave-push-coexec-ex-s32!
                          wave-solo (vector-ref s-seqs r) 0 (+ 5 r) drafts (* r W) W #f #f #f
                          cfg f64 (+ 1000 r) hbuf ebids ebvals) 0) => #t)
-            (check (c-kont-spec-wave-exec-ex-s32
+            (check (engine-spec-wave-exec-ex-s32!
                      wave-solo eng bc 1 1 stoks scnts seff shash sclps stcnt stids stlps) => 1)
             (let ((cnt (u32vector-ref scnts 0)))
               (check (u32vector-ref pcnts r) => cnt)
@@ -150,13 +152,13 @@
 
         (let rel ((r 0))
           (when (< r R)
-            (c-kont-seq-release-all (vector-ref p-seqs r))
-            (c-kont-seq-release-all (vector-ref s-seqs r))
+            (emmu-seq-release-all! (vector-ref p-seqs r))
+            (emmu-seq-release-all! (vector-ref s-seqs r))
             (rel (+ r 1))))
-        (c-kont-spec-wave-destroy wave-par)
-        (c-kont-spec-wave-destroy wave-solo)
+        (spec-wave-destroy! wave-par)
+        (spec-wave-destroy! wave-solo)
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks a) => 0)
-        (c-kont-arena-destroy a)
+        (check (emmu-arena-live-blocks a) => 0)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))))

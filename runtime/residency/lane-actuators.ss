@@ -19,7 +19,7 @@
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh)
 
 (export LaneActuatorProto.
@@ -117,23 +117,23 @@
     (.mix (.o lane-id: target-lane-id
               .actuate!:
                 (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
-                  (let* ((live-b  (:- (c-kont-arena-dram-live-blocks arena) :integer))
+                  (let* ((live-b  (:- (emmu-arena-dram-live-blocks arena) :integer))
                          (eff-b   (if (fx>= host-pressure 2) 0 lane-bytes))
                          (new-cap (compute-safe-kv-dram-cap-blocks
                                     eff-b bytes-per-block min-blocks max-blocks live-b))
                          (prev    (atomic-fxbox-ref last-cap-b (memory-order acquire))))
-                    (c-kont-arena-set-dram-pool-config arena 1 (:- new-cap :fixnum))
+                    (emmu-arena-dram-set-pool-config! arena 1 (:- new-cap :fixnum))
                     (atomic-fxbox-set! last-cap-b (:- new-cap :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (< new-cap prev) (fx>= host-pressure 1))
-                      (c-kont-arena-trim-dram-pool arena)
+                      (emmu-arena-dram-trim-pool! arena)
                       (atomic-fxbox-fetch-add! trims-b 1 (memory-order relaxed)))
                     new-cap))
               .snapshot:
                 (lambda ()
                   (hash ("lane_id"           (symbol->string target-lane-id))
                         ("dram_cap_blocks"   (atomic-fxbox-ref last-cap-b (memory-order acquire)))
-                        ("dram_live_blocks"  (c-kont-arena-dram-live-blocks arena))
+                        ("dram_live_blocks"  (emmu-arena-dram-live-blocks arena))
                         ("actuate_count"     (atomic-fxbox-ref updates-b (memory-order acquire)))
                         ("trim_count"        (atomic-fxbox-ref trims-b (memory-order acquire))))))
           LaneActuatorProto.)))

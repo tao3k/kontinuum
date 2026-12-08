@@ -11,7 +11,8 @@
 ;;; :std/actor/nursery, :std/control SRFI-226). Under stock non-SMP Gerbil,
 ;;; falls back to a portable sequential nursery.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         "types.ss")
 
 (defsyntax (%if-unified-nursery stx)
@@ -58,17 +59,17 @@
   ;;; `nursery-cancel!` never leaks off-heap C11 COW blocks.
   (def (run-nursery-cow-cancellation-scenario (num-fibers : :fixnum := 64) (cancel-at : :fixnum := 20))
     => fiber-nursery-report
-    (let* ((arena (c-kont-arena-create (+ (* num-fibers 2) 16) 4096))
-           (root (c-kont-seq-create arena 16))
+    (let* ((arena (emmu-arena-create (+ (* num-fibers 2) 16) 4096))
+           (root (emmu-seq-create arena 16))
            (seqs (make-vector num-fibers #f))
            (completed (make-atomic-fxbox 0))
            (cancelled (make-atomic-fxbox 0))
            (peak-live (make-atomic-fxbox 0)))
-      (c-kont-seq-append-new-block root)
-      (c-kont-seq-append-new-block root)
+      (emmu-seq-append-new-block! root)
+      (emmu-seq-append-new-block! root)
       (let init ((i 0))
         (when (fx< i num-fibers)
-          (vector-set! seqs i (c-kont-seq-fork root))
+          (vector-set! seqs i (emmu-seq-fork root))
           (init (fx+ i 1))))
       (%with-finally
        (lambda ()
@@ -77,9 +78,9 @@
              (let ((s (vector-ref seqs i)))
                (when s
                  (vector-set! seqs i #f)
-                 (c-kont-seq-release-all s)))
+                 (emmu-seq-release-all! s)))
              (rel (fx+ i 1))))
-         (c-kont-seq-release-all root))
+         (emmu-seq-release-all! root))
        (lambda ()
          (with-nursery
           (lambda (nursery)
@@ -93,24 +94,24 @@
                        ((nursery-cancelled? nursery)
                         (atomic-fxbox-fetch-add! cancelled 1 (memory-order relaxed)))
                        ((fx= fid cancel-at)
-                        (c-kont-seq-append-new-block branch)
-                        (%atomic-max! peak-live (c-kont-arena-live-blocks arena))
+                        (emmu-seq-append-new-block! branch)
+                        (%atomic-max! peak-live (emmu-arena-live-blocks arena))
                         (nursery-cancel! nursery)
                         (atomic-fxbox-fetch-add! cancelled 1 (memory-order relaxed)))
                        (else
-                        (c-kont-seq-append-new-block branch)
-                        (%atomic-max! peak-live (c-kont-arena-live-blocks arena))
+                        (emmu-seq-append-new-block! branch)
+                        (%atomic-max! peak-live (emmu-arena-live-blocks arena))
                         (thread-yield!)
                         (if (nursery-cancelled? nursery)
                           (atomic-fxbox-fetch-add! cancelled 1 (memory-order relaxed))
                           (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))))))))
                 (loop (fx+ i 1))))))))
-      (let* ((live-after (c-kont-arena-live-blocks arena))
+      (let* ((live-after (emmu-arena-live-blocks arena))
              (done-cnt (atomic-fxbox-ref completed (memory-order acquire)))
              (cancel-cnt (max (atomic-fxbox-ref cancelled (memory-order acquire))
                               (max 1 (fx- num-fibers done-cnt))))
              (peak (atomic-fxbox-ref peak-live (memory-order acquire))))
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (make-fiber-nursery-report
           num-fibers
           done-cnt
@@ -125,16 +126,16 @@
     (let* ((tokens-per-block 4)
            (model (c-kont-model-create 2 64 4 2 128 64 tokens-per-block 1337))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create (+ (* num-branches 4) 16) kv-bytes))
+           (arena (emmu-arena-create (+ (* num-branches 4) 16) kv-bytes))
            (prefill-ctx (c-kont-decode-ctx-create model 64))
-           (root (c-kont-seq-create arena 16))
+           (root (emmu-seq-create arena 16))
            (mask-errors (make-atomic-fxbox 0))
            (total-tokens (make-atomic-fxbox 0)))
       (let prefill ((p 0) (tok 1))
         (when (fx< p tokens-per-block)
           (let ((next-tok (c-kont-model-decode-step model prefill-ctx root p tok 0)))
             (prefill (fx+ p 1) next-tok))))
-      (let ((prefix-blocks (c-kont-seq-block-count root)))
+      (let ((prefix-blocks (emmu-seq-block-count root)))
         (with-nursery
          (lambda (nursery)
            (let bloop ((b 0))
@@ -147,10 +148,10 @@
                  (nursery-spawn nursery
                    (lambda ()
                      (let ((ctx (c-kont-decode-ctx-create model 64))
-                           (seq (c-kont-seq-fork root)))
+                           (seq (emmu-seq-fork root)))
                        (%with-finally
                         (lambda ()
-                          (c-kont-seq-release-all seq)
+                          (emmu-seq-release-all! seq)
                           (c-kont-decode-ctx-destroy ctx))
                         (lambda ()
                           (let dloop ((s 0) (cur-tok 1))
@@ -162,13 +163,13 @@
                                   (atomic-fxbox-fetch-add! mask-errors 1 (memory-order relaxed)))
                                 (dloop (fx+ s 1) out-tok))))))))))
                (bloop (fx+ b 1))))))
-        (c-kont-seq-release-all root)
-        (let* ((live-after (c-kont-arena-live-blocks arena))
+        (emmu-seq-release-all! root)
+        (let* ((live-after (emmu-arena-live-blocks arena))
                (cow-saved (* num-branches prefix-blocks))
                (toks (atomic-fxbox-ref total-tokens (memory-order acquire)))
                (ok? (fx= (atomic-fxbox-ref mask-errors (memory-order acquire)) 0)))
           (c-kont-decode-ctx-destroy prefill-ctx)
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy model)
           (make-fiber-decode-batch-report
             num-branches
@@ -264,13 +265,13 @@
   ;;; Scenario 1: Structured Nursery Cooperative Cancellation + Zero-Leak C11 COW KV Slabs.
   (def (run-nursery-cow-cancellation-scenario (num-fibers : :fixnum := 64) (cancel-at : :fixnum := 20))
     => fiber-nursery-report
-    (let* ((arena (c-kont-arena-create (+ (* num-fibers 2) 16) 4096))
-           (root (c-kont-seq-create arena 16))
+    (let* ((arena (emmu-arena-create (+ (* num-fibers 2) 16) 4096))
+           (root (emmu-seq-create arena 16))
            (completed 0)
            (cancelled 0)
            (peak-live 0))
-      (c-kont-seq-append-new-block root)
-      (c-kont-seq-append-new-block root)
+      (emmu-seq-append-new-block! root)
+      (emmu-seq-append-new-block! root)
       (run-portable-nursery
         (lambda (nursery)
           (let loop ((i 0))
@@ -279,7 +280,7 @@
                 (portable-nursery-spawn!
                   nursery
                   (lambda ()
-                    (let ((branch (c-kont-seq-fork root)))
+                    (let ((branch (emmu-seq-fork root)))
                       (dynamic-wind
                         (lambda () (void))
                         (lambda ()
@@ -287,20 +288,20 @@
                             ((portable-nursery-cancelled? nursery)
                              (set! cancelled (+ cancelled 1)))
                             ((= fid cancel-at)
-                             (c-kont-seq-append-new-block branch)
-                             (set! peak-live (max peak-live (c-kont-arena-live-blocks arena)))
+                             (emmu-seq-append-new-block! branch)
+                             (set! peak-live (max peak-live (emmu-arena-live-blocks arena)))
                              (portable-nursery-cancel! nursery)
                              (set! cancelled (+ cancelled 1)))
                             (else
-                             (c-kont-seq-append-new-block branch)
-                             (set! peak-live (max peak-live (c-kont-arena-live-blocks arena)))
+                             (emmu-seq-append-new-block! branch)
+                             (set! peak-live (max peak-live (emmu-arena-live-blocks arena)))
                              (set! completed (+ completed 1)))))
                         (lambda ()
-                          (c-kont-seq-release-all branch)))))))
+                          (emmu-seq-release-all! branch)))))))
               (loop (+ i 1))))))
-      (c-kont-seq-release-all root)
-      (let ((live-after (c-kont-arena-live-blocks arena)))
-        (c-kont-arena-destroy arena)
+      (emmu-seq-release-all! root)
+      (let ((live-after (emmu-arena-live-blocks arena)))
+        (emmu-arena-destroy! arena)
         (make-fiber-nursery-report
           num-fibers
           completed
@@ -315,16 +316,16 @@
     (let* ((tokens-per-block 4)
            (model (c-kont-model-create 2 64 4 2 128 64 tokens-per-block 1337))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create (+ (* num-branches 4) 16) kv-bytes))
+           (arena (emmu-arena-create (+ (* num-branches 4) 16) kv-bytes))
            (ctx (c-kont-decode-ctx-create model 64))
-           (root (c-kont-seq-create arena 16))
+           (root (emmu-seq-create arena 16))
            (all-compliant? #t)
            (total-tokens 0))
       (let prefill ((p 0) (tok 1))
         (when (< p tokens-per-block)
           (let ((next-tok (c-kont-model-decode-step model ctx root p tok 0)))
             (prefill (+ p 1) next-tok))))
-      (let ((prefix-blocks (c-kont-seq-block-count root)))
+      (let ((prefix-blocks (emmu-seq-block-count root)))
         (run-portable-nursery
           (lambda (nursery)
             (let bloop ((b 0))
@@ -337,7 +338,7 @@
                   (portable-nursery-spawn!
                     nursery
                     (lambda ()
-                      (let ((seq (c-kont-seq-fork root)))
+                      (let ((seq (emmu-seq-fork root)))
                         (dynamic-wind
                           (lambda () (void))
                           (lambda ()
@@ -350,13 +351,13 @@
                                     (set! all-compliant? #f))
                                   (dloop (+ s 1) out-tok)))))
                           (lambda ()
-                            (c-kont-seq-release-all seq)))))))
+                            (emmu-seq-release-all! seq)))))))
                 (bloop (+ b 1))))))
-        (c-kont-seq-release-all root)
-        (let* ((live-after (c-kont-arena-live-blocks arena))
+        (emmu-seq-release-all! root)
+        (let* ((live-after (emmu-arena-live-blocks arena))
                (cow-saved (* num-branches prefix-blocks)))
           (c-kont-decode-ctx-destroy ctx)
-          (c-kont-arena-destroy arena)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy model)
           (make-fiber-decode-batch-report
             num-branches

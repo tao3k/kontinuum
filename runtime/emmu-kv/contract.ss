@@ -2,15 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Scheme / C-Actuator Architectural Boundary Contract (`runtime/emmu-kv/contract.ss`).
+;;; Positive-Allowlist Scheme / Hardware-Actuator Boundary Contract
+;;; (`runtime/emmu-kv/contract.ss`, ADR-0191).
 ;;;
-;;; True POO Prototype Method Inheritance + 3-in-1 `json-proto` Decoder:
-;;;   - `ActuatorBoundaryPolicy.` owns `.audit` and `.assert!` as POO prototype methods
-;;;     parameterized over `self`'s inherited slots (so stricter child policies override
-;;;     ONLY delta slots like `metal-dir-max-files:` via `(.def (Child. @ [ActuatorBoundaryPolicy.]) ...)`
-;;;     with ZERO duplicated audit code!).
-;;;   - Enforces: 0 Graph-Tree/spec-control leaks in C, 0 hardcoded `kernel void` Metal
-;;;     shaders ANYWHERE in `csrc/backends/metal/`, 0 forbidden legacy files/prefixes.
+;;; Enforces ONLY what is positively allowed to exist in `csrc/` (no legacy
+;;; deleted-file graveyards), plus 0 hardcoded Metal shaders and the 3
+;;; mechanical Anti-C-Escape boundaries via POO prototype inheritance.
 
 (import (only-in :clan/poo/object .def .@ .call .+)
         (only-in :clan/poo/type define-type Record String List validate)
@@ -26,24 +23,16 @@
 
 (define-type HardwareActuatorBoundaryContract
   (Record
-   name:                        [String]
-   version:                     [Integer]
-   pod-plan-bytes:              [Integer]
-   max-tree-nodes:              [Integer]
-   causal-expert-words:         [Integer]
-   metal-dir-max-kernels:       [Integer]
-   metal-dir-max-files:         [Integer]
-   scheme-owned-planes:         [(List String)]
-   c-actuator-allowed-prefixes: [(List String)]
-   audited-c-files:             [(List String)]
-   forbidden-metal-prefixes:    [(List String)]
-   forbidden-c-files:            [(List String)]
-   forbidden-c-symbols:          [(List String)]
+   name:                         [String]
+   version:                      [Integer]
+   metal-dir-max-kernels:        [Integer]
+   metal-dir-max-files:          [Integer]
+   max-explicit-ffi-bindings:    [Integer]
+   allowed-csrc-ss:              [(List String)]
+   allowed-csrc-include:         [(List String)]
+   allowed-csrc-core:            [(List String)]
+   allowed-csrc-verify:          [(List String)]
    cpu-no-cast-dirs:             [(List String)]
-   pure-scheme-module-boundaries:
-   [(Record
-     std:  [(Record forbidden-import-prefix: [String])]
-     emmu: [(Record forbidden-import-prefix: [String])])]
    forbidden-cpu-cast-imports:   [(List String)]
    governed-portable-tile-files: [(List String)]
    forbidden-vendor-gpu-tokens:  [(List String)]
@@ -65,18 +54,6 @@
           (if (eof-object? ln)
             (%string-join-lines (reverse acc))
             (lp (cons ln acc))))))))
-
-(def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
-  (let ((pl (string-length pfx)))
-    (and (fx>= (string-length s) pl)
-         (let lp ((i 0))
-           (cond
-            ((fx>= i pl) #t)
-            ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
-            (else #f))))))
-
-(def (%str-suffix? (sfx : :string) (s : :string)) => :boolean
-  (string-suffix? sfx s))
 
 (def (%strip-scheme-comment (ln : :string))
   (let ((n (string-length ln)))
@@ -112,7 +89,7 @@
             (cond
               ((eq? (file-type full) 'directory)
                (%for-each-ss-file full rel proc))
-              ((%str-suffix? ".ss" name)
+              ((string-suffix? ".ss" name)
                (proc full rel))))))
       (directory-files dir))))
 
@@ -144,64 +121,81 @@
         (let ((idx (%str-find hay needle pos)))
           (if idx (lp (+ idx nlen) (+ cnt 1)) cnt))))))
 
+(def (%check-dir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list)
+                           (ext-filter : :t) violations)
+  (if (not (file-exists? dir))
+    violations
+    (let ((v violations))
+      (for-each
+        (lambda (name)
+          (let ((full (path-expand name dir)))
+            (when (and (file-exists? full)
+                       (not (eq? (file-type full) 'directory))
+                       (or (not ext-filter) (string-suffix? ext-filter name)))
+              (unless (member name allowed)
+                (set! v (cons (string-append "UNALLOWLISTED_CSRC_FILE: " rel-pfx "/" name) v))))))
+        (directory-files dir))
+      v)))
+
 (.def (ActuatorBoundaryPolicy. self [ActuatorBoundaryJson])
-  ;; POO prototype method: audits `root-dir` using `self`'s own inherited policy slots!
   .audit:
    (lambda ((root-dir "."))
      (validate HardwareActuatorBoundaryContract self)
-     (let ((violations    '())
-           (forb-files    (.@ self forbidden-c-files))
-           (forb-prefixes (.@ self forbidden-metal-prefixes))
-           (aud-files     (.@ self audited-c-files))
-           (forb-syms     (.@ self forbidden-c-symbols))
-           (max-kernels   (.@ self metal-dir-max-kernels))
-           (max-files     (.@ self metal-dir-max-files))
-           (metal-dir     (path-expand "csrc/backends/metal" root-dir)))
-       (for-each
-         (lambda (rel)
-           (when (file-exists? (path-expand rel root-dir))
-             (set! violations
-               (cons (string-append "FORBIDDEN_C_FILE: " rel) violations))))
-         forb-files)
-       (for-each
-         (lambda (rel)
-           (let ((full (path-expand rel root-dir)))
-             (when (file-exists? full)
-               (let ((txt (%read-file-text full)))
-                 (for-each
-                   (lambda (sym)
-                     (when (%str-find txt sym 0)
-                       (set! violations
-                         (cons (string-append "C_CONTROL_PLANE_LEAK in " rel ": " sym)
-                               violations))))
-                   forb-syms)))))
-         aud-files)
+     (let ((violations  '())
+           (max-kernels (.@ self metal-dir-max-kernels))
+           (max-files   (.@ self metal-dir-max-files))
+           (max-ffi     (.@ self max-explicit-ffi-bindings))
+           (metal-dir   (path-expand "csrc/backends/metal" root-dir)))
+       ;; 1. Positive directory allowlists (zero unallowlisted C/H/FFI files).
+       (set! violations (%check-dir-allowlist (path-expand "csrc" root-dir) "csrc"
+                                              (.@ self allowed-csrc-ss) ".ss" violations))
+       (set! violations (%check-dir-allowlist (path-expand "csrc/include" root-dir) "csrc/include"
+                                              (.@ self allowed-csrc-include) #f violations))
+       (set! violations (%check-dir-allowlist (path-expand "csrc/core" root-dir) "csrc/core"
+                                              (.@ self allowed-csrc-core) #f violations))
+       (set! violations (%check-dir-allowlist (path-expand "csrc/verify" root-dir) "csrc/verify"
+                                              (.@ self allowed-csrc-verify) #f violations))
+       ;; 2. Monotonic ceiling on explicit FFI bindings across allowlisted `csrc/ffi*.ss`.
+       (let ((csrc-dir (path-expand "csrc" root-dir))
+             (ffi-cnt  0))
+         (when (file-exists? csrc-dir)
+           (for-each
+             (lambda (name)
+               (when (and (string-prefix? "ffi" name) (string-suffix? ".ss" name))
+                 (let ((full (path-expand name csrc-dir)))
+                   (when (file-exists? full)
+                     (call-with-input-file full
+                       (lambda (p)
+                         (let lp ()
+                           (let ((ln (read-line p)))
+                             (unless (eof-object? ln)
+                               (let ((cl (%strip-scheme-comment ln)))
+                                 (when (and (string-prefix? "    (c-kont-" cl)
+                                            (not (%str-find cl "(def " 0)))
+                                   (set! ffi-cnt (+ ffi-cnt 1))))
+                               (lp))))))))))
+             (.@ self allowed-csrc-ss)))
+         (when (> ffi-cnt max-ffi)
+           (set! violations
+             (cons (string-append "EXPLICIT_FFI_CAP_EXCEEDED: "
+                                  (number->string ffi-cnt) " > " (number->string max-ffi))
+                   violations))))
+       ;; 3. Metal actuator directory cap & 0 hardcoded `kernel void` shaders.
        (when (file-exists? metal-dir)
-         (let ((entries    (directory-files metal-dir))
-               (file-count 0)
-               (kern-count 0))
+         (let ((file-count 0) (kern-count 0))
            (for-each
              (lambda (name)
                (let ((full (path-expand name metal-dir)))
-                 (when (and (file-exists? full)
-                            (not (eq? (file-type full) 'directory)))
+                 (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
                    (set! file-count (+ file-count 1))
-                   (for-each
-                     (lambda (pfx)
-                       (when (%str-prefix? pfx name)
-                         (set! violations
-                           (cons (string-append "FORBIDDEN_METAL_PREFIX: " name)
-                                 violations))))
-                     forb-prefixes)
-                   (let* ((txt (%read-file-text full))
-                          (nk  (%count-occurrences txt "kernel void")))
+                   (let ((nk (%count-occurrences (%read-file-text full) "kernel void")))
                      (when (> nk 0)
                        (set! kern-count (+ kern-count nk))
                        (set! violations
                          (cons (string-append "HARDCODED_C_METAL_SHADER in " name
                                               ": " (number->string nk))
                                violations)))))))
-             entries)
+             (directory-files metal-dir))
            (when (> kern-count max-kernels)
              (set! violations
                (cons (string-append "METAL_DIR_KERNEL_CAP_EXCEEDED: "
@@ -212,9 +206,7 @@
                (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
                                     (number->string file-count) " > " (number->string max-files))
                      violations)))))
-       ;; 4. Pure c-ast + Semantic Naming gate:
-       ;;    - ZERO raw `"kernel void"` MSL strings in Scheme graph-ast / vpt-shaders
-       ;;    - ZERO hardcoded numeric split/device names (`0-9`) in pipeline filenames!
+       ;; 4. Pure c-ast + semantic naming gate.
        (for-each
          (lambda (sub)
            (let ((dir (path-expand sub root-dir)))
@@ -222,8 +214,7 @@
                (for-each
                  (lambda (name)
                    (let ((full (path-expand name dir)))
-                     (when (and (file-exists? full)
-                                (not (eq? (file-type full) 'directory)))
+                     (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
                        (when (let has-digit? ((i 0))
                                (and (< i (string-length name))
                                     (let ((ch (string-ref name i)))
@@ -242,8 +233,7 @@
            "kernel/tile-pipeline/vpt-shaders"
            "kernel/tile-pipeline/profiles"
            "runtime/decode/platforms"))
-       ;; 5. Three Mechanical Anti-C-Escape Hard Boundaries (ADR-0158):
-       ;;    Rule 1 (CPU_CAST_ESCAPE): zero c-ast/gpu-dsl imports in CPU control-plane dirs.
+       ;; 5. Three Mechanical Anti-C-Escape Hard Boundaries:
        (let ((forb-imps (.@ self forbidden-cpu-cast-imports)))
          (for-each
            (lambda (sub)
@@ -258,7 +248,6 @@
                                  violations))))
                      forb-imps)))))
            (.@ self cpu-no-cast-dirs)))
-       ;;    Rule 2 (GPU_CONTROL_PLANE_ESCAPE): zero spec/control-plane policy tokens in GPU ASTs.
        (let ((forb-ctrl (.@ self forbidden-gpu-control-tokens)))
          (%for-each-ss-file (path-expand "kernel/tile-pipeline/graph-ast" root-dir) "graph-ast"
            (lambda (full rel)
@@ -270,7 +259,6 @@
                        (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok)
                              violations))))
                  forb-ctrl)))))
-       ;;    Rule 3 (VENDOR_SYNTAX_IN_PORTABLE_IR): zero raw vendor GPU tokens in portable Tile IR.
        (let ((forb-v (.@ self forbidden-vendor-gpu-tokens)))
          (for-each
            (lambda (rel)
@@ -291,7 +279,7 @@
    (lambda ((root-dir "."))
      (let ((vs (.call self .audit root-dir)))
        (unless (null? vs)
-         (error "SCHEME/C ACTUATOR BOUNDARY CONTRACT VIOLATION (Quint INV-15/16)" vs))
+         (error "SCHEME/C ACTUATOR BOUNDARY CONTRACT VIOLATION" vs))
        #t)))
 
 (def (actuator-boundary-override (base-proto : :t) (json-str : :string))

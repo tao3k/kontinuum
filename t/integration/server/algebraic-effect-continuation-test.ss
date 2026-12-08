@@ -14,7 +14,8 @@
 ;;;   4. Zero-`if/else` `run-cooperative-hot-cold-wave!` interleaving + 92%
 ;;;      hard-watermark preemption powered purely by algebraic effect handlers.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -84,21 +85,21 @@
       (reset-memory-governor!)
       (reset-layer-slice-continuation-metrics!)
       (let* ((m (c-kont-model-create 4 64 4 2 128 64 8 15065))
-             (a (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (a (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (eng (c-kont-engine-create "metal" m a 8 64))
              (bc-u (c-kont-batch-ctx-create m 8 64))
              (bc-s (c-kont-batch-ctx-create m 8 64))
              (bc-h (c-kont-batch-ctx-create m 8 64))
-             (sq-u (c-kont-seq-create a 8))
-             (sq-s (c-kont-seq-create a 8))
-             (sq-h (c-kont-seq-create a 8))
+             (sq-u (emmu-seq-create a 8))
+             (sq-s (emmu-seq-create a 8))
+             (sq-h (emmu-seq-create a 8))
              (sched (create-kont-fiber-scheduler 'stage15-coop)))
         (dynamic-wind
           void
           (lambda ()
-            (c-kont-seq-append-new-block sq-u)
-            (c-kont-seq-append-new-block sq-s)
-            (c-kont-seq-append-new-block sq-h)
+            (emmu-seq-append-new-block! sq-u)
+            (emmu-seq-append-new-block! sq-s)
+            (emmu-seq-append-new-block! sq-h)
             (c-kont-batch-reset bc-u)
             (c-kont-batch-push-unmasked bc-u sq-u 0 7)
             (c-kont-batch-reset bc-s)
@@ -136,15 +137,15 @@
                   (check (unbox pbox) => 0)))))
           (lambda ()
             (reset-memory-governor!)
-            (c-kont-seq-release-all sq-u)
-            (c-kont-seq-release-all sq-s)
-            (c-kont-seq-release-all sq-h)
-            (check (c-kont-arena-live-blocks a) => 0)
+            (emmu-seq-release-all! sq-u)
+            (emmu-seq-release-all! sq-s)
+            (emmu-seq-release-all! sq-h)
+            (check (emmu-arena-live-blocks a) => 0)
             (c-kont-batch-ctx-destroy bc-u)
             (c-kont-batch-ctx-destroy bc-s)
             (c-kont-batch-ctx-destroy bc-h)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
             (smp-exec-shutdown!)))))
 
@@ -152,8 +153,8 @@
       (reset-effect-handler-metrics!)
       ;; 4a. Unified checkpoint prompt: normal return + `'checkpoint-abort` + transparent outer delegation
       (let* ((m (c-kont-model-create-hybrid-ssm 4 128 4 2 1 4 32 32 4 "SSSA" 4 2 96 64 128 4 4242))
-             (a (c-kont-arena-create 16 (c-kont-model-kv-block-bytes m)))
-             (sq (c-kont-seq-create a 8))
+             (a (emmu-arena-create 16 (c-kont-model-kv-block-bytes m)))
+             (sq (emmu-seq-create a 8))
              (ckpt (capture-unified-checkpoint!
                      branch-id: "stage15-ckpt"
                      incarnation: 1
@@ -204,7 +205,7 @@
                 (check (>= (hash-ref em "effect_aborts") 2) => #t))))
           (lambda ()
             (release-unified-checkpoint! ckpt)
-            (c-kont-seq-release-all sq)
-            (check (c-kont-arena-live-blocks a) => 0)
-            (c-kont-arena-destroy a)
+            (emmu-seq-release-all! sq)
+            (check (emmu-arena-live-blocks a) => 0)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)))))))

@@ -15,7 +15,8 @@
 ;;;      `(find-earliest-stop-index (decode-token-list tok (reverse gen-ids)) stops)`
 ;;;      across multi-token split stops, UTF-8/CJK stops, and 512-token outputs.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
@@ -130,17 +131,17 @@
           (check (fx> (spec-memo-hits-count) h0) => #t))
         ;; Byte-DFA Jump-Forward + Memo Wave Chaining:
         ;; Build a deterministic Byte-DFA forcing "{ok:" then branching at state 4 ('a' vs 'b').
-        (let* ((dfa (c-kont-dfa-create 7 0))
+        (let* ((dfa (emmu-dfa-create 7 0))
                (fids (make-s32vector 32 0)))
-          (c-kont-dfa-set-trans dfa 0 (char->integer #\{) 1)
-          (c-kont-dfa-set-trans dfa 1 (char->integer #\o) 2)
-          (c-kont-dfa-set-trans dfa 2 (char->integer #\k) 3)
-          (c-kont-dfa-set-trans dfa 3 (char->integer #\:) 4)
-          (c-kont-dfa-set-trans dfa 4 (char->integer #\a) 5)
-          (c-kont-dfa-set-trans dfa 4 (char->integer #\b) 6)
-          (c-kont-dfa-set-accept dfa 5 1)
-          (c-kont-dfa-set-accept dfa 6 1)
-          (let ((fn (c-kont-dfa-jump-forward-s32 dfa tok V 0 16 fids (make-s32vector 3 0))))
+          (byte-dfa-set-trans! dfa 0 (char->integer #\{) 1)
+          (byte-dfa-set-trans! dfa 1 (char->integer #\o) 2)
+          (byte-dfa-set-trans! dfa 2 (char->integer #\k) 3)
+          (byte-dfa-set-trans! dfa 3 (char->integer #\:) 4)
+          (byte-dfa-set-trans! dfa 4 (char->integer #\a) 5)
+          (byte-dfa-set-trans! dfa 4 (char->integer #\b) 6)
+          (byte-dfa-set-accept! dfa 5 1)
+          (byte-dfa-set-accept! dfa 6 1)
+          (let ((fn (emmu-dfa-jump-forward-s32! dfa tok V 0 16 fids (make-s32vector 3 0))))
             (when (fx>= fn 2)
               (let* ((seed-len (fx+ 2 fn 4))
                      (seed (make-s32vector seed-len 0)))
@@ -166,7 +167,7 @@
                   (check (s32vector-ref out (fx+ fn 3)) => 304)
                   (check (fx> (spec-chained-waves-count) c0) => #t)
                   (check (fx>= (spec-chained-tokens-count) (fx+ t0 4)) => #t)))))
-          (c-kont-dfa-destroy dfa))
+          (emmu-dfa-destroy! dfa))
         (c-kont-tok-destroy tok)
         (reset-live-spec-memo-index!)))
 

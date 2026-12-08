@@ -15,7 +15,7 @@
 ;;;   Stage 6: GGUF Native BPE Decode -> UTF-8 output pieces + 4-Metric Darwin Audit.
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -71,7 +71,7 @@
     (let ((zh (unbox (.@ pipe zh-box))))
       (when zh (close-zerocopy-embd-head! zh) (set-box! (.@ pipe zh-box) #f)))
     (let ((pg (unbox (.@ pipe pager-box))))
-      (when pg (c-kont-idwr-pager-close pg) (set-box! (.@ pipe pager-box) #f)))
+      (when pg (idwr-pager-close! pg) (set-box! (.@ pipe pager-box) #f)))
     (let ((tk (unbox (.@ pipe tok-box))))
       (when tk (gguf-tok-close! tk) (set-box! (.@ pipe tok-box) #f)))))
 

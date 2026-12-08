@@ -27,7 +27,7 @@
         :std/os/pid
         :std/encoding/json
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
@@ -155,12 +155,12 @@
     (%write-gguf-v3! path kvs (reverse tensors))))
 
 (def (%run-b1-and-b4 backend model steps)
-  (let* ((arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (s1    (c-kont-seq-create arena 16))
-         (s4    (list (c-kont-seq-create arena 16) (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16) (c-kont-seq-create arena 16))))
+         (s1    (emmu-seq-create arena 16))
+         (s4    (list (emmu-seq-create arena 16) (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16) (emmu-seq-create arena 16))))
     (dynamic-wind
       void
       (lambda ()
@@ -187,12 +187,12 @@
           (check h1 => h4)
           h1))
       (lambda ()
-        (c-kont-seq-release-all s1)
-        (for-each c-kont-seq-release-all s4)
+        (emmu-seq-release-all! s1)
+        (for-each emmu-seq-release-all! s4)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def (%string-contains? haystack needle) => :boolean
   (let ((hn (string-length haystack))

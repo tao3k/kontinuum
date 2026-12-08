@@ -19,7 +19,7 @@
         spectral-8d-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
 
 (def +neon-gemm-trans-b+ 1)
@@ -61,7 +61,7 @@
            (coeffs    (make-f32vector (* n-experts rpe r-k) 0.0)))
       (let lp ((e 0))
         (when (< e n-experts)
-          (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+          (unless (= 1 (idwr-neon-file-quant-matmul!
                          gguf-path (+ et-off (* e exp-bytes)) +neon-dtype-q4-0+
                          R-exp H vr-vec r-k 0 rpe 8 +neon-qm-trans-out+
                          coeffs (* e rpe r-k)))
@@ -174,11 +174,11 @@
     (let* ((t0  (%now-ms))
            (z   (make-f32vector (* wave-tokens R) 0.0))
            (yp  (make-f32vector (* wave-tokens M) 0.0))
-           (_   (unless (= 1 (c-kont-idwr-neon-f32-gemm
+           (_   (unless (= 1 (idwr-neon-f32-gemm!
                                x-f32 0 vr 0 wave-tokens R H +neon-gemm-trans-b+ z 0))
                   (error "spectral-manifold-forward!: z = x * V_r^T failed")))
            (proj-ms (- (%now-ms) t0))
-           (_   (unless (= 1 (c-kont-idwr-neon-f32-gemm
+           (_   (unless (= 1 (idwr-neon-f32-gemm!
                                z 0 coeffs (* expert-idx M R) wave-tokens M R +neon-gemm-trans-b+ yp 0))
                   (error "spectral-manifold-forward!: y_par = z * C_e^T failed")))
            (wall-ms (- (%now-ms) t0))
@@ -254,7 +254,7 @@
                   (lk (fx+ k 1)))))
             (lp (fx+ i 1))))
         ;; x_perp -= z_dirty * V_r via stateless ARM64 NEON GEMM!
-        (unless (= 1 (c-kont-idwr-neon-f32-gemm
+        (unless (= 1 (idwr-neon-f32-gemm!
                        z-dirty 0 vr 0 n-dirty H R +neon-gemm-sub+ x-perp 0))
           (error "spectral-orthogonal-upgrade!: NEON x_perp subtract failed"))
         (let lp ((i 0) (n (* n-dirty H)))
@@ -268,7 +268,7 @@
                (slice-off (+ et-off (* expert-idx exp-bytes)))
                (slice-len (* M row-bytes))
                (dy-f32    (make-f32vector (* n-dirty M) 0.0))
-               (_         (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+               (_         (unless (= 1 (idwr-neon-file-quant-matmul!
                                          gguf-path slice-off +neon-dtype-q4-0+
                                          R-exp H x-perp n-dirty 0 M 8 0 dy-f32 0))
                             (error "spectral-orthogonal-upgrade!: NEON Q4_0 matmul failed")))

@@ -8,7 +8,8 @@
 ;;;   2. FULL 40-Layer `Qwen4-35B-A3B` & FULL 30-Layer `Gemma-4-26B` (`B_req=16, K_tree=8 -> 128 rows`)
 ;;;      running **Batched-Tree CPU-EMMU (8P) || Cached-MPS Metal-GPU (19-Core)** in true overlap!
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
@@ -180,7 +181,7 @@
                (let ((lo (fx* sidx per-it))
                      (hi (fxmin bh (fx+ (fx* sidx per-it) per-it))))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-gdn-q8-i8mm-batched-req-range
+                   (emmu-gdn-q8-batched-req-range!
                      si8 ssc (if (fx= mb 0) gq0 gq1) gk gv gal gbe
                      par amask B2-req nh-gdn lo hi K-tree dk dv 42 rdom-r
                      (if (fx= mb 0) g0-m g1-m))))))
@@ -189,7 +190,7 @@
                (let ((lo (fx* sidx per-qh))
                      (hi (fxmin nq (fx+ (fx* sidx per-qh) per-qh))))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-s32-8q-smmla-mixed-kv-range
+                   (emmu-s32-8q-mixed-kv-range!
                      (if (fx= mb 0) q0 q1) kmin kmax bdom bseq btier
                      k8 k8s v8 v8s k4 k4s v4 v4s
                      B2-tot nq nkv lo hi nb bt hd 42 rdom-h 2 2 0.25 inv-sd

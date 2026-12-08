@@ -12,9 +12,7 @@
 ;;; contract `csrc/include/kont_emmu_escape_residency_bridge.h`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-escape-residency-wave
-        :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +erw-cap-escape-compact+
         +erw-cap-auto-tier-residency+
@@ -453,7 +451,7 @@
                 (if (EscapeResidencyPolicy-reserve-p-cores-for-os? policy) 1 0)))
          (f8  (make-f64vector 8 0.0))
          (u20 (make-u32vector 20 0))
-         (rc  (c-kont-erw-execute-closed-loop
+         (rc  (erw-execute-closed-loop!
                 engine-handle x-f32 toks-u32 doms-u32 pols-u64 spine-u32 surp-f32
                 cfg erw epoch y-out-f32 f8 u20)))
     `((rc . ,rc)
@@ -482,7 +480,7 @@
       (think-elided-tokens . ,(u32vector-ref u20 17))
       (jump-fwd-tokens . ,(u32vector-ref u20 18))
       (residual-tokens . ,(u32vector-ref u20 19))
-      (q2-active-after? . ,(not (= (c-kont-erw-engine-q2-active engine-handle) 0))))))
+      (q2-active-after? . ,(not (= (erw-engine-q2-active engine-handle) 0))))))
 
 ;; Full End-to-End Closed-Loop Silicon Wave: Metal 3 Autonomous Residency Ring +
 ;; ARM64 I8MM Q6_K Sparse LM-Head + Surgical CEGAR!
@@ -531,7 +529,7 @@
              (f3    (make-f64vector 3 0.0))
              (u4    (make-u32vector 4 0))
              (hcfg  (u32vector n-reqs seq-len tenant-domain cc k-top marg-tau (if aud? 1 0)))
-             (hrc   (c-kont-e2e-proj-sparse
+             (hrc   (e2e-proj-sparse!
                       head-handle y-out-f32 doms-u32 cand-ids-u32
                       hcfg softcap t1-id t1-s t2-s dmask f3 u4))
              (w-ms  (cdr (assq 'wall-ms ring)))

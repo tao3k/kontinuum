@@ -9,7 +9,8 @@
 ;;;   - `compare-tree-workloads.ss`:  [1] Deep MCTS Tree Search, [2] Semantic Rollback
 ;;;   - `compare-agent-workloads.ss`: [3] Linear Fence + Tool Agent, [4] 3-Tag Marks, [5] GRPO 0-ULP
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common
         :tao3k/kontinuum/benchmarks/lib/compare-tree-workloads
         :tao3k/kontinuum/benchmarks/lib/compare-agent-workloads)
@@ -20,7 +21,7 @@
          (workers (or (and env-w (string->number env-w))
                       (##current-vm-processor-count)))
          (procs (##current-vm-processor-count))
-         (backend (backend-name (c-kont-backend-kind))))
+         (backend (backend-name (host-backend-kind))))
     (displayln "=== Kontinuum True-SMP Delimited Continuation (SRFI-226) vs. vLLM / SGLang Evidence Suite ===")
     (displayln "  VM processors: " procs " | Active SMP workers: " workers " | Native backend: " backend)
     (let* ((mcts-res (bench-mcts-tree-search))

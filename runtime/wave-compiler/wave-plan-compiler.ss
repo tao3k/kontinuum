@@ -24,7 +24,8 @@
 ;;;          over stateless C microkernels with bit-exact `1W == NW` determinism.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -153,9 +154,9 @@
       (when (fx= mode +i8mm-mode-f32-exact+)
         (error "execute-gemm-plan-smp!: plan requires exact F32 K-tiled path, not Q8 activation kernel"
                dtype B))
-      (let* ((need-bytes (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+      (let* ((need-bytes (:- (simd-q8-prepack-bytes B K) :fixnum))
              (prepack-u8 (make-u8vector need-bytes 0))
-             (pack-ok    (c-kont-substrate-q8-prepack-acts x-f32 B K (if is-q4? 1 0) prepack-u8)))
+             (pack-ok    (simd-q8-prepack-acts! x-f32 B K (if is-q4? 1 0) prepack-u8)))
         (unless (fx= pack-ok 1)
           (error "execute-gemm-plan-smp!: Q8 activation prepack failed" B K need-bytes))
         (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
@@ -165,9 +166,9 @@
               (let* ((rlo (fx* tidx trows))
                      (rhi (fxmin M (fx+ rlo trows)))
                      (ok  (if is-q4?
-                            (c-kont-substrate-gemm-q4-prepacked-range
+                            (simd-gemm-q4-prepacked-range!
                               prepack-u8 B w-u8 qs-off M K rlo rhi mode out-f32)
-                            (c-kont-substrate-gemm-q8-prepacked-range
+                            (simd-gemm-q8-prepacked-range!
                               prepack-u8 B w-u8 M K rlo rhi mode out-f32))))
                 (unless (fx= ok 1)
                   (error "execute-gemm-plan-smp!: C substrate range microkernel rejected arguments"
@@ -344,7 +345,7 @@
                  (thi   (s32vector-ref offs (fx+ bi 1)))
                  (w-off (* eid expert-byte-stride))
                  (o-off (fx* tlo M))
-                 (ok    (c-kont-substrate-moe-bucket-q4-i8mm
+                 (ok    (simd-moe-bucket-q4!
                           x-f32 B tidx tlo thi experts-w-u8 w-off qs-off M K mode b-out o-off)))
             (unless (fx= ok 1)
               (error "execute-moe-wave-plan-smp!: C MoE bucket microkernel failed"

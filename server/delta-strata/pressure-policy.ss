@@ -18,10 +18,10 @@
 
 (import :clan/poo/object
         :tao3k/kontinuum/runtime/residency-guard/objects
-        (only-in :tao3k/kontinuum/csrc/ffi-arena
-                 c-kont-hw-ram-mb
-                 c-kont-hw-available-ram-bytes
-                 c-kont-hw-vm-pressure-level)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+                 host-hw-ram-mb
+                 host-hw-available-ram-bytes
+                 host-hw-vm-pressure-level)
         (only-in :tao3k/kontinuum/csrc/ffi-platform
                  c-kont-substrate-process-rss-bytes)
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
@@ -146,9 +146,9 @@
 
 ;; Zero-C live host hardware OS memory & VM pressure probe via `csrc/ffi-arena`.
 (def (sample-live-host-os-vm-pressure extreme-pct: (ext-pct 8))
-  (let* ((tot-mb    (c-kont-hw-ram-mb))
-         (avail-b   (c-kont-hw-available-ram-bytes))
-         (kern-lvl  (c-kont-hw-vm-pressure-level))
+  (let* ((tot-mb    (host-hw-ram-mb))
+         (avail-b   (host-hw-available-ram-bytes))
+         (kern-lvl  (host-hw-vm-pressure-level))
          (tot-b     (* tot-mb +mib-bytes+))
          (avail-pct (if (or (<= tot-mb 0) (< avail-b 0))
                       0
@@ -178,7 +178,7 @@
                   (if (> pid 0) (c-kont-substrate-process-rss-bytes pid) 0)))
          (tot-b (if (integer? tot-in)
                   tot-in
-                  (* (c-kont-hw-ram-mb) +mib-bytes+)))
+                  (* (host-hw-ram-mb) +mib-bytes+)))
          (lim-b (if (> tot-b 0) (quotient (* tot-b pct) 100) 0))
          (head  (max 0 (- lim-b (max 0 rss-b))))
          (rpct  (if (and (> tot-b 0) (>= rss-b 0))

@@ -18,7 +18,7 @@
 (import (only-in :clan/poo/object .o .ref .+)
         :std/vector/u8vector
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (export GgufTensorTaxonomyContract
         +default-gguf-taxonomy+
@@ -430,7 +430,7 @@
   (let-values (((rows nt) (gguf-index->sparse-pager-rows idx)))
     (let ((out-us (make-f64vector 1 0.0))
           (out-hit (make-u32vector 1 0)))
-      (let ((pg (c-kont-idwr-pager-open-table (gguf-index-path idx) kidx-path
+      (let ((pg (idwr-pager-open-table (gguf-index-path idx) kidx-path
                                               hot-mb ple-mb rows nt out-us out-hit)))
         (unless pg (error "kont_idwr_sparse_pager_open_table failed" (gguf-index-path idx)))
         (%register-pager-meta! pg idx)
@@ -444,7 +444,7 @@
         (out-hit (make-u32vector 1 0)))
     (let ((fast (and (string? kidx-path) (> (string-length kidx-path) 0)
                      (file-exists? kidx-path)
-                     (c-kont-idwr-pager-open-table gguf-path kidx-path
+                     (idwr-pager-open-table gguf-path kidx-path
                                                    hot-mb ple-mb '#u64() 0 out-us out-hit))))
       (if fast
         (begin
@@ -539,7 +539,7 @@
            (n-rows (* (gguf-tensor-d1 t) (gguf-tensor-d2 t) (gguf-tensor-d3 t)))
            (meta   (u64vector (gguf-tensor-abs-off t) n-rows n-cols))
            (dum-f  (make-f32vector 1 0.0)) (dum-u (make-u32vector 1 0)) (out8 (make-u64vector 8 0))
-           (ok     (= 1 (c-kont-idwr-neon-bitplane-op
+           (ok     (= 1 (idwr-neon-bitplane-op!
                           3 (gguf-index-path idx) kbp-path meta dum-f 0 0 0 0 dum-u 1 dum-f out8))))
       (unless ok (error "kont_idwr_neon_bitplane_op (split) failed" tensor-name))
       out8)))
@@ -778,7 +778,7 @@
              (coeffs (make-f32vector (* n-exp rpe rank-r) 0.0)))
         (let lp ((e 0))
           (when (< e n-exp)
-            (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+            (unless (= 1 (idwr-neon-file-quant-matmul!
                            (gguf-index-path idx) (+ et-off (* e eb)) 2
                            R-exp H vr-f32 rank-r 0 rpe 8 2 coeffs (* e rpe rank-r)))
               (error "kont_idwr_neon_file_quant_matmul failed" router-name exps-name e))

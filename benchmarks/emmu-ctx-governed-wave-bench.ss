@@ -6,8 +6,8 @@
 ;;;   Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine
 ;;;   x Live Native Mach UMA Pressure Sensor x ARM64 I8MM Sparse LM-Head.
 
-(import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave)
 
@@ -87,7 +87,7 @@
          (eng (open-convergence-zerospill-wave-engine
                 n-layers n-experts hdim sffn shffn b-log top-k czw-pol))
          (eng-h eng)
-         (hd (c-kont-e2e-head-open vocab hdim n-reqs 512)))
+         (hd (e2e-head-open vocab hdim n-reqs 512)))
     (dynamic-wind
       void
       (lambda ()
@@ -143,7 +143,7 @@
                          "  kmin=" (cdr (assq 'eff-k-min ra))
                          "  pb=" (cdr (assq 'protected-bypassed ra)) "  nan=" (cdr (assq 'nan-inf-count ra)))))))
       (lambda ()
-        (c-kont-e2e-head-close hd)
+        (e2e-head-close! hd)
         (close-convergence-zerospill-wave-engine! eng)))))
 
 (def (bench-regime-compact-pyramid)
@@ -173,7 +173,7 @@
          (eng (open-convergence-zerospill-wave-engine
                 n-layers n-experts hdim sffn shffn b-log top-k czw-pol))
          (eng-h eng)
-         (hd (c-kont-e2e-head-open vocab hdim n-reqs 512)))
+         (hd (e2e-head-open vocab hdim n-reqs 512)))
     (dynamic-wind
       void
       (lambda ()
@@ -201,7 +201,7 @@
                          "  rmass=" (cdr (assq 'eff-router-mass-bps re)) "  kmin=" (cdr (assq 'eff-k-min re))
                          "  pb=" (cdr (assq 'protected-bypassed re)) "  nan=" (cdr (assq 'nan-inf-count re)))))))
       (lambda ()
-        (c-kont-e2e-head-close hd)
+        (e2e-head-close! hd)
         (close-convergence-zerospill-wave-engine! eng)))))
 
 (def (main . args)

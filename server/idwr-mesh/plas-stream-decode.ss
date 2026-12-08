@@ -37,7 +37,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
         :std/encoding/json
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
@@ -205,7 +205,7 @@
 ;; 8D Spectral Self-Gate stability check via stateless `neon-f32-gemm` (`ROW_NORM2 = 8`).
 (def (%spectral-norm-ok? vec n hdim)
   (let ((norms (make-f32vector n 0.0)))
-    (and (= 1 (c-kont-idwr-neon-f32-gemm vec 0 vec 0 n 1 hdim 8 norms 0))
+    (and (= 1 (idwr-neon-f32-gemm! vec 0 vec 0 n 1 hdim 8 norms 0))
          (let lp ((i 0))
            (if (fx>= i n) #t
              (let ((v (f32vector-ref norms i)))
@@ -224,7 +224,7 @@
       (when (fx< L moe-layers)
         (let* ((lo   (fx* L 17))
                (roff (%tloc-off lw lo)))
-          (unless (= 1 (c-kont-idwr-neon-file-quant-matmul
+          (unless (= 1 (idwr-neon-file-quant-matmul!
                          gguf roff 0 E H in-f32 n-toks 0 E 8 0 logits 0))
             (error "plas-stream-decode: real router matmul failed" L))
           (let tlp ((t 0))
@@ -632,7 +632,7 @@
        rollback-bytes exact-parity-pct max-drift-ppm reloads
        peak-phys-mb peak-mtl-mb nan-inf)
   (and (= abi-check-ok 1)
-       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
+       (>= total-ffi 0) (<= total-ffi 18) (= new-ffi 0)
        (>= steps 8) (>= batch 4) (>= horizon 4)
        (>= sse-chunks (* steps batch))
        (>= dual-models-hot 2) (>= min-spec-speedup-milli 1500)

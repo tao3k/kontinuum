@@ -9,7 +9,8 @@
 ;;;   3. 4-RMSNorm Sandwich + Per-Head V-RMSNorm on Dense & Sparse MoE
 ;;;   4. On-Disk HF Gemma-4 Safetensors Checkpoint -> WBT Install -> F32 & MXFP4 0-ULP
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
@@ -25,10 +26,10 @@
 ;;; =========================================================================
 
 (def (%run-trace backend model steps start-tok)
-  (let* ((arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (seq   (c-kont-seq-create arena 16)))
+         (seq   (emmu-seq-create arena 16)))
     (dynamic-wind
       void
       (lambda ()
@@ -45,20 +46,20 @@
                       (lh (c-kont-engine-batch-logits-fnv64 eng 0)))
                   (lp (fx+ pos 1) nt (cons (cons nt lh) acc))))))))
       (lambda ()
-        (c-kont-seq-release-all seq)
+        (emmu-seq-release-all! seq)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 (def (%run-batch4-final-fnv64 backend model steps start-tok)
-  (let* ((arena (c-kont-arena-create 64 (c-kont-model-kv-block-bytes model)))
+  (let* ((arena (emmu-arena-create 64 (c-kont-model-kv-block-bytes model)))
          (eng   (c-kont-engine-create backend model arena 4 64))
          (bctx  (c-kont-batch-ctx-create model 4 64))
-         (seqs  (list (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16)
-                      (c-kont-seq-create arena 16))))
+         (seqs  (list (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16)
+                      (emmu-seq-create arena 16))))
     (dynamic-wind
       void
       (lambda ()
@@ -76,11 +77,11 @@
                   (error "batch-4 engine-batch-exec failed" backend ran pos))
                 (lp (fx+ pos 1) (c-kont-batch-result-token bctx 0)))))))
       (lambda ()
-        (for-each c-kont-seq-release-all seqs)
+        (for-each emmu-seq-release-all! seqs)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)))))
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)))))
 
 ;; Cross-backend CPU == Metal exact argmax token parity (FP32 max_abs_diff < 1e-6 across
 ;; CPU sequential vs Metal 8-sg online-softmax / AMX) PLUS literal 0-ULP B=1 == B=4 batch

@@ -18,8 +18,8 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
@@ -413,8 +413,8 @@
       (check (epoch-ring-bench -5) => 0)
 
       ;; 2. Radix prefix cache bounds & post-destroy lifecycle
-      (let* ((arena (c-kont-arena-create 16 4096))
-             (blk   (c-kont-slab-alloc arena))
+      (let* ((arena (emmu-arena-create 16 4096))
+             (blk   (emmu-slab-alloc! arena))
              (rc    (radix-create arena 8)))
         (try
           (begin
@@ -441,8 +441,8 @@
             (check (arena-bench-cow-ops -1) => 0)
             (check (bitset-bench-152k 0) => 0))
           (finally
-            (c-kont-slab-release arena blk)
-            (c-kont-arena-destroy arena))))
+            (emmu-slab-release! arena blk)
+            (emmu-arena-destroy! arena))))
 
       ;; 3. Transport & single-flight input bounds
       (let ((zones (make-u32vector 2 1))

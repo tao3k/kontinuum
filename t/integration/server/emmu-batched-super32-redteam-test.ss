@@ -6,7 +6,8 @@
 ;;;   Batched Multi-Query Shared-Prefix EMMU Super32 Sparse Attention +
 ;;;   Zero-Stack-Probe ARM64 NEON/FP16 5-Tier EMMU Stratified Chunked-WY GDN.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -75,17 +76,17 @@
         ;; Attack 1: inject rogue tenant 99 at slot 3
         (u32vector-set! rdoms 3 99)
         (check (%raises? (lambda () (compile-emmu-batched-super32-plan B nq nkv nb nk bt hd 42 rdoms))) => #t)
-        (check (c-kont-substrate-emmu-super32-batched-attn-range
+        (check (emmu-super32-batched-attn-range!
                  q ks vs B nq nkv 0 nq nb bt hd 42 rdoms kept nk vis 0.125 out)
                => 0)
         ;; Attack 2: zero domain
         (u32vector-set! rdoms 3 42)
         (check (%raises? (lambda () (compile-emmu-batched-super32-plan B nq nkv nb nk bt hd 0 rdoms))) => #t)
-        (check (c-kont-substrate-emmu-super32-batched-attn-range
+        (check (emmu-super32-batched-attn-range!
                  q ks vs B nq nkv 0 nq nb bt hd 0 rdoms kept nk vis 0.125 out)
                => 0)
         (u32vector-set! rdoms 0 0)
-        (check (c-kont-substrate-emmu-super32-batched-attn-range
+        (check (emmu-super32-batched-attn-range!
                  q ks vs B nq nkv 0 nq nb bt hd 42 rdoms kept nk vis 0.125 out)
                => 0)))
 

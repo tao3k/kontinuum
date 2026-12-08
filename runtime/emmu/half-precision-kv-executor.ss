@@ -9,7 +9,8 @@
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -147,7 +148,7 @@
            (per     (fxquotient (fx+ npairs (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ npairs (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-s32-fp16-kv-2d-range
+        (let ((ok (emmu-s32-fp16-kv-2d-range!
                     q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32
                     k-slab-u16 v-slab-u16 B nq nkv 0 npairs nb bt hd wdom
                     req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
@@ -160,7 +161,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin npairs (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-s32-fp16-kv-2d-range
+                     (ok (emmu-s32-fp16-kv-2d-range!
                            q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32
                            k-slab-u16 v-slab-u16 B nq nkv lo hi nb bt hd wdom
                            req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))

@@ -16,7 +16,7 @@
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export ConvergenceZeroSpillWavePolicy
         make-convergence-zerospill-wave-policy
@@ -155,7 +155,7 @@
       (max-batch : :fixnum)
       (top-k : :fixnum)
       (pol : ConvergenceZeroSpillWavePolicy))
-  (let ((h (c-kont-czw-open
+  (let ((h (czw-open
             n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
             max-batch top-k
             (ConvergenceZeroSpillWavePolicy-n-banks pol)
@@ -167,7 +167,7 @@
 
 (def (close-convergence-zerospill-wave-engine! handle)
   (when (and (integer? handle) (> handle 0))
-    (c-kont-czw-close handle)))
+    (czw-close! handle)))
 
 (def (migrate-cold-tail-online!
       handle
@@ -176,7 +176,7 @@
     (error "migrate-cold-tail-online!: strictly forbidden in Audit-Exact mode"))
   (let ((out-f64 (make-f64vector 2 0.0))
         (out-u64 (make-u64vector 3 0)))
-    (let ((rc (c-kont-czw-migrate-cold
+    (let ((rc (czw-migrate-cold!
                handle
                (ConvergenceZeroSpillWavePolicy-n-hot-experts pol)
                (ConvergenceZeroSpillWavePolicy-min-hot-floor pol)
@@ -191,7 +191,7 @@
             (cons 'migrated-experts (u64vector-ref out-u64 2))))))
 
 (def (restore-czw-full-q4k! handle)
-  (let ((rc (c-kont-czw-restore-q4k handle)))
+  (let ((rc (czw-restore-q4k! handle)))
     (unless (= rc 0)
       (error "restore-czw-full-q4k!: restore failed" rc))
     #t))
@@ -211,7 +211,7 @@
       (tenant-domain : :fixnum)
       (base-epoch : :fixnum)
       (pol : ConvergenceZeroSpillWavePolicy))
-  (let* ((hdim (c-kont-czw-hdim handle))
+  (let* ((hdim (czw-hdim handle))
          (b-log (* n-reqs seq-len))
          (y-out (make-f32vector (* b-log hdim) 0.0))
          (out-f64 (make-f64vector 4 0.0))
@@ -236,7 +236,7 @@
                (ConvergenceZeroSpillWavePolicy-conv-skip-tau-bps pol)
                (ConvergenceZeroSpillWavePolicy-conv-max-skip-streak pol)
                (ConvergenceZeroSpillWavePolicy-l-ctx-tokens pol)))
-         (rc (c-kont-czw-execute-ring
+         (rc (czw-execute-ring!
               handle x-logical tokens req-domains req-policy-seals
               logical-spine-bits logical-surprisal cfg base-epoch
               y-out out-f64 out-u32)))

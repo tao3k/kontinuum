@@ -25,7 +25,8 @@
 ;;;     stop while `worker-fast-4` stays alive & connected, an `Audit0ULP` race MUST
 ;;;     fail closed (`error = audit-0ulp-fail-closed`, `fast_worker_served = 0`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/actor
         :std/io
         :std/net/address
@@ -71,7 +72,7 @@
          (model (c-kont-model-load mdir "auto" "q4_0" 16))
          (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 256 kv-bytes))
+         (arena (emmu-arena-create 256 kv-bytes))
          (engine (c-kont-engine-create "auto" model arena 64 512))
          (bctx (c-kont-batch-ctx-create model 64 512))
          (bctx-pf (c-kont-batch-ctx-create model 64 512))

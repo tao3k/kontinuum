@@ -23,9 +23,10 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/actor
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/actor
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -126,7 +127,7 @@
                     (when (fx> w global-w) (set! global-w w))
                     (using (rq r :- gen-req)
                       (s32vector-set! prev-toks j rq.last-tok)
-                      (let ((f (c-kont-seq-fork rq.seq)))
+                      (let ((f (emmu-seq-fork rq.seq)))
                         (if f
                           (vector-set! forks j f)
                           (set! fork-ok? #f)))))
@@ -180,7 +181,7 @@
                 (when (fx< j m)
                   (let ((f (vector-ref forks j)))
                     (when f
-                      (c-kont-seq-release-all f)
+                      (emmu-seq-release-all! f)
                       (vector-set! forks j #f)))
                   (cl (fx+ j 1))))))))))
   (void))
@@ -310,7 +311,7 @@
                               (set! push-ok? #f)))
                           (fp (fx+ i 1))))
                       (if push-ok?
-                        (c-kont-engine-looped-self-spec-batch-s32
+                        (engine-looped-self-spec-batch-s32!
                           s.engine s.bctx max-ws 1 eos s.deterministic-gemm
                           out-stride out-toks out-cnts out-eff-w)
                         -1)))
@@ -427,7 +428,7 @@
       (if (not push-ok?)
         (values active #f)
         (let* ((t0 (now-s))
-               (rc (c-kont-engine-mixed-depth-batch-s32
+               (rc (engine-mixed-depth-batch-s32!
                      s.engine s.bctx #f tp
                      (self-spec-margin) (self-spec-prob)
                      s.deterministic-gemm out-toks out-used out-mgs))
@@ -516,8 +517,8 @@
       (using (s st :- server-state)
         (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
                (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-               (ssm-cap        (if ssm-decoupled? (c-kont-arena-ssm-capacity s.arena) 0))
-               (ssm-live       (if ssm-decoupled? (c-kont-arena-ssm-live-slots s.arena) 0))
+               (ssm-cap        (if ssm-decoupled? (emmu-arena-ssm-capacity s.arena) 0))
+               (ssm-live       (if ssm-decoupled? (emmu-arena-ssm-live-slots s.arena) 0))
                (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
                (budget-mb      (memory-governor-budget-mb))
                (max-w          (fxmax 1 (fxmin 7 (self-spec-window))))
@@ -527,7 +528,7 @@
                                      acc
                                      (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
                                        (sc-lp (cdr xs)
-                                              (if (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))
+                                              (if (and sq (fx= (emmu-seq-ssm-is-sole-owner sq) 1))
                                                 (fx+ acc 1)
                                                 acc)))))
                                  0)))
@@ -539,7 +540,7 @@
               => :list
               (if (null? rem)
                 act
-                (let* ((live-now (if (and is-ssm? ssm-decoupled?) (c-kont-arena-ssm-live-slots s.arena) 0))
+                (let* ((live-now (if (and is-ssm? ssm-decoupled?) (emmu-arena-ssm-live-slots s.arena) 0))
                        (free-now (if (and is-ssm? ssm-decoupled?) (fxmax 0 (fx- ssm-cap live-now)) n)))
                   (let take-c ((xs rem :- :list) (cnt chunk-lim :- :fixnum)
                                (sh-left free-now :- :fixnum) (acc '() :- :list))
@@ -547,7 +548,7 @@
                     (let* ((head-shared?
                             (and (pair? xs) is-ssm? ssm-decoupled?
                                  (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
-                                   (not (and sq (fx= (c-kont-seq-ssm-is-sole-owner sq) 1))))))
+                                   (not (and sq (fx= (emmu-seq-ssm-is-sole-owner sq) 1))))))
                            (stop? (or (null? xs)
                                       (fx<= cnt 0)
                                       (and head-shared? (fx<= sh-left 0) (pair? acc)))))

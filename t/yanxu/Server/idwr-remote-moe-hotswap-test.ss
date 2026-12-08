@@ -9,7 +9,7 @@
 ;;;     `Qwen4-35B-A3B` -> LIVE HOT-SWAP BACK -> ultra-lean 288 MiB 30L `Gemma-4-26B`,
 ;;;     proving strict unload-before-load memory reclamation & clean Worker shutdown!
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
 
 (def (must cond msg . args)

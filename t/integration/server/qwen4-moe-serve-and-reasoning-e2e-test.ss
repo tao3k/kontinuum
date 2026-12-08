@@ -33,7 +33,7 @@
         (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/csrc/ffi-platform
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -128,7 +128,7 @@
          (V (c-kont-tok-vocab-size tok))
          (m (c-kont-model-create-gqa-moe 2 32 4 2 1 8 2 32 32 V 4 9073))
          (bpb (c-kont-model-kv-block-bytes m))
-         (a (c-kont-arena-create 32 bpb))
+         (a (emmu-arena-create 32 bpb))
          (eng (c-kont-engine-create "cpu" m a 16 32))
          (bctx (c-kont-batch-ctx-create m 16 32))
          (bctx-pf (c-kont-batch-ctx-create m 16 32))
@@ -249,7 +249,7 @@
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy a)
+            (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)))))
 
@@ -539,9 +539,9 @@
                   (check (has-op? a-cpu +plan-op-hc-post-inject+) => #t)
                   (check (has-op? a-cpu +plan-op-qsa-sparse-attn+) => #t)
                   (let* ((m   (c-kont-model-create-hybrid-ssm 4 32 4 2 1 4 8 8 4 "SSSA" 0 0 0 64 64 4 9404))
-                         (a   (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
+                         (a   (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
                          (_   (when (fx= (c-kont-model-ssm-decoupled m) 1)
-                                (c-kont-arena-attach-ssm-pool a 16 (c-kont-model-ssm-pool-slot-bytes m))))
+                                (emmu-arena-attach-ssm-pool! a 16 (c-kont-model-ssm-pool-slot-bytes m))))
                          (eng (c-kont-engine-create "cpu" m a 8 32)))
                     (unwind-protect
                       (begin
@@ -567,7 +567,7 @@
                         (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest a-cpu)) => #t))
                       (begin
                         (c-kont-engine-destroy eng)
-                        (c-kont-arena-destroy a)
+                        (emmu-arena-destroy! a)
                         (c-kont-model-destroy m)))))))
             ;; Restore default WBT cleanly.
             (c-kont-weight-binding-reset)

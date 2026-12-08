@@ -10,7 +10,8 @@
 ;;;   - `build-openai-logprobs-obj` Chat vs Legacy Completions schema formatting
 ;;;   - `online-exec-plan->hash` & `online-solver-metrics` telemetry invariants
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -87,13 +88,13 @@
              (jobs (make-vector R #f))
              (empty-ids (make-s32vector 0 0))
              (empty-vals (make-f64vector 0 0.0))
-             (unsat-bs (c-kont-bitset-create V))
-             (half-bs  (c-kont-bitset-create V)))
-        (c-kont-bitset-clear-all unsat-bs)
-        (c-kont-bitset-clear-all half-bs)
+             (unsat-bs (emmu-bitset-create V))
+             (half-bs  (emmu-bitset-create V)))
+        (emmu-bitset-clear-all! unsat-bs)
+        (emmu-bitset-clear-all! half-bs)
         (let lp ((i 0))
           (when (< i V)
-            (when (= (modulo i 2) 0) (c-kont-bitset-allow half-bs i))
+            (when (= (modulo i 2) 0) (emmu-bitset-allow! half-bs i))
             (lp (+ i 1))))
         (let ilp ((i 0))
           (when (< i R)
@@ -136,5 +137,5 @@
                 (check (= (modulo (s32vector-ref t4 i) 2) 0) => #t))
               (lp (+ i 1))))
           (shutdown-default-smp-pool!)
-          (c-kont-bitset-destroy unsat-bs)
-          (c-kont-bitset-destroy half-bs))))))
+          (emmu-bitset-destroy! unsat-bs)
+          (emmu-bitset-destroy! half-bs))))))

@@ -538,7 +538,6 @@ typedef struct kont_metal_ctx {
     void               *mla_moe_ext;
     void               *hybrid_ssm_ext;
     void               *looped_ext;
-    void               *idwr_ext;
     void               *q2t_ext;
     struct kont_metal_prim_exec *prim_exec;
     kont_model_spec_t   spec;

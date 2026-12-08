@@ -14,7 +14,7 @@
 ;;;        Window (`mode = 0`, `REQ-IDWR-26 = #t`), protecting macOS desktop responsiveness!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
 
 (def (must cond msg . args)

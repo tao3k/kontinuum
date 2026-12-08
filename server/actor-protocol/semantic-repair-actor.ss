@@ -32,7 +32,7 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
@@ -211,7 +211,7 @@
     (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
 
 ;; Prefill prompt tokens [0 .. plen-2] ONCE into `seq`.
-(def (prefill-prompt-once! (s : server-state) (seq : :foreign)
+(def (prefill-prompt-once! (s : server-state) (seq : :t)
                            (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -231,8 +231,8 @@
               #f)))))))
 
 ;; Execute a single masked/unmasked decode step on `seq` and return the sampled token ID.
-(def (exec-decode-one! (s : server-state) (seq : :foreign)
-                       (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+(def (exec-decode-one! (s : server-state) (seq : :t)
+                       (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset s.bctx)
   (if mask
@@ -243,7 +243,7 @@
       (c-kont-batch-result-token s.bctx 0)
       -1)))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -269,22 +269,22 @@
            (pvec (c-kont-tok-encode-vector s.tok prompt-str))
            (plen (vector-length pvec))
            (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
-           (slabs-before (c-kont-arena-live-blocks s.arena))
-           (cow-base (c-kont-arena-cow-copy-blocks s.arena))
+           (slabs-before (emmu-arena-live-blocks s.arena))
+           (cow-base (emmu-arena-cow-copy-blocks s.arena))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f)
            (ckpt #f)
            (branch-seq #f)
-           (ban-bs (c-kont-bitset-create V))
-           (step-bs (c-kont-bitset-create V)))
+           (ban-bs (emmu-bitset-create V))
+           (step-bs (emmu-bitset-create V)))
       (unwind-protect
         (begin
-          (c-kont-bitset-set-all ban-bs)
-          (set! work-seq (c-kont-seq-create s.arena max-blocks))
+          (emmu-bitset-set-all! ban-bs)
+          (set! work-seq (emmu-seq-create s.arena max-blocks))
           (unless (and work-seq (fx> plen 0) (prefill-prompt-once! s work-seq pvec plen))
             (error "SRFI-226 repair prefill failed" req-id plen))
           ;; Phase 1: Decode verified prefix under Byte-DFA up to checkpoint boundary.
-          (let* ((start-dfa (c-kont-dfa-start-state dfa))
+          (let* ((start-dfa (byte-dfa-start-state dfa))
                  (p-lim (fxmax 1 (fxmin prefix-max-steps (fxmax 1 (fx- max-toks 2)))))
                  (pref-res
                   (let lp ((pos (fx- plen 1) :- :fixnum)
@@ -295,13 +295,13 @@
                            (txt "" :- :string))
                     (if (fx>= step p-lim)
                       (vector pos in-tok dstate (reverse rev-ids) txt)
-                      (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
+                      (let* ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V dstate))
                              (out-tok (exec-decode-one! s work-seq pos in-tok dfa-bs)))
                         (if (or (fx< out-tok 0) (fx= out-tok eos))
                           (vector pos in-tok dstate (reverse rev-ids) txt)
                           (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                  (ntxt (string-append txt piece))
-                                 (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok))
+                                 (ndfa (emmu-dfa-step-token dfa s.tok dstate out-tok))
                                  (nids (cons out-tok rev-ids))
                                  (npos (fx+ pos 1)))
                             (if (or (fx< ndfa 0)
@@ -343,7 +343,7 @@
                          producer-digest: s.model-name
                          committed-output-pos: 0
                          external-receipt-count: (fact-store-write-count s.facts)))
-            (c-kont-seq-release-all work-seq)
+            (emmu-seq-release-all! work-seq)
             (set! work-seq #f)
             (let ((ckpt-slabs (unified-checkpoint-prefix-block-count ckpt)))
               ;; Stage 2: SRFI-226 Delimited Continuation Speculative Decode & Repair Loop.
@@ -374,9 +374,9 @@
                                           (first-tok -1 :- :fixnum)
                                           (rev-suf '() :- :list)
                                           (suf-txt "" :- :string))
-                               (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
-                                      (_ (c-kont-bitset-intersect step-bs dfa-bs ban-bs)))
-                                 (when (fx= (c-kont-bitset-popcount step-bs) 0)
+                               (let* ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V dstate))
+                                      (_ (emmu-bitset-intersect! step-bs dfa-bs ban-bs)))
+                                 (when (fx= (emmu-bitset-popcount step-bs) 0)
                                    (abort-unified-checkpoint-prompt ckpt
                                      (list 'dfa-unsat first-tok suf-txt step dstate)))
                                  (let ((out-tok (exec-decode-one! s branch-seq pos in-tok step-bs)))
@@ -390,7 +390,7 @@
                                      (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                             (nsuf (string-append suf-txt piece))
                                             (nfirst (if (fx>= first-tok 0) first-tok out-tok))
-                                            (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok)))
+                                            (ndfa (emmu-dfa-step-token dfa s.tok dstate out-tok)))
                                        (when (fx< ndfa 0)
                                          (abort-unified-checkpoint-prompt ckpt
                                            (list 'dfa-dead nfirst piece step ndfa)))
@@ -404,7 +404,7 @@
                                            (list 'live-fact-retraction nfirst nsuf step ndfa)))
                                        (let ((nrev (cons out-tok rev-suf)))
                                          (if (or (fx>= (fx+ step 1) suf-budget)
-                                                 (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                                                 (fx= (byte-dfa-is-accept? dfa ndfa) 1))
                                            (list 'ok (reverse nrev) nsuf ndfa)
                                            (dec-lp (fx+ pos 1) out-tok ndfa (fx+ step 1)
                                                    nfirst nrev nsuf))))))))))
@@ -414,7 +414,7 @@
                              (suf-txt (list-ref attempt 2))
                              (fin-dfa (list-ref attempt 3))
                              (full-txt (string-append prefix-txt suf-txt))
-                             (dfa-ok? (fx= (c-kont-dfa-match-utf8 dfa full-txt) 1))
+                             (dfa-ok? (fx= (byte-dfa-match-utf8 dfa full-txt) 1))
                              (sem-ok? (not (and forbidden-substr
                                                 (fx> (string-length forbidden-substr) 0)
                                                 (string-contains-ci? suf-txt forbidden-substr))))
@@ -430,14 +430,14 @@
                                         structural-valid?: dfa-ok?
                                         semantic-valid?: sem-ok?))
                              (admitted? (checkpoint-commit-verdict-admissible? verdict))
-                             (cow-delta (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) cow-base))))
+                             (cow-delta (max 0 (- (emmu-arena-cow-copy-blocks s.arena) cow-base))))
                         (when branch-seq
-                          (c-kont-seq-release-all branch-seq)
+                          (emmu-seq-release-all! branch-seq)
                           (set! branch-seq #f))
                         (when ckpt
                           (release-unified-checkpoint! ckpt)
                           (set! ckpt #f))
-                        (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+                        (let ((slabs-after (emmu-arena-live-blocks s.arena)))
                           (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
                           (atomic-fxbox-fetch-add! s.toks-generated
                                                    (fx+ (length prefix-ids) (length suf-ids))
@@ -481,7 +481,7 @@
                              (pre-dfa (list-ref info 4))
                              (next-fact-rev (if (eq? rule 'live-fact-retraction) (fx+ fact-rev 1) fact-rev)))
                         (when branch-seq
-                          (c-kont-seq-release-all branch-seq)
+                          (emmu-seq-release-all! branch-seq)
                           (set! branch-seq #f))
                         (let ((aborts1 (fx+ aborts 1)))
                           (if (fx>= repairs max-repairs)
@@ -497,10 +497,10 @@
                                 (reprefilled-prompt-tokens . 0)
                                 (client-resubmits . 0)
                                 (cow-slabs-before . ,slabs-before)
-                                (cow-slabs-after . ,(c-kont-arena-live-blocks s.arena))))
+                                (cow-slabs-after . ,(emmu-arena-live-blocks s.arena))))
                             (begin
                               (when (fx>= off-tok 0)
-                                (c-kont-bitset-ban ban-bs off-tok))
+                                (emmu-bitset-ban! ban-bs off-tok))
                               (when (and (eq? rule 'forbidden-substr)
                                          forbidden-substr
                                          (fx> (string-length forbidden-substr) 0))
@@ -520,12 +520,12 @@
                                            (+ rewind-us-total rw-us)
                                            (checkpoint-restore-view-dfa-state rv))))))))))))))
         (begin
-          (when branch-seq (c-kont-seq-release-all branch-seq))
+          (when branch-seq (emmu-seq-release-all! branch-seq))
           (when ckpt (release-unified-checkpoint! ckpt))
-          (when work-seq (c-kont-seq-release-all work-seq))
-          (when step-bs (c-kont-bitset-destroy step-bs))
-          (when ban-bs (c-kont-bitset-destroy ban-bs))
-          (when dfa (c-kont-dfa-destroy dfa)))))))
+          (when work-seq (emmu-seq-release-all! work-seq))
+          (when step-bs (emmu-bitset-destroy! step-bs))
+          (when ban-bs (emmu-bitset-destroy! ban-bs))
+          (when dfa (emmu-dfa-destroy! dfa)))))))
 
 (def (run-continuation-dfa-cow-repair! (st : server-state)
                                   (req-id : :string)

@@ -32,7 +32,7 @@
         json-proto-distributed-serving-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry

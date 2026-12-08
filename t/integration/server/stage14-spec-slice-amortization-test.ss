@@ -12,7 +12,8 @@
 ;;;   - Both multi-step sequential continuation (verifying committed KV/SSM state
 ;;;     after speculative accept/rewind) and zero COW slab leaks (`live_blocks == 0`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
@@ -39,7 +40,7 @@
 (def (%verify-spec-slice-parity! backend kind)
   (let* ((m (%make-test-model kind))
          (bpb (c-kont-model-kv-block-bytes m))
-         (a (c-kont-arena-create 128 bpb))
+         (a (emmu-arena-create 128 bpb))
          (eng (c-kont-engine-create backend m a 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (R 2)
@@ -55,10 +56,10 @@
         ;; Prepare identical initial prefixes (4 prompt tokens) for unsliced vs sliced.
         (let init-lp ((r 0))
           (when (< r R)
-            (let ((su (c-kont-seq-create a 8))
-                  (ss (c-kont-seq-create a 8)))
-              (c-kont-seq-append-new-block su)
-              (c-kont-seq-append-new-block ss)
+            (let ((su (emmu-seq-create a 8))
+                  (ss (emmu-seq-create a 8)))
+              (emmu-seq-append-new-block! su)
+              (emmu-seq-append-new-block! ss)
               (vector-set! u-seqs r su)
               (vector-set! s-seqs r ss)
               ;; Prefill positions 0..3 identically
@@ -157,28 +158,28 @@
         (reset-memory-governor!)
         (let rel ((r 0))
           (when (< r R)
-            (when (vector-ref u-seqs r) (c-kont-seq-release-all (vector-ref u-seqs r)))
-            (when (vector-ref s-seqs r) (c-kont-seq-release-all (vector-ref s-seqs r)))
+            (when (vector-ref u-seqs r) (emmu-seq-release-all! (vector-ref u-seqs r)))
+            (when (vector-ref s-seqs r) (emmu-seq-release-all! (vector-ref s-seqs r)))
             (rel (+ r 1))))
-        (check (c-kont-arena-live-blocks a) => 0)
+        (check (emmu-arena-live-blocks a) => 0)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))))
 
 (def (%verify-keep-gpu-x-0ulp! kind)
   (let* ((m (%make-test-model kind))
          (bpb (c-kont-model-kv-block-bytes m))
-         (a (c-kont-arena-create 64 bpb))
+         (a (emmu-arena-create 64 bpb))
          (eng (c-kont-engine-create "metal" m a 8 64))
          (bctx (c-kont-batch-ctx-create m 8 64))
-         (su (c-kont-seq-create a 8))
-         (sk (c-kont-seq-create a 8)))
+         (su (emmu-seq-create a 8))
+         (sk (emmu-seq-create a 8)))
     (dynamic-wind
       void
       (lambda ()
-        (c-kont-seq-append-new-block su)
-        (c-kont-seq-append-new-block sk)
+        (emmu-seq-append-new-block! su)
+        (emmu-seq-append-new-block! sk)
         (c-kont-batch-reset bctx)
         (c-kont-batch-push-unmasked bctx su 0 7)
         (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
@@ -195,12 +196,12 @@
             (check h-k => h-ref)
             (check (>= (hash-get sm "slice_gpu_resident_skips") 2) => #t))))
       (lambda ()
-        (c-kont-seq-release-all su)
-        (c-kont-seq-release-all sk)
-        (check (c-kont-arena-live-blocks a) => 0)
+        (emmu-seq-release-all! su)
+        (emmu-seq-release-all! sk)
+        (check (emmu-arena-live-blocks a) => 0)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)
+        (emmu-arena-destroy! a)
         (c-kont-model-destroy m)))))
 
 (def stage14-spec-slice-amortization-test

@@ -22,7 +22,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance

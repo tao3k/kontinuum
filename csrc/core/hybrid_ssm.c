@@ -456,8 +456,7 @@ int32_t kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_seq_t *seq,
     if (m->ssm_decoupled_pool && allow_tail_fastpath && bc->spec_ssm_seq_mutated != 0u &&
         win_row < bc->cur_batch && seq->arena->ssm_pool && m->ssm_slot_offsets &&
         bc->seqs[win_row] == seq && seq->ssm_slot_id >= 0 &&
-        (uint32_t)seq->ssm_slot_id < seq->arena->ssm_pool->max_blocks &&
-        kont_slab_refcount(seq->arena->ssm_pool, seq->ssm_slot_id) <= 1u) {
+        (uint32_t)seq->ssm_slot_id < seq->arena->ssm_pool->max_blocks) {
         const uint32_t win_pos = bc->positions[win_row];
         const int32_t  win_sid = seq->ssm_slot_id;
         int is_tail = 1;

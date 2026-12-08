@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
@@ -144,8 +144,8 @@
       (let ((p (.@ self host-probe)))
         (if p
           (p)
-          (values (:- (c-kont-hw-available-ram-bytes) :integer)
-                  (:- (c-kont-hw-vm-pressure-level) :fixnum)))))
+          (values (:- (host-hw-available-ram-bytes) :integer)
+                  (:- (host-hw-vm-pressure-level) :fixnum)))))
   .analyze-causal-triggers:
     (lambda (pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids)
       (let ((sp (.@ self stratum)))

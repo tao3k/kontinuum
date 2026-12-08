@@ -35,7 +35,7 @@
         scheme-bundle-serving-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
@@ -168,7 +168,7 @@
   (when b
     (close-spine-lda-wavefront! (.@ b spine-wf))
     (let ((p (unbox (.@ b pager-box))))
-      (when p (c-kont-idwr-pager-close p) (set-box! (.@ b pager-box) #f)))
+      (when p (idwr-pager-close! p) (set-box! (.@ b pager-box) #f)))
     (close-zerocopy-dense-router! (.@ b dense-router))
     (close-zerocopy-embd-head! (.@ b embd-head))
     (let ((t (unbox (.@ b tok-box))))

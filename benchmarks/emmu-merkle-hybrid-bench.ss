@@ -11,7 +11,8 @@
 ;;;      - `Gemma-4-26B`   (`(30, 0)` -> 30L real Mixed 1,024x GQA + 30L real Q4_K_M Fused GeGLU)
 ;;;      Verified `0-ULP` bit-exact vs serial!
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/wave-executor
@@ -122,7 +123,7 @@
          (w-sz   (fx* M-ffn (fx* (fxquotient K 256) 144)))
          (w-gate (make-u8vector w-sz 17))
          (w-up   (make-u8vector w-sz 23))
-         (pre-b  (:- (c-kont-substrate-q8k-prepack-bytes B2 K) :fixnum))
+         (pre-b  (:- (simd-q8k-prepack-bytes B2 K) :fixnum))
          (pre0   (make-u8vector pre-b 0))
          (pre1   (make-u8vector pre-b 0))
          (rdom-h (make-u32vector B2 42))
@@ -143,8 +144,8 @@
     (quantize-emmu-int8-kv-slab! vs32 tok-sz hd v8 v8s)
     (quantize-emmu-q4-kv-slab! ks32 tok-sz hd k4 k4s)
     (quantize-emmu-q4-kv-slab! vs32 tok-sz hd v4 v4s)
-    (c-kont-substrate-q8k-prepack-acts q0 B2 K pre0)
-    (c-kont-substrate-q8k-prepack-acts q1 B2 K pre1)
+    (simd-q8k-prepack-acts! q0 B2 K pre0)
+    (simd-q8k-prepack-acts! q1 B2 K pre1)
     (let m-lp ((m 0 :- :fixnum))
       (when (fx< m 12)
         (let ((blk (fx+ 10 (fx* m 18))))
@@ -169,7 +170,7 @@
                (let ((lo (fx* sidx per-h))
                      (hi (fxmin nh-gdn (fx+ (fx* sidx per-h) per-h))))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-strat-gdn-wy-range
+                   (emmu-strat-gdn-wy-range!
                      tiers pack offs caps par-s (if (fx= mb 0) gq0 gq1)
                      gk gv gal gbe nh-gdn lo hi B2 0 dk dv
                      (if (fx= mb 0) gd0 gd1) (if (fx= mb 0) g0 g1))))))
@@ -178,7 +179,7 @@
                (let ((lo (fx* sidx per-p))
                      (hi (fxmin npairs (fx+ (fx* sidx per-p) per-p))))
                  (when (fx< lo hi)
-                   (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                   (emmu-s32-mixed-kv-2d-range!
                      (if (fx= mb 0) q0 q1) kmin kmax bdom bseq btier
                      k8 k8s v8 v8s k4 k4s v4 v4s
                      B2 nq nkv lo hi nb bt hd 42 rdom-h 2 2 0.25 inv-sd
@@ -188,7 +189,7 @@
                (let ((rlo (fx* sidx per-r))
                      (rhi (fxmin M-ffn (fx+ (fx* sidx per-r) per-r))))
                  (when (fx< rlo rhi)
-                   (c-kont-substrate-fused-glu-q4k-prepacked-range
+                   (simd-fused-glu-q4k-prepacked-range!
                      (if (fx= mb 0) pre0 pre1) B2 w-gate w-up M-ffn K rlo rhi act-kind 0
                      (if (fx= mb 0) f0 f1))))))
            (run-serial!

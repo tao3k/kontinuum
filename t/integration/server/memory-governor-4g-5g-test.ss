@@ -14,7 +14,8 @@
 ;;;     4. 3-tier closed-loop Memory Governor (`normal -> soft -> hard -> critical -> normal`)
 ;;;        proactive idle eviction, fail-closed critical backpressure, and zero-leak drain.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -77,7 +78,7 @@
 
       (let* ((m     (c-kont-model-create 2 128 4 2 256 64 16 9301))
              (kv-b  (c-kont-model-kv-block-bytes m))
-             (arena (c-kont-arena-create 32 kv-b))
+             (arena (emmu-arena-create 32 kv-b))
              (eng   (c-kont-engine-create "cpu" m arena 4 64))
              (bctx  (c-kont-batch-ctx-create m 4 64))
              (radix (radix-create arena 32))
@@ -129,8 +130,8 @@
         (radix-destroy! radix)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)
+        (check (emmu-arena-live-blocks arena) => 0)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
     (test-case "3. Live Apple Metal Zero-Copy Looped T=3 Overlay + mincore/MADV_DONTNEED 0-ULP"
@@ -139,31 +140,31 @@
         (let* ((m     (c-kont-model-create-hybrid-ssm 4 1024 8 2 2 4 64 64 4 "SSSA" 0 0 0 0 128 8 9401))
                (_     (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 3 3 16 16 16 32.0 1 0.5 0 7777) => 1))
                (_     (check (c-kont-model-set-loop-passes m 3) => 1))
-               (arena (c-kont-arena-create 16 (c-kont-model-kv-block-bytes m)))
+               (arena (emmu-arena-create 16 (c-kont-model-kv-block-bytes m)))
                (eng   (c-kont-engine-create "metal" m arena 4 32))
                (bctx  (c-kont-batch-ctx-create m 4 32))
                (zc-b  (c-kont-engine-looped-zero-copy-bytes eng)))
           ;; Zero-copy Metal wrapping MUST be active (> 0 bytes, eliminating duplicate anonymous RAM!)
           (check (> zc-b 0) => #t)
           ;; Forward step at T=3 executes cleanly and matches T=3 determinism after T=1 -> T=3 switch!
-          (let* ((s1 (c-kont-seq-create arena 8)))
+          (let* ((s1 (emmu-seq-create arena 8)))
             (c-kont-batch-reset bctx)
             (c-kont-batch-push-unmasked bctx s1 0 17)
             (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
             (let ((h-t3-a (c-kont-engine-batch-logits-fnv64 eng 0)))
-              (c-kont-seq-release-all s1)
+              (emmu-seq-release-all! s1)
               ;; Switch T=3 -> T=1 -> T=3 (exercises zero-copy sync_epoch path!)
               (check (c-kont-model-set-loop-passes m 1) => 1)
               (check (c-kont-model-set-loop-passes m 3) => 1)
-              (let ((s2 (c-kont-seq-create arena 8)))
+              (let ((s2 (emmu-seq-create arena 8)))
                 (c-kont-batch-reset bctx)
                 (c-kont-batch-push-unmasked bctx s2 0 17)
                 (check (c-kont-engine-batch-exec eng bctx 1 1) => 1)
                 (check (= (c-kont-engine-batch-logits-fnv64 eng 0) h-t3-a) => #t)
-                (c-kont-seq-release-all s2))))
+                (emmu-seq-release-all! s2))))
           (c-kont-engine-advise-cold-weights eng 2)
           (c-kont-batch-ctx-destroy bctx)
           (c-kont-engine-destroy eng)
-          (check (c-kont-arena-live-blocks arena) => 0)
-          (c-kont-arena-destroy arena)
+          (check (emmu-arena-live-blocks arena) => 0)
+          (emmu-arena-destroy! arena)
           (c-kont-model-destroy m))))))

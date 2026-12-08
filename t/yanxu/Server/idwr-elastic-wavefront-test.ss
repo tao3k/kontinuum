@@ -17,7 +17,7 @@
 ;;;          `3–4` unique experts ONCE/layer -> `mtlAlloc <= 40 MiB`, `40x–80x` fewer
 ;;;          weight loads, `250–600+ tok/s`, `0 B MAP_ANON`, `0 B copy`, `0 NaN/Inf`!).
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/elastic-wavefront-moe)
 
@@ -113,7 +113,7 @@
                 (force-output)
                 (unless req59
                   (error "REQ-IDWR-59 verification failed!" label mtl-e amort-x pruned cos-m)))))))
-      (finally (c-kont-idwr-pager-close pager)))))
+      (finally (idwr-pager-close! pager)))))
 
 (def (run-elastic-wavefront-live!)
   (let* ((argv (command-line))

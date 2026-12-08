@@ -6,7 +6,8 @@
 ;;; Table FFI Parity, Fail-Closed Rejection & Live Zero-C-Edit Model Onboarding
 ;;; across BOTH GGUF and HuggingFace Safetensors (`Dense GQA` + `Hybrid DeltaNet SSM`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
@@ -85,12 +86,12 @@
 ;;; `(list (cons token logits-fnv64) ...)`.
 (def (%run-deterministic-trace model steps)
   (let* ((bpb  (c-kont-model-kv-block-bytes model))
-         (a    (c-kont-arena-create 32 bpb))
+         (a    (emmu-arena-create 32 bpb))
          (_    (when (= (c-kont-model-ssm-decoupled model) 1)
-                 (c-kont-arena-attach-ssm-pool a 16 (c-kont-model-ssm-pool-slot-bytes model))))
+                 (emmu-arena-attach-ssm-pool! a 16 (c-kont-model-ssm-pool-slot-bytes model))))
          (eng  (c-kont-engine-create "cpu" model a 8 32))
          (bctx (c-kont-batch-ctx-create model 8 32))
-         (seq  (c-kont-seq-create a 8)))
+         (seq  (emmu-seq-create a 8)))
     (dynamic-wind
       void
       (lambda ()
@@ -107,10 +108,10 @@
                       (lhash    (c-kont-engine-batch-logits-fnv64 eng 0)))
                   (lp (+ pos 1) next-tok (cons (cons next-tok lhash) acc))))))))
       (lambda ()
-        (c-kont-seq-release-all seq)
+        (emmu-seq-release-all! seq)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)))))
+        (emmu-arena-destroy! a)))))
 
 (def (%tmp-prefix tag)
   (string-append "/tmp/kont-wbt-p2-" tag "-" (number->string (getpid))))

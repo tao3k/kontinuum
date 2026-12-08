@@ -30,7 +30,7 @@
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-core
@@ -339,7 +339,7 @@
                      " speedup=" sp "x"))))))
 
 (def (bench-tristate-branch-actors! (n : :fixnum) (label : :string))
-  (let* ((rss0 (c-kont-process-rss-kb))
+  (let* ((rss0 (host-process-rss-kb))
          (reg (make-parked-continuation-registry))
          (woken (make-atomic-fxbox 0))
          (fkey-pool (list->vector (map (lambda (k)
@@ -371,7 +371,7 @@
       (registry-register! reg "hot-anchor" 50000 hdem noop-st noop-inv noop-ab 0 3 -1 #f #t))
     (for-each (lambda (eid) (registry-detach-epoch-pin! reg eid)) last4)
     (let* ((reg-ms (* (- (now-s) t-reg0) 1000.0))
-           (rss1 (c-kont-process-rss-kb))
+           (rss1 (host-process-rss-kb))
            (bytes-per-actor (quotient (* (max 0 (- rss1 rss0)) 1024) n))
            (min-ep (registry-min-parked-epoch reg))
            (t-ret0 (now-s)))

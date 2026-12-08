@@ -9,7 +9,7 @@
 
 (import :std/format
         (only-in :clan/poo/object .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
@@ -202,7 +202,7 @@
         (when sb (close-spectral-bank! sb))
         (close-zerocopy-embd-head! zh)
         (close-zerocopy-dense-router! dr)
-        (c-kont-idwr-pager-close pager)))))
+        (idwr-pager-close! pager)))))
 
 (def (verify-fiber-hds-live l2-qwen l2-gemma)
   ;; Drive cooperative Gerbil fiber Beam-2 HDS search using live dual-model activation norms.

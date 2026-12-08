@@ -16,7 +16,6 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_hybrid_ssm_internal.h"
-#include "kont_idwr.h"
 #include "kont_profile_dispatch.h"
 #include "looped_depth.h"
 
@@ -524,8 +523,7 @@ static int32_t metal_hybrid_vm_exec_op(void *vptr, uint32_t l, const kont_plan_o
     (void)is_last_layer;
     metal_hybrid_vm_ctx_t *hc = (metal_hybrid_vm_ctx_t *)vptr;
     const kont_metal_ctx_t *mc = hc->env->mc;
-    if (op && op->opcode == (uint16_t)KONT_PLAN_OP_SET_INTERACT_DECIDE && mc->idwr_ext)
-        return kont_metal_idwr_vm_dispatch(mc->idwr_ext, (__bridge void *)hc->env->enc, (__bridge void *)mc->buf_X, l, op);
+    (void)mc; (void)hc; (void)l; (void)op;
     const kont_model_t *m = mc->model;
     const int is_ssm = (m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
     if (op && hc->plan_bc && hc->plan_bc->unrolled_layers) {

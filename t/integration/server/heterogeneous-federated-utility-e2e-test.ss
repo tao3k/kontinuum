@@ -33,7 +33,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
@@ -56,7 +56,7 @@
 
 (def (%make-min-server-state (name : :string) (blocks : :fixnum := 64) (bpb : :fixnum := 4096))
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 3030))
-         (arena (c-kont-arena-create blocks bpb))
+         (arena (emmu-arena-create blocks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
          (radix (radix-create arena 16))
@@ -265,7 +265,7 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))
 
     (test-case "4. Multi-Peer Sybil-Capped Pooled Bayesian Consensus (Lean 4 Consensus Thms 1-2)"
@@ -392,7 +392,7 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))
 
     (test-case "6. Content-Addressed Disjoint Consensus Pools & LCB Dispersion Rejection (Lean 4 Thms 5 & 7)"
@@ -473,7 +473,7 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))
 
     (test-case "8. Adversarial Self-Evolution Daemon Exception Resilience (Zero Deadlock)"
@@ -566,7 +566,7 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))
 
     (test-case "10. Content-Addressed Local Taboo & Empirical Utility Isolation (Lean 4 Thm 9)"
@@ -766,5 +766,5 @@
               (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
-              (c-kont-arena-destroy arena)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m))))))))

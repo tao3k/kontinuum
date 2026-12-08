@@ -8,7 +8,7 @@
 ;;; ZERO Standalone Auxiliary Router RAM (`aux_router_ram_mb == 0`)!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -251,8 +251,8 @@
                   start-layer: q-l end-layer: 40 full-wave-tokens: wave))
          (q-dpp (slots-rel-ppm (.@ q-p32 merged-f32) (.@ q-pd merged-f32) dmask wave qH #t))
          (q-red (inexact->exact (round (* 100.0 (/ (- (.@ q-ft cold-mmaps) (.@ q-cg cold-mmaps)) (.@ q-ft cold-mmaps))))))
-         (_     (close-spine-lda-wavefront! g-sw)) (_ (c-kont-idwr-pager-close g-pgr))
-         (_     (close-spine-lda-wavefront! q-sw)) (_ (c-kont-idwr-pager-close q-pgr))
+         (_     (close-spine-lda-wavefront! g-sw)) (_ (idwr-pager-close! g-pgr))
+         (_     (close-spine-lda-wavefront! q-sw)) (_ (idwr-pager-close! q-pgr))
          (tot-nan (+ (.@ eg nan-inf) (.@ sfwd nan-inf) (.@ supg nan-inf) (.@ btk nan-inf)
                      (.@ q-pp nan-inf) (.@ q-cg nan-inf)))
          (eg-us (max 1 (inexact->exact (round (.@ eg wall-us)))))

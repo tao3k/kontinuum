@@ -15,7 +15,7 @@
 ;;;        - Task 4 (HIGH desktop pressure): autonomously throttles to Ultra-Lean
 ;;;          `288 MiB` Sliding Window (`mode = 0`), reclaiming `>= 400 MiB` back to macOS!
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
 
 (def (must cond msg . args)

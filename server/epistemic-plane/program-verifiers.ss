@@ -12,7 +12,7 @@
 
 (import :std/sync/atomic
         :std/os/signal
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
@@ -100,10 +100,10 @@
     (lambda ()
       (let ((dfa (compile-regex->c-dfa (parse-regex-string pattern))))
         (unwind-protect
-          (if (fx= (c-kont-dfa-match-utf8 dfa text) 1)
+          (if (fx= (byte-dfa-match-utf8 dfa text) 1)
             (values #t 1.0 "regex_verified" #f)
             (values #f 0.0 "regex_mismatch" #f))
-          (c-kont-dfa-destroy dfa))))))
+          (emmu-dfa-destroy! dfa))))))
 
 (def (%verify-sqlite-readonly (vspec : verifier-spec) (text : :string))
   (if (not (external-verifier-allowed?))

@@ -14,7 +14,7 @@
 ;;;     4. Zero-cache-pollution `F_NOCACHE` single-row `256 B` `PLE` lookup out of 11.52 GB Shard 2.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/scheme-pingpong-lfu
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
@@ -45,10 +45,10 @@
         (ok 0))
     (let lp ((i 0))
       (when (fx< i n)
-        (when (fx= (c-kont-idwr-os-span-mmap pager layer-idx (u32vector-ref expert-ids i) sp) 1)
-          (c-kont-idwr-os-span-op (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+        (when (fx= (idwr-os-span-mmap! pager layer-idx (u32vector-ref expert-ids i) sp) 1)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
                                   (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 0)
-          (c-kont-idwr-os-span-op (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
                                   (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 5)
           (set! ok (fx+ ok 1)))
         (lp (fx+ i 1))))
@@ -57,13 +57,13 @@
 (def (sparse-pager-stream-cold-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
   (let ((t0 (* (time->seconds (current-time)) 1e6))
         (sp (make-u64vector 7 0)))
-    (unless (fx= (c-kont-idwr-os-span-mmap pager layer-idx expert-id sp) 1)
+    (unless (fx= (idwr-os-span-mmap! pager layer-idx expert-id sp) 1)
       (error "os-span-mmap cold expert failed" layer-idx expert-id))
     (let* ((fd (u64vector-ref sp 0)) (ptr (u64vector-ref sp 1)) (ml (u64vector-ref sp 2))
            (fo (u64vector-ref sp 3)) (bl  (u64vector-ref sp 4)) (ps (u64vector-ref sp 5))
-           (cs (c-kont-idwr-os-span-op fd ptr ml fo bl ps 2)))
-      (c-kont-idwr-os-span-op fd ptr ml fo bl ps 4)
-      (c-kont-idwr-os-span-op fd ptr ml fo bl ps 5)
+           (cs (idwr-os-span-op! fd ptr ml fo bl ps 2)))
+      (idwr-os-span-op! fd ptr ml fo bl ps 4)
+      (idwr-os-span-op! fd ptr ml fo bl ps 5)
       `((checksum . ,cs)
         (bytes    . ,bl)
         (us       . ,(- (* (time->seconds (current-time)) 1e6) t0))))))

@@ -12,7 +12,7 @@
 ;;;      achieving `32/32` (100%) exact argmax match & `< 1 ppm` top-1 logit parity!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -82,7 +82,7 @@
          (q-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached q-gguf q-kidx 512 16))) _pg))
          (q-pp   (predictive-pager-benchmark! q-pgr (list-ref q-prep 2) 40 wave k-max
                    lookahead-layers: 2 max-cold-per-layer: 3))
-         (_      (c-kont-idwr-pager-close q-pgr))
+         (_      (idwr-pager-close! q-pgr))
          (_      (displayln "[STAGE-1 7D Predictive Pager: Qwen4-35B 40L (29.23 GiB)]"
                             " experts=" (.@ q-pp experts-prefetched)
                             " pages_16k=" (.@ q-pp total-16k-pages)
@@ -100,7 +100,7 @@
          (g-pgr  (let-values (((_pg _u _h) (gguf-open-sparse-pager-cached g-gguf g-kidx 512 16))) _pg))
          (g-pp   (predictive-pager-benchmark! g-pgr (list-ref g-prep 2) 30 wave k-max
                    lookahead-layers: 2 max-cold-per-layer: 3))
-         (_      (c-kont-idwr-pager-close g-pgr))
+         (_      (idwr-pager-close! g-pgr))
          (_      (displayln "[STAGE-2 7D Predictive Pager: Gemma-4-26B 30L (13.43 GiB)]"
                             " experts=" (.@ g-pp experts-prefetched)
                             " pages_16k=" (.@ g-pp total-16k-pages)

@@ -18,7 +18,7 @@
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
 
-(import :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave
+(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy)
@@ -55,11 +55,11 @@
   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
 
 (def (%default-open-fn v hd mr mc)
-  (c-kont-e2e-head-open v hd mr mc))
+  (e2e-head-open v hd mr mc))
 
 (def (%default-close-fn h)
   (when (and (integer? h) (> h 0))
-    (c-kont-e2e-head-close h)))
+    (e2e-head-close! h)))
 
 (def (%with-bank-lock (bk : i8mm-head-bank) thunk)
   (let ((mu bk.mu))

@@ -7,7 +7,8 @@
 ;;;
 ;;; Workloads [4]-[6] live in `benchmarks/lib/metal-mvp0-workloads.ss`.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common
         :tao3k/kontinuum/benchmarks/lib/metal-mvp0-workloads)
 (export main)
@@ -48,11 +49,11 @@
          (model (c-kont-model-create n-layers hidden-dim n-heads n-kv-heads
                                      ffn-dim vocab-size tpb 2026))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create 512 kv-bytes))
+         (arena (emmu-arena-create 512 kv-bytes))
          (mctx (c-kont-engine-create "metal" model arena 64 64))
          (bctx (c-kont-batch-ctx-create model 64 64))
          (zc? (= (c-kont-engine-zero-copy-arena mctx) 1))
-         (root (c-kont-seq-create arena 16)))
+         (root (emmu-seq-create arena 16)))
     (unless zc? (error "Metal zero-copy COW arena wrap failed"))
     (displayln "  [3] AMX CPU vs. Metal GPU Continuous Batching (4L/1024d/2816ffn/4096v = 53.5M FP32 params, 197.1 MB active/step, zero-copy COW arena=#t):")
 
@@ -72,7 +73,7 @@
                           (toks (make-vector B 1)))
                       (let init ((i 0))
                         (when (fx< i B)
-                          (vector-set! seqs i (c-kont-seq-fork root))
+                          (vector-set! seqs i (emmu-seq-fork root))
                           (vector-set! toks i (fxmodulo (fx+ i 3) vocab-size))
                           (init (fx+ i 1))))
                       (exec-wave! model mctx bctx seqs toks prefix-len use-metal? det)
@@ -82,7 +83,7 @@
                             (set! toks (exec-wave! model mctx bctx seqs toks (fx+ prefix-len s) use-metal? det))
                             (sl (fx+ s 1))))
                         (let ((elapsed (max 0.000001 (- (now-s) t0))))
-                          (let fr ((i 0)) (when (fx< i B) (c-kont-seq-release-all (vector-ref seqs i)) (fr (fx+ i 1))))
+                          (let fr ((i 0)) (when (fx< i B) (emmu-seq-release-all! (vector-ref seqs i)) (fr (fx+ i 1))))
                           (/ (exact->inexact total-toks) elapsed))))))
                  (amx-tps (run-mode #f 0))
                  (metal-fast-tps (run-mode #t 0))
@@ -109,7 +110,7 @@
            (b1-traj '()))
       (let init ((i 0))
         (when (fx< i G)
-          (vector-set! seqs i (c-kont-seq-fork root))
+          (vector-set! seqs i (emmu-seq-fork root))
           (vector-set! toks i (fxmodulo (fx+ 7 i) vocab-size))
           (init (fx+ i 1))))
       (let sl ((s 0))
@@ -117,23 +118,23 @@
           (set! toks (exec-wave! model mctx bctx seqs toks (fx+ prefix-len s) #t 1))
           (set! b32-traj (cons (vector-ref toks 0) b32-traj))
           (sl (fx+ s 1))))
-      (let fr ((i 0)) (when (fx< i G) (c-kont-seq-release-all (vector-ref seqs i)) (fr (fx+ i 1))))
+      (let fr ((i 0)) (when (fx< i G) (emmu-seq-release-all! (vector-ref seqs i)) (fr (fx+ i 1))))
 
-      (let ((s0 (c-kont-seq-fork root))
+      (let ((s0 (emmu-seq-fork root))
             (t0 7))
         (let sl ((s 0))
           (when (fx< s decode-steps)
             (set! t0 (vector-ref (exec-wave! model mctx bctx (vector s0) (vector t0) (fx+ prefix-len s) #t 1) 0))
             (set! b1-traj (cons t0 b1-traj))
             (sl (fx+ s 1))))
-        (c-kont-seq-release-all s0))
+        (emmu-seq-release-all! s0))
 
-      (c-kont-seq-release-all root)
-      (let ((live-after (c-kont-arena-live-blocks arena))
+      (emmu-seq-release-all! root)
+      (let ((live-after (emmu-arena-live-blocks arena))
             (eq? (equal? (reverse b32-traj) (reverse b1-traj))))
         (c-kont-engine-destroy mctx)
         (c-kont-batch-ctx-destroy bctx)
-        (c-kont-arena-destroy arena)
+        (emmu-arena-destroy! arena)
         (c-kont-model-destroy model)
         (unless (and eq? (fx= live-after 0))
           (error "Metal GPU 4L 0-ULP B=1 == B=32 failed" b32-traj b1-traj live-after))

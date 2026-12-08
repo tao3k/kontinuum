@@ -10,7 +10,8 @@
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -177,7 +178,7 @@
                                 (head-dim : :fixnum)
                                 (dst-u8 : :u8vector)
                                 (dst-scales : :f32vector)) => :boolean
-  (let ((ok (c-kont-substrate-emmu-q4-quantize-slab src-f32 n-vecs head-dim dst-u8 dst-scales)))
+  (let ((ok (emmu-q4-quantize-slab! src-f32 n-vecs head-dim dst-u8 dst-scales)))
     (unless (fx= ok 1)
       (error "quantize-emmu-q4-kv-slab!: C Split-8 Q4_0 quantization rejected" n-vecs head-dim))
     #t))
@@ -218,7 +219,7 @@
            (per     (fxquotient (fx+ npairs (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ npairs (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+        (let ((ok (emmu-s32-mixed-kv-2d-range!
                     q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32 blk-tier-u8
                     k8-u8 k8-scales v8-u8 v8-scales k4-u8 k4-scales v4-u8 v4-scales
                     B nq nkv 0 npairs nb bt hd wdom
@@ -232,7 +233,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin npairs (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-s32-mixed-kv-2d-range
+                     (ok (emmu-s32-mixed-kv-2d-range!
                            q-batch-f32 k-min-u16 k-max-u16 blk-dom-u32 blk-seq-u32 blk-tier-u8
                            k8-u8 k8-scales v8-u8 v8-scales k4-u8 k4-scales v4-u8 v4-scales
                            B nq nkv lo hi nb bt hd wdom

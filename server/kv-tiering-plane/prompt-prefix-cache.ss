@@ -23,7 +23,7 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -45,7 +45,7 @@
    (pvec        :  :vector)
    (plen        :  :fixnum)
    (first-tok   :  :fixnum)
-   (seq         :? :foreign)
+   (seq         :? :t)
    (last-hit-ms :- :integer))
   final: #t
   id: tao3k/kontinuum#subblock-prefix-entry)
@@ -132,7 +132,7 @@
     (when (and oldest-k oldest-e)
       (using (oe oldest-e :- subblock-prefix-entry)
         (when oe.seq
-          (c-kont-seq-release-all oe.seq)
+          (emmu-seq-release-all! oe.seq)
           (set! oe.seq #f)))
       (hash-remove! %sb-cache oldest-k)
       (atomic-fxbox-fetch-add! %sb-evictions 1 (memory-order relaxed))))
@@ -155,8 +155,8 @@
                  (fx>= first-tok 0)
                  (not (fx= first-tok eos)))
         (let* ((ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-               (ssm-cap  (if ssm-dec? (c-kont-arena-ssm-capacity s.arena) 0))
-               (ssm-live (if ssm-dec? (c-kont-arena-ssm-live-slots s.arena) 0))
+               (ssm-cap  (if ssm-dec? (emmu-arena-ssm-capacity s.arena) 0))
+               (ssm-live (if ssm-dec? (emmu-arena-ssm-live-slots s.arena) 0))
                (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
                (max-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
                (key      (%subblock-cache-key s r))
@@ -170,7 +170,7 @@
               (when (fx>= (hash-length %sb-cache) max-cap)
                 (%evict-oldest-subblock-entry!)
                 (trim)))
-            (let ((forked (c-kont-seq-fork r.seq)))
+            (let ((forked (emmu-seq-fork r.seq)))
               (when forked
                 (let ((pclone (make-vector r.plen 0)))
                   (let cp ((i 0))
@@ -206,7 +206,7 @@
           %sb-cache)
         (if best
           (using (be best :- subblock-prefix-entry)
-            (let ((forked (c-kont-seq-fork be.seq)))
+            (let ((forked (emmu-seq-fork be.seq)))
               (if forked
                 (begin
                   (set! be.last-hit-ms now)
@@ -230,7 +230,7 @@
                         (fx= e.plen r.plen)
                         (%pvec-exact-equal? e.pvec r.pvec r.plen))))
           (using (e entry :- subblock-prefix-entry)
-            (let ((forked (c-kont-seq-fork e.seq)))
+            (let ((forked (emmu-seq-fork e.seq)))
               (if forked
                 (begin
                   (set! e.last-hit-ms now)
@@ -254,7 +254,7 @@
         (let ((e (:- (cdr pair) subblock-prefix-entry)))
           (using (se e :- subblock-prefix-entry)
             (when se.seq
-              (c-kont-seq-release-all se.seq)
+              (emmu-seq-release-all! se.seq)
               (set! se.seq #f))))
         (hash-remove! %sb-cache (car pair))
         (atomic-fxbox-fetch-add! %sb-evictions 1 (memory-order relaxed)))

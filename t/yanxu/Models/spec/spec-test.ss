@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/quant-dispatch
         :tao3k/kontinuum/std/algorithms/quant-codecs
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine)
 (export models-spec-test)
 
@@ -218,10 +218,10 @@
                          (sat? (= (list-ref tup 1) 1))
                          (dt (list-ref tup 2))
                          (ttl (if sat? #xfffffffffffffffe (+ dt 100)))
-                         (arena (c-kont-arena-create 8 64))
+                         (arena (emmu-arena-create 8 64))
                          (radix (radix-create arena 4))
-                         (b0 (c-kont-slab-alloc arena))
-                         (b1 (c-kont-slab-alloc arena)))
+                         (b0 (emmu-slab-alloc! arena))
+                         (b1 (emmu-slab-alloc! arena)))
                     ;; Insert two blocks, duplicate-insert b0 (must NOT double-retain!), pin b0 with TTL.
                     (let* ((i0 (radix-insert! radix 1001 b0 now))
                            (idup (radix-insert! radix 1001 b0 (+ now 1)))
@@ -232,11 +232,11 @@
                            (b0-still (radix-lookup radix 1001 (+ now 3 dt)))
                            (b1-gone  (radix-lookup radix 1002 (+ now 3 dt)))
                            (live-mid (radix-live-entries radix))
-                           (_ (c-kont-slab-release arena b0))
-                           (_ (c-kont-slab-release arena b1))
+                           (_ (emmu-slab-release! arena b0))
+                           (_ (emmu-slab-release! arena b1))
                            (_ (radix-destroy! radix))
-                           (live-end (c-kont-arena-live-blocks arena))
-                           (_ (c-kont-arena-destroy arena)))
+                           (live-end (emmu-arena-live-blocks arena))
+                           (_ (emmu-arena-destroy! arena)))
                       (and (= i0 1) (= idup 1) (= i1 1) (= pin-ok 1)
                            (= ev1 1)
                            (= b0-still b0)
@@ -701,15 +701,15 @@
                       (let-values (((o-list _next) (oracle-plas-step o-progs budget (= use-plas 1))))
                         (plas-destroy! sched)
                         ;; Also test Radix LRU eviction of unpinned entry at last_access_ms == UINT64_MAX!
-                        (let* ((ar (c-kont-arena-create 4 64))
+                        (let* ((ar (emmu-arena-create 4 64))
                                (rx (radix-create ar 2))
-                               (b0 (c-kont-slab-alloc ar))
+                               (b0 (emmu-slab-alloc! ar))
                                (_ (radix-insert! rx (+ 9000 sd) b0 #xffffffffffffffff))
                                (ev (radix-evict-lru! rx 100 1))
-                               (_ (c-kont-slab-release ar b0))
+                               (_ (emmu-slab-release! ar b0))
                                (_ (radix-destroy! rx))
-                               (live0 (c-kont-arena-live-blocks ar))
-                               (_ (c-kont-arena-destroy ar)))
+                               (live0 (emmu-arena-live-blocks ar))
+                               (_ (emmu-arena-destroy! ar)))
                           (and dup-rej?
                                (= k1 k2)
                                (equal? c-list1 o-list)

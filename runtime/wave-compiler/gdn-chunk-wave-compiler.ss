@@ -23,7 +23,8 @@
 ;;;      literal `0-ULP` bit-identity).
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -120,7 +121,7 @@
            (per     (fxquotient (fx+ nh (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nh (fx- per 1)) per)))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-gdn-wy-eval-heads-range
+        (let ((ok (simd-gdn-wy-eval-heads-range!
                     s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                     nh 0 nh T dk dv delta-f32 out-f32)))
           (unless (fx= ok 1)
@@ -132,7 +133,7 @@
             (lambda (_wid _slab sidx)
               (let* ((hlo (fx* sidx per))
                      (hhi (fxmin nh (fx+ hlo per)))
-                     (ok  (c-kont-substrate-gdn-wy-eval-heads-range
+                     (ok  (simd-gdn-wy-eval-heads-range!
                             s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                             nh hlo hhi T dk dv delta-f32 out-f32)))
                 (unless (fx= ok 1)
@@ -162,7 +163,7 @@
              (per     (fxquotient (fx+ nh (fx- workers 1)) workers))
              (slices  (fxquotient (fx+ nh (fx- per 1)) per)))
         (if (fx= slices 1)
-          (let ((ok (c-kont-substrate-gdn-wy-commit-heads-range
+          (let ((ok (simd-gdn-wy-commit-heads-range!
                       s-f32 k-f32 delta-f32 alpha-f32 nh 0 nh T commit-len dk dv)))
             (unless (fx= ok 1)
               (error "execute-gdn-wy-commit-prefix-smp!: C GDN WY commit failed" nh commit-len))
@@ -173,7 +174,7 @@
               (lambda (_wid _slab sidx)
                 (let* ((hlo (fx* sidx per))
                        (hhi (fxmin nh (fx+ hlo per)))
-                       (ok  (c-kont-substrate-gdn-wy-commit-heads-range
+                       (ok  (simd-gdn-wy-commit-heads-range!
                               s-f32 k-f32 delta-f32 alpha-f32 nh hlo hhi T commit-len dk dv)))
                   (unless (fx= ok 1)
                     (error "execute-gdn-wy-commit-prefix-smp!: C slice failed" hlo hhi commit-len))))
@@ -204,7 +205,7 @@
       (unless (and (fx>= clen 0) (fx<= clen T))
         (error "execute-gdn-wy-fused-smp!: invalid commit-len" clen T))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-gdn-wy-fused-heads-range
+        (let ((ok (simd-gdn-wy-fused-heads-range!
                     s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                     nh 0 nh T clen dk dv delta-f32 out-f32)))
           (unless (fx= ok 1)
@@ -216,7 +217,7 @@
             (lambda (_wid _slab sidx)
               (let* ((hlo (fx* sidx per))
                      (hhi (fxmin nh (fx+ hlo per)))
-                     (ok  (c-kont-substrate-gdn-wy-fused-heads-range
+                     (ok  (simd-gdn-wy-fused-heads-range!
                             s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                             nh hlo hhi T clen dk dv delta-f32 out-f32)))
                 (unless (fx= ok 1)

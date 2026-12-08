@@ -24,7 +24,7 @@
         idwr-spine-lda-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
 
@@ -44,7 +44,7 @@
   spine-eids-vec: #f)
 
 (def (open-spine-lda-wavefront! pager p-model-id p-layers p-wave p-max-k (p-max-spine 2))
-  (let ((h (c-kont-idwr-spine-lda-open pager p-layers p-wave p-max-k p-max-spine)))
+  (let ((h (idwr-spine-lda-open pager p-layers p-wave p-max-k p-max-spine)))
     (unless h
       (error "Failed to open Spine+L2-LDA Wavefront MoE" p-model-id p-layers p-wave))
     (.o (:: @ SpineLdaWavefront.)
@@ -60,7 +60,7 @@
   (let ((h   (unbox (.@ sw handle-box)))
         (n   (u32vector-length eids-u32))
         (u4  (make-u64vector 4 0)))
-    (unless (and h (= 1 (c-kont-slda-hw-slot-ctrl h 0 layer-idx n 0 0 0 eids-u32 0 u4)))
+    (unless (and h (= 1 (slda-hw-slot-ctrl! h 0 layer-idx n 0 0 0 eids-u32 0 u4)))
       (error "Failed to pin persistent Tier-0 Hot-Spine" (.@ sw model-id) layer-idx))
     (let ((sv (.@ sw spine-eids-vec)))
       (when (and sv (< layer-idx (vector-length sv)))
@@ -80,7 +80,7 @@
          (u4 (make-u64vector 4 0))
          (dum (make-u32vector 1 0))
          (rc (if h
-               (c-kont-slda-hw-slot-ctrl
+               (slda-hw-slot-ctrl!
                  h 1 layer-idx slot-idx new-eid cooldown-epochs (if emergency? 1 0) dum 0 u4)
                0)))
     (when (= rc 1)
@@ -95,7 +95,7 @@
   (when sw
     (let ((h (unbox (.@ sw handle-box))))
       (when h
-        (c-kont-idwr-spine-lda-close h)
+        (idwr-spine-lda-close! h)
         (set-box! (.@ sw handle-box) #f)))))
 
 ;; REQ-IDWR-105: BOTH entrypoints execute 100% through AOT Scheme Wavefront Runtime

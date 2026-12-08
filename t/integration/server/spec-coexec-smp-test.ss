@@ -14,7 +14,9 @@
 ;;;   2. Zero COW slab leaks (`live_blocks == 0`) after commit, unsat, and OOM.
 ;;;   3. Persistent-pool `smp-verify-spec-logits-f32!` parity (`W=1 == W=4 == Pure-Scheme Oracle`).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/oracles/spec-and-looped-oracles
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -30,15 +32,15 @@
              (tpb 8)
              (m (c-kont-model-create 2 64 4 2 128 V tpb 909))
              (bpb (c-kont-model-kv-block-bytes m))
-             (a (c-kont-arena-create 64 bpb))
+             (a (emmu-arena-create 64 bpb))
              (eng (c-kont-engine-create "cpu" m a 32 64))
              (bctx (c-kont-batch-ctx-create m 32 64))
-             (wave (c-kont-spec-wave-create 8 4))
+             (wave (spec-wave-create 8 4))
              (R 4)
              (stride 5)
              (eos 0)
-             (half-bs (c-kont-bitset-create V))
-             (empty-bs (c-kont-bitset-create V))
+             (half-bs (emmu-bitset-create V))
+             (empty-bs (emmu-bitset-create V))
              (s-seqs (make-vector R #f))
              (c-seqs (make-vector R #f))
              (drafts (make-s32vector (* R 4) 0))
@@ -51,17 +53,17 @@
                         (hash ("temperature" 0.7) ("top_p" 0.85)
                               ("repetition_penalty" 1.2) ("seed" 7777)
                               ("logprobs" #t) ("top_logprobs" 4)))))
-        (c-kont-bitset-clear-all half-bs)
-        (c-kont-bitset-clear-all empty-bs)
+        (emmu-bitset-clear-all! half-bs)
+        (emmu-bitset-clear-all! empty-bs)
         (let lp ((i 0))
           (when (< i V)
-            (when (= (modulo i 2) 0) (c-kont-bitset-allow half-bs i))
+            (when (= (modulo i 2) 0) (emmu-bitset-allow! half-bs i))
             (lp (+ i 1))))
         ;; Populate R=4 identical pairs of sequences (one for Scheme, one for C11) with 4-token prefix.
         (let init ((r 0))
           (when (< r R)
-            (let ((sq (c-kont-seq-create a 8))
-                  (cq (c-kont-seq-create a 8)))
+            (let ((sq (emmu-seq-create a 8))
+                  (cq (emmu-seq-create a 8)))
               (let pf ((p 0))
                 (when (< p 4)
                   (c-kont-batch-reset bctx)
@@ -97,7 +99,7 @@
                (cfg (make-s32vector 9 0)) (f64 (make-f64vector 6 0.0))
                (hbuf (make-s32vector 512 0)) (ebids (make-s32vector 0 0)) (ebvals (make-f64vector 0 0.0))
                (w0 (smp-parallel-spec-verify-waves-count)))
-          (c-kont-spec-wave-reset wave)
+          (spec-wave-reset! wave)
           ;; Push r=0
           (s32vector-set! hbuf 0 6) (s32vector-set! hbuf 1 8)
           (s32vector-set! cfg 0 -1) (s32vector-set! cfg 1 eos) (s32vector-set! cfg 2 1)
@@ -105,23 +107,23 @@
           (s32vector-set! cfg 6 5)  (s32vector-set! cfg 7 2)   (s32vector-set! cfg 8 0)
           (f64vector-set! f64 0 0.85) (f64vector-set! f64 1 0.9) (f64vector-set! f64 2 0.05)
           (f64vector-set! f64 3 1.15) (f64vector-set! f64 4 0.2) (f64vector-set! f64 5 0.1)
-          (c-kont-spec-wave-push-coexec-ex-s32 wave (vector-ref c-seqs 0) 4 11 drafts 0 3 #f #f #f cfg f64 4242 hbuf ebids ebvals)
+          (spec-wave-push-coexec-ex-s32! wave (vector-ref c-seqs 0) 4 11 drafts 0 3 #f #f #f cfg f64 4242 hbuf ebids ebvals)
           ;; Push r=1
           (s32vector-set! hbuf 0 4) (s32vector-set! hbuf 1 6) (s32vector-set! hbuf 2 4)
           (s32vector-set! cfg 3 0) (s32vector-set! cfg 4 5) (s32vector-set! cfg 6 4) (s32vector-set! cfg 7 3)
           (f64vector-set! f64 0 0.7) (f64vector-set! f64 1 0.85) (f64vector-set! f64 2 0.0)
           (f64vector-set! f64 3 1.2) (f64vector-set! f64 4 0.0)  (f64vector-set! f64 5 0.0)
-          (c-kont-spec-wave-push-coexec-ex-s32 wave (vector-ref c-seqs 1) 4 14 drafts 4 3 half-bs #f #f cfg f64 7777 hbuf ebids ebvals)
+          (spec-wave-push-coexec-ex-s32! wave (vector-ref c-seqs 1) 4 14 drafts 4 3 half-bs #f #f cfg f64 7777 hbuf ebids ebvals)
           ;; Push r=2 (greedy) & r=3 (empty mask unsat)
-          (c-kont-spec-wave-push-off-s32 wave (vector-ref c-seqs 2) 4 17 drafts 8 3)
-          (c-kont-spec-wave-push-off-masked-s32 wave (vector-ref c-seqs 3) 4 20 drafts 12 3 empty-bs)
+          (spec-wave-push-off-s32! wave (vector-ref c-seqs 2) 4 17 drafts 8 3)
+          (spec-wave-push-off-masked-s32! wave (vector-ref c-seqs 3) 4 20 drafts 12 3 empty-bs)
 
           (let ((ran-s (smp-exec-spec-wave-core!
                          eng m bctx #f 32 64
                          (lambda (tkt bc) (c-kont-engine-batch-await eng tkt bc))
                          descs eos 1 #t stride
                          stoks scnts seffw shash sclps stcnt stids stlps 4))
-                (ran-c (c-kont-spec-wave-exec-ex-s32
+                (ran-c (engine-spec-wave-exec-ex-s32!
                          wave eng bctx 1 1
                          ctoks ccnts ceffw chash cclps ctcnt ctids ctlps)))
             (check ran-s => R)
@@ -149,17 +151,17 @@
           ;; Clean up and assert ZERO KV slab leaks (`live_blocks == 0`).
           (let rel ((r 0))
             (when (< r R)
-              (c-kont-seq-release-all (vector-ref s-seqs r))
-              (c-kont-seq-release-all (vector-ref c-seqs r))
+              (emmu-seq-release-all! (vector-ref s-seqs r))
+              (emmu-seq-release-all! (vector-ref c-seqs r))
               (rel (+ r 1))))
-          (check (c-kont-arena-live-blocks a) => 0)
+          (check (emmu-arena-live-blocks a) => 0)
           (shutdown-default-smp-pool!)
-          (c-kont-bitset-destroy half-bs)
-          (c-kont-bitset-destroy empty-bs)
-          (c-kont-spec-wave-destroy wave)
+          (emmu-bitset-destroy! half-bs)
+          (emmu-bitset-destroy! empty-bs)
+          (spec-wave-destroy! wave)
           (c-kont-batch-ctx-destroy bctx)
           (c-kont-engine-destroy eng)
-          (c-kont-arena-destroy a)
+          (emmu-arena-destroy! a)
           (c-kont-model-destroy m))))
 
     (test-case "smp-verify-spec-logits-f32! matches W=1 == W=4 == Pure-Scheme oracle-spec-coexec-wave"

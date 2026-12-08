@@ -19,6 +19,8 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/lineage-pool
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-u64 fnv64-mix-string)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope

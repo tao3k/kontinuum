@@ -16,7 +16,8 @@
 ;;;   5. Stage XIII-A strict `Audit0ULP` Raw `PTQ1_0` (`B=1,4,8`) & Looped 0-ULP
 ;;;      hardware conformance on Apple Silicon Metal.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -96,10 +97,10 @@
           (c-kont-model-destroy m0)
           (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
                  (bpb   (c-kont-model-kv-block-bytes mq))
-                 (arena (c-kont-arena-create 64 bpb))
+                 (arena (emmu-arena-create 64 bpb))
                  (eng   (c-kont-engine-create "metal" mq arena 2 64))
                  (bctx  (c-kont-batch-ctx-create mq 2 64))
-                 (seq   (c-kont-seq-create arena 16)))
+                 (seq   (emmu-seq-create arena 16)))
             (with-catch (lambda (_e) (void)) (lambda () (delete-file path)))
             (check (engine-supports-layer-slice? mq eng) => #t)
             (let ((cuts (active-layer-slice-cuts mq eng)))
@@ -114,11 +115,11 @@
                   (check (>= (memory-governor-reclaimable-cold-mb)
                              (quotient (hash-ref m "slice_evict_bytes") (* 1024 1024)))
                          => #t))))
-            (c-kont-seq-release-all seq)
-            (check (c-kont-arena-live-blocks arena) => 0)
+            (emmu-seq-release-all! seq)
+            (check (emmu-arena-live-blocks arena) => 0)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
@@ -131,7 +132,7 @@
           (c-kont-model-destroy m0)
           (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
                  (bpb   (c-kont-model-kv-block-bytes mq))
-                 (arena (c-kont-arena-create 64 bpb))
+                 (arena (emmu-arena-create 64 bpb))
                  (eng   (c-kont-engine-create "metal" mq arena 2 64))
                  (bctx  (c-kont-batch-ctx-create mq 2 64))
                  (radix (radix-create arena 16))
@@ -169,7 +170,7 @@
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
@@ -188,11 +189,11 @@
           (c-kont-model-destroy m0)
           (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
                  (bpb   (c-kont-model-kv-block-bytes mq))
-                 (arena (c-kont-arena-create 64 bpb))
+                 (arena (emmu-arena-create 64 bpb))
                  (eng   (c-kont-engine-create "metal" mq arena 2 64))
                  (bctx  (c-kont-batch-ctx-create mq 2 64))
                  (radix (radix-create arena 16))
-                 (seq   (c-kont-seq-create arena 16))
+                 (seq   (emmu-seq-create arena 16))
                  (st    (make-server-state
                           "auto-rolling-64l" mq mq '#() arena eng bctx bctx radix
                           4 64 64 bpb 16 64
@@ -244,12 +245,12 @@
                 (c-kont-batch-push bctx seq 0 5 #f)
                 (check (execute-live-sliced-wave! eng bctx 64 cuts 1 1 'decode) => 1)
                 (check (> (hash-ref (layer-slice-continuation-metrics) "slice_lookahead_overlaps") 0) => #t)))
-            (c-kont-seq-release-all seq)
-            (check (c-kont-arena-live-blocks arena) => 0)
+            (emmu-seq-release-all! seq)
+            (check (emmu-arena-live-blocks arena) => 0)
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
@@ -293,12 +294,12 @@
         (radix-destroy! (server-state-radix st))
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy e)
-        (c-kont-arena-destroy (server-state-arena st))
+        (emmu-arena-destroy! (server-state-arena st))
         (c-kont-model-destroy m)))))
 
 (def (make-server-state-for-test arena-blks bpb)
   (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 1313))
-         (arena (c-kont-arena-create arena-blks bpb))
+         (arena (emmu-arena-create arena-blks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
          (radix (radix-create arena 16)))

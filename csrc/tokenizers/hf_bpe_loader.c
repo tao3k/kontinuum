@@ -238,7 +238,7 @@ static const char *skip_ws(const char *p, const char *end) {
 
 static void hf_bpe_destroy(kont_tokenizer_t *t) {
     if (!t) return;
-    kont_dfa_vocab_csr_destroy(atomic_load_explicit(&t->dfa_csr, memory_order_acquire));
+    /* Byte-DFA CSR retired into pure Scheme (ADR-0189). */
     free(t->str_arena);
     free(t->id_to_utf8);
     free(t->id_to_utf8_len);
@@ -514,6 +514,19 @@ int32_t kont_tok_eos_id(const kont_tokenizer_t *t) {
 
 const char *kont_tok_decode_piece(const kont_tokenizer_t *t, int32_t token_id) {
     return (t && t->ops && t->ops->decode_piece) ? t->ops->decode_piece(t, token_id) : "";
+}
+
+int32_t kont_tok_special_ids(const kont_tokenizer_t *t, int32_t *out_ids, uint32_t max_ids) {
+    if (!t || !t->specials || t->num_specials == 0u) return 0;
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < t->num_specials && n < max_ids; ++i) {
+        int32_t sid = t->specials[i].id;
+        if (sid >= 0 && sid != t->eos_id) {
+            if (out_ids) out_ids[n] = sid;
+            n++;
+        }
+    }
+    return (int32_t)n;
 }
 
 uint32_t kont_bpe_decode_utf8_cp_packed(const uint8_t *buf, uint32_t len) {

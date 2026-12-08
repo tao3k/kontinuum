@@ -20,7 +20,7 @@
         :std/encoding/json
         :std/sync/atomic
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -69,7 +69,7 @@
   => :void
   (using (g fg :- fanout-group)
     (when g.prefix-seq
-      (c-kont-seq-release-all g.prefix-seq)
+      (emmu-seq-release-all! g.prefix-seq)
       (set! g.prefix-seq #f))
     (void)))
 
@@ -114,7 +114,7 @@
                 (let* ((tpb (fxmax 1 s.tokens-per-block))
                        (prefix-toks (fxmax 1 (fx- r.plen 1)))
                        (keep-blks (fxquotient (fx+ prefix-toks (fx- tpb 1)) tpb))
-                       (snap (c-kont-seq-fork-prefix r.seq keep-blks)))
+                       (snap (emmu-seq-fork-prefix r.seq keep-blks)))
                   (if (not snap)
                     (begin
                       (set! g.terminal-reason 'oom)
@@ -126,7 +126,7 @@
                           (finish-fn s sib 'oom))
                         g.siblings)
                       #f)
-                    (let* ((slabs (c-kont-seq-block-count snap))
+                    (let* ((slabs (emmu-seq-block-count snap))
                            (saved (fx* (fxmax 0 (fx- g.n 1)) slabs)))
                       (set! g.prefix-seq snap)
                       (set! g.shared-prompt-slabs slabs)
@@ -173,8 +173,8 @@
       (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
       (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
-        (let ((bs (c-kont-bitset-create V)))
-          (c-kont-bitset-set-all bs)
+        (let ((bs (emmu-bitset-create V)))
+          (emmu-bitset-set-all! bs)
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
@@ -184,7 +184,7 @@
         (using (g fg :- fanout-group)
           (let* ((prefix-toks (fx- r.plen 1))
                  (keep-blks (fxquotient (fx+ prefix-toks (fx- tpb 1)) tpb))
-                 (forked (c-kont-seq-fork-prefix g.prefix-seq keep-blks)))
+                 (forked (emmu-seq-fork-prefix g.prefix-seq keep-blks)))
             (set! r.fanout-forked? #t)
             (set! g.unforked-count (fxmax 0 (fx- g.unforked-count 1)))
             (when forked
@@ -196,7 +196,7 @@
               (fanout-release-snapshot! g))))
         (begin
           (set! r.fanout-forked? #t)
-          (set! r.seq (c-kont-seq-create s.arena max-blks))
+          (set! r.seq (emmu-seq-create s.arena max-blks))
           (set! r.prefill-pos 0)))
       (void))))
 

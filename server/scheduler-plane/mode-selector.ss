@@ -15,7 +15,8 @@
 ;;;   - Lean 4 Theorems 39--41 & 45--47.
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool

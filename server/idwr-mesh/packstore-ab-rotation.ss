@@ -27,7 +27,7 @@
         packstore-ab-rotation-contract-admitted?)
 
 (import (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/packstore-integrity-guard)
 

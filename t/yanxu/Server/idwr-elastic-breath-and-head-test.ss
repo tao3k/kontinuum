@@ -12,7 +12,7 @@
 ;;;     gxi t/yanxu/Server/idwr-elastic-breath-and-head-test.ss qwen35b
 ;;;     gxi t/yanxu/Server/idwr-elastic-breath-and-head-test.ss gemma26b
 
-(import :tao3k/kontinuum/csrc/ffi-idwr-emmu
+(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
@@ -141,7 +141,7 @@
             (finally
               (close-zerocopy-embd-head! zh)
               (close-spine-lda-wavefront! sw)))))
-      (finally (c-kont-idwr-pager-close pager)))))
+      (finally (idwr-pager-close! pager)))))
 
 (def (run-breath-head-live!)
   (let* ((argv (command-line))

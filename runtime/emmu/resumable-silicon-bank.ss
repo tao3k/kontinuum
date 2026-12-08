@@ -10,10 +10,7 @@
 ;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
-        :tao3k/kontinuum/csrc/ffi-escape-residency-wave
-        :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
-        :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave
-        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
         +rsb-cap-pressure-autopark+ +rsb-cap-firewall-resume+
@@ -103,7 +100,7 @@
   (if ov-uma?
     (values (max 0 ov-avail) (max 0 ov-press) #t)
     (let ((uma (make-u32vector 4 0)))
-      (if (= (c-kont-probe-uma-headroom uma) 0)
+      (if (= (host-probe-uma-headroom! uma) 0)
         (values (u32vector-ref uma 0) (u32vector-ref uma 2) #t)
         (values 0 2 #f)))))
 
@@ -227,18 +224,18 @@
 
 (def (%default-open-pair n-layers n-experts hdim sffn shffn max-log top-k
                          vocab-size max-reqs max-cands)
-  (let ((rh (c-kont-czw-open n-layers n-experts hdim sffn shffn
+  (let ((rh (czw-open n-layers n-experts hdim sffn shffn
                              max-log top-k 2 2048 256)))
     (if (not (and (integer? rh) (> rh 0)))
         (values 0 0)
-        (let ((hh (c-kont-e2e-head-open vocab-size hdim max-reqs max-cands)))
+        (let ((hh (e2e-head-open vocab-size hdim max-reqs max-cands)))
           (if (not (and (integer? hh) (> hh 0)))
-              (begin (with-catch void (lambda () (c-kont-czw-close rh))) (values 0 0))
+              (begin (with-catch void (lambda () (czw-close! rh))) (values 0 0))
               (values rh hh))))))
 
 (def (%default-close-pair rh hh)
-  (when (and (integer? hh) (> hh 0)) (with-catch void (lambda () (c-kont-e2e-head-close hh))))
-  (when (and (integer? rh) (> rh 0)) (with-catch void (lambda () (c-kont-czw-close rh)))))
+  (when (and (integer? hh) (> hh 0)) (with-catch void (lambda () (e2e-head-close! hh))))
+  (when (and (integer? rh) (> rh 0)) (with-catch void (lambda () (czw-close! rh)))))
 
 (def (%reset-dual-slot! (s : DualSiliconSlot))
   (set! s.state 'empty) (set! s.tenant-domain 0) (set! s.n-layers 0) (set! s.n-experts 0)
@@ -623,7 +620,7 @@
          (out-f64 (make-f64vector 8 0.0))
          (out-u32 (make-u32vector 20 0))
          (t0 (%mono-ms))
-         (rc1 (c-kont-erw-execute-closed-loop
+         (rc1 (erw-execute-closed-loop!
                 lease.ring-handle x-logical tokens req-domains req-seals
                 spine-bits surprise cfg erw 1 y-out out-f64 out-u32)))
     (if (not (= rc1 0)) `((ok? . #f) (rc . ,rc1) (stage . ring))
@@ -632,7 +629,7 @@
                (t2-s (make-f32vector n-reqs 0.0)) (dmask (make-u32vector 8 0))
                (head-f3 (make-f64vector 3 0.0)) (head-u4 (make-u32vector 4 0))
                (hcfg (u32vector n-reqs seq-len lease.tenant-domain cc (max 1 k-top) 250 (if eff-aud? 1 0)))
-               (rc2 (c-kont-e2e-proj-sparse
+               (rc2 (e2e-proj-sparse!
                       lease.head-handle y-out req-domains cand-ids-u32
                       hcfg 0.0 t1-id t1-s t2-s dmask head-f3 head-u4))
                (wall-ms (max 0.001 (- (%mono-ms) t0)))
@@ -654,7 +651,7 @@
                 (residual-tokens . ,resid)
                 (prot-bypass . ,(u32vector-ref out-u32 3))
                 (nan-count . ,(+ (u32vector-ref out-u32 5) (u32vector-ref head-u4 2)))
-                (q2-active-after? . ,(not (= (c-kont-erw-engine-q2-active lease.ring-handle) 0)))))))))
+                (q2-active-after? . ,(not (= (erw-engine-q2-active lease.ring-handle) 0)))))))))
 
 (def (execute-resident-resumable-wave! (bk : DualSiliconBank) (reg : ResumableWaveRegistry)
                                        tenant n-layers n-experts hdim sffn shffn top-k vocab-size

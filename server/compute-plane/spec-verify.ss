@@ -8,7 +8,7 @@
 ;;; Re-exports Pass-1/Pass-3 lane helpers from `server/compute-plane/spec-verify-lanes.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/spec-profile
@@ -129,14 +129,14 @@
                                (drafts-off (:- (vector-ref desc 4) :fixnum))
                                (rmasks     (:- (vector-ref row-masks-vec r) :vector))
                                (ew         (s32vector-ref eff-w r))
-                               (sc         (and seq (c-kont-seq-fork seq))))
+                               (sc         (and seq (emmu-seq-fork seq))))
                           (if (not sc)
                             (set! stage-ok? #f)
                             (begin
                               (vector-set! scratches r sc)
                               ;; Stage XVIII: O(1) sole-owner decoupled-SSM slot move-borrow
                               ;; eliminates extra 74.8 MiB SSM slot alloc + CPU memcpy per wave!
-                              (when (and dec-pool? (fx= (c-kont-seq-take-sole-ssm-slot sc seq) 1))
+                              (when (and dec-pool? (fx= (emmu-seq-take-sole-ssm-slot! sc seq) 1))
                                 (vector-set! borrowed-ssm r #t)
                                 (set! any-borrowed? #t))
                               (let* ((m0 (vector-ref rmasks 0))
@@ -178,7 +178,7 @@
                                                        (cpos (:- (vector-ref (vector-ref descs-vec r) 1) :fixnum))
                                                        (ew   (s32vector-ref eff-w r))
                                                        (need (fxquotient (fx+ cpos ew tpb0) tpb0)))
-                                                  (and sc (fx<= (c-kont-seq-block-count sc) need))))
+                                                  (and sc (fx<= (emmu-seq-block-count sc) need))))
                                             (ok-lp (fx+ r 1))))))))
                          (total-ckpts
                           (if (and any-ssm-drafts? (fx>= sparse-stride 2))
@@ -263,7 +263,7 @@
                                        (acc        (u32vector-ref out-cnts r))
                                        (ew         (s32vector-ref eff-w r))
                                        (sc         (vector-ref scratches r))
-                                       (sc-blks    (c-kont-seq-block-count sc))
+                                       (sc-blks    (emmu-seq-block-count sc))
                                        (keep-blks  (fxmin sc-blks (fxquotient (fx+ cur-pos acc tpb -1) tpb)))
                                        (partial-blks? (fx< keep-blks sc-blks))
                                        (need-ssm-rewind?
@@ -301,23 +301,23 @@
                                     ;; in O(1) (0 extra slots even for borrowed or full-acc partial forks!).
                                     (let ((rewind-ok?
                                            (or (fx= acc (fx+ 1 ew)) (do-rewind!)))
-                                          (committed (c-kont-seq-fork-prefix sc keep-blks)))
+                                          (committed (emmu-seq-fork-prefix sc keep-blks)))
                                       (if (not (and rewind-ok? committed))
                                         (begin
-                                          (when committed (c-kont-seq-release-all committed))
+                                          (when committed (emmu-seq-release-all! committed))
                                           (set! commit-ok? #f))
                                         (begin
-                                          (c-kont-seq-restore-ssm-slot committed sc)
-                                          (c-kont-seq-release-all sc)
+                                          (emmu-seq-restore-ssm-slot! committed sc)
+                                          (emmu-seq-release-all! sc)
                                           (vector-set! scratches r #f)
                                           (vector-set! borrowed-ssm r #f)
-                                          (if (not (fx= (c-kont-seq-adopt seq committed) 0))
+                                          (if (not (fx= (emmu-seq-adopt! seq committed) 0))
                                             (begin
                                               (set! any-committed? #t)
                                               (when pending-replay
                                                 (set! replay-items (cons pending-replay replay-items))))
                                             (begin
-                                              (c-kont-seq-release-all committed)
+                                              (emmu-seq-release-all! committed)
                                               (set! commit-ok? #f))))))
                                     (begin
                                       (when (and need-ssm-rewind? (not (do-rewind!)))
@@ -326,7 +326,7 @@
                                         (if (%adopt-committed-fork! seq sc keep-blks)
                                           (begin
                                             (set! any-committed? #t)
-                                            (c-kont-seq-release-all sc)
+                                            (emmu-seq-release-all! sc)
                                             (vector-set! scratches r #f)
                                             (vector-set! borrowed-ssm r #f)
                                             (when pending-replay
@@ -390,11 +390,11 @@
                   (when sc
                     (when (vector-ref borrowed-ssm r)
                       (let ((seq (vector-ref (vector-ref descs-vec r) 0)))
-                        (when seq (c-kont-seq-restore-ssm-slot seq sc)))
+                        (when seq (emmu-seq-restore-ssm-slot! seq sc)))
                       (vector-set! borrowed-ssm r #f))
-                    (c-kont-seq-release-all sc)
+                    (emmu-seq-release-all! sc)
                     (vector-set! scratches r #f)))
-                (for-each c-kont-bitset-destroy (vector-ref tmp-masks-vec r))
+                (for-each emmu-bitset-destroy! (vector-ref tmp-masks-vec r))
                 (vector-set! tmp-masks-vec r '())
                 (cl (fx+ r 1))))))))))
 

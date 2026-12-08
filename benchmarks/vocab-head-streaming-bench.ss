@@ -7,7 +7,8 @@
 ;;;   monotone Gemma-4 softcap epilogue), and Sparse-Candidate Indexed-Row
 ;;;   `Q6_K` Vocab-Head on `Qwen4-35B-A3B` (`H=2048`) & `Gemma-4-26B` (`H=3840`).
 
-(import :tao3k/kontinuum/csrc/ffi-platform
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
@@ -59,7 +60,7 @@
                   (C : :fixnum) (k-top : :fixnum) (softcap : :flonum) (iters : :fixnum)) => :void
   (let* ((x      (make-f32vector (fx* B K) 0.0))
          (wn     (make-f32vector K 0.0))
-         (need   (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+         (need   (:- (simd-q8-prepack-bytes B K) :fixnum))
          (pre-u8 (make-u8vector need 0))
          (w-q6k  (make-u8vector (fx* V (fx* (fxquotient K 256) 210)) 0))
          (cands  (make-u32vector C 0))

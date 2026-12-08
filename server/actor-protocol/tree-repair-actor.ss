@@ -33,7 +33,7 @@
         :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -83,9 +83,9 @@
    (initial-ban      :? :string)
    (forbidden-substr :? :string)
    (retract-first?   :  :boolean)
-   (seq              :? :foreign)
-   (ban-bs           :? :foreign)
-   (step-bs          :? :foreign)
+   (seq              :? :t)
+   (ban-bs           :? :t)
+   (step-bs          :? :t)
    (status           :- :symbol)     ;; 'active | 'accepted | 'cancelled | 'exhausted
    (pos              :- :fixnum)
    (in-tok           :- :fixnum)
@@ -137,7 +137,7 @@
         -1))
     (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
 
-(def (tree-prefill-once! (s : server-state) (seq : :foreign)
+(def (tree-prefill-once! (s : server-state) (seq : :t)
                          (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -155,8 +155,8 @@
             (lp hi)
             #f))))))
 
-(def (tree-decode-one! (s : server-state) (seq : :foreign)
-                       (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+(def (tree-decode-one! (s : server-state) (seq : :t)
+                       (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset s.bctx)
   (if mask
@@ -166,7 +166,7 @@
     (c-kont-batch-result-token s.bctx 0)
     -1))
 
-(def (tree-ban-substr! (tok : :foreign) (bs : :foreign) (sub : :string))
+(def (tree-ban-substr! (tok : :foreign) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -178,7 +178,7 @@
   => :void
   (using (b br :- tree-branch)
     (when b.seq
-      (c-kont-seq-release-all b.seq)
+      (emmu-seq-release-all! b.seq)
       (set! b.seq #f)))
   (void))
 
@@ -187,10 +187,10 @@
   (using (b br :- tree-branch)
     (release-branch-seq! b)
     (when b.step-bs
-      (c-kont-bitset-destroy b.step-bs)
+      (emmu-bitset-destroy! b.step-bs)
       (set! b.step-bs #f))
     (when b.ban-bs
-      (c-kont-bitset-destroy b.ban-bs)
+      (emmu-bitset-destroy! b.ban-bs)
       (set! b.ban-bs #f)))
   (void))
 
@@ -212,7 +212,7 @@
         (set! b.status 'exhausted)
         (begin
           (when (and b.ban-bs (fx>= off-tok 0))
-            (c-kont-bitset-ban b.ban-bs off-tok))
+            (emmu-bitset-ban! b.ban-bs off-tok))
           (when (and b.ban-bs (eq? rule 'forbidden-substr)
                      b.forbidden-substr (fx> (string-length b.forbidden-substr) 0))
             (tree-ban-substr! s.tok b.ban-bs b.forbidden-substr))
@@ -268,8 +268,8 @@
            (pvec (c-kont-tok-encode-vector s.tok prompt-str))
            (plen (vector-length pvec))
            (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
-           (slabs-before (c-kont-arena-live-blocks s.arena))
-           (cow-base (c-kont-arena-cow-copy-blocks s.arena))
+           (slabs-before (emmu-arena-live-blocks s.arena))
+           (cow-base (emmu-arena-cow-copy-blocks s.arena))
            (cancel-box (and race-id (acquire-race-cancel-box! race-id)))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f)
@@ -278,10 +278,10 @@
       (unwind-protect
         (begin
           ;; Phase 1: Single shared-prefix prefill (`prompt-prefills = 1`, `reprefilled = 0`).
-          (set! work-seq (c-kont-seq-create s.arena max-blocks))
+          (set! work-seq (emmu-seq-create s.arena max-blocks))
           (unless (and work-seq (fx> plen 0) (tree-prefill-once! s work-seq pvec plen))
             (error "Batched tree SRFI-226 prefill failed" req-id plen))
-          (let* ((start-dfa (c-kont-dfa-start-state dfa))
+          (let* ((start-dfa (byte-dfa-start-state dfa))
                  (p-lim (fxmax 1 (fxmin prefix-max-steps (fxmax 1 (fx- max-toks 2)))))
                  (pref-res
                   (let lp ((pos (fx- plen 1) :- :fixnum)
@@ -293,13 +293,13 @@
                     (if (or (fx>= step p-lim)
                             (and cancel-box (race-box-cancelled-at-epoch? cancel-box race-epoch)))
                       (vector pos in-tok dstate (reverse rev-ids) txt)
-                      (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
+                      (let* ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V dstate))
                              (out-tok (tree-decode-one! s work-seq pos in-tok dfa-bs)))
                         (if (or (fx< out-tok 0) (fx= out-tok eos))
                           (vector pos in-tok dstate (reverse rev-ids) txt)
                           (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                  (ntxt (string-append txt piece))
-                                 (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok))
+                                 (ndfa (emmu-dfa-step-token dfa s.tok dstate out-tok))
                                  (nids (cons out-tok rev-ids))
                                  (npos (fx+ pos 1)))
                             (if (or (fx< ndfa 0)
@@ -340,7 +340,7 @@
                               producer-digest: s.model-name
                               committed-output-pos: 0
                               external-receipt-count: (fact-store-write-count s.facts)))
-            (c-kont-seq-release-all work-seq)
+            (emmu-seq-release-all! work-seq)
             (set! work-seq #f)
             ;; Stage 2: Zero-KV-copy COW fan-out (`O(prefix_blocks)` metadata per branch).
             (let ((n-br (length branch-specs)))
@@ -355,8 +355,8 @@
                                (init-ban (list-ref sp 1))
                                (forb (list-ref sp 2))
                                (retr? (and (list-ref sp 3) #t))
-                               (bbs (c-kont-bitset-create V))
-                               (sbs (c-kont-bitset-create V))
+                               (bbs (emmu-bitset-create V))
+                               (sbs (emmu-bitset-create V))
                                (rv (restore-unified-checkpoint!
                                      root-ckpt
                                      expected-state-kind: state-kind
@@ -366,7 +366,7 @@
                                      current-fact-revision: 0
                                      next-generation: 0))
                                (bseq (checkpoint-restore-view-seq rv)))
-                          (c-kont-bitset-set-all bbs)
+                          (emmu-bitset-set-all! bbs)
                           (when (and (string? init-ban) (fx> (string-length init-ban) 0))
                             (tree-ban-substr! s.tok bbs init-ban))
                           (mk (cdr xs) (fx+ i 1)
@@ -405,9 +405,9 @@
                       (let ((staged '()))
                         (for-each
                           (lambda ((b :- tree-branch))
-                            (let ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V b.dfa-state)))
-                              (c-kont-bitset-intersect b.step-bs dfa-bs b.ban-bs)
-                              (if (fx= (c-kont-bitset-popcount b.step-bs) 0)
+                            (let ((dfa-bs (emmu-dfa-get-state-mask dfa s.tok V b.dfa-state)))
+                              (emmu-bitset-intersect! b.step-bs dfa-bs b.ban-bs)
+                              (if (fx= (emmu-bitset-popcount b.step-bs) 0)
                                 (rewind-branch-isolated! s b root-ckpt max-repairs
                                   (list 'dfa-unsat b.first-tok b.suf-txt b.step b.dfa-state))
                                 (begin
@@ -442,7 +442,7 @@
                                               (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
                                                      (nsuf (string-append b.suf-txt piece))
                                                      (nfirst (if (fx>= b.first-tok 0) b.first-tok out-tok))
-                                                     (ndfa (c-kont-dfa-step-token dfa s.tok b.dfa-state out-tok)))
+                                                     (ndfa (emmu-dfa-step-token dfa s.tok b.dfa-state out-tok)))
                                                 (when (fx< ndfa 0)
                                                   (perform! 'tree-branch-repair
                                                     (list 'dfa-dead nfirst piece b.step ndfa)))
@@ -462,7 +462,7 @@
                                                 (set! b.rev-suf (cons out-tok b.rev-suf))
                                                 (set! b.suf-txt nsuf)
                                                 (when (or (fx>= b.step suf-budget)
-                                                          (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                                                          (fx= (byte-dfa-is-accept? dfa ndfa) 1))
                                                   (if (eq? race-mode 'race-first-valid)
                                                     (if (fx= (atomic-fxbox-compare-and-swap! winner-box -1 b.idx) -1)
                                                       (begin
@@ -490,7 +490,7 @@
                 (let* ((br-summaries
                         (map (lambda ((b :- tree-branch))
                                (let* ((ftxt (string-append prefix-txt b.suf-txt))
-                                      (dok? (fx= (c-kont-dfa-match-utf8 dfa ftxt) 1)))
+                                      (dok? (fx= (byte-dfa-match-utf8 dfa ftxt) 1)))
                                  `((idx . ,b.idx)
                                    (label . ,b.label)
                                    (status . ,b.status)
@@ -505,14 +505,14 @@
                                       (if (null? xs) acc (lp (cdr xs) (fx+ acc (tree-branch-repairs-used (car xs)))))))
                        (tot-aborts (let lp ((xs branches) (acc 0))
                                      (if (null? xs) acc (lp (cdr xs) (fx+ acc (tree-branch-aborts (car xs)))))))
-                       (cow-delta (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) cow-base)))
+                       (cow-delta (max 0 (- (emmu-arena-cow-copy-blocks s.arena) cow-base)))
                        (win-idx (atomic-fxbox-ref winner-box (memory-order acquire))))
                   (for-each destroy-branch-resources! branches)
                   (set! branches '())
                   (when root-ckpt
                     (release-unified-checkpoint! root-ckpt)
                     (set! root-ckpt #f))
-                  (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+                  (let ((slabs-after (emmu-arena-live-blocks s.arena)))
                     (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
                     `((req-id . ,req-id)
                       (state-kind . ,state-kind)
@@ -541,8 +541,8 @@
           (when race-id (release-race-cancel-box! race-id race-epoch))
           (for-each destroy-branch-resources! branches)
           (when root-ckpt (release-unified-checkpoint! root-ckpt))
-          (when work-seq (c-kont-seq-release-all work-seq))
-          (when dfa (c-kont-dfa-destroy dfa)))))))
+          (when work-seq (emmu-seq-release-all! work-seq))
+          (when dfa (emmu-dfa-destroy! dfa)))))))
 
 (def (run-batched-tree-continuation-repair! (st : server-state)
                                        (req-id : :string)

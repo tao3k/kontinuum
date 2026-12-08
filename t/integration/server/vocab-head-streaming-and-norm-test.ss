@@ -7,7 +7,8 @@
 ;;;   Sparse-Candidate ARM64 `I8MM` `Q6_K` Vocab-Head + Gerbil-Scheme
 ;;;   Dynamic Vocab-Wave Compiler.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -126,7 +127,7 @@
              (x    (make-f32vector (fx* B K) 0.0))
              (wn   (make-f32vector K 0.0))
              (xb   (make-f32vector (fx* B K) 0.0))
-             (need (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+             (need (:- (simd-q8-prepack-bytes B K) :fixnum))
              (ref-u8 (make-u8vector need 0))
              (f1-u8  (make-u8vector need 0))
              (f8-u8  (make-u8vector need 0))
@@ -134,7 +135,7 @@
         (%fill-synth-f32! x  101 1.5)
         (%fill-synth-f32! wn 202 1.2)
         (%ref-rmsnorm-f32! x wn B K eps xb)
-        (check (c-kont-substrate-q8-prepack-acts xb B K 0 ref-u8) => 1)
+        (check (simd-q8-prepack-acts! xb B K 0 ref-u8) => 1)
         (execute-rmsnorm-to-q8-smp! x wn B K eps f1-u8 pool 1)
         (execute-rmsnorm-to-q8-smp! x wn B K eps f8-u8 pool 8)
         ;; 1W == 8W bit-exact on fused pack
@@ -145,8 +146,8 @@
                (o-ref (make-f32vector (fx* B M) 0.0))
                (o-fus (make-f32vector (fx* B M) 0.0)))
           (%fill-synth-q6k! w-q6k M K 303)
-          (check (c-kont-substrate-gemm-q6k-prepacked-range ref-u8 B w-q6k M K 0 M +i8mm-mode-smmla+ #f o-ref) => 1)
-          (check (c-kont-substrate-gemm-q6k-prepacked-range f8-u8  B w-q6k M K 0 M +i8mm-mode-smmla+ #f o-fus) => 1)
+          (check (simd-gemm-q6k-prepacked-range! ref-u8 B w-q6k M K 0 M +i8mm-mode-smmla+ #f o-ref) => 1)
+          (check (simd-gemm-q6k-prepacked-range! f8-u8  B w-q6k M K 0 M +i8mm-mode-smmla+ #f o-fus) => 1)
           (let ((max-diff
                  (let lp ((i 0 :- :fixnum) (md 0.0 :- :flonum)) => :flonum
                    (if (fx>= i (fx* B M)) md
@@ -157,7 +158,7 @@
       (let* ((B 12) (V 515) (K 512) (k-top 16)
              (x      (make-f32vector (fx* B K) 0.0))
              (wn     (make-f32vector K 0.0))
-             (need   (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+             (need   (:- (simd-q8-prepack-bytes B K) :fixnum))
              (pre-u8 (make-u8vector need 0))
              (w-q6k  (make-u8vector (fx* V (fx* (fxquotient K 256) 210)) 0))
              (pool   (create-worker-slab-pool 8))
@@ -198,7 +199,7 @@
       (let* ((B 12) (V 512) (K 512) (C 37)
              (x      (make-f32vector (fx* B K) 0.0))
              (wn     (make-f32vector K 0.0))
-             (need   (:- (c-kont-substrate-q8-prepack-bytes B K) :fixnum))
+             (need   (:- (simd-q8-prepack-bytes B K) :fixnum))
              (pre-u8 (make-u8vector need 0))
              (w-q6k  (make-u8vector (fx* V (fx* (fxquotient K 256) 210)) 0))
              (cands  (make-u32vector C 0))
@@ -216,7 +217,7 @@
             (u32vector-set! cands c (fx+ (fx* c 13) 5))
             (clp (fx+ c 1))))
         (execute-rmsnorm-to-q8-smp! x wn B K 1.0e-6 pre-u8 pool 8)
-        (check (c-kont-substrate-gemm-q6k-prepacked-range pre-u8 B w-q6k V K 0 V +i8mm-mode-smmla+ #f dense) => 1)
+        (check (simd-gemm-q6k-prepacked-range! pre-u8 B w-q6k V K 0 V +i8mm-mode-smmla+ #f dense) => 1)
         (execute-vocab-sparse-rows-smp! p1 pre-u8 w-q6k cands sp-1 pool +i8mm-mode-smmla+)
         (execute-vocab-sparse-rows-smp! p8 pre-u8 w-q6k cands sp-8 pool +i8mm-mode-smmla+)
         (check (%f32vec-bit-equal? sp-1 sp-8) => #t)

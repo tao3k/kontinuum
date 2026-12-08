@@ -27,7 +27,7 @@
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -88,20 +88,20 @@
       (cond
        ((and (fx= pstate 2) ps.pf-seq)
         (let ((restored ps.pf-seq)
-              (need (c-kont-seq-block-count ps.pf-seq)))
+              (need (emmu-seq-block-count ps.pf-seq)))
           (set! ps.pf-seq #f)
           (set! ps.pf-done #f)
           (set! ps.pf-cursor 0)
           (set! ps.pf-total 0)
           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
           (when ps.offload
-            (c-kont-offload-seq-destroy ps.offload)
+            (emmu-offload-seq-destroy! ps.offload)
             (set! ps.offload #f))
           (set! ps.seq restored)
           (set! ps.last-access-ms now)
           (set! ps.block-count need)
           (when is-session?
-            (let ((bid0 (c-kont-seq-block-at restored 0)))
+            (let ((bid0 (emmu-seq-block-at restored 0)))
               (when (fx>= bid0 0)
                 (radix-insert! s.radix ps.phash bid0 now)
                 (when (> ps.expire-ms now)
@@ -111,7 +111,7 @@
           #t))
        ((fx= pstate 3)
         (when ps.pf-seq
-          (c-kont-seq-release-all ps.pf-seq)
+          (emmu-seq-release-all! ps.pf-seq)
           (set! ps.pf-seq #f))
         (set! ps.pf-done #f)
         (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
@@ -129,16 +129,16 @@
                   (not ps.seq) ps.offload
                   (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0)))
       #f
-      (let* ((need (c-kont-offload-seq-block-count ps.offload))
-             (new-need (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
+      (let* ((need (emmu-offload-seq-block-count ps.offload))
+             (new-need (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
              (headroom (fx+ new-need extra-reserve 2)))
-        (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) headroom)
+        (when (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) headroom)
           (if (and has-victim? (fx> slice-sz 0))
             (kick-sliced-offload-for-headroom! s headroom slice-sz)
             (offload-cold-kv-for-headroom! s headroom)))
-        (if (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) (fx+ new-need extra-reserve))
+        (if (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) (fx+ new-need extra-reserve))
           #f
-          (let ((res (c-kont-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
+          (let ((res (emmu-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
             (if (not res)
               #f
               (let ((comp (make-completion))
@@ -203,7 +203,7 @@
                   (let ((pst (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
                     (cond
                      ((fx= pst 3)
-                      (when ps.pf-seq (c-kont-seq-release-all ps.pf-seq) (set! ps.pf-seq #f))
+                      (when ps.pf-seq (emmu-seq-release-all! ps.pf-seq) (set! ps.pf-seq #f))
                       (set! ps.pf-done #f)
                       (set! ps.pf-cursor 0)
                       (set! ps.pf-total 0)
@@ -307,7 +307,7 @@
           (when (and (fx= fin 4) ps.pf-seq ps.offload)
             (let* ((rem (fxmax 0 (fx- ps.pf-total ps.pf-cursor)))
                    (rc (if (fx> rem 0)
-                         (c-kont-seq-copy-dram-slice ps.pf-seq ps.offload ps.pf-cursor rem)
+                         (emmu-seq-copy-dram-slice! ps.pf-seq ps.offload ps.pf-cursor rem)
                          1)))
               (set! fin (if (fx= rc 1) 2 3))
               (set! ps.pf-cursor ps.pf-total)
@@ -317,29 +317,29 @@
               (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
               (values #t #t dt))
             (begin
-              (when ps.pf-seq (c-kont-seq-release-all ps.pf-seq) (set! ps.pf-seq #f))
+              (when ps.pf-seq (emmu-seq-release-all! ps.pf-seq) (set! ps.pf-seq #f))
               (set! ps.pf-done #f)
               (set! ps.pf-cursor 0)
               (set! ps.pf-total 0)
               (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
               (values #f #f 0.0)))))
        (ps.offload
-        (let* ((need (c-kont-offload-seq-block-count ps.offload))
-               (new-need (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
+        (let* ((need (emmu-offload-seq-block-count ps.offload))
+               (new-need (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
           (when (fx> new-need 0)
             (offload-cold-kv-for-headroom! s (fx+ new-need 2)))
           (let* ((t0 (now-s))
-                 (restored (c-kont-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
+                 (restored (emmu-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
             (if restored
               (let ((dt (* (- (now-s) t0) 1000.0)))
                 ;; Mandatory DRAM cleanup immediately upon restore -> 0 leaked DRAM slabs!
-                (c-kont-offload-seq-destroy ps.offload)
+                (emmu-offload-seq-destroy! ps.offload)
                 (set! ps.offload #f)
                 (set! ps.seq restored)
                 (set! ps.last-access-ms now)
                 (set! ps.block-count need)
                 (when is-session?
-                  (let ((bid0 (c-kont-seq-block-at restored 0)))
+                  (let ((bid0 (emmu-seq-block-at restored 0)))
                     (when (fx>= bid0 0)
                       (radix-insert! s.radix ps.phash bid0 now)
                       (when (> ps.expire-ms now)
@@ -362,7 +362,7 @@
           (r req :- gen-req))
     (let* ((tpb (fxmax 1 s.tokens-per-block))
            (total-need (fx+ (fxquotient (fx+ r.plen r.max-tokens (fx- tpb 1)) tpb) 1))
-           (have (if r.seq (c-kont-seq-block-count r.seq) 0))
+           (have (if r.seq (emmu-seq-block-count r.seq) 0))
            (eff-have (if (and spine-credited? (not r.disable-sharing?) (fx> r.spine-tok-len 0))
                        (fxmax have (fxquotient r.spine-tok-len tpb))
                        have)))
@@ -416,8 +416,8 @@
                   (set! shared-hbm-toks
                         (fxmax shared-hbm-toks (shared-prefix-len ps.pvec r.pvec))))
                  (ps.offload
-                  (let* ((tot (c-kont-offload-seq-block-count ps.offload))
-                         (new-b (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
+                  (let* ((tot (emmu-offload-seq-block-count ps.offload))
+                         (new-b (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
                     (set! reconv-blks (fxmax reconv-blks (fxmax 0 (fx- tot new-b)))))))))
             (let ((gsp (lookup-longest-shared-prefix s r now)))
               (when gsp
@@ -427,8 +427,8 @@
                     (set! shared-hbm-toks
                           (fxmax shared-hbm-toks (shared-prefix-len gp.pvec r.pvec))))
                    (gp.offload
-                    (let* ((tot (c-kont-offload-seq-block-count gp.offload))
-                           (new-b (c-kont-offload-seq-restore-new-hbm-blocks s.arena gp.offload)))
+                    (let* ((tot (emmu-offload-seq-block-count gp.offload))
+                           (new-b (emmu-offload-seq-restore-new-hbm-blocks s.arena gp.offload)))
                       (set! reconv-blks (fxmax reconv-blks (fxmax 0 (fx- tot new-b))))))))))
             ;; Credit in-flight active requests ONLY when `a` is an active single-flight spine
             ;; leader (`a.prefill-pos < a.spine-tok-len`) and `r` will not perform a flat unshared
@@ -494,7 +494,7 @@
                                              (cond
                                               ((or (fx= pst 1) (fx= pst 4)) #t)
                                               ((fx= pst 0)
-                                               (let* ((nblks (c-kont-offload-seq-restore-new-hbm-blocks s.arena p.offload))
+                                               (let* ((nblks (emmu-offload-seq-restore-new-hbm-blocks s.arena p.offload))
                                                       (est-copy (fl* (fixnum->flonum nblks) rate-ms))
                                                       (by-victim? (and has-victim? (fl>= est-copy victim-floor)))
                                                       (by-heavy? (fl>= (fl* 2.0 est-copy) wave-ms)))
@@ -531,12 +531,12 @@
             'defer
             (let* ((req-need (req-estimated-hbm-need s r active now))
                    (need-free (fx+ act-rem req-need))
-                   (free0 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
+                   (free0 (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena)))))
               (when (fx< free0 need-free)
                 (if (and (pair? active) has-victim? (fx> slice-sz 0))
                   (kick-sliced-offload-for-headroom! s need-free slice-sz)
                   (offload-cold-kv-for-headroom! s need-free)))
-              (let ((free1 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
+              (let ((free1 (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena)))))
                 (cond
                  ((fx>= free1 need-free) 'admit)
                  ((pair? active)
@@ -552,11 +552,11 @@
 (def (kv-tiering-metrics (st : server-state))
   (using (s st :- server-state)
     (let* ((bpb s.bytes-per-block)
-           (dram-live (c-kont-arena-dram-live-blocks s.arena))
-           (pool-alloc (c-kont-arena-dram-pool-alloc-blocks s.arena))
-           (pool-free (c-kont-arena-dram-pool-free-blocks s.arena))
-           (dedup-hits (c-kont-arena-dram-dedup-offload-hits s.arena))
-           (reconv-hits (c-kont-arena-dram-reconverge-restore-hits s.arena)))
+           (dram-live (emmu-arena-dram-live-blocks s.arena))
+           (pool-alloc (emmu-arena-dram-pool-alloc-blocks s.arena))
+           (pool-free (emmu-arena-dram-pool-free-blocks s.arena))
+           (dedup-hits (emmu-arena-dram-dedup-offload-hits s.arena))
+           (reconv-hits (emmu-arena-dram-reconverge-restore-hits s.arena)))
       (hash ("enabled" (kv-tiering-enabled?))
             ("dram_max_blocks" (kv-tiering-dram-cap s))
             ("dram_live_slabs" dram-live)
@@ -570,10 +570,10 @@
             ("dram_pool_alloc_slabs" pool-alloc)
             ("dram_pool_free_slabs" pool-free)
             ("dram_pool_alloc_bytes" (* pool-alloc bpb))
-            ("dram_pool_hits" (c-kont-arena-dram-pool-hits s.arena))
-            ("dram_pool_misses" (c-kont-arena-dram-pool-misses s.arena))
-            ("offloaded_blocks_total" (c-kont-arena-offloaded-blocks s.arena))
-            ("restored_blocks_total" (c-kont-arena-restored-blocks s.arena))
+            ("dram_pool_hits" (emmu-arena-dram-pool-hits s.arena))
+            ("dram_pool_misses" (emmu-arena-dram-pool-misses s.arena))
+            ("offloaded_blocks_total" (emmu-arena-dram-offloaded-blocks s.arena))
+            ("restored_blocks_total" (emmu-arena-dram-restored-blocks s.arena))
             ("offload_events" (kv-offload-events-count))
             ("restore_events" (atomic-fxbox-ref *kv-restore-events* (memory-order acquire)))
             ("dram_evictions" (kv-dram-evictions-count))

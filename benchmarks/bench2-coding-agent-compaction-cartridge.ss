@@ -17,7 +17,8 @@
 ;;;   - Measured against Flat Linear Radix Baseline (dynamic `git status` header /
 ;;;     early compaction invalidating flat linear prefix) on BOTH CPU & Metal.
 
-(import :std/os/pid
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
@@ -88,7 +89,7 @@
          (n-turns 12)
          (m (c-kont-model-create 2 64 4 2 128 V tpb 2026053))
          (bpb (c-kont-model-kv-block-bytes m))
-         (a (c-kont-arena-create 512 bpb))
+         (a (emmu-arena-create 512 bpb))
          (eng (c-kont-engine-create bk m a 16 1024))
          (bctx (c-kont-batch-ctx-create m 16 1024))
          (store (create-graph-kv-store))
@@ -182,7 +183,7 @@
 
     ;; ── Cold-Restart Tier-3 SHA-256 KV-Cartridge Spine Verification (SGLang #53151) ──
     (let* ((disk-dir (string-append "/tmp/kont-bench2-cartridge-" bk "-" (number->string (getpid))))
-           (ds (c-kont-disk-store-create disk-dir (* 64 1048576) bpb tpb
+           (ds (emmu-disk-store-create disk-dir (* 64 1048576) bpb tpb
                                          (c-kont-model-kv-dtype m)
                                          (c-kont-model-state-kind m) 0))
            (n-full-spine-blks (quotient spine-tok-len tpb))
@@ -191,7 +192,7 @@
            (scope-key "bench2|agent|spine-cartridge"))
       (unless ds (error "Failed to create Tier-3 KV-Cartridge store" disk-dir))
       ;; 1. Cold-prefill full Turn-12 prompt in Arena 1, get 0-ULP reference logits hash & Pin Spine Cartridge!
-      (let* ((seq-cold (c-kont-seq-create a (+ (quotient total-toks tpb) 4)))
+      (let* ((seq-cold (emmu-seq-create a (+ (quotient total-toks tpb) 4)))
              (t-cold0 (now-ms))
              (_ (%prefill-tokens! eng bctx seq-cold last-c4-toks 0 total-toks))
              (cold-ms (- (now-ms) t-cold0))
@@ -200,11 +201,11 @@
              (persisted (smp-parallel-disk-persist-prefix! ds seq-cold last-c4-toks spine-aligned-toks scope-key 4 4)))
         (unless (= persisted n-full-spine-blks)
           (error "Cartridge spine persist block count mismatch" persisted n-full-spine-blks))
-        (c-kont-seq-release-all seq-cold)
+        (emmu-seq-release-all! seq-cold)
         ;; 2. Simulate COMPLETE COLD RESTART: destroy Engine + Arena 1, create brand-new Arena 2 + Engine 2!
         (c-kont-engine-destroy eng)
-        (c-kont-arena-destroy a)
-        (let* ((a2 (c-kont-arena-create 512 bpb))
+        (emmu-arena-destroy! a)
+        (let* ((a2 (emmu-arena-create 512 bpb))
                (eng2 (c-kont-engine-create bk m a2 16 1024))
                (t-hyd0 (now-ms)))
           (let-values (((seq-hyd loaded)
@@ -217,15 +218,15 @@
             (let* ((hyd-total-ms (- (now-ms) t-hyd0))
                    (hyd-fnv (c-kont-engine-batch-logits-fnv64 eng2 0))
                    (hyd-tok (c-kont-batch-result-token bctx 0))
-                   (corrupt (c-kont-disk-store-corrupt-rejects ds))
+                   (corrupt (emmu-disk-store-corrupt-rejects ds))
                    (c4-pct (* 100.0 (/ (exact->inexact c4-reused-blks) (exact->inexact (max 1 c4-total-blks)))))
                    (lin-pct (* 100.0 (/ (exact->inexact lin-reused-blks) (exact->inexact (max 1 lin-total-blks))))))
-              (c-kont-seq-release-all seq-hyd)
-              (let ((live2 (c-kont-arena-live-blocks a2)))
-                (c-kont-disk-store-destroy ds)
+              (emmu-seq-release-all! seq-hyd)
+              (let ((live2 (emmu-arena-live-blocks a2)))
+                (emmu-disk-store-destroy! ds)
                 (c-kont-batch-ctx-destroy bctx)
                 (c-kont-engine-destroy eng2)
-                (c-kont-arena-destroy a2)
+                (emmu-arena-destroy! a2)
                 (c-kont-model-destroy m)
                 ;; Clean up temporary cartridge directory
                 (shell-command (string-append "rm -rf " disk-dir))

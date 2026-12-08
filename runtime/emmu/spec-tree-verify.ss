@@ -10,7 +10,8 @@
 ;;; Scheme parameters — zero hardcoded model names or layer counts.
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
@@ -123,7 +124,7 @@
                                   (dk : :fixnum)
                                   (state-i8-u8 : :u8vector)
                                   (state-scales : :f32vector)) => :void
-  (let ((ok (c-kont-substrate-emmu-gdn-q8-quantize-state
+  (let ((ok (emmu-gdn-q8-quantize-state!
               state-f32 n-heads dv dk state-i8-u8 state-scales)))
     (unless (fx= ok 1)
       (error "quantize-emmu-gdn-q8-state!: C Q8_0 state quantization failed" n-heads dv dk))))
@@ -188,7 +189,7 @@
       (unless (and (fx= t.k K) (fx>= commit-len 0) (fx<= commit-len K))
         (error "execute-emmu-gdn-q8-spec-tree-smp!: K/commit-len mismatch" K t.k commit-len))
       (if (fx= slices 1)
-        (let ((ok (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
+        (let ((ok (emmu-gdn-q8-spec-tree-range!
                     state-i8-u8 state-scales q-tree k-tree v-tree alpha-tree beta-tree
                     t.parent t.ancestor-mask accept-path
                     nh 0 nh K commit-len dk dv wdom expected-domain out-tree)))
@@ -201,7 +202,7 @@
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
                      (hi (fxmin nh (fx+ lo per)))
-                     (ok (c-kont-substrate-emmu-gdn-q8-i8mm-spec-tree-range
+                     (ok (emmu-gdn-q8-spec-tree-range!
                            state-i8-u8 state-scales q-tree k-tree v-tree alpha-tree beta-tree
                            t.parent t.ancestor-mask accept-path
                            nh lo hi K commit-len dk dv wdom expected-domain out-tree)))

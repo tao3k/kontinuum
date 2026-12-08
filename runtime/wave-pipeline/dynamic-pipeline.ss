@@ -24,8 +24,8 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/csrc/ffi-shm
-                 c-kont-silicon-apply-lane-qos)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+                 host-apply-tdp-qos-self!)
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/concurrency/micro-stream)
 
@@ -255,11 +255,11 @@
     (dynamic-wave-execute-smp!
       n-reqs slab-pool
       (lambda (wid slab idx)
-        (c-kont-silicon-apply-lane-qos qos-code)
+        (host-apply-tdp-qos-self! qos-code)
         (unwind-protect
           (item-fn wid slab idx)
           (when (fx= qos-code 0)
-            (c-kont-silicon-apply-lane-qos 1))))
+            (host-apply-tdp-qos-self! 1))))
       desired chunk-size)))
 
 (def (dynamic-wave-execute-async! (n-reqs : :fixnum)

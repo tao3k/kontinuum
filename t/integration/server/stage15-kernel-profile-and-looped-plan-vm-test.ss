@@ -20,7 +20,8 @@
 ;;;   4. `server/actor-protocol/tree-repair-actor.ss` algebraic-effect runtime coverage
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
@@ -215,9 +216,9 @@
               (check (c-kont-model-save-gguf m-src gguf-path ptq1-dt) => 1)
               (set! m-ptq (c-kont-model-load gguf-path "auto" "auto" 16))
               (check (not (not m-ptq)) => #t)
-              (set! arena (c-kont-arena-create 128 (c-kont-model-kv-block-bytes m-ptq)))
+              (set! arena (emmu-arena-create 128 (c-kont-model-kv-block-bytes m-ptq)))
               (when (= (c-kont-model-ssm-decoupled m-ptq) 1)
-                (c-kont-arena-attach-ssm-pool arena 32 (c-kont-model-ssm-pool-slot-bytes m-ptq)))
+                (emmu-arena-attach-ssm-pool! arena 32 (c-kont-model-ssm-pool-slot-bytes m-ptq)))
               (set! eng (c-kont-engine-create "metal" m-ptq arena 16 64))
               (set! bc  (c-kont-batch-ctx-create m-ptq 16 64))
               ;; Verify B=1 == B=4 == B=8 literal 0-ULP logits parity under strict deterministic_gemm=1
@@ -225,8 +226,8 @@
                      (lambda (bsz)
                        (let ((local-seqs (let lp ((i 0) (acc '()))
                                            (if (>= i bsz) (reverse acc)
-                                             (let ((sq (c-kont-seq-create arena 4)))
-                                               (c-kont-seq-append-new-block sq)
+                                             (let ((sq (emmu-seq-create arena 4)))
+                                               (emmu-seq-append-new-block! sq)
                                                (lp (+ i 1) (cons sq acc)))))))
                          (set! seqs (append local-seqs seqs))
                          (c-kont-batch-reset bc)
@@ -247,12 +248,12 @@
                   (check r4 => r1)
                   (check r8 => r1))))
             (lambda ()
-              (for-each c-kont-seq-release-all seqs)
+              (for-each emmu-seq-release-all! seqs)
               (when bc (c-kont-batch-ctx-destroy bc))
               (when eng (c-kont-engine-destroy eng))
               (when arena
-                (check (c-kont-arena-live-blocks arena) => 0)
-                (c-kont-arena-destroy arena))
+                (check (emmu-arena-live-blocks arena) => 0)
+                (emmu-arena-destroy! arena))
               (when m-ptq (c-kont-model-destroy m-ptq))
               (c-kont-model-destroy m-src)
               (%rm-tree! gguf-path))))))
@@ -272,22 +273,22 @@
                (_   (check (c-kont-model-attach-synthetic-looped-adapter
                              m 1 3 3 3 8 8 8 16.0 3 0.25 0 15302)
                            => 1))
-               (arena  (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+               (arena  (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
                (_      (when (= (c-kont-model-ssm-decoupled m) 1)
-                         (c-kont-arena-attach-ssm-pool arena 16 (c-kont-model-ssm-pool-slot-bytes m))))
+                         (emmu-arena-attach-ssm-pool! arena 16 (c-kont-model-ssm-pool-slot-bytes m))))
                (eng    (c-kont-engine-create "metal" m arena 4 64))
                (bc-ref (c-kont-batch-ctx-create m 4 64))
                (bc-slc (c-kont-batch-ctx-create m 4 64))
-               (sq-ref (c-kont-seq-create arena 8))
-               (sq-slc (c-kont-seq-create arena 8)))
+               (sq-ref (emmu-seq-create arena 8))
+               (sq-slc (emmu-seq-create arena 8)))
           (dynamic-wind
             void
             (lambda ()
               (check (c-kont-model-loop-core-start m) => 1)
               (check (c-kont-model-loop-core-end m) => 3)
               (check (engine-supports-layer-slice? m eng) => #t)
-              (c-kont-seq-append-new-block sq-ref)
-              (c-kont-seq-append-new-block sq-slc)
+              (emmu-seq-append-new-block! sq-ref)
+              (emmu-seq-append-new-block! sq-slc)
               ;; 2 decode steps verifying recurrent KV + SSM + Looped T=3 Core invariance
               (for-each
                 (lambda (step-pair)
@@ -308,13 +309,13 @@
                         (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)))))
                 '((0 . 5) (1 . 11))))
             (lambda ()
-              (c-kont-seq-release-all sq-ref)
-              (c-kont-seq-release-all sq-slc)
+              (emmu-seq-release-all! sq-ref)
+              (emmu-seq-release-all! sq-slc)
               (c-kont-batch-ctx-destroy bc-ref)
               (c-kont-batch-ctx-destroy bc-slc)
               (c-kont-engine-destroy eng)
-              (check (c-kont-arena-live-blocks arena) => 0)
-              (c-kont-arena-destroy arena)
+              (check (emmu-arena-live-blocks arena) => 0)
+              (emmu-arena-destroy! arena)
               (c-kont-model-destroy m)
               (smp-exec-shutdown!)
               (reset-memory-governor!))))))
@@ -324,7 +325,7 @@
              (_        (%write-mini-bpe-tok! tok-path))
              (tok      (c-kont-tok-load tok-path))
              (m        (c-kont-model-create 2 64 4 2 128 32 8 15401))
-             (arena    (c-kont-arena-create 64 (c-kont-model-kv-block-bytes m)))
+             (arena    (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
              (eng      (c-kont-engine-create "cpu" m arena 8 64))
              (bctx     (c-kont-batch-ctx-create m 8 64))
              (bctx-pf  (c-kont-batch-ctx-create m 8 64))
@@ -346,13 +347,13 @@
               (check (>= (cdr (assq 'total-repairs res)) 1) => #t)
               (check (>= (cdr (assq 'winner-idx res)) 0) => #t)
               (check (cdr (assq 'cow-slabs-after res)) => 0)
-              (check (c-kont-arena-live-blocks arena) => 0)))
+              (check (emmu-arena-live-blocks arena) => 0)))
           (lambda ()
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
-            (c-kont-arena-destroy arena)
+            (emmu-arena-destroy! arena)
             (c-kont-model-destroy m)
             (c-kont-tok-destroy tok)
             (when (file-exists? tok-path) (delete-file tok-path)))))
