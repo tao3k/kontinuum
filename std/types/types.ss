@@ -12,8 +12,9 @@
 ;;;   - Overflow-safe byte spans (`byte-span`) & disjoint index ranges (`range-slice`)
 ;;;   - Reusable POO type predicates (`DTypeSymbol`, `TensorViewType`, `ByteSpanType`, `RangeSliceType`)
 
-(import (only-in :clan/poo/object object?)
-        (only-in :clan/poo/type define-type Type. Or Exactly))
+(import (only-in :clan/poo/object .cc object?)
+        (only-in :clan/poo/type define-type Type Type. Record Function. Object Symbol Bool Any Or Exactly)
+        (only-in :clan/poo/number Integer))
 
 (export DTypeSymbol
         NumericPrecisionSymbol
@@ -31,6 +32,7 @@
         TensorViewType
         ByteSpanType
         RangeSliceType
+        DTypeProtoRecord
         StdTypesScopeType)
 
 (define-type DTypeSymbol
@@ -139,6 +141,58 @@
   identity: 'std/range-slice
   .element?: range-slice?)
 
-(define-type (StdTypesScopeType @ Type.)
-  identity: 'std/types-scope
-  .element?: (lambda (x) (object? x)))
+(define-type (RealValueType @ Type.)
+  identity: 'std/real-value
+  .element?: real?)
+
+;; Open structural `Record` contract satisfied by every `DTypeProto.` prototype.
+(define-type DTypeProtoRecord
+  (.cc (Record dtype-name: [Symbol]
+               ggml-wire-id: [Integer]
+               block-elems: [Integer]
+               block-bytes: [Integer]
+               bits-per-weight: [RealValueType]
+               quantized?: [Bool])
+       identity: 'std/dtype-proto-record))
+
+;; Sealed `Record` + `Function.` Yuanxu Scope Contract for `Std.Types`.
+(define-type StdTypesScopeType
+  (.cc (Record prototypes:
+               [(.cc (Record dtype-registry: [Object]
+                             dtype-proto: [DTypeProtoRecord]
+                             float-dtype-proto: [DTypeProtoRecord]
+                             quant-dtype-proto: [DTypeProtoRecord]
+                             integer-dtype-proto: [DTypeProtoRecord]
+                             tensor-view-ops: [Object])
+                     sealed: #t)]
+               types:
+               [(.cc (Record dtype-symbol: [Type]
+                             numeric-precision-symbol: [Type]
+                             tensor-view: [Type]
+                             byte-span: [Type]
+                             range-slice: [Type])
+                     sealed: #t)]
+               generics:
+               [(.cc (Record dtype-proto-block-geometry: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [Any])]
+                             dtype-proto-bytes-for-elems: [(.cc Function. inputs: [DTypeProtoRecord Integer] outputs: [Integer])]
+                             dtype-proto-quantized?: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [Bool])]
+                             dtype-proto-zero-ulp-compatible?: [(.cc Function. inputs: [DTypeProtoRecord DTypeProtoRecord] outputs: [Bool])])
+                     sealed: #t)]
+               slab-geometry:
+               [(.cc (Record pad-words-for-cacheline: [(.cc Function. inputs: [Integer] optional: [Integer] outputs: [Integer])]
+                             stride-words-for-fields: [(.cc Function. inputs: [Integer] optional: [Integer] outputs: [Integer])]
+                             unboxed-mask: [(.cc Function. inputs: [Integer] outputs: [Integer])]
+                             seqlock-next-even: [(.cc Function. inputs: [Integer] outputs: [Integer])]
+                             cell-aligned-byte-addr: [(.cc Function. inputs: [Integer Integer Integer Integer] outputs: [Integer])]
+                             in-still-slab-slots: [(.cc Function. inputs: [Any] outputs: [Any])])
+                     sealed: #t)]
+               register-dtype-proto!: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [DTypeProtoRecord])]
+               dtype-symbol->proto: [(.cc Function. inputs: [Symbol] outputs: [Any])]
+               dtype-lookup: [(.cc Function. inputs: [Symbol] outputs: [Any])]
+               dtype-known?: [(.cc Function. inputs: [Symbol] outputs: [Bool])]
+               dtype-block-elems: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
+               dtype-block-bytes: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
+               dtype-bytes-for-elems: [(.cc Function. inputs: [Symbol Integer] outputs: [Integer])]
+               dtype-bits-per-weight: [(.cc Function. inputs: [Symbol] outputs: [RealValueType])])
+       identity: 'std/types-scope
+       sealed: #t))

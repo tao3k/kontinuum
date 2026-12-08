@@ -2,51 +2,204 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Canonical DType & Tensor/Span POO Registry (`std/types/objects.ss`, ADR-0187).
-;;; Single source of truth for quantization block geometry, wire IDs, and tensor
-;;; byte-footprint calculations across the entire Kontinuum stack (ZERO FFI).
+;;; Canonical Extensible DType POO/CLOS-MOP Prototype Hierarchy, Tensor/Span
+;;; Registry & Still-Slab Layout Facade (`std/types/objects.ss`).
+;;;
+;;; Formal Feature Name:        'extensible-dtype-prototype-and-still-slab-types
+;;; Formal Implementation Name: 'clos-mop-open-dtype-hierarchy-and-zero-ffi-type-registry
+;;;
+;;; Replaces static closed dtype tables with an open `:clan/poo/object` +
+;;; `:clan/poo/mop` prototype hierarchy:
+;;;
+;;;   DTypeProto.
+;;;     ├── FloatDTypeProto.   (F32DType., F16DType., Bf16DType.)
+;;;     ├── QuantDTypeProto.   (Fp8E4m3DType., MxFp4DType., Q8_0DType., Q4_0DType.,
+;;;     │                       Q4KDType., Q5KDType., Q6KDType., Iq4XsDType., Ptq1DType.)
+;;;     └── IntegerDTypeProto. (I32DType., U32DType., U64DType., U8DType.)
+;;;
+;;; Downstream planes can add brand-new quantization or numeric formats via
+;;; `(.def NewDType. [QuantDTypeProto.] ...)` + `(register-dtype-proto! NewDType.)`
+;;; + open CLOS `.defmethod`s without modifying `Std.Types`.
 
-(import (only-in :clan/poo/object .def)
-        "types.ss")
+(import (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
+        "types.ss"
+        "still-slab.ss")
 
-(export dtype-lookup
-        dtype-known?
-        dtype-block-elems
-        dtype-block-bytes
-        dtype-bytes-for-elems
-        dtype-bits-per-weight
-        dtype-all-specs
-        DTypeRegistry.
-        TensorViewOps.)
+(export
+  ;; Re-export `StillSlabIface`, `:std/iter` slab iterator, seqlock & schema compiler
+  (import: "still-slab.ss")
 
-(def +dtype-spec-table+
-  (let ((ht (make-hash-table-eq)))
-    (for-each
-      (lambda (sp) (hash-put! ht (dtype-spec-name sp) sp))
-      (list
-        (make-dtype-spec 'f32      0   1   4 32.0    #f)
-        (make-dtype-spec 'f16      1   1   2 16.0    #f)
-        (make-dtype-spec 'bf16    30   1   2 16.0    #f)
-        (make-dtype-spec 'fp8_e4m3 38  1   1  8.0    #t)
-        (make-dtype-spec 'mxfp4   39  32  17  4.25   #t)
-        (make-dtype-spec 'q8_0     8  32  34  8.5    #t)
-        (make-dtype-spec 'q4_0     2  32  18  4.5    #t)
-        (make-dtype-spec 'q4_k    12 256 144  4.5    #t)
-        (make-dtype-spec 'q5_k    13 256 176  5.5    #t)
-        (make-dtype-spec 'q6_k    14 256 210  6.5625 #t)
-        (make-dtype-spec 'iq4_xs  23 256 136  4.25   #t)
-        (make-dtype-spec 'ptq1_0  40 128  28  1.75   #t)
-        (make-dtype-spec 'i32     26   1   4 32.0    #f)
-        (make-dtype-spec 'u32     27   1   4 32.0    #f)
-        (make-dtype-spec 'u64     28   1   8 64.0    #f)
-        (make-dtype-spec 'u8      29   1   1  8.0    #f)))
-    ht))
+  ;; Open POO DType Prototype Hierarchy
+  DTypeProto.
+  FloatDTypeProto.
+  QuantDTypeProto.
+  IntegerDTypeProto.
+  F32DType.
+  F16DType.
+  Bf16DType.
+  Fp8E4m3DType.
+  MxFp4DType.
+  Q8_0DType.
+  Q4_0DType.
+  Q4KDType.
+  Q5KDType.
+  Q6KDType.
+  Iq4XsDType.
+  Ptq1DType.
+  I32DType.
+  U32DType.
+  U64DType.
+  U8DType.
+
+  ;; Open CLOS-MOP Single & Multi-Dispatch DType Generics (+ `$clos-generic`)
+  dtype-proto-block-geometry      dtype-proto-block-geometry$clos-generic
+  dtype-proto-bytes-for-elems     dtype-proto-bytes-for-elems$clos-generic
+  dtype-proto-quantized?          dtype-proto-quantized?$clos-generic
+  dtype-proto-zero-ulp-compatible? dtype-proto-zero-ulp-compatible?$clos-generic
+
+  ;; Open Extensible Registry & Backward-Compatible Lookup API
+  register-dtype-proto!
+  dtype-symbol->proto
+  dtype-proto-all
+  dtype-lookup
+  dtype-known?
+  dtype-block-elems
+  dtype-block-bytes
+  dtype-bytes-for-elems
+  dtype-bits-per-weight
+  dtype-all-specs
+  DTypeRegistry.
+  TensorViewOps.)
+
+;; ============================================================================
+;; 1. Extensible POO DType Prototype Hierarchy
+;; ============================================================================
+
+(.def (DTypeProto. self [])
+  dtype-name: 'f32
+  ggml-wire-id: 0
+  block-elems: 1
+  block-bytes: 4
+  bits-per-weight: 32.0
+  quantized?: #f
+  to-dtype-spec: (lambda ()
+                   (make-dtype-spec (.@ self dtype-name)
+                                    (.@ self ggml-wire-id)
+                                    (.@ self block-elems)
+                                    (.@ self block-bytes)
+                                    (.@ self bits-per-weight)
+                                    (.@ self quantized?))))
+
+(.def (FloatDTypeProto. self [DTypeProto.])
+  quantized?: #f)
+
+(.def (QuantDTypeProto. self [DTypeProto.])
+  quantized?: #t)
+
+(.def (IntegerDTypeProto. self [DTypeProto.])
+  quantized?: #f)
+
+;; Floating-point prototypes
+(.def (F32DType.  self [FloatDTypeProto.]) dtype-name: 'f32  ggml-wire-id: 0  block-elems: 1 block-bytes: 4 bits-per-weight: 32.0)
+(.def (F16DType.  self [FloatDTypeProto.]) dtype-name: 'f16  ggml-wire-id: 1  block-elems: 1 block-bytes: 2 bits-per-weight: 16.0)
+(.def (Bf16DType. self [FloatDTypeProto.]) dtype-name: 'bf16 ggml-wire-id: 30 block-elems: 1 block-bytes: 2 bits-per-weight: 16.0)
+
+;; Quantized prototypes
+(.def (Fp8E4m3DType. self [QuantDTypeProto.]) dtype-name: 'fp8_e4m3 ggml-wire-id: 38 block-elems: 1   block-bytes: 1   bits-per-weight: 8.0)
+(.def (MxFp4DType.   self [QuantDTypeProto.]) dtype-name: 'mxfp4    ggml-wire-id: 39 block-elems: 32  block-bytes: 17  bits-per-weight: 4.25)
+(.def (Q8_0DType.    self [QuantDTypeProto.]) dtype-name: 'q8_0     ggml-wire-id: 8  block-elems: 32  block-bytes: 34  bits-per-weight: 8.5)
+(.def (Q4_0DType.    self [QuantDTypeProto.]) dtype-name: 'q4_0     ggml-wire-id: 2  block-elems: 32  block-bytes: 18  bits-per-weight: 4.5)
+(.def (Q4KDType.     self [QuantDTypeProto.]) dtype-name: 'q4_k     ggml-wire-id: 12 block-elems: 256 block-bytes: 144 bits-per-weight: 4.5)
+(.def (Q5KDType.     self [QuantDTypeProto.]) dtype-name: 'q5_k     ggml-wire-id: 13 block-elems: 256 block-bytes: 176 bits-per-weight: 5.5)
+(.def (Q6KDType.     self [QuantDTypeProto.]) dtype-name: 'q6_k     ggml-wire-id: 14 block-elems: 256 block-bytes: 210 bits-per-weight: 6.5625)
+(.def (Iq4XsDType.   self [QuantDTypeProto.]) dtype-name: 'iq4_xs   ggml-wire-id: 23 block-elems: 256 block-bytes: 136 bits-per-weight: 4.25)
+(.def (Ptq1DType.    self [QuantDTypeProto.]) dtype-name: 'ptq1_0   ggml-wire-id: 40 block-elems: 128 block-bytes: 28  bits-per-weight: 1.75)
+
+;; Integer prototypes
+(.def (I32DType. self [IntegerDTypeProto.]) dtype-name: 'i32 ggml-wire-id: 26 block-elems: 1 block-bytes: 4 bits-per-weight: 32.0)
+(.def (U32DType. self [IntegerDTypeProto.]) dtype-name: 'u32 ggml-wire-id: 27 block-elems: 1 block-bytes: 4 bits-per-weight: 32.0)
+(.def (U64DType. self [IntegerDTypeProto.]) dtype-name: 'u64 ggml-wire-id: 28 block-elems: 1 block-bytes: 8 bits-per-weight: 64.0)
+(.def (U8DType.  self [IntegerDTypeProto.]) dtype-name: 'u8  ggml-wire-id: 29 block-elems: 1 block-bytes: 1 bits-per-weight: 8.0)
+
+;; ============================================================================
+;; 2. Open CLOS-MOP Single & 2-Arg Multi-Dispatch DType Generics
+;; ============================================================================
+
+(.defgeneric dtype-proto-block-geometry (dtype))
+(.defgeneric dtype-proto-bytes-for-elems (dtype n-elems))
+(.defgeneric dtype-proto-quantized? (dtype))
+(.defgeneric dtype-proto-zero-ulp-compatible? (weight-dtype accum-dtype))
+
+(.defmethod (dtype-proto-block-geometry (dt (prototype DTypeProto.)))
+  (cons (.@ dt block-bytes) (.@ dt block-elems)))
+
+(.defmethod (dtype-proto-bytes-for-elems (dt (prototype DTypeProto.)) n-elems)
+  (if (fx<= n-elems 0)
+    0
+    (let* ((be (.@ dt block-elems))
+           (bb (.@ dt block-bytes))
+           (nb (fxquotient (fx+ n-elems (fx- be 1)) be)))
+      (fx* nb bb))))
+
+(.defmethod (dtype-proto-quantized? (dt (prototype DTypeProto.))) #f)
+(.defmethod (dtype-proto-quantized? (dt (prototype QuantDTypeProto.))) #t)
+
+;; 2-argument CLOS multi-dispatch `(weight-dtype, accumulator-dtype)`:
+;; Default fail-closed (`#f`); FP32 accumulator guarantees 0-ULP parity across
+;; all float and quantized weights; exact integer-to-integer preserves parity.
+(.defmethod (dtype-proto-zero-ulp-compatible? (w (prototype DTypeProto.))
+                                              (a (prototype DTypeProto.)))
+  #f)
+
+(.defmethod (dtype-proto-zero-ulp-compatible? (w (prototype FloatDTypeProto.))
+                                              (a (prototype F32DType.)))
+  #t)
+
+(.defmethod (dtype-proto-zero-ulp-compatible? (w (prototype QuantDTypeProto.))
+                                              (a (prototype F32DType.)))
+  #t)
+
+(.defmethod (dtype-proto-zero-ulp-compatible? (w (prototype IntegerDTypeProto.))
+                                              (a (prototype IntegerDTypeProto.)))
+  (eq? (.@ w dtype-name) (.@ a dtype-name)))
+
+;; ============================================================================
+;; 3. Open Extensible Registry & Backward-Compatible Spec Table
+;; ============================================================================
+
+(def +dtype-proto-table+ (make-hash-table-eq))
+(def +dtype-spec-table+  (make-hash-table-eq))
+
+(def (register-dtype-proto! proto)
+  (let* ((sym (.@ proto dtype-name))
+         (sp  (make-dtype-spec sym
+                               (.@ proto ggml-wire-id)
+                               (.@ proto block-elems)
+                               (.@ proto block-bytes)
+                               (.@ proto bits-per-weight)
+                               (dtype-proto-quantized? proto))))
+    (hash-put! +dtype-proto-table+ sym proto)
+    (hash-put! +dtype-spec-table+  sym sp)
+    proto))
+
+(for-each register-dtype-proto!
+          (list F32DType. F16DType. Bf16DType.
+                Fp8E4m3DType. MxFp4DType. Q8_0DType. Q4_0DType.
+                Q4KDType. Q5KDType. Q6KDType. Iq4XsDType. Ptq1DType.
+                I32DType. U32DType. U64DType. U8DType.))
+
+(def (dtype-symbol->proto (sym : :symbol))
+  (hash-get +dtype-proto-table+ sym))
+
+(def (dtype-proto-all) => :list
+  (hash-values +dtype-proto-table+))
 
 (def (dtype-lookup (sym : :symbol))
   (hash-get +dtype-spec-table+ sym))
 
 (def (dtype-known? (sym : :symbol)) => :boolean
-  (if (hash-get +dtype-spec-table+ sym) #t #f))
+  (if (hash-get +dtype-proto-table+ sym) #t #f))
 
 (def (dtype-block-elems (sym : :symbol)) => :fixnum
   (let ((sp (hash-get +dtype-spec-table+ sym)))
@@ -63,53 +216,40 @@
     (if sp (dtype-spec-bits-per-weight sp)
       (error "unknown dtype symbol" sym))))
 
-;; Exact byte footprint for `n-elems` packed elements of `dtype` (ceiling-rounded blocks).
 (def (dtype-bytes-for-elems (sym : :symbol) (n-elems : :fixnum)) => :fixnum
-  (if (fx<= n-elems 0)
-    0
-    (let ((sp (hash-get +dtype-spec-table+ sym)))
-      (unless sp (error "unknown dtype symbol" sym))
-      (let* ((be (dtype-spec-block-elems sp))
-             (bb (dtype-spec-block-bytes sp))
-             (nb (fxquotient (fx+ n-elems (fx- be 1)) be)))
-        (fx* nb bb)))))
+  (let ((proto (hash-get +dtype-proto-table+ sym)))
+    (unless proto (error "unknown dtype symbol" sym))
+    (dtype-proto-bytes-for-elems proto n-elems)))
 
 (def (dtype-all-specs) => :list
   (hash-values +dtype-spec-table+))
 
-;; Aliases prevent POO slot self-shadowing recursion.
-(def %dt-lookup dtype-lookup)
-(def %dt-known? dtype-known?)
-(def %dt-block-elems dtype-block-elems)
-(def %dt-block-bytes dtype-block-bytes)
-(def %dt-bytes-for-elems dtype-bytes-for-elems)
-(def %dt-bits-per-weight dtype-bits-per-weight)
-(def %dt-all-specs dtype-all-specs)
-
 (.def DTypeRegistry.
-  lookup: %dt-lookup
-  known?: %dt-known?
-  block-elems: %dt-block-elems
-  block-bytes: %dt-block-bytes
-  bytes-for-elems: %dt-bytes-for-elems
-  bits-per-weight: %dt-bits-per-weight
-  all-specs: %dt-all-specs)
+  lookup: (lambda (sym) (dtype-lookup sym))
+  proto: (lambda (sym) (dtype-symbol->proto sym))
+  register!: (lambda (proto) (register-dtype-proto! proto))
+  known?: (lambda (sym) (dtype-known? sym))
+  block-elems: (lambda (sym) (dtype-block-elems sym))
+  block-bytes: (lambda (sym) (dtype-block-bytes sym))
+  bytes-for-elems: (lambda (sym n) (dtype-bytes-for-elems sym n))
+  bits-per-weight: (lambda (sym) (dtype-bits-per-weight sym))
+  all-specs: (lambda () (dtype-all-specs))
+  all-protos: (lambda () (dtype-proto-all)))
 
-(def %tv-make make-tensor-view)
-(def %tv-numel tensor-view-numel)
-(def %tv-valid? tensor-view-valid?)
-(def %bs-make make-valid-byte-span)
-(def %bs-valid? byte-span-valid?)
-(def %rs-make make-valid-range-slice)
-(def %rs-len range-slice-len)
-(def %rs-disjoint? range-slices-disjoint?)
-
-(.def TensorViewOps.
-  make-view: %tv-make
-  numel: %tv-numel
-  valid?: %tv-valid?
-  make-byte-span: %bs-make
-  byte-span-valid?: %bs-valid?
-  make-range-slice: %rs-make
-  range-slice-len: %rs-len
-  range-slices-disjoint?: %rs-disjoint?)
+(def TensorViewOps.
+  (let ((%tv-make make-tensor-view)
+        (%tv-numel tensor-view-numel)
+        (%tv-valid? tensor-view-valid?)
+        (%bs-make make-valid-byte-span)
+        (%bs-valid? byte-span-valid?)
+        (%rs-make make-valid-range-slice)
+        (%rs-len range-slice-len)
+        (%rs-disjoint? range-slices-disjoint?))
+    (.o make-view: %tv-make
+        numel: %tv-numel
+        valid?: %tv-valid?
+        make-byte-span: %bs-make
+        byte-span-valid?: %bs-valid?
+        make-range-slice: %rs-make
+        range-slice-len: %rs-len
+        range-slices-disjoint?: %rs-disjoint?)))

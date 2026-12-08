@@ -17,6 +17,8 @@
     (types)
     (contracts)
     (ops)
+    (telemetry)
+    (pipelines)
     (testing)
     (algorithms
       +smooth-roofline

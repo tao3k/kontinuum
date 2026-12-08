@@ -2,15 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Foundational Yuanxu Standard Library Contracts (`std/contracts/types.ss`).
+;;; Foundational Yuanxu Standard Library Record Contracts & Types
+;;; (`std/contracts/types.ss`).
 ;;;
-;;; Single source of truth for canonical domain symbols, reusable POO
-;;; algorithm/feature contracts, and Yuanxu feature scope contract builders.
+;;; Single source of truth for canonical domain symbols, native Gerbil
+;;; `:std/interface` behavioral contracts (`AlgorithmEngineIface`), sealed
+;;; lifecycle results (`lifecycle-result`), composable `:clan/poo/type`
+;;; `Record` + `.mix` + `Function.` contracts (`AlgorithmContract`,
+;;; `EngineProtocolContract`, `StillSlabSchemaContract`), and Yuanxu
+;;; `Record`-based feature scope contract builders.
 
-(import (only-in :clan/poo/object .cc .o .ref .slot? object?)
-        (only-in :clan/poo/type define-type Type. Object Symbol String Bool Or Exactly element?)
-        (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+(import :std/interface
+        (only-in :clan/poo/object .cc .mix object?)
+        (only-in :clan/poo/type
+                 define-type Type Type. Function. Record
+                 Object Symbol String Bool Any List Or Exactly)
+        (only-in :clan/poo/number Integer))
 
 (export
   PositiveInt
@@ -19,7 +26,19 @@
   UnitIntervalReal
   QuantDtypeSymbol
   AccumulatorPrecisionSymbol
+  AlgorithmEngineIface
+  AlgorithmEngineIface?
+  is-AlgorithmEngineIface?
+  AlgorithmEngineIface-feature-name
+  AlgorithmEngineIface-implementation-name
+  AlgorithmEngineIface-zero-ulp-exact?
+  AlgorithmEngineIface-describe
+  (struct-out lifecycle-result)
+  LifecycleResultType
+  AnyFunctionType
   AlgorithmContract
+  EngineProtocolContract
+  StillSlabSchemaContract
   make-feature-scope-contract
   StdContractsScopeType)
 
@@ -54,37 +73,116 @@
   (Or (Exactly 'fp32-zero-ulp)
       (Exactly 'fp16-high-throughput)))
 
-;; Formal POO contract that every registered algorithm prototype / engine
-;; must satisfy: formal canonical Feature Name + Implementation Name +
-;; explicit zero-ULP exactness declaration.
-(def AlgorithmContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.std.algorithm-contract
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o feature-name: Symbol
-           implementation-name: Symbol
-           zero-ulp-exact?: Bool)))
+;; Native Gerbil `:std/interface` O(1) vtable contract for typed engine structs.
+(interface AlgorithmEngineIface
+  (feature-name) => :symbol
+  (implementation-name) => :symbol
+  (zero-ulp-exact?) => :boolean
+  (describe) => :list)
 
-;; Factory eliminating repetitive Yuanxu feature scope-contract boilerplate.
+;; Sealed result record produced by `epistemic-lifecycle` CLOS combination.
+(defstruct lifecycle-result
+  ((admitted?   :- :boolean)
+   (reason      :- :symbol)
+   value
+   (diagnostics :- :list))
+  final: #t
+  transparent: #t)
+
+(define-type (LifecycleResultType @ Type.)
+  identity: 'std/lifecycle-result
+  .element?: lifecycle-result?)
+
+(define-type AnyFunctionType
+  (.cc Function. inputs: [] rest: Any outputs: [Any]))
+
+;; ============================================================================
+;; Composable `:clan/poo/type` `Record` Contracts (Open Subtyping + `.mix`)
+;; ============================================================================
+
+;; Base Record contract satisfied by every registered algorithm prototype:
+;; canonical Feature Name + Implementation Name + explicit 0-ULP exactness flag.
+(define-type AlgorithmContract
+  (.cc (Record feature-name: [Symbol]
+               implementation-name: [Symbol]
+               zero-ulp-exact?: [Bool])
+       identity: 'kontinuum.std.algorithm-contract))
+
+;; Composed Record contract extending `AlgorithmContract` with MOP protocol metadata.
+(define-type EngineProtocolContract
+  (.cc (.mix (Record mop-protocol-version: [PositiveInt])
+             AlgorithmContract)
+       identity: 'kontinuum.std.engine-protocol-contract))
+
+;; Composed Record contract satisfied by every `define-still-slab-schema` prototype.
+(define-type StillSlabSchemaContract
+  (.cc (.mix (Record cacheline-bytes: [PositiveInt]
+                     stride-words: [PositiveInt]
+                     pad-words: [NonNegativeInt]
+                     field-count: [PositiveInt]
+                     field-offsets: [(List Any)]
+                     field-masks: [(List Any)])
+             EngineProtocolContract)
+       identity: 'kontinuum.std.still-slab-schema-contract))
+
+;; `Record`-based factory eliminating repetitive Yuanxu feature scope boilerplate.
 (def (make-feature-scope-contract scope-id slot-name expected-feature expected-impl
                                   required-export-slot: (required-export-slot #f))
-  (let ((pred (lambda (scope)
-                (and (object? scope)
-                     (.slot? scope slot-name)
-                     (let ((feat (.ref scope slot-name)))
-                       (and (object? feat)
-                            (eq? (.ref feat 'feature) expected-feature)
-                            (eq? (.ref feat 'implementation) expected-impl)
-                            (or (not required-export-slot)
-                                (and (.slot? feat required-export-slot)
-                                     (object? (.ref feat required-export-slot))))))))))
-    (define-type (ScopeType @ Type.)
-      identity: scope-id
-      .element?: pred)
-    ScopeType))
+  (let* ((base-feat (Record feature: [(Exactly expected-feature)]
+                            implementation: [(Exactly expected-impl)]))
+         (feat-rec  (if required-export-slot
+                      (.mix (apply Record (list (string->keyword (symbol->string required-export-slot))
+                                                [Object]))
+                            base-feat)
+                      base-feat)))
+    (.cc (apply Record (list (string->keyword (symbol->string slot-name)) [feat-rec]))
+         identity: scope-id)))
 
-(define-type (StdContractsScopeType @ Type.)
-  identity: 'std/contracts-scope
-  .element?: (lambda (x) (object? x)))
+;; Sealed `Record` + `Function.` Yuanxu Scope Contract for `Std.Contracts`.
+(define-type StdContractsScopeType
+  (.cc (Record prototypes:
+               [(.cc (Record algorithm-engine-base: [EngineProtocolContract]
+                             spinlock-memoized-mixin: [EngineProtocolContract]
+                             contract-protocol-mixin: [EngineProtocolContract]
+                             reactive-config-lens-mixin: [EngineProtocolContract]
+                             protocol-bundle-registry: [EngineProtocolContract]
+                             serving-regime-base: [EngineProtocolContract]
+                             post-bandwidth-serving-regime: [EngineProtocolContract]
+                             cold-novelty-serving-regime: [EngineProtocolContract]
+                             recurrent-barrier-serving-regime: [EngineProtocolContract])
+                     sealed: #t)]
+               types:
+               [(.cc (Record positive-int: [Type]
+                             non-negative-int: [Type]
+                             positive-real: [Type]
+                             unit-interval-real: [Type]
+                             quant-dtype-symbol: [Type]
+                             accumulator-precision-symbol: [Type]
+                             algorithm-contract: [Type]
+                             engine-protocol-contract: [Type]
+                             still-slab-schema-contract: [Type])
+                     sealed: #t)]
+               protocols:
+               [(.cc (Record std-contract-protocol: [Any]
+                             engine-contract-admissible?: [(.cc Function. inputs: [Object Any] outputs: [Bool])]
+                             engine-capabilities: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
+                             engine-diagnostics: [(.cc Function. inputs: [Object Any] outputs: [(List Any)])]
+                             engine-execute: [(.cc Function. inputs: [Object Any] outputs: [LifecycleResultType])]
+                             engine-specialize: [(.cc Function. inputs: [Object Object] outputs: [(List Any)])]
+                             engine-extension-tags: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
+                             activate-contract-bundle-once!: [(.cc Function. inputs: [Symbol Any Any] outputs: [Bool])]
+                             contract-bundle-activated?: [(.cc Function. inputs: [Symbol] outputs: [Bool])])
+                     sealed: #t)]
+               lenses:
+               [(.cc (Record trace-slot-dependencies: [(.cc Function. inputs: [AnyFunctionType] outputs: [Any])]
+                             derive-prototype-with-lens: [(.cc Function. inputs: [Object Symbol Any] outputs: [Object])]
+                             derive-prototype-with-slots: [(.cc Function. inputs: [Object (List Any)] outputs: [Object])]
+                             causal-cone-affected?: [(.cc Function. inputs: [(List Symbol) (List Symbol)] outputs: [Bool])])
+                     sealed: #t)]
+               make-feature-scope-contract: [AnyFunctionType]
+               ggml-wire-dtype->symbol: [(.cc Function. inputs: [Any] outputs: [Symbol])]
+               symbol->ggml-wire-dtype: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
+               quant-dtype-block-spec: [(.cc Function. inputs: [Symbol] outputs: [Any])]
+               quant-dtype-bytes-per-weight: [(.cc Function. inputs: [Symbol] outputs: [PositiveReal])])
+       identity: 'std/contracts-scope
+       sealed: #t))

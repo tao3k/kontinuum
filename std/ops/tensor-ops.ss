@@ -2,39 +2,83 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; High-Performance Zero-FFI Typed `f32vector` Tensor & Vector Operator Primitives
-;;; (`std/ops/tensor-ops.ss`, ADR-0187 Wave-8).
+;;; High-Performance Zero-FFI Typed `f32vector` Tensor Operators, Compile-Time
+;;; Fused Unboxed Kernels & Open CLOS-MOP Multi-Dispatch Operator Prototypes
+;;; (`std/ops/tensor-ops.ss`).
 ;;;
-;;; Zero-allocation in-place pure Gambit/Gerbil Scheme numerical kernels using
-;;; unboxed `fl+`/`fl*`/`fl/`/`flexp`/`flsqrt`/`flcos`/`flsin` arithmetic over
-;;; `f32vector` slices, designed for direct single-thread reuse AND lock-free
-;;; True-SMP row-range fan-out (`matvec-rows-f32!`) via `std/algorithms/smp-parallel`.
+;;; Formal Feature Name:        'tensor-ops
+;;; Formal Implementation Name: 'macro-fused-unboxed-f32-and-clos-multidispatch-tensor-ops
+;;;
+;;; Architectural Properties:
+;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports.
+;;;   - Uses `define-f32-fold-kernel` and `define-f32-zip-map-kernel!` from
+;;;     `fusion-syntax.ss` to emit zero-closure unboxed FP64-accumulated loops.
+;;;   - Open 2-argument CLOS-MOP multi-dispatch `(tensor-op-apply op dtype args)`
+;;;     over `(TensorOpProto., DTypeProto.)` so new quantization / numeric dtypes
+;;;     extend operators cleanly via `.defmethod` without touching `Std.Ops`.
 
-(import (only-in :clan/poo/object .def)
-        (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
+(import (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
+        "../types/objects.ss"
+        "../contracts/objects.ss"
+        "fusion-syntax.ss")
 
-(export dot-f32
-        axpy-f32!
-        argmax-f32
-        rmsnorm-f32!
-        silu-f64
-        swiglu-f32!
-        softmax-f32!
-        rope-neox-f32!
-        matvec-rows-f32!
-        matvec-f32!
-        TensorOps.)
+(export
+  ;; Core Zero-Alloc Unboxed FP32/FP64 Kernels
+  dot-f32
+  l2-norm-sq-f32
+  axpy-f32!
+  scaled-add-f32!
+  argmax-f32
+  rmsnorm-f32!
+  silu-f64
+  swiglu-f32!
+  softmax-f32!
+  rope-neox-f32!
+  matvec-rows-f32!
+  matvec-f32!
 
-;; Dot product over `a[a-off .. a-off + n)` and `b[b-off .. b-off + n)` in FP64 accumulator.
-(def (dot-f32 (a : :f32vector) (a-off : :fixnum)
-              (b : :f32vector) (b-off : :fixnum)
-              (n : :fixnum)) => :flonum
-  (let lp ((i 0) (acc 0.0))
-    (if (fx>= i n)
-      acc
-      (lp (fx+ i 1)
-          (fl+ acc (fl* (f32vector-ref a (fx+ a-off i))
-                        (f32vector-ref b (fx+ b-off i))))))))
+  ;; Open POO Tensor Operator Prototypes & Multi-Dispatch CLOS Generics
+  TensorOpProto.
+  DotOp.
+  AxpyOp.
+  RmsNormOp.
+  SwiGluOp.
+  SoftmaxOp.
+  MatVecOp.
+  tensor-op-flops tensor-op-flops$clos-generic
+  tensor-op-apply tensor-op-apply$clos-generic
+
+  ;; Canonical Engine Prototype
+  TensorOps.)
+
+;; ============================================================================
+;; 1. Compile-Time Macro-Fused Unboxed Numerical Kernels
+;; ============================================================================
+
+;; FP64-accumulated dot product over `a[a-off ..)` and `b[b-off ..)`.
+(define-f32-fold-kernel (dot-f32 (a a-off) (b b-off) n)
+  0.0 (acc va vb)
+  (##fl+ acc (##fl* va vb)))
+
+;; FP64-accumulated squared L2 norm over `a[a-off ..)`.
+(define-f32-fold-kernel (l2-norm-sq-f32 (a a-off) (b b-off) n)
+  0.0 (acc va _vb)
+  (##fl+ acc (##fl* va va)))
+
+(def (silu-f64 (v : :flonum)) => :flonum
+  (fl/ v (fl+ 1.0 (flexp (fl- 0.0 v)))))
+
+;; Fused SwiGLU: `out[i] = silu(gate[i]) * up[i]`.
+(define-f32-zip-map-kernel! (swiglu-f32! (gate g-off) (up u-off) (out out-off) n)
+  (vg vu)
+  (##fl* (silu-f64 vg) vu))
+
+;; Fused linear combination: `out[i] = alpha * a[i] + beta * b[i]`.
+(define-f32-zip-map-kernel! (scaled-add-f32! (a a-off) (b b-off) (out out-off) n
+                                             (alpha : :flonum) (beta : :flonum))
+  (va vb)
+  (##fl+ (##fl* alpha va) (##fl* beta vb)))
 
 ;; In-place `y[y-off + i] += alpha * x[x-off + i]`.
 (def (axpy-f32! (alpha : :flonum)
@@ -42,22 +86,23 @@
                 (y : :f32vector) (y-off : :fixnum)
                 (n : :fixnum)) => :void
   (let lp ((i 0))
-    (when (fx< i n)
-      (let ((yi (fx+ y-off i)))
-        (f32vector-set! y yi (fl+ (f32vector-ref y yi)
-                                  (fl* alpha (f32vector-ref x (fx+ x-off i))))))
-      (lp (fx+ i 1))))
+    (when (##fx< i n)
+      (let ((yi (##fx+ y-off i)))
+        (##f32vector-set! y yi
+                          (##fl+ (##f32vector-ref y yi)
+                                 (##fl* alpha (##f32vector-ref x (##fx+ x-off i))))))
+      (lp (##fx+ i 1))))
   (void))
 
 ;; Deterministic finite smallest-index argmax over `x[off .. off + n)` (`-1` if none finite).
 (def (argmax-f32 (x : :f32vector) (off : :fixnum) (n : :fixnum)) => :fixnum
   (let lp ((i 0) (best-idx -1) (best-val -inf.0))
-    (if (fx>= i n)
+    (if (##fx>= i n)
       best-idx
-      (let ((v (f32vector-ref x (fx+ off i))))
-        (if (and (finite? v) (or (fx< best-idx 0) (fl> v best-val)))
-          (lp (fx+ i 1) i v)
-          (lp (fx+ i 1) best-idx best-val))))))
+      (let ((v (##f32vector-ref x (##fx+ off i))))
+        (if (and (finite? v) (or (##fx< best-idx 0) (##fl> v best-val)))
+          (lp (##fx+ i 1) i v)
+          (lp (##fx+ i 1) best-idx best-val))))))
 
 ;; In-place / out-of-place RMSNorm: `out[i] = x[i] * inv_rms * w[i]`.
 (def (rmsnorm-f32! (x : :f32vector) (x-off : :fixnum)
@@ -65,33 +110,14 @@
                    (out : :f32vector) (out-off : :fixnum)
                    (n : :fixnum) (eps : :flonum := 1e-5)) => :void
   (when (fx> n 0)
-    (let* ((ss (let lp ((i 0) (acc 0.0))
-                 (if (fx>= i n) acc
-                   (let ((v (f32vector-ref x (fx+ x-off i))))
-                     (lp (fx+ i 1) (fl+ acc (fl* v v)))))))
+    (let* ((ss      (l2-norm-sq-f32 x x-off x x-off n))
            (inv-rms (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact n)) eps)))))
       (let lp ((i 0))
-        (when (fx< i n)
-          (f32vector-set! out (fx+ out-off i)
-                          (fl* (fl* (f32vector-ref x (fx+ x-off i)) inv-rms)
-                               (f32vector-ref w (fx+ w-off i))))
-          (lp (fx+ i 1))))))
-  (void))
-
-(def (silu-f64 (v : :flonum)) => :flonum
-  (fl/ v (fl+ 1.0 (flexp (fl- 0.0 v)))))
-
-;; SwiGLU: `out[i] = silu(gate[i]) * up[i]`.
-(def (swiglu-f32! (gate : :f32vector) (g-off : :fixnum)
-                  (up : :f32vector) (u-off : :fixnum)
-                  (out : :f32vector) (out-off : :fixnum)
-                  (n : :fixnum)) => :void
-  (let lp ((i 0))
-    (when (fx< i n)
-      (f32vector-set! out (fx+ out-off i)
-                      (fl* (silu-f64 (f32vector-ref gate (fx+ g-off i)))
-                           (f32vector-ref up (fx+ u-off i))))
-      (lp (fx+ i 1))))
+        (when (##fx< i n)
+          (##f32vector-set! out (##fx+ out-off i)
+                            (##fl* (##fl* (##f32vector-ref x (##fx+ x-off i)) inv-rms)
+                                   (##f32vector-ref w (##fx+ w-off i))))
+          (lp (##fx+ i 1))))))
   (void))
 
 ;; Numerically stable Softmax over `x[x-off .. x-off + n)` -> `out[out-off .. out-off + n)`.
@@ -99,22 +125,22 @@
                    (out : :f32vector) (out-off : :fixnum)
                    (n : :fixnum)) => :void
   (when (fx> n 0)
-    (let ((mx (let lp ((i 1) (m (f32vector-ref x x-off)))
-                (if (fx>= i n) m
-                  (let ((v (f32vector-ref x (fx+ x-off i))))
-                    (lp (fx+ i 1) (if (fl> v m) v m)))))))
+    (let ((mx (let lp ((i 1) (m (##f32vector-ref x x-off)))
+                (if (##fx>= i n) m
+                  (let ((v (##f32vector-ref x (##fx+ x-off i))))
+                    (lp (##fx+ i 1) (if (##fl> v m) v m)))))))
       (let ((sum (let lp ((i 0) (s 0.0))
-                   (if (fx>= i n) s
-                     (let ((e (flexp (fl- (f32vector-ref x (fx+ x-off i)) mx))))
-                       (f32vector-set! out (fx+ out-off i) e)
-                       (lp (fx+ i 1) (fl+ s e)))))))
+                   (if (##fx>= i n) s
+                     (let ((e (flexp (##fl- (##f32vector-ref x (##fx+ x-off i)) mx))))
+                       (##f32vector-set! out (##fx+ out-off i) e)
+                       (lp (##fx+ i 1) (##fl+ s e)))))))
         (when (fl> sum 0.0)
           (let ((inv (fl/ 1.0 sum)))
             (let lp ((i 0))
-              (when (fx< i n)
-                (let ((oi (fx+ out-off i)))
-                  (f32vector-set! out oi (fl* (f32vector-ref out oi) inv)))
-                (lp (fx+ i 1)))))))))
+              (when (##fx< i n)
+                (let ((oi (##fx+ out-off i)))
+                  (##f32vector-set! out oi (##fl* (##f32vector-ref out oi) inv)))
+                (lp (##fx+ i 1)))))))))
   (void))
 
 ;; GPT-NeoX half-split RoPE in-place/out-of-place on `head-dim` slice at `pos`.
@@ -126,26 +152,25 @@
         (fpos (exact->inexact pos))
         (fdim (exact->inexact head-dim)))
     (let lp ((i 0))
-      (when (fx< i half)
-        (let* ((freq (fl/ 1.0 (flexpt theta (fl/ (exact->inexact (fx* 2 i)) fdim))))
+      (when (##fx< i half)
+        (let* ((freq (fl/ 1.0 (flexpt theta (fl/ (exact->inexact (##fx* 2 i)) fdim))))
                (ang  (fl* fpos freq))
                (c    (flcos ang))
                (s    (flsin ang))
-               (x0   (f32vector-ref x (fx+ x-off i)))
-               (x1   (f32vector-ref x (fx+ x-off (fx+ i half)))))
-          (f32vector-set! out (fx+ out-off i) (fl- (fl* x0 c) (fl* x1 s)))
-          (f32vector-set! out (fx+ out-off (fx+ i half)) (fl+ (fl* x0 s) (fl* x1 c))))
-        (lp (fx+ i 1)))))
+               (x0   (##f32vector-ref x (##fx+ x-off i)))
+               (x1   (##f32vector-ref x (##fx+ x-off (##fx+ i half)))))
+          (##f32vector-set! out (##fx+ out-off i) (##fl- (##fl* x0 c) (##fl* x1 s)))
+          (##f32vector-set! out (##fx+ out-off (##fx+ i half)) (##fl+ (##fl* x0 s) (##fl* x1 c))))
+        (lp (##fx+ i 1)))))
   (void))
 
 ;; Row-range FP32 matrix-vector multiply `out[lo .. hi) = W[lo .. hi, 0 .. cols) * x[0 .. cols)`.
-;; Directly composable with `smp-parallel-pool-for-each-range!` for lock-free multi-core scaling!
 (def (matvec-rows-f32! (w : :f32vector) (x : :f32vector) (out : :f32vector)
                        (cols : :fixnum) (row-lo : :fixnum) (row-hi : :fixnum)) => :void
   (let rlp ((r row-lo))
-    (when (fx< r row-hi)
-      (f32vector-set! out r (dot-f32 w (fx* r cols) x 0 cols))
-      (rlp (fx+ r 1))))
+    (when (##fx< r row-hi)
+      (##f32vector-set! out r (dot-f32 w (##fx* r cols) x 0 cols))
+      (rlp (##fx+ r 1))))
   (void))
 
 (def (matvec-f32! (w : :f32vector) (x : :f32vector) (out : :f32vector)
@@ -153,29 +178,74 @@
   (matvec-rows-f32! w x out cols 0 rows))
 
 ;; ============================================================================
-;; POO Prototype (Zero Slot Self-Shadowing)
+;; 2. Open POO Tensor Operator Prototypes & 2-Arg CLOS Multi-Dispatch Generics
 ;; ============================================================================
 
-(def %to-dot dot-f32)
-(def %to-axpy! axpy-f32!)
-(def %to-argmax argmax-f32)
-(def %to-rmsnorm! rmsnorm-f32!)
-(def %to-silu silu-f64)
-(def %to-swiglu! swiglu-f32!)
-(def %to-softmax! softmax-f32!)
-(def %to-rope-neox! rope-neox-f32!)
-(def %to-matvec-rows! matvec-rows-f32!)
-(def %to-matvec! matvec-f32!)
+(.def (TensorOpProto. self [ContractProtocolMixin.])
+  feature-name: 'tensor-op-prototype
+  implementation-name: 'open-clos-multidispatch-tensor-op
+  zero-ulp-exact?: #t
+  op-name: 'identity)
 
-(.def (TensorOps. self [AlgorithmEngineBase.])
-  feature-name: 'tensor-ops
-  dot-f32: %to-dot
-  axpy-f32!: %to-axpy!
-  argmax-f32: %to-argmax
-  rmsnorm-f32!: %to-rmsnorm!
-  silu-f64: %to-silu
-  swiglu-f32!: %to-swiglu!
-  softmax-f32!: %to-softmax!
-  rope-neox-f32!: %to-rope-neox!
-  matvec-rows-f32!: %to-matvec-rows!
-  matvec-f32!: %to-matvec!)
+(.def (DotOp.     self [TensorOpProto.]) op-name: 'dot)
+(.def (AxpyOp.    self [TensorOpProto.]) op-name: 'axpy)
+(.def (RmsNormOp. self [TensorOpProto.]) op-name: 'rmsnorm)
+(.def (SwiGluOp.  self [TensorOpProto.]) op-name: 'swiglu)
+(.def (SoftmaxOp. self [TensorOpProto.]) op-name: 'softmax)
+(.def (MatVecOp.  self [TensorOpProto.]) op-name: 'matvec)
+
+(.defgeneric tensor-op-flops (op dim))
+(.defgeneric tensor-op-apply (op dtype args))
+
+(.defmethod (tensor-op-flops (op (prototype TensorOpProto.)) dim) (fxmax 0 dim))
+(.defmethod (tensor-op-flops (op (prototype DotOp.)) dim)         (fx* 2 (fxmax 0 dim)))
+(.defmethod (tensor-op-flops (op (prototype AxpyOp.)) dim)        (fx* 2 (fxmax 0 dim)))
+(.defmethod (tensor-op-flops (op (prototype RmsNormOp.)) dim)     (fx* 4 (fxmax 0 dim)))
+(.defmethod (tensor-op-flops (op (prototype SwiGluOp.)) dim)      (fx* 5 (fxmax 0 dim)))
+(.defmethod (tensor-op-flops (op (prototype SoftmaxOp.)) dim)     (fx* 4 (fxmax 0 dim)))
+(.defmethod (tensor-op-flops (op (prototype MatVecOp.)) dims)
+  (if (pair? dims) (fx* 2 (fx* (car dims) (cdr dims))) (fx* 2 (fxmax 0 dims))))
+
+;; 2-arg CLOS multi-dispatch `(TensorOpProto., F32DType.)`:
+(.defmethod (tensor-op-apply (op (prototype DotOp.)) (dt (prototype F32DType.)) args)
+  (apply dot-f32 args))
+
+(.defmethod (tensor-op-apply (op (prototype AxpyOp.)) (dt (prototype F32DType.)) args)
+  (apply axpy-f32! args))
+
+(.defmethod (tensor-op-apply (op (prototype RmsNormOp.)) (dt (prototype F32DType.)) args)
+  (apply rmsnorm-f32! args))
+
+(.defmethod (tensor-op-apply (op (prototype SwiGluOp.)) (dt (prototype F32DType.)) args)
+  (apply swiglu-f32! args))
+
+(.defmethod (tensor-op-apply (op (prototype SoftmaxOp.)) (dt (prototype F32DType.)) args)
+  (apply softmax-f32! args))
+
+(.defmethod (tensor-op-apply (op (prototype MatVecOp.)) (dt (prototype F32DType.)) args)
+  (apply matvec-f32! args))
+
+;; ============================================================================
+;; 3. Declarative POO Engine Prototype (`define-poo-engine`, Zero Self-Shadowing)
+;; ============================================================================
+
+(define-poo-engine TensorOps. (AlgorithmEngineBase.)
+  (feature: 'tensor-ops)
+  (implementation: 'macro-fused-unboxed-f32-and-clos-multidispatch-tensor-ops)
+  (capabilities: '(unboxed-f32-fusion clos-multidispatch-ops fp64-exact-dot))
+  (bindings:
+    dot-f32
+    l2-norm-sq-f32
+    axpy-f32!
+    scaled-add-f32!
+    argmax-f32
+    rmsnorm-f32!
+    silu-f64
+    swiglu-f32!
+    softmax-f32!
+    rope-neox-f32!
+    matvec-rows-f32!
+    matvec-f32!)
+  (slots:
+    apply-op: (lambda (op dt args) (tensor-op-apply op dt args))
+    op-flops: (lambda (op dim) (tensor-op-flops op dim))))

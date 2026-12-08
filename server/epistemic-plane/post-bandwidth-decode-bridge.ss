@@ -24,7 +24,11 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/mop .defmethod .defmethod-bundle)
+        :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/smooth-roofline
@@ -55,7 +59,28 @@
   CeilingNineStratumExitBridge.
   stratum-margin-certified-early-exit?
   stratum-early-exit-telemetry
-  reset-stratum-early-exit-telemetry!)
+  reset-stratum-early-exit-telemetry!
+  ;; 5. Unified Std.Types + Std.Telemetry + Std.Contracts + Std.Pipelines Bridge
+  (struct-out epistemic-wave-metrics-slab)
+  make-epistemic-wave-metrics-slab
+  epistemic-wave-metrics-slot-base
+  epistemic-wave-metrics-forced-tokens-ref
+  epistemic-wave-metrics-forced-tokens-set!
+  epistemic-wave-metrics-closed-set-ranks-ref
+  epistemic-wave-metrics-closed-set-ranks-set!
+  epistemic-wave-metrics-vsync-granted-us-ref
+  epistemic-wave-metrics-vsync-granted-us-set!
+  epistemic-wave-metrics-stratum-exits-ref
+  epistemic-wave-metrics-stratum-exits-set!
+  EpistemicWaveMetricsSchema.
+  default-post-bandwidth-telemetry-sink
+  PostBandwidthTelemetryCollector.
+  post-bandwidth-bridge-tags-bundle
+  activate-post-bandwidth-bridge-bundle!
+  VsyncAdmissionStage.
+  ByteDfaForcedShortCircuitStage.
+  StratumMarginExitStage.
+  PostBandwidthServingPipeline.)
 
 ;; ============================================================================
 ;; 1. Byte-DFA -> PostBandwidthDecodeOrchestrator & Closed-Set L2 Ranker Adapter
@@ -361,14 +386,17 @@
       (mutex-unlock! mu)
       (let ((ok? (fx> granted 0)))
         (when yld?
-          (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-yielded-waves g) 1 (memory-order relaxed)))
+          (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-yielded-waves g) 1 (memory-order relaxed))
+          (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 1 1))
         (if ok?
           (begin
             (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-admitted-waves g) 1 (memory-order relaxed))
+            (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 0 granted)
             (when foreground?
               (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-fg-us-granted g) granted (memory-order relaxed))))
           (begin
             (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-deferred-waves g) 1 (memory-order relaxed))
+            (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 2 1)
             (unless foreground?
               (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-bg-us-denied g) 1 (memory-order relaxed)))))
         (values ok? granted yld? (.@ VsyncParetoMicroQuantumScheduler. no-allocate-slc?))))))
@@ -416,8 +444,10 @@
                                            (check-overhead-us : :fixnum := 15)
                                            (slice-us : :fixnum := 1200)) => :boolean
   (atomic-fxbox-fetch-add! %stratum-exit-probes 1 (memory-order relaxed))
+  (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 3 1)
   (when (and recurrent? (fx< layer recurrent-sync-layer))
-    (atomic-fxbox-fetch-add! %stratum-exit-rec-block 1 (memory-order relaxed)))
+    (atomic-fxbox-fetch-add! %stratum-exit-rec-block 1 (memory-order relaxed))
+    (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 5 1))
   (let* ((tail-rec-delta (if (and recurrent? (fx< layer recurrent-sync-layer))
                            (fx- recurrent-sync-layer layer)
                            0))
@@ -425,7 +455,8 @@
                 layer total-layers top1-logit top2-logit rem-lipschitz-bound
                 recurrent? recurrent-sync-layer tail-rec-delta check-overhead-us slice-us)))
     (when ok?
-      (atomic-fxbox-fetch-add! %stratum-exit-certified 1 (memory-order relaxed)))
+      (atomic-fxbox-fetch-add! %stratum-exit-certified 1 (memory-order relaxed))
+      (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 4 1))
     ok?))
 
 (def (stratum-early-exit-telemetry)
@@ -440,3 +471,142 @@
   zero-ulp-exact?:     #t
   admissible?:         stratum-margin-certified-early-exit?
   telemetry:           stratum-early-exit-telemetry)
+
+;; ============================================================================
+;; 5. Unified Std.Types + Std.Telemetry + Std.Contracts + Std.Pipelines Bridge
+;; ============================================================================
+
+;; Compile-time 128B cache-line-aligned immortal `still` wave metrics slab
+(define-still-slab-schema epistemic-wave-metrics
+  (feature: 'post-bandwidth-wave-metrics-slab)
+  (implementation: 'compiled-cacheline-isolated-still-wave-metrics-slab)
+  (cacheline-bytes: 128)
+  (fields:
+    (forced-tokens   20)
+    (closed-set-ranks 20)
+    (vsync-granted-us 20)
+    (stratum-exits   20)))
+
+;; Shared 128B-isolated `Std.Telemetry` sink wired into VSync & Stratum hooks
+;; Slot indices: 0=vsync-admitted, 1=vsync-yielded, 2=vsync-deferred,
+;;               3=stratum-probes, 4=stratum-certified, 5=stratum-recurrent-blocks,
+;;               6=forced-span-tokens, 7=closed-set-l2-ranks
+(def default-post-bandwidth-telemetry-sink
+  (make-still-telemetry-sink
+    12
+    '(vsync-admitted vsync-yielded vsync-deferred
+      stratum-probes stratum-certified stratum-recurrent-blocks
+      forced-span-tokens closed-set-l2-ranks)))
+
+(.def (PostBandwidthTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'post-bandwidth-serving-telemetry
+  implementation-name: 'still-slab-backed-post-bandwidth-serving-collector
+  zero-ulp-exact?:     #t
+  telemetry-sink:      default-post-bandwidth-telemetry-sink)
+
+;; Open CLOS-MOP capabilities, fail-closed guards & 2-arg regime dispatch
+(.defmethod (engine-capabilities (e (prototype ByteDfaEpistemicHookAdapter.)))
+  (qualifier policy-append)
+  '(forced-span-bypass closed-set-l2-ranking zero-dram-dfa-jump))
+
+(.defmethod (engine-capabilities (e (prototype DisjointDecisionPanelFolder.)))
+  (qualifier policy-append)
+  '(disjoint-footprint-panel-folding b4-recurrent-coalescing))
+
+(.defmethod (engine-capabilities (e (prototype VsyncPreWaveAdmissionGuard.)))
+  (qualifier policy-append)
+  '(vsync-micro-quantum-guard zero-spin-yield no-allocate-slc))
+
+(.defmethod (engine-capabilities (e (prototype CeilingNineStratumExitBridge.)))
+  (qualifier policy-append)
+  '(lipschitz-margin-early-exit fail-closed-recurrent-barrier))
+
+(.defmethod (engine-contract-admissible? (e (prototype VsyncPreWaveAdmissionGuard.)) ctx)
+  (qualifier (contract-and))
+  (let ((hr (and (list? ctx) (assq 'ui-headroom-us ctx))))
+    (or (not hr) (fx>= (cdr hr) 5333))))
+
+(.defmethod (engine-contract-admissible? (e (prototype CeilingNineStratumExitBridge.)) ctx)
+  (qualifier (contract-and))
+  (if (not (list? ctx))
+    #t
+    (let ((rec? (let ((p (assq 'recurrent? ctx))) (and p (cdr p))))
+          (lyr  (let ((p (assq 'layer ctx))) (if p (cdr p) 0)))
+          (sync (let ((p (assq 'recurrent-sync-layer ctx))) (if p (cdr p) 0))))
+      (or (not rec?) (fx>= lyr sync)))))
+
+(.defmethod (engine-specialize (e (prototype ByteDfaEpistemicHookAdapter.))
+                               (r (prototype PostBandwidthServingRegime.)))
+  '((engine . byte-dfa-forced-first-epistemic-adapter)
+    (regime . post-bandwidth)
+    (strategy . zero-dram-forced-span-and-closed-set-l2)))
+
+(.defmethod (engine-specialize (e (prototype CeilingNineStratumExitBridge.))
+                               (r (prototype RecurrentBarrierServingRegime.)))
+  '((engine . margin-certified-stratum-depth-exit)
+    (regime . recurrent-barrier)
+    (strategy . strict-recurrent-sync-layer-floor)))
+
+(.defmethod-bundle post-bandwidth-bridge-tags-bundle +std-contract-protocol+
+  (.defmethod (engine-extension-tags (e (prototype ByteDfaEpistemicHookAdapter.)))
+    (qualifier policy-append)
+    '(dfa-forced-first))
+  (.defmethod (engine-extension-tags (e (prototype VsyncPreWaveAdmissionGuard.)))
+    (qualifier policy-append)
+    '(vsync-120hz-zero-spin))
+  (.defmethod (engine-extension-tags (e (prototype CeilingNineStratumExitBridge.)))
+    (qualifier policy-append)
+    '(stratum-lipschitz-exit)))
+
+(def (activate-post-bandwidth-bridge-bundle!) => :boolean
+  (activate-contract-bundle-once!
+    'post-bandwidth-bridge-tags
+    engine-extension-tags$clos-generic
+    post-bandwidth-bridge-tags-bundle))
+
+;; Composable `Std.Pipelines` serving stages + SRFI-226 short-circuit pipeline
+(define-pipeline-stage VsyncAdmissionStage. (GuardStageMixin.)
+  (feature: 'vsync-pre-wave-pipeline-stage)
+  (implementation: 'guard-stage-frame-quantum-bank-admission)
+  (stage-name: 'vsync-pre-wave-admission)
+  (guard: (ctx)
+    (let ((hr (and (list? ctx) (assq 'ui-headroom-us ctx))))
+      (or (not hr) (fx>= (cdr hr) 5333))))
+  (step: (ctx _escape!)
+    (let* ((est (or (and (list? ctx) (let ((p (assq 'est-slice-us ctx))) (and p (cdr p)))) 1200))
+           (clamped (clamp-vsync-slice-us (fxmax 1 est))))
+      (cons (cons 'clamped-slice-us clamped) (if (list? ctx) ctx '())))))
+
+(define-pipeline-stage ByteDfaForcedShortCircuitStage. (ShortCircuitStageMixin.)
+  (feature: 'byte-dfa-forced-short-circuit-stage)
+  (implementation: 'srfi226-zero-dram-forced-span-short-circuit)
+  (stage-name: 'byte-dfa-forced-short-circuit)
+  (step: (ctx escape!)
+    (let ((forced (and (list? ctx) (let ((p (assq 'forced-span ctx))) (and p (cdr p))))))
+      (if (and (pair? forced) (fx> (length forced) 0))
+        (escape! (list (cons 'mode 'forced-span-short-circuit)
+                       (cons 'tokens forced)
+                       (cons 'dram-bytes 0)))
+        ctx))))
+
+(define-pipeline-stage StratumMarginExitStage. (ObservabilityStageMixin.)
+  (feature: 'stratum-margin-exit-pipeline-stage)
+  (implementation: 'lipschitz-margin-recurrent-safe-stage)
+  (stage-name: 'stratum-margin-exit)
+  (step: (ctx _escape!)
+    (let* ((lyr  (or (and (list? ctx) (let ((p (assq 'layer ctx))) (and p (cdr p)))) 24))
+           (tot  (or (and (list? ctx) (let ((p (assq 'total-layers ctx))) (and p (cdr p)))) 40))
+           (t1   (or (and (list? ctx) (let ((p (assq 'top1-logit ctx))) (and p (cdr p)))) 12.0))
+           (t2   (or (and (list? ctx) (let ((p (assq 'top2-logit ctx))) (and p (cdr p)))) 2.0))
+           (rem  (or (and (list? ctx) (let ((p (assq 'rem-bound ctx))) (and p (cdr p)))) 1.5))
+           (rec? (and (list? ctx) (let ((p (assq 'recurrent? ctx))) (and p (cdr p))) #t))
+           (sync (or (and (list? ctx) (let ((p (assq 'recurrent-sync-layer ctx))) (and p (cdr p)))) 24))
+           (ok?  (stratum-margin-certified-early-exit? lyr tot t1 t2 rem rec? sync)))
+      (cons (cons 'stratum-early-exit? ok?) (if (list? ctx) ctx '())))))
+
+(define-composed-pipeline PostBandwidthServingPipeline.
+  (feature: 'post-bandwidth-composed-serving-pipeline)
+  (implementation: 'vsync-dfa-shortcircuit-stratum-srfi226-pipeline)
+  (stages: VsyncAdmissionStage.
+           ByteDfaForcedShortCircuitStage.
+           StratumMarginExitStage.))

@@ -1,0 +1,55 @@
+#+TITLE: ADR-0201: Top-Level `Std` Domain Extensibility — Open CLOS-MOP Dispatch, Sealed `Record` Contracts, Compile-Time `still`-Slab Compiler, `Std.Telemetry` & `Std.Pipelines`
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4 26/26, Quint 2,000x25 + 2 run tests, Positive-Allowlist Boundary, AOT gxc -O, 5/5 Sealed Record Scope Contracts, gxtest PASS)
+
+* Top-Level `Std` Domain Extensibility via Native MOP, Sealed `Record` Contracts & Higher-Order Syntax :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0201
+:FEATURE_NAME: extensible-dtype-prototype-and-still-slab-types, clos-contract-protocol-composition, reactive-slot-lens-causal-cone, protocol-guarded-method-bundle-registry, zero-alloc-tensor-fusion-and-control-ops, unified-still-slab-telemetry-domain, composable-serving-stage-pipeline-domain
+:IMPLEMENTATION_NAME: clos-mop-open-dtype-hierarchy-and-zero-ffi-type-registry, syntax-case-cacheline-aligned-unboxed-u64-slab-compiler, ansi-clos-fail-closed-method-combination-and-open-generics, mop-slot-read-observer-and-functional-prototype-lens, macro-fused-unboxed-f32-and-clos-multidispatch-tensor-ops, cacheline-isolated-still-metric-slab-and-clos-policy-append-collector, clos-lifecycle-multidispatch-stage-composer
+:YUANXU_MODULE: (Std (types) (contracts) (ops) (telemetry) (pipelines)) (Server (epistemic-plane))
+:POO_CONTRACTS: DTypeProtoRecord, AlgorithmContract, EngineProtocolContract, StillSlabSchemaContract, TensorOpRecord, TelemetryCollectorRecord, PipelineStageRecord, StdTypesScopeType, StdContractsScopeType, StdOpsScopeType, StdTelemetryScopeType, StdPipelinesScopeType
+:FORMAL_SCOPE: hybrid-disjoint
+:FORMAL_PROOFS: dev/proofs/lean/StdDomainMopSlabAndPipelineSafety.lean, dev/proofs/quint/std_domain_mop_slab_pipeline_spec.qnt
+:END:
+
+** Context
+Following ADR-0198 (`csrc/core` `31 -> 0`, 4-file `88 KB` blind Metal actuator, sub-50 explicit FFI `<= 48`) and ADR-0199 (post-bandwidth live serving closure), Scheme is now the entire inference engine and control plane. A codebase-wide MOP and domain audit revealed four structural gaps across the top-level `std/` library plane:
+
+1. **Shallow POO & Underutilized Gerbil/CLOS MOP**: Only `kernel/tile-pipeline/kernel-pipeline.ss` used `:clan/poo/mop` custom method combinations and `.defmethod-bundle`; `0` files in `std/` used CLOS-MOP open multi-dispatch, `:std/interface` zero-overhead vtables, reactive `call-with-slot-read-observer` / `slot-lens` lenses, `:std/iter` `Iterator`/`Iterable` protocols, `:std/control` capability-passing effects, or compile-time optimizing `syntax-case` macros beyond `std/testing/macros.ss`.
+2. **Weak Lambda-Predicate Scope Contracts & Duplicated DType Geometry**: `std/{types,contracts,ops}/types.ss` used placeholder `(lambda (x) (object? x))` scope types instead of `:clan/poo/type`'s sealed `Record` + `Function.` structural contracts, while `std/types/objects.ss` and `std/contracts/objects.ss` duplicated quantization geometry tables.
+3. **Duplicated Cross-Plane Infrastructure Across Business Planes**: `122` files hand-rolled `snapshot` collectors, `88` files hand-rolled `make-atomic-fxbox` counters, `17` files duplicated SRFI-230 seqlock retry loops, and `9` files hand-coded `##still-copy` 128B-aligned slab offsets.
+4. **Strict Domain Organization**: Meta-object protocols (`:clan/poo/mop`, `:std/interface`, `defsyntax`) are mechanisms woven *into* real domains—never a standalone `std/mop/` bucket. Common cross-plane business concerns belong in dedicated top-level `Std` domains.
+
+** Architecture & Implementation (100% Pure Scheme, Zero C/FFI, Strict Acyclic Domain Layering)
+Organized strictly by business domain (`types -> contracts -> ops -> telemetry -> pipelines -> algorithms / testing`) and mounted in `init.ss`:
+
+1. **`Std.Types` (`std/types/{types,still-slab,objects,interface}.ss`)**:
+   - **Open CLOS-MOP DType Hierarchy**: `DTypeProto.` -> `FloatDTypeProto.` / `QuantDTypeProto.` / `IntegerDTypeProto.` + open generics (`dtype-proto-block-geometry`, `dtype-proto-bytes-for-elems`, `dtype-proto-quantized?`, 2-arg multi-dispatch `dtype-proto-zero-ulp-compatible?`) + runtime `register-dtype-proto!`.
+   - **Compile-Time `still`-Slab Compiler (`std/types/still-slab.ss`)**: `StillSlabIface` (`:std/interface`), `still-slab-slot-iterator` (`implement Iterator`), `with-seqlock-read` / `with-seqlock-write!` hygienic SRFI-230 brackets, and `define-still-slab-schema` (`syntax-case`) enforcing 128B cache-line stride, header-compensated base alignment, `[1, 60]`-bit unboxed Gambit fixnum masks, and automatic `StillSlabIface` + `Iterable` vtable conformance.
+   - **Sealed `Record` + `Function.` Contracts**: `DTypeProtoRecord` and `sealed: #t` `StdTypesScopeType`.
+
+2. **`Std.Contracts` (`std/contracts/{types,protocols,objects,interface}.ss`)**:
+   - **Composable `Record` + `.mix` Contracts**: `AlgorithmContract` -> `EngineProtocolContract` -> `StillSlabSchemaContract`, `Record`-based `make-feature-scope-contract`, and `sealed: #t` `StdContractsScopeType`.
+   - **ANSI CLOS-MOP Method Combinations & Open Generics (`std/contracts/protocols.ss`)**: `contract-and` (short-circuit fail-closed C4 guard conjunction), `policy-append` (base-to-leaf accumulation), `epistemic-lifecycle` (5-phase `around -> guard -> before -> primary -> after`), open 2-arg `engine-specialize` over `(ContractProtocolMixin., ServingRegimeBase.)`, `ReactiveConfigLensMixin.` (`call-with-slot-read-observer` + `slot-lens` causal-cone invalidation), `ProtocolBundleRegistry.` (idempotent `.defmethod-bundle`), and hygienic `define-poo-engine` / `define-yuanxu-feature-spec`.
+   - **`AlgorithmEngineBase.` Inheritance**: Inherits `ContractProtocolMixin.`, automatically granting all 30 `Std.Algorithms` engines and pure-Scheme inference prototypes full CLOS-MOP participation, while delegating `quant-dtype-block-spec` directly to `Std.Types` SSOT.
+
+3. **`Std.Ops` (`std/ops/{types,fusion-syntax,tensor-ops,objects,interface}.ss`)**:
+   - **Compile-Time Unboxed Kernel Fusion & Control Syntax (`std/ops/fusion-syntax.ss`)**: `define-f32-fold-kernel`, `define-f32-map-kernel!`, `define-f32-zip-map-kernel!`, `:std/iter` unboxed folds (`for/fxsum`, `for/flsum`, `for/fxmax`), SRFI-226 `with-epistemic-escape` and `with-control-capability`.
+   - **Open Multi-Dispatch `TensorOps.` (`std/ops/tensor-ops.ss`)**: Macro-fused unboxed `dot-f32`, `l2-norm-sq-f32`, `swiglu-f32!`, `scaled-add-f32!`; open 2-arg `(tensor-op-apply op dtype args)` & `(tensor-op-flops op dim)` over `(TensorOpProto., DTypeProto.)`; `TensorOpRecord` + `sealed: #t` `StdOpsScopeType`.
+
+4. **`Std.Telemetry` (`std/telemetry/{types,collector,objects,interface}.ss`, NEW Domain)**:
+   - Unifies cross-plane observability via `TelemetrySinkIface` & `MetricCollectorIface`, compile-time `define-still-slab-schema metric-slot` (128B cache-line-isolated immortal `still` counter/sum/max/last slab, `0` false sharing), `policy-append` `telemetry-collect` & `telemetry-prometheus-lines`, SRFI-226 zero-capture `with-telemetry-sink` / `record-telemetry-metric!`, `TelemetryCollectorRecord`, and `sealed: #t` `StdTelemetryScopeType`.
+
+5. **`Std.Pipelines` (`std/pipelines/{types,stages,objects,interface}.ss`, NEW Domain)**:
+   - Unifies multi-stage serving pipelines via `PipelineStageIface`, `PipelineStageBase.` / `GuardStageMixin.` / `ShortCircuitStageMixin.` / `ObservabilityStageMixin.`, 2-arg `(stage-dispatch stage regime ctx)` (with `ColdNoveltyServingRegime.` zero-probe bypass), SRFI-226 `with-epistemic-escape` short-circuiting + `with-telemetry-sink` instrumentation, hygienic `define-pipeline-stage` & `define-composed-pipeline`, `PipelineStageRecord`, and `sealed: #t` `StdPipelinesScopeType`.
+
+6. **Live Server Adoption (`server/epistemic-plane/post-bandwidth-decode-bridge.ss`, `612L <= 800L`)**:
+   - Wired `epistemic-wave-metrics` compiled `still` slab, `default-post-bandwidth-telemetry-sink`, `PostBandwidthTelemetryCollector.`, CLOS-MOP `contract-and` / `policy-append` / `engine-specialize` / `.defmethod-bundle`, and `PostBandwidthServingPipeline.` (`VsyncAdmissionStage.` -> `ByteDfaForcedShortCircuitStage.` -> `StratumMarginExitStage.`).
+
+** 4-Gate Verification Evidence
+- **Gate 1 — Lean 4 (`-DwarningAsError=true`, `0 sorry`, `0 axiom`, `0` digit idents)**: `dev/proofs/lean/StdDomainMopSlabAndPipelineSafety.lean` (26 public theorems) PASS.
+- **Gate 2 — Quint Model Checking & Run Tests**: `dev/proofs/quint/std_domain_mop_slab_pipeline_spec.qnt` (`2/2` deterministic `run` tests + `2,000` samples x `25` steps `invMaster`, `0` violations) PASS.
+- **Gate 3 — Positive-Allowlist Boundary & Hygiene**: `dev/check-actuator-boundary.ss` `BOUNDARY_PASS` (`<= 48` explicit FFI, `<= 4` Metal files, `0` `csrc/core`, `0` `csrc/ffi` & `0` `c-ast`/`gpu-dsl` in `std/`, `0` ADR numbers in new code/tests, all files `<= 612L`).
+- **Gate 4 — AOT `gxc -O`, Sealed Record Scope Validation & `gxtest --no-cache`**: 5/5 sealed `Record` scope contracts validated; full new `t/yanxu/Std/std-domains-mop-record-and-pipelines-test.ss` (PBT + `O(1)` complexity + micro-bench + live bridge) + regression suites PASS.

@@ -1,0 +1,307 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Top-Level Yuanxu `Std.Telemetry` Zero-Alloc 128B-Aligned `still` Metric
+;;; Slab, CLOS-MOP Multi-Mixin Collectors & SRFI-226 Capability-Passing Effects
+;;; (`std/telemetry/collector.ss`).
+;;;
+;;; Formal Feature Names:
+;;;   - 'unified-still-slab-telemetry-domain
+;;;   - 'capability-passing-telemetry-effect
+;;; Formal Implementation Names:
+;;;   - 'cacheline-isolated-still-metric-slab-and-clos-policy-append-collector
+;;;   - 'srfi226-tail-capability-zero-capture-metric-emitter
+;;;
+;;; Architectural Properties:
+;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports.
+;;;   - Backing storage compiled via `define-still-slab-schema` (`Std.Types`):
+;;;     each metric slot occupies an isolated 128B cache line (`stride = 16`
+;;;     words) inside a single immortal `##still-copy` `u64vector` (`0` GC
+;;;     pointers, `0` false sharing across True-SMP P-Cores, 60-bit unboxed
+;;;     Gambit fixnums).
+;;;   - Open CLOS-MOP `policy-append` generic `(telemetry-collect collector)`
+;;;     accumulates structured metrics cleanly across arbitrary mixed-in
+;;;     prototypes without hand-rolled `append` / `snapshot` glue.
+;;;   - SRFI-226 `with-telemetry-sink` / `record-telemetry-metric!` emits
+;;;     samples via `:std/control` tail capabilities with zero continuation
+;;;     capture and O(1) direct dispatch.
+
+(import :std/interface
+        :std/iter
+        (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
+        "../types/objects.ss"
+        "../contracts/objects.ss"
+        "../ops/fusion-syntax.ss"
+        "types.ss")
+
+(export
+  ;; Compiled 128B-Aligned Immortal `still` Metric Slab
+  (struct-out metric-slot-slab)
+  make-metric-slot-slab
+  metric-slot-slot-base
+  metric-slot-count-ref     metric-slot-count-set!
+  metric-slot-sum-val-ref   metric-slot-sum-val-set!
+  metric-slot-max-val-ref   metric-slot-max-val-set!
+  metric-slot-last-val-ref  metric-slot-last-val-set!
+  MetricSlotSchema.
+
+  ;; Native `:std/interface`-backed Zero-Alloc Telemetry Sink
+  (struct-out still-telemetry-sink)
+  make-still-telemetry-sink
+  telemetry-sink-register-slot!
+  telemetry-sink-slot-index
+  telemetry-sink-record-slot!
+  telemetry-sink-record-sample!
+  telemetry-sink-read-slot
+  telemetry-sink-snapshot
+  telemetry-sink-snapshot->alist
+  telemetry-sink-prometheus-lines
+
+  ;; Open CLOS-MOP Multi-Mixin Telemetry Generics (+ `$clos-generic`)
+  telemetry-collect          telemetry-collect$clos-generic
+  telemetry-prometheus-lines telemetry-prometheus-lines$clos-generic
+
+  ;; Extensible POO Telemetry Prototype Mixins
+  TelemetryCollectorBase.
+  CounterTelemetryMixin.
+  LatencyTelemetryMixin.
+  ServingPlaneTelemetryMixin.
+
+  ;; SRFI-226 Zero-Capture Capability-Passing Telemetry Macros
+  with-telemetry-sink
+  record-telemetry-metric!
+  record-telemetry-slot!)
+
+;; ============================================================================
+;; 1. Compile-Time 128B-Isolated Immortal `still` Metric Slab Schema
+;; ============================================================================
+
+(define-still-slab-schema metric-slot
+  (feature: 'still-metric-slot-slab)
+  (implementation: 'cacheline-isolated-four-word-unboxed-metric-slab)
+  (cacheline-bytes: 128)
+  (fields:
+    (count    60)
+    (sum-val  60)
+    (max-val  60)
+    (last-val 60)))
+
+;; ============================================================================
+;; 2. Sealed `still-telemetry-sink` Implementing Both Native Vtable Interfaces
+;; ============================================================================
+
+(defstruct still-telemetry-sink
+  ((slab      :- metric-slot-slab)
+   (tag->slot :- :t)
+   (slot->tag :- :vector)
+   (used      :- :fixnum)
+   (reg-mu    :- :t))
+  final: #t
+  constructor: :init!)
+
+(defmethod {:init! still-telemetry-sink}
+  (lambda (self (max-metrics : :fixnum) (initial-tags : :list := '()))
+    (let* ((cap  (fxmax 1 (fxmax max-metrics (length initial-tags))))
+           (slab (make-metric-slot-slab cap))
+           (t2s  (make-hash-table-eq))
+           (s2t  (make-vector cap #f)))
+      (struct-instance-init! self slab t2s s2t 0 (make-mutex 'still-telemetry-reg))
+      (for-each (lambda (tag) (telemetry-sink-register-slot! self tag)) initial-tags))))
+
+(def (telemetry-sink-register-slot! (sink : still-telemetry-sink) (tag : :symbol)) => :fixnum
+  (let ((existing (hash-get (still-telemetry-sink-tag->slot sink) tag)))
+    (if existing
+      existing
+      (let ((mu (still-telemetry-sink-reg-mu sink)))
+        (mutex-lock! mu)
+        (with-catch
+          (lambda (e) (mutex-unlock! mu) (raise e))
+          (lambda ()
+            (let ((again (hash-get (still-telemetry-sink-tag->slot sink) tag)))
+              (if again
+                (begin (mutex-unlock! mu) again)
+                (let* ((idx (still-telemetry-sink-used sink))
+                       (cap (metric-slot-slab-capacity (still-telemetry-sink-slab sink))))
+                  (when (fx>= idx cap)
+                    (error "still-telemetry-sink capacity exhausted" tag cap))
+                  (hash-put! (still-telemetry-sink-tag->slot sink) tag idx)
+                  (vector-set! (still-telemetry-sink-slot->tag sink) idx tag)
+                  (set! (still-telemetry-sink-used sink) (fx+ idx 1))
+                  (mutex-unlock! mu)
+                  idx)))))))))
+
+(def (telemetry-sink-slot-index (sink : still-telemetry-sink) (tag : :symbol)) => :fixnum
+  (or (hash-get (still-telemetry-sink-tag->slot sink) tag) -1))
+
+;; Hot-path O(1) zero-GC unboxed slot update (`0.00 B/op`, 60-bit masked fixnums).
+(def (telemetry-sink-record-slot! (sink : still-telemetry-sink)
+                                  (slot-idx : :fixnum)
+                                  (val : :fixnum)) => :void
+  (let* ((slab (still-telemetry-sink-slab sink))
+         (cap  (metric-slot-slab-capacity slab)))
+    (when (and (##fx>= slot-idx 0) (##fx< slot-idx cap))
+      (let* ((vec  (metric-slot-slab-vec slab))
+             (pad  (metric-slot-slab-pad slab))
+             (base (metric-slot-slot-base pad slot-idx))
+             (nv   (if (##fx< val 0) 0 val)))
+        (with-seqlock-write! ((metric-slot-slab-seqlock slab))
+          (let ((c  (metric-slot-count-ref vec base))
+                (s  (metric-slot-sum-val-ref vec base))
+                (mx (metric-slot-max-val-ref vec base)))
+            (metric-slot-count-set!    vec base (##fx+ c 1))
+            (metric-slot-sum-val-set!  vec base (##fx+ s nv))
+            (metric-slot-max-val-set!  vec base (if (##fx> nv mx) nv mx))
+            (metric-slot-last-val-set! vec base nv))))))
+  (void))
+
+(def (telemetry-sink-record-sample! (sink : still-telemetry-sink)
+                                    (tag : :symbol)
+                                    (val : :fixnum)) => :void
+  (let ((idx (or (hash-get (still-telemetry-sink-tag->slot sink) tag)
+                 (telemetry-sink-register-slot! sink tag))))
+    (telemetry-sink-record-slot! sink idx val)))
+
+;; Zero-closure optimistic seqlock read returning `(values count sum max last)`
+;; or `(values -1 0 0 0)` on retry exhaustion.
+(def (telemetry-sink-read-slot (sink : still-telemetry-sink) (slot-idx : :fixnum))
+  (let* ((slab (still-telemetry-sink-slab sink))
+         (cap  (metric-slot-slab-capacity slab)))
+    (if (or (##fx< slot-idx 0) (##fx>= slot-idx cap))
+      (values -1 0 0 0)
+      (let* ((vec  (metric-slot-slab-vec slab))
+             (pad  (metric-slot-slab-pad slab))
+             (base (metric-slot-slot-base pad slot-idx)))
+        (with-seqlock-read ((metric-slot-slab-seqlock slab) +still-slab-default-retry-cap+
+                            (values -1 0 0 0))
+          (values (metric-slot-count-ref vec base)
+                  (metric-slot-sum-val-ref vec base)
+                  (metric-slot-max-val-ref vec base)
+                  (metric-slot-last-val-ref vec base)))))))
+
+(def (telemetry-sink-snapshot (sink : still-telemetry-sink)) => :list
+  (let* ((used (still-telemetry-sink-used sink))
+         (s2t  (still-telemetry-sink-slot->tag sink)))
+    (let lp ((i 0) (acc '()))
+      (if (fx>= i used)
+        (reverse acc)
+        (let ((tag (vector-ref s2t i)))
+          (if (not tag)
+            (lp (fx+ i 1) acc)
+            (let-values (((c s mx lv) (telemetry-sink-read-slot sink i)))
+              (lp (fx+ i 1)
+                  (cons (make-metric-entry tag (fxmax 0 c) s mx lv) acc)))))))))
+
+(def (telemetry-sink-snapshot->alist (sink : still-telemetry-sink)) => :list
+  (map (lambda (e)
+         (using (m e :- metric-entry)
+           (list m.name
+                 (cons 'count m.count)
+                 (cons 'sum m.sum-val)
+                 (cons 'max m.max-val)
+                 (cons 'last m.last-val))))
+       (telemetry-sink-snapshot sink)))
+
+(def (%sym->prom-name (sym : :symbol)) => :string
+  (let* ((s (symbol->string sym))
+         (n (string-length s))
+         (out (make-string n)))
+    (let lp ((i 0))
+      (if (fx>= i n)
+        out
+        (let ((ch (string-ref s i)))
+          (string-set! out i (if (or (char=? ch #\-) (char=? ch #\/) (char=? ch #\.)) #\_ ch))
+          (lp (fx+ i 1)))))))
+
+(def (telemetry-sink-prometheus-lines (sink : still-telemetry-sink)) => :list
+  (apply append
+    (map (lambda (e)
+           (using (m e :- metric-entry)
+             (let ((nm (%sym->prom-name m.name)))
+               (list (string-append "kontinuum_" nm "_count " (number->string m.count))
+                     (string-append "kontinuum_" nm "_sum "   (number->string m.sum-val))
+                     (string-append "kontinuum_" nm "_max "   (number->string m.max-val))))))
+         (telemetry-sink-snapshot sink))))
+
+(def (%sink-slot-count (sink : still-telemetry-sink)) => :fixnum
+  (metric-slot-slab-capacity (still-telemetry-sink-slab sink)))
+
+(implement TelemetrySinkIface still-telemetry-sink
+  (record-sample! telemetry-sink-record-sample!)
+  (record-slot!   telemetry-sink-record-slot!)
+  (slot-count     %sink-slot-count)
+  (snapshot       telemetry-sink-snapshot))
+
+(implement MetricCollectorIface still-telemetry-sink
+  (collect-entries  telemetry-sink-snapshot)
+  (prometheus-lines telemetry-sink-prometheus-lines))
+
+;; ============================================================================
+;; 3. Open CLOS-MOP `policy-append` Multi-Mixin Telemetry Collectors
+;; ============================================================================
+
+(.defgeneric telemetry-collect (collector)
+  (method-combination policy-append))
+
+(.defgeneric telemetry-prometheus-lines (collector)
+  (method-combination policy-append))
+
+(define-poo-engine (TelemetryCollectorBase. self AlgorithmEngineBase.)
+  (feature: 'unified-still-slab-telemetry-domain)
+  (implementation: 'cacheline-isolated-still-metric-slab-and-clos-policy-append-collector)
+  (capabilities: '(still-slab-metrics zero-false-sharing policy-append-aggregation))
+  (slots:
+    telemetry-sink: #f
+    make-sink: (lambda (cap (tags '())) (make-still-telemetry-sink cap tags))
+    collect: (lambda () (telemetry-collect self))
+    export-prometheus: (lambda () (telemetry-prometheus-lines self))))
+
+(.def (CounterTelemetryMixin. self [TelemetryCollectorBase.])
+  counter-prefix: 'counter)
+
+(.def (LatencyTelemetryMixin. self [TelemetryCollectorBase.])
+  latency-unit: 'us)
+
+(.def (ServingPlaneTelemetryMixin. self [CounterTelemetryMixin. LatencyTelemetryMixin.])
+  plane-name: 'serving)
+
+(.defmethod (telemetry-collect (c (prototype TelemetryCollectorBase.)))
+  (qualifier policy-append)
+  (let ((sk (.@ c telemetry-sink)))
+    (if (still-telemetry-sink? sk)
+      (telemetry-sink-snapshot sk)
+      '())))
+
+(.defmethod (telemetry-prometheus-lines (c (prototype TelemetryCollectorBase.)))
+  (qualifier policy-append)
+  (let ((sk (.@ c telemetry-sink)))
+    (if (still-telemetry-sink? sk)
+      (telemetry-sink-prometheus-lines sk)
+      '())))
+
+;; ============================================================================
+;; 4. SRFI-226 Zero-Capture Capability-Passing Telemetry Macros
+;; ============================================================================
+
+;; Bind a tail-resumptive telemetry capability `cap-id` targeting `sink-expr`
+;; (any `TelemetrySinkIface` implementation) with zero continuation capture.
+(defsyntax (with-telemetry-sink stx)
+  (syntax-case stx ()
+    ((_ (cap-id sink-expr) body ...)
+     (identifier? #'cap-id)
+     #'(let ((%ts (cast TelemetrySinkIface sink-expr)))
+         (with-control-capability
+           (cap-id (lambda (tag-or-slot val)
+                     (if (fixnum? tag-or-slot)
+                       (TelemetrySinkIface-record-slot! %ts tag-or-slot val)
+                       (TelemetrySinkIface-record-sample! %ts tag-or-slot val))))
+           body ...)))))
+
+(defrules record-telemetry-metric! ()
+  ((_ cap tag-sym val)
+   (emit-control-capability cap tag-sym val)))
+
+(defrules record-telemetry-slot! ()
+  ((_ cap slot-idx val)
+   (emit-control-capability cap slot-idx val)))

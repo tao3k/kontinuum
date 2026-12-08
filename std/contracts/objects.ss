@@ -6,17 +6,20 @@
 ;;; (`std/contracts/objects.ss`).
 ;;;
 ;;; Provides inheritable POO base prototypes (`AlgorithmEngineBase.`,
-;;; `SpinlockMemoizedMixin.`), the single binary GGML wire-dtype codec,
-;;; and first-principles quantization block physics so downstream planes
-;;; inherit cleanly via POO without duplicating boilerplate.
+;;; `SpinlockMemoizedMixin.`), CLOS-MOP protocol composition (`protocols.ss`),
+;;; the single binary GGML wire-dtype codec, and quantization block geometry
+;;; delegated directly to `Std.Types`'s open `DTypeProto.` hierarchy (SSOT).
 
 (import :std/sync/spinlock
         (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
         (only-in :clan/poo/type element?)
-        "types.ss")
+        "../types/objects.ss"
+        "types.ss"
+        "protocols.ss")
 
 (export
   (import: "types.ss")
+  (import: "protocols.ss")
   AlgorithmEngineBase.
   SpinlockMemoizedMixin.
   ggml-wire-dtype->symbol
@@ -28,7 +31,10 @@
 ;; 1. Inheritable POO Algorithm & Spinlock-Memoization Prototypes
 ;; -------------------------------------------------------------------------
 
-(.def (AlgorithmEngineBase. self [])
+;; Inherits `ContractProtocolMixin.` so EVERY existing `Std.Algorithms` engine
+;; automatically gains CLOS-MOP `contract-and` / `policy-append` /
+;; `epistemic-lifecycle` / `engine-specialize` participation with zero edits!
+(.def (AlgorithmEngineBase. self [ContractProtocolMixin.])
   feature-name: 'unspecified-feature
   implementation-name: 'unspecified-implementation
   zero-ulp-exact?: #t
@@ -85,22 +91,16 @@
       (else (lp (cdr xs))))))
 
 ;; -------------------------------------------------------------------------
-;; 3. First-Principles Algebraic Quantization Block Geometry
+;; 3. Quantization Block Geometry (Delegated to `Std.Types` Open DType MOP)
 ;; -------------------------------------------------------------------------
 
-;; Exact `(bytes-per-block . elems-per-block)` mathematical layout per quant format.
+;; Exact `(bytes-per-block . elems-per-block)` resolved via open CLOS generic
+;; `dtype-proto-block-geometry` on `Std.Types` prototypes (single source of truth).
 (def (quant-dtype-block-spec dtype-sym)
-  (case dtype-sym
-    ((q4_0)   (cons 18 32))
-    ((q8_0)   (cons 34 32))
-    ((q4_k)   (cons 144 256))
-    ((q5_k)   (cons 176 256))
-    ((q6_k)   (cons 210 256))
-    ((iq4_xs) (cons 136 256))
-    ((bf16)   (cons 2 1))
-    ((ptq1_0) (cons 28 128))
-    ((f32)    (cons 4 1))
-    (else     (cons 4 1))))
+  (let ((proto (dtype-symbol->proto dtype-sym)))
+    (if proto
+      (dtype-proto-block-geometry proto)
+      (cons 4 1))))
 
 (def (quant-dtype-bytes-per-weight dtype-sym)
   (let ((spec (quant-dtype-block-spec dtype-sym)))
