@@ -21,6 +21,7 @@
 ;;;   `profiles/inference/{types,configs}.ss`.
 
 (import (only-in :clan/poo/object .call .def .ref)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-u32)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export (struct-out concurrency-profile-desc)
@@ -50,13 +51,8 @@
         concurrency-profile-desc->sexpr
         memory-envelope-desc->sexpr)
 
-(def +cc-fnv64-prime+ 1099511628211)
-(def +cc-u64-mask+    #xffffffffffffffff)
-(def +cc-u32-mask+    #xffffffff)
-
 (def (cc-fnv64-mix-u32 (h : :integer) (v : :integer)) => :integer
-  (bitwise-and (* (bitwise-xor h (bitwise-and v +cc-u32-mask+)) +cc-fnv64-prime+)
-               +cc-u64-mask+))
+  (:- (fnv64-mix-u32 h v) :integer))
 
 ;;; =========================================================================
 ;;; 1. Typed POO-lowered AOT Concurrency & Memory-Envelope Descriptors

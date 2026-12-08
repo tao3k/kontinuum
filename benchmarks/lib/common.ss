@@ -8,8 +8,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
-        :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi)
+        :std/sync/atomic)
 
 (export now-s
         fmt-fixed

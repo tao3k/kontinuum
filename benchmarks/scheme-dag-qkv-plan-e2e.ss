@@ -19,8 +19,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/compute-plane/worker-pool
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/server/compute-plane/worker-pool)
 (export main)
 
 (def (verify-backend-qkv-plan backend-name)

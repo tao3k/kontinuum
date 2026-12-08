@@ -21,10 +21,11 @@
 ;;;   - Exact 64-bit `(domain_tag, policy_seal, model_id)` anti-`u32`-collision sealing (`403`).
 ;;;   - Fail-closed remote EP peer freshness/pressure filter via `cluster-capacity-gossip.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +u64-mask+ fnv64-mix-int-le fnv64-string)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32vector-copy)
+        (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
                  flonum->f32-bits)
-        (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-                 fnv64-string)
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-hex64
                  gdn-fnv64-f32vector)
@@ -77,17 +78,11 @@
 (def +lookahead-max-horizon+        3)
 (def +lookahead-bps-scale+      10000)
 
-(def +fnv64-offset-basis+ #xCBF29CE484222325)
-(def +fnv64-prime+        #x100000001B3)
-(def +fnv64-mask+         #xFFFFFFFFFFFFFFFF)
+(def +fnv64-offset-basis+ +fnv64-offset+)
+(def +fnv64-mask+         +u64-mask+)
 
 (def (%fnv64-mix-u64 (h : :integer) (v : :integer)) => :integer
-  (let lp ((i 0) (acc h))
-    (if (fx>= i 8)
-      acc
-      (let ((b (bitwise-and (arithmetic-shift v (fx* -8 i)) #xFF)))
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor acc b) +fnv64-prime+) +fnv64-mask+))))))
+  (fnv64-mix-int-le h v))
 
 (def (%valid-identity-fields? domain-tag policy-seal model-id) => :boolean
   (and (integer? domain-tag)
@@ -99,9 +94,7 @@
        (fx> (string-length model-id) 0)))
 
 (def (%copy-f32vector (src : :f32vector)) => :f32vector
-  (let* ((n (f32vector-length src)) (dst (make-f32vector n 0.0)))
-    (subf32vector-move! src 0 n dst 0)
-    dst))
+  (f32vector-copy src))
 
 ;;; =========================================================================
 ;;; 2. Slack-Window Budget, EP Barrier Folding & Compression Calculators

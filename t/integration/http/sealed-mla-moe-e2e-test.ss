@@ -21,7 +21,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
-        :tao3k/kontinuum/csrc/ffi
         "./http-e2e-helpers.ss")
 
 (export sealed-mla-moe-e2e-test)

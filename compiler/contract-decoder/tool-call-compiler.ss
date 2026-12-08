@@ -16,6 +16,7 @@
 ;;; conformance at every decode step with ZERO new `/v1/*` routes.
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
         "./dfa-compiler.ss")
 
 (export (struct-out tool-call-spec)
@@ -191,18 +192,7 @@
             i)
            (else (lp (fx+ i 1)))))))))
 
-(def (%trim-ws (s : :string))
-  => :string
-  (let ((n (string-length s)))
-    (def (ws? c)
-      (or (char=? c #\space) (char=? c #\tab) (char=? c #\newline) (char=? c #\return)))
-    (let lp1 ((i 0 :- :fixnum))
-      (if (and (fx< i n) (ws? (string-ref s i)))
-        (lp1 (fx+ i 1))
-        (let lp2 ((j n :- :fixnum))
-          (if (and (fx> j i) (ws? (string-ref s (fx- j 1))))
-            (lp2 (fx- j 1))
-            (substring s i j)))))))
+(def (%trim-ws (s : :string)) => :string (str-trim s))
 
 (def (%extract-all-tagged-payloads (text : :string))
   (let ((open-tag "<tool_call>")

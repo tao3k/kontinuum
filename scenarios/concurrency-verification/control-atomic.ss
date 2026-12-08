@@ -5,7 +5,7 @@
 ;;; High-concurrency delimited control (`:std/control`) and atomic one-shot
 ;;; (`:std/sync/atomic`) stress scenarios and upstream conformance probes.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import 
         "../../runtime/concurrency/objects.ss"
         "../../runtime/continuation/funcs.ss"
         "../../runtime/continuation/objects.ss"

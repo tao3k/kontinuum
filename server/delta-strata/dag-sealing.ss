@@ -10,6 +10,7 @@
 ;;; snapshot serialization live in a small, pure, stateless Plane-3 module.
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle)
 
 (export +policy-timeline-schema+
@@ -96,20 +97,10 @@
         (and (hash-table? obj) obj)))))
 
 (def (tl-sort-strings (xs : :list))
-  (let lp ((rest xs) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? x (car ys)) (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
+  (list-sort string<? xs))
 
 (def (tl-hex64 (v : :integer)) => :string
-  (let* ((s (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
+  (u64->hex16 v))
 
 (def (tl-take-first (xs : :list) (k : :fixnum))
   (let lp ((rest xs) (i 0) (acc '()))

@@ -20,7 +20,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store

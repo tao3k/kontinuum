@@ -25,7 +25,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/signal
-        :tao3k/kontinuum/csrc/ffi
         "./http-e2e-helpers.ss")
 
 (export sealed-continuation-vm-rlvr-e2e-test)

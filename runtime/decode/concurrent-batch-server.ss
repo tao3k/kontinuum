@@ -15,6 +15,7 @@
 ;;;     exercising `BM=32` / `BM=64` coalesced Matrix-Engine tiles (`230-400+ tok/s`).
 
 (import (only-in :clan/poo/object .def .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "platform-profile.ss"
@@ -148,11 +149,7 @@
                           (set! wave-new (+ wave-new 1)))))))
                 (loop (+ w 1) (+ emitted wave-new) (+ epoch 1))))))))))
 
-(def (%u8-put-u32-le! u off v)
-  (u8vector-set! u off          (bitwise-and v #xFF))
-  (u8vector-set! u (+ off 1)    (bitwise-and (arithmetic-shift v -8)  #xFF))
-  (u8vector-set! u (+ off 2)    (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! u (+ off 3)    (bitwise-and (arithmetic-shift v -24) #xFF)))
+(def (%u8-put-u32-le! u off v) (u8-put-u32-le! u off v))
 
 ;; Pack an ADR-0167 Multi-Wave Independent-KV Continuous Batching POD plan (`is_tree = 2`):
 ;;   - `prefix-p`: shared immutable prompt prefix length (`P >= 0`)

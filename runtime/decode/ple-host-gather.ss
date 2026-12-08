@@ -10,7 +10,8 @@
 ;;; `c-kont-gguf-store-read-bytes` and decodes `IQ4_NL` / `BF16` / `F16` rows
 ;;; bit-exact to 0-ULP in pure Gerbil Scheme.
 
-(import :tao3k/kontinuum/csrc/ffi-gpu-device)
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u16-le)
+        :tao3k/kontinuum/runtime/decode/gguf-mmap-store)
 
 (export
   f32->u32-bits
@@ -92,8 +93,8 @@
 
 (def (make-ple-host-binding store tensor-name target-buf n-heads head-dim
                             eos-id params-u64 max-batch)
-  (let ((info5 (make-u64vector 5 0)))
-    (if (not (= 1 (c-kont-gguf-store-tensor-info store tensor-name info5)))
+  (let ((info5 (gguf-mmap-store-tensor-info store tensor-name)))
+    (if (not info5)
       #f
       (let* ((gt     (u64vector-ref info5 0))
              (ne0    (u64vector-ref info5 1))
@@ -153,14 +154,13 @@
                  (r0  (if (> hsz 0) (+ (modulo m hsz) (u64vector-ref offs h)) 0))
                  (r   (if (>= r0 vrows) (modulo r0 vrows) r0))
                  (base (+ out-off (* h hd))))
-            (c-kont-gguf-store-read-bytes store tname (* r rbytes) row-u8 rbytes)
+            (gguf-mmap-store-read-bytes! store tname (* r rbytes) row-u8 rbytes)
             (cond
               ((= gt 20)
                (let ((nb (arithmetic-shift hd -5)))
                  (do ((b 0 (+ b 1))) ((= b nb))
                    (let* ((bp (* b 18))
-                          (d  (f16-u16->f32 (bitwise-ior (u8vector-ref row-u8 bp)
-                                                         (arithmetic-shift (u8vector-ref row-u8 (+ bp 1)) 8))))
+                          (d  (f16-u16->f32 (u8-ref-u16-le row-u8 bp)))
                           (ob (+ base (* b 32))))
                      (do ((j 0 (+ j 1))) ((= j 16))
                        (let ((q (u8vector-ref row-u8 (+ bp 2 j))))
@@ -170,11 +170,7 @@
                                          (fl* d (vector-ref +iq4-nl-lut+ (arithmetic-shift q -4))))))))))
               ((= gt 30)
                (do ((j 0 (+ j 1))) ((= j hd))
-                 (let ((u16 (bitwise-ior (u8vector-ref row-u8 (* 2 j))
-                                         (arithmetic-shift (u8vector-ref row-u8 (+ (* 2 j) 1)) 8))))
-                   (f32vector-set! out-f32 (+ base j) (bf16-u16->f32 u16)))))
+                 (f32vector-set! out-f32 (+ base j) (bf16-u16->f32 (u8-ref-u16-le row-u8 (* 2 j))))))
               (else
                (do ((j 0 (+ j 1))) ((= j hd))
-                 (let ((u16 (bitwise-ior (u8vector-ref row-u8 (* 2 j))
-                                         (arithmetic-shift (u8vector-ref row-u8 (+ (* 2 j) 1)) 8))))
-                   (f32vector-set! out-f32 (+ base j) (f16-u16->f32 u16))))))))))))
+                 (f32vector-set! out-f32 (+ base j) (f16-u16->f32 (u8-ref-u16-le row-u8 (* 2 j)))))))))))))

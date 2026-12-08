@@ -7,7 +7,6 @@
 ;;;   Seqlock-Protected Hysteresis-Guarded KV Tier Migration (`Q4_WARM <-> Q8_HOT`).
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor

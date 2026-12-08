@@ -10,7 +10,7 @@
 ;;;   - `compare-agent-workloads.ss`: [3] Linear Fence + Tool Agent, [4] 3-Tag Marks, [5] GRPO 0-ULP
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
         :tao3k/kontinuum/benchmarks/lib/common
         :tao3k/kontinuum/benchmarks/lib/compare-tree-workloads
         :tao3k/kontinuum/benchmarks/lib/compare-agent-workloads)

@@ -7,6 +7,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
@@ -102,13 +103,10 @@
 
 ;; Deterministic 1-bit surgical cone mask in [0, 51] derived from fact ID string.
 (def (fact-id->cone-mask (fact-id : :string)) => :fixnum
-  (let ((n (string-length fact-id)))
-    (let lp ((i 0) (h 2166136261))
-      (if (fx>= i n)
-        (fxarithmetic-shift-left 1 (fxremainder (fxand h #x7FFFFFFF) +pb-cone-bits+))
-        (lp (fx+ i 1)
-            (fxand (fx* (fxxor h (char->integer (string-ref fact-id i))) 16777619)
-                   #x3FFFFFFF))))))
+  (let ((h (if (fx= (string-length fact-id) 0)
+             +fnv32-offset+
+             (fnv32-string fact-id +fnv32-offset+ #x3FFFFFFF))))
+    (fxarithmetic-shift-left 1 (fxremainder (fxand h #x7FFFFFFF) +pb-cone-bits+))))
 
 (def (%island-code->name (code : :fixnum)) => :string
   (cond ((fx= code 0) "host_cpu")

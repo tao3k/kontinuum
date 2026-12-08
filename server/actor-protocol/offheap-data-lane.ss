@@ -14,10 +14,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+        :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
         :std/sync/threads
-        :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
 (export offheap-aead-available?
@@ -419,20 +420,32 @@
   (silicon-align-up-pure n align-pow2))
 
 (def (silicon-probe-topo-u64)
-  (let ((v (make-u64vector 12 0)))
-    (unless (fx= (c-kont-silicon-probe-u64 v) 1)
-      (error "kont_silicon_probe_u64 failed"))
-    v))
+  (let ((t (make-u64vector 19 0)))
+    (unless (fx= (host-os-telemetry-u64! t) 1)
+      (error "host-os-telemetry-u64! failed"))
+    (u64vector
+      (u64vector-ref t 12)                     ;; 0: phys_cpus
+      (u64vector-ref t 1)                      ;; 1: pcore_count
+      (u64vector-ref t 2)                      ;; 2: ecore_count
+      (u64vector-ref t 13)                     ;; 3: p_cpus_per_l2
+      (u64vector-ref t 14)                     ;; 4: e_cpus_per_l2
+      (u64vector-ref t 7)                      ;; 5: cacheline_bytes
+      (u64vector-ref t 15)                     ;; 6: page_bytes
+      (* (u64vector-ref t 8) 1024)             ;; 7: p_l2_bytes
+      (u64vector-ref t 16)                     ;; 8: e_l2_bytes
+      (u64vector-ref t 17)                     ;; 9: p_l1d_bytes
+      (u64vector-ref t 18)                     ;; 10: e_l1d_bytes
+      (* (u64vector-ref t 4) 1048576))))       ;; 11: mem_bytes
 
 (def (silicon-choose-lane-workers-u64 topo12 (lane-kind : :fixnum)
                                       (want-tasks : :fixnum) working-bytes) => :fixnum
   (:- (silicon-choose-workers-pure topo12 lane-kind want-tasks working-bytes) :fixnum))
 
 (def (silicon-apply-lane-qos! (lane-kind : :fixnum)) => :boolean
-  (fx= (c-kont-silicon-apply-lane-qos lane-kind) 1))
+  (fx= (host-os-silicon-lane-qos lane-kind) 1))
 
 (def (silicon-current-qos-class) => :fixnum
-  (:- (c-kont-silicon-current-qos) :fixnum))
+  (:- (host-os-silicon-lane-qos -1) :fixnum))
 
 (def (h21-compact-draft-raw! forced-u32 (nf : :fixnum) memo-u32 (nm : :fixnum)
                              (max-w : :fixnum) out-wave-u32 meta4-u64)
@@ -488,8 +501,8 @@
 
 (def (m5b-alloc-page-buf! want-bytes)
   (let ((out (make-u64vector 2 0)))
-    (unless (fx= (c-kont-mmap-open "" want-bytes 2 out) 1)
-      (error "m5b-alloc-page-buf! mmap failed" want-bytes))
+    (unless (fx= (still-arena-open "" want-bytes 2 out) 1)
+      (error "m5b-alloc-page-buf! still-arena-open failed" want-bytes))
     (let ((addr (u64vector-ref out 0))
           (aligned (u64vector-ref out 1)))
       (with-lock %m5b-mu (lambda () (hash-put! %m5b-sizes addr aligned)))
@@ -503,7 +516,7 @@
                     (when v (hash-remove! %m5b-sizes addr))
                     v)))))
       (when sz
-        (c-kont-mmap-close addr sz "" 0))))
+        (still-arena-close addr sz "" 0))))
   (void))
 
 (def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)

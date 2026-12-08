@@ -14,7 +14,6 @@
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 
 (export dfa-and-lineage-mla-oracle-test)

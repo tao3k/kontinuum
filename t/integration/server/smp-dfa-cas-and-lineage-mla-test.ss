@@ -11,7 +11,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :std/os/pid
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles

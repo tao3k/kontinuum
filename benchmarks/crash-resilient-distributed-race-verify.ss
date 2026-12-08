@@ -46,7 +46,6 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         :std/ensemble/network
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair

@@ -22,7 +22,7 @@ deps:
 generate-metal-shaders: prepare-store
     @set -euo pipefail; [ "$(uname -s)" = "Darwin" ] || exit 0; \
     root="{{ justfile_directory() }}"; gen="{{ native_runtime_dir }}/generated"; mkdir -p "$gen"; \
-    common="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
+    common="$root/dev/codegen/metal-shader-gen.ss $root/std/ops/byte-codec-ops.ss $root/std/ops/binary-cursor-ops.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
     need=""; \
     check_grp() { local g="$1" s="$gen/.group-$1.stamp"; shift; \
       if [ ! -f "$s" ] || [ -n "$(find $common "$@" -newer "$s" 2>/dev/null | head -n 1)" ]; then need="${need}${g}"$'\n'; fi; }; \
@@ -40,7 +40,7 @@ generate-metal-shaders: prepare-store
     fi
 
 # Build the blind Apple Metal hardware actuator shared library on Darwin
-# (strictly 2 Objective-C `.m` files, ZERO `.c` files; empty ABI stub on non-Darwin POSIX).
+# (strictly 1 Objective-C `.m` file, ZERO `.c` files; empty ABI stub on non-Darwin POSIX).
 [private]
 build-native-lib: generate-metal-shaders
     @set -euo pipefail; \
@@ -93,7 +93,7 @@ build-native-lib: generate-metal-shaders
       fi; \
     fi
 
-# Build the blind hardware actuator library & Gerbil FFI (strictly 37 hardware/OS bindings).
+# Build the blind hardware actuator library & Gerbil FFI (strictly 13 GPU-only hardware bindings).
 [group('build')]
 build-substrate: build-native-lib
     {{ std_env }} gxi build.ss --ffi compile --cas
@@ -169,7 +169,7 @@ build-smp-ffi: build-native-lib build-smp-upstream
     @test -x "{{ smp_gerbil_bin }}/gxi" || { echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; }
     @tc_sig="$("{{ smp_gsc_bin }}" -v 2>&1 | head -n 1)|$(cksum "{{ smp_gsc_bin }}" | awk '{print $1":"$2}')"; \
     stamp="{{ smp_lib_dir }}/.toolchain.stamp"; \
-    if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ] && { [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$tc_sig" ]; }; then \
+    if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi-gpu-device.ssi" ] && { [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$tc_sig" ]; }; then \
       rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/kontinuum-build-deps" "{{ smp_gerbil_path }}/kontinuum-build-deps"; mkdir -p "{{ smp_lib_dir }}"; fi; \
     printf '%s\n' "$tc_sig" > "$stamp"
     {{ smp_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" build.ss --ffi --libdir "{{ smp_lib_dir }}" compile --cas

@@ -8,7 +8,9 @@
 ;;;   live exclusively under `profiles/platforms/`). Re-exported transparently by
 ;;;   `profiles/inference/runtime-core.ss`.
 
-(import "concurrency-core.ss")
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+)
+        "concurrency-core.ss")
 
 (export (import: "concurrency-core.ss")
         (struct-out profile-slot-meta)
@@ -35,10 +37,10 @@
         pack-kernel-dispatch-rules-u32
         kernel-dispatch-table-digest-fnv64)
 
-(def +prof-fnv64-offset+ 14695981039346656037)
-(def +prof-fnv64-prime+  1099511628211)
-(def +prof-u64-mask+     #xffffffffffffffff)
-(def +prof-u32-mask+     #xffffffff)
+(def +prof-fnv64-offset+ +fnv64-offset+)
+(def +prof-fnv64-prime+  +fnv64-prime+)
+(def +prof-u64-mask+     +u64-mask+)
+(def +prof-u32-mask+     +u32-mask+)
 (def +kdt-magic+         #x4B4B4454) ;; "KKDT" matching `csrc/include/kont_profile_dispatch.h`
 (def +kdt-version+       1)
 

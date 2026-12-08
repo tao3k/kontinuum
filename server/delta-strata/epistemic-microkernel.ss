@@ -23,7 +23,9 @@
 ;;;   - F5: Exercises `'emmu/graft-latent-capsule` directly via `perform!` inside
 ;;;         the grand-loop and exposes joint cross-plane conservation telemetry.
 
-(import :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix?)
+        :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
@@ -411,7 +413,7 @@
                                 ("wavefront_dispatch" (symbol->string wf-dispatch))
                                 ("forked_k" (unbox fk-box))
                                 ("disposed_k" (unbox dp-box))
-                                ("s_seal_hex" (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32))))))
+                                ("s_seal_hex" (gdn-hex64 (gdn-fnv64-f32vector +fnv64-offset+ s-f32))))))
                     (values all-ok? status receipt)))))))))))))
 
 ;;; =========================================================================
@@ -444,10 +446,7 @@
                                     ("lookahead" la-t)
                                     ("traps" trap-t)))))))))
 
-(def (%str-prefix? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx)))
-    (and (fx<= pn (string-length s))
-         (equal? (substring s 0 pn) pfx))))
+(def (%str-prefix? (pfx : :string) (s : :string)) (str-prefix? pfx s))
 
 (def (%mk-json-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))

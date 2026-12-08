@@ -28,7 +28,8 @@
 ;;;   - `'epistemic/vocab-epilogue`
 ;;;   - `'epistemic/ttt-escalate`
 
-(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+(import (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
+        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
@@ -185,23 +186,7 @@
 ;; if `#f`, computes exact inline RMSNorm on `x-f32` so LoRA sees the same space as Q8_0.
 (def (%compute-rmsnorm-f32 (x-f32 : :f32vector) (wn-f32 : :f32vector)
                            (B : :fixnum) (K : :fixnum) (eps : :flonum)) => :f32vector
-  (let ((out (make-f32vector (fx* B K) 0.0)))
-    (let blp ((b 0))
-      (when (fx< b B)
-        (let* ((base (fx* b K))
-               (ss   (let slp ((i 0) (acc 0.0))
-                       (if (fx>= i K) acc
-                         (let ((v (f32vector-ref x-f32 (fx+ base i))))
-                           (slp (fx+ i 1) (fl+ acc (fl* v v)))))))
-               (inv  (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact K)) eps)))))
-          (let olp ((i 0))
-            (when (fx< i K)
-              (f32vector-set! out (fx+ base i)
-                              (fl* (fl* (f32vector-ref x-f32 (fx+ base i)) inv)
-                                   (f32vector-ref wn-f32 i)))
-              (olp (fx+ i 1)))))
-        (blp (fx+ b 1))))
-    out))
+  (rmsnorm-rows-f32 x-f32 wn-f32 B K eps))
 
 (def (execute-sparse-q6k-vocab-with-delta-effects! (plan : vocab-wave-plan)
                                                    (x-f32 : :f32vector)

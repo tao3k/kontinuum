@@ -10,6 +10,9 @@
 ;;; Extracted from `models/oracles/core-oracles.ss` and re-exported verbatim so
 ;;; every file remains well below the 1,000-line ceiling with zero caller changes.
 
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ +sm64-gamma+ splitmix64-mix))
+
 (export oracle-prefix-block-hashes
         oracle-spec-propose-ngram
         oracle-spec-propose-tree-branches
@@ -21,10 +24,6 @@
         oracle-sampler-uniform
         oracle-sampler-choice-seed
         oracle-sample-logits-ex)
-
-(def +fnv64-offset+ #xcbf29ce484222325)
-(def +fnv64-prime+  #x100000001b3)
-(def +u64-mask+     #xffffffffffffffff)
 
 ;; Exact 64-bit chained FNV-1a prefix-block Merkle hash oracle matching
 ;; `kont_prefix_block_hashes_s32` (`csrc/core/scheduler.c`) bit-for-bit.
@@ -278,21 +277,16 @@
 ;;; 6. Deterministic Multi-Mode Sampler Reference Oracles (Matches `sampler.c`)
 ;;; =========================================================================
 
-(def +oracle-u64-mask+ #xffffffffffffffff)
+(def +oracle-u64-mask+ +u64-mask+)
 
 ;; Exact 64-bit unsigned SplitMix64 mixer matching `csrc/core/sampler.c`.
 (def (oracle-splitmix64-mix (z-in : :integer)) => :integer
-  (let* ((z0 (bitwise-and (+ z-in #x9e3779b97f4a7c15) +oracle-u64-mask+))
-         (z1 (bitwise-and (* (bitwise-xor z0 (arithmetic-shift z0 -30)) #xbf58476d1ce4e5b9)
-                          +oracle-u64-mask+))
-         (z2 (bitwise-and (* (bitwise-xor z1 (arithmetic-shift z1 -27)) #x94d049bb133111eb)
-                          +oracle-u64-mask+)))
-    (bitwise-and (bitwise-xor z2 (arithmetic-shift z2 -31)) +oracle-u64-mask+)))
+  (:- (splitmix64-mix (bitwise-and (+ z-in +sm64-gamma+) +oracle-u64-mask+)) :integer))
 
 ;; Exact 53-bit IEEE-754 uniform double in `[0, 1)` keyed solely by `(seed, step)`.
 (def (oracle-sampler-uniform (seed : :integer) (step : :integer)) => :flonum
   (let* ((s64 (bitwise-and seed +oracle-u64-mask+))
-         (st64 (bitwise-and (* (bitwise-and step #xffffffff) #x9e3779b97f4a7c15)
+         (st64 (bitwise-and (* (bitwise-and step #xffffffff) +sm64-gamma+)
                             +oracle-u64-mask+))
          (z (oracle-splitmix64-mix
               (bitwise-xor (bitwise-xor s64 st64) #x517cc1b727220a95))))
@@ -306,7 +300,7 @@
     (if (= c32 0)
       b64
       (let* ((raw (oracle-splitmix64-mix
-                    (bitwise-and (* c32 #x9e3779b97f4a7c15) +oracle-u64-mask+)))
+                    (bitwise-and (* c32 +sm64-gamma+) +oracle-u64-mask+)))
              (salt (if (= raw 0) 1 raw)))
         (bitwise-xor b64 salt)))))
 

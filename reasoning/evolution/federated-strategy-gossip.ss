@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator)
@@ -41,21 +42,11 @@
         make-federated-shadow-mutator
         make-federated-gossip-stage)
 
-(def +fnv64-offset+ #xcbf29ce484222325)
-(def +fnv64-prime+  #x100000001b3)
-(def +fnv64-mask+   #xffffffffffffffff)
-
 (def (%fnv64-byte (h : :integer) (b : :fixnum)) => :integer
-  (bitwise-and (* (bitwise-xor h (fxand b #xff)) +fnv64-prime+) +fnv64-mask+))
+  (:- (fnv64-mix-u8 h b) :integer))
 
 (def (%fnv64-str (h : :integer) (s : :string)) => :integer
-  (let* ((bs (string->bytes s))
-         (n  (u8vector-length bs)))
-    (:- (let lp ((i 0) (acc (%fnv64-byte h #x1f)))
-          (if (fx>= i n)
-            acc
-            (lp (fx+ i 1) (%fnv64-byte acc (u8vector-ref bs i)))))
-        :integer)))
+  (:- (fnv64-u8vector (string->bytes s) (fnv64-mix-u8 h #x1f)) :integer))
 
 (def (%fnv64-int (h : :integer) (v : :integer)) => :integer
   (%fnv64-str h (number->string v)))

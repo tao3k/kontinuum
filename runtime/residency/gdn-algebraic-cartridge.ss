@@ -63,10 +63,6 @@
         quantize-gdn-cartridge-q8
         dequantize-gdn-cartridge-q8)
 
-(def +fnv64-offset+ #xCBF29CE484222325)
-(def +fnv64-prime+  #x100000001B3)
-(def +fnv64-mask+   #xFFFFFFFFFFFFFFFF)
-
 (defstruct gdn-algebraic-cartridge-rec
   (id domain-tag policy-seal n-heads dk dv token-count has-hard-reset?
    a-f32 b-f32 lineage-ids content-seal)

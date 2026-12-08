@@ -10,7 +10,7 @@
 ;;; optional adaptive `0-ULP` Pillar 1 (`ExactBitplaneLmHeadPruner.`) dispatch.
 
 (import (only-in :clan/poo/object .o .@ .call)
-        :tao3k/kontinuum/csrc/ffi-gpu-device
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe host-os-telemetry-u64!)
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         "device-program.ss"
@@ -39,8 +39,10 @@
     (lambda () (gpu-prog-runtime-bufs prog))))
 
 (def (metal-process-major-page-faults)
-  (let ((v (c-kont-gpu-process-majflt)))
-    (if (< v 0) 0 v)))
+  (let ((buf (make-u64vector 12 0)))
+    (if (fx= (host-os-telemetry-u64! buf) 1)
+      (u64vector-ref buf 11)
+      0)))
 
 (register-process-majflt-probe! metal-process-major-page-faults)
 

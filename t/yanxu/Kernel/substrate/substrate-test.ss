@@ -14,7 +14,6 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (prefix-in :clan/poo/testing/property/model model.)
         (only-in :clan/poo/testing/property/test require-passed)
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export substrate-test)
 

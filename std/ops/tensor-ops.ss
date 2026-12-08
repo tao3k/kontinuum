@@ -31,6 +31,10 @@
   scaled-add-f32!
   argmax-f32
   rmsnorm-f32!
+  rmsnorm-rows-f32!
+  rmsnorm-rows-f32
+  rmsnorm-unit-f32!
+  rmsnorm-unit-rows-f32!
   silu-f64
   swiglu-f32!
   softmax-f32!
@@ -118,6 +122,46 @@
                             (##fl* (##fl* (##f32vector-ref x (##fx+ x-off i)) inv-rms)
                                    (##f32vector-ref w (##fx+ w-off i))))
           (lp (##fx+ i 1))))))
+  (void))
+
+;; Batched row-wise RMSNorm over `rows` contiguous rows of width `dim` via `rmsnorm-f32!`.
+(def (rmsnorm-rows-f32! (x : :f32vector) (w : :f32vector) (out : :f32vector)
+                        (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-5)) => :void
+  (let blp ((b 0))
+    (when (##fx< b rows)
+      (let ((base (##fx* b dim)))
+        (rmsnorm-f32! x base w 0 out base dim eps))
+      (blp (##fx+ b 1))))
+  (void))
+
+(def (rmsnorm-rows-f32 (x : :f32vector) (w : :f32vector)
+                       (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-5)) => :f32vector
+  (let ((out (make-f32vector (fx* rows dim) 0.0)))
+    (rmsnorm-rows-f32! x w out rows dim eps)
+    out))
+
+;; Unit-weight RMSNorm (`w = 1.0`): `out[i] = x[i] / sqrt(mean(x^2) + eps)`.
+(def (rmsnorm-unit-f32! (x : :f32vector) (x-off : :fixnum)
+                        (out : :f32vector) (out-off : :fixnum)
+                        (n : :fixnum) (eps : :flonum := 1e-6)) => :void
+  (when (fx> n 0)
+    (let* ((ss      (l2-norm-sq-f32 x x-off x x-off n))
+           (inv-rms (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact n)) eps)))))
+      (let lp ((i 0))
+        (when (##fx< i n)
+          (##f32vector-set! out (##fx+ out-off i)
+                            (##fl* (##f32vector-ref x (##fx+ x-off i)) inv-rms))
+          (lp (##fx+ i 1))))))
+  (void))
+
+;; Batched unit-weight row-wise RMSNorm over `rows` contiguous rows of width `dim`.
+(def (rmsnorm-unit-rows-f32! (x : :f32vector) (out : :f32vector)
+                             (rows : :fixnum) (dim : :fixnum) (eps : :flonum := 1e-6)) => :void
+  (let blp ((b 0))
+    (when (##fx< b rows)
+      (let ((base (##fx* b dim)))
+        (rmsnorm-unit-f32! x base out base dim eps))
+      (blp (##fx+ b 1))))
   (void))
 
 ;; Numerically stable Softmax over `x[x-off .. x-off + n)` -> `out[out-off .. out-off + n)`.
@@ -240,6 +284,10 @@
     scaled-add-f32!
     argmax-f32
     rmsnorm-f32!
+    rmsnorm-rows-f32!
+    rmsnorm-rows-f32
+    rmsnorm-unit-f32!
+    rmsnorm-unit-rows-f32!
     silu-f64
     swiglu-f32!
     softmax-f32!

@@ -13,7 +13,6 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/ascent-scheduler/objects)
 (export main)
 

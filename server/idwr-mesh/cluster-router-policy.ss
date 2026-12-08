@@ -29,6 +29,7 @@
         router-member-int?)
 
 (import (only-in :clan/poo/object .def .o .ref .+ .call)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
@@ -87,24 +88,9 @@
 (def (router-aref a k dflt)
   (let ((p (assoc k a))) (if p (cdr p) dflt)))
 
-(def (router-strip-cr s)
-  (let ((n (string-length s)))
-    (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
-      (substring s 0 (- n 1))
-      s)))
+(def (router-strip-cr s) (str-strip-cr s))
 
-(def (router-trim-ws s)
-  (let* ((n (string-length s))
-         (i (let lp ((k 0))
-              (if (and (< k n) (let ((c (string-ref s k)))
-                                 (or (char=? c #\space) (char=? c #\tab))))
-                (lp (+ k 1)) k)))
-         (j (let lp ((k n))
-              (if (and (> k i) (let ((c (string-ref s (- k 1))))
-                                 (or (char=? c #\space) (char=? c #\tab)
-                                     (char=? c #\return) (char=? c #\newline))))
-                (lp (- k 1)) k))))
-    (substring s i j)))
+(def (router-trim-ws s) (str-trim s))
 
 (def (router-parse-backend-spec spec idx)
   (cond

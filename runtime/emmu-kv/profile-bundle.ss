@@ -9,7 +9,8 @@
 ;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import (only-in :tao3k/kontinuum/runtime/inference-engine/plan-policy kdt-install-u32!))
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/plan-policy kdt-install-u32!))
 
 (export profile-bundle-install-atomic-u32!
         profile-bundle-rollback!
@@ -32,24 +33,20 @@
 (def +kdt-max-rules+           64)
 (def +kdt-words-per-rule+      8)
 
-(def +fnv64-offset+ 14695981039346656037)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
-(def +u32-max+      #xFFFFFFFF)
+(def +u32-max+ +u32-mask+)
 
 (def (%pb-u64-exact? x) => :boolean
   (if (and (integer? x) (exact? x) (>= x 0) (<= x +u64-mask+)) #t #f))
 
 (def (%pb-u32-exact? x) => :boolean
-  (if (and (integer? x) (exact? x) (>= x 0) (<= x +u32-max+)) #t #f))
+  (if (and (integer? x) (exact? x) (>= x 0) (<= x +u32-mask+)) #t #f))
 
-(def (%fnv64-mix-u32 h v)
-  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv64-prime+) +u64-mask+))
+(def (%fnv64-mix-u32 h v) (fnv64-mix-u32 h v))
 
 (def (%fnv64-mix-u64 h v)
-  (let* ((lo (bitwise-and v #xFFFFFFFF))
-         (hi (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
-    (%fnv64-mix-u32 (%fnv64-mix-u32 h lo) hi)))
+  (let* ((lo (bitwise-and v +u32-mask+))
+         (hi (bitwise-and (arithmetic-shift v -32) +u32-mask+)))
+    (fnv64-mix-u32 (fnv64-mix-u32 h lo) hi)))
 
 (def (%runtime-policy-digest-fnv64 pol-u32)
   (let* ((h (%fnv64-mix-u32 (%fnv64-mix-u32 +fnv64-offset+ +rp-magic+) +rp-version+)))

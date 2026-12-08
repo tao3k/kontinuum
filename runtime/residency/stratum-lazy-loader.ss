@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-mmap-copy-u8)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops still-arena-copy-u8)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  headroom-overclock-desc
@@ -425,7 +425,7 @@
       (let-values (((buf len dg)
                     (lazy-model-export-slab-u8 (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
         (if (and (u8vector? buf) (> len 0) (<= len dst-cap)
-                 (fx= (c-kont-mmap-copy-u8 dst-addr 0 buf 0 len 0) 1))
+                 (fx= (still-arena-copy-u8 dst-addr 0 buf 0 len 0) 1))
           (values len dg)
           (values 0 0))))))
 
@@ -437,7 +437,7 @@
     (if (or (<= src-addr 0) (<= src-len 0))
       0
       (let ((buf (make-u8vector src-len 0)))
-        (if (fx= (c-kont-mmap-copy-u8 src-addr 0 buf 0 src-len 1) 1)
+        (if (fx= (still-arena-copy-u8 src-addr 0 buf 0 src-len 1) 1)
           (lazy-model-import-slab-u8!
             (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) buf src-len expected-digest)
           0)))))

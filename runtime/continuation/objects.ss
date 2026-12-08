@@ -10,8 +10,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime "./types.ss"
         "./funcs.ss"
-        "../concurrency/objects.ss"
-        :tao3k/kontinuum/csrc/ffi)
+        "../concurrency/objects.ss")
 (export continuation-backend-symbol
         reset reset-thunk
         shift shift-proc

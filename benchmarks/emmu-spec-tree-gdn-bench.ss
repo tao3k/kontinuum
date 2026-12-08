@@ -12,7 +12,7 @@
 ;;;      Comparing `K=1` baseline vs `K=8` speculative tree (`0-ULP` verified!).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/wave-executor

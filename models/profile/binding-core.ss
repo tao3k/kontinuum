@@ -11,6 +11,10 @@
 ;;;   Exact Scheme mirror of `csrc/include/kont_weight_binding.h` and
 ;;;   `csrc/core/weight_binding.c` (Lean 4 Theorems 1 & 6; Quint M5).
 
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ fnv64-mix-u8 fnv64-mix-le-bytes fnv64-mix-string)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u16-le! u8-put-ascii!))
+
 (export (struct-out weight-binding-entry)
         (struct-out compiled-weight-binding-table)
         +wbt-magic+
@@ -91,10 +95,6 @@
 (def +wflag-force-f32+ 8)
 (def +wflag-vector+    16)
 (def +wflag-alias+     32)
-
-(def +fnv64-offset+ #xCBF29CE484222325)
-(def +fnv64-prime+  #x100000001B3)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
 
 (defstruct weight-binding-entry
   ((role         : :symbol)
@@ -271,25 +271,18 @@
                 #f))
              (else (lp (fx+ i 1) n-ph)))))))))
 
-;; Exact mirror of C11 `kont_weight_binding_digest_fnv64`.
+;; Exact mirror of C11 `kont_weight_binding_digest_fnv64` via `Std.Ops` `HashOps.`.
 (def (fnv64-byte (h : :integer) (b : :fixnum)) => :integer
-  (bitwise-and (* (bitwise-xor h (fxand b #xFF)) +fnv64-prime+) +u64-mask+))
+  (:- (fnv64-mix-u8 h b) :integer))
 
 (def (fnv64-u16 (h : :integer) (v : :fixnum)) => :integer
-  (fnv64-byte (fnv64-byte h (fxand v #xFF)) (fxand (fxarithmetic-shift-right v 8) #xFF)))
+  (fnv64-mix-le-bytes h v 2))
 
 (def (fnv64-u32 (h : :integer) (v : :fixnum)) => :integer
-  (let* ((h1 (fnv64-byte h (fxand v #xFF)))
-         (h2 (fnv64-byte h1 (fxand (fxarithmetic-shift-right v 8) #xFF)))
-         (h3 (fnv64-byte h2 (fxand (fxarithmetic-shift-right v 16) #xFF))))
-    (fnv64-byte h3 (fxand (fxarithmetic-shift-right v 24) #xFF))))
+  (fnv64-mix-le-bytes h v 4))
 
 (def (fnv64-cstr (h : :integer) (s : :string)) => :integer
-  (let ((len (string-length s)))
-    (let lp ((i 0) (acc h))
-      (if (fx>= i len)
-        (fnv64-byte acc 0)
-        (lp (fx+ i 1) (fnv64-byte acc (char->integer (string-ref s i))))))))
+  (:- (fnv64-mix-u8 (fnv64-mix-string h s) 0) :integer))
 
 (def (weight-binding-entries-digest-fnv64 (entries : :list) (meta-flags : :fixnum)) => :integer
   (let* ((n (length entries))
@@ -323,21 +316,18 @@
             (let ((rid (weight-role->id be.role))
                   (fid (layer-filter->id be.layer-filter))
                   (tid (weight-transform->id be.transform)))
-              (u8vector-set! buf base       (fxand rid #xFF))
-              (u8vector-set! buf (fx+ base 1) (fxand (fxarithmetic-shift-right rid 8) #xFF))
+              (u8-put-u16-le! buf base rid)
               (u8vector-set! buf (fx+ base 2) (fxand fid #xFF))
               (u8vector-set! buf (fx+ base 3) (fxand tid #xFF))
               (u8vector-set! buf (fx+ base 4) (fxand be.flags #xFF))
-              (let ((gl (fxmin (string-length be.gguf-pat) (fx- +wbt-pat-max+ 1))))
-                (let glp ((j 0))
-                  (when (fx< j gl)
-                    (u8vector-set! buf (fx+ base 8 j) (char->integer (string-ref be.gguf-pat j)))
-                    (glp (fx+ j 1)))))
-              (let ((sl (fxmin (string-length be.st-pat) (fx- +wbt-pat-max+ 1))))
-                (let slp ((j 0))
-                  (when (fx< j sl)
-                    (u8vector-set! buf (fx+ base 8 +wbt-pat-max+ j) (char->integer (string-ref be.st-pat j)))
-                    (slp (fx+ j 1)))))))
+              (let ((gp (if (fx> (string-length be.gguf-pat) (fx- +wbt-pat-max+ 1))
+                          (substring be.gguf-pat 0 (fx- +wbt-pat-max+ 1))
+                          be.gguf-pat))
+                    (sp (if (fx> (string-length be.st-pat) (fx- +wbt-pat-max+ 1))
+                          (substring be.st-pat 0 (fx- +wbt-pat-max+ 1))
+                          be.st-pat)))
+                (u8-put-ascii! buf (fx+ base 8) gp)
+                (u8-put-ascii! buf (fx+ base 8 +wbt-pat-max+) sp))))
           (lp (cdr xs) (fx+ idx 1)))))))
 
 ;; Required canonical roles per orthogonal `(attention-kind, ffn-kind, state-kind)` (Quint M5).

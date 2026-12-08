@@ -28,6 +28,9 @@
 ;;;      `0-ULP` identity when `alpha == 0.0`.
 
 (import (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u32-le! u8-ref-u32-le u8-put-u64-le! u8-ref-u64-le f32vector-copy)
         (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
                  flonum->f32-bits
                  f32-bits->flonum)
@@ -62,9 +65,6 @@
 (def +kltc-overhead-bytes+ 64)
 (def +kltc-max-thoughts+   64)
 (def +u64-limit+           #x10000000000000000)
-(def +fnv64-offset+        #xCBF29CE484222325)
-(def +fnv64-prime+         #x100000001B3)
-(def +fnv64-mask+          #xFFFFFFFFFFFFFFFF)
 
 (defstruct latent-graft-adapter
   (adapter-id
@@ -105,14 +105,7 @@
             ((%f32-val-finite? (f32vector-ref v i)) (lp (fx+ i 1)))
             (else #f)))))
 
-(def (%f32vec-clone (v : :f32vector))
-  (let* ((n (f32vector-length v))
-         (c (make-f32vector n 0.0)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (f32vector-set! c i (f32vector-ref v i))
-        (lp (fx+ i 1))))
-    c))
+(def (%f32vec-clone (v : :f32vector)) (f32vector-copy v))
 
 (def (%non-empty-str? x) => :boolean
   (and (string? x) (fx> (string-length x) 0)))
@@ -120,40 +113,13 @@
 (def (%valid-u64-domain? d) => :boolean
   (and (integer? d) (exact? d) (> d 0) (< d +u64-limit+)))
 
-;; Exact little-endian u32 / u64 codec using arbitrary-precision exact integers.
-(def (%put-u32-le! (bv : :u8vector) (off : :fixnum) (val : :integer))
-  (u8vector-set! bv off       (bitwise-and val #xFF))
-  (u8vector-set! bv (fx+ off 1) (bitwise-and (arithmetic-shift val -8) #xFF))
-  (u8vector-set! bv (fx+ off 2) (bitwise-and (arithmetic-shift val -16) #xFF))
-  (u8vector-set! bv (fx+ off 3) (bitwise-and (arithmetic-shift val -24) #xFF)))
-
-(def (%get-u32-le (bv : :u8vector) (off : :fixnum)) => :integer
-  (+ (u8vector-ref bv off)
-     (arithmetic-shift (u8vector-ref bv (fx+ off 1)) 8)
-     (arithmetic-shift (u8vector-ref bv (fx+ off 2)) 16)
-     (arithmetic-shift (u8vector-ref bv (fx+ off 3)) 24)))
-
-(def (%put-u64-le! (bv : :u8vector) (off : :fixnum) (val : :integer))
-  (let lp ((i 0))
-    (when (fx< i 8)
-      (u8vector-set! bv (fx+ off i)
-                     (bitwise-and (arithmetic-shift val (fx* -8 i)) #xFF))
-      (lp (fx+ i 1)))))
-
-(def (%get-u64-le (bv : :u8vector) (off : :fixnum)) => :integer
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i 8)
-      acc
-      (lp (fx+ i 1)
-          (+ acc (arithmetic-shift (u8vector-ref bv (fx+ off i)) (fx* 8 i)))))))
-
+;; Exact little-endian u32/u64 & FNV-64 range helpers (delegated to `Std.Ops`).
+(def (%put-u32-le! (bv : :u8vector) (off : :fixnum) (val : :integer)) (u8-put-u32-le! bv off val))
+(def (%get-u32-le  (bv : :u8vector) (off : :fixnum)) => :integer (:- (u8-ref-u32-le bv off) :integer))
+(def (%put-u64-le! (bv : :u8vector) (off : :fixnum) (val : :integer)) (u8-put-u64-le! bv off val))
+(def (%get-u64-le  (bv : :u8vector) (off : :fixnum)) => :integer (:- (u8-ref-u64-le bv off) :integer))
 (def (%fnv64-u8-range (bv : :u8vector) (start : :fixnum) (end : :fixnum)) => :integer
-  (let lp ((i start) (h +fnv64-offset+))
-    (if (fx>= i end)
-      h
-      (lp (fx+ i 1)
-          (bitwise-and (* (bitwise-xor h (u8vector-ref bv i)) +fnv64-prime+)
-                       +fnv64-mask+)))))
+  (:- (fnv64-u8vector-range bv start end) :integer))
 
 (def (%adapter-seal-hex aid sm dm d-src d-dst r dom pseal vf sf uf) => :string
   (let* ((meta (string-append aid "|" sm "|" dm "|"

@@ -10,7 +10,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/metal-eval-bridge

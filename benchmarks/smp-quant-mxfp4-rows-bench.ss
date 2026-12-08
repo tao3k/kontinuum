@@ -12,8 +12,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/server/compute-plane/worker-pool
-        :tao3k/kontinuum/server/compute-plane/quant-dispatch
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/server/compute-plane/quant-dispatch)
 (export main)
 
 (def (median-ms xs)

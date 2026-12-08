@@ -22,7 +22,6 @@
         :std/os/pid
         :std/misc/ports
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast

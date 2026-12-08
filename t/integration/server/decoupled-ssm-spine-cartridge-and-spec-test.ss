@@ -28,7 +28,6 @@
         :std/test
         :std/os/pid
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope

@@ -13,8 +13,10 @@
 
 (import :std/crypto/digest
         (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +sm64-gamma+
                  splitmix64-step
-                 fnv64-u8vector-range))
+                 fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-cp-at))
 
 (export dtype-name
         dtype-parse
@@ -186,7 +188,7 @@
   (if (not (and (exact-integer? seed) (exact-integer? step)))
     0.0
     (let* ((s64 (bitwise-and seed +u64-mask+))
-           (p64 (bitwise-and (* (bitwise-and step #xFFFFFFFF) #x9e3779b97f4a7c15) +u64-mask+))
+           (p64 (bitwise-and (* (bitwise-and step #xFFFFFFFF) +sm64-gamma+) +u64-mask+))
            (z   (splitmix64-mix (bitwise-xor s64 p64 #x517cc1b727220a95))))
       (fl* (exact->inexact (arithmetic-shift z -11))
            (fl/ 1.0 9007199254740992.0)))))
@@ -198,7 +200,7 @@
           (idx (bitwise-and choice-index #xFFFFFFFF)))
       (if (= idx 0)
         b64
-        (let* ((salt0 (splitmix64-mix (bitwise-and (* idx #x9e3779b97f4a7c15) +u64-mask+)))
+        (let* ((salt0 (splitmix64-mix (bitwise-and (* idx +sm64-gamma+) +u64-mask+)))
                (salt  (if (= salt0 0) 1 salt0)))
           (bitwise-xor b64 salt))))))
 
@@ -215,36 +217,8 @@
         (if (= h 0) 1 h)))))
 
 (def (bpe-decode-utf8-cp (buf : :u8vector) (len : :fixnum)) => :fixnum
-  (let ((eff (min len (u8vector-length buf))))
-    (if (fx<= eff 0)
-      0
-      (let ((c0 (u8vector-ref buf 0)))
-        (cond
-          ((fx< c0 #x80)
-           (fxior (fxarithmetic-shift-left c0 3) 1))
-          ((and (fx= (fxand c0 #xE0) #xC0) (fx>= eff 2)
-                (fx= (fxand (u8vector-ref buf 1) #xC0) #x80))
-           (let ((cp (fxior (fxarithmetic-shift-left (fxand c0 #x1F) 6)
-                            (fxand (u8vector-ref buf 1) #x3F))))
-             (fxior (fxarithmetic-shift-left cp 3) 2)))
-          ((and (fx= (fxand c0 #xF0) #xE0) (fx>= eff 3)
-                (fx= (fxand (u8vector-ref buf 1) #xC0) #x80)
-                (fx= (fxand (u8vector-ref buf 2) #xC0) #x80))
-           (let ((cp (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
-                            (fxarithmetic-shift-left (fxand (u8vector-ref buf 1) #x3F) 6)
-                            (fxand (u8vector-ref buf 2) #x3F))))
-             (fxior (fxarithmetic-shift-left cp 3) 3)))
-          ((and (fx= (fxand c0 #xF8) #xF0) (fx>= eff 4)
-                (fx= (fxand (u8vector-ref buf 1) #xC0) #x80)
-                (fx= (fxand (u8vector-ref buf 2) #xC0) #x80)
-                (fx= (fxand (u8vector-ref buf 3) #xC0) #x80))
-           (let ((cp (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
-                            (fxarithmetic-shift-left (fxand (u8vector-ref buf 1) #x3F) 12)
-                            (fxarithmetic-shift-left (fxand (u8vector-ref buf 2) #x3F) 6)
-                            (fxand (u8vector-ref buf 3) #x3F))))
-             (fxior (fxarithmetic-shift-left cp 3) 4)))
-          (else
-           (fxior (fxarithmetic-shift-left c0 3) 1)))))))
+  (let-values (((cp n) (utf8-decode-cp-at buf len)))
+    (if (fx= n 0) 0 (fxior (fxarithmetic-shift-left cp 3) n))))
 
 (def (ssm-ring-max-rows-checked ring-budget-mib ssm-slot-bytes)
   (if (or (not (%dcs-u64? ring-budget-mib)) (not (%dcs-u64? ssm-slot-bytes))

@@ -14,7 +14,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
         :std/sync/atomic
         :std/sync/nursery
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common
         :tao3k/kontinuum/benchmarks/lib/adaptive-scheduler)
 

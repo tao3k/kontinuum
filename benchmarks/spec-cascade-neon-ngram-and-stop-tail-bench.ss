@@ -8,7 +8,7 @@
 ;;;      over `256`, `512`, and `900`-token decode streams with `4` stop sequences.
 ;;;   2. Live wait-free seqlock cross-request memo graft + wave chaining.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import 
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)

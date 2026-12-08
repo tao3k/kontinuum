@@ -20,6 +20,9 @@
 ;;;   Typed AOT compiled module so it links directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server`.
 
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
+
 (export (struct-out plan-op)
         (struct-out compiled-plan)
         +plan-magic+
@@ -149,10 +152,9 @@
 (def +plan-flag-use-ext-prov+   8)
 (def +plan-flag-known-mask+     #x0F)
 
-(def +plan-fnv64-offset+ 14695981039346656037)
-(def +plan-fnv64-prime+  1099511628211)
-(def +plan-u64-mask+     #xffffffffffffffff)
-(def +plan-u32-mask+     #xffffffff)
+(def +plan-fnv64-offset+ +fnv64-offset+)
+(def +plan-u64-mask+     +u64-mask+)
+(def +plan-u32-mask+     +u32-mask+)
 
 (defstruct plan-op
   ((opcode    : :fixnum)
@@ -192,8 +194,7 @@
     (else      2)))
 
 (def (plan-fnv64-mix-u32 (h : :integer) (v : :integer)) => :integer
-  (bitwise-and (* (bitwise-xor h (bitwise-and v +plan-u32-mask+)) +plan-fnv64-prime+)
-               +plan-u64-mask+))
+  (:- (fnv64-mix-u32 h v) :integer))
 
 (def (pack-plan-op-w0 (op : plan-op)) => :integer
   (using (o op :- plan-op)

@@ -16,7 +16,8 @@
 ;;;   - Mutex-protected active-connection semaphore (`active < max-conns`), returning
 ;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
 
-(import :std/encoding/json)
+(import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr))
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -68,28 +69,11 @@
         (lp (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc)))
        (else (lp (fx+ i 1) start acc))))))
 
-(def (%trim-cr (s : :string)) => :string
-  (let ((n (string-length s)))
-    (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
-      (substring s 0 (- n 1))
-      s)))
+(def (%trim-cr (s : :string)) => :string (str-strip-cr s))
 
-(def (%ascii-lower (s : :string)) => :string
-  (let* ((n (string-length s))
-         (out (make-string n)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (string-set! out i (char-downcase (string-ref s i)))
-        (lp (fx+ i 1))))
-    out))
+(def (%ascii-lower (s : :string)) => :string (string-downcase s))
 
-(def (%trim-ws (s : :string)) => :string
-  (let* ((n (string-length s))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
+(def (%trim-ws (s : :string)) => :string (str-trim s))
 
 (def (%read-header-bytes conn (max-hdr : :fixnum))
   (let ((buf (make-u8vector max-hdr 0)))

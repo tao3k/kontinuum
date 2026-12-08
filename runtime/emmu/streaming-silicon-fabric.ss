@@ -9,7 +9,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
+(import (only-in :std/encoding/json json->string)
+        :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave)
@@ -252,28 +253,9 @@
       1 (make-hash-table) 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (%join-strings xs sep)
-  (if (null? xs)
-      ""
-      (let lp ((rest (cdr xs)) (acc (car xs)))
-        (if (null? rest) acc (lp (cdr rest) (string-append acc sep (car rest)))))))
+  (string-join xs sep))
 
-(def (%json-escape-str (s : :string))
-  (let ((n (string-length s))
-        (out (open-output-string)))
-    (write-char #\" out)
-    (let lp ((i 0))
-      (when (< i n)
-        (let ((ch (string-ref s i)))
-          (cond
-           ((char=? ch #\") (display "\\\"" out))
-           ((char=? ch #\\) (display "\\\\" out))
-           ((char=? ch #\newline) (display "\\n" out))
-           ((char=? ch #\return) (display "\\r" out))
-           ((char=? ch #\tab) (display "\\t" out))
-           (else (write-char ch out))))
-        (lp (+ i 1))))
-    (write-char #\" out)
-    (get-output-string out)))
+(def (%json-escape-str (s : :string)) (json->string s))
 
 (def (%json-val v)
   (cond

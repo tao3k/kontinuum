@@ -16,7 +16,7 @@
 ;;; Zero Python dependencies — strictly sealed 5-route OpenAI HTTP/1.1 + SSE API.
 
 (import "lib/eval-http.ss"
-        (only-in :tao3k/kontinuum/csrc/ffi c-kont-bench-dram-pool-cycles))
+ (only-in c-kont-bench-dram-pool-cycles))
 
 (def (launch-serve serve-bin port model-dir dtype arena-blocks max-seq extra-env)
   (launch-serve-env serve-bin port model-dir dtype arena-blocks max-seq extra-env 180))

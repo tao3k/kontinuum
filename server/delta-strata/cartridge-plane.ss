@@ -20,9 +20,8 @@
 ;;;      `GET /v1/cartridges/telemetry` and `POST /v1/cartridges/compose`.
 
 (import :std/misc/ports
-        (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-                 flonum->f32-bits
-                 f32-bits->flonum)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
+                 u32->hex8 f32vector->hex-be hex-be->f32vector)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
@@ -45,34 +44,9 @@
 (def +gdn-cartridge-disk-schema+ "kontinuum.gdn-algebraic-cartridge.v1")
 (def +emmu-effect-mount-cartridge+ 'emmu/mount-cartridge)
 
-(def (%hex32 (w : :integer)) => :string
-  (let* ((s (number->string (bitwise-and w #xFFFFFFFF) 16))
-         (pad (max 0 (- 8 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
-
-(def (%f32vector->hex (v : :f32vector)) => :string
-  (let ((n (f32vector-length v))
-        (sp (open-output-string)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (display (%hex32 (flonum->f32-bits (f32vector-ref v i))) sp)
-        (lp (fx+ i 1))))
-    (get-output-string sp)))
-
-(def (%hex->f32vector (s : :string) (expected-len : :fixnum))
-  (if (not (and (string? s) (fx= (string-length s) (fx* expected-len 8))))
-    #f
-    (let ((v (make-f32vector expected-len 0.0)))
-      (let lp ((i 0))
-        (if (fx>= i expected-len)
-          v
-          (let* ((off (fx* i 8))
-                 (w   (string->number (substring s off (fx+ off 8)) 16)))
-            (if (not (and (integer? w) (>= w 0) (<= w #xFFFFFFFF)))
-              #f
-              (begin
-                (f32vector-set! v i (f32-bits->flonum w))
-                (lp (fx+ i 1))))))))))
+(def (%hex32 (w : :integer)) => :string (u32->hex8 w))
+(def (%f32vector->hex (v : :f32vector)) => :string (f32vector->hex-be v))
+(def (%hex->f32vector (s : :string) (expected-len : :fixnum)) (hex-be->f32vector s expected-len))
 
 (def (%outer-cartridge-payload cid dtag pseal nh dk dv tcnt reset? lin cseal ahex bhex) => :string
   (let ((lstr (let lp ((xs lin) (f? #t) (acc ""))

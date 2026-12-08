@@ -19,7 +19,8 @@
 ;;;
 ;;; 100% pure Gerbil/Gambit Scheme over `device-program.ss` — ZERO direct C/FFI.
 
-(import :tao3k/kontinuum/runtime/decode/device-program)
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
+        :tao3k/kontinuum/runtime/decode/device-program)
 
 (export
   make-gdn-lineage-pool
@@ -42,23 +43,8 @@
 
 (def +gdn-pool-async-soft-watermark+ 4)
 
-(def (%gdn-put-u32! u off val)
-  (let ((v (bitwise-and val #xFFFFFFFF)))
-    (u8vector-set! u off       (bitwise-and v #xFF))
-    (u8vector-set! u (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-    (u8vector-set! u (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-    (u8vector-set! u (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF))))
-
 (def (%gdn-write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
-  (let ((base (* idx +dev-disp-bytes+)))
-    (do ((i 0 (+ i 1))) ((= i +dev-disp-bytes+)) (u8vector-set! tape (+ base i) 0))
-    (%gdn-put-u32! tape base        +dev-disp-blit-copy+)
-    (%gdn-put-u32! tape (+ base 8)  sz)
-    (u8vector-set! tape (+ base 40) 2)
-    (%gdn-put-u32! tape (+ base 44) src-h)
-    (%gdn-put-u32! tape (+ base 48) dst-h)
-    (%gdn-put-u32! tape (+ base 92) src-off)
-    (%gdn-put-u32! tape (+ base 96) dst-off)))
+  (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
 
 ;; Slot descriptor vector (7 fields):
 ;;   0: allocated?  (boolean)

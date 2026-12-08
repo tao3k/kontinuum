@@ -21,14 +21,21 @@
 (export
   ;; MOP receiver generics
   cursor-read-u16 cursor-read-u32 cursor-read-u64 cursor-read-f32
-  cursor-skip parity-equal?
+  cursor-skip parity-equal? tape-pack-dispatch!
   ;; POO prototype hierarchy (admitted into `Std.Ops`)
-  BinaryCursorOps. GgufCursorOps. FloatParityOps.
-  ;; Little-Endian u8vector readers/writers (`:std/vector/u8vector` `little`)
-  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
-  u8-put-u16-le! u8-put-u32-le! u8-put-u64-le! u8-put-f32-le!
+  BinaryCursorOps. BigEndianCursorOps. GgufCursorOps. FloatParityOps. GpuTapeOps.
+  ;; Unified 256B blind GPU dispatch-tape encoder (`kont_gpu_dispatch.h`)
+  +gpu-dispatch-record-bytes+
+  pack-gpu-dispatch-256b!
+  pack-gpu-blit-copy-256b!
+  pack-gpu-blit-zero-256b!
+  ;; Little-Endian & Big-Endian u8vector readers/writers (`:std/vector/u8vector`)
+  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le u8-ref-s32-le u8-ref-f32-le u8-ref-f64-le
+  u8-put-u16-le! u8-put-u32-le! u8-put-u64-le! u8-put-s32-le! u8-put-f32-le! u8-put-f64-le!
+  u8-ref-u16-be u8-ref-u32-be u8-ref-u64-be
+  u8-put-u16-be! u8-put-u32-be! u8-put-u64-be!
   u32->u8v-le u64->u8v-le f32->u8v-le u32s->u8v-le
-  u8-read-cstr
+  u8-read-cstr ascii-string->u8 u8-put-ascii!
   ;; Byte-level LE FNV-1a 64-bit combinators
   fnv64-mix-u16-le fnv64-mix-u32-le fnv64-mix-cstr-bounded fnv64-f32vector
   ;; Buffered file binary readers (`:std/io`)
@@ -38,11 +45,14 @@
   gguf-header-valid? gguf-read-header
   gguf-scalar-bytes gguf-skip-value gguf-read-string gguf-scan-kv!
   gguf-control-token-bytes?
-  ;; IEEE-754 float parity & string utilities
-  f32-bit-equal? f32-within-tol? str-trim str-find-sub)
+  ;; IEEE-754 float parity, string & homogeneous-vector utilities
+  f32-bit-equal? f32-within-tol?
+  str-trim str-strip-cr str-find-sub str-prefix? str-suffix?
+  f32vector-copy u8vector-copy)
 
-(def +gguf-magic+           #x46554747)
-(def +gguf-max-array-depth+ 8)
+(def +gguf-magic+                #x46554747)
+(def +gguf-max-array-depth+      8)
+(def +gpu-dispatch-record-bytes+ 256)
 
 ;;; ============================================================================
 ;;; 1. MOP Receiver Generics & Syntax Helpers
@@ -54,6 +64,8 @@
 (.defgeneric (cursor-read-f32 self buf off) slot: .read-f32)
 (.defgeneric (cursor-skip self buf end pos vtype) slot: .skip)
 (.defgeneric (parity-equal? self a b n) slot: .equal?)
+(.defgeneric (tape-pack-dispatch! self tape rec-idx kind pso-id gx gy gz bx by bz bufs imms)
+  slot: .pack-dispatch!)
 
 (defrules %pack-scalar-u8v ()
   ((_ nbytes setter val)
@@ -74,8 +86,14 @@
 (def (u8-ref-u64-le (buf : :u8vector) (off : :fixnum))
   (u8vector-u64-ref buf off little))
 
+(def (u8-ref-s32-le (buf : :u8vector) (off : :fixnum))
+  (u8vector-s32-ref buf off little))
+
 (def (u8-ref-f32-le (buf : :u8vector) (off : :fixnum))
   (u8vector-float-ref buf off little))
+
+(def (u8-ref-f64-le (buf : :u8vector) (off : :fixnum))
+  (u8vector-double-ref buf off little))
 
 (def (u8-put-u16-le! (buf : :u8vector) (off : :fixnum) v)
   (u8vector-u16-set! buf off (bitwise-and v #xFFFF) little))
@@ -86,8 +104,44 @@
 (def (u8-put-u64-le! (buf : :u8vector) (off : :fixnum) v)
   (u8vector-u64-set! buf off (bitwise-and v #xFFFFFFFFFFFFFFFF) little))
 
+(def (u8-put-s32-le! (buf : :u8vector) (off : :fixnum) v)
+  (u8vector-s32-set! buf off v little))
+
 (def (u8-put-f32-le! (buf : :u8vector) (off : :fixnum) x)
   (u8vector-float-set! buf off (exact->inexact x) little))
+
+(def (u8-put-f64-le! (buf : :u8vector) (off : :fixnum) x)
+  (u8vector-double-set! buf off (exact->inexact x) little))
+
+(def (u8-ref-u16-be (buf : :u8vector) (off : :fixnum))
+  (u8vector-u16-ref buf off big))
+
+(def (u8-ref-u32-be (buf : :u8vector) (off : :fixnum))
+  (u8vector-u32-ref buf off big))
+
+(def (u8-ref-u64-be (buf : :u8vector) (off : :fixnum))
+  (u8vector-u64-ref buf off big))
+
+(def (u8-put-u16-be! (buf : :u8vector) (off : :fixnum) v)
+  (u8vector-u16-set! buf off (bitwise-and v #xFFFF) big))
+
+(def (u8-put-u32-be! (buf : :u8vector) (off : :fixnum) v)
+  (u8vector-u32-set! buf off (bitwise-and v #xFFFFFFFF) big))
+
+(def (u8-put-u64-be! (buf : :u8vector) (off : :fixnum) v)
+  (u8vector-u64-set! buf off (bitwise-and v #xFFFFFFFFFFFFFFFF) big))
+
+;; Low-byte ASCII packing (`char->integer & 0xFF`) for binary wire protocols.
+(def (u8-put-ascii! (buf : :u8vector) (off : :fixnum) (s : :string)) => :fixnum
+  (let ((n (string-length s)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) (fx+ off n))
+      (##u8vector-set! buf (fx+ off i) (fxand (char->integer (string-ref s i)) #xFF)))))
+
+(def (ascii-string->u8 (s : :string)) => :u8vector
+  (let* ((n (string-length s))
+         (v (make-u8vector n 0)))
+    (u8-put-ascii! v 0 s)
+    v))
 
 (def (u32->u8v-le v) (%pack-scalar-u8v 4 u8-put-u32-le! v))
 (def (u64->u8v-le v) (%pack-scalar-u8v 8 u8-put-u64-le! v))
@@ -282,6 +336,12 @@
          (b (let lp ((i n)) (if (and (fx> i a) (char-whitespace? (string-ref s (fx- i 1)))) (lp (fx- i 1)) i))))
     (substring s a b)))
 
+(def (str-strip-cr (s : :string)) => :string
+  (let ((n (string-length s)))
+    (if (and (fx> n 0) (char=? (string-ref s (fx- n 1)) #\return))
+      (substring s 0 (fx- n 1))
+      s)))
+
 ;; Gerbil 0.19 optimizer annotates `string-contains` as `=> :boolean` even though
 ;; it returns a fixnum match index or `#f`; indirecting through a `:t` binding
 ;; preserves native speed while allowing index arithmetic and `substring` calls.
@@ -289,6 +349,18 @@
 
 (def (str-find-sub (hay : :string) (needle : :string) (start : :fixnum := 0))
   (%native-string-contains hay needle start))
+
+(def (str-prefix? (pfx : :string) (s : :string)) => :boolean
+  (if (and (fx<= (string-length pfx) (string-length s)) (string-prefix? pfx s)) #t #f))
+
+(def (str-suffix? (sfx : :string) (s : :string)) => :boolean
+  (if (and (fx<= (string-length sfx) (string-length s)) (string-suffix? sfx s)) #t #f))
+
+(def (f32vector-copy (src : :f32vector)) => :f32vector
+  (subf32vector src 0 (f32vector-length src)))
+
+(def (u8vector-copy (src : :u8vector)) => :u8vector
+  (subu8vector src 0 (u8vector-length src)))
 
 ;;; ============================================================================
 ;;; 7. Admitted POO Prototype Hierarchy (`Std.Ops`)
@@ -312,6 +384,16 @@
   read-file:           read-file-u8-all
   read-head:           read-file-u8-prefix)
 
+(.def (BigEndianCursorOps. @ BinaryCursorOps.)
+  implementation-name: 'stdlib-be-binary-cursor-ops
+  engine-id:           'big-endian-cursor-ops
+  .read-u16:           u8-ref-u16-be
+  .read-u32:           u8-ref-u32-be
+  .read-u64:           u8-ref-u64-be
+  put-u16!:            u8-put-u16-be!
+  put-u32!:            u8-put-u32-be!
+  put-u64!:            u8-put-u64-be!)
+
 (.def (GgufCursorOps. @ BinaryCursorOps.)
   implementation-name: 'gguf-kv-binary-cursor-ops
   engine-id:           'gguf-cursor-ops
@@ -324,9 +406,111 @@
   scan-kv!:            gguf-scan-kv!
   control-bytes?:      gguf-control-token-bytes?)
 
+;; Unified 256-byte blind GPU dispatch-tape record encoders matching
+;; `csrc/include/kont_gpu_dispatch.h` (`sizeof(kont_gpu_dispatch_t) == 256`)
+;; for all 5 GPU actuator slots (`metal`, `cuda`, `ascend`, `rocm`, `vulkan`).
+;; `bufs`: list of `(slot buf-id [byte-off])`;
+;; `imms`: list of `(slot u8vector-or-u32-int)`.
+(def (pack-gpu-dispatch-256b! (tape : :u8vector) (rec-idx : :fixnum)
+                              (kind : :fixnum) (pso-id : :fixnum)
+                              (gx : :fixnum) (gy : :fixnum) (gz : :fixnum)
+                              (bx : :fixnum) (by : :fixnum) (bz : :fixnum)
+                              (bufs : :list) (imms : :list)
+                              (indir-buf : :fixnum := 0) (indir-off : :fixnum := 0))
+  (let ((base (fx* rec-idx +gpu-dispatch-record-bytes+)))
+    (let clr ((i 0))
+      (when (fx< i +gpu-dispatch-record-bytes+)
+        (##u8vector-set! tape (fx+ base i) 0)
+        (clr (fx+ i 1))))
+    (u8-put-u32-le! tape (fx+ base 0)  kind)
+    (u8-put-u32-le! tape (fx+ base 4)  pso-id)
+    (u8-put-u32-le! tape (fx+ base 8)  gx)
+    (u8-put-u32-le! tape (fx+ base 12) gy)
+    (u8-put-u32-le! tape (fx+ base 16) gz)
+    (u8-put-u32-le! tape (fx+ base 20) bx)
+    (u8-put-u32-le! tape (fx+ base 24) by)
+    (u8-put-u32-le! tape (fx+ base 28) bz)
+    (when (not (fx= indir-buf 0))
+      (u8-put-u32-le! tape (fx+ base 32) indir-buf)
+      (u8-put-u32-le! tape (fx+ base 36) indir-off))
+    (let blp ((bs bufs) (i 0))
+      (if (or (null? bs) (fx>= i 12))
+        (##u8vector-set! tape (fx+ base 40) i)
+        (let* ((b (car bs))
+               (bo (if (pair? (cddr b)) (caddr b) 0)))
+          (u8-put-u32-le! tape (fx+ base 44 (fx* i 4)) (cadr b))
+          (u8-put-u32-le! tape (fx+ base 92 (fx* i 4)) bo)
+          (##u8vector-set! tape (fx+ base 140 i) (car b))
+          (blp (cdr bs) (fx+ i 1)))))
+    (let ilp ((is imms) (i 0) (ioff 0))
+      (if (or (null? is) (fx>= i 8))
+        (##u8vector-set! tape (fx+ base 41) i)
+        (let* ((im   (car is))
+               (slot (car im))
+               (val  (cadr im)))
+          (cond
+            ((u8vector? val)
+             (let ((blen (##u8vector-length val)))
+               (if (fx> (fx+ ioff blen) 64)
+                 (##u8vector-set! tape (fx+ base 41) i)
+                 (begin
+                   (##u8vector-set! tape (fx+ base 152 i) slot)
+                   (##u8vector-set! tape (fx+ base 160 i) ioff)
+                   (##u8vector-set! tape (fx+ base 168 i) blen)
+                   (subu8vector-move! val 0 blen tape (fx+ base 176 ioff))
+                   (ilp (cdr is) (fx+ i 1) (fx+ ioff blen))))))
+            (else
+             (if (fx> (fx+ ioff 4) 64)
+               (##u8vector-set! tape (fx+ base 41) i)
+               (begin
+                 (##u8vector-set! tape (fx+ base 152 i) slot)
+                 (##u8vector-set! tape (fx+ base 160 i) ioff)
+                 (##u8vector-set! tape (fx+ base 168 i) 4)
+                 (u8-put-u32-le! tape (fx+ base 176 ioff) val)
+                 (ilp (cdr is) (fx+ i 1) (fx+ ioff 4))))))))))
+  (void))
+
+(def (pack-gpu-blit-copy-256b! (tape : :u8vector) (rec-idx : :fixnum)
+                               src-h dst-h (sz 0) (src-off 0) (dst-off 0))
+  (let ((base (fx* rec-idx +gpu-dispatch-record-bytes+)))
+    (let clr ((i 0))
+      (when (fx< i +gpu-dispatch-record-bytes+)
+        (##u8vector-set! tape (fx+ base i) 0)
+        (clr (fx+ i 1))))
+    (u8-put-u32-le! tape base 3)
+    (u8-put-u32-le! tape (fx+ base 8) sz)
+    (##u8vector-set! tape (fx+ base 40) 2)
+    (u8-put-u32-le! tape (fx+ base 44) src-h)
+    (u8-put-u32-le! tape (fx+ base 48) dst-h)
+    (u8-put-u32-le! tape (fx+ base 92) src-off)
+    (u8-put-u32-le! tape (fx+ base 96) dst-off))
+  (void))
+
+(def (pack-gpu-blit-zero-256b! (tape : :u8vector) (rec-idx : :fixnum)
+                               dst-h (sz 0) (dst-off 0))
+  (let ((base (fx* rec-idx +gpu-dispatch-record-bytes+)))
+    (let clr ((i 0))
+      (when (fx< i +gpu-dispatch-record-bytes+)
+        (##u8vector-set! tape (fx+ base i) 0)
+        (clr (fx+ i 1))))
+    (u8-put-u32-le! tape base 4)
+    (u8-put-u32-le! tape (fx+ base 8) sz)
+    (##u8vector-set! tape (fx+ base 40) 1)
+    (u8-put-u32-le! tape (fx+ base 44) dst-h)
+    (u8-put-u32-le! tape (fx+ base 92) dst-off))
+  (void))
+
 (.def (FloatParityOps. @ BinaryCursorOps.)
   implementation-name: 'ieee754-float-parity-ops
   engine-id:           'float-parity-ops
   .equal?:             f32-bit-equal?
   within-tol?:         f32-within-tol?
   hash-f32:            fnv64-f32vector)
+
+(.def (GpuTapeOps. @ BinaryCursorOps.)
+  implementation-name: 'blind-gpu-dispatch-tape-ops
+  engine-id:           'gpu-tape-ops
+  record-bytes:        +gpu-dispatch-record-bytes+
+  .pack-dispatch!:     pack-gpu-dispatch-256b!
+  pack-blit-copy!:     pack-gpu-blit-copy-256b!
+  pack-blit-zero!:     pack-gpu-blit-zero-256b!)

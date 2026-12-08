@@ -49,6 +49,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-dual-lane-128)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -154,32 +156,11 @@
     decisions:              [(List FederatedImportDecision)]))
 
 ;; ============================================================================
-;; Deterministic Dual-Lane 128-bit Content Digest (Zero-FFI, Pure Exact Math)
+;; Deterministic Dual-Lane 128-bit Content Digest (`Std.Ops` `HashOps.`)
 ;; ============================================================================
-(def +mask64+ #xffffffffffffffff)
-(def +fnv64-offset-a+ #xcbf29ce484222325)
-(def +fnv64-prime-a+  #x100000001b3)
-(def +fnv64-offset-b+ #x84222325cbf29ce4)
-(def +fnv64-prime-b+  #x100000001b3)
-
-(def (%u64->hex16 n)
-  (let* ((s (number->string (bitwise-and n +mask64+) 16))
-         (len (string-length s)))
-    (if (< len 16)
-      (string-append (make-string (- 16 len) #\0) s)
-      s)))
-
 (def (%dual-lane-digest-str text)
-  (let* ((len (string-length text)))
-    (let lp ((i 0) (ha +fnv64-offset-a+) (hb +fnv64-offset-b+))
-      (if (>= i len)
-        (string-append "fl128:" (%u64->hex16 ha) (%u64->hex16 hb))
-        (let* ((c  (char->integer (string-ref text i)))
-               (na (bitwise-and (* (bitwise-xor ha c) +fnv64-prime-a+) +mask64+))
-               (nb (bitwise-and (* (bitwise-xor hb (bitwise-xor c (bitwise-and (* (+ i 1) 131) #xff)))
-                                   +fnv64-prime-b+)
-                                +mask64+)))
-          (lp (+ i 1) na nb))))))
+  (let-values (((ha hb) (fnv64-dual-lane-128 text #x84222325cbf29ce4 1 131)))
+    (string-append "fl128:" (u64->hex16 ha) (u64->hex16 hb))))
 
 (def (%envelope-canonical-str env)
   (string-append

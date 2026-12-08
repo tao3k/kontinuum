@@ -19,7 +19,8 @@
 ;;;     fencing ledger and cluster handoff counters.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-be u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -115,28 +116,13 @@
 (def (emmu-has-distributed-handoff-mesh?)
   (= (distributed-handoff-mesh-caps) +dhm-caps-all+))
 
-(def (%dhm-put-be32! buf off v)
-  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
-  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
-
-(def (%dhm-ct-hex64=? a b)
-  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
-       (let lp ((i 0) (diff 0))
-         (if (fx>= i 64)
-           (fx= diff 0)
-           (lp (fx+ i 1)
-               (fxior diff (fxxor (char->integer (string-ref a i))
-                                  (char->integer (string-ref b i)))))))))
+(def (%dhm-put-be32! buf off v) (u8-put-u32-be! buf off v))
+(def (%dhm-ct-hex64=? a b)      (str-ct-equal? a b 64))
 
 (def (distributed-handoff-mesh-node-hash (node-id : :string))
   (if (and (string? node-id) (> (string-length node-id) 0))
     (let* ((d (sha256 (u8vector-append +dhm-node-id-domain+ (string->utf8 node-id))))
-           (h (fxior (fxarithmetic-shift-left (u8vector-ref d 0) 24)
-                     (fxarithmetic-shift-left (u8vector-ref d 1) 16)
-                     (fxarithmetic-shift-left (u8vector-ref d 2) 8)
-                     (u8vector-ref d 3))))
+           (h (u8-ref-u32-be d 0)))
       (if (= h 0) 1 h))
     0))
 

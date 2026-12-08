@@ -23,6 +23,7 @@
 ;;;      (`:gerbil-ascent` CDCL conflict learning) under `REQ-IDWR-17`.
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-decode
@@ -54,15 +55,7 @@
 ;;; =========================================================================
 ;;; 1. FNV-1a 64-bit File Digests & Multi-File Atomic Workspace Transactions
 ;;; =========================================================================
-(def (tx-string-fnv64 (s : :string))
-  (let* ((mask #xffffffffffffffff)
-         (prime 1099511628211)
-         (n (string-length s)))
-    (let lp ((i 0) (h 14695981039346656037))
-      (if (fx>= i n)
-        h
-        (let ((b (bitwise-and (char->integer (string-ref s i)) #xff)))
-          (lp (fx+ i 1) (bitwise-and (* (bitwise-xor h b) prime) mask)))))))
+(def (tx-string-fnv64 (s : :string)) (fnv64-string s))
 
 (def (%read-file-string (path : :string))
   (let ((p (open-input-file path)))

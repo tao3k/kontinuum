@@ -7,7 +7,8 @@
 ;;; `kernel/tile-pipeline/msl-staging-fwht.ss`.
 ;;; Compiled AOT True-SMP staging core (consumable from POO prototypes & server controllers).
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast)
 
 (export (struct-out staged-msl-kernel)
@@ -24,10 +25,6 @@
         %emit-fwht-radix4-1024
         %emit-fwht-radix2-finish
         %emit-fwht-generic-tg-loop)
-
-(def +msl-fnv64-offset+ 14695981039346656037)
-(def +msl-fnv64-prime+  1099511628211)
-(def +msl-u64-mask+     #xffffffffffffffff)
 
 (defstruct staged-msl-kernel
   ((op          : :string)
@@ -56,13 +53,8 @@
              (staged-msl-kernel-fn-name k) ir)))))
 
 (def (msl-string-fnv64 (s : :string)) => :integer
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h +msl-fnv64-offset+))
-      (if (fx>= i n)
-        (if (= h 0) 1 h)
-        (let* ((b (char->integer (string-ref s i)))
-               (h2 (bitwise-and (* (bitwise-xor h b) +msl-fnv64-prime+) +msl-u64-mask+)))
-          (lp (fx+ i 1) h2))))))
+  (let ((h (fnv64-string s)))
+    (:- (if (= h 0) 1 h) :integer)))
 
 (def (emit-msl-sexpr (ir : :list)) => :string
   (render-msl-ast ir))

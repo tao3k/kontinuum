@@ -9,7 +9,7 @@ config_dir := env_var_or_default("KONTINUUM_CONFIG_DIR", justfile_directory() + 
 _prep-serve: build-native-lib build-smp-upstream
     @test -x "{{ smp_gerbil_bin }}/gxi" || { echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; }
     rm -rf "{{ smp_gerbil_path }}/lib/tao3k/kontinuum" "{{ smp_gerbil_path }}/lib/static/tao3k__kontinuum__"*
-    @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec grep -l -- "-rpath" {} + 2>/dev/null | xargs rm -f; fi
+    @if [ -d "{{ smp_lib_dir }}/.bundle-obj" ]; then (find "{{ smp_lib_dir }}/.bundle-obj" -name '*.ldd' -exec grep -l -- "-rpath" {} + 2>/dev/null || true) | xargs rm -f; fi
 
 # Incremental True-SMP CAS builds (ADR-0164 / ADR-0169).
 [group('serve')]

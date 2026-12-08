@@ -7,7 +7,7 @@
 ;;; `actor-nursery-cancel!`) stress scenario over C11 COW KV slabs.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
         "../../runtime/concurrency/objects.ss"
         "./types.ss")
 (export run-actor-nursery-cow-storm)

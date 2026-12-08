@@ -16,7 +16,8 @@
 ;;;     `compact-kv-plan`, `set-pos`, `recur-snapshot/restore/replay`) and
 ;;;     reduced-K self-drafting.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/types)
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le!)
+        :tao3k/kontinuum/runtime/emmu-kv/types)
 
 (export
   make-emmu-kv-tree
@@ -32,15 +33,8 @@
 ;; 1. Zero-Allocation Little-Endian POD Packers (Lean Theorem 16: 1120 bytes)
 ;; -------------------------------------------------------------------------
 
-(def (%u8-put-u32-le! (u : :u8vector) (off : :fixnum) (v : :integer))
-  (u8vector-set! u off          (bitwise-and v #xFF))
-  (u8vector-set! u (fx+ off 1)  (bitwise-and (arithmetic-shift v -8)  #xFF))
-  (u8vector-set! u (fx+ off 2)  (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! u (fx+ off 3)  (bitwise-and (arithmetic-shift v -24) #xFF)))
-
-(def (%u8-put-u64-le! (u : :u8vector) (off : :fixnum) (v : :integer))
-  (%u8-put-u32-le! u off         (bitwise-and v #xFFFFFFFF))
-  (%u8-put-u32-le! u (fx+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+(def (%u8-put-u32-le! (u : :u8vector) (off : :fixnum) (v : :integer)) (u8-put-u32-le! u off v))
+(def (%u8-put-u64-le! (u : :u8vector) (off : :fixnum) (v : :integer)) (u8-put-u64-le! u off v))
 
 (def (make-emmu-kv-tree (max-seq : :fixnum := 2048)) => emmu-kv-tree-state
   (make-emmu-kv-tree-state

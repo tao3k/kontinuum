@@ -19,6 +19,7 @@
 
 (import :std/control
         (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-mix-u8)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -44,8 +45,7 @@
          resumed-new-pid cursor-match target-toks pre-toks post-toks
          max-active-big coord-gpu total-nan)))
 
-(def (%fnv1a-step h byte)
-  (bitwise-and (* (bitwise-xor h (bitwise-and byte #xFF)) #x01000193) #xFFFFFFFF))
+(def (%fnv1a-step h byte) (fnv32-mix-u8 h byte))
 
 (def (%fnv1a-u32 h val)
   (let* ((v (bitwise-and (inexact->exact (max 0 val)) #xFFFFFFFF))
@@ -57,7 +57,7 @@
 (def (continuation-cut-fnv1a-seal cut-fields)
   ;; Deterministic FNV-1a 32-bit integrity seal over canonical ordered integer fields:
   ;; (version slot cursor-tok target-toks pre-toks pre-ple remaining-toks prompt-seed)
-  (let lp ((xs cut-fields) (h #x811C9DC5))
+  (let lp ((xs cut-fields) (h +fnv32-offset+))
     (if (null? xs)
       h
       (lp (cdr xs) (%fnv1a-u32 h (car xs))))))

@@ -14,7 +14,8 @@
         :std/sync/atomic
         :std/sync/threads
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/std/ops/tensor-ops)
+        :tao3k/kontinuum/std/ops/tensor-ops
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!))
 
 (export #t)
 

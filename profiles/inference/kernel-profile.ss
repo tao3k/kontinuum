@@ -9,7 +9,9 @@
 ;;;   composition (`overlay-kernel-profile`), mirroring POO `(.def (... @ [KernelProfile.]))`
 ;;;   inheritance for AOT True-SMP `kontinuum-serve`.
 
-(import "./profile-records.ss")
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-string)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops fnv64-mix-u32-le)
+        "./profile-records.ss")
 
 (export (struct-out staged-kernel-spec)
         (struct-out kernel-profile-desc)
@@ -69,29 +71,12 @@
       (or b.require-audit-0ulp? req-0ulp?)
       (if (fx> sram 0) sram b.max-sram-bytes))))
 
-(def +kp-fnv64-prime+ 1099511628211)
-(def +kp-u64-mask+    #xffffffffffffffff)
-
 (def (%kp-fnv64-mix-u32 (h : :integer) (v : :fixnum)) => :integer
-  (let* ((b0 (bitwise-and v #xff))
-         (b1 (bitwise-and (fxarithmetic-shift-right v 8) #xff))
-         (b2 (bitwise-and (fxarithmetic-shift-right v 16) #xff))
-         (b3 (bitwise-and (fxarithmetic-shift-right v 24) #xff))
-         (h0 (bitwise-and (* (bitwise-xor h  b0) +kp-fnv64-prime+) +kp-u64-mask+))
-         (h1 (bitwise-and (* (bitwise-xor h0 b1) +kp-fnv64-prime+) +kp-u64-mask+))
-         (h2 (bitwise-and (* (bitwise-xor h1 b2) +kp-fnv64-prime+) +kp-u64-mask+)))
-    (bitwise-and (* (bitwise-xor h2 b3) +kp-fnv64-prime+) +kp-u64-mask+)))
+  (:- (fnv64-mix-u32-le h v) :integer))
 
 (def (%kp-fnv64-mix-sym (h : :integer) (sym : :symbol)) => :integer
-  (let* ((s (symbol->string sym))
-         (n (string-length s)))
-    (let lp ((i 0) (acc h))
-      (if (fx>= i n)
-        (%kp-fnv64-mix-u32 acc n)
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor acc (char->integer (string-ref s i)))
-                            +kp-fnv64-prime+)
-                         +kp-u64-mask+))))))
+  (let ((s (symbol->string sym)))
+    (:- (fnv64-mix-u32-le (fnv64-mix-string h s) (string-length s)) :integer)))
 
 (def (kernel-profile-digest-fnv64 (kp : kernel-profile-desc)) => :integer
   (using (k kp :- kernel-profile-desc)

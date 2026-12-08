@@ -11,7 +11,8 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
@@ -269,15 +270,8 @@
         (set! (DistributedProtocolBridge-node-id br) nid))
       (DistributedProtocolBridge-node-id br))))
 
-(def (%dpb-put-be32! buf off v)
-  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
-  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
-
-(def (%dpb-put-be64! buf off v)
-  (%dpb-put-be32! buf off       (bitwise-and (arithmetic-shift v -32) #xffffffff))
-  (%dpb-put-be32! buf (+ off 4) (bitwise-and v #xffffffff)))
+(def (%dpb-put-be32! buf off v) (u8-put-u32-be! buf off v))
+(def (%dpb-put-be64! buf off v) (u8-put-u64-be! buf off v))
 
 (def +dpb-fp-domain-sep+
   (u8vector 75 79 78 84 45 69 77 77 85 45 68 80 66 45 70 80 45 86 49 0))

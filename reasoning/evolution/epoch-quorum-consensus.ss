@@ -107,23 +107,11 @@
       (lp (cdr cur) acc))
      (else (lp (cdr cur) (cons (car cur) acc))))))
 
-(def (%insert-str s sorted)
-  (cond
-   ((null? sorted) (list s))
-   ((string<=? s (car sorted)) (cons s sorted))
-   (else (cons (car sorted) (%insert-str s (cdr sorted))))))
-
 (def (%sort-strings xs)
-  (let lp ((cur xs) (acc '()))
-    (if (null? cur) acc (lp (cdr cur) (%insert-str (car cur) acc)))))
+  (list-sort string<? xs))
 
 (def (%join-strings xs sep)
-  (if (null? xs)
-    ""
-    (let lp ((cur (cdr xs)) (acc (car xs)))
-      (if (null? cur)
-        acc
-        (lp (cdr cur) (string-append acc sep (car cur)))))))
+  (string-join xs sep))
 
 (def (%host-did host)
   (EnsembleWireTransport-did (cast EnsembleWireTransport host)))

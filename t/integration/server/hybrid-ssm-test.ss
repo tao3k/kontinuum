@@ -10,7 +10,6 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
-        :tao3k/kontinuum/csrc/ffi
         (only-in :tao3k/kontinuum/server/scheduler-plane/serve-types
                  model-prefix-align-pos
                  model-prefix-keep-blocks

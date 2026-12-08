@@ -13,7 +13,6 @@
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/frontier-tiered-and-cuda-oracles
         :tao3k/kontinuum/server/compute-plane/worker-pool

@@ -21,6 +21,7 @@
         :std/net/address
         :std/string/utf8
         :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
         :std/ensemble/keystore/interface
         :std/ensemble/keystore/persistent
         :std/ensemble/ucan/interface
@@ -152,13 +153,7 @@
       (with-catch void (lambda () (Closer-close h.keystore)))))
   (void))
 
-(def (%trim-ws (s : :string)) => :string
-  (let* ((n (string-length s))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (char-whitespace? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (char-whitespace? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
+(def (%trim-ws (s : :string)) => :string (str-trim s))
 
 ;; Parse optional comma-separated peer DIDs from `KONTINUUM_ENSEMBLE_FEDERATED_PEERS`.
 (def (parse-ensemble-federated-peers-env (raw #f)) => :list

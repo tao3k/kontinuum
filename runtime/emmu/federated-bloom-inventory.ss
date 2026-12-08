@@ -16,7 +16,9 @@
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
 
 (export
@@ -70,7 +72,6 @@
 (def +fbi-max-prewarm-blocks+ 64)
 (def +fbi-empty-bloom-hex+
   "0000000000000000000000000000000000000000000000000000000000000000")
-(def +fbi-hex-digits+ "0123456789abcdef")
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Pure AOT-Compiled Fixnum 256-bit Merkle Prefix Bloom Core (8 x u32)
@@ -161,44 +162,17 @@
       (lp (fx+ i 1)
           (fx+ acc (fxbit-count (fxand (u32vector-ref a i) (u32vector-ref b i))))))))
 
-(def (%hex-char->nibble c)
-  (let ((b (char->integer c)))
-    (cond
-     ((and (fx>= b 48) (fx<= b 57)) (fx- b 48))
-     ((and (fx>= b 97) (fx<= b 102)) (fx- b 87))
-     ((and (fx>= b 65) (fx<= b 70)) (fx- b 55))
-     (else #f))))
-
 (def (emmu-bloom-hex->u32v hex-str)
-  (if (or (not (string? hex-str)) (not (fx= (string-length hex-str) 64)))
-    #f
-    (let ((vec (make-u32vector 8 0)))
-      (let lp-w ((wi 0))
-        (if (fx>= wi 8)
-          vec
-          (let lp-n ((ni 0) (val 0))
-            (if (fx>= ni 8)
-              (begin
-                (u32vector-set! vec wi val)
-                (lp-w (fx+ wi 1)))
-              (let ((nib (%hex-char->nibble (string-ref hex-str (fx+ (fx* wi 8) ni)))))
-                (if (not nib)
-                  #f
-                  (lp-n (fx+ ni 1) (fxior (fxarithmetic-shift-left val 4) nib)))))))))))
+  (let ((bv (hex-decode-fixed hex-str 32)))
+    (and bv
+         (let ((vec (make-u32vector 8 0)))
+           (do ((wi 0 (fx+ wi 1))) ((fx>= wi 8) vec)
+             (u32vector-set! vec wi (u8-ref-u32-be bv (fx* wi 4))))))))
 
 (def (emmu-bloom-u32v->hex vec)
-  (let ((s (make-string 64 #\0)))
-    (let lp-w ((wi 0))
-      (when (fx< wi 8)
-        (let ((val (u32vector-ref vec wi)))
-          (let lp-n ((ni 0))
-            (when (fx< ni 8)
-              (let* ((shift (fx* (fx- 7 ni) 4))
-                     (nib (fxand (fxarithmetic-shift-right val shift) 15)))
-                (string-set! s (fx+ (fx* wi 8) ni) (string-ref +fbi-hex-digits+ nib)))
-              (lp-n (fx+ ni 1)))))
-        (lp-w (fx+ wi 1))))
-    s))
+  (let ((bv (make-u8vector 32 0)))
+    (do ((wi 0 (fx+ wi 1))) ((fx>= wi 8) (hex-encode bv))
+      (u8-put-u32-be! bv (fx* wi 4) (u32vector-ref vec wi)))))
 
 (def (emmu-bloom-insert-prefix bloom-hex hash-hi hash-lo)
   (let ((v (emmu-bloom-hex->u32v (if (string? bloom-hex) bloom-hex +fbi-empty-bloom-hex+))))
@@ -235,35 +209,11 @@
 ;;;    Zero C, zero FFI, zero OpenSSL (`scheme-pure-crypto`).
 ;;; -------------------------------------------------------------------------
 
-(def (%put-u32-be! buf off v)
-  (u8vector-set! buf off       (fxand (fxarithmetic-shift-right v 24) 255))
-  (u8vector-set! buf (fx+ off 1) (fxand (fxarithmetic-shift-right v 16) 255))
-  (u8vector-set! buf (fx+ off 2) (fxand (fxarithmetic-shift-right v 8) 255))
-  (u8vector-set! buf (fx+ off 3) (fxand v 255)))
+(def (%put-u32-be! buf off v) (u8-put-u32-be! buf off v))
+(def (%put-u64-be! buf off v) (u8-put-u64-be! buf off v))
+(def (%put-ascii! buf off s)  (u8-put-ascii! buf off s))
 
-(def (%put-u64-be! buf off v)
-  (let ((hi (bitwise-and (arithmetic-shift v -32) #xffffffff))
-        (lo (bitwise-and v #xffffffff)))
-    (%put-u32-be! buf off hi)
-    (%put-u32-be! buf (fx+ off 4) lo)))
-
-(def (%put-ascii! buf off s)
-  (let ((n (string-length s)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (u8vector-set! buf (fx+ off i) (fxand (char->integer (string-ref s i)) 255))
-        (lp (fx+ i 1))))
-    (fx+ off n)))
-
-(def (%u8vec32->hex64 u8)
-  (let ((s (make-string 64 #\0)))
-    (let lp ((i 0))
-      (when (fx< i 32)
-        (let ((b (u8vector-ref u8 i)))
-          (string-set! s (fx* i 2)       (string-ref +fbi-hex-digits+ (fxarithmetic-shift-right b 4)))
-          (string-set! s (fx+ (fx* i 2) 1) (string-ref +fbi-hex-digits+ (fxand b 15))))
-        (lp (fx+ i 1))))
-    s))
+(def (%u8vec32->hex64 u8) (hex-encode u8))
 
 (def (compute-emmu-gossip-seal
        cluster-id node-id tenant-domain inventory-epoch

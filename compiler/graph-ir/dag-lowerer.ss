@@ -12,7 +12,9 @@
 ;;;   Typed AOT compiled module so it runs uniformly under
 ;;;   Yuanxu typed-module mounts and directly into AOT True-SMP `kontinuum-serve`.
 
-(import "./dag-flags.ss")
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)
+        "./dag-flags.ss")
 
 (export (import: "./dag-flags.ss")
         (struct-out dag-node)
@@ -59,10 +61,7 @@
 (def +dag-default-multi-proj-max-b+ 48)
 (def +dag-default-cuda-graph-max-b+ 32)
 
-(def +fnv64-offset-basis+ 14695981039346656037)
-(def +fnv64-prime+        1099511628211)
-(def +u64-mask+           #xffffffffffffffff)
-(def +u32-mask+           #xffffffff)
+(def +fnv64-offset-basis+ +fnv64-offset+)
 
 ;;; Topological node in a model Compute DAG.
 (defstruct dag-node
@@ -118,13 +117,6 @@
     ((prefill) 1)
     (else      2)))
 
-(def (fnv64-mix-u32 (h : :integer) (v : :integer))
-  => :integer
-  (bitwise-and (* (bitwise-xor h (bitwise-and v +u32-mask+)) +fnv64-prime+)
-               +u64-mask+))
-
-;;; Exact 64-bit FNV-64 canonical digest matching `kont_dag_desc_digest_fnv64`
-;;; in `csrc/core/dag_desc.c` bit-for-bit across all 10 uint32 DAG fields.
 (def (scheme-dag-digest-fnv64 (flags : :integer)
                               (cpu-gqa-min-ops : :integer)
                               (cpu-mla-min-ops : :integer)

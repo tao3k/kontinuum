@@ -10,7 +10,9 @@
 ;;; C / Metal / CUDA lines. Transparently re-exported by
 ;;; `runtime/residency/lookahead-moe-routing-probe.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ fnv64-mix-int-le)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u16-le!)
+        (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
                  flonum->f32-bits
                  flonum->f16-bits
                  f16-bits->flonum)
@@ -43,17 +45,11 @@
 (def +emmu-q2-0-block-bytes+ 10)
 (def +emmu-block-weights+    32)
 
-(def +q2-fnv64-offset+ #xCBF29CE484222325)
-(def +q2-fnv64-prime+  #x100000001B3)
-(def +q2-fnv64-mask+   #xFFFFFFFFFFFFFFFF)
+(def +q2-fnv64-offset+ +fnv64-offset+)
+(def +q2-fnv64-mask+   +u64-mask+)
 
 (def (%fnv64-mix-u64 (h : :integer) (v : :integer)) => :integer
-  (let lp ((i 0) (acc h))
-    (if (fx>= i 8)
-      acc
-      (let ((b (bitwise-and (arithmetic-shift v (fx* -8 i)) #xFF)))
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor acc b) +q2-fnv64-prime+) +q2-fnv64-mask+))))))
+  (:- (fnv64-mix-int-le h v) :integer))
 
 (def (%valid-id-fields? domain-tag policy-seal model-id) => :boolean
   (and (integer? domain-tag) (> domain-tag 0) (<= domain-tag +q2-fnv64-mask+)
@@ -152,8 +148,7 @@
                    (h16   (if (> d-raw 0.0) (flonum->f16-bits d-raw) 0))
                    (d-f16 (f16-bits->flonum h16))
                    (inv-d (if (> d-f16 0.0) (/ 1.0 d-f16) 0.0)))
-              (u8vector-set! buf obase (fxand h16 #xFF))
-              (u8vector-set! buf (fx+ obase 1) (fxand (fxarithmetic-shift-right h16 8) #xFF))
+              (u8-put-u16-le! buf obase h16)
               (let byte-lp ((k 0))
                 (when (fx< k 8)
                   (let* ((j0 (fx+ wbase (fx* k 4)))

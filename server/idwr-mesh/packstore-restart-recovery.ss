@@ -27,6 +27,7 @@
         packstore-restart-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-safe hex-decode-safe)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -37,39 +38,8 @@
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-restart-recovery missing key" k))))
 
-(def (%u8->full-hex v)
-  (if (not (u8vector? v))
-    ""
-    (let* ((hex "0123456789abcdef")
-           (n   (u8vector-length v))
-           (out (open-output-string)))
-      (let lp ((i 0))
-        (when (< i n)
-          (let ((b (u8vector-ref v i)))
-            (write-char (string-ref hex (arithmetic-shift b -4)) out)
-            (write-char (string-ref hex (bitwise-and b 15)) out))
-          (lp (+ i 1))))
-      (get-output-string out))))
-
-(def (%hex-nibble ch)
-  (let ((c (char->integer ch)))
-    (cond ((and (>= c 48) (<= c 57))  (- c 48))
-          ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
-          ((and (>= c 65) (<= c 70))  (+ 10 (- c 65)))
-          (else 0))))
-
-(def (%hex->u8 s)
-  (if (or (not (string? s)) (= (string-length s) 0))
-    (make-u8vector 0)
-    (let* ((n   (quotient (string-length s) 2))
-           (out (make-u8vector n 0)))
-      (let lp ((i 0))
-        (when (< i n)
-          (let ((hi (%hex-nibble (string-ref s (* 2 i))))
-                (lo (%hex-nibble (string-ref s (+ (* 2 i) 1)))))
-            (u8vector-set! out i (bitwise-ior (arithmetic-shift hi 4) lo)))
-          (lp (+ i 1))))
-      out)))
+(def (%u8->full-hex v) (hex-encode-safe v))
+(def (%hex->u8 s)      (hex-decode-safe s))
 
 (def (%read-file-string path)
   (call-with-input-file path

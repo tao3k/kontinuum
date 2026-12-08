@@ -24,6 +24,8 @@
 (import :std/encoding/json
         :std/misc/ports
         :clan/poo/object
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors)
 
@@ -46,9 +48,6 @@
         load-and-verify-sealed-peft-manifest)
 
 (def +max-peft-header-bytes+ (* 32 1024 1024))
-(def +fnv64-offset-basis+ #xCBF29CE484222325)
-(def +fnv64-prime+        #x100000001B3)
-(def +fnv64-mask+         #xFFFFFFFFFFFFFFFF)
 
 (def (%sort-by (xs : :list) (less? : :procedure)) => :list
   (let lp ((rest xs) (acc '()))
@@ -83,31 +82,15 @@
              (rnd   (+ w rbias)))
         (bitwise-and (arithmetic-shift rnd -16) #xFFFF)))))
 
-;; Deterministic 64-bit FNV-1a digest for tamper-evident hibernation manifests.
-(def (fnv64-u8vector (bv : :u8vector)) => :integer
-  (let ((n (u8vector-length bv)))
-    (let lp ((i 0) (h +fnv64-offset-basis+))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor h (u8vector-ref bv i)) +fnv64-prime+)
-                         +fnv64-mask+))))))
-
+;; Deterministic 64-bit FNV-1a & LE64 helpers (delegated to `Std.Ops`).
 (def (fnv64-string (s : :string)) => :integer
-  (fnv64-u8vector (string->bytes s)))
+  (:- (fnv64-u8vector (string->bytes s)) :integer))
 
 (def (%read-u64-le (u8 : :u8vector) (off : :fixnum)) => :integer
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i 8)
-      acc
-      (lp (fx+ i 1)
-          (bitwise-ior acc (arithmetic-shift (u8vector-ref u8 (fx+ off i)) (* i 8)))))))
+  (:- (u8-ref-u64-le u8 off) :integer))
 
 (def (%write-u64-le! (u8 : :u8vector) (off : :fixnum) (val : :integer))
-  (let lp ((i 0))
-    (when (fx< i 8)
-      (u8vector-set! u8 (fx+ off i) (bitwise-and (arithmetic-shift val (* -8 i)) #xFF))
-      (lp (fx+ i 1)))))
+  (u8-put-u64-le! u8 off val))
 
 (def (%split-dots (s : :string)) => :list
   (let ((n (string-length s)))

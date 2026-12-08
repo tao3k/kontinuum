@@ -269,19 +269,11 @@
   c-kont-idwr-signal-install-reload-handler
   c-kont-idwr-signal-reload-consume)
 
-(def +idwr-hex-chars+
-  (u8vector 48 49 50 51 52 53 54 55 56 57 97 98 99 100 101 102))
-
 (def (c-kont-idwr-sha256-hex str out-u8)
   (if (not (and (string? str) (u8vector? out-u8) (>= (u8vector-length out-u8) 64)))
     0
-    (let ((dig (sha256 (string->bytes str))))
-      (let lp ((i 0))
-        (when (< i 32)
-          (let ((b (u8vector-ref dig i)))
-            (u8vector-set! out-u8 (* i 2)       (u8vector-ref +idwr-hex-chars+ (fxarithmetic-shift-right b 4)))
-            (u8vector-set! out-u8 (+ (* i 2) 1) (u8vector-ref +idwr-hex-chars+ (fxand b 15)))
-            (lp (+ i 1)))))
+    (begin
+      (u8-hex-encode-into! (sha256 (string->bytes str)) 0 32 out-u8 0)
       1)))
 
 (def (c-kont-idwr-phys-footprint-kb)

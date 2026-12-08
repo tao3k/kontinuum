@@ -5,7 +5,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :clan/poo/object
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator

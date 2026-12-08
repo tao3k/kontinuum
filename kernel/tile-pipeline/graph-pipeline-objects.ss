@@ -22,7 +22,6 @@
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
@@ -130,12 +129,12 @@
      (let ((k0 (cons graph (cons 'base 'base)))
            (k1 (cons graph (cons 'batch (.call self .pipeline-key)))))
        (when (or force? (not (hash-get +poo-staged-lib-cache+ k0)))
-         (let ((rc0 (gpu-prog-load-library! graph +msl-lib-slot-base+ (.call self .emit-base-msl))))
+         (let ((rc0 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-base+ (.call self .emit-base-msl))))
            (unless (= rc0 0)
              (error "GraphKernelPipelineBase..stage-libraries!: base library failed" rc0))
            (hash-put! +poo-staged-lib-cache+ k0 #t)))
        (when (or force? (not (hash-get +poo-staged-lib-cache+ k1)))
-         (let ((rc1 (gpu-prog-load-library! graph +msl-lib-slot-batch+ (.call self .emit-batch-msl))))
+         (let ((rc1 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-batch+ (.call self .emit-batch-msl))))
            (unless (= rc1 0)
              (error "GraphKernelPipelineBase..stage-libraries!: batch library failed" rc1))
            (hash-put! +poo-staged-lib-cache+ k1 #t)))
@@ -158,7 +157,7 @@
                         (key  (list graph slot tt tgt-sym bm)))
                    (unless (hash-get +poo-staged-amx-cache+ key)
                      (let* ((k  (fn qsym bm tgt-sym))
-                            (rc (gpu-prog-register-amx-pso!
+                            (rc (%invoke-gpu-prog-register-amx-pso!
                                   graph slot tt
                                   (staged-msl-kernel-msl-source k)
                                   (staged-msl-kernel-fn-name k))))

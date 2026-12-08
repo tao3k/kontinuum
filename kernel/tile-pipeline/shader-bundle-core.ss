@@ -15,7 +15,10 @@
 ;;;
 ;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix?)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         "./msl-staging-core.ss")
 
@@ -26,25 +29,8 @@
         assemble-metal-unit-bundle
         render-metal-shader-header)
 
-(def +fnv64-offset+ 14695981039346656037)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xffffffffffffffff)
-
 (def (fnv1a64-string (s : :string)) => :integer
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h +fnv64-offset+))
-      (if (fx>= i n)
-        h
-        (let* ((b  (fxand (char->integer (string-ref s i)) 255))
-               (h1 (bitwise-and (* (bitwise-xor h b) +fnv64-prime+) +u64-mask+)))
-          (lp (fx+ i 1) h1))))))
-
-(def (u64->hex16 (v : :integer)) => :string
-  (let* ((raw (number->string (bitwise-and v +u64-mask+) 16))
-         (len (string-length raw)))
-    (if (fx< len 16)
-      (string-append (make-string (fx- 16 len) #\0) raw)
-      raw)))
+  (:- (fnv64-string s) :integer))
 
 ;; Rename a `KernelDecl` CST node in place by replacing its `'name` c-field token.
 (def (c-kernel-rename (knode : c-node) (new-name : :string)) => c-node
@@ -68,10 +54,7 @@
        (c-field-first-lex (c-find-field cs 'name)))
       (else #f))))
 
-(def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
-  (let ((pl (string-length pfx)))
-    (and (fx>= (string-length s) pl)
-         (string-prefix? pfx s))))
+(def (%str-prefix? (pfx : :string) (s : :string)) => :boolean (str-prefix? pfx s))
 
 (def (%excluded-cst? (node : c-node) (excludes : :list)) => :boolean
   (if (null? excludes)

@@ -39,14 +39,7 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (%sort-strings (xs : :list)) => :list
-  (let lp ((rem xs) (acc '()))
-    (if (null? rem)
-      acc
-      (let ((s (car rem)))
-        (let ins ((ys acc) (pre '()))
-          (if (or (null? ys) (string<=? s (car ys)))
-            (lp (cdr rem) (append (reverse pre) (cons s ys)))
-            (ins (cdr ys) (cons (car ys) pre))))))))
+  (:- (list-sort string<? xs) :list))
 
 (def (%strategy-identity-str strat) => :string
   (string-append (symbol->string (:- (.@ strat name) :symbol))

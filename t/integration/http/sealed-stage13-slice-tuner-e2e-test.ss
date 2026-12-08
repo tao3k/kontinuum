@@ -22,7 +22,6 @@
         :std/encoding/json
         :std/os/pid
         :std/os/signal
-        :tao3k/kontinuum/csrc/ffi
         "./http-e2e-helpers.ss")
 
 (export sealed-stage13-slice-tuner-e2e-test)

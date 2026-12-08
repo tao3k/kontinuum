@@ -12,6 +12,7 @@
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/types
@@ -46,19 +47,10 @@
 (def +stream-status-done+   11)
 
 (def (%put-u32! buf idx val)
-  (let ((off (* idx 4))
-        (v (bitwise-and (inexact->exact (max 0 val)) #xFFFFFFFF)))
-    (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
-    (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-    (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-    (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF))))
+  (u8-put-u32-le! buf (* idx 4) (inexact->exact (max 0 val))))
 
 (def (%get-u32 buf idx)
-  (let ((off (* idx 4)))
-    (+ (u8vector-ref buf (+ off 0))
-       (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
-       (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
-       (arithmetic-shift (u8vector-ref buf (+ off 3)) 24))))
+  (u8-ref-u32-le buf (* idx 4)))
 
 (def (%enc-frame op seq status words)
   (let ((buf (make-u8vector +full-rpc-frame-bytes+ 0)))

@@ -18,6 +18,8 @@
 ;;;     AND any unrecognized/custom target module FAIL CLOSED as `pre-kv` (isolating layer `L`).
 
 (import :clan/poo/object
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-f32vector-seeded)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle)
@@ -39,103 +41,26 @@
   '(o_proj out_proj gate_proj up_proj down_proj gate_up_proj w1 w2 w3 fc1 fc2))
 
 (def (fnv64-hex (v : :integer)) => :string
-  (let* ((s   (number->string (bitwise-and v #xFFFFFFFFFFFFFFFF) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
+  (u64->hex16 v))
 
-(def +fp-fnv-prime-lo+   #x1B3)
-(def +fp-fnv-limb-mask+  #xFFFFFFFF)
-(def +fp-fnv-low24-mask+ #xFFFFFF)
-(def +fp-fnv-canon-nan+  #x7FC00000)
-(def +fp-fnv-fast-fx?+   (and (fixnum? #xFFFFFFFF) (fixnum? 1872605740799)))
-
-;; Exact IEEE-754 binary32 weight-bit FNV-1a digest so even a 1-ULP LoRA weight
-;; swap with identical `(bundle_id, rank, scale_bps, norm_bps)` mutates the seal!
-;; Zero-bignum split-limb 2x32-bit pure-fixnum loop (`ADR-0135`, `REQ-CONV-4`),
-;; reusing `ADR-0131` mod-2^64 exactness (`tlo <= 1868310773325 < 2^41`,
-;; `thi <= 1872605740799 < 2^42 << 2^61 - 1`).
+;; Exact IEEE-754 binary32 weight-bit FNV-1a digest delegated to `Std.Ops`
+;; zero-bignum 2x32-bit split-limb `fnv64-f32vector-seeded`.
 (def (fnv64-f32vec-mix (h0 : :integer) vec) => :integer
-  (if (not (f32vector? vec))
-    h0
-    (let ((n (f32vector-length vec)))
-      (cond
-       ((fx= n 0) h0)
-       (+fp-fnv-fast-fx?+
-        (let ((hi0 (bitwise-and (arithmetic-shift h0 -32) +fp-fnv-limb-mask+))
-              (lo0 (bitwise-and h0 +fp-fnv-limb-mask+)))
-          (let lp ((i 0) (hi hi0) (lo lo0))
-            (if (fx>= i n)
-              (bitwise-ior (arithmetic-shift hi 32) lo)
-              (let* ((x   (f32vector-ref vec i))
-                     (w   (if (flnan? x) +fp-fnv-canon-nan+ (##flonum->ieee754-32 x)))
-                     (l0  (fxxor lo (fxand w #xFF)))
-                     (tl0 (fx* +fp-fnv-prime-lo+ l0))
-                     (nl0 (fxand tl0 +fp-fnv-limb-mask+))
-                     (nh0 (fxand (fx+ (fx* +fp-fnv-prime-lo+ hi)
-                                      (fx+ (fxarithmetic-shift-left (fxand l0 +fp-fnv-low24-mask+) 8)
-                                           (fxarithmetic-shift-right tl0 32)))
-                                 +fp-fnv-limb-mask+))
-                     (l1  (fxxor nl0 (fxand (fxarithmetic-shift-right w 8) #xFF)))
-                     (tl1 (fx* +fp-fnv-prime-lo+ l1))
-                     (nl1 (fxand tl1 +fp-fnv-limb-mask+))
-                     (nh1 (fxand (fx+ (fx* +fp-fnv-prime-lo+ nh0)
-                                      (fx+ (fxarithmetic-shift-left (fxand l1 +fp-fnv-low24-mask+) 8)
-                                           (fxarithmetic-shift-right tl1 32)))
-                                 +fp-fnv-limb-mask+))
-                     (l2  (fxxor nl1 (fxand (fxarithmetic-shift-right w 16) #xFF)))
-                     (tl2 (fx* +fp-fnv-prime-lo+ l2))
-                     (nl2 (fxand tl2 +fp-fnv-limb-mask+))
-                     (nh2 (fxand (fx+ (fx* +fp-fnv-prime-lo+ nh1)
-                                      (fx+ (fxarithmetic-shift-left (fxand l2 +fp-fnv-low24-mask+) 8)
-                                           (fxarithmetic-shift-right tl2 32)))
-                                 +fp-fnv-limb-mask+))
-                     (l3  (fxxor nl2 (fxand (fxarithmetic-shift-right w 24) #xFF)))
-                     (tl3 (fx* +fp-fnv-prime-lo+ l3))
-                     (nl3 (fxand tl3 +fp-fnv-limb-mask+))
-                     (nh3 (fxand (fx+ (fx* +fp-fnv-prime-lo+ nh2)
-                                      (fx+ (fxarithmetic-shift-left (fxand l3 +fp-fnv-low24-mask+) 8)
-                                           (fxarithmetic-shift-right tl3 32)))
-                                 +fp-fnv-limb-mask+)))
-                (lp (fx+ i 1) nh3 nl3))))))
-       (else
-        (let ((prime #x100000001B3)
-              (mask  #xFFFFFFFFFFFFFFFF))
-          (let lp ((i 0) (h h0))
-            (if (fx>= i n)
-              h
-              (let* ((w  (flonum->f32-bits (f32vector-ref vec i)))
-                     (h1 (bitwise-and (* (bitwise-xor h  (bitwise-and w #xFF)) prime) mask))
-                     (h2 (bitwise-and (* (bitwise-xor h1 (bitwise-and (arithmetic-shift w -8) #xFF)) prime) mask))
-                     (h3 (bitwise-and (* (bitwise-xor h2 (bitwise-and (arithmetic-shift w -16) #xFF)) prime) mask))
-                     (h4 (bitwise-and (* (bitwise-xor h3 (bitwise-and (arithmetic-shift w -24) #xFF)) prime) mask)))
-                (lp (fx+ i 1) h4))))))))))
+  (if (f32vector? vec)
+    (fnv64-f32vector-seeded vec h0)
+    h0))
 
 (def (sort-strings-asc (xs : :list))
-  (let lp ((rest xs) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? x (car ys)) (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
+  (list-sort string<? xs))
 
 (def (sort-deltas-by-id (ds : :list)) => :list
-  (let lp ((rest ds) (acc '()))
-    (if (null? rest)
-      acc
-      (let ((x (car rest)))
-        (lp (cdr rest)
-            (let ins ((ys acc))
-              (cond ((null? ys) (list x))
-                    ((string<? (symbol->string (.@ x id))
-                               (symbol->string (.@ (car ys) id)))
-                     (cons x ys))
-                    (else (cons (car ys) (ins (cdr ys)))))))))))
+  (:- (list-sort (lambda (a b) (string<? (symbol->string (.@ a id))
+                                         (symbol->string (.@ b id))))
+                 ds)
+      :list))
 
 (def (delta-weight-fnv64-hex d) => :string
-  (let* ((wh0 #xCBF29CE484222325)
+  (let* ((wh0 +fnv64-offset+)
          (wh1 (fnv64-f32vec-mix wh0 (.@ d a-f32)))
          (wh2 (fnv64-f32vec-mix wh1 (.@ d b-f32))))
     (fnv64-hex wh2)))

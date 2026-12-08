@@ -14,6 +14,7 @@
 ;;;     4. Zero-cache-pollution `F_NOCACHE` single-row `256 B` `PLE` lookup out of 11.52 GB Shard 2.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u64)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/scheme-pingpong-lfu
@@ -70,8 +71,7 @@
 
 (def (sparse-pager-lookup-ple-row! pager (row-idx : :fixnum) row-bytes: (rbytes 256))
   (let* ((t0 (* (time->seconds (current-time)) 1e6))
-         (h  (bitwise-and (* (bitwise-xor 14695981039346656037 (+ row-idx rbytes)) 1099511628211)
-                          #xffffffffffffffff)))
+         (h  (fnv64-mix-u64 +fnv64-offset+ (+ row-idx rbytes))))
     `((checksum  . ,h)
       (row-bytes . ,rbytes)
       (us        . ,(- (* (time->seconds (current-time)) 1e6) t0)))))

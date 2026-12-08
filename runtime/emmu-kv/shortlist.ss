@@ -17,8 +17,7 @@
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/emmu-kv/types
-        :tao3k/kontinuum/runtime/decode/platform-profile)
+        :tao3k/kontinuum/runtime/emmu-kv/types)
 
 (export
   +emmu-shortlist-default-cap+

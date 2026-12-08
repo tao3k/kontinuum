@@ -16,7 +16,6 @@
         :std/sync/atomic
         :std/sync/nursery
         :std/actor
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common)
 
 (export bench-linear-fence-and-tool-agent

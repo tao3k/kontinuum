@@ -21,6 +21,7 @@
 ;;;      S-expression persistence feeding `:gerbil-ascent` transitive DRed compilation.
 
 (import (only-in :clan/poo/object .o .@ .call .has?)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-decode
@@ -300,15 +301,7 @@
 ;;; =========================================================================
 ;;; 4. Cross-Session Persistent `EMMU-MemTree` Journal (Atomic + Integrity Hash)
 ;;; =========================================================================
-(def (%fnv1a-str (s : :string))
-  (let ((n (string-length s))
-        (mask (- (arithmetic-shift 1 64) 1)))
-    (let loop ((i 0) (h #xcbf29ce484222325))
-      (if (fx= i n)
-        h
-        (let* ((x (bitwise-xor h (char->integer (string-ref s i))))
-               (m (bitwise-and (* x #x100000001b3) mask)))
-          (loop (fx+ i 1) m))))))
+(def (%fnv1a-str (s : :string)) (fnv64-string s))
 
 (def (%payload->canonical-str payload)
   (call-with-output-string (lambda (p) (write payload p))))

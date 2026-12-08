@@ -1,9 +1,9 @@
 {
   "name": "kontinuum-scheme-c-actuator-boundary",
-  "version": 6,
+  "version": 8,
   "metal-dir-max-kernels": 0,
-  "metal-dir-max-files": 4,
-  "max-explicit-ffi-bindings": 37,
+  "metal-dir-max-files": 1,
+  "max-explicit-ffi-bindings": 13,
   "allowed-csrc-subdirs": [
     "backends",
     "include"
@@ -20,11 +20,8 @@
   ],
   "allowed-csrc-ss": [
     "build.ss",
-    "ffi.ss",
     "ffi-syntax.ss",
-    "ffi-gpu-device.ss",
-    "ffi-platform.ss",
-    "ffi-shm.ss"
+    "ffi-gpu-device.ss"
   ],
   "allowed-csrc-include": [
     "kont_container_bounds.h",
@@ -34,10 +31,7 @@
     "kont_silicon_concurrency.h"
   ],
   "allowed-csrc-metal": [
-    "metal_device_actuator.m",
-    "metal_device_internal.h",
-    "metal_gguf_store.m",
-    "metal_gguf_zc_cursor.h"
+    "metal_device_actuator.m"
   ],
   "cpu-no-cast-dirs": [
     "std",

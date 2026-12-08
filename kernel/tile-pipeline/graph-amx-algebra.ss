@@ -15,7 +15,6 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
@@ -32,8 +31,31 @@
   compose-graph-amx-lmhead
   compose-graph-base-msl-library
   compose-graph-batch-msl-library
+  register-gpu-prog-staging-hooks!
+  %invoke-gpu-prog-load-library!
+  %invoke-gpu-prog-register-amx-pso!
   stage-graph-msl-libraries!
   stage-graph-amx-suite!)
+
+;; Late-bound DI hooks registered by `runtime/decode/device-program` to keep
+;; `Kernel.tile-pipeline` strictly acyclic with 0 upward `runtime/` imports.
+(def *gpu-prog-load-library-hook*     #f)
+(def *gpu-prog-register-amx-pso-hook* #f)
+
+(def (register-gpu-prog-staging-hooks! load-lib-fn reg-amx-fn)
+  (set! *gpu-prog-load-library-hook*     load-lib-fn)
+  (set! *gpu-prog-register-amx-pso-hook* reg-amx-fn)
+  (void))
+
+(def (%invoke-gpu-prog-load-library! graph slot src)
+  (if *gpu-prog-load-library-hook*
+    (*gpu-prog-load-library-hook* graph slot src)
+    (error "gpu-prog staging hooks not registered (load runtime/decode/device-program)")))
+
+(def (%invoke-gpu-prog-register-amx-pso! graph slot tt src fn-name)
+  (if *gpu-prog-register-amx-pso-hook*
+    (*gpu-prog-register-amx-pso-hook* graph slot tt src fn-name)
+    (error "gpu-prog staging hooks not registered (load runtime/decode/device-program)")))
 
 ;; Canonical ggml_type <-> Scheme quant symbol table (strictly model-blind).
 (def +graph-amx-quant-table+
@@ -507,12 +529,12 @@
 
 (def (stage-graph-msl-libraries! graph (force? #f))
   (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 0))))
-    (let ((rc0 (gpu-prog-load-library! graph 0 (compose-graph-base-msl-library))))
+    (let ((rc0 (%invoke-gpu-prog-load-library! graph 0 (compose-graph-base-msl-library))))
       (unless (= rc0 0)
         (error "stage-graph-msl-libraries!: slot 0 (base B=1) MSL compile failed" rc0))
       (hash-put! +staged-graph-libs-ready+ (cons graph 0) #t)))
   (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 1))))
-    (let ((rc1 (gpu-prog-load-library! graph 1 (compose-graph-batch-msl-library))))
+    (let ((rc1 (%invoke-gpu-prog-load-library! graph 1 (compose-graph-batch-msl-library))))
       (unless (= rc1 0)
         (error "stage-graph-msl-libraries!: slot 1 (batch/MoE/HC/GDN) MSL compile failed" rc1))
       (hash-put! +staged-graph-libs-ready+ (cons graph 1) #t)))
@@ -535,7 +557,7 @@
                      (key  (list graph slot tt tgt-id)))
                 (unless (hash-get +staged-graph-amx-cache+ key)
                   (let* ((k  (fn qsym bm tgt-id))
-                         (rc (gpu-prog-register-amx-pso!
+                         (rc (%invoke-gpu-prog-register-amx-pso!
                                graph slot tt
                                (staged-msl-kernel-msl-source k)
                                (staged-msl-kernel-fn-name k))))

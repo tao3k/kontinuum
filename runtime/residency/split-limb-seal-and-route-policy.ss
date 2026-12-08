@@ -12,7 +12,8 @@
 ;;;   - `dev/proofs/quint/split-limb-fnv-sealing/split_limb_fnv_sealing.qnt`
 ;;;   - `dev/sysml/compiler/structural-context/split-limb-fnv-sealing.sysml`
 
-(import :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-prime+ +u32-mask+ +u64-mask+)
+        :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
 
 (export +fnv-offset-basis-hi+
@@ -57,12 +58,12 @@
 (def +fnv-offset-basis-lo+      #x84222325)
 
 ;; Canonical 64-bit FNV-1a prime `#x00000100000001B3 = 2^40 + 435`.
-(def +fnv-prime-full+           #x100000001B3)
+(def +fnv-prime-full+           +fnv64-prime+)
 (def +fnv-prime-lo+             435)
 (def +fnv-prime-shift-hi+       8)
-(def +fnv-limb-mask+            #xFFFFFFFF)
+(def +fnv-limb-mask+            +u32-mask+)
 (def +fnv-low-twentyfour-mask+  #xFFFFFF)
-(def +fnv-full-mask+            #xFFFFFFFFFFFFFFFF)
+(def +fnv-full-mask+            +u64-mask+)
 
 ;; Exact worst-case intermediate products across all `hi, lo in [0, 2^32 - 1]`:
 ;;   - `tlo <= 435 * (2^32 - 1) = 1868310773325 < 2^41`

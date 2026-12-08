@@ -16,7 +16,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/os/pid
         (only-in :std/encoding/json json->string)
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/profiles/inference/gemma-family)
 

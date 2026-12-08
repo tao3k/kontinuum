@@ -20,7 +20,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/compute-plane/worker-executor

@@ -11,12 +11,12 @@
 
 (import :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/concurrency/nursery
+        :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
 
@@ -109,12 +109,7 @@
         shm-ring-four-domain-reclaimable?
         shm-ring-stats)
 
-(def %posix-mmap-ops
-  (make-shm-mmap-ops c-kont-mmap-open
-                     c-kont-mmap-close
-                     c-kont-mmap-atomic-u64
-                     c-kont-mmap-copy-u8
-                     c-kont-mmap-memcpy-addr))
+(def %posix-mmap-ops %still-shm-mmap-ops)
 
 (defstruct shm-slab-ring
   ((ptr        : :t)

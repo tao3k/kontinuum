@@ -21,6 +21,7 @@
 ;;;        sorted dirty-cone ordinals!
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :std/algorithm/graph
         :std/algorithm/witness
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -38,14 +39,7 @@
          dirty-n clean-n wt-patch-ok cert-ok bad-seed-rej sse-ok
          max-ab coord-gpu nan)))
 
-(def (%irev-fnv1a-str s)
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h #x811C9DC5))
-      (if (>= i n)
-        h
-        (let* ((b  (bitwise-and (char->integer (string-ref s i)) #xFF))
-               (h2 (bitwise-and (* (bitwise-xor h b) #x01000193) #xFFFFFFFF)))
-          (lp (+ i 1) h2))))))
+(def (%irev-fnv1a-str s) (fnv32-string s))
 
 (def (%irev-sort-ints xs)
   (let* ((v (list->vector xs))

@@ -19,7 +19,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/os/signal
         :std/sync/threads
-        :tao3k/kontinuum/csrc/ffi
         "./lib/eval-http.ss")
 
 (export main)

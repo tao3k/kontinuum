@@ -13,6 +13,7 @@
 (import :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
         (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-prefix-blocks-s32!)
         (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector))
 
 (export
@@ -56,8 +57,6 @@
 (def +i64-max+            #x7FFFFFFFFFFFFFFF)
 (def +st-max-header-bytes+ (* 64 1024 1024))
 (def +fp8-max-block-dim+  65536)
-(def +fnv64-offset+       14695981039346656037)
-(def +fnv64-prime+        1099511628211)
 (def +lineage-max-b+      256)
 (def +lineage-max-groups+ 64)
 (def +lineage-min-shared+ 4)
@@ -193,19 +192,7 @@
     (let ((n-blks (fxquotient n-toks tpb)))
       (if (fx> (fx+ out-off n-blks) (u64vector-length out-u64))
         -1
-        (let loop-b ((b 0) (h (bitwise-and (bitwise-xor +fnv64-offset+ scope-salt) +u64-max+)))
-          (if (fx>= b n-blks)
-            n-blks
-            (let* ((h1   (bitwise-and (* (bitwise-xor h b) +fnv64-prime+) +u64-max+))
-                   (base (fx+ tok-off (fx* b tpb)))
-                   (h2   (let loop-i ((i 0) (acc h1))
-                           (if (fx>= i tpb)
-                             acc
-                             (let ((tv (bitwise-and (s32vector-ref toks-s32 (fx+ base i)) +u32-max+)))
-                               (loop-i (fx+ i 1)
-                                       (bitwise-and (* (bitwise-xor acc tv) +fnv64-prime+) +u64-max+)))))))
-              (u64vector-set! out-u64 (fx+ out-off b) h2)
-              (loop-b (fx+ b 1) h2))))))))
+        (fnv64-prefix-blocks-s32! toks-s32 tok-off n-toks tpb scope-salt out-u64 out-off n-blks)))))
 
 (def (prefix-block-hashes-s32! (toks-s32 : :s32vector) (n-toks : :fixnum)
                                     (tpb : :fixnum) scope-salt

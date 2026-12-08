@@ -20,6 +20,8 @@
         :std/crypto/hmac
         :std/crypto/libcrypto
         :tao3k/kontinuum/std/ops/hash-ops
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u32-be! u8-ref-u32-be u8-put-u64-be! u8-ref-u64-be)
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine)
 
 (export tcp-aead-available?
@@ -53,25 +55,10 @@
 (def (tcp-aead-version-num)
   (if (tcp-aead-available?) #x30000000 0))
 
-(def (%put-u32-be! (buf : :u8vector) (off : :fixnum) val)
-  (u8vector-set! buf off (:- (bitwise-and (arithmetic-shift val -24) #xff) :fixnum))
-  (u8vector-set! buf (fx+ off 1) (:- (bitwise-and (arithmetic-shift val -16) #xff) :fixnum))
-  (u8vector-set! buf (fx+ off 2) (:- (bitwise-and (arithmetic-shift val -8) #xff) :fixnum))
-  (u8vector-set! buf (fx+ off 3) (:- (bitwise-and val #xff) :fixnum)))
-
-(def (%get-u32-be (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior (arithmetic-shift (u8vector-ref buf off) 24)
-               (arithmetic-shift (u8vector-ref buf (fx+ off 1)) 16)
-               (arithmetic-shift (u8vector-ref buf (fx+ off 2)) 8)
-               (u8vector-ref buf (fx+ off 3))))
-
-(def (%put-u64-be! (buf : :u8vector) (off : :fixnum) val)
-  (%put-u32-be! buf off (bitwise-and (arithmetic-shift val -32) #xffffffff))
-  (%put-u32-be! buf (fx+ off 4) (bitwise-and val #xffffffff)))
-
-(def (%get-u64-be (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior (arithmetic-shift (%get-u32-be buf off) 32)
-               (%get-u32-be buf (fx+ off 4))))
+(def (%put-u32-be! (buf : :u8vector) (off : :fixnum) val) (u8-put-u32-be! buf off val))
+(def (%get-u32-be  (buf : :u8vector) (off : :fixnum))     (u8-ref-u32-be buf off))
+(def (%put-u64-be! (buf : :u8vector) (off : :fixnum) val) (u8-put-u64-be! buf off val))
+(def (%get-u64-be  (buf : :u8vector) (off : :fixnum))     (u8-ref-u64-be buf off))
 
 (def (%ct-u8-equal? (a : :u8vector) (b : :u8vector)) => :boolean
   (let ((n (u8vector-length a)))

@@ -8,7 +8,8 @@
 ;;;   domain (`compiler/contract-decoder/`) and the live True-SMP server
 ;;;   (`server/plan-repair.ss`). Zero HTTP/FFI coupling, zero `Any` types.
 
-(import :std/encoding/json)
+(import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim))
 
 (export (struct-out plan-contract)
         parse-plan-contract
@@ -80,25 +81,9 @@
         (fl (string-length suf)))
     (string-suffix? suf s)))
 
-(def (%pv-ascii-downcase (s : :string))
-  => :string
-  (let* ((n (string-length s))
-         (out (make-string n)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (string-set! out i (char-downcase (string-ref s i)))
-        (lp (fx+ i 1))))
-    out))
+(def (%pv-ascii-downcase (s : :string)) => :string (string-downcase s))
 
-(def (%pv-ascii-upcase (s : :string))
-  => :string
-  (let* ((n (string-length s))
-         (out (make-string n)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (string-set! out i (char-upcase (string-ref s i)))
-        (lp (fx+ i 1))))
-    out))
+(def (%pv-ascii-upcase (s : :string)) => :string (string-upcase s))
 
 (def (%pv-string-contains-ci? (hay : :string) (needle : :string))
   => :boolean
@@ -280,21 +265,7 @@
               acc
               (cons (car xs) acc)))))))
 
-(def (%pv-trim-ascii (s : :string))
-  => :string
-  (let* ((n (string-length s))
-         (ws? (lambda (c)
-                (or (char=? c #\space) (char=? c #\tab)
-                    (char=? c #\return) (char=? c #\newline)))))
-    (let skip-l ((i 0 :- :fixnum))
-      => :string
-      (if (and (fx< i n) (ws? (string-ref s i)))
-        (skip-l (fx+ i 1))
-        (let skip-r ((j n :- :fixnum))
-          => :string
-          (if (and (fx> j i) (ws? (string-ref s (fx- j 1))))
-            (skip-r (fx- j 1))
-            (substring s i j)))))))
+(def (%pv-trim-ascii (s : :string)) => :string (str-trim s))
 
 (def (%pv-split-lines (text : :string))
   => :list

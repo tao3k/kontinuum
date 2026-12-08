@@ -12,6 +12,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :std/sync/completion
         "store.ss"
         "think-deduction.ss")
@@ -211,16 +212,8 @@
         (nlen (string-length needle)))
     (if (or (fx<= nlen 0) (fx< start 0) (fx> (fx+ start nlen) hlen))
       -1
-      (let lp ((i start))
-        (cond
-         ((fx> (fx+ i nlen) hlen) -1)
-         ((let eq? ((j 0))
-            (cond
-             ((fx>= j nlen) #t)
-             ((char=? (string-ref hay (fx+ i j)) (string-ref needle j)) (eq? (fx+ j 1)))
-             (else #f)))
-          i)
-         (else (lp (fx+ i 1))))))))
+      (let ((r (str-find-sub hay needle start)))
+        (if (fixnum? r) r -1)))))
 
 (def (%trim-atom (s : :string)) => :string
   (let* ((n (string-length s))

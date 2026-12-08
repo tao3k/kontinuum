@@ -15,7 +15,8 @@
 ;;;   Imports ONLY `:std/encoding/json` (zero FFI, zero `:std/net`,
 ;;;   strictly zero untyped wildcards).
 
-(import :std/encoding/json)
+(import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim))
 
 (export +program-ir-max-tokens-cap+
         +program-ir-max-branches-cap+
@@ -152,26 +153,7 @@
                 (inner (fx+ j 1)))
                (else (outer (fx+ i 1))))))))))))
 
-(def (%str-trim (s : :string))
-  => :string
-  (let ((n (string-length s)))
-    (let* ((lo (let lp ((i 0 :- :fixnum))
-                 => :fixnum
-                 (if (and (fx< i n)
-                          (let ((c (string-ref s i)))
-                            (or (char=? c #\space) (char=? c #\tab)
-                                (char=? c #\return) (char=? c #\newline))))
-                   (lp (fx+ i 1))
-                   i)))
-           (hi (let lp ((j n :- :fixnum))
-                 => :fixnum
-                 (if (and (fx> j lo)
-                          (let ((c (string-ref s (fx- j 1))))
-                            (or (char=? c #\space) (char=? c #\tab)
-                                (char=? c #\return) (char=? c #\newline))))
-                   (lp (fx- j 1))
-                   j))))
-      (if (and (fx= lo 0) (fx= hi n)) s (substring s lo hi)))))
+(def (%str-trim (s : :string)) => :string (str-trim s))
 
 ;; ============================================================================
 ;; 1. Typed Program IR & Verifier Structs

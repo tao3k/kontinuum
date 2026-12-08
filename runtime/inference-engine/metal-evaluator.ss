@@ -14,8 +14,9 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u8-put-u32-le! u32->u8v-le u32s->u8v-le
-                 fnv64-f32vector f32-bit-equal? f32-within-tol? str-trim str-find-sub)
+                 u8-put-u16-le! u8-put-u32-le! u32->u8v-le u32s->u8v-le
+                 fnv64-f32vector f32-bit-equal? f32-within-tol? str-trim str-find-sub
+                 GpuTapeOps. tape-pack-dispatch!)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-f32!)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
         :tao3k/kontinuum/csrc/ffi-gpu-device
@@ -60,7 +61,7 @@
 
 (def (metal-eval-is-healthy)
   (if (and (fx= (atomic-fxbox-ref *eval-healthy-b*) 1)
-           (let ((d (c-kont-gpu-dev-create #f)))
+           (let ((d (c-kont-gpu-dev-create)))
              (if d (begin (c-kont-gpu-dev-close d) #t) #f)))
     1
     0))
@@ -77,41 +78,10 @@
   (atomic-fxbox-set! *pso-generation-b* 0)
   (void))
 
-;; ── 256-Byte Blind GPU Dispatch Tape Packing (`kont_gpu_dispatch.h`) ─────────
+;; ── 256-Byte Blind GPU Dispatch Tape Packing (`Std.Ops` `GpuTapeOps.`) ──────
 
 (def (%pack-disp-record! tape rec-idx kind pso-id gx gy gz bx by bz bufs imms)
-  ;; `bufs`: list of `(slot buf-id off)`
-  ;; `imms`: list of `(slot u8vector)`
-  (let ((base (fx* rec-idx 256)))
-    (let clr ((i 0)) (when (fx< i 256) (u8vector-set! tape (fx+ base i) 0) (clr (fx+ i 1))))
-    (u8-put-u32-le! tape (fx+ base 0)  kind)
-    (u8-put-u32-le! tape (fx+ base 4)  pso-id)
-    (u8-put-u32-le! tape (fx+ base 8)  gx)
-    (u8-put-u32-le! tape (fx+ base 12) gy)
-    (u8-put-u32-le! tape (fx+ base 16) gz)
-    (u8-put-u32-le! tape (fx+ base 20) bx)
-    (u8-put-u32-le! tape (fx+ base 24) by)
-    (u8-put-u32-le! tape (fx+ base 28) bz)
-    (u8vector-set! tape (fx+ base 40) (length bufs))
-    (u8vector-set! tape (fx+ base 41) (length imms))
-    (let blp ((bs bufs) (i 0))
-      (when (pair? bs)
-        (let ((b (car bs)))
-          (u8-put-u32-le! tape (fx+ base 44 (fx* i 4)) (cadr b))
-          (u8-put-u32-le! tape (fx+ base 92 (fx* i 4)) (caddr b))
-          (u8vector-set! tape (fx+ base 140 i) (car b))
-          (blp (cdr bs) (fx+ i 1)))))
-    (let ilp ((is imms) (i 0) (ioff 0))
-      (when (pair? is)
-        (let* ((im   (car is))
-               (slot (car im))
-               (bv   (cadr im))
-               (blen (u8vector-length bv)))
-          (u8vector-set! tape (fx+ base 152 i) slot)
-          (u8vector-set! tape (fx+ base 160 i) ioff)
-          (u8vector-set! tape (fx+ base 168 i) blen)
-          (subu8vector-move! bv 0 blen tape (fx+ base 176 ioff))
-          (ilp (cdr is) (fx+ i 1) (fx+ ioff blen)))))))
+  (tape-pack-dispatch! GpuTapeOps. tape rec-idx kind pso-id gx gy gz bx by bz bufs imms))
 
 ;; ── Generated Shader Family AST Digest & Source Extraction ───────────────────
 
@@ -166,17 +136,21 @@
 
 ;; ── Live Metal MSL Compile Verification ──────────────────────────────────────
 
+(def (%compile-pso! dev msl-source fn-name)
+  (let ((rc (c-kont-gpu-dev-load-library dev 7 msl-source 0)))
+    (if (fx< rc 0) rc (c-kont-gpu-dev-resolve-pso dev 7 fn-name 0 0 0 0))))
+
 (def (metal-verify-msl-compiles msl-source fn-name)
   (if (or (not (string? msl-source)) (not (string? fn-name)))
     -1
-    (let ((dev (c-kont-gpu-dev-create #f)))
+    (let ((dev (c-kont-gpu-dev-create)))
       (if (not dev)
         -2
         (dynamic-wind
           void
           (lambda ()
             (let* ((t0  (%now-us))
-                   (pid (c-kont-gpu-dev-compile-pso dev msl-source fn-name))
+                   (pid (%compile-pso! dev msl-source fn-name))
                    (dt  (max 1 (- (%now-us) t0))))
               (atomic-fxbox-set! *eval-compile-us* dt)
               (if (fx>= pid 0) 1 0)))
@@ -185,14 +159,8 @@
 ;; ── Live GPU 0-ULP Evaluators over Blind 256B Tape ───────────────────────────
 
 (def (%read-gpu-buf-fnv64 dev buf-id byte-len)
-  (let* ((nw  (quotient (+ byte-len 3) 4))
-         (u32 (make-u32vector nw 0))
-         (u8  (make-u8vector byte-len 0)))
-    (c-kont-gpu-dev-read-buf-u32 dev buf-id 0 u32 (quotient byte-len 4))
-    (let lp ((i 0))
-      (when (fx< i (quotient byte-len 4))
-        (u8-put-u32-le! u8 (fx* i 4) (u32vector-ref u32 i))
-        (lp (fx+ i 1))))
+  (let ((u8 (make-u8vector byte-len 0)))
+    (c-kont-gpu-dev-read-buf dev buf-id 0 u8 byte-len)
     (fnv64-u8vector u8)))
 
 (def (%trip-eval-fault!)
@@ -224,13 +192,10 @@
           (lp (fx+ i 1))))
       (let lp ((i 0))
         (when (fx< i sc-cnt)
-          (let ((h (f32->f16-rn (+ 0.05 (* 0.01 (fxmodulo i 7)))))
-                (o (+ qs-off (* i 2))))
-            (u8vector-set! w-u8 o (bitwise-and h #xFF))
-            (u8vector-set! w-u8 (+ o 1) (bitwise-and (arithmetic-shift h -8) #xFF))
-            (lp (fx+ i 1)))))
+          (u8-put-u16-le! w-u8 (+ qs-off (* i 2)) (f32->f16-rn (+ 0.05 (* 0.01 (fxmodulo i 7)))))
+          (lp (fx+ i 1))))
       (let* ((base-src (%extract-generated-msl "gemm"))
-             (base-pso (and base-src (c-kont-gpu-dev-compile-pso dev base-src "kont_msl_gemm_q4_0ulp_8x64"))))
+             (base-pso (and base-src (%compile-pso! dev base-src "kont_msl_gemm_q4_0ulp_8x64"))))
         (if (or (not base-pso) (fx< base-pso 0))
           -2
           (let* ((bA   (c-kont-gpu-dev-alloc-buf dev (* B K 4) 0))
@@ -245,8 +210,8 @@
                  (gyB  (quotient (+ B 7) 8))
                  (qlo  (bitwise-and qs-off #xFFFFFFFF))
                  (qhi  (bitwise-and (arithmetic-shift qs-off -32) #xFFFFFFFF)))
-            (c-kont-gpu-dev-write-buf-f32 dev bA 0 a-f32 (* B K))
-            (c-kont-gpu-dev-write-buf-u8  dev bW 0 w-u8  w-len)
+            (c-kont-gpu-dev-write-buf dev bA 0 a-f32 (* B K 4))
+            (c-kont-gpu-dev-write-buf dev bW 0 w-u8  w-len)
             (let ((pB (u32s->u8v-le (list qlo qhi B N K 0)))
                   (p1 (u32s->u8v-le (list qlo qhi 1 N K 0))))
               (%pack-disp-record! tape 0 0 base-pso gx gyB 1 128 1 1
@@ -266,9 +231,9 @@
                 (list (list 3 p1)))
               (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
                 (c-kont-gpu-dev-wait-ticket dev tk)))
-            (c-kont-gpu-dev-read-buf-f32 dev bCB 0 c-base (* B N))
-            (c-kont-gpu-dev-read-buf-f32 dev bCC 0 c-cand (* B N))
-            (c-kont-gpu-dev-read-buf-f32 dev bC1 0 c-b1   N)
+            (c-kont-gpu-dev-read-buf dev bCB 0 c-base (* B N 4))
+            (c-kont-gpu-dev-read-buf dev bCC 0 c-cand (* B N 4))
+            (c-kont-gpu-dev-read-buf dev bC1 0 c-b1   (* N 4))
             (cond
               ((or (not (= (%read-gpu-buf-fnv64 dev bA (* B K 4)) a-h0))
                    (not (= (%read-gpu-buf-fnv64 dev bW w-len) w-h0)))
@@ -304,17 +269,17 @@
                        (and g a (string-append g "\n" a)))
                      (%extract-generated-msl "gemm")))
          (base-fn  (if is-res? "kont_msl_residual_add_rmsnorm_0ulp" "kont_msl_rmsnorm_0ulp"))
-         (base-pso (and base-src (c-kont-gpu-dev-compile-pso dev base-src base-fn))))
+         (base-pso (and base-src (%compile-pso! dev base-src base-fn))))
     (let lp ((i 0))
       (when (fx< i D)
         (f32vector-set! w-in i (+ 0.75 (* 0.001 (fxmodulo i 31))))
         (lp (fx+ i 1))))
-    (c-kont-gpu-dev-write-buf-f32 dev bXB 0 x-in (* B D))
+    (c-kont-gpu-dev-write-buf dev bXB 0 x-in (* B D 4))
     (when is-res?
-      (c-kont-gpu-dev-write-buf-f32 dev bXC  0 x-in  (* B D))
-      (c-kont-gpu-dev-write-buf-f32 dev bX1  0 x-in  D)
-      (c-kont-gpu-dev-write-buf-f32 dev bAdd 0 ad-in (* B D)))
-    (c-kont-gpu-dev-write-buf-f32 dev bW 0 w-in D)
+      (c-kont-gpu-dev-write-buf dev bXC  0 x-in  (* B D 4))
+      (c-kont-gpu-dev-write-buf dev bX1  0 x-in  (* D 4))
+      (c-kont-gpu-dev-write-buf dev bAdd 0 ad-in (* B D 4)))
+    (c-kont-gpu-dev-write-buf dev bW 0 w-in (* D 4))
     (let* ((w-h0   (fnv64-f32vector w-in D))
            (ro-h0  (fnv64-f32vector (if is-res? ad-in x-in) (* B D)))
            (eps-u  (##flonum->ieee754-32 1e-6))
@@ -331,7 +296,7 @@
           (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
             (c-kont-gpu-dev-wait-ticket dev tk)
             (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
-          (c-kont-gpu-dev-read-buf-f32 dev bYB 0 y-base (* B D)))
+          (c-kont-gpu-dev-read-buf dev bYB 0 y-base (* B D 4)))
         (let lp ((r 0))
           (when (fx< r B)
             (rmsnorm-f32! x-in (fx* r D) w-in 0 y-base (fx* r D) D 1e-6)
@@ -343,8 +308,8 @@
       (%pack-disp-record! tape 0 0 cand-pso 1 1 1 256 1 1 (mk-bufs bX1 bY1) (list (list p-slot p1)))
       (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
         (c-kont-gpu-dev-wait-ticket dev tk))
-      (c-kont-gpu-dev-read-buf-f32 dev bYC 0 y-cand (* B D))
-      (c-kont-gpu-dev-read-buf-f32 dev bY1 0 y-b1   D)
+      (c-kont-gpu-dev-read-buf dev bYC 0 y-cand (* B D 4))
+      (c-kont-gpu-dev-read-buf dev bY1 0 y-b1   (* D 4))
       (cond
         ((or (not (= (%read-gpu-buf-fnv64 dev bW (* D 4)) w-h0))
              (not (= (%read-gpu-buf-fnv64 dev (if is-res? bAdd bXB) (* B D 4)) ro-h0)))
@@ -376,7 +341,7 @@
                          (sa (%extract-generated-msl "attn"))
                          (sf (%extract-generated-msl "flash_gqa")))
                      (and sg sa sf (string-append sg "\n" sa "\n" sf))))
-         (base-pso (and base-src (c-kont-gpu-dev-compile-pso dev base-src "kont_msl_flash_gqa_f16_s8_merge"))))
+         (base-pso (and base-src (%compile-pso! dev base-src "kont_msl_flash_gqa_f16_s8_merge"))))
     (let lp ((i 0))
       (when (fx< i (* B 8 nh))
         (f32vector-set! sms-v (fx* i 2)       (- (* 0.25 (fxmodulo i 11)) 1.0))
@@ -397,10 +362,10 @@
              (t10k (##flonum->ieee754-32 10000.0))
              (pB   (u32s->u8v-le (list B H KV nh nkv hd 0 16 (* 32 KV) 5 0 1 t10k 0 0 0 0 0)))
              (p1   (u32s->u8v-le (list 1 H KV nh nkv hd 0 16 (* 32 KV) 5 0 1 t10k 0 0 0 0 0))))
-        (c-kont-gpu-dev-write-buf-f32 dev bSO  0 so-v  so-n)
-        (c-kont-gpu-dev-write-buf-f32 dev bSMS 0 sms-v sms-n)
-        (c-kont-gpu-dev-write-buf-u8  dev bPB  0 pB    72)
-        (c-kont-gpu-dev-write-buf-u8  dev bP1  0 p1    72)
+        (c-kont-gpu-dev-write-buf dev bSO  0 so-v  (* so-n 4))
+        (c-kont-gpu-dev-write-buf dev bSMS 0 sms-v (* sms-n 4))
+        (c-kont-gpu-dev-write-buf dev bPB  0 pB    72)
+        (c-kont-gpu-dev-write-buf dev bP1  0 p1    72)
         (%pack-disp-record! tape 0 0 base-pso nh B 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bOB 0) (list 3 bPB 0)) '())
         (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
@@ -415,9 +380,9 @@
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bO1 0) (list 3 bP1 0)) '())
         (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
           (c-kont-gpu-dev-wait-ticket dev tk))
-        (c-kont-gpu-dev-read-buf-f32 dev bOB 0 o-base (* B H))
-        (c-kont-gpu-dev-read-buf-f32 dev bOC 0 o-cand (* B H))
-        (c-kont-gpu-dev-read-buf-f32 dev bO1 0 o-b1   H)
+        (c-kont-gpu-dev-read-buf dev bOB 0 o-base (* B H 4))
+        (c-kont-gpu-dev-read-buf dev bOC 0 o-cand (* B H 4))
+        (c-kont-gpu-dev-read-buf dev bO1 0 o-b1   (* H 4))
         (cond
           ((or (not (= (%read-gpu-buf-fnv64 dev bSO (* so-n 4)) so-h0))
                (not (= (%read-gpu-buf-fnv64 dev bSMS (* sms-n 4)) sms-h0)))
@@ -443,8 +408,8 @@
               (gv (f32vector-ref g-in i)))
           (f32vector-set! ref i (fl* xv (fl/ 1.0 (fl+ 1.0 (flexp (fl- 0.0 gv))))))
           (lp (fx+ i 1)))))
-    (c-kont-gpu-dev-write-buf-f32 dev bX 0 x-in n)
-    (c-kont-gpu-dev-write-buf-f32 dev bG 0 g-in n)
+    (c-kont-gpu-dev-write-buf dev bX 0 x-in (* n 4))
+    (c-kont-gpu-dev-write-buf dev bG 0 g-in (* n 4))
     (%pack-disp-record! tape 0 1 cand-pso n 1 1 (min 256 n) 1 1
       (list (list 0 bX 0) (list 1 bG 0))
       (list (list 2 (u32->u8v-le n))))
@@ -453,7 +418,7 @@
       (let ((dt (max 1 (- (%now-us) t0))))
         (atomic-fxbox-set! *eval-baseline-us* dt)
         (atomic-fxbox-set! *eval-cand-us* dt)))
-    (c-kont-gpu-dev-read-buf-f32 dev bX 0 got n)
+    (c-kont-gpu-dev-read-buf dev bX 0 got (* n 4))
     (if (f32-within-tol? ref got 1e-5 n) 1 0)))
 
 (def +known-metal-eval-ops+
@@ -480,14 +445,14 @@
          (not (member op +known-metal-eval-ops+)))
      -1)
     (else
-     (let ((dev (c-kont-gpu-dev-create #f)))
+     (let ((dev (c-kont-gpu-dev-create)))
        (if (not dev)
          -2
          (dynamic-wind
            void
            (lambda ()
              (let* ((t0  (%now-us))
-                    (pso (c-kont-gpu-dev-compile-pso dev msl-source fn-name))
+                    (pso (%compile-pso! dev msl-source fn-name))
                     (dt  (max 1 (- (%now-us) t0))))
                (atomic-fxbox-set! *eval-compile-us* dt)
                (if (fx< pso 0)
@@ -525,14 +490,14 @@
 
 (def (%cap-dev!)
   (or *cap-dev*
-      (let ((d (c-kont-gpu-dev-create #f)))
+      (let ((d (c-kont-gpu-dev-create)))
         (set! *cap-dev* d)
         d)))
 
 (def (mtl-cap-compile-pso! msl-source fn-name)
   (mutex-lock! *cap-mu*)
   (let* ((d  (%cap-dev!))
-         (rc (if (not d) -2 (c-kont-gpu-dev-compile-pso d msl-source fn-name))))
+         (rc (if (not d) -2 (%compile-pso! d msl-source fn-name))))
     (mutex-unlock! *cap-mu*)
     rc))
 
@@ -546,31 +511,12 @@
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
   (mutex-lock! *cap-mu*)
   (let* ((d (%cap-dev!))
-         (rc (cond
-               ((or (not d) (< buf-id 0) (not vec)) -1)
-               ((not (fx= is-write 0))
-                (let ((r (cond
-                           ((u8vector? vec)  (c-kont-gpu-dev-write-buf-u8  d buf-id byte-off vec byte-len))
-                           ((f32vector? vec) (c-kont-gpu-dev-write-buf-f32 d buf-id byte-off vec (quotient byte-len 4)))
-                           ((u32vector? vec) (c-kont-gpu-dev-write-buf-u32 d buf-id byte-off vec (quotient byte-len 4)))
-                           (else -1))))
-                  (if (fx= r 0) 1 r)))
-               (else
-                (let ((r (cond
-                           ((f32vector? vec) (c-kont-gpu-dev-read-buf-f32 d buf-id byte-off vec (quotient byte-len 4)))
-                           ((u32vector? vec) (c-kont-gpu-dev-read-buf-u32 d buf-id byte-off vec (quotient byte-len 4)))
-                           ((u8vector? vec)
-                            (let* ((nu (quotient (+ byte-len 3) 4))
-                                   (tmp (make-u32vector nu 0))
-                                   (rr  (c-kont-gpu-dev-read-buf-u32 d buf-id byte-off tmp (quotient byte-len 4))))
-                              (when (fx= rr 0)
-                                (let lp ((i 0))
-                                  (when (fx< i (quotient byte-len 4))
-                                    (u8-put-u32-le! vec (fx* i 4) (u32vector-ref tmp i))
-                                    (lp (fx+ i 1)))))
-                              rr))
-                           (else -1))))
-                  (if (fx= r 0) 1 r))))))
+         (rc (if (or (not d) (< buf-id 0) (not vec))
+               -1
+               (let ((r (if (fx= is-write 0)
+                          (c-kont-gpu-dev-read-buf  d buf-id byte-off vec byte-len)
+                          (c-kont-gpu-dev-write-buf d buf-id byte-off vec byte-len))))
+                 (if (fx= r 0) 1 r)))))
     (mutex-unlock! *cap-mu*)
     rc))
 

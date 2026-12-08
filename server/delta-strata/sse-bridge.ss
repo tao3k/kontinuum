@@ -16,6 +16,7 @@
 ;;;      fail-closed HTTP `403` tenant isolation BEFORE touching any C11 kernel.
 
 (import :clan/poo/object
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
@@ -64,23 +65,7 @@
 ;; and on-demand Episodic-TTT re-scoring share the exact same buffer (zero duplicate scan).
 (def (compute-cached-rmsnorm-f32 (x-f32 : :f32vector) (wn-f32 : :f32vector)
                                  (B : :fixnum) (K : :fixnum) (eps : :flonum)) => :f32vector
-  (let ((out (make-f32vector (fx* B K) 0.0)))
-    (let blp ((b 0))
-      (when (fx< b B)
-        (let* ((base (fx* b K))
-               (ss   (let slp ((i 0) (acc 0.0))
-                       (if (fx>= i K) acc
-                         (let ((v (f32vector-ref x-f32 (fx+ base i))))
-                           (slp (fx+ i 1) (fl+ acc (fl* v v)))))))
-               (inv  (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact K)) eps)))))
-          (let olp ((i 0))
-            (when (fx< i K)
-              (f32vector-set! out (fx+ base i)
-                              (fl* (fl* (f32vector-ref x-f32 (fx+ base i)) inv)
-                                   (f32vector-ref wn-f32 i)))
-              (olp (fx+ i 1)))))
-        (blp (fx+ b 1))))
-    out))
+  (rmsnorm-rows-f32 x-f32 wn-f32 B K eps))
 
 ;; Algebraic effect handler for `'sse/check-alive`.
 ;; Payload: `(list stage-k stage-label trace-hash)`.

@@ -20,8 +20,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 simd-q8-prepack-bytes)
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
@@ -253,23 +252,7 @@
 
 (def (%compute-rmsnorm-f32 (x : :f32vector) (wn : :f32vector)
                            (B : :fixnum) (K : :fixnum) (eps : :flonum))
-  (let ((out (make-f32vector (fx* B K) 0.0)))
-    (let blp ((b 0))
-      (when (fx< b B)
-        (let* ((base (fx* b K))
-               (ss   (let slp ((i 0) (acc 0.0))
-                       (if (fx>= i K) acc
-                         (let ((v (f32vector-ref x (fx+ base i))))
-                           (slp (fx+ i 1) (fl+ acc (fl* v v)))))))
-               (inv  (fl/ 1.0 (flsqrt (fl+ (fl/ ss (exact->inexact K)) eps)))))
-          (let ilp ((i 0))
-            (when (fx< i K)
-              (f32vector-set! out (fx+ base i)
-                              (fl* (fl* (f32vector-ref x (fx+ base i)) inv)
-                                   (f32vector-ref wn i)))
-              (ilp (fx+ i 1)))))
-        (blp (fx+ b 1))))
-    out))
+  (rmsnorm-rows-f32 x wn B K eps))
 
 (def (%validate-vocab-deltas (deltas : :list) expected-domain (H : :fixnum))
   (let ((eu (%u32-low expected-domain)))

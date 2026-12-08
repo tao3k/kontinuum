@@ -13,7 +13,6 @@
 (import (prefix-in :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops %)
         :std/crypto/digest
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope

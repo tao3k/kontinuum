@@ -15,6 +15,7 @@
 ;;;     completing the exact remaining tokens with 0 lost / 0 duplicated tokens.
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
@@ -39,14 +40,7 @@
 
 (def (prompt->seed-token prompt-str)
   ;; Deterministic FNV-1a 32-bit hash mapped into valid vocabulary range [1..247999]
-  (let* ((n (string-length prompt-str)))
-    (let lp ((i 0) (h #x811C9DC5))
-      (if (>= i n)
-        (+ 1 (modulo h 247999))
-        (let* ((b (char->integer (string-ref prompt-str i)))
-               (x (bitwise-xor h b))
-               (p (bitwise-and (* x #x01000193) #xFFFFFFFF)))
-          (lp (+ i 1) p))))))
+  (+ 1 (modulo (fnv32-string prompt-str) 247999)))
 
 (.def (DesktopSessionController. self [EpistemicEngine.])
   engine-id:        'desktop-session-controller

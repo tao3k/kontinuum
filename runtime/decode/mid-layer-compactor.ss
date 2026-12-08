@@ -21,6 +21,8 @@
 ;;;     state invariance AND cutting tail-layer MoE + HC + GDN work by `50%-65%`.
 
 (import (only-in :clan/poo/object .def .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u32-le! u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
@@ -56,40 +58,12 @@
 (def (%now-ms) (* 1000.0 (time->seconds (current-time))))
 (def (%cdiv a b) (quotient (+ a (- b 1)) b))
 
-(def (%put-u32! u off v)
-  (let ((x (bitwise-and v #xFFFFFFFF)))
-    (u8vector-set! u off       (bitwise-and x #xFF))
-    (u8vector-set! u (+ off 1) (bitwise-and (arithmetic-shift x -8) #xFF))
-    (u8vector-set! u (+ off 2) (bitwise-and (arithmetic-shift x -16) #xFF))
-    (u8vector-set! u (+ off 3) (bitwise-and (arithmetic-shift x -24) #xFF))))
+(def (%put-u32! u off v) (u8-put-u32-le! u off v))
 
 (def (%write-cmd! tape idx kind pso gx gy gz bx by bz bufs imms)
-  (let ((base (* idx +dev-disp-bytes+)))
-    (do ((i 0 (+ i 1))) ((= i +dev-disp-bytes+)) (u8vector-set! tape (+ base i) 0))
-    (%put-u32! tape base        kind)
-    (%put-u32! tape (+ base 4)  pso)
-    (%put-u32! tape (+ base 8)  gx)
-    (%put-u32! tape (+ base 12) gy)
-    (%put-u32! tape (+ base 16) gz)
-    (%put-u32! tape (+ base 20) bx)
-    (%put-u32! tape (+ base 24) by)
-    (%put-u32! tape (+ base 28) bz)
-    (let lp ((xs bufs) (j 0))
-      (if (null? xs) (u8vector-set! tape (+ base 40) j)
-        (let* ((it (car xs)) (bo (if (pair? (cddr it)) (caddr it) 0)))
-          (%put-u32! tape (+ base 44 (* j 4)) (cadr it))
-          (%put-u32! tape (+ base 92 (* j 4)) bo)
-          (u8vector-set! tape (+ base 140 j) (car it))
-          (lp (cdr xs) (+ j 1)))))
-    (let lp ((xs imms) (j 0) (io 0))
-      (if (null? xs) (u8vector-set! tape (+ base 41) j)
-        (let* ((it (car xs)) (ws (cdr it)) (nb (* (length ws) 4)))
-          (u8vector-set! tape (+ base 152 j) (car it))
-          (u8vector-set! tape (+ base 160 j) io)
-          (u8vector-set! tape (+ base 168 j) nb)
-          (let wlp ((r ws) (o io))
-            (when (pair? r) (%put-u32! tape (+ base 176 o) (car r)) (wlp (cdr r) (+ o 4))))
-          (lp (cdr xs) (+ j 1) (+ io nb)))))))
+  (pack-gpu-dispatch-256b!
+    tape idx kind pso gx gy gz bx by bz bufs
+    (map (lambda (it) (list (car it) (u32s->u8v-le (cdr it)))) imms)))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Formal `0-ULP` Survival-Set Admissibility Guard & Tree Plan Remapping

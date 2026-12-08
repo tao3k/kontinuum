@@ -11,7 +11,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 

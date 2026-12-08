@@ -9,7 +9,8 @@
 ;;; `kont_emmu_escape.h`, `emmu_strat.c` ghost-scan, and `emmu_expert_vm.c`
 ;;; arena sketch hooks (-20 FFI in `csrc/ffi-emmu.ss`).
 
-(import :tao3k/kontinuum/std/algorithms/interval-pruner
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
+        :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index)
 
 (export (struct-out emmu-native-arena)
@@ -103,16 +104,7 @@
         #f))))
 
 ;; 128-bit Hamming distance using Gambit built-in `bit-count` over 2x64-bit limbs.
-(def (%u8-load-u64-le (v : :u8vector) (off : :fixnum))
-  (bitwise-ior
-   (u8vector-ref v off)
-   (arithmetic-shift (u8vector-ref v (fx+ off 1)) 8)
-   (arithmetic-shift (u8vector-ref v (fx+ off 2)) 16)
-   (arithmetic-shift (u8vector-ref v (fx+ off 3)) 24)
-   (arithmetic-shift (u8vector-ref v (fx+ off 4)) 32)
-   (arithmetic-shift (u8vector-ref v (fx+ off 5)) 40)
-   (arithmetic-shift (u8vector-ref v (fx+ off 6)) 48)
-   (arithmetic-shift (u8vector-ref v (fx+ off 7)) 56)))
+(def (%u8-load-u64-le (v : :u8vector) (off : :fixnum)) (u8-ref-u64-le v off))
 
 (def (%hamming128 (a : :u8vector) (a-off : :fixnum) (b : :u8vector) (b-off : :fixnum)) => :fixnum
   (let ((a0 (%u8-load-u64-le a a-off))

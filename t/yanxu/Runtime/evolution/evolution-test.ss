@@ -5,7 +5,6 @@
 ;;; Yuanxu qualification test for `Runtime.evolution`.
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
-        :tao3k/kontinuum/csrc/ffi
         "../../../../runtime/evolution/metal-eval-bridge.ss")
 (export evolution-test)
 

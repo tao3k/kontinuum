@@ -48,7 +48,6 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         :std/ensemble/network
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json

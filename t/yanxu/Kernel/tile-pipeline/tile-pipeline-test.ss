@@ -21,8 +21,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/kernels
         :tao3k/kontinuum/kernel/tile-pipeline/kernel-pipeline
         :tao3k/kontinuum/kernel/tile-pipeline/kernel-synthesis
-        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export tile-pipeline-test)
 
 (def tile-pipeline-test

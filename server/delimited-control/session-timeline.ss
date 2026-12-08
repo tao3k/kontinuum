@@ -15,6 +15,7 @@
 ;;;     branch checkout, and lock-free DAG inspection (`REQ-IDWR-43`).
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -618,14 +619,7 @@
       (mutex-unlock! mtx)
       ok?)))
 
-(def (%fnv1a-string-seal s)
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h #x811C9DC5))
-      (if (>= i n)
-        h
-        (let* ((b (bitwise-and (char->integer (string-ref s i)) #xFF))
-               (h2 (bitwise-and (* (bitwise-xor h b) #x01000193) #xFFFFFFFF)))
-          (lp (+ i 1) h2))))))
+(def (%fnv1a-string-seal s) (fnv32-string s))
 
 (def (%timeline-envelope-seal payload)
   (%fnv1a-string-seal (with-output-to-string (lambda () (write payload)))))

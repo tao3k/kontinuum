@@ -41,8 +41,10 @@
                           still-index-ops: impl.StillIndexOps.
                           binary-min-heap-ops: impl.BinaryMinHeapOps.
                           binary-cursor-ops: impl.BinaryCursorOps.
+                          big-endian-cursor-ops: impl.BigEndianCursorOps.
                           gguf-cursor-ops: impl.GgufCursorOps.
-                          float-parity-ops: impl.FloatParityOps.)
+                          float-parity-ops: impl.FloatParityOps.
+                          gpu-tape-ops: impl.GpuTapeOps.)
           generics: (.o tensor-op-flops: impl.tensor-op-flops
                         tensor-op-apply: impl.tensor-op-apply
                         codec-encode: impl.codec-encode
@@ -53,5 +55,6 @@
                         cursor-read-u64: impl.cursor-read-u64
                         cursor-read-f32: impl.cursor-read-f32
                         cursor-skip: impl.cursor-skip
-                        parity-equal?: impl.parity-equal?)))
+                        parity-equal?: impl.parity-equal?
+                        tape-pack-dispatch!: impl.tape-pack-dispatch!)))
   features: (.o))

@@ -302,8 +302,8 @@
       (check (assert-c-scheme-boundary! ".") => #t)
       ;; True POO prototype methods + incremental inheritance + 3-in-1 json-proto overrides!
       (check (.call ActuatorBoundaryPolicy. .audit ".") => '())
-      (let ((stricter (actuator-boundary-override ActuatorBoundaryPolicy. "{\"metal-dir-max-files\": 1}")))
-        ;; Inherited .audit method uses overridden slot (max-files=1 < 68) and catches violation!
+      (let ((stricter (actuator-boundary-override ActuatorBoundaryPolicy. "{\"metal-dir-max-files\": 0}")))
+        ;; Inherited .audit method uses overridden slot (max-files=0 < 1) and catches violation!
         (check (pair? (.call stricter .audit ".")) => #t))
       (let* ((st-lin (.call EmmuKvLinearChain. .make-state 512))
              (toks   (s32vector 10 42 100 99 200))

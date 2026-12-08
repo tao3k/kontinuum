@@ -22,7 +22,8 @@
 ;;;   Imports ONLY `:tao3k/kontinuum/compiler/stratum-graph-kv/core` (zero FFI,
 ;;;   zero `:std/net`, strictly zero `Any` / `:t` types).
 
-(import :tao3k/kontinuum/compiler/stratum-graph-kv/core)
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub)
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core)
 
 (export (struct-out shield-plan)
         agent-shield-active-for-obj?
@@ -46,43 +47,17 @@
       (if (void? v) #f v))
     #f))
 
-(def (%char-ascii-lower (c : :char))
-  => :char
-  (let ((n (char->integer c)))
-    (if (and (fx>= n 65) (fx<= n 90))
-      (integer->char (fx+ n 32))
-      c)))
+(def (%char-ascii-lower (c : :char)) => :char
+  (char-downcase c))
 
-(def (%string-downcase-ascii (s : :string))
-  => :string
-  (let* ((n (string-length s))
-         (out (make-string n)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (string-set! out i (%char-ascii-lower (string-ref s i)))
-        (lp (fx+ i 1))))
-    out))
+(def (%string-downcase-ascii (s : :string)) => :string
+  (:- (string-downcase s) :string))
 
-(def (%string-find-from (hay : :string) (needle : :string) (start : :fixnum))
-  => :fixnum
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
-    (cond
-     ((fx= nlen 0) start)
-     ((fx> (fx+ start nlen) hlen) -1)
-     (else
-      (let ((lim (fx- hlen nlen)))
-        (let outer ((i start :- :fixnum))
-          => :fixnum
-          (if (fx> i lim)
-            -1
-            (let inner ((j 0 :- :fixnum))
-              => :fixnum
-              (cond
-               ((fx= j nlen) i)
-               ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
-                (inner (fx+ j 1)))
-               (else (outer (fx+ i 1))))))))))))
+(def (%string-find-from (hay : :string) (needle : :string) (start : :fixnum)) => :fixnum
+  (if (fx= (string-length needle) 0)
+    start
+    (let ((pos (str-find-sub hay needle start)))
+      (if pos (:- pos :fixnum) -1))))
 
 (def (%string-prefix-ci? (s : :string) (pref-lower : :string))
   => :boolean
@@ -97,28 +72,7 @@
              (lp (fx+ i 1)))
             (else #f))))))
 
-(def (%string-trim-spaces (s : :string))
-  => :string
-  (let ((n (string-length s)))
-    (let* ((lo (let lp ((i 0 :- :fixnum))
-                 => :fixnum
-                 (if (and (fx< i n)
-                          (let ((c (string-ref s i)))
-                            (or (char=? c #\space) (char=? c #\tab)
-                                (char=? c #\return) (char=? c #\newline))))
-                   (lp (fx+ i 1))
-                   i)))
-           (hi (let lp ((j n :- :fixnum))
-                 => :fixnum
-                 (if (and (fx> j lo)
-                          (let ((c (string-ref s (fx- j 1))))
-                            (or (char=? c #\space) (char=? c #\tab)
-                                (char=? c #\return) (char=? c #\newline))))
-                   (lp (fx- j 1))
-                   j))))
-      (if (and (fx= lo 0) (fx= hi n))
-        s
-        (substring s lo hi)))))
+(def (%string-trim-spaces (s : :string)) => :string (str-trim s))
 
 (def (%string-split-lines (s : :string))
   => :list
@@ -133,19 +87,8 @@
        (else
         (lp (fx+ i 1) start acc))))))
 
-(def (%join-strings (xs : :list) (sep : :string))
-  => :string
-  (if (null? xs)
-    ""
-    (:- (call-with-output-string
-          (lambda (p)
-            (display (car xs) p)
-            (let lp ((rest (cdr xs) :- :list))
-              (when (pair? rest)
-                (display sep p)
-                (display (car rest) p)
-                (lp (cdr rest))))))
-        :string)))
+(def (%join-strings (xs : :list) (sep : :string)) => :string
+  (:- (string-join xs sep) :string))
 
 ;; ============================================================================
 ;; 2. Activation Detection & Canonical Tool Ordering

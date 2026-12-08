@@ -13,7 +13,6 @@
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export graph-ir-test)
 

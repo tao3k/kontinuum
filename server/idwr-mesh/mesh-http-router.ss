@@ -31,7 +31,10 @@
         http-write-text-response
         http-format-mesh-telemetry-json)
 
-(import :std/encoding/json)
+(import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-nibble-safe)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 str-trim str-prefix? str-suffix? str-find-sub))
 
 (def %json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -48,29 +51,14 @@
                  ((char=? (string-ref hay (fx+ off i)) (string-ref pat i)) (lp (fx+ i 1)))
                  (else #f))))))
 
-(def (http-str-prefix? pfx s)
-  (and (string? pfx) (string? s) (%str-eq-at? s 0 pfx)))
-
-(def (http-str-suffix? sfx s)
-  (and (string? sfx) (string? s)
-       (%str-eq-at? s (fx- (string-length s) (string-length sfx)) sfx)))
-
+(def (http-str-prefix? pfx s) (and (string? pfx) (string? s) (str-prefix? pfx s)))
+(def (http-str-suffix? sfx s) (and (string? sfx) (string? s) (str-suffix? sfx s)))
 (def (http-str-find-sub hay needle start)
-  (let ((hn (string-length hay)) (nn (string-length needle)))
-    (if (or (fx= nn 0) (fx< start 0) (fx> (fx+ start nn) hn))
-      #f
-      (let ((limit (fx- hn nn)))
-        (let lp ((i start))
-          (cond ((fx> i limit) #f)
-                ((%str-eq-at? hay i needle) i)
-                (else (lp (fx+ i 1)))))))))
+  (and (string? hay) (string? needle) (fx> (string-length needle) 0)
+       (fx>= start 0) (fx<= (fx+ start (string-length needle)) (string-length hay))
+       (str-find-sub hay needle start)))
 
-(def (%hex-val ch)
-  (let ((cp (char->integer ch)))
-    (cond ((and (fx>= cp 48) (fx<= cp 57))  (fx- cp 48))
-          ((and (fx>= cp 65) (fx<= cp 70))  (fx- cp 55))
-          ((and (fx>= cp 97) (fx<= cp 102)) (fx- cp 87))
-          (else #f))))
+(def (%hex-val ch) (hex-nibble-safe ch))
 
 ;; Zero-allocation HTTP/1.1 request-line parser & fail-closed target validator (`F21`/`F23`).
 ;; Returns `(values meth-end tgt-start path-end tgt-end)` or `(values #f #f #f #f)`.
@@ -244,18 +232,7 @@
          (v   (hash-get obj key)))
     (if (boolean? v) v default-val)))
 
-(def (%trim-header-val s)
-  (let* ((n (string-length s))
-         (i (let lp ((k 0))
-              (if (and (< k n) (let ((c (string-ref s k)))
-                                 (or (char=? c #\space) (char=? c #\tab))))
-                (lp (+ k 1)) k)))
-         (j (let lp ((k n))
-              (if (and (> k i) (let ((c (string-ref s (- k 1))))
-                                 (or (char=? c #\space) (char=? c #\tab)
-                                     (char=? c #\return) (char=? c #\newline))))
-                (lp (- k 1)) k))))
-    (substring s i j)))
+(def (%trim-header-val s) (str-trim s))
 
 (def (http-req-bearer-token req)
   (if (and (pair? req) (pair? (cdr req)) (pair? (cddr req)))

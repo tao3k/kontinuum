@@ -14,7 +14,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :gerbil-ascent/program/api
-        :tao3k/kontinuum/csrc/ffi
         (only-in "../graph-ir/objects.ss"
                  make-transformer-decode-graph
                  graph-incremental-repair!

@@ -10,7 +10,8 @@
 ;;; host hardware telemetry (`csrc/ffi-shm`) and stateless Scheme BPE tokenizer
 ;;; queries (`runtime/inference-engine/bpe-tokenizer`) into `runtime/emmu-kv/`.
 
-(import :tao3k/kontinuum/csrc/ffi-shm
+(import :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
@@ -107,26 +108,11 @@
         host-hw-cacheline-bytes
         host-hw-l2-cache-kb
         host-process-rss-kb
-        host-process-peak-rss-kb)
-
-(def %posix-arena-mmap-ops
-  (make-shm-mmap-ops
-   (lambda (path sz mode out-u64)
-     (let ((rc (c-kont-mmap-open path sz mode out-u64)))
-       (if (fx= rc 1) 0 -1)))
-   (lambda (addr sz)
-     (c-kont-mmap-close addr sz "" 0))
-   (lambda (addr off op exp des)
-     (c-kont-mmap-atomic-u64 addr off op exp des))
-   (lambda (addr u8v u8off len dir)
-     (let ((rc (c-kont-mmap-copy-u8 addr 0 u8v u8off len dir)))
-       (if (fx= rc 1) 0 -1)))
-   (lambda (dst src len)
-     (c-kont-mmap-memcpy-addr dst src len)
-     0)))
+        host-process-peak-rss-kb
+        host-process-majflt)
 
 (def (emmu-arena-create (max-blocks : :fixnum) (bytes-per-block : :fixnum))
-  (%emmu-arena-create-raw max-blocks bytes-per-block %posix-arena-mmap-ops))
+  (%emmu-arena-create-raw max-blocks bytes-per-block %still-arena-mmap-ops))
 
 ;; Tokenizer adapter for `byte-dfa.ss` (100% pure Scheme BPE tokenizer, ADR-0204)
 (def %dfa-tok-ops
@@ -167,10 +153,10 @@
 (def emmu-bitset-allows? vocab-bitset-allows?)
 (def emmu-bitset-apply-and-argmax-f32 vocab-bitset-apply-and-argmax-f32)
 
-;; Host OS telemetry accessors
+;; Host OS telemetry accessors (pure-Scheme cached `host-os-probe`, 0 FFI)
 (def (%host-tel idx)
   (let ((buf (make-u64vector 12 0)))
-    (c-kont-host-telemetry-u64 buf)
+    (host-os-telemetry-u64! buf)
     (u64vector-ref buf idx)))
 
 (def (host-backend-kind)            (%host-tel 0))
@@ -184,3 +170,4 @@
 (def (host-hw-l2-cache-kb)          (%host-tel 8))
 (def (host-process-rss-kb)          (%host-tel 9))
 (def (host-process-peak-rss-kb)     (%host-tel 10))
+(def (host-process-majflt)          (%host-tel 11))

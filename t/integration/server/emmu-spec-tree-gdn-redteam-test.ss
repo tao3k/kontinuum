@@ -6,7 +6,6 @@
 ;;;   Causal Speculative Tree DAG + Zero-Rollback Prefix Commit + Q8_0 I8MM GDN State.
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify)

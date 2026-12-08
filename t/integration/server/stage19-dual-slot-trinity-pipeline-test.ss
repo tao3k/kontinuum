@@ -18,7 +18,6 @@
         :std/actor
         :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors

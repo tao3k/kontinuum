@@ -113,9 +113,9 @@
   (let ((n (string-length s)))
     (let lp ((i 0 :- :fixnum) (h (fxand seed +edc-key-mask+) :- :fixnum)) => :fixnum
       (if (fx>= i n)
-        (fxand (fx* (fxxor h #xFF) 16777619) +edc-key-mask+)
+        (fxand (fxwrap* (fxxor h #xFF) 16777619) +edc-key-mask+)
         (lp (fx+ i 1)
-            (fxand (fx* (fxxor h (char->integer (string-ref s i))) 16777619)
+            (fxand (fxwrap* (fxxor h (char->integer (string-ref s i))) 16777619)
                    +edc-key-mask+))))))
 
 ;; Canonical 56-bit unboxed key across anchor, delta, question, options, model-id,
@@ -138,7 +138,7 @@
                  acc
                  (lp (cdr xs)
                      (decision-collapse-fnv-mix-string acc (car xs))))))
-         (h7 (fxand (fx* (fxxor h6 (fxand policy-epoch #xFFFFFFFF)) 16777619)
+         (h7 (fxand (fxwrap* (fxxor h6 (fxand policy-epoch #xFFFFFFFF)) 16777619)
                     +edc-key-mask+)))
     (fxmax 1 h7)))
 

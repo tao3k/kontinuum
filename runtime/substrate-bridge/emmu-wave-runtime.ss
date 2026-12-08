@@ -13,7 +13,8 @@
 ;;; SIMD/EMMU/Spec orchestration bindings.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/csrc/ffi-shm
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -53,15 +54,15 @@
         model-has-mtp-head
         model-attach-synthetic-mtp-head!)
 
-;; OS Hardware RAM / Pressure / QoS / UMA Probes backed by `csrc/ffi-shm`
+;; OS Hardware RAM / Pressure / QoS / UMA Probes backed by pure-Scheme `host-os-probe` (0 FFI)
 (def (host-live-avail-ram)
   (let ((buf (make-u64vector 12 0)))
-    (c-kont-host-telemetry-u64 buf)
+    (host-os-telemetry-u64! buf)
     (u64vector-ref buf 5)))
 
 (def (host-live-os-pressure! (out-u32-2 : :u32vector))
   (let ((buf (make-u64vector 12 0)))
-    (c-kont-host-telemetry-u64 buf)
+    (host-os-telemetry-u64! buf)
     (let* ((total-b (* (u64vector-ref buf 4) 1048576))
            (avail-b (u64vector-ref buf 5))
            (lvl (u64vector-ref buf 6))
@@ -71,11 +72,11 @@
       1)))
 
 (def (host-apply-tdp-qos-self! (lane : :fixnum))
-  (c-kont-silicon-apply-lane-qos lane))
+  (host-os-silicon-lane-qos lane))
 
 (def (host-probe-uma-headroom! (out-u32-3 : :u32vector))
   (let ((buf (make-u64vector 12 0)))
-    (c-kont-host-telemetry-u64 buf)
+    (host-os-telemetry-u64! buf)
     (let ((total-mb (u64vector-ref buf 4))
           (avail-mb (quotient (u64vector-ref buf 5) 1048576))
           (lvl (u64vector-ref buf 6)))

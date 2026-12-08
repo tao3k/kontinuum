@@ -37,6 +37,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
         :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-unit-f32! rmsnorm-unit-rows-f32!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -166,22 +167,9 @@
 (def (%tloc-d0  w o) (bitwise-and (u64vector-ref w (fx+ o 2)) #xffffffff))
 (def (%tloc-d1  w o) (arithmetic-shift (u64vector-ref w (fx+ o 2)) -32))
 
-;; Normalize each row `[N x H]` in-place via RMSNorm (`1 / sqrt(mean(x^2) + 1e-6)`).
+;; Normalize each row `[N x H]` in-place via `Std.Ops` `TensorOps.` unit-weight RMSNorm.
 (def (%rmsnorm-rows! vec n hdim)
-  (let rlp ((r 0))
-    (when (fx< r n)
-      (let ((base (fx* r hdim)))
-        (let slp ((d 0) (acc 0.0))
-          (if (fx>= d hdim)
-            (let ((sc (/ 1.0 (sqrt (+ (/ acc (exact->inexact hdim)) 1e-6)))))
-              (let nlp ((d 0))
-                (when (fx< d hdim)
-                  (let ((idx (fx+ base d)))
-                    (f32vector-set! vec idx (* (f32vector-ref vec idx) sc)))
-                  (nlp (fx+ d 1)))))
-            (let ((v (f32vector-ref vec (fx+ base d))))
-              (slp (fx+ d 1) (+ acc (* v v)))))))
-      (rlp (fx+ r 1)))))
+  (rmsnorm-unit-rows-f32! vec vec n hdim 1e-6))
 
 ;; Compute causal step input `out[row] = RMSNorm(alpha * emb[row] + (1 - alpha) * prompt_emb[pidx])`.
 (def (%blend-causal-input! out-f32 out-row emb-f32 emb-row prompt-embs pidx hdim emb-alpha)
@@ -189,18 +177,13 @@
         (eb (fx* emb-row hdim))
         (pb (fx* pidx hdim))
         (ctx-beta (- 1.0 emb-alpha)))
-    (let lp ((d 0) (acc 0.0))
-      (if (fx>= d hdim)
-        (let ((sc (/ 1.0 (sqrt (+ (/ acc (exact->inexact hdim)) 1e-6)))))
-          (let nlp ((d 0))
-            (when (fx< d hdim)
-              (let ((idx (fx+ ob d)))
-                (f32vector-set! out-f32 idx (* (f32vector-ref out-f32 idx) sc)))
-              (nlp (fx+ d 1)))))
-        (let ((v (+ (* emb-alpha (f32vector-ref emb-f32 (fx+ eb d)))
-                    (* ctx-beta  (f32vector-ref prompt-embs (fx+ pb d))))))
-          (f32vector-set! out-f32 (fx+ ob d) v)
-          (lp (fx+ d 1) (+ acc (* v v))))))))
+    (let lp ((d 0))
+      (when (fx< d hdim)
+        (f32vector-set! out-f32 (fx+ ob d)
+                        (+ (* emb-alpha (f32vector-ref emb-f32 (fx+ eb d)))
+                           (* ctx-beta  (f32vector-ref prompt-embs (fx+ pb d)))))
+        (lp (fx+ d 1))))
+    (rmsnorm-unit-f32! out-f32 ob out-f32 ob hdim 1e-6)))
 
 ;; 8D Spectral Self-Gate stability check via stateless `neon-f32-gemm` (`ROW_NORM2 = 8`).
 (def (%spectral-norm-ok? vec n hdim)

@@ -15,6 +15,7 @@
         (only-in :std/os/signal SIGTERM SIGINT kill)
         (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
         (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint)
@@ -104,10 +105,10 @@
     (values (or cs? cb? ct?) ns nb nt)))
 
 (def (%read-u32-le (buf : :u8vector) (off : :fixnum))
-  (u8vector-u32-ref buf off little))
+  (u8-ref-u32-le buf off))
 
 (def (%read-u64-le (buf : :u8vector) (off : :fixnum))
-  (u8vector-u64-ref buf off little))
+  (u8-ref-u64-le buf off))
 
 (def (%signal-code->sym (code : :fixnum))
   (cond

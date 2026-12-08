@@ -12,7 +12,10 @@
 ;;; ZERO `csrc/ffi*` imports!
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range +u64-mask+)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 +gguf-magic+ gguf-scalar-bytes str-prefix? str-suffix?
+                 u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock)
 
 (export LazyModelBacking.
@@ -35,41 +38,25 @@
         lazy-model-import-slab-u8!
         lazy-model-record-wave!)
 
-(def +gguf-magic+ #x46554747)
-(def +u64-max+    #xFFFFFFFFFFFFFFFF)
+(def +u64-max+ +u64-mask+)
 
-;; Explicit-cursor binary reader `(vector port pos file-size)` so Gambit
-;; port buffering never desynchronizes byte offsets.
-(def (%rdr-make ip fsize) (vector ip 0 fsize))
+;; Explicit-cursor binary reader `(vector port pos file-size scratch8)` so Gambit
+;; port buffering never desynchronizes byte offsets, delegating LE decoding to `Std.Ops`.
+(def (%rdr-make ip fsize) (vector ip 0 fsize (make-u8vector 8 0)))
 (def (%rdr-pos r) (vector-ref r 1))
 
-(def (%read-u8 r)
-  (let ((pos (vector-ref r 1)) (lim (vector-ref r 2)))
-    (if (>= pos lim)
-      (error "gguf-eof")
-      (let ((b (read-u8 (vector-ref r 0))))
-        (if (eof-object? b)
-          (error "gguf-eof")
-          (begin
-            (vector-set! r 1 (+ pos 1))
-            b))))))
+(def (%read-n! r n)
+  (let ((pos (vector-ref r 1)) (lim (vector-ref r 2)) (tmp (vector-ref r 3)))
+    (when (> (+ pos n) lim) (error "gguf-eof"))
+    (let ((got (read-subu8vector tmp 0 n (vector-ref r 0))))
+      (when (< got n) (error "gguf-eof"))
+      (vector-set! r 1 (+ pos n))
+      tmp)))
 
-(def (%read-u16-le r)
-  (let* ((b0 (%read-u8 r)) (b1 (%read-u8 r)))
-    (fxior b0 (fxarithmetic-shift-left b1 8))))
-
-(def (%read-u32-le r)
-  (let* ((b0 (%read-u8 r)) (b1 (%read-u8 r))
-         (b2 (%read-u8 r)) (b3 (%read-u8 r)))
-    (bitwise-ior b0
-                 (arithmetic-shift b1 8)
-                 (arithmetic-shift b2 16)
-                 (arithmetic-shift b3 24))))
-
-(def (%read-u64-le r)
-  (let* ((lo (%read-u32-le r))
-         (hi (%read-u32-le r)))
-    (bitwise-ior lo (arithmetic-shift hi 32))))
+(def (%read-u8 r) (u8vector-ref (%read-n! r 1) 0))
+(def (%read-u16-le r) (u8-ref-u16-le (%read-n! r 2) 0))
+(def (%read-u32-le r) (u8-ref-u32-le (%read-n! r 4) 0))
+(def (%read-u64-le r) (u8-ref-u64-le (%read-n! r 8) 0))
 
 (def (%skip-bytes! r n)
   (when (> n 0)
@@ -98,28 +85,23 @@
            (bytes->string buf)))))))
 
 (def (%skip-gguf-val! r vtype)
-  (case vtype
-    ((0 1 7)    (%skip-bytes! r 1))
-    ((2 3)      (%skip-bytes! r 2))
-    ((4 5 6)    (%skip-bytes! r 4))
-    ((10 11 12) (%skip-bytes! r 8))
-    ((8)        (%skip-bytes! r (%read-u64-le r)))
-    ((9)
-     (let* ((et  (%read-u32-le r))
-            (cnt (%read-u64-le r))
-            (rem (- (vector-ref r 2) (vector-ref r 1))))
-       (when (> cnt rem) (error "gguf-bad-array"))
-       (case et
-         ((0 1 7)    (%skip-bytes! r cnt))
-         ((2 3)      (%skip-bytes! r (* cnt 2)))
-         ((4 5 6)    (%skip-bytes! r (* cnt 4)))
-         ((10 11 12) (%skip-bytes! r (* cnt 8)))
-         (else
-          (let lp ((i 0))
-            (when (< i cnt)
-              (%skip-gguf-val! r et)
-              (lp (+ i 1))))))))
-    (else (error "gguf-bad-vtype"))))
+  (let ((sb (gguf-scalar-bytes vtype)))
+    (cond
+      ((fx> sb 0) (%skip-bytes! r sb))
+      ((fx= vtype 8) (%skip-bytes! r (%read-u64-le r)))
+      ((fx= vtype 9)
+       (let* ((et  (%read-u32-le r))
+              (cnt (%read-u64-le r))
+              (rem (- (vector-ref r 2) (vector-ref r 1)))
+              (esb (gguf-scalar-bytes et)))
+         (when (> cnt rem) (error "gguf-bad-array"))
+         (if (fx> esb 0)
+           (%skip-bytes! r (* cnt esb))
+           (let lp ((i 0))
+             (when (< i cnt)
+               (%skip-gguf-val! r et)
+               (lp (+ i 1)))))))
+      (else (error "gguf-bad-vtype")))))
 
 ;; Exact GGML tensor byte length from `(ggml-type n-elems)`.
 (def (%ggml-tensor-bytes (gtype : :fixnum) n-elems)
@@ -148,13 +130,8 @@
   (let ((a (max 1 align)))
     (* (quotient (+ x (- a 1)) a) a)))
 
-(def (%str-suffix? s sfx)
-  (let ((n (string-length s)) (m (string-length sfx)))
-    (and (fx>= n m) (string-suffix? sfx s))))
-
-(def (%str-prefix? s pfx)
-  (let ((n (string-length s)) (m (string-length pfx)))
-    (and (fx>= n m) (string-prefix? pfx s))))
+(def (%str-suffix? s sfx) (str-suffix? sfx s))
+(def (%str-prefix? s pfx) (str-prefix? pfx s))
 
 ;; Parse GGUF v2/v3 header & tensor directory directly in pure Scheme.
 ;; Returns `#f` if not a valid GGUF file, else a hash table with:

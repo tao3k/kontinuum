@@ -40,6 +40,8 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops ascii-string->u8 f32vector-copy)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -61,35 +63,9 @@
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "cross-model-emmu-transfer missing key" k))))
 
-(def (%str->u8 s)
-  (let* ((n (string-length s))
-         (v (make-u8vector n 0)))
-    (let lp ((i 0))
-      (when (< i n)
-        (u8vector-set! v i (bitwise-and (char->integer (string-ref s i)) 255))
-        (lp (+ i 1))))
-    v))
-
-(def (%u8->hex v max-bytes)
-  (let* ((hex "0123456789abcdef")
-         (n (min max-bytes (u8vector-length v)))
-         (out (open-output-string)))
-    (let lp ((i 0))
-      (when (< i n)
-        (let ((b (u8vector-ref v i)))
-          (write-char (string-ref hex (arithmetic-shift b -4)) out)
-          (write-char (string-ref hex (bitwise-and b 15)) out))
-        (lp (+ i 1))))
-    (get-output-string out)))
-
-(def (%copy-f32 v)
-  (let* ((n (f32vector-length v))
-         (out (make-f32vector n 0.0)))
-    (let lp ((i 0))
-      (when (< i n)
-        (f32vector-set! out i (f32vector-ref v i))
-        (lp (+ i 1))))
-    out))
+(def (%str->u8 s) (ascii-string->u8 s))
+(def (%u8->hex v max-bytes) (hex-encode-prefix v max-bytes))
+(def (%copy-f32 v) (f32vector-copy v))
 
 (def (%row-same? v r1 r2 dim)
   (let ((b1 (* r1 dim)) (b2 (* r2 dim)))

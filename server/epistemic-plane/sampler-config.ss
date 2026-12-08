@@ -12,7 +12,8 @@
 ;;;   OpenAI `choices[k].logprobs` payloads.
 ;;; Strictly ZERO `Any` / `:t` types and ZERO Metal coupling.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import (only-in :tao3k/kontinuum/std/ops/byte-codec-ops string->utf8-byte-list)
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/http-json)
@@ -218,15 +219,8 @@
 (def *sampler-top-ids*     (make-s32vector 20 0))
 (def *sampler-top-lps*     (make-f64vector 20 0.0))
 
-(def (%string->utf8-int-list (s : :string))
-  => :list
-  (let* ((bv (string->bytes s))
-         (n (u8vector-length bv)))
-    (let lp ((i (fx- n 1) :- :fixnum) (acc '() :- :list))
-      => :list
-      (if (fx< i 0)
-        acc
-        (lp (fx- i 1) (cons (u8vector-ref bv i) acc))))))
+(def (%string->utf8-int-list (s : :string)) => :list
+  (string->utf8-byte-list s))
 
 ;;; Build one OpenAI `choices[k].logprobs.content[i]` hash entry directly from
 ;;; reusable C11 output arrays at offset `top-off` (shared by both direct decode

@@ -11,7 +11,9 @@
 
 (import :std/encoding/json
         (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le ascii-string->u8))
 
 (export +dsc-cap-all+
         +dsc-format-tag+
@@ -93,60 +95,15 @@
 (def (dsc-u64-safe x)
   (if (dsc-exact-nonneg-int? x) (min x +dsc-u64-max+) 0))
 
-(def (%put-le32! buf off v)
-  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+(def (%put-le32! buf off v) (u8-put-u32-le! buf off v))
+(def (%put-le64! buf off v) (u8-put-u64-le! buf off v))
+(def (%load-le64 u)         (u8-ref-u64-le u 0))
+(def (%str->ascii-u8 s)     (ascii-string->u8 s))
 
-(def (%put-le64! buf off v)
-  (%put-le32! buf off (bitwise-and v #xFFFFFFFF))
-  (%put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+(def (%hex->u8-32 s) (hex-decode-fixed s 32))
 
-(def (%load-le64 u)
-  (let lp ((i 7) (acc 0))
-    (if (< i 0)
-      acc
-      (lp (- i 1) (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref u i))))))
-
-(def (%str->ascii-u8 s)
-  (let* ((n (string-length s))
-         (v (make-u8vector n 0)))
-    (let lp ((i 0))
-      (when (< i n)
-        (u8vector-set! v i (bitwise-and (char->integer (string-ref s i)) 255))
-        (lp (+ i 1))))
-    v))
-
-(def (%hex-val ch)
-  (let ((c (char->integer ch)))
-    (cond ((and (>= c 48) (<= c 57)) (- c 48))
-          ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
-          ((and (>= c 65) (<= c 70)) (+ 10 (- c 65)))
-          (else #f))))
-
-(def (%hex->u8-32 s)
-  (if (or (not (string? s)) (not (= (string-length s) 64)))
-    #f
-    (let ((out (make-u8vector 32 0)))
-      (let lp ((i 0))
-        (if (= i 32)
-          out
-          (let ((hi (%hex-val (string-ref s (* i 2))))
-                (lo (%hex-val (string-ref s (+ (* i 2) 1)))))
-            (if (and hi lo)
-              (begin (u8vector-set! out i (+ (* hi 16) lo)) (lp (+ i 1)))
-              #f)))))))
-
-;; Constant-time 32-byte digest comparison (no early-exit timing leak).
-(def (dsc-ct-eq-u8? a b)
-  (if (and (u8vector? a) (u8vector? b)
-           (= (u8vector-length a) 32) (= (u8vector-length b) 32))
-    (let lp ((i 0) (diff 0))
-      (if (= i 32)
-        (= diff 0)
-        (lp (+ i 1) (bitwise-ior diff (bitwise-xor (u8vector-ref a i) (u8vector-ref b i))))))
-    #f))
+;; Constant-time 32-byte digest comparison (delegated to `Std.Ops`).
+(def (dsc-ct-eq-u8? a b) (u8-ct-equal? a b 32))
 
 (def (dsc-safe-filename-key sid)
   (let* ((n (string-length sid))

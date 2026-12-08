@@ -17,7 +17,9 @@
 ;;;   - C5 Thm 6 (`frame-migration-admitted?`): deterministic FNV-1a 64-bit
 ;;;     `code-digest` over canonical S-expression AST + handler mode signatures.
 
-(import "./continuation-core.ss")
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
+        "./continuation-core.ss")
 
 (export +default-pure-scheme-primitives+
         kuse-join
@@ -465,22 +467,9 @@
 ;; 3. Deterministic FNV-1a 64-Bit Canonical AST `code-digest` (`C5` Thm 6)
 ;; ============================================================================
 
-(def +fnv64-offset+ #xCBF29CE484222325)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
-
 (def (compute-frame-ast-digest datum) => :string
-  (let* ((s (call-with-output-string (lambda (p) (write datum p))))
-         (n (string-length s)))
-    (let lp ((i 0 :- :fixnum) (h +fnv64-offset+))
-      => :string
-      (if (fx>= i n)
-        (let* ((hx (number->string h 16))
-               (pad (fxmax 0 (fx- 16 (string-length hx)))))
-          (string-append "fnv64:" (make-string pad #\0) hx))
-        (let* ((b  (fxand (char->integer (string-ref s i)) #xFF))
-               (h2 (bitwise-and (* (bitwise-xor h b) +fnv64-prime+) +u64-mask+)))
-          (lp (fx+ i 1) h2))))))
+  (let ((s (call-with-output-string (lambda (p) (write datum p)))))
+    (string-append "fnv64:" (u64->hex16 (fnv64-string s)))))
 
 (def (compile-static-frame-descriptor (body-forms : :list)
                                       (schema-epoch : :fixnum := 1)

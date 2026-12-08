@@ -56,6 +56,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +sm64-gamma+ fnv64-dual-lane-128)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -222,26 +224,9 @@
 ;; ============================================================================
 ;; Deterministic Peer-Agnostic Content Key (`ih128:<hex32>`) for Lazy IHave/IWant
 ;; ============================================================================
-(def +ih-mask64+ #xffffffffffffffff)
-(def +ih-off-a+  #xcbf29ce484222325)
-(def +ih-prm-a+  #x100000001b3)
-(def +ih-off-b+  #x9e3779b97f4a7c15)
-(def +ih-prm-b+  #x100000001b3)
-
-(def (%ih-u64->hex16 n)
-  (let* ((s   (number->string (bitwise-and n +ih-mask64+) 16))
-         (len (string-length s)))
-    (if (< len 16)
-      (string-append (make-string (- 16 len) #\0) s)
-      s)))
 
 (def (%sort-strings-lex xs)
-  (letrec ((ins (lambda (s sorted)
-                  (cond ((null? sorted) (list s))
-                        ((string<? s (car sorted)) (cons s sorted))
-                        (else (cons (car sorted) (ins s (cdr sorted))))))))
-    (let lp ((rest xs) (acc '()))
-      (if (null? rest) acc (lp (cdr rest) (ins (car rest) acc))))))
+  (list-sort string<? xs))
 
 (def (%canonical-json-val v)
   (cond
@@ -285,23 +270,12 @@
 
 (def (gossip-content-key target-id policy-json)
   (let* ((canon (%canonicalize-json-str policy-json))
-         (text  (string-append target-id "|" canon))
-         (len   (string-length text)))
-    (let lp ((i 0) (ha +ih-off-a+) (hb +ih-off-b+))
-      (if (>= i len)
-        (string-append "ih128:" (%ih-u64->hex16 ha) (%ih-u64->hex16 hb))
-        (let* ((c  (char->integer (string-ref text i)))
-               (na (bitwise-and (* (bitwise-xor ha c) +ih-prm-a+) +ih-mask64+))
-               (nb (bitwise-and (* (bitwise-xor hb (bitwise-xor c (bitwise-and (* (+ i 3) 97) #xff)))
-                                   +ih-prm-b+)
-                                +ih-mask64+)))
-          (lp (+ i 1) na nb))))))
+         (text  (string-append target-id "|" canon)))
+    (let-values (((ha hb) (fnv64-dual-lane-128 text +sm64-gamma+ 3 97)))
+      (string-append "ih128:" (u64->hex16 ha) (u64->hex16 hb)))))
 
 (def (%str-in-list? xs s)
-  (let lp ((ls xs))
-    (cond ((null? ls) #f)
-          ((string=? (car ls) s) #t)
-          (else (lp (cdr ls))))))
+  (and (member s xs) #t))
 
 ;; ============================================================================
 ;; Mutable Peer Reputation State & Ledger

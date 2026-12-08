@@ -22,7 +22,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :clan/poo/object .o .@ .+ .call .mix)
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor

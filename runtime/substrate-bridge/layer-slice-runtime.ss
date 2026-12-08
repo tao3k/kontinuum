@@ -10,8 +10,7 @@
 ;;; extents at `c-kont-model-load` time (before callers can unlink temp files)
 ;;; and executing page-aligned cold-tail queries & eviction via Scheme + OS hooks.
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime        :tao3k/kontinuum/csrc/ffi-shm
+(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-extents)
 
 (export model-cold-tail-bytes

@@ -15,6 +15,7 @@
         :std/sync/atomic
         :std/sync/concurrent
         :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-prime+)
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
@@ -202,7 +203,7 @@
     => :fixnum
     (if (null? xs)
       (fxand acc #x1FFFFFFFFFFFFF)
-      (lp (cdr xs) (fxand (fx* (fxxor acc (equal?-hash (car xs))) 16777619) #x1FFFFFFFFFFFFF)))))
+      (lp (cdr xs) (fxand (fx* (fxxor acc (equal?-hash (car xs))) +fnv32-prime+) #x1FFFFFFFFFFFFF)))))
 
 (def (%insert-scored entry sorted) => :list
   (if (null? sorted)

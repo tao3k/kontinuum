@@ -16,6 +16,7 @@
 
 (import :std/net/http/server
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/server/http-plane/http-json
@@ -37,15 +38,9 @@
 
 ;; Unboxed 56-bit deterministic FNV-1a string hash for prompt/contract EVA keys.
 (def (epistemic-string-hash-unboxed (s : :string)) => :fixnum
-  (let ((n (string-length s)))
-    (if (fx= n 0)
-      0
-      (let lp ((i 0 :- :fixnum) (h 2166136261 :- :fixnum)) => :fixnum
-        (if (fx>= i n)
-          (fxmax 1 (fxand h #x00FFFFFFFFFFFFFF))
-          (lp (fx+ i 1)
-              (fxand (fx* (fxxor h (char->integer (string-ref s i))) 16777619)
-                     #x00FFFFFFFFFFFFFF)))))))
+  (if (fx= (string-length s) 0)
+    0
+    (fxmax 1 (fnv32-string s +fnv32-offset+ #x00FFFFFFFFFFFFFF))))
 
 ;; Extract surgical 52-bit fact-cone mask from an OpenAI request JSON hash table:
 ;; combines optional `epistemic_cone_mask` integer and optional `fact_ids` list.

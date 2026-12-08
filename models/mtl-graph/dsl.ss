@@ -16,7 +16,8 @@
 ;;; Zero per-model C/ObjC code is needed!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/csrc/ffi-gpu-device
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
+                 hex-decode-byte utf8-trailing-incomplete-bytes)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
                  c-kont-tok-load
                  c-kont-tok-destroy
@@ -24,6 +25,7 @@
                  c-kont-tok-decode-piece-into-u8)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
                  active-graph-pipeline-profile)
+        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
@@ -117,30 +119,23 @@
 (def +session-gdn-pools+ (make-hash-table-eq))
 
 (def (mg-meta-str store key (default-val ""))
-  (let* ((buf (make-u8vector 512 0))
-         (n   (c-kont-gguf-store-meta-str store key buf)))
-    (if (< n 0)
-      default-val
-      (utf8->string (subu8vector buf 0 (min n 511))))))
+  (gguf-mmap-store-meta-str store key default-val))
 
 (def (mg-meta-u32 store key default-val)
-  (c-kont-gguf-store-meta-u32 store key default-val))
+  (gguf-mmap-store-meta-u32 store key default-val))
 
 (def (mg-meta-f32 store key default-val)
-  (c-kont-gguf-store-meta-f32 store key (exact->inexact default-val)))
+  (gguf-mmap-store-meta-f32 store key default-val))
 
 (def (mg-meta-u64-vec store key (max-n 64))
-  (let* ((v (make-u64vector max-n 0))
-         (n (c-kont-gguf-store-meta-u64-arr store key v)))
-    (if (<= n 0) (make-u64vector 0) (subu64vector v 0 n))))
+  (gguf-mmap-store-meta-u64-vec store key max-n))
 
 (def (mg-has-tensor? store name)
-  (= 1 (c-kont-gguf-store-has-tensor store name)))
+  (gguf-mmap-store-has-tensor? store name))
 
 (def (mg-tensor-info store name)
   ;; Returns #(ggml_type ne0 ne1 ne2 n_elems) or #f.
-  (let ((v (make-u64vector 5 0)))
-    (if (= 1 (c-kont-gguf-store-tensor-info store name v)) v #f)))
+  (gguf-mmap-store-tensor-info store name))
 
 (def (mg-alloc-scratch! g n-bytes) (gpu-prog-alloc-buf! g n-bytes 0))
 (def (mg-alloc-state! g n-bytes)   (gpu-prog-alloc-buf! g n-bytes 1))
@@ -181,17 +176,7 @@
     (let* ((tail-incomplete
              (if (or (not (fx= is-eos 0)) (fx= tot 0))
                0
-               (let lp ((k 1))
-                 (if (or (fx> k 3) (fx> k tot))
-                   0
-                   (let ((b (u8vector-ref tmp (fx- tot k))))
-                     (cond
-                      ((fx< b #x80) 0)
-                      ((fx= (fxand b #xC0) #x80) (lp (fx+ k 1)))
-                      ((fx= (fxand b #xE0) #xC0) (if (fx< k 2) k 0))
-                      ((fx= (fxand b #xF0) #xE0) (if (fx< k 3) k 0))
-                      ((fx= (fxand b #xF8) #xF0) (if (fx< k 4) k 0))
-                      (else 0)))))))
+               (utf8-trailing-incomplete-bytes tmp tot)))
            (emit (fxmin cap (fx- tot tail-incomplete))))
       (let ce ((i 0)) (when (fx< i emit) (u8vector-set! out i (u8vector-ref tmp i)) (ce (fx+ i 1))))
       (let cp ((i 0))
@@ -235,24 +220,21 @@
                 (lp nxt (cons (cons role content) acc)))))))
       (list (cons "user" turns-wire)))))
 
-(def (%hex-digit b)
-  (cond
-   ((and (>= b 48) (<= b 57)) (- b 48))
-   ((and (>= b 65) (<= b 70)) (+ 10 (- b 65)))
-   ((and (>= b 97) (<= b 102)) (+ 10 (- b 97)))
-   (else -1)))
-
 (def (mg-clean-spm-bytes raw-u8 raw-len)
-  ;; Decodes SentencePiece `<0xNN>` byte fallback and maps U+2581 (\xE2\x96\x81) -> ASCII space.
+  ;; Decodes SentencePiece `<0xNN>` byte fallback via `Std.Ops` (`hex-decode-byte`) and maps U+2581 -> space.
   (if (and (= raw-len 6)
            (= (u8vector-ref raw-u8 0) 60)  ;; '<'
            (= (u8vector-ref raw-u8 1) 48)  ;; '0'
            (= (u8vector-ref raw-u8 2) 120) ;; 'x'
            (= (u8vector-ref raw-u8 5) 62)) ;; '>'
-    (let ((hi (%hex-digit (u8vector-ref raw-u8 3)))
-          (lo (%hex-digit (u8vector-ref raw-u8 4))))
-      (if (and (>= hi 0) (>= lo 0))
-        (let ((v (make-u8vector 1 (+ (* hi 16) lo)))) (values v 1))
+    (let ((bv (with-catch (lambda (_) #f)
+                          (lambda ()
+                            (hex-decode-byte
+                              (string (integer->char (u8vector-ref raw-u8 3))
+                                      (integer->char (u8vector-ref raw-u8 4)))
+                              0)))))
+      (if bv
+        (values (u8vector bv) 1)
         (values raw-u8 raw-len)))
     (let ((out (make-u8vector raw-len 0)))
       (let lp ((i 0) (o 0))
@@ -320,19 +302,19 @@
               n)))))))
 
 (def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f))
-  (let ((store (c-kont-gguf-store-open gguf-path)))
-    (unless store (error "open-model-session: kont_gguf_store_open failed" gguf-path))
+  (let ((store (gguf-mmap-store-open gguf-path)))
+    (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
     (let* ((arch    (mg-meta-str store "general.architecture" ""))
            (builder (hash-get +model-arch-registry+ arch)))
       (unless builder
-        (c-kont-gguf-store-close store)
+        (gguf-mmap-store-close! store)
         (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
       (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
             (g   (gpu-prog-create store max-seq-len)))
         (unless (and tok g)
           (when tok (c-kont-tok-destroy tok))
           (when g (gpu-prog-close! g))
-          (c-kont-gguf-store-close store)
+          (gguf-mmap-store-close! store)
           (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
         (.call (active-graph-pipeline-profile) .stage-libraries! g)
         (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
@@ -360,7 +342,7 @@
         (vector-set! sess 13 #f)))
     (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2) (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
-    (when (vector-ref sess 1) (c-kont-gguf-store-close (vector-ref sess 1)) (vector-set! sess 1 #f))))
+    (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))))
 
 (def (model-session-reset! sess)
   (let ((pool (hash-get +session-gdn-pools+ sess)))

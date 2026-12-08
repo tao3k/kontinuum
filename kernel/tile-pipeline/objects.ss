@@ -12,7 +12,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         (only-in :clan/poo/object .def .o .@ .cc)
         :gerbil-ascent/program/api
-        :tao3k/kontinuum/csrc/ffi
         "types.ss"
         "funcs.ss")
 

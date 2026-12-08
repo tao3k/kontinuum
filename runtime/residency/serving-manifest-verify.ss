@@ -13,7 +13,8 @@
 ;;; the 800 LOC structural ceiling) while `serving-manifest-proto.ss` keeps all
 ;;; compile-time `json-proto` manifest declarations and transparent re-exports.
 
-(import (only-in :clan/poo/object .ref))
+(import (only-in :clan/poo/object .ref)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix? str-find-sub))
 
 (export
   ;; Zero-Allocation Prefix & Substring Helpers (`ADR-0152`, `ADR-0155`)
@@ -40,43 +41,17 @@
 ;;; =========================================================================
 
 (def (%has-prefix? (pfx : :string) (s : :string))
-  (let ((pn (string-length pfx)))
-    (and (fx>= (string-length s) pn)
-         (let lp ((i 0))
-           (cond
-            ((fx>= i pn) #t)
-            ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
-            (else #f))))))
+  (str-prefix? pfx s))
 
 (def (%prefixes-overlap? (a : :string) (b : :string))
-  (or (%has-prefix? a b)
-      (%has-prefix? b a)))
+  (or (str-prefix? a b)
+      (str-prefix? b a)))
 
 (def (%str-find-substr (hay : :string) (needle : :string) (from : :fixnum := 0))
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (cond
-     ((fx< from 0) #f)
-     ((fx= nn 0) (and (fx<= from hn) from))
-     ((fx> (fx+ from nn) hn) #f)
-     (else
-      (let ((lim (fx- hn nn))
-            (c0  (string-ref needle 0)))
-        (let outer ((i from))
-          (cond
-           ((fx> i lim) #f)
-           ((and (char=? (string-ref hay i) c0)
-                 (let inner ((j 1))
-                   (cond
-                    ((fx>= j nn) #t)
-                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
-                     (inner (fx+ j 1)))
-                    (else #f))))
-            i)
-           (else (outer (fx+ i 1))))))))))
+  (str-find-sub hay needle from))
 
 (def (%str-contains? (hay : :string) (needle : :string))
-  (and (%str-find-substr hay needle 0) #t))
+  (and (str-find-sub hay needle 0) #t))
 
 ;;; =========================================================================
 ;;; 2. Fail-Closed Protocol-Bridge Role-Bucket Validator

@@ -10,6 +10,7 @@
         (only-in :clan/poo/object/state
                  make-object-state object-state-revision
                  depend-on-state! invalidate-state!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         "graph-dispatch-spec.ss")
 
 (export
@@ -169,12 +170,8 @@
   (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
   (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0))
 
-;; Little-endian flat POD tape writers (zero heap alloc on hot path!)
-(def (%put-u32! (u : :u8vector) (off : :fixnum) v)
-  (u8vector-set! u off (bitwise-and v #xFF))
-  (u8vector-set! u (fx+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-  (u8vector-set! u (fx+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! u (fx+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+;; Little-endian flat POD tape writer (delegated to `Std.Ops`).
+(def (%put-u32! (u : :u8vector) (off : :fixnum) v) (u8-put-u32-le! u off v))
 
 (def (%ensure-tape-slot! (enc : graph-tape-encoder))
   (let ((len (graph-tape-encoder-tape-len enc))

@@ -12,8 +12,8 @@
 ;;; `:std/crypto/digest` & `:std/encoding/hex`.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode hex-decode)
-        (only-in :std/vector/u8vector u8vector-u32-set! u8vector-u64-set! u8vector-u64-ref little)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le)
         (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
         (only-in :std/os/device device-close)
         (only-in :std/os/pid getpid)
@@ -74,19 +74,10 @@
 (def (emmu-has-graceful-drain-checkpoint?)
   (= (graceful-drain-checkpoint-caps) +gdc-caps-all+))
 
-(def (%gdc-put-le32! buf off v)
-  (u8vector-u32-set! buf off (bitwise-and v #xFFFFFFFF) little))
-
-(def (%gdc-put-le64! buf off v)
-  (u8vector-u64-set! buf off (bitwise-and v #xFFFFFFFFFFFFFFFF) little))
-
-(def (%gdc-load-le64 u)
-  (u8vector-u64-ref u 0 little))
-
-(def (%gdc-hex->u8-32 s)
-  (if (or (not (string? s)) (not (= (string-length s) 64)))
-    #f
-    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))))
+(def (%gdc-put-le32! buf off v) (u8-put-u32-le! buf off v))
+(def (%gdc-put-le64! buf off v) (u8-put-u64-le! buf off v))
+(def (%gdc-load-le64 u)         (u8-ref-u64-le u 0))
+(def (%gdc-hex->u8-32 s)        (hex-decode-fixed s 32))
 
 (def (graceful-drain-directory-digest dir-path)
   (let* ((pbytes (if (string? dir-path) (string->utf8 dir-path) (u8vector)))

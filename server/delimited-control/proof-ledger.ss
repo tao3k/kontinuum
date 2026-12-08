@@ -19,6 +19,7 @@
 ;;;     `compact-graph-dirty-cone` to compute the exact invalidated dirty cone.
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :std/algorithm/graph
         :std/algorithm/scc
         :std/algorithm/witness
@@ -70,14 +71,7 @@
          sigkill-rec autoheal-ok wt-id-ok wt-div-cnt tamper-rej zero-500
          max-ab coord-gpu nan)))
 
-(def (%fnv1a-str s)
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h #x811C9DC5))
-      (if (>= i n)
-        h
-        (let* ((b  (bitwise-and (char->integer (string-ref s i)) #xFF))
-               (h2 (bitwise-and (* (bitwise-xor h b) #x01000193) #xFFFFFFFF)))
-          (lp (+ i 1) h2))))))
+(def (%fnv1a-str s) (fnv32-string s))
 
 (def (%fnv1a-mix a b)
   (let* ((sa (if (integer? a) (number->string a) (if (string? a) a "0")))
@@ -173,7 +167,7 @@
       (values g node-tbl self-vec all-ok))))
 
 (def (%combine-scc-fnv1a member-pairs child-digests)
-  (let ((acc #x811C9DC5))
+  (let ((acc +fnv32-offset+))
     (for-each
       (lambda (mp)
         (set! acc (%fnv1a-mix acc (car mp)))

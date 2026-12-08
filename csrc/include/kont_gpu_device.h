@@ -1,18 +1,16 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Zero-Graph Blind GPU Device, Zero-Copy GGUF Store & Tape Actuator ABI
- * (`kont_gpu_device.h`).
- *
- * Formal Feature Name:        `blind-device-tape-actuator`
- * Formal Implementation Name: `zero-graph-pure-scheme-ir-and-blind-tape-ffi`
+ * Minimal Zero-Graph Blind GPU Device & Dispatch-Tape Actuator ABI
+ * (`kont_gpu_device.h`, ADR-0207).
  *
  * Architectural Boundary (Strictly Enforced by `dev/check-actuator-boundary.ss`):
- *   - ZERO computation-graph concepts, ZERO ML opcodes, ZERO kernel names,
- *     ZERO model/layer/KV/recurrent/wave/sampling state in C!
- *   - Exposes ONLY four pure hardware primitives:
- *       1. Zero-copy multi-shard GGUF mmap metadata & byte-range reader
- *       2. Raw UMA/device buffer allocation, weight binding, read/write/copy
+ *   - ZERO GGUF/Safetensors parsing, ZERO computation-graph concepts, ZERO ML
+ *     opcodes, ZERO kernel names, ZERO model/layer/KV/recurrent/wave/sampling
+ *     or OS telemetry/SHM logic in C/ObjC!
+ *   - Exposes ONLY 13 raw GPU hardware primitives:
+ *       1. Device lifecycle & UMA/private buffer allocation + read/write/copy
+ *       2. Zero-copy file byte-range weight binding (`kont_gpu_dev_bind_file_range`)
  *       3. Dynamic shader library compilation & named PSO resolution
  *       4. Blind 256-byte POD dispatch/blit tape submission & async tickets
  */
@@ -27,51 +25,25 @@
 extern "C" {
 #endif
 
-typedef struct kont_gguf_store kont_gguf_store_t;
 typedef struct kont_gpu_device kont_gpu_device_t;
 
 /* -------------------------------------------------------------------------
- * 1. Zero-Copy Multi-Shard GGUF mmap Store & Metadata Discovery
+ * 1. Blind GPU Device, UMA Buffers & Zero-Copy File-Range Weight Binding
  * ------------------------------------------------------------------------- */
-kont_gguf_store_t *kont_gguf_store_open(const char *primary_gguf_path);
-void               kont_gguf_store_close(kont_gguf_store_t *store);
-
-int32_t  kont_gguf_store_meta_str(const kont_gguf_store_t *store, const char *key,
-                                  char *out_buf, uint32_t out_cap);
-uint32_t kont_gguf_store_meta_u32(const kont_gguf_store_t *store, const char *key,
-                                  uint32_t default_val);
-float    kont_gguf_store_meta_f32(const kont_gguf_store_t *store, const char *key,
-                                  float default_val);
-int32_t  kont_gguf_store_meta_u64_array(const kont_gguf_store_t *store, const char *key,
-                                        uint64_t *out_vals, uint32_t max_vals);
-
-/* out_info_5 = [ggml_type, ne0, ne1, ne2, n_elems]. Returns 1 if found, 0 else. */
-int32_t  kont_gguf_store_has_tensor(const kont_gguf_store_t *store, const char *name);
-int32_t  kont_gguf_store_tensor_info(const kont_gguf_store_t *store, const char *name,
-                                     uint64_t out_info_5[5]);
-
-/* Read raw bytes directly from an mmap'd GGUF tensor (keeps cold host tables
- * unwired from GPU memory while letting pure Scheme decode arbitrary formats). */
-int32_t  kont_gguf_store_read_tensor_bytes(const kont_gguf_store_t *store,
-                                           const char *name,
-                                           uint64_t byte_off,
-                                           void *dst,
-                                           uint64_t n_bytes);
-
-/* -------------------------------------------------------------------------
- * 2. Blind GPU Device, UMA Buffers, Zero-Copy Weights & Dynamic PSOs
- * ------------------------------------------------------------------------- */
-kont_gpu_device_t *kont_gpu_dev_create(kont_gguf_store_t *store);
+kont_gpu_device_t *kont_gpu_dev_create(void);
 void               kont_gpu_dev_close(kont_gpu_device_t *dev);
 
 /* storage_kind: 0 = host-visible shared (UMA), 1 = device-private. */
 int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *dev, uint64_t n_bytes, uint32_t storage_kind);
-uint64_t kont_gpu_dev_buf_bytes(const kont_gpu_device_t *dev, uint32_t buf_id);
 
-/* Bind a named GGUF tensor into the zero-copy weight handle table.
- * If out_info_2 != NULL, writes [ggml_type, n_bytes]. Returns weight_id or -1. */
-int32_t  kont_gpu_dev_bind_weight(kont_gpu_device_t *dev, const char *tensor_name,
-                                  uint64_t out_info_2[2]);
+/* Bind `[byte_off, byte_off + byte_len)` inside `file_path` as a zero-copy GPU
+ * weight handle. Lazily opens/mmaps `file_path` and chunk-maps via
+ * `newBufferWithBytesNoCopy:` without any file-format knowledge in C/ObjC.
+ * Returns weight_id (`>= 0`) or `< 0` on error. */
+int32_t  kont_gpu_dev_bind_file_range(kont_gpu_device_t *dev,
+                                      const char *file_path,
+                                      uint64_t byte_off,
+                                      uint64_t byte_len);
 
 int32_t  kont_gpu_dev_write_buf(kont_gpu_device_t *dev, uint32_t buf_id,
                                 uint64_t offset, const void *src, uint64_t n_bytes);
@@ -81,14 +53,13 @@ int32_t  kont_gpu_dev_copy_buf(kont_gpu_device_t *src_dev, uint32_t src_buf_id, 
                                kont_gpu_device_t *dst_dev, uint32_t dst_buf_id, uint64_t dst_off,
                                uint64_t n_bytes);
 
+/* -------------------------------------------------------------------------
+ * 2. Dynamic Shader Library Compilation & Named PSO Resolution
+ * ------------------------------------------------------------------------- */
 /* Compile a Scheme-synthesized shader library into `libs[lib_slot]` (0..7).
- * Zero hardcoded kernel names live in the C/ObjC sidecar! */
+ * `fast_math == 0` disables fast-math for 0-ULP qualification; `!= 0` enables default fast-math. */
 int32_t  kont_gpu_dev_load_library(kont_gpu_device_t *dev, uint32_t lib_slot,
-                                   const char *shader_src);
-
-/* Compile standalone shader source + entry function directly into `dyn_psos` -> pso_id. */
-int32_t  kont_gpu_dev_compile_pso(kont_gpu_device_t *dev, const char *shader_src,
-                                  const char *fn_name);
+                                   const char *shader_src, int32_t fast_math);
 
 /* Resolve named function from `libs[lib_slot]` with optional function constants
  * (index 0 = uint32 c0, index 1 = bool c1) into `dyn_psos` -> pso_id. */
@@ -106,7 +77,6 @@ int32_t  kont_gpu_dev_submit_tape(kont_gpu_device_t *dev,
 int32_t  kont_gpu_dev_poll_ticket(kont_gpu_device_t *dev, int32_t ticket);
 int32_t  kont_gpu_dev_wait_ticket(kont_gpu_device_t *dev, int32_t ticket);
 void     kont_gpu_dev_release_tickets(kont_gpu_device_t *dev);
-int64_t  kont_gpu_process_majflt(void);
 
 #ifdef __cplusplus
 }

@@ -7,6 +7,9 @@
 ;;; Pure zero-external-dependency module shared by `dfa-compiler.ss` and
 ;;; `kontinuum-serve`.
 
+(import (only-in :std/encoding/json json->string)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops string->utf8-byte-list))
+
 (export string->utf8-bytes
         sort-list
         dedup-sorted-fixnums
@@ -32,32 +35,8 @@
 ;;; Small Zero-Dependency Utilities (UTF-8 Bytes, Sorting, Canonical JSON)
 ;;; -------------------------------------------------------------------------
 
-(def (string->utf8-bytes (s : :string))
-  => :list
-  (let ((n (string-length s)))
-    (let lp ((i 0 :- :fixnum) (acc '() :- :list))
-      => :list
-      (if (fx>= i n)
-        (reverse acc)
-        (let ((cp (char->integer (string-ref s i))))
-          (cond
-           ((fx< cp #x80)
-            (lp (fx+ i 1) (cons cp acc)))
-           ((fx< cp #x800)
-            (lp (fx+ i 1)
-                (cons (fxior #x80 (fxand cp #x3F))
-                      (cons (fxior #xC0 (fxarithmetic-shift-right cp 6)) acc))))
-           ((fx< cp #x10000)
-            (lp (fx+ i 1)
-                (cons (fxior #x80 (fxand cp #x3F))
-                      (cons (fxior #x80 (fxand (fxarithmetic-shift-right cp 6) #x3F))
-                            (cons (fxior #xE0 (fxarithmetic-shift-right cp 12)) acc)))))
-           (else
-            (lp (fx+ i 1)
-                (cons (fxior #x80 (fxand cp #x3F))
-                      (cons (fxior #x80 (fxand (fxarithmetic-shift-right cp 6) #x3F))
-                            (cons (fxior #x80 (fxand (fxarithmetic-shift-right cp 12) #x3F))
-                                  (cons (fxior #xF0 (fxarithmetic-shift-right cp 18)) acc))))))))))))
+(def (string->utf8-bytes (s : :string)) => :list
+  (string->utf8-byte-list s))
 
 (def (sort-list (xs : :list) (less? : :procedure))
   => :list
@@ -88,33 +67,8 @@
           (lp (cdr cur) prev acc)
           (lp (cdr cur) v (cons v acc)))))))
 
-(def %hex-digits "0123456789abcdef")
-
-(def (json-escape-string (s : :string))
-  => :string
-  (let ((n (string-length s))
-        (out (open-output-string)))
-    (write-char #\" out)
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (let* ((c (string-ref s i))
-               (cp (char->integer c)))
-          (cond
-           ((char=? c #\") (display "\\\"" out))
-           ((char=? c #\\) (display "\\\\" out))
-           ((char=? c #\backspace) (display "\\b" out))
-           ((fx= cp 12) (display "\\f" out))
-           ((char=? c #\newline) (display "\\n" out))
-           ((char=? c #\return) (display "\\r" out))
-           ((char=? c #\tab) (display "\\t" out))
-           ((fx< cp 32)
-            (display "\\u00" out)
-            (write-char (string-ref %hex-digits (fxarithmetic-shift-right cp 4)) out)
-            (write-char (string-ref %hex-digits (fxand cp 15)) out))
-           (else (write-char c out))))
-        (lp (fx+ i 1))))
-    (write-char #\" out)
-    (get-output-string out)))
+(def (json-escape-string (s : :string)) => :string
+  (:- (json->string s) :string))
 
 (def (%any->string x)
   => :string

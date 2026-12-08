@@ -11,6 +11,8 @@
 ;;; using unboxed `fx`/`fl` loops and `:tao3k/kontinuum/std/ops/tensor-ops`.
 
 (import :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u16-le u8-ref-f32-le u8-put-f32-le!)
         :tao3k/kontinuum/std/ops/tensor-ops)
 
 (export substrate-framework-caps-u64!
@@ -52,50 +54,9 @@
 (def (%i8->u8 (v : :fixnum))
   (fxand (fxmax -127 (fxmin 127 v)) #xFF))
 
-(def (%read-u16-le (u8 : :u8vector) (off : :fixnum))
-  (fxior (u8vector-ref u8 off) (fxarithmetic-shift-left (u8vector-ref u8 (fx+ off 1)) 8)))
-
-(def (%read-f32-le (u8 : :u8vector) (off : :fixnum))
-  (let ((b0 (u8vector-ref u8 off))
-        (b1 (u8vector-ref u8 (fx+ off 1)))
-        (b2 (u8vector-ref u8 (fx+ off 2)))
-        (b3 (u8vector-ref u8 (fx+ off 3))))
-    (let ((bits (bitwise-ior b0 (arithmetic-shift b1 8) (arithmetic-shift b2 16) (arithmetic-shift b3 24))))
-      (if (fx= bits 0) 0.0
-          (let* ((s (if (= (bitwise-and bits #x80000000) 0) 1.0 -1.0))
-                 (e (bitwise-and (arithmetic-shift bits -23) #xFF))
-                 (m (bitwise-and bits #x7FFFFF)))
-            (cond
-             ((fx= e 0) (fl* s (fl* (expt 2.0 -149) (exact->inexact m))))
-             ((fx= e 255) (if (fx= m 0) (fl* s +inf.0) +nan.0))
-             (else (fl* s (fl* (expt 2.0 (fx- e 127)) (fl+ 1.0 (fl/ (exact->inexact m) 8388608.0)))))))))))
-
-(def (%write-f32-le! (u8 : :u8vector) (off : :fixnum) (val : :flonum))
-  (let* ((v (make-f32vector 1 val))
-         (bits (let* ((a (flabs val)))
-                 (cond
-                  ((fl= val 0.0) 0)
-                  ((flnan? val) #x7FC00000)
-                  ((flinfinite? val) (if (fl< val 0.0) #xFF800000 #x7F800000))
-                  (else
-                   (let* ((sgn (if (fl< val 0.0) #x80000000 0))
-                          (lg (inexact->exact (flfloor (fl/ (fllog a) (fllog 2.0)))))
-                          (exp-b (fx+ lg 127)))
-                     (cond
-                      ((fx<= exp-b 0)
-                       (let ((mant (inexact->exact (flround (fl/ a (expt 2.0 -149))))))
-                         (bitwise-ior sgn (bitwise-and mant #x7FFFFF))))
-                      ((fx>= exp-b 255) (bitwise-ior sgn #x7F800000))
-                      (else
-                       (let* ((scaled (fl/ a (expt 2.0 lg)))
-                              (mant (inexact->exact (flround (fl* (fl- scaled 1.0) 8388608.0)))))
-                         (if (fx>= mant 8388608)
-                           (bitwise-ior sgn (arithmetic-shift (fx+ exp-b 1) 23))
-                           (bitwise-ior sgn (arithmetic-shift exp-b 23) (bitwise-and mant #x7FFFFF))))))))))))
-    (u8vector-set! u8 off (bitwise-and bits #xFF))
-    (u8vector-set! u8 (fx+ off 1) (bitwise-and (arithmetic-shift bits -8) #xFF))
-    (u8vector-set! u8 (fx+ off 2) (bitwise-and (arithmetic-shift bits -16) #xFF))
-    (u8vector-set! u8 (fx+ off 3) (bitwise-and (arithmetic-shift bits -24) #xFF))))
+(def (%read-u16-le (u8 : :u8vector) (off : :fixnum)) (u8-ref-u16-le u8 off))
+(def (%read-f32-le (u8 : :u8vector) (off : :fixnum)) (u8-ref-f32-le u8 off))
+(def (%write-f32-le! (u8 : :u8vector) (off : :fixnum) (val : :flonum)) (u8-put-f32-le! u8 off val))
 
 ;; Capability manifest: pure-Gambit native True-SMP engine (zero C SIMD sidecar)
 (def (substrate-framework-caps-u64! (out-u64 : :u64vector))

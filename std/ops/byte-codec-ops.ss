@@ -17,6 +17,8 @@
                  utf8-error? UTF8Error-offset)
         (only-in :std/encoding/hex
                  hex-encode hex-decode hex-decode-byte hex-decode-nibble)
+        (only-in :std/vector/u8vector
+                 u8vector-u32-ref u8vector-u32-set! u8vector-u64-set! big)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
 
 (export
@@ -31,7 +33,22 @@
   utf8-complete-prefix-len
   utf8-decode-slice
   utf8-step-codepoint
+  utf8-decode-cp-at
+  utf8-trailing-incomplete-bytes
+  string->utf8-byte-list
   byte->spm-hex-u8
+  hex-encode-safe
+  hex-encode-prefix
+  hex-decode-fixed
+  hex-decode-safe
+  hex-nibble-safe
+  u32->hex8
+  u64->hex16
+  f32vector->hex-be
+  hex-be->f32vector
+  u8-hex-encode-into!
+  u8-ct-equal?
+  str-ct-equal?
   ;; Single-source GPT-2 Byte-Level codec tables
   *gpt2-byte->utf8*
   *gpt2-cp->byte*
@@ -39,10 +56,17 @@
   decode-byte-level-string
   ;; Still-object byte-slice search, FNV-32 & open-addressed hash tables
   +still-hash-empty+
+  +fnv32-offset+
+  +fnv32-prime+
   next-pow2
   u8-slice=?
   u8-find-sub
   u8-find-byte
+  fnv32-mix-u8
+  fnv32-mix-u32
+  fnv32-mix-string
+  fnv32-string
+  fnv32-u8vector
   fnv32-u8-slice
   fnv32-u8-pair
   hash-u32-pair
@@ -56,6 +80,9 @@
   bpe-merge-nodes-heap!)
 
 (def +still-hash-empty+ #xffffffff)
+(def +fnv32-offset+     #x811c9dc5)
+(def +fnv32-prime+      16777619)
+(def +hex-ascii-u8+     (##still-copy (utf8-encode "0123456789abcdef")))
 
 ;;; ============================================================================
 ;;; 1. MOP Receiver Generics & Concise Syntax Helpers
@@ -133,6 +160,52 @@
             (values (char->integer (string-ref (utf8-decode u8 pos (fx+ pos w)) 0)) w)
             (values b0 1)))))))
 
+;; Decode one UTF-8 codepoint at offset 0 of `u8[0..min(len, |u8|))` with strict
+;; continuation-byte checks `(b & 0xC0) == 0x80`; returns `(values 0 0)` on empty
+;; and `(values c0 1)` on invalid/truncated bytes.
+(def (utf8-decode-cp-at (u8 : :u8vector) (len : :fixnum))
+  (let ((eff (fxmin (fxmax 0 len) (##u8vector-length u8))))
+    (if (fx<= eff 0)
+      (values 0 0)
+      (let ((c0 (##u8vector-ref u8 0)))
+        (cond
+          ((fx< c0 #x80) (values c0 1))
+          ((and (fx= (fxand c0 #xE0) #xC0) (fx>= eff 2)
+                (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80))
+           (values (fxior (fxarithmetic-shift-left (fxand c0 #x1F) 6)
+                          (fxand (##u8vector-ref u8 1) #x3F)) 2))
+          ((and (fx= (fxand c0 #xF0) #xE0) (fx>= eff 3)
+                (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80)
+                (fx= (fxand (##u8vector-ref u8 2) #xC0) #x80))
+           (values (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
+                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 6)
+                          (fxand (##u8vector-ref u8 2) #x3F)) 3))
+          ((and (fx= (fxand c0 #xF8) #xF0) (fx>= eff 4)
+                (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80)
+                (fx= (fxand (##u8vector-ref u8 2) #xC0) #x80)
+                (fx= (fxand (##u8vector-ref u8 3) #xC0) #x80))
+           (values (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
+                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 12)
+                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 2) #x3F) 6)
+                          (fxand (##u8vector-ref u8 3) #x3F)) 4))
+          (else (values c0 1)))))))
+
+;; Count trailing incomplete UTF-8 sequence bytes (`0..3`) at the end of `u8[0..tot)`.
+(def (utf8-trailing-incomplete-bytes (u8 : :u8vector) (tot : :fixnum)) => :fixnum
+  (if (fx<= tot 0)
+    0
+    (let lp ((k 1))
+      (if (or (fx> k 3) (fx> k tot))
+        0
+        (let ((b (##u8vector-ref u8 (fx- tot k))))
+          (cond
+            ((fx< b #x80) 0)
+            ((fx= (fxand b #xC0) #x80) (lp (fx+ k 1)))
+            ((fx= (fxand b #xE0) #xC0) (if (fx< k 2) k 0))
+            ((fx= (fxand b #xF0) #xE0) (if (fx< k 3) k 0))
+            ((fx= (fxand b #xF8) #xF0) (if (fx< k 4) k 0))
+            (else 0)))))))
+
 ;; 256-entry precomputed `<0xNN>` SentencePiece fallback tags via `:std/encoding/hex`.
 (def *spm-hex-tags*
   (let ((v (make-vector 256 #f)))
@@ -141,6 +214,95 @@
 
 (def (byte->spm-hex-u8 (b : :fixnum)) => :u8vector
   (##vector-ref *spm-hex-tags* (fxand b #xFF)))
+
+(def (string->utf8-byte-list (s : :string)) => :list
+  (:- (u8vector->list (utf8-encode s)) :list))
+
+(def (hex-encode-safe bv) => :string
+  (if (u8vector? bv) (:- (hex-encode bv) :string) ""))
+
+(def (hex-encode-prefix bv (max-bytes : :fixnum)) => :string
+  (if (not (u8vector? bv)) ""
+    (let ((n (fxmin (##u8vector-length bv) (fxmax 0 max-bytes))))
+      (:- (hex-encode (if (fx= n (##u8vector-length bv)) bv (subu8vector bv 0 n))) :string))))
+
+(def (hex-decode-fixed s (n-bytes : :fixnum))
+  (if (and (string? s) (fx= (string-length s) (fx* n-bytes 2)))
+    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))
+    #f))
+
+(def (hex-decode-safe s) => :u8vector
+  (if (and (string? s) (fx> (string-length s) 0) (fx= (fxand (string-length s) 1) 0))
+    (:- (with-catch (lambda (_) (make-u8vector 0)) (lambda () (hex-decode s))) :u8vector)
+    (make-u8vector 0)))
+
+(def (hex-nibble-safe ch)
+  (and (char? ch)
+       (with-catch (lambda (_) #f) (lambda () (hex-decode-nibble (string ch) 0)))))
+
+(def (u32->hex8 n) => :string
+  (let ((u (make-u8vector 4 0)))
+    (u8vector-u32-set! u 0 (bitwise-and n #xFFFFFFFF) big)
+    (:- (hex-encode u) :string)))
+
+(def (u64->hex16 n) => :string
+  (let ((u (make-u8vector 8 0)))
+    (u8vector-u64-set! u 0 (bitwise-and n #xFFFFFFFFFFFFFFFF) big)
+    (:- (hex-encode u) :string)))
+
+(def (f32vector->hex-be (v : :f32vector)) => :string
+  (let* ((n (f32vector-length v))
+         (u (make-u8vector (fx* n 4) 0)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) (:- (hex-encode u) :string))
+      (u8vector-u32-set! u (fx* i 4) (##flonum->ieee754-32 (f32vector-ref v i)) big))))
+
+(def (hex-be->f32vector s (expected-len : :fixnum))
+  (let ((u (hex-decode-fixed s (fx* expected-len 4))))
+    (and u
+         (let ((v (make-f32vector expected-len 0.0)))
+           (do ((i 0 (fx+ i 1))) ((fx>= i expected-len) v)
+             (f32vector-set! v i (##ieee754-32->flonum (u8vector-u32-ref u (fx* i 4) big))))))))
+
+(def (u8-hex-encode-into! (src : :u8vector) (src-off : :fixnum) (len : :fixnum)
+                          (dst : :u8vector) (dst-off : :fixnum)) => :fixnum
+  (let lp ((i 0))
+    (when (fx< i len)
+      (let ((b (##u8vector-ref src (fx+ src-off i)))
+            (p (fx+ dst-off (fxarithmetic-shift-left i 1))))
+        (##u8vector-set! dst p (##u8vector-ref +hex-ascii-u8+ (fxarithmetic-shift-right b 4)))
+        (##u8vector-set! dst (fx+ p 1) (##u8vector-ref +hex-ascii-u8+ (fxand b 15)))
+        (lp (fx+ i 1)))))
+  (fxarithmetic-shift-left len 1))
+
+;; Constant-time byte-vector comparison (zero early-exit timing leak).
+(def (u8-ct-equal? a b (expected-len #f)) => :boolean
+  (if (and (u8vector? a) (u8vector? b)
+           (let ((la (##u8vector-length a)))
+             (and (fx= la (##u8vector-length b))
+                  (or (not expected-len) (fx= la expected-len)))))
+    (let ((n (##u8vector-length a)))
+      (if (let lp ((i 0) (diff 0))
+            (if (fx>= i n) (fx= diff 0)
+              (lp (fx+ i 1) (fxior diff (fxxor (##u8vector-ref a i) (##u8vector-ref b i))))))
+        #t #f))
+    #f))
+
+;; Constant-time string comparison (optional exact length & ASCII case-fold).
+(def (str-ct-equal? a b (expected-len #f) (ci? #f)) => :boolean
+  (if (and (string? a) (string? b)
+           (let ((la (string-length a)))
+             (and (fx= la (string-length b))
+                  (or (not expected-len) (fx= la expected-len)))))
+    (let ((n (string-length a)))
+      (if (let lp ((i 0) (diff 0))
+            (if (fx>= i n) (fx= diff 0)
+              (let* ((ca (char->integer (string-ref a i)))
+                     (cb (char->integer (string-ref b i)))
+                     (na (if (and ci? (fx>= ca 65) (fx<= ca 90)) (fx+ ca 32) ca))
+                     (nb (if (and ci? (fx>= cb 65) (fx<= cb 90)) (fx+ cb 32) cb)))
+                (lp (fx+ i 1) (fxior diff (fxxor na nb))))))
+        #t #f))
+    #f))
 
 ;;; ============================================================================
 ;;; 3. Single-Source GPT-2 Byte-Level Codec Tables
@@ -201,6 +363,27 @@
           (cond ((fx> i lim) #f)
                 ((and (fx= (##u8vector-ref buf i) p0) (u8-slice=? buf i pat 0 plen)) i)
                 (else (lp (fx+ i 1)))))))))
+
+(def (fnv32-mix-u8 (h : :fixnum) (b : :fixnum) (mask : :fixnum := #xffffffff)) => :fixnum
+  (fxand (fx* (fxxor h (fxand b #xFF)) +fnv32-prime+) mask))
+
+(def (fnv32-mix-u32 h v (mask #xffffffff))
+  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv32-prime+) mask))
+
+(def (fnv32-mix-string (seed : :fixnum) (s : :string) (mask : :fixnum := #xffffffff)) => :fixnum
+  (let ((n (string-length s)))
+    (let lp ((i 0 :- :fixnum) (h (fxand seed mask) :- :fixnum)) => :fixnum
+      (if (fx>= i n) h
+        (lp (fx+ i 1) (fxand (fx* (fxxor h (char->integer (string-ref s i))) +fnv32-prime+) mask))))))
+
+(def (fnv32-string (s : :string) (seed : :fixnum := +fnv32-offset+) (mask : :fixnum := #xffffffff)) => :fixnum
+  (fnv32-mix-string seed s mask))
+
+(def (fnv32-u8vector (bv : :u8vector) (seed : :fixnum := +fnv32-offset+) (mask : :fixnum := #xffffffff)) => :fixnum
+  (let ((n (##u8vector-length bv)))
+    (let lp ((i 0 :- :fixnum) (h (fxand seed mask) :- :fixnum)) => :fixnum
+      (if (fx>= i n) h
+        (lp (fx+ i 1) (fxand (fx* (fxxor h (##u8vector-ref bv i)) +fnv32-prime+) mask))))))
 
 (def (fnv32-u8-slice (u8 : :u8vector) (off : :fixnum) (len : :fixnum)) => :fixnum
   (let ((end (fx+ off len)))
@@ -404,22 +587,37 @@
   role:                'std-ops-byte-codec
   .encode:             (lambda (x) x)
   .decode:             (lambda (x) x)
-  .hash:               fnv32-u8-slice)
+  .hash:               fnv32-u8-slice
+  ct-equal?:           u8-ct-equal?
+  fnv32-string:        fnv32-string)
 
 (.def (Utf8CodecOps. @ ByteCodecOps.)
   implementation-name: 'stdlib-utf8-codec-ops
   engine-id:           'utf8-codec-ops
   .encode:             utf8-encode
   .decode:             (lambda (bv) (utf8-decode-slice bv 0 (##u8vector-length bv)))
+  encode-list:         string->utf8-byte-list
   complete-prefix-len: utf8-complete-prefix-len
   decode-slice:        utf8-decode-slice
-  step-codepoint:      utf8-step-codepoint)
+  step-codepoint:      utf8-step-codepoint
+  decode-cp-at:        utf8-decode-cp-at
+  trailing-incomplete: utf8-trailing-incomplete-bytes)
 
 (.def (HexCodecOps. @ ByteCodecOps.)
   implementation-name: 'stdlib-hex-codec-ops
   engine-id:           'hex-codec-ops
   .encode:             hex-encode
   .decode:             hex-decode
+  encode-safe:         hex-encode-safe
+  encode-prefix:       hex-encode-prefix
+  decode-fixed:        hex-decode-fixed
+  decode-safe:         hex-decode-safe
+  nibble-safe:         hex-nibble-safe
+  u32->hex8:           u32->hex8
+  u64->hex16:          u64->hex16
+  f32->hex-be:         f32vector->hex-be
+  hex-be->f32:         hex-be->f32vector
+  encode-into!:        u8-hex-encode-into!
   spm-hex-tag:         byte->spm-hex-u8)
 
 (.def (ByteLevelCodecOps. @ ByteCodecOps.)

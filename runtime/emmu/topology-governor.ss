@@ -12,7 +12,8 @@
 ;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-routes-for-buckets
@@ -261,23 +262,8 @@
 ;;; -------------------------------------------------------------------------
 ;;; 4. FIPS 180-4 SHA-256 Topology Seal (Pure Scheme `:std/crypto/digest`)
 ;;; -------------------------------------------------------------------------
-(def (%etg-put-be32! buf off v)
-  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
-  (u8vector-set! buf (+ off 3) (bitwise-and v #xff)))
-
-(def (%etg-lower-byte b)
-  (if (and (fx>= b 65) (fx<= b 70)) (fx+ b 32) b))
-
-(def (%etg-ct-hex64-ci=? a b)
-  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
-       (let lp ((i 0) (diff 0))
-         (if (fx>= i 64)
-           (fx= diff 0)
-           (lp (fx+ i 1)
-               (fxior diff (fxxor (%etg-lower-byte (char->integer (string-ref a i)))
-                                  (%etg-lower-byte (char->integer (string-ref b i))))))))))
+(def (%etg-put-be32! buf off v) (u8-put-u32-be! buf off v))
+(def (%etg-ct-hex64-ci=? a b)   (str-ct-equal? a b 64 #t))
 
 (def (topology-governor-compute-seal tenant-domain topology-epoch max-load-bps
                                      min-load-bps eligible-sessions cluster-id)

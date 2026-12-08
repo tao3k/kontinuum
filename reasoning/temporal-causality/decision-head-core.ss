@@ -9,6 +9,7 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/models/profile/decision-head-profile)
 
 (export
@@ -69,12 +70,7 @@
       (substring p 0 (fx- n 1))
       p)))
 
-(def (%read-u64-le u8 off)
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i 8)
-      acc
-      (lp (fx+ i 1)
-          (bitwise-ior acc (arithmetic-shift (u8vector-ref u8 (fx+ off i)) (* i 8)))))))
+(def (%read-u64-le u8 off) (u8-ref-u64-le u8 off))
 
 ;; Discover `<model-dir>/<weight-file>` according to `profile` (default `DecisionHeadProfile.`).
 ;; Returns `#f` cleanly for standard backbone models without a decision head.

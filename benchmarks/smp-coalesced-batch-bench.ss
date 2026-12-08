@@ -21,8 +21,7 @@
         :std/control
         :std/sync/atomic
         :std/sync/channel
-        :std/sync/nursery
-        :tao3k/kontinuum/csrc/ffi)
+        :std/sync/nursery)
 (export main)
 
 (def (now-s) (##current-time-point))

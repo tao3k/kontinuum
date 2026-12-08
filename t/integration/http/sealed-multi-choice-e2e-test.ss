@@ -25,7 +25,6 @@
         :std/test
         :std/encoding/json
         :std/os/signal
-        :tao3k/kontinuum/csrc/ffi
         "./http-e2e-helpers.ss")
 
 (export sealed-multi-choice-e2e-test)

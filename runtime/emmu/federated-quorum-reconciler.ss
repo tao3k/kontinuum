@@ -13,7 +13,8 @@
 ;;;   - Thread-safe mutex-protected state for Gambit-SMP multi-core serving
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
 
 (export
@@ -452,21 +453,8 @@
 ;; 3. Live SSE Stream Transparent Re-Attach & FIPS 180-4 SHA-256 Sealing
 ;; -------------------------------------------------------------------------
 
-(def (%fqr-put-be32! buf off v)
-  (u8vector-set! buf off       (bitwise-and (arithmetic-shift v -24) #xff))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -16) #xff))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -8)  #xff))
-  (u8vector-set! buf (+ off 3) (bitwise-and v #xff))
-  buf)
-
-(def (%fqr-ct-hex64=? a b)
-  (and (string? a) (string? b) (= (string-length a) 64) (= (string-length b) 64)
-       (let lp ((i 0) (diff 0))
-         (if (fx>= i 64)
-           (fx= diff 0)
-           (lp (fx+ i 1)
-               (fxior diff (fxxor (char->integer (string-ref a i))
-                                  (char->integer (string-ref b i)))))))))
+(def (%fqr-put-be32! buf off v) (u8-put-u32-be! buf off v) buf)
+(def (%fqr-ct-hex64=? a b)      (str-ct-equal? a b 64))
 
 (def (federated-reconciler-compute-reattach-seal
        tenant-domain session-id target-node-id quorum-term fencing-epoch last-acked-seq)

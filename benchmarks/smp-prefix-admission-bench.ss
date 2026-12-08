@@ -12,8 +12,7 @@
 
 (import :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/models/oracles/spec-batch-oracles
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/models/oracles/spec-batch-oracles)
 (export main)
 
 (def (make-prompt-s32 (seed : :fixnum) (len : :fixnum))

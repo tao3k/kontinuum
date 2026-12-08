@@ -13,8 +13,8 @@
 ;;; run in pure Gerbil-Scheme.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode hex-decode)
-        (only-in :std/vector/u8vector u8vector-u32-set! u8vector-u64-set! little)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le!)
         (only-in :std/os/signal SIGHUP kill)
         (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
         (only-in :std/os/pid getpid)
@@ -66,28 +66,11 @@
 (def (emmu-has-audit-chain-policy-reload?)
   (= (audit-chain-policy-reload-caps) +acpr-caps-all+))
 
-(def (%acpr-put-le32! buf off v)
-  (u8vector-u32-set! buf off (bitwise-and v #xFFFFFFFF) little))
-
-(def (%acpr-put-le64! buf off v)
-  (u8vector-u64-set! buf off (bitwise-and v +acpr-u64-max+) little))
-
-(def (%acpr-ct-eq32? a b)
-  (if (and (u8vector? a) (u8vector? b)
-           (= (u8vector-length a) 32) (= (u8vector-length b) 32))
-    (let lp ((i 0) (diff 0))
-      (if (= i 32)
-        (= diff 0)
-        (lp (+ i 1) (bitwise-ior diff (bitwise-xor (u8vector-ref a i) (u8vector-ref b i))))))
-    #f))
-
-(def (%u8vec->hex (u : :u8vector))
-  (hex-encode u))
-
-(def (%hex->u8vec32 (s : :string))
-  (if (not (= (string-length s) 64))
-    #f
-    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))))
+(def (%acpr-put-le32! buf off v) (u8-put-u32-le! buf off v))
+(def (%acpr-put-le64! buf off v) (u8-put-u64-le! buf off v))
+(def (%acpr-ct-eq32? a b)        (u8-ct-equal? a b 32))
+(def (%u8vec->hex (u : :u8vector)) (hex-encode u))
+(def (%hex->u8vec32 (s : :string)) (hex-decode-fixed s 32))
 
 (def (%genesis-hash32)
   (make-u8vector 32 0))

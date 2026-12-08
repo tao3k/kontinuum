@@ -20,6 +20,8 @@
 (import :std/io
         :std/string/utf8
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u16-be! u8-ref-u16-be u8-put-u32-be! u8-ref-u32-be)
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
 
 (export max-wire-frame-bytes
@@ -131,27 +133,19 @@
 (def (wire-encode-value v) (if (wire-clean-for-encode? v) v (wire-encode-slow v)))
 (def (wire-decode-value v) (if (wire-clean-for-decode? v) v (wire-decode-slow v)))
 
-;; --- Big-endian integer packing ---
+;; --- Big-endian integer packing (delegated to `Std.Ops` `BigEndianCursorOps.`) ---
 
 (def (write-u16-be! (buf : :u8vector) (off : :fixnum) (v : :fixnum)) => :void
-  (u8vector-set! buf off (fxand (fxarithmetic-shift-right v 8) #xff))
-  (u8vector-set! buf (fx+ off 1) (fxand v #xff)))
+  (u8-put-u16-be! buf off v) (void))
 
 (def (decode-u16-be (buf : :u8vector) (off : :fixnum)) => :fixnum
-  (fxior (fxarithmetic-shift-left (u8vector-ref buf off) 8)
-         (u8vector-ref buf (fx+ off 1))))
+  (:- (u8-ref-u16-be buf off) :fixnum))
 
 (def (write-u32-be! (buf : :u8vector) (off : :fixnum) (v : :fixnum)) => :void
-  (u8vector-set! buf off (fxand (fxarithmetic-shift-right v 24) #xff))
-  (u8vector-set! buf (fx+ off 1) (fxand (fxarithmetic-shift-right v 16) #xff))
-  (u8vector-set! buf (fx+ off 2) (fxand (fxarithmetic-shift-right v 8) #xff))
-  (u8vector-set! buf (fx+ off 3) (fxand v #xff)))
+  (u8-put-u32-be! buf off v) (void))
 
 (def (decode-u32-be (buf : :u8vector) (off : :fixnum := 0)) => :fixnum
-  (fxior (fxarithmetic-shift-left (u8vector-ref buf off) 24)
-         (fxarithmetic-shift-left (u8vector-ref buf (fx+ off 1)) 16)
-         (fxarithmetic-shift-left (u8vector-ref buf (fx+ off 2)) 8)
-         (u8vector-ref buf (fx+ off 3))))
+  (:- (u8-ref-u32-be buf off) :fixnum))
 
 ;; Unsigned 64-bit big-endian packing safe across full `[0, 2^64 - 1]` range
 ;; (avoids Gambit 61-bit signed fixnum overflow for `fnv64` digests while keeping

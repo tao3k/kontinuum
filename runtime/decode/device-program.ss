@@ -18,7 +18,13 @@
 ;;;     `csrc/ffi-gpu-device.ss` (`alloc/read/write/copy`, `load_library`,
 ;;;     `compile_pso`, `resolve_pso`, `submit_tape`, `poll/wait_ticket`).
 
-(import :tao3k/kontinuum/csrc/ffi-gpu-device
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-put-u32-le! pack-gpu-dispatch-256b!
+                 pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
+        :tao3k/kontinuum/csrc/ffi-gpu-device
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
+                 register-gpu-prog-staging-hooks!)
+        "gguf-mmap-store.ss"
         "ple-host-gather.ss")
 
 (export
@@ -151,62 +157,16 @@
    tmp-toks-u32 tmp-plan-u8 tmp-out-u32 tmp-out-f32 tmp-bkt-u32)
   transparent: #t)
 
-(def (%put-u32! u off val)
-  (let ((v (bitwise-and val #xFFFFFFFF)))
-    (u8vector-set! u off       (bitwise-and v #xFF))
-    (u8vector-set! u (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-    (u8vector-set! u (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-    (u8vector-set! u (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF))))
+(def (%put-u32! u off val) (u8-put-u32-le! u off val))
 
 (def (%write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
-  (let ((base (* idx +dev-disp-bytes+)))
-    (do ((i 0 (+ i 1))) ((= i +dev-disp-bytes+)) (u8vector-set! tape (+ base i) 0))
-    (%put-u32! tape base        +dev-disp-blit-copy+)
-    (%put-u32! tape (+ base 8)  sz)
-    (u8vector-set! tape (+ base 40) 2)
-    (%put-u32! tape (+ base 44) src-h)
-    (%put-u32! tape (+ base 48) dst-h)
-    (%put-u32! tape (+ base 92) src-off)
-    (%put-u32! tape (+ base 96) dst-off)))
+  (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
 
 (def (%write-blit-zero! tape idx dst-h (sz 0) (dst-off 0))
-  (let ((base (* idx +dev-disp-bytes+)))
-    (do ((i 0 (+ i 1))) ((= i +dev-disp-bytes+)) (u8vector-set! tape (+ base i) 0))
-    (%put-u32! tape base        +dev-disp-blit-zero+)
-    (%put-u32! tape (+ base 8)  sz)
-    (u8vector-set! tape (+ base 40) 1)
-    (%put-u32! tape (+ base 44) dst-h)
-    (%put-u32! tape (+ base 92) dst-off)))
+  (pack-gpu-blit-zero-256b! tape idx dst-h sz dst-off))
 
 (def (%write-compute-rec! tape idx kind pso gx gy gz bx by bz bufs imms)
-  (let ((base (* idx +dev-disp-bytes+)))
-    (do ((i 0 (+ i 1))) ((= i +dev-disp-bytes+)) (u8vector-set! tape (+ base i) 0))
-    (%put-u32! tape base        kind)
-    (%put-u32! tape (+ base 4)  pso)
-    (%put-u32! tape (+ base 8)  gx)
-    (%put-u32! tape (+ base 12) gy)
-    (%put-u32! tape (+ base 16) gz)
-    (%put-u32! tape (+ base 20) bx)
-    (%put-u32! tape (+ base 24) by)
-    (%put-u32! tape (+ base 28) bz)
-    (let lp ((bs bufs) (j 0))
-      (if (or (null? bs) (>= j 12))
-        (u8vector-set! tape (+ base 40) j)
-        (let* ((e (car bs)) (sl (car e)) (bh (cadr e))
-               (bo (if (pair? (cddr e)) (caddr e) 0)))
-          (%put-u32! tape (+ base 44 (* j 4)) bh)
-          (%put-u32! tape (+ base 92 (* j 4)) bo)
-          (u8vector-set! tape (+ base 140 j) sl)
-          (lp (cdr bs) (+ j 1)))))
-    (let lp ((is imms) (j 0) (io 0))
-      (if (or (null? is) (>= j 8) (> (+ io 4) 64))
-        (u8vector-set! tape (+ base 41) j)
-        (let ((sl (caar is)) (val (cadar is)))
-          (u8vector-set! tape (+ base 152 j) sl)
-          (u8vector-set! tape (+ base 160 j) io)
-          (u8vector-set! tape (+ base 168 j) 4)
-          (%put-u32! tape (+ base 176 io) val)
-          (lp (cdr is) (+ j 1) (+ io 4)))))))
+  (pack-gpu-dispatch-256b! tape idx kind pso gx gy gz bx by bz bufs imms))
 
 (def (%ensure-ops-vec! prog)
   (when (gpu-program-ops-dirty? prog)
@@ -219,7 +179,7 @@
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-create store max-seq-len)
-  (let ((dev (c-kont-gpu-dev-create store)))
+  (let ((dev (c-kont-gpu-dev-create)))
     (unless dev (error "gpu-prog-create: kont_gpu_dev_create failed"))
     (let* ((p (make-gpu-program
                 store dev max-seq-len 0 0
@@ -282,13 +242,15 @@
     id))
 
 (def (gpu-prog-bind-weight! prog tensor-name)
-  (let* ((info2 (make-u64vector 2 0))
-         (wid   (c-kont-gpu-dev-bind-weight (gpu-program-dev prog) tensor-name info2)))
-    (when (>= wid 0)
-      (vector-set! (gpu-program-weight-dtypes prog) wid (u64vector-ref info2 0))
-      (when (>= wid (gpu-program-n-weights prog))
-        (set! (gpu-program-n-weights prog) (+ wid 1))))
-    wid))
+  (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
+    (if (or (not path) (= nb 0))
+      -1
+      (let ((wid (c-kont-gpu-dev-bind-file-range (gpu-program-dev prog) path off nb)))
+        (when (>= wid 0)
+          (vector-set! (gpu-program-weight-dtypes prog) wid gt)
+          (when (>= wid (gpu-program-n-weights prog))
+            (set! (gpu-program-n-weights prog) (+ wid 1))))
+        wid))))
 
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding
@@ -361,15 +323,15 @@
                            (gpu-program-dev dst-p) dst-b dst-off nb))
 
 (def (gpu-prog-write-u8! prog bid off u8 nb)
-  (c-kont-gpu-dev-write-buf-u8 (gpu-program-dev prog) bid off u8 nb))
+  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off u8 nb))
 (def (gpu-prog-write-u32! prog bid off u32 cnt)
-  (c-kont-gpu-dev-write-buf-u32 (gpu-program-dev prog) bid off u32 cnt))
+  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off u32 (* cnt 4)))
 (def (gpu-prog-write-f32! prog bid off f32 cnt)
-  (c-kont-gpu-dev-write-buf-f32 (gpu-program-dev prog) bid off f32 cnt))
+  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off f32 (* cnt 4)))
 (def (gpu-prog-read-u32! prog bid off u32 cnt)
-  (c-kont-gpu-dev-read-buf-u32 (gpu-program-dev prog) bid off u32 cnt))
+  (c-kont-gpu-dev-read-buf (gpu-program-dev prog) bid off u32 (* cnt 4)))
 (def (gpu-prog-read-f32! prog bid off f32 cnt)
-  (c-kont-gpu-dev-read-buf-f32 (gpu-program-dev prog) bid off f32 cnt))
+  (c-kont-gpu-dev-read-buf (gpu-program-dev prog) bid off f32 (* cnt 4)))
 
 (def (gpu-prog-submit-tape! prog tape-u8 nd (mark-recur-saved 0))
   (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape-u8 nd)))
@@ -386,7 +348,7 @@
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-load-library! prog lib-slot shader-src)
-  (let ((rc (c-kont-gpu-dev-load-library (gpu-program-dev prog) lib-slot shader-src)))
+  (let ((rc (c-kont-gpu-dev-load-library (gpu-program-dev prog) lib-slot shader-src 1)))
     (when (= rc 0)
       (hash-clear! (gpu-program-pso-cache prog))
       (when (= lib-slot 1)
@@ -394,10 +356,12 @@
     rc))
 
 (def (gpu-prog-compile-pso! prog shader-src fn-name)
-  (c-kont-gpu-dev-compile-pso (gpu-program-dev prog) shader-src fn-name))
+  (let* ((dev (gpu-program-dev prog))
+         (rc  (c-kont-gpu-dev-load-library dev 7 shader-src 0)))
+    (if (< rc 0) rc (c-kont-gpu-dev-resolve-pso dev 7 fn-name 0 0 0 0))))
 
 (def (gpu-prog-register-amx-pso! prog spec-kind tt shader-src fn-name)
-  (let ((pid (c-kont-gpu-dev-compile-pso (gpu-program-dev prog) shader-src fn-name)))
+  (let ((pid (gpu-prog-compile-pso! prog shader-src fn-name)))
     (if (< pid 0)
       pid
       (begin
@@ -798,3 +762,5 @@
                  (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks b)))))
            (set! (gpu-program-wave-gdn-readonly? prog) #f))
          rc)))))
+
+(register-gpu-prog-staging-hooks! gpu-prog-load-library! gpu-prog-register-amx-pso!)

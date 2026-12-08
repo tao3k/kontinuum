@@ -6,7 +6,7 @@
 ;;;   Lock-free batch post-step SSE worker, 0-ULP COW speculative decode,
 ;;;   and C4 prefix-tree boundary extraction. Strictly ZERO `Any` / `:t`.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
@@ -785,7 +785,7 @@
                   #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f #f 0.0 s-hash s-tlen p-entries #f
                   (if contract 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
-                  0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
+                  0 0 0 0 0 2000 0 0 0.0 0 +fnv64-offset+
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
                   #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0

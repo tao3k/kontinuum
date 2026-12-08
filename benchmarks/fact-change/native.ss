@@ -3,7 +3,7 @@
 ;;; Replay the completed semantic/SMP decision at the existing positive-mask Metal ABI.
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi :std/iter)
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/iter)
 
 (def directory (getenv "KONTINUUM_MODEL_DIR"))
 (def tokenizer (c-kont-tok-load (string-append directory "/tokenizer.json")))

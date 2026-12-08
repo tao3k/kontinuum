@@ -19,6 +19,9 @@
 (import :std/encoding/json
         :std/misc/ports
         :clan/poo/object
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u16-le u8-ref-u64-le u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops l2-norm-sq-f32)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata)
 
 (export f32-bits->flonum
@@ -98,18 +101,8 @@
           (bitwise-ior sign (arithmetic-shift (+ exp 16) 10))
           (bitwise-ior sign (arithmetic-shift (+ exp 15) 10) rfrac)))))))
 
-(def (%read-u64-le (u8 : :u8vector) (off : :fixnum)) => :integer
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i 8)
-      acc
-      (lp (fx+ i 1)
-          (bitwise-ior acc (arithmetic-shift (u8vector-ref u8 (fx+ off i)) (* i 8)))))))
-
-(def (%write-u64-le! (u8 : :u8vector) (off : :fixnum) (val : :integer))
-  (let lp ((i 0))
-    (when (fx< i 8)
-      (u8vector-set! u8 (fx+ off i) (bitwise-and (arithmetic-shift val (* -8 i)) #xFF))
-      (lp (fx+ i 1)))))
+(def (%read-u64-le (u8 : :u8vector) (off : :fixnum)) => :integer (:- (u8-ref-u64-le u8 off) :integer))
+(def (%write-u64-le! (u8 : :u8vector) (off : :fixnum) (val : :integer)) (u8-put-u64-le! u8 off val))
 
 (def (%decode-tensor-f32 (buf : :u8vector) (start : :integer) (count : :fixnum) (dtype : :string))
   (let ((out (make-f32vector count 0.0)))
@@ -130,21 +123,13 @@
      ((equal? dtype "F16")
       (let lp ((i 0))
         (when (fx< i count)
-          (let* ((p (fx+ start (fx* i 2)))
-                 (h (fxior (u8vector-ref buf p)
-                           (fxarithmetic-shift-left (u8vector-ref buf (fx+ p 1)) 8))))
-            (f32vector-set! out i (f16-bits->flonum h))
-            (lp (fx+ i 1)))))
+          (f32vector-set! out i (f16-bits->flonum (u8-ref-u16-le buf (fx+ start (fx* i 2)))))
+          (lp (fx+ i 1))))
       out)
      (else #f))))
 
 (def (%f32-frobenius (v : :f32vector)) => :flonum
-  (let ((n (f32vector-length v)))
-    (let lp ((i 0) (acc 0.0))
-      (if (fx>= i n)
-        (flsqrt acc)
-        (let ((x (f32vector-ref v i)))
-          (lp (fx+ i 1) (fl+ acc (fl* x x))))))))
+  (flsqrt (l2-norm-sq-f32 v 0 v 0 (f32vector-length v))))
 
 ;; Conservative upper bound on spectral norm `||scale * B * A||_2 <= |scale| * ||B||_F * ||A||_F`
 ;; quantized to basis points (1.0 = 1000 bps for compact norm-cap budgeting).
@@ -200,14 +185,8 @@
                          (when (fx< i cnt)
                            (let ((v (f32vector-ref src i)))
                              (if f16?
-                               (let ((h (flonum->f16-bits v)) (p (+ off (* i 2))))
-                                 (u8vector-set! out p (fxand h #xFF))
-                                 (u8vector-set! out (+ p 1) (fxarithmetic-shift-right h 8)))
-                               (let ((w (flonum->f32-bits v)) (p (+ off (* i 4))))
-                                 (u8vector-set! out p (bitwise-and w #xFF))
-                                 (u8vector-set! out (+ p 1) (bitwise-and (arithmetic-shift w -8) #xFF))
-                                 (u8vector-set! out (+ p 2) (bitwise-and (arithmetic-shift w -16) #xFF))
-                                 (u8vector-set! out (+ p 3) (bitwise-and (arithmetic-shift w -24) #xFF)))))
+                               (u8-put-u16-le! out (+ off (* i 2)) (flonum->f16-bits v))
+                               (u8-put-u32-le! out (+ off (* i 4)) (flonum->f32-bits v))))
                            (lp (fx+ i 1)))))))
         (encode! a-f32 a-cnt pbase)
         (encode! b-f32 b-cnt (+ pbase a-len))))

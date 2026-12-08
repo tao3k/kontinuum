@@ -7,6 +7,7 @@
 ;;; hot paths + POO prototype inheritance for PagedKV / MLA / HybridSSM states).
 
 (import :std/crypto/digest
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :clan/poo/object
         (only-in :clan/poo/type Type. define-type String Bool List Or Exactly element? validate)
         (only-in :clan/poo/number Integer)
@@ -231,18 +232,8 @@
            bytes-per-block: Integer
            reclaimed?: Bool)))
 
-(def (bytes->hex-string (u8v : :u8vector))
-  => :string
-  (let* ((hex "0123456789abcdef")
-         (n (u8vector-length u8v))
-         (out (make-string (fx* 2 n))))
-    (let loop ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (let ((b (u8vector-ref u8v i)))
-          (string-set! out (fx* 2 i) (string-ref hex (fxarithmetic-shift-right b 4)))
-          (string-set! out (fx+ (fx* 2 i) 1) (string-ref hex (fxand b 15)))
-          (loop (fx+ i 1)))))
-    (:- out :string)))
+(def (bytes->hex-string (u8v : :u8vector)) => :string
+  (hex-encode u8v))
 
 (def (merkle-extend (parent-hash : :string) (kind : :symbol) (token : :string))
   => :string

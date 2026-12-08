@@ -30,8 +30,10 @@
   StillIndexOps.
   BinaryMinHeapOps.
   BinaryCursorOps.
+  BigEndianCursorOps.
   GgufCursorOps.
   FloatParityOps.
+  GpuTapeOps.
   codec-encode codec-decode codec-hash
   cursor-read-u16 cursor-read-u32 cursor-read-u64 cursor-read-f32
-  cursor-skip parity-equal?)
+  cursor-skip parity-equal? tape-pack-dispatch!)

@@ -8,6 +8,10 @@
 ;;; Strictly Typed AOT module compiling identically
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 fnv64-mix-u8 fnv64-mix-string fnv64-u8vector-range)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-cp-at))
+
 (export oracle-spec-batch-pack-wave
         oracle-spec-batch-keep-blks
         oracle-prefix-block-lcp-blocks
@@ -27,15 +31,7 @@
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
 (def (oracle-prefix-scope-salt-u64 (salt : :string)) => :integer
-  (let ((n (string-length salt))
-        (mask64 #xffffffffffffffff))
-    (let lp ((i 0) (h 1469598103934665603))
-      (if (fx>= i n)
-        (bitwise-and (* (bitwise-xor h 124) 1099511628211) mask64)
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor h (char->integer (string-ref salt i)))
-                            1099511628211)
-                         mask64))))))
+  (:- (fnv64-mix-u8 (fnv64-mix-string 1469598103934665603 salt) 124) :integer))
 
 ;; Exact pure-Scheme oracle for `spec_batch_verify_core` Pass 1 (`csrc/core/spec_batch.c`):
 ;; Given:
@@ -109,45 +105,7 @@
 ;; byte `(b & 0xC0) == 0x80` and fails closed on empty input or truncated/bad
 ;; sequences by advancing 1 raw byte. Returns `(values cp consumed)`.
 (def (oracle-utf8-decode-cp (bytes : :u8vector) (len : :fixnum))
-  (let ((eff-len (fxmin (fxmax 0 len) (u8vector-length bytes))))
-    (if (fx<= eff-len 0)
-      (values 0 0)
-      (let ((c0 (u8vector-ref bytes 0)))
-        (cond
-         ((fx< c0 #x80)
-          (values c0 1))
-         ((and (fx= (fxand c0 #xE0) #xC0)
-               (fx>= eff-len 2)
-               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80))
-          (let ((c1 (u8vector-ref bytes 1)))
-            (values (fxior (fxarithmetic-shift-left (fxand c0 #x1F) 6)
-                           (fxand c1 #x3F))
-                    2)))
-         ((and (fx= (fxand c0 #xF0) #xE0)
-               (fx>= eff-len 3)
-               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80)
-               (fx= (fxand (u8vector-ref bytes 2) #xC0) #x80))
-          (let ((c1 (u8vector-ref bytes 1))
-                (c2 (u8vector-ref bytes 2)))
-            (values (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
-                           (fxarithmetic-shift-left (fxand c1 #x3F) 6)
-                           (fxand c2 #x3F))
-                    3)))
-         ((and (fx= (fxand c0 #xF8) #xF0)
-               (fx>= eff-len 4)
-               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80)
-               (fx= (fxand (u8vector-ref bytes 2) #xC0) #x80)
-               (fx= (fxand (u8vector-ref bytes 3) #xC0) #x80))
-          (let ((c1 (u8vector-ref bytes 1))
-                (c2 (u8vector-ref bytes 2))
-                (c3 (u8vector-ref bytes 3)))
-            (values (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
-                           (fxarithmetic-shift-left (fxand c1 #x3F) 12)
-                           (fxarithmetic-shift-left (fxand c2 #x3F) 6)
-                           (fxand c3 #x3F))
-                    4)))
-         (else
-          (values c0 1)))))))
+  (utf8-decode-cp-at bytes len))
 
 ;; Exact pure-Scheme greedy rank-ordered BPE merge oracle matching
 ;; `bpe_encode_chunk` (`csrc/tokenizers/hf_bpe_encode.c`, ADR-0047):
@@ -235,15 +193,8 @@
   (let ((blen (u8vector-length buf)))
     (if (or (< off 0) (< len 0) (> off blen) (> len (- blen off)))
       0
-      (let ((mask64 #xffffffffffffffff))
-        (let lp ((i 0) (h 14695981039346656037))
-          (if (>= i len)
-            (if (= h 0) 1 h)
-            (lp (+ i 1)
-                (bitwise-and
-                  (* (bitwise-xor h (u8vector-ref buf (+ off i)))
-                     1099511628211)
-                  mask64))))))))
+      (let ((h (fnv64-u8vector-range buf off (+ off len))))
+        (if (= h 0) 1 (:- h :integer))))))
 
 ;; Exact pure-Scheme Autellix PLAS / FIFO scheduler oracle (`kont_plas_step` &
 ;; `kont_plas_step_arrays`, ADR-0049):

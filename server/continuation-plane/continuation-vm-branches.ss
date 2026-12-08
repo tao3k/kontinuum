@@ -7,7 +7,7 @@
 ;;; to keep every server module strictly well below the 1,000-line structural ceiling.
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
@@ -244,7 +244,7 @@
                         (checkpoint-restore-view-pending-input-tok rv)
                         (checkpoint-restore-view-dfa-state rv)
                         (checkpoint-restore-view-sampler-step rv)
-                        0 -1 '() '() "" 14695981039346656037
+                        0 -1 '() '() "" +fnv64-offset+
                         0 init-loop-depth 0 0 ext-cnt (make-atomic-fxbox 0)
                         #f 0.0 "" #f 0.0 0 (vm-make-branch-hist pvec-safe 64)
                         0
@@ -393,7 +393,7 @@
                    (set! b.pos rpos) (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
                    (set! b.dfa-state rdfa) (set! b.step rrng) (set! b.turn-step 0) (set! b.first-tok -1)
                    (set! b.rev-ids '()) (set! b.rev-lps '()) (set! b.text "")
-                   (set! b.logits-chain 14695981039346656037)
+                   (set! b.logits-chain +fnv64-offset+)
                    (set! b.qsa-complete-blocks (qsa-rewind-complete-blocks rpos))
                    (set! b.qsa-tail-tokens (qsa-rewind-tail-tokens rpos))
                    (vm-branch-hist-reset! b.hist (fx+ rpos 1))

@@ -22,7 +22,7 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u32)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
@@ -163,14 +163,11 @@
          (base-h (if (and (integer? sh-raw) (> sh-raw 0))
                    sh-raw
                    (let ((lim (fxmin 256 (vector-length pvec))))
-                     (let lp ((i 0 :- :fixnum) (h 14695981039346656037))
+                     (let lp ((i 0 :- :fixnum) (h +fnv64-offset+))
                        (if (fx>= i lim)
                          (if (> h 0) h 1)
                          (lp (fx+ i 1)
-                             (bitwise-and
-                               (* (bitwise-xor h (bitwise-and (vector-ref pvec i) #xffffffff))
-                                  1099511628211)
-                               #xffffffffffffffff))))))))
+                             (fnv64-mix-u32 h (vector-ref pvec i)))))))))
     (salt-lineage-key-with-producer base-h (kv-scope-composite-scope-key scope))))
 
 ;; Mutable incremental token history wrapper: `#(s32vector len pub-cursor)`.

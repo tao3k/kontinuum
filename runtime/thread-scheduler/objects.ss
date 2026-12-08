@@ -9,7 +9,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
         "../concurrency/objects.ss"
         "types.ss")
 

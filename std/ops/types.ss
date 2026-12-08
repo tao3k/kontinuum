@@ -56,8 +56,10 @@
                              still-index-ops: [EngineProtocolContract]
                              binary-min-heap-ops: [EngineProtocolContract]
                              binary-cursor-ops: [EngineProtocolContract]
+                             big-endian-cursor-ops: [EngineProtocolContract]
                              gguf-cursor-ops: [EngineProtocolContract]
-                             float-parity-ops: [EngineProtocolContract])
+                             float-parity-ops: [EngineProtocolContract]
+                             gpu-tape-ops: [EngineProtocolContract])
                      sealed: #t)]
                generics:
                [(.cc (Record tensor-op-flops: [(.cc Function. inputs: [TensorOpRecord TensorDimSpecType] outputs: [NonNegativeInt])]
@@ -70,7 +72,8 @@
                              cursor-read-u64: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Integer])]
                              cursor-read-f32: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Real])]
                              cursor-skip: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt Integer] outputs: [NonNegativeInt])]
-                             parity-equal?: [(.cc Function. inputs: [EngineProtocolContract F32VectorType F32VectorType NonNegativeInt] outputs: [Bool])])
+                             parity-equal?: [(.cc Function. inputs: [EngineProtocolContract F32VectorType F32VectorType NonNegativeInt] outputs: [Bool])]
+                             tape-pack-dispatch!: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt (List (List Integer)) (List (Pair NonNegativeInt (Or Bytes Integer)))] outputs: [Unit])])
                      sealed: #t)])
        identity: 'std/ops-scope
        sealed: #t))

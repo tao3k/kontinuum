@@ -15,6 +15,8 @@
 ;;;   5. Zero-alloc hot-path lookup helpers for `mode-selector.ss` & `spec-batch.ss`.
 
 (import (for-syntax :tao3k/kontinuum/compiler/abi/spec-tables)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops fnv64-mix-u32-le)
         (only-in :clan/poo/object .call .def .ref)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
@@ -196,21 +198,12 @@
         (f64vector-ref fv (fxmin mlen (fx- n 1)))))))
 
 ;;; Canonical non-zero FNV-64 digest matching `csrc/core/spec_policy.c` bit-for-bit.
-(def +sp-fnv64-offset+ 14695981039346656037)
-(def +sp-fnv64-prime+  1099511628211)
-(def +sp-u64-mask+     #xffffffffffffffff)
+(def +sp-fnv64-offset+ +fnv64-offset+)
 (def +sp-magic+        #x4B53504C) ;; "KSPL"
 (def +sp-version+      1)
 
 (def (%sp-fnv64-mix-u32 (h : :integer) (v : :fixnum)) => :integer
-  (let* ((b0 (bitwise-and v #xff))
-         (b1 (bitwise-and (fxarithmetic-shift-right v 8) #xff))
-         (b2 (bitwise-and (fxarithmetic-shift-right v 16) #xff))
-         (b3 (bitwise-and (fxarithmetic-shift-right v 24) #xff))
-         (h0 (bitwise-and (* (bitwise-xor h  b0) +sp-fnv64-prime+) +sp-u64-mask+))
-         (h1 (bitwise-and (* (bitwise-xor h0 b1) +sp-fnv64-prime+) +sp-u64-mask+))
-         (h2 (bitwise-and (* (bitwise-xor h1 b2) +sp-fnv64-prime+) +sp-u64-mask+)))
-    (bitwise-and (* (bitwise-xor h2 b3) +sp-fnv64-prime+) +sp-u64-mask+)))
+  (:- (fnv64-mix-u32-le h v) :integer))
 
 (def (spec-policy-digest-fnv64 (pol : spec-policy-desc)
                                (ssm-ring-max-rows : :fixnum)

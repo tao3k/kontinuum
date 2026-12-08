@@ -28,7 +28,6 @@
         :std/os/pid
         :std/misc/ports
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/kernel-profile

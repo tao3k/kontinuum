@@ -82,7 +82,9 @@
         :tao3k/kontinuum/reasoning/lineage/lineage-registry
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
-        :tao3k/kontinuum/reasoning/evolution/ensemble-wire)
+        :tao3k/kontinuum/reasoning/evolution/ensemble-wire
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u32->hex8 +fnv32-offset+)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8vector-copy))
 
 (def +disagg-slab-actor-name+ "kontinuum-disagg-slab")
 
@@ -90,15 +92,12 @@
 ;; 1. 128-Bit Dual-Lane Binary Content Digest & Helpers
 ;; ============================================================================
 
-(def (%hex-u32 (n : :fixnum))
-  (let* ((s (number->string (fxand n #xffffffff) 16))
-         (pad (fx- 8 (string-length s))))
-    (if (fx> pad 0) (string-append (make-string pad #\0) s) s)))
+(def (%hex-u32 (n : :fixnum)) (u32->hex8 n))
 
 (def (disagg-u8vector-digest (bv : :u8vector))
   (let ((n (u8vector-length bv)))
     (let lp ((i 0)
-             (h1 #x811c9dc5)
+             (h1 +fnv32-offset+)
              (h2 #x9e3779b1)
              (h3 #x517cc1b7)
              (h4 #x27d4eb2f))
@@ -113,11 +112,7 @@
                           #xffffffff)))
           (lp (fx+ i 1) k1 k2 k3 k4))))))
 
-(def (%copy-u8vector (bv : :u8vector))
-  (let* ((n (u8vector-length bv))
-         (out (make-u8vector n)))
-    (subu8vector-move! bv 0 n out 0)
-    out))
+(def (%copy-u8vector (bv : :u8vector)) (u8vector-copy bv))
 
 (def (%string-split-pipe (s : :string))
   (let ((n (string-length s)))

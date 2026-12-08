@@ -9,7 +9,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/csrc/ffi-platform
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
                  simd-q8-prepack-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler

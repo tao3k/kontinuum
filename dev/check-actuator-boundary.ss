@@ -9,54 +9,41 @@
 ;;; graveyards):
 ;;;   - Exact positive allowlists for `csrc/` subdirs (`backends`, `include`),
 ;;;     `csrc/backends/` subdirs (`metal` active + `cuda`/`ascend`/`rocm`/`vulkan` non-C placeholders),
-;;;     `csrc/*.ss` (6), `csrc/include/` (5), `csrc/backends/metal/` (4)
-;;;   - Strict monotonic ceiling `<= 37` explicit FFI bindings across `csrc/ffi*.ss`
-;;;   - Strictly `<= 4` files & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
+;;;     `csrc/*.ss` (3), `csrc/include/` (5), `csrc/backends/metal/` (1)
+;;;   - Strict monotonic ceiling `<= 13` explicit FFI bindings across `csrc/ffi*.ss`
+;;;   - Strictly `<= 1` file & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
 ;;;   - `std/` and `runtime/emmu-kv/` both have `0` `csrc/ffi` imports
 ;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
 
 (export assert-pure-scheme-control-plane-boundary!
         assert-no-server-umbrella-ffi-imports!)
 
-(def (%str-eq-at? (hay : :string) (off : :fixnum) (pat : :string)) => :boolean
-  (let ((hn (string-length hay)) (pn (string-length pat)))
-    (and (fx>= off 0)
-         (fx<= (fx+ off pn) hn)
-         (let lp ((i 0))
-           (cond ((fx>= i pn) #t)
-                 ((char=? (string-ref hay (fx+ off i)) (string-ref pat i)) (lp (fx+ i 1)))
-                 (else #f))))))
-
 (def (%sub-contains? (hay : :string) (needle : :string)) => :boolean
-  (let ((hlen (string-length hay)) (nlen (string-length needle)))
-    (if (or (fx= nlen 0) (fx> nlen hlen))
-      #f
-      (let ((limit (fx- hlen nlen)))
-        (let lp ((i 0))
-          (cond ((fx> i limit) #f)
-                ((%str-eq-at? hay i needle) #t)
-                (else (lp (fx+ i 1)))))))))
+  (and (fx> (string-length needle) 0)
+       (if (string-contains hay needle) #t #f)))
 
 (def (%str-pfx? (pfx : :string) (s : :string)) => :boolean
-  (%str-eq-at? s 0 pfx))
+  (string-prefix? pfx s))
 
 (def (%str-sfx? (sfx : :string) (s : :string)) => :boolean
   (string-suffix? sfx s))
 
 (def (%strip-comment (ln : :string))
-  (let ((n (string-length ln)))
-    (let lp ((i 0) (in-s? #f) (esc? #f))
-      (cond
-        ((= i n) ln)
-        (in-s?
-         (let ((ch (string-ref ln i)))
-           (cond (esc? (lp (+ i 1) #t #f))
-                 ((char=? ch #\\) (lp (+ i 1) #t #t))
-                 ((char=? ch #\") (lp (+ i 1) #f #f))
-                 (else (lp (+ i 1) #t #f)))))
-        ((char=? (string-ref ln i) #\") (lp (+ i 1) #t #f))
-        ((char=? (string-ref ln i) #\;) (substring ln 0 i))
-        (else (lp (+ i 1) #f #f))))))
+  (if (not (string-index ln #\;))
+    ln
+    (let ((n (string-length ln)))
+      (let lp ((i 0) (in-s? #f) (esc? #f))
+        (cond
+          ((fx= i n) ln)
+          (in-s?
+           (let ((ch (string-ref ln i)))
+             (cond (esc? (lp (fx+ i 1) #t #f))
+                   ((char=? ch #\\) (lp (fx+ i 1) #t #t))
+                   ((char=? ch #\") (lp (fx+ i 1) #f #f))
+                   (else (lp (fx+ i 1) #t #f)))))
+          ((char=? (string-ref ln i) #\") (lp (fx+ i 1) #t #f))
+          ((char=? (string-ref ln i) #\;) (substring ln 0 i))
+          (else (lp (fx+ i 1) #f #f)))))))
 
 (def (%for-each-ss (dir : :string) (rel-pfx : :string) proc)
   (when (file-exists? dir)
@@ -104,17 +91,15 @@
         (allowed-backend-subdirs '("metal" "cuda" "ascend" "rocm" "vulkan"))
         (allowed-placeholder-files '("README.org"))
         (allowed-ss
-         '("build.ss" "ffi.ss" "ffi-syntax.ss" "ffi-gpu-device.ss"
-           "ffi-platform.ss" "ffi-shm.ss"))
+         '("build.ss" "ffi-syntax.ss" "ffi-gpu-device.ss"))
         (allowed-inc
          '("kont_container_bounds.h" "kont_gpu_device.h"
            "kont_gpu_dispatch.h" "kont_hotpath_kernels.h" "kont_silicon_concurrency.h"))
         (allowed-metal
-         '("metal_device_actuator.m" "metal_device_internal.h"
-           "metal_gguf_store.m" "metal_gguf_zc_cursor.h"))
+         '("metal_device_actuator.m"))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
-        (max-files  4)
-        (max-ffi    37)
+        (max-files  1)
+        (max-ffi    13)
         (leaks      '()))
     ;; 1. Positive directory & subdirectory allowlists for `csrc/`
     (set! leaks (%check-subdir-allowlist (string-append srcdir "/csrc") "csrc" allowed-subdirs leaks))
@@ -210,7 +195,8 @@
             (let lp ()
               (let ((ln (read-line p)))
                 (unless (eof-object? ln)
-                  (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
+                  (when (and (%sub-contains? ln "csrc/ffi")
+                             (%sub-contains? (%strip-comment ln) "csrc/ffi"))
                     (set! leaks (cons (string-append "STD_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
                   (lp))))))))
     (%for-each-ss (string-append srcdir "/runtime/emmu-kv") "runtime/emmu-kv"
@@ -220,7 +206,8 @@
             (let lp ()
               (let ((ln (read-line p)))
                 (unless (eof-object? ln)
-                  (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
+                  (when (and (%sub-contains? ln "csrc/ffi")
+                             (%sub-contains? (%strip-comment ln) "csrc/ffi"))
                     (set! leaks (cons (string-append "EMMU_KV_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
                   (lp))))))))
     ;; 6. Three Mechanical Anti-C-Escape Hard Boundaries
@@ -233,13 +220,14 @@
                 (let lp ()
                   (let ((ln (read-line p)))
                     (unless (eof-object? ln)
-                      (let ((cl (%strip-comment ln)))
-                        (when (%sub-contains? cl "compiler/abi/")
-                          (for-each
-                            (lambda (imp)
-                              (when (%sub-contains? cl imp)
-                                (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
-                            '("compiler/abi/c-ast" "compiler/abi/gpu-dsl"))))
+                      (when (%sub-contains? ln "compiler/abi/")
+                        (let ((cl (%strip-comment ln)))
+                          (when (%sub-contains? cl "compiler/abi/")
+                            (for-each
+                              (lambda (imp)
+                                (when (%sub-contains? cl imp)
+                                  (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
+                              '("compiler/abi/c-ast" "compiler/abi/gpu-dsl")))))
                       (lp)))))))))
       '("std" "runtime/decode" "runtime/emmu-kv" "server/idwr-mesh"))
     (let ((forb-ctrl '("rollback_wave" "accept_reject" "lfu_evict" "lru_evict"

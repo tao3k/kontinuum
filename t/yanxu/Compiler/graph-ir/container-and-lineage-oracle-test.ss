@@ -22,7 +22,6 @@
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/container-and-lineage-oracles
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export container-and-lineage-oracle-test)
 

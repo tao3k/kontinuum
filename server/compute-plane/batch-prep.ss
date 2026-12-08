@@ -8,6 +8,7 @@
 ;;; parallel map, draft/bitset staging & host batch sampling from `server/compute-plane/batch-prep-core.ss`.
 
 (import :tao3k/kontinuum/std/ops/hash-ops
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-prime+)
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -671,5 +672,5 @@
                     ((vector? v) (vector-length v))
                     ((pair? v) (vector-length (car v)))
                     (else 0)))
-               (h2 (fxand (fx* (fxxor h (fxand iv #x3fffffff)) 16777619) #x3fffffff)))
+               (h2 (fxand (fx* (fxxor h (fxand iv #x3fffffff)) +fnv32-prime+) #x3fffffff)))
           (lp (fx+ i 1) h2))))))

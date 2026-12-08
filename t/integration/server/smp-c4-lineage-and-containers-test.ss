@@ -9,7 +9,6 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/container-and-lineage-oracles
         :tao3k/kontinuum/server/compute-plane/worker-pool

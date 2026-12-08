@@ -11,10 +11,9 @@
 ;;; `server/` imports (`RUNTIME_IMPORTS_SERVER=0`). Re-exported transparently by
 ;;; `gdn-algebraic-cartridge.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-                 flonum->f32-bits)
-        (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-                 fnv64-string))
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 fnv64-f32vector-seeded fnv64-u8vector fnv64-string)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16))
 
 (export gdn-hex64
         gdn-fnv64-f32vector
@@ -33,119 +32,19 @@
         pack-gdn-cartridge-q8
         unpack-gdn-cartridge-q8)
 
-(def +fnv64-prime+        #x100000001B3)
-(def +fnv64-mask+         #xFFFFFFFFFFFFFFFF)
-(def +fnv64-prime-lo+     435)        ;; #x1B3; prime = 2^40 + 435
-(def +fnv64-limb-mask+    #xFFFFFFFF) ;; 2^32 - 1
-(def +fnv64-low24-mask+   #xFFFFFF)   ;; 2^24 - 1
-(def +fnv64-canon-nan+    #x7FC00000)
-;; 64-bit Gambit signed fixnums cover [-2^61, 2^61 - 1]; worst-case split-limb
-;; intermediates are tlo < 2^41 and thi < 2^42 (19+ bits of headroom).
-(def +fnv64-fixnum-fast?+
-  (and (fixnum? #xFFFFFFFF) (fixnum? #x3FFFFFFFFFF)))
-
 (def (gdn-hex64 (v : :integer)) => :string
-  (let* ((s (number->string (bitwise-and v +fnv64-mask+) 16))
-         (pad (max 0 (- 16 (string-length s)))))
-    (string-append (make-string pad #\0) s)))
+  (u64->hex16 v))
 
-;; Exact split-limb 2x32-bit FNV-1a-64 fallback (32-bit fixnum hosts).
-(def (%fnv64-mix-u32 (h : :integer) (w : :integer)) => :integer
-  (let* ((h0 (bitwise-and (* (bitwise-xor h (bitwise-and w #xFF)) +fnv64-prime+) +fnv64-mask+))
-         (h1 (bitwise-and (* (bitwise-xor h0 (bitwise-and (arithmetic-shift w -8) #xFF)) +fnv64-prime+) +fnv64-mask+))
-         (h2 (bitwise-and (* (bitwise-xor h1 (bitwise-and (arithmetic-shift w -16) #xFF)) +fnv64-prime+) +fnv64-mask+)))
-    (bitwise-and (* (bitwise-xor h2 (bitwise-and (arithmetic-shift w -24) #xFF)) +fnv64-prime+) +fnv64-mask+)))
-
-;; Zero-C native IEEE-754 single-precision bit extraction (`ADR-0131`, `REQ-SEAL-2`):
-;; canonicalizes any NaN payload to quiet NaN `#x7FC00000` to stay bit-identical
-;; with `flonum->f32-bits` while eliminating per-float `fllog`/`expt` calls.
-(def (%f32-canon-bits (x : :flonum)) => :fixnum
-  (if (flnan? x)
-    +fnv64-canon-nan+
-    (##flonum->ieee754-32 x)))
-
-;; Zero-bignum split-limb 2x32-bit pure-fixnum FNV-1a-64 over `f32vector`
-;; (`ADR-0131`, proven exact mod 2^64 in `SplitLimbFnvSealingSafety.lean`).
+;; Delegated to `Std.Ops` zero-bignum 2x32-bit split-limb `fnv64-f32vector-seeded`
+;; and `fnv64-u8vector` (`ADR-0131`, proven exact mod 2^64).
 (def (gdn-fnv64-f32vector (h-init : :integer) (v : :f32vector))
-  (let ((n (f32vector-length v)))
-    (cond
-     ((fx= n 0) h-init)
-     (+fnv64-fixnum-fast?+
-      (let ((hi0 (bitwise-and (arithmetic-shift h-init -32) +fnv64-limb-mask+))
-            (lo0 (bitwise-and h-init +fnv64-limb-mask+)))
-        (let lp ((i 0) (hi hi0) (lo lo0))
-          (if (fx>= i n)
-            (bitwise-ior (arithmetic-shift hi 32) lo)
-            (let* ((w   (%f32-canon-bits (f32vector-ref v i)))
-                   ;; Byte 0
-                   (l0  (fxxor lo (fxand w #xFF)))
-                   (tl0 (fx* +fnv64-prime-lo+ l0))
-                   (nl0 (fxand tl0 +fnv64-limb-mask+))
-                   (nh0 (fxand (fx+ (fx* +fnv64-prime-lo+ hi)
-                                    (fx+ (fxarithmetic-shift-left (fxand l0 +fnv64-low24-mask+) 8)
-                                         (fxarithmetic-shift-right tl0 32)))
-                               +fnv64-limb-mask+))
-                   ;; Byte 1
-                   (l1  (fxxor nl0 (fxand (fxarithmetic-shift-right w 8) #xFF)))
-                   (tl1 (fx* +fnv64-prime-lo+ l1))
-                   (nl1 (fxand tl1 +fnv64-limb-mask+))
-                   (nh1 (fxand (fx+ (fx* +fnv64-prime-lo+ nh0)
-                                    (fx+ (fxarithmetic-shift-left (fxand l1 +fnv64-low24-mask+) 8)
-                                         (fxarithmetic-shift-right tl1 32)))
-                               +fnv64-limb-mask+))
-                   ;; Byte 2
-                   (l2  (fxxor nl1 (fxand (fxarithmetic-shift-right w 16) #xFF)))
-                   (tl2 (fx* +fnv64-prime-lo+ l2))
-                   (nl2 (fxand tl2 +fnv64-limb-mask+))
-                   (nh2 (fxand (fx+ (fx* +fnv64-prime-lo+ nh1)
-                                    (fx+ (fxarithmetic-shift-left (fxand l2 +fnv64-low24-mask+) 8)
-                                         (fxarithmetic-shift-right tl2 32)))
-                               +fnv64-limb-mask+))
-                   ;; Byte 3
-                   (l3  (fxxor nl2 (fxand (fxarithmetic-shift-right w 24) #xFF)))
-                   (tl3 (fx* +fnv64-prime-lo+ l3))
-                   (nl3 (fxand tl3 +fnv64-limb-mask+))
-                   (nh3 (fxand (fx+ (fx* +fnv64-prime-lo+ nh2)
-                                    (fx+ (fxarithmetic-shift-left (fxand l3 +fnv64-low24-mask+) 8)
-                                         (fxarithmetic-shift-right tl3 32)))
-                               +fnv64-limb-mask+)))
-              (lp (fx+ i 1) nh3 nl3))))))
-     (else
-      (let lp ((i 0) (h h-init))
-        (if (fx>= i n)
-          h
-          (lp (fx+ i 1) (%fnv64-mix-u32 h (flonum->f32-bits (f32vector-ref v i))))))))))
+  (fnv64-f32vector-seeded v h-init))
 
 (def (gdn-fnv64-u8vector (h-init : :integer) (v : :u8vector))
-  (let ((n (u8vector-length v)))
-    (cond
-     ((fx= n 0) h-init)
-     (+fnv64-fixnum-fast?+
-      (let ((hi0 (bitwise-and (arithmetic-shift h-init -32) +fnv64-limb-mask+))
-            (lo0 (bitwise-and h-init +fnv64-limb-mask+)))
-        (let lp ((i 0) (hi hi0) (lo lo0))
-          (if (fx>= i n)
-            (bitwise-ior (arithmetic-shift hi 32) lo)
-            (let* ((lx  (fxxor lo (u8vector-ref v i)))
-                   (tl  (fx* +fnv64-prime-lo+ lx))
-                   (nl  (fxand tl +fnv64-limb-mask+))
-                   (nh  (fxand (fx+ (fx* +fnv64-prime-lo+ hi)
-                                    (fx+ (fxarithmetic-shift-left (fxand lx +fnv64-low24-mask+) 8)
-                                         (fxarithmetic-shift-right tl 32)))
-                               +fnv64-limb-mask+)))
-              (lp (fx+ i 1) nh nl))))))
-     (else
-      (let lp ((i 0) (h h-init))
-        (if (fx>= i n)
-          h
-          (lp (fx+ i 1)
-              (bitwise-and (* (bitwise-xor h (u8vector-ref v i)) +fnv64-prime+) +fnv64-mask+))))))))
+  (fnv64-u8vector v h-init))
 
 (def (gdn-join-strings (xs : :list) (sep : :string))
-  (let lp ((rest xs) (first? #t) (acc ""))
-    (if (null? rest)
-      acc
-      (lp (cdr rest) #f (if first? (car rest) (string-append acc sep (car rest)))))))
+  (string-join xs sep))
 
 (def (gdn-u32-low (n : :integer)) => :integer
   (bitwise-and n #xFFFFFFFF))

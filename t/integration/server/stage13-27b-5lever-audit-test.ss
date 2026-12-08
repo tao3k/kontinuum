@@ -22,7 +22,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
         :std/test
         :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/epistemic-plane/fact-store

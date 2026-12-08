@@ -12,7 +12,7 @@
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C/Metal Substrate [0]).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/csrc/ffi-platform
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph)

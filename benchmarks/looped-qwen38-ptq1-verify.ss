@@ -21,7 +21,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :tao3k/kontinuum/models/looped-depth/oracles
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)
 
 (export main)

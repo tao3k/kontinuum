@@ -26,7 +26,6 @@
         :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/tokenizer-and-ternary-oracles
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export tokenizer-and-q2t-oracle-test)
 

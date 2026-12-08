@@ -13,6 +13,8 @@
 
 (import :std/crypto/digest
         :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode u8-slice=?)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena)
 
 (export (struct-out emmu-disk-store)
@@ -33,16 +35,7 @@
         emmu-disk-store-evictions
         emmu-disk-store-corrupt-rejects)
 
-(def (%hex-encode (u8 : :u8vector))
-  (let* ((hex "0123456789abcdef")
-         (n (u8vector-length u8))
-         (out (make-string (fx* n 2))))
-    (let lp ((i 0))
-      (if (fx>= i n) out
-          (let ((b (u8vector-ref u8 i)))
-            (string-set! out (fx* i 2) (string-ref hex (fxarithmetic-shift-right b 4)))
-            (string-set! out (fx+ (fx* i 2) 1) (string-ref hex (fxand b 15)))
-            (lp (fx+ i 1)))))))
+(def (%hex-encode (u8 : :u8vector)) (hex-encode u8))
 
 (def +kslab-magic+ (string->bytes "KSLAB001"))
 (def +kssm-magic+  (string->bytes "KSSM0001"))
@@ -76,24 +69,10 @@
    (closed?           : :boolean))
   final: #t)
 
-(def (%put-le32! (u8 : :u8vector) (off : :fixnum) (v : :fixnum))
-  (u8vector-set! u8 off       (fxand v #xFF))
-  (u8vector-set! u8 (fx+ off 1) (fxand (fxarithmetic-shift-right v 8) #xFF))
-  (u8vector-set! u8 (fx+ off 2) (fxand (fxarithmetic-shift-right v 16) #xFF))
-  (u8vector-set! u8 (fx+ off 3) (fxand (fxarithmetic-shift-right v 24) #xFF)))
-
-(def (%get-le32 (u8 : :u8vector) (off : :fixnum))
-  (bitwise-ior
-   (u8vector-ref u8 off)
-   (arithmetic-shift (u8vector-ref u8 (fx+ off 1)) 8)
-   (arithmetic-shift (u8vector-ref u8 (fx+ off 2)) 16)
-   (arithmetic-shift (u8vector-ref u8 (fx+ off 3)) 24)))
-
+(def (%put-le32! (u8 : :u8vector) (off : :fixnum) (v : :fixnum)) (u8-put-u32-le! u8 off v))
+(def (%get-le32  (u8 : :u8vector) (off : :fixnum)) (u8-ref-u32-le u8 off))
 (def (%u8-eq? (a : :u8vector) (aoff : :fixnum) (b : :u8vector) (boff : :fixnum) (len : :fixnum))
-  (let lp ((i 0))
-    (cond ((fx>= i len) #t)
-          ((fx= (u8vector-ref a (fx+ aoff i)) (u8vector-ref b (fx+ boff i))) (lp (fx+ i 1)))
-          (else #f))))
+  (u8-slice=? a aoff b boff len))
 
 (def (%read-file-u8 (path : :string))
   (with-catch

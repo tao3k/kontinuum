@@ -26,7 +26,8 @@
 ;;;   - F10: Consumes `plan-8d-endogenous-microkernel` & `probe-all-upstream-emmu-caps`.
 ;;;   - Normalized canonical 3-value IoC HTTP router `dispatch-async-microkernel-route`.
 
-(import :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
+        :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
@@ -266,7 +267,7 @@
                                   ("wavefront_dispatch" (symbol->string wf-dispatch))
                                   ("suspend_mode" (symbol->string suspend-mode))
                                   ("s0_seal_hex"
-                                   (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-f32))))))))))))))))))
+                                   (gdn-hex64 (gdn-fnv64-f32vector +fnv64-offset+ s-f32))))))))))))))))))
 
 (def (%drop-pin-locked! (wt : async-microkernel-wave-table) (sl : async-wave-slot))
   (when (eq? (async-wave-slot-pin-mode sl) 'pinned)
@@ -423,7 +424,7 @@
                               ("forked_k" fk)
                               ("disposed_k" dp)
                               ("s_seal_hex"
-                               (gdn-hex64 (gdn-fnv64-f32vector #xCBF29CE484222325 s-tgt))))))))))))))
+                               (gdn-hex64 (gdn-fnv64-f32vector +fnv64-offset+ s-tgt))))))))))))))
 
 (def (abort-resumable-microkernel-wave! (wt : async-microkernel-wave-table) (wave-id : :integer))
   (let ((res (%with-wt-lock wt
