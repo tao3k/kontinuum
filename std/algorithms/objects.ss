@@ -34,7 +34,8 @@
         (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.)
         (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.)
         (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.)
-        (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.))
+        (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.)
+        (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -69,4 +70,5 @@
   TurnQuiescentConfigEngine.
   CoherentServingLeaseEngine.
   DecisionHeadUmaLeaseEngine.
-  EpistemicDecisionCollapseEngine.)
+  EpistemicDecisionCollapseEngine.
+  ProofCarryingSkillCartridgeEngine.)

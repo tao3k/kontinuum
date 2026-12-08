@@ -54,7 +54,8 @@
       +turn-quiescent-config-governor
       +coherent-serving-lease-governor
       +decision-head-uma-lease-governor
-      +epistemic-decision-collapse)
+      +epistemic-decision-collapse
+      +proof-carrying-skill-cartridge)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

@@ -5,7 +5,7 @@
 ;;; Sealed Native `:clan/poo/type` `Record` Yuanxu Scope Contract for
 ;;; `Std.Algorithms` (`std/algorithms/types.ss`, ADR-0203 Wave-16).
 ;;;
-;;; Strictly validates all 31 registered `Std.Algorithms` prototypes against
+;;; Strictly validates all 32 registered `Std.Algorithms` prototypes against
 ;;; `AlgorithmContract` inside a `sealed: #t` `Record` — completing 100%
 ;;; (9/9) top-level `Std.*` sealed `Record` + `Function.` convergence.
 
@@ -48,7 +48,8 @@
                turn-quiescent-config-governor: [AlgorithmContract]
                coherent-serving-lease-governor: [AlgorithmContract]
                decision-head-uma-lease-governor: [AlgorithmContract]
-               epistemic-decision-collapse: [AlgorithmContract])
+               epistemic-decision-collapse: [AlgorithmContract]
+               proof-carrying-skill-cartridge: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 
