@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/http-json)
 
 (export (struct-out sampling-params)
@@ -231,7 +231,7 @@
 ;;; Build one OpenAI `choices[k].logprobs.content[i]` hash entry directly from
 ;;; reusable C11 output arrays at offset `top-off` (shared by both direct decode
 ;;; and ADR-0013 Stage 2 / ADR-0018 speculative co-execution waves).
-(def (build-logprob-entry-from-arrays (tok : :foreign)
+(def (build-logprob-entry-from-arrays (tok : :t)
                                       (nt : :fixnum)
                                       (chosen-lp : :flonum)
                                       (top-cnt : :fixnum)
@@ -261,7 +261,7 @@
 ;;; Sample one decode row from `engine` using the portable C11 0-ULP sampler.
 ;;; Returns `(values token-id logprob-entry-or-#f)`.
 (def (sample-engine-batch-row! (eng : :t)
-                               (tok : :foreign)
+                               (tok : :t)
                                (batch-idx : :fixnum)
                                (mask :? :t)
                                (rev-gen-ids : :list)

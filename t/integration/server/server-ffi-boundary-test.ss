@@ -130,13 +130,10 @@
                                      srv-files)))
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
           (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 0) => #t)
-          (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 0) => #t))
-        ;; ADR-0071 & ADR-0198 (`maxAbiHeaderLines < 600`, single minimal tokenizer ABI header):
-        (check (>= (length abi-files) 1) => #t)
-        (for-each
-          (lambda (h)
-            (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))
-          abi-files)
+          (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 0) => #t)
+          (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-engine") 0) => #t))
+        ;; ADR-0071 & ADR-0204: ZERO `kont_abi*.h` headers remain (pure-Scheme BPE + blind GPU ABI):
+        (check (length abi-files) => 0)
         ;; Stage XXIII permanent server modularity guard: ZERO `server/**/*.ss` files >= 800 lines:
         (check (filter (lambda (f) (>= (%count-file-lines f) 800)) srv-files) => '())))
 

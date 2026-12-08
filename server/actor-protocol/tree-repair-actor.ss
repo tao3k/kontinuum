@@ -35,7 +35,6 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
@@ -167,7 +166,7 @@
     (c-kont-batch-result-token s.bctx 0)
     -1))
 
-(def (tree-ban-substr! (tok : :foreign) (bs : :t) (sub : :string))
+(def (tree-ban-substr! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))

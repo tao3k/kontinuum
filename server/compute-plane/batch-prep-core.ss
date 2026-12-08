@@ -12,7 +12,7 @@
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
 (export *smp-parallel-bitset-waves*
         *smp-parallel-sample-waves*

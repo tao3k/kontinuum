@@ -16,7 +16,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :std/sync/concurrent
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner)
 
 (export cluster-capacity-directory

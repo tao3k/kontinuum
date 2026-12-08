@@ -232,11 +232,11 @@
 ;;; =========================================================================
 ;;; Part 2: Live Metal Inference Bridge (16 Episodes: 75% One-Shot / 25% Repair)
 ;;; =========================================================================
-(def (exec-wave! (eng : :foreign) (bctx : :foreign) (compute-logits : :fixnum))
+(def (exec-wave! (eng : :t) (bctx : :t) (compute-logits : :fixnum))
   => :fixnum
   (c-kont-engine-batch-exec eng bctx 1 compute-logits))
 
-(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :t)
+(def (prefill-prompt! (eng : :t) (bctx : :t) (seq : :t)
                       (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -254,7 +254,7 @@
             (lp hi)
             #f))))))
 
-(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :t)
+(def (decode-one! (eng : :t) (bctx : :t) (seq : :t)
                   (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset bctx)
@@ -265,7 +265,7 @@
     (c-kont-batch-result-token bctx 0)
     -1))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
+(def (ban-substr-variants! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))

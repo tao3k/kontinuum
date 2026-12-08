@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/compute-plane/quant-dispatch
         :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 (export models-spec-test)
 
 (def models-spec-test

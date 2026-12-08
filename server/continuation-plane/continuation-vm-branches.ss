@@ -11,7 +11,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -191,7 +190,7 @@
       (set! b.ban-bs #f)))
   (void))
 
-(def (%ban-substr-on-bitset! (tok : :foreign) (bs : :t) (sub : :string))
+(def (%ban-substr-on-bitset! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))

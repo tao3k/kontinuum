@@ -22,7 +22,6 @@
         :std/net/http/server
         :std/time/timeout
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store
@@ -265,11 +264,7 @@
                                  (base-prompt
                                   (let ((sup "<think>\n\n</think>\n\n"))
                                     (if (and enable-thinking?
-                                             (fx>= (string-length raw-base-prompt) (string-length sup))
-                                             (string=? (substring raw-base-prompt
-                                                                  (fx- (string-length raw-base-prompt) (string-length sup))
-                                                                  (string-length raw-base-prompt))
-                                                       sup))
+                                             (string-suffix? sup raw-base-prompt))
                                       (string-append
                                         (substring raw-base-prompt 0
                                                    (fx- (string-length raw-base-prompt) (string-length sup)))

@@ -18,7 +18,9 @@
           kontinuum.cap.tensor-ops
           kontinuum.cap.unboxed-fusion-macros
           kontinuum.cap.clos-multidispatch-ops
-          kontinuum.cap.srfi-control-escape)
+          kontinuum.cap.srfi-control-escape
+          kontinuum.cap.byte-codec-ops
+          kontinuum.cap.binary-cursor-ops)
   core:
   (.o admissions: (.o)
       scope-contract: StdOpsScopeType
@@ -31,7 +33,25 @@
                           rmsnorm-op: impl.RmsNormOp.
                           swiglu-op: impl.SwiGluOp.
                           softmax-op: impl.SoftmaxOp.
-                          matvec-op: impl.MatVecOp.)
+                          matvec-op: impl.MatVecOp.
+                          byte-codec-ops: impl.ByteCodecOps.
+                          utf8-codec-ops: impl.Utf8CodecOps.
+                          hex-codec-ops: impl.HexCodecOps.
+                          byte-level-codec-ops: impl.ByteLevelCodecOps.
+                          still-index-ops: impl.StillIndexOps.
+                          binary-min-heap-ops: impl.BinaryMinHeapOps.
+                          binary-cursor-ops: impl.BinaryCursorOps.
+                          gguf-cursor-ops: impl.GgufCursorOps.
+                          float-parity-ops: impl.FloatParityOps.)
           generics: (.o tensor-op-flops: impl.tensor-op-flops
-                        tensor-op-apply: impl.tensor-op-apply)))
+                        tensor-op-apply: impl.tensor-op-apply
+                        codec-encode: impl.codec-encode
+                        codec-decode: impl.codec-decode
+                        codec-hash: impl.codec-hash
+                        cursor-read-u16: impl.cursor-read-u16
+                        cursor-read-u32: impl.cursor-read-u32
+                        cursor-read-u64: impl.cursor-read-u64
+                        cursor-read-f32: impl.cursor-read-f32
+                        cursor-skip: impl.cursor-skip
+                        parity-equal?: impl.parity-equal?)))
   features: (.o))

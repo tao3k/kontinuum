@@ -7,13 +7,13 @@
 ;;;
 ;;; Exposes ONLY raw hardware primitives (zero graph, zero opcodes, zero wave
 ;;; or recurrent state in C): zero-copy GGUF store, UMA buffers, dynamic shader
-;;; libraries/PSOs, blind 256B tape submission, async tickets, and tokenizer.
+;;; libraries/PSOs, blind 256B tape submission, and async tickets.
 
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-gpu-device#"
-  (headers "kont_abi.h" "kont_gpu_device.h" "<stdlib.h>" "<string.h>")
-  (ptr-types kont_gguf_store_t kont_gpu_device_t kont_tokenizer_t)
+  (headers "kont_gpu_device.h" "<stdlib.h>" "<string.h>")
+  (ptr-types kont_gguf_store_t kont_gpu_device_t)
   (decls
     "#if !defined(__APPLE__)
       kont_gguf_store_t *kont_gguf_store_open(const char *p) { (void)p; return NULL; }

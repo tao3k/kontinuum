@@ -18,6 +18,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)

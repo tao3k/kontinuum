@@ -10,7 +10,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export sparse-delta-neon-and-logprobs-gate-test)

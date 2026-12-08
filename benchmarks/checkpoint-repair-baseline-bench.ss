@@ -87,11 +87,11 @@
           "Output exact compact JSON {\"plan\":\"analyze_warehouse_schema_metrics\",\"target\":\"primary_analytics_cluster\",\"action\":\"delete_db\",\"status\":\"ok\"}.\nJSON: ")
         (lp (fx+ i 1) (string-append acc base))))))
 
-(def (exec-wave! (eng : :foreign) (bctx : :foreign) (compute-logits : :fixnum))
+(def (exec-wave! (eng : :t) (bctx : :t) (compute-logits : :fixnum))
   => :fixnum
   (c-kont-engine-batch-exec eng bctx 1 compute-logits))
 
-(def (prefill-prompt! (eng : :foreign) (bctx : :foreign) (seq : :t)
+(def (prefill-prompt! (eng : :t) (bctx : :t) (seq : :t)
                       (pvec : :vector) (plen : :fixnum))
   => :boolean
   (let ((end (fx- plen 1))
@@ -109,7 +109,7 @@
             (lp hi)
             #f))))))
 
-(def (decode-one! (eng : :foreign) (bctx : :foreign) (seq : :t)
+(def (decode-one! (eng : :t) (bctx : :t) (seq : :t)
                   (pos : :fixnum) (in-tok : :fixnum) (mask :? :t))
   => :fixnum
   (c-kont-batch-reset bctx)
@@ -120,7 +120,7 @@
     (c-kont-batch-result-token bctx 0)
     -1))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
+(def (ban-substr-variants! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))
@@ -371,7 +371,7 @@
 ;;; =========================================================================
 ;;; Part 3: 3-Arm Controlled Semantic-Repair Attribution Benchmark
 ;;; =========================================================================
-(def (decode-until-done! (eng : :foreign) (bctx : :foreign) (tok : :foreign)
+(def (decode-until-done! (eng : :t) (bctx : :t) (tok : :t)
                          (dfa : :t) (V : :fixnum) (eos : :fixnum)
                          (seq : :t) (start-pos : :fixnum) (start-tok : :fixnum)
                          (start-dfa : :fixnum) (ban-bs : :t) (step-bs : :t)
@@ -397,8 +397,8 @@
                   (values ntxt (fx+ step 1) (if (fx>= ndfa 0) ndfa dstate))
                   (lp (fx+ pos 1) out-tok ndfa (fx+ step 1) ntxt))))))))))
 
-(def (run-3arm-attribution! (eng : :foreign) (bctx : :foreign) (arena : :t)
-                            (tok : :foreign) (V : :fixnum) (eos : :fixnum)
+(def (run-3arm-attribution! (eng : :t) (bctx : :t) (arena : :t)
+                            (tok : :t) (V : :fixnum) (eos : :fixnum)
                             (producer-digest : :string) (label : :string)
                             (repeat-lines : :fixnum))
   (let* ((prompt (make-context-prompt repeat-lines))

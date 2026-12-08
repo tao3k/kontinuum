@@ -11,6 +11,7 @@
 ;;; inheriting from `AlgorithmEngineBase.` (`std/contracts/objects.ss`).
 
 (import :clan/poo/object
+        (only-in :clan/poo/mop .defgeneric)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         :tao3k/kontinuum/runtime/inference-engine/metal-evaluator
@@ -23,6 +24,15 @@
 (export ExecutionEngineProto.
         CpuExecutionEngineProto.
         MetalExecutionEngineProto.
+        CudaExecutionEngineProto.
+        AscendExecutionEngineProto.
+        RocmExecutionEngineProto.
+        VulkanExecutionEngineProto.
+        *execution-engine-prototypes*
+        resolve-execution-engine-proto
+        engine-backend-ready?
+        engine-actuator-placeholder?
+        engine-actuator-dir
         (struct-out exec-plan)
         (struct-out exec-ticket)
         (struct-out batch-context)
@@ -148,24 +158,22 @@
   (when (exec-plan? p)
     (atomic-fxbox-fetch-add! (exec-plan-refcount-box p) -1)))
 
-;; ── Backend Hardware Availability ────────────────────────────────────────────
+;; ── Backend Hardware Availability & POO/MOP Prototype Hierarchy ──────────────
 
 (def (%metal-hw-available?)
   (with-catch (lambda (_e) #f)
     (lambda ()
       (fx= (metal-eval-is-healthy) 1))))
 
-(def (backend-available name)
-  (cond
-    ((not (string? name)) 0)
-    ((or (string=? name "cpu") (string=? name "auto")) 1)
-    ((string=? name "metal") (if (%metal-hw-available?) 1 0))
-    (else 0)))
+;; MOP receiver generics dispatched across backend execution prototypes
+;; Note: 1-arg `.defgeneric` returns the POO slot value directly; `.ready-check`
+;; holds a 0-arg thunk so hardware availability is probed dynamically (never stale).
+(.defgeneric (engine-backend-ready-fn self) slot: .ready-check)
+(.defgeneric (engine-actuator-placeholder? self) slot: .placeholder?)
+(.defgeneric (engine-actuator-dir self) slot: .actuator-dir)
 
-(def (metal-available)
-  (backend-available "metal"))
-
-;; ── POO Execution Engine Prototype Hierarchy ─────────────────────────────────
+(def (engine-backend-ready? proto)
+  (and proto ((engine-backend-ready-fn proto))))
 
 (.def (ExecutionEngineProto. self [AlgorithmEngineBase.])
   feature-name: 'execution-engine
@@ -174,22 +182,97 @@
   engine-tag: 'kont-engine
   backend-name: "cpu"
   device-name: "Scheme-SMP-CPU"
+  profile-name: "cpu-simd"
+  actuator-dir: #f
+  dispatch-tape-bytes: 256
   supports-async-pipeline: 0
-  zero-copy-arena: 1)
+  zero-copy-arena: 1
+  .ready-check: (lambda () #f)
+  .placeholder?: #f
+  .actuator-dir: (.@ self actuator-dir))
 
 (.def (CpuExecutionEngineProto. self [ExecutionEngineProto.])
   implementation-name: 'scheme-smp-cpu-engine
   backend-name: "cpu"
   device-name: "Scheme-SMP-CPU"
+  profile-name: "cpu-simd"
   supports-async-pipeline: 0
-  zero-copy-arena: 1)
+  zero-copy-arena: 1
+  .ready-check: (lambda () #t))
 
 (.def (MetalExecutionEngineProto. self [ExecutionEngineProto.])
   implementation-name: 'apple-silicon-metal-blind-engine
   backend-name: "metal"
   device-name: "Apple-Silicon-Metal-Blind-Actuator"
+  profile-name: "unified-amx"
+  actuator-dir: "csrc/backends/metal"
   supports-async-pipeline: 1
-  zero-copy-arena: 1)
+  zero-copy-arena: 1
+  .ready-check: %metal-hw-available?)
+
+;; Reserved future blind-256B-tape hardware actuator slots (ADR-0204)
+(.def (CudaExecutionEngineProto. self [ExecutionEngineProto.])
+  implementation-name: 'nvidia-cuda-blind-actuator-slot
+  backend-name: "cuda"
+  device-name: "NVIDIA-CUDA-PTX-Slot"
+  profile-name: "discrete-tensor"
+  actuator-dir: "csrc/backends/cuda"
+  supports-async-pipeline: 1
+  zero-copy-arena: 0
+  .placeholder?: #t)
+
+(.def (AscendExecutionEngineProto. self [ExecutionEngineProto.])
+  implementation-name: 'huawei-ascend-blind-actuator-slot
+  backend-name: "ascend"
+  device-name: "Huawei-Ascend-CANN-Slot"
+  profile-name: "discrete-cube"
+  actuator-dir: "csrc/backends/ascend"
+  supports-async-pipeline: 1
+  zero-copy-arena: 0
+  .placeholder?: #t)
+
+(.def (RocmExecutionEngineProto. self [ExecutionEngineProto.])
+  implementation-name: 'amd-rocm-blind-actuator-slot
+  backend-name: "rocm"
+  device-name: "AMD-ROCm-HIP-Slot"
+  profile-name: "discrete-matrix"
+  actuator-dir: "csrc/backends/rocm"
+  supports-async-pipeline: 1
+  zero-copy-arena: 0
+  .placeholder?: #t)
+
+(.def (VulkanExecutionEngineProto. self [ExecutionEngineProto.])
+  implementation-name: 'vulkan-spirv-blind-actuator-slot
+  backend-name: "vulkan"
+  device-name: "Vulkan-Compute-SPIRV-Slot"
+  profile-name: "vulkan-compute"
+  actuator-dir: "csrc/backends/vulkan"
+  supports-async-pipeline: 1
+  zero-copy-arena: 0
+  .placeholder?: #t)
+
+(def *execution-engine-prototypes*
+  (hash ("cpu"    CpuExecutionEngineProto.)
+        ("metal"  MetalExecutionEngineProto.)
+        ("cuda"   CudaExecutionEngineProto.)
+        ("ascend" AscendExecutionEngineProto.)
+        ("rocm"   RocmExecutionEngineProto.)
+        ("vulkan" VulkanExecutionEngineProto.)))
+
+(def (resolve-execution-engine-proto name)
+  (and (string? name)
+       (if (string=? name "auto")
+         (if (engine-backend-ready? MetalExecutionEngineProto.)
+           MetalExecutionEngineProto.
+           CpuExecutionEngineProto.)
+         (hash-get *execution-engine-prototypes* name))))
+
+(def (backend-available name)
+  (let ((proto (resolve-execution-engine-proto name)))
+    (if (and proto (engine-backend-ready? proto)) 1 0)))
+
+(def (metal-available)
+  (backend-available "metal"))
 
 (def (engine-instance? x)
   (and (object? x)
@@ -201,15 +284,10 @@
 (def (engine-create backend-name model arena max-batch max-seq-len)
   (if (or (not (model-instance? model)) (not arena) (<= max-batch 0) (<= max-seq-len 0))
     #f
-    (let* ((want-mtl? (or (string=? backend-name "metal")
-                          (and (string=? backend-name "auto") (%metal-hw-available?))))
-           (ok?       (or (string=? backend-name "cpu")
-                          (string=? backend-name "auto")
-                          (and (string=? backend-name "metal") (%metal-hw-available?)))))
-      (if (not ok?)
+    (let ((proto (resolve-execution-engine-proto backend-name)))
+      (if (not (and proto (engine-backend-ready? proto)))
         #f
-        (let* ((proto   (if want-mtl? MetalExecutionEngineProto. CpuExecutionEngineProto.))
-               (bname   (if want-mtl? "metal" "cpu"))
+        (let* ((bname   (.@ proto backend-name))
                (pid     (atomic-fxbox-fetch-add! *next-plan-id-b* 1))
                (plan    (make-exec-plan pid bname (model-state-kind model) (model-weight-dtype model)
                                         2 1 (dag-desc-default 1) #f (make-atomic-fxbox 1)))

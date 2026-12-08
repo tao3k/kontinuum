@@ -10,7 +10,7 @@
 ;;;   Strictly ZERO `Any` types.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
- :tao3k/kontinuum/csrc/ffi-engine
+ :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator)
 
 (export (struct-out plan-contract)
@@ -25,7 +25,7 @@
         apply-contextual-digit-mask!
         build-repair-receipt-obj)
 
-(def (apply-repair-bans! (tok : :foreign) (bs : :t) (ban-strings :~ (list-of? string?) :- :list))
+(def (apply-repair-bans! (tok : :t) (bs : :t) (ban-strings :~ (list-of? string?) :- :list))
   => :fixnum
   (let ((total 0))
     (for-each
@@ -44,7 +44,7 @@
 (def (%ascii-digit? (c : :char)) => :boolean
   (and (char>=? c #\0) (char<=? c #\9)))
 
-(def (build-digit-token-table (tok : :foreign) (vocab-size : :fixnum))
+(def (build-digit-token-table (tok : :t) (vocab-size : :fixnum))
   => :vector
   (let ((tbl (make-vector 21 '())))
     (let lp ((id 0 :- :fixnum))

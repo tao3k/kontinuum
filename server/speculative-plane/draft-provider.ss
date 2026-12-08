@@ -331,7 +331,7 @@
 
 ;; 1. Zero-Alloc 0-ms Warm Lineage Suffix Multi-Branch Tree Provider
 ;;    gated by Ceiling XXIII Defect M8 cross-branch isolation firewall (ADR-0195).
-(def (propose-lineage-tree-frontier-scratch! pool (lkey : :fixnum)
+(def (propose-lineage-tree-frontier-scratch! pool (lkey : :integer)
                                              (hbuf : :s32vector) (hlen : :fixnum)
                                              (max-w : :fixnum) (max-b : :fixnum)
                                              (f : spec-tree-frontier)

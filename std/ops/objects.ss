@@ -6,7 +6,9 @@
 
 (import "fusion-syntax.ss"
         "hash-ops.ss"
-        "tensor-ops.ss")
+        "tensor-ops.ss"
+        "byte-codec-ops.ss"
+        "binary-cursor-ops.ss")
 
 (export
   (import: "fusion-syntax.ss")
@@ -20,4 +22,16 @@
   SoftmaxOp.
   MatVecOp.
   tensor-op-flops tensor-op-flops$clos-generic
-  tensor-op-apply tensor-op-apply$clos-generic)
+  tensor-op-apply tensor-op-apply$clos-generic
+  ByteCodecOps.
+  Utf8CodecOps.
+  HexCodecOps.
+  ByteLevelCodecOps.
+  StillIndexOps.
+  BinaryMinHeapOps.
+  BinaryCursorOps.
+  GgufCursorOps.
+  FloatParityOps.
+  codec-encode codec-decode codec-hash
+  cursor-read-u16 cursor-read-u32 cursor-read-u64 cursor-read-f32
+  cursor-skip parity-equal?)

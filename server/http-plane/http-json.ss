@@ -12,7 +12,7 @@
         :std/log
         :std/encoding/json
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
 
@@ -66,11 +66,11 @@
   => :integer
   (:- (inexact->exact (floor (now-s))) :integer))
 
-(def (encode-to-vector (tok : :foreign) (text : :string))
+(def (encode-to-vector (tok : :t) (text : :string))
   => :vector
   (:- (c-kont-tok-encode-vector tok text) :vector))
 
-(def (decode-token-list (tok : :foreign) (ids : :list))
+(def (decode-token-list (tok : :t) (ids : :list))
   => :string
   (if (null? ids)
     ""
@@ -174,7 +174,7 @@
 ;; Walks newest-first `gen-ids-rev` in-place (0 `reverse`) decoding ONLY the
 ;; minimal trailing byte budget `(max_stop_bytes - 1) + newest_piece_bytes + 3`
 ;; (Lean 4 `stop_new_match_lies_in_tail` & `decoded_tail_covers_new_stop`).
-(def (gen-ids-hit-stop-tail? (tok : :foreign) (gen-ids-rev : :list) (stops : :list))
+(def (gen-ids-hit-stop-tail? (tok : :t) (gen-ids-rev : :list) (stops : :list))
   => :boolean
   (if (or (null? stops) (null? gen-ids-rev))
     #f

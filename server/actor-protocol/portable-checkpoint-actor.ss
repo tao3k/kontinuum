@@ -26,7 +26,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/control
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
@@ -112,7 +111,7 @@
       (c-kont-batch-result-token s.bctx 0)
       -1)))
 
-(def (%ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
+(def (%ban-substr-variants! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))

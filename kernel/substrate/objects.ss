@@ -207,26 +207,26 @@
   (:- (c-kont-model-create n-layers hidden-dim n-heads n-kv-heads ffn-dim vocab-size tokens-per-block seed)
       :foreign))
 
-(def (model-destroy! (model : :foreign))
+(def (model-destroy! (model : :t))
   => :boolean
   (c-kont-model-destroy model)
   #t)
 
-(def (model-kv-block-bytes (model : :foreign))
+(def (model-kv-block-bytes (model : :t))
   => :fixnum
   (:- (c-kont-model-kv-block-bytes model) :fixnum))
 
-(def (decode-ctx-create (model : :foreign) (max-seq-len : :fixnum))
+(def (decode-ctx-create (model : :t) (max-seq-len : :fixnum))
   => :foreign
   (:- (c-kont-decode-ctx-create model max-seq-len) :foreign))
 
-(def (decode-ctx-destroy! (ctx : :foreign))
+(def (decode-ctx-destroy! (ctx : :t))
   => :boolean
   (c-kont-decode-ctx-destroy ctx)
   #t)
 
-(def (model-decode-step! (model : :foreign)
-                         (ctx : :foreign)
+(def (model-decode-step! (model : :t)
+                         (ctx : :t)
                          (seq : :t)
                          (pos : :fixnum)
                          (token-id : :fixnum)

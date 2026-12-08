@@ -28,10 +28,12 @@
    metal-dir-max-kernels:        [Integer]
    metal-dir-max-files:          [Integer]
    max-explicit-ffi-bindings:    [Integer]
+   allowed-csrc-subdirs:         [(List String)]
+   allowed-csrc-backends-subdirs:[(List String)]
+   allowed-csrc-backend-placeholders:[(List String)]
    allowed-csrc-ss:              [(List String)]
    allowed-csrc-include:         [(List String)]
-   allowed-csrc-core:            [(List String)]
-   allowed-csrc-verify:          [(List String)]
+   allowed-csrc-metal:           [(List String)]
    cpu-no-cast-dirs:             [(List String)]
    forbidden-cpu-cast-imports:   [(List String)]
    governed-portable-tile-files: [(List String)]
@@ -93,32 +95,12 @@
                (proc full rel))))))
       (directory-files dir))))
 
-(def (%str-find (hay : :string) (needle : :string) (start : :fixnum := 0))
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
-    (if (or (fx= nlen 0) (fx< start 0) (fx> (fx+ start nlen) hlen))
-      #f
-      (let ((lim (fx- hlen nlen))
-            (c0  (string-ref needle 0)))
-        (let lp ((i start))
-          (cond
-           ((fx> i lim) #f)
-           ((and (char=? (string-ref hay i) c0)
-                 (let chk ((j 1))
-                   (cond
-                    ((fx>= j nlen) #t)
-                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
-                     (chk (fx+ j 1)))
-                    (else #f))))
-            i)
-           (else (lp (fx+ i 1)))))))))
-
 (def (%count-occurrences (hay : :string) (needle : :string))
   (let ((nlen (string-length needle)))
     (if (= nlen 0)
       0
       (let lp ((pos 0) (cnt 0))
-        (let ((idx (%str-find hay needle pos)))
+        (let ((idx (string-contains hay needle pos)))
           (if idx (lp (+ idx nlen) (+ cnt 1)) cnt))))))
 
 (def (%check-dir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list)
@@ -137,6 +119,19 @@
         (directory-files dir))
       v)))
 
+(def (%check-subdir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list) violations)
+  (if (not (file-exists? dir))
+    violations
+    (let ((v violations))
+      (for-each
+        (lambda (name)
+          (let ((full (path-expand name dir)))
+            (when (and (file-exists? full) (eq? (file-type full) 'directory))
+              (unless (member name allowed)
+                (set! v (cons (string-append "UNALLOWLISTED_CSRC_SUBDIR: " rel-pfx "/" name) v))))))
+        (directory-files dir))
+      v)))
+
 (.def (ActuatorBoundaryPolicy. self [ActuatorBoundaryJson])
   .audit:
    (lambda ((root-dir "."))
@@ -146,15 +141,26 @@
            (max-files   (.@ self metal-dir-max-files))
            (max-ffi     (.@ self max-explicit-ffi-bindings))
            (metal-dir   (path-expand "csrc/backends/metal" root-dir)))
-       ;; 1. Positive directory allowlists (zero unallowlisted C/H/FFI files).
+       ;; 1. Positive directory & subdirectory allowlists (zero unallowlisted C/H/FFI files or dirs).
+       (set! violations (%check-subdir-allowlist (path-expand "csrc" root-dir) "csrc"
+                                                 (.@ self allowed-csrc-subdirs) violations))
+       (set! violations (%check-subdir-allowlist (path-expand "csrc/backends" root-dir) "csrc/backends"
+                                                 (.@ self allowed-csrc-backends-subdirs) violations))
        (set! violations (%check-dir-allowlist (path-expand "csrc" root-dir) "csrc"
                                               (.@ self allowed-csrc-ss) ".ss" violations))
        (set! violations (%check-dir-allowlist (path-expand "csrc/include" root-dir) "csrc/include"
                                               (.@ self allowed-csrc-include) #f violations))
-       (set! violations (%check-dir-allowlist (path-expand "csrc/core" root-dir) "csrc/core"
-                                              (.@ self allowed-csrc-core) #f violations))
-       (set! violations (%check-dir-allowlist (path-expand "csrc/verify" root-dir) "csrc/verify"
-                                              (.@ self allowed-csrc-verify) #f violations))
+       (set! violations (%check-dir-allowlist metal-dir "csrc/backends/metal"
+                                              (.@ self allowed-csrc-metal) #f violations))
+       (let ((ph-files (.@ self allowed-csrc-backend-placeholders)))
+         (for-each
+           (lambda (sub)
+             (unless (string=? sub "metal")
+               (let ((bdir (path-expand (string-append "csrc/backends/" sub) root-dir))
+                     (bpfx (string-append "csrc/backends/" sub)))
+                 (set! violations (%check-subdir-allowlist bdir bpfx '() violations))
+                 (set! violations (%check-dir-allowlist bdir bpfx ph-files #f violations)))))
+           (.@ self allowed-csrc-backends-subdirs)))
        ;; 2. Monotonic ceiling on explicit FFI bindings across allowlisted `csrc/ffi*.ss`.
        (let ((csrc-dir (path-expand "csrc" root-dir))
              (ffi-cnt  0))
@@ -171,7 +177,7 @@
                              (unless (eof-object? ln)
                                (let ((cl (%strip-scheme-comment ln)))
                                  (when (and (string-prefix? "    (c-kont-" cl)
-                                            (not (%str-find cl "(def " 0)))
+                                            (not (string-contains cl "(def " 0)))
                                    (set! ffi-cnt (+ ffi-cnt 1))))
                                (lp))))))))))
              (.@ self allowed-csrc-ss)))
@@ -224,7 +230,7 @@
                            (cons (string-append "NUMBERED_PIPELINE_FILENAME: " sub "/" name)
                                  violations)))
                        (when (and (not (string=? sub "kernel/tile-pipeline/profiles"))
-                                  (%str-find (%read-file-text full) "kernel void" 0))
+                                  (string-contains (%read-file-text full) "kernel void" 0))
                          (set! violations
                            (cons (string-append "RAW_MSL_STRING_IN_SCHEME_AST: " sub "/" name)
                                  violations))))))
@@ -242,7 +248,7 @@
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
                      (lambda (imp)
-                       (when (%str-find txt imp 0)
+                       (when (string-contains txt imp 0)
                          (set! violations
                            (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp)
                                  violations))))
@@ -254,7 +260,7 @@
              (let ((txt (%read-code-text-no-comments full)))
                (for-each
                  (lambda (tok)
-                   (when (%str-find txt tok 0)
+                   (when (string-contains txt tok 0)
                      (set! violations
                        (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok)
                              violations))))
@@ -267,7 +273,7 @@
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
                      (lambda (vt)
-                       (when (%str-find txt vt 0)
+                       (when (string-contains txt vt 0)
                          (set! violations
                            (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt)
                                  violations))))

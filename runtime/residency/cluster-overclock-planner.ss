@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :gerbil-ascent/program/api
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
 (export (struct-out cluster-peer-capacity)
         (struct-out cluster-offload-plan)

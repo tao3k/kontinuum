@@ -23,7 +23,7 @@
 (import :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
 
 (export (struct-out smp-worker-pool)

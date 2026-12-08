@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
 (export smp-prep-runtime-kind
         smp-adaptive-worker-count

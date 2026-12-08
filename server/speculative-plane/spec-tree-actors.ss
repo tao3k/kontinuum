@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/actor
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +spec-tree-max-nodes+ +spec-tree-max-depth+

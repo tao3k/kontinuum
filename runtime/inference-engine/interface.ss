@@ -7,7 +7,8 @@
         "types.ss"
         (prefix-in "objects.ss" impl.)
         (prefix-in "model-objects.ss" mdl.)
-        (prefix-in "execution-engine.ss" eng.))
+        (prefix-in "execution-engine.ss" eng.)
+        (prefix-in "bpe-tokenizer.ss" tok.))
 (export InferenceEngine)
 
 (.def InferenceEngine
@@ -26,5 +27,7 @@
           run-agent-suspend-lifecycle: impl.run-agent-suspend-lifecycle
           model-create: mdl.model-create
           engine-create: eng.engine-create
-          batch-ctx-create: eng.batch-ctx-create))
+          batch-ctx-create: eng.batch-ctx-create
+          tok-load: tok.tok-load
+          tok-create-synthetic-bpe: tok.tok-create-synthetic-bpe))
   features: (.o))

@@ -17,7 +17,7 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/csrc/ffi-gpu-device
-        (only-in :tao3k/kontinuum/csrc/ffi-engine
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
                  c-kont-tok-load
                  c-kont-tok-destroy
                  c-kont-tok-encode-into-s32

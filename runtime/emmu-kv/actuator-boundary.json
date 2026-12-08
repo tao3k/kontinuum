@@ -1,30 +1,43 @@
 {
   "name": "kontinuum-scheme-c-actuator-boundary",
-  "version": 5,
+  "version": 6,
   "metal-dir-max-kernels": 0,
   "metal-dir-max-files": 4,
-  "max-explicit-ffi-bindings": 48,
+  "max-explicit-ffi-bindings": 37,
+  "allowed-csrc-subdirs": [
+    "backends",
+    "include"
+  ],
+  "allowed-csrc-backends-subdirs": [
+    "metal",
+    "cuda",
+    "ascend",
+    "rocm",
+    "vulkan"
+  ],
+  "allowed-csrc-backend-placeholders": [
+    "README.org"
+  ],
   "allowed-csrc-ss": [
     "build.ss",
     "ffi.ss",
     "ffi-syntax.ss",
-    "ffi-engine.ss",
     "ffi-gpu-device.ss",
     "ffi-platform.ss",
     "ffi-shm.ss"
   ],
   "allowed-csrc-include": [
-    "kont_abi.h",
     "kont_container_bounds.h",
     "kont_gpu_device.h",
     "kont_gpu_dispatch.h",
     "kont_hotpath_kernels.h",
     "kont_silicon_concurrency.h"
   ],
-  "allowed-csrc-core": [],
-  "allowed-csrc-verify": [
-    "accel_ci_stubs.h",
-    "cuda_vmm_ci_stub.h"
+  "allowed-csrc-metal": [
+    "metal_device_actuator.m",
+    "metal_device_internal.h",
+    "metal_gguf_store.m",
+    "metal_gguf_zc_cursor.h"
   ],
   "cpu-no-cast-dirs": [
     "std",

@@ -13,7 +13,7 @@
 ;;;     exposition for the Open Multi-Cadence Self-Evolution Control Loop (Lean Thm 24).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
 (export select-expert-transport
         register-overclock-telemetry-provider!

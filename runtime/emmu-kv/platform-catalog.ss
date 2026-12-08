@@ -256,7 +256,7 @@
                    +fmt-gguf+
                    (if (let ((plen (string-length path)))
                          (and (fx>= plen 12)
-                              (string=? (substring path (fx- plen 12) plen) ".safetensors")))
+                              (string-suffix? ".safetensors" path)))
                      +fmt-safetensors+
                      +fmt-auto+)))))))) :fixnum))))
 

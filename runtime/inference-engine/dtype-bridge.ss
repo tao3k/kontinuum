@@ -13,6 +13,9 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +fnv64-prime+ +u64-mask+
                  splitmix64-step fnv64-mix-u8 fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u16-le u8-put-u16-le! u8-put-f32-le!
+                 fnv64-mix-u16-le fnv64-mix-u32-le fnv64-f32vector)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn f16->f32)
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  fp8-e4m3-pack fp8-e4m3-dequant
@@ -80,23 +83,8 @@
 (def (dtype-matrix-bytes dt rows cols)
   (* rows (dtype-bytes-for-elems (dtype-int->sym dt) cols)))
 
-;; Byte-level LE FNV-1a helpers delegating to `std/ops/hash-ops::fnv64-mix-u8`
-(def (fnv64-mix-u16-le h v)
-  (fnv64-mix-u8 (fnv64-mix-u8 h (bitwise-and v #xFF))
-                (bitwise-and (arithmetic-shift v -8) #xFF)))
-
-(def (fnv64-mix-u32-le h v)
-  (let* ((h1 (fnv64-mix-u8 h  (bitwise-and v #xFF)))
-         (h2 (fnv64-mix-u8 h1 (bitwise-and (arithmetic-shift v -8) #xFF)))
-         (h3 (fnv64-mix-u8 h2 (bitwise-and (arithmetic-shift v -16) #xFF))))
-    (fnv64-mix-u8 h3 (bitwise-and (arithmetic-shift v -24) #xFF))))
-
-(def (fnv64-f32vector fv (n #f))
-  (let ((lim (or n (f32vector-length fv))))
-    (let lp ((i 0) (h +fnv64-offset+))
-      (if (fx>= i lim)
-        h
-        (lp (fx+ i 1) (fnv64-mix-u32-le h (##flonum->ieee754-32 (f32vector-ref fv i))))))))
+;; Byte-level LE FNV-1a helpers (`fnv64-mix-u16-le`, `fnv64-mix-u32-le`,
+;; `fnv64-f32vector`) re-exported directly from `std/ops/binary-cursor-ops`.
 
 ;; Deterministic SplitMix64 seeded f32vector delegating to `std/ops/hash-ops::splitmix64-step`
 (def (alloc-seeded-f32 count scale rng-box)
@@ -123,27 +111,19 @@
       ((0)
        (let lp ((i 0))
          (when (fx< i n)
-           (let ((b (##flonum->ieee754-32 (f32vector-ref src i))) (o (fx* i 4)))
-             (u8vector-set! out o          (bitwise-and b #xFF))
-             (u8vector-set! out (fx+ o 1)  (bitwise-and (arithmetic-shift b -8) #xFF))
-             (u8vector-set! out (fx+ o 2)  (bitwise-and (arithmetic-shift b -16) #xFF))
-             (u8vector-set! out (fx+ o 3)  (bitwise-and (arithmetic-shift b -24) #xFF))
-             (lp (fx+ i 1))))))
+           (u8-put-f32-le! out (fx* i 4) (f32vector-ref src i))
+           (lp (fx+ i 1)))))
       ((1)
        (let lp ((i 0))
          (when (fx< i n)
-           (let ((h (f32->f16-rn (f32vector-ref src i))) (o (fx* i 2)))
-             (u8vector-set! out o         (bitwise-and h #xFF))
-             (u8vector-set! out (fx+ o 1) (bitwise-and (arithmetic-shift h -8) #xFF))
-             (lp (fx+ i 1))))))
+           (u8-put-u16-le! out (fx* i 2) (f32->f16-rn (f32vector-ref src i)))
+           (lp (fx+ i 1)))))
       ((3)
        (let lp ((i 0))
          (when (fx< i n)
-           (let* ((b   (##flonum->ieee754-32 (f32vector-ref src i)))
-                  (h   (bitwise-and (arithmetic-shift (+ b #x7FFF (bitwise-and (arithmetic-shift b -16) 1)) -16) #xFFFF))
-                  (o   (fx* i 2)))
-             (u8vector-set! out o         (bitwise-and h #xFF))
-             (u8vector-set! out (fx+ o 1) (bitwise-and (arithmetic-shift h -8) #xFF))
+           (let* ((b (##flonum->ieee754-32 (f32vector-ref src i)))
+                  (h (bitwise-and (arithmetic-shift (+ b #x7FFF (bitwise-and (arithmetic-shift b -16) 1)) -16) #xFFFF)))
+             (u8-put-u16-le! out (fx* i 2) h)
              (lp (fx+ i 1))))))
       ((4)
        (let lp ((i 0))
@@ -172,8 +152,7 @@
                         (d    (fl/ amax 7.0))
                         (inv  (if (fl> d 0.0) (fl/ 1.0 d) 0.0))
                         (dh   (f32->f16-rn d)))
-                   (u8vector-set! out doff       (bitwise-and dh #xFF))
-                   (u8vector-set! out (fx+ doff 1) (bitwise-and (arithmetic-shift dh -8) #xFF))
+                   (u8-put-u16-le! out doff dh)
                    (let jlp ((j 0))
                      (when (fx< j 16)
                        (let ((q0 (fxmax 0 (fxmin 15 (fx+ 8 (inexact->exact (round (fl* (f32vector-ref src (fx+ soff j)) inv)))))))
@@ -197,7 +176,7 @@
               (when (fx< b nb-row)
                 (let* ((soff (fx* (fx+ (fx* r nb-row) b) 18))
                        (doff (fx+ (fx* r cols) (fx* b 32)))
-                       (dh   (bitwise-ior (u8vector-ref slice soff) (arithmetic-shift (u8vector-ref slice (fx+ soff 1)) 8)))
+                       (dh   (u8-ref-u16-le slice soff))
                        (d    (f16->f32 dh)))
                   (let jlp ((j 0))
                     (when (fx< j 16)

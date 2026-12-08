@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/sync/threads
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 

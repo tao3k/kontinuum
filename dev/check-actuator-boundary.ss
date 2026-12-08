@@ -7,8 +7,10 @@
 ;;;
 ;;; Enforces strictly what IS allowed to exist in `csrc/` (zero deleted-file
 ;;; graveyards):
-;;;   - Exact positive allowlists for `csrc/*.ss`, `csrc/include/`, `csrc/core/` (0 files), `csrc/verify/`
-;;;   - Strict monotonic ceiling `<= 48` explicit FFI bindings across `csrc/ffi*.ss`
+;;;   - Exact positive allowlists for `csrc/` subdirs (`backends`, `include`),
+;;;     `csrc/backends/` subdirs (`metal` active + `cuda`/`ascend`/`rocm`/`vulkan` non-C placeholders),
+;;;     `csrc/*.ss` (6), `csrc/include/` (5), `csrc/backends/metal/` (4)
+;;;   - Strict monotonic ceiling `<= 37` explicit FFI bindings across `csrc/ffi*.ss`
 ;;;   - Strictly `<= 4` files & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
 ;;;   - `std/` and `runtime/emmu-kv/` both have `0` `csrc/ffi` imports
 ;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
@@ -84,24 +86,50 @@
         (directory-files dir))
       acc)))
 
+(def (%check-subdir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list) leaks)
+  (if (not (file-exists? dir))
+    leaks
+    (let ((acc leaks))
+      (for-each
+        (lambda (name)
+          (let ((full (string-append dir "/" name)))
+            (when (and (file-exists? full) (eq? (file-type full) 'directory))
+              (unless (member name allowed)
+                (set! acc (cons (string-append "UNALLOWLISTED_CSRC_SUBDIR: " rel-pfx "/" name) acc))))))
+        (directory-files dir))
+      acc)))
+
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
-  (let ((allowed-ss
-         '("build.ss" "ffi.ss" "ffi-syntax.ss" "ffi-engine.ss" "ffi-gpu-device.ss"
+  (let ((allowed-subdirs '("backends" "include"))
+        (allowed-backend-subdirs '("metal" "cuda" "ascend" "rocm" "vulkan"))
+        (allowed-placeholder-files '("README.org"))
+        (allowed-ss
+         '("build.ss" "ffi.ss" "ffi-syntax.ss" "ffi-gpu-device.ss"
            "ffi-platform.ss" "ffi-shm.ss"))
         (allowed-inc
-         '("kont_abi.h" "kont_container_bounds.h" "kont_gpu_device.h"
+         '("kont_container_bounds.h" "kont_gpu_device.h"
            "kont_gpu_dispatch.h" "kont_hotpath_kernels.h" "kont_silicon_concurrency.h"))
-        (allowed-core '())
-        (allowed-verify '("accel_ci_stubs.h" "cuda_vmm_ci_stub.h"))
+        (allowed-metal
+         '("metal_device_actuator.m" "metal_device_internal.h"
+           "metal_gguf_store.m" "metal_gguf_zc_cursor.h"))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
         (max-files  4)
-        (max-ffi    48)
+        (max-ffi    37)
         (leaks      '()))
-    ;; 1. Positive directory allowlists for `csrc/`
+    ;; 1. Positive directory & subdirectory allowlists for `csrc/`
+    (set! leaks (%check-subdir-allowlist (string-append srcdir "/csrc") "csrc" allowed-subdirs leaks))
+    (set! leaks (%check-subdir-allowlist (string-append srcdir "/csrc/backends") "csrc/backends" allowed-backend-subdirs leaks))
     (set! leaks (%check-allowlist (string-append srcdir "/csrc") "csrc" allowed-ss ".ss" leaks))
     (set! leaks (%check-allowlist (string-append srcdir "/csrc/include") "csrc/include" allowed-inc #f leaks))
-    (set! leaks (%check-allowlist (string-append srcdir "/csrc/core") "csrc/core" allowed-core #f leaks))
-    (set! leaks (%check-allowlist (string-append srcdir "/csrc/verify") "csrc/verify" allowed-verify #f leaks))
+    (set! leaks (%check-allowlist metal-dir "csrc/backends/metal" allowed-metal #f leaks))
+    (for-each
+      (lambda (sub)
+        (unless (string=? sub "metal")
+          (let ((bdir (string-append srcdir "/csrc/backends/" sub))
+                (bpfx (string-append "csrc/backends/" sub)))
+            (set! leaks (%check-subdir-allowlist bdir bpfx '() leaks))
+            (set! leaks (%check-allowlist bdir bpfx allowed-placeholder-files #f leaks)))))
+      allowed-backend-subdirs)
     ;; 2. Monotonic ceiling on explicit FFI declarations across `csrc/ffi*.ss`
     (let ((ffi-cnt 0))
       (for-each

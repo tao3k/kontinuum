@@ -34,7 +34,6 @@
         (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/qwen-moe

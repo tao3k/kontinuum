@@ -12,7 +12,6 @@
         :std/sync/atomic
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
@@ -499,7 +498,7 @@
 ;; 2. Hierarchical C4 Stratum Prefix-Tree Boundary Tokenizer (ADR-0008 Model 1)
 ;; ============================================================================
 
-(def (extract-stratum-prefix-entries (tok : :foreign)
+(def (extract-stratum-prefix-entries (tok : :t)
                                      (prompt-str : :string)
                                      (c4-receipt :~ opt-hash-table?))
   => :list

@@ -9,6 +9,7 @@
 ;;; drift) and declarative Weight Binding Table resolution (`plan-policy.ss`).
 
 (import :std/encoding/json
+        :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects)
@@ -21,32 +22,7 @@
         model-save-safetensors-dir
         model-save-hybrid-ssm-safetensors-dir)
 
-;; ── Little-Endian Binary Helpers (Explicit Cursor) ───────────────────────────
-
-(def (%u32-le n)
-  (u8vector (bitwise-and n #xFF) (bitwise-and (arithmetic-shift n -8) #xFF)
-            (bitwise-and (arithmetic-shift n -16) #xFF) (bitwise-and (arithmetic-shift n -24) #xFF)))
-
-(def (%u64-le n)
-  (let ((u (make-u8vector 8 0)))
-    (let lp ((i 0) (v n))
-      (when (fx< i 8) (u8vector-set! u i (bitwise-and v #xFF)) (lp (fx+ i 1) (arithmetic-shift v -8))))
-    u))
-
-(def (%f32-le x) (%u32-le (##flonum->ieee754-32 (exact->inexact x))))
-
-(def (%read-u32-le buf off)
-  (bitwise-ior (u8vector-ref buf off) (arithmetic-shift (u8vector-ref buf (fx+ off 1)) 8)
-               (arithmetic-shift (u8vector-ref buf (fx+ off 2)) 16) (arithmetic-shift (u8vector-ref buf (fx+ off 3)) 24)))
-
-(def (%read-u64-le buf off)
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i 8) acc (lp (fx+ i 1) (bitwise-ior acc (arithmetic-shift (u8vector-ref buf (fx+ off i)) (fx* i 8)))))))
-
-(def (%read-all-u8 path)
-  (call-with-input-file path
-    (lambda (ip) (let* ((sz (file-info-size (file-info path))) (buf (make-u8vector sz 0)))
-                   (when (> sz 0) (read-subu8vector buf 0 sz ip)) buf))))
+;; ── Directory & GGML DType Helpers (LE/GGUF I/O delegated to `std/ops/binary-cursor-ops`) ──
 
 (def (%ensure-dir! dir) (unless (file-exists? dir) (create-directory* dir)))
 
@@ -246,18 +222,18 @@
             (lambda (op)
               (let ((written 0))
                 (def (put-u8v! u) (write-subu8vector u 0 (u8vector-length u) op) (set! written (+ written (u8vector-length u))))
-                (def (put-str! s) (let ((b (string->bytes s))) (put-u8v! (%u64-le (u8vector-length b))) (put-u8v! b)))
+                (def (put-str! s) (let ((b (string->bytes s))) (put-u8v! (u64->u8v-le (u8vector-length b))) (put-u8v! b)))
                 (put-u8v! (string->bytes "GGUF"))
-                (put-u8v! (%u32-le 3))
-                (put-u8v! (%u64-le (length blobs)))
-                (put-u8v! (%u64-le (length kvs)))
+                (put-u8v! (u32->u8v-le 3))
+                (put-u8v! (u64->u8v-le (length blobs)))
+                (put-u8v! (u64->u8v-le (length kvs)))
                 (for-each
                   (lambda (kv)
                     (put-str! (cadr kv))
                     (case (car kv)
-                      ((str) (put-u8v! (%u32-le 8)) (put-str! (caddr kv)))
-                      ((u32) (put-u8v! (%u32-le 4)) (put-u8v! (%u32-le (caddr kv))))
-                      ((f32) (put-u8v! (%u32-le 6)) (put-u8v! (%f32-le (caddr kv))))))
+                      ((str) (put-u8v! (u32->u8v-le 8)) (put-str! (caddr kv)))
+                      ((u32) (put-u8v! (u32->u8v-le 4)) (put-u8v! (u32->u8v-le (caddr kv))))
+                      ((f32) (put-u8v! (u32->u8v-le 6)) (put-u8v! (f32->u8v-le (caddr kv))))))
                   kvs)
                 (let ((data-off 0))
                   (for-each
@@ -270,12 +246,12 @@
                              (dt   (list-ref t 4))
                              (nd   (if (fx= cols 1) 1 2)))
                         (put-str! name)
-                        (put-u8v! (%u32-le nd))
+                        (put-u8v! (u32->u8v-le nd))
                         (if (fx= nd 1)
-                          (put-u8v! (%u64-le rows))
-                          (begin (put-u8v! (%u64-le cols)) (put-u8v! (%u64-le rows))))
-                        (put-u8v! (%u32-le (%kont-dtype->ggml dt)))
-                        (put-u8v! (%u64-le data-off))
+                          (put-u8v! (u64->u8v-le rows))
+                          (begin (put-u8v! (u64->u8v-le cols)) (put-u8v! (u64->u8v-le rows))))
+                        (put-u8v! (u32->u8v-le (%kont-dtype->ggml dt)))
+                        (put-u8v! (u64->u8v-le data-off))
                         (set! data-off (bitwise-and (+ data-off (u8vector-length u) 31) (bitwise-not 31)))))
                     blobs))
                 (let ((pad (bitwise-and (- 32 (bitwise-and written 31)) 31)))
@@ -290,64 +266,39 @@
                   blobs))))
           1)))))
 
-;; ── GGUF v2/v3 Reader (Explicit Logical Byte Cursor) ─────────────────────────
-
-(def (%gguf-skip-val buf pos vtype)
-  (case vtype
-    ((0 1 7) (+ pos 1))
-    ((2 3)   (+ pos 2))
-    ((4 5 6) (+ pos 4))
-    ((10 11 12) (+ pos 8))
-    ((8) (let ((sl (%read-u64-le buf pos))) (+ pos 8 sl)))
-    ((9) (let ((et (%read-u32-le buf pos))
-               (cnt (%read-u64-le buf (+ pos 4))))
-           (let lp ((i 0) (p (+ pos 12)))
-             (if (>= i cnt) p (lp (+ i 1) (%gguf-skip-val buf p et))))))
-    (else (u8vector-length buf))))
-
-(def (%read-gguf-str buf pos)
-  (let* ((sl (%read-u64-le buf pos))
-         (s  (bytes->string (subu8vector buf (+ pos 8) (+ pos 8 sl)))))
-    (values s (+ pos 8 sl))))
+;; ── GGUF v2/v3 Reader (Delegated to `std/ops/binary-cursor-ops::gguf-scan-kv!`) ──
 
 (def (%load-gguf-model path tpb)
-  (let* ((buf  (%read-all-u8 path))
+  (let* ((buf  (read-file-u8-all path))
          (flen (u8vector-length buf)))
-    (if (or (< flen 24)
-            (not (and (fx= (u8vector-ref buf 0) 71) (fx= (u8vector-ref buf 1) 71)
-                      (fx= (u8vector-ref buf 2) 85) (fx= (u8vector-ref buf 3) 70))))
+    (if (not (gguf-header-valid? buf))
       #f
-      (let* ((ntens (%read-u64-le buf 8))
-             (nkvs  (%read-u64-le buf 16))
-             (meta  (make-hash-table))
-             (pos   24))
-        (let lp ((i 0))
-          (when (< i nkvs)
-            (let-values (((k p1) (%read-gguf-str buf pos)))
-              (let ((vt (%read-u32-le buf p1))
-                    (p2 (+ p1 4)))
-                (cond
-                  ((fx= vt 4) (hash-put! meta k (%read-u32-le buf p2)) (set! pos (+ p2 4)))
-                  ((fx= vt 5) (hash-put! meta k (%read-u32-le buf p2)) (set! pos (+ p2 4)))
-                  ((fx= vt 6) (hash-put! meta k (##ieee754-32->flonum (%read-u32-le buf p2))) (set! pos (+ p2 4)))
-                  ((fx= vt 8) (let-values (((v p3) (%read-gguf-str buf p2))) (hash-put! meta k v) (set! pos p3)))
-                  ((fx= vt 10) (hash-put! meta k (%read-u64-le buf p2)) (set! pos (+ p2 8)))
-                  (else (set! pos (%gguf-skip-val buf p2 vt)))))
-              (lp (+ i 1)))))
-        (let ((tinfo (make-hash-table)))
-          (let tlp ((i 0))
-            (when (< i ntens)
-              (let-values (((tname p1) (%read-gguf-str buf pos)))
-                (let* ((nd (%read-u32-le buf p1))
-                       (d0 (if (>= nd 1) (%read-u64-le buf (+ p1 4)) 1))
-                       (d1 (if (>= nd 2) (%read-u64-le buf (+ p1 12)) 1))
-                       (d2 (if (>= nd 3) (%read-u64-le buf (+ p1 20)) 1))
-                       (p2 (+ p1 4 (* nd 8)))
-                       (gt (%read-u32-le buf p2))
-                       (of (%read-u64-le buf (+ p2 4))))
-                  (hash-put! tinfo tname (list (* d1 d2) d0 (%ggml->kont-dtype gt) of nd))
-                  (set! pos (+ p2 12))
-                  (tlp (+ i 1))))))
+      (let-values (((_ver ntens nkvs) (gguf-read-header buf)))
+        (let ((meta (make-hash-table)))
+          (let-values (((_ok pos)
+                        (gguf-scan-kv! buf flen nkvs
+                          (lambda (k vt vp lim)
+                            (match vt
+                              ((or 4 5) (hash-put! meta k (u8-ref-u32-le buf vp)))
+                              (6        (hash-put! meta k (u8-ref-f32-le buf vp)))
+                              (8        (let-values (((v _p) (gguf-read-string buf lim vp)))
+                                          (when v (hash-put! meta k v))))
+                              (10       (hash-put! meta k (u8-ref-u64-le buf vp)))
+                              (_        (void)))))))
+            (let ((tinfo (make-hash-table)))
+              (let tlp ((i 0))
+                (when (< i ntens)
+                  (let-values (((tname p1) (gguf-read-string buf flen pos)))
+                    (let* ((nd (u8-ref-u32-le buf p1))
+                           (d0 (if (>= nd 1) (u8-ref-u64-le buf (+ p1 4)) 1))
+                           (d1 (if (>= nd 2) (u8-ref-u64-le buf (+ p1 12)) 1))
+                           (d2 (if (>= nd 3) (u8-ref-u64-le buf (+ p1 20)) 1))
+                           (p2 (+ p1 4 (* nd 8)))
+                           (gt (u8-ref-u32-le buf p2))
+                           (of (u8-ref-u64-le buf (+ p2 4))))
+                      (hash-put! tinfo tname (list (* d1 d2) d0 (%ggml->kont-dtype gt) of nd))
+                      (set! pos (+ p2 12))
+                      (tlp (+ i 1))))))
           (let* ((align    (max 1 (hash-ref meta "general.alignment" 32)))
                  (data-off (bitwise-and (+ pos (- align 1)) (bitwise-not (- align 1))))
                  (arch     (hash-ref meta "general.architecture" "llama"))
@@ -481,7 +432,7 @@
                                   (when snm (let ((v (load-t snm))) (when v (set! (layer-weights-ssm-wqkv lw) v)))))
                                 (lp (fx+ l 1))))))))
                     (model-recompute-slab-layout! m)
-                    m))))))))))
+                    m))))))))))))
 
 ;; ── Safetensors v1 + HF Config Writer & Reader ───────────────────────────────
 
@@ -535,7 +486,7 @@
                  (st-path (path-expand "model.safetensors" out-dir)))
             (call-with-output-file (list path: st-path create: 'maybe truncate: #t)
               (lambda (op)
-                (write-subu8vector (%u64-le (u8vector-length hdr-u8)) 0 8 op)
+                (write-subu8vector (u64->u8v-le (u8vector-length hdr-u8)) 0 8 op)
                 (write-subu8vector hdr-u8 0 (u8vector-length hdr-u8) op)
                 (for-each (lambda (u) (write-subu8vector u 0 (u8vector-length u) op))
                           (reverse blobs)))))
@@ -586,11 +537,11 @@
              (total-b 0))
         (for-each
           (lambda (sf)
-            (let* ((buf  (%read-all-u8 sf))
+            (let* ((buf  (read-file-u8-all sf))
                    (flen (u8vector-length buf)))
               (set! total-b (+ total-b flen))
               (when (>= flen 8)
-                (let* ((hlen (%read-u64-le buf 0))
+                (let* ((hlen (u8-ref-u64-le buf 0))
                        (base (+ 8 hlen)))
                   (when (<= base flen)
                     (let ((hdr (string->json (bytes->string (subu8vector buf 8 base)) %st-json-opts)))

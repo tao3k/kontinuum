@@ -30,7 +30,7 @@
 ;; Parse `"blk.<L>."` prefix -> integer layer index `L`, or `#f` for global tensors.
 (def (%parse-layer-prefix (name : :string))
   (let ((len (string-length name)))
-    (if (or (fx< len 6) (not (string=? (substring name 0 4) "blk.")))
+    (if (or (fx< len 6) (not (string-prefix? "blk." name)))
       #f
       (let lp ((i 4) (acc 0) (digits 0))
         (if (fx>= i len)

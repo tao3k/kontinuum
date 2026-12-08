@@ -10,7 +10,7 @@
 ;;;      multi-state compilation (`64` JSON-like states, `w=1/4/8`).
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/worker-pool)

@@ -17,13 +17,33 @@
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/model-formats
         :tao3k/kontinuum/runtime/inference-engine/metal-evaluator
-        :tao3k/kontinuum/runtime/inference-engine/execution-engine)
+        :tao3k/kontinuum/runtime/inference-engine/execution-engine
+        :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer)
 
 (export (import: :tao3k/kontinuum/runtime/inference-engine/model-objects)
         (import: :tao3k/kontinuum/runtime/inference-engine/model-formats)
         (import: :tao3k/kontinuum/runtime/inference-engine/plan-policy)
         (import: :tao3k/kontinuum/runtime/inference-engine/metal-evaluator)
         (import: :tao3k/kontinuum/runtime/inference-engine/execution-engine)
+        (import: :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer)
+        ;; Pure-Scheme BPE Tokenizer & UTF-8 codec bindings (ADR-0204)
+        c-kont-tok-load
+        c-kont-tok-create-synthetic-bpe
+        c-kont-tok-destroy
+        c-kont-tok-vocab-size
+        c-kont-tok-eos-id
+        c-kont-tok-special-ids-s32
+        c-kont-tok-encode-into-s32
+        c-kont-tok-encode-into-slice
+        c-kont-tok-encode-into-s32-off
+        c-kont-tok-encode-u8-into-s32-off
+        c-kont-tok-encode-vector
+        c-kont-tok-decode-piece-into-u8
+        c-kont-tok-decode-piece-u8
+        c-kont-tok-decode-piece
+        c-kont-tok-filter-bitset-ban-substr
+        c-kont-utf8-complete-prefix-len
+        c-kont-utf8-decode-slice
         ;; Canonical `c-kont-*` interface bindings backed 100% by Scheme POO runtime
         c-kont-backend-available
         c-kont-metal-available
@@ -368,3 +388,20 @@
 (def c-kont-mtl-cap-buf-xfer                       mtl-cap-buf-xfer!)
 (def c-kont-mtl-cap-cb-dispatch-batch              mtl-cap-cb-dispatch-batch!)
 (def c-kont-mtl-cap-release                        mtl-cap-release!)
+(def c-kont-tok-load                               tok-load)
+(def c-kont-tok-create-synthetic-bpe               tok-create-synthetic-bpe)
+(def c-kont-tok-destroy                            tok-destroy!)
+(def c-kont-tok-vocab-size                         tok-vocab-size)
+(def c-kont-tok-eos-id                             tok-eos-id)
+(def c-kont-tok-special-ids-s32                    tok-special-ids-s32!)
+(def c-kont-tok-encode-into-s32                    tok-encode-into-s32!)
+(def c-kont-tok-encode-into-slice                  tok-encode-into-slice!)
+(def c-kont-tok-encode-into-s32-off                tok-encode-into-s32-off!)
+(def c-kont-tok-encode-u8-into-s32-off             tok-encode-u8-into-s32-off!)
+(def c-kont-tok-encode-vector                      tok-encode-vector)
+(def c-kont-tok-decode-piece-into-u8               tok-decode-piece-into-u8!)
+(def c-kont-tok-decode-piece-u8                    tok-decode-piece-u8)
+(def c-kont-tok-decode-piece                       tok-decode-piece)
+(def c-kont-tok-filter-bitset-ban-substr           tok-filter-bitset-ban-substr!)
+(def c-kont-utf8-complete-prefix-len               utf8-complete-prefix-len)
+(def c-kont-utf8-decode-slice                      utf8-decode-slice)

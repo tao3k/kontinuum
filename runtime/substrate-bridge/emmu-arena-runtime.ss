@@ -7,11 +7,11 @@
 ;;; (`runtime/substrate-bridge/emmu-arena-runtime.ss`, ADR-0191).
 ;;;
 ;;; Replaces `:tao3k/kontinuum/csrc/ffi-arena` completely: wires POSIX `mmap` &
-;;; host hardware telemetry (`csrc/ffi-shm`) and stateless tokenizer queries
-;;; (`csrc/ffi-engine`) into zero-FFI `runtime/emmu-kv/` modules.
+;;; host hardware telemetry (`csrc/ffi-shm`) and stateless Scheme BPE tokenizer
+;;; queries (`runtime/inference-engine/bpe-tokenizer`) into `runtime/emmu-kv/`.
 
 (import :tao3k/kontinuum/csrc/ffi-shm
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
@@ -128,13 +128,13 @@
 (def (emmu-arena-create (max-blocks : :fixnum) (bytes-per-block : :fixnum))
   (%emmu-arena-create-raw max-blocks bytes-per-block %posix-arena-mmap-ops))
 
-;; Tokenizer adapter for `byte-dfa.ss`
+;; Tokenizer adapter for `byte-dfa.ss` (100% pure Scheme BPE tokenizer, ADR-0204)
 (def %dfa-tok-ops
   (make-dfa-tok-ops
-   c-kont-tok-vocab-size
-   c-kont-tok-eos-id
-   c-kont-tok-decode-piece-into-u8
-   c-kont-tok-special-ids-s32))
+   tok-vocab-size
+   tok-eos-id
+   tok-decode-piece-into-u8!
+   tok-special-ids-s32!))
 
 (def emmu-dfa-create byte-dfa-create)
 (def emmu-dfa-destroy! byte-dfa-destroy!)
@@ -184,11 +184,3 @@
 (def (host-hw-l2-cache-kb)          (%host-tel 8))
 (def (host-process-rss-kb)          (%host-tel 9))
 (def (host-process-peak-rss-kb)     (%host-tel 10))
-
-;; Register Scheme Bitset Words Hook for Stateless Tokenizer Substring Ban
-(def (%bitset->words mask)
-  (if (vocab-bitset? mask)
-    (values (vocab-bitset-words mask) (vocab-bitset-vocab-size mask))
-    (values #f 0)))
-
-(register-emmu-bitset-hook! %bitset->words)

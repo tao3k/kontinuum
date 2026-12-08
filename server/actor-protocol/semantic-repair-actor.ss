@@ -34,7 +34,6 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -244,7 +243,7 @@
       (c-kont-batch-result-token s.bctx 0)
       -1)))
 
-(def (ban-substr-variants! (tok : :foreign) (bs : :t) (sub : :string))
+(def (ban-substr-variants! (tok : :t) (bs : :t) (sub : :string))
   => :fixnum
   (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
          (len (string-length sub)))

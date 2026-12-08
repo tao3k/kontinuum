@@ -280,8 +280,9 @@
 
     (test-case "13. 3 Anti-C-Escape Hard Boundaries pass live repo & catch injected escapes"
       (check (audit-c-scheme-boundary ".") => '())
-      (check (.@ ActuatorBoundaryPolicy. version) => 5)
+      (check (.@ ActuatorBoundaryPolicy. version) => 6)
       (check (.@ ActuatorBoundaryPolicy. metal-dir-max-files) => 4)
+      (check (.@ ActuatorBoundaryPolicy. max-explicit-ffi-bindings) => 37)
       ;; Negative-control sandbox verifying all 3 mechanical rules fire on code (not comments)!
       (let* ((tmp (path-expand (string-append "kont-anti-escape-" (number->string (##os-getpid)))
                                (or (getenv "TMPDIR" #f) "/tmp")))

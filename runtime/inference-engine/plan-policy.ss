@@ -11,6 +11,8 @@
 ;;; bit-for-bit FNV-1a 64-bit digest and fail-closed custody semantics.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u16-le u8-read-cstr fnv64-mix-cstr-bounded)
         (only-in :tao3k/kontinuum/compiler/graph-ir/dag-flags
                  +dag-require-0ulp+ +dag-fast-only-flags-mask+ +dag-known-flags-mask+
                  +dag-default-flags+ +dag-scheme-owned+)
@@ -88,16 +90,6 @@
 (defstruct wbt-entry (role-id layer-filter transform-id flags gguf-pat st-pat) transparent: #t)
 (defstruct wbt-table (magic version entry-count generation meta-flags digest-fnv64 entries) transparent: #t)
 
-(def (%fnv-cstr-bounded h s max-len)
-  (let ((n (min max-len (string-length s))))
-    (let lp ((i 0) (acc h))
-      (if (fx>= i n)
-        (fnv64-mix-u8 acc 0)
-        (let ((ch (char->integer (string-ref s i))))
-          (if (fx= ch 0)
-            (fnv64-mix-u8 acc 0)
-            (lp (fx+ i 1) (fnv64-mix-u8 acc ch))))))))
-
 (def (wbt-pattern-safe? pat max-ph)
   (and (string? pat)
        (let ((len (string-length pat)))
@@ -155,8 +147,8 @@
                  (a (fnv64-mix-u8     a   (wbt-entry-layer-filter e)))
                  (a (fnv64-mix-u8     a   (wbt-entry-transform-id e)))
                  (a (fnv64-mix-u8     a   (wbt-entry-flags e)))
-                 (a (%fnv-cstr-bounded a  (wbt-entry-gguf-pat e) +wbt-pat-max+))
-                 (a (%fnv-cstr-bounded a  (wbt-entry-st-pat e)   +wbt-pat-max+)))
+                 (a (fnv64-mix-cstr-bounded a  (wbt-entry-gguf-pat e) +wbt-pat-max+))
+                 (a (fnv64-mix-cstr-bounded a  (wbt-entry-st-pat e)   +wbt-pat-max+)))
             (lp (fx+ i 1) a)))))))
 
 (def (wbt-validate? tbl)
@@ -199,16 +191,6 @@
     ((6) (not (fx= (bitwise-and layer-mask 32) 0)))
     (else #f)))
 
-(def (%read-cstr-u8 u8 off max-len)
-  (let ((lim (min (u8vector-length u8) (+ off max-len))))
-    (let lp ((i off) (chars '()))
-      (if (fx>= i lim)
-        (list->string (reverse chars))
-        (let ((b (u8vector-ref u8 i)))
-          (if (fx= b 0)
-            (list->string (reverse chars))
-            (lp (fx+ i 1) (cons (integer->char b) chars))))))))
-
 (def (%unpack-wbt-entries buf entry-count)
   (let ((ents (make-vector entry-count #f)))
     (let lp ((i 0))
@@ -220,8 +202,8 @@
               (u8vector-ref buf (fx+ base 1))
               (u8vector-ref buf (fx+ base 2))
               (u8vector-ref buf (fx+ base 3))
-              (%read-cstr-u8 buf (fx+ base 8) +wbt-pat-max+)
-              (%read-cstr-u8 buf (fx+ base 104) +wbt-pat-max+)))
+              (u8-read-cstr buf (fx+ base 8) +wbt-pat-max+)
+              (u8-read-cstr buf (fx+ base 104) +wbt-pat-max+)))
           (lp (fx+ i 1)))))
     ents))
 
@@ -246,13 +228,12 @@
       (let lp ((i 0))
         (when (fx< i entry-count)
           (let* ((off  (fx* i +wbt-wire-size+))
-                 (rid  (bitwise-ior (u8vector-ref buf off)
-                                    (arithmetic-shift (u8vector-ref buf (fx+ off 1)) 8)))
+                 (rid  (u8-ref-u16-le buf off))
                  (lf   (u8vector-ref buf (fx+ off 2)))
                  (tid  (u8vector-ref buf (fx+ off 3)))
                  (fl   (u8vector-ref buf (fx+ off 4)))
-                 (gpat (%read-cstr-u8 buf (fx+ off 8) (fx- +wbt-pat-max+ 1)))
-                 (spat (%read-cstr-u8 buf (fx+ off 8 +wbt-pat-max+) (fx- +wbt-pat-max+ 1))))
+                 (gpat (u8-read-cstr buf (fx+ off 8) (fx- +wbt-pat-max+ 1)))
+                 (spat (u8-read-cstr buf (fx+ off 8 +wbt-pat-max+) (fx- +wbt-pat-max+ 1))))
             (vector-set! ents i (make-wbt-entry rid lf tid fl gpat spat))
             (lp (fx+ i 1)))))
       (let ((tbl (make-wbt-table +wbt-magic+ +wbt-version+ entry-count

@@ -150,11 +150,11 @@
 
 (def (%str-suffix? s sfx)
   (let ((n (string-length s)) (m (string-length sfx)))
-    (and (fx>= n m) (string=? (substring s (fx- n m) n) sfx))))
+    (and (fx>= n m) (string-suffix? sfx s))))
 
 (def (%str-prefix? s pfx)
   (let ((n (string-length s)) (m (string-length pfx)))
-    (and (fx>= n m) (string=? (substring s 0 m) pfx))))
+    (and (fx>= n m) (string-prefix? pfx s))))
 
 ;; Parse GGUF v2/v3 header & tensor directory directly in pure Scheme.
 ;; Returns `#f` if not a valid GGUF file, else a hash table with:
