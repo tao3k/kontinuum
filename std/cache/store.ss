@@ -2,44 +2,44 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Yuanxu `Std.Cache` Domain: Bounded Causal-Epoch Cache Store,
-;;; Open CLOS-MOP Eviction/Admission/Teardown Policies, Compiled 128B `still`
-;;; Stat Slab, `:std/iter` Iterable Protocol & `Std.Telemetry` Integration
-;;; (`std/cache/store.ss`).
+;;; Top-Level Yuanxu `Std.Cache` Domain: Pin-Safe Deferred-Retirement Bounded
+;;; Causal-Epoch Cache Store, Unlocked Teardown, Compiled 128B `still` Stat
+;;; Slab, `:std/iter` Iterable Protocol & `Std.Telemetry` Integration
+;;; (`std/cache/store.ss`, Ceiling XXXVI).
 ;;;
 ;;; Formal Feature Names:
 ;;;   - 'bounded-causal-epoch-cache-domain
 ;;;   - 'clos-mop-eviction-and-zero-leak-teardown-protocol
 ;;; Formal Implementation Names:
 ;;;   - 'interface-vtable-clos-eviction-and-still-stat-slab-cache
-;;;   - 'pin-and-ttl-protected-lru-epoch-fence-store
+;;;   - 'pin-safe-deferred-retirement-epoch-fence-store
 ;;;
 ;;; Architectural Properties:
 ;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports.
-;;;   - All counters (`hits`, `misses`, `inserts`, `evictions`, `invalidations`)
-;;;     reside in a compile-time generated 128B cache-line-isolated immortal
-;;;     `still` slab (`cache-stat-slot-slab`, `0` GC pointers, `0` false sharing).
-;;;   - Zero-leak conservation: every removal (`remove!`, `evict-lru!`,
-;;;     auto-evict on `insert!`, `invalidate-epoch!`, `invalidate-scope!`,
-;;;     `sweep-expired!`, `close!`) deterministically fires `cache-on-evict!`
-;;;     and the store's `on-evict!` hook exactly once per admitted entry.
-;;;   - Pin & Active-TTL Protection: `cache-entry-evictable?` (`contract-and`)
-;;;     fail-closes eviction whenever `pins > 0` or `now-ms < ttl-expire-ms`
-;;;     under `PinProtectedLruPolicy.`.
+;;;   - Compiled 128B cache-line-isolated immortal `still` stat slab (`0` GC ptrs).
+;;;   - Deferred Pin-Retirement (M35a): invalidation, removal, overwrite, and
+;;;     close NEVER fire `cache-on-evict!` while `pins > 0`. Pinned entries are
+;;;     unlinked from live lookup immediately and retired into an `eq?` tombstone
+;;;     set, firing `cache-on-evict!` deterministically ONCE when `pins: 1 -> 0`.
+;;;   - Exact 3-way conservation: `retained == released + live + retired`.
+;;;   - Monotonic `epoch-fence` (M35b): stale admission (`epoch < fence`) and
+;;;     stale/retired lookup fail closed.
+;;;   - Unlocked Teardown & Serialized Stat Reset (M35c): all `cache-on-evict!`
+;;;     callbacks fire strictly outside `mu`; `reset-stats!` serializes under `mu`.
+;;;   - Atomic `lookup-and-pin!` / `find-and-pin!` / `unpin-entry!` (M35d).
 
 (import :std/interface
         :std/iter
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
-        (only-in :clan/poo/mop .defgeneric .defmethod)
         "../types/objects.ss"
         "../contracts/objects.ss"
-        "../telemetry/objects.ss"
-        "types.ss")
+        "../protocols/types.ss"
+        "../protocols/syntax.ss"
+        "types.ss"
+        "policies.ss")
 
 (export
-  ;; Constants
-  +cache-u64-max+
+  (import: "policies.ss")
 
   ;; Compiled 128B-Aligned Immortal `still` Cache Stat Slab
   (struct-out cache-stat-slot-slab)
@@ -52,34 +52,26 @@
   cache-stat-slot-invalidations-ref cache-stat-slot-invalidations-set!
   CacheStatSlotSchema.
 
-  ;; Open CLOS-MOP Cache Protocol Generics (+ `$clos-generic`)
-  cache-entry-admissible?          cache-entry-admissible?$clos-generic
-  cache-entry-evictable?           cache-entry-evictable?$clos-generic
-  cache-select-victim              cache-select-victim$clos-generic
-  cache-on-evict!                  cache-on-evict!$clos-generic
-  cache-causal-cone-invalidates?   cache-causal-cone-invalidates?$clos-generic
-
-  ;; Open POO Eviction Policy Hierarchy
-  CachePolicyBase.
-  LruEvictionPolicy.
-  TtlFirstLruEvictionPolicy.
-  PinProtectedLruPolicy.
-  EpochWatermarkEvictionPolicy.
-
   ;; Native `:std/interface` & `:std/iter` Bounded Cache Store
   (struct-out cache-store-iterator)
   (struct-out bounded-cache-store)
   make-bounded-cache-store
   cache-store-closed?
   cache-store-live-count
+  cache-store-retired-count
   cache-store-capacity
   cache-store-current-epoch
+  cache-store-epoch-fence
   cache-store-lookup-entry!
   cache-store-lookup!
+  cache-store-lookup-and-pin!
+  cache-store-find-and-pin!
+  cache-store-with-pinned-entry!
   cache-store-insert!
   cache-store-remove!
   cache-store-pin!
   cache-store-unpin!
+  cache-store-unpin-entry!
   cache-store-pin-ttl!
   cache-store-evict-one!
   cache-store-evict-lru!
@@ -90,15 +82,7 @@
   cache-store-close!
   cache-store-read-stats
   cache-store-stats-alist
-  cache-store-reset-stats!
-
-  ;; POO Cache Domain Prototype, Telemetry Collector & Hygienic Domain Compiler
-  BoundedCacheStoreBase.
-  CacheTelemetryCollector.
-  make-cache-telemetry-collector
-  define-cache-domain)
-
-(def +cache-u64-max+ #xFFFFFFFFFFFFFFFF)
+  cache-store-reset-stats!)
 
 ;; ============================================================================
 ;; 1. Compile-Time 128B-Isolated Immortal `still` Cache Telemetry Slab
@@ -116,160 +100,7 @@
     (invalidations 60)))
 
 ;; ============================================================================
-;; 2. Open CLOS-MOP Cache Admission, Eviction, Teardown & Causal-Cone Generics
-;; ============================================================================
-
-(.defgeneric cache-entry-admissible? (policy store key scope-tag now-ms)
-  (method-combination contract-and))
-
-(.defgeneric cache-entry-evictable? (policy entry now-ms)
-  (method-combination contract-and))
-
-(.defgeneric cache-select-victim (policy entries now-ms))
-
-(.defgeneric cache-on-evict! (policy store key entry))
-
-(.defgeneric cache-causal-cone-invalidates? (policy dirty-keys))
-
-;; ============================================================================
-;; 3. Extensible POO Eviction Policy Prototypes
-;; ============================================================================
-
-(define-poo-engine CachePolicyBase. ()
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'base-eviction-policy-prototype)
-  (slots:
-    policy-kind: 'base
-    supports-pin?: #t
-    supports-ttl?: #t
-    supports-epoch?: #t))
-
-(define-poo-engine LruEvictionPolicy. (CachePolicyBase.)
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'lru-eviction-policy)
-  (slots:
-    policy-kind: 'lru))
-
-(define-poo-engine TtlFirstLruEvictionPolicy. (LruEvictionPolicy.)
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'ttl-first-lru-eviction-policy)
-  (slots:
-    policy-kind: 'ttl-first-lru))
-
-(define-poo-engine PinProtectedLruPolicy. (LruEvictionPolicy.)
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'pin-and-ttl-protected-lru-policy)
-  (slots:
-    policy-kind: 'pin-protected-lru))
-
-(define-poo-engine EpochWatermarkEvictionPolicy. (LruEvictionPolicy.)
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'epoch-watermark-eviction-policy)
-  (slots:
-    policy-kind: 'epoch-watermark))
-
-;; Base `contract-and` admission check: non-closed store, positive capacity,
-;; non-negative timestamp, string scope tag.
-(.defmethod (cache-entry-admissible? (p (prototype CachePolicyBase.)) store key scope-tag now-ms)
-  (qualifier (contract-and))
-  (and (bounded-cache-store? store)
-       (not (bounded-cache-store-closed? store))
-       (fx> (bounded-cache-store-cap store) 0)
-       (string? scope-tag)
-       (exact-integer? now-ms)
-       (>= now-ms 0)))
-
-;; Base `contract-and` eviction check: any entry with explicit `pins > 0`
-;; MUST NEVER be evicted.
-(.defmethod (cache-entry-evictable? (p (prototype CachePolicyBase.)) entry now-ms)
-  (qualifier (contract-and))
-  (and (cache-entry? entry)
-       (fx<= (cache-entry-pins entry) 0)))
-
-;; Pin-Protected policy additionally protects entries with an active TTL pin
-;; (`now-ms < ttl-expire-ms`). Matches exact Radix Prefix Cache pin semantics.
-(.defmethod (cache-entry-evictable? (p (prototype PinProtectedLruPolicy.)) entry now-ms)
-  (qualifier (contract-and))
-  (let ((exp (cache-entry-ttl-expire-ms entry)))
-    (or (<= exp 0) (>= now-ms exp))))
-
-;; Base LRU victim selector: oldest `last-hit-ms` among all evictable entries.
-(.defmethod (cache-select-victim (p (prototype CachePolicyBase.)) entries now-ms)
-  (let ((victim-k #f)
-        (victim-e #f)
-        (oldest   +cache-u64-max+))
-    (hash-for-each
-      (lambda (k e)
-        (when (cache-entry-evictable? p e now-ms)
-          (let ((la (cache-entry-last-hit-ms e)))
-            (when (or (not victim-e) (< la oldest))
-              (set! oldest la)
-              (set! victim-k k)
-              (set! victim-e e)))))
-      entries)
-    (and victim-e (cons victim-k victim-e))))
-
-;; TTL-First LRU selector: prefers expired entries (`ttl-expire-ms > 0` and
-;; `now-ms >= ttl-expire-ms`) before evicting live LRU entries.
-(.defmethod (cache-select-victim (p (prototype TtlFirstLruEvictionPolicy.)) entries now-ms)
-  (let ((exp-k #f) (exp-e #f) (exp-old +cache-u64-max+)
-        (lru-k #f) (lru-e #f) (lru-old +cache-u64-max+))
-    (hash-for-each
-      (lambda (k e)
-        (when (cache-entry-evictable? p e now-ms)
-          (let ((la  (cache-entry-last-hit-ms e))
-                (tex (cache-entry-ttl-expire-ms e)))
-            (if (and (> tex 0) (>= now-ms tex))
-              (when (or (not exp-e) (< la exp-old))
-                (set! exp-old la) (set! exp-k k) (set! exp-e e))
-              (when (or (not lru-e) (< la lru-old))
-                (set! lru-old la) (set! lru-k k) (set! lru-e e))))))
-      entries)
-    (cond
-      (exp-e (cons exp-k exp-e))
-      (lru-e (cons lru-k lru-e))
-      (else #f))))
-
-;; Epoch-Watermark selector: prefers smallest `epoch` first, breaking ties by LRU.
-(.defmethod (cache-select-victim (p (prototype EpochWatermarkEvictionPolicy.)) entries now-ms)
-  (let ((victim-k #f)
-        (victim-e #f)
-        (min-ep   0)
-        (oldest   +cache-u64-max+))
-    (hash-for-each
-      (lambda (k e)
-        (when (cache-entry-evictable? p e now-ms)
-          (let ((ep (cache-entry-epoch e))
-                (la (cache-entry-last-hit-ms e)))
-            (when (or (not victim-e)
-                      (fx< ep min-ep)
-                      (and (fx= ep min-ep) (< la oldest)))
-              (set! min-ep ep)
-              (set! oldest la)
-              (set! victim-k k)
-              (set! victim-e e)))))
-      entries)
-    (and victim-e (cons victim-k victim-e))))
-
-;; Default teardown hook invokes the store's registered `on-evict!` callback if any.
-(.defmethod (cache-on-evict! (p (prototype CachePolicyBase.)) store key entry)
-  (let ((cb (and (bounded-cache-store? store)
-                 (bounded-cache-store-on-evict-fn store))))
-    (when (procedure? cb)
-      (cb key entry)))
-  (void))
-
-;; Causal-cone reactive invalidation check: integrates with `ReactiveConfigLensMixin.`.
-(.defmethod (cache-causal-cone-invalidates? (p (prototype CachePolicyBase.)) dirty-keys)
-  (and (pair? dirty-keys)
-       (or (memq 'weights-epoch dirty-keys)
-           (memq 'config-epoch dirty-keys)
-           (memq 'producer-key dirty-keys)
-           (memq 'kv-layout dirty-keys))
-       #t))
-
-;; ============================================================================
-;; 4. Bounded Cache Store (`CacheStoreIface` + `Iterable` + `still` Stat Slab)
+;; 2. Bounded Cache Store Struct, Wait-Free Atomics & Tracked Store Methods
 ;; ============================================================================
 
 (defstruct cache-store-iterator
@@ -288,17 +119,21 @@
   (next! %cache-iter-next!))
 
 (defstruct bounded-cache-store
-  ((name            :- :symbol)
-   (cap             :- :fixnum)
-   (policy          :- :t)
-   (default-ttl-ms  :- :integer)
-   (auto-evict?     :- :boolean)
-   (on-evict-fn     :- :t)
-   (mu              :- :t)
-   (entries         :- :t)
-   (stats-slab      :- cache-stat-slot-slab)
-   (current-epoch   :- :fixnum)
-   (closed?         :- :boolean))
+  ((name              :- :symbol)
+   (cap               :- :fixnum)
+   (policy            :- :t)
+   (default-ttl-ms    :- :integer)
+   (auto-evict?       :- :boolean)
+   (on-evict-fn       :- :t)
+   (mu                :- :t)
+   (entries           :- :t)
+   (retired           :- :t)
+   (stats-slab        :- cache-stat-slot-slab)
+   (live-count-box    :- :t)
+   (retired-count-box :- :t)
+   (epoch-fence-box   :- :t)
+   (current-epoch-box :- :t)
+   (closed-box        :- :t))
   final: #t
   constructor: :init!)
 
@@ -321,9 +156,32 @@
         on-evict-fn
         (make-mutex name)
         (make-hash-table)
+        (make-hash-table-eq)
         (make-cache-stat-slot-slab 1)
-        0
-        #f))))
+        (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0)))))
+
+;; Base `contract-and` admission check (tracked via `defmethod/tracked`).
+(defmethod/tracked (cache-entry-admissible? (p (prototype CachePolicyBase.)) store key scope-tag now-ms)
+  (qualifier (contract-and))
+  (and (bounded-cache-store? store)
+       (fx= (atomic-fxbox-ref (bounded-cache-store-closed-box store) (memory-order acquire)) 0)
+       (fx> (bounded-cache-store-cap store) 0)
+       (string? scope-tag)
+       (exact-integer? now-ms)
+       (>= now-ms 0)))
+
+;; Default teardown hook invokes the store's registered `on-evict!` callback if any.
+;; Always invoked strictly OUTSIDE `bounded-cache-store-mu` (M35c).
+(defmethod/tracked (cache-on-evict! (p (prototype CachePolicyBase.)) store key entry)
+  (let ((cb (and (bounded-cache-store? store)
+                 (bounded-cache-store-on-evict-fn store))))
+    (when (procedure? cb)
+      (cb key entry)))
+  (void))
 
 (def (%with-cache-lock (s : bounded-cache-store) thunk)
   (let ((mu (bounded-cache-store-mu s)))
@@ -335,7 +193,39 @@
           (mutex-unlock! mu)
           res)))))
 
-;; Hot-path unboxed `still` stat-slab increments (`0` GC allocation).
+;; Sync wait-free atomic counters (called strictly under `mu`).
+(def (%sync-live-count! (s : bounded-cache-store)) => :void
+  (atomic-fxbox-set! (bounded-cache-store-live-count-box s)
+                     (hash-length (bounded-cache-store-entries s))
+                     (memory-order release))
+  (void))
+
+(def (%sync-retired-count! (s : bounded-cache-store)) => :void
+  (atomic-fxbox-set! (bounded-cache-store-retired-count-box s)
+                     (hash-length (bounded-cache-store-retired s))
+                     (memory-order release))
+  (void))
+
+;; Partition a removed/overwritten entry:
+;;   - `pins > 0`: mark `retired? = #t`, track in `eq?` retired map (ZERO UAF!).
+;;   - `pins == 0`: push `(key . entry)` onto `victims` for UNLOCKED teardown!
+(def (%retire-or-collect! (s : bounded-cache-store) key (e : cache-entry) victims)
+  (if (fx> (cache-entry-pins e) 0)
+    (begin
+      (set! (cache-entry-retired? e) #t)
+      (hash-put! (bounded-cache-store-retired s) e #t)
+      (%sync-retired-count! s)
+      victims)
+    (cons (cons key e) victims)))
+
+;; Fire collected evictions strictly OUTSIDE `mu` (zero re-entrancy deadlock).
+(def (%fire-evictions-unlocked! (s : bounded-cache-store) victims) => :void
+  (when (pair? victims)
+    (let ((pol (bounded-cache-store-policy s)))
+      (for-each (lambda (kv) (cache-on-evict! pol s (car kv) (cdr kv))) victims)))
+  (void))
+
+;; Hot-path unboxed `still` stat-slab increments (always called under `mu`).
 (def (%cache-bump-stat! (s : bounded-cache-store) (field : :symbol) (delta : :fixnum := 1)) => :void
   (let* ((slab (bounded-cache-store-stats-slab s))
          (vec  (cache-stat-slot-slab-vec slab))
@@ -349,6 +239,7 @@
         ((invalidations) (cache-stat-slot-invalidations-set! vec base (##fx+ (cache-stat-slot-invalidations-ref vec base) delta))))))
   (void))
 
+;; Wait-free seqlock stat read (`0` mutex acquisition).
 (def (cache-store-read-stats (s : bounded-cache-store))
   (let* ((slab (bounded-cache-store-stats-slab s))
          (vec  (cache-stat-slot-slab-vec slab))
@@ -361,42 +252,59 @@
               (cache-stat-slot-evictions-ref vec base)
               (cache-stat-slot-invalidations-ref vec base)))))
 
+;; Serialized under `mu` so reset never races `%cache-bump-stat!` seqlock writes (M35c).
 (def (cache-store-reset-stats! (s : bounded-cache-store)) => :void
-  (let* ((slab (bounded-cache-store-stats-slab s))
-         (vec  (cache-stat-slot-slab-vec slab))
-         (base (cache-stat-slot-slot-base (cache-stat-slot-slab-pad slab) 0)))
-    (with-seqlock-write! ((cache-stat-slot-slab-seqlock slab))
-      (cache-stat-slot-hits-set! vec base 0)
-      (cache-stat-slot-misses-set! vec base 0)
-      (cache-stat-slot-inserts-set! vec base 0)
-      (cache-stat-slot-evictions-set! vec base 0)
-      (cache-stat-slot-invalidations-set! vec base 0)))
-  (void))
-
-(def (cache-store-closed? (s : bounded-cache-store)) => :boolean
-  (%with-cache-lock s (lambda () (bounded-cache-store-closed? s))))
-
-(def (cache-store-live-count (s : bounded-cache-store)) => :fixnum
   (%with-cache-lock s
     (lambda ()
-      (if (bounded-cache-store-closed? s)
-        0
-        (hash-length (bounded-cache-store-entries s))))))
+      (let* ((slab (bounded-cache-store-stats-slab s))
+             (vec  (cache-stat-slot-slab-vec slab))
+             (base (cache-stat-slot-slot-base (cache-stat-slot-slab-pad slab) 0)))
+        (with-seqlock-write! ((cache-stat-slot-slab-seqlock slab))
+          (cache-stat-slot-hits-set! vec base 0)
+          (cache-stat-slot-misses-set! vec base 0)
+          (cache-stat-slot-inserts-set! vec base 0)
+          (cache-stat-slot-evictions-set! vec base 0)
+          (cache-stat-slot-invalidations-set! vec base 0)))))
+  (void))
+
+;; Wait-free atomic metadata accessors (safe to call from inside `on-evict!`).
+(def (cache-store-closed? (s : bounded-cache-store)) => :boolean
+  (not (fx= (atomic-fxbox-ref (bounded-cache-store-closed-box s) (memory-order acquire)) 0)))
+
+(def (cache-store-live-count (s : bounded-cache-store)) => :fixnum
+  (if (cache-store-closed? s)
+    0
+    (atomic-fxbox-ref (bounded-cache-store-live-count-box s) (memory-order acquire))))
+
+(def (cache-store-retired-count (s : bounded-cache-store)) => :fixnum
+  (atomic-fxbox-ref (bounded-cache-store-retired-count-box s) (memory-order acquire)))
 
 (def (cache-store-capacity (s : bounded-cache-store)) => :fixnum
   (bounded-cache-store-cap s))
 
 (def (cache-store-current-epoch (s : bounded-cache-store)) => :fixnum
-  (%with-cache-lock s (lambda () (bounded-cache-store-current-epoch s))))
+  (atomic-fxbox-ref (bounded-cache-store-current-epoch-box s) (memory-order acquire)))
 
-;; Lookup returning the `cache-entry` (or `#f`), updating `last-hit-ms` & `still` stats.
+(def (cache-store-epoch-fence (s : bounded-cache-store)) => :fixnum
+  (atomic-fxbox-ref (bounded-cache-store-epoch-fence-box s) (memory-order acquire)))
+
+;; ============================================================================
+;; 3. Lookup, Atomic Lookup-and-Pin & Find-and-Pin Operations (M35b + M35d)
+;; ============================================================================
+
+(def (%entry-visible? (s : bounded-cache-store) (e : cache-entry)) => :boolean
+  (and (not (cache-entry-retired? e))
+       (fx>= (cache-entry-epoch e)
+             (atomic-fxbox-ref (bounded-cache-store-epoch-fence-box s) (memory-order acquire)))))
+
+;; Lookup returning the `cache-entry` (or `#f`), rejecting stale-epoch/retired entries.
 (def (cache-store-lookup-entry! (s : bounded-cache-store) key (now-ms : :integer))
   (%with-cache-lock s
     (lambda ()
-      (if (bounded-cache-store-closed? s)
+      (if (cache-store-closed? s)
         (begin (%cache-bump-stat! s 'misses 1) #f)
         (let ((e (hash-get (bounded-cache-store-entries s) key)))
-          (if e
+          (if (and e (%entry-visible? s e))
             (begin
               (set! (cache-entry-last-hit-ms e) now-ms)
               (%cache-bump-stat! s 'hits 1)
@@ -410,147 +318,250 @@
   (let ((e (cache-store-lookup-entry! s key now-ms)))
     (and e (cache-entry-payload e))))
 
-;; Bounded insert with optional atomic `on-admit:` predicate, optional `auto-evict?:`
-;; override, and fail-closed capacity & pin preservation.
+;; Atomic lookup + pin under `mu` so caller can safely use the entry outside `mu`
+;; (e.g. `emmu-seq-fork`) with zero TOCTOU UAF even under concurrent eviction (M35d).
+(def (cache-store-lookup-and-pin! (s : bounded-cache-store) key (now-ms : :integer))
+  (%with-cache-lock s
+    (lambda ()
+      (if (cache-store-closed? s)
+        (begin (%cache-bump-stat! s 'misses 1) #f)
+        (let ((e (hash-get (bounded-cache-store-entries s) key)))
+          (if (and e (%entry-visible? s e))
+            (begin
+              (set! (cache-entry-pins e) (fx+ (cache-entry-pins e) 1))
+              (set! (cache-entry-last-hit-ms e) now-ms)
+              (%cache-bump-stat! s 'hits 1)
+              e)
+            (begin
+              (%cache-bump-stat! s 'misses 1)
+              #f)))))))
+
+;; Atomic scan + highest-positive-score selection + pin under `mu` (M35d).
+;; `score-fn` receives `(k e)` and returns a fixnum (`<= 0` skips; largest `> 0` wins).
+(def (cache-store-find-and-pin! (s : bounded-cache-store) score-fn (now-ms : :integer))
+  (%with-cache-lock s
+    (lambda ()
+      (if (cache-store-closed? s)
+        (begin (%cache-bump-stat! s 'misses 1) #f)
+        (let ((best-e #f)
+              (best-s 0))
+          (hash-for-each
+            (lambda (k e)
+              (when (%entry-visible? s e)
+                (let ((sc (score-fn k e)))
+                  (when (and (fixnum? sc) (fx> sc best-s))
+                    (set! best-s sc)
+                    (set! best-e e)))))
+            (bounded-cache-store-entries s))
+          (if best-e
+            (begin
+              (set! (cache-entry-pins best-e) (fx+ (cache-entry-pins best-e) 1))
+              (set! (cache-entry-last-hit-ms best-e) now-ms)
+              (%cache-bump-stat! s 'hits 1)
+              best-e)
+            (begin
+              (%cache-bump-stat! s 'misses 1)
+              #f)))))))
+
+;; Scoped pin guard guaranteeing deterministic `cache-store-unpin-entry!` on exit.
+(def (cache-store-with-pinned-entry! (s : bounded-cache-store) (e : cache-entry) proc)
+  (with-catch
+    (lambda (ex)
+      (cache-store-unpin-entry! s e)
+      (raise ex))
+    (lambda ()
+      (let ((res (proc e)))
+        (cache-store-unpin-entry! s e)
+        res))))
+
+;; ============================================================================
+;; 4. Bounded Insert, Remove, Pin/Unpin & Deferred Retirement (M35a-M35c)
+;; ============================================================================
+
 (def (cache-store-insert! (s : bounded-cache-store)
                           key
                           (scope-tag : :string)
                           payload
                           (now-ms : :integer)
                           (ttl-expire-ms : :integer := 0)
-                          (epoch : :fixnum := 0)
+                          (epoch : :fixnum := -1)
                           auto-evict?: (auto-evict-ov 'default)
                           on-admit: (on-admit-fn #f)
                           update-payload?: (update-payload? #t))
   => :boolean
-  (%with-cache-lock s
-    (lambda ()
-      (let ((pol (bounded-cache-store-policy s)))
-        (if (not (cache-entry-admissible? pol s key scope-tag now-ms))
-          #f
-          (let* ((tbl (bounded-cache-store-entries s))
-                 (cap (bounded-cache-store-cap s))
-                 (cur (hash-get tbl key))
-                 (do-evict? (if (eq? auto-evict-ov 'default)
-                              (bounded-cache-store-auto-evict? s)
-                              (if auto-evict-ov #t #f))))
-            (cond
-              (cur
-               (if (and update-payload? (procedure? on-admit-fn) (not (on-admit-fn)))
-                 #f
-                 (begin
-                   (when update-payload?
-                     (let ((old-copy (make-cache-entry
-                                       (cache-entry-key cur)
-                                       (cache-entry-scope-tag cur)
-                                       (cache-entry-payload cur)
-                                       (cache-entry-created-ms cur)
-                                       (cache-entry-last-hit-ms cur)
-                                       (cache-entry-ttl-expire-ms cur)
-                                       (cache-entry-epoch cur)
-                                       (cache-entry-pins cur))))
-                       (set! (cache-entry-payload cur) payload)
-                       (set! (cache-entry-scope-tag cur) scope-tag)
-                       (cache-on-evict! pol s key old-copy)))
-                   (set! (cache-entry-last-hit-ms cur) now-ms)
-                   (when (> ttl-expire-ms (cache-entry-ttl-expire-ms cur))
-                     (set! (cache-entry-ttl-expire-ms cur) ttl-expire-ms))
-                   (when (fx> epoch (cache-entry-epoch cur))
-                     (set! (cache-entry-epoch cur) epoch))
-                   #t)))
-              ((fx>= (hash-length tbl) cap)
-               (if (not do-evict?)
-                 #f
-                 (let ((vic (cache-select-victim pol tbl now-ms)))
-                   (if (not vic)
-                     #f
-                     (if (and (procedure? on-admit-fn) (not (on-admit-fn)))
-                       #f
-                       (begin
-                         (hash-remove! tbl (car vic))
-                         (cache-on-evict! pol s (car vic) (cdr vic))
-                         (%cache-bump-stat! s 'evictions 1)
-                         (let ((eff-ttl (if (and (= ttl-expire-ms 0)
-                                                 (> (bounded-cache-store-default-ttl-ms s) 0))
-                                          (+ now-ms (bounded-cache-store-default-ttl-ms s))
-                                          ttl-expire-ms)))
-                           (hash-put! tbl key
-                             (make-cache-entry key scope-tag payload now-ms now-ms eff-ttl epoch 0)))
-                         (when (fx> epoch (bounded-cache-store-current-epoch s))
-                           (set! (bounded-cache-store-current-epoch s) epoch))
-                         (%cache-bump-stat! s 'inserts 1)
-                         #t))))))
-              (else
-               (if (and (procedure? on-admit-fn) (not (on-admit-fn)))
-                 #f
-                 (begin
-                   (let ((eff-ttl (if (and (= ttl-expire-ms 0)
-                                           (> (bounded-cache-store-default-ttl-ms s) 0))
-                                    (+ now-ms (bounded-cache-store-default-ttl-ms s))
-                                    ttl-expire-ms)))
-                     (hash-put! tbl key
-                       (make-cache-entry key scope-tag payload now-ms now-ms eff-ttl epoch 0)))
-                   (when (fx> epoch (bounded-cache-store-current-epoch s))
-                     (set! (bounded-cache-store-current-epoch s) epoch))
+  (let ((victims '())
+        (admitted? #f))
+    (%with-cache-lock s
+      (lambda ()
+        (let* ((pol   (bounded-cache-store-policy s))
+               (fence (atomic-fxbox-ref (bounded-cache-store-epoch-fence-box s) (memory-order acquire)))
+               (eff-ep (if (fx< epoch 0) fence epoch)))
+          (when (and (fx>= eff-ep fence)
+                     (cache-entry-admissible? pol s key scope-tag now-ms))
+            (let* ((tbl (bounded-cache-store-entries s))
+                   (cap (bounded-cache-store-cap s))
+                   (cur (hash-get tbl key))
+                   (do-evict? (if (eq? auto-evict-ov 'default)
+                                (bounded-cache-store-auto-evict? s)
+                                (if auto-evict-ov #t #f)))
+                   (eff-ttl (if (and (= ttl-expire-ms 0)
+                                     (> (bounded-cache-store-default-ttl-ms s) 0))
+                              (+ now-ms (bounded-cache-store-default-ttl-ms s))
+                              ttl-expire-ms)))
+              (cond
+                (cur
+                 (cond
+                   ((not update-payload?)
+                    (set! (cache-entry-last-hit-ms cur) now-ms)
+                    (when (> eff-ttl (cache-entry-ttl-expire-ms cur))
+                      (set! (cache-entry-ttl-expire-ms cur) eff-ttl))
+                    (when (fx> eff-ep (cache-entry-epoch cur))
+                      (set! (cache-entry-epoch cur) eff-ep))
+                    (when (fx> eff-ep (cache-store-current-epoch s))
+                      (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) eff-ep (memory-order release)))
+                    (set! admitted? #t))
+                   ((and (procedure? on-admit-fn) (not (on-admit-fn)))
+                    (set! admitted? #f))
+                   (else
+                    (let* ((next-ttl (if (> eff-ttl (cache-entry-ttl-expire-ms cur))
+                                       eff-ttl
+                                       (cache-entry-ttl-expire-ms cur)))
+                           (next-ep  (fxmax eff-ep (cache-entry-epoch cur)))
+                           (fresh    (make-cache-entry key scope-tag payload
+                                                       now-ms now-ms next-ttl next-ep 0 #f)))
+                      (hash-put! tbl key fresh)
+                      (set! victims (%retire-or-collect! s key cur victims))
+                      (when (fx> next-ep (cache-store-current-epoch s))
+                        (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) next-ep (memory-order release)))
+                      (%sync-live-count! s)
+                      (set! admitted? #t)))))
+                ((fx>= (hash-length tbl) cap)
+                 (when do-evict?
+                   (let ((vic (cache-select-victim pol tbl now-ms)))
+                     (when (and vic
+                                (or (not (procedure? on-admit-fn)) (on-admit-fn)))
+                       (hash-remove! tbl (car vic))
+                       (set! victims (%retire-or-collect! s (car vic) (cdr vic) victims))
+                       (%cache-bump-stat! s 'evictions 1)
+                       (hash-put! tbl key
+                         (make-cache-entry key scope-tag payload now-ms now-ms eff-ttl eff-ep 0 #f))
+                       (%sync-live-count! s)
+                       (when (fx> eff-ep (cache-store-current-epoch s))
+                         (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) eff-ep (memory-order release)))
+                       (%cache-bump-stat! s 'inserts 1)
+                       (set! admitted? #t)))))
+                (else
+                 (when (or (not (procedure? on-admit-fn)) (on-admit-fn))
+                   (hash-put! tbl key
+                     (make-cache-entry key scope-tag payload now-ms now-ms eff-ttl eff-ep 0 #f))
+                   (%sync-live-count! s)
+                   (when (fx> eff-ep (cache-store-current-epoch s))
+                     (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) eff-ep (memory-order release)))
                    (%cache-bump-stat! s 'inserts 1)
-                   #t))))))))))
+                   (set! admitted? #t)))))))))
+    (%fire-evictions-unlocked! s victims)
+    admitted?))
 
 (def (cache-store-remove! (s : bounded-cache-store) key) => :boolean
-  (%with-cache-lock s
-    (lambda ()
-      (if (bounded-cache-store-closed? s)
-        #f
-        (let* ((tbl (bounded-cache-store-entries s))
-               (e   (hash-get tbl key)))
-          (if (not e)
-            #f
-            (begin
+  (let ((victims '())
+        (removed? #f))
+    (%with-cache-lock s
+      (lambda ()
+        (unless (cache-store-closed? s)
+          (let* ((tbl (bounded-cache-store-entries s))
+                 (e   (hash-get tbl key)))
+            (when e
               (hash-remove! tbl key)
-              (cache-on-evict! (bounded-cache-store-policy s) s key e)
-              (%cache-bump-stat! s 'evictions 1)
-              #t)))))))
+              (%sync-live-count! s)
+              (set! victims (%retire-or-collect! s key e victims))
+              (when (pair? victims)
+                (%cache-bump-stat! s 'evictions 1))
+              (set! removed? #t))))))
+    (%fire-evictions-unlocked! s victims)
+    removed?))
 
 (def (cache-store-pin! (s : bounded-cache-store) key) => :boolean
   (%with-cache-lock s
     (lambda ()
-      (if (bounded-cache-store-closed? s)
+      (if (cache-store-closed? s)
         #f
         (let ((e (hash-get (bounded-cache-store-entries s) key)))
-          (if (not e)
-            #f
+          (if (and e (%entry-visible? s e))
             (begin
               (set! (cache-entry-pins e) (fx+ (cache-entry-pins e) 1))
-              #t)))))))
+              #t)
+            #f))))))
 
+;; O(1) handle-based unpin: works for BOTH live and retired entries (even after `close!`),
+;; deterministically releasing a retired entry strictly outside `mu` on `pins: 1 -> 0`.
+(def (cache-store-unpin-entry! (s : bounded-cache-store) (e : cache-entry)) => :boolean
+  (let ((victims '())
+        (ok? #f))
+    (%with-cache-lock s
+      (lambda ()
+        (when (fx> (cache-entry-pins e) 0)
+          (let ((next-pins (fx- (cache-entry-pins e) 1)))
+            (set! (cache-entry-pins e) next-pins)
+            (set! ok? #t)
+            (when (and (fx= next-pins 0)
+                       (cache-entry-retired? e)
+                       (hash-key? (bounded-cache-store-retired s) e))
+              (hash-remove! (bounded-cache-store-retired s) e)
+              (%sync-retired-count! s)
+              (%cache-bump-stat! s 'evictions 1)
+              (set! victims (list (cons (cache-entry-key e) e))))))))
+    (%fire-evictions-unlocked! s victims)
+    ok?))
+
+;; Key-based unpin: checks live map first, then retired map (works even after `close!`).
 (def (cache-store-unpin! (s : bounded-cache-store) key) => :boolean
-  (%with-cache-lock s
-    (lambda ()
-      (if (bounded-cache-store-closed? s)
-        #f
-        (let ((e (hash-get (bounded-cache-store-entries s) key)))
-          (if (not e)
-            #f
+  (let ((victims '())
+        (ok? #f))
+    (%with-cache-lock s
+      (lambda ()
+        (let* ((tbl (bounded-cache-store-entries s))
+               (live-e (and (not (cache-store-closed? s)) (hash-get tbl key))))
+          (if (and live-e (fx> (cache-entry-pins live-e) 0))
             (begin
-              (when (fx> (cache-entry-pins e) 0)
-                (set! (cache-entry-pins e) (fx- (cache-entry-pins e) 1)))
-              #t)))))))
+              (set! (cache-entry-pins live-e) (fx- (cache-entry-pins live-e) 1))
+              (set! ok? #t))
+            (let ((ret (bounded-cache-store-retired s))
+                  (found #f))
+              (hash-for-each
+                (lambda (re _v)
+                  (when (and (not found)
+                             (equal? (cache-entry-key re) key)
+                             (fx> (cache-entry-pins re) 0))
+                    (set! found re)))
+                ret)
+              (when found
+                (let ((next-pins (fx- (cache-entry-pins found) 1)))
+                  (set! (cache-entry-pins found) next-pins)
+                  (set! ok? #t)
+                  (when (fx= next-pins 0)
+                    (hash-remove! ret found)
+                    (%sync-retired-count! s)
+                    (%cache-bump-stat! s 'evictions 1)
+                    (set! victims (list (cons (cache-entry-key found) found)))))))))))
+    (%fire-evictions-unlocked! s victims)
+    ok?))
 
 ;; Monotonic saturating TTL pin extension (`ttl-expire-ms = max(old, min(u64-max, now + ttl))`).
 (def (cache-store-pin-ttl! (s : bounded-cache-store) key (now-ms : :integer) (ttl-ms : :integer))
   => :boolean
   (%with-cache-lock s
     (lambda ()
-      (if (or (bounded-cache-store-closed? s) (< now-ms 0) (< ttl-ms 0))
+      (if (or (cache-store-closed? s) (< now-ms 0) (< ttl-ms 0))
         #f
         (let ((e (hash-get (bounded-cache-store-entries s) key)))
-          (if (not e)
-            #f
+          (if (and e (%entry-visible? s e))
             (let* ((sum (+ now-ms ttl-ms))
                    (exp (if (> sum +cache-u64-max+) +cache-u64-max+ sum)))
               (when (> exp (cache-entry-ttl-expire-ms e))
                 (set! (cache-entry-ttl-expire-ms e) exp))
               (set! (cache-entry-last-hit-ms e) now-ms)
-              #t)))))))
+              #t)
+            #f))))))
 
 (def (cache-store-evict-one! (s : bounded-cache-store) (now-ms : :integer)) => :boolean
   (fx> (cache-store-evict-lru! s now-ms 1) 0))
@@ -559,115 +570,158 @@
   => :fixnum
   (if (fx<= max-evict 0)
     0
-    (%with-cache-lock s
-      (lambda ()
-        (if (bounded-cache-store-closed? s)
-          0
-          (let ((tbl (bounded-cache-store-entries s))
-                (pol (bounded-cache-store-policy s)))
-            (let lp ((evicted 0))
-              (if (fx>= evicted max-evict)
-                evicted
-                (let ((vic (cache-select-victim pol tbl now-ms)))
-                  (if (not vic)
-                    evicted
-                    (begin
-                      (hash-remove! tbl (car vic))
-                      (cache-on-evict! pol s (car vic) (cdr vic))
-                      (%cache-bump-stat! s 'evictions 1)
-                      (lp (fx+ evicted 1)))))))))))))
+    (let ((victims '())
+          (evicted 0))
+      (%with-cache-lock s
+        (lambda ()
+          (unless (cache-store-closed? s)
+            (let ((tbl (bounded-cache-store-entries s))
+                  (pol (bounded-cache-store-policy s)))
+              (let lp ((cnt 0))
+                (if (fx>= cnt max-evict)
+                  (set! evicted cnt)
+                  (let ((vic (cache-select-victim pol tbl now-ms)))
+                    (if (not vic)
+                      (set! evicted cnt)
+                      (begin
+                        (hash-remove! tbl (car vic))
+                        (set! victims (%retire-or-collect! s (car vic) (cdr vic) victims))
+                        (lp (fx+ cnt 1)))))))
+              (when (fx> evicted 0)
+                (%sync-live-count! s)
+                (%cache-bump-stat! s 'evictions evicted))))))
+      (%fire-evictions-unlocked! s (reverse victims))
+      evicted)))
 
-(def (%cache-remove-matching! (s : bounded-cache-store) (stat-field : :symbol) pred) => :fixnum
+;; Internal batch unlink helper (runs under `mu`, returns `(values removed-count unlocked-victims)`).
+(def (%cache-unlink-matching! (s : bounded-cache-store) (stat-field : :symbol) pred)
   (let ((tbl (bounded-cache-store-entries s))
-        (pol (bounded-cache-store-policy s))
-        (victims '()))
+        (matched '()))
     (hash-for-each
       (lambda (k e)
         (when (pred k e)
-          (set! victims (cons (cons k e) victims))))
+          (set! matched (cons (cons k e) matched))))
       tbl)
-    (let ((cnt 0))
+    (let ((victims '())
+          (cnt 0))
       (for-each
         (lambda (kv)
           (hash-remove! tbl (car kv))
-          (cache-on-evict! pol s (car kv) (cdr kv))
+          (set! victims (%retire-or-collect! s (car kv) (cdr kv) victims))
           (set! cnt (fx+ cnt 1)))
-        victims)
+        matched)
       (when (fx> cnt 0)
+        (%sync-live-count! s)
         (%cache-bump-stat! s stat-field cnt))
-      cnt)))
+      (values cnt victims))))
 
-;; Causal epoch fence invalidation: evicts every entry with `entry.epoch < min-epoch`.
+;; Causal epoch fence invalidation: advances monotonic `epoch-fence` and unlinks
+;; every entry with `entry.epoch < min-epoch` (deferring teardown on pinned entries!).
 (def (cache-store-invalidate-epoch! (s : bounded-cache-store) (min-epoch : :fixnum)) => :fixnum
-  (%with-cache-lock s
-    (lambda ()
-      (if (bounded-cache-store-closed? s)
-        0
-        (begin
-          (when (fx> min-epoch (bounded-cache-store-current-epoch s))
-            (set! (bounded-cache-store-current-epoch s) min-epoch))
-          (%cache-remove-matching! s 'invalidations
-            (lambda (_k e) (fx< (cache-entry-epoch e) min-epoch))))))))
+  (let ((cnt 0)
+        (victims '()))
+    (%with-cache-lock s
+      (lambda ()
+        (unless (cache-store-closed? s)
+          (let ((cur-f (atomic-fxbox-ref (bounded-cache-store-epoch-fence-box s) (memory-order acquire)))
+                (cur-e (atomic-fxbox-ref (bounded-cache-store-current-epoch-box s) (memory-order acquire))))
+            (when (fx> min-epoch cur-f)
+              (atomic-fxbox-set! (bounded-cache-store-epoch-fence-box s) min-epoch (memory-order release)))
+            (when (fx> min-epoch cur-e)
+              (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) min-epoch (memory-order release))))
+          (let-values (((n vs)
+                        (%cache-unlink-matching! s 'invalidations
+                          (lambda (_k e) (fx< (cache-entry-epoch e) min-epoch)))))
+            (set! cnt n)
+            (set! victims vs)))))
+    (%fire-evictions-unlocked! s victims)
+    cnt))
 
-;; Tenant / producer scope isolation invalidation.
+;; Tenant / producer scope isolation invalidation (pin-safe deferred retirement).
 (def (cache-store-invalidate-scope! (s : bounded-cache-store) (scope-tag : :string)) => :fixnum
-  (%with-cache-lock s
-    (lambda ()
-      (if (bounded-cache-store-closed? s)
-        0
-        (%cache-remove-matching! s 'invalidations
-          (lambda (_k e) (string=? (cache-entry-scope-tag e) scope-tag)))))))
+  (let ((cnt 0)
+        (victims '()))
+    (%with-cache-lock s
+      (lambda ()
+        (unless (cache-store-closed? s)
+          (let-values (((n vs)
+                        (%cache-unlink-matching! s 'invalidations
+                          (lambda (_k e) (string=? (cache-entry-scope-tag e) scope-tag)))))
+            (set! cnt n)
+            (set! victims vs)))))
+    (%fire-evictions-unlocked! s victims)
+    cnt))
 
-;; Sweeps expired entries (`now-ms - last-hit-ms >= idle-ttl` or `now-ms >= ttl-expire-ms > 0`),
-;; or releases all entries when `force-all? = #t`.
+;; Sweeps expired entries (`pins == 0` and evictable under policy when `force-all? = #f`),
+;; or unlinks all entries when `force-all? = #t` (deferring release on any pinned entry).
 (def (cache-store-sweep-expired! (s : bounded-cache-store)
                                  (now-ms : :integer)
                                  (force-all? : :boolean := #f)
                                  idle-ttl-ms: (idle-ttl-ms #f))
   => :fixnum
-  (%with-cache-lock s
-    (lambda ()
-      (if (bounded-cache-store-closed? s)
-        0
-        (%cache-remove-matching! s 'evictions
-          (lambda (_k e)
-            (let ((tex (cache-entry-ttl-expire-ms e)))
-              (or force-all?
-                  (and (> tex 0) (>= now-ms tex))
-                  (and (integer? idle-ttl-ms)
-                       (> idle-ttl-ms 0)
-                       (>= (- now-ms (cache-entry-last-hit-ms e)) idle-ttl-ms))))))))))
+  (let ((cnt 0)
+        (victims '()))
+    (%with-cache-lock s
+      (lambda ()
+        (unless (cache-store-closed? s)
+          (let ((pol (bounded-cache-store-policy s)))
+            (let-values (((n vs)
+                          (%cache-unlink-matching! s 'evictions
+                            (lambda (_k e)
+                              (if force-all?
+                                #t
+                                (and (cache-entry-evictable-fast? pol e now-ms)
+                                     (let ((tex (cache-entry-ttl-expire-ms e)))
+                                       (or (and (> tex 0) (>= now-ms tex))
+                                           (and (integer? idle-ttl-ms)
+                                                (> idle-ttl-ms 0)
+                                                (>= (- now-ms (cache-entry-last-hit-ms e)) idle-ttl-ms))))))))))
+              (set! cnt n)
+              (set! victims vs))))))
+    (%fire-evictions-unlocked! s victims)
+    cnt))
 
-;; Read-locked safe entry scan (for longest-prefix matching without leaking internal map).
+;; Read-locked safe entry scan (skipping stale/retired entries).
 (def (cache-store-for-each-entry (s : bounded-cache-store) proc) => :void
   (%with-cache-lock s
     (lambda ()
-      (unless (bounded-cache-store-closed? s)
-        (hash-for-each (lambda (k e) (proc k e))
-                       (bounded-cache-store-entries s)))))
+      (unless (cache-store-closed? s)
+        (hash-for-each
+          (lambda (k e)
+            (when (%entry-visible? s e)
+              (proc k e)))
+          (bounded-cache-store-entries s)))))
   (void))
 
-;; Idempotent zero-leak close releasing every live entry exactly once.
+;; Idempotent pin-safe zero-leak close: immediately releases unpinned live entries
+;; outside `mu` and retires any active pinned entries for final-unpin release.
 (def (cache-store-close! (s : bounded-cache-store)) => :void
-  (%with-cache-lock s
-    (lambda ()
-      (unless (bounded-cache-store-closed? s)
-        (let ((tbl (bounded-cache-store-entries s))
-              (pol (bounded-cache-store-policy s))
-              (all '()))
-          (hash-for-each (lambda (k e) (set! all (cons (cons k e) all))) tbl)
-          (hash-clear! tbl)
-          (set! (bounded-cache-store-closed? s) #t)
-          (for-each (lambda (kv) (cache-on-evict! pol s (car kv) (cdr kv))) all)
-          (when (pair? all)
-            (%cache-bump-stat! s 'evictions (length all)))))))
-  (void))
+  (let ((victims '()))
+    (%with-cache-lock s
+      (lambda ()
+        (unless (cache-store-closed? s)
+          (let ((tbl (bounded-cache-store-entries s))
+                (all '()))
+            (hash-for-each (lambda (k e) (set! all (cons (cons k e) all))) tbl)
+            (hash-clear! tbl)
+            (atomic-fxbox-set! (bounded-cache-store-live-count-box s) 0 (memory-order release))
+            (atomic-fxbox-set! (bounded-cache-store-closed-box s) 1 (memory-order release))
+            (for-each
+              (lambda (kv)
+                (set! victims (%retire-or-collect! s (car kv) (cdr kv) victims)))
+              all)
+            (when (pair? victims)
+              (%cache-bump-stat! s 'evictions (length victims)))))))
+    (%fire-evictions-unlocked! s victims)
+    (void)))
 
 (def (cache-store-stats-alist (s : bounded-cache-store)) => :list
   (let-values (((h m ins ev inv) (cache-store-read-stats s)))
     (list (cons 'name (bounded-cache-store-name s))
           (cons 'capacity (bounded-cache-store-cap s))
           (cons 'live-entries (cache-store-live-count s))
+          (cons 'retired-entries (cache-store-retired-count s))
+          (cons 'epoch-fence (cache-store-epoch-fence s))
           (cons 'current-epoch (cache-store-current-epoch s))
           (cons 'closed? (cache-store-closed? s))
           (cons 'hits h)
@@ -680,11 +734,14 @@
   (let ((snapshot
           (%with-cache-lock s
             (lambda ()
-              (if (bounded-cache-store-closed? s)
+              (if (cache-store-closed? s)
                 '()
                 (let ((acc '()))
-                  (hash-for-each (lambda (_k e) (set! acc (cons e acc)))
-                                 (bounded-cache-store-entries s))
+                  (hash-for-each
+                    (lambda (_k e)
+                      (when (%entry-visible? s e)
+                        (set! acc (cons e acc))))
+                    (bounded-cache-store-entries s))
                   (reverse acc)))))))
     (cast Iterator (make-cache-store-iterator snapshot))))
 
@@ -703,71 +760,3 @@
 
 (implement Iterable bounded-cache-store
   (iter %cache-store-iter))
-
-;; ============================================================================
-;; 5. POO Cache Domain Prototype, `Std.Telemetry` Collector & Hygienic Macro
-;; ============================================================================
-
-(define-poo-engine BoundedCacheStoreBase. ()
-  (feature: 'bounded-causal-epoch-cache-domain)
-  (implementation: 'interface-vtable-clos-eviction-and-still-stat-slab-cache)
-  (slots:
-    default-capacity: 64
-    default-ttl-ms: 0
-    default-policy: LruEvictionPolicy.
-    make-store: (lambda (cap . kw-args)
-                  (apply make-bounded-cache-store cap kw-args))))
-
-;; `Std.Telemetry` collector mixin: participates in `policy-append` `telemetry-collect`.
-(.def (CacheTelemetryCollector. self [TelemetryCollectorBase.])
-  feature-name: 'bounded-causal-epoch-cache-domain
-  implementation-name: 'still-slab-cache-telemetry-collector
-  cache-store: #f
-  metric-prefix: "cache")
-
-(.defmethod (telemetry-collect (c (prototype CacheTelemetryCollector.)))
-  (qualifier policy-append)
-  (let ((st (.@ c cache-store))
-        (pfx (.@ c metric-prefix)))
-    (if (not (bounded-cache-store? st))
-      '()
-      (let-values (((h m ins ev inv) (cache-store-read-stats st)))
-        (let ((mk (lambda (suffix v)
-                    (make-metric-entry
-                      (string->symbol (string-append pfx "_" suffix))
-                      v v v v))))
-          (list (mk "hits_total" h)
-                (mk "misses_total" m)
-                (mk "inserts_total" ins)
-                (mk "evictions_total" ev)
-                (mk "invalidations_total" inv)
-                (mk "live_entries" (cache-store-live-count st))))))))
-
-(def (make-cache-telemetry-collector (store : bounded-cache-store)
-                                     (prefix : :string := "cache"))
-  (.o (:: @ CacheTelemetryCollector.)
-    cache-store: store
-    metric-prefix: prefix))
-
-;; Hygienic declarative compiler for named cache domain prototypes.
-(defrules define-cache-domain ()
-  ((_ domain-id (super-id ...)
-      (feature: feat-expr)
-      (implementation: impl-expr)
-      (capacity: cap-expr)
-      (ttl-ms: ttl-expr)
-      (policy: pol-expr))
-   (define-poo-engine domain-id (super-id ... BoundedCacheStoreBase.)
-     (feature: feat-expr)
-     (implementation: impl-expr)
-     (slots:
-       default-capacity: cap-expr
-       default-ttl-ms: ttl-expr
-       default-policy: pol-expr
-       make-store: (lambda args
-                     (let ((c (if (pair? args) (car args) cap-expr))
-                           (rest (if (pair? args) (cdr args) '())))
-                       (apply make-bounded-cache-store c
-                              policy: pol-expr
-                              default-ttl-ms: ttl-expr
-                              rest)))))))

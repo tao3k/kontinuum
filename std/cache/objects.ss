@@ -5,7 +5,11 @@
 ;;; Top-Level Yuanxu `Std.Cache` Domain Facade (`std/cache/objects.ss`).
 
 (import "types.ss"
-        "store.ss")
+        "policies.ss"
+        "store.ss"
+        "domains.ss")
 
 (export (import: "types.ss")
-        (import: "store.ss"))
+        (import: "policies.ss")
+        (import: "store.ss")
+        (import: "domains.ss"))

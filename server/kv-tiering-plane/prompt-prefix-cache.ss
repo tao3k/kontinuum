@@ -168,10 +168,12 @@
           (cond
            (existing (void))
            ((or (not ssm-dec?) (fx>= ssm-free 3))
-            (let trim ()
-              (when (fx>= (cache-store-live-count %sb-cache-store) max-cap)
-                (cache-store-evict-lru! %sb-cache-store now 1)
-                (trim)))
+            (let trim ((steps 0))
+              (when (and (fx< steps max-cap)
+                         (fx>= (cache-store-live-count %sb-cache-store) max-cap))
+                ;; Bounded trim (M35d): halt immediately if 0 evictable victims exist (all pinned).
+                (when (fx> (cache-store-evict-lru! %sb-cache-store now 1) 0)
+                  (trim (fx+ steps 1)))))
             (let ((forked (emmu-seq-fork r.seq)))
               (when forked
                 (let ((pclone (make-vector r.plen 0)))
@@ -188,60 +190,84 @@
     (void)))
 
 ;;; Longest strict prefix extension lookup (`e.plen < r.plen`) inside the
-;;; bounded `Std.Cache` store, gated by strict scope + producer + token equality.
+;;; bounded `Std.Cache` store, using atomic `cache-store-find-and-pin!` so
+;;; `emmu-seq-fork` executes strictly under a live pin (`0` TOCTOU UAF, M35d).
 (def (lookup-subblock-prefix-extension! (st : server-state) (req : gen-req) (now : :integer))
   (using ((s st :- server-state)
           (r req :- gen-req))
     (if (or r.disable-sharing? (fx= (cache-store-live-count %sb-cache-store) 0) (fx<= r.plen 2))
       (values #f 0)
-      (let ((tag  (%subblock-scope-tag s r))
-            (best #f)
-            (best-k #f)
-            (blen 0))
-        (cache-store-for-each-entry %sb-cache-store
-          (lambda (k ce)
-            (let ((p (cache-entry-payload ce)))
-              (when (subblock-prefix-entry? p)
-                (using (e p :- subblock-prefix-entry)
-                  (when (and e.seq
-                             (fx> e.plen blen)
-                             (fx< e.plen r.plen)
-                             (string=? e.scope-tag tag)
-                             (%pvec-prefix-equal? e.pvec r.pvec e.plen))
-                    (set! best e)
-                    (set! best-k k)
-                    (set! blen e.plen)))))))
-        (if best
-          (using (be best :- subblock-prefix-entry)
-            (let ((forked (emmu-seq-fork be.seq)))
-              (if forked
-                (begin
-                  (cache-store-lookup-entry! %sb-cache-store best-k now)
-                  (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ blen)
-                  (values forked blen))
-                (values #f 0))))
-          (values #f 0))))))
+      (let* ((tag (%subblock-scope-tag s r))
+             (pinned-ce
+               (cache-store-find-and-pin!
+                 %sb-cache-store
+                 (lambda (_k ce)
+                   (let ((p (cache-entry-payload ce)))
+                     (if (subblock-prefix-entry? p)
+                       (using (e p :- subblock-prefix-entry)
+                         (if (and e.seq
+                                  (fx< e.plen r.plen)
+                                  (string=? e.scope-tag tag)
+                                  (%pvec-prefix-equal? e.pvec r.pvec e.plen))
+                           e.plen
+                           0))
+                       0)))
+                 now)))
+        (if (not pinned-ce)
+          (values #f 0)
+          (with-catch
+            (lambda (ex)
+              (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+              (raise ex))
+            (lambda ()
+              (let ((be (cache-entry-payload pinned-ce)))
+                (if (subblock-prefix-entry? be)
+                  (using (e be :- subblock-prefix-entry)
+                    (let ((forked (and e.seq (emmu-seq-fork e.seq)))
+                          (blen   e.plen))
+                      (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+                      (if forked
+                        (begin
+                          (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ blen)
+                          (values forked blen))
+                        (values #f 0))))
+                  (begin
+                    (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+                    (values #f 0)))))))))))
 
-;;; Lookup an exact-token sub-block post-prefill COW snapshot.
+;;; Lookup an exact-token sub-block post-prefill COW snapshot using atomic
+;;; `cache-store-lookup-and-pin!` so `emmu-seq-fork` cannot race eviction (M35d).
 (def (lookup-subblock-prompt-prefix! (st : server-state) (req : gen-req) (now : :integer))
   (using ((s st :- server-state)
           (r req :- gen-req))
     (if (and (%subblock-req-eligible? r) (fx> r.max-tokens 1))
-      (let* ((key ( %subblock-cache-key s r))
-             (payload (cache-store-lookup! %sb-cache-store key now)))
-        (if (and (subblock-prefix-entry? payload)
-                 (using (e payload :- subblock-prefix-entry)
-                   (and e.seq
-                        (fx= e.plen r.plen)
-                        (%pvec-exact-equal? e.pvec r.pvec r.plen))))
-          (using (e payload :- subblock-prefix-entry)
-            (let ((forked (emmu-seq-fork e.seq)))
-              (if forked
-                (begin
-                  (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ r.plen)
-                  (values forked e.first-tok))
-                (values #f -1))))
-          (values #f -1)))
+      (let* ((key (%subblock-cache-key s r))
+             (pinned-ce (cache-store-lookup-and-pin! %sb-cache-store key now)))
+        (if (not pinned-ce)
+          (values #f -1)
+          (with-catch
+            (lambda (ex)
+              (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+              (raise ex))
+            (lambda ()
+              (let ((payload (cache-entry-payload pinned-ce)))
+                (if (and (subblock-prefix-entry? payload)
+                         (using (e payload :- subblock-prefix-entry)
+                           (and e.seq
+                                (fx= e.plen r.plen)
+                                (%pvec-exact-equal? e.pvec r.pvec r.plen))))
+                  (using (e payload :- subblock-prefix-entry)
+                    (let ((forked (emmu-seq-fork e.seq))
+                          (ftok   e.first-tok))
+                      (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+                      (if forked
+                        (begin
+                          (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ r.plen)
+                          (values forked ftok))
+                        (values #f -1))))
+                  (begin
+                    (cache-store-unpin-entry! %sb-cache-store pinned-ce)
+                    (values #f -1))))))))
       (values #f -1))))
 
 ;;; Release expired (or all when `force-all? = #t`) cached COW snapshots cleanly.

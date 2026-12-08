@@ -18,7 +18,8 @@
           kontinuum.domain.cache
           kontinuum.cap.bounded-causal-epoch-cache
           kontinuum.cap.clos-eviction-policies
-          kontinuum.cap.still-cache-stat-slab)
+          kontinuum.cap.still-cache-stat-slab
+          kontinuum.cap.pin-safe-deferred-retirement)
   core:
   (.o admissions: (.o)
       scope-contract: StdCacheScopeType
@@ -43,10 +44,13 @@
           (.o make: impl.make-bounded-cache-store
               lookup!: impl.cache-store-lookup!
               lookup-entry!: impl.cache-store-lookup-entry!
+              lookup-and-pin!: impl.cache-store-lookup-and-pin!
+              find-and-pin!: impl.cache-store-find-and-pin!
               insert!: impl.cache-store-insert!
               remove!: impl.cache-store-remove!
               pin!: impl.cache-store-pin!
               unpin!: impl.cache-store-unpin!
+              unpin-entry!: impl.cache-store-unpin-entry!
               pin-ttl!: impl.cache-store-pin-ttl!
               evict-lru!: impl.cache-store-evict-lru!
               invalidate-epoch!: impl.cache-store-invalidate-epoch!
@@ -56,6 +60,8 @@
               close!: impl.cache-store-close!
               closed?: impl.cache-store-closed?
               live-count: impl.cache-store-live-count
+              retired-count: impl.cache-store-retired-count
+              epoch-fence: impl.cache-store-epoch-fence
               stats-alist: impl.cache-store-stats-alist
               reset-stats!: impl.cache-store-reset-stats!)))
   features: (.o))

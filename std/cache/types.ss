@@ -49,6 +49,7 @@
   CacheStatEntryType
   CacheVictimType
   CacheEntryVisitorFnType
+  CacheEntryScoreFnType
   CacheAdmitFnType
   CacheEvictFnType
 
@@ -75,7 +76,8 @@
 (interface EvictionPolicyIface
   (policy-kind) => :symbol)
 
-;; Sealed entry record carrying causal epoch, explicit ref pins, and TTL deadline.
+;; Sealed entry record carrying causal epoch, explicit ref pins, TTL deadline,
+;; and deferred pin-retirement tombstone flag (`retired?`, Ceiling XXXVI).
 (defstruct cache-entry
   ((key           :- :t)
    (scope-tag     :- :string)
@@ -84,7 +86,8 @@
    (last-hit-ms   :- :integer)
    (ttl-expire-ms :- :integer)
    (epoch         :- :fixnum)
-   (pins          :- :fixnum))
+   (pins          :- :fixnum)
+   (retired?      :- :boolean))
   final: #t
   transparent: #t)
 
@@ -123,6 +126,9 @@
 
 (define-type CacheEntryVisitorFnType
   (.cc Function. inputs: [CacheKeyType CacheEntryType] outputs: [Unit]))
+
+(define-type CacheEntryScoreFnType
+  (.cc Function. inputs: [CacheKeyType CacheEntryType] outputs: [Integer]))
 
 (define-type CacheAdmitFnType
   (.cc Function. inputs: [] outputs: [Bool]))
@@ -177,6 +183,8 @@
                                          outputs: [CacheStoreType])]
                              lookup!: [(.cc Function. inputs: [CacheStoreType CacheKeyType Integer] outputs: [(OrFalse CacheValueType)])]
                              lookup-entry!: [(.cc Function. inputs: [CacheStoreType CacheKeyType Integer] outputs: [(OrFalse CacheEntryType)])]
+                             lookup-and-pin!: [(.cc Function. inputs: [CacheStoreType CacheKeyType Integer] outputs: [(OrFalse CacheEntryType)])]
+                             find-and-pin!: [(.cc Function. inputs: [CacheStoreType CacheEntryScoreFnType Integer] outputs: [(OrFalse CacheEntryType)])]
                              insert!: [(.cc Function. inputs: [CacheStoreType CacheKeyType String CacheValueType Integer]
                                             optional: [Integer Integer]
                                             rest: (Or Keyword Symbol Bool CacheAdmitFnType)
@@ -184,6 +192,7 @@
                              remove!: [(.cc Function. inputs: [CacheStoreType CacheKeyType] outputs: [Bool])]
                              pin!: [(.cc Function. inputs: [CacheStoreType CacheKeyType] outputs: [Bool])]
                              unpin!: [(.cc Function. inputs: [CacheStoreType CacheKeyType] outputs: [Bool])]
+                             unpin-entry!: [(.cc Function. inputs: [CacheStoreType CacheEntryType] outputs: [Bool])]
                              pin-ttl!: [(.cc Function. inputs: [CacheStoreType CacheKeyType Integer Integer] outputs: [Bool])]
                              evict-lru!: [(.cc Function. inputs: [CacheStoreType Integer NonNegativeInt] outputs: [NonNegativeInt])]
                              invalidate-epoch!: [(.cc Function. inputs: [CacheStoreType Integer] outputs: [NonNegativeInt])]
@@ -196,6 +205,8 @@
                              close!: [(.cc Function. inputs: [CacheStoreType] outputs: [Unit])]
                              closed?: [(.cc Function. inputs: [CacheStoreType] outputs: [Bool])]
                              live-count: [(.cc Function. inputs: [CacheStoreType] outputs: [NonNegativeInt])]
+                             retired-count: [(.cc Function. inputs: [CacheStoreType] outputs: [NonNegativeInt])]
+                             epoch-fence: [(.cc Function. inputs: [CacheStoreType] outputs: [NonNegativeInt])]
                              stats-alist: [(.cc Function. inputs: [CacheStoreType] outputs: [(List CacheStatEntryType)])]
                              reset-stats!: [(.cc Function. inputs: [CacheStoreType] outputs: [Unit])])
                      sealed: #t)])
