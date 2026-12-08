@@ -14,7 +14,8 @@
 ;;;   4. 151,936-Token (Qwen2.5 Production Vocab) XGrammar-Aligned Bitset Masking Latency
 ;;;   5. Fast-Path C11 RadixTree + Continuum TTL Pinning & Autellix PLAS vs FIFO Speedup
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :std/sync/atomic
         :std/sync/channel
@@ -171,7 +172,7 @@
 (def (run-152k-bitset-bench)
   (let* ((iters 2000)
          (t0 (now-s))
-         (acc (c-kont-bitset-bench-152k iters))
+         (acc (bitset-bench-152k iters))
          (elapsed (max 0.000001 (- (now-s) t0)))
          (us-step (/ (* elapsed 1000000.0) (exact->inexact iters))))
     (unless (> acc 0) (error "152k bitset bench failed"))

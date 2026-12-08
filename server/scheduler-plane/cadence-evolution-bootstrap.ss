@@ -19,7 +19,8 @@
 ;;;      when a `serve-ensemble-handle` is active (`attach-ensemble-federated-evolution!`).
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
-(import (only-in :clan/poo/object .o .@ .call .mix)
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        (only-in :clan/poo/object .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
@@ -345,7 +346,7 @@
                                         (vh  (if (hash-table? vs) (or (hash-get vs "hysteresis_blocks_total") 0) 0)))
                                    (hash ("kv_dram_hits"                (c-kont-arena-dram-pool-hits s.arena))
                                          ("kv_dram_misses"              (c-kont-arena-dram-pool-misses s.arena))
-                                         ("radix_live_entries"          (c-kont-radix-live-entries s.radix))
+                                         ("radix_live_entries"          (radix-live-entries s.radix))
                                          ("radix_evicted_total"         (or (and (hash-table? rx)
                                                                                  (hash-get rx "evicted_total"))
                                                                             0))

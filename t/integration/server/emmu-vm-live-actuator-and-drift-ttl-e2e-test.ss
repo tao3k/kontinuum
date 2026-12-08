@@ -15,7 +15,9 @@
 ;;;      after `drift-ttl` unrelated transitions with zero hits or evictions, while fresh
 ;;;      misses cleanly re-arm the thaw window.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call .mix)
@@ -60,7 +62,7 @@
          (arena (c-kont-arena-create arena-blocks kv-bytes))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
-         (radix (c-kont-radix-create arena 16))
+         (radix (radix-create arena 16))
          (st    (make-server-state
                   name m m '#() arena eng bctx bctx radix
                   8 256 arena-blocks kv-bytes 16 64
@@ -81,7 +83,7 @@
     (values st arena eng bctx radix m)))
 
 (def (%destroy-live-test-state! arena eng bctx radix m)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
   (c-kont-arena-destroy arena)
@@ -104,7 +106,7 @@
   (test-suite "Phase 53: Live C11 EMMU Expert-VM 6/6 Closed-Loop & Bounded Drift-Epoch TTL"
 
     (test-case "1. Live C11 kont_emmu_vm_set_budget hot resize, CRIT collapse, pinned safety & QSBR race guard"
-      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+      (let* ((ps         (max 4096 (host-os-page-bytes)))
              (slot-bytes (* 4 ps))
              (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
              (shard-path (path-expand (string-append "kont-p53-emmu-vm-" (number->string (getpid)) "-t1.bin")
@@ -158,7 +160,7 @@
           (when (file-exists? shard-path) (delete-file shard-path)))))
 
     (test-case "2. Full 6/6 production cadence-evolution-bootstrap.ss live EMMU Expert-VM CRIT collapse & recovery"
-      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+      (let* ((ps         (max 4096 (host-os-page-bytes)))
              (slot-bytes (* 4 ps))
              (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
              (shard-path (path-expand (string-append "kont-p53-emmu-vm-" (number->string (getpid)) "-t2.bin")
@@ -335,7 +337,7 @@
           (check (cdr (assq 'lookahead-ring nlw)) => 18))))
 
     (test-case "6. Phase 55: production bootstrap live EMMU actuator -> VPT pressure migration stage demotion & promotion"
-      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+      (let* ((ps         (max 4096 (host-os-page-bytes)))
              (slot-bytes (* 4 ps))
              (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
              (shard-path (path-expand (string-append "kont-p55-vpt-mig-" (number->string (getpid)) ".bin")
@@ -418,7 +420,7 @@
             (when (file-exists? shard-path) (delete-file shard-path))))))
 
     (test-case "7. Phase 56: asymmetric VPT promotion hysteresis, cooldown anti-ping-pong, emergency bypass & Prometheus VPT metrics"
-      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+      (let* ((ps         (max 4096 (host-os-page-bytes)))
              (slot-bytes (* 4 ps))
              (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
              (shard-path (path-expand (string-append "kont-p56-vpt-hyst-" (number->string (getpid)) ".bin")
@@ -613,7 +615,7 @@
       (check (> (compute-vpt-demote-pressure-bps 2 0 2) 0) => #t)
       (check (<= (compute-vpt-demote-pressure-bps 100 0 1) 10000) => #t)
       ;; (b) Live last-mile loop: `cadence-evolution-bootstrap` -> atomic spillover -> `spec-batch`
-      (let* ((ps         (max 4096 (c-kont-emmu-os-page-bytes)))
+      (let* ((ps         (max 4096 (host-os-page-bytes)))
              (slot-bytes (* 4 ps))
              (tmp-dir    (or (getenv "TMPDIR" #f) "/tmp"))
              (shard-path (path-expand (string-append "kont-p58-lastmile-" (number->string (getpid)) ".bin")

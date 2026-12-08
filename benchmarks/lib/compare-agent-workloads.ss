@@ -7,7 +7,9 @@
 ;;;   [4] Nested 3-Tag Multi-Prompt Composition + Continuation Marks + Barrier
 ;;;   [5] Deterministic RLVR / GRPO Rollout (G=32, 0-ULP) + C_token Breakdown
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :std/sync/atomic
         :std/sync/nursery
@@ -23,8 +25,8 @@
 
 (def (bench-linear-fence-and-tool-agent workers)
   ;; Part 3A: Live SRFI-226 atomic one-shot linear GPU/RDMA fence enforcement
-  (let* ((ring (c-kont-ring-create 64))
-         (epoch-before (c-kont-ring-current-epoch ring))
+  (let* ((ring (epoch-ring-create 64))
+         (epoch-before (epoch-ring-current-epoch ring))
          (tag-linear (make-continuation-prompt-tag 'linear-gpu-fence))
          (captured-1shot #f)
          (second-blocked? #f))
@@ -36,19 +38,19 @@
                  (set! captured-1shot k1)
                  (abort-current-continuation tag-linear 'captured))
                tag-linear)))
-         (c-kont-ring-enqueue ring 7 101 cmd-id)
-         (c-kont-ring-dequeue-checksum ring)
-         (c-kont-ring-fence-epoch ring)))
+         (epoch-ring-enqueue! ring 7 101 cmd-id)
+         (epoch-ring-dequeue-checksum! ring)
+         (epoch-ring-fence-epoch! ring)))
      tag-linear
      (lambda (v) v))
     (captured-1shot 1)
-    (let ((epoch-after-first (c-kont-ring-current-epoch ring))
+    (let ((epoch-after-first (epoch-ring-current-epoch ring))
           (consumed-after-first? (one-shot-continuation-consumed? captured-1shot)))
       (with-catch
         (lambda (_e) (set! second-blocked? #t))
         (lambda () (captured-1shot 2)))
-      (let ((epoch-after-attack (c-kont-ring-current-epoch ring)))
-        (c-kont-ring-destroy ring)
+      (let ((epoch-after-attack (epoch-ring-current-epoch ring)))
+        (epoch-ring-destroy! ring)
         (unless (and (fx= epoch-after-first (fx+ epoch-before 1))
                      (fx= epoch-after-attack epoch-after-first)
                      consumed-after-first?
@@ -71,9 +73,9 @@
                                      ffn-dim vocab-size tpb 2026))
          (kv-bytes (c-kont-model-kv-block-bytes model))
          (arena-lru (c-kont-arena-create 256 kv-bytes))
-         (radix-lru (c-kont-radix-create arena-lru 128))
+         (radix-lru (radix-create arena-lru 128))
          (arena-ttl (c-kont-arena-create 256 kv-bytes))
-         (radix-ttl (c-kont-radix-create arena-ttl 128))
+         (radix-ttl (radix-create arena-ttl 128))
          (bctx (c-kont-batch-ctx-create model 32 64))
          (lru-hits 0)
          (ttl-hits 0)
@@ -87,9 +89,9 @@
         (let ((h (fx+ 10000 i))
               (b-lru (c-kont-slab-alloc arena-lru))
               (b-ttl (c-kont-slab-alloc arena-ttl)))
-          (c-kont-radix-insert radix-lru h b-lru 100)
-          (c-kont-radix-insert radix-ttl h b-ttl 100)
-          (c-kont-radix-pin-ttl radix-ttl h 100 5000))
+          (radix-insert! radix-lru h b-lru 100)
+          (radix-insert! radix-ttl h b-ttl 100)
+          (radix-pin-ttl! radix-ttl h 100 5000))
         (iloop (fx+ i 1))))
 
     (let bgloop ((j 0))
@@ -97,11 +99,11 @@
         (let ((h (fx+ 50000 j))
               (b-lru (c-kont-slab-alloc arena-lru))
               (b-ttl (c-kont-slab-alloc arena-ttl)))
-          (c-kont-radix-insert radix-lru h b-lru (fx+ 200 j))
-          (c-kont-radix-insert radix-ttl h b-ttl (fx+ 200 j)))
+          (radix-insert! radix-lru h b-lru (fx+ 200 j))
+          (radix-insert! radix-ttl h b-ttl (fx+ 200 j)))
         (bgloop (fx+ j 1))))
-    (c-kont-radix-evict-lru radix-lru 400 24)
-    (c-kont-radix-evict-lru radix-ttl 400 24)
+    (radix-evict-lru! radix-lru 400 24)
+    (radix-evict-lru! radix-ttl 400 24)
 
     (let ((trpc0 (now-s)))
       (with-actor-nursery
@@ -131,9 +133,9 @@
 
     (let chk ((i 0))
       (when (fx< i n-agents)
-        (when (fx>= (c-kont-radix-lookup radix-lru (fx+ 10000 i) 450) 0)
+        (when (fx>= (radix-lookup radix-lru (fx+ 10000 i) 450) 0)
           (set! lru-hits (fx+ lru-hits 1)))
-        (when (fx>= (c-kont-radix-lookup radix-ttl (fx+ 10000 i) 450) 0)
+        (when (fx>= (radix-lookup radix-ttl (fx+ 10000 i) 450) 0)
           (set! ttl-hits (fx+ ttl-hits 1)))
         (chk (fx+ i 1))))
 
@@ -168,8 +170,8 @@
         (error "Workload [3B] eval arena leak"))
       (c-kont-arena-destroy eval-arena))
 
-    (c-kont-radix-destroy radix-lru)
-    (c-kont-radix-destroy radix-ttl)
+    (radix-destroy! radix-lru)
+    (radix-destroy! radix-ttl)
     (c-kont-arena-destroy arena-lru)
     (c-kont-arena-destroy arena-ttl)
     (c-kont-batch-ctx-destroy bctx)
@@ -378,7 +380,7 @@
            (amx-us-tok (/ (* amx-ms 1000.0) (exact->inexact total-toks)))
            (det-us-tok (/ (* det-ms 1000.0) (exact->inexact total-toks)))
            (tm0 (now-s))
-           (_bs (c-kont-bitset-bench-152k 1000))
+           (_bs (bitset-bench-152k 1000))
            (mask-us (/ (* (- (now-s) tm0) 1000000.0) 1000.0))
            (zero-ulp-eq? (equal? b32-traj0 b1-traj0)))
       (c-kont-batch-ctx-destroy bctx)

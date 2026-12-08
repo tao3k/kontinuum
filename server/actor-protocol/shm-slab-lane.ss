@@ -11,7 +11,8 @@
 ;;; same-host multi-process disaggregated P/D KV handoff (`> 20-100+ GB/s`).
 ;;; Grounded in `ActorFastRpcAndShmArenaSafety.lean` (Thms 5-9) and CBMC 6.11.0.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+(import :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
@@ -440,7 +441,7 @@
                               out-u8: (out-opt :? :t := #f))
   (let* ((n   (if (fx< cnt 0) (u32vector-length zones-u32) cnt))
          (out (or out-opt (make-u8vector (fx* n 32)))))
-    (and (fx= (c-kont-mkv-compute-chain model-digest quant-mode n zones-u32 digests-u64 out) 1)
+    (and (fx= (mkv-compute-chain! model-digest quant-mode n zones-u32 digests-u64 out) 1)
          out)))
 
 (def (merkle-kv-first-divergence (chain-a : :u8vector) (chain-b : :u8vector)

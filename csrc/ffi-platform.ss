@@ -567,16 +567,7 @@
          Breq, nh, ilo, ihi, K, dk, dv, wdom, ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
-    ;; OS & Hardware Backend Taxonomy (ADR-0009)
-    (c-kont-host-os-name              ()                     nonnull-char-string "___return((char *)kont_host_os_name());")
-    (c-kont-host-arch-name            ()                     nonnull-char-string "___return((char *)kont_host_arch_name());")
-    (c-kont-backend-count             ()                     unsigned-int32      "kont_backend_count")
-    (c-kont-backend-vendor            (nonnull-char-string)  nonnull-char-string "___return((char *)kont_backend_vendor(___arg1));")
-    (c-kont-backend-runtime-api       (nonnull-char-string)  nonnull-char-string "___return((char *)kont_backend_runtime_api(___arg1));")
-    (c-kont-backend-device-class      (nonnull-char-string)  int32               "kont_backend_device_class")
-    (c-kont-backend-os-mask           (nonnull-char-string)  unsigned-int32      "kont_backend_os_mask")
     ;; Portable CPU SIMD Q4_0 & Pthread Pool Introspection / Verifier
-    (c-kont-cpu-simd-isa-name         ()                     nonnull-char-string "___return((char *)kont_cpu_simd_isa_name());")
     (c-kont-cpu-pool-thread-count     ()                     unsigned-int32      "kont_cpu_pool_thread_count")
     (c-kont-verify-cpu-simd-q4-parity (unsigned-int32 unsigned-int32) int32      "kont_verify_cpu_simd_q4_parity")
     ;; C Substrate Mechanism Framework Read-Only Capability Manifest (ADR-0089)

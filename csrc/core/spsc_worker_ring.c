@@ -120,12 +120,16 @@ static uint64_t spsc_exec_cmd(const kont_spsc_cmd_slot_t *c) {
         for (uint32_t i = c->lo; i < c->hi; ++i) {
             uint32_t nb_cap = kont_m7b_clamped_prefix_blocks(d->req_lens[i], d->tpb, d->blk_stride);
             int32_t nb = 0;
-            if (nb_cap > 0u) {
-                nb = kont_prefix_block_hashes_s32(
-                    d->all_toks + (size_t)d->req_offsets[i],
-                    nb_cap * d->tpb, d->tpb, d->req_salts[i],
-                    d->out_hashes + (size_t)i * (size_t)d->blk_stride);
-                if (nb < 0) nb = 0;
+            if (nb_cap > 0u && d->tpb > 0u) {
+                const int32_t *toks = d->all_toks + (size_t)d->req_offsets[i];
+                uint64_t *out_h = d->out_hashes + (size_t)i * (size_t)d->blk_stride, h = 0xcbf29ce484222325ULL ^ d->req_salts[i];
+                for (uint32_t b = 0u; b < nb_cap; ++b) {
+                    h = (h ^ (uint64_t)b) * 0x100000001b3ULL;
+                    for (uint32_t j = 0u; j < d->tpb; ++j)
+                        h = (h ^ (uint64_t)(uint32_t)toks[(size_t)b * (size_t)d->tpb + (size_t)j]) * 0x100000001b3ULL;
+                    out_h[b] = h;
+                }
+                nb = (int32_t)nb_cap;
             }
             d->out_counts[i] = nb;
             ++done;

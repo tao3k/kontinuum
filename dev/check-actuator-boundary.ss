@@ -105,7 +105,12 @@
                       "csrc/core/substrate_graceful_drain_checkpoint.c"
                       "csrc/include/kont_emmu_graceful_drain_checkpoint.h"
                       "csrc/core/branch_steal_ops.c"
-                      "csrc/include/kont_branch_steal.h"))
+                      "csrc/include/kont_branch_steal.h"
+                      "csrc/core/scheduler.c"
+                      "csrc/core/idwr_router.c"
+                      "csrc/core/single_flight_and_transport.c"
+                      "csrc/include/kont_single_flight.h"
+                      "csrc/core/merkle_kv_chain.c"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_mtl_graph.h"

@@ -6,7 +6,8 @@
 ;;; Lineage Planner, Persistent-Pool SMP Batch C4 Graph-KV Linearization, &
 ;;; Scheme Compute DAG Bit 22 (`KONT_DAG_CUDA_LINEAGE_GQA`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -159,7 +160,7 @@
         (check (oracle-cuda-lineage-gqa-allowed? (lowered-dag-flags d-on) 1) => #f)
         (check (oracle-cuda-lineage-gqa-allowed? (lowered-dag-flags d-off) 12) => #f)
         (check (= (lowered-dag-digest d-on)
-                  (c-kont-dag-desc-compute-digest-fields
+                  (dag-desc-compute-digest-fields
                     (lowered-dag-flags d-on)
                     (lowered-dag-cpu-gqa-min-ops d-on)
                     (lowered-dag-cpu-mla-min-ops d-on)

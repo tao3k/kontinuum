@@ -13,7 +13,8 @@
 ;;;   4. Scheme Compute DAG Bit 24 (`+dag-cuda-lineage-gqa+`) `Audit0ULP` Acceptance,
 ;;;      Scheme == C11 FNV-64 Digest Parity & Unknown-Bit-25 Fail-Closed Rejection (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -250,7 +251,7 @@
                          (dag     (compile-scheme-dag 'cuda audit? 16 1 regime 'gqa-dense 4 #f
                                     (list (cons 'cuda-lineage-gqa? lin?))))
                          (flags   (lowered-dag-flags dag))
-                         (c-dig   (c-kont-dag-desc-compute-digest-fields
+                         (c-dig   (dag-desc-compute-digest-fields
                                     flags
                                     (lowered-dag-cpu-gqa-min-ops dag)
                                     (lowered-dag-cpu-mla-min-ops dag)

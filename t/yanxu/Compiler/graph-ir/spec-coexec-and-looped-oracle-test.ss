@@ -13,7 +13,8 @@
 ;;;      Compute DAG Bits 18 & 19 (`KONT_DAG_CUDA_SELECTIVE_LOGITS`,
 ;;;      `KONT_DAG_CUDA_LOOPED_DEPTH`) Scheme-vs-C11 FNV-64 Digest Parity (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -190,7 +191,7 @@
                          (dag (compile-scheme-dag 'cuda #t 16 1 'mixed 'hybrid-ssm-moe 4 #f
                                 (list (cons 'cuda-selective-logits? sel-on?)
                                       (cons 'cuda-looped-depth? lp-on?))))
-                         (c-dig (c-kont-dag-desc-compute-digest-fields
+                         (c-dig (dag-desc-compute-digest-fields
                                   (lowered-dag-flags dag)
                                   (lowered-dag-cpu-gqa-min-ops dag)
                                   (lowered-dag-cpu-mla-min-ops dag)

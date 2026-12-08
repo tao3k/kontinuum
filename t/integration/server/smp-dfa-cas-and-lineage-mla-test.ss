@@ -7,7 +7,8 @@
 ;;; Non-EOS Special-Token Bijection & Vocab-Mismatch Fail-Closed Safety, and
 ;;; Scheme Compute DAG Bit 27 (CUDA Bounded-SMEM Lineage-Batched Flash-MLA).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -96,7 +97,7 @@
           (check (validate-lowered-dag unk-dag #t) => 'unknown-flag-bit))
         ;; Scheme == C11 canonical FNV-64 digest parity
         (check (lowered-dag-digest d-audit)
-               => (c-kont-dag-desc-compute-digest-fields
+               => (dag-desc-compute-digest-fields
                     f-audit
                     (lowered-dag-cpu-gqa-min-ops d-audit)
                     (lowered-dag-cpu-mla-min-ops d-audit)

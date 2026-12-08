@@ -5,7 +5,8 @@
 ;;; Shared formatting, timing, wave execution, OS-thread histogram, and host
 ;;; hardware topology helpers used across Kontinuum's SMP & Metal benchmarks.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi)
 
 (export now-s
@@ -33,7 +34,7 @@
     (string-append (number->string whole) "." pad frac-str)))
 
 (def (backend-name code)
-  (c-kont-backend-name-of code))
+  (backend-name-of code))
 
 ;;; Suspension-transparent cleanup helper (does not fire on Fiber yield/perform).
 (def (with-finally cleanup thunk)

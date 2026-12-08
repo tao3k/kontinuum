@@ -12,7 +12,8 @@
 ;;;     per-branch rollback, SRFI-230 atomic CAS unique winner + O(1) loser slab
 ;;;     prune) verified BOTH locally AND over `:std/ensemble/network`.
 
-(import :std/actor
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/actor
         :std/io
         :std/net/address
         :std/os/device
@@ -61,7 +62,7 @@
          (engine (c-kont-engine-create "auto" model arena 64 512))
          (bctx (c-kont-batch-ctx-create model 64 512))
          (bctx-pf (c-kont-batch-ctx-create model 64 512))
-         (radix (c-kont-radix-create arena 64))
+         (radix (radix-create arena 64))
          (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)
                       (let-values (((idev ofd) (pipe 'in)))
                         (fcntl-setfl! ofd O_NONBLOCK)

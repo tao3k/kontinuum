@@ -16,7 +16,8 @@
 ;;;   5. Stage XIII-A strict `Audit0ULP` Raw `PTQ1_0` (`B=1,4,8`) & Looped 0-ULP
 ;;;      hardware conformance on Apple Silicon Metal.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -133,7 +134,7 @@
                  (arena (c-kont-arena-create 64 bpb))
                  (eng   (c-kont-engine-create "metal" mq arena 2 64))
                  (bctx  (c-kont-batch-ctx-create mq 2 64))
-                 (radix (c-kont-radix-create arena 16))
+                 (radix (radix-create arena 16))
                  (st    (make-server-state
                           "warm-startup-64l" mq mq '#() arena eng bctx bctx radix
                           4 64 64 bpb 16 64
@@ -165,7 +166,7 @@
               (check (>= (memory-governor-reclaimable-cold-mb) 8) => #t)
               (check (< lvl-after 3) => #t)
               (check (memory-governor-admit-allowed?) => #t))
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
             (c-kont-arena-destroy arena)
@@ -190,7 +191,7 @@
                  (arena (c-kont-arena-create 64 bpb))
                  (eng   (c-kont-engine-create "metal" mq arena 2 64))
                  (bctx  (c-kont-batch-ctx-create mq 2 64))
-                 (radix (c-kont-radix-create arena 16))
+                 (radix (radix-create arena 16))
                  (seq   (c-kont-seq-create arena 16))
                  (st    (make-server-state
                           "auto-rolling-64l" mq mq '#() arena eng bctx bctx radix
@@ -245,7 +246,7 @@
                 (check (> (hash-ref (layer-slice-continuation-metrics) "slice_lookahead_overlaps") 0) => #t)))
             (c-kont-seq-release-all seq)
             (check (c-kont-arena-live-blocks arena) => 0)
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)
             (c-kont-arena-destroy arena)
@@ -294,7 +295,7 @@
         (check (memory-governor-tick! st '() 1000 (lambda (_s _f) (void)) #t) => 1)
         (check (memory-governor-hard-headroom-mb) => (- 4711 4459))
         (reset-memory-governor!)
-        (c-kont-radix-destroy (server-state-radix st))
+        (radix-destroy! (server-state-radix st))
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy e)
         (c-kont-arena-destroy (server-state-arena st))
@@ -305,7 +306,7 @@
          (arena (c-kont-arena-create arena-blks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
-         (radix (c-kont-radix-create arena 16)))
+         (radix (radix-create arena 16)))
     (make-server-state
       "mock-27b" m m '#() arena eng bctx bctx radix
       8 256 arena-blks bpb 16 64

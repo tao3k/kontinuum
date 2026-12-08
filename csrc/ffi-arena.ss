@@ -12,7 +12,7 @@
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-arena#"
   (headers "kont_abi.h" "kont_dfa.h")
   (ptr-types kont_arena_t kont_seq_t kont_offload_seq_t kont_disk_store_t
-             kont_dfa_t kont_ring_t kont_bitset_t kont_radix_t kont_tokenizer_t)
+             kont_dfa_t kont_bitset_t kont_tokenizer_t)
   (decls
     "static int32_t kont_disk_put_u32_shim(kont_disk_store_t *ds, kont_seq_t *seq, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); return kont_disk_store_put_seq_prefix(ds, seq, tp, n_tokens, dom); }"
     "static kont_seq_t* kont_disk_load_u32_shim(kont_disk_store_t *ds, kont_arena_t *a, uint32_t max_blks, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_u32) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR)); uint32_t loaded = 0u; kont_seq_t *s = kont_disk_store_load_prefix(ds, a, max_blks, tp, n_tokens, dom, &loaded); op[0] = loaded; return s; }"
@@ -60,7 +60,6 @@
     (c-kont-arena-cow-copy-blocks  (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_blocks")
     (c-kont-arena-cow-copy-bytes   (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_bytes")
     (c-kont-arena-reset-stats      (kont_arena_t*) void "kont_arena_reset_stats")
-    (c-kont-arena-bench-cow-ops    (unsigned-int32) unsigned-int64 "kont_arena_bench_cow_ops")
     (c-kont-seq-create             (kont_arena_t* unsigned-int32) kont_seq_t* "kont_seq_create")
     (c-kont-seq-fork               (kont_seq_t*) kont_seq_t* "kont_seq_fork")
     (c-kont-seq-fork-prefix        (kont_seq_t* unsigned-int32) kont_seq_t* "kont_seq_fork_prefix")
@@ -136,13 +135,6 @@
     (c-kont-dfa-get-state-mask     (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask")
     (c-kont-dfa-state-allowed-tokens-s32 (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32 unsigned-int32 scheme-object) int32 "kont_dfa_allowed_tokens_s32_shim")
     (c-kont-dfa-jump-forward-s32   (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32 unsigned-int32 scheme-object scheme-object) int32 "kont_dfa_jump_forward_s32_shim")
-    (c-kont-ring-create            (unsigned-int32) kont_ring_t* "kont_ring_create")
-    (c-kont-ring-destroy           (kont_ring_t*) void "kont_ring_destroy")
-    (c-kont-ring-enqueue           (kont_ring_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_ring_enqueue")
-    (c-kont-ring-dequeue-checksum  (kont_ring_t*) int64 "kont_ring_dequeue_checksum")
-    (c-kont-ring-fence-epoch       (kont_ring_t*) unsigned-int64 "kont_ring_fence_epoch")
-    (c-kont-ring-current-epoch     (kont_ring_t*) unsigned-int64 "kont_ring_current_epoch")
-    (c-kont-ring-bench-c           (unsigned-int32) unsigned-int64 "kont_ring_bench_c")
     (c-kont-verify-batch-invariance-f32 (unsigned-int32 unsigned-int32) int32 "kont_verify_batch_invariance_f32")
     (c-kont-verify-batch-gemm-invariance-f32 (unsigned-int32 unsigned-int32) int32 "kont_verify_batch_gemm_invariance_f32")
     (c-kont-bitset-create          (unsigned-int32) kont_bitset_t* "kont_bitset_create")
@@ -156,14 +148,4 @@
     (c-kont-bitset-has-any         (kont_bitset_t*) int32 "kont_bitset_has_any")
     (c-kont-bitset-popcount        (kont_bitset_t*) unsigned-int32 "kont_bitset_popcount")
     (c-kont-bitset-allows          (kont_bitset_t* int32) int32 "kont_bitset_allows")
-    (c-kont-bitset-apply-and-argmax-f32 (kont_bitset_t* scheme-object unsigned-int32) int32 "kont_bitset_argmax_f32_shim")
-    (c-kont-bitset-bench-152k      (unsigned-int32) unsigned-int64 "kont_bitset_bench_152k")
-    ;; RadixTree & PLAS Scheduler
-    (c-kont-radix-create           (kont_arena_t* unsigned-int32) kont_radix_t* "kont_radix_create")
-    (c-kont-radix-destroy          (kont_radix_t*) void "kont_radix_destroy")
-    (c-kont-radix-insert           (kont_radix_t* unsigned-int64 int32 unsigned-int64) int32 "kont_radix_insert")
-    (c-kont-radix-lookup           (kont_radix_t* unsigned-int64 unsigned-int64) int32 "kont_radix_lookup")
-    (c-kont-radix-pin-ttl          (kont_radix_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_radix_pin_ttl")
-    (c-kont-radix-release          (kont_radix_t* unsigned-int64) int32 "kont_radix_release")
-    (c-kont-radix-evict-lru        (kont_radix_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_radix_evict_lru")
-    (c-kont-radix-live-entries     (kont_radix_t*) unsigned-int32 "kont_radix_live_entries")))
+    (c-kont-bitset-apply-and-argmax-f32 (kont_bitset_t* scheme-object unsigned-int32) int32 "kont_bitset_argmax_f32_shim")))

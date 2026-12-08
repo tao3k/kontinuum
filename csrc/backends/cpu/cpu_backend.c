@@ -13,6 +13,7 @@
 
 #include <pthread.h>
 #include <stdatomic.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -264,7 +265,35 @@ static int32_t cpu_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype, uin
 }
 
 static uint64_t cpu_bench_bitset_152k(uint32_t batch_size, uint32_t iters) {
-    return kont_bitset_bench_152k(batch_size * iters);
+    const uint32_t V = 151936u;
+    const uint32_t total = batch_size * iters;
+    kont_bitset_t *ci_cache = kont_bitset_create(V);
+    kont_bitset_t *cd_mask  = kont_bitset_create(V);
+    kont_bitset_t *merged   = kont_bitset_create(V);
+    float *logits = (float *)malloc((size_t)V * sizeof(float));
+    if (!ci_cache || !cd_mask || !merged || !logits) {
+        kont_bitset_destroy(ci_cache);
+        kont_bitset_destroy(cd_mask);
+        kont_bitset_destroy(merged);
+        free(logits);
+        return 0;
+    }
+    for (uint32_t i = 0; i < V; ++i) {
+        logits[i] = sinf((float)(i + 1) * 0.013f);
+        if ((i % 73u) == 0u) kont_bitset_allow(ci_cache, i);
+        if ((i % 3u) != 0u)  kont_bitset_allow(cd_mask, i);
+    }
+    uint64_t acc = 0;
+    for (uint32_t it = 0; it < total; ++it) {
+        kont_bitset_intersect(merged, ci_cache, cd_mask);
+        int32_t tok = kont_bitset_apply_and_argmax_f32(merged, logits, V);
+        acc += (uint64_t)(tok >= 0 ? tok : 0);
+    }
+    free(logits);
+    kont_bitset_destroy(ci_cache);
+    kont_bitset_destroy(cd_mask);
+    kont_bitset_destroy(merged);
+    return acc;
 }
 
 static const kont_backend_ops_t g_cpu_backend_ops = {

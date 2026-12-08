@@ -5,7 +5,8 @@
 ;;; Continuous Batching Micro-Batch Coalescer, RadixTree + Continuum TTL
 ;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/csrc/ffi
         "types.ss")
 
@@ -102,31 +103,31 @@
 (def (run-radix-ttl-and-plas-scenario)
   => radix-plas-report
   (let* ((arena (c-kont-arena-create 32 4096))
-         (radix (c-kont-radix-create arena 16))
+         (radix (radix-create arena 16))
          (b0 (c-kont-slab-alloc arena))
          (b1 (c-kont-slab-alloc arena))
          ;; Tag b1 as an SSM recurrent snapshot slab to verify hybrid state metadata
          (_sk (c-kont-slab-set-state-kind arena b1 2)))
-    (c-kont-radix-insert radix 1001 b0 100)
-    (c-kont-radix-insert radix 2002 b1 110)
+    (radix-insert! radix 1001 b0 100)
+    (radix-insert! radix 2002 b1 110)
     ;; Release caller refs so radix table is the sole owner of b0, b1
     (c-kont-slab-release arena b0)
     (c-kont-slab-release arena b1)
     ;; Lookup hit + pin prefix 1001 with Continuum TTL=500ms (expires at t=600)
-    (let* ((hit-b0 (c-kont-radix-lookup radix 1001 120))
+    (let* ((hit-b0 (radix-lookup radix 1001 120))
            (prefix-hit? (= hit-b0 b0))
-           (_pin (c-kont-radix-pin-ttl radix 1001 120 500))
+           (_pin (radix-pin-ttl! radix 1001 120 500))
            ;; At t=200 (before TTL=620), evict up to 2 entries -> ONLY unpinned 2002 evicted!
-           (ev1 (c-kont-radix-evict-lru radix 200 2))
+           (ev1 (radix-evict-lru! radix 200 2))
            (ttl-protected? (and (= ev1 1)
-                                (= (c-kont-radix-lookup radix 1001 210) b0)
-                                (= (c-kont-radix-lookup radix 2002 210) -1)))
+                                (= (radix-lookup radix 1001 210) b0)
+                                (= (radix-lookup radix 2002 210) -1)))
            ;; At t=700 (after TTL=620), prefix 1001 is now cleanly evictable
-           (ev2 (c-kont-radix-evict-lru radix 700 2))
+           (ev2 (radix-evict-lru! radix 700 2))
            (live-after (c-kont-arena-live-blocks arena))
            ;; Autellix PLAS vs FIFO: 16 long 256-tok monoliths + 24 short 12-tok agents, budget=8
            (speedup-x100 (plas-bench-vs-fifo-x100 16 24 8)))
-      (c-kont-radix-destroy radix)
+      (radix-destroy! radix)
       (c-kont-arena-destroy arena)
       (make-radix-plas-report
         prefix-hit?
@@ -140,7 +141,7 @@
 (def (run-152k-vocab-bitset-benchmark (iters : :fixnum := 200))
   => bitset-152k-report
   (let* ((t0 (time->seconds (current-time)))
-         (acc (c-kont-bitset-bench-152k iters))
+         (acc (bitset-bench-152k iters))
          (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
          (us-per-step (/ (* elapsed-s 1000000.0) (exact->inexact iters))))
     (make-bitset-152k-report 151936 iters us-per-step (> acc 0))))

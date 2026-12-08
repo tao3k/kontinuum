@@ -8,7 +8,8 @@
 ;;; speculative COW verify, Vyukov SMP post-step pipeline, and SRFI-226
 ;;; verified plan rollback.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :std/os/device
         :std/os/fcntl
@@ -586,7 +587,7 @@
                         (cons #f -1)))
            (bctx (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model eff-gpu-batch max-seq-len))
-           (radix (c-kont-radix-create arena 256))
+           (radix (radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
                  max-batch max-seq-len arena-blocks kv-bytes tpb prefill-chunk
@@ -725,7 +726,7 @@
         (c-kont-engine-set-wake-fd engine -1)
         (when (car wake-pair)
           (with-catch void (lambda () (device-close (car wake-pair)))))
-        (c-kont-radix-destroy radix)
+        (radix-destroy! radix)
         (c-kont-batch-ctx-destroy bctx-pf)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy engine)

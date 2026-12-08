@@ -6,7 +6,8 @@
 ;;;   Lock-free batch post-step SSE worker, 0-ULP COW speculative decode,
 ;;;   and C4 prefix-tree boundary extraction. Strictly ZERO `Any` / `:t`.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/sync/atomic
         :std/sync/concurrent
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
@@ -303,7 +304,7 @@
                  (fx= (c-kont-arena-dram-live-blocks s.arena) 0)
                  (fx> (c-kont-arena-dram-pool-alloc-blocks s.arena) 0))
         (c-kont-arena-trim-dram-pool s.arena))
-      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256) (void))))
+      (radix-evict-lru! s.radix (if force-all? (+ now 86400000) now) 256) (void))))
 
 (def (admit-req! (st : server-state) (req : gen-req))
   => :void
@@ -339,7 +340,7 @@
                                 (set! r.kv-admit-reason rsn)
                                 ok?)
                               (or ps.offload
-                                  (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
+                                  (and ps.seq (fx>= (radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
                 0))
              (lcp-glob

@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
@@ -367,8 +368,8 @@
         (c-kont-model-destroy m)))
 
     (test-case "ADR-0006 Step B zero-copy GGUF v3 multi-quant roundtrip, 0-ULP CPU/Metal, and Qwen3 QK-RMSNorm parity"
-      (check (c-kont-format-parse "gguf") => 2)
-      (check (c-kont-format-name 2) => "gguf")
+      (check (format-parse "gguf") => 2)
+      (check (format-name 2) => "gguf")
       ;; Extended multi-quant 0-ULP GEMM parity on CPU and Metal
       (for-each
         (lambda (dt)
@@ -473,7 +474,7 @@
       (check (c-kont-verify-dram-pool-reuse-0ulp 720 4096 4) => 1))
 
     (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel, pthread row-parallel pool & cross-backend parity"
-      (let ((isa (c-kont-cpu-simd-isa-name))
+      (let ((isa (cpu-simd-isa-name))
             (threads (c-kont-cpu-pool-thread-count))
             (dev (c-kont-backend-device-name "cpu")))
         (check (pair? (member isa '("arm64-neon" "x86_64-avx2-fma" "c11-scalar"))) => #t)
@@ -541,41 +542,41 @@
             (c-kont-model-destroy m)))))
 
     (test-case "ADR-0009 OS-neutral 6-backend hardware taxonomy (CPU/CUDA/Ascend/ROCm/Vulkan/Metal) & fail-closed isolation"
-      (check (pair? (member (c-kont-host-os-name) '("linux" "darwin"))) => #t)
-      (check (pair? (member (c-kont-host-arch-name) '("arm64" "x86_64" "riscv64"))) => #t)
-      (check (c-kont-backend-count) => 6)
+      (check (pair? (member (host-os-name) '("linux" "darwin"))) => #t)
+      (check (pair? (member (host-arch-name) '("arm64" "x86_64" "riscv64"))) => #t)
+      (check (backend-count) => 6)
       ;; Huawei Ascend NPU aliases & metadata
-      (check (c-kont-backend-parse "ascend") => 5)
-      (check (c-kont-backend-parse "cann") => 5)
-      (check (c-kont-backend-parse "npu") => 5)
-      (check (c-kont-backend-parse "huawei") => 5)
-      (check (c-kont-backend-name-of 5) => "ascend")
-      (check (c-kont-backend-vendor "ascend") => "Huawei")
-      (check (c-kont-backend-runtime-api "ascend") => "CANN/AscendCL")
-      (check (c-kont-backend-device-class "ascend") => 3) ;; NPU
-      (check (c-kont-backend-os-mask "ascend") => 1)      ;; Linux only
+      (check (backend-parse "ascend") => 5)
+      (check (backend-parse "cann") => 5)
+      (check (backend-parse "npu") => 5)
+      (check (backend-parse "huawei") => 5)
+      (check (backend-name-of 5) => "ascend")
+      (check (backend-vendor "ascend") => "Huawei")
+      (check (backend-runtime-api "ascend") => "CANN/AscendCL")
+      (check (backend-device-class "ascend") => 3) ;; NPU
+      (check (backend-os-mask "ascend") => 1)      ;; Linux only
       ;; NVIDIA CUDA / AMD ROCm / Khronos Vulkan / Apple Metal / Portable CPU metadata
-      (check (c-kont-backend-vendor "cuda") => "NVIDIA")
-      (check (c-kont-backend-runtime-api "cuda") => "CUDA/cuBLAS/VMM")
-      (check (c-kont-backend-device-class "cuda") => 1)   ;; DISCRETE_GPU
-      (check (c-kont-backend-os-mask "cuda") => 1)        ;; Linux only
-      (check (c-kont-backend-vendor "rocm") => "AMD")
-      (check (c-kont-backend-os-mask "rocm") => 1)        ;; Linux only
-      (check (c-kont-backend-vendor "vulkan") => "Khronos")
-      (check (c-kont-backend-os-mask "vulkan") => 1)      ;; Linux only
-      (check (c-kont-backend-vendor "metal") => "Apple")
-      (check (c-kont-backend-device-class "metal") => 2)  ;; UNIFIED_GPU
-      (check (c-kont-backend-os-mask "metal") => 2)       ;; Darwin only
-      (check (c-kont-backend-vendor "cpu") => "Portable")
-      (check (c-kont-backend-device-class "cpu") => 0)    ;; CPU
-      (check (c-kont-backend-os-mask "cpu") => 3)         ;; Linux | Darwin (POSIX)
+      (check (backend-vendor "cuda") => "NVIDIA")
+      (check (backend-runtime-api "cuda") => "CUDA/cuBLAS/VMM")
+      (check (backend-device-class "cuda") => 1)   ;; DISCRETE_GPU
+      (check (backend-os-mask "cuda") => 1)        ;; Linux only
+      (check (backend-vendor "rocm") => "AMD")
+      (check (backend-os-mask "rocm") => 1)        ;; Linux only
+      (check (backend-vendor "vulkan") => "Khronos")
+      (check (backend-os-mask "vulkan") => 1)      ;; Linux only
+      (check (backend-vendor "metal") => "Apple")
+      (check (backend-device-class "metal") => 2)  ;; UNIFIED_GPU
+      (check (backend-os-mask "metal") => 2)       ;; Darwin only
+      (check (backend-vendor "cpu") => "Portable")
+      (check (backend-device-class "cpu") => 0)    ;; CPU
+      (check (backend-os-mask "cpu") => 3)         ;; Linux | Darwin (POSIX)
       ;; Cross-OS fail-closed check: Linux-only accelerators strictly unavailable on Darwin,
       ;; and Metal strictly unavailable on Linux.
-      (when (string=? (c-kont-host-os-name) "darwin")
+      (when (string=? (host-os-name) "darwin")
         (check (c-kont-backend-available "ascend") => 0)
         (check (c-kont-backend-available "cuda") => 0)
         (check (c-kont-backend-available "rocm") => 0))
-      (when (string=? (c-kont-host-os-name) "linux")
+      (when (string=? (host-os-name) "linux")
         (check (c-kont-backend-available "metal") => 0)))
 
     (test-case "CPU backend real 0-ULP quantized GEMM verification across all 8 dtypes (no stub)"

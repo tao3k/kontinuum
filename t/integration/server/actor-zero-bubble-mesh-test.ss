@@ -8,7 +8,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorWireCoalescingAndOverlapSafety.lean`.
 ;;; Strictly zero `thread-sleep!`, pure Feature Name symbols.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/actor
         :std/io
         :std/net/address
@@ -115,7 +116,7 @@
          (eng (c-kont-engine-create "cpu" m arena 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (bctx-pf (c-kont-batch-ctx-create m 32 64))
-         (radix (c-kont-radix-create arena arena-blocks))
+         (radix (radix-create arena arena-blocks))
          (digit-tbl (build-digit-token-table tok vsz))
          (st (make-server-state
                "synth-zb-cpu" m tok digit-tbl arena eng bctx bctx-pf radix
@@ -585,7 +586,7 @@
                 (with-catch void (lambda () (ensemble-host-close! p-host)))
                 (with-catch void (lambda () (ensemble-host-close! d-host)))
                 (for-each (lambda (x)
-                            (with-catch void (lambda () (c-kont-radix-destroy (list-ref x 0))))
+                            (with-catch void (lambda () (radix-destroy! (list-ref x 0))))
                             (with-catch void (lambda () (c-kont-batch-ctx-destroy (list-ref x 1))))
                             (with-catch void (lambda () (c-kont-batch-ctx-destroy (list-ref x 2))))
                             (with-catch void (lambda () (c-kont-engine-destroy (list-ref x 3))))
@@ -729,7 +730,7 @@
               (check (c-kont-arena-live-blocks arena) => 0)))
           (lambda ()
             (with-catch void (lambda () (shutdown-kv-disk-store!)))
-            (with-catch void (lambda () (c-kont-radix-destroy radix)))
+            (with-catch void (lambda () (radix-destroy! radix)))
             (with-catch void (lambda () (c-kont-batch-ctx-destroy bctx)))
             (with-catch void (lambda () (c-kont-batch-ctx-destroy bctx-pf)))
             (with-catch void (lambda () (c-kont-engine-destroy eng)))

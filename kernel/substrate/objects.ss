@@ -8,7 +8,9 @@
 ;;; & fixed-tile GEMM verifiers, safetensors mmap loader, and Transformer
 ;;; decode micro-engine with Gerbil v0.19 typed FFI boundary contracts.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/csrc/ffi)
 
 (export backend-symbol
@@ -141,32 +143,31 @@
   (:- (c-kont-seq-release-all seq) :fixnum))
 
 (def (ring-create (capacity : :fixnum := 1024))
-  => :foreign
-  (:- (c-kont-ring-create capacity) :foreign))
+  (epoch-ring-create capacity))
 
-(def (ring-destroy! (ring : :foreign))
+(def (ring-destroy! (ring : epoch-ring))
   => :boolean
-  (c-kont-ring-destroy ring)
+  (epoch-ring-destroy! ring)
   #t)
 
-(def (ring-enqueue! (ring : :foreign)
+(def (ring-enqueue! (ring : epoch-ring)
                     (opcode : :integer)
                     (cont-id : :integer)
                     (block-id : :integer))
   => :boolean
-  (= (c-kont-ring-enqueue ring opcode cont-id block-id) 1))
+  (= (epoch-ring-enqueue! ring opcode cont-id block-id) 1))
 
-(def (ring-dequeue-checksum! (ring : :foreign))
+(def (ring-dequeue-checksum! (ring : epoch-ring))
   => :integer
-  (:- (c-kont-ring-dequeue-checksum ring) :integer))
+  (:- (epoch-ring-dequeue-checksum! ring) :integer))
 
-(def (ring-fence-epoch! (ring : :foreign))
+(def (ring-fence-epoch! (ring : epoch-ring))
   => :integer
-  (:- (c-kont-ring-fence-epoch ring) :integer))
+  (:- (epoch-ring-fence-epoch! ring) :integer))
 
-(def (ring-current-epoch (ring : :foreign))
+(def (ring-current-epoch (ring : epoch-ring))
   => :integer
-  (:- (c-kont-ring-current-epoch ring) :integer))
+  (:- (epoch-ring-current-epoch ring) :integer))
 
 (def (verify-batch-invariance? (hidden-dim : :fixnum := 256) (batch-size : :fixnum := 64))
   => :boolean
@@ -242,7 +243,7 @@
 (def (benchmark-c11-ring (ops : :fixnum := 5000000))
   => :list
   (let* ((t0 (time->seconds (current-time)))
-         (acc (c-kont-ring-bench-c ops))
+         (acc (epoch-ring-bench ops))
          (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
          (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
          (mops (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))
@@ -254,7 +255,7 @@
 (def (benchmark-c11-cow (ops : :fixnum := 2000000))
   => :list
   (let* ((t0 (time->seconds (current-time)))
-         (acc (c-kont-arena-bench-cow-ops ops))
+         (acc (arena-bench-cow-ops ops))
          (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
          (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
          (mops (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))

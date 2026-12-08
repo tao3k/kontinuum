@@ -7,7 +7,8 @@
 ;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
 ;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -185,7 +186,7 @@
              (eng (c-kont-engine-create "cpu" m a 32 64))
              (bctx (c-kont-batch-ctx-create m 32 64))
              (bctx-pf (c-kont-batch-ctx-create m 32 64))
-             (radix (c-kont-radix-create a 32))
+             (radix (radix-create a 32))
              (st (%mk-test-server-state tok m a eng bctx bctx-pf radix 16 64 tpb))
              (sc (default-kv-scope "1:0:1:16"))
              (prompt "abcd efgh ijkl mnop qrst"))
@@ -336,7 +337,7 @@
               (sweep-global-spines! st (+ (now-ms) 9999999) #t)
               (check (c-kont-arena-live-blocks a) => 0)))
           (begin
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)

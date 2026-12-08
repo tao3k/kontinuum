@@ -1,9 +1,9 @@
-#+TITLE: ADR-0167: Wave-3 Complete Zero-Legacy FFI Excision (-57 FFI: 851 -> 794, Sub-800 Milestone): Native :std/os/* Signal/Flock Migration, Pure-Scheme Branch-Steal Table & Container/Lineage/PLAS/FWHT/CRC32C/Epoch-Ledger
+#+TITLE: ADR-0174: Wave-3 Complete Zero-Legacy FFI Excision (-57 FFI: 851 -> 794, Sub-800 Milestone): Native :std/os/* Signal/Flock Migration, Pure-Scheme Branch-Steal Table & Container/Lineage/PLAS/FWHT/CRC32C/Epoch-Ledger
 #+SDD_SCHEMA: kontinuum.adr.v1
 
-* ADR-0167: Complete Zero-Legacy Wave-3 FFI Excision (-57 FFI -> 794)
+* ADR-0174: Complete Zero-Legacy Wave-3 FFI Excision (-57 FFI -> 794)
 :PROPERTIES:
-:ID: kont-adr-0167
+:ID: kont-adr-0174
 :SDD_PARENT: kont-adr-0162
 :STATUS: Accepted
 :DATE: 2026-12-08

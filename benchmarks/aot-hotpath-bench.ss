@@ -11,7 +11,9 @@
 ;;;   D. Bit-Exact Batch-Invariant FP32 RMSNorm (batch=1 vs batch=64, 0 ULP)
 ;;;   E. AOT -O Compiled Gerbil-Ascent Multi-Node Incremental Scheduler (40 ticks x 12 conts)
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/ascent-scheduler/objects)
 (export main)
 
@@ -49,18 +51,18 @@
 
 ;;; B. Direct Gambit-C -> C11 c-lambda per-op FFI call latency (5M enq+deq pairs).
 (def (bench-gambit-to-c11-ffi ops)
-  (let* ((ring (c-kont-ring-create 1024))
+  (let* ((ring (epoch-ring-create 1024))
          (t0 (time->seconds (current-time)))
          (acc 0))
     (let loop ((i 0))
       (when (< i ops)
-        (c-kont-ring-enqueue ring 1 i (+ i 7))
-        (set! acc (+ acc (c-kont-ring-dequeue-checksum ring)))
+        (epoch-ring-enqueue! ring 1 i (+ i 7))
+        (set! acc (+ acc (epoch-ring-dequeue-checksum! ring)))
         (loop (+ i 1))))
     (let* ((elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
            (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
            (mops (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))
-      (c-kont-ring-destroy ring)
+      (epoch-ring-destroy! ring)
       (values ns-per-op mops acc))))
 
 (def (fmt2 x)
@@ -81,7 +83,7 @@
 
   (let* ((ops 10000000)
          (t0 (time->seconds (current-time)))
-         (acc (c-kont-ring-bench-c ops))
+         (acc (epoch-ring-bench ops))
          (dt (max 0.000001 (- (time->seconds (current-time)) t0))))
     (displayln "C1. Pure C11 Atomic Ring (10M ops)      : "
                (fmt2 (/ (* dt 1000000000.0) ops)) " ns/op  ("
@@ -89,7 +91,7 @@
 
   (let* ((ops 5000000)
          (t0 (time->seconds (current-time)))
-         (acc (c-kont-arena-bench-cow-ops ops))
+         (acc (arena-bench-cow-ops ops))
          (dt (max 0.000001 (- (time->seconds (current-time)) t0))))
     (displayln "C2. C11 Atomic COW Slab Fork (5M ops)   : "
                (fmt2 (/ (* dt 1000000000.0) ops)) " ns/op  ("

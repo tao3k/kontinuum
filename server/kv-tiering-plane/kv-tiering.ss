@@ -14,7 +14,7 @@
 ;;; Guarantees:
 ;;;   1. Strict GPU-quiescent offload (`inflight_engine_slots == 0` at Step 1 /
 ;;;      pre-wave boundaries in `scheduler-loop!`).
-;;;   2. Mandatory `c-kont-radix-release` before `c-kont-seq-offload-to-dram`
+;;;   2. Mandatory `radix-release!` before `c-kont-seq-offload-to-dram`
 ;;;      on session entries so block-0 refcounts never leak in HBM.
 ;;;   3. Immediate `c-kont-offload-seq-destroy` on transparent DRAM->HBM restore
 ;;;      so Host DRAM never leaks (`hbm_live == 0 && dram_live == 0` on drain).
@@ -22,7 +22,8 @@
 ;;;      preventing concurrent OOM storms while guaranteeing single-request progress.
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/sync/atomic
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
@@ -102,9 +103,9 @@
           (when is-session?
             (let ((bid0 (c-kont-seq-block-at restored 0)))
               (when (fx>= bid0 0)
-                (c-kont-radix-insert s.radix ps.phash bid0 now)
+                (radix-insert! s.radix ps.phash bid0 now)
                 (when (> ps.expire-ms now)
-                  (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
+                  (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now))))))
           (atomic-fxbox-fetch-add! *kv-pf-commits* 1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
           #t))
@@ -340,9 +341,9 @@
                 (when is-session?
                   (let ((bid0 (c-kont-seq-block-at restored 0)))
                     (when (fx>= bid0 0)
-                      (c-kont-radix-insert s.radix ps.phash bid0 now)
+                      (radix-insert! s.radix ps.phash bid0 now)
                       (when (> ps.expire-ms now)
-                        (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
+                        (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now))))))
                 (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
                 (when (fx> new-need 0)
                   (record-copy-rate-obs! new-need dt))

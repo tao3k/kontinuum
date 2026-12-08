@@ -151,10 +151,6 @@
   (fns
     ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
     (c-kont-format-probe           (nonnull-char-string) int32 "kont_format_probe")
-    (c-kont-format-parse           (nonnull-char-string) int32 "kont_format_parse")
-    (c-kont-format-name            (int32) nonnull-char-string "___return((char *)kont_format_name((kont_format_kind_t)___arg1));")
-    (c-kont-backend-parse          (nonnull-char-string) int32 "kont_backend_parse")
-    (c-kont-backend-name-of        (int32) nonnull-char-string "___return((char *)kont_backend_name_of((kont_backend_id_t)___arg1));")
     (c-kont-backend-available      (nonnull-char-string) int32 "kont_backend_available")
     (c-kont-backend-device-name    (nonnull-char-string) nonnull-char-string "___return((char *)kont_backend_device_name(___arg1));")
     (c-kont-backend-has-unified-memory (nonnull-char-string) int32 "kont_backend_has_unified_memory")
@@ -165,8 +161,6 @@
     (c-kont-model-create           (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create")
     (c-kont-model-load             (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load")
     (c-kont-model-destroy          (kont_model_t*) void "kont_model_destroy")
-    (c-kont-kv-slot-bytes          (unsigned-int32 unsigned-int32) unsigned-int32 "kont_kv_slot_bytes")
-    (c-kont-mla-slot-bytes         (unsigned-int32 unsigned-int32) unsigned-int32 "kont_mla_slot_bytes")
     (c-kont-model-set-kv-dtype     (kont_model_t* int32) int32 "kont_model_set_kv_dtype")
     (c-kont-model-create-mla-moe   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_mla_moe")
     (c-kont-model-create-gqa-moe   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_gqa_moe")
@@ -234,7 +228,6 @@
     (c-kont-engine-active-dag-digest (kont_engine_t*) unsigned-int64 "kont_engine_active_dag_digest")
     (c-kont-engine-active-dag-flags  (kont_engine_t*) unsigned-int32 "kont_engine_active_dag_flags")
     (c-kont-engine-active-dag-generation (kont_engine_t*) unsigned-int32 "kont_engine_active_dag_generation")
-    (c-kont-dag-desc-compute-digest-fields (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_dag_desc_compute_digest_fields")
     (c-kont-engine-active-plan-id       (kont_engine_t*) unsigned-int64 "kont_engine_active_plan_id")
     (c-kont-engine-active-plan-refcount (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_refcount")
     (c-kont-engine-ticket-slot     (kont_exec_ticket) int32 "___return(___arg1.slot_id);")

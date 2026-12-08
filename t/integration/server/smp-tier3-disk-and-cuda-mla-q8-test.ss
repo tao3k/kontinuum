@@ -7,7 +7,8 @@
 ;;; Parallel Persist/Hydrate (Zero-Leak Speculative Cutoff + O_NOFOLLOW), and
 ;;; Scheme Compute DAG Bits 25--26 (CUDA Split-8 Flash-MLA & Q8_0 GDN State).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
@@ -91,7 +92,7 @@
           (check (validate-lowered-dag bad-dag #t) => 'audit-forbids-fast-only-flag))
         ;; Scheme == C11 FNV-64 canonical digest parity
         (check (lowered-dag-digest d-fast)
-               => (c-kont-dag-desc-compute-digest-fields
+               => (dag-desc-compute-digest-fields
                     f-fast
                     (lowered-dag-cpu-gqa-min-ops d-fast)
                     (lowered-dag-cpu-mla-min-ops d-fast)

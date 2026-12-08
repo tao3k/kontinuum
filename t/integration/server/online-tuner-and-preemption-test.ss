@@ -6,7 +6,8 @@
 ;;; Self-Tuning Controller (`server/scheduler-plane/online-profile-tuner.ss`) & Live SRFI-226
 ;;; Hard-Watermark (92%) Delimited-Continuation Request Preemption & Resume.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -49,7 +50,7 @@
          (eng (c-kont-engine-create "cpu" m a 32 64))
          (bctx (c-kont-batch-ctx-create m 32 64))
          (bctx-pf (c-kont-batch-ctx-create m 32 64))
-         (radix (c-kont-radix-create a 128))
+         (radix (radix-create a 128))
          (st (make-server-state
                "synth-tuner-hybrid-ssm" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                16 64 64 bpb 4 32
@@ -75,7 +76,7 @@
   (reset-server-runtime-profile!)
   (reset-memory-governor!)
   (smp-exec-shutdown!)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)

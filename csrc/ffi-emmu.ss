@@ -68,7 +68,6 @@
     (c-kont-emmu-pack-compact         (kont_emmu_packstore_t* scheme-object) int32 "kont_emmu_pack_compact_shim")
     (c-kont-emmu-pack-stats           (kont_emmu_packstore_t* scheme-object) int32 "kont_emmu_pack_stats_shim")
     (c-kont-emmu-escape-execute       (kont_emmu_arena_t* kont_emmu_super32_slab_t* scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object) int32 "kont_emmu_escape_exec_shim")
-    (c-kont-emmu-os-page-bytes        () unsigned-int64 "kont_emmu_os_page_bytes")
     (c-kont-emmu-proc-phys-footprint  () unsigned-int64 "kont_emmu_proc_phys_footprint_bytes")
     (c-kont-emmu-vm-create            (unsigned-int32 unsigned-int64) kont_emmu_expert_vm_t* "kont_emmu_vm_create")
     (c-kont-emmu-vm-free              (kont_emmu_expert_vm_t*) void "kont_emmu_vm_free")

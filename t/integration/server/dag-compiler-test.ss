@@ -15,7 +15,8 @@
 ;;;      flags toggled strictly via `c-kont-engine-install-scheme-dag`, zero env vars)
 ;;;      with bit-exact `fnv64` logits parity and zero COW slab leaks.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
@@ -60,7 +61,7 @@
                  (ridge   (caddr cfg))
                  (ov      (cadddr cfg))
                  (dag     (compile-scheme-dag bk audit? ridge 1 'mixed 'mla-moe 4 #f ov))
-                 (c-dig   (c-kont-dag-desc-compute-digest-fields
+                 (c-dig   (dag-desc-compute-digest-fields
                             (lowered-dag-flags dag)
                             (lowered-dag-cpu-gqa-min-ops dag)
                             (lowered-dag-cpu-mla-min-ops dag)
@@ -123,7 +124,7 @@
                  (lowered-dag-cuda-graph-max-batch good) 7)
                => 0)
         ;; Out-of-bounds threshold MUST be rejected fail-closed even with valid digest
-        (let ((oob-dig (c-kont-dag-desc-compute-digest-fields
+        (let ((oob-dig (dag-desc-compute-digest-fields
                          (lowered-dag-flags good) 786432 786432 786432 16 512 8 16 48 99)))
           (check (c-kont-engine-install-scheme-dag
                    eng 2 1 oob-dig (lowered-dag-flags good)
@@ -134,7 +135,7 @@
         (for-each
           (lambda (fast-bit)
             (let* ((bad-flags (bitwise-ior (lowered-dag-flags good) fast-bit))
-                   (bad-dig   (c-kont-dag-desc-compute-digest-fields
+                   (bad-dig   (dag-desc-compute-digest-fields
                                 bad-flags 786432 786432 786432 16 512 8 16 48 32))
                    (bad-dag   (make-lowered-dag
                                 bad-dig bad-flags 786432 786432 786432 16 512 8 16 48 32

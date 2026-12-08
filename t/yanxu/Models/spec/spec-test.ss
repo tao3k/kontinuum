@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         (only-in :clan/poo/object .get .cc)
@@ -16,7 +17,9 @@
         :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/server/smp-plane/smp-quant
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-verify)
 (export models-spec-test)
 
 (def models-spec-test
@@ -216,22 +219,22 @@
                          (dt (list-ref tup 2))
                          (ttl (if sat? #xfffffffffffffffe (+ dt 100)))
                          (arena (c-kont-arena-create 8 64))
-                         (radix (c-kont-radix-create arena 4))
+                         (radix (radix-create arena 4))
                          (b0 (c-kont-slab-alloc arena))
                          (b1 (c-kont-slab-alloc arena)))
                     ;; Insert two blocks, duplicate-insert b0 (must NOT double-retain!), pin b0 with TTL.
-                    (let* ((i0 (c-kont-radix-insert radix 1001 b0 now))
-                           (idup (c-kont-radix-insert radix 1001 b0 (+ now 1)))
-                           (i1 (c-kont-radix-insert radix 1002 b1 (+ now 2)))
-                           (pin-ok (c-kont-radix-pin-ttl radix 1001 (+ now 3) ttl))
+                    (let* ((i0 (radix-insert! radix 1001 b0 now))
+                           (idup (radix-insert! radix 1001 b0 (+ now 1)))
+                           (i1 (radix-insert! radix 1002 b1 (+ now 2)))
+                           (pin-ok (radix-pin-ttl! radix 1001 (+ now 3) ttl))
                            ;; Evict at `now + 3 + dt`: b0 MUST survive (TTL pinned, even under huge ttl!), b1 evicted!
-                           (ev1 (c-kont-radix-evict-lru radix (+ now 3 dt) 4))
-                           (b0-still (c-kont-radix-lookup radix 1001 (+ now 3 dt)))
-                           (b1-gone  (c-kont-radix-lookup radix 1002 (+ now 3 dt)))
-                           (live-mid (c-kont-radix-live-entries radix))
+                           (ev1 (radix-evict-lru! radix (+ now 3 dt) 4))
+                           (b0-still (radix-lookup radix 1001 (+ now 3 dt)))
+                           (b1-gone  (radix-lookup radix 1002 (+ now 3 dt)))
+                           (live-mid (radix-live-entries radix))
                            (_ (c-kont-slab-release arena b0))
                            (_ (c-kont-slab-release arena b1))
-                           (_ (c-kont-radix-destroy radix))
+                           (_ (radix-destroy! radix))
                            (live-end (c-kont-arena-live-blocks arena))
                            (_ (c-kont-arena-destroy arena)))
                       (and (= i0 1) (= idup 1) (= i1 1) (= pin-ok 1)
@@ -699,12 +702,12 @@
                         (plas-destroy! sched)
                         ;; Also test Radix LRU eviction of unpinned entry at last_access_ms == UINT64_MAX!
                         (let* ((ar (c-kont-arena-create 4 64))
-                               (rx (c-kont-radix-create ar 2))
+                               (rx (radix-create ar 2))
                                (b0 (c-kont-slab-alloc ar))
-                               (_ (c-kont-radix-insert rx (+ 9000 sd) b0 #xffffffffffffffff))
-                               (ev (c-kont-radix-evict-lru rx 100 1))
+                               (_ (radix-insert! rx (+ 9000 sd) b0 #xffffffffffffffff))
+                               (ev (radix-evict-lru! rx 100 1))
                                (_ (c-kont-slab-release ar b0))
-                               (_ (c-kont-radix-destroy rx))
+                               (_ (radix-destroy! rx))
                                (live0 (c-kont-arena-live-blocks ar))
                                (_ (c-kont-arena-destroy ar)))
                           (and dup-rej?

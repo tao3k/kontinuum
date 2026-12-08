@@ -4,9 +4,11 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly String)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring epoch-ring?))
 (export BackendSymbol
         ForeignHandleValue
+        EpochRingValue
         SubstrateBenchAlist
         HardwareTopologyAlist
         ArenaCowStatsAlist
@@ -22,6 +24,9 @@
 
 (define-type (ForeignHandleValue @ Type.)
   .element?: foreign?)
+
+(define-type (EpochRingValue @ Type.)
+  .element?: epoch-ring?)
 
 (define-type (SubstrateBenchAlist @ Type.)
   .element?: (lambda (v)
@@ -70,12 +75,12 @@
                seq-fork: [(.cc Function. inputs: [ForeignHandleValue] outputs: [ForeignHandleValue])]
                seq-block-count: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
                seq-release-all!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
-               ring-create: [(.cc Function. inputs: [] optional: [Integer] outputs: [ForeignHandleValue])]
-               ring-destroy!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Bool])]
-               ring-enqueue!: [(.cc Function. inputs: [ForeignHandleValue Integer Integer Integer] outputs: [Bool])]
-               ring-dequeue-checksum!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
-               ring-fence-epoch!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
-               ring-current-epoch: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
+               ring-create: [(.cc Function. inputs: [] optional: [Integer] outputs: [EpochRingValue])]
+               ring-destroy!: [(.cc Function. inputs: [EpochRingValue] outputs: [Bool])]
+               ring-enqueue!: [(.cc Function. inputs: [EpochRingValue Integer Integer Integer] outputs: [Bool])]
+               ring-dequeue-checksum!: [(.cc Function. inputs: [EpochRingValue] outputs: [Integer])]
+               ring-fence-epoch!: [(.cc Function. inputs: [EpochRingValue] outputs: [Integer])]
+               ring-current-epoch: [(.cc Function. inputs: [EpochRingValue] outputs: [Integer])]
                verify-batch-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                verify-batch-gemm-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                verify-0ulp-gemm-f16?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]

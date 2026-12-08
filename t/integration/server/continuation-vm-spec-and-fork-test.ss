@@ -15,7 +15,8 @@
 ;;;      O(1) COW counterfactual top-K fork, CAS winner + loser pruning, trunk
 ;;;      token conservation, and exact 0 leaked COW slabs.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :std/sync/threads
@@ -106,7 +107,7 @@
              (eng (c-kont-engine-create "cpu" m a 64 96))
              (bctx (c-kont-batch-ctx-create m 64 96))
              (bctx-pf (c-kont-batch-ctx-create m 64 96))
-             (radix (c-kont-radix-create a 32))
+             (radix (radix-create a 32))
              (st (%mk-st tok m a eng bctx bctx-pf radix 16 96 tpb 64))
              (sc (default-kv-scope "1:0:1:16"))
              (prompt "abcd efgh abcd efgh abcd efgh ijkl"))
@@ -233,7 +234,7 @@
                   (reset-server-shutdown!))))
             (check (c-kont-arena-live-blocks a) => 0))
           (begin
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)

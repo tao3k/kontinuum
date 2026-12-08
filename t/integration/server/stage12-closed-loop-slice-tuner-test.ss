@@ -16,7 +16,8 @@
 ;;;        telemetry accounting (`live_sliced_waves`, `slice_segments_executed`,
 ;;;        `slice_prefetch_submitted`, `slice_evict_submitted`, `slice_yields_total`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -56,7 +57,7 @@
          (eng (c-kont-engine-create backend-name m a 8 64))
          (bctx (c-kont-batch-ctx-create m 8 64))
          (bctx-pf (c-kont-batch-ctx-create m 8 64))
-         (radix (c-kont-radix-create a 64))
+         (radix (radix-create a 64))
          (st (make-server-state
                "synth-s12" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                8 64 64 bpb 4 32
@@ -83,7 +84,7 @@
   (reset-server-runtime-profile!)
   (reset-memory-governor!)
   (smp-exec-shutdown!)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)

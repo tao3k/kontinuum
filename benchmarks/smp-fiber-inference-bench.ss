@@ -14,7 +14,8 @@
 ;;;   5. Multi-Core Parallel Multi-Layer Transformer Decode over Shared COW KV Slabs
 ;;;      (Apple Accelerate AMX BLAS + Zero-Copy Grammar Bitmasking + 0 ULP Invariance)
 
-(import :std/control
+(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :std/control
         :std/sync/atomic
         :std/sync/nursery
         :std/actor
@@ -268,7 +269,7 @@
          (done (make-atomic-fxbox 0)))
     (let rinit ((i 0))
       (when (fx< i workers)
-        (vector-set! rings i (c-kont-ring-create 1024))
+        (vector-set! rings i (epoch-ring-create 1024))
         (rinit (fx+ i 1))))
     (let ((t0 (now-s)))
       (with-nursery
@@ -282,8 +283,8 @@
                    (let iloop ((i 0) (acc 0))
                      (if (fx< i ops-per-worker)
                        (begin
-                         (c-kont-ring-enqueue ring 1 wid i)
-                         (iloop (fx+ i 1) (fx+ acc (c-kont-ring-dequeue-checksum ring))))
+                         (epoch-ring-enqueue! ring 1 wid i)
+                         (iloop (fx+ i 1) (fx+ acc (epoch-ring-dequeue-checksum! ring))))
                        (when (fx> acc 0)
                          (atomic-fxbox-fetch-add! done 1 (memory-order relaxed))))))))
              (wloop (fx+ wi 1))))))
@@ -292,7 +293,7 @@
              (ns-eff (/ (* elapsed 1000000000.0) (exact->inexact total-ops))))
         (let rfree ((i 0))
           (when (fx< i workers)
-            (c-kont-ring-destroy (vector-ref rings i))
+            (epoch-ring-destroy! (vector-ref rings i))
             (rfree (fx+ i 1))))
         (unless (fx= (atomic-fxbox-ref done (memory-order acquire)) workers)
           (error "Workload 4 invariant failed"))

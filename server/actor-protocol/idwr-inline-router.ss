@@ -10,7 +10,8 @@
 ;;; dual-threshold hysteresis + SRFI-226 clause lock + 8 B `Audit0ULP` witness)
 ;;; -> Stage 2 (`3B <-> 35B` trap/graft) with zero foreign second tokenizer.
 
-(import :std/crypto/digest
+(import (prefix-in :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops %)
+        :std/crypto/digest
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -112,7 +113,7 @@
 ;; REQ-IDWR-5 fail-closed admission check on a POO transport policy + observed Brier delta.
 (def (idwr-policy-admitted? (policy : :t := DecisionRouterTransportPolicy.)
                             (brier-delta-milli : :fixnum := 0)) => :boolean
-  (fx= (c-kont-idwr-profile-admitted
+  (fx= (%idwr-profile-admitted
          (if (.@ policy shared-tokenizer?) 1 0)
          (:- (.@ policy extra-encoder-stacks) :fixnum)
          brier-delta-milli
@@ -127,7 +128,7 @@
                                 out-meta3:   (om-opt :? :t := #f))
   (let ((op (or op-opt (make-f32vector 21 0.0)))
         (om (or om-opt (make-u32vector 3 0))))
-    (unless (fx= (c-kont-idwr-interact-f32 opt-h-f32 wq-f32 wk-f32 wv-f32 head-w-f32
+    (unless (fx= (%idwr-interact-f32! opt-h-f32 wq-f32 wk-f32 wv-f32 head-w-f32
                                            (exact->inexact head-b) num-options dim op om)
                  1)
       (error "kont_idwr_set_interact_decide_f32 failed" num-options dim))
@@ -144,7 +145,7 @@
                        recorded-witness: (rec-w 0)
                        out3:             (out3-opt :? :t := #f))
   (let ((out3 (or out3-opt (make-u64vector 3 0))))
-    (unless (fx= (c-kont-idwr-route-wave
+    (unless (fx= (%idwr-route-wave!
                    probs21-f32 meta3-u32 fault-costs-f32 burn-costs-f32 action-profiles-u8
                    (exact->inexact (.@ pol lambda-fault))
                    (exact->inexact (.@ pol lambda-burn))
@@ -166,11 +167,11 @@
 
 (def (idwr-witness-pack (range-offset : :fixnum) (profile-slot : :fixnum)
                         (confidence-u8 : :fixnum) (trigger-tag : :fixnum) (flags : :fixnum))
-  (c-kont-idwr-witness-pack range-offset profile-slot confidence-u8 trigger-tag flags))
+  (%idwr-witness-pack range-offset profile-slot confidence-u8 trigger-tag flags))
 
 (def (idwr-witness-unpack witness-u64) => :list
   (let ((out5 (make-u32vector 5 0)))
-    (unless (fx= (c-kont-idwr-witness-unpack witness-u64 out5) 1)
+    (unless (fx= (%idwr-witness-unpack! witness-u64 out5) 1)
       (error "kont_idwr_witness_unpack failed"))
     `((range-offset  . ,(:- (u32vector-ref out5 0) :fixnum))
       (profile-slot  . ,(:- (u32vector-ref out5 1) :fixnum))
@@ -220,7 +221,7 @@
                            policy:            (pol : :t := DecisionRouterTransportPolicy.)
                            brier-delta-milli: (bd : :fixnum := 8)) => :list
   (let ((out6 (make-u32vector 6 0)))
-    (unless (fx= (c-kont-idwr-eval-early-exit
+    (unless (fx= (%idwr-eval-early-exit!
                    probs21-f32 meta3-u32 pl tl
                    (:- (.@ pol early-exit-tau-milli) :fixnum)
                    (:- (.@ pol early-exit-margin-milli) :fixnum)
@@ -243,7 +244,7 @@
                          requested-mb:          (rmb : :fixnum := 256)
                          policy:                (pol : :t := DecisionRouterTransportPolicy.)) => :list
   (let ((out4 (make-u32vector 4 0)))
-    (unless (fx= (c-kont-idwr-plan-prefetch
+    (unless (fx= (%idwr-plan-prefetch!
                    probs21-f32 meta3-u32
                    (if s0? 1 0) (if sw? 1 0)
                    rk
@@ -272,7 +273,7 @@
   (let ((meta5 (make-u32vector 5 0))
         (terms (make-u32vector num-options 0))
         (masks (make-u64vector 64 0)))
-    (unless (fx= (c-kont-idwr-build-option-tree opt-lens-u32 num-options meta5 terms masks) 1)
+    (unless (fx= (%idwr-build-option-tree! opt-lens-u32 num-options meta5 terms masks) 1)
       (error "kont_idwr_build_option_tree failed" num-options))
     `((num-options           . ,(:- (u32vector-ref meta5 0) :fixnum))
       (total-nodes           . ,(:- (u32vector-ref meta5 1) :fixnum))
@@ -289,7 +290,7 @@
                                tau-halt-milli:    (th : :fixnum := 850)
                                brier-delta-milli: (bd : :fixnum := 7)) => :list
   (let ((out2 (make-u32vector 2 0)))
-    (unless (fx= (c-kont-idwr-eval-parasitic-halt
+    (unless (fx= (%idwr-eval-parasitic-halt!
                    live-hidden-f32 probe-w-f32 (exact->inexact probe-b) dim tap tl th bd out2)
                  1)
       (error "kont_idwr_eval_parasitic_halt_f32 failed" dim tap))
@@ -299,13 +300,13 @@
 ;; REQ-IDWR-5/8: Empirical Brier calibration delta (milli-Brier) for quantized decision heads.
 (def (idwr-eval-brier-delta-milli ref-probs-f32 quant-probs-f32 labels-u32
                                   (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
-  (:- (c-kont-idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
+  (:- (%idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
       :fixnum))
 
 ;; REQ-IDWR-5: Empirical top-1 argmax agreement rate (milli, [0..1000]).
 (def (idwr-eval-top1-agree-milli ref-probs-f32 quant-probs-f32
                                  (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
-  (:- (c-kont-idwr-eval-top1-agree ref-probs-f32 quant-probs-f32 n-samples num-options)
+  (:- (%idwr-eval-top1-agree ref-probs-f32 quant-probs-f32 n-samples num-options)
       :fixnum))
 
 ;; Real `decision_head.safetensors` zero-copy mmap loader + folded bilinear AMX evaluator.
@@ -363,7 +364,7 @@
                          amx-lane-cap:          (ac : :fixnum := 256)
                          lookahead-mb-cap:      (lmb : :fixnum := 256)) => :list
   (let ((out5 (make-u32vector 5 0)))
-    (unless (fx= (c-kont-idwr-govern-5lane
+    (unless (fx= (%idwr-govern-5lane!
                    hp rk mf otn (if s0? 1 0) (if sw? 1 0) ac lmb out5)
                  1)
       (error "kont_idwr_govern_5lane failed" hp rk))
@@ -377,7 +378,7 @@
 ;; (eliminates 100% of W_v matrix multiplies & v_buf DRAM traffic at wave time).
 (def (idwr-fold-wv-head wv-f32 head-w-f32 (dim : :fixnum))
   (let ((out (make-f32vector dim 0.0)))
-    (unless (fx= (c-kont-idwr-fold-wv-head wv-f32 head-w-f32 dim out) 1)
+    (unless (fx= (%idwr-fold-wv-head! wv-f32 head-w-f32 dim out) 1)
       (error "kont_idwr_fold_wv_head_f32 failed" dim))
     out))
 
@@ -388,7 +389,7 @@
                                 (dim : :fixnum) (proj-dim : :fixnum))
   (let ((op (make-f32vector 21 0.0))
         (om (make-u32vector 3 0)))
-    (unless (fx= (c-kont-idwr-fused-gather-decide
+    (unless (fx= (%idwr-fused-gather-decide!
                    buf-x-f32 batch-rows terminal-nodes-u32 wqt-f32 wkt-f32
                    head-w-f32 wv-eff-f32 (exact->inexact head-b)
                    num-options dim proj-dim op om)

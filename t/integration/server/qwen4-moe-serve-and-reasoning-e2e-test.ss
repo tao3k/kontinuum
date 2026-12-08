@@ -21,7 +21,8 @@
 ;;;   5. OpenAI `/v1/chat/completions` streaming SSE + `qwen4_moe` GGUF +
 ;;;      Ascent-Think `<think>` reasoning vs assistant answer delta lifecycle.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         (only-in :std/io open-buffered-reader open-buffered-writer
@@ -132,7 +133,7 @@
          (eng (c-kont-engine-create "cpu" m a 16 32))
          (bctx (c-kont-batch-ctx-create m 16 32))
          (bctx-pf (c-kont-batch-ctx-create m 16 32))
-         (radix (c-kont-radix-create a 64))
+         (radix (radix-create a 64))
          (st (make-server-state
                "qwen4-moe-hook-probe" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                8 32 32 bpb 4 16 (make-hash-table) (make-hash-table)
@@ -245,7 +246,7 @@
             (unregister-external-draft-provider!)
             (reset-server-runtime-profile!)
             (shutdown-live-moe-strata-cache!)
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)

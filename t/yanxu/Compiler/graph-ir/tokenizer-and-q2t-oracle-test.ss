@@ -14,7 +14,8 @@
 ;;;      Fail-Closed `Audit0ULP` Custody, Scheme==C11 FNV-64 Digest & Sliced
 ;;;      Prefix-Block Merkle Hash Parity (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -170,7 +171,7 @@
                          (c-ns   (c-kont-model-ssm-n-layers m))
                          (c-ng   (- nl c-ns))
                          (kv-dt  (c-kont-model-kv-dtype m))
-                         (kv-sb  (c-kont-kv-slot-bytes 32 kv-dt))
+                         (kv-sb  (kv-slot-bytes 32 kv-dt))
                          (o-snap (oracle-hybrid-ssm-snapshot-bytes sh sh hk hv ck))
                          (o-slab (oracle-hybrid-ssm-slab-bytes c-ns o-snap c-ng tpb kv-sb))
                          (f16-b  (oracle-gdn-state-f16-bytes sh hk hv))
@@ -208,7 +209,7 @@
                                    (list (cons 'cuda-ptq1-q2t? q2t?)
                                          (cons 'cuda-gdn-state-f16? gdn16?))))
                          (flags  (lowered-dag-flags dag))
-                         (c-dig  (c-kont-dag-desc-compute-digest-fields
+                         (c-dig  (dag-desc-compute-digest-fields
                                    flags
                                    (lowered-dag-cpu-gqa-min-ops dag)
                                    (lowered-dag-cpu-mla-min-ops dag)

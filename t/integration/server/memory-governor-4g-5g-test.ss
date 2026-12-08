@@ -14,7 +14,8 @@
 ;;;     4. 3-tier closed-loop Memory Governor (`normal -> soft -> hard -> critical -> normal`)
 ;;;        proactive idle eviction, fail-closed critical backpressure, and zero-leak drain.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -79,7 +80,7 @@
              (arena (c-kont-arena-create 32 kv-b))
              (eng   (c-kont-engine-create "cpu" m arena 4 64))
              (bctx  (c-kont-batch-ctx-create m 4 64))
-             (radix (c-kont-radix-create arena 32))
+             (radix (radix-create arena 32))
              (st    (make-mock-server-state m arena eng bctx radix 32 kv-b))
              (sweeps 0)
              (hard-sweeps 0)
@@ -125,7 +126,7 @@
 
         (memory-governor-set-test-probe! #f)
         (reset-memory-governor!)
-        (c-kont-radix-destroy radix)
+        (radix-destroy! radix)
         (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy eng)
         (check (c-kont-arena-live-blocks arena) => 0)

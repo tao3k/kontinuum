@@ -8,7 +8,8 @@
 ;;; Extracted from `bin/kontinuum-serve.ss` (ADR-0013 Stage 1C).
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -203,8 +204,8 @@
                 (let ((old (hash-get s.session-seqs r.session-id)))
                   (when old
                     (release-pinned-entry! s old #t)))
-                (c-kont-radix-insert s.radix r.phash bid now)
-                (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
+                (radix-insert! s.radix r.phash bid now)
+                (radix-pin-ttl! s.radix r.phash now r.tool-ttl-ms)
                 (let ((forked (c-kont-seq-fork r.seq)))
                   (when forked
                     (hash-put! s.session-seqs r.session-id

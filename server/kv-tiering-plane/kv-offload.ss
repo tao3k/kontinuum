@@ -13,7 +13,8 @@
 ;;;
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi-arena
@@ -171,7 +172,7 @@
           (set! ps.off-total 0)
           (atomic-fxbox-set! ps.off-state 0 (memory-order release))
           (when is-sess?
-            (c-kont-radix-release s.radix ps.phash))
+            (radix-release! s.radix ps.phash))
           (if (fx= (c-kont-seq-offload-commit off ps.seq) 1)
             (begin
               (set! ps.seq #f)
@@ -185,9 +186,9 @@
                 (let ((bid0 (c-kont-seq-block-at ps.seq 0)))
                   (when (fx>= bid0 0)
                     (let ((now (now-ms)))
-                      (c-kont-radix-insert s.radix ps.phash bid0 now)
+                      (radix-insert! s.radix ps.phash bid0 now)
                       (when (> ps.expire-ms now)
-                        (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now)))))))
+                        (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now)))))))
               (c-kont-offload-seq-destroy off)
               0))))
        ((fx= ost 3)
@@ -229,7 +230,7 @@
                       (off0 (c-kont-arena-offloaded-blocks s.arena)))
                   ;; Mandatory radix root refcount release BEFORE freeing HBM blocks (Quint Spec #17).
                   (when is-session?
-                    (c-kont-radix-release s.radix ps.phash))
+                    (radix-release! s.radix ps.phash))
                   (let ((off (c-kont-seq-offload-to-dram ps.seq)))
                     (if off
                       (let ((dt (fl* (fl- (now-s) t0) 1000.0))
@@ -248,9 +249,9 @@
                           (let ((bid0 (c-kont-seq-block-at ps.seq 0)))
                             (when (fx>= bid0 0)
                               (let ((now (now-ms)))
-                                (c-kont-radix-insert s.radix ps.phash bid0 now)
+                                (radix-insert! s.radix ps.phash bid0 now)
                                 (when (> ps.expire-ms now)
-                                  (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now)))))))
+                                  (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now)))))))
                         0)))))))))))))
 
 ;; Victim-safe non-blocking sliced offload kickoff (Quint Spec #23 & Lean Thms 75--77):

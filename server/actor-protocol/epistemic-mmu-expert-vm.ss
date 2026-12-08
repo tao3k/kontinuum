@@ -14,7 +14,8 @@
 ;;;     predictive `F_RDADVISE` / `MADV_WILLNEED` prefetch, tri-domain QSBR
 ;;;     inward-aligned `MADV_DONTNEED` eviction, and kernel `mincore()` auditing.
 
-(import (only-in :clan/poo/object .o .@ .call .has?)
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        (only-in :clan/poo/object .o .@ .call .has?)
         (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb)
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu)
@@ -39,7 +40,7 @@
         emmu-vm-get-stats)
 
 (def (emmu-host-phys-mem-bytes) (* (c-kont-hw-ram-mb) 1048576))
-(def (emmu-os-page-bytes) (c-kont-emmu-os-page-bytes))
+(def (emmu-os-page-bytes) (host-os-page-bytes))
 (def (emmu-proc-phys-footprint-bytes) (c-kont-emmu-proc-phys-footprint))
 
 (defstruct emmu-residency-plan

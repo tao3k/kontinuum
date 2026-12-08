@@ -9,7 +9,8 @@
 ;;;   3. 4-RMSNorm Sandwich + Per-Head V-RMSNorm on Dense & Sparse MoE
 ;;;   4. On-Disk HF Gemma-4 Safetensors Checkpoint -> WBT Install -> F32 & MXFP4 0-ULP
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
         (only-in :std/encoding/json json->string)
@@ -286,7 +287,7 @@
             (check (c-kont-model-sliding-window m-het) => 4)
             (check (c-kont-model-global-head-dim m-het) => 128)
             (check (c-kont-model-attention-k-eq-v m-het) => 1)
-            (let ((unif-b (fx* 2 8 (c-kont-kv-slot-bytes 128 (dtype-parse "f32")))))
+            (let ((unif-b (fx* 2 8 (kv-slot-bytes 128 (dtype-parse "f32")))))
               (check (fx< (c-kont-model-kv-block-bytes m-het) unif-b) => #t))
             (for-each
               (lambda (dt-str)

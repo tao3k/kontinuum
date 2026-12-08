@@ -10,6 +10,7 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
@@ -284,7 +285,7 @@
    (engine           :  :foreign)
    (bctx             :  :foreign)
    (bctx-pf          :  :foreign)
-   (radix            :  :foreign)
+   (radix            :  radix-cache)
    (max-batch        :  :fixnum)
    (max-seq-len      :  :fixnum)
    (arena-blocks     :  :fixnum)

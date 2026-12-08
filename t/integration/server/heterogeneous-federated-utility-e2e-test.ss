@@ -19,7 +19,8 @@
 ;;;        and dynamically scales live `kv-slice-slabs-config` + Prometheus gauge;
 ;;;      - Collapses immediately to `min-slabs` under `host-pressure = 2`.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/string/utf8
         :std/net/address
         :std/sync/atomic
@@ -58,7 +59,7 @@
          (arena (c-kont-arena-create blocks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
-         (radix (c-kont-radix-create arena 16))
+         (radix (radix-create arena 16))
          (st    (make-server-state
                   name m m '#() arena eng bctx bctx radix
                   8 256 blocks bpb 16 64
@@ -261,7 +262,7 @@
                     (.call orch .shutdown!)
                     (set-kv-slice-slabs-cap! 0)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
@@ -388,7 +389,7 @@
                         (check (hash-get (hash-get ev3 "active_strategy") "name") => "live-server-baseline"))))
                   (lambda () (.call orch .shutdown!)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
@@ -469,7 +470,7 @@
                     (.call orch .shutdown!)
                     (set-adaptive-prefill-chunk-cap! 0)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
@@ -562,7 +563,7 @@
                     (.call orch .shutdown!)
                     (set-adaptive-prefill-chunk-cap! 0)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
@@ -762,7 +763,7 @@
                     (.call orch .shutdown!)
                     (set-adaptive-prefill-chunk-cap! 0)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)

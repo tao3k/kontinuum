@@ -14,7 +14,8 @@
 ;;;     Metal MSL (live-compiled on `MTLDevice`) AND NVIDIA CUDA C++ (live
 ;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/misc/ports
         :std/sync/atomic
@@ -318,7 +319,7 @@
              (eng      (c-kont-engine-create "cpu" m a 4 16))
              (bctx     (c-kont-batch-ctx-create m 4 16))
              (bctx-pf  (c-kont-batch-ctx-create m 4 16))
-             (radix    (c-kont-radix-create a 32))
+             (radix    (radix-create a 32))
              (st       (make-server-state
                          "synth-bundle-test" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                          16 16 16 bpb 4 64
@@ -381,7 +382,7 @@
             (reset-server-runtime-profile!)
             (reset-memory-governor!)
             (smp-exec-shutdown!)
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)

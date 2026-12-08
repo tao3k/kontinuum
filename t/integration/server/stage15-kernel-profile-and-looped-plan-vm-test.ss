@@ -20,7 +20,8 @@
 ;;;   4. `server/actor-protocol/tree-repair-actor.ss` algebraic-effect runtime coverage
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
         :std/misc/ports
@@ -331,7 +332,7 @@
              (eng      (c-kont-engine-create "cpu" m arena 8 64))
              (bctx     (c-kont-batch-ctx-create m 8 64))
              (bctx-pf  (c-kont-batch-ctx-create m 8 64))
-             (radix    (c-kont-radix-create arena 128))
+             (radix    (radix-create arena 128))
              (st       (%mk-tree-server-state tok m arena eng bctx bctx-pf radix 8 64 8)))
         (dynamic-wind
           void
@@ -351,7 +352,7 @@
               (check (cdr (assq 'cow-slabs-after res)) => 0)
               (check (c-kont-arena-live-blocks arena) => 0)))
           (lambda ()
-            (c-kont-radix-destroy radix)
+            (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-engine-destroy eng)

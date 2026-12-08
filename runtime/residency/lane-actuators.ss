@@ -15,7 +15,8 @@
 ;;;     + `c-kont-arena-trim-dram-pool`) with zero-div safety and non-truncation of
 ;;;     live pinned DRAM blocks (`FederatedEvolutionShadowSafety.lean` Theorem 6).
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
@@ -154,7 +155,7 @@
     (if (< up hi) up hi)))
 
 ;; Physical C11 COW Prefix Radix LRU Cache Actuator (default lane `'cow-prefix`):
-;; Proactively evicts excess LRU prefix entries via `c-kont-radix-evict-lru` when
+;; Proactively evicts excess LRU prefix entries via `radix-evict-lru!` when
 ;; C11 lane headroom contracts or host memory pressure rises.
 (def (make-cow-prefix-radix-actuator radix
                                      (bytes-per-entry : :integer)
@@ -170,7 +171,7 @@
                 (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
                   (let* ((cap   (compute-safe-radix-entry-cap
                                   lane-bytes bytes-per-entry min-entries max-entries host-pressure))
-                         (live  (:- (c-kont-radix-live-entries radix) :integer))
+                         (live  (:- (radix-live-entries radix) :integer))
                          (now-m (if (procedure? now-ms-fn)
                                   (:- (now-ms-fn) :integer)
                                   (inexact->exact (floor (* (current-time-seconds) 1000.0))))))
@@ -178,7 +179,7 @@
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (> live cap)
                       (let* ((need (:- (- live cap) :fixnum))
-                             (ev   (:- (c-kont-radix-evict-lru radix now-m need) :fixnum)))
+                             (ev   (:- (radix-evict-lru! radix now-m need) :fixnum)))
                         (when (fx> ev 0)
                           (atomic-fxbox-fetch-add! evicted-b ev (memory-order relaxed)))))
                     cap))
@@ -186,7 +187,7 @@
                 (lambda ()
                   (hash ("lane_id"        (symbol->string target-lane-id))
                         ("target_entries" (atomic-fxbox-ref last-cap-b (memory-order acquire)))
-                        ("live_entries"   (c-kont-radix-live-entries radix))
+                        ("live_entries"   (radix-live-entries radix))
                         ("evicted_total"  (atomic-fxbox-ref evicted-b (memory-order acquire)))
                         ("actuate_count"  (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))

@@ -6,7 +6,8 @@
 ;;; Wake/Reclaim Helpers for `kontinuum-serve` (`server/scheduler-plane/serve-types.ss`).
 ;;; Re-exports core typed records & request mailbox from `server/scheduler-plane/serve-types-records.ss`.
 
-(import :std/os/device
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/os/device
         :std/sync/atomic
         :std/sync/completion
         :std/time/timeout
@@ -98,7 +99,7 @@
     (abort-pinned-offload! ps)
     (when ps.seq
       (when is-session?
-        (c-kont-radix-release s.radix ps.phash))
+        (radix-release! s.radix ps.phash))
       (c-kont-seq-release-all ps.seq)
       (set! ps.seq #f))
     (when ps.offload

@@ -7,7 +7,8 @@
 ;;; 0-ULP Sparse MoE (Softmax & Sigmoid+Aux-Free Bias, unbounded E > 256)
 ;;; across Portable C11 CPU SIMD and Apple Silicon Metal GPU.
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :std/test
         :tao3k/kontinuum/csrc/ffi)
 
 (export mla-moe-test)
@@ -15,15 +16,15 @@
 (def mla-moe-test
   (test-suite "ADR-0018 Orthogonal MLA / DSA Sparse-MLA & 0-ULP Sparse MoE (CPU + Metal)"
     (test-case "MLA latent slot compression and 17/32 orthogonal Q8_0 composition"
-      (let ((slot-f16 (c-kont-mla-slot-bytes 576 1))
-            (slot-q8  (c-kont-mla-slot-bytes 576 6))
-            (slot-f32 (c-kont-mla-slot-bytes 576 0)))
+      (let ((slot-f16 (mla-slot-bytes 576 1))
+            (slot-q8  (mla-slot-bytes 576 6))
+            (slot-f32 (mla-slot-bytes 576 0)))
         (check slot-f16 => 1152)
         (check slot-q8  => 612)
         (check slot-f32 => 2304)
         (check (* slot-q8 32) => (* slot-f16 17))
         ;; Fail-closed when 32 !| latent_dim for Q8_0
-        (check (c-kont-mla-slot-bytes 52 6) => 0)))
+        (check (mla-slot-bytes 52 6) => 0)))
 
     (test-case "Orthogonal MLA+MoE and GQA+QK-Norm+MoE metadata, DSA config, and fail-closed checks"
       (let ((m1 (c-kont-model-create-mla-moe 2 128 4 48 32 16 8 2 96 64 128 8 4242))

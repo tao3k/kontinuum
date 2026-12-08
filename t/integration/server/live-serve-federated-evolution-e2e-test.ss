@@ -20,7 +20,8 @@
 ;;;   3. Production `start-live-server-cadence-evolution!` + `live-pareto-kdt-observe-wave!`
 ;;;      + `/metrics` JSON exposition + idempotent zero-leak teardown (`Lean 4 Thm 4`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/string/utf8
         :std/net/address
@@ -63,7 +64,7 @@
          (arena (c-kont-arena-create arena-blocks kv-bytes))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
-         (radix (c-kont-radix-create arena 16))
+         (radix (radix-create arena 16))
          (st    (make-server-state
                   name m m '#() arena eng bctx bctx radix
                   8 256 arena-blocks kv-bytes 16 64
@@ -85,7 +86,7 @@
 
 (def (%destroy-live-test-state! arena eng bctx radix m)
   (check (c-kont-arena-live-blocks arena) => 0)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)
   (c-kont-arena-destroy arena)
@@ -134,10 +135,10 @@
                 (when (fx< i 4)
                   (let ((bid (c-kont-seq-append-new-block seq)))
                     (check (fx>= bid 0) => #t)
-                    (check (c-kont-radix-insert radix (+ 1001 i) bid 1000) => 1))
+                    (check (radix-insert! radix (+ 1001 i) bid 1000) => 1))
                   (lp (fx+ i 1))))
               (c-kont-seq-release-all seq))
-            (check (c-kont-radix-live-entries radix) => 4)
+            (check (radix-live-entries radix) => 4)
             (check (c-kont-arena-live-blocks arena) => 4)
 
             ;; Live production bootstrap wired to ALL 3 real physical subsystems
@@ -175,7 +176,7 @@
                     (check (hash-get kv "dram_cap_blocks") => 512)
                     (check (>= (hash-get kv "actuate_count") 1) => #t)
                     (check (>= (hash-get rx "target_entries") 4) => #t)
-                    (check (c-kont-radix-live-entries radix) => 4)
+                    (check (radix-live-entries radix) => 4)
                     (check (hash-get sp "spec_window_cap") => 15)
                     (check (self-spec-window) => 15))
                   ;; Tight headroom (h-avail=5 MiB, reserve=4 MiB -> safe=1 MiB -> kv-paged=51 blocks)
@@ -203,7 +204,7 @@
                     (check (>= (hash-get kv "trim_count") 2) => #t)
                     (check (hash-get rx "target_entries") => 0)
                     (check (hash-get rx "evicted_total") => 4)
-                    (check (c-kont-radix-live-entries radix) => 0)
+                    (check (radix-live-entries radix) => 0)
                     (check (c-kont-arena-live-blocks arena) => 0)
                     (check (hash-get sp "spec_window_cap") => 1)
                     (check (self-spec-window) => 1)

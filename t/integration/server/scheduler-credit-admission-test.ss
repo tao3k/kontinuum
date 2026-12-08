@@ -6,7 +6,8 @@
 ;;; Tier Offload, `/metrics` Telemetry & Real `engine-actor` P/D Execution Test
 ;;; (`t/integration/server/scheduler-credit-admission-test.ss`, `REQ-ANIP-1/2/6/7`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/actor
         :std/os/pid
         :std/sync/atomic
@@ -76,7 +77,7 @@
          (eng (c-kont-engine-create "cpu" m arena max-batch 64))
          (bctx (c-kont-batch-ctx-create m max-batch 64))
          (bctx-pf (c-kont-batch-ctx-create m max-batch 64))
-         (radix (c-kont-radix-create arena arena-blocks))
+         (radix (radix-create arena arena-blocks))
          (digit-tbl (build-digit-token-table tok vsz))
          (st (make-server-state
                "synth-credit-cpu" m tok digit-tbl arena eng bctx bctx-pf radix
@@ -98,7 +99,7 @@
     (values st m tok arena eng bctx bctx-pf radix)))
 
 (def (%destroy-live-cpu-env! m tok arena eng bctx bctx-pf radix)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)

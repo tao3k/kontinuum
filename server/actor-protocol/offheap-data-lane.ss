@@ -12,7 +12,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorOffheapBioAndShmBatchSafety.lean` (8/8)
 ;;; and CBMC `6.11.0 --z3` (`0/113`, `3/3` negative mutants).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+(import :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
@@ -312,7 +313,7 @@
                                 out-u8: (out-opt :? :t := #f)) => :u8vector
   (let ((out (or out-opt (make-u8vector 32)))
         (df  (single-flight-decode-flags audit? det? tb)))
-    (unless (fx= (c-kont-sf-compute-key zone-root32 edb-digest model-digest quant-mode
+    (unless (fx= (sf-compute-key! zone-root32 edb-digest model-digest quant-mode
                                         df seed fkt out) 1)
       (error "kont_sf_compute_key failed"))
     (:- out :u8vector)))
@@ -329,19 +330,19 @@
 ;; Returns 12-entry s32vector `[rdma(4), iou(4), tcp(4)]` of `(present, prov, kat, aead)`.
 (def (offheap-probe-transport-caps)
   (let ((v (make-s32vector 12 0)))
-    (c-kont-tp-probe-host-caps v)
+    (tp-probe-host-caps! v (> (c-kont-oh-aead-available) 0))
     v))
 
 (def (offheap-select-transport-driver (shm-ok? : :boolean) (require-aead? : :boolean)
                                       caps-s32 (mtls-ok? : :boolean)
                                       (payload-bytes : :fixnum)
                                       (slab-count : :fixnum := 1)) => :fixnum
-  (:- (c-kont-tp-select-driver (if shm-ok? 1 0) (if require-aead? 1 0)
+  (:- (tp-select-driver (if shm-ok? 1 0) (if require-aead? 1 0)
                                caps-s32 (if mtls-ok? 1 0) payload-bytes slab-count)
       :fixnum))
 
 (def (offheap-transport-driver-name (driver-id : :fixnum)) => :string
-  (c-kont-tp-driver-name driver-id))
+  (tp-driver-name driver-id))
 
 ;; --- Lever H19 & H20a: Algebraic Speculative Memo-Tree & Sink KV Paging ---
 
@@ -451,7 +452,7 @@
 (def +cascade-branch-steal+  4)
 
 (def (platform-name) => :string
-  (:- (c-kont-platform-name) :string))
+  (:- (host-platform-name) :string))
 
 (def (silicon-align-up n align-pow2)
   (silicon-align-up-pure n align-pow2))

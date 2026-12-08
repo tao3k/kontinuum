@@ -7,7 +7,8 @@
 ;;; (`apple-amx`, `apple-metal`, `cuda-sm90`) + Gerbil-Ascent cross-device
 ;;; overlap & effect-linearity verification + live AMX & Metal GPU execution.
 
-(import (only-in :clan/poo/object .def .o .@ .cc)
+(import :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        (only-in :clan/poo/object .def .o .@ .cc)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/csrc/ffi
         "types.ss"
@@ -134,7 +135,7 @@
          (prefix-len 8)
          (model (c-kont-model-create 4 256 4 2 768 vocab-size 8 2026))
          (arena (c-kont-arena-create (+ (* batch-size 6) 32) (c-kont-model-kv-block-bytes model)))
-         (ring (c-kont-ring-create 1024))
+         (ring (epoch-ring-create 1024))
          (dctx (c-kont-decode-ctx-create model 64))
          (bctx (c-kont-batch-ctx-create model batch-size 64))
          (root (c-kont-seq-create arena 16)))
@@ -173,8 +174,8 @@
               (init (+ b 1))))
           (let sloop ((s 0))
             (when (< s decode-steps)
-              (c-kont-ring-enqueue ring 4 s batch-size)
-              (c-kont-ring-dequeue-checksum ring)
+              (epoch-ring-enqueue! ring 4 s batch-size)
+              (epoch-ring-dequeue-checksum! ring)
               (c-kont-batch-reset bctx)
               (let push ((b 0))
                 (when (< b batch-size)
@@ -203,7 +204,7 @@
                    (speedup-x100 (quotient (* base-us 100) uni-us)))
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-decode-ctx-destroy dctx)
-              (c-kont-ring-destroy ring)
+              (epoch-ring-destroy! ring)
               (c-kont-arena-destroy arena)
               (c-kont-model-destroy model)
               (make-tile-pipeline-comparison-report

@@ -18,7 +18,8 @@
 ;;;     `coalesced_multi_req_prefill_weight_read_reduction`).
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -178,7 +179,7 @@
                          (and (< now ps.expire-ms)
                               (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f))) ok?)
                               (or (and (not decoupled-ssm?) ps.offload)
-                                  (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
+                                  (and ps.seq (fx>= (radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session)
                   (let ((m (shared-prefix-len ps.pvec r.pvec)))
                     (if decoupled-ssm?

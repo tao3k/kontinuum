@@ -20,7 +20,8 @@
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
 ;;;      (`corrupt_rejects >= 1`, zero leaked KV slabs, zero leaked SSM slots).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -72,7 +73,7 @@
          (eng (c-kont-engine-create "cpu" m a 64 128))
          (bctx (c-kont-batch-ctx-create m 64 128))
          (bctx-pf (c-kont-batch-ctx-create m 64 128))
-         (radix (c-kont-radix-create a 256))
+         (radix (radix-create a 256))
          (st (make-server-state
                "synth-27b-decoupled-ssm" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                16 128 128 bpb tpb 32
@@ -95,7 +96,7 @@
 
 (def (%destroy-env! tok m a eng bctx bctx-pf radix)
   (shutdown-kv-disk-store!)
-  (c-kont-radix-destroy radix)
+  (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
   (c-kont-engine-destroy eng)

@@ -13,7 +13,8 @@
 ;;;        WITHOUT disturbing active Regime B, rejects degrading fast-host poison (`u=85 <= 100`),
 ;;;        and executes O(1) ZERO-SHOT instant recall on Wave #1 when Regime A first arrives!
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :std/test
         :std/string/utf8
         :std/net/address
         :std/sync/atomic
@@ -50,7 +51,7 @@
          (arena (c-kont-arena-create blocks bpb))
          (eng   (c-kont-engine-create "cpu" m arena 4 64))
          (bctx  (c-kont-batch-ctx-create m 4 64))
-         (radix (c-kont-radix-create arena 16))
+         (radix (radix-create arena 16))
          (st    (make-server-state
                   name m m '#() arena eng bctx bctx radix
                   8 256 blocks bpb 16 64
@@ -168,7 +169,7 @@
                     (.call orch .shutdown!)
                     (set-adaptive-prefill-chunk-cap! 0)))))
             (lambda ()
-              (c-kont-radix-destroy radix)
+              (radix-destroy! radix)
               (c-kont-batch-ctx-destroy bctx)
               (c-kont-engine-destroy eng)
               (c-kont-arena-destroy arena)
@@ -213,7 +214,7 @@
                           (.call orch .observe-wave! 4 8000))
                         (lambda () (.call orch .shutdown!)))))
                   (lambda ()
-                    (c-kont-radix-destroy radix) (c-kont-batch-ctx-destroy bctx)
+                    (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
                     (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m)))))
             (check (file-exists? regp) => #t)
             ;; Instance 2 (same-reserve host): restores BOTH champions on boot and O(1) recalls Regime A on Wave 1!
@@ -248,7 +249,7 @@
                           (check (%active-lw-key snap) => (unbox reg-a-key-b))))
                       (lambda () (.call orch .shutdown!)))))
                 (lambda ()
-                  (c-kont-radix-destroy radix) (c-kont-batch-ctx-destroy bctx)
+                  (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
                   (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m))))
             ;; Instance 3 (stricter host: min-reserve = 16 MiB > persisted 4 MiB): fail-closed rejects ALL under-reserved entries!
             (let* ((rules (:- (.@ (make-default-tri-subsystem-mutator) rules) :list))
@@ -385,7 +386,7 @@
                                       (.call orch .shutdown!)
                                       (set-adaptive-prefill-chunk-cap! 0))))))
                             (lambda ()
-                              (c-kont-radix-destroy radix) (c-kont-batch-ctx-destroy bctx)
+                              (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx)
                               (c-kont-engine-destroy eng) (c-kont-arena-destroy arena) (c-kont-model-destroy m)))))))
                   (lambda ()
                     (stop-federated-strategy-gossip-actor! gact-b)))))
