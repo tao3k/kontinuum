@@ -1,0 +1,207 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Probationary L2 -> L0 Upward Distillation Engine & `Runtime.config` Sync
+;;; (`server/epistemic-plane/probationary-distiller.ss`, ADR-0196 Wave-13).
+;;;
+;;; Closes two Horizon 2 Post-Bandwidth Epistemic Convergence feedback loops
+;;; with strictly ZERO C/FFI imports:
+;;;   1. **Live L2 -> L0 Automatic Upward Distillation (`k >= 3`)**:
+;;;      Observes repeated deterministic `SpecComplete` L2 completions keyed by
+;;;      `(prompt-hash, contract-hash, cone-mask)`. Only when `k` consecutive
+;;;      observations agree byte-for-byte on the verified `answer-text` does it
+;;;      emit a `'promote` signal to install & graduate the morphism into the
+;;;      live L0 `still` slab. Non-deterministic drift resets the counter;
+;;;      external fact mutations purge every intersecting candidate atomically
+;;;      under the Single Coherent Invalidation Fence (Defect M9).
+;;;   2. **Live `Runtime.config` POO Hot-Reload Bridge (Zero-Restart)**:
+;;;      Translates active `ServingConfigDomain.` POO prototypes (and rollbacks)
+;;;      into live `PostBandwidthLiveBridge` control knobs (`thermal-cap-mw`,
+;;;      `short-circuit-enabled?`, `slice-us`, `k-threshold`) with O(1) gen checks.
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .@ .slot? object?))
+
+(export
+  (struct-out probationary-distiller)
+  probationary-distiller-create
+  probationary-distiller-k-threshold
+  probationary-distiller-set-k!
+  probationary-distiller-observe!
+  probationary-distiller-purge-cone!
+  probationary-distiller-candidate-count
+  probationary-distiller-telemetry
+  serving-config-proto->bridge-params)
+
+(def +distiller-default-max-entries+ 256)
+(def +distiller-default-k+ 3)
+
+;; Candidate record: #(cone-mask answer-text count seq)
+(defstruct probationary-distiller
+  ((mu            : :t)
+   (max-entries   : :fixnum)
+   (k-box         : :t)        ;; atomic-fxbox in [1, 16]
+   (table         : :t)        ;; bounded hash: composite-key -> #(cone answer count seq)
+   (seq-box       : :t)        ;; monotonic sequence for bounded oldest-eviction
+   (observations  : :t)
+   (promotions    : :t)
+   (drift-resets  : :t)
+   (cone-purges   : :t)
+   (evictions     : :t))
+  final: #t)
+
+(def (probationary-distiller-create (max-entries : :fixnum := +distiller-default-max-entries+)
+                                    (k-threshold : :fixnum := +distiller-default-k+))
+  => probationary-distiller
+  (let ((cap (fxmax 8 (fxmin 4096 max-entries)))
+        (k   (fxmax 1 (fxmin 16 k-threshold))))
+    (make-probationary-distiller
+      (make-mutex 'probationary-distiller)
+      cap
+      (make-atomic-fxbox k)
+      (make-hash-table)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0))))
+
+(def (probationary-distiller-k-threshold (d : probationary-distiller)) => :fixnum
+  (atomic-fxbox-ref d.k-box (memory-order acquire)))
+
+(def (probationary-distiller-set-k! (d : probationary-distiller) (new-k : :fixnum)) => :fixnum
+  (let ((clamped (fxmax 1 (fxmin 16 new-k))))
+    (atomic-fxbox-set! d.k-box clamped (memory-order release))
+    clamped))
+
+(def (%distiller-key (prompt-hash : :fixnum) (contract-hash : :fixnum) (cone-mask : :fixnum))
+  (list prompt-hash contract-hash cone-mask))
+
+(def (%evict-oldest-locked! (tbl : :t)) => :boolean
+  (let ((oldest-k #f)
+        (oldest-seq #f))
+    (hash-for-each
+      (lambda (k rec)
+        (let ((sq (vector-ref rec 3)))
+          (when (or (not oldest-seq) (fx< sq oldest-seq))
+            (set! oldest-k k)
+            (set! oldest-seq sq))))
+      tbl)
+    (if oldest-k
+      (begin (hash-remove! tbl oldest-k) #t)
+      #f)))
+
+;; Record a verified deterministic L2 completion.
+;; Returns `(values verdict count)` where `verdict` is one of:
+;;   - `'promote`    : reached `k` consecutive identical completions; caller installs into L0
+;;   - `'probation`  : accumulated clean consecutive match (`1 <= count < k`)
+;;   - `'drift-reset`: answer differed from prior observation; reset to `count = 1`
+(def (probationary-distiller-observe! (d : probationary-distiller)
+                                      (prompt-hash : :fixnum)
+                                      (contract-hash : :fixnum)
+                                      (cone-mask : :fixnum)
+                                      (answer-text : :string))
+  (let* ((k-req (atomic-fxbox-ref d.k-box (memory-order acquire)))
+         (key   (%distiller-key prompt-hash contract-hash cone-mask))
+         (seq   (fx+ (atomic-fxbox-fetch-add! d.seq-box 1 (memory-order relaxed)) 1))
+         (mu    d.mu)
+         (tbl   d.table))
+    (atomic-fxbox-fetch-add! d.observations 1 (memory-order relaxed))
+    (mutex-lock! mu)
+    (let ((existing (hash-get tbl key)))
+      (cond
+        ((not existing)
+         (when (fx>= (hash-length tbl) d.max-entries)
+           (when (%evict-oldest-locked! tbl)
+             (atomic-fxbox-fetch-add! d.evictions 1 (memory-order relaxed))))
+         (if (fx<= k-req 1)
+           (begin
+             (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
+             (mutex-unlock! mu)
+             (values 'promote 1))
+           (begin
+             (hash-put! tbl key (vector cone-mask answer-text 1 seq))
+             (mutex-unlock! mu)
+             (values 'probation 1))))
+        ((string=? (vector-ref existing 1) answer-text)
+         (let ((nxt (fx+ (vector-ref existing 2) 1)))
+           (if (fx>= nxt k-req)
+             (begin
+               (hash-remove! tbl key)
+               (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
+               (mutex-unlock! mu)
+               (values 'promote nxt))
+             (begin
+               (vector-set! existing 2 nxt)
+               (vector-set! existing 3 seq)
+               (mutex-unlock! mu)
+               (values 'probation nxt)))))
+        (else
+         ;; Non-deterministic drift: reset probation counter to 1 with newest sample.
+         (vector-set! existing 1 answer-text)
+         (vector-set! existing 2 1)
+         (vector-set! existing 3 seq)
+         (atomic-fxbox-fetch-add! d.drift-resets 1 (memory-order relaxed))
+         (mutex-unlock! mu)
+         (values 'drift-reset 1))))))
+
+;; Single Coherent Invalidation Fence hook: purge every probationary candidate
+;; whose fact cone intersects `dirty-cone-mask` (`0` stale-fact upward promotions).
+(def (probationary-distiller-purge-cone! (d : probationary-distiller)
+                                         (dirty-cone-mask : :fixnum)) => :fixnum
+  (if (fx= dirty-cone-mask 0)
+    0
+    (let ((mu d.mu)
+          (tbl d.table)
+          (victims '()))
+      (mutex-lock! mu)
+      (hash-for-each
+        (lambda (k rec)
+          (let ((cm (vector-ref rec 0)))
+            (when (and (not (fx= cm 0))
+                       (not (fx= (fxand cm dirty-cone-mask) 0)))
+              (set! victims (cons k victims)))))
+        tbl)
+      (for-each (lambda (k) (hash-remove! tbl k)) victims)
+      (mutex-unlock! mu)
+      (let ((n (length victims)))
+        (when (fx> n 0)
+          (atomic-fxbox-fetch-add! d.cone-purges n (memory-order relaxed)))
+        n))))
+
+(def (probationary-distiller-candidate-count (d : probationary-distiller)) => :fixnum
+  (mutex-lock! d.mu)
+  (let ((n (hash-length d.table)))
+    (mutex-unlock! d.mu)
+    n))
+
+(def (probationary-distiller-telemetry (d : probationary-distiller)) => :list
+  `((k-threshold   . ,(probationary-distiller-k-threshold d))
+    (candidates    . ,(probationary-distiller-candidate-count d))
+    (observations  . ,(atomic-fxbox-ref d.observations (memory-order acquire)))
+    (promotions    . ,(atomic-fxbox-ref d.promotions (memory-order acquire)))
+    (drift-resets  . ,(atomic-fxbox-ref d.drift-resets (memory-order acquire)))
+    (cone-purges   . ,(atomic-fxbox-ref d.cone-purges (memory-order acquire)))
+    (evictions     . ,(atomic-fxbox-ref d.evictions (memory-order acquire)))))
+
+;; Pure declarative translation from a `Profiles.Config` `ServingConfigDomain.` POO
+;; prototype into live `PostBandwidthLiveBridge` control parameters (`0` FFI):
+;;   - `bandwidth-cap-pct` in `[10, 100]` -> `thermal-cap-mw` in `[8200, 28000]` mW
+;;   - `fact-projection-mode == 'disabled` -> disables L0 short-circuit live (`#f`)
+;;   - `slice-us` in `[100, 1500]` -> live VSync frame slice target
+;;   - `k-max` in `[1, 64]` -> clamped probation threshold hint in `[1, 16]`
+(def (serving-config-proto->bridge-params proto)
+  (if (not (object? proto))
+    (values 28000 #t 1200 +distiller-default-k+ 'dfa-constrained)
+    (let* ((bw-pct (if (.slot? proto 'bandwidth-cap-pct) (.@ proto bandwidth-cap-pct) 100))
+           (sl-us  (if (.slot? proto 'slice-us) (.@ proto slice-us) 1200))
+           (fmode  (if (.slot? proto 'fact-projection-mode) (.@ proto fact-projection-mode) 'dfa-constrained))
+           (k-raw  (if (.slot? proto 'k-max) (.@ proto k-max) +distiller-default-k+))
+           (cl-bw  (fxmax 10 (fxmin 100 (if (fixnum? bw-pct) bw-pct 100))))
+           (mw     (fx+ 6000 (fx* cl-bw 220)))
+           (en?    (not (eq? fmode 'disabled)))
+           (cl-sl  (fxmax 100 (fxmin 1500 (if (fixnum? sl-us) sl-us 1200))))
+           (cl-k   (fxmax 1 (fxmin 16 (if (fixnum? k-raw) k-raw +distiller-default-k+)))))
+      (values mw en? cl-sl cl-k fmode))))

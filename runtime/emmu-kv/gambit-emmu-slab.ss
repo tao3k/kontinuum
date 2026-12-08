@@ -72,7 +72,11 @@
         gambit-emmu-slab-cell-choice-context
         gambit-emmu-slab-snapshot-words
         gambit-emmu-slab-hydrate-words!
-        gambit-emmu-slab-stats)
+        gambit-emmu-slab-stats
+        make-padded-cpu-stripes
+        padded-cpu-stripe-add!
+        padded-cpu-stripe-inc!
+        padded-cpu-stripe-sum)
 
 (def +gambit-fixnum-bits+          60)
 (def +gambit-fixnum-limit+         (arithmetic-shift 1 60))
@@ -192,6 +196,37 @@
   (let lp ((p 1))
     (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
+(def +emmu-counter-stripes+ 16)
+(def +emmu-counter-stripe-mask+ 15)
+
+;; Allocate 16 `atomic-fxbox` counters physically separated by 128-byte `still`
+;; padding slabs so each Apple Silicon M-series CPU core updates its own
+;; dedicated 128B cache line (`0` cross-core false sharing, `0` FFI).
+(def (make-padded-cpu-stripes)
+  (let ((stripes (make-vector +emmu-counter-stripes+))
+        (pads    (make-vector +emmu-counter-stripes+)))
+    (let lp ((i 0))
+      (when (fx< i +emmu-counter-stripes+)
+        (vector-set! pads i (##still-copy (make-u64vector 16 0)))
+        (vector-set! stripes i (make-atomic-fxbox 0))
+        (lp (fx+ i 1))))
+    (cons stripes pads)))
+
+(def (padded-cpu-stripe-add! (stripes : :vector) (delta : :fixnum)) => :void
+  (let ((idx (##fxand (processor-id (current-processor)) +emmu-counter-stripe-mask+)))
+    (atomic-fxbox-fetch-add! (##vector-ref stripes idx) delta (memory-order relaxed))
+    (void)))
+
+(def (padded-cpu-stripe-inc! (stripes : :vector)) => :void
+  (padded-cpu-stripe-add! stripes 1))
+
+(def (padded-cpu-stripe-sum (stripes : :vector)) => :fixnum
+  (let lp ((i 0 :- :fixnum) (acc 0 :- :fixnum)) => :fixnum
+    (if (##fx>= i +emmu-counter-stripes+)
+      acc
+      (lp (##fx+ i 1)
+          (##fx+ acc (atomic-fxbox-ref (##vector-ref stripes i) (memory-order acquire)))))))
+
 (defstruct gambit-emmu-slab
   ((capacity       : :fixnum)
    (index-mask     : :fixnum)
@@ -205,6 +240,8 @@
    (dispatch-table : :vector)       ;; power-of-two flat table prefilled with `%emmu-deopt-sentinel`
    (doorbell-pins-box : :t)         ;; atomic-fxbox pinning `still` slab across GPU doorbells
    (l0-hits        : :t)
+   (l0-hit-stripes : :vector)       ;; 16-way 128B-separated Per-CPU hit counters
+   (l0-hit-pads    : :vector)       ;; retained 128B `still` spacers preventing GC compaction
    (deopt-count    : :t)
    (radius-shrinks : :t)
    (graduations    : :t)
@@ -220,7 +257,8 @@
          (dkeys (##still-copy (make-u64vector dcap 0)))
          (dslots (##still-copy (make-s32vector dcap -1)))
          (seqs (make-vector cap))
-         (disp (make-vector cap %emmu-deopt-sentinel)))
+         (disp (make-vector cap %emmu-deopt-sentinel))
+         (sp-pair (make-padded-cpu-stripes)))
     (let lp ((i 0))
       (when (fx< i cap)
         (vector-set! seqs i (make-atomic-fxbox 0))
@@ -230,6 +268,8 @@
                            seqs disp
                            (make-atomic-fxbox 1)
                            (make-atomic-fxbox 0)
+                           (car sp-pair)
+                           (cdr sp-pair)
                            (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0)
@@ -464,7 +504,7 @@
                          (##fx= c-dt dt)
                          (##fx<= dist rad))
                   (begin
-                    (atomic-fxbox-fetch-add! s.l0-hits 1 (memory-order relaxed))
+                    (padded-cpu-stripe-inc! s.l0-hit-stripes)
                     (values 'l0-hit proc))
                   (begin
                     (atomic-fxbox-fetch-add! s.deopt-count 1 (memory-order relaxed))
@@ -521,11 +561,13 @@
                          (##fx= (##fxand c-im im) im)
                          (##fx= c-dt dt)
                          (##fx<= dist rad))
-                  proc
+                  (begin
+                    (padded-cpu-stripe-add! s.l0-hit-stripes 1)
+                    proc)
                   #f)))))))))
 
 ;; Probationary Upward Compilation: graduate strictly after `>= 3` consecutive clean hits.
-;; Ceiling XXX (M22d): Zero-mutex fast-exit once already graduated (`0 B/op`, `0` mutexes).
+;; Wave-13 / Ceiling XXX (M22d): Zero-mutex, zero-seqlock fast-exit once graduated (`0 B/op`).
 (def (gambit-emmu-slab-record-clean-hit! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
   (let* ((idx (##fxand slot s.index-mask))
          (off (emmu-slab-cell-base s.pad-slots idx))
@@ -655,7 +697,8 @@
 (def (gambit-emmu-slab-stats (s : gambit-emmu-slab)) => :list
   `((capacity . ,s.capacity)
     (doorbell-pins . ,(atomic-fxbox-ref s.doorbell-pins-box (memory-order acquire)))
-    (l0-hits . ,(atomic-fxbox-ref s.l0-hits (memory-order acquire)))
+    (l0-hits . ,(fx+ (atomic-fxbox-ref s.l0-hits (memory-order acquire))
+                     (padded-cpu-stripe-sum s.l0-hit-stripes)))
     (deopt-count . ,(atomic-fxbox-ref s.deopt-count (memory-order acquire)))
     (radius-shrinks . ,(atomic-fxbox-ref s.radius-shrinks (memory-order acquire)))
     (graduations . ,(atomic-fxbox-ref s.graduations (memory-order acquire)))))

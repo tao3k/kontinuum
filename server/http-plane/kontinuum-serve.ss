@@ -128,7 +128,8 @@
     ;; REQ-EZPR-5 Boot Barrier: hydrate durable epistemic slab & open short-circuit plane.
     (let ((pb (default-post-bandwidth-live-bridge)))
       (unless (post-bandwidth-serving-online? pb)
-        (post-bandwidth-boot-serving-plane! pb 1)))
+        (post-bandwidth-boot-serving-plane! pb 1))
+      (post-bandwidth-sync-dynamic-config! pb))
     (def (handle-health (_req : Request) (resp : ResponseHandler))
       => :void
       (let ((ep (evolution-engine-epoch-snapshot evo-engine)))
@@ -197,6 +198,9 @@
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
                   (let* ((_cfg-reloaded (poll-serve-dynamic-config-throttled!))
+                         (_pb-cfg-sync  (when (fx> _cfg-reloaded 0)
+                                          (post-bandwidth-sync-dynamic-config!
+                                            (default-post-bandwidth-live-bridge))))
                          (live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))
                          (fact-updates-raw (json-get obj "fact_updates"))

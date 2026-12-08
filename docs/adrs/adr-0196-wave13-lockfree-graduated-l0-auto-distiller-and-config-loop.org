@@ -1,0 +1,91 @@
+#+TITLE: ADR-0196 — Wave-13 Lock-Free Graduated L0 Seqlock Quiescence, 128B Per-CPU Striped Counters, Live L2 -> L0 Probationary Auto-Distillation & Runtime.config POO Closed-Loop Control
+#+AUTHOR: tao3k team
+#+DATE: 2026-12-08
+#+STARTUP: overview
+
+:PROPERTIES:
+:ID:         kont-adr-0196
+:STATUS:     Accepted
+:PARADIGM:   Post-Bandwidth Epistemic Convergence (Horizon 2)
+:CEILINGS:   Ceilings I-XXIX + Wave-13 Silicon Scaling & Self-Distilling Closure
+:END:
+
+* Context
+
+Wave-12 (=ADR-0195=, pushed as =5f6a6e50=) unified =PostBandwidthLiveBridge= with
+=EpistemicServingPlane= and transparently wired zero-DRAM L0 short-circuiting into
+Kontinuum's sealed 5-route OpenAI HTTP surface. Real Apple M2 Pro (=--:p8=)
+benchmarks immediately exposed three concrete silicon and closed-loop gaps:
+
+1. *Graduated-Slot Seqlock Write Storm*: =gambit-emmu-slab-record-clean-hit!=
+   unconditionally acquired =s.mu= and flipped the slot's seqlock (=even -> odd -> even=)
+   on *every* L0 hit even after the slot had already graduated (=word[+10] == 1=).
+   Across 8 SMP threads reading the same graduated hot slot, this serialized readers,
+   caused 128B cache-line invalidation storms, produced =2/24,000= bounded-retry
+   misses, and capped HTTP short-circuit throughput at =15.7 kops/s= (=w=4=) /
+   =13.6 kops/s= (=w=8=).
+2. *Per-Hit Allocations & Global Shared Atomic Bouncing*: =PostBandwidthLiveBridge=
+   still invoked the POO =epistemic-serving-plane-handle!= path (allocating POO =.o=
+   objects, =make-eva=, =(.call emmu stats)= alists, and =epistemic-request-desc=
+   structs on every hit), acquired =br.mu= on clean fact cones, and incremented
+   shared global =atomic-fxbox= counters across all 8 cores.
+3. *Open Horizon 2 Feedback Loops*:
+   - Deterministic =SpecComplete= L2 completions did not yet automatically accumulate
+     probationary matches (=k >= 3=) to self-distill into the live L0 =still= slab.
+   - =Runtime.config= POO hot-reloads (=ServingConfigDomain.=) were not yet closed
+     into =PostBandwidthLiveBridge='s live thermal cap, VSync slice target, probation
+     threshold, and short-circuit enable gate.
+
+* Decision
+
+Implement Wave-13 in 100% pure True-SMP Gerbil/Gambit Scheme with strictly *ZERO*
+new C/FFI bindings and strict preservation of the sealed 5-route HTTP surface:
+
+1. *Pillar A — Lock-Free Graduated L0 Quiescence & 128B Per-CPU Striped Counters*:
+   - =runtime/emmu-kv/gambit-emmu-slab.ss=: Short-circuit
+     =gambit-emmu-slab-record-clean-hit!= via an unboxed lock-free read of
+     =word[+10] == 1= (0 mutexes, 0 seqlock writes, 0 cache-line invalidations once
+     graduated; =revoke-morphism!= and =record-counterexample!= clear =word[+10]=
+     under the seqlock to restore probation). Export 16-way 128B-=still=-spaced
+     Per-CPU striped counters (=make-padded-cpu-stripes=, =padded-cpu-stripe-add!=,
+     =padded-cpu-stripe-inc!=, =padded-cpu-stripe-sum=) indexed by Gambit's native
+     =(processor-id (current-processor))=.
+   - =server/epistemic-plane/short-circuit-serving.ss=: Drive
+     =%epistemic-serving-plane-handle-fast-core!= with Per-CPU striped hit/entropy
+     counters and sum them transparently in =epistemic-serving-plane-metrics=.
+   - =server/scheduler-plane/post-bandwidth-live-bridge.ss=: Add atomic
+     =dirty-mask-box=, =world-epoch-box=, =cached-slab-gen-box=, and
+     =short-circuit-enabled-box= mirrors; add zero-lock/zero-alloc
+     =post-bandwidth-try-http-short-circuit-fast!= delegating directly to
+     =epistemic-serving-plane-handle-fast!= with Per-CPU striped hit accounting;
+     wire =server/http-plane/epistemic-short-circuit-adapter.ss= onto it.
+2. *Pillar B — Automatic L2 -> L0 Probationary Upward Distillation (=k >= 3=) & =___PERM= / M18 Bridge*:
+   - =server/epistemic-plane/probationary-distiller.ss= (NEW, =0= FFI): Bounded
+     probationary candidate tracker requiring =k= consecutive byte-identical
+     =SpecComplete= observations before emitting ='promote=; resets to =1= on
+     non-deterministic drift; atomically purges intersecting candidates under the
+     Single Coherent Invalidation Fence (=probationary-distiller-purge-cone!=).
+   - Wire =post-bandwidth-observe-l2-completion!=, =observe-epistemic-l2-completion!=,
+     =post-bandwidth-mount-perm-dfa!=, and Ceiling XXV-XXVI / M18
+     =post-bandwidth-{stage-tool!,commit-tools!,guarded-rewind!,admit-handoff!}=
+     into =PostBandwidthLiveBridge= and =/health= / =/metrics= telemetry.
+3. *Pillar C — Live =Runtime.config= POO Hot-Reload Closed-Loop Control*:
+   - Map =ServingConfigDomain.= POO prototypes purely via
+     =serving-config-proto->bridge-params= (=bandwidth-cap-pct [10..100] ->
+     thermal-cap-mw [8200..28000] mW=, =fact-projection-mode == 'disabled ->
+     short-circuit-enabled = #f=, =slice-us [100..1500] us=, =k-max [1..16]=).
+   - Wire =post-bandwidth-attach-dynamic-config!= and
+     =post-bandwidth-sync-dynamic-config!= into =post-bandwidth-scheduler-tick!=
+     and =server/http-plane/kontinuum-serve.ss= (=0= restarts, =0= weight reloads,
+     seamless =dynamic-config-rollback!= recovery).
+
+* Verification
+
+- *Gate 1 Formal*:
+  - Lean 4: =dev/proofs/lean/LockFreeGraduatedL0AndDistillerSafety.lean=
+    (26 theorems, =-DwarningAsError=true=, =0 sorry=, =0 axioms=, =DIGIT_IDENTS=[]=).
+  - SysML v2: =dev/sysml/compiler/structural-context/lockfree-graduated-l0-and-distiller-protocols.sysml=
+    (=sysml -validate -strict=, =0 errors=, =AuditWaveThirteenSafety() = true=, 5 witnesses).
+- *Gate 2 Silicon (=Apple M2 Pro, -:p8=)*:
+  - True-SMP =--no-cache= suite =t/integration/server/wave13-lockfree-l0-distiller-and-config-test.ss=
+    plus full regression battery and Before-vs-After M2 Pro 8-core throughput/scaling proof.

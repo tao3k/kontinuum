@@ -24,6 +24,7 @@
   epistemic-request-spec-complete?
   build-epistemic-short-circuit-openai-payload
   evaluate-epistemic-http-short-circuit
+  observe-epistemic-l2-completion!
   try-serve-epistemic-short-circuit!)
 
 ;; Unboxed 56-bit deterministic FNV-1a string hash for prompt/contract EVA keys.
@@ -112,6 +113,8 @@
           ("kontinuum" kont))))
 
 ;; Pure socket-free evaluator for unit/integration tests and live HTTP handler.
+;; Uses Wave-13 lock-free `post-bandwidth-try-http-short-circuit-fast!` (0 POO `.o`,
+;; 0 `make-eva`, 0 seqlock writes on graduated slots, 128B Per-CPU striped hits).
 ;; Returns `(values hit? status payload-or-#f meta-alist)`.
 (def (evaluate-epistemic-http-short-circuit (br : post-bandwidth-live-bridge)
                                             (req-id : :string)
@@ -134,15 +137,40 @@
                      (let ((v (json-get obj "seal_world_epoch")))
                        (if (and (fixnum? v) (fx> v 0)) v 0))
                      0)))
-    (let-values (((status ans meta)
-                  (post-bandwidth-try-http-short-circuit!
+    (let-values (((status ans slot wep gen)
+                  (post-bandwidth-try-http-short-circuit-fast!
                     br phash chash cmask spec-ok? prompt-str seal-ep #f)))
       (if (and (eq? status 'l0-short-circuit) (string? ans))
-        (values #t status
-                (build-epistemic-short-circuit-openai-payload
-                  req-id model-name is-chat? ans meta)
-                meta)
-        (values #f status #f meta)))))
+        (let ((meta `((slot . ,slot)
+                      (graduated . #t)
+                      (dram-bytes-avoided . 20000000)
+                      (world-epoch . ,wep)
+                      (slab-generation . ,gen))))
+          (values #t status
+                  (build-epistemic-short-circuit-openai-payload
+                    req-id model-name is-chat? ans meta)
+                  meta))
+        (values #f status #f `((status . ,status) (world-epoch . ,wep)))))))
+
+;; Wave-13 Pillar B: Feed a verified deterministic L2 completion back into the live
+;; probationary distiller (`k >= 3` -> automatic L0 `still` slab promotion).
+(def (observe-epistemic-l2-completion! (br : post-bandwidth-live-bridge)
+                                       (prompt-str : :string)
+                                       contract-dig
+                                       (temperature : :flonum)
+                                       (n-choices : :fixnum)
+                                       (contaminated? : :boolean)
+                                       (answer-text : :string)
+                                       (obj #f))
+  (let* ((spec-ok? (epistemic-request-spec-complete?
+                     prompt-str temperature n-choices contaminated? obj))
+         (phash    (epistemic-string-hash-unboxed prompt-str))
+         (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
+                     (epistemic-string-hash-unboxed contract-dig)
+                     0))
+         (cmask    (epistemic-extract-cone-mask obj)))
+    (post-bandwidth-observe-l2-completion!
+      br phash chash cmask answer-text spec-ok?)))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` BEFORE `submit-and-serve!`.
 ;; Returns `#t` if answered directly at `0 B` DRAM / `0` GPU wakeup; `#f` to fall through

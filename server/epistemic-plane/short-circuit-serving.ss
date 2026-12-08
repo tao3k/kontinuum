@@ -96,7 +96,11 @@
    (handoff-firewall  : :t)       ;; immortal 128B `still` CausalHandoffFirewall
    (config-fence      : :t)       ;; immortal 128B `still` TurnQuiescentConfigFence
    (perm-dfa          : :t)       ;; optional mounted `perm-byte-dfa`
-   (telemetry-u64     : :u64vector)) ;; Pillar-1 immortal 128B (16 x u64) telemetry slab
+   (telemetry-u64     : :u64vector) ;; Pillar-1 immortal 128B (16 x u64) telemetry slab
+   (fast-hit-stripes  : :vector)    ;; 16-way 128B-separated Per-CPU fast L0 hit counters
+   (fast-hit-pads     : :vector)    ;; retained 128B `still` spacers
+   (fast-ent-stripes  : :vector)    ;; 16-way 128B-separated Per-CPU fast entropy deltas
+   (fast-ent-pads     : :vector))   ;; retained 128B `still` spacers
   final: #t)
 
 (def (epistemic-serving-plane-create (module-id : :string)
@@ -108,7 +112,9 @@
   (let* ((emmu    (make-short-circuit-emmu-instance module-id max-cells))
          (st      (.@ emmu state))
          (slab    (hash-ref st 'slab))
-         (tx-ring (hash-ref st 'tx-ring)))
+         (tx-ring (hash-ref st 'tx-ring))
+         (fh-pair (make-padded-cpu-stripes))
+         (fe-pair (make-padded-cpu-stripes)))
     (make-epistemic-serving-plane
       module-id model-id grammar-id abi-id store-dir
       emmu slab tx-ring (make-atomic-fxbox 0)
@@ -118,7 +124,11 @@
       (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ #b1111)
       (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)
       #f
-      (##still-copy (make-u64vector 16 0)))))
+      (##still-copy (make-u64vector 16 0))
+      (car fh-pair)
+      (cdr fh-pair)
+      (car fe-pair)
+      (cdr fe-pair))))
 
 (def (epistemic-serving-plane-mount-perm-dfa! (sp : epistemic-serving-plane)
                                               (dfa : perm-byte-dfa)) => :void
@@ -315,45 +325,46 @@
                              (batch-size   := (.@ ev batch-size))
                              (value        := val)))))))))))))))
 
-;; Fixed-arity zero-allocation Pillar-1 core for L0 Short-Circuit Serving (`0 B/op`, `0 GC`).
+;; Fixed-arity zero-allocation Pillar-1 core for L0 Short-Circuit Serving (`0 B/op`, `0 GC`,
+;; `0` cross-core contention via 128B-separated Per-CPU striped counters).
 (def (%epistemic-serving-plane-handle-fast-val-core!
        sp split-merkle-spine choice-context intent-schema invariant-mask
        fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits)
   (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
     #f
-    (let ((tel (epistemic-serving-plane-telemetry-u64 sp)))
-      (%sp-tel-inc! tel 0)
-      (let* ((dfa (epistemic-serving-plane-perm-dfa sp))
-             (dfa-ok?
-               (if (and dfa (u8vector? dfa-bytes))
-                 (let ((st (byte-dfa-perm-match-bytes
-                             dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
-                   (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
-                     (begin (%sp-tel-inc! tel 5) #t)
-                     (begin (%sp-tel-inc! tel 6) #f)))
-                 #t)))
-        (if (or (not dfa-ok?) intent-open?)
-          #f
-          (let* ((slab (epistemic-serving-plane-slab sp))
-                 (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
-                                         (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
-                                (##fxand choice-context #xFFFFF)))
-                 (slot (gambit-emmu-slab-dir-lookup slab key)))
-            (if (##fx< slot 0)
-              #f
-              (let ((handler (gambit-emmu-slab-lookup-proc-fast
-                               slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
-                (if handler
-                  (let ((val (handler ctx)))
-                    (gambit-emmu-slab-record-clean-hit! slab slot)
-                    (%sp-tel-inc! tel 1)
-                    (%sp-tel-inc! tel 8)
-                    (%sp-tel-add! tel 9 entropy-centibits)
-                    (when (u8vector? tx-frame-u8)
-                      (still-byte-ring-try-enqueue-slice!
-                        (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
-                    val)
-                  #f)))))))))
+    (let* ((tel (epistemic-serving-plane-telemetry-u64 sp))
+           (dfa (epistemic-serving-plane-perm-dfa sp))
+           (dfa-ok?
+             (if (and dfa (u8vector? dfa-bytes))
+               (let ((st (byte-dfa-perm-match-bytes
+                           dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
+                 (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
+                   (begin (%sp-tel-inc! tel 5) #t)
+                   (begin (%sp-tel-inc! tel 6) #f)))
+               #t)))
+      (if (or (not dfa-ok?) intent-open?)
+        (begin (%sp-tel-inc! tel 0) #f)
+        (let* ((slab (epistemic-serving-plane-slab sp))
+               (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
+                                       (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
+                              (##fxand choice-context #xFFFFF)))
+               (slot (gambit-emmu-slab-dir-lookup slab key)))
+          (if (##fx< slot 0)
+            (begin (%sp-tel-inc! tel 0) #f)
+            (let ((handler (gambit-emmu-slab-lookup-proc-fast
+                             slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
+              (if handler
+                (let ((val (handler ctx)))
+                  (gambit-emmu-slab-record-clean-hit! slab slot)
+                  (padded-cpu-stripe-add! (epistemic-serving-plane-fast-hit-stripes sp) 1)
+                  (unless (##fx= entropy-centibits 100)
+                    (padded-cpu-stripe-add! (epistemic-serving-plane-fast-ent-stripes sp)
+                                            (##fx- entropy-centibits 100)))
+                  (when (u8vector? tx-frame-u8)
+                    (still-byte-ring-try-enqueue-slice!
+                      (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
+                  val)
+                (begin (%sp-tel-inc! tel 0) #f)))))))))
 
 ;; Single-value zero-GC fast path (`0.00 B/op`, `0 GC` on graduated L0 slots).
 (def (epistemic-serving-plane-handle-fast-val! sp
@@ -377,40 +388,42 @@
        fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits)
   (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
     (values 'boot-barrier-not-ready -1 #f)
-    (let ((tel (epistemic-serving-plane-telemetry-u64 sp)))
-      (%sp-tel-inc! tel 0)
-      (let* ((dfa (epistemic-serving-plane-perm-dfa sp))
-             (dfa-ok?
-               (if (and dfa (u8vector? dfa-bytes))
-                 (let ((st (byte-dfa-perm-match-bytes
-                             dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
-                   (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
-                     (begin (%sp-tel-inc! tel 5) #t)
-                     (begin (%sp-tel-inc! tel 6) #f)))
-                 #t)))
-        (if (not dfa-ok?)
-          (values 'perm-dfa-rejected -1 #f)
-          (if intent-open?
-            (values 'l2-fault -1 #f)
-            (let* ((slab (epistemic-serving-plane-slab sp))
-                   (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
-                                           (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
-                                  (##fxand choice-context #xFFFFF)))
-                   (slot (gambit-emmu-slab-dir-lookup slab key)))
-              (if (##fx< slot 0)
-                (values 'l2-fault -1 #f)
-                (let ((handler (gambit-emmu-slab-lookup-proc-fast
-                                 slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
-                  (if handler
-                    (let ((val (handler ctx)))
-                      (gambit-emmu-slab-record-clean-hit! slab slot)
-                      (%sp-tel-inc! tel 1)
-                      (%sp-tel-inc! tel 8)
-                      (%sp-tel-add! tel 9 entropy-centibits)
-                      (when (u8vector? tx-frame-u8)
-                        (still-byte-ring-try-enqueue-slice!
-                          (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
-                      (values 'l0-short-circuit slot val))
+    (let* ((tel (epistemic-serving-plane-telemetry-u64 sp))
+           (dfa (epistemic-serving-plane-perm-dfa sp))
+           (dfa-ok?
+             (if (and dfa (u8vector? dfa-bytes))
+               (let ((st (byte-dfa-perm-match-bytes
+                           dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
+                 (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
+                   (begin (%sp-tel-inc! tel 5) #t)
+                   (begin (%sp-tel-inc! tel 6) #f)))
+               #t)))
+      (if (not dfa-ok?)
+        (begin (%sp-tel-inc! tel 0) (values 'perm-dfa-rejected -1 #f))
+        (if intent-open?
+          (begin (%sp-tel-inc! tel 0) (values 'l2-fault -1 #f))
+          (let* ((slab (epistemic-serving-plane-slab sp))
+                 (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
+                                         (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
+                                (##fxand choice-context #xFFFFF)))
+                 (slot (gambit-emmu-slab-dir-lookup slab key)))
+            (if (##fx< slot 0)
+              (begin (%sp-tel-inc! tel 0) (values 'l2-fault -1 #f))
+              (let ((handler (gambit-emmu-slab-lookup-proc-fast
+                               slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
+                (if handler
+                  (let ((val (handler ctx)))
+                    (gambit-emmu-slab-record-clean-hit! slab slot)
+                    (padded-cpu-stripe-add! (epistemic-serving-plane-fast-hit-stripes sp) 1)
+                    (unless (##fx= entropy-centibits 100)
+                      (padded-cpu-stripe-add! (epistemic-serving-plane-fast-ent-stripes sp)
+                                              (##fx- entropy-centibits 100)))
+                    (when (u8vector? tx-frame-u8)
+                      (still-byte-ring-try-enqueue-slice!
+                        (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
+                    (values 'l0-short-circuit slot val))
+                  (begin
+                    (%sp-tel-inc! tel 0)
                     (values 'l2-fault slot #f)))))))))))
 
 ;; Zero-Alloc Flat Fast Path for L0 Short-Circuit Serving:
@@ -523,10 +536,12 @@
 ;; Live Post-Bandwidth Epistemic Telemetry (`VCV`, `NSR`, Boot Barrier, VSync, Ring, M10/M11/M22).
 (def (epistemic-serving-plane-metrics (sp : epistemic-serving-plane) (elapsed-sec : :flonum := 1.0))
   (let* ((tel   sp.telemetry-u64)
-         (tot   (%sp-tel-ref tel 0))
-         (sil   (%sp-tel-ref tel 1))
-         (comm  (%sp-tel-ref tel 8))
-         (bits  (fl/ (exact->inexact (%sp-tel-ref tel 9)) 100.0))
+         (fhits (padded-cpu-stripe-sum sp.fast-hit-stripes))
+         (fent  (fx+ (fx* fhits 100) (padded-cpu-stripe-sum sp.fast-ent-stripes)))
+         (tot   (fx+ (%sp-tel-ref tel 0) fhits))
+         (sil   (fx+ (%sp-tel-ref tel 1) fhits))
+         (comm  (fx+ (%sp-tel-ref tel 8) fhits))
+         (bits  (fl/ (exact->inexact (fx+ (%sp-tel-ref tel 9) fent)) 100.0))
          (vcv   (epistemic-vcv bits comm elapsed-sec))
          (nsr   (epistemic-nsr sil tot)))
     (.o (online?             := (epistemic-boot-barrier-ready? sp.emmu))

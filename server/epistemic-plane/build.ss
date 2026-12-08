@@ -12,6 +12,7 @@
         "frontier-governance"
         "multi-choice"
         "plan-repair"
+        "probationary-distiller"
         "program-verifiers"
         "sampler-config"
         "short-circuit-serving")))
