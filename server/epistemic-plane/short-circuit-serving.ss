@@ -26,6 +26,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
@@ -44,14 +45,40 @@
   epistemic-serving-plane-flush-port!
   epistemic-serving-plane-handle!
   epistemic-serving-plane-handle-fast!
+  epistemic-serving-plane-handle-fast-val!
   epistemic-serving-plane-stage-tool!
   epistemic-serving-plane-commit-tools!
   epistemic-serving-plane-guarded-rewind!
   epistemic-serving-plane-admit-handoff!
+  epistemic-serving-plane-open-turn!
+  epistemic-serving-plane-close-think!
+  epistemic-serving-plane-close-turn!
+  epistemic-serving-plane-hot-reload-config!
   epistemic-serving-plane-flush-elevator!
   epistemic-serving-plane-cascade!
   epistemic-serving-plane-seal-checkpoint!
   epistemic-serving-plane-metrics)
+
+;; Pillar-1 Single 128B (16 x u64) Immortal `still` Telemetry Slab (`REQ-TQCE-4`):
+;; Replaces 10 individual heap `atomic-fxbox` counters with 1 non-pointer cache line.
+;;   word 0: total-reqs
+;;   word 1: silent-steps
+;;   word 2: gpu-submits
+;;   word 3: elevator-batches
+;;   word 4: srfi-suspensions
+;;   word 5: dfa-accepted
+;;   word 6: dfa-rejected
+;;   word 7: vsync-denied
+;;   word 8: verified-commits
+;;   word 9: entropy-centibits
+(defrules %sp-tel-ref ()
+  ((_ v idx) (:- (##u64vector-ref v idx) :fixnum)))
+
+(defrules %sp-tel-add! ()
+  ((_ v idx delta) (##u64vector-set! v idx (##fx+ (##u64vector-ref v idx) delta))))
+
+(defrules %sp-tel-inc! ()
+  ((_ v idx) (##u64vector-set! v idx (##fx+ (##u64vector-ref v idx) 1))))
 
 (defstruct epistemic-serving-plane
   ((module-id         : :string)
@@ -67,17 +94,9 @@
    (frame-bank        : frame-quantum-bank)
    (effect-ledger     : :t)       ;; immortal 128B `still` ToolEffectLedger
    (handoff-firewall  : :t)       ;; immortal 128B `still` CausalHandoffFirewall
+   (config-fence      : :t)       ;; immortal 128B `still` TurnQuiescentConfigFence
    (perm-dfa          : :t)       ;; optional mounted `perm-byte-dfa`
-   (total-reqs        : :t)       ;; atomic-fxbox
-   (silent-steps      : :t)       ;; atomic-fxbox (0 B DRAM steps)
-   (gpu-submits       : :t)       ;; atomic-fxbox
-   (elevator-batches  : :t)       ;; atomic-fxbox
-   (srfi-suspensions  : :t)       ;; atomic-fxbox
-   (dfa-accepted      : :t)       ;; atomic-fxbox
-   (dfa-rejected      : :t)       ;; atomic-fxbox
-   (vsync-denied      : :t)       ;; atomic-fxbox
-   (verified-commits  : :t)       ;; atomic-fxbox
-   (entropy-centibits : :t))      ;; atomic-fxbox (fixed-point 0.01 bits)
+   (telemetry-u64     : :u64vector)) ;; Pillar-1 immortal 128B (16 x u64) telemetry slab
   final: #t)
 
 (def (epistemic-serving-plane-create (module-id : :string)
@@ -97,17 +116,9 @@
       (frame-quantum-bank-create)
       (tool-effect-ledger-create)
       (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ #b1111)
+      (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)
       #f
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      (##still-copy (make-u64vector 16 0)))))
 
 (def (epistemic-serving-plane-mount-perm-dfa! (sp : epistemic-serving-plane)
                                               (dfa : perm-byte-dfa)) => :void
@@ -171,7 +182,7 @@
                              0)))
         (if (not admitted?)
           (begin
-            (atomic-fxbox-fetch-add! sp.vsync-denied 1 (memory-order relaxed))
+            (%sp-tel-inc! sp.telemetry-u64 7)
             ;; Re-enqueue deferred items fail-closed for the next 120Hz VSync frame.
             (for-each
               (lambda (it)
@@ -182,8 +193,8 @@
             (.o (dispatched? := #f) (trigger := 'vsync-frame-bank-denied)
                 (batch-size := (length items)) (results := '())))
           (begin
-            (atomic-fxbox-fetch-add! sp.elevator-batches 1 (memory-order relaxed))
-            (atomic-fxbox-fetch-add! sp.gpu-submits 1 (memory-order relaxed))
+            (%sp-tel-inc! sp.telemetry-u64 3)
+            (%sp-tel-inc! sp.telemetry-u64 2)
             (let ((out (if (procedure? l2-batch-resolve-fn)
                          (l2-batch-resolve-fn items)
                          (map (lambda (it) (.@ it payload)) items))))
@@ -212,7 +223,7 @@
   (if (not (epistemic-boot-barrier-ready? sp.emmu))
     (.o (status := 'boot-barrier-not-ready) (admitted? := #f) (value := #f))
     (begin
-      (atomic-fxbox-fetch-add! sp.total-reqs 1 (memory-order relaxed))
+      (%sp-tel-inc! sp.telemetry-u64 0)
       ;; Stage 1: Zero-copy `___PERM` CSR Grammar DFA gate (0 B/op, 0 GC).
       (let ((dfa-ok?
              (if (and (perm-byte-dfa? sp.perm-dfa) (u8vector? dfa-bytes))
@@ -220,10 +231,10 @@
                            sp.perm-dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
                  (if (and (fx>= st 0) (byte-dfa-perm-accept? sp.perm-dfa st))
                    (begin
-                     (atomic-fxbox-fetch-add! sp.dfa-accepted 1 (memory-order relaxed))
+                     (%sp-tel-inc! sp.telemetry-u64 5)
                      #t)
                    (begin
-                     (atomic-fxbox-fetch-add! sp.dfa-rejected 1 (memory-order relaxed))
+                     (%sp-tel-inc! sp.telemetry-u64 6)
                      #f)))
                #t)))
         (if (not dfa-ok?)
@@ -237,9 +248,9 @@
                   ((eq? lname 'l0-morphism-tlb)
                    (let* ((val   (handler ctx))
                           (grad? (.call sp.emmu confirm-hit! slot)))
-                     (atomic-fxbox-fetch-add! sp.silent-steps 1 (memory-order relaxed))
-                     (atomic-fxbox-fetch-add! sp.verified-commits 1 (memory-order relaxed))
-                     (atomic-fxbox-fetch-add! sp.entropy-centibits entropy-centibits (memory-order relaxed))
+                     (%sp-tel-inc! sp.telemetry-u64 1)
+                     (%sp-tel-inc! sp.telemetry-u64 8)
+                     (%sp-tel-add! sp.telemetry-u64 9 entropy-centibits)
                      (when (u8vector? tx-frame-u8)
                        (.call sp.emmu enqueue-tx-frame! tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
                      (.o (status       := 'l0-short-circuit)
@@ -251,9 +262,9 @@
                          (value        := val))))
                   ;; Fast Path 2: L1 Closed-Set SLC Micro-Core (0 B DRAM, 0 GPU!)
                   ((eq? lname 'l1-slc-micro-core)
-                   (atomic-fxbox-fetch-add! sp.silent-steps 1 (memory-order relaxed))
-                   (atomic-fxbox-fetch-add! sp.verified-commits 1 (memory-order relaxed))
-                   (atomic-fxbox-fetch-add! sp.entropy-centibits entropy-centibits (memory-order relaxed))
+                   (%sp-tel-inc! sp.telemetry-u64 1)
+                   (%sp-tel-inc! sp.telemetry-u64 8)
+                   (%sp-tel-add! sp.telemetry-u64 9 entropy-centibits)
                    (when (u8vector? tx-frame-u8)
                      (.call sp.emmu enqueue-tx-frame! tx-frame-u8 0 (##u8vector-length tx-frame-u8) 2))
                    (.o (status       := 'l1-slc-narrow)
@@ -291,8 +302,8 @@
                            (gpu-invoked? := #f)
                            (value        := #f))
                        (let ((val (if (pair? (.@ ev results)) (car (.@ ev results)) ctx)))
-                         (atomic-fxbox-fetch-add! sp.verified-commits 1 (memory-order relaxed))
-                         (atomic-fxbox-fetch-add! sp.entropy-centibits entropy-centibits (memory-order relaxed))
+                         (%sp-tel-inc! sp.telemetry-u64 8)
+                         (%sp-tel-add! sp.telemetry-u64 9 entropy-centibits)
                          (when (u8vector? tx-frame-u8)
                            (.call sp.emmu enqueue-tx-frame! tx-frame-u8 0 (##u8vector-length tx-frame-u8) 3))
                          (.o (status       := 'l2-elevator-resolved)
@@ -304,26 +315,78 @@
                              (batch-size   := (.@ ev batch-size))
                              (value        := val)))))))))))))))
 
-;; Fixed-arity zero-dispatch core for L0 Short-Circuit Serving (`0 GC`).
-(def (%epistemic-serving-plane-handle-fast-core!
+;; Fixed-arity zero-allocation Pillar-1 core for L0 Short-Circuit Serving (`0 B/op`, `0 GC`).
+(def (%epistemic-serving-plane-handle-fast-val-core!
        sp split-merkle-spine choice-context intent-schema invariant-mask
        fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits)
   (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
-    (values 'boot-barrier-not-ready -1 #f)
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-serving-plane-total-reqs sp) 1 (memory-order relaxed))
+    #f
+    (let ((tel (epistemic-serving-plane-telemetry-u64 sp)))
+      (%sp-tel-inc! tel 0)
       (let* ((dfa (epistemic-serving-plane-perm-dfa sp))
              (dfa-ok?
                (if (and dfa (u8vector? dfa-bytes))
                  (let ((st (byte-dfa-perm-match-bytes
                              dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
                    (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
-                     (begin
-                       (atomic-fxbox-fetch-add! (epistemic-serving-plane-dfa-accepted sp) 1 (memory-order relaxed))
-                       #t)
-                     (begin
-                       (atomic-fxbox-fetch-add! (epistemic-serving-plane-dfa-rejected sp) 1 (memory-order relaxed))
-                       #f)))
+                     (begin (%sp-tel-inc! tel 5) #t)
+                     (begin (%sp-tel-inc! tel 6) #f)))
+                 #t)))
+        (if (or (not dfa-ok?) intent-open?)
+          #f
+          (let* ((slab (epistemic-serving-plane-slab sp))
+                 (key  (##fxxor (##fxxor (mask-unboxed-lane split-merkle-spine)
+                                         (##fxarithmetic-shift (##fxand intent-schema #xFFFFF) 20))
+                                (##fxand choice-context #xFFFFF)))
+                 (slot (gambit-emmu-slab-dir-lookup slab key)))
+            (if (##fx< slot 0)
+              #f
+              (let ((handler (gambit-emmu-slab-lookup-proc-fast
+                               slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
+                (if handler
+                  (let ((val (handler ctx)))
+                    (gambit-emmu-slab-record-clean-hit! slab slot)
+                    (%sp-tel-inc! tel 1)
+                    (%sp-tel-inc! tel 8)
+                    (%sp-tel-add! tel 9 entropy-centibits)
+                    (when (u8vector? tx-frame-u8)
+                      (still-byte-ring-try-enqueue-slice!
+                        (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
+                    val)
+                  #f)))))))))
+
+;; Single-value zero-GC fast path (`0.00 B/op`, `0 GC` on graduated L0 slots).
+(def (epistemic-serving-plane-handle-fast-val! sp
+                                               split-merkle-spine
+                                               choice-context
+                                               intent-schema
+                                               invariant-mask
+                                               fwht-lanes
+                                               intent-open?
+                                               ctx
+                                               (dfa-bytes #f)
+                                               (tx-frame-u8 #f)
+                                               (entropy-centibits 100))
+  (%epistemic-serving-plane-handle-fast-val-core!
+    sp split-merkle-spine choice-context intent-schema invariant-mask
+    fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits))
+
+;; Fixed-arity zero-dispatch core returning `(values status slot val)`.
+(def (%epistemic-serving-plane-handle-fast-core!
+       sp split-merkle-spine choice-context intent-schema invariant-mask
+       fwht-lanes intent-open? ctx dfa-bytes tx-frame-u8 entropy-centibits)
+  (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
+    (values 'boot-barrier-not-ready -1 #f)
+    (let ((tel (epistemic-serving-plane-telemetry-u64 sp)))
+      (%sp-tel-inc! tel 0)
+      (let* ((dfa (epistemic-serving-plane-perm-dfa sp))
+             (dfa-ok?
+               (if (and dfa (u8vector? dfa-bytes))
+                 (let ((st (byte-dfa-perm-match-bytes
+                             dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
+                   (if (and (##fx>= st 0) (byte-dfa-perm-accept? dfa st))
+                     (begin (%sp-tel-inc! tel 5) #t)
+                     (begin (%sp-tel-inc! tel 6) #f)))
                  #t)))
         (if (not dfa-ok?)
           (values 'perm-dfa-rejected -1 #f)
@@ -336,15 +399,14 @@
                    (slot (gambit-emmu-slab-dir-lookup slab key)))
               (if (##fx< slot 0)
                 (values 'l2-fault -1 #f)
-                (let-values (((hit? handler)
-                              (gambit-emmu-slab-lookup-tlb
-                                slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
-                  (if (eq? hit? 'l0-hit)
+                (let ((handler (gambit-emmu-slab-lookup-proc-fast
+                                 slab slot split-merkle-spine invariant-mask intent-schema fwht-lanes)))
+                  (if handler
                     (let ((val (handler ctx)))
                       (gambit-emmu-slab-record-clean-hit! slab slot)
-                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-silent-steps sp) 1 (memory-order relaxed))
-                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-verified-commits sp) 1 (memory-order relaxed))
-                      (atomic-fxbox-fetch-add! (epistemic-serving-plane-entropy-centibits sp) entropy-centibits (memory-order relaxed))
+                      (%sp-tel-inc! tel 1)
+                      (%sp-tel-inc! tel 8)
+                      (%sp-tel-add! tel 9 entropy-centibits)
                       (when (u8vector? tx-frame-u8)
                         (still-byte-ring-try-enqueue-slice!
                           (epistemic-serving-plane-tx-ring sp) tx-frame-u8 0 (##u8vector-length tx-frame-u8) 1))
@@ -396,6 +458,23 @@
 (def (epistemic-serving-plane-admit-handoff! (sp : epistemic-serving-plane) env) => :boolean
   (causal-handoff-admit-envelope! sp.handoff-firewall env sp.effect-ledger))
 
+;; Ceiling XXX (M22a-M22c): Turn-quiescent live config governance directly on the
+;; serving plane's immortal 128B `still` fence.
+(def (epistemic-serving-plane-open-turn! (sp : epistemic-serving-plane)) => :boolean
+  (turn-config-fence-open-turn! sp.config-fence))
+
+(def (epistemic-serving-plane-close-think! (sp : epistemic-serving-plane)) => :boolean
+  (turn-config-fence-close-think! sp.config-fence))
+
+(def (epistemic-serving-plane-close-turn! (sp : epistemic-serving-plane)) => :boolean
+  (turn-config-fence-close-turn! sp.config-fence))
+
+(def (epistemic-serving-plane-hot-reload-config! (sp : epistemic-serving-plane)
+                                                 (enable-thinking? : :boolean)
+                                                 (proj-mode : :fixnum)
+                                                 (gdn-target : :fixnum))
+  (turn-config-fence-apply-reload! sp.config-fence enable-thinking? proj-mode gdn-target))
+
 ;; Execute an AOT tail-call morphism cascade with live SRFI-226 L2 fault suspension
 ;; gated by the 120Hz FrameQuantumBank!
 (def (epistemic-serving-plane-cascade! (sp : epistemic-serving-plane)
@@ -413,17 +492,17 @@
                (let ((slot (cadr ev))
                      (acc  (caddr ev))
                      (rk   (cadddr ev)))
-                 (atomic-fxbox-fetch-add! sp.srfi-suspensions 1 (memory-order relaxed))
+                 (%sp-tel-inc! sp.telemetry-u64 4)
                  (let ((admitted? (fx> (if foreground?
                                          (frame-bank-admit-fg! sp.frame-bank slice-us)
                                          (frame-bank-admit-bg! sp.frame-bank slice-us))
                                        0)))
                    (if (not admitted?)
                      (begin
-                       (atomic-fxbox-fetch-add! sp.vsync-denied 1 (memory-order relaxed))
+                       (%sp-tel-inc! sp.telemetry-u64 7)
                        'vsync-deferred)
                      (begin
-                       (atomic-fxbox-fetch-add! sp.gpu-submits 1 (memory-order relaxed))
+                       (%sp-tel-inc! sp.telemetry-u64 2)
                        (rk (if (procedure? fault-resolve-fn)
                              (fault-resolve-fn slot acc)
                              acc))))))))))
@@ -441,26 +520,30 @@
     sp.coord sp.emmu verified? folded-bytes subsumed-slots
     sp.store-dir sp.model-id sp.grammar-id sp.abi-id simulate-crash-stage))
 
-;; Live Post-Bandwidth Epistemic Telemetry (`VCV`, `NSR`, Boot Barrier, VSync, Ring).
+;; Live Post-Bandwidth Epistemic Telemetry (`VCV`, `NSR`, Boot Barrier, VSync, Ring, M10/M11/M22).
 (def (epistemic-serving-plane-metrics (sp : epistemic-serving-plane) (elapsed-sec : :flonum := 1.0))
-  (let* ((tot   (atomic-fxbox-ref sp.total-reqs (memory-order acquire)))
-         (sil   (atomic-fxbox-ref sp.silent-steps (memory-order acquire)))
-         (comm  (atomic-fxbox-ref sp.verified-commits (memory-order acquire)))
-         (bits  (fl/ (exact->inexact (atomic-fxbox-ref sp.entropy-centibits (memory-order acquire))) 100.0))
+  (let* ((tel   sp.telemetry-u64)
+         (tot   (%sp-tel-ref tel 0))
+         (sil   (%sp-tel-ref tel 1))
+         (comm  (%sp-tel-ref tel 8))
+         (bits  (fl/ (exact->inexact (%sp-tel-ref tel 9)) 100.0))
          (vcv   (epistemic-vcv bits comm elapsed-sec))
          (nsr   (epistemic-nsr sil tot)))
-    (.o (online?          := (epistemic-boot-barrier-ready? sp.emmu))
-        (epoch            := (lh-coord-epoch sp.coord))
-        (total-reqs       := tot)
-        (silent-steps     := sil)
-        (gpu-submits      := (atomic-fxbox-ref sp.gpu-submits (memory-order acquire)))
-        (elevator-batches := (atomic-fxbox-ref sp.elevator-batches (memory-order acquire)))
-        (srfi-suspensions := (atomic-fxbox-ref sp.srfi-suspensions (memory-order acquire)))
-        (dfa-accepted     := (atomic-fxbox-ref sp.dfa-accepted (memory-order acquire)))
-        (dfa-rejected     := (atomic-fxbox-ref sp.dfa-rejected (memory-order acquire)))
-        (vsync-denied     := (atomic-fxbox-ref sp.vsync-denied (memory-order acquire)))
+    (.o (online?             := (epistemic-boot-barrier-ready? sp.emmu))
+        (epoch               := (lh-coord-epoch sp.coord))
+        (total-reqs          := tot)
+        (silent-steps        := sil)
+        (gpu-submits         := (%sp-tel-ref tel 2))
+        (elevator-batches    := (%sp-tel-ref tel 3))
+        (srfi-suspensions    := (%sp-tel-ref tel 4))
+        (dfa-accepted        := (%sp-tel-ref tel 5))
+        (dfa-rejected        := (%sp-tel-ref tel 6))
+        (vsync-denied        := (%sp-tel-ref tel 7))
         (vcv-bits-per-sec    := vcv)
         (nsr-ratio           := nsr)
         (effect-ledger-safe? := (tool-effect-ledger-safe? sp.effect-ledger))
         (handoff-safe?       := (causal-handoff-safe? sp.handoff-firewall))
+        (config-fence-safe?  := (turn-config-fence-safe? sp.config-fence))
+        (config-live-gen     := (turn-config-fence-live-gen sp.config-fence))
+        (config-soft-limit   := (turn-config-fence-soft-limit sp.config-fence))
         (emmu-stats          := (.call sp.emmu stats)))))

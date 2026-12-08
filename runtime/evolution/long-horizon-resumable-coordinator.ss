@@ -26,6 +26,7 @@
 (import :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         "long-horizon-coordinator.ss")
 
 (export
@@ -36,6 +37,13 @@
   lh-rt-world-drift
   lh-rt-effect-ledger
   lh-rt-handoff-firewall
+  lh-rt-config-fence
+  lh-rt-open-turn!
+  lh-rt-close-think!
+  lh-rt-close-turn!
+  lh-rt-hot-reload-config!
+  lh-rt-alloc-gdn-slot!
+  lh-rt-release-gdn-slot!
   lh-rt-episode-step!
   lh-rt-fork-speculative-branches!
   lh-rt-commit-branch-winner!
@@ -87,8 +95,9 @@
         (wdr     (world-drift-create init-world-mask))
         (telem   (make-s64vector 10 0))
         (ledger  (tool-effect-ledger-create))
-        (handoff (causal-handoff-create max-handoff-slots init-world-mask)))
-    (vector base ring bgov wdr telem (box '()) ledger handoff)))
+        (handoff (causal-handoff-create max-handoff-slots init-world-mask))
+        (cfence  (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
+    (vector base ring bgov wdr telem (box '()) ledger handoff cfence)))
 
 (def (lh-rt-base rt) (vector-ref rt 0))
 (def (lh-rt-resume-ring rt) (vector-ref rt 1))
@@ -98,6 +107,26 @@
 (def (%lh-rt-hist-box rt) (vector-ref rt 5))
 (def (lh-rt-effect-ledger rt) (vector-ref rt 6))
 (def (lh-rt-handoff-firewall rt) (vector-ref rt 7))
+(def (lh-rt-config-fence rt) (vector-ref rt 8))
+
+;; Ceiling XXX (M22a-M22c): Turn-quiescent config pinning & GDN slot governance.
+(def (lh-rt-open-turn! rt)
+  (turn-config-fence-open-turn! (lh-rt-config-fence rt)))
+
+(def (lh-rt-close-think! rt)
+  (turn-config-fence-close-think! (lh-rt-config-fence rt)))
+
+(def (lh-rt-close-turn! rt)
+  (turn-config-fence-close-turn! (lh-rt-config-fence rt)))
+
+(def (lh-rt-hot-reload-config! rt enable-thinking? proj-mode gdn-target)
+  (turn-config-fence-apply-reload! (lh-rt-config-fence rt) enable-thinking? proj-mode gdn-target))
+
+(def (lh-rt-alloc-gdn-slot! rt slot)
+  (turn-config-fence-alloc-gdn-slot! (lh-rt-config-fence rt) slot))
+
+(def (lh-rt-release-gdn-slot! rt slot)
+  (turn-config-fence-release-gdn-slot! (lh-rt-config-fence rt) slot))
 
 ;; Advance one sub-horizon reasoning step under M6 + Lineage bounds.
 (def (lh-rt-episode-step! rt step-drift delta-fact-mask fact-epoch branch-alive?)
@@ -389,6 +418,7 @@
          (wdr     (lh-rt-world-drift rt))
          (ledger  (lh-rt-effect-ledger rt))
          (handoff (lh-rt-handoff-firewall rt))
+         (cfence  (lh-rt-config-fence rt))
          (t       (%lh-rt-telem rt)))
     (list
       (cons 'total-steps (s64vector-ref bs 0))
@@ -432,4 +462,9 @@
       (cons 'handoff-accepted (causal-handoff-accepted-count handoff))
       (cons 'handoff-rejected (causal-handoff-rejected-count handoff))
       (cons 'handoff-ghost-tool-blocked (causal-handoff-ghost-tool-blocked handoff))
-      (cons 'handoff-unclosed-think-blocked (causal-handoff-unclosed-think-blocked handoff)))))
+      (cons 'handoff-unclosed-think-blocked (causal-handoff-unclosed-think-blocked handoff))
+      (cons 'config-fence-safe? (turn-config-fence-safe? cfence))
+      (cons 'config-live-gen (turn-config-fence-live-gen cfence))
+      (cons 'config-pinned-gen (turn-config-fence-pinned-gen cfence))
+      (cons 'config-gdn-soft-limit (turn-config-fence-soft-limit cfence))
+      (cons 'config-gdn-draining-pinned (turn-config-fence-draining-pinned-count cfence)))))

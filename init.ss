@@ -45,7 +45,8 @@
       +epistemic-slab-packstore
       +diamond-suffix-salvage
       +still-ring-slab
-      +tool-effect-and-causal-handoff)
+      +tool-effect-and-causal-handoff
+      +turn-quiescent-config-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

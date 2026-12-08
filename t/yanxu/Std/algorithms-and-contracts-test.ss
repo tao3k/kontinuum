@@ -34,6 +34,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/runtime/decode/platform-profile
@@ -96,6 +97,8 @@
       (check (element? AlgorithmContract DiamondWaveComposer.) => #t)
       (check (element? AlgorithmContract StillByteRingSlab.) => #t)
       (check (element? AlgorithmContract ToolEffectAndHandoffEngine.) => #t)
+      (check (element? AlgorithmContract TurnQuiescentConfigEngine.) => #t)
+      (check (.call TurnQuiescentConfigEngine. run-self-check) => #t)
       (check (element? AlgorithmContract EngramPriorTable.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
       (check (element? AlgorithmContract CsrSccGraphAnalyzer.) => #t)

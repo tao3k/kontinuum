@@ -51,6 +51,8 @@
   dynamic-config-reload-case-json!
   dynamic-config-reload-scheme!
   dynamic-config-reload-scheme-file!
+  dynamic-config-eval-shadow-candidate
+  dynamic-config-promote-if-gen!
   dynamic-config-rollback!
   dynamic-config-export-json-hash
   dynamic-config-export-json-string
@@ -404,6 +406,58 @@
         (let ((sl (%compile-scheme-layer (read-file-string path))))
           (values cj sl ce cc '()))))
     (values #f 0 (string-append "scheme file not found: " path))))
+
+;; Ceiling XXX (M22b): Evaluate an Evolution candidate in an isolated shadow snapshot
+;; pinned to `base-gen` without mutating live traffic (`(values ok? base-gen snap-or-err)`).
+(def (dynamic-config-eval-shadow-candidate rt domain-id json-patch-or-f scheme-overlay-or-f)
+  (let-values (((_canon ent alias-notes)
+                (with-catch
+                  (lambda (e) (values #f #f (list (call-with-output-string (lambda (p) (display-exception e p))))))
+                  (lambda () (%resolve-rt-domain rt domain-id)))))
+    (if (not ent)
+      (values #f 0 (car alias-notes))
+      (let* ((mu (vector-ref ent 11)) (dom (vector-ref ent 1))
+             (base (.@ dom base-proto)) (vfn (vector-ref ent 2)))
+        (mutex-lock! mu)
+        (let ((cur (vector-ref ent 3)))
+          (mutex-unlock! mu)
+          (let ((cgen (vector-ref cur 0)) (curp (vector-ref cur 1))
+                (cj (vector-ref cur 3)) (cs (vector-ref cur 4))
+                (ce (vector-ref cur 5)) (cc (vector-ref cur 6)))
+            (with-catch
+              (lambda (e) (values #f cgen (call-with-output-string (lambda (p) (display-exception e p)))))
+              (lambda ()
+                (let-values (((ne _n) (if (string? json-patch-or-f)
+                                        (%decode-json-layer-for-domain dom curp json-patch-or-f "<shadow-evolution-json>" #t)
+                                        (values ce '()))))
+                  (let* ((ns (if (string? scheme-overlay-or-f) (%compose-opt cs (%compile-scheme-layer scheme-overlay-or-f)) cs))
+                         (eff (%compose-domain-stack base cj ns ne cc)))
+                    (values #t cgen (vector (fx+ cgen 1) eff (vfn eff) cj ns ne cc))))))))))))
+
+;; Ceiling XXX (M22b): Promote shadow snapshot atomically iff active gen == `expected-base-gen`.
+(def (dynamic-config-promote-if-gen! rt domain-id expected-base-gen shadow-snap)
+  (let ((t0 (%now-us)))
+    (let-values (((_c ent _n) (%resolve-rt-domain rt domain-id)))
+      (let ((mu (vector-ref ent 11)) (ctrs (vector-ref ent 6)))
+        (mutex-lock! mu)
+        (let* ((cur (vector-ref ent 3)) (cgen (vector-ref cur 0)))
+          (if (not (fx= cgen expected-base-gen))
+            (begin
+              (s64vector-set! ctrs 5 (fx+ (s64vector-ref ctrs 5) 1))
+              (mutex-unlock! mu)
+              (values #f cgen 'stale-base-gen-conflict))
+            (let* ((ngen (fx+ cgen 1))
+                   (nsnap (vector ngen (vector-ref shadow-snap 1) (vector-ref shadow-snap 2)
+                                  (vector-ref shadow-snap 3) (vector-ref shadow-snap 4)
+                                  (vector-ref shadow-snap 5) (vector-ref shadow-snap 6)))
+                   (trim (let take-k ((xs (cons nsnap (vector-ref ent 4))) (k (vector-ref ent 5)) (acc '()))
+                           (if (or (fx<= k 0) (null? xs)) (reverse acc) (take-k (cdr xs) (fx- k 1) (cons (car xs) acc)))))
+                   (dt-us (- (%now-us) t0)))
+              (vector-set! ent 3 nsnap) (vector-set! ent 4 trim)
+              (s64vector-set! ctrs 4 (fx+ (s64vector-ref ctrs 4) 1))
+              (vector-set! ent 8 #f) (vector-set! ent 9 dt-us)
+              (mutex-unlock! mu)
+              (values #t ngen dt-us))))))))
 
 ;; Instant O(1) rollback (`weight_reloads == 0`, `torn_reads == 0`)
 (def (dynamic-config-rollback! rt domain-id)

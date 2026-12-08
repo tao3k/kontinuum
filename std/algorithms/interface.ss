@@ -40,7 +40,8 @@
           kontinuum.cap.epistemic-slab-packstore
           kontinuum.cap.diamond-suffix-salvage
           kontinuum.cap.still-ring-slab
-          kontinuum.cap.tool-effect-and-causal-handoff)
+          kontinuum.cap.tool-effect-and-causal-handoff
+          kontinuum.cap.turn-quiescent-config-governor)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -71,7 +72,8 @@
                           epistemic-slab-packstore: impl.EpistemicSlabPackStore.
                           diamond-suffix-salvage: impl.DiamondWaveComposer.
                           still-ring-slab: impl.StillByteRingSlab.
-                          tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.)))
+                          tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.
+                          turn-quiescent-config-governor: impl.TurnQuiescentConfigEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -98,4 +100,5 @@
               epistemic-slab-packstore
               diamond-suffix-salvage
               still-ring-slab
-              tool-effect-and-causal-handoff))
+              tool-effect-and-causal-handoff
+              turn-quiescent-config-governor))

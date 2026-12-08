@@ -30,7 +30,8 @@
         (only-in "epistemic-slab-packstore.ss" EpistemicSlabPackStore.)
         (only-in "diamond-suffix-salvage.ss" DiamondWaveComposer.)
         (only-in "still-ring-slab.ss" StillByteRingSlab.)
-        (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.))
+        (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.)
+        (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -61,4 +62,5 @@
   EpistemicSlabPackStore.
   DiamondWaveComposer.
   StillByteRingSlab.
-  ToolEffectAndHandoffEngine.)
+  ToolEffectAndHandoffEngine.
+  TurnQuiescentConfigEngine.)

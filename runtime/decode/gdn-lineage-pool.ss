@@ -24,6 +24,9 @@
 (export
   make-gdn-lineage-pool
   gdn-pool-slot-cap
+  gdn-pool-soft-slot-limit
+  gdn-pool-apply-config-limit!
+  gdn-pool-draining-pinned-count
   gdn-pool-slot-info
   gdn-pool-snapshot-slot!
   gdn-pool-alloc-and-snapshot!
@@ -78,9 +81,49 @@
                          (cons (cons live-h snap-h) acc)
                          acc)))))))
         (vector-set! svec s (vector #f 0 0 0 -1 -1 bank))))
-    (vector prog cap svec ctrs (make-mutex 'kont-gdn-lineage-pool))))
+    (vector prog cap svec ctrs (make-mutex 'kont-gdn-lineage-pool) cap)))
 
 (def (gdn-pool-slot-cap pool) (vector-ref pool 1))
+(def (gdn-pool-soft-slot-limit pool) (vector-ref pool 5))
+
+;; Ceiling XXX (M22a / REQ-TQCE-1): Watermark-guarded live `gdn-snapshot-slots`
+;; shrink/grow without ever evicting or orphaning active refcounted Metal slots.
+;; New allocations stay strictly within `[0, soft-limit)`, while any live pinned
+;; slots in `[soft-limit, phys-cap)` remain intact and restorable until released.
+(def (gdn-pool-apply-config-limit! pool new-target)
+  (let* ((cap  (vector-ref pool 1))
+         (svec (vector-ref pool 2))
+         (mu   (vector-ref pool 4))
+         (lim  (max 1 (min cap new-target))))
+    (mutex-lock! mu)
+    (vector-set! pool 5 lim)
+    (let lp ((s lim) (draining 0))
+      (if (>= s cap)
+        (begin
+          (mutex-unlock! mu)
+          (values lim draining))
+        (let ((sl (vector-ref svec s)))
+          (lp (+ s 1)
+              (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+                (+ draining 1)
+                draining)))))))
+
+(def (gdn-pool-draining-pinned-count pool)
+  (let ((cap  (vector-ref pool 1))
+        (svec (vector-ref pool 2))
+        (mu   (vector-ref pool 4)))
+    (mutex-lock! mu)
+    (let ((lim (vector-ref pool 5)))
+      (let lp ((s lim) (draining 0))
+        (if (>= s cap)
+          (begin
+            (mutex-unlock! mu)
+            draining)
+          (let ((sl (vector-ref svec s)))
+            (lp (+ s 1)
+                (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+                  (+ draining 1)
+                  draining))))))))
 
 (def (gdn-pool-slot-info pool slot-id)
   (let ((cap  (vector-ref pool 1))
@@ -132,13 +175,14 @@
           (mutex-unlock! mu)
           rc)))))
 
-;; Find a free slot (`refcount == 0`), snapshot into it, and return `slot-id` (or `-1` if full).
+;; Find a free slot (`refcount == 0`) strictly within `[0, soft-slot-limit)`,
+;; snapshot into it, and return `slot-id` (or `-1` if full).
 (def (gdn-pool-alloc-and-snapshot! pool parent-id epoch next-in-tok)
-  (let ((cap  (vector-ref pool 1))
+  (let ((lim  (vector-ref pool 5))
         (svec (vector-ref pool 2)))
     (let lp ((s 0))
       (cond
-       ((>= s cap) -1)
+       ((>= s lim) -1)
        ((let ((sl (vector-ref svec s)))
           (not (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
         (if (= (gdn-pool-snapshot-slot! pool s parent-id epoch next-in-tok) 0)
@@ -220,6 +264,8 @@
 (def (gdn-pool-stats pool)
   (let ((ctrs (vector-ref pool 3)))
     (list (cons 'slot-cap (vector-ref pool 1))
+          (cons 'soft-slot-limit (vector-ref pool 5))
+          (cons 'draining-pinned (gdn-pool-draining-pinned-count pool))
           (cons 'active-slots (s64vector-ref ctrs 6))
           (cons 'snapshots (s64vector-ref ctrs 0))
           (cons 'restores (s64vector-ref ctrs 1))

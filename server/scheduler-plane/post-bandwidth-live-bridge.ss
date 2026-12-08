@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXVIII)
+;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXX)
 ;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, ADR-0193 / ADR-0195).
 ;;;
 ;;; Unifies ALL Post-Bandwidth Epistemic Convergence planes into ONE authoritative
@@ -38,7 +38,9 @@
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
-        :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor)
+        :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor)
 
 (export
   (struct-out post-bandwidth-live-bridge)
@@ -58,6 +60,7 @@
   post-bandwidth-reverify-cone!
   post-bandwidth-dispatch-request!
   post-bandwidth-health-summary
+  post-bandwidth-hot-reload-config!
   post-bandwidth-live-metrics-payload)
 
 (def +pb-cone-bits+ 52) ;; stay strictly inside 56-bit world-drift mask
@@ -73,6 +76,9 @@
    (resume-ring               : :t)
    (branch-gov                : :t)
    (world-drift               : :t)
+   (effect-ledger             : :t)
+   (handoff-firewall          : :t)
+   (config-fence              : :t)
    (slot-cap                  : :fixnum)
    (slot-cone-masks           : :s64vector)
    (slot-next                 : :t)
@@ -123,10 +129,13 @@
          (rr  (resume-ring-create +HLHR-DEFAULT-MAX-SLOTS+ +HLHR-DEFAULT-SLOT-BYTES+))
          (bg  (branch-gov-create +SLBI-DEFAULT-MAX-BRANCHES+))
          ;; Initialize all 52 fact-cone bits sealed cleanly at world-epoch 1.
-         (wd  (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1))))
+         (wd (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
+         (el (tool-effect-ledger-create))
+         (hf (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ (fx- (fxarithmetic-shift-left 1 16) 1)))
+         (cf (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
     (make-post-bandwidth-live-bridge
       (make-mutex 'post-bandwidth-live-bridge)
-      fs fg sp lh rr bg wd
+      fs fg sp lh rr bg wd el hf cf
       cap
       (make-s64vector cap 0)
       (make-atomic-fxbox 0)
@@ -499,6 +508,18 @@
            (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-hits br) (memory-order acquire)))
           ("world_drift_epoch" (world-drift-epoch (post-bandwidth-live-bridge-world-drift br))))))
 
+;; Ceiling XXX (M22a-M22c): Turn-quiescent live config reload bridge hook.
+(def (post-bandwidth-hot-reload-config! (br : post-bandwidth-live-bridge)
+                                        (enable-thinking? : :boolean)
+                                        (proj-mode : :fixnum)
+                                        (gdn-target : :fixnum))
+  (let ((mu (post-bandwidth-live-bridge-mu br))
+        (cf (post-bandwidth-live-bridge-config-fence br)))
+    (mutex-lock! mu)
+    (let ((st (turn-config-fence-apply-reload! cf enable-thinking? proj-mode gdn-target)))
+      (mutex-unlock! mu)
+      st)))
+
 ;; JSON-ready `/metrics` payload exported under `"post_bandwidth_convergence"`.
 (def (post-bandwidth-live-metrics-payload (br : post-bandwidth-live-bridge))
   (let* ((ftel (epistemic-scheduler-telemetry (post-bandwidth-live-bridge-frame-sched br)))
@@ -511,7 +532,10 @@
          (lh   (post-bandwidth-live-bridge-long-horizon br))
          (rr   (post-bandwidth-live-bridge-resume-ring br))
          (bg   (post-bandwidth-live-bridge-branch-gov br))
-         (wd   (post-bandwidth-live-bridge-world-drift br)))
+         (wd   (post-bandwidth-live-bridge-world-drift br))
+         (el   (post-bandwidth-live-bridge-effect-ledger br))
+         (hf   (post-bandwidth-live-bridge-handoff-firewall br))
+         (cf   (post-bandwidth-live-bridge-config-fence br)))
     (mutex-lock! mu)
     (let ((lh-ep   (lh-coord-epoch lh))
           (lh-st   (lh-coord-total-steps lh))
@@ -572,4 +596,10 @@
         ("world_drift_dirty_mask" wd-dty)
         ("defect_m9_stale_commits" wd-stl)
         ("defect_m9_blocked_stale" wd-blk)
-        ("defect_m9_clean_cone_wasted" wd-wst)))))
+        ("defect_m9_clean_cone_wasted" wd-wst)
+        ("effect_ledger_safe" (tool-effect-ledger-safe? el))
+        ("handoff_firewall_safe" (causal-handoff-safe? hf))
+        ("config_fence_safe" (turn-config-fence-safe? cf))
+        ("config_live_gen" (turn-config-fence-live-gen cf))
+        ("config_gdn_soft_limit" (turn-config-fence-soft-limit cf))
+        ("config_gdn_draining_pinned" (turn-config-fence-draining-pinned-count cf))))))

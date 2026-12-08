@@ -62,6 +62,7 @@
         gambit-emmu-slab-tail-dispatch
         gambit-emmu-slab-tail-cascade
         gambit-emmu-slab-lookup-tlb
+        gambit-emmu-slab-lookup-proc-fast
         gambit-emmu-slab-record-counterexample!
         gambit-emmu-slab-record-clean-hit!
         gambit-emmu-slab-graduated?
@@ -489,22 +490,59 @@
           (set! res nxt))))
     res))
 
+;; Ceiling XXX (M22d): Zero-alloc single-return L0 TLB lookup for the hot path.
+;; Returns the morphism closure directly on hit, or `#f` on miss (`0` values-tuple alloc).
+(def (gambit-emmu-slab-lookup-proc-fast (s : gambit-emmu-slab) (slot : :fixnum)
+                                        bisim-hash inv-mask domain-tag (query-fwht5 : :u64vector))
+  (let* ((idx  (##fxand slot s.index-mask))
+         (off  (emmu-slab-cell-base s.pad-slots idx))
+         (v    s.cells-u64)
+         (box  (##vector-ref s.seqlocks idx))
+         (bh   (mask-unboxed-lane bisim-hash))
+         (im   (mask-unboxed-lane inv-mask))
+         (dt   (mask-unboxed-lane domain-tag)))
+    (let lp ((attempt 0))
+      (if (##fx>= attempt +emmu-max-seqlock-retries+)
+        #f
+        (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
+          (if (##fx= (##fxand s1 1) 1)
+            (begin (thread-yield!) (lp (##fx+ attempt 1)))
+            (let* ((c-bh (emmu-slab-cell-ref v off 0))
+                   (c-im (emmu-slab-cell-ref v off 1))
+                   (c-dt (emmu-slab-cell-ref v off 2))
+                   (rad  (emmu-slab-cell-ref v off 8))
+                   (dist (emmu-slab-fwht-hamming-inline v off query-fwht5))
+                   (proc (##vector-ref s.dispatch-table idx))
+                   (s2   (atomic-fxbox-ref box (memory-order acquire))))
+              (if (not (##fx= s1 s2))
+                (lp (##fx+ attempt 1))
+                (if (and (not (eq? proc %emmu-deopt-sentinel))
+                         (##fx= c-bh bh)
+                         (##fx= (##fxand c-im im) im)
+                         (##fx= c-dt dt)
+                         (##fx<= dist rad))
+                  proc
+                  #f)))))))))
+
 ;; Probationary Upward Compilation: graduate strictly after `>= 3` consecutive clean hits.
+;; Ceiling XXX (M22d): Zero-mutex fast-exit once already graduated (`0 B/op`, `0` mutexes).
 (def (gambit-emmu-slab-record-clean-hit! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
-  (let* ((idx (fxand slot s.index-mask))
-         (off (fx+ s.pad-slots (fx* idx +emmu-slab-cell-words+)))
-         (v   s.cells-u64)
-         (grad? #f))
-    (%seqlock-write! s idx
-      (lambda ()
-        (let* ((was-grad (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1))
-               (hits     (fx+ (:- (u64vector-ref v (fx+ off 9)) :fixnum) 1)))
-          (u64vector-set! v (fx+ off 9) hits)
-          (when (and (not was-grad) (fx>= hits +emmu-probation-hits-required+))
-            (u64vector-set! v (fx+ off 10) 1)
-            (atomic-fxbox-fetch-add! s.graduations 1 (memory-order relaxed)))
-          (set! grad? (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1)))))
-    grad?))
+  (let* ((idx (##fxand slot s.index-mask))
+         (off (emmu-slab-cell-base s.pad-slots idx))
+         (v   s.cells-u64))
+    (if (##fx= (emmu-slab-cell-ref v off 10) 1)
+      #t
+      (let ((grad? #f))
+        (%seqlock-write! s idx
+          (lambda ()
+            (let* ((was-grad (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1))
+                   (hits     (fx+ (:- (u64vector-ref v (fx+ off 9)) :fixnum) 1)))
+              (u64vector-set! v (fx+ off 9) hits)
+              (when (and (not was-grad) (fx>= hits +emmu-probation-hits-required+))
+                (u64vector-set! v (fx+ off 10) 1)
+                (atomic-fxbox-fetch-add! s.graduations 1 (memory-order relaxed)))
+              (set! grad? (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1)))))
+        grad?))))
 
 (def (gambit-emmu-slab-graduated? (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
   (let ((off (gambit-emmu-slab-cell-offset s slot)))
