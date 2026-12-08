@@ -19,7 +19,8 @@
 
 (declare (not safe) (block))
 
-(import :std/encoding/json
+(import :std/sync/atomic
+        :std/encoding/json
         :std/list/walist
         (only-in :clan/poo/object .def .@ .call)
         "../protocols/objects.ss"
@@ -28,6 +29,12 @@
 (export
   make-still-wire-scratch-u8
   still-u8vector-copy
+  (struct-out still-wire-ring)
+  still-wire-ring-create
+  still-wire-ring-acquire-slot!
+  still-wire-ring-encode-plan!
+  still-wire-ring-dispatches
+  still-wire-ring-overflows
   staged-slot-sentinel-str
   staged-slot-sentinel-fx
   staged-slot-sentinel-bool
@@ -431,3 +438,68 @@
                    (staged-plan-encode-into! (.call self .lowered) dst off vals))
   .encode-u8: (lambda (vals)
                 (staged-plan-encode-u8 (.call self .lowered) vals)))
+
+;; -------------------------------------------------------------------------
+;; 6. Lock-Free SRFI-230 Atomic Preallocated `still` `u8vector` Wire Ring
+;; -------------------------------------------------------------------------
+;;
+;; Eliminates per-response heap `u8vector` allocation and H19 `gc=2` pauses by
+;; cycling preallocated immortal Gambit `still` byte-buffer slots across True-SMP
+;; HTTP/TLS serving cores with a single lock-free `atomic-fxbox-fetch-add!`.
+
+(def (%ring-next-pow-two (n : :fixnum)) => :fixnum
+  (let lp ((p 2 :- :fixnum))
+    (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
+
+(defstruct still-wire-ring
+  ((slot-count     : :fixnum)
+   (slot-mask      : :fixnum)
+   (slot-bytes     : :fixnum)
+   (slots          : :vector)
+   (cursor-box     : :t)
+   (dispatches-box : :t)
+   (overflows-box  : :t))
+  final: #t)
+
+(def (still-wire-ring-create (slot-count : :fixnum := 16)
+                             (slot-bytes : :fixnum := 4096))
+  (let* ((cap   (%ring-next-pow-two (fxmax 2 slot-count)))
+         (msk   (fx- cap 1))
+         (bytes (fxmax 256 slot-bytes))
+         (vec   (make-vector cap #f)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i cap)
+        (vector-set! vec i (##still-copy (make-u8vector bytes 0)))
+        (lp (fx+ i 1))))
+    (make-still-wire-ring
+      cap msk bytes vec
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0))))
+
+(def (still-wire-ring-acquire-slot! (ring : still-wire-ring)) => :u8vector
+  (let* ((ticket (atomic-fxbox-fetch-add!
+                   (still-wire-ring-cursor-box ring) 1 (memory-order relaxed)))
+         (idx    (fxand ticket (still-wire-ring-slot-mask ring))))
+    (vector-ref (still-wire-ring-slots ring) idx)))
+
+(def (still-wire-ring-encode-plan! (ring : still-wire-ring)
+                                   (plan : staged-json-plan)
+                                   vals)
+  (let* ((dst (still-wire-ring-acquire-slot! ring))
+         (len (staged-plan-encode-into! plan dst 0 vals)))
+    (if (fx< len 0)
+      (begin
+        (atomic-fxbox-fetch-add!
+          (still-wire-ring-overflows-box ring) 1 (memory-order relaxed))
+        (values dst -1))
+      (begin
+        (atomic-fxbox-fetch-add!
+          (still-wire-ring-dispatches-box ring) 1 (memory-order relaxed))
+        (values dst len)))))
+
+(def (still-wire-ring-dispatches (ring : still-wire-ring)) => :fixnum
+  (atomic-fxbox-ref (still-wire-ring-dispatches-box ring) (memory-order acquire)))
+
+(def (still-wire-ring-overflows (ring : still-wire-ring)) => :fixnum
+  (atomic-fxbox-ref (still-wire-ring-overflows-box ring) (memory-order acquire)))

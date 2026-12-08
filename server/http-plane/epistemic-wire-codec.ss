@@ -15,7 +15,8 @@
 
 (declare (not safe))
 
-(import :std/list/walist
+(import :std/sync/atomic
+        :std/list/walist
         :tao3k/kontinuum/std/codec/objects)
 
 (export
@@ -41,6 +42,14 @@
   openai-model-list-jsonProto.
   openai-model-list-json-plan
   openai-model-list-json-wire-codec
+  ;; Wave-17 (Ceiling XXXV / M34d) Zero-Alloc Tier-Zero Decision-Hit Staged Codecs & Still Wire Ring
+  decision-hit-chat-jsonProto.
+  decision-hit-text-jsonProto.
+  decision-hit-chat-json-plan
+  decision-hit-text-json-plan
+  decision-hit-chat-json-wire-codec
+  decision-hit-text-json-wire-codec
+  default-decision-hit-wire-ring
   ;; Zero-Alloc & Single-Alloc Production OpenAI Encoders
   encode-epistemic-short-circuit-json-into!
   encode-epistemic-short-circuit-json-u8
@@ -49,7 +58,10 @@
   encode-openai-error-json-into!
   encode-openai-error-json-u8
   encode-openai-model-list-json-into!
-  encode-openai-model-list-json-u8)
+  encode-openai-model-list-json-u8
+  encode-decision-hit-json-into!
+  encode-decision-hit-json-into-ring!
+  encode-decision-hit-json-u8)
 
 ;; -------------------------------------------------------------------------
 ;; 1. Shared Declarative OpenAI `walist` Schema Builders (Zero Raw JSON!)
@@ -267,3 +279,146 @@
 (def (encode-openai-model-list-json-u8 (model-id : :string) (created-s : :fixnum)
                                        (owned-by : :string)) => :u8vector
   (openai-model-list-json-encode-u8 model-id created-s owned-by))
+
+;; -------------------------------------------------------------------------
+;; 4. Wave-17 (Ceiling XXXV / M34d) Zero-Alloc Tier-Zero Decision-Hit Codecs
+;;    & Preallocated SRFI-230 `still-wire-ring`
+;; -------------------------------------------------------------------------
+
+(def (%build-decision-hit-walist is-chat? req-id model-name winner-text created-s
+                                 wep pol cone hkind hprof mounted? win-idx prob-bp
+                                 win-lbl sid proj-mode)
+  (let ((choice
+          (if is-chat?
+            (walist
+              (list (cons "index" 0)
+                    (cons "message" (walist (list (cons "role" "assistant")
+                                                  (cons "content" winner-text))))
+                    (cons "finish_reason" "stop")))
+            (walist
+              (list (cons "index" 0)
+                    (cons "text" winner-text)
+                    (cons "finish_reason" "stop"))))))
+    (walist
+      (list
+        (cons "id"      req-id)
+        (cons "object"  (if is-chat? "chat.completion" "text_completion"))
+        (cons "created" created-s)
+        (cons "model"   model-name)
+        (cons "choices" (list choice))
+        (cons "usage"   (walist (list (cons "prompt_tokens" 0)
+                                      (cons "completion_tokens" 0)
+                                      (cons "total_tokens" 0))))
+        (cons "kontinuum"
+              (walist
+                (list
+                  (cons "decision_head"
+                        (walist
+                          (list
+                            (cons "tier"                  "l0-epistemic-decision-hit")
+                            (cons "gpu_invoked"           #f)
+                            (cons "sealed_to_l0"          #t)
+                            (cons "lockfree_tier_zero"    #t)
+                            (cons "world_epoch"           wep)
+                            (cons "policy_epoch"          pol)
+                            (cons "cone_mask"             cone)
+                            (cons "head_kind"             hkind)
+                            (cons "head_profile_id"       hprof)
+                            (cons "metal_mounted"         mounted?)
+                            (cons "winner_index"          win-idx)
+                            (cons "winner_probability_bp" prob-bp)
+                            (cons "winner_label"          win-lbl)
+                            (cons "head_gpu_ms"           0)
+                            (cons "zero_copy_handoffs"    0)
+                            (cons "host_roundtrips"       0)
+                            (cons "lmhead_calls"          0)
+                            (cons "session_id"            sid)
+                            (cons "fact_projection_mode"  proj-mode)))))))))))
+
+(defstaged-json-codec decision-hit-chat-json
+  format: 'json
+  slots: ((req-id :str) (model-name :str) (winner-text :str) (created-s :fx)
+          (wep :fx) (pol :fx) (cone :fx) (hkind :str) (hprof :str)
+          (mounted? :bool) (win-idx :fx) (prob-bp :fx) (win-lbl :str)
+          (sid :str) (proj-mode :str))
+  schema:
+    (lambda (s)
+      (%build-decision-hit-walist
+        #t (s 'req-id) (s 'model-name) (s 'winner-text) (s 'created-s)
+        (s 'wep) (s 'pol) (s 'cone) (s 'hkind) (s 'hprof)
+        (s 'mounted?) (s 'win-idx) (s 'prob-bp) (s 'win-lbl)
+        (s 'sid) (s 'proj-mode))))
+
+(defstaged-json-codec decision-hit-text-json
+  format: 'json
+  slots: ((req-id :str) (model-name :str) (winner-text :str) (created-s :fx)
+          (wep :fx) (pol :fx) (cone :fx) (hkind :str) (hprof :str)
+          (mounted? :bool) (win-idx :fx) (prob-bp :fx) (win-lbl :str)
+          (sid :str) (proj-mode :str))
+  schema:
+    (lambda (s)
+      (%build-decision-hit-walist
+        #f (s 'req-id) (s 'model-name) (s 'winner-text) (s 'created-s)
+        (s 'wep) (s 'pol) (s 'cone) (s 'hkind) (s 'hprof)
+        (s 'mounted?) (s 'win-idx) (s 'prob-bp) (s 'win-lbl)
+        (s 'sid) (s 'proj-mode))))
+
+(def default-decision-hit-wire-ring
+  (still-wire-ring-create 16 4096))
+
+(def (encode-decision-hit-json-into! (dst : :u8vector) (off : :fixnum)
+                                     (is-chat? : :boolean)
+                                     (req-id : :string) (model-name : :string)
+                                     (winner-text : :string) (created-s : :fixnum)
+                                     (wep : :fixnum) (pol : :fixnum) (cone : :fixnum)
+                                     (hkind : :string) (hprof : :string)
+                                     (mounted? : :boolean) (win-idx : :fixnum)
+                                     (prob-bp : :fixnum) (win-lbl : :string)
+                                     (sid : :string) (proj-mode : :string)) => :fixnum
+  (if is-chat?
+    (decision-hit-chat-json-encode-into!
+      dst off req-id model-name winner-text created-s wep pol cone
+      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)
+    (decision-hit-text-json-encode-into!
+      dst off req-id model-name winner-text created-s wep pol cone
+      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
+
+(def (encode-decision-hit-json-into-ring! (ring : still-wire-ring)
+                                          (is-chat? : :boolean)
+                                          (req-id : :string) (model-name : :string)
+                                          (winner-text : :string) (created-s : :fixnum)
+                                          (wep : :fixnum) (pol : :fixnum) (cone : :fixnum)
+                                          (hkind : :string) (hprof : :string)
+                                          (mounted? : :boolean) (win-idx : :fixnum)
+                                          (prob-bp : :fixnum) (win-lbl : :string)
+                                          (sid : :string) (proj-mode : :string))
+  (let* ((dst (still-wire-ring-acquire-slot! ring))
+         (len (encode-decision-hit-json-into!
+                dst 0 is-chat? req-id model-name winner-text created-s
+                wep pol cone hkind hprof mounted? win-idx prob-bp
+                win-lbl sid proj-mode)))
+    (if (fx< len 0)
+      (begin
+        (atomic-fxbox-fetch-add!
+          (still-wire-ring-overflows-box ring) 1 (memory-order relaxed))
+        (values dst -1))
+      (begin
+        (atomic-fxbox-fetch-add!
+          (still-wire-ring-dispatches-box ring) 1 (memory-order relaxed))
+        (values dst len)))))
+
+(def (encode-decision-hit-json-u8 (is-chat? : :boolean)
+                                  (req-id : :string) (model-name : :string)
+                                  (winner-text : :string) (created-s : :fixnum)
+                                  (wep : :fixnum) (pol : :fixnum) (cone : :fixnum)
+                                  (hkind : :string) (hprof : :string)
+                                  (mounted? : :boolean) (win-idx : :fixnum)
+                                  (prob-bp : :fixnum) (win-lbl : :string)
+                                  (sid : :string) (proj-mode : :string)) => :u8vector
+  (if is-chat?
+    (decision-hit-chat-json-encode-u8
+      req-id model-name winner-text created-s wep pol cone
+      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)
+    (decision-hit-text-json-encode-u8
+      req-id model-name winner-text created-s wep pol cone
+      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
