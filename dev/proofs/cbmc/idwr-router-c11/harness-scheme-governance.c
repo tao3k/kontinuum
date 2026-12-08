@@ -585,5 +585,50 @@ int main(void) {
             1u, 18u, 0u, 3u, 1u, 2u, 2u, 1u, 1u, 1u, 0u, 1u, 1u, 2800u, 100u,
             70u, 350u, 2u, 1024u, 1024u, 1u) == 0);
     }
+    /* 118. REQ-IDWR-118 (Wave-13): Unified Top-Level `Runtime.evolution`
+     *      Federated Multi-Peer Champion Lineage Gossip & Three-Stage SRFI-226
+     *      Fail-Closed Import Qualification (`+0` new FFI -> 18 total;
+     *      `domains >= 4`, `fed_sealed >= 1`, `exported >= 2`,
+     *      `digest_rej >= 1`, `frozen_rej >= 1`, `rb_bytes = 0`,
+     *      `promoted >= 1`, `hw_qual = 1`, `post_spd >= 1500`,
+     *      `post_acc >= 75`, `100%` parity, `0 ppm` drift, `<= 512 MiB` RAM;
+     *      3 orthogonal Z3 mutants -> 341/341 / 65th SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), nf_ffi = nondet_u32(), gd = nondet_u32();
+        uint32_t fs = nondet_u32(), ex = nondet_u32(), dt = nondet_u32(), sm = nondet_u32();
+        uint32_t rbb = nondet_u32(), vp = nondet_u32(), hq = nondet_u32(), sp = nondet_u32();
+        uint32_t ac = nondet_u32(), tp = nondet_u32(), dp = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nan = nondet_u32();
+        if (kont_idwr_federated_lineage_gossip_admitted(
+                ab, tf, nf_ffi, gd, fs, ex, dt, sm, rbb, vp, hq, sp, ac,
+                tp, dp, rl, pp, pm, nan)) {
+            assert(ab == 1u && tf >= 1u && tf <= 18u && nf_ffi == 0u);
+            assert(gd >= 4u && fs >= 1u && ex >= 2u);
+            assert(dt >= 1u && sm >= 1u && rbb == 0u);
+            assert(vp >= 1u && hq == 1u && sp >= 1500u && ac >= 75u);
+            assert(tp == 100u && dp == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nan == 0u);
+        }
+
+        /* Positive witness: 18 FFI (+0 new), 4 domains, 3-stage SRFI-226 federated import */
+        assert(kont_idwr_federated_lineage_gossip_admitted(
+            1u, 18u, 0u, 4u, 1u, 2u, 1u, 1u, 0u, 2u, 1u, 3200u, 90u,
+            100u, 0u, 0u, 468u, 92u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_FED118_ALLOW_NEW_FFI_OR_UNDER_FOUR_DOMAINS) */
+        assert(kont_idwr_federated_lineage_gossip_admitted(
+            0u, 24u, 6u, 3u, 0u, 1u, 1u, 1u, 0u, 2u, 1u, 3200u, 90u,
+            100u, 0u, 0u, 468u, 92u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_FED118_SKIP_THREE_STAGE_SRFI_GATE) */
+        assert(kont_idwr_federated_lineage_gossip_admitted(
+            1u, 18u, 0u, 4u, 1u, 2u, 0u, 0u, 4096u, 0u, 0u, 900u, 40u,
+            100u, 0u, 0u, 468u, 92u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_FED118_SKIP_PARITY_OR_MEM_CEILING) */
+        assert(kont_idwr_federated_lineage_gossip_admitted(
+            1u, 18u, 0u, 4u, 1u, 2u, 1u, 1u, 0u, 2u, 1u, 3200u, 90u,
+            70u, 410u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

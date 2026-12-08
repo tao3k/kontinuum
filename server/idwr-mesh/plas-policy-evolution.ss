@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: MESH Declarative Live Evolution Consumer & HTTP Routes
-;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116` / `REQ-IDWR-117`).
+;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116`..`REQ-IDWR-118`).
 ;;;
 ;;; Architecture:
 ;;;   Thin MESH domain adapter consuming the unified top-level Evolution engine
-;;;   (`runtime/evolution/declarative-engine.ss` + `runtime/evolution/lineage-registry.ss`)
-;;;   with ZERO duplicated engine logic and ZERO new C FFI (`18 -> 18`):
+;;;   (`runtime/evolution/declarative-engine.ss`, `lineage-registry.ss`,
+;;;   `federated-lineage.ss`) with ZERO duplicated engine logic and ZERO new C FFI:
 ;;;     1. Domain 1 (Live 42.66 GiB Hardware Streaming Decode):
 ;;;          - `EvolvableQwenStreamPolicy.`  (`:: @ [QwenStreamPolicy. Evolvable.]`)
 ;;;          - `EvolvableGemmaStreamPolicy.` (`:: @ [GemmaStreamPolicy. Evolvable.]`)
@@ -39,8 +39,11 @@
         plas-run-online-auto-evolve!
         plas-policy-lineage-rollback!
         plas-policy-lineage-hydrate!
+        plas-policy-gossip-export
+        plas-policy-gossip-import!
         plas-policy-evolution-admitted?
         plas-policy-lineage-autoevolve-admitted?
+        plas-federated-lineage-gossip-admitted?
         plas-evolution-report->json
         plas-handle-policy-evolve-http!
         plas-handle-policy-active-http
@@ -53,7 +56,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
         :tao3k/kontinuum/runtime/evolution/declarative-engine
-        :tao3k/kontinuum/runtime/evolution/lineage-registry)
+        :tao3k/kontinuum/runtime/evolution/lineage-registry
+        :tao3k/kontinuum/runtime/evolution/federated-lineage)
 
 ;; ============================================================================
 ;; Domain 1: Declarative `Evolvable.` Extensions for PLAS Streaming Policies
@@ -318,6 +322,53 @@
 (def (plas-policy-lineage-hydrate! path)
   (lineage-registry-hydrate! *plas-lineage-registry* path))
 
+;; ============================================================================
+;; Federated Multi-Peer Champion Lineage Gossip (Delegated to `Runtime.evolution`)
+;; ============================================================================
+(def (plas-policy-gossip-export
+       source-peer-id: (peer-id "mesh-node-local")
+       target-ids: (filter-ids #f))
+  (federated-export-bundle *plas-lineage-registry* peer-id target-ids: filter-ids))
+
+(def (plas-policy-gossip-import!
+       gw ps bundle-or-json
+       local-peer-id: (local-peer "mesh-node-local")
+       prompt: (prompt "Qualify federated peer champion policy on local Apple Silicon Metal 3 AMX and ARM64 NEON hardware.")
+       federation-policy: (fed-pol EvolvableFederationPolicy.)
+       manifest-path: (mpath #f)
+       require-dominance?: (req-dom? #t)
+       repo-root: (repo-root "."))
+  (let* ((mtx (.@ ps state-mtx))
+         (local-eval!
+         (lambda (tid cand-pol)
+           (let ((slot (if (%is-gemma-model? tid) (.@ gw gemma-slot) (.@ gw qwen-slot))))
+             (mutex-lock! mtx)
+             (let* ((m (with-exception-catcher
+                         (lambda (e) (mutex-unlock! mtx) (raise e))
+                         (lambda ()
+                           (let ((r (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root)))
+                             (mutex-unlock! mtx) r))))
+                    (spd-m   (.@ m spec_speedup_milli))
+                    (acc-pct (.@ m draft_accept_pct))
+                    (phys-mb (.@ m peak_phys_mb)))
+               (.o score_milli:     (%pareto-score-milli spd-m acc-pct phys-mb)
+                   speedup_milli:   spd-m
+                   accept_pct:      acc-pct
+                   parity_pct:      (.@ m exact_token_parity_pct)
+                   drift_ppm:       (.@ m max_logit_drift_ppm)
+                   peak_phys_mb:    phys-mb
+                   peak_mtl_mb:     (.@ m peak_mtl_mb)
+                   nan_inf:         (.@ m nan_inf)
+                   total_ffi_count: (.@ m total_ffi_count)
+                   new_ffi_count:   (.@ m new_ffi_count)
+                   extra_ok:        #t
+                   extra_reason:    "ok"))))))
+    (federated-import-bundle!
+      *plas-lineage-registry* bundle-or-json local-peer local-eval!
+      federation-policy: fed-pol
+      manifest-path: mpath
+      require-dominance?: req-dom?)))
+
 (def (plas-run-online-auto-evolve! slot prompt
                                    force?: (force? #f)
                                    engine-override: (eng-ov #f)
@@ -377,6 +428,24 @@
        (= rollback-ok 1) (= invalid-rollback-rejected 1) (= srfi-rollback-bytes 0)
        (= online-breach-detected 1) (= auto-evolve-triggered 1)
        (>= post-evolve-speedup-milli 1500) (>= post-evolve-accept-pct 75)
+       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
+(def (plas-federated-lineage-gossip-admitted?
+       abi-check-ok total-ffi new-ffi generic-domains-proven fed-policy-sealed-rejects
+       envelopes-exported digest-tamper-rejected frozen-smuggle-rejected
+       srfi-rollback-bytes valid-envelopes-promoted local-hw-qualified
+       post-import-speedup-milli post-import-accept-pct
+       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
+       (>= generic-domains-proven 4) (>= fed-policy-sealed-rejects 1)
+       (>= envelopes-exported 2)
+       (>= digest-tamper-rejected 1) (>= frozen-smuggle-rejected 1)
+       (= srfi-rollback-bytes 0)
+       (>= valid-envelopes-promoted 1) (= local-hw-qualified 1)
+       (>= post-import-speedup-milli 1500) (>= post-import-accept-pct 75)
        (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
        (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
        (= nan-inf 0)))
@@ -485,5 +554,29 @@
                                 manifest-path: mpath)))
                        (mutex-unlock! mtx) r)))))
         (cons "200 OK" (proto->json-hash OnlineAutoEvolveReport rep)))))
+
+   ((%route-match? rl "GET" "/v1/plas/policy/gossip/export")
+    (let ((b (plas-policy-gossip-export source-peer-id: "mesh-peer-alpha")))
+      (cons "200 OK" (proto->json-hash FederatedGossipBundle b))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/gossip/import")
+    (let* ((obj      (http-json-parse body))
+           (lpeer    (http-json-extract-str obj "local_peer_id" "mesh-peer-beta"))
+           (prompt   (http-json-extract-str obj "prompt" "Qualify federated peer champion policy on local Apple Silicon Metal 3 AMX and ARM64 NEON hardware."))
+           (mpath    (let ((m (and (hash-table? obj) (hash-get obj "manifest_path"))))
+                       (if (and (string? m) (> (string-length m) 0)) m #f)))
+           (req-dom? (if (and (hash-table? obj) (hash-key? obj "require_dominance"))
+                       (eq? (hash-get obj "require_dominance") #t)
+                       #t))
+           (b-raw    (if (and (hash-table? obj) (hash-table? (hash-get obj "bundle")))
+                       (hash-get obj "bundle")
+                       obj))
+           (rep      (plas-policy-gossip-import!
+                       gw ps b-raw
+                       local-peer-id: lpeer
+                       prompt: prompt
+                       manifest-path: mpath
+                       require-dominance?: req-dom?)))
+      (cons "200 OK" (proto->json-hash FederatedSyncReport rep))))
 
    (else #f)))

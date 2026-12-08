@@ -97,6 +97,10 @@
 #define KONT_IDWR_MAX_WAVE12_FFI_TOTAL 18u /* Strict Wave-12 zero-growth ceiling on 4-domain hardware sidecar FFI bindings */
 #define KONT_IDWR_WAVE12_NEW_FFI_MAX 0u /* Zero new C FFI bindings permitted for Wave-12 persistent lineage and online auto-evolution */
 #define KONT_IDWR_WAVE12_MIN_DOMAINS 3u /* Minimum independent POO Evolvable domains proven over top-level Runtime.evolution */
+#define KONT_IDWR_FEDERATED_LINEAGE_ABI_VERSION 1u /* REQ-IDWR-118 Wave-13 top-level Runtime.evolution federated multi-peer lineage gossip ABI version */
+#define KONT_IDWR_MAX_WAVE13_FFI_TOTAL 18u /* Strict Wave-13 zero-growth ceiling on 4-domain hardware sidecar FFI bindings */
+#define KONT_IDWR_WAVE13_NEW_FFI_MAX 0u /* Zero new C FFI bindings permitted for Wave-13 federated lineage gossip and 3-stage import gate */
+#define KONT_IDWR_WAVE13_MIN_DOMAINS 4u /* Minimum independent POO Evolvable domains proven over top-level Runtime.evolution */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");

@@ -664,6 +664,55 @@ static inline int32_t kont_idwr_policy_lineage_autoevolve_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-118 (Wave-13): Unified Top-Level `Runtime.evolution` Federated
+ *               Multi-Peer Champion Lineage Gossip & Three-Stage SRFI-226
+ *               Fail-Closed Import Qualification (`+0` new FFI -> 18 total;
+ *               `generic_domains >= 4`, `fed_policy_sealed_rejects >= 1`,
+ *               `envelopes_exported >= 2`, `digest_tamper_rejected >= 1`,
+ *               `frozen_smuggle_rejected >= 1`, `srfi_rollback_bytes = 0`,
+ *               `valid_envelopes_promoted >= 1`, `local_hw_qualified = 1`,
+ *               `post_import_speedup >= 1500`, `post_import_accept >= 75`,
+ *               `100%` parity, `0 ppm` drift, `<= 512 MiB` RAM; 3 orthogonal
+ *               Z3 mutants -> 341/341 / 65th SysML v2!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_federated_lineage_gossip_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t new_ffi_count,
+    uint32_t generic_domains_proven,
+    uint32_t fed_policy_sealed_rejects,
+    uint32_t envelopes_exported,
+    uint32_t digest_tamper_rejected,
+    uint32_t frozen_smuggle_rejected,
+    uint32_t srfi_rollback_bytes,
+    uint32_t valid_envelopes_promoted,
+    uint32_t local_hw_qualified,
+    uint32_t post_import_speedup_milli,
+    uint32_t post_import_accept_pct,
+    uint32_t parity_pct,
+    uint32_t drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_FED118_ALLOW_NEW_FFI_OR_UNDER_FOUR_DOMAINS
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 18u || new_ffi_count != 0u) return 0;
+    if (generic_domains_proven < 4u || fed_policy_sealed_rejects < 1u) return 0;
+    if (envelopes_exported < 2u) return 0;
+#endif
+#ifndef MUTANT_IDWR_FED118_SKIP_THREE_STAGE_SRFI_GATE
+    if (digest_tamper_rejected < 1u || frozen_smuggle_rejected < 1u || srfi_rollback_bytes != 0u) return 0;
+    if (valid_envelopes_promoted < 1u || local_hw_qualified != 1u) return 0;
+    if (post_import_speedup_milli < 1500u || post_import_accept_pct < 75u) return 0;
+#endif
+#ifndef MUTANT_IDWR_FED118_SKIP_PARITY_OR_MEM_CEILING
+    if (parity_pct != 100u || drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif
