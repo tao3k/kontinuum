@@ -10,6 +10,8 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+                 probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
         :std/os/device
         :std/os/fcntl
@@ -413,7 +415,7 @@
                          (fxmax prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK_MAX" 256))))
          (gpu-batch (fxmax max-batch pf-chunk-max))
          (tok-path (or (getenv "KONTINUUM_TOKENIZER_PATH" #f)
-                       (if (= (c-kont-format-probe model-dir) 2)
+                       (if (= (probe-model-format-kind model-dir) 2)
                          model-dir
                          (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
@@ -469,7 +471,7 @@
                                   ((= (c-kont-backend-available "cuda") 1) "cuda")
                                   (else "cpu"))
                             backend-req))
-           (det-flag (c-kont-linear-resolve-det-flag backend-canon linear-mode-req w-dtype))
+           (det-flag (resolve-linear-det-flag backend-canon linear-mode-req w-dtype))
            (_ (when (fx< det-flag 0)
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)

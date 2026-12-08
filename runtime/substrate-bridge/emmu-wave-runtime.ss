@@ -19,13 +19,16 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator)
+        :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/simd-kernels)
         (import: :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels)
         (import: :tao3k/kontinuum/runtime/emmu-kv/wave-engine)
         (import: :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
         (import: :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator)
+        (import: :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
+        engine-sample-row-ex-s32
         host-live-avail-ram
         host-live-os-pressure!
         host-apply-tdp-qos-self!
@@ -81,6 +84,18 @@
       (u32vector-set! out-u32-3 2 lvl)
       0)))
 
+;; Pure-Scheme engine batch-row sampler: copies batch logits via FFI and
+;; runs `runtime/emmu-kv/logits-sampler.ss` with zero C sampler code.
+(def (engine-sample-row-ex-s32 eng bi mask h hl fp tk sd st tn bids bvals blen mf ti tl)
+  (let ((m (c-kont-engine-model eng)))
+    (if (not m)
+      -1
+      (let* ((V   (c-kont-model-vocab-size m))
+             (buf (and (fx> V 0) (make-f32vector V 0.0))))
+        (if (or (not buf) (fx<= (c-kont-engine-copy-batch-logits-f32 eng bi buf) 0))
+          -1
+          (sample-logits-ex-f32 buf V mask h hl fp tk sd st tn bids bvals blen mf ti tl))))))
+
 ;; Bind stateless engine callbacks into `spec-orchestrator.ss`
 (def (make-engine-spec-exec-ops (model #f))
   (make-spec-exec-ops
@@ -93,7 +108,7 @@
    (lambda (_eng) (if model (c-kont-model-vocab-size model) 256))
    (lambda (bc) (if model (fxmax 1 (c-kont-model-tokens-per-block model)) (c-kont-batch-ctx-tpb bc)))
    (lambda (_bc depth) (when (and model (fx> depth 0)) (c-kont-model-set-loop-passes model depth)))
-   c-kont-engine-sample-row-ex-s32
+   engine-sample-row-ex-s32
    c-kont-engine-batch-logits-fnv64))
 
 (def %default-spec-ops (make-engine-spec-exec-ops #f))

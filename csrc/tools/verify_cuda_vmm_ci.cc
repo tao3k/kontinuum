@@ -607,9 +607,7 @@ int main(void) {
     CHECK(kont_verify_fp8_block_scale_0ulp("cuda") == 1);
     CHECK(kont_verify_dual_slot_logits_overlap_0ulp("cuda") == 1);
     CHECK(kont_verify_selective_logits_0ulp("cuda") == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 0u) == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 1u) == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cuda", 4u, 2u, 2u) == 1);
+    /* Layer-slice bounds & cold-tail indexing migrated to pure Scheme (`layer-slice-extents.ss`). */
 
     /* POO Kernel Dispatch Table (KDT) CUDA 1:1 Convergence + Audit0ULP Custody + Unified Profile Bundle */
     {

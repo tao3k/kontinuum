@@ -73,7 +73,10 @@
     (ram-mb . ,(host-hw-ram-mb))
     (cacheline-bytes . ,(host-hw-cacheline-bytes))
     (l2-cache-kb . ,(host-hw-l2-cache-kb))
-    (device-working-set-mb . ,(c-kont-backend-working-set-mb "auto"))))
+    (device-working-set-mb . ,(let ((r (host-hw-ram-mb)))
+                                (if (= (host-backend-kind) 1)
+                                  (quotient (* r 3) 4)
+                                  r)))))
 
 (def (process-rss-kb)
   => :integer

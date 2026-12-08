@@ -28,6 +28,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -330,7 +331,7 @@
                             (fxmin max-rc (fx- n-layers ce))
                             max-rc))
                (exact-rc  (if (and model (> (c-kont-model-mmap-bytes model) 0) (fx> eff-max 0))
-                            (c-kont-model-min-cold-tail-layers model (* excess-mb 1024 1024) eff-max)
+                            (model-min-cold-tail-layers model (* excess-mb 1024 1024) eff-max)
                             0)))
           (if (fx> exact-rc 0)
             exact-rc
@@ -494,14 +495,14 @@
              (core-end   (if looped? (c-kont-model-loop-core-end model) 0))
              (ev-ls      (fxmax core-end (fx- nl rc)))
              (ev-coda    (if (fx< ev-ls nl)
-                           (c-kont-engine-evict-layer-range engine ev-ls nl)
+                           (engine-evict-layer-range engine ev-ls nl)
                            0))
              (coda-cnt   (if (fx< ev-ls nl) (fx- nl ev-ls) 0))
              (extra      (if (and looped? (fx> rc coda-cnt) (fx> core-start 0))
                            (fxmin core-start (fx- rc coda-cnt))
                            0))
              (ev-pre     (if (fx> extra 0)
-                           (c-kont-engine-evict-layer-range engine 0 extra)
+                           (engine-evict-layer-range engine 0 extra)
                            0)))
         (+ (if (and (integer? ev-coda) (> ev-coda 0)) ev-coda 0)
            (if (and (integer? ev-pre) (> ev-pre 0)) ev-pre 0))))))

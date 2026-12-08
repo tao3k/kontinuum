@@ -584,14 +584,13 @@
                                   total-slots))
                    (warm-slots  total-slots)
                    (tbl  (create-moe-strata-table nl ne eb (fx* hot-slots eb) (fx* warm-slots eb)))
-                   (peer (spawn-moe-lookahead-actor! tbl))
-                   (cok? (fx= (c-kont-model-attach-moe-strata model eb (fx* hot-slots eb) (fx* warm-slots eb)) 1)))
+                   (peer (spawn-moe-lookahead-actor! tbl)))
               (set! *moe-live-table* tbl)
               (set! *moe-live-peer* peer)
               (set! *moe-live-top-k* tk)
               (set! *moe-live-n-experts* ne)
               (set! *moe-live-n-layers* nl)
-              (set! *moe-live-c-attached?* cok?)
+              (set! *moe-live-c-attached?* #f)
               (mutex-unlock! *moe-live-mu*)
               tbl)))))))
 
@@ -609,9 +608,7 @@
     (when peer
       (stop-moe-lookahead-actor! (:- peer Peer)))
     (when tbl
-      (moe-strata-reclaim-unpinned! (:- tbl moe-strata-table)))
-    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
-      (c-kont-model-moe-strata-reclaim model)))
+      (moe-strata-reclaim-unpinned! (:- tbl moe-strata-table))))
   (void))
 
 ;; Parameterized installer sharing the exact same `*moe-live-table*` + Lane-B actor
@@ -686,21 +683,11 @@
   (moe-strata-unpin-lookahead! tbl 0 ev)
   (void))
 
-(def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (model #f) (reg #f)) => :fixnum
-  (let* ((min-pk (%resolve-min-parked-epoch reg))
-         (sr (moe-strata-reclaim-unpinned! tbl reg)))
-    ;; Exact per-slab C11 tri-domain QSBR reclamation (`epoch < min_parked_epoch`),
-    ;; syncing `min_parked_epoch` onto C11 hot-path eviction as well (UINT64_MAX = none).
-    (when (and model (fx> (c-kont-model-n-routed-experts model) 0))
-      (let ((c-min (if (fixnum? min-pk) (:- min-pk :fixnum) +c11-no-parked-epoch+)))
-        (c-kont-model-moe-strata-set-min-parked-epoch model c-min)
-        (c-kont-model-moe-strata-reclaim-tri model c-min)))
-    sr))
+(def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (_model #f) (reg #f)) => :fixnum
+  (moe-strata-reclaim-unpinned! tbl reg))
 
-(def (moe-strata-live-telemetry (model #f))
+(def (moe-strata-live-telemetry (_model #f))
   (let* ((tbl *moe-live-table*)
-         (cvec (make-u64vector 15 0))
-         (has-c? (and model (fx= (c-kont-model-moe-strata-stats-u64 model cvec) 1)))
          (base (if tbl
                  (moe-strata-stats (:- tbl moe-strata-table))
                  (hash ("hot_count" 0) ("warm_count" 0) ("pinned_hot" 0)
@@ -709,17 +696,9 @@
     (hash-put! base "hot_path_wired" #t)
     (hash-put! base "live_wired" (and tbl #t))
     (hash-put! base "attached" (and tbl #t))
-    (hash-put! base "c11_attached" (and has-c? #t))
+    (hash-put! base "c11_attached" #f)
     (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-live-waves* (memory-order acquire)))
     (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-live-unwinds* (memory-order acquire)))
-    (when has-c?
-      (hash-put! base "c11_coalesced_waves" (u64vector-ref cvec 7))
-      (hash-put! base "c11_token_expert_pairs" (u64vector-ref cvec 8))
-      (hash-put! base "c11_unique_experts" (u64vector-ref cvec 9))
-      (hash-put! base "c11_lookahead_hits" (u64vector-ref cvec 2))
-      (hash-put! base "c11_cold_stalls" (u64vector-ref cvec 3))
-      (hash-put! base "c11_reclaim_skipped_parked"
-                 (c-kont-model-moe-strata-reclaim-skipped-parked model)))
     base))
 
 (def (live-moe-strata-telemetry)

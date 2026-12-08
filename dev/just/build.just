@@ -201,9 +201,6 @@ verify-portable-c11: prepare-store
       cc {{ cpu_verify_cflags }} -fPIC -c \
         -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
         "'"$root"'/${src}" -o "${obj}"' _; \
-    REF_PLUG="$pdir/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
-    {{ darwin_env }} cc {{ cpu_verify_cflags }} -fPIC -shared -I"$root/csrc/include" \
-      "$root/csrc/tools/kontinuum_provider_plugin_ref.c" -o "$REF_PLUG" & p_plug=$!; \
     {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "$pdir/libkontinuum_portable.{{ native_lib_ext }}" & p_lib=$!; \
     p_sc_objs=""; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
@@ -213,7 +210,7 @@ verify-portable-c11: prepare-store
           -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" \
           "'"$root"'/csrc/${ssrc}.c" -o "'"$pdir"'/scalar/$(echo "$ssrc" | tr "/" "_").o"' _ & p_sc_objs=$!; \
     fi; \
-    wait "$p_plug"; wait "$p_lib"; \
+    wait "$p_lib"; \
     if [ -n "$p_sc_objs" ]; then wait "$p_sc_objs"; fi; \
     scalar_objs=""; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
@@ -224,19 +221,19 @@ verify-portable-c11: prepare-store
     fi; \
     ( {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"$root/csrc/include" \
         "$root/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm -o "$pdir/verify_portable_native" && \
-      KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_portable_native" \
+      "$pdir/verify_portable_native" \
     ) >"$pdir/logs/native.log" 2>&1 & p_nat=$!; \
     p_sca=""; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
       ( {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"$root/csrc/include" \
           "$root/csrc/tools/verify_portable_cpu.c" ${scalar_objs} -lpthread -lm -o "$pdir/verify_portable_scalar" && \
-        KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_portable_scalar" \
+        "$pdir/verify_portable_scalar" \
       ) >"$pdir/logs/scalar.log" 2>&1 & p_sca=$!; \
     fi; \
     ( {{ darwin_env }} c++ -O3 -std=c++17 -Wall -Wextra -Werror \
         -I"$root/csrc/include" -I"$root/csrc/core" -I"$root/csrc/verify" \
         "$root/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} -lpthread -lm -o "$pdir/verify_cuda_vmm_ci" && \
-      KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_cuda_vmm_ci" \
+      "$pdir/verify_cuda_vmm_ci" \
     ) >"$pdir/logs/cuda.log" 2>&1 & p_cuda=$!; \
     ( {{ darwin_env }} cc {{ cpu_verify_cflags }} \
         -I"$root/csrc/include" -I"$root/csrc/core" -I"$root/csrc/verify" \

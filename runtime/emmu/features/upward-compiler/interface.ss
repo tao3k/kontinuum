@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(epistemic-tlb)
+  requires: '(emmu/epistemic-tlb)
   implied-modules: '()
   refine: EnableEmmuUpwardCompiler
   contract: EmmuUpwardCompilerFeatureContract)

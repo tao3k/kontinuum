@@ -402,12 +402,8 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
         kont_exec_plan_t *rel_plan = slot->pinned_plan;
         slot->pinned_plan = NULL;
         slot->cb = nil;
-        const uint32_t moe_ls = slot->moe_slice_ls;
-        const uint32_t moe_le = slot->moe_slice_le;
         mc->retired_epoch = ticket.submit_epoch;
-        if (!had_err) {
-            kont_metal_mla_moe_wave_retire(mc, mc->retired_epoch, moe_ls, moe_le);
-        }
+        (void)had_err;
         slot->fence = nil;
         slot->retiring = 0;
         slot->in_flight = 0;

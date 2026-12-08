@@ -320,7 +320,6 @@ int32_t       kont_verify_mxfp4_e2e_0ulp(const char *backend_name);
 int32_t       kont_verify_mixed_precision_frontier_0ulp(const char *backend_name);
 int32_t       kont_bench_mixed_precision_frontier(const char *backend_name);
 int32_t       kont_verify_cpu_simd_frontier_0ulp(void);
-int32_t       kont_verify_frontier_metal_fusion_0ulp(void);
 int32_t       kont_emit_mxfp4_e2e_fixture(const char *out_dir, int32_t emit_gguf);
 double        kont_bench_hybrid_ssm_spec_ms(const char *backend_name,
                                             int32_t weight_dtype,
@@ -479,13 +478,6 @@ int32_t           kont_hybrid_ssm_commit_ring_slot(const kont_model_t *m, kont_s
                                                    uint32_t win_blk, const kont_batch_ctx_t *bc,
                                                    uint32_t ring_slot, int allow_tail_fastpath,
                                                    uint32_t win_pos);
-int32_t           kont_model_attach_moe_strata(kont_model_t *m, uint64_t expert_bytes,
-                                               uint64_t hot_cap_bytes, uint64_t warm_cap_bytes);
-uint32_t          kont_model_moe_strata_reclaim(kont_model_t *m);
-uint32_t          kont_model_moe_strata_reclaim_tri(kont_model_t *m, uint64_t min_parked_epoch);
-void              kont_model_moe_strata_set_min_parked_epoch(kont_model_t *m, uint64_t min_parked_epoch);
-uint64_t          kont_model_moe_strata_reclaim_skipped_parked(const kont_model_t *m);
-int32_t           kont_model_moe_strata_stats_flat(const kont_model_t *m, uint64_t *out_u64_15);
 
 #ifdef __cplusplus
 }

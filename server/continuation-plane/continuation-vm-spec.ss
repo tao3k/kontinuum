@@ -24,6 +24,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
@@ -306,7 +307,7 @@
       (f64vector-set! %vms-fp64-buf 3 1.0)
       (f64vector-set! %vms-fp64-buf 4 0.0)
       (f64vector-set! %vms-fp64-buf 5 0.0)
-      (let* ((nt (c-kont-engine-sample-row-ex-s32
+      (let* ((nt (engine-sample-row-ex-s32
                    s.engine 0 (vector-ref row-masks 0) %vms-hist-buf 0
                    %vms-fp64-buf 0 (vector-ref row-seeds 0) (vector-ref row-steps 0)
                    top-n %vms-empty-bids %vms-empty-bvals 0

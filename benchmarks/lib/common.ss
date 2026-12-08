@@ -109,7 +109,7 @@
          (cacheline (max 32 (host-hw-cacheline-bytes)))
          (l2-kb (max 256 (host-hw-l2-cache-kb)))
          (vm-procs (##current-vm-processor-count))
-         (gpu-mb (c-kont-backend-working-set-mb "auto")))
+         (gpu-mb (if (= (host-backend-kind) 1) (quotient (* ram-mb 3) 4) ram-mb)))
     `((p-cores . ,p-cores)
       (e-cores . ,e-cores)
       (total-cores . ,total-cores)

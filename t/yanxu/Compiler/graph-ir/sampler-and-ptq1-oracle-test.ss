@@ -6,12 +6,13 @@
 ;;;   1. Bidirectional Pure-Scheme vs C11 Deterministic Sampler Oracle
 ;;;      (`oracle-sampler-uniform`, `oracle-sampler-choice-seed`,
 ;;;       `oracle-sample-logits-ex` vs `c-kont-sampler-*` &
-;;;       `c-kont-sample-logits-ex-f32`, 120 cases).
+;;;       `sample-logits-ex-f32`, 120 cases).
 ;;;   2. Persistent-Pool Gambit-SMP Parallel Batch Sampler (`W=1 == W=4`) &
 ;;;      CUDA Algebraic-Collapse `PTQ1_0` Compute DAG Flag Lowering (80 cases).
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -116,7 +117,7 @@
                               (u8vector-set! mask-u8 i 1)
                               (emmu-bitset-allow! bs i))
                             (lp (+ i 1))))))
-                    (let* ((c-tok (c-kont-sample-logits-ex-f32
+                    (let* ((c-tok (sample-logits-ex-f32
                                     logits V bs hist-s32 3 fp64 top-k sd step top-n
                                     bids bvals 3 meta c-tids c-tlps))
                            (c-clp (f64vector-ref meta 0))

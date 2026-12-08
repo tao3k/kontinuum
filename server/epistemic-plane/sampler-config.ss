@@ -7,12 +7,13 @@
 ;;;   Parses and validates OpenAI `temperature`, `top_p`, `min_p`, `top_k`,
 ;;;   `repetition_penalty`, `presence_penalty`, `frequency_penalty`,
 ;;;   `logit_bias`, `seed`, `logprobs`, and `top_logprobs`; invokes the portable
-;;;   C11 0-ULP batch-invariant sampler (`c-kont-engine-sample-row-ex-s32`) across
+;;;   C11 0-ULP batch-invariant sampler (`engine-sample-row-ex-s32`) across
 ;;;   CPU, Metal, CUDA, ROCm, Vulkan, and Ascend backends; and formats standard
 ;;;   OpenAI `choices[k].logprobs` payloads.
 ;;; Strictly ZERO `Any` / `:t` types and ZERO Metal coupling.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json)
 
@@ -284,7 +285,7 @@
       (f64vector-set! *sampler-fp64-buf* 3 p.repetition-penalty)
       (f64vector-set! *sampler-fp64-buf* 4 p.presence-penalty)
       (f64vector-set! *sampler-fp64-buf* 5 p.frequency-penalty)
-      (let ((nt (c-kont-engine-sample-row-ex-s32
+      (let ((nt (engine-sample-row-ex-s32
                   eng batch-idx mask *sampler-hist-buf* hlen
                   *sampler-fp64-buf* p.top-k p.seed step top-n
                   p.bias-ids p.bias-vals p.bias-len

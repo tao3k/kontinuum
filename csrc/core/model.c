@@ -7,7 +7,6 @@
 
 #include "kont_internal.h"
 #include "looped_depth.h"
-#include "moe_strata_cache.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -382,8 +381,6 @@ void kont_model_destroy(kont_model_t *m) {
     m->loop_adapter = NULL;
     kont_mtp_head_destroy(m->mtp_head);
     m->mtp_head = NULL;
-    kont_moe_strata_destroy(m->moe_strata);
-    m->moe_strata = NULL;
     if (m->qwen4_model) {
         kont_qwen4_model_destroy(m->qwen4_model);
         m->qwen4_model = NULL;
@@ -641,6 +638,24 @@ int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
 int32_t kont_batch_result_token(const kont_batch_ctx_t *bc, uint32_t idx) {
     if (!bc || idx >= bc->cur_batch) return -1;
     return bc->out_tokens[idx];
+}
+
+void kont_batch_set_layer_slice_plan(kont_batch_ctx_t *bc, uint32_t layer_start,
+                                     uint32_t layer_end, uint32_t slice_flags) {
+    if (!bc) return;
+    if (layer_end > layer_start) {
+        bc->layer_slice_start = layer_start;
+        bc->layer_slice_end   = layer_end;
+        bc->layer_slice_flags = slice_flags;
+    } else {
+        bc->layer_slice_start = 0u;
+        bc->layer_slice_end   = 0u;
+        bc->layer_slice_flags = 0u;
+    }
+}
+
+void kont_batch_set_layer_slice(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end) {
+    kont_batch_set_layer_slice_plan(bc, layer_start, layer_end, 0u);
 }
 
 uint32_t kont_batch_size(const kont_batch_ctx_t *bc) {

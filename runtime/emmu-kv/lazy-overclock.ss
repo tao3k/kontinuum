@@ -13,6 +13,43 @@
         lazy-overclock-ctx?
         lazy-overclock-create
         lazy-overclock-destroy!
+        lazy-overclock-with-lock
+        lazy-overclock-ctx-n-layers
+        lazy-overclock-ctx-n-experts
+        lazy-overclock-ctx-expert-bytes
+        lazy-overclock-ctx-entries
+        lazy-overclock-ctx-oc-lane-bytes
+        lazy-overclock-ctx-slot-hits
+        lazy-overclock-ctx-hot-pool-slabs
+        lazy-overclock-ctx-backing
+        lazy-overclock-ctx-backing-set!
+        lazy-overclock-ctx-advised-dontneed-bytes
+        lazy-overclock-ctx-advised-dontneed-bytes-set!
+        lazy-overclock-ctx-reclaimable-mmap-bytes
+        lazy-overclock-ctx-reclaimable-mmap-bytes-set!
+        lazy-overclock-ctx-gpu-fence-epoch
+        lazy-overclock-ctx-gpu-fence-epoch-set!
+        lazy-overclock-ctx-gpu-zero-copy-moe-bytes
+        lazy-overclock-ctx-gpu-zero-copy-moe-bytes-set!
+        lazy-overclock-ctx-gpu-copied-moe-bytes
+        lazy-overclock-ctx-gpu-copied-moe-bytes-set!
+        lazy-overclock-ctx-gpu-wave-retires
+        lazy-overclock-ctx-gpu-wave-retires-set!
+        lazy-overclock-ctx-hot-pool-slots
+        lazy-overclock-ctx-hot-pool-slots-set!
+        lazy-overclock-ctx-hot-pool-bytes
+        lazy-overclock-ctx-hot-pool-bytes-set!
+        lazy-overclock-ctx-hot-pool-promotions
+        lazy-overclock-ctx-hot-pool-promotions-set!
+        lazy-overclock-ctx-hot-pool-evictions
+        lazy-overclock-ctx-hot-pool-evictions-set!
+        lazy-overclock-ctx-hot-pool-dispatch-hits
+        lazy-overclock-ctx-hot-pool-dispatch-hits-set!
+        lazy-pack-word
+        lazy-unpack-state
+        lazy-unpack-pins
+        lazy-unpack-c4-rank
+        lazy-unpack-epoch
         lazy-advance-epoch!
         lazy-set-c4-rank!
         lazy-alloc-overclock!
@@ -76,8 +113,25 @@
    hysteresis-skips
    qsbr-deferred
    oc-shed-events
-   oc-shed-bytes)
+   oc-shed-bytes
+   advised-dontneed-bytes
+   reclaimable-mmap-bytes
+   gpu-fence-epoch
+   gpu-zero-copy-moe-bytes
+   gpu-copied-moe-bytes
+   gpu-wave-retires
+   (hot-pool-slots        : :fixnum)
+   hot-pool-bytes
+   hot-pool-promotions
+   hot-pool-evictions
+   hot-pool-dispatch-hits
+   (slot-hits             : :u64vector)
+   (hot-pool-slabs        : :vector)
+   backing)
   final: #t)
+
+(def (lazy-overclock-with-lock (ctx : lazy-overclock-ctx) thunk)
+  (with-ctx-lock ctx thunk))
 
 (def (with-ctx-lock (ctx : lazy-overclock-ctx) thunk)
   (let ((m (lazy-overclock-ctx-mtx ctx)))
@@ -134,7 +188,11 @@
           n-layers n-experts expert-bytes usable-bytes floor-bytes
           (- usable-bytes floor-bytes) cooldown-epochs
           entries 0 +oc-default-lanes+ lanes
-          0 0 0 0 1 0 0 0 0 0 0 0 0)))))
+          0 0 0 0 1 0 0 0 0 0 0 0 0
+          0 0 0 0 0 0 0 0 0 0 0
+          (make-u64vector total 0)
+          (make-vector total #f)
+          #f)))))
 
 (def (lazy-overclock-destroy! ctx)
   (void))
@@ -229,6 +287,10 @@
                          (+ (lazy-overclock-ctx-hot-expert-bytes ctx) eb))
                        (set! (lazy-overclock-ctx-hot-slots ctx)
                          (fx+ (lazy-overclock-ctx-hot-slots ctx) 1))
+                       (let ((recl (lazy-overclock-ctx-reclaimable-mmap-bytes ctx)))
+                         (when (> recl 0)
+                           (set! (lazy-overclock-ctx-reclaimable-mmap-bytes ctx)
+                             (max 0 (- recl eb)))))
                        1))))))))))))
 
 (def (lazy-pin-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
@@ -362,8 +424,23 @@
                         (fx+ (lazy-overclock-ctx-exported-warm-slots ctx) 1))
                       (set! (lazy-overclock-ctx-exports-to-warm ctx)
                         (+ (lazy-overclock-ctx-exports-to-warm ctx) 1)))
-                    (set! (lazy-overclock-ctx-dynamic-unloads ctx)
-                      (+ (lazy-overclock-ctx-dynamic-unloads ctx) 1)))
+                    (begin
+                      (set! (lazy-overclock-ctx-dynamic-unloads ctx)
+                        (+ (lazy-overclock-ctx-dynamic-unloads ctx) 1))
+                      (let ((eb (lazy-overclock-ctx-expert-bytes ctx))
+                            (slabs (lazy-overclock-ctx-hot-pool-slabs ctx)))
+                        (when (vector-ref slabs idx)
+                          (vector-set! slabs idx #f)
+                          (set! (lazy-overclock-ctx-hot-pool-slots ctx)
+                            (fxmax 0 (fx- (lazy-overclock-ctx-hot-pool-slots ctx) 1)))
+                          (set! (lazy-overclock-ctx-hot-pool-bytes ctx)
+                            (max 0 (- (lazy-overclock-ctx-hot-pool-bytes ctx) eb)))
+                          (set! (lazy-overclock-ctx-hot-pool-evictions ctx)
+                            (+ (lazy-overclock-ctx-hot-pool-evictions ctx) 1)))
+                        (set! (lazy-overclock-ctx-advised-dontneed-bytes ctx)
+                          (+ (lazy-overclock-ctx-advised-dontneed-bytes ctx) eb))
+                        (set! (lazy-overclock-ctx-reclaimable-mmap-bytes ctx)
+                          (+ (lazy-overclock-ctx-reclaimable-mmap-bytes ctx) eb)))))
                   1)))))))))
 
 (def (lazy-slot-word ctx (layer : :fixnum) (expert : :fixnum))
@@ -413,10 +490,21 @@
                 ((20) (lazy-overclock-ctx-qsbr-deferred ctx))
                 ((21) (lazy-overclock-ctx-oc-shed-events ctx))
                 ((22) (lazy-overclock-ctx-oc-shed-bytes ctx))
+                ((23) (lazy-overclock-ctx-advised-dontneed-bytes ctx))
+                ((24) (lazy-overclock-ctx-reclaimable-mmap-bytes ctx))
+                ((25) (lazy-overclock-ctx-gpu-fence-epoch ctx))
+                ((26) (lazy-overclock-ctx-gpu-zero-copy-moe-bytes ctx))
+                ((27) (lazy-overclock-ctx-gpu-copied-moe-bytes ctx))
+                ((28) (lazy-overclock-ctx-gpu-wave-retires ctx))
+                ((29) (lazy-overclock-ctx-hot-pool-slots ctx))
+                ((30) (lazy-overclock-ctx-hot-pool-bytes ctx))
+                ((31) (lazy-overclock-ctx-hot-pool-promotions ctx))
+                ((32) (lazy-overclock-ctx-hot-pool-evictions ctx))
                 ((33) (let* ((eb (lazy-overclock-ctx-expert-bytes ctx))
                              (tot (fx* (lazy-overclock-ctx-n-layers ctx) (lazy-overclock-ctx-n-experts ctx)))
                              (c64 (if (> eb 0) (quotient (u64vector-ref lanes 0) eb) 0)))
                         (min c64 tot)))
+                ((34) (lazy-overclock-ctx-hot-pool-dispatch-hits ctx))
                 ((35) (min (lazy-overclock-ctx-active-oc-lanes ctx) +oc-max-lanes+))
                 (else 0)))))))))
 

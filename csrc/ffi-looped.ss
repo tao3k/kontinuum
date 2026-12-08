@@ -13,7 +13,7 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-looped#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_provider_plugin.h" "kont_profile_dispatch.h" "kont_weight_binding.h" "<stdint.h>")
+  (headers "kont_abi.h" "kont_linear_backend.h" "kont_plan_bytecode.h" "kont_profile_dispatch.h" "kont_weight_binding.h" "<stdint.h>")
   (ptr-types kont_model_t kont_batch_ctx_t kont_engine_t)
   (decls
     "static int32_t kont_engine_install_plan_bytecode_u32_shim(kont_engine_t *eng, int32_t regime, int32_t req0, ___SCMOBJ words_u32, uint32_t op_count, uint32_t n_layers, uint32_t gen, uint32_t saved_ops, uint64_t expected_digest) {
@@ -74,9 +74,5 @@
     (c-kont-weight-binding-active-entry-count () unsigned-int32 "kont_weight_binding_active_entry_count")
     (c-kont-weight-binding-active-meta-flags () unsigned-int32 "kont_weight_binding_active_meta_flags")
     (c-kont-weight-binding-reset             () void "kont_weight_binding_reset")
-    ;; Pure Declarative Layer-Slice Plan & OS Prefetch/Evict ABI
-    (c-kont-batch-set-layer-slice-plan       (kont_batch_ctx_t* unsigned-int32 unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice_plan")
-    (c-kont-engine-prefetch-layer-range      (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_prefetch_layer_range")
-    (c-kont-engine-evict-layer-range         (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_evict_layer_range")
-    (c-kont-model-cold-tail-bytes            (kont_model_t* unsigned-int32) unsigned-int64 "kont_model_cold_tail_bytes")
-    (c-kont-model-min-cold-tail-layers       (kont_model_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_model_min_cold_tail_layers")))
+    ;; Pure Declarative Layer-Slice Plan Actuator (`layer-slice-runtime.ss` owns cold-tail & spans)
+    (c-kont-batch-set-layer-slice-plan       (kont_batch_ctx_t* unsigned-int32 unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice_plan")))

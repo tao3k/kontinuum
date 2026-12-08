@@ -25,6 +25,10 @@
   backend-os-mask
   format-parse
   format-name
+  probe-model-format-kind
+  resolve-linear-det-flag
+  kernel-registry-count
+  kernel-registry-lookup-name
   dag-desc-compute-digest-fields
   kv-slot-bytes
   mla-slot-bytes
@@ -224,3 +228,95 @@
     (darwin
      (if (string=? (host-arch-name) "arm64") 16384 4096))
     (else 4096)))
+
+;; Pure-Scheme weight container format probe (replaces `c-kont-format-probe`, ADR-0194).
+;; Returns 2 (GGUF), 1 (SafeTensors), or 0 (auto/unknown).
+(def (probe-model-format-kind (path : :string)) => :fixnum
+  (cond
+    ((or (fx= (string-length path) 0) (not (file-exists? path))) +fmt-auto+)
+    ((eq? (file-type path) 'directory)
+     (if (or (file-exists? (path-expand "config.json" path))
+             (file-exists? (path-expand "model.safetensors" path))
+             (file-exists? (path-expand "model.safetensors.index.json" path)))
+       +fmt-safetensors+
+       +fmt-auto+))
+    (else
+     (:- (with-catch
+       (lambda (_e) +fmt-auto+)
+       (lambda ()
+         (let ((hdr (make-u8vector 4 0)))
+           (call-with-input-file (list path: path)
+             (lambda (ip)
+               (let ((n (read-subu8vector hdr 0 4 ip)))
+                 (if (and (fx= n 4)
+                          (fx= (u8vector-ref hdr 0) 71)  ; 'G'
+                          (fx= (u8vector-ref hdr 1) 71)  ; 'G'
+                          (fx= (u8vector-ref hdr 2) 85)  ; 'U'
+                          (fx= (u8vector-ref hdr 3) 70)) ; 'F'
+                   +fmt-gguf+
+                   (if (let ((plen (string-length path)))
+                         (and (fx>= plen 12)
+                              (string=? (substring path (fx- plen 12) plen) ".safetensors")))
+                     +fmt-safetensors+
+                     +fmt-auto+)))))))) :fixnum))))
+
+;; Pure-Scheme linear execution mode -> deterministic flag resolver
+;; (replaces `c-kont-linear-resolve-det-flag`, ADR-0194).
+;; Returns 1 (Audit0ULP), 0 (FastCommodity), or -1 (fail-closed reject).
+(def (resolve-linear-det-flag (backend-name : :string) (mode-str : :string) (weight-dtype : :fixnum)) => :fixnum
+  (let ((b (backend-parse backend-name))
+        (m (string-downcase mode-str)))
+    (cond
+      ((or (fx< b 0) (fx< weight-dtype 0) (fx> weight-dtype 15)) -1)
+      ((or (string=? m "audit") (string=? m "audit-0ulp") (string=? m "audit_0ulp")
+           (string=? m "0ulp") (string=? m "deterministic") (string=? m "det"))
+       1)
+      ((or (string=? m "fast") (string=? m "fast-commodity") (string=? m "fast_commodity")
+           (string=? m "commodity"))
+       0)
+      (else -1))))
+
+;; Pure-Scheme 6-tuple deterministic kernel registry catalog
+;; (replaces `c-kont-registry-kernel-count` & `c-kont-registry-lookup-name`, ADR-0194).
+(def +kernel-registry-entries+
+  ;; (backend-id op-kind w-dtype act-dtype kv-dtype det-flag name)
+  '((0 3 0 0 0 0 "cpu_accelerate_sgemm_f32")
+    (0 3 0 0 0 1 "cpu_pairwise_gemm_f32_0ulp")
+    (0 3 1 0 0 1 "cpu_pairwise_gemm_f16_0ulp")
+    (0 3 2 0 0 1 "cpu_pairwise_gemm_q4_0_0ulp")
+    (1 3 0 0 1 1 "kont_msl_gemm_f32_0ulp")
+    (1 3 1 0 1 0 "mps_gemm_f16")
+    (1 3 1 0 1 1 "kont_msl_gemm_f16_0ulp_64x64_dirA")
+    (1 3 2 0 1 1 "kont_msl_gemm_q4_0_0ulp")
+    (1 3 3 0 1 1 "kont_msl_gemm_bf16_tiled")
+    (1 3 4 0 1 1 "kont_msl_gemm_fp8_e4m3_tiled")
+    (1 3 6 0 1 1 "kont_msl_gemm_q8_0_tiled")
+    (1 3 7 0 1 1 "kont_msl_gemm_q4_k_tiled")
+    (1 3 8 0 1 1 "kont_msl_gemm_q6_k_tiled")
+    (1 6 1 0 1 1 "kont_msl_fused_gate_up_swiglu_f16_0ulp")
+    (1 6 2 0 1 1 "kont_msl_fused_gate_up_swiglu_q4_0ulp")
+    (1 7 2 0 1 1 "kont_msl_lm_head_q4_vec4_0ulp")))
+
+(def (kernel-registry-count (backend-id : :fixnum)) => :fixnum
+  (let lp ((xs +kernel-registry-entries+) (n 0))
+    (if (null? xs)
+      n
+      (lp (cdr xs)
+          (if (or (fx< backend-id 0) (fx= (caar xs) backend-id)) (fx+ n 1) n)))))
+
+(def (kernel-registry-lookup-name (backend-id : :fixnum) (op-kind : :fixnum)
+                                  (w-dtype : :fixnum) (act-dtype : :fixnum)
+                                  (kv-dtype : :fixnum) (det-flag : :fixnum)
+                                  (_batch : :fixnum)) => :string
+  (let lp ((xs +kernel-registry-entries+))
+    (if (null? xs)
+      ""
+      (let ((e (car xs)))
+        (if (and (fx= (list-ref e 0) backend-id)
+                 (fx= (list-ref e 1) op-kind)
+                 (fx= (list-ref e 2) w-dtype)
+                 (fx= (list-ref e 3) act-dtype)
+                 (fx= (list-ref e 4) kv-dtype)
+                 (fx= (list-ref e 5) det-flag))
+          (:- (list-ref e 6) :string)
+          (lp (cdr xs)))))))

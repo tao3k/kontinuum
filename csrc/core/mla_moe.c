@@ -24,8 +24,6 @@
 #include "kont_internal.h"
 #include "kont_model_spec.h"
 #include "mla_moe_scratch.h"
-#include "moe_strata_cache.h"
-#include "kont_lazy_expert_overclock.h"
 
 #include <float.h>
 #include <math.h>
@@ -354,30 +352,10 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
 
     /* 3. Group routed (b, k) slots by active expert e -> batched 4-row L1-tiled SIMD */
     uint32_t off = 0u;
-    uint32_t unique_active = 0u;
     for (uint32_t e = 0u; e < E; ++e) {
         offsets[e] = off;
         cursors[e] = off;
         off += counts[e];
-        if (counts[e] > 0u) unique_active++;
-    }
-    uint32_t lazy_wave_ids[256];
-    uint32_t lazy_wave_n = 0u;
-    uint32_t lazy_layer_idx = 0u;
-    if ((m->moe_strata || m->lazy_oc) && unique_active > 0u && lw >= m->layers && lw < m->layers + m->n_layers) {
-        lazy_layer_idx = (uint32_t)(lw - m->layers);
-        for (uint32_t e = 0u; e < E && lazy_wave_n < 256u; ++e) {
-            if (counts[e] > 0u) lazy_wave_ids[lazy_wave_n++] = e;
-        }
-        if (m->moe_strata) {
-            kont_moe_strata_record_wave_access(m->moe_strata, lazy_layer_idx, lazy_wave_ids, lazy_wave_n, NULL, NULL);
-            atomic_fetch_add_explicit(&m->moe_strata->coalesced_waves, 1ULL, memory_order_relaxed);
-            atomic_fetch_add_explicit(&m->moe_strata->coalesced_token_expert_pairs, (uint64_t)slots, memory_order_relaxed);
-            atomic_fetch_add_explicit(&m->moe_strata->coalesced_unique_experts, (uint64_t)unique_active, memory_order_relaxed);
-        }
-        if (m->lazy_oc) {
-            kont_model_lazy_wave_enter((kont_model_t *)m, lazy_layer_idx, lazy_wave_ids, lazy_wave_n);
-        }
     }
     for (uint32_t s = 0u; s < slots; ++s) {
         uint32_t e = top_e[s];
@@ -393,50 +371,22 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
         for (uint32_t i = 0u; i < cnt; ++i) {
             memcpy(x_grp + (size_t)i * H, X_in + (size_t)sorted_b[st + i] * H, (size_t)H * sizeof(float));
         }
-        /* Phase 23: Direct 16 KiB-aligned contiguous Tier-1 hot-slab execution (0-ULP identical to mmap). */
-        const void *hp_g = NULL, *hp_u = NULL, *hp_d = NULL;
-        uint64_t hp_gl = 0ULL, hp_ul = 0ULL, hp_dl = 0ULL;
-        if (m->lazy_oc &&
-            !lw->wt_moe_gate.scale_inv && !lw->wt_moe_up.scale_inv && !lw->wt_moe_down.scale_inv &&
-            kont_model_lazy_resolve_expert_slab(m, lazy_layer_idx, e,
-                                                &hp_g, &hp_u, &hp_d, &hp_gl, &hp_ul, &hp_dl) == 1) {
-            kont_weight_tensor_t tg = lw->wt_moe_gate, tu = lw->wt_moe_up, td = lw->wt_moe_down;
-            if (tg.data) { tg.data = hp_g; tg.rows = F; tg.cols = H; tg.byte_len = (size_t)hp_gl; }
-            if (tu.data) { tu.data = hp_u; tu.rows = F; tu.cols = H; tu.byte_len = (size_t)hp_ul; }
-            if (td.data) { td.data = hp_d; td.rows = H; td.cols = F; td.byte_len = (size_t)hp_dl; }
-            kont_cpu_gemm_nt_weight_slice(h1, x_grp, (const float *)hp_g, &tg, 0u, cnt, F, H);
-            kont_cpu_gemm_nt_weight_slice(h2, x_grp, (const float *)hp_u, &tu, 0u, cnt, F, H);
-            size_t total_f = (size_t)cnt * F;
-            if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
-                kont_cpu_geglu_inplace_f32(h1, h2, total_f);
-            } else {
-                for (size_t i = 0u; i < total_f; ++i) {
-                    float g = h1[i];
-                    h1[i] = (g / (1.0f + expf(-g))) * h2[i];
-                }
-            }
-            kont_cpu_gemm_nt_weight_slice(exp_y, h1, (const float *)hp_d, &td, 0u, cnt, H, F);
+        kont_cpu_gemm_nt_weight_slice(h1, x_grp, lw->moe_w_gate, &lw->wt_moe_gate, e * F, cnt, F, H);
+        kont_cpu_gemm_nt_weight_slice(h2, x_grp, lw->moe_w_up,   &lw->wt_moe_up,   e * F, cnt, F, H);
+        size_t total_f = (size_t)cnt * F;
+        if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
+            kont_cpu_geglu_inplace_f32(h1, h2, total_f);
         } else {
-            kont_cpu_gemm_nt_weight_slice(h1, x_grp, lw->moe_w_gate, &lw->wt_moe_gate, e * F, cnt, F, H);
-            kont_cpu_gemm_nt_weight_slice(h2, x_grp, lw->moe_w_up,   &lw->wt_moe_up,   e * F, cnt, F, H);
-            size_t total_f = (size_t)cnt * F;
-            if (m->ffn_act_kind == KONT_ACT_GEGLU_TANH) {
-                kont_cpu_geglu_inplace_f32(h1, h2, total_f);
-            } else {
-                for (size_t i = 0u; i < total_f; ++i) {
-                    float g = h1[i];
-                    h1[i] = (g / (1.0f + expf(-g))) * h2[i];
-                }
+            for (size_t i = 0u; i < total_f; ++i) {
+                float g = h1[i];
+                h1[i] = (g / (1.0f + expf(-g))) * h2[i];
             }
-            kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_w_down, &lw->wt_moe_down, e * H, cnt, H, F);
         }
+        kont_cpu_gemm_nt_weight_slice(exp_y, h1, lw->moe_w_down, &lw->wt_moe_down, e * H, cnt, H, F);
         for (uint32_t i = 0u; i < cnt; ++i) {
             size_t bk = (size_t)sorted_b[st + i] * K + sorted_k[st + i];
             memcpy(out_bk + bk * H, exp_y + (size_t)i * H, (size_t)H * sizeof(float));
         }
-    }
-    if (m->lazy_oc && lazy_wave_n > 0u) {
-        kont_model_lazy_wave_exit((kont_model_t *)m, lazy_layer_idx, lazy_wave_ids, lazy_wave_n);
     }
 
     /* 4. Canonical ascending rank-order SIMD FMA reduction k = 0..K-1 (0-ULP batch invariance) */

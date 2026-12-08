@@ -666,6 +666,4 @@ int kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     return 1;
 }
 
-#include "metal_mla_moe_verify.h"
-
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

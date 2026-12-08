@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export smp-prep-runtime-kind
@@ -410,7 +411,7 @@
                 (f64vector-set! fp 0 (f64vector-ref temps-f64 r))
                 (f64vector-set! fp 1 (f64vector-ref top-ps-f64 r))
                 (f64vector-set! fp 2 (f64vector-ref min-ps-f64 r))
-                (let ((tok (c-kont-sample-logits-ex-f32
+                (let ((tok (sample-logits-ex-f32
                              row vocab-size #f h0 0 fp
                              (s32vector-ref top-ks-s32 r)
                              (u64vector-ref seeds-u64 r)
@@ -491,7 +492,7 @@
                                        (subf64vector-move! bias-vals-f64 bo (fx+ bo bl) v 0)
                                        v)
                                      bv-empty)))
-                        (let ((tok (c-kont-sample-logits-ex-f32
+                        (let ((tok (sample-logits-ex-f32
                                      row vocab-size #f hbuf hl fp
                                      (s32vector-ref top-ks-s32 r)
                                      (u64vector-ref seeds-u64 r)

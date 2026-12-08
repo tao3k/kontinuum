@@ -24,7 +24,9 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog probe-model-format-kind)
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-model-props
@@ -552,7 +554,7 @@
                   (let ((q8-id (dtype-parse "q8_0")))
                     (when (fx>= q8-id 0)
                       (c-kont-model-set-kv-dtype dm q8-id)))))
-             (tok-path (if (fx= (c-kont-format-probe model-dir) 2)
+             (tok-path (if (fx= (probe-model-format-kind model-dir) 2)
                          model-dir
                          (string-append model-dir "/tokenizer.json")))
              (dtok (if (file-exists? tok-path) (c-kont-tok-load tok-path) #f))

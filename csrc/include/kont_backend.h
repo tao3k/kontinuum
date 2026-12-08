@@ -286,8 +286,6 @@ double              kont_engine_gpu_last_gap_ms(const kont_engine_t *eng);
 uint64_t            kont_engine_lineage_gqa_batches(const kont_engine_t *eng);
 uint64_t            kont_engine_lineage_slabs_saved(const kont_engine_t *eng);
 uint64_t            kont_engine_lineage_kv_bytes_saved(const kont_engine_t *eng);
-int32_t             kont_verify_lineage_gqa_0ulp(uint32_t head_dim, uint32_t batch_size,
-                                                 uint32_t shared_tokens, uint32_t private_tokens);
 
 #ifdef __cplusplus
 }

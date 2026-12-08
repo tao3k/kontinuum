@@ -150,7 +150,7 @@
     (displayln "=== Kontinuum True-SMP + Apple Metal GPU MVP-0 Suite ===")
     (displayln "  CPU VM processors: " procs " | Active SMP workers: " workers
                " | Metal Available: " (= (c-kont-backend-available "metal") 1)
-               " | GPU Working Set: " (c-kont-backend-working-set-mb "metal") " MB")
+               " | GPU Working Set: " (quotient (* (c-kont-hw-ram-mb) 3) 4) " MB")
     (bench-metal-primitives)
     (bench-amx-vs-metal-sweep workers)
     (bench-smp-12core-metal-mcts workers)

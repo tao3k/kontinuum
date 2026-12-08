@@ -9,7 +9,6 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_mla_moe_internal.h"
-#include "kont_lazy_expert_overclock.h"
 #include "shaders_dequant_traits.gen.h"
 #include "shaders_mla_moe.gen.h"
 #include "shaders_moe_router.gen.h"
@@ -232,9 +231,6 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
     }
     ext->zero_copy_moe_bytes = zc_moe_bytes;
     ext->copied_moe_bytes    = cp_moe_bytes;
-    if (E > 0u) {
-        kont_model_lazy_record_gpu_backing((kont_model_t *)m, zc_moe_bytes, cp_moe_bytes);
-    }
 
     int alloc_ok = 1;
     if (is_mla) {
@@ -323,22 +319,6 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
     ext->buf_sh_hb = nil; ext->buf_sh_hb2 = nil; ext->buf_sh_out = nil;
     ext->buf_zero_bias = nil;
     free(ext);
-}
-
-void kont_metal_mla_moe_wave_retire(kont_metal_ctx_t *mc, uint64_t retired_epoch,
-                                    uint32_t ls, uint32_t le) {
-    if (!mc || !mc->model) return;
-    kont_model_t *m = (kont_model_t *)mc->model;
-    if (!m->lazy_oc) return;
-    const kont_metal_mla_moe_ext_t *ext = (const kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
-    const uint32_t *counts = (ext && ext->buf_moe_counts && ext->moe_n_experts > 0u)
-                                 ? (const uint32_t *)ext->buf_moe_counts.contents
-                                 : NULL;
-    kont_model_lazy_gpu_wave_retire(m, retired_epoch, counts,
-                                    ext ? ext->n_layers : m->n_layers,
-                                    ext ? ext->moe_n_experts : 0u,
-                                    ext ? ext->moe_counts_stride : 0u,
-                                    ls, le);
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

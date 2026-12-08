@@ -116,10 +116,6 @@ uint32_t    kont_model_spec_layer_op_count(const kont_model_t *m);
 uint64_t    kont_model_spec_model_digest(const kont_model_t *m);
 const char *kont_model_spec_model_summary(const kont_model_t *m);
 
-/* Native C11 self-test proving Dense GQA, QK-Norm, GQA+MoE, DeepSeek MLA + DSA
- * compile deterministically with exact family-name invariance. */
-int32_t     kont_model_spec_self_test(void);
-
 #ifdef __cplusplus
 }
 #endif

@@ -2,24 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0074 (Phase 16): Pure Native Prototype-Object C4 Lazy Expert Loader,
-;;; Dynamic Unloader & Precedence Exporter (`server/c4-lazy-expert-loader.ss`).
+;;; ADR-0074 / ADR-0194: Native Prototype-Object C4 Lazy Expert Loader,
+;;; Dynamic Unloader & Precedence Exporter (`runtime/residency/stratum-lazy-loader.ss`).
 ;;;
-;;; Built 100% directly on Gerbil's native `:clan/poo/object` prototype system
-;;; (ZERO modified C4, ZERO external DAG tables, ZERO manual `c4-linearize*`!):
+;;; 100% pure Gerbil/Gambit Scheme state machine (`runtime/emmu-kv/lazy-overclock.ss`
+;;; + `runtime/emmu-kv/lazy-model-extents.ss`) with ZERO C lazy-expert FFI:
 ;;;   - Multi-parent prototype inheritance `(.def (Leaf. @ [BranchA. BranchB.]) ...)`
 ;;;     executes unmodified C4 linearization & diamond deduplication automatically.
-;;;   - `=>` slot refinement over `ResidencyStratum.` lazily folds exact:
-;;;       * `.load-plan`   (`AnchorFloor` first, shared diamond parents once before children)
-;;;       * `.unload-plan` (children strictly before shared parents, NEVER touching floor)
-;;;   - `LazyLoaderProto.` and `LazyExporterProto.` lower Plane-2 prototype graphs
-;;;     once into Plane-3 CBMC-verified C11 `<stdatomic.h>` `kont_lazy_overclock_t`
-;;;     & live physical `mmap` (`F_RDADVISE` / `MADV_WILLNEED` / `MADV_DONTNEED`).
+;;;   - `LazyLoaderProto.`, `LazyExporterProto.`, and `HeadroomGovernorProto.`
+;;;     operate directly over the unified pure-Scheme 6-state residency table
+;;;     and GGUF 3-segment `(gate, up, down)` physical extent index.
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
+        :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/csrc/ffi-engine
+        (only-in :tao3k/kontinuum/csrc/ffi-looped c-kont-model-mmap-bytes)
+        (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-mmap-copy-u8)
+        (only-in :tao3k/kontinuum/csrc/ffi-platform
+                 c-kont-mtl-cap-buf-alloc c-kont-mtl-cap-release)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  headroom-overclock-desc
@@ -50,18 +52,15 @@
         lazy-word-pins
         lazy-word-c4-rank
         lazy-word-epoch
-        ;; Re-exported native C4 Residency Stratum prototype combinators
         ResidencyStratum.
         stratum-append-floor
         stratum-prepend-dynamic
-        ;; Plane-2 Native Self-Bound Lazy Loader, Exporter & Closed-Loop Governor Prototypes
         LazyLoaderProto.
         LazyExporterProto.
         HeadroomGovernorProto.
         make-lazy-loader-proto
         make-model-lazy-loader-proto
         make-model-headroom-governor-proto
-        ;; Plane-3 Lowered Execution Handle & Fast-Path Operations
         c4-lazy-handle
         c4-lazy-handle?
         c4-lazy-handle-load-order
@@ -134,12 +133,36 @@
 (def (%id->str id)
   (if (symbol? id) (symbol->string id) (object->string id)))
 
+;; Model -> attached pure-Scheme `lazy-overclock-ctx` table for live wave hooks
+(def *attached-lazy-mu*  (make-mutex 'attached-lazy-ctx))
+(def *attached-lazy-map* (make-hash-table-eq))
+
+(def (%register-attached-ctx! model ctx)
+  (when model
+    (mutex-lock! *attached-lazy-mu*)
+    (hash-put! *attached-lazy-map* model ctx)
+    (mutex-unlock! *attached-lazy-mu*)))
+
+(def (%unregister-attached-ctx! model)
+  (when model
+    (mutex-lock! *attached-lazy-mu*)
+    (hash-remove! *attached-lazy-map* model)
+    (mutex-unlock! *attached-lazy-mu*)))
+
+(register-lazy-wave-hook!
+  (lambda (model backend-name)
+    (mutex-lock! *attached-lazy-mu*)
+    (let ((ctx (hash-ref *attached-lazy-map* model #f)))
+      (mutex-unlock! *attached-lazy-mu*)
+      (when ctx
+        (lazy-model-record-wave! ctx backend-name)))))
+
 ;;; =========================================================================
-;;; 1. Plane-3 Lowered C11 Handle (Supports Standalone & Live Physical-mmap Model)
+;;; 1. Unified Pure-Scheme Residency Handle (Standalone & Live Model-Attached)
 ;;; =========================================================================
 
 (defstruct c4-lazy-handle
-  (ctx                         ;; Standalone `kont_lazy_overclock_t*` OR `#f` when model-attached
+  (ctx                         ;; Always a pure-Scheme `lazy-overclock-ctx`
    model                       ;; Live `kont_model_t*` OR `#f` when standalone
    spec-tbl                    ;; hash: node-id -> (id layer expert floor? digest)
    slot->id                    ;; hash: (cons layer expert) -> node-id
@@ -161,7 +184,6 @@
           (when fl?
             (set-rank-fn! layer expert 0))))
       load-specs)
-    ;; Strictly descending C4 ranks across `.unload-plan`: leaf child > shared parent > 0 (floor).
     (let lp ((xs unload-specs) (r (length unload-specs)))
       (unless (null? xs)
         (let ((sp (car xs)))
@@ -185,7 +207,7 @@
     (let ((ctx (lazy-overclock-create
                  n-layers n-experts expert-bytes usable-bytes floor-bytes cooldown-epochs)))
       (unless ctx
-        (error "kont_lazy_overclock_create failed" n-layers n-experts usable-bytes floor-bytes))
+        (error "lazy-overclock-create failed" n-layers n-experts usable-bytes floor-bytes))
       (let-values (((stbl slot->id)
                     (%index-stratum-specs!
                       load-specs unload-specs
@@ -207,24 +229,28 @@
       (* (headroom-overclock-desc-floor-mib d) mib)
       (headroom-overclock-desc-cooldown-epochs d))))
 
-;; Measure true emergent physical floor directly from live loaded C11 `kont_model_t*`.
+(def (%model-gguf-index model)
+  (let ((p (c-kont-model-loaded-path model)))
+    (and (string? p) (gguf-index-model-extents p))))
+
+;; Measure true emergent physical floor directly from live loaded model & GGUF index.
 (def (c4-model-physical-floor-report model
                                      (rolling-window-layers : :fixnum := 0)
                                      (active-batch-cap : :fixnum := 1))
-  (hash ("embed_and_head_bytes"      (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 0))
-        ("per_layer_spine_bytes"     (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 1))
-        ("total_spine_bytes"         (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 2))
-        ("total_routed_expert_bytes" (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 3))
-        ("per_expert_bytes"          (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 4))
-        ("active_scratch_bytes"      (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 5))
-        ("emergent_floor_bytes"      (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 6))
-        ("total_layers"              (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 7))
-        ("resident_spine_layers"     (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 8))
-        ("n_routed_experts"          (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 9))
-        ("mmap_backed"               (c-kont-model-physical-floor-field model rolling-window-layers active-batch-cap 10))))
+  (let ((gidx (%model-gguf-index model)))
+    (lazy-model-physical-floor-report
+      gidx
+      (c-kont-model-n-layers model)
+      (c-kont-model-hidden-dim model)
+      (c-kont-model-vocab-size model)
+      (c-kont-model-n-routed-experts model)
+      (c-kont-model-kv-block-bytes model)
+      (c-kont-model-mmap-bytes model)
+      rolling-window-layers
+      active-batch-cap)))
 
-;; Lower ANY native `ResidencyStratum.` prototype diamond directly onto a live `kont_model_t*`
-;; with real physical `mmap` (`F_RDADVISE` / `MADV_WILLNEED` / `MADV_DONTNEED`) binding!
+;; Lower ANY native `ResidencyStratum.` prototype diamond directly onto a live model
+;; with pure-Scheme GGUF 3-segment `(gate, up, down)` extent binding.
 (def (c4-model-lazy-attach-stratum! model
                                     stratum-proto
                                     (usable-bytes : :integer)
@@ -234,15 +260,28 @@
   => c4-lazy-handle
   (let* ((load-specs   (:- (.call stratum-proto .load-plan) :list))
          (unload-specs (:- (.call stratum-proto .unload-plan) :list))
-         (rc           (c-kont-model-attach-lazy-overclock
-                         model usable-bytes rolling-window-layers active-batch-cap cooldown-epochs)))
-    (unless (fx= (:- rc :fixnum) 0)
-      (error "kont_model_attach_lazy_overclock failed" usable-bytes rolling-window-layers))
+         (gidx         (%model-gguf-index model))
+         (ctx          (lazy-model-attach-ctx
+                         gidx
+                         (c-kont-model-n-layers model)
+                         (c-kont-model-hidden-dim model)
+                         (c-kont-model-vocab-size model)
+                         (c-kont-model-n-routed-experts model)
+                         (c-kont-model-n-experts-per-tok model)
+                         (c-kont-model-kv-block-bytes model)
+                         (c-kont-model-mmap-bytes model)
+                         usable-bytes
+                         rolling-window-layers
+                         active-batch-cap
+                         cooldown-epochs)))
+    (unless ctx
+      (error "lazy-model-attach-ctx failed" usable-bytes rolling-window-layers))
+    (%register-attached-ctx! model ctx)
     (let-values (((stbl slot->id)
                   (%index-stratum-specs!
                     load-specs unload-specs
-                    (lambda (l e r) (c-kont-model-lazy-set-c4-rank model l e r)))))
-      (make-c4-lazy-handle #f model stbl slot->id
+                    (lambda (l e r) (lazy-set-c4-rank! ctx l e r)))))
+      (make-c4-lazy-handle ctx model stbl slot->id
                            (map car load-specs) (map car unload-specs)))))
 
 (def (%lookup-spec (h : c4-lazy-handle) (id : :symbol))
@@ -255,81 +294,57 @@
 
 (def (c4-lazy-handle-load-node! (h : c4-lazy-handle) (id : :symbol)) => :boolean
   (let ((sp (hash-get (c4-lazy-handle-spec-tbl h) id)))
-    (and sp (fx= (%c11-load! h (list-ref sp 1) (list-ref sp 2)) 1))))
+    (and sp (fx= (lazy-load-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) 1))))
 
 (def (c4-lazy-handle-destroy! (h : c4-lazy-handle)) => :void
-  (cond
-   ((c4-lazy-handle-model h) => c-kont-model-detach-lazy-overclock)
-   ((c4-lazy-handle-ctx h)   => lazy-overclock-destroy!))
+  (when (c4-lazy-handle-model h)
+    (%unregister-attached-ctx! (c4-lazy-handle-model h)))
+  (when (c4-lazy-handle-ctx h)
+    (lazy-overclock-destroy! (c4-lazy-handle-ctx h)))
   (void))
 
-(def (%c11-load! (h : c4-lazy-handle) (l : :fixnum) (e : :fixnum)) => :fixnum
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-load-expert (c4-lazy-handle-model h) l e)
-        (lazy-load-expert! (c4-lazy-handle-ctx h) l e))
-      :fixnum))
-
 (def (c4-lazy-handle-bootstrap-floor! (h : c4-lazy-handle)) => :fixnum
-  (let ((loaded 0))
+  (let ((ctx (c4-lazy-handle-ctx h))
+        (loaded 0))
     (for-each
       (lambda (id)
         (let ((sp (%lookup-spec h id)))
           (when (list-ref sp 3)
-            (when (fx= (%c11-load! h (list-ref sp 1) (list-ref sp 2)) 1)
+            (when (fx= (lazy-load-expert! ctx (list-ref sp 1) (list-ref sp 2)) 1)
               (set! loaded (fx+ loaded 1))))))
       (c4-lazy-handle-load-order h))
     loaded))
 
-;; Demand-load any `ResidencyStratum.` prototype's exact C4 dependency closure (`AnchorFloor` -> shared parents -> leaf).
 (def (c4-lazy-handle-load-stratum! (h : c4-lazy-handle) target-stratum-proto) => :list
-  (let ((specs  (:- (.call target-stratum-proto .load-plan) :list))
+  (let ((ctx    (c4-lazy-handle-ctx h))
+        (specs  (:- (.call target-stratum-proto .load-plan) :list))
         (loaded '()))
     (for-each
       (lambda (sp)
-        (when (fx= (%c11-load! h (list-ref sp 1) (list-ref sp 2)) 1)
+        (when (fx= (lazy-load-expert! ctx (list-ref sp 1) (list-ref sp 2)) 1)
           (set! loaded (cons (list-ref sp 0) loaded))))
       specs)
     (reverse loaded)))
 
 (def (c4-lazy-handle-pin! (h : c4-lazy-handle) (id : :symbol)) => :boolean
   (let ((sp (%lookup-spec h id)))
-    (fx= (:- (if (c4-lazy-handle-model h)
-               (c-kont-model-lazy-pin-expert (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-               (lazy-pin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
-             :fixnum)
-         1)))
+    (fx= (:- (lazy-pin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) :fixnum) 1)))
 
 (def (c4-lazy-handle-unpin! (h : c4-lazy-handle) (id : :symbol)) => :boolean
   (let ((sp (%lookup-spec h id)))
-    (fx= (:- (if (c4-lazy-handle-model h)
-               (c-kont-model-lazy-unpin-expert (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-               (lazy-unpin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
-             :fixnum)
-         1)))
+    (fx= (:- (lazy-unpin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) :fixnum) 1)))
 
 (def (c4-lazy-handle-alloc-overclock! (h : c4-lazy-handle) (lane : :fixnum) (delta : :integer)) => :boolean
-  (fx= (:- (if (c4-lazy-handle-model h)
-             (c-kont-model-lazy-alloc-overclock (c4-lazy-handle-model h) lane delta)
-             (lazy-alloc-overclock! (c4-lazy-handle-ctx h) lane delta))
-           :fixnum)
-       1))
+  (fx= (:- (lazy-alloc-overclock! (c4-lazy-handle-ctx h) lane delta) :fixnum) 1))
 
 (def (c4-lazy-handle-shed-overclock! (h : c4-lazy-handle) (target : :integer)) => :integer
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-shed-overclock (c4-lazy-handle-model h) target)
-        (lazy-shed-overclock! (c4-lazy-handle-ctx h) target))
-      :integer))
+  (:- (lazy-shed-overclock! (c4-lazy-handle-ctx h) target) :integer))
 
 (def (c4-lazy-handle-advance-epoch! (h : c4-lazy-handle)) => :integer
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-advance-epoch (c4-lazy-handle-model h))
-        (lazy-advance-epoch! (c4-lazy-handle-ctx h)))
-      :integer))
+  (:- (lazy-advance-epoch! (c4-lazy-handle-ctx h)) :integer))
 
 (def (c4-lazy-handle-begin-drain! (h : c4-lazy-handle) (emergency-crit? : :boolean := #f))
-  (let ((packed (if (c4-lazy-handle-model h)
-                  (c-kont-model-lazy-begin-drain-c4-packed (c4-lazy-handle-model h) (if emergency-crit? 1 0))
-                  (lazy-begin-drain-c4-packed! (c4-lazy-handle-ctx h) (if emergency-crit? 1 0)))))
+  (let ((packed (lazy-begin-drain-c4-packed! (c4-lazy-handle-ctx h) (if emergency-crit? 1 0))))
     (if (< packed 0)
       #f
       (let ((coord (cons (arithmetic-shift packed -32) (bitwise-and packed #xFFFFFFFF))))
@@ -344,21 +359,15 @@
                   (values (car id) (cdr id))
                   (let ((sp (%lookup-spec h id)))
                     (values (list-ref sp 1) (list-ref sp 2))))))
-    (fx= (:- (if (c4-lazy-handle-model h)
-               (c-kont-model-lazy-complete-drain-qsbr
-                 (c4-lazy-handle-model h) layer expert
-                 cpu-ep gpu-ep min-pk (if export-to-warm? 1 0))
-               (lazy-complete-drain-qsbr!
-                 (c4-lazy-handle-ctx h) layer expert
-                 cpu-ep gpu-ep min-pk (if export-to-warm? 1 0)))
+    (fx= (:- (lazy-complete-drain-qsbr!
+               (c4-lazy-handle-ctx h) layer expert
+               cpu-ep gpu-ep min-pk (if export-to-warm? 1 0))
              :fixnum)
          1)))
 
 (def (%slot-word (h : c4-lazy-handle) (id : :symbol))
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (c-kont-model-lazy-slot-word (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-      (lazy-slot-word (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))))
+    (lazy-slot-word (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
 
 (def (c4-lazy-handle-node-state (h : c4-lazy-handle) (id : :symbol)) => :fixnum
   (:- (lazy-word-state (%slot-word h id)) :fixnum))
@@ -376,106 +385,69 @@
 
 (def (c4-lazy-handle-mmap-offset (h : c4-lazy-handle) (id : :symbol)) => :integer
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-expert-mmap-offset (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :integer)
-      #xFFFFFFFFFFFFFFFF)))
+    (:- (lazy-model-slot-mmap-offset (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) :integer)))
 
 (def (c4-lazy-handle-segment-count (h : c4-lazy-handle) (id : :symbol)) => :fixnum
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-expert-segment-count (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :fixnum)
-      0)))
+    (lazy-model-slot-segment-count (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
 
 (def (c4-lazy-handle-segment-offset (h : c4-lazy-handle) (id : :symbol) (seg : :fixnum)) => :integer
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-expert-segment-offset (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2) seg) :integer)
-      #xFFFFFFFFFFFFFFFF)))
+    (:- (lazy-model-slot-segment-offset (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) seg) :integer)))
 
 (def (c4-lazy-handle-segment-len (h : c4-lazy-handle) (id : :symbol) (seg : :fixnum)) => :integer
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-expert-segment-len (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2) seg) :integer)
-      0)))
+    (:- (lazy-model-slot-segment-len (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) seg) :integer)))
 
 (def (c4-lazy-handle-resident-mmap-bytes (h : c4-lazy-handle)) => :integer
-  (if (c4-lazy-handle-model h)
-    (:- (c-kont-model-lazy-resident-mmap-bytes (c4-lazy-handle-model h)) :integer)
-    0))
+  (:- (lazy-model-resident-mmap-bytes (c4-lazy-handle-ctx h)) :integer))
 
 (def (c4-lazy-handle-slot-hits (h : c4-lazy-handle) (id : :symbol)) => :integer
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-slot-hits (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :integer)
-      0)))
+    (:- (lazy-model-slot-hits (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) :integer)))
 
 (def (c4-lazy-handle-in-hot-pool? (h : c4-lazy-handle) (id : :symbol)) => :boolean
   (let ((sp (%lookup-spec h id)))
-    (and (c4-lazy-handle-model h)
-         (fx= (:- (c-kont-model-lazy-slot-in-hot-pool (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)) :fixnum)
-              1))))
+    (lazy-model-slot-in-hot-pool? (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
 
 (def (c4-lazy-handle-sync-hot-pool! (h : c4-lazy-handle)) => :fixnum
-  (if (c4-lazy-handle-model h)
-    (:- (c-kont-model-lazy-sync-hot-pool (c4-lazy-handle-model h)) :fixnum)
-    0))
+  (lazy-model-sync-hot-pool! (c4-lazy-handle-ctx h)))
 
 (def (c4-lazy-handle-verify-hot-pool-0ulp? (h : c4-lazy-handle)) => :boolean
-  (if (c4-lazy-handle-model h)
-    (fx>= (c4-lazy-handle-sync-hot-pool! h) 0)
-    #t))
+  (lazy-model-verify-hot-pool-0ulp? (c4-lazy-handle-ctx h)))
 
 (def (c4-lazy-handle-expert-slab-bytes (h : c4-lazy-handle) (id : :symbol)) => :integer
   (let ((sp (%lookup-spec h id)))
-    (if (c4-lazy-handle-model h)
-      (:- (c-kont-model-lazy-expert-slab-bytes
-            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-          :integer)
-      0)))
+    (:- (lazy-model-expert-slab-bytes (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)) :integer)))
 
-;; Zero-Scheme-copy contiguous `(gate|up|down)` export straight into off-heap memory (e.g. MAP_SHARED SHM).
-;; Returns `(values bytes fnv64-digest)` on success, or `(values 0 0)` on failure.
 (def (c4-lazy-handle-export-expert-to-addr! (h : c4-lazy-handle) (id : :symbol)
                                             (dst-addr : :integer) (dst-cap : :integer))
   (let ((sp (%lookup-spec h id)))
-    (if (not (c4-lazy-handle-model h))
+    (if (or (<= dst-addr 0) (<= dst-cap 0))
       (values 0 0)
-      (let ((out (make-u64vector 2 0)))
-        (if (fx= (:- (c-kont-model-lazy-export-expert-to-addr
-                       (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
-                       dst-addr dst-cap out)
-                     :fixnum)
-                 1)
-          (values (u64vector-ref out 0) (u64vector-ref out 1))
+      (let-values (((buf len dg)
+                    (lazy-model-export-slab-u8 (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
+        (if (and (u8vector? buf) (> len 0) (<= len dst-cap)
+                 (fx= (c-kont-mmap-copy-u8 dst-addr 0 buf 0 len 0) 1))
+          (values len dg)
           (values 0 0))))))
 
-;; Zero-Scheme-copy verified 0-ULP contiguous slab import straight from off-heap memory (e.g. MAP_SHARED SHM).
-;; Returns `2` if promoted directly into 16 KiB-aligned Tier-1 AMX hot pool, `1` if verified HOT_RESIDENT, `0` if rejected.
 (def (c4-lazy-handle-import-expert-from-addr! (h : c4-lazy-handle) (id : :symbol)
                                               (src-addr : :integer) (src-len : :integer)
                                               (expected-digest : :integer))
   => :fixnum
   (let ((sp (%lookup-spec h id)))
-    (if (not (c4-lazy-handle-model h))
+    (if (or (<= src-addr 0) (<= src-len 0))
       0
-      (:- (c-kont-model-lazy-import-expert-from-addr
-            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
-            src-addr src-len expected-digest)
-          :fixnum))))
+      (let ((buf (make-u8vector src-len 0)))
+        (if (fx= (c-kont-mmap-copy-u8 src-addr 0 buf 0 src-len 1) 1)
+          (lazy-model-import-slab-u8!
+            (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) buf src-len expected-digest)
+          0)))))
 
 (def (c4-lazy-handle-export-expert-slab-u8 (h : c4-lazy-handle) (id : :symbol))
-  (let* ((sp  (%lookup-spec h id))
-         (len (c4-lazy-handle-expert-slab-bytes h id)))
-    (if (or (not (c4-lazy-handle-model h)) (<= len 0))
-      (values #f 0 0)
-      (let ((buf (make-u8vector len 0))
-            (out (make-u64vector 2 0)))
-        (if (fx= (:- (c-kont-model-lazy-export-expert-slab-u8
-                       (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2) buf out)
-                     :fixnum)
-                 1)
-          (values buf (u64vector-ref out 0) (u64vector-ref out 1))
-          (values #f 0 0))))))
+  (let ((sp (%lookup-spec h id)))
+    (lazy-model-export-slab-u8 (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
 
 (def (c4-lazy-handle-import-expert-slab-u8! (h : c4-lazy-handle) (id : :symbol)
                                             (src-u8 : :u8vector)
@@ -483,53 +455,43 @@
                                             (expected-digest : :integer))
   => :fixnum
   (let ((sp (%lookup-spec h id)))
-    (if (not (c4-lazy-handle-model h))
-      0
-      (:- (c-kont-model-lazy-import-expert-slab-u8
-            (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2)
-            src-u8 src-len expected-digest)
-          :fixnum))))
+    (lazy-model-import-slab-u8!
+      (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) src-u8 src-len expected-digest)))
 
 (def (c4-lazy-handle-hot-slab-metal-nocopy? (h : c4-lazy-handle) (id : :symbol)) => :boolean
-  (let ((sp (%lookup-spec h id)))
-    (and (c4-lazy-handle-model h)
-         (fx= (:- (c-kont-model-lazy-hot-slab-metal-nocopy-ok
-                    (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-                  :fixnum)
-              1))))
+  (let* ((sp  (%lookup-spec h id))
+         (ctx (c4-lazy-handle-ctx h))
+         (l   (list-ref sp 1))
+         (e   (list-ref sp 2)))
+    (if (not (lazy-model-slot-in-hot-pool? ctx l e))
+      #f
+      (let ((slen (lazy-model-expert-slab-bytes ctx l e)))
+        (if (<= slen 0)
+          #f
+          (if (fx= (c-kont-backend-available "metal") 1)
+            (let* ((aligned (* (quotient (+ slen 16383) 16384) 16384))
+                   (bid     (c-kont-mtl-cap-buf-alloc aligned)))
+              (if (fx>= bid 0)
+                (begin (c-kont-mtl-cap-release 1 bid) #t)
+                #f))
+            #t))))))
 
 (def (c4-lazy-handle-set-cooldown-epochs! (h : c4-lazy-handle) (new-cd : :integer)) => :integer
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-set-cooldown-epochs (c4-lazy-handle-model h) (max 1 new-cd))
-        (lazy-set-cooldown-epochs! (c4-lazy-handle-ctx h) (max 1 new-cd)))
-      :integer))
+  (:- (lazy-set-cooldown-epochs! (c4-lazy-handle-ctx h) (max 1 new-cd)) :integer))
 
 (def (c4-lazy-handle-cooldown-epochs (h : c4-lazy-handle)) => :integer
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-get-cooldown-epochs (c4-lazy-handle-model h))
-        (lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)))
-      :integer))
+  (:- (lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)) :integer))
 
 (def (c4-lazy-handle-oc-lane-bytes (h : c4-lazy-handle) (lane : :fixnum)) => :integer
   (if (or (fx< lane 0) (fx>= lane +oc-max-lanes+))
     0
-    (let ((fid (fx+ 100 lane)))
-      (:- (if (c4-lazy-handle-model h)
-            (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) fid)
-            (lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid))
-          :integer))))
+    (:- (lazy-overclock-stat-field (c4-lazy-handle-ctx h) (fx+ 100 lane)) :integer)))
 
 (def (c4-lazy-handle-active-oc-lanes (h : c4-lazy-handle)) => :fixnum
-  (:- (if (c4-lazy-handle-model h)
-        (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) 35)
-        (lazy-overclock-stat-field (c4-lazy-handle-ctx h) 35))
-      :fixnum))
+  (:- (lazy-overclock-stat-field (c4-lazy-handle-ctx h) 35) :fixnum))
 
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
-  (let ((sf (lambda (fid)
-              (if (c4-lazy-handle-model h)
-                (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) fid)
-                (lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid)))))
+  (let ((sf (lambda (fid) (lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid))))
     (hash ("usable_bytes"          (sf 0))  ("floor_bytes"           (sf 1))
           ("headroom_cap_bytes"    (sf 2))  ("hot_expert_bytes"      (sf 3))
           ("overclock_total_bytes" (sf 4))  ("oc_amx_pretrans_bytes" (sf 5))
@@ -570,7 +532,7 @@
     (derive-overclock-actuator-plan desc per-expert-bytes kv-slab-bytes)))
 
 ;;; =========================================================================
-;;; 2. C4 Precedence JSON Exporter & Rehydrator (`:std/encoding/json` + `path-expand`)
+;;; 2. C4 Precedence JSON Exporter & Rehydrator
 ;;; =========================================================================
 
 (def (c4-lazy-exporter-export-manifest! (h : c4-lazy-handle)
@@ -601,7 +563,8 @@
 (def (c4-lazy-exporter-rehydrate-manifest! (h : c4-lazy-handle)
                                            (manifest-path : :string))
   => :list
-  (let ((digests    (c4-manifest-read-digests manifest-path))
+  (let ((ctx        (c4-lazy-handle-ctx h))
+        (digests    (c4-manifest-read-digests manifest-path))
         (rehydrated '()))
     (for-each
       (lambda (id)
@@ -610,13 +573,13 @@
           (when exp
             (unless (string=? exp (list-ref sp 4))
               (error "0-ULP digest mismatch during C4 manifest rehydration" id exp (list-ref sp 4)))
-            (when (fx= (%c11-load! h (list-ref sp 1) (list-ref sp 2)) 1)
+            (when (fx= (lazy-load-expert! ctx (list-ref sp 1) (list-ref sp 2)) 1)
               (set! rehydrated (cons id rehydrated))))))
       (c4-lazy-handle-load-order h))
     (reverse rehydrated)))
 
 ;;; =========================================================================
-;;; 3. First-Class Self-Bound Prototype Objects: `LazyLoaderProto.` & `LazyExporterProto.`
+;;; 3. First-Class Self-Bound Prototype Objects
 ;;; =========================================================================
 
 (.def (LazyLoaderProto. self [])
@@ -636,9 +599,9 @@
                        (c4-lazy-handle-complete-drain! (.@ self handle) id cpu-ep gpu-ep min-pk to-warm?))
   .node-state:       (lambda (id) (c4-lazy-handle-node-state (.@ self handle) id))
   .node-rank:        (lambda (id) (c4-lazy-handle-node-rank (.@ self handle) id))
-  .mmap-offset:         (lambda (id) (c4-lazy-handle-mmap-offset (.@ self handle) id))
-  .segment-count:       (lambda (id) (c4-lazy-handle-segment-count (.@ self handle) id))
-  .segment-offset:      (lambda (id seg) (c4-lazy-handle-segment-offset (.@ self handle) id seg))
+  .mmap-offset:              (lambda (id) (c4-lazy-handle-mmap-offset (.@ self handle) id))
+  .segment-count:            (lambda (id) (c4-lazy-handle-segment-count (.@ self handle) id))
+  .segment-offset:           (lambda (id seg) (c4-lazy-handle-segment-offset (.@ self handle) id seg))
   .segment-len:              (lambda (id seg) (c4-lazy-handle-segment-len (.@ self handle) id seg))
   .resident-mmap-bytes:      (lambda () (c4-lazy-handle-resident-mmap-bytes (.@ self handle)))
   .slot-hits:                (lambda (id) (c4-lazy-handle-slot-hits (.@ self handle) id))
@@ -656,9 +619,6 @@
   .rehydrate-manifest!: (lambda (mpath)
                           (c4-lazy-exporter-rehydrate-manifest! (.@ self handle) mpath)))
 
-;; Closed-Loop Native Prototype Governor: observes live C11 budget + OS `mincore()` physical RSS
-;; and automatically scales C4 overclock UP when headroom is abundant or sheds overclock + drains
-;; cooled non-floor experts via 3-segment `MADV_DONTNEED` when pressure crosses `hard-pct`/`crit-pct`.
 (.def (HeadroomGovernorProto. self [LazyExporterProto.])
   soft-pct: 78
   hard-pct: 90

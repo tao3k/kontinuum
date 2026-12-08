@@ -86,9 +86,6 @@ int                   kont_metal_encode_ptq1_prefill_fast(kont_metal_runtime_t *
 int                   kont_metal_encode_ptq1_prefill_dirA_f16(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                               id<MTLBuffer> bufA_f16, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                                               uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm);
-int32_t               kont_metal_verify_frontier_fusion_0ulp(void);
-int32_t               kont_metal_verify_moe_grouped_fused_0ulp(void);
-int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
 
 /* Internal Metal backend plugin entry points wired by `metal_runtime.m` (`metal_ctx.m` & `metal_exec.m`). */
 int                kont_metal_ensure_slot_mask_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
@@ -158,8 +155,6 @@ void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ct
                                          kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
 
 /* ADR-0025: Hybrid Gated DeltaNet SSM + GQA + Sparse MoE (`metal_hybrid_ssm.m`). */
-void     kont_metal_mla_moe_wave_retire(kont_metal_ctx_t *mc, uint64_t retired_epoch,
-                                        uint32_t ls, uint32_t le);
 int      kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
 int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
@@ -233,7 +228,6 @@ int           kont_metal_q2t_register_mmap_entry(kont_metal_ctx_t *mc, id<MTLBuf
                                                  id<MTLBuffer> q2t_buf, uint64_t q2t_off, uint32_t N, uint32_t K);
 void          kont_metal_q2t_mark_repacked(kont_metal_ctx_t *mc);
 int           kont_metal_q2t_mmap_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
-int32_t       kont_metal_q2t_mmap_verify_sidecar(void);
 id<MTLBuffer> kont_metal_q2t_resolve_raw_ptq1(kont_metal_ctx_t *mc, id<MTLBuffer> bufW, uint32_t N, uint32_t K);
 int           kont_metal_q2t_ensure_repacked(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc);
 id<MTLBuffer> kont_metal_q2t_lookup_off(const kont_metal_ctx_t *mc, id<MTLBuffer> orig, uint64_t orig_off,
@@ -280,7 +274,6 @@ int           kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kon
                                                    id<MTLBuffer> bufA, uint32_t n_outs,
                                                    id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
                                                    const uint32_t *Ns, uint32_t B, uint32_t K);
-int32_t       kont_metal_verify_q2t_0ulp(void);
 
 /* Wave B1: Zero-Copy mmap Metal Weights & Decoupled O(1) SSM Pool (`metal_mmap_pool.m`). */
 void          kont_metal_mmap_weights_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
@@ -419,7 +412,6 @@ int           kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *r
                                                          id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
                                                          id<MTLBuffer> const *bufCs, const uint32_t *Ns,
                                                          uint32_t B, uint32_t K);
-int32_t       kont_metal_verify_ptq1_x3_amx_mx32(void);
 uint64_t      kont_metal_ptq1_strict_shader_digest(void);
 uint64_t      kont_metal_looped_depth_shader_digest(void);
 uint64_t      kont_metal_hybrid_ssm_shader_digest(void);

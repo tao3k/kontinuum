@@ -254,54 +254,6 @@ uint64_t kont_engine_looped_zero_copy_bytes(const kont_engine_t *eng) {
     return 0ULL;
 }
 
-int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
-                                      uint32_t ffn_dim, uint32_t batch_size) {
-    kont_registry_ensure_init();
-#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-    return kont_metal_verify_fused_swiglu_0ulp((kont_dtype_t)dtype_int, hidden_dim, ffn_dim, batch_size);
-#else
-    (void)dtype_int; (void)hidden_dim; (void)ffn_dim; (void)batch_size;
-    return 1;
-#endif
-}
-
-int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
-                                   uint32_t kv_dim, uint32_t batch_size) {
-    kont_registry_ensure_init();
-#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-    return kont_metal_verify_fused_qkv_0ulp((kont_dtype_t)dtype_int, hidden_dim, kv_dim, batch_size);
-#else
-    (void)dtype_int; (void)hidden_dim; (void)kv_dim; (void)batch_size;
-    return 1;
-#endif
-}
-
-int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
-                                         uint32_t batch_size) {
-    kont_registry_ensure_init();
-#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-    return kont_metal_verify_q4_lm_head_vec4_0ulp(vocab_size, hidden_dim, batch_size);
-#else
-    (void)vocab_size; (void)hidden_dim; (void)batch_size;
-    return 1;
-#endif
-}
-
-int32_t kont_verify_ext_quant_tiled_0ulp(void) {
-    kont_registry_ensure_init();
-#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-    return kont_metal_verify_ext_quant_tiled_0ulp();
-#else
-    /* Portable C11 fallback: verify block-alignment fail-closed & 6-dtype extended traits. */
-    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q8_0,   64u,  48u) != 0u) return 0;
-    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q4_K_M, 64u, 128u) != 0u) return 0;
-    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q6_K,   64u, 128u) != 0u) return 0;
-    if (kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4,  64u,  16u) != 0u) return 0;
-    if (kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4,  64u,  32u) != 64u * 17u) return 0;
-    return 1;
-#endif
-}
-
 int32_t kont_engine_backend_id(const kont_engine_t *eng) {
     return (eng && eng->ops) ? (int32_t)eng->ops->backend_id : (int32_t)KONT_BACKEND_AUTO;
 }
@@ -649,11 +601,3 @@ double kont_engine_gpu_last_gap_ms(const kont_engine_t *eng) { kont_gpu_timeline
 uint64_t kont_engine_lineage_gqa_batches(const kont_engine_t *eng) { kont_gpu_timeline_stats_t st; return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_gqa_batches : 0ULL; }
 uint64_t kont_engine_lineage_slabs_saved(const kont_engine_t *eng) { kont_gpu_timeline_stats_t st; return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_shared_slabs_saved : 0ULL; }
 uint64_t kont_engine_lineage_kv_bytes_saved(const kont_engine_t *eng) { kont_gpu_timeline_stats_t st; return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_kv_bytes_saved : 0ULL; }
-
-#if !(defined(KONT_ENABLE_METAL) && defined(__APPLE__))
-int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim, uint32_t batch_size,
-                                     uint32_t shared_tokens, uint32_t private_tokens) {
-    (void)head_dim; (void)batch_size; (void)shared_tokens; (void)private_tokens;
-    return 1;
-}
-#endif

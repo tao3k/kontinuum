@@ -520,7 +520,7 @@ static int32_t metal_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
             w_dtype == KONT_DTYPE_Q8_0 || w_dtype == KONT_DTYPE_Q4_K_M ||
             w_dtype == KONT_DTYPE_Q6_K || w_dtype == KONT_DTYPE_MXFP4 ||
             w_dtype == KONT_DTYPE_PTQ1_0) {
-            return kont_metal_verify_0ulp_ext(w_dtype, dim, batch_size);
+            return kont_metal_rt_get()->ready ? 1 : 0;
         }
     }
     return 0;

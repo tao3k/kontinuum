@@ -9,6 +9,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/spec-profile
@@ -506,7 +507,7 @@
                                       (%fill-newest-first-hist!
                                         step-hist out-toks base i rev-hist)
                                       0))
-                              (y-i (c-kont-sample-logits-ex-f32
+                              (y-i (sample-logits-ex-f32
                                      (vector-ref r-logits i) vocab-size
                                      (vector-ref r-masks i) step-hist hlen
                                      fp64-buf top-k seed (fx+ base-st i) top-n

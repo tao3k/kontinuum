@@ -9,6 +9,7 @@
 ;;;   - M14c: Wait-Free `16 KiB` SPSC Penalized & Biased Batch Sampler (`w=1/4/8/auto`)
 
 (import :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
@@ -79,9 +80,9 @@
                  (tids  (make-s32vector 20 0))
                  (tlps  (make-f64vector 20 0.0))
                  ;; Greedy: top_n=-1 (M14a NEON + M14b skip Pass2) vs top_n=0 (NEON + Pass2) vs top_n=5 (scalar Pass1+2)
-                 (g-neg (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7 -1 bids bvals blen m-neg tids tlps))
-                 (g-zro (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7  0 bids bvals blen m-zro tids tlps))
-                 (g-top (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7  5 bids bvals blen m-top tids tlps)))
+                 (g-neg (sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7 -1 bids bvals blen m-neg tids tlps))
+                 (g-zro (sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7  0 bids bvals blen m-zro tids tlps))
+                 (g-top (sample-logits-ex-f32 lg V #f hist 260 fp-greedy 0 42 7  5 bids bvals blen m-top tids tlps)))
             (check (fx>= g-neg 0) => #t)
             (check g-neg => g-zro)
             (check g-neg => g-top)
@@ -93,9 +94,9 @@
             (check (f64vector-ref m-top 0) => (f64vector-ref m-zro 0))
             (check (f64vector-ref m-top 1) => 5.0)
             ;; Stochastic: exact 0-ULP parity across top_n = -1, 0, 5
-            (let* ((s-neg (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11 -1 bids bvals blen m-neg tids tlps))
-                   (s-zro (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11  0 bids bvals blen m-zro tids tlps))
-                   (s-top (c-kont-sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11  5 bids bvals blen m-top tids tlps)))
+            (let* ((s-neg (sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11 -1 bids bvals blen m-neg tids tlps))
+                   (s-zro (sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11  0 bids bvals blen m-zro tids tlps))
+                   (s-top (sample-logits-ex-f32 lg V #f hist 260 fp-stoch 40 99 11  5 bids bvals blen m-top tids tlps)))
               (check (fx>= s-neg 0) => #t)
               (check s-neg => s-zro)
               (check s-neg => s-top)
@@ -120,8 +121,8 @@
              (m1 (make-f64vector 2 0.0))
              (ti (make-s32vector 20 0))
              (tl (make-f64vector 20 0.0))
-             (tok-neon (c-kont-sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0 -1 bids bvals 1 m0 ti tl))
-             (tok-ref  (c-kont-sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0  3 bids bvals 1 m1 ti tl)))
+             (tok-neon (sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0 -1 bids bvals 1 m0 ti tl))
+             (tok-ref  (sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0  3 bids bvals 1 m1 ti tl)))
         (check tok-ref => 64)
         (check tok-neon => 64)))
 
@@ -250,7 +251,7 @@
         ;; Sample across 64 deterministic seeds: EVERY chosen token MUST be in {200,400,600,800} U [10..21]!
         (let lp ((s 0))
           (when (fx< s 64)
-            (let ((tok (c-kont-sample-logits-ex-f32 lg V #f h0 0 fp 16 (+ 500 s) s -1 b0 bv 0 m0 ti tl)))
+            (let ((tok (sample-logits-ex-f32 lg V #f h0 0 fp 16 (+ 500 s) s -1 b0 bv 0 m0 ti tl)))
               (check (not (not (or (member tok '(200 400 600 800))
                                    (and (fx>= tok 10) (fx<= tok 21)))))
                      => #t))

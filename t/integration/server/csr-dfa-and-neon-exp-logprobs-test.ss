@@ -11,6 +11,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
@@ -159,7 +160,7 @@
             (for-each
               (lambda (lg)
                 (let-values (((mx ref-lse) (scalar-exact-lse-f32 lg V)))
-                  (let* ((tok (c-kont-sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0 5 b0 bv 0 m0 ti tl))
+                  (let* ((tok (sample-logits-ex-f32 lg V #f h0 0 fp 0 1 0 5 b0 bv 0 m0 ti tl))
                          (got-lp (f64vector-ref m0 0))
                          (ref-lp (- mx ref-lse))
                          (err (abs (- got-lp ref-lp))))

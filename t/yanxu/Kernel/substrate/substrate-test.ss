@@ -6,6 +6,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -180,20 +181,20 @@
 
       ;; Lean Theorem 15 & Quint `invNoUnverified0UlpDispatch`:
       ;; Fast non-0ULP kernels are selected ONLY when require_0ulp=0 and strictly rejected under require_0ulp=1.
-      (check (> (c-kont-registry-kernel-count 0) 0) => #t)
-      (check (c-kont-registry-lookup-name 0 3 0 0 0 0 32) => "cpu_accelerate_sgemm_f32")
-      (check (c-kont-registry-lookup-name 0 3 0 0 0 1 32) => "cpu_pairwise_gemm_f32_0ulp")
+      (check (> (kernel-registry-count 0) 0) => #t)
+      (check (kernel-registry-lookup-name 0 3 0 0 0 0 32) => "cpu_accelerate_sgemm_f32")
+      (check (kernel-registry-lookup-name 0 3 0 0 0 1 32) => "cpu_pairwise_gemm_f32_0ulp")
       (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-registry-lookup-name 1 3 1 0 1 0 64) => "mps_gemm_f16")
-        (check (c-kont-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
+        (check (kernel-registry-lookup-name 1 3 1 0 1 0 64) => "mps_gemm_f16")
+        (check (kernel-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
         ;; Uncertified MXFP4 kernel on Metal is rejected under require_0ulp=1
-        (check (c-kont-registry-lookup-name 1 3 10 0 0 1 1) => "")
+        (check (kernel-registry-lookup-name 1 3 10 0 0 1 1) => "")
         ;; Certified ADR-0019 parametric AMX tiled BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels (kv_dtype=F16=1)
-        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_tiled")
-        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_tiled")
-        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_tiled")
-        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_tiled")
-        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled"))
+        (check (kernel-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_tiled")
+        (check (kernel-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_tiled")
+        (check (kernel-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_tiled")
+        (check (kernel-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_tiled")
+        (check (kernel-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled"))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.
@@ -361,9 +362,9 @@
       (check (format-parse "gguf") => 2)
       (check (format-name 2) => "gguf")
       (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-registry-lookup-name 1 6 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
-        (check (c-kont-registry-lookup-name 1 6 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
-        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")))
+        (check (kernel-registry-lookup-name 1 6 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
+        (check (kernel-registry-lookup-name 1 6 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
+        (check (kernel-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")))
 
     (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel & cross-backend parity"
       (let ((isa (cpu-simd-isa-name))
@@ -471,7 +472,7 @@
             (meta (make-f64vector 2 0.0))
             (tids (make-s32vector 20 0))
             (tlps (make-f64vector 20 0.0)))
-        (let ((tok (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
+        (let ((tok (sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
           (check tok => 1)
           (check (s32vector-ref tids 0) => 1)
           (check (s32vector-ref tids 1) => 3)
@@ -480,23 +481,23 @@
                          (exp (f64vector-ref tlps 2)) (exp (f64vector-ref tlps 3)))))
             (check (< (abs (- psum 1.0)) 1e-6) => #t)))
         ;; 3. Repetition penalty on token 1 (3.0 / 2.0 = 1.5) -> token 3 wins!
-        (let ((tok-rp (c-kont-sample-logits-ex-f32 lg 4 #f hist 1 (f64vector 0.0 1.0 0.0 2.0 0.0 0.0) 0 42 0 2 bids bvals 0 meta tids tlps)))
+        (let ((tok-rp (sample-logits-ex-f32 lg 4 #f hist 1 (f64vector 0.0 1.0 0.0 2.0 0.0 0.0) 0 42 0 2 bids bvals 0 meta tids tlps)))
           (check tok-rp => 3))
         ;; 4. Bitset mask banning tokens 1 and 3 -> token 2 wins and top_logprobs excludes banned!
         (let ((bs (emmu-bitset-create 4)))
           (emmu-bitset-clear-all! bs)
           (emmu-bitset-allow! bs 0)
           (emmu-bitset-allow! bs 2)
-          (let ((tok-m (c-kont-sample-logits-ex-f32 lg 4 bs hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
+          (let ((tok-m (sample-logits-ex-f32 lg 4 bs hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
             (check tok-m => 2)
             (check (= (inexact->exact (floor (f64vector-ref meta 1))) 2) => #t)
             (check (s32vector-ref tids 0) => 2)
             (check (s32vector-ref tids 1) => 0))
           (emmu-bitset-destroy! bs))
         ;; 5. Stochastic sampling: same seed gives identical draw; top_k=1 forces greedy; diverse seeds cover both tied peaks
-        (let ((s-a (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
-              (s-b (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
-              (s-k1 (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.5 1.0 0.0 1.0 0.0 0.0) 1 777 5 0 bids bvals 0 meta tids tlps)))
+        (let ((s-a (sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
+              (s-b (sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
+              (s-k1 (sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.5 1.0 0.0 1.0 0.0 0.0) 1 777 5 0 bids bvals 0 meta tids tlps)))
           (check s-a => s-b)
           (check s-k1 => 1))))
 

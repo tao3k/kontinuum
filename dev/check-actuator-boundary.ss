@@ -94,28 +94,24 @@
            "kont_cpu_pool_sync.h" "kont_dag_desc.h" "kont_dag_flags_gen.h"
            "kont_dtype_matrix_gen.h" "kont_frontier_fusion.h" "kont_gemm_4b4r_neon.h"
            "kont_gpu_device.h" "kont_gpu_dispatch.h" "kont_gqa_group4_neon.h"
-           "kont_hotpath_kernels.h" "kont_lazy_expert_overclock.h" "kont_linear_backend.h"
+           "kont_hotpath_kernels.h" "kont_linear_backend.h"
            "kont_metal_mmap_window.h" "kont_model_spec.h" "kont_plan_bytecode.h"
-           "kont_profile_dispatch.h" "kont_provider_plugin.h" "kont_qwen4_engine.h"
+           "kont_profile_dispatch.h" "kont_qwen4_engine.h"
            "kont_qwen4_loader.h" "kont_qwen4_moe.h" "kont_qwen4_qsa_neon.h"
-           "kont_sampler.h" "kont_sampler_neon_exp.h" "kont_silicon_concurrency.h"
-           "kont_tensor.h" "kont_weight_binding.h"))
+           "kont_silicon_concurrency.h" "kont_tensor.h" "kont_weight_binding.h"))
         (allowed-core
          '("cpu_gqa_simd.h" "dag_desc.c" "dtype_traits.c" "engine_facade.c"
            "frontier_fusion_plan.c" "gpu_device_stubs.c" "hybrid_ssm.c" "hybrid_ssm_cpu.c"
            "hybrid_ssm_cpu_workers.h" "hybrid_ssm_tree_workers.h" "kont_internal.h"
-           "kont_sha256.h" "layer_slice.c" "layer_slice_bounds.h" "lazy_expert_model.c"
-           "lazy_expert_overclock.c" "lazy_expert_slab_xfer.c" "lazy_expert_telemetry.c"
-           "lineage_cluster.c" "looped_depth.c" "looped_depth.h" "looped_depth_loader.c"
+           "looped_depth.c" "looped_depth.h" "looped_depth_loader.c"
            "mla_moe.c" "mla_moe_fixtures.c" "mla_moe_scratch.h" "model.c" "model_spec.c"
-           "moe_strata_cache.c" "moe_strata_cache.h" "plan_bytecode.c" "platform_catalog.c"
-           "prim_attn_geglu.c" "prim_hc_ple_qsa.c" "profile_dispatch.c" "qwen35_ops.h"
-           "qwen4_moe_ref_engine.c" "qwen4_moe_ref_exec.c" "registry.c" "sampler.c"
+           "plan_bytecode.c" "prim_attn_geglu.c" "prim_hc_ple_qsa.c" "profile_dispatch.c"
+           "qwen35_ops.h" "qwen4_moe_ref_engine.c" "qwen4_moe_ref_exec.c" "registry.c"
            "silicon_concurrency.c" "substrate_process_guard.c" "topology.c" "weight_binding.c"))
         (allowed-verify '("accel_ci_stubs.h" "cuda_vmm_ci_stub.h"))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
-        (max-files  52)
-        (max-ffi    252)
+        (max-files  48)
+        (max-ffi    183)
         (leaks      '()))
     ;; 1. Positive directory allowlists for `csrc/`
     (set! leaks (%check-allowlist (string-append srcdir "/csrc") "csrc" allowed-ss ".ss" leaks))

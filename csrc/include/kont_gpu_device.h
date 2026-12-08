@@ -108,17 +108,6 @@ int32_t  kont_gpu_dev_wait_ticket(kont_gpu_device_t *dev, int32_t ticket);
 void     kont_gpu_dev_release_tickets(kont_gpu_device_t *dev);
 int64_t  kont_gpu_process_majflt(void);
 
-/* -------------------------------------------------------------------------
- * 4. Shared Model-Agnostic UTF-8 Incremental Stream Sanitizer
- * ------------------------------------------------------------------------- */
-uint32_t kont_utf8_stream_flush(uint8_t pend[8],
-                                uint32_t *pend_len,
-                                const uint8_t *raw,
-                                uint32_t raw_len,
-                                int32_t is_eos,
-                                uint8_t *out_utf8,
-                                uint32_t out_cap);
-
 #ifdef __cplusplus
 }
 #endif

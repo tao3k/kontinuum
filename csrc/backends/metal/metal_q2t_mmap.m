@@ -534,6 +534,4 @@ int kont_metal_q2t_mmap_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont
     return reg_ok ? 1 : 0;
 }
 
-#include "metal_q2t_mmap_verify.h"
-
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

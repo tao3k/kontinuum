@@ -8,6 +8,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
@@ -288,7 +289,7 @@
                                       (%fill-newest-first-hist!
                                         step-hist out-toks base i rev-hist)
                                       0))
-                              (nt (c-kont-engine-sample-row-ex-s32
+                              (nt (engine-sample-row-ex-s32
                                     eng row mask-i step-hist hlen
                                     fp64-buf top-k seed (fx+ dec-step i) top-n
                                     bids bvals blen

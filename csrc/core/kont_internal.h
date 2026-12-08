@@ -361,16 +361,6 @@ struct kont_model {
     kont_weight_tensor_t wt_tok_embed;
     kont_weight_tensor_t wt_lm_head;
     struct kont_mtp_head *mtp_head; /* Optional generic Qwen3.5/Bonsai MTP head (NULL when absent) */
-    struct kont_moe_strata_cache *moe_strata; /* Optional Stage XVIII-2 Lookahead 3-Tier MoE Strata Cache */
-    struct kont_lazy_overclock   *lazy_oc;    /* Optional ADR-0074 Physical-mmap C4 Lazy Expert Loader */
-    void     *lazy_expert_extents;            /* [n_layers * n_slots] kont_lazy_expert_extents_t (gate/up/down) */
-    void    **lazy_hot_pool_slabs;            /* Phase 19: [n_layers * n_slots] 16KiB-aligned contiguous Tier-1 slabs */
-    uint64_t *lazy_hot_pool_slab_lens;        /* Phase 19: [n_layers * n_slots] byte len of each Tier-1 slab */
-    uint64_t  lazy_expert_span;
-    uint64_t  gpu_zero_copy_moe_bytes;        /* Phase 18: verified zero-copy Metal mmap MoE bytes */
-    uint64_t  gpu_copied_moe_bytes;           /* Phase 18: fallback copied Metal MoE bytes (0 on zero-copy mmap) */
-    int       lazy_mmap_fd;
-    uint8_t   lazy_mmap_fd_open;
     struct kont_qwen4_model *qwen4_model; /* Optional ADR-0073 Qwen4-MoE native engine handle */
     kont_layer_weights_t *layers;
 };
@@ -464,12 +454,32 @@ struct kont_batch_ctx {
     uint32_t                            fork_star_branch_tree[64];
 };
 
-#include "layer_slice_bounds.h"
+typedef struct {
+    uint32_t ls, le;
+    uint8_t  is_sliced, entry_load_x, exit_save_x, exit_logits, keep_gpu_x;
+} kont_slice_plan_t;
 
 static inline kont_slice_plan_t kont_resolve_slice_plan(const kont_batch_ctx_t *bc, uint32_t n_layers) {
-    if (!bc) return kont_resolve_slice_plan_fields(0u, 0u, 0u, n_layers);
-    return kont_resolve_slice_plan_fields(bc->layer_slice_start, bc->layer_slice_end,
-                                          bc->layer_slice_flags, n_layers);
+    kont_slice_plan_t sp = { 0u, n_layers, 0u, 0u, 0u, 1u, 0u };
+    if (bc && bc->layer_slice_end > bc->layer_slice_start && n_layers > 0u) {
+        uint32_t ls = (bc->layer_slice_start < n_layers) ? bc->layer_slice_start : 0u;
+        uint32_t le = (bc->layer_slice_end <= n_layers) ? bc->layer_slice_end : n_layers;
+        if (le > ls) {
+            uint32_t fl = bc->layer_slice_flags;
+            if (fl == 0u) {
+                fl = ((ls > 0u) ? KONT_SLICE_ENTRY_LOAD_X : KONT_SLICE_ENTRY_EMBED) |
+                     ((le < n_layers) ? KONT_SLICE_EXIT_SAVE_X : KONT_SLICE_EXIT_LOGITS);
+            }
+            sp.ls           = ls;
+            sp.le           = le;
+            sp.is_sliced    = (ls > 0u || le < n_layers || (fl & (KONT_SLICE_ENTRY_LOAD_X | KONT_SLICE_EXIT_SAVE_X))) ? 1u : 0u;
+            sp.entry_load_x = (fl & KONT_SLICE_ENTRY_LOAD_X) ? 1u : 0u;
+            sp.exit_save_x  = (fl & KONT_SLICE_EXIT_SAVE_X)  ? 1u : 0u;
+            sp.exit_logits  = (fl & KONT_SLICE_EXIT_LOGITS)  ? 1u : 0u;
+            sp.keep_gpu_x   = (fl & KONT_SLICE_KEEP_GPU_X)   ? 1u : 0u;
+        }
+    }
+    return sp;
 }
 
 typedef struct {
@@ -715,12 +725,6 @@ void                kont_exec_plan_release(kont_exec_plan_t *plan);
 uint32_t            kont_exec_plan_refcount(const kont_exec_plan_t *plan);
 const kont_model_t *kont_engine_model(const kont_engine_t *eng);
 kont_model_t       *kont_build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size, uint64_t seed);
-#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-int32_t             kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B);
-int32_t             kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t KV, uint32_t B);
-int32_t             kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t H, uint32_t B);
-int32_t             kont_metal_verify_ext_quant_tiled_0ulp(void);
-#endif
 
 /* Parametric 2D block-scaled FP8 Safetensors helpers (`csrc/formats/safetensors_fp8_block.c`, ADR-0027/0029). */
 void kont_st_parse_fp8_block_size(const char *cfg_json, uint32_t *br_out, uint32_t *bc_out);

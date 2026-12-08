@@ -1,0 +1,41 @@
+#+TITLE: ADR-0194: Wave-Eleven Sub-Two-Hundred FFI Eradication of C Core Lazy-Expert, MoE Strata, Sampler, Layer-Slice, Platform Catalog & Metal Self-Verifiers
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+
+Following =ADR-0191= (Wave-Ten, which lowered explicit FFI declarations from =502 -> 228= and replaced C arena, EMMU, SIMD, IDWR, DFA, lineage, and speculative orchestration with pure Gambit/Gerbil Scheme), the C core directory (=csrc/core/=) and adjacent headers still contained =42= files harboring pure control-plane and host-side logic that belongs natively in Scheme:
+
+- Lazy-expert physical-mmap overclock, 3-segment GGUF extent indexing, slab transfer, and telemetry (=csrc/core/lazy_expert_*.c=, =csrc/include/kont_lazy_expert_overclock.h=, =30= explicit FFI bindings).
+- Predictive 3-tier lookahead MoE strata cache (=csrc/core/moe_strata_cache.{c,h}=, =6= explicit FFI bindings).
+- Deterministic multi-mode logits sampler and calibrated logprobs engine (=csrc/core/sampler.c=, =csrc/include/kont_sampler*.h=, =2= C-lambdas + C shims).
+- Declarative layer-slice cold-tail distinct-page indexer and range prefetch/evict planner (=csrc/core/layer_slice.c=, =csrc/core/layer_slice_bounds.h=, =4= explicit FFI bindings).
+- Platform backend catalog and registry lookup metadata (=csrc/core/platform_catalog.c=, =4= explicit FFI bindings).
+- Dead SHA-256 header (=csrc/core/kont_sha256.h=), obsolete Layer-4 provider-plugin ABI (=csrc/include/kont_provider_plugin.h=, =csrc/backends/linear/kontinuum_cuda_providers.c=, =csrc/tools/kontinuum_provider_plugin_ref.c=), dead Metal self-verifier / IDWR files (=metal_idwr_nocopy.m=, =metal_mla_moe_verify.h=, =metal_q2t_mmap_verify.h=, =metal_quant_verify.m= plus embedded Metal and C self-verifiers), and =6= obsolete CBMC harnesses verifying excised C code.
+
+* Decision
+
+We execute a direct, zero-new-C excision of all eleven =csrc/core/= modules and their headers, Metal self-verifiers, and CBMC harnesses into idiomatic zero-FFI Gambit/Gerbil Scheme using prototype inheritance:
+
+1. *Sub-Two-Hundred Explicit FFI Milestone (=228 -> 183=, =-45= explicit FFI, =-63.5%= cumulative from =502=)*:
+   - Physically deleted =11= files from =csrc/core/= (=42 -> 31=): =lazy_expert_overclock.c=, =lazy_expert_model.c=, =lazy_expert_slab_xfer.c=, =lazy_expert_telemetry.c=, =moe_strata_cache.c=, =moe_strata_cache.h=, =platform_catalog.c=, =sampler.c=, =layer_slice.c=, =layer_slice_bounds.h=, and =kont_sha256.h=.
+   - Physically deleted =4= headers from =csrc/include/= (=33 -> 29=): =kont_lazy_expert_overclock.h=, =kont_provider_plugin.h=, =kont_sampler.h=, and =kont_sampler_neon_exp.h=.
+   - Physically deleted =4= dead Metal verify/IDWR files (=52 -> 48=): =metal_idwr_nocopy.m=, =metal_mla_moe_verify.h=, =metal_q2t_mmap_verify.h=, and =metal_quant_verify.m=, plus trimmed dead Metal/C self-verifiers from =metal_q2t.m=, =metal_frontier_fusion.m=, =metal_ptq1_x3_dispatch.m=, =frontier_fusion_plan.c=, =gpu_device_stubs.c=, =model_spec.c=, and =engine_facade.c=.
+   - Physically deleted =2= obsolete provider-plugin C files (=kontinuum_cuda_providers.c=, =kontinuum_provider_plugin_ref.c=) and =6= obsolete CBMC harnesses (=33 -> 27=): =c4-lazy-expert-overclock-c11=, =provider-plugin-abi-c11=, =bpe-special-slice-c11=, =sampler-c11=, =sparse-delta-neon-and-logprobs-c11=, and =layer-slice-bounds-c11=.
+   - Surviving explicit FFI breakdown: =ffi-engine.ss= (=90=), =ffi-looped.ss= (=40=), =ffi-gpu-device.ss= (=27=), =ffi-platform.ss= (=17=), =ffi-shm.ss= (=9=), =IDWR= (=0=); total =183= explicit FFI declarations (=0= new C files).
+
+2. *Zero-FFI Pure-Scheme Implementations with Prototype Inheritance*:
+   - [[file:../../runtime/emmu-kv/lazy-model-extents.ss][lazy-model-extents.ss]] + extended [[file:../../runtime/emmu-kv/lazy-overclock.ss][lazy-overclock.ss]] + unified [[file:../../runtime/residency/stratum-lazy-loader.ss][stratum-lazy-loader.ss]]: pure-Scheme GGUF v2/v3 header & 3-segment =(gate, up, down)= physical extent parser, prototype hierarchy (=LazyModelBacking.= -> =GgufExtentBacking.=), emergent physical floor calculator, byte-exact slab export with FNV-64 tamper-rejecting import, Tier-1 hot-pool sync/audit, and automatic CPU/Metal wave hook.
+   - [[file:../../runtime/emmu-kv/logits-sampler.ss][logits-sampler.ss]]: exact IEEE-754 FP64 deterministic multi-mode sampler (temperature, top-k, nucleus top-p, log-space min-p, repetition/presence/frequency penalties, clamped last-write-wins sparse logit-bias, u64 bitset mask traversal, explicit =top_n < 0= zero-waste logprobs gate, and SplitMix64 uniform PRNG).
+   - [[file:../../runtime/emmu-kv/layer-slice-extents.ss][layer-slice-extents.ss]] + [[file:../../runtime/substrate-bridge/layer-slice-runtime.ss][layer-slice-runtime.ss]]: prototype-inherited (=LayerSliceExtentTable.=) distinct-page cold-tail bucket index matching =ActiveWeightProbe.lean= monotonicity and minimality, indexed automatically at =c-kont-model-load= time before callers unlink temporary files, plus global-tensor-guarded inward full-page evict/prefetch span splitting.
+   - Extended [[file:../../runtime/emmu-kv/platform-catalog.ss][platform-catalog.ss]] (=probe-model-format-kind=, =resolve-linear-det-flag=, =kernel-registry-count=, =kernel-registry-lookup-name=) and unified pure-Scheme [[file:../../server/kv-tiering-plane/moe-strata-cache.ss][moe-strata-cache.ss]].
+
+3. *Tightened Positive-Allowlist Boundary (v4)*:
+   - Updated [[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]] and [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]] strictly as positive allowlists (zero deleted-file graveyard entries): =max-explicit-ffi-bindings = 183=, =metal-dir-max-files = 48=, =allowed-csrc-include = 29=, =allowed-csrc-core = 31=, =allowed-csrc-verify = 2=, =allowed-csrc-ss = 9=.
+
+* Formal Verification Anchors
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/wave-eleven-core-excision-protocols.sysml][wave-eleven-core-excision-protocols.sysml]] (=sysml -validate -strict=, =Audit() = true=)
+- Quint: [[file:../../dev/proofs/quint/wave-eleven-core-excision/wave_eleven_core_excision.qnt][wave_eleven_core_excision.qnt]] (=50,000= traces x =60= steps, =--backend=rust=)
+- Lean 4: [[file:../../dev/proofs/lean/WaveElevenCoreExcisionSafety.lean][WaveElevenCoreExcisionSafety.lean]] (=24= public theorems, =-DwarningAsError=true=)

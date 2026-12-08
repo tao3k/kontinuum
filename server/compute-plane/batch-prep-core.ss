@@ -11,6 +11,7 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export *smp-parallel-bitset-waves*
@@ -336,12 +337,12 @@
       (f64vector-set! fp64-buf 4 pres-p)
       (f64vector-set! fp64-buf 5 freq-p)
       (let* ((nt (if eng
-                   (c-kont-engine-sample-row-ex-s32
+                   (engine-sample-row-ex-s32
                      eng (:- src-key :fixnum) mask hist-buf hlen
                      fp64-buf top-k seed step top-n
                      bias-ids bias-vals bias-len
                      meta-buf tids-buf tlps-buf)
-                   (c-kont-sample-logits-ex-f32
+                   (sample-logits-ex-f32
                      src-key vocab-size mask hist-buf hlen
                      fp64-buf top-k seed step top-n
                      bias-ids bias-vals bias-len

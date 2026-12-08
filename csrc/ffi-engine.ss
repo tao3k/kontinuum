@@ -3,21 +3,32 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Hardware Inference Engine, Model/Format/Backend Registry, Stateless BPE
-;;; Tokenizer & Multi-Mode Sampler FFI (`csrc/ffi-engine.ss`, ADR-0191).
+;;; Tokenizer & Multi-Mode Sampler FFI (`csrc/ffi-engine.ss`, ADR-0194).
 ;;;
-;;; Excised into pure Gerbil/Gambit Scheme (`runtime/emmu-kv/`):
-;;;   - All 10 `c-kont-lineage-pool-*` bindings -> `std/algorithms/lineage-pool.ss`
-;;;   - All 13 `c-kont-spec-wave-*` / `c-kont-spec-propose-*` / `c-kont-engine-spec-*`
-;;;     bindings -> `spec-orchestrator.ss`
+;;; Excised into pure Gerbil/Gambit Scheme (`runtime/emmu-kv/` & `std/algorithms/`):
+;;;   - All 30 `c-kont-model-lazy-*` / `physical-floor-field` -> `lazy-overclock.ss` + `lazy-model-extents.ss`
+;;;   - All 6 `c-kont-model-moe-strata-*` -> `server/kv-tiering-plane/moe-strata-cache.ss`
+;;;   - Format probe, linear det-flag & kernel registry catalog -> `platform-catalog.ss`
+;;;   - All 10 `c-kont-lineage-pool-*` -> `std/algorithms/lineage-pool.ss`
+;;;   - All 13 `c-kont-spec-wave-*` / `c-kont-engine-spec-*` -> `spec-orchestrator.ss`
 ;;;   - All C arena / seq / bitset lifecycle -> `emmu-slab-arena.ss` & `vocab-bitset.ss`
-;;;     (passed to Metal/CPU kernels via stateless POD struct views only!).
 
 (import :tao3k/kontinuum/csrc/ffi-syntax
         :tao3k/kontinuum/csrc/ffi-model-props)
 
 (export (import: :tao3k/kontinuum/csrc/ffi-model-props)
         c-kont-metal-available
+        c-kont-model-load
+        c-kont-model-destroy
+        c-kont-model-loaded-path
         c-kont-engine-create
+        c-kont-engine-destroy
+        c-kont-engine-model
+        c-kont-engine-batch-exec
+        c-kont-engine-batch-await
+        register-lazy-wave-hook!
+        register-model-load-hook!
+        register-model-destroy-hook!
         c-kont-batch-ctx-create
         c-kont-batch-ctx-destroy
         c-kont-batch-ctx-tpb
@@ -28,8 +39,6 @@
         c-kont-model-decode-step
         c-kont-hybrid-ssm-commit-spec-row
         c-kont-hybrid-ssm-commit-ring-slot
-        c-kont-sample-logits-ex-f32
-        c-kont-engine-sample-row-ex-s32
         c-kont-tok-filter-bitset-ban-substr
         c-kont-engine-batch-submit-async
         c-kont-tok-encode-vector
@@ -47,7 +56,7 @@
         register-emmu-pod-hooks!)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-engine#"
-  (headers "kont_abi.h" "kont_linear_backend.h" "kont_model_spec.h" "kont_sampler.h" "kont_hotpath_kernels.h" "kont_lazy_expert_overclock.h" "<pthread.h>" "<stdlib.h>" "<string.h>")
+  (headers "kont_abi.h" "kont_linear_backend.h" "kont_model_spec.h" "<pthread.h>" "<stdlib.h>" "<string.h>")
   (ptr-types kont_arena_t kont_seq_t kont_model_t kont_decode_ctx_t
              kont_bitset_t kont_batch_ctx_t kont_engine_t kont_tokenizer_t)
   (types (kont_exec_ticket (struct "kont_exec_ticket")))
@@ -193,38 +202,6 @@
       if (cp > 0u) memcpy(___BODY_AS(dst_u8, ___tU8VECTOR), p, cp);
       return (int32_t)n;
     }"
-    "static int32_t kont_engine_sample_row_ex_words_shim(kont_engine_t *e, uint32_t bi, ___SCMOBJ mw_u64, uint32_t mvsz, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
-      kont_bitset_t bs; kont_bitset_t *mp = NULL;
-      if (mw_u64 != ___FAL) { bs.vocab_size = mvsz; bs.n_words = (uint32_t)___U64VECTORSIZE(mw_u64); bs.words = ___CAST(uint64_t*, ___BODY_AS(mw_u64, ___tU64VECTOR)); mp = &bs; }
-      const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
-      int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
-      kont_sampler_cfg_t cfg; memset(&cfg, 0, sizeof(cfg));
-      cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
-      cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
-      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = etn;
-      cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
-      cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
-      cfg.bias_len = blen;
-      double clp = 0.0; int32_t tc = 0;
-      int32_t r = kont_engine_sample_batch_row_ex(e, bi, mp, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, &cfg, nlp?&clp:NULL, etn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, etn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, nlp?&tc:NULL);
-      double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r;
-    }"
-    "static int32_t kont_sample_logits_ex_words_shim(___SCMOBJ lg, uint32_t V, ___SCMOBJ mw_u64, uint32_t mvsz, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
-      kont_bitset_t bs; kont_bitset_t *mp = NULL;
-      if (mw_u64 != ___FAL) { bs.vocab_size = mvsz; bs.n_words = (uint32_t)___U64VECTORSIZE(mw_u64); bs.words = ___CAST(uint64_t*, ___BODY_AS(mw_u64, ___tU64VECTOR)); mp = &bs; }
-      const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
-      int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
-      kont_sampler_cfg_t cfg; memset(&cfg, 0, sizeof(cfg));
-      cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
-      cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
-      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = etn;
-      cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
-      cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
-      cfg.bias_len = blen;
-      double clp = 0.0; int32_t tc = 0;
-      int32_t r = kont_sample_logits_ex(___CAST(const float *, ___BODY_AS(lg, ___tF32VECTOR)), V, mp, hl ? ___CAST(const int32_t *, ___BODY_AS(h, ___tS32VECTOR)) : NULL, hl, &cfg, nlp ? &clp : NULL, etn > 0 ? ___CAST(int32_t *, ___BODY_AS(ti, ___tS32VECTOR)) : NULL, etn > 0 ? ___CAST(double *, ___BODY_AS(tl, ___tF64VECTOR)) : NULL, nlp ? &tc : NULL);
-      double *out = ___CAST(double *, ___BODY_AS(mf, ___tF64VECTOR)); out[0] = clp; out[1] = (double)tc; return r;
-    }"
     "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {
       if (!tok || !text || cap <= 0) return 0;
       return kont_tok_encode_into(tok, text, strlen(text), ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)), cap);
@@ -232,24 +209,6 @@
     "static int32_t kont_tok_encode_slice_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
       if (!tok || !text || cap <= 0) return 0;
       return kont_tok_encode_into(tok, text, strlen(text), ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, cap);
-    }"
-    "static int32_t kont_model_moe_strata_stats_u64_shim(const kont_model_t *m, ___SCMOBJ out_u64) {
-      if (___U64VECTORSIZE(out_u64) < 15) return 0;
-      return kont_model_moe_strata_stats_flat(m, ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR)));
-    }"
-    "static int32_t kont_model_lazy_export_expert_to_addr_u64_shim(const kont_model_t *m, uint32_t l, uint32_t e, uint64_t dst_addr, uint64_t dst_cap, ___SCMOBJ out_u64) {
-      if (___U64VECTORSIZE(out_u64) < 2) return 0;
-      uint64_t *p = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
-      return kont_model_lazy_export_expert_to_addr(m, l, e, dst_addr, dst_cap, &p[0], &p[1]);
-    }"
-    "static int32_t kont_model_lazy_export_expert_slab_u8_shim(const kont_model_t *m, uint32_t l, uint32_t e, ___SCMOBJ dst_u8, ___SCMOBJ out_u64) {
-      if (___U64VECTORSIZE(out_u64) < 2) return 0;
-      uint64_t *p = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
-      return kont_model_lazy_export_expert_slab_bytes(m, l, e, ___CAST(uint8_t *, ___BODY_AS(dst_u8, ___tU8VECTOR)), (uint64_t)___U8VECTORSIZE(dst_u8), &p[0], &p[1]);
-    }"
-    "static int32_t kont_model_lazy_import_expert_slab_u8_shim(kont_model_t *m, uint32_t l, uint32_t e, ___SCMOBJ src_u8, uint64_t src_len, uint64_t expected_digest) {
-      if (src_len > (uint64_t)___U8VECTORSIZE(src_u8)) return 0;
-      return kont_model_lazy_import_expert_slab_bytes(m, l, e, ___CAST(const uint8_t *, ___BODY_AS(src_u8, ___tU8VECTOR)), src_len, expected_digest);
     }"
     "static int32_t kont_tok_encode_s32vec_off_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
       if (!tok || !text || cap <= 0) return 0;
@@ -279,23 +238,20 @@
     (%model-decode-step-raw (kont_model_t* kont_decode_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int64) int32 "kont_model_decode_step")
     (%hybrid-ssm-commit-spec-row-raw (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32) int32 "kont_hybrid_ssm_commit_spec_row")
     (%hybrid-ssm-commit-ring-slot-raw (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32 int32 unsigned-int32) int32 "kont_hybrid_ssm_commit_ring_slot")
-    (%sample-logits-ex-f32-raw (scheme-object unsigned-int32 scheme-object unsigned-int32 scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_words_shim")
-    (%engine-sample-row-ex-raw (kont_engine_t* unsigned-int32 scheme-object unsigned-int32 scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_words_shim")
     (%tok-filter-ban-words (kont_tokenizer_t* scheme-object unsigned-int32 UTF-8-string) unsigned-int32 "kont_tok_filter_ban_words_shim")
+    (c-kont-model-load-raw         (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load")
+    (c-kont-model-destroy-raw      (kont_model_t*) void "kont_model_destroy")
+    (c-kont-engine-destroy-raw     (kont_engine_t*) void "kont_engine_destroy")
+    (c-kont-engine-batch-exec-raw  (kont_engine_t* kont_batch_ctx_t* int32 int32) int32 "kont_engine_batch_exec")
+    (c-kont-engine-batch-await-raw (kont_engine_t* kont_exec_ticket kont_batch_ctx_t*) int32 "kont_engine_await_ticket")
     (c-kont-batch-ctx-create-raw   (kont_model_t* unsigned-int32 unsigned-int32) kont_batch_ctx_t* "kont_batch_ctx_create_shim")
     (c-kont-batch-ctx-destroy-raw  (kont_batch_ctx_t*) void "kont_batch_ctx_destroy_shim")
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
   (fns
-    ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
-    (c-kont-format-probe           (nonnull-char-string) int32 "kont_format_probe")
+    ;; Backend Availability Probe
     (c-kont-backend-available      (nonnull-char-string) int32 "kont_backend_available")
-    (c-kont-backend-working-set-mb (nonnull-char-string) unsigned-int32 "kont_backend_working_set_mb")
-    (c-kont-registry-kernel-count  (int32) unsigned-int32 "kont_registry_kernel_count")
-    (c-kont-registry-lookup-name   (int32 int32 int32 int32 int32 int32 unsigned-int32) nonnull-char-string "___return((char *)kont_registry_lookup_name(___arg1, ___arg2, ___arg3, ___arg4, ___arg5, ___arg6, ___arg7));")
     ;; Universal Model & Batch Staging
     (c-kont-model-create           (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create")
-    (c-kont-model-load             (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load")
-    (c-kont-model-destroy          (kont_model_t*) void "kont_model_destroy")
     (c-kont-model-set-kv-dtype     (kont_model_t* int32) int32 "kont_model_set_kv_dtype")
     (c-kont-model-create-mla-moe   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_mla_moe")
     (c-kont-model-create-gqa-moe   (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) kont_model_t* "kont_model_create_gqa_moe")
@@ -312,12 +268,6 @@
     (c-kont-model-embed-scale                (kont_model_t*) float32 "kont_model_embed_scale")
     (c-kont-model-attn-logit-softcap         (kont_model_t*) float32 "kont_model_attn_logit_softcap")
     (c-kont-model-final-logit-softcap        (kont_model_t*) float32 "kont_model_final_logit_softcap")
-    (c-kont-model-attach-moe-strata          (kont_model_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_attach_moe_strata")
-    (c-kont-model-moe-strata-reclaim         (kont_model_t*) unsigned-int32 "kont_model_moe_strata_reclaim")
-    (c-kont-model-moe-strata-reclaim-tri     (kont_model_t* unsigned-int64) unsigned-int32 "kont_model_moe_strata_reclaim_tri")
-    (c-kont-model-moe-strata-set-min-parked-epoch (kont_model_t* unsigned-int64) void "kont_model_moe_strata_set_min_parked_epoch")
-    (c-kont-model-moe-strata-reclaim-skipped-parked (kont_model_t*) unsigned-int64 "kont_model_moe_strata_reclaim_skipped_parked")
-    (c-kont-model-moe-strata-stats-u64       (kont_model_t* scheme-object) int32 "kont_model_moe_strata_stats_u64_shim")
     (c-kont-model-arch-name        (kont_model_t*) nonnull-char-string "___return((char *)kont_model_arch_name(___arg1));")
     (c-kont-model-name             (kont_model_t*) nonnull-char-string "___return((char *)kont_model_name(___arg1));")
     (c-kont-model-save-gguf        (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_gguf")
@@ -338,7 +288,6 @@
     (c-kont-batch-result-token     (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token")
     (c-kont-batch-spec-op-dispatches  (kont_batch_ctx_t*) unsigned-int64 "kont_batch_spec_op_dispatches")
     ;; Unified Backend-Agnostic Inference Engine
-    (c-kont-engine-destroy         (kont_engine_t*) void "kont_engine_destroy")
     (c-kont-engine-backend-name    (kont_engine_t*) nonnull-char-string "___return((char *)kont_engine_backend_name(___arg1));")
     (c-kont-engine-device-name     (kont_engine_t*) nonnull-char-string "___return((char *)kont_engine_device_name(___arg1));")
     (c-kont-engine-supports-async-pipeline (kont_engine_t*) int32 "kont_engine_supports_async_pipeline")
@@ -352,12 +301,9 @@
     (c-kont-engine-active-plan-refcount (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_refcount")
     (c-kont-engine-ticket-slot     (kont_exec_ticket) int32 "___return(___arg1.slot_id);")
     (c-kont-engine-ticket-plan     (kont_exec_ticket) unsigned-int64 "___return(___arg1.plan_id);")
-    (c-kont-engine-batch-await     (kont_engine_t* kont_exec_ticket kont_batch_ctx_t*) int32 "kont_engine_await_ticket")
-    (c-kont-engine-batch-exec      (kont_engine_t* kont_batch_ctx_t* int32 int32) int32 "kont_engine_batch_exec")
     (c-kont-engine-copy-batch-logits-f32 (kont_engine_t* unsigned-int32 scheme-object) int32 "kont_engine_copy_batch_logits_f32_shim")
     (c-kont-engine-set-wake-fd     (kont_engine_t* int32) void "kont_engine_set_wake_fd")
     (c-kont-engine-ticket-status   (kont_engine_t* kont_exec_ticket) int32 "kont_engine_ticket_status")
-    (c-kont-linear-resolve-det-flag (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_resolve_det_flag")
     (c-kont-linear-active-provider-name (nonnull-char-string nonnull-char-string unsigned-int32) nonnull-char-string "___return((char *)kont_linear_active_provider_name(___arg1, ___arg2, ___arg3));")
     (c-kont-linear-active-is-0ulp  (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp")
     (c-kont-linear-mps-register-external () int32 "kont_linear_mps_register_external")
@@ -386,37 +332,7 @@
     (c-kont-tok-encode-into-s32    (kont_tokenizer_t* UTF-8-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim")
     (c-kont-tok-encode-into-slice  (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_slice_shim")
     (c-kont-tok-decode-piece-into-u8 (kont_tokenizer_t* int32 scheme-object) int32 "kont_tok_decode_piece_u8_shim")
-    ;; C4-Linearized Lazy Expert Loader & Offset BPE Codecs
-    (c-kont-model-physical-floor-field   (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_physical_floor_field")
-    (c-kont-model-attach-lazy-overclock  (kont_model_t* unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_model_attach_lazy_overclock")
-    (c-kont-model-detach-lazy-overclock  (kont_model_t*) void "kont_model_detach_lazy_overclock")
-    (c-kont-model-lazy-set-c4-rank       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_model_lazy_set_c4_rank")
-    (c-kont-model-lazy-load-expert       (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_load_expert")
-    (c-kont-model-lazy-pin-expert        (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_pin_expert")
-    (c-kont-model-lazy-unpin-expert      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_unpin_expert")
-    (c-kont-model-lazy-alloc-overclock   (kont_model_t* unsigned-int32 unsigned-int64) int32 "kont_model_lazy_alloc_overclock")
-    (c-kont-model-lazy-shed-overclock    (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_shed_overclock")
-    (c-kont-model-lazy-advance-epoch     (kont_model_t*) unsigned-int64 "kont_model_lazy_advance_epoch")
-    (c-kont-model-lazy-begin-drain-c4-packed (kont_model_t* int32) int64 "kont_model_lazy_begin_drain_c4_packed")
-    (c-kont-model-lazy-complete-drain-qsbr (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 int32) int32 "kont_model_lazy_complete_drain_qsbr")
-    (c-kont-model-lazy-slot-word         (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_slot_word")
-    (c-kont-model-lazy-stat-field        (kont_model_t* unsigned-int32) unsigned-int64 "kont_model_lazy_stat_field")
-    (c-kont-model-lazy-expert-mmap-offset (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_mmap_offset")
-    (c-kont-model-lazy-expert-segment-count (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_expert_segment_count")
-    (c-kont-model-lazy-expert-segment-offset (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_offset")
-    (c-kont-model-lazy-expert-segment-len (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_segment_len")
-    (c-kont-model-lazy-resident-mmap-bytes (kont_model_t*) unsigned-int64 "kont_model_lazy_resident_mmap_bytes")
-    (c-kont-model-lazy-slot-hits         (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_slot_hits")
-    (c-kont-model-lazy-slot-in-hot-pool  (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_lazy_slot_in_hot_pool")
-    (c-kont-model-lazy-sync-hot-pool     (kont_model_t*) int32 "kont_model_lazy_sync_hot_pool")
-    (c-kont-model-lazy-expert-slab-bytes             (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_model_lazy_expert_slab_bytes")
-    (c-kont-model-lazy-export-expert-to-addr         (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_model_lazy_export_expert_to_addr_u64_shim")
-    (c-kont-model-lazy-import-expert-from-addr       (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_from_addr")
-    (c-kont-model-lazy-export-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_model_lazy_export_expert_slab_u8_shim")
-    (c-kont-model-lazy-import-expert-slab-u8         (kont_model_t* unsigned-int32 unsigned-int32 scheme-object unsigned-int64 unsigned-int64) int32 "kont_model_lazy_import_expert_slab_u8_shim")
-    (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")
-    (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
-    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")
+    ;; Offset BPE Codecs
     (c-kont-tok-encode-into-s32-off                  (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim")
     (c-kont-tok-encode-u8-into-s32-off               (kont_tokenizer_t* scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_tok_encode_u8_s32vec_off_shim")))
 
@@ -430,8 +346,89 @@
   (set! *emmu-seq->pod-hook* seq-fn)
   (set! *emmu-bitset->words-hook* bitset-fn))
 
+(def *model-path-mu*    (make-mutex 'model-path))
+(def *model-path-map*   (make-hash-table-eq))
+(def *engine-meta-mu*      (make-mutex 'engine-meta))
+(def *engine-meta-map*     (make-hash-table-eq))
+(def *lazy-wave-hook*      (lambda (_model _backend) (void)))
+(def *model-load-hooks*    '())
+(def *model-destroy-hooks* '())
+
+(def (register-lazy-wave-hook! fn)
+  (set! *lazy-wave-hook* fn))
+
+(def (register-model-load-hook! fn)
+  (set! *model-load-hooks* (cons fn *model-load-hooks*)))
+
+(def (register-model-destroy-hook! fn)
+  (set! *model-destroy-hooks* (cons fn *model-destroy-hooks*)))
+
+(def (c-kont-model-load path fmt dtype tpb)
+  (let ((m (c-kont-model-load-raw path fmt dtype tpb)))
+    (when m
+      (mutex-lock! *model-path-mu*)
+      (hash-put! *model-path-map* m path)
+      (mutex-unlock! *model-path-mu*)
+      (for-each (lambda (fn) (with-catch (lambda (_e) (void)) (lambda () (fn m path))))
+                *model-load-hooks*))
+    m))
+
+(def (c-kont-model-loaded-path model)
+  (mutex-lock! *model-path-mu*)
+  (let ((p (hash-ref *model-path-map* model #f)))
+    (mutex-unlock! *model-path-mu*)
+    p))
+
+(def (c-kont-model-destroy model)
+  (when model
+    (for-each (lambda (fn) (with-catch (lambda (_e) (void)) (lambda () (fn model))))
+              *model-destroy-hooks*)
+    (mutex-lock! *model-path-mu*)
+    (hash-remove! *model-path-map* model)
+    (mutex-unlock! *model-path-mu*))
+  (c-kont-model-destroy-raw model))
+
+(def (c-kont-engine-model eng)
+  (if (not eng)
+    #f
+    (begin
+      (mutex-lock! *engine-meta-mu*)
+      (let ((meta (hash-ref *engine-meta-map* eng #f)))
+        (mutex-unlock! *engine-meta-mu*)
+        (and meta (cdr meta))))))
+
 (def (c-kont-engine-create backend model arena max-batch max-seq)
-  (%engine-create-raw backend model (*emmu-arena->pod-hook* arena) max-batch max-seq))
+  (let ((eng (%engine-create-raw backend model (*emmu-arena->pod-hook* arena) max-batch max-seq)))
+    (when eng
+      (let ((bname (with-catch (lambda (_e) backend) (lambda () (c-kont-engine-backend-name eng)))))
+        (mutex-lock! *engine-meta-mu*)
+        (hash-put! *engine-meta-map* eng (cons bname model))
+        (mutex-unlock! *engine-meta-mu*)))
+    eng))
+
+(def (c-kont-engine-destroy eng)
+  (when eng
+    (mutex-lock! *engine-meta-mu*)
+    (hash-remove! *engine-meta-map* eng)
+    (mutex-unlock! *engine-meta-mu*))
+  (c-kont-engine-destroy-raw eng))
+
+(def (%notify-lazy-wave! eng)
+  (mutex-lock! *engine-meta-mu*)
+  (let ((meta (hash-ref *engine-meta-map* eng #f)))
+    (mutex-unlock! *engine-meta-mu*)
+    (when meta
+      (*lazy-wave-hook* (cdr meta) (car meta)))))
+
+(def (c-kont-engine-batch-exec eng bc det logits)
+  (let ((rc (c-kont-engine-batch-exec-raw eng bc det logits)))
+    (when (fx>= rc 0) (%notify-lazy-wave! eng))
+    rc))
+
+(def (c-kont-engine-batch-await eng ticket bc)
+  (let ((rc (c-kont-engine-batch-await-raw eng ticket bc)))
+    (when (fx>= rc 0) (%notify-lazy-wave! eng))
+    rc))
 
 ;; Per-batch-ctx exact `tokens_per_block` table so `%push-common` allocates the
 ;; exact KV block index for any model block geometry (4/8/16/32/64 tokens/block).
@@ -481,14 +478,6 @@
 (def (c-kont-hybrid-ssm-commit-ring-slot model seq pos bc slot det flags)
   (let ((tpb (fxmax 1 (c-kont-model-tokens-per-block model))))
     (%hybrid-ssm-commit-ring-slot-raw model (*emmu-seq->pod-hook* seq pos tpb) pos bc slot det flags)))
-
-(def (c-kont-sample-logits-ex-f32 lg V mask h hl fp tk sd st tn bids bvals blen mf ti tl)
-  (let-values (((mw mv) (*emmu-bitset->words-hook* mask)))
-    (%sample-logits-ex-f32-raw lg V mw mv h hl fp tk sd st tn bids bvals blen mf ti tl)))
-
-(def (c-kont-engine-sample-row-ex-s32 eng bi mask h hl fp tk sd st tn bids bvals blen mf ti tl)
-  (let-values (((mw mv) (*emmu-bitset->words-hook* mask)))
-    (%engine-sample-row-ex-raw eng bi mw mv h hl fp tk sd st tn bids bvals blen mf ti tl)))
 
 (def (c-kont-tok-filter-bitset-ban-substr tok mask substr)
   (let-values (((mw mv) (*emmu-bitset->words-hook* mask)))

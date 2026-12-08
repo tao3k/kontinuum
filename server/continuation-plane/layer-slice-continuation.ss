@@ -22,6 +22,7 @@
 (import :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -346,7 +347,7 @@
   (smp-exec-io-submit!
     'cold-layer-prefetch
     (lambda ()
-      (let ((bytes (c-kont-engine-prefetch-layer-range eng layer-start layer-end)))
+      (let ((bytes (engine-prefetch-layer-range eng layer-start layer-end)))
         (when (and (fixnum? bytes) (fx> bytes 0))
           (fx-counter-add! %slice-prefetch-bytes bytes))
         bytes))))
@@ -356,7 +357,7 @@
   (smp-exec-io-submit!
     'cold-layer-evict
     (lambda ()
-      (let ((bytes (c-kont-engine-evict-layer-range eng layer-start layer-end)))
+      (let ((bytes (engine-evict-layer-range eng layer-start layer-end)))
         (when (and (fixnum? bytes) (fx> bytes 0))
           (fx-counter-add! %slice-evict-bytes bytes))
         bytes))))

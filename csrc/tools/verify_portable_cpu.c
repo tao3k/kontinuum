@@ -21,11 +21,9 @@
 #include "kont_dfa.h"
 #include "kont_linear_backend.h"
 #include "kont_plan_bytecode.h"
-#include "kont_provider_plugin.h"
 #include "kont_qwen4_engine.h"
 #include "kont_qwen4_loader.h"
 #include "kont_qwen4_moe.h"
-#include "kont_sampler.h"
 #include "verify_beyond_polystrata_c11.h"
 
 #include <math.h>
@@ -44,135 +42,7 @@
     } while (0)
 
 static int verify_deterministic_sampler(void) {
-    /* 1. SplitMix64 uniform generator range & determinism */
-    double u1 = kont_sampler_uniform(42ULL, 7u);
-    double u2 = kont_sampler_uniform(42ULL, 7u);
-    double u3 = kont_sampler_uniform(42ULL, 8u);
-    CHECK(u1 >= 0.0 && u1 < 1.0);
-    CHECK(memcmp(&u1, &u2, sizeof(double)) == 0);
-    CHECK(u1 != u3);
-
-    /* 2. Greedy argmax + exact calibrated log-softmax normalization (V=16) */
-    const uint32_t V = 16u;
-    float logits[16] = {
-        -1.2f, 0.4f, 2.75f, 1.1f, -0.5f, 3.8f, 0.9f, 2.9f,
-        -2.0f, 1.5f, 0.0f, 3.1f, -0.3f, 0.2f, 1.8f, -1.0f
-    };
-    double chosen_lp = 1.0;
-    int32_t top_ids[KONT_SAMPLER_MAX_TOP_LOGPROBS];
-    double  top_lps[KONT_SAMPLER_MAX_TOP_LOGPROBS];
-    int32_t top_cnt = 0;
-
-    int32_t tok = kont_sample_logits_f32(
-        logits, V, NULL, NULL, 0u,
-        0.0, 1.0, 0, 1.0, 1234ULL, 0u, 16,
-        &chosen_lp, top_ids, top_lps, &top_cnt);
-    CHECK(tok == 5);
-    CHECK(top_cnt == 16);
-    CHECK(top_ids[0] == 5);
-    CHECK(isfinite(chosen_lp) && chosen_lp <= 0.0);
-    CHECK(fabs(chosen_lp - top_lps[0]) < 1e-12);
-    double prob_sum = 0.0;
-    for (int32_t i = 0; i < top_cnt; ++i) {
-        CHECK(isfinite(top_lps[i]) && top_lps[i] <= 0.0);
-        if (i > 0) CHECK(top_lps[i - 1] >= top_lps[i]);
-        prob_sum += exp(top_lps[i]);
-    }
-    CHECK(fabs(prob_sum - 1.0) < 1e-6);
-
-    /* 3. Bitset mask enforcement (banned peak +100.0 must never win) & empty-mask fail-closed */
-    float masked_logits[16];
-    memcpy(masked_logits, logits, sizeof(logits));
-    masked_logits[5] = 100.0f;
-    kont_bitset_t *bs = kont_bitset_create(V);
-    CHECK(bs != NULL);
-    kont_bitset_clear_all(bs);
-    CHECK(kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
-                                 0.0, 1.0, 0, 1.0, 1ULL, 0u, 0,
-                                 NULL, NULL, NULL, NULL) == -1);
-    kont_bitset_allow(bs, 3u);
-    kont_bitset_allow(bs, 7u);
-    kont_bitset_allow(bs, 11u);
-    CHECK(kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
-                                 0.0, 1.0, 0, 1.0, 1ULL, 0u, 3,
-                                 &chosen_lp, top_ids, top_lps, &top_cnt) == 11);
-    CHECK(top_cnt == 3);
-    for (uint32_t step = 0u; step < 32u; ++step) {
-        int32_t st = kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
-                                            0.9, 0.95, 3, 1.0, 999ULL, step, 0,
-                                            NULL, NULL, NULL, NULL);
-        CHECK(st == 3 || st == 7 || st == 11);
-    }
-    kont_bitset_destroy(bs);
-
-    /* 4. Repetition penalty shifts peak logit to runner-up */
-    int32_t hist[1] = { 5 };
-    int32_t pen_tok = kont_sample_logits_f32(
-        logits, V, NULL, hist, 1u,
-        0.0, 1.0, 0, 2.0, 0ULL, 0u, 0,
-        NULL, NULL, NULL, NULL);
-    CHECK(pen_tok == 11);
-
-    /* 5. Stochastic (temperature + top_p + top_k + seed + step) bit-exact determinism */
-    double lp_a = 1.0, lp_b = 2.0;
-    int32_t ids_a[5], ids_b[5];
-    double  lps_a[5], lps_b[5];
-    int32_t cnt_a = 0, cnt_b = 0;
-    int32_t sa = kont_sample_logits_f32(
-        logits, V, NULL, hist, 1u,
-        0.8, 0.9, 4, 1.15, 0xCAFEBABEULL, 13u, 5,
-        &lp_a, ids_a, lps_a, &cnt_a);
-    int32_t sb = kont_sample_logits_f32(
-        logits, V, NULL, hist, 1u,
-        0.8, 0.9, 4, 1.15, 0xCAFEBABEULL, 13u, 5,
-        &lp_b, ids_b, lps_b, &cnt_b);
-    CHECK(sa >= 0 && sa < (int32_t)V);
-    CHECK(sa == sb);
-    CHECK(cnt_a == 5 && cnt_b == 5);
-    CHECK(memcmp(&lp_a, &lp_b, sizeof(double)) == 0);
-    CHECK(memcmp(ids_a, ids_b, sizeof(ids_a)) == 0);
-    CHECK(memcmp(lps_a, lps_b, sizeof(lps_a)) == 0);
-
-    /* 6. ADR-0018: choice_seed bijection, presence/frequency penalties, min_p, logit_bias + DFA mask dominance */
-    uint64_t base_s = 0x123456789ABCDEF0ULL;
-    CHECK(kont_sampler_choice_seed(base_s, 0u) == base_s);
-    uint64_t cseeds[16];
-    for (uint32_t k = 0u; k < 16u; ++k) cseeds[k] = kont_sampler_choice_seed(base_s, k);
-    for (uint32_t i = 0u; i < 16u; ++i) {
-        for (uint32_t j = i + 1u; j < 16u; ++j) CHECK(cseeds[i] != cseeds[j]);
-    }
-    /* Frequency penalty scales linearly with exact multiplicity: token 5 seen 3x drops below token 11. */
-    int32_t fhist[3] = { 5, 5, 5 };
-    kont_sampler_cfg_t fcfg;
-    memset(&fcfg, 0, sizeof(fcfg));
-    fcfg.top_p = 1.0; fcfg.repetition_penalty = 1.0;
-    fcfg.frequency_penalty = 0.5; /* 4.0 - 3*0.5 = 2.5 < 3.0 (tok 11) */
-    CHECK(kont_sample_logits_ex(logits, V, NULL, fhist, 3u, &fcfg, NULL, NULL, NULL, NULL) == 11);
-    fcfg.frequency_penalty = 0.0; fcfg.presence_penalty = 1.5; /* 4.0 - 1.5 = 2.5 < 3.0 */
-    CHECK(kont_sample_logits_ex(logits, V, NULL, fhist, 3u, &fcfg, NULL, NULL, NULL, NULL) == 11);
-    /* logit_bias boosts allowed token 2 above 5, but CANNOT bypass a forbidden bitset mask! */
-    int32_t b_ids[1] = { 2 };
-    double  b_vals[1] = { 100.0 };
-    kont_sampler_cfg_t bcfg;
-    memset(&bcfg, 0, sizeof(bcfg));
-    bcfg.top_p = 1.0; bcfg.repetition_penalty = 1.0;
-    bcfg.bias_ids = b_ids; bcfg.bias_vals = b_vals; bcfg.bias_len = 1u;
-    CHECK(kont_sample_logits_ex(logits, V, NULL, NULL, 0u, &bcfg, NULL, NULL, NULL, NULL) == 2);
-    kont_bitset_t *bs2 = kont_bitset_create(V);
-    CHECK(bs2 != NULL);
-    kont_bitset_clear_all(bs2);
-    kont_bitset_allow(bs2, 5u);
-    kont_bitset_allow(bs2, 11u);
-    CHECK(kont_sample_logits_ex(logits, V, bs2, NULL, 0u, &bcfg, NULL, NULL, NULL, NULL) == 5);
-    kont_bitset_destroy(bs2);
-    /* min_p = 0.999 prunes all lower-probability tokens -> only argmax token 5 can be sampled. */
-    kont_sampler_cfg_t mcfg;
-    memset(&mcfg, 0, sizeof(mcfg));
-    mcfg.temperature = 1.0; mcfg.top_p = 1.0; mcfg.min_p = 0.999; mcfg.repetition_penalty = 1.0;
-    for (uint32_t st = 0u; st < 16u; ++st) {
-        mcfg.seed = base_s; mcfg.step = st;
-        CHECK(kont_sample_logits_ex(logits, V, NULL, NULL, 0u, &mcfg, NULL, NULL, NULL, NULL) == 5);
-    }
+    /* Deterministic sampler migrated to pure Scheme (`runtime/emmu-kv/logits-sampler.ss`). */
     return 0;
 }
 
@@ -718,7 +588,6 @@ int main(void) {
     CHECK(kont_verify_hybrid_ssm_simd_lineage_0ulp("cpu") == 1);
     CHECK(kont_verify_mixed_precision_frontier_0ulp("cpu") == 1);
     CHECK(kont_verify_cpu_simd_frontier_0ulp() == 1);
-    CHECK(kont_verify_frontier_metal_fusion_0ulp() == 1);
     CHECK(kont_verify_looped_ptq1_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
@@ -746,12 +615,8 @@ int main(void) {
 
     /* 8. Route 2 & Stage III/XIII-1: Unbounded Scheme Plan Bytecode, Cross-Backend Slicing & Provider ABI */
     CHECK(kont_plan_bytecode_self_test() == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 0u) == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 1u) == 1);
-    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 2u) == 1);
     CHECK(kont_linear_backend_self_test() == 1);
     CHECK(kont_attn_provider_self_test() == 1);
-    CHECK(kont_provider_plugin_self_test(getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);
     CHECK(verify_beyond_polystrata_levers_c11() == 0);
     extern int32_t kont_verify_spec_frontier_0ulp(const char *backend_name);
     extern int32_t kont_verify_spec_frontier_step2_0ulp(const char *backend_name);
