@@ -41,7 +41,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -225,7 +225,7 @@
          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
          (pstat (make-u64vector 10 0))
          (pok   (if (= vok 1)
-                  (c-kont-emmu-pack-put pack dom hsp (make-u8vector 0) gh tiers
+                  (packstore-put! pack dom hsp (make-u8vector 0) gh tiers
                                         hds CM-BASIS-RANK hdim seam CM-SEAM-ELEMS pstat)
                   0)))
     (unless (= pok 1)
@@ -259,7 +259,7 @@
                          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
                          (pstat (make-u64vector 10 0)))
                      (if (= vok 1)
-                       (c-kont-emmu-pack-put pack dom hsp (unbox (.@ ent h-spine-box))
+                       (packstore-put! pack dom hsp (unbox (.@ ent h-spine-box))
                                              (unbox (.@ ent ghost-box)) tiers
                                              merged CM-BASIS-RANK hdim seam CM-SEAM-ELEMS pstat)
                        0))

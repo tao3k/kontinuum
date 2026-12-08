@@ -32,7 +32,8 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
@@ -153,7 +154,7 @@
   role:         'closed-loop-cegar-absorption-dred-rollback-super32-neon)
 
 (def (open-mesh-emmu-feedback!)
-  (let ((slab (c-kont-emmu-super32-create EFB-S32-CAP-BLOCKS EFB-S32-HEAD-DIM)))
+  (let ((slab (interval-pruner-create EFB-S32-CAP-BLOCKS EFB-S32-HEAD-DIM)))
     (unless slab (error "EMMU Feedback: Super32 slab create failed"))
     (.o (:: @ UnifiedMeshEmmuFeedback.)
         s32-box: (box slab)
@@ -172,7 +173,7 @@
 
 (def (close-mesh-emmu-feedback! fb)
   (let ((s (unbox (.@ fb s32-box))))
-    (when s (c-kont-emmu-super32-free s) (set-box! (.@ fb s32-box) #f))))
+    (when s (interval-pruner-close! s) (set-box! (.@ fb s32-box) #f))))
 
 ;; 1. Online V_24 Absorption (`verdict = "absorb"`):
 ;;    Absorb CEGAR-escalated OOD wave into session's 24 EMMU spectral heads,
@@ -217,12 +218,12 @@
                  (tiers (make-u8vector EFB-N-HEADS EFB-TIER-SLOW-FP16))
                  (pstat (make-u64vector 10 0))
                  (pok   (if (= vok 1)
-                          (c-kont-emmu-pack-put pack dom hsp (unbox (.@ ent h-spine-box))
+                          (packstore-put! pack dom hsp (unbox (.@ ent h-spine-box))
                                                 (unbox (.@ ent ghost-box)) tiers
                                                 merged EFB-N-HEADS hdim seam EFB-SEAM-ELEMS pstat)
                           0))
                  (k128  (%slice-unit-128 merged 12 hdim 1.0))
-                 (s32ok (c-kont-emmu-super32-build-block slab 0 k128 1 dom 0)))
+                 (s32ok (interval-pruner-build-block! slab 0 k128 1 dom 0)))
             (if (and (> gen 0) (= pok 1) (= s32ok 1))
               (begin
                 (when old-sb (close-spectral-bank! old-sb))
@@ -271,11 +272,11 @@
              (fwq   (emmu-firewall-rollback-native! arena))
              (tkey  (%slice-unit-128 (unbox (.@ ent heads-box)) 0 hdim 1.0))
              ;; Mark speculative Super32 block #11 DRed-invalidated (`seq_ver = 1`)!
-             (_     (c-kont-emmu-super32-build-block slab 11 tkey 1 dom 1))
+             (_     (interval-pruner-build-block! slab 11 tkey 1 dom 1))
              (ohds  (make-f32vector (* EFB-N-HEADS hdim) 0.0))
              (oseam (make-f32vector EFB-SEAM-ELEMS 0.0))
              (pstat (make-u64vector 10 0))
-             (rok   (c-kont-emmu-pack-restore pack dom vhsp
+             (rok   (packstore-restore! pack dom vhsp
                                               (make-u8vector 0) (make-f32vector 0)
                                               ohds EFB-N-HEADS hdim
                                               oseam EFB-SEAM-ELEMS pstat))
@@ -332,19 +333,19 @@
         (let lp ((b 0))
           (when (< b nb)
             (cond
-             ((< b 2)  (c-kont-emmu-super32-build-block slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0))
-             ((< b 6)  (c-kont-emmu-super32-build-block slab b qvec 1 dom 0))
-             ((< b 10) (c-kont-emmu-super32-build-block slab b cold 1 dom 0))
-             ((= b 10) (c-kont-emmu-super32-build-block slab b qvec 1 (+ dom 999) 0)) ;; cross-tenant
-             ((= b 11) (c-kont-emmu-super32-build-block slab b qvec 1 dom 1))         ;; DRed-tainted
-             (else     (c-kont-emmu-super32-build-block slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0)))
+             ((< b 2)  (interval-pruner-build-block! slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0))
+             ((< b 6)  (interval-pruner-build-block! slab b qvec 1 dom 0))
+             ((< b 10) (interval-pruner-build-block! slab b cold 1 dom 0))
+             ((= b 10) (interval-pruner-build-block! slab b qvec 1 (+ dom 999) 0)) ;; cross-tenant
+             ((= b 11) (interval-pruner-build-block! slab b qvec 1 dom 1))         ;; DRed-tainted
+             (else     (interval-pruner-build-block! slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0)))
             (lp (+ b 1))))
         (let* ((kn (make-u32vector nb 0))
                (ks (make-u32vector nb 0))
                (sn (make-u32vector 5 0))
                (ss (make-u32vector 5 0))
-               (rn (c-kont-emmu-super32-prune-neon   slab qvec nb dom EFB-S32-N-SINK EFB-S32-N-LOCAL threshold kn sn))
-               (rs (c-kont-emmu-super32-prune-scalar slab qvec nb dom EFB-S32-N-SINK EFB-S32-N-LOCAL threshold ks ss))
+               (rn (interval-pruner-prune! slab qvec nb dom EFB-S32-N-SINK EFB-S32-N-LOCAL threshold kn sn))
+               (rs (interval-pruner-prune! slab qvec nb dom EFB-S32-N-SINK EFB-S32-N-LOCAL threshold ks ss))
                (st-eq? (and (= rn 1) (= rs 1)
                             (= (u32vector-ref sn 0) (u32vector-ref ss 0))
                             (= (u32vector-ref sn 1) (u32vector-ref ss 1))

@@ -16,9 +16,9 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
+        :tao3k/kontinuum/std/algorithms/residency-vm
         (only-in :clan/poo/object .o .@ .call .has?)
-        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb)
-        :tao3k/kontinuum/csrc/ffi-emmu
+        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb c-kont-process-rss-kb)
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu)
 
 (export EmmuMemoryResidencyPolicy.
@@ -42,7 +42,7 @@
 
 (def (emmu-host-phys-mem-bytes) (* (c-kont-hw-ram-mb) 1048576))
 (def (emmu-os-page-bytes) (host-os-page-bytes))
-(def (emmu-proc-phys-footprint-bytes) (c-kont-emmu-proc-phys-footprint))
+(def (emmu-proc-phys-footprint-bytes) (* (c-kont-process-rss-kb) 1024))
 
 (defstruct emmu-residency-plan
   ((profile-id               : :symbol)
@@ -151,17 +151,20 @@
   final: #t)
 
 (def (emmu-vm-create (max-slots : :fixnum) (max-expert-budget-bytes : :fixnum))
-  (let ((p (c-kont-emmu-vm-create max-slots max-expert-budget-bytes)))
+  (let ((p (residency-vm-create max-slots max-expert-budget-bytes
+                                os-page-bytes: (emmu-os-page-bytes)
+                                host-ram-fn: emmu-host-phys-mem-bytes
+                                proc-rss-fn: emmu-proc-phys-footprint-bytes)))
     (unless p (error "emmu-vm-create failed" max-slots max-expert-budget-bytes))
     (make-emmu-expert-vm p (make-vector (max 1 max-slots) #f) 0 0)))
 
 (def (emmu-vm-close! (vm : emmu-expert-vm))
   (when (emmu-expert-vm-ptr vm)
-    (c-kont-emmu-vm-free (emmu-expert-vm-ptr vm))
+    (residency-vm-close! (emmu-expert-vm-ptr vm))
     (emmu-expert-vm-ptr-set! vm #f)))
 
 (def (emmu-vm-attach-shard! (vm : emmu-expert-vm) (path : :string))
-  (let ((idx (c-kont-emmu-vm-attach-shard (emmu-expert-vm-ptr vm) path)))
+  (let ((idx (residency-vm-attach-shard! (emmu-expert-vm-ptr vm) path)))
     (when (< idx 0) (error "emmu-vm-attach-shard! failed" path))
     idx))
 
@@ -169,9 +172,9 @@
                              (file-off : :fixnum) (byte-len : :fixnum)
                              (layer-id : :fixnum) (expert-id : :fixnum)
                              (pinned? : :boolean))
-  (let ((idx (c-kont-emmu-vm-register-slot
+  (let ((idx (residency-vm-register-slot!
               (emmu-expert-vm-ptr vm) shard-idx file-off byte-len
-              layer-id expert-id (if pinned? 1 0))))
+              layer-id expert-id pinned?)))
     (when (< idx 0) (error "emmu-vm-register-slot! failed" shard-idx file-off byte-len))
     (when (fx< idx (vector-length (emmu-expert-vm-slots vm)))
       (vector-set! (emmu-expert-vm-slots vm) idx (vector layer-id expert-id pinned?))
@@ -201,26 +204,26 @@
                        (not (vector-ref meta 2))
                        (fx= (vector-ref meta 0) target-layer)
                        (not (= (bitwise-and sketch (arithmetic-shift 1 (bitwise-and (vector-ref meta 1) 63))) 0))
-                       (= 1 (c-kont-emmu-vm-admit-slot ptr i cpu-epoch gpu-epoch 0)))
+                       (= 1 (residency-vm-admit-slot! ptr i cpu-epoch gpu-epoch #f)))
                 (loop (fx+ i 1) (fx+ prefetched 1))
                 (loop (fx+ i 1) prefetched)))))))))
 
 (def (emmu-vm-admit-slot! (vm : emmu-expert-vm) (vm-slot : :fixnum)
                           (cpu-epoch : :fixnum) (gpu-epoch : :fixnum)
                           (fault-in? : :boolean))
-  (= 1 (c-kont-emmu-vm-admit-slot (emmu-expert-vm-ptr vm) vm-slot
-                                  cpu-epoch gpu-epoch (if fault-in? 1 0))))
+  (= 1 (residency-vm-admit-slot! (emmu-expert-vm-ptr vm) vm-slot
+                                 cpu-epoch gpu-epoch fault-in?)))
 
 (def (emmu-vm-reclaim-cold! (vm : emmu-expert-vm) (target-free-bytes : :fixnum)
                             (cpu-epoch : :fixnum) (gpu-epoch : :fixnum))
-  (c-kont-emmu-vm-reclaim-cold (emmu-expert-vm-ptr vm) target-free-bytes cpu-epoch gpu-epoch))
+  (residency-vm-reclaim-cold! (emmu-expert-vm-ptr vm) target-free-bytes cpu-epoch gpu-epoch))
 
 (def (emmu-vm-slot-mincore-bytes (vm : emmu-expert-vm) (vm-slot : :fixnum))
-  (c-kont-emmu-vm-slot-mincore (emmu-expert-vm-ptr vm) vm-slot))
+  (residency-vm-slot-resident-bytes (emmu-expert-vm-ptr vm) vm-slot))
 
 (def (emmu-vm-get-stats (vm : emmu-expert-vm))
   (let ((v (make-u64vector 14 0)))
-    (unless (= 1 (c-kont-emmu-vm-stats (emmu-expert-vm-ptr vm) v))
+    (unless (= 1 (residency-vm-stats! (emmu-expert-vm-ptr vm) v))
       (error "emmu-vm-get-stats failed"))
     (make-emmu-vm-stats
      (u64vector-ref v 0) (u64vector-ref v 1) (u64vector-ref v 2)

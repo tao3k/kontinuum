@@ -24,7 +24,7 @@
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
@@ -254,7 +254,7 @@
                            eff-amx-bpt eff-amx-cb amx-min-chunk amx-max-chunk 'amx-pretrans))
            (emmu-st14    (and emmu-vm (make-u64vector 14 0)))
            (emmu-read!   (lambda ()
-                           (if (and emmu-vm emmu-st14 (= (c-kont-emmu-vm-stats emmu-vm emmu-st14) 1))
+                           (if (and emmu-vm emmu-st14 (= (residency-vm-stats! emmu-vm emmu-st14) 1))
                              emmu-st14
                              #f)))
            (emmu-pin-fn  (lambda ()
@@ -273,7 +273,7 @@
                                              (if (procedure? emmu-vm-epoch-fn)
                                                (emmu-vm-epoch-fn)
                                                (values 1 1))))
-                                 (c-kont-emmu-vm-set-budget emmu-vm exp-b cpu-ep gpu-ep))))
+                                 (residency-vm-set-budget! emmu-vm exp-b cpu-ep gpu-ep))))
                            (when (procedure? on-emmu-budget-update!)
                              (on-emmu-budget-update! budget pressure))))
            (eff-stratum-cb (lambda ((abps : :integer) (pressure : :fixnum))

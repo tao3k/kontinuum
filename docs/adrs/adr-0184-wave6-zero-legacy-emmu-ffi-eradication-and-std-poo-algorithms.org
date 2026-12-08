@@ -1,0 +1,74 @@
+#+TITLE: ADR-0184: Wave-6 Complete Zero-Legacy EMMU C/FFI Eradication (-24 FFI: 662 -> 638) & Top-Level Yuanxu `Std.Algorithms` POO Plane
+#+OPTIONS: toc:nil num:nil
+
+* ADR-0184: Complete Zero-Legacy EMMU C/FFI Eradication & Top-Level `Std.Algorithms` POO Plane
+:PROPERTIES:
+:ID: kont-adr-0184
+:STATUS: accepted
+:SDD_PARENT: kont-adr-0179
+:END:
+
+** Context
+Following Wave-5 (`ADR-0179`, pushed at `b2ea7f5e`) and the introduction of the
+top-level Yuanxu `Std` plane (`ADR-0178`), `csrc/ffi-emmu.ss` still exposed 24
+EMMU-specific C FFI bindings across 5 C source files (`emmu_cartridge.c`,
+`emmu_strat.c`, `emmu_super32.c`, `emmu_packstore.c`, `emmu_expert_vm.c`,
+totalling `2,143` lines of C plus 5 headers and 5 CBMC harnesses).
+
+At the same time, those four algorithms — IEEE-754 binary16 directed-rounding
+stratified quantization, outward-rounded interval upper-bound pruning,
+CRC32C content-addressed cartridge/packstore with DRed retraction & atomic
+compaction, and demand-paged QSBR LFU-LRU residency governance — are reusable
+general-purpose algorithmic engines that belong in the top-level Yuanxu
+`std/algorithms/` plane as extensible Gerbil-POO prototypes inheriting
+`AlgorithmEngineBase.` so every Kontinuum plane (`Runtime`, `Server`, `Kernel`,
+`Compiler`, `Reasoning`) can extend and compose them with zero C FFI overhead.
+
+** Decision
+1. **Organize 4 Reusable POO Algorithmic Engines in Top-Level `std/algorithms/`**
+   (zero C FFI, zero `pure-` filename/symbol prefixes, inheriting
+   `AlgorithmEngineBase.` and mounted as Yuanxu features in `init.ss`):
+   - `std/algorithms/stratified-quant.ss` (`+stratified-quant`, `StratifiedQuantCodec.`):
+     built on Gambit native `##flonum->ieee754-32` / `##ieee754-32->flonum` and
+     `Std.Contracts` `quant-dtype-block-spec` (`Q4_0` 18B/32, `Q8_0` 34B/32,
+     `SLOW_FP16`, `COW_PARENT`, `FAST_ELIDED`, directed outward rounding).
+   - `std/algorithms/interval-pruner.ss` (`+interval-pruner`, `IntervalBoundPruner.`):
+     columnar outward-rounded FP16 `[K_min, K_max]` interval upper-bound pruner
+     caching exact decoded `f32vector` bounds on build for unboxed Gambit flonum
+     inner-loop speed with 0 false negatives.
+   - `std/algorithms/content-packstore.ss` (`+content-packstore`, `ContentAddressedPackStore.`):
+     256-entry table-driven Castagnoli CRC32C, write-once crash-atomic `KEMMUC1`
+     cartridge (`call-with-output-file` + `rename-file`), and persistent
+     zero-syscall hot-restore `KEMMUP1` content-addressed PackStore with
+     tenant-scoped exact byte deduplication, DRed tombstones, and atomic
+     generational compaction.
+   - `std/algorithms/residency-vm.ss` (`+residency-vm`, `DemandPagedResidencyGovernor.`):
+     demand-paged multi-shard file-backed residency governor with inward page
+     alignment, Clock-Pro/LFU-LRU victim scoring, unconditional pinned-backbone
+     immunity, and tri-domain QSBR eviction fencing.
+2. **100% Complete Physical Eradication of `csrc/ffi-emmu.ss` and All 15 Obsolete EMMU C/H/CBMC Files**:
+   - Physically delete `csrc/ffi-emmu.ss` (`-24` FFI: `662 -> 638`, `UNIQUE=638`, `DUPLICATES=0`, `0` new FFI).
+   - Physically delete `csrc/core/{emmu_cartridge,emmu_strat,emmu_super32,emmu_packstore,emmu_expert_vm}.c`,
+     `csrc/include/kont_emmu_{cartridge,strat,super32,packstore,expert_vm}.h`, and the 5
+     corresponding CBMC harnesses under `dev/proofs/cbmc/epistemic-mmu-*-c11/`.
+   - Migrate all 11 caller modules across `runtime/emmu-kv/`, `server/actor-protocol/`,
+     `server/scheduler-plane/`, `server/idwr-mesh/`, and `t/integration/server/` cleanly
+     to `:tao3k/kontinuum/std/algorithms/*`.
+3. **Architectural Module-Boundary Non-Overlap (Zero Dead-File Graveyard Bloat)**:
+   - Replace dead-EMMU hardcoded filename lists in `dev/check-actuator-boundary.ss` and
+     `runtime/emmu-kv/actuator-boundary.json` with positive structural module-boundary
+     enforcement:
+     - Every module under `std/` MUST have **0** `csrc/ffi*` imports.
+     - **0** modules across `std/`, `runtime/`, `server/`, and `kernel/` may import
+       `csrc/ffi-emmu`.
+
+** Verification
+- **Lean 4**: `dev/proofs/lean/ZeroLegacyStdAlgorithmsEmmuExcisionSafety.lean`
+  (zero imports, `-DwarningAsError=true`, 0 `sorry`, 0 ASCII digits in code).
+- **SysML v2 (#58th)**: `dev/sysml/compiler/structural-context/zero-legacy-std-algorithms-emmu-excision-protocols.sysml`
+  (`sysml -validate` 0 errors, `Audit() = true`).
+- **Apple M2 Pro True-SMP & PBT**: Clean `just build-native-lib`,
+  `EXCISED_DYLIB_SYMBOLS=0`, `OTOOL_CRYPTO_SSL_HITS=0`, clean `.gerbil/smp-lib`
+  rebuild, `t/yanxu/Std/algorithms-and-contracts-test.ss`,
+  `t/yanxu/Server/epistemic-mmu-test.ss`, `idwr-mesh-emmu-{cache,escape,feedback}-test.ss`,
+  `emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss`, and native Scheme microbenchmarks.

@@ -15,7 +15,7 @@
 ;;;       5. Tier-3 Pack-Store zero-syscall restore & deduplicated checkpoint (`REQ-EMMU-12`)
 ;;;       6. Columnar `Super32` NEON exact attention pruning (`REQ-EMMU-10`)
 
-(import :tao3k/kontinuum/csrc/ffi-emmu
+(import :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame)
@@ -68,13 +68,13 @@
 
 (def (emmu-pack-open (path : :string) (dir-cap : :fixnum)
                      (blob-cap : :fixnum) (arena-cap-bytes : :fixnum))
-  (let ((p (c-kont-emmu-pack-open path dir-cap blob-cap arena-cap-bytes)))
+  (let ((p (packstore-open path dir-cap blob-cap arena-cap-bytes)))
     (unless p (error "emmu-pack-open failed" path dir-cap blob-cap arena-cap-bytes))
     (make-emmu-packstore p path)))
 
 (def (emmu-pack-close! (ps : emmu-packstore))
   (when (emmu-packstore-ptr ps)
-    (c-kont-emmu-pack-close (emmu-packstore-ptr ps))
+    (packstore-close! (emmu-packstore-ptr ps))
     (emmu-packstore-ptr-set! ps #f)))
 
 (def (emmu-pack-put! (ps : emmu-packstore) (domain : :fixnum)
@@ -84,7 +84,7 @@
                      (head-elems : :fixnum) (conv1d-seam : :f32vector))
   (let ((out10 (make-u64vector 10 0))
         (psp   (if (u8vector? parent-h-spine) parent-h-spine (make-u8vector 0))))
-    (if (= 1 (c-kont-emmu-pack-put
+    (if (= 1 (packstore-put!
               (emmu-packstore-ptr ps) domain h-spine psp ghost-sig
               head-tiers heads-f32 n-heads head-elems
               conv1d-seam (f32vector-length conv1d-seam) out10))
@@ -99,7 +99,7 @@
   (let ((out10 (make-u64vector 10 0))
         (psp   (if (u8vector? req-parent-h-spine) req-parent-h-spine (make-u8vector 0)))
         (ph    (if (f32vector? parent-heads-f32) parent-heads-f32 (make-f32vector 0))))
-    (if (= 1 (c-kont-emmu-pack-restore
+    (if (= 1 (packstore-restore!
               (emmu-packstore-ptr ps) req-domain req-h-spine psp ph
               out-heads-f32 n-heads head-elems
               out-seam-f32 (f32vector-length out-seam-f32) out10))
@@ -108,17 +108,17 @@
 
 (def (emmu-pack-dred-retract! (ps : emmu-packstore) (req-domain : :fixnum)
                               (h-spine : :u8vector))
-  (= 1 (c-kont-emmu-pack-dred-retract (emmu-packstore-ptr ps) req-domain h-spine)))
+  (= 1 (packstore-dred-retract! (emmu-packstore-ptr ps) req-domain h-spine)))
 
 (def (emmu-pack-compact! (ps : emmu-packstore))
   (let ((out10 (make-u64vector 10 0)))
-    (if (= 1 (c-kont-emmu-pack-compact (emmu-packstore-ptr ps) out10))
+    (if (= 1 (packstore-compact! (emmu-packstore-ptr ps) out10))
       (%decode-pack-stats out10)
       #f)))
 
 (def (emmu-pack-get-stats (ps : emmu-packstore))
   (let ((out10 (make-u64vector 10 0)))
-    (if (= 1 (c-kont-emmu-pack-stats (emmu-packstore-ptr ps) out10))
+    (if (= 1 (packstore-stats! (emmu-packstore-ptr ps) out10))
       (%decode-pack-stats out10)
       #f)))
 

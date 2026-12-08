@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
@@ -59,12 +59,12 @@
     (let lp ((b 0))
       (when (< b E75-S32-N-BLOCKS)
         (cond
-         ((< b 2)  (c-kont-emmu-super32-build-block slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0))
-         ((< b 6)  (c-kont-emmu-super32-build-block slab b qvec 1 dom 0))
-         ((< b 10) (c-kont-emmu-super32-build-block slab b cold 1 dom 0))
-         ((= b 10) (c-kont-emmu-super32-build-block slab b qvec 1 (+ dom 999) 0))
-         ((= b 11) (c-kont-emmu-super32-build-block slab b qvec 1 dom 1))
-         (else     (c-kont-emmu-super32-build-block slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0)))
+         ((< b 2)  (interval-pruner-build-block! slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0))
+         ((< b 6)  (interval-pruner-build-block! slab b qvec 1 dom 0))
+         ((< b 10) (interval-pruner-build-block! slab b cold 1 dom 0))
+         ((= b 10) (interval-pruner-build-block! slab b qvec 1 (+ dom 999) 0))
+         ((= b 11) (interval-pruner-build-block! slab b qvec 1 dom 1))
+         (else     (interval-pruner-build-block! slab b (%slice-unit-128 heads b hdim 1.0) 1 dom 0)))
         (lp (+ b 1))))
     qvec))
 

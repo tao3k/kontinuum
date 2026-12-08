@@ -22,8 +22,6 @@
 #ifndef KONT_SIMD_EMMU_EXEC_H
 #define KONT_SIMD_EMMU_EXEC_H
 
-#include "kont_emmu_super32.h"
-#include "kont_emmu_strat.h"
 #include "kont_simd_gdn_chunked_wy.h"
 
 #include <float.h>
@@ -42,6 +40,31 @@ extern "C" {
 #endif
 
 #define KONT_EMMU_EXEC_MAX_HDIM 256u
+
+enum {
+    KONT_EMMU_HEAD_COW_PARENT  = 0u,
+    KONT_EMMU_HEAD_FAST_ELIDED = 1u,
+    KONT_EMMU_HEAD_FAST_Q4     = 2u,
+    KONT_EMMU_HEAD_MID_Q8      = 3u,
+    KONT_EMMU_HEAD_SLOW_FP16   = 4u
+};
+
+static inline uint32_t kont_emmu_tier_bytes_128x128(uint32_t tier) {
+    switch (tier) {
+    case KONT_EMMU_HEAD_COW_PARENT:  return 0u;
+    case KONT_EMMU_HEAD_FAST_ELIDED: return 0u;
+    case KONT_EMMU_HEAD_FAST_Q4:     return 9216u;
+    case KONT_EMMU_HEAD_MID_Q8:      return 17408u;
+    case KONT_EMMU_HEAD_SLOW_FP16:   return 32768u;
+    default:                         return 32768u;
+    }
+}
+
+static inline int kont_emmu_super32_block_eligible(uint32_t block_domain,
+                                                   uint32_t req_domain,
+                                                   uint32_t seq_ver) {
+    return (req_domain != 0u && block_domain == req_domain && (seq_ver & 3u) == 0u) ? 1 : 0;
+}
 
 /* =========================================================================
  * 1. Pure-C11 CBMC Contract Guards (Zero-Policy, Formally Verified)

@@ -9,7 +9,7 @@
 ;;; `kont_emmu_escape.h`, `emmu_strat.c` ghost-scan, and `emmu_expert_vm.c`
 ;;; arena sketch hooks (-20 FFI in `csrc/ffi-emmu.ss`).
 
-(import :tao3k/kontinuum/csrc/ffi-emmu
+(import :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index)
 
 (export (struct-out emmu-native-arena)
@@ -539,8 +539,8 @@
       (lambda () (u64vector-ref (emmu-native-arena-routing-sketch a) slot)))))
 
 ;; Closed-Loop Escape-Velocity Orchestrator (`REQ-EMMU-15..16`):
-;; Pure Scheme orchestration calling ARM64 NEON `c-kont-emmu-super32-prune-neon`
-;; solely for the SIMD inner loop.
+;; Pure Scheme orchestration calling `Std.Algorithms` `interval-pruner-prune!`
+;; (`IntervalBoundPruner.`) — 0 C FFI!
 (def (emmu-escape-execute-native! a s32-slab qg16 qa-f32 p-u32 p-f64
                                   out-kept out-u32-14 out-f64-3)
   (if (or (not (emmu-native-arena? a))
@@ -616,7 +616,7 @@
                          (u32vector? out-kept) (fx> s32-nblocks 0)
                          (fx>= (u32vector-length out-kept) s32-nblocks))
                   (let ((ps5 (make-u32vector 5 0)))
-                    (if (fx= (c-kont-emmu-super32-prune-neon
+                    (if (fx= (interval-pruner-prune!
                               s32-slab qa-f32 s32-nblocks req-dom
                               s32-nsink s32-nlocal s32-thresh out-kept ps5)
                              1)

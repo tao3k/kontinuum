@@ -19,7 +19,11 @@
       +smooth-roofline
       +csr-graph
       +spherical-cone-gumbel
-      +sherman-morrison-rls)
+      +sherman-morrison-rls
+      +stratified-quant
+      +interval-pruner
+      +content-packstore
+      +residency-vm)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

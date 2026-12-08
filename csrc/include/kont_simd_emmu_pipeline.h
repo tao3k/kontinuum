@@ -19,7 +19,6 @@
 #define KONT_SIMD_EMMU_PIPELINE_H
 
 #include "kont_simd_emmu_batched.h"
-#include "kont_emmu_super32.h"
 
 #include <float.h>
 #include <math.h>

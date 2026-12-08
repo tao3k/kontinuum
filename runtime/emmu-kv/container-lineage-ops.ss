@@ -12,7 +12,8 @@
 
 (import :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
-        (only-in :std/os/pid getpid))
+        (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -595,34 +596,8 @@
         1))))
 
 ;; ---------------------------------------------------------------------------
-;; 6. Castagnoli CRC32C (1 FFI -> pure Scheme 256-entry lookup table)
+;; 6. Castagnoli CRC32C (re-exported directly from `Std.Algorithms` content-packstore)
 ;; ---------------------------------------------------------------------------
-
-(def %crc32c-table
-  (let ((tbl (make-u32vector 256 0)))
-    (let lp ((i 0))
-      (when (fx< i 256)
-        (let bit-lp ((b 0) (crc i))
-          (if (fx>= b 8)
-            (u32vector-set! tbl i crc)
-            (let ((nxt (if (not (= (bitwise-and crc 1) 0))
-                         (bitwise-xor (arithmetic-shift crc -1) #x82F63B78)
-                         (arithmetic-shift crc -1))))
-              (bit-lp (fx+ b 1) nxt))))
-        (lp (fx+ i 1))))
-    tbl))
-
-(def (crc32c-u8vector (buf : :u8vector) (len : :fixnum := -1))
-  (let ((n (if (fx< len 0) (u8vector-length buf) len)))
-    (if (or (fx< n 0) (fx> n (u8vector-length buf)))
-      0
-      (let lp ((i 0) (crc #xFFFFFFFF))
-        (if (fx>= i n)
-          (bitwise-and (bitwise-xor crc #xFFFFFFFF) #xFFFFFFFF)
-          (let ((idx (bitwise-and (bitwise-xor crc (u8vector-ref buf i)) #xFF)))
-            (lp (fx+ i 1)
-                (bitwise-xor (arithmetic-shift crc -8)
-                             (u32vector-ref %crc32c-table idx)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 7. Crash-Safe Atomic Monotonic Epoch Ledger (2 FFI -> pure Scheme stdlib)

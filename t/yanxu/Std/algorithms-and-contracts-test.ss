@@ -17,6 +17,10 @@
         :tao3k/kontinuum/std/algorithms/csr-graph
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
+        :tao3k/kontinuum/std/algorithms/stratified-quant
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/content-packstore
+        :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer)
 
@@ -61,6 +65,10 @@
       (check (element? AlgorithmContract CsrGraphAnalyzerBase.) => #t)
       (check (element? AlgorithmContract SphericalConeGumbelPruner.) => #t)
       (check (element? AlgorithmContract ShermanMorrisonRlsProjector.) => #t)
+      (check (element? AlgorithmContract StratifiedQuantCodec.) => #t)
+      (check (element? AlgorithmContract IntervalBoundPruner.) => #t)
+      (check (element? AlgorithmContract ContentAddressedPackStore.) => #t)
+      (check (element? AlgorithmContract DemandPagedResidencyGovernor.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
       (check (element? AlgorithmContract CsrSccGraphAnalyzer.) => #t)
       (check (.@ UnifiedTileEngine. feature-name) => 'roofline-tile-engine)
@@ -190,4 +198,59 @@
                     (lp (+ step 1) s (or first-err err) err)))
                 (let-values (((u ns) (splitmix64-uniform-open01 s)))
                   (f64vector-set! x i (- (* 2.0 u) 1.0))
-                  (lp-d (+ i 1) ns))))))))))
+                  (lp-d (+ i 1) ns))))))))
+
+    (test-case "StratifiedQuantCodec directed FP16 rounding & Q4/Q8/FP16 round-trip"
+      (let* ((xs '(-3.14159 -0.33333 -1e-4 0.0 1e-4 0.33333 1.73205 123.456))
+             (n  64)
+             (src (make-f32vector n 0.0))
+             (dst (make-f32vector n 0.0))
+             (buf (make-u8vector (* n 2) 0)))
+        (for-each
+          (lambda (x)
+            (let ((lo (.call StratifiedQuantCodec. f16->f32 (.call StratifiedQuantCodec. f32->f16-down x)))
+                  (hi (.call StratifiedQuantCodec. f16->f32 (.call StratifiedQuantCodec. f32->f16-up x))))
+              (check (<= lo x) => #t)
+              (check (>= hi x) => #t)))
+          xs)
+        (do ((i 0 (+ i 1))) ((= i n))
+          (f32vector-set! src i (fl* 0.05 (exact->inexact (- i 32)))))
+        (for-each
+          (lambda (tier-tol)
+            (let* ((tier (car tier-tol))
+                   (tol  (cdr tier-tol))
+                   (need (.call StratifiedQuantCodec. head-bytes n tier))
+                   (w    (.call StratifiedQuantCodec. pack-head! src 0 n tier buf 0 (u8vector-length buf))))
+              (check w => need)
+              (check (.call StratifiedQuantCodec. unpack-head! buf 0 w tier #f 0 dst 0 n) => #t)
+              (do ((i 0 (+ i 1))) ((= i n))
+                (check (<= (abs (- (f32vector-ref src i) (f32vector-ref dst i))) tol) => #t))))
+          (list (cons +tier-slow-fp16+ 0.005)
+                (cons +tier-mid-q8+    0.05)
+                (cons +tier-fast-q4+   0.35)))))
+
+    (test-case "IntervalBoundPruner 0-false-negative pruning & DemandPagedResidencyGovernor QSBR/budget"
+      (let* ((nb 16) (d 32)
+             (slab (.call IntervalBoundPruner. create nb d))
+             (q    (make-f32vector d 0.5))
+             (hot  (make-f32vector d 1.0))
+             (cold (make-f32vector d -1.0))
+             (kept (make-u32vector nb 0))
+             (st5  (make-u32vector 5 0)))
+        (do ((b 0 (+ b 1))) ((= b nb))
+          (.call IntervalBoundPruner. build-block! slab b
+                 (if (or (< b 2) (>= b 12) (= b 5)) hot cold)
+                 1 (if (= b 8) 999 42) (if (= b 9) 1 0)))
+        (check (.call IntervalBoundPruner. prune! slab q nb 42 2 4 5.0 kept st5) => 1)
+        (check (u32vector-ref st5 1) => (- nb 2))
+        (check (u32vector-ref st5 2) => 7) ;; 2 sink + 1 hot(b=5) + 4 local
+        (check (u32vector-ref st5 3) => 7) ;; 7 cold blocks pruned
+        (.call IntervalBoundPruner. close! slab))
+      ;; CRC32C known Castagnoli vector "123456789" == 0xE3069283
+      (check (.call ContentAddressedPackStore. crc32c (string->utf8 "123456789")) => #xE3069283)
+      ;; DemandPagedResidencyGovernor inward alignment & pinned immunity
+      (check (residency-inward-lo 4097 4096) => 8192)
+      (check (residency-inward-hi 12287 4096) => 8192)
+      (check (residency-evict-admitted? #t 10 10 0 #t) => #f)
+      (check (residency-evict-admitted? #f 1 0 0 #t) => #f)
+      (check (residency-evict-admitted? #f 1 1 0 #t) => #t))))

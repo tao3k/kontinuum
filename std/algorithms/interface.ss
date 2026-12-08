@@ -17,7 +17,11 @@
           kontinuum.cap.smooth-roofline
           kontinuum.cap.csr-graph
           kontinuum.cap.spherical-cone-gumbel
-          kontinuum.cap.sherman-morrison-rls)
+          kontinuum.cap.sherman-morrison-rls
+          kontinuum.cap.stratified-quant
+          kontinuum.cap.interval-pruner
+          kontinuum.cap.content-packstore
+          kontinuum.cap.residency-vm)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -25,8 +29,16 @@
       (.o prototypes: (.o smooth-roofline: impl.SmoothRooflineOptimizer.
                           csr-graph: impl.CsrGraphAnalyzerBase.
                           spherical-cone-gumbel: impl.SphericalConeGumbelPruner.
-                          sherman-morrison-rls: impl.ShermanMorrisonRlsProjector.)))
+                          sherman-morrison-rls: impl.ShermanMorrisonRlsProjector.
+                          stratified-quant: impl.StratifiedQuantCodec.
+                          interval-pruner: impl.IntervalBoundPruner.
+                          content-packstore: impl.ContentAddressedPackStore.
+                          residency-vm: impl.DemandPagedResidencyGovernor.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
-              sherman-morrison-rls))
+              sherman-morrison-rls
+              stratified-quant
+              interval-pruner
+              content-packstore
+              residency-vm))

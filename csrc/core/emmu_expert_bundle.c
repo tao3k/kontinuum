@@ -678,28 +678,6 @@ int kont_emmu_bundle_reclaim_expert(kont_emmu_bundle_t *bundle,
     return 0;
 }
 
-int kont_emmu_bundle_bind_vm(const kont_emmu_bundle_t *bundle,
-                             const char *bundle_path,
-                             kont_emmu_expert_vm_t *vm,
-                             uint32_t *out_shard_idx) {
-    if (!bundle || !bundle_path || !vm) return -1;
-    int32_t shard_idx = kont_emmu_vm_attach_shard(vm, bundle_path);
-    if (shard_idx < 0) return -1;
-    for (uint32_t l = 0u; l < bundle->hdr.n_layers; l++) {
-        for (uint32_t e = 0u; e < bundle->hdr.n_experts_per_layer; e++) {
-            const kont_emmu_bundle_entry_t *ent =
-                &bundle->entries[l * bundle->hdr.n_experts_per_layer + e];
-            if (ent->aligned_len == 0u) continue;
-            if (kont_emmu_vm_register_slot(vm, (uint32_t)shard_idx, ent->aligned_off,
-                                           ent->aligned_len, l, e, 0u) < 0) {
-                return -1;
-            }
-        }
-    }
-    if (out_shard_idx) *out_shard_idx = (uint32_t)shard_idx;
-    return 0;
-}
-
 int kont_emmu_bundle_get_stats(const kont_emmu_bundle_t *bundle,
                                kont_emmu_bundle_stats_t *out_stats) {
     if (!bundle || !out_stats) return -1;

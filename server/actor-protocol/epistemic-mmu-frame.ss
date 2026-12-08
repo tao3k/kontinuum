@@ -10,7 +10,7 @@
 ;;;     Marlin Agent Core, and Weaver:
 ;;;       (h-spine h-dirty role def-use-spans verified-work-us weaver-domain-tag)
 
-(import :tao3k/kontinuum/csrc/ffi-emmu)
+(import :tao3k/kontinuum/std/algorithms/interval-pruner)
 
 (export (struct-out emmu-super32-slab)
         (struct-out emmu-super32-prune-stats)
@@ -43,19 +43,19 @@
   final: #t)
 
 (def (emmu-super32-create (capacity-blocks : :fixnum) (head-dim : :fixnum))
-  (let ((p (c-kont-emmu-super32-create capacity-blocks head-dim)))
+  (let ((p (interval-pruner-create capacity-blocks head-dim)))
     (unless p (error "emmu-super32-create failed" capacity-blocks head-dim))
     (make-emmu-super32-slab p capacity-blocks head-dim)))
 
 (def (emmu-super32-close! (s : emmu-super32-slab))
   (when (emmu-super32-slab-ptr s)
-    (c-kont-emmu-super32-free (emmu-super32-slab-ptr s))
+    (interval-pruner-close! (emmu-super32-slab-ptr s))
     (emmu-super32-slab-ptr-set! s #f)))
 
 (def (emmu-super32-build-block! (s : emmu-super32-slab) (block-idx : :fixnum)
                                 (keys-f32 : :f32vector) (n-tokens : :fixnum)
                                 (domain : :fixnum) (seq-ver : :fixnum := 0))
-  (unless (= 1 (c-kont-emmu-super32-build-block
+  (unless (= 1 (interval-pruner-build-block!
                 (emmu-super32-slab-ptr s) block-idx keys-f32 n-tokens domain seq-ver))
     (error "emmu-super32-build-block! failed" block-idx n-tokens))
   #t)
@@ -71,7 +71,7 @@
                               (threshold : :flonum))
   (let ((out-idx (make-u32vector n-blocks 0))
         (out5    (make-u32vector 5 0)))
-    (unless (= 1 (c-kont-emmu-super32-prune-neon
+    (unless (= 1 (interval-pruner-prune!
                   (emmu-super32-slab-ptr s) query-f32 n-blocks req-domain
                   n-sink n-local threshold out-idx out5))
       (error "emmu-super32-prune-neon failed" n-blocks req-domain))
@@ -83,7 +83,7 @@
                                 (threshold : :flonum))
   (let ((out-idx (make-u32vector n-blocks 0))
         (out5    (make-u32vector 5 0)))
-    (unless (= 1 (c-kont-emmu-super32-prune-scalar
+    (unless (= 1 (interval-pruner-prune!
                   (emmu-super32-slab-ptr s) query-f32 n-blocks req-domain
                   n-sink n-local threshold out-idx out5))
       (error "emmu-super32-prune-scalar failed" n-blocks req-domain))

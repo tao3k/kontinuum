@@ -123,16 +123,7 @@
                       "csrc/backends/metal/metal_graph_actuator.m"
                       "csrc/backends/metal/metal_graph_store.m"
                       "csrc/backends/cuda/cuda_graph_capture.cuh"
-                      "csrc/ffi-mtl-graph.ss"
-                      ;; Wave-5 (ADR-0179) Zero-Legacy EMMU/SMT/ProfileBundle locks:
-                      "csrc/core/emmu.c"
-                      "csrc/core/emmu_escape.c"
-                      "csrc/core/spec_memo_tree.c"
-                      "csrc/core/profile_bundle.c"
-                      "csrc/include/kont_emmu.h"
-                      "csrc/include/kont_emmu_escape.h"
-                      "csrc/include/kont_spec_memo_tree.h"
-                      "csrc/include/kont_profile_bundle.h"))
+                      "csrc/ffi-mtl-graph.ss"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_gpu_device.h"
@@ -315,6 +306,34 @@
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
+    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0184).
+    ;; - Top-level `std/` plane is 100% pure Scheme + POO (ZERO `csrc/ffi*` imports).
+    ;; - EMMU is a 100% Scheme-owned module boundary (ZERO `csrc/ffi-emmu` imports or sidecar).
+    (%for-each-ss (string-append srcdir "/std") "std"
+      (lambda (full rel)
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ()
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (let ((cl (%strip-comment ln)))
+                    (when (%sub-contains? cl "csrc/ffi")
+                      (set! leaks (cons (string-append "STD_FFI_BOUNDARY_VIOLATION: " rel) leaks))))
+                  (lp))))))))
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (full rel)
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ()
+                  (let ((ln (read-line p)))
+                    (unless (eof-object? ln)
+                      (let ((cl (%strip-comment ln)))
+                        (when (%sub-contains? cl "csrc/ffi-emmu")
+                          (set! leaks (cons (string-append "EMMU_FFI_OVERLAP: " rel) leaks))))
+                      (lp)))))))))
+      '("std" "runtime" "server" "kernel"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

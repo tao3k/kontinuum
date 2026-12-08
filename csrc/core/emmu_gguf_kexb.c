@@ -214,8 +214,8 @@ static uint64_t evict_source_tensor_pages(const gguf_shard_map_t *shards,
                                           uint64_t page_sz) {
     if (!t || !t->present || t->shard_idx >= n_shards) return 0u;
     const gguf_shard_map_t *sh = &shards[t->shard_idx];
-    uint64_t lo = kont_emmu_vm_inward_lo(t->file_off, page_sz);
-    uint64_t hi = kont_emmu_vm_inward_hi(t->file_off + t->byte_len, page_sz);
+    uint64_t lo = ((t->file_off + page_sz - 1ULL) / page_sz) * page_sz;
+    uint64_t hi = ((t->file_off + t->byte_len) / page_sz) * page_sz;
     if (hi > lo && hi <= sh->size) {
         (void)madvise(sh->base + lo, (size_t)(hi - lo), MADV_DONTNEED);
         return hi - lo;

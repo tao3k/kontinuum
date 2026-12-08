@@ -21,7 +21,8 @@
 #ifndef KONTINUUM_EMMU_EXPERT_BUNDLE_H
 #define KONTINUUM_EMMU_EXPERT_BUNDLE_H
 
-#include "kont_emmu_expert_vm.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -221,11 +222,6 @@ int kont_emmu_bundle_drain_async(kont_emmu_bundle_t *bundle);
 int kont_emmu_bundle_reclaim_expert(kont_emmu_bundle_t *bundle,
                                     uint32_t layer_id,
                                     uint32_t expert_id);
-
-int kont_emmu_bundle_bind_vm(const kont_emmu_bundle_t *bundle,
-                             const char *bundle_path,
-                             kont_emmu_expert_vm_t *vm,
-                             uint32_t *out_shard_idx);
 
 int kont_emmu_bundle_get_stats(const kont_emmu_bundle_t *bundle,
                                kont_emmu_bundle_stats_t *out_stats);

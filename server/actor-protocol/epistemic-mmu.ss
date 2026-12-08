@@ -13,7 +13,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/content-packstore
         (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
 
 (export (struct-out emmu-arena)
@@ -336,7 +336,7 @@
                       (n-heads : :fixnum) (head-elems : :fixnum)
                       (conv1d-seam : :f32vector))
   (let ((out6 (make-u64vector 6 0)))
-    (and (= 1 (c-kont-emmu-cart-save-atomic
+    (and (= 1 (cartridge-save-atomic!
                path domain h-spine parent-h-spine ghost-sig head-tiers heads-f32
                n-heads head-elems conv1d-seam (f32vector-length conv1d-seam) out6))
          (%u64->cart-stats out6))))
@@ -346,7 +346,7 @@
                          (out-heads-f32 : :f32vector) (n-heads : :fixnum) (head-elems : :fixnum)
                          (out-conv1d-seam : :f32vector))
   (let ((out6 (make-u64vector 6 0)))
-    (and (= 1 (c-kont-emmu-cart-restore-mmap
+    (and (= 1 (cartridge-restore!
                path req-domain req-h-spine req-parent-h-spine parent-heads-f32
                out-heads-f32 n-heads head-elems out-conv1d-seam (f32vector-length out-conv1d-seam) out6))
          (%u64->cart-stats out6))))

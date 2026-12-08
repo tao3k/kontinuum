@@ -22,7 +22,7 @@
         :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call .mix)
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/evolution/self-evolution-loop
@@ -99,7 +99,7 @@
 
 (def (%read-vm-stats vm)
   (let ((v (make-u64vector 14 0)))
-    (check (c-kont-emmu-vm-stats vm v) => 1)
+    (check (residency-vm-stats! vm v) => 1)
     v))
 
 (def emmu-vm-live-actuator-and-drift-ttl-e2e-test
@@ -115,31 +115,31 @@
         (unwind-protect
           (begin
             (%write-temp-shard! shard-path (* 6 slot-bytes))
-            (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
+            (set! vm (residency-vm-create 16 (* 4 slot-bytes) os-page-bytes: ps))
             (check (and vm #t) => #t)
-            (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
+            (check (residency-vm-attach-shard! vm shard-path) => 0)
             ;; Slot 0 = pinned shared backbone; Slots 1..4 = demand-paged cold experts
-            (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
-            (check (c-kont-emmu-vm-register-slot vm 0 (* 1 slot-bytes) slot-bytes 0 1 0) => 1)
-            (check (c-kont-emmu-vm-register-slot vm 0 (* 2 slot-bytes) slot-bytes 0 2 0) => 2)
-            (check (c-kont-emmu-vm-register-slot vm 0 (* 3 slot-bytes) slot-bytes 0 3 0) => 3)
-            (check (c-kont-emmu-vm-register-slot vm 0 (* 4 slot-bytes) slot-bytes 0 4 0) => 4)
+            (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
+            (check (residency-vm-register-slot! vm 0 (* 1 slot-bytes) slot-bytes 0 1 #f) => 1)
+            (check (residency-vm-register-slot! vm 0 (* 2 slot-bytes) slot-bytes 0 2 #f) => 2)
+            (check (residency-vm-register-slot! vm 0 (* 3 slot-bytes) slot-bytes 0 3 #f) => 3)
+            (check (residency-vm-register-slot! vm 0 (* 4 slot-bytes) slot-bytes 0 4 #f) => 4)
             ;; Fault in pinned backbone + all 4 cold experts
             (for-each (lambda (idx)
-                        (check (c-kont-emmu-vm-admit-slot vm idx 1 1 1) => 1))
+                        (check (residency-vm-admit-slot! vm idx 1 1 #t) => 1))
                       '(0 1 2 3 4))
             (let ((s0 (%read-vm-stats vm)))
               (check (u64vector-ref s0 4) => slot-bytes)
               (check (u64vector-ref s0 5) => (* 4 slot-bytes))
               (check (u64vector-ref s0 11) => 4)
-              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t))
+              (check (> (residency-vm-slot-resident-bytes vm 0) 0) => #t))
             ;; QSBR race guard: GPU fence 0 <= retire_epoch 0 -> ZERO slabs evicted!
-            (check (c-kont-emmu-vm-set-budget vm (* 2 slot-bytes) 1 0) => 0)
+            (check (residency-vm-set-budget! vm (* 2 slot-bytes) 1 0) => 0)
             (let ((s1 (%read-vm-stats vm)))
               (check (u64vector-ref s1 5) => (* 4 slot-bytes))
               (check (u64vector-ref s1 13) => 0))
-            ;; QSBR-safe shrink (`cpu_safe = 1, gpu_fence = 1`): reclaims 2 cold slabs via MADV_DONTNEED!
-            (check (c-kont-emmu-vm-set-budget vm (* 2 slot-bytes) 1 1) => 2)
+            ;; QSBR-safe shrink (`cpu_safe = 1, gpu_fence = 1`): reclaims 2 cold slabs!
+            (check (residency-vm-set-budget! vm (* 2 slot-bytes) 1 1) => 2)
             (let ((s2 (%read-vm-stats vm)))
               (check (u64vector-ref s2 3) => (* 2 slot-bytes))
               (check (u64vector-ref s2 4) => slot-bytes)
@@ -147,16 +147,16 @@
               (check (u64vector-ref s2 11) => 2)
               (check (>= (u64vector-ref s2 13) 2) => #t)
               (check (>= (u64vector-ref s2 8) (* 2 slot-bytes)) => #t)
-              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t))
+              (check (> (residency-vm-slot-resident-bytes vm 0) 0) => #t))
             ;; CRIT collapse (`new_budget = 0`): evicts remaining 2 non-pinned slabs, preserves 100% pinned backbone!
-            (check (c-kont-emmu-vm-set-budget vm 0 1 1) => 2)
+            (check (residency-vm-set-budget! vm 0 1 1) => 2)
             (let ((s3 (%read-vm-stats vm)))
               (check (u64vector-ref s3 3) => 0)
               (check (u64vector-ref s3 4) => slot-bytes)
               (check (u64vector-ref s3 5) => 0)
               (check (u64vector-ref s3 11) => 0)
-              (check (> (c-kont-emmu-vm-slot-mincore vm 0) 0) => #t)))
-          (when vm (c-kont-emmu-vm-free vm))
+              (check (> (residency-vm-slot-resident-bytes vm 0) 0) => #t)))
+          (when vm (residency-vm-close! vm))
           (when (file-exists? shard-path) (delete-file shard-path)))))
 
     (test-case "2. Full 6/6 production cadence-evolution-bootstrap.ss live EMMU Expert-VM CRIT collapse & recovery"
@@ -171,14 +171,14 @@
           (unwind-protect
             (begin
               (%write-temp-shard! shard-path (* 6 slot-bytes))
-              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
-              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
+              (set! vm (residency-vm-create 16 (* 4 slot-bytes) os-page-bytes: ps))
+              (check (residency-vm-attach-shard! vm shard-path) => 0)
+              (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
               (for-each (lambda (i)
-                          (check (c-kont-emmu-vm-register-slot vm 0 (* i slot-bytes) slot-bytes 0 i 0) => i)
-                          (check (c-kont-emmu-vm-admit-slot vm i 1 1 1) => 1))
+                          (check (residency-vm-register-slot! vm 0 (* i slot-bytes) slot-bytes 0 i #f) => i)
+                          (check (residency-vm-admit-slot! vm i 1 1 #t) => 1))
                         '(1 2 3 4))
-              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (let-values (((orch _ctrl)
                             (build-live-server-cadence-orchestrator
                               st #f
@@ -218,9 +218,9 @@
                 (set-box! pressure-b 0)
                 (.call orch .observe-wave! 4 8000)
                 (check (u64vector-ref (%read-vm-stats vm) 3) => (* 4 slot-bytes))
-                (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+                (check (residency-vm-admit-slot! vm 1 1 1 #t) => 1)
                 (check (u64vector-ref (%read-vm-stats vm) 5) => slot-bytes)))
-            (when vm (c-kont-emmu-vm-free vm))
+            (when vm (residency-vm-close! vm))
             (%destroy-live-test-state! arena eng bctx radix m)
             (when (file-exists? shard-path) (delete-file shard-path))))))
 
@@ -371,12 +371,12 @@
           (unwind-protect
             (begin
               (%write-temp-shard! shard-path (* 6 slot-bytes))
-              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
-              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 slot-bytes slot-bytes 0 1 0) => 1)
-              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
-              (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+              (set! vm (residency-vm-create 16 (* 4 slot-bytes) os-page-bytes: ps))
+              (check (residency-vm-attach-shard! vm shard-path) => 0)
+              (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
+              (check (residency-vm-register-slot! vm 0 slot-bytes slot-bytes 0 1 #f) => 1)
+              (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
+              (check (residency-vm-admit-slot! vm 1 1 1 #t) => 1)
               (let-values (((orch _ctrl)
                             (build-live-server-cadence-orchestrator
                               st #f
@@ -415,7 +415,7 @@
                   (check (hash-get vs2 "promotions_to_hot_total") => 1)
                   (check (hash-get vs2 "migrations_total") => 2)
                   (check (hash-get vs2 "active_bank") => 2))))
-            (when vm (c-kont-emmu-vm-free vm))
+            (when vm (residency-vm-close! vm))
             (%destroy-live-test-state! arena eng bctx radix m)
             (when (file-exists? shard-path) (delete-file shard-path))))))
 
@@ -452,12 +452,12 @@
           (unwind-protect
             (begin
               (%write-temp-shard! shard-path (* 6 slot-bytes))
-              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
-              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 slot-bytes slot-bytes 0 1 0) => 1)
-              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
-              (check (c-kont-emmu-vm-admit-slot vm 1 1 1 1) => 1)
+              (set! vm (residency-vm-create 16 (* 4 slot-bytes) os-page-bytes: ps))
+              (check (residency-vm-attach-shard! vm shard-path) => 0)
+              (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
+              (check (residency-vm-register-slot! vm 0 slot-bytes slot-bytes 0 1 #f) => 1)
+              (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
+              (check (residency-vm-admit-slot! vm 1 1 1 #t) => 1)
               (let-values (((orch _ctrl)
                             (build-live-server-cadence-orchestrator
                               st #f
@@ -522,7 +522,7 @@
                   (check (%substr? prom "kontinuum_vpt_pressure_pinned_protected_total 2\n") => #t)
                   (check (%substr? prom "kontinuum_vpt_pressure_hysteresis_blocks_total 1\n") => #t)
                   (check (%substr? prom "kontinuum_vpt_pressure_cooldown_blocks_total 1\n") => #t))))
-            (when vm (c-kont-emmu-vm-free vm))
+            (when vm (residency-vm-close! vm))
             (%destroy-live-test-state! arena eng bctx radix m)
             (when (file-exists? shard-path) (delete-file shard-path))))))
 
@@ -637,10 +637,10 @@
             (begin
               (reset-het-spillover-signal!)
               (%write-temp-shard! shard-path (* 6 slot-bytes))
-              (set! vm (c-kont-emmu-vm-create 16 (* 4 slot-bytes)))
-              (check (c-kont-emmu-vm-attach-shard vm shard-path) => 0)
-              (check (c-kont-emmu-vm-register-slot vm 0 0 slot-bytes 0 0 1) => 0)
-              (check (c-kont-emmu-vm-admit-slot vm 0 1 1 1) => 1)
+              (set! vm (residency-vm-create 16 (* 4 slot-bytes) os-page-bytes: ps))
+              (check (residency-vm-attach-shard! vm shard-path) => 0)
+              (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
+              (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (let-values (((orch _ctrl)
                             (build-live-server-cadence-orchestrator
                               st #f
@@ -674,7 +674,7 @@
                          (spec-batch-compile-heterogeneous-split-plan 256 1200.0 400.0 8))
                        => 192)))
             (reset-het-spillover-signal!)
-            (when vm (c-kont-emmu-vm-free vm))
+            (when vm (residency-vm-close! vm))
             (%destroy-live-test-state! arena eng bctx radix m)
             (when (file-exists? shard-path) (delete-file shard-path)))))
       ;; (c) Concurrent Rule #8 (EMMU eviction thrash) + Rule #9 (VPT compact demotion) storm

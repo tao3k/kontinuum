@@ -38,7 +38,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/csrc/ffi-emmu
+        :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
 
@@ -140,12 +140,12 @@
          (_     (unless arena (error "EMMU Cache: arena create failed")))
          (disj  (emmu-planes-disjoint-native arena))
          (_     (unless (= disj 1) (error "EMMU Cache: Plane A/B not 128B-disjoint")))
-         (pack  (c-kont-emmu-pack-open p-pack-path 256 1024 p-pack-bytes))
+         (pack  (packstore-open p-pack-path 256 1024 p-pack-bytes))
          (_     (unless pack
                   (emmu-arena-free-native! arena)
                   (error "EMMU Cache: PackStore open failed" p-pack-path)))
          (ps0   (make-u64vector 10 0))
-         (_     (c-kont-emmu-pack-stats pack ps0))
+         (_     (packstore-stats! pack ps0))
          (gen0  (max 1 (u64vector-ref ps0 0))))
     (.o (:: @ UnifiedMeshEmmuCache.)
         pack-path:      p-pack-path
@@ -182,7 +182,7 @@
         (when sb (close-spectral-bank! sb) (set-box! (.@ ent sb-box) #f))))
     (.@ ec sessions))
   (let ((p (unbox (.@ ec pack-box))))
-    (when p (c-kont-emmu-pack-close p) (set-box! (.@ ec pack-box) #f)))
+    (when p (packstore-close! p) (set-box! (.@ ec pack-box) #f)))
   (let ((a (unbox (.@ ec arena-box))))
     (when a (emmu-arena-free-native! a) (set-box! (.@ ec arena-box) #f))))
 
@@ -238,7 +238,7 @@
 (def (emmu-cache-pack-stats-alist ec)
   (let ((pack (unbox (.@ ec pack-box)))
         (ps   (make-u64vector 10 0)))
-    (when pack (c-kont-emmu-pack-stats pack ps))
+    (when pack (packstore-stats! pack ps))
     `((generation        . ,(u64vector-ref ps 0))
       (live-entries      . ,(u64vector-ref ps 1))
       (retracted-entries . ,(u64vector-ref ps 2))
@@ -438,8 +438,8 @@
              (pstat  (make-u64vector 10 0))
              (vok    (emmu-verify-milestone-native! arena slot))
              (pok    (if same-packed?
-                       (begin (c-kont-emmu-pack-stats pack pstat) 1)
-                       (c-kont-emmu-pack-put pack dom
+                       (begin (packstore-stats! pack pstat) 1)
+                       (packstore-put! pack dom
                                              hsp
                                              (unbox (.@ ent parent-sp-box))
                                              (unbox (.@ ent ghost-box))
@@ -493,7 +493,7 @@
              (ohds  (make-f32vector (* EMMU-CACHE-N-HEADS hdim) 0.0))
              (oseam (make-f32vector EMMU-CACHE-SEAM-ELEMS 0.0))
              (pstat (make-u64vector 10 0))
-             (rok   (c-kont-emmu-pack-restore pack dom
+             (rok   (packstore-restore! pack dom
                                               (unbox (.@ ent h-spine-box))
                                               (make-u8vector 0)
                                               (make-f32vector 0)
@@ -536,9 +536,9 @@
              (_     (set-box! (.@ ec dred-epoch-box) ep))
              (_     (emmu-dred-invalidate-native! arena (.@ ent slot-idx) ep))
              (_     (set-box! (.@ ent packed-hsp-box) #f))
-             (rok   (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box))))
+             (rok   (packstore-dred-retract! pack dom (unbox (.@ ent h-spine-box))))
              (pstat (make-u64vector 10 0))
-             (cok   (if (= rok 1) (c-kont-emmu-pack-compact pack pstat) 0)))
+             (cok   (if (= rok 1) (packstore-compact! pack pstat) 0)))
         (if (= cok 1)
           (begin
             (let ((sb (unbox (.@ ent sb-box))))
@@ -574,7 +574,7 @@
              (_   (set-box! (.@ ec dred-epoch-box) ep))
              (_   (emmu-dred-invalidate-native! arena (.@ ent slot-idx) ep))
              (_   (set-box! (.@ ent packed-hsp-box) #f))
-             (rok (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box)))))
+             (rok (packstore-dred-retract! pack dom (unbox (.@ ent h-spine-box)))))
         (if (= rok 1)
           (let ((sb (unbox (.@ ent sb-box)))
                 (ps (emmu-cache-pack-stats-alist ec)))
@@ -596,7 +596,7 @@
   (let* ((pack  (unbox (.@ ec pack-box)))
          (st    (.@ ec stats))
          (pstat (make-u64vector 10 0))
-         (cok   (if pack (c-kont-emmu-pack-compact pack pstat) 0)))
+         (cok   (if pack (packstore-compact! pack pstat) 0)))
     (if (= cok 1)
       (begin
         (vector-set! st 11 (+ (vector-ref st 11) 1))

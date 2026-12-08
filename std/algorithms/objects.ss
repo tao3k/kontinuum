@@ -7,10 +7,18 @@
 (import "smooth-roofline.ss"
         "csr-graph.ss"
         "spherical-cone-gumbel.ss"
-        "sherman-morrison-rls.ss")
+        "sherman-morrison-rls.ss"
+        "stratified-quant.ss"
+        "interval-pruner.ss"
+        "content-packstore.ss"
+        "residency-vm.ss")
 
 (export
   SmoothRooflineOptimizer.
   CsrGraphAnalyzerBase.
   SphericalConeGumbelPruner.
-  ShermanMorrisonRlsProjector.)
+  ShermanMorrisonRlsProjector.
+  StratifiedQuantCodec.
+  IntervalBoundPruner.
+  ContentAddressedPackStore.
+  DemandPagedResidencyGovernor.)
