@@ -7,6 +7,7 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/models/profile/objects
+        "../../../../reasoning/temporal-causality/decision-head-core.ss"
         "../../../../reasoning/temporal-causality/store.ss"
         "../../../../reasoning/temporal-causality/think-deduction.ss")
 (export temporal-causality-test)
@@ -106,4 +107,21 @@
         (check (.@ mlp activation) => 'silu)
         (check (.@ mlp ffn-dim) => 512))
       (check (ascent-certified-projection-mode? 'decision-head) => #t)
-      (check (ascent-certified-projection-mode? 'decision-head-sidecar) => #f))))
+      (check (ascent-certified-projection-mode? 'decision-head-sidecar) => #f))
+
+    (test-case "M31 multi-model directory profile discovery (OpenJEV-4B vs Qwen4-35B-A3B vs Gemma-4-26B-A4B)"
+      (let* ((cache-root "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/models")
+             (openjev-dir (string-append cache-root "/openjev-4b"))
+             (qwen4-dir   (string-append cache-root "/Qwen4-35B-A3B"))
+             (gemma4-dir  (string-append cache-root "/Gemma-4-26B-A4B")))
+        ;; When local model dirs exist, verify dynamic profile resolution with zero hardcoded dims
+        (when (file-exists? openjev-dir)
+          (check (string? (decision-head-discover openjev-dir)) => #t)
+          (let ((prof (resolve-decision-head-profile-from-dir openjev-dir)))
+            (check (.@ prof head-kind) => 'option-set-interactor-bilinear)
+            (check (and (fixnum? (.@ prof set-dim)) (> (.@ prof set-dim) 0)) => #t)
+            (check (and (fixnum? (.@ prof set-layers)) (> (.@ prof set-layers) 0)) => #t)))
+        (when (file-exists? qwen4-dir)
+          (check (decision-head-discover qwen4-dir) => #f))
+        (when (file-exists? gemma4-dir)
+          (check (decision-head-discover gemma4-dir) => #f))))))

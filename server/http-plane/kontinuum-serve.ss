@@ -53,6 +53,7 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -311,6 +312,11 @@
                                         (inf-prog-obj (json-get eff-obj "inference_program"))
                                         (rlvr-obj (json-get eff-obj "rlvr_rollout")))
                                     (cond
+                                     ((hash-table? (json-get eff-obj "decision_request"))
+                                      (try-serve-decision-head-request!
+                                        resp is-chat? stream? req-id s.model-name eff-obj eff-sid)
+                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
                                       (let ((pspec
                                              (if (hash-table? inf-prog-obj)
@@ -669,6 +675,7 @@
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
            (decision-head (decision-head-load-dir model-dir))
+           (dh-live-rt (install-live-decision-head-runtime! model-dir decision-head dtype-req max-seq-len))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
            (_ (when has-draft-dir?
@@ -735,7 +742,9 @@
                    (string-append " | SelfSpec: " (self-spec-mode))
                    "")
                  (if (decision-head? decision-head)
-                   (string-append " | DecisionHead: loaded (mode="
+                   (string-append " | DecisionHead: loaded (metal="
+                                  (if (live-decision-head-runtime? dh-live-rt) "mounted" "cpu-only")
+                                  " mode="
                                   (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")")
                    "")
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
@@ -755,6 +764,7 @@
       (shutdown-default-moe-strata! model)
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-ascent-think-coprocessor!)
+      (shutdown-live-decision-head-runtime!)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)

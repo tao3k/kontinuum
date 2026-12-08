@@ -101,9 +101,11 @@
   model-session-encode-chat-tokens
   model-session-forward-hidden!
   model-session-copy-hidden-to-buf!
+  model-session-blit-hidden-to-buf-async!
   current-enable-thinking?
   model-session-begin-chat!
   model-session-begin-chat-ex!
+  model-session-begin-chat-with-prefix!
   model-session-inject-tokens!
   model-session-attach-gdn-pool!
   model-session-gdn-pool
@@ -348,6 +350,10 @@
 
 (def (model-session-close! sess)
   (when (vector? sess)
+    (let ((pool (hash-get +session-gdn-pools+ sess)))
+      (when pool
+        (gdn-pool-drain-tickets! pool)
+        (hash-remove! +session-gdn-pools+ sess)))
     (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
       (when mtp
         ((vector-ref mtp 3))
@@ -357,6 +363,8 @@
     (when (vector-ref sess 1) (c-kont-gguf-store-close (vector-ref sess 1)) (vector-set! sess 1 #f))))
 
 (def (model-session-reset! sess)
+  (let ((pool (hash-get +session-gdn-pools+ sess)))
+    (when pool (gdn-pool-drain-tickets! pool)))
   (gpu-prog-reset! (vector-ref sess 2))
   (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
     (when mtp ((vector-ref mtp 2))))
@@ -564,9 +572,55 @@
              (src-off (* row-idx nb)))
         (gpu-prog-copy-buf! g hbuf src-off g dst-buf dst-byte-off nb)))))
 
+;; M30: Queue-ordered async GPU-to-GPU hidden-state handoff (`KONT_GPU_DISP_BLIT_COPY`)
+;; directly on the session's serial `MTLCommandQueue` (0 host roundtrips, 0 CPU wait!).
+(def (model-session-blit-hidden-to-buf-async! sess row-idx dst-buf dst-byte-off)
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< dst-buf 0))
+      -1
+      (let* ((pool    (model-session-gdn-pool sess))
+             (nb      (* hdim 4))
+             (src-off (* row-idx nb)))
+        (gdn-pool-blit-copy-async! pool hbuf src-off dst-buf dst-byte-off nb)))))
+
 (def (model-session-begin-chat-ex! sess turns-wire (enable-thinking? #t))
   (parameterize ((current-enable-thinking? enable-thinking?))
     (model-session-begin-chat! sess turns-wire)))
+
+;; M29: Zero-reset chat continuation from an already-restored M15 prefix anchor.
+;; Assumes the caller restored `prefix-toks` into live GPU state (`gpu-prog-pos == clen`).
+;; If the encoded chat prompt starts with `prefix-toks`, forwards ONLY the remaining
+;; suffix tokens `prompt-toks[clen..n-2]` without calling `model-session-reset!` and
+;; primes `sess[7] = last-tok`. Returns `(values total-prompt-toks saved-toks)`.
+(def (model-session-begin-chat-with-prefix! sess prefix-toks turns-wire (enable-thinking? #t))
+  (let* ((g     (vector-ref sess 2))
+         (pids  (model-session-encode-chat-tokens sess turns-wire enable-thinking?))
+         (n     (length pids))
+         (clen  (if (list? prefix-toks) (length prefix-toks) 0))
+         (match?
+          (and (> clen 0) (< clen n) (= (gpu-prog-pos g) clen)
+               (let lp ((a prefix-toks) (b pids))
+                 (cond ((null? a) #t)
+                       ((null? b) #f)
+                       ((= (car a) (car b)) (lp (cdr a) (cdr b)))
+                       (else #f))))))
+    (if (not match?)
+      (let ((tot (model-session-begin-chat-ex! sess turns-wire enable-thinking?)))
+        (values tot 0))
+      (let* ((suffix (let drop ((xs pids) (k clen))
+                       (if (<= k 0) xs (drop (cdr xs) (- k 1)))))
+             (slen   (length suffix))
+             (pf-cnt (- slen 1)))
+        (vector-set! sess 12 pids)
+        (when (> pf-cnt 0)
+          (let ((pf-toks (let take ((xs suffix) (k pf-cnt) (acc '()))
+                           (if (<= k 0) (reverse acc) (take (cdr xs) (- k 1) (cons (car xs) acc))))))
+            (model-session-forward-hidden! sess pf-toks)))
+        (vector-set! sess 7 (list-ref suffix (- slen 1)))
+        (vector-set! sess 8 #t)
+        (vector-set! sess 9 #f)
+        (u32vector-set! (vector-ref sess 11) 0 0)
+        (values n clen)))))
 
 ;; Append forced tokens (e.g., clean `</think>\n\n` or ChatML role-boundary delta)
 ;; directly into live Metal KV+GDN state WITHOUT resetting prefix memory!

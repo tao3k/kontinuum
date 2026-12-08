@@ -17,7 +17,8 @@
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
-        :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
+        :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction)
 
 (export parse-dfa-and-tools-for-request
         destroy-owned-dfa!
@@ -37,6 +38,8 @@
         req-dfa-meta-alist
         attach-dfa-meta!
         attach-dfa-meta-from-bypass!
+        make-sse-m19-deecho-filter
+        sanitize-http-dup-think-close
         serve-sse-req!
         serve-sync-req!)
 
@@ -396,6 +399,72 @@
       (fxmax 0 (fx- mx 1))
       (lp (cdr xs) (fxmax mx (string-length (:- (car xs) :string)))))))
 
+;; Ceiling XXXII (M31 / REQ-MPAB-3): Stateful streaming M19 post-close `</think>`
+;; de-echo filter for HTTP/SSE. Emits the first `</think>` intact, suppresses any
+;; duplicate `</think>` after first close (even when split across token chunks),
+;; and records suppressed echoes in `Reasoning.temporal-causality` telemetry.
+(def +m19-close-tag+ "</think>")
+
+(def (%m19-find-tag (s : :string) (start : :fixnum))
+  (let ((n (string-length s)) (tlen 8))
+    (let lp ((i start))
+      (cond
+        ((fx> (fx+ i tlen) n) #f)
+        ((string=? (substring s i (fx+ i tlen)) +m19-close-tag+) i)
+        (else (lp (fx+ i 1)))))))
+
+(def (%m19-trailing-prefix-len (s : :string)) => :fixnum
+  (let* ((n (string-length s))
+         (max-k (fxmin 7 n)))
+    (let lp ((k max-k))
+      (cond
+        ((fx<= k 0) 0)
+        ((string=? (substring s (fx- n k) n) (substring +m19-close-tag+ 0 k)) k)
+        (else (lp (fx- k 1)))))))
+
+;; Returns `(values step-fn flush-fn stats-fn)`.
+;; `(step-fn piece)` -> sanitized chunk string to emit now.
+;; `(flush-fn)` -> any remaining buffered tail at end-of-stream.
+(def (make-sse-m19-deecho-filter (initially-closed? : :boolean := #f))
+  (let ((closed? initially-closed?)
+        (carry "")
+        (suppressed 0))
+    (def (step-fn (piece : :string)) => :string
+      (let* ((comb (if (fx> (string-length carry) 0) (string-append carry piece) piece))
+             (n (string-length comb)))
+        (let lp ((i 0) (out '()))
+          (let ((pos (%m19-find-tag comb i)))
+            (if pos
+              (let ((before (substring comb i pos)))
+                (if closed?
+                  (begin
+                    (ascent-think-post-close-echo-token? #t -1 -1 +m19-close-tag+)
+                    (set! suppressed (fx+ suppressed 1))
+                    (lp (fx+ pos 8) (if (fx> (string-length before) 0) (cons before out) out)))
+                  (begin
+                    (set! closed? #t)
+                    (lp (fx+ pos 8) (cons +m19-close-tag+ (if (fx> (string-length before) 0) (cons before out) out))))))
+              (let* ((rem (substring comb i n))
+                     (plen (%m19-trailing-prefix-len rem))
+                     (rlen (string-length rem))
+                     (emit (if (fx> plen 0) (substring rem 0 (fx- rlen plen)) rem)))
+                (set! carry (if (fx> plen 0) (substring rem (fx- rlen plen) rlen) ""))
+                (apply string-append (reverse (if (fx> (string-length emit) 0) (cons emit out) out)))))))))
+    (def (flush-fn) => :string
+      (let ((rem carry))
+        (set! carry "")
+        rem))
+    (def (stats-fn)
+      (list (cons 'think-closed? closed?)
+            (cons 'echoes-suppressed suppressed)))
+    (values step-fn flush-fn stats-fn)))
+
+(def (sanitize-http-dup-think-close (text : :string)) => :string
+  (let-values (((step! flush! _stats) (make-sse-m19-deecho-filter #f)))
+    (let ((a (step! text))
+          (b (flush!)))
+      (if (fx> (string-length b) 0) (string-append a b) a))))
+
 (def (serve-sse-req! (st : server-state)
                      (resp : ResponseHandler)
                      (is-chat? : :boolean)
@@ -410,87 +479,95 @@
                      (on-complete-fn #f))
   => :void
   (using (s st :- server-state)
-    (let ((writer (begin-sse-stream! resp))
-          (init-mode
-           (cond
-            ((and is-chat? tool-spec
-                  (memq (tool-call-spec-mode tool-spec) '(required forced)))
-             'tool)
-            ((and is-chat? tool-spec (eq? (tool-call-spec-mode tool-spec) 'auto))
-             'matching)
-            (else 'prose)))
-          (holdback (if (pair? stop-seqs) (%max-stop-holdback stop-seqs) 0))
-          (sse-ms 0.0))
-      (def (%emit-prose-chunk! txt)
-        (when (fx> (string-length txt) 0)
-          (let ((tw0 (now-s)))
-            (write-sse-chunk! writer req-id txt s.model-name)
-            (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0))))))
-      (with-catch
-        (lambda (_e)
-          (req-cancel! req)
-          (void))
-        (lambda ()
-          (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list)
-                      (pending "" :- :string) (stopped? #f :- :boolean))
-            (let ((ev (req-pop-event-timeout! req 0.25)))
-              (when ev
-                (cond
-                 ((eq? (car ev) 'timeout)
-                  (write-sse-keepalive! writer)
-                  (sloop mode buf-pieces pending stopped?))
-                 ((eq? (car ev) 'token)
-                  (let ((piece (:- (cdr ev) :string)))
-                    (cond
-                     (stopped?
-                      (sloop mode buf-pieces "" #t))
-                     ((eq? mode 'tool)
-                      (sloop 'tool (cons piece buf-pieces) pending #f))
-                     ((eq? mode 'matching)
-                      (let* ((nbuf (cons piece buf-pieces))
-                             (joined (apply string-append (reverse nbuf)))
-                             (st-sym (%auto-tool-prefix-state joined)))
-                        (if (eq? st-sym 'prose)
-                          (if (pair? stop-seqs)
-                            (let ((sidx (find-earliest-stop-index joined stop-seqs)))
-                              (if sidx
-                                (begin (%emit-prose-chunk! (substring joined 0 sidx))
-                                       (sloop 'prose '() "" #t))
-                                (let ((jlen (string-length joined)))
-                                  (if (fx> jlen holdback)
-                                    (begin (%emit-prose-chunk! (substring joined 0 (fx- jlen holdback)))
-                                           (sloop 'prose '() (substring joined (fx- jlen holdback) jlen) #f))
-                                    (sloop 'prose '() joined #f)))))
-                            (begin
-                              (%emit-prose-chunk! joined)
-                              (sloop 'prose '() "" #f)))
-                          (sloop st-sym nbuf "" #f))))
-                     ((pair? stop-seqs)
-                      (let* ((comb (string-append pending piece))
-                             (sidx (find-earliest-stop-index comb stop-seqs)))
-                        (if sidx
-                          (begin (%emit-prose-chunk! (substring comb 0 sidx))
-                                 (sloop 'prose '() "" #t))
-                          (let ((clen (string-length comb)))
-                            (if (fx> clen holdback)
-                              (begin (%emit-prose-chunk! (substring comb 0 (fx- clen holdback)))
-                                     (sloop 'prose '() (substring comb (fx- clen holdback) clen) #f))
-                              (sloop 'prose '() comb #f))))))
-                     (else
-                      (%emit-prose-chunk! piece)
-                      (sloop 'prose buf-pieces "" #f)))))
-                 ((eq? (car ev) 'done)
-                  (let* ((info (cdr ev))
-                         (reason (cdr (assq 'reason info)))
-                         (text (cdr (assq 'text info)))
-                         (n-gen (cdr (assq 'n-gen info)))
-                         (usage-obj (and include-usage?
-                                         (hash ("prompt_tokens" plen)
-                                               ("completion_tokens" n-gen)
-                                               ("total_tokens" (fx+ plen n-gen)))))
-                         (kont-meta (attach-dfa-meta!
-                                      (build-kont-response-meta info plen c4-receipt sse-ms)
-                                      info rf-spec)))
+    (let-values (((m19-step! m19-flush! _m19-stats) (make-sse-m19-deecho-filter #f)))
+      (let ((writer (begin-sse-stream! resp))
+            (init-mode
+             (cond
+              ((and is-chat? tool-spec
+                    (memq (tool-call-spec-mode tool-spec) '(required forced)))
+               'tool)
+              ((and is-chat? tool-spec (eq? (tool-call-spec-mode tool-spec) 'auto))
+               'matching)
+              (else 'prose)))
+            (holdback (if (pair? stop-seqs) (%max-stop-holdback stop-seqs) 0))
+            (sse-ms 0.0))
+        (def (%emit-prose-chunk! txt)
+          (let ((clean (m19-step! txt)))
+            (when (fx> (string-length clean) 0)
+              (let ((tw0 (now-s)))
+                (write-sse-chunk! writer req-id clean s.model-name)
+                (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))))))
+        (def (%flush-m19-tail!)
+          (let ((tail (m19-flush!)))
+            (when (fx> (string-length tail) 0)
+              (let ((tw0 (now-s)))
+                (write-sse-chunk! writer req-id tail s.model-name)
+                (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))))))
+        (with-catch
+          (lambda (_e)
+            (req-cancel! req)
+            (void))
+          (lambda ()
+            (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list)
+                        (pending "" :- :string) (stopped? #f :- :boolean))
+              (let ((ev (req-pop-event-timeout! req 0.25)))
+                (when ev
+                  (cond
+                   ((eq? (car ev) 'timeout)
+                    (write-sse-keepalive! writer)
+                    (sloop mode buf-pieces pending stopped?))
+                   ((eq? (car ev) 'token)
+                    (let ((piece (:- (cdr ev) :string)))
+                      (cond
+                       (stopped?
+                        (sloop mode buf-pieces "" #t))
+                       ((eq? mode 'tool)
+                        (sloop 'tool (cons piece buf-pieces) pending #f))
+                       ((eq? mode 'matching)
+                        (let* ((nbuf (cons piece buf-pieces))
+                               (joined (apply string-append (reverse nbuf)))
+                               (st-sym (%auto-tool-prefix-state joined)))
+                          (if (eq? st-sym 'prose)
+                            (if (pair? stop-seqs)
+                              (let ((sidx (find-earliest-stop-index joined stop-seqs)))
+                                (if sidx
+                                  (begin (%emit-prose-chunk! (substring joined 0 sidx))
+                                         (sloop 'prose '() "" #t))
+                                  (let ((jlen (string-length joined)))
+                                    (if (fx> jlen holdback)
+                                      (begin (%emit-prose-chunk! (substring joined 0 (fx- jlen holdback)))
+                                             (sloop 'prose '() (substring joined (fx- jlen holdback) jlen) #f))
+                                      (sloop 'prose '() joined #f)))))
+                              (begin
+                                (%emit-prose-chunk! joined)
+                                (sloop 'prose '() "" #f)))
+                            (sloop st-sym nbuf "" #f))))
+                       ((pair? stop-seqs)
+                        (let* ((comb (string-append pending piece))
+                               (sidx (find-earliest-stop-index comb stop-seqs)))
+                          (if sidx
+                            (begin (%emit-prose-chunk! (substring comb 0 sidx))
+                                   (sloop 'prose '() "" #t))
+                            (let ((clen (string-length comb)))
+                              (if (fx> clen holdback)
+                                (begin (%emit-prose-chunk! (substring comb 0 (fx- clen holdback)))
+                                       (sloop 'prose '() (substring comb (fx- clen holdback) clen) #f))
+                                (sloop 'prose '() comb #f))))))
+                       (else
+                        (%emit-prose-chunk! piece)
+                        (sloop 'prose buf-pieces "" #f)))))
+                   ((eq? (car ev) 'done)
+                    (let* ((info (cdr ev))
+                           (reason (cdr (assq 'reason info)))
+                           (text (cdr (assq 'text info)))
+                           (n-gen (cdr (assq 'n-gen info)))
+                           (usage-obj (and include-usage?
+                                           (hash ("prompt_tokens" plen)
+                                                 ("completion_tokens" n-gen)
+                                                 ("total_tokens" (fx+ plen n-gen)))))
+                           (kont-meta (attach-dfa-meta!
+                                        (build-kont-response-meta info plen c4-receipt sse-ms)
+                                        info rf-spec)))
                     (let ((emitted-tools? #f))
                       (if (or (eq? mode 'tool) (eq? mode 'matching))
                         (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
@@ -504,10 +581,12 @@
                               (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj))
                             (begin
                               (%emit-prose-chunk! full-text)
+                              (%flush-m19-tail!)
                               (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj))))
                         (begin
                           (when (and (not stopped?) (fx> (string-length pending) 0))
                             (%emit-prose-chunk! (trim-at-stop-sequences pending stop-seqs)))
+                          (%flush-m19-tail!)
                           (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
                       (write-sse-done! writer)
                       (when (and (procedure? on-complete-fn)
@@ -515,7 +594,7 @@
                                  (not emitted-tools?)
                                  (string? text)
                                  (fx> (string-length text) 0))
-                        (with-catch void (lambda () (on-complete-fn reason text))))))))))))))))
+                        (with-catch void (lambda () (on-complete-fn reason text)))))))))))))))))
 
 (def (serve-sync-req! (st : server-state)
                       (resp : ResponseHandler)
@@ -540,7 +619,8 @@
          ((eq? (car ev) 'done)
           (let* ((info (cdr ev))
                  (reason (cdr (assq 'reason info)))
-                 (text (cdr (assq 'text info)))
+                 (raw-text (cdr (assq 'text info)))
+                 (text (if (string? raw-text) (sanitize-http-dup-think-close raw-text) raw-text))
                  (n-gen (cdr (assq 'n-gen info)))
                  (kont-meta (attach-dfa-meta!
                               (build-kont-response-meta info plen c4-receipt 0.0)

@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXIII — Live Profile-Driven DecisionHead HTTP/SSE Integration on the Sealed 5-Route OpenAI Server
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXIII: Live Profile-Driven DecisionHead HTTP/SSE Integration on the Sealed 5-Route OpenAI Server :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-live-decision-head-serving
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-monotonic-prefix-promotion-async-blit][Ceiling XXXII: Monotonic Ping-Pong Prefix-Anchor Promotion, Queue-Ordered Async Metal GDN Blit/Handoff Pipelining & HTTP/SSE M19 De-Echo]]
+:SYSML_PACKAGE: LiveDecisionHeadServing
+:END:
+
+** 1. Scope & Failure Modes (M32)
+
+Prior to Ceiling XXXIII, `kontinuum-serve.ss` loaded `decision-head` at startup
+and printed a banner status, but did not mount it onto Metal GPU, expose live
+`/health` or `/metrics` telemetry, or serve `decision_request` payloads through
+`/v1/chat/completions` and `/v1/completions`. Ceiling XXXIII closes this gap:
+
+1. *Failure Mode M32a (Unwired Startup Load & Missing Live Request Path)*:
+   Fixed by `server/http-plane/decision-head-adapter.ss` mounting any
+   `Models.profile` `DecisionHeadProfile.` onto Apple Silicon Metal UMA and
+   serving both sync JSON (`stream: false`) and streaming SSE (`stream: true`)
+   `decision_request` envelopes directly on `/v1/chat/completions` and
+   `/v1/completions`, preserving the sealed 5-route OpenAI contract.
+2. *Failure Mode M32b (Unbounded Session Prefix-Cache Slot Leaks)*:
+   Fixed by a mutex-guarded, bounded LRU per-session M29 prefix-anchor table
+   (`max-sessions <= 8`), releasing evicted M15 GDN slots strictly before
+   allocating new ones and releasing all slots cleanly on graceful shutdown
+   (`live_gdn_slots == 0`).
+3. *Failure Mode M32c (Unvalidated Payloads & Standard-Model Overhead)*:
+   Fixed by fail-closed schema validation in `server/http-plane/route-contract.ss`
+   (`options` cardinality in `[2, 16]`, mutually exclusive with `n > 1`,
+   `inference_program`, `rlvr_rollout`, `causal_context`) and HTTP `400`
+   (`decision_head_not_mounted`) when the active model has `decision-head-profile: #f`.
+
+** 2. Module Ownership & Interface Architecture
+
+- `server/http-plane/route-contract.ss` (`Server.http-plane`): enforces
+  fail-closed validation of `decision_request` envelopes inside
+  `validate-canonical-generate-request` while preserving the sealed 5 routes.
+- `server/http-plane/decision-head-adapter.ss` (`Server.http-plane`, zero direct
+  C/FFI): owns `live-decision-head-runtime`, generic GGUF + `tokenizer.json`
+  discovery, Metal mount (`decision-head-mount-metal!`), bounded per-session
+  M29 prefix-anchor LRU, sync JSON + SSE responders, and live HTTP server runner.
+- `server/http-plane/metrics-routes.ss` (`Server.http-plane`): exposes
+  `register-decision-head-telemetry-provider!` into `/health` and `/metrics`.
+- `server/http-plane/kontinuum-serve.ss` (`Server.http-plane`): installs and
+  shuts down the live `DecisionHead` runtime cleanly around the sealed 5-route
+  HTTP router without adding any new route.
+
+** 3. Formal Verification & Live Evidence Links
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`/0 `axiom`):
+  [[file:../../dev/proofs/lean/LiveDecisionHeadServingSafety.lean]]
+- Quint (Apalache 12-step bounded check + Rust 500k-step simulator):
+  [[file:../../dev/proofs/quint/live_decision_head_serving_spec.qnt]]
+- Strict SysML v2 (`sysml -validate -strict`):
+  [[file:../../dev/sysml/compiler/structural-context/live-decision-head-serving.sysml]]
+- Live HTTP/SSE + Metal Integration Test:
+  [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss]]
+
+** 4. Requirements & Acceptance Scenarios
+
+*** Requirement: Sealed 5-Route OpenAI DecisionHead Surface
+:PROPERTIES:
+:SYSML_REQ: REQ-LDHS-1
+:REQ_MODALITY: MUST
+:END:
+
+Live `DecisionHead` scoring MUST be served strictly on `/v1/chat/completions`
+and `/v1/completions` (both sync JSON and streaming SSE) with telemetry exposed
+under `/health` and `/metrics`, introducing zero new HTTP routes.
+
+**** Scenario: Live OpenAI HTTP & SSE Requests Score Options on Apple Silicon Metal
+- GIVEN a live HTTP server mounted with `openjev-4b` and its bundled `decision_head.safetensors`
+- WHEN a client sends `POST /v1/chat/completions` with `decision_request` (`stream: false` and `stream: true`)
+- THEN the server returns HTTP 200 with canonical OpenAI output naming the winning option,
+  `zero_copy_handoffs == 5`, `host_roundtrips == 0`, `lmhead_calls == 0`, and `metal_mounted == true`.
+
+*** Requirement: Fail-Closed Unmounted & Schema Validation Guard
+:PROPERTIES:
+:SYSML_REQ: REQ-LDHS-2
+:REQ_MODALITY: MUST
+:END:
+
+Requests containing malformed `decision_request` payloads or targeting a server
+without a mounted `DecisionHead` MUST fail closed with HTTP 400 and perform zero
+GPU work.
+
+**** Scenario: Malformed Options or Unmounted Model Fails Closed with HTTP 400
+- GIVEN a request with `options` of length 1 or a server without a mounted `DecisionHead`
+- WHEN `validate-canonical-generate-request` or `try-serve-decision-head-request!` executes
+- THEN HTTP 400 is returned immediately with zero GPU dispatches and zero slot mutations.
+
+*** Requirement: Bounded Per-Session M29 Prefix-Anchor LRU & Clean Shutdown
+:PROPERTIES:
+:SYSML_REQ: REQ-LDHS-3
+:REQ_MODALITY: MUST
+:END:
+
+The adapter MUST cap live per-session M29 prefix caches to `<= 8`, release
+evicted M15 GDN slots before allocating new ones, and release all slots on
+graceful shutdown.
+
+**** Scenario: Multi-Turn Session Promotes M29 Anchor and Shutdown Leaves Zero Live Slots
+- GIVEN a 4-turn incident triage over HTTP using a shared `session_id` followed by Turn-5 synthesis
+- WHEN the session completes and `live-decision-head-runtime-shutdown!` runs
+- THEN `prefix_hits >= 3`, `prefix_promotions >= 3`, `live_slot_overwrites == 0`,
+  and post-shutdown `live_gdn_slots == 0`.
+
+*** Requirement: Live `.data/config/interface.ss` Hot-Reload with Zero Weight Reloads
+:PROPERTIES:
+:SYSML_REQ: REQ-LDHS-4
+:REQ_MODALITY: MUST
+:END:
+
+Hot-reloading `.data/config/interface.ss` while serving MUST update active
+serving policy without reloading GPU weights or corrupting active sessions.
+
+**** Scenario: Live Config Mutation Applies Immediately with Zero Weight Reloads
+- GIVEN a running live HTTP server serving `openjev-4b`
+- WHEN `.data/config/interface.ss` updates `fact-projection-mode` and `enable-thinking`
+- THEN `/health` and `/metrics` reflect the new policy with `weight_reloads == 0`.
+
+** 5. Quantitative Performance & Safety Budget
+
+| Metric | Target | Verification |
+|--------+--------+--------------|
+| Admitted HTTP routes | 5 (sealed) | Lean 4 + Quint + `route-contract.ss` |
+| Max live session caches | <= 8 | Lean 4 + Quint + E2E test |
+| Post-shutdown live M15 GDN slots | 0 | Live HTTP E2E test |
+| Host round-trips & LM-head calls per score | 0 / 0 | Live Metal HTTP E2E test |
+| Weight reloads on live config hot-reload | 0 | Live HTTP E2E test |

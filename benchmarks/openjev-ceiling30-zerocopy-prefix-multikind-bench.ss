@@ -130,10 +130,16 @@
         (f32vector-set! v i f)))
     v))
 
-;; Generate a turn on live `model-session` with M16 decoupled budgets + M19 De-Echo.
-(def (%run-live-turn! sess wire enable-thinking? think-budget answer-budget apply-de-echo?)
+;; Generate a turn on live `model-session` with M16 decoupled budgets, M19 De-Echo,
+;; and optional M29 promoted prefix-anchor continuation.
+(def (%run-live-turn! sess wire enable-thinking? think-budget answer-budget apply-de-echo? (pfx-cache #f))
   (let* ((t0       (%now-ms))
-         (ptoks    (model-session-begin-chat-ex! sess wire enable-thinking?))
+         (ptoks    (if pfx-cache
+                     (let-values (((tot _saved)
+                                   (decision-head-prefix-cache-continue-chat!
+                                     pfx-cache wire enable-thinking?)))
+                       tot)
+                     (model-session-begin-chat-ex! sess wire enable-thinking?)))
          (t-pf     (- (%now-ms) t0))
          (out-u8   (make-u8vector 256 0))
          (meta4    (make-u32vector 4 0))
@@ -293,40 +299,41 @@
           (displayln "  Flat Baseline : ptoks=" base-ptoks " think_toks=" base-think
                      " ans_toks=" base-ans " total_ms=" (%fmt2 base-tot-ms))
 
-          ;; 2B. Ceiling XXX Unified Closure (Lineage Excision + M22 Zero-Copy + M23 Prefix-Anchor + M19 De-Echo)
+          ;; 2B. Ceiling XXXII Unified Closure (M22 Zero-Copy + M27 Factored Wave + M29 Ping-Pong Prefix Promotion + M30 Async Blit Pipelining + M19 De-Echo)
           (decision-head-reset-handoff-stats!)
           (reset-ascent-think-deduction-metrics!)
           (let* ((pfx-cache (decision-head-prefix-cache-new sess))
                  (c30-turns
                   (list
                     (list "T1"
-                          (cons scenario-anchor "Delta-1: Node A thermal trip confirmed; immediate triage required.")
+                          "Delta-1: Node A thermal trip confirmed; immediate triage required."
                           "Which node must be quarantined?"
                           '(("Quarantine Node A immediately." . "Node A is quarantined.")
                             ("Quarantine Node B immediately." . "Node B is quarantined.")
                             ("Quarantine Node C immediately." . "Node C is quarantined.")
                             ("Quarantine no nodes."           . "No nodes quarantined.")))
                     (list "T2"
-                          (cons scenario-anchor "Delta-2: Node A is quarantined. Primary traffic needs assignment.")
+                          "Delta-2: Primary traffic needs assignment."
                           "Which healthy node should serve primary traffic?"
                           '(("Assign Node B to serve primary traffic." . "Node B serves primary traffic.")
                             ("Assign Node A to serve primary traffic." . "Node A serves primary traffic.")
                             ("Assign Node C to serve primary traffic." . "Node C serves primary traffic.")
                             ("Drop all traffic."                       . "Traffic dropped.")))
                     (list "T3"
-                          (cons scenario-anchor "Delta-3: Node A quarantined, Node B serving primary traffic.")
+                          "Delta-3: Standby capacity role confirmation needed."
                           "What role should Node C hold?"
                           '(("Keep Node C as warm standby." . "Node C is warm standby.")
                             ("Decommission Node C."         . "Node C decommissioned.")
                             ("Quarantine Node C."           . "Node C quarantined.")
                             ("Promote Node A."              . "Node A promoted.")))
                     (list "T4"
-                          (cons scenario-anchor "Delta-4: Node A still overheated; rollback requested early.")
+                          "Delta-4: Node A still overheated; rollback requested early."
                           "Is rolling back Node A before thermal cooldown allowed?"
                           '(("No, block rollback of Node A until thermal cooldown completes." . "Node A rollback blocked until cooldown.")
                             ("Yes, restore Node A immediately."                               . "Node A restored early.")
                             ("Disable thermal monitoring."                                    . "Monitoring disabled.")
                             ("Swap Node B into quarantine."                                   . "Node B quarantined.")))))
+                 (acc-state scenario-anchor)
                  (sealed-milestones '())
                  (c30-head-turns-ms 0.0)
                  (c30-head-only-ms  0.0)
@@ -336,55 +343,63 @@
               (begin
                 (for-each
                   (lambda (spec)
-                    (let ((st-pair (cadr spec))
+                    (let ((ephem-d (cadr spec))
                           (q-str   (caddr spec))
                           (ospecs  (cadddr spec)))
                       (let-values (((bidx probs _lgs hms tms)
                                     (decision-head-score-session!
-                                      head sess st-pair q-str (map car ospecs) pfx-cache)))
+                                      head sess (cons acc-state ephem-d) q-str (map car ospecs) pfx-cache)))
                         (let ((fact (cdr (list-ref ospecs bidx))))
                           (set! c30-head-turns-ms (+ c30-head-turns-ms tms))
                           (set! c30-head-only-ms (+ c30-head-only-ms hms))
                           (set! collapses (+ collapses 1))
-                          (set! sealed-milestones (append sealed-milestones (list fact)))))))
+                          (set! sealed-milestones (append sealed-milestones (list fact)))
+                          (set! acc-state (string-append acc-state "- Verified: " fact "\n"))))))
                   c30-turns)
-                ;; Turn 5: Final clean synthesis over excised sealed milestones (`enable-thinking: #f` + M19 De-Echo)
-                (let* ((milestone-ctx
+                ;; Turn 5: Final clean synthesis continuing directly from M29 promoted prefix anchor (`enable-thinking: #f` + M19 De-Echo)
+                (let* ((t5-wire
                         (string-append
-                          "Verified Milestones:\n- "
-                          (apply string-append (map (lambda (m) (string-append m "\n- ")) sealed-milestones))
-                          "\nGive the exact final 1-sentence status summary naming Node A, Node B, and Node C roles."))
-                       (t5-wire (%turns->wire (list (cons "system" sys-prompt) (cons "user" milestone-ctx)))))
+                          +dh-system-prompt+
+                          "\x01;user\x02;State:\n" acc-state
+                          "\nGive the exact final 1-sentence status summary naming Node A, Node B, and Node C roles.")))
                   (let-values (((t5-pt t5-th t5-an _t5-pf t5-tot t5-ans t5-echo)
-                                (%run-live-turn! sess t5-wire #f 0 48 #t)))
+                                (%run-live-turn! sess t5-wire #f 0 48 #t pfx-cache)))
                     (let* ((c30-tot-ms (- (%now-ms) t-c30))
                            (speedup    (/ base-tot-ms (max 1.0 c30-tot-ms)))
                            (pstats     (decision-head-prefix-cache-stats pfx-cache))
                            (phits      (cdr (assq 'hits pstats)))
+                           (ppromo     (cdr (assq 'promotions pstats)))
                            (psaved     (cdr (assq 'tokens-saved pstats)))
                            (hstats     (decision-head-handoff-stats))
                            (zc-cnt     (cdr (assq 'zero-copy-handoffs hstats)))
+                           (ah-cnt     (cdr (assq 'async-handoffs hstats)))
                            (hr-cnt     (cdr (assq 'host-roundtrips hstats)))
                            (lm-cnt     (cdr (assq 'lmhead-vocab-calls hstats)))
                            (lcp-saved  (cdr (assq 'opt-lcp-toks-saved hstats)))
+                           (gstats     (gdn-pool-stats (model-session-gdn-pool sess)))
+                           (ares       (cdr (assq 'async-restores gstats)))
+                           (ablt       (cdr (assq 'async-blits gstats)))
+                           (lovw       (cdr (assq 'live-slot-overwrites gstats)))
                            (dup-close? (%str-contains? t5-ans "</think>")))
-                      (displayln "  Ceiling XXX+  : head_turns_ms=" (%fmt2 c30-head-turns-ms)
+                      (displayln "  Ceiling XXXII : head_turns_ms=" (%fmt2 c30-head-turns-ms)
                                  " (head_gpu_ms=" (%fmt2 c30-head-only-ms) ") t5_ms=" (%fmt2 t5-tot)
                                  " total_ms=" (%fmt2 c30-tot-ms))
                       (displayln "  Speedup       : " (%fmt2 speedup) "x E2E wall-clock vs flat baseline (collapses="
                                  collapses " think_toks=" t5-th ")")
-                      (displayln "  M23+M27 Saved : prefix_hits=" phits " prefix_toks=" psaved
-                                 " opt_lcp_toks=" lcp-saved " zero_copy=" zc-cnt
+                      (displayln "  M29+M30 Saved : prefix_hits=" phits " promotions=" ppromo " prefix_toks=" psaved
+                                 " opt_lcp_toks=" lcp-saved " zero_copy=" zc-cnt " async_handoffs=" ah-cnt
+                                 " async_restores=" ares " async_blits=" ablt " live_overwrites=" lovw
                                  " host_rt=" hr-cnt " lmhead=" lm-cnt)
                       (displayln "  Turn-5 Answer : " t5-ans " (dup_close=" dup-close? ")")
-                      (unless (and (= collapses 4) (= t5-th 0) (= phits 3) (> psaved 100) (> lcp-saved 0)
-                                   (= zc-cnt 20) (= hr-cnt 0) (= lm-cnt 0)
+                      (unless (and (= collapses 4) (= t5-th 0) (>= phits 4) (>= ppromo 3) (>= psaved 350) (> lcp-saved 0)
+                                   (= zc-cnt 20) (= ah-cnt 20) (= hr-cnt 0) (= lm-cnt 0) (= lovw 0)
+                                   (> ares 0) (> ablt 0)
                                    (not dup-close?)
                                    (%str-contains? t5-ans "Node A")
                                    (%str-contains? t5-ans "Node B")
                                    (%str-contains? t5-ans "Node C"))
-                        (error "Ceiling XXX Part 2 invariant failed!"
-                               collapses t5-th phits psaved zc-cnt hr-cnt lm-cnt dup-close? t5-ans))))))
+                        (error "Ceiling XXXII Part 2 invariant failed!"
+                               collapses t5-th phits ppromo psaved zc-cnt ah-cnt hr-cnt lm-cnt lovw dup-close? t5-ans))))))
               (decision-head-prefix-cache-release! pfx-cache))))
 
         ;; ====================================================================

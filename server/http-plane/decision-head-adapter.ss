@@ -1,0 +1,568 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Sealed 5-Route OpenAI Live Profile-Driven DecisionHead Serving Adapter
+;;; (`server/http-plane/decision-head-adapter.ss`, Ceiling XXXIII / M32).
+;;;
+;;; Mounts ANY `Models.profile` `DecisionHeadProfile.` (`option-set-interactor-bilinear`,
+;;; `linear-probe`, `mlp-verifier`) onto Apple Silicon Metal UMA and serves live
+;;; `decision_request` payloads (both sync JSON and streaming SSE) exclusively on
+;;; `/v1/chat/completions` and `/v1/completions`, preserving the sealed 5-route
+;;; OpenAI surface (`/health`, `/v1/models`, `/metrics`, `/v1/chat/completions`,
+;;; `/v1/completions`) with:
+;;;   - Zero hardcoded model paths or dimensions
+;;;   - Zero overhead & fail-closed HTTP 400 on standard models without a head
+;;;   - M22 zero-copy UMA + M27 factored `opt-lcp` + M29 monotonic ping-pong
+;;;     per-session prefix-anchor promotion (bounded LRU `<= 8`, zero slot leaks)
+;;;   - M30 queue-ordered async Metal GDN blit pipelining
+;;;   - M31 live HTTP/SSE `</think>` post-close de-echo on Turn-5 chat continuations
+;;;   - Live `.data/config/interface.ss` hot-reload with 0 weight reloads
+;;;   - Strictly ZERO direct C/FFI imports.
+
+(import :std/net/http/server
+        :std/time/timeout
+        :std/sync/atomic
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/models/qwen/module
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/temporal-causality/decision-head-metal
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/metrics-routes
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
+
+(export
+  (struct-out live-decision-head-runtime)
+  discover-decision-head-gguf-and-tok
+  open-live-decision-head-runtime
+  live-decision-head-runtime-shutdown!
+  live-decision-head-runtime-telemetry
+  default-live-decision-head-runtime
+  set-default-live-decision-head-runtime!
+  install-live-decision-head-runtime!
+  shutdown-live-decision-head-runtime!
+  evaluate-live-decision-head-request!
+  try-serve-decision-head-request!
+  make-live-decision-head-http-mux
+  start-live-decision-head-http-server!)
+
+(def +dh-default-max-sessions+ 8)
+(def +dh-think-end-tok-id+ 248069)
+
+(def (%strip-slash p)
+  (let ((n (string-length p)))
+    (if (and (fx> n 1) (char=? (string-ref p (fx- n 1)) #\/))
+      (substring p 0 (fx- n 1))
+      p)))
+
+;; Generic, zero-hardcode discovery of `<model-dir>` GGUF backbone and tokenizer.
+;; Prefers `backbone-<dtype>.gguf`, then `backbone-q4_0.gguf`, then first `*.gguf`.
+;; Prefers `<model-dir>/tokenizer/tokenizer.json`, then `<model-dir>/tokenizer.json`,
+;; then `#f` (telling `open-model-session` to read embedded GGUF vocabulary).
+(def (discover-decision-head-gguf-and-tok (model-dir : :string) (dtype-req : :string := "q4_0"))
+  (if (or (fx= (string-length model-dir) 0) (not (file-exists? model-dir)))
+    (values #f #f)
+    (let* ((base (if (eq? (file-type model-dir) 'directory) (%strip-slash model-dir) #f)))
+      (if (not base)
+        (values (and (string-suffix? ".gguf" model-dir) model-dir) #f)
+        (let* ((pref1 (string-append base "/backbone-" dtype-req ".gguf"))
+               (pref2 (string-append base "/backbone-q4_0.gguf"))
+               (gguf
+                (cond
+                 ((file-exists? pref1) pref1)
+                 ((file-exists? pref2) pref2)
+                 (else
+                  (let lp ((fs (directory-files base)))
+                    (cond
+                     ((null? fs) #f)
+                     ((string-suffix? ".gguf" (car fs))
+                      (string-append base "/" (car fs)))
+                     (else (lp (cdr fs))))))))
+               (tok1 (string-append base "/tokenizer/tokenizer.json"))
+               (tok2 (string-append base "/tokenizer.json"))
+               (tok-path
+                (cond
+                 ((file-exists? tok1) tok1)
+                 ((file-exists? tok2) tok2)
+                 (else #f))))
+          (values gguf tok-path))))))
+
+(defstruct live-decision-head-runtime
+  (model-dir
+   model-name
+   head
+   sess
+   metal-mount
+   mu
+   max-sessions
+   session-caches   ;; hash-table: session-id -> decision-head-prefix-cache
+   session-order    ;; list of session-ids (most-recent first)
+   req-count
+   rejected-count
+   evicted-count
+   last-head-ms
+   last-total-ms
+   total-ms-sum
+   weight-reloads
+   closed?)
+  final: #t)
+
+(def %default-dh-runtime (box #f))
+
+(def (default-live-decision-head-runtime)
+  (unbox %default-dh-runtime))
+
+(def (set-default-live-decision-head-runtime! rt)
+  (set-box! %default-dh-runtime rt)
+  (void))
+
+;; Mount any model directory's `DecisionHeadProfile.` onto Apple Silicon Metal UMA.
+;; Returns `#f` cleanly if the directory has no decision head or no GGUF backbone.
+(def (open-live-decision-head-runtime (model-dir : :string)
+                                      (head-opt #f)
+                                      (dtype-req : :string := "q4_0")
+                                      (max-seq : :fixnum := 4096)
+                                      (gdn-slots : :fixnum := 12)
+                                      (max-sessions : :fixnum := +dh-default-max-sessions+)
+                                      (gguf-override #f)
+                                      (tok-override #f))
+  (let ((head (if (decision-head? head-opt) head-opt (decision-head-load-dir model-dir))))
+    (if (not (decision-head? head))
+      #f
+      (let-values (((disc-gguf disc-tok) (discover-decision-head-gguf-and-tok model-dir dtype-req)))
+        (let ((gguf (or gguf-override disc-gguf))
+              (tokp (or tok-override disc-tok)))
+          (if (not (and (string? gguf) (file-exists? gguf)))
+            #f
+            (let* ((sess  (open-model-session gguf max-seq tokp))
+                   (_pool (model-session-attach-gdn-pool! sess (fxmax 4 (fxmin 32 gdn-slots))))
+                   (mnt   (decision-head-mount-metal! head sess))
+                   (mname (path-strip-directory (%strip-slash model-dir))))
+              (make-live-decision-head-runtime
+                model-dir mname head sess mnt
+                (make-mutex 'kont-live-dh-rt)
+                (fxmax 1 (fxmin 16 max-sessions))
+                (make-hash-table) '()
+                0 0 0 0.0 0.0 0.0 0 #f))))))))
+
+;; Cleanly release all pinned per-session M15 prefix caches, drain Metal tickets,
+;; and close the underlying `model-session` (`live_gdn_slots == 0`).
+(def (live-decision-head-runtime-shutdown! rt)
+  (when (live-decision-head-runtime? rt)
+    (let ((mu (live-decision-head-runtime-mu rt)))
+      (mutex-lock! mu)
+      (unwind-protect
+        (unless (live-decision-head-runtime-closed? rt)
+          (set! (live-decision-head-runtime-closed? rt) #t)
+          (let ((ht (live-decision-head-runtime-session-caches rt)))
+            (hash-for-each (lambda (_k c) (decision-head-prefix-cache-release! c)) ht)
+            (hash-clear! ht))
+          (set! (live-decision-head-runtime-session-order rt) '())
+          (let ((sess (live-decision-head-runtime-sess rt)))
+            (when sess
+              (let ((pool (model-session-gdn-pool sess)))
+                (when pool (gdn-pool-drain-tickets! pool)))
+              (model-session-close! sess)
+              (set! (live-decision-head-runtime-sess rt) #f))))
+        (mutex-unlock! mu)))))
+
+(def (%rt-aggregate-prefix-stats rt)
+  (let ((hits 0) (promos 0) (saved 0))
+    (hash-for-each
+      (lambda (_k c)
+        (let ((st (decision-head-prefix-cache-stats c)))
+          (set! hits   (fx+ hits   (cdr (assq 'hits st))))
+          (set! promos (fx+ promos (cdr (assq 'promotions st))))
+          (set! saved  (fx+ saved  (cdr (assq 'tokens-saved st))))))
+      (live-decision-head-runtime-session-caches rt))
+    (values hits promos saved)))
+
+(def (live-decision-head-runtime-telemetry rt)
+  (if (not (live-decision-head-runtime? rt))
+    (hash ("mounted" #f))
+    (let ((mu (live-decision-head-runtime-mu rt)))
+      (mutex-lock! mu)
+      (unwind-protect
+        (let* ((head   (live-decision-head-runtime-head rt))
+               (sess   (live-decision-head-runtime-sess rt))
+               (closed (live-decision-head-runtime-closed? rt))
+               (info   (decision-head-info head))
+               (hstats (decision-head-handoff-stats))
+               (gstats (and (not closed) sess (gdn-pool-stats (model-session-gdn-pool sess))))
+               (reqs   (live-decision-head-runtime-req-count rt)))
+          (let-values (((phits ppromos psaved) (%rt-aggregate-prefix-stats rt)))
+            (hash ("mounted" (not closed))
+                  ("head_kind" (symbol->string (cdr (assq 'head-kind info))))
+                  ("head_profile_id" (symbol->string (cdr (assq 'head-profile-id info))))
+                  ("metal_mounted" (cdr (assq 'metal-mounted? info)))
+                  ("input_dim" (cdr (assq 'input-dim info)))
+                  ("set_dim" (cdr (assq 'set-dim info)))
+                  ("set_layers" (cdr (assq 'set-layers info)))
+                  ("requests_served" reqs)
+                  ("rejected_bad_requests" (live-decision-head-runtime-rejected-count rt))
+                  ("active_sessions" (length (live-decision-head-runtime-session-order rt)))
+                  ("max_sessions" (live-decision-head-runtime-max-sessions rt))
+                  ("evicted_sessions" (live-decision-head-runtime-evicted-count rt))
+                  ("prefix_hits" phits)
+                  ("prefix_promotions" ppromos)
+                  ("prefix_tokens_saved" psaved)
+                  ("zero_copy_handoffs" (cdr (assq 'zero-copy-handoffs hstats)))
+                  ("async_handoffs" (cdr (assq 'async-handoffs hstats)))
+                  ("host_roundtrips" (cdr (assq 'host-roundtrips hstats)))
+                  ("lmhead_calls" (cdr (assq 'lmhead-vocab-calls hstats)))
+                  ("opt_lcp_toks_saved" (cdr (assq 'opt-lcp-toks-saved hstats)))
+                  ("live_gdn_slots" (if gstats (cdr (assq 'active-slots gstats)) 0))
+                  ("live_slot_overwrites" (if gstats (cdr (assq 'live-slot-overwrites gstats)) 0))
+                  ("async_restores" (if gstats (cdr (assq 'async-restores gstats)) 0))
+                  ("async_blits" (if gstats (cdr (assq 'async-blits gstats)) 0))
+                  ("fact_projection_mode" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)))
+                  ("enable_thinking_default" (active-serve-enable-thinking? #t))
+                  ("weight_reloads" (live-decision-head-runtime-weight-reloads rt))
+                  ("last_head_gpu_ms" (live-decision-head-runtime-last-head-ms rt))
+                  ("last_total_ms" (live-decision-head-runtime-last-total-ms rt))
+                  ("avg_total_ms" (if (fx> reqs 0) (/ (live-decision-head-runtime-total-ms-sum rt) reqs) 0.0)))))
+        (mutex-unlock! mu)))))
+
+;; Startup helper for `kontinuum-serve.ss` (keeps `kontinuum-serve.ss` minimal).
+(def (install-live-decision-head-runtime! (model-dir : :string)
+                                          head-opt
+                                          (dtype-req : :string := "q4_0")
+                                          (max-seq : :fixnum := 4096))
+  (let ((rt (with-catch
+              (lambda (_e) #f)
+              (lambda () (open-live-decision-head-runtime model-dir head-opt dtype-req max-seq)))))
+    (set-default-live-decision-head-runtime! rt)
+    (register-decision-head-telemetry-provider!
+      (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+    rt))
+
+(def (shutdown-live-decision-head-runtime!)
+  (let ((rt (default-live-decision-head-runtime)))
+    (when (live-decision-head-runtime? rt)
+      (live-decision-head-runtime-shutdown! rt)
+      (set-default-live-decision-head-runtime! #f))
+    (void)))
+
+;; Caller must hold `rt.mu`. Bounded LRU per-session M29 prefix cache (`REQ-LDHS-3`).
+(def (%rt-acquire-session-cache-locked! rt sid reset?)
+  (let* ((ht    (live-decision-head-runtime-session-caches rt))
+         (ord   (live-decision-head-runtime-session-order rt))
+         (cap   (live-decision-head-runtime-max-sessions rt))
+         (exist (hash-get ht sid)))
+    (cond
+     (exist
+      (when reset? (decision-head-prefix-cache-release! exist))
+      (set! (live-decision-head-runtime-session-order rt)
+            (cons sid (filter (lambda (x) (not (string=? x sid))) ord)))
+      exist)
+     (else
+      (when (and (fx>= (length ord) cap) (pair? ord))
+        (let* ((rev (reverse ord))
+               (victim (car rev))
+               (kept (reverse (cdr rev)))
+               (vc (hash-get ht victim)))
+          (when vc
+            (decision-head-prefix-cache-release! vc)
+            (hash-remove! ht victim))
+          (set! (live-decision-head-runtime-session-order rt) kept)
+          (set! (live-decision-head-runtime-evicted-count rt)
+                (fx+ (live-decision-head-runtime-evicted-count rt) 1))))
+      (let ((nc (decision-head-prefix-cache-new (live-decision-head-runtime-sess rt))))
+        (hash-put! ht sid nc)
+        (set! (live-decision-head-runtime-session-order rt)
+              (cons sid (live-decision-head-runtime-session-order rt)))
+        nc)))))
+
+(def (%f64vec->list v)
+  (let ((n (f64vector-length v)))
+    (let lp ((i 0) (acc '()))
+      (if (fx>= i n) (reverse acc) (lp (fx+ i 1) (cons (f64vector-ref v i) acc))))))
+
+(def (%extract-state-arg raw-st)
+  (if (hash-table? raw-st)
+    (cons (or (json-get raw-st "anchor") "")
+          (or (json-get raw-st "delta") ""))
+    raw-st))
+
+;; Pure socket-free live evaluator on real Metal GPU (usable from both HTTP handler
+;; and direct unit/integration tests). Returns OpenAI JSON payload hash table.
+(def (evaluate-live-decision-head-request! (rt : live-decision-head-runtime)
+                                           (req-id : :string)
+                                           (model-name : :string)
+                                           (is-chat? : :boolean)
+                                           (dreq :~ hash-table?)
+                                           (req-session-id #f))
+  (let ((mu (live-decision-head-runtime-mu rt)))
+    (mutex-lock! mu)
+    (unwind-protect
+      (begin
+        (when (live-decision-head-runtime-closed? rt)
+          (error "live-decision-head-runtime is shut down"))
+        (let* ((head     (live-decision-head-runtime-head rt))
+               (sess     (live-decision-head-runtime-sess rt))
+               (state-a  (%extract-state-arg (json-get dreq "state")))
+               (question (json-get dreq "question"))
+               (options  (json-get dreq "options"))
+               (sid-raw  (or (json-get dreq "session_id") req-session-id))
+               (sid      (and (string? sid-raw) (fx> (string-length sid-raw) 0) sid-raw))
+               (reset?   (eq? (json-get dreq "reset_prefix") #t))
+               (pcache   (and sid (%rt-acquire-session-cache-locked! rt sid reset?)))
+               (h0       (decision-head-handoff-stats))
+               (zc0      (cdr (assq 'zero-copy-handoffs h0)))
+               (hr0      (cdr (assq 'host-roundtrips h0)))
+               (lm0      (cdr (assq 'lmhead-vocab-calls h0))))
+          (let-values (((best-idx probs logits head-ms total-ms)
+                        (decision-head-score-session! head sess state-a question options pcache)))
+            (set! (live-decision-head-runtime-req-count rt)
+                  (fx+ (live-decision-head-runtime-req-count rt) 1))
+            (set! (live-decision-head-runtime-last-head-ms rt) head-ms)
+            (set! (live-decision-head-runtime-last-total-ms rt) total-ms)
+            (set! (live-decision-head-runtime-total-ms-sum rt)
+                  (+ (live-decision-head-runtime-total-ms-sum rt) total-ms))
+            (let* ((win-opt (list-ref options best-idx))
+                   (win-p   (f64vector-ref probs best-idx))
+                   (flabels (json-get dreq "fact_labels"))
+                   (win-lbl (and (list? flabels) (fx< best-idx (length flabels))
+                                 (list-ref flabels best-idx)))
+                   (h1      (decision-head-handoff-stats))
+                   (pstats  (and pcache (decision-head-prefix-cache-stats pcache)))
+                   (hinfo   (decision-head-info head))
+                   (dh-meta
+                    (hash ("head_kind" (symbol->string (cdr (assq 'head-kind hinfo))))
+                          ("head_profile_id" (symbol->string (cdr (assq 'head-profile-id hinfo))))
+                          ("metal_mounted" (cdr (assq 'metal-mounted? hinfo)))
+                          ("winner_index" best-idx)
+                          ("winner_probability" win-p)
+                          ("winner_label" (or win-lbl win-opt))
+                          ("probabilities" (%f64vec->list probs))
+                          ("logits" (%f64vec->list logits))
+                          ("head_gpu_ms" head-ms)
+                          ("total_ms" total-ms)
+                          ("zero_copy_handoffs" (fx- (cdr (assq 'zero-copy-handoffs h1)) zc0))
+                          ("host_roundtrips" (fx- (cdr (assq 'host-roundtrips h1)) hr0))
+                          ("lmhead_calls" (fx- (cdr (assq 'lmhead-vocab-calls h1)) lm0))
+                          ("session_id" (or sid ""))
+                          ("prefix_hits" (if pstats (cdr (assq 'hits pstats)) 0))
+                          ("prefix_promotions" (if pstats (cdr (assq 'promotions pstats)) 0))
+                          ("prefix_tokens_saved" (if pstats (cdr (assq 'tokens-saved pstats)) 0))
+                          ("fact_projection_mode" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)))))
+                   (choice
+                    (if is-chat?
+                      (hash ("index" 0)
+                            ("message" (hash ("role" "assistant") ("content" win-opt)))
+                            ("finish_reason" "stop"))
+                      (hash ("index" 0)
+                            ("text" win-opt)
+                            ("finish_reason" "stop")))))
+              (hash ("id" req-id)
+                    ("object" (if is-chat? "chat.completion" "text_completion"))
+                    ("created" (now-epoch-s))
+                    ("model" model-name)
+                    ("choices" (list choice))
+                    ("usage" (hash ("prompt_tokens" 0)
+                                   ("completion_tokens" 0)
+                                   ("total_tokens" 0)))
+                    ("kontinuum" (hash ("decision_head" dh-meta))))))))
+      (mutex-unlock! mu))))
+
+;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
+;; Returns `#t` when handled (including fail-closed HTTP 400 when unmounted),
+;; or `#f` immediately when `decision_request` is absent (zero overhead!).
+(def (try-serve-decision-head-request! (resp : ResponseHandler)
+                                       (is-chat? : :boolean)
+                                       (stream? : :boolean)
+                                       (req-id : :string)
+                                       (model-name : :string)
+                                       obj
+                                       (req-session-id #f)
+                                       (rt-opt #f)) => :boolean
+  (let ((dreq (and (hash-table? obj) (json-get obj "decision_request"))))
+    (if (not (hash-table? dreq))
+      #f
+      (let ((rt (if (live-decision-head-runtime? rt-opt)
+                  rt-opt
+                  (default-live-decision-head-runtime))))
+        (if (or (not (live-decision-head-runtime? rt))
+                (live-decision-head-runtime-closed? rt))
+          (begin
+            (write-openai-error! resp Bad-Request
+              "No DecisionHead is mounted for the active model profile"
+              "invalid_request_error"
+              "decision_head_not_mounted")
+            #t)
+          (let* ((payload (evaluate-live-decision-head-request!
+                            rt req-id model-name is-chat? dreq req-session-id)))
+            (if stream?
+              (let* ((writer  (begin-sse-stream! resp))
+                     (choices (json-get payload "choices"))
+                     (c0      (and (pair? choices) (car choices)))
+                     (text    (if is-chat?
+                                (or (and (hash-table? c0)
+                                         (hash-table? (json-get c0 "message"))
+                                         (json-get (json-get c0 "message") "content"))
+                                    "")
+                                (or (and (hash-table? c0) (json-get c0 "text")) "")))
+                     (kont    (json-get payload "kontinuum"))
+                     (usage   (json-get payload "usage")))
+                (write-sse-chunk! writer req-id text model-name 0 is-chat?)
+                (write-sse-meta-chunk! writer req-id 'stop kont model-name usage 0 is-chat?)
+                (write-sse-done! writer))
+              (write-json-response! resp OK payload))
+            #t))))))
+
+;; ============================================================================
+;; Sealed 5-Route OpenAI Live HTTP Server over `live-decision-head-runtime`
+;; (supports BOTH `decision_request` scoring AND M29 prefix-continued chat
+;; generation with M19 `</think>` de-echo + `.data/config/interface.ss` reload!)
+;; ============================================================================
+
+(def (%messages->wire msgs)
+  (apply string-append
+         (map (lambda (m)
+                (let ((r (or (and (hash-table? m) (json-get m "role")) "user"))
+                      (c (or (and (hash-table? m) (json-get m "content")) "")))
+                  (string-append "\x01;" r "\x02;" c)))
+              msgs)))
+
+(def (%rt-generate-chat! rt req-id model-name is-chat? stream? resp obj)
+  (let ((mu (live-decision-head-runtime-mu rt)))
+    (mutex-lock! mu)
+    (unwind-protect
+      (let* ((sess (live-decision-head-runtime-sess rt))
+             (msgs (json-get obj "messages"))
+             (rawp (json-get obj "prompt"))
+             (wire (cond ((list? msgs) (%messages->wire msgs))
+                         ((string? rawp) (string-append "\x01;user\x02;" rawp))
+                         (else "\x01;user\x02;Hello")))
+             (et-raw (json-get obj "enable_thinking"))
+             (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
+             (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
+             (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 48))
+             (sid-raw (json-get obj "session_id"))
+             (pcache  (and (string? sid-raw) (hash-get (live-decision-head-runtime-session-caches rt) sid-raw)))
+             (ptoks   (if pcache
+                        (let-values (((tot _saved)
+                                      (decision-head-prefix-cache-continue-chat!
+                                        pcache wire enable-thinking?)))
+                          tot)
+                        (model-session-begin-chat-ex! sess wire enable-thinking?)))
+             (out-u8  (make-u8vector 256 0))
+             (meta4   (make-u32vector 4 0))
+             (writer  (and stream? (begin-sse-stream! resp)))
+             (parts   '())
+             (n-gen   0))
+        (let-values (((m19-step! m19-flush! _m19-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
+          (let lp ((step 0))
+            (when (fx< step max-toks)
+              (let ((plen (model-session-next-piece! sess 0.0 (fx+ 100 step) out-u8 meta4)))
+                (when (fx>= plen 0)
+                  (let* ((is-eos? (not (fx= (u32vector-ref meta4 1) 0)))
+                         (raw-s   (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) "")))
+                    (unless is-eos?
+                      (let ((clean (m19-step! raw-s)))
+                        (set! n-gen (fx+ n-gen 1))
+                        (when (fx> (string-length clean) 0)
+                          (set! parts (cons clean parts))
+                          (when writer (write-sse-chunk! writer req-id clean model-name 0 is-chat?))))
+                      (lp (fx+ step 1))))))))
+          (let ((tail (m19-flush!)))
+            (when (fx> (string-length tail) 0)
+              (set! parts (cons tail parts))
+              (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
+          (let* ((full-text (apply string-append (reverse parts)))
+                 (kont (hash ("decision_head_session" (or sid-raw ""))
+                             ("enable_thinking" enable-thinking?)
+                             ("m19_deecho_active" #t)))
+                 (usage (hash ("prompt_tokens" ptoks)
+                              ("completion_tokens" n-gen)
+                              ("total_tokens" (fx+ ptoks n-gen)))))
+            (if writer
+              (begin
+                (write-sse-meta-chunk! writer req-id 'stop kont model-name usage 0 is-chat?)
+                (write-sse-done! writer))
+              (let ((choice (if is-chat?
+                              (hash ("index" 0)
+                                    ("message" (hash ("role" "assistant") ("content" full-text)))
+                                    ("finish_reason" "stop"))
+                              (hash ("index" 0)
+                                    ("text" full-text)
+                                    ("finish_reason" "stop")))))
+                (write-json-response! resp OK
+                  (hash ("id" req-id)
+                        ("object" (if is-chat? "chat.completion" "text_completion"))
+                        ("created" (now-epoch-s))
+                        ("model" model-name)
+                        ("choices" (list choice))
+                        ("usage" usage)
+                        ("kontinuum" kont))))))))
+      (mutex-unlock! mu))))
+
+(def (make-live-decision-head-http-mux (rt : live-decision-head-runtime)) => ServerMux
+  (let ((seq (make-atomic-fxbox 0))
+        (mname (live-decision-head-runtime-model-name rt)))
+    (def (handle-health (_req : Request) (resp : ResponseHandler))
+      (poll-serve-dynamic-config-throttled!)
+      (write-json-response! resp OK
+        (hash ("status" "ok")
+              ("model" mname)
+              ("admitted_routes" 5)
+              ("decision_head" (live-decision-head-runtime-telemetry rt)))))
+    (def (handle-models (_req : Request) (resp : ResponseHandler))
+      (write-json-response! resp OK
+        (hash ("object" "list")
+              ("data" (list (hash ("id" mname) ("object" "model") ("owned_by" "kontinuum")))))))
+    (def (handle-metrics (_req : Request) (resp : ResponseHandler))
+      (poll-serve-dynamic-config-throttled!)
+      (write-json-response! resp OK
+        (hash ("model" mname)
+              ("decision_head" (live-decision-head-runtime-telemetry rt)))))
+    (def (handle-gen (is-chat? : :boolean))
+      (lambda ((req : Request) (resp : ResponseHandler))
+        (poll-serve-dynamic-config-throttled!)
+        (let* ((obj (read-request-json req))
+               (err (validate-canonical-generate-request obj)))
+          (if err
+            (begin
+              (let ((mu (live-decision-head-runtime-mu rt)))
+                (mutex-lock! mu)
+                (set! (live-decision-head-runtime-rejected-count rt)
+                      (fx+ (live-decision-head-runtime-rejected-count rt) 1))
+                (mutex-unlock! mu))
+              (write-openai-error! resp Bad-Request err "invalid_request_error" "canonical_entrypoint_contract_violation"))
+            (let* ((n       (atomic-fxbox-fetch-add! seq 1 (memory-order relaxed)))
+                   (req-id  (string-append "kont-dh-" (number->string n)))
+                   (stream? (eq? (json-get obj "stream") #t))
+                   (sid     (json-get obj "session_id")))
+              (unless (try-serve-decision-head-request! resp is-chat? stream? req-id mname obj sid rt)
+                (%rt-generate-chat! rt req-id mname is-chat? stream? resp obj)))))))
+    (new-static-mux
+      path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
+      path: (assert-admitted-server-route! "/v1/models") (new-closure-handler handle-models)
+      path: (assert-admitted-server-route! "/metrics") (new-closure-handler handle-metrics)
+      path: (assert-admitted-server-route! "/v1/chat/completions") (new-closure-handler (handle-gen #t))
+      path: (assert-admitted-server-route! "/v1/completions") (new-closure-handler (handle-gen #f)))))
+
+;; Start a real `:std/net/http/server` bound to `127.0.0.1:<port>` on the sealed 5 routes.
+;; Returns `(values httpd rt)` so callers can run real HTTP/SSE clients and cleanly stop it.
+(def (start-live-decision-head-http-server! (model-dir : :string)
+                                            (port-num : :fixnum)
+                                            (dtype-req : :string := "q4_0")
+                                            (max-seq : :fixnum := 4096))
+  (let ((rt (open-live-decision-head-runtime model-dir #f dtype-req max-seq)))
+    (unless (live-decision-head-runtime? rt)
+      (error "start-live-decision-head-http-server!: failed to mount DecisionHead runtime" model-dir))
+    (set-default-live-decision-head-runtime! rt)
+    (let ((httpd (new-http-server
+                   (ServerConfig
+                     mux: (make-live-decision-head-http-mux rt)
+                     log: (make-quiet-http-log-sink)
+                     listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
+                     max-connections: 128
+                     request-timeout: (IOTimeout 30)
+                     response-timeout: (IOTimeout 120)))))
+      (Server-start! httpd)
+      (values httpd rt))))

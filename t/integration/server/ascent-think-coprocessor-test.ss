@@ -279,4 +279,22 @@
         (check (ascent-think-request-rewind! rid 20) => 'rewind-admitted)
         (check (ascent-think-request-rewind! rid 25) => 'rewind-admitted)
         (check (ascent-think-request-rewind! rid 25) => 'unresolved)
-        (detach-req-ascent-think-stream! rid)))))
+        (detach-req-ascent-think-stream! rid)))
+
+    (test-case "Ceiling XXXII (M31) streaming HTTP/SSE M19 post-close </think> de-echo hygiene"
+      (reset-ascent-think-deduction-metrics!)
+      ;; 1. Chunk-split duplicate `</think>` after first close is suppressed cleanly
+      (let-values (((step! flush! stats) (make-sse-m19-deecho-filter #f)))
+        (let* ((pieces '("<think>verify node A</th" "ink>\n</" "thi" "nk>\nNode A is quarantined.</think>"))
+               (emitted (apply string-append (append (map step! pieces) (list (flush!)))))
+               (st (stats)))
+          (check emitted => "<think>verify node A</think>\n\nNode A is quarantined.")
+          (check (cdr (assq 'think-closed? st)) => #t)
+          (check (cdr (assq 'echoes-suppressed st)) => 2)))
+      ;; 2. Normal partial `<` prose at EOF flushes intact without data loss
+      (let-values (((step! flush! _stats) (make-sse-m19-deecho-filter #f)))
+        (let ((emitted (string-append (step! "a < b and c </") (flush!))))
+          (check emitted => "a < b and c </")))
+      ;; 3. Sync HTTP responder sanitizer preserves first close and strips duplicates
+      (check (sanitize-http-dup-think-close "<think>ok</think>Final</think>!")
+             => "<think>ok</think>Final!"))))

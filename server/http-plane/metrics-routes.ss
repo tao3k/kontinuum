@@ -59,17 +59,30 @@
         epoch->producer-key
         record-ascent-admission-stats!
         ascent-scheduler-metrics
-        register-ensemble-health-provider!)
+        register-ensemble-health-provider!
+        register-decision-head-telemetry-provider!)
 
 (def %ascent-plas-reorders (make-atomic-fxbox 0))
 (def %ascent-sla-urgent-admits (make-atomic-fxbox 0))
 (def %ascent-admission-passes (make-atomic-fxbox 0))
 (def %ensemble-health-provider (box #f))
+(def %decision-head-telemetry-provider (box #f))
 
 (def (register-ensemble-health-provider! fn)
   => :void
   (set-box! %ensemble-health-provider fn)
   (void))
+
+(def (register-decision-head-telemetry-provider! fn)
+  => :void
+  (set-box! %decision-head-telemetry-provider fn)
+  (void))
+
+(def (current-decision-head-telemetry-payload)
+  (let ((fn (unbox %decision-head-telemetry-provider)))
+    (if (procedure? fn)
+      (fn)
+      (hash ("mounted" #f)))))
 
 (def (current-ensemble-health-payload)
   (let ((fn (unbox %ensemble-health-provider)))
@@ -181,6 +194,7 @@
             ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
             ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
             ("ensemble_actor" (current-ensemble-health-payload))
+            ("decision_head" (current-decision-head-telemetry-payload))
             ("post_bandwidth_boot_barrier"
              (post-bandwidth-health-summary (default-post-bandwidth-live-bridge)))
             ("structured_outputs_dfa" #t)
@@ -289,6 +303,7 @@
             ("staged_kernels" (staged-kernels-health-payload))
             ("ascent_scheduler" (ascent-scheduler-metrics))
             ("ascent_think_coprocessor" (ascent-think-coprocessor-telemetry))
+            ("decision_head" (current-decision-head-telemetry-payload))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)
             ("gpu_active_union_ms_total" gpu-uni)
