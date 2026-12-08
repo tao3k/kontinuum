@@ -4,9 +4,14 @@
 ;;;
 ;;; Interface for `Std.Algorithms` Feature (`+decision-head-uma-lease-governor`).
 
-(import :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
-        "objects.ss")
+(import (only-in :clan/poo/object .def)
+        (only-in "./types.ss" DecisionHeadUmaLeaseFeatureScopeType)
+        (only-in "./objects.ss" EnableDecisionHeadUmaLease))
 
-(export
-  (import: :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor)
-  +decision-head-uma-lease-feature-id+)
+(export Feature)
+
+(.def Feature
+  requires: '()
+  implied-modules: '()
+  refine: EnableDecisionHeadUmaLease
+  contract: DecisionHeadUmaLeaseFeatureScopeType)

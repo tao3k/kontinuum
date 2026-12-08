@@ -4,19 +4,16 @@
 ;;;
 ;;; Objects for `Std.Algorithms` Feature (`+decision-head-uma-lease-governor`).
 
-(import :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
-        "types.ss")
+(import (only-in :clan/poo/object .def .o .mix object?)
+        "../../decision-head-uma-lease-governor.ss")
 
-(export
-  +decision-head-uma-lease-feature-id+
-  DecisionHeadUmaLeaseSlab.
-  DecisionHeadUmaLeaseEngine.
-  uma-lease-create
-  decision-head-uma-lease?
-  uma-lease-try-acquire!
-  uma-lease-verify-resident!
-  uma-lease-release!
-  uma-lease-check-prefix-anchor!
-  uma-lease-record-prefix-seed!
-  uma-lease-safe?
-  uma-lease-telemetry)
+(export decision-head-uma-lease-feature EnableDecisionHeadUmaLease)
+
+(.def decision-head-uma-lease-feature
+  feature: 'decision-head-uma-lease-governor
+  implementation: 'exclusive-metal-uma-lease-and-prefix-anchor-governor
+  DecisionHeadUmaLeaseEngine.: DecisionHeadUmaLeaseEngine.)
+
+(def (EnableDecisionHeadUmaLease (inherited :~ object?))
+  (.mix (.o decision-head-uma-lease-governor: decision-head-uma-lease-feature)
+        inherited))

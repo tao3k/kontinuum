@@ -5,7 +5,7 @@
 ;;; Yuanxu Top-Level Domain Declaration for `Profiles.Config`.
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
+        (prefix-in "types.ss" t.)
         (prefix-in "objects.ss" impl.))
 
 (export Config)
@@ -18,11 +18,12 @@
           kontinuum.config.declarative-migration)
   core:
   (.o admissions: (.o)
+      scope-contract: t.ProfilesConfigScopeType
       exports:
-      (.o ConfigDomainBase.: ConfigDomainBase.
-          ConfigDomainAlias.: ConfigDomainAlias.
-          ConfigDomainRetired.: ConfigDomainRetired.
-          DynamicConfigInterfaceBase.: DynamicConfigInterfaceBase.
+      (.o ConfigDomainBase.: t.ConfigDomainBase.
+          ConfigDomainAlias.: t.ConfigDomainAlias.
+          ConfigDomainRetired.: t.ConfigDomainRetired.
+          DynamicConfigInterfaceBase.: t.DynamicConfigInterfaceBase.
           HostSymbioticServingContract: impl.HostSymbioticServingContract
           HostSymbioticServingProfile.: impl.HostSymbioticServingProfile.
           ServingConfigDomain.: impl.ServingConfigDomain.

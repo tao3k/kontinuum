@@ -43,7 +43,8 @@
           kontinuum.cap.tool-effect-and-causal-handoff
           kontinuum.cap.turn-quiescent-config-governor
           kontinuum.cap.coherent-serving-lease-governor
-          kontinuum.cap.decision-head-uma-lease-governor)
+          kontinuum.cap.decision-head-uma-lease-governor
+          kontinuum.cap.epistemic-decision-collapse)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -77,7 +78,8 @@
                           tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.
                           turn-quiescent-config-governor: impl.TurnQuiescentConfigEngine.
                           coherent-serving-lease-governor: impl.CoherentServingLeaseEngine.
-                          decision-head-uma-lease-governor: impl.DecisionHeadUmaLeaseEngine.)))
+                          decision-head-uma-lease-governor: impl.DecisionHeadUmaLeaseEngine.
+                          epistemic-decision-collapse: impl.EpistemicDecisionCollapseEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -107,4 +109,5 @@
               tool-effect-and-causal-handoff
               turn-quiescent-config-governor
               coherent-serving-lease-governor
-              decision-head-uma-lease-governor))
+              decision-head-uma-lease-governor
+              epistemic-decision-collapse))

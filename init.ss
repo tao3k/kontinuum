@@ -52,7 +52,8 @@
       +tool-effect-and-causal-handoff
       +turn-quiescent-config-governor
       +coherent-serving-lease-governor
-      +decision-head-uma-lease-governor)
+      +decision-head-uma-lease-governor
+      +epistemic-decision-collapse)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
@@ -229,4 +230,16 @@
     mount: Proofs.Quint
     export: ProofsQuintSource
     :profiles (assurance.formal-bounded)
-    :test-dir "./t")
+    :test-dir "./t"
+
+  ;; ── Yuanxu-Managed LLM-Task, Metal Hardware & E2E Benchmarks ──
+  ;; Strictly excluded from top-level production builds via `.make-spec-without`
+  ;; in `build.ss` and compiled on demand via `build.ss --benchmarks`
+  ;; (`.make-spec-for mounts: '(Benchmarks)`). Pure component micro-benchmarks
+  ;; live in hygienic `Std.Testing` suites under `t/yanxu/`.
+  :load-modules "./benchmarks"
+    mode: explicit
+    mount: Benchmarks
+    export: BenchmarksSource
+    :test-dir "./t"
+    (decision-collapse))

@@ -33,7 +33,8 @@
         (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.)
         (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.)
         (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.)
-        (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.))
+        (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.)
+        (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -67,4 +68,5 @@
   ToolEffectAndHandoffEngine.
   TurnQuiescentConfigEngine.
   CoherentServingLeaseEngine.
-  DecisionHeadUmaLeaseEngine.)
+  DecisionHeadUmaLeaseEngine.
+  EpistemicDecisionCollapseEngine.)

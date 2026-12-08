@@ -3,6 +3,13 @@
 
 # Unified benchmark entrypoints (zero per-experiment copy-paste recipes).
 
+# Build Yuanxu-managed LLM-task / Metal / E2E benchmarks on demand via `.make-spec-for`.
+# Top-level production builds (`build.ss`) strictly exclude `Benchmarks` via `.make-spec-without`.
+[group('benchmark')]
+build-benchmarks:
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi {{ gerbil_runtime_opts }} build.ss --benchmarks compile
+
 # Compile and run the AOT -O native hot-path benchmark executable (ADR-0002 proof).
 [group('benchmark')]
 bench-aot: build

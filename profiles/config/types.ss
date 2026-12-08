@@ -14,7 +14,8 @@
 ;;;
 ;;; Zero runtime I/O, zero FFI, zero imperative migration scripts.
 
-(import (only-in :clan/poo/object .def .o .@ .slot? object?))
+(import (only-in :clan/poo/object .cc .def .o .@ .slot? object?)
+        (only-in :clan/poo/type define-type Record Function. Object Symbol List))
 
 (export
   ConfigDomainBase.
@@ -23,6 +24,7 @@
   make-config-domain-alias
   make-config-domain-retired
   config-domain-active?
+  ProfilesConfigScopeType
   config-domain-alias?
   config-domain-retired?
   DynamicConfigInterfaceBase.)
@@ -86,3 +88,19 @@
   rollback!:           (lambda (_self _domain-id) (error "DynamicConfigInterface: rollback! unimplemented"))
   with-pinned-domain:  (lambda (_self _domain-id _thunk) (error "DynamicConfigInterface: with-pinned-domain unimplemented"))
   export-domain-json:  (lambda (_self _domain-id) (error "DynamicConfigInterface: export-domain-json unimplemented")))
+
+(define-type ProfilesConfigScopeType
+  (.cc (Record ConfigDomainBase.: [Object]
+               ConfigDomainAlias.: [Object]
+               ConfigDomainRetired.: [Object]
+               DynamicConfigInterfaceBase.: [Object]
+               HostSymbioticServingContract: [Object]
+               HostSymbioticServingProfile.: [Object]
+               ServingConfigDomain.: [Object]
+               HeadroomConfigDomain.: [Object]
+               ConcurrencyConfigDomain.: [Object]
+               DefaultConfigInterface.: [Object]
+               config-interface-domain-ids: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
+               resolve-config-domain-entry: [(.cc Function. inputs: [Object Symbol] outputs: [Object])])
+       identity: 'profiles/config-scope
+       sealed: #t))
