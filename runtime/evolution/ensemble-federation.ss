@@ -61,7 +61,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
-        :tao3k/kontinuum/runtime/evolution/federated-lineage)
+        :tao3k/kontinuum/runtime/evolution/federated-lineage
+        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle)
 
 ;; ============================================================================
 ;; Domain 5: Declarative `EvolvableEnsembleOverlayPolicy.`
@@ -542,39 +543,49 @@
       (call-with-control-prompt
         tag
         (lambda ()
-          ;; Stage 0a: Sovereign De-Federation Fail-Closed Gate (SRFI-226 0 B)
-          (when (and (string=? st "defederated-sovereign")
-                     (not (.@ pol allow_defederated_import)))
-            (mutex-lock! mtx)
-            (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
-                  (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1))
-            (mutex-unlock! mtx)
-            (abort-to-control-prompt tag "defederated-sovereign"))
-          ;; Stage 0b: Sub-Cluster Partition / Bridge Isolation Gate (SRFI-226 0 B)
-          (when (and (not (string=? source-cluster-id lcid))
-                     (not (%list-has-string? br source-cluster-id)))
-            (mutex-lock! mtx)
-            (set! (ensemble-overlay-state-inbound-blocked-partition ov)
-                  (+ (ensemble-overlay-state-inbound-blocked-partition ov) 1))
-            (mutex-unlock! mtx)
-            (abort-to-control-prompt tag "subcluster-partition-blocked"))
-          ;; Stages 1-3: Delegate directly to top-level `federated-import-bundle!`
-          (let ((srep (federated-import-bundle!
-                        reg bundle-or-json nid local-eval-fn!
-                        federation-policy: fed-pol
-                        manifest-path: mpath
-                        require-dominance?: req-dom?)))
-            (validate EnsembleGossipSyncReport
-                      (.o node_id:              nid
-                          lifecycle_state:      st
-                          local_subcluster_id:  lcid
-                          source_subcluster_id: source-cluster-id
-                          stage_zero_admitted:  #t
-                          stage_zero_reason:    (if (string=? source-cluster-id lcid)
-                                                  "same-subcluster-admitted"
-                                                  "explicit-bridge-admitted")
-                          srfi_rollback_bytes:  (.@ srep srfi_rollback_bytes)
-                          sync_report:          srep))))
+          ;; Ascent Stratified Datalog Stage 0 governance cross-oracle (`ADR-0177`, `REQ-JPROTO-93`)
+          (let* ((gov    (ascent-verify-ensemble-governance
+                           lcid st br spid source-cluster-id
+                           allow-defederated-import?: (.@ pol allow_defederated_import)
+                           quarantine-blocks-stage-zero?: #f))
+                 (sov-b? (or (and (string=? st "defederated-sovereign")
+                                  (not (.@ pol allow_defederated_import)))
+                             (cdr (assq 'sovereign-blocked? gov))))
+                 (prt-b? (or (and (not (string=? source-cluster-id lcid))
+                                  (not (%list-has-string? br source-cluster-id)))
+                             (cdr (assq 'partition-blocked? gov)))))
+            ;; Stage 0a: Sovereign De-Federation Fail-Closed Gate (SRFI-226 0 B)
+            (when sov-b?
+              (mutex-lock! mtx)
+              (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
+                    (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1))
+              (mutex-unlock! mtx)
+              (abort-to-control-prompt tag "defederated-sovereign"))
+            ;; Stage 0b: Sub-Cluster Partition / 1-Hop Bridge Isolation Gate (SRFI-226 0 B)
+            (when (or prt-b? (not (cdr (assq 'admitted? gov))))
+              (mutex-lock! mtx)
+              (set! (ensemble-overlay-state-inbound-blocked-partition ov)
+                    (+ (ensemble-overlay-state-inbound-blocked-partition ov) 1))
+              (mutex-unlock! mtx)
+              (abort-to-control-prompt tag
+                (if prt-b? "subcluster-partition-blocked" (cdr (assq 'reason gov)))))
+            ;; Stages 1-3: Delegate directly to top-level `federated-import-bundle!`
+            (let ((srep (federated-import-bundle!
+                          reg bundle-or-json nid local-eval-fn!
+                          federation-policy: fed-pol
+                          manifest-path: mpath
+                          require-dominance?: req-dom?)))
+              (validate EnsembleGossipSyncReport
+                        (.o node_id:              nid
+                            lifecycle_state:      st
+                            local_subcluster_id:  lcid
+                            source_subcluster_id: source-cluster-id
+                            stage_zero_admitted:  #t
+                            stage_zero_reason:    (if (string=? source-cluster-id lcid)
+                                                    "same-subcluster-admitted"
+                                                    "explicit-bridge-admitted")
+                            srfi_rollback_bytes:  (.@ srep srfi_rollback_bytes)
+                            sync_report:          srep)))))
         (lambda (stage0-reason)
           (validate EnsembleGossipSyncReport
                     (.o node_id:              nid

@@ -57,7 +57,8 @@
         :std/encoding/json
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/evolution/declarative-engine)
+        :tao3k/kontinuum/runtime/evolution/declarative-engine
+        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle)
 
 ;; ============================================================================
 ;; Domain 3: Declarative `EvolvableTelemetryGuard.` (`:: @ [TelemetryGuard. Evolvable.]`)
@@ -300,10 +301,35 @@
                                          (%build-target-state-locked (hash-get tbl tid)))
                                        (hash-get reg 'order))))))
 
+(def %manifest-tmp-mtx (make-mutex 'kont-lineage-manifest-tmp))
+(def %manifest-tmp-seq 0)
+
+(def (%next-manifest-tmp-path path)
+  (mutex-lock! %manifest-tmp-mtx)
+  (let ((seq (dynamic-wind
+               (lambda () (void))
+               (lambda ()
+                 (set! %manifest-tmp-seq (+ %manifest-tmp-seq 1))
+                 %manifest-tmp-seq)
+               (lambda () (mutex-unlock! %manifest-tmp-mtx)))))
+    (string-append path ".lin."
+                   (number->string (##os-getpid)) "."
+                   (number->string seq) ".tmp")))
+
 (def (%write-manifest-file! manifest path)
-  (call-with-output-file path
-    (lambda (p) (write-json p (proto->json-hash LineageRegistryManifest manifest))))
-  path)
+  ;; Atomic SMP-safe persistence (`ADR-0177`, `REQ-JPROTO-92`):
+  ;; PID + mutex-atomic sequence temp file + atomic `rename-file` + cleanup.
+  (let ((tmp (%next-manifest-tmp-path path))
+        (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p) (write-json p (proto->json-hash LineageRegistryManifest manifest))))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      path
+      (finally
+        (when (and (not renamed?) (file-exists? tmp))
+          (with-catch void (lambda () (delete-file tmp))))))))
 
 (def (%notify-activate reg tid proto)
   (let ((fn (hash-get reg 'on-activate)))
@@ -452,60 +478,85 @@
         entry))))
 
 (def (lineage-registry-hydrate! reg path)
-  ;; Cold-restart hydration: clear in-memory state first, then decode and
-  ;; validate every generation from disk `json-proto` manifest onto `Evolvable.` bases.
-  (lineage-registry-reset! reg manifest-path: path)
+  ;; Fail-closed cold-restart hydration (`ADR-0177`, `REQ-JPROTO-92`):
+  ;; decode, validate every generation against `contract` + `base`, and prove
+  ;; lineage DAG acyclicity / root-connectivity / active-generation validity via
+  ;; `:gerbil-ascent` (`ascent-verify-lineage-dag`) BEFORE mutating live `reg`!
+  (unless (and (string? path) (> (string-length path) 0) (file-exists? path))
+    (error "lineage-registry-hydrate!: missing or invalid manifest path" path))
   (let* ((contract (hash-get reg 'contract))
          (seeds    (hash-get reg 'seeds))
          (mtx      (hash-get reg 'mtx))
          (manifest (validate LineageRegistryManifest
                              (json-proto-decode LineageRegistryManifest path file?: #t)))
          (tstates  (.@ manifest targets)))
-    (mutex-lock! mtx)
-    (set-box! (hash-get reg 'manifest-path) path)
-    (let ((tbl (make-hash-table))
+    (when (null? tstates)
+      (error "lineage-registry-hydrate!: empty targets list in manifest" path))
+    (let ((tbl        (make-hash-table))
+          (activated  '())
           (total-gens 0)
-          (tot-prom 0))
+          (tot-prom   0))
+      ;; Pre-seed defaults so any omitted target still has a valid root box.
+      (for-each
+        (lambda (pair)
+          (hash-put! tbl (car pair) (%make-seed-target-box contract (car pair) (cdr pair))))
+        seeds)
+      ;; Validate & verify EVERY target off-lock before touching live registry state.
       (for-each
         (lambda (ts)
           (let* ((tid     (.@ ts target_id))
                  (spair   (assoc tid seeds))
                  (base    (if spair (cdr spair) (error "hydrate: unknown target" tid)))
                  (act-gen (.@ ts active_generation))
-                 (ents    (.@ ts entries))
-                 (act-e   (let lp ((xs ents))
-                            (cond ((null? xs) (car ents))
-                                  ((= (.@ (car xs) generation) act-gen) (car xs))
-                                  (else (lp (cdr xs))))))
-                 (act-pol (%hydrate-proto contract base (.@ act-e policy_json)))
-                 (st      (make-hash-table)))
-            ;; Validate every generation's JSON payload against `contract` + `base`.
-            (for-each (lambda (e) (%hydrate-proto contract base (.@ e policy_json))) ents)
-            (set! total-gens (+ total-gens (length ents)))
-            (set! tot-prom (+ tot-prom (.@ ts promotions)))
-            (hash-put! st 'target-id tid)
-            (hash-put! st 'base-proto base)
-            (hash-put! st 'active-proto act-pol)
-            (hash-put! st 'active-gen act-gen)
-            (hash-put! st 'promotions (.@ ts promotions))
-            (hash-put! st 'rollbacks (.@ ts rollbacks))
-            (hash-put! st 'auto-triggers (.@ ts auto_triggers))
-            (hash-put! st 'entries ents)
-            (hash-put! st 'telemetry '())
-            (hash-put! tbl tid st)
-            (%notify-activate reg tid act-pol)))
+                 (ents    (.@ ts entries)))
+            (when (null? ents)
+              (error "hydrate: empty lineage entries" tid))
+            (let ((aver (ascent-verify-lineage-dag ents act-gen)))
+              (unless (cdr (assq 'valid? aver))
+                (error "hydrate: Ascent lineage DAG verification failed (fail-closed)"
+                       tid (cdr (assq 'reason aver)) aver)))
+            (let* ((act-e   (let lp ((xs ents))
+                              (cond ((null? xs)
+                                     (error "hydrate: active_generation missing" tid act-gen))
+                                    ((= (.@ (car xs) generation) act-gen) (car xs))
+                                    (else (lp (cdr xs))))))
+                   (act-pol (%hydrate-proto contract base (.@ act-e policy_json)))
+                   (st      (make-hash-table)))
+              ;; Validate every generation's JSON payload against `contract` + `base`.
+              (for-each (lambda (e) (%hydrate-proto contract base (.@ e policy_json))) ents)
+              (set! total-gens (+ total-gens (length ents)))
+              (set! tot-prom (+ tot-prom (.@ ts promotions)))
+              (hash-put! st 'target-id tid)
+              (hash-put! st 'base-proto base)
+              (hash-put! st 'active-proto act-pol)
+              (hash-put! st 'active-gen act-gen)
+              (hash-put! st 'promotions (.@ ts promotions))
+              (hash-put! st 'rollbacks (.@ ts rollbacks))
+              (hash-put! st 'auto-triggers (.@ ts auto_triggers))
+              (hash-put! st 'entries ents)
+              (hash-put! st 'telemetry '())
+              (hash-put! tbl tid st)
+              (set! activated (cons (cons tid act-pol) activated)))))
         tstates)
-      (set-box! (hash-get reg 'targets) tbl)
-      (set-box! (hash-get reg 'promotions-total) tot-prom)
-      (let ((rep (validate LineageHydrationReport
-                           (.o registry_id:          (.@ manifest registry_id)
-                               manifest_path:        path
-                               targets_hydrated:     (length tstates)
-                               generations_restored: total-gens
-                               hydrated_ok:          (and (>= (length tstates) 1)
-                                                          (>= total-gens (length tstates)))))))
-        (mutex-unlock! mtx)
-        rep))))
+      ;; All validations & Ascent proofs succeeded -> atomic swap under lock!
+      (mutex-lock! mtx)
+      (dynamic-wind
+        (lambda () (void))
+        (lambda ()
+          (set-box! (hash-get reg 'manifest-path) path)
+          (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
+          (set-box! (hash-get reg 'targets) tbl)
+          (set-box! (hash-get reg 'promotions-total) tot-prom)
+          (for-each (lambda (p) (%notify-activate reg (car p) (cdr p)))
+                    (reverse activated))
+          (validate LineageHydrationReport
+                    (.o registry_id:          (.@ manifest registry_id)
+                        manifest_path:        path
+                        targets_hydrated:     (length tstates)
+                        generations_restored: total-gens
+                        hydrated_ok:          (and (>= (length tstates) 1)
+                                                   (>= total-gens (length tstates))))))
+        (lambda () (mutex-unlock! mtx))))))
 
 ;; ============================================================================
 ;; One-Click SRFI-226 Verified Generation Rollback (`0`-Byte Abort on Invalid)
@@ -535,6 +586,10 @@
                     (abort-to-control-prompt +rollback-prompt-tag+ "generation-not-found"))
                   (unless (and (= (.@ found parity_pct) 100) (= (.@ found drift_ppm) 0))
                     (abort-to-control-prompt +rollback-prompt-tag+ "generation-failed-parity-invariant"))
+                  ;; Ascent Stratified Datalog rollback eligibility cross-oracle (`ADR-0177`, `REQ-JPROTO-92`)
+                  (let ((aver (ascent-verify-lineage-dag ents prev-g rollback-target: target-gen)))
+                    (unless (cdr (assq 'valid? aver))
+                      (abort-to-control-prompt +rollback-prompt-tag+ (cdr (assq 'reason aver)))))
                   (let ((epol (%hydrate-proto contract base (.@ found policy_json))))
                     (hash-put! st 'active-gen target-gen)
                     (hash-put! st 'active-proto epol)

@@ -1,0 +1,94 @@
+#+TITLE: ADR-0177: Ascent Stratified Federated Lineage & Ensemble Governance Oracle, Fail-Closed Atomic Hydration, and Server Persistence/Oracle Hardening
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+#+REQUIREMENTS: REQ-JPROTO-91, REQ-JPROTO-92, REQ-JPROTO-93, REQ-JPROTO-94, REQ-JPROTO-95
+
+* Context
+Following ADR-0176 (Ascent stratified workflow-DAG planner, pre-write tx patch-DAG
+admission, savepoint confinement, and bounded TCP/SMP oracle hardening) and the
+pure-Scheme `Runtime.evolution` Wave-4 rollout (`lineage-registry.ss`,
+`federated-lineage.ss`, `ensemble-federation.ss`, `gossip-scoring.ss`), an
+end-to-end audit of `Runtime.evolution` and server persistence/oracle boundaries
+uncovered five concrete structural and security gaps:
+
+1. *Unverified Lineage DAGs & Destructive Pre-Verification Hydration*:
+   `lineage-registry-hydrate!` called `lineage-registry-reset!` before decoding
+   and verifying the disk manifest, wiping live registry state if the file was
+   corrupted or tampered; it also fell back silently to `(car ents)` when
+   `active_generation` was missing, and did not prove lineage acyclicity,
+   root-0 connectivity, generation uniqueness, or absence of forward temporal
+   parent inversions.
+2. *Non-Atomic Manifest Persistence*: `%write-manifest-file!` wrote directly to
+   the target path without a temp file or atomic `rename-file`, risking torn
+   JSON manifests under crash or concurrent SMP flushes.
+3. *Stage -1 Inner-Envelope Quarantine Smuggling & Imperative Stage 0 Routing*:
+   `gossip-receive-scored!` checked only the outer transport `source_peer_id`
+   against the quarantine ledger (and returned `"peer-remote"` for raw JSON
+   strings when `source-peer-id:` was omitted), allowing a quarantined Byzantine
+   peer to smuggle envelopes inside a bundle claiming an honest outer peer.
+   Stage 0 overlay sovereignty and strict 1-hop non-transitive bridge isolation
+   relied on imperative checks without a declarative Datalog cross-oracle.
+4. *Server Persistence Schema Gaps & Static `.tmp` Collisions*:
+   `memtree-journal-load` performed unchecked `assq`/`cdr` and vector coercion
+   without validating top-level alist structure, `version == 1`, `num-nodes` vs
+   `node-domains` length parity, or `u32`/`s32` element bounds; `memtree-journal-save!`
+   and `proof-cache-save-disk!` still used static `path + ".tmp"` paths.
+5. *Unsynchronized SMP Formal Oracle Sequence Counters & Unchecked Telemetry Interpolation*:
+   `make-formal-sysml-oracle-verifier` and `make-formal-cbmc-oracle-verifier` in
+   `server/delimited-control/dag-auto-merge.ss` incremented an unguarded `(box 0)`
+   under concurrent SMP calls and interpolated telemetry values without exact
+   non-negative integer bounds checking.
+
+* Decision
+1. *Pure-Scheme `:gerbil-ascent` Dual Stratified Datalog Oracle (`REQ-JPROTO-91`)*:
+   Introduce `runtime/evolution/ascent-lineage-oracle.ss` with zero `server/`
+   imports (`rt_srv == 0`) and zero C/FFI (`C == 0`), lazily compiling and
+   mutex-caching two strictly stratified `:gerbil-ascent/program/api` kernels:
+   - `ascent-verify-lineage-dag`: proves `gen_cycle`, `gen_parent_unresolved`,
+     `gen_forward_parent`, `gen_dup`, `gen_negative`, `disconnected_gen`,
+     `active_missing`, `active_invalid`, and exact `rollback_eligible` /
+     `rollback_rejected` verdicts.
+   - `ascent-verify-ensemble-governance`: proves Stage 0a `sovereign_blocked`,
+     Stage 0b strict 1-hop `partition_blocked` + transitive `multi_hop_denied`,
+     and Stage -1 `outer_quarantine_blocked` + `inner_quarantine_blocked` across
+     both outer transport peer and all inner bundle/envelope peers.
+2. *Fail-Closed Atomic Hydration & Rollback Cross-Check (`REQ-JPROTO-92`)*:
+   Upgrade `runtime/evolution/lineage-registry.ss` so `%write-manifest-file!`
+   writes to a PID + mutex-atomic sequence temp file (`<path>.lin.<pid>.<seq>.tmp`)
+   with atomic `rename-file` and `finally` cleanup; `lineage-registry-hydrate!`
+   decodes, hydrates, and passes `ascent-verify-lineage-dag` off-lock BEFORE
+   mutating live registry state; and `lineage-registry-rollback!` cross-checks
+   rollback eligibility via `ascent-verify-lineage-dag` inside its SRFI-226
+   zero-byte control prompt.
+3. *Ascent-Backed Stage 0 Overlay & Stage -1 Anti-Smuggling Quarantine (`REQ-JPROTO-93`)*:
+   Wire `ascent-verify-ensemble-governance` into `ensemble-receive-gossip!`
+   (`runtime/evolution/ensemble-federation.ss`) and `gossip-receive-scored!`
+   (`runtime/evolution/gossip-scoring.ss`), extracting outer and inner bundle /
+   envelope `source_peer_id`s fail-safely across POO objects, hash tables, and
+   JSON strings so quarantined peers are dropped at Stage -1 (`0 B` rollback,
+   `0` hardware oracle calls) even under outer-identity spoofing.
+4. *Server Persistence & SMP Formal Oracle Hardening (`REQ-JPROTO-94`)*:
+   Harden `memtree-journal-save!` / `memtree-journal-load` (`idwr-smp-amb.ss`)
+   with PID+mutex-seq atomic temp files and strict structural/range/digest
+   validation prior to vector allocation; upgrade `proof-cache-save-disk!`
+   (`proof-ledger.ss`) to PID+mutex-seq atomic temp files; and protect
+   `make-formal-sysml-oracle-verifier` & `make-formal-cbmc-oracle-verifier`
+   (`dag-auto-merge.ss`) with closure-local mutexes and fail-closed exact `u32`
+   telemetry guards.
+5. *Formal Trinity & Live Red-Team Closure (`REQ-JPROTO-95`)*:
+   Verify via SysML v2 `-strict`, Quint `50,000 × 60` Rust simulation, Lean 4
+   (`30` public theorems, `0` private, `0` sorry/axiom/admit, `1,203` cumulative
+   public Lean 4 theorems), and live `--no-cache` E2E + red-team suites (`CACHED=0`),
+   preserving `C=0`, `README=0`, `rt_srv=0`, `BUILD_SS_LOC=56 <= 60`, `BARE_SC=0`,
+   `alloc_substr_eq=0`, `max_res < 800`, and `max_srv < 800`.
+
+* Verification
+- True-SMP 8-core CAS compile (`optimize: #t`) across all Phase 104 modules.
+- SysML v2 `-strict -no-record-cache -validate -calc` on
+  `KontinuumAscentFederatedLineageGovernanceAtomicHydrationAndOracleHardening::Audit()`.
+- Lean 4 `-DwarningAsError=true` (`pub=30 priv=0 bad=0 theorem_digits=0`,
+  `1,203` cumulative public Lean 4 theorems).
+- Quint `--backend=rust --max-samples=50000 --max-steps=60 --invariant=invAll`.
+- Live `--no-cache` E2E & red-team suites (`CACHED=0`) including ADR-0177,
+  `evolution-gossip-scoring-test.ss`, ADR-0176, ADR-0173, ADR-0172, ADR-0170,
+  ADR-0169, ADR-0161, policy dirty-cone, and TDP incremental witness suites.

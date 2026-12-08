@@ -526,9 +526,12 @@
        (integer? (list-ref k 4))
        (integer? (list-ref k 5))))
 
+(def %proof-tmp-mtx (make-mutex 'kont-proof-ledger-tmp))
+(def %proof-tmp-seq 0)
+
 (def (proof-cache-save-disk! cache path)
   ;; Atomically persists all content-addressed proof verdicts with per-entry AND
-  ;; whole-ledger FNV-1a cryptographic seals (`.tmp -> rename-file`).
+  ;; whole-ledger FNV-1a cryptographic seals (PID + mutex seq `.tmp -> rename-file`).
   (let* ((mtx (.@ cache mtx))
          (tbl (.@ cache tbl))
          (rows
@@ -549,10 +552,22 @@
       #f
       (let* ((payload (list 'kont-idwr-proof-ledger-v1 rows))
              (eseal   (%sexp-seal payload))
-             (tmp     (string-append path ".tmp")))
-        (call-with-output-file (list path: tmp truncate: #t)
-          (lambda (p) (write (list payload eseal) p) (newline p)))
-        (rename-file tmp path)
+             (seq     (begin
+                        (mutex-lock! %proof-tmp-mtx)
+                        (dynamic-wind
+                          (lambda () (void))
+                          (lambda () (set! %proof-tmp-seq (+ %proof-tmp-seq 1)) %proof-tmp-seq)
+                          (lambda () (mutex-unlock! %proof-tmp-mtx)))))
+             (tmp     (string-append path ".pl." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+             (renamed? #f))
+        (try
+          (call-with-output-file (list path: tmp truncate: #t)
+            (lambda (p) (write (list payload eseal) p) (newline p)))
+          (rename-file tmp path)
+          (set! renamed? #t)
+          (finally
+            (when (and (not renamed?) (file-exists? tmp))
+              (with-catch void (lambda () (delete-file tmp))))))
         `((saved         . #t)
           (path          . ,path)
           (entries-saved . ,(length rows))

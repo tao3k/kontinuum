@@ -94,110 +94,154 @@
            (string=? policy "require_min_tokens")
            (string=? policy "strict_fail_all"))))
 
+(def (%oracle-nonneg-int? x)
+  (and (integer? x) (exact? x) (>= x 0) (<= x #xffffffff)))
+
+(def (%next-oracle-seq! mtx seq-box)
+  (mutex-lock! mtx)
+  (dynamic-wind
+    (lambda () (void))
+    (lambda ()
+      (let ((seq (+ (unbox seq-box) 1)))
+        (set-box! seq-box seq)
+        seq))
+    (lambda () (mutex-unlock! mtx))))
+
 (def (make-formal-sysml-oracle-verifier min-ple-required)
-  ;; Allow-listed zero-shell-injection Formal Oracle: writes a candidate-bound
-  ;; SysML v2 proof obligation and invokes real `/opt/homebrew/bin/sysml -strict`
-  ;; via `open-process` argv list (NO shell!) while big MoE is parked at `active_big = 0`.
-  (let ((seq-box (box 0)))
+  ;; Allow-listed zero-shell-injection Formal Oracle (`ADR-0177`, `REQ-JPROTO-94`):
+  ;; mutex-synchronized temp seq + exact non-negative integer guard before
+  ;; writing candidate-bound SysML v2 proof obligation via `open-process` argv list.
+  (unless (%oracle-nonneg-int? min-ple-required)
+    (error "make-formal-sysml-oracle-verifier: invalid min-ple-required" min-ple-required))
+  (let ((seq-mtx (make-mutex 'kont-sysml-oracle-seq))
+        (seq-box (box 0)))
     (lambda (_bname slot _mid res)
-      (let* ((seq   (+ (unbox seq-box) 1))
-             (_     (set-box! seq-box seq))
-             (toks  (cdr (assq 'total-tokens res)))
-             (ple   (cdr (assq 'total-ple-lookups res)))
-             (nan   (cdr (assq 'total-nan-inf res)))
-             (path  (string-append "/tmp/kont_sysml_oracle_"
-                                   (number->string (##os-getpid)) "_"
-                                   (number->string seq) ".sysml"))
-             (sysml-src
-               (string-append
-                 "package CandidateOracle {\n"
-                 "  private import ScalarValues::*;\n"
-                 "  calc def Admitted {\n"
-                 "    return ok : Boolean =\n"
-                 "      " (number->string toks) " >= " (number->string min-ple-required) " and\n"
-                 "      " (number->string ple)  " >= " (number->string min-ple-required) " and\n"
-                 "      " (number->string nan)  " == 0 and\n"
-                 "      " (number->string slot) " >= 1;\n"
-                 "  }\n"
-                 "}\n")))
-        (try
-          (call-with-output-file (list path: path truncate: #t)
-            (lambda (p) (display sysml-src p)))
-          (let* ((proc (open-process
-                         (list path: "/opt/homebrew/bin/sysml"
-                               arguments: (list "-strict" "-eval" "CandidateOracle::Admitted()" path)
-                               stdin-redirection: #f
-                               stdout-redirection: #t
-                               stderr-redirection: #t)))
-                 (out  (let lp ((acc '()))
-                         (let ((ln (read-line proc)))
-                           (if (eof-object? ln)
-                             (apply string-append (reverse acc))
-                             (lp (cons (string-append ln "\n") acc))))))
-                 (st   (process-status proc)))
-            (with-catch void (lambda () (close-port proc)))
-            `((passed         . ,(and (= st 0) (%sub-contains? out "= true")))
-              (subprocess     . #t)
-              (sysml-subprocs . 1)
-              (cbmc-subprocs  . 0)
-              (exit-code      . ,st)
-              (oracle-bin     . "/opt/homebrew/bin/sysml")))
-          (finally
-            (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))
+      (let* ((toks-p (and (list? res) (assq 'total-tokens res)))
+             (ple-p  (and (list? res) (assq 'total-ple-lookups res)))
+             (nan-p  (and (list? res) (assq 'total-nan-inf res)))
+             (toks   (and toks-p (cdr toks-p)))
+             (ple    (and ple-p (cdr ple-p)))
+             (nan    (and nan-p (cdr nan-p))))
+        (if (not (and (%oracle-nonneg-int? slot)
+                      (%oracle-nonneg-int? toks)
+                      (%oracle-nonneg-int? ple)
+                      (%oracle-nonneg-int? nan)))
+          `((passed         . #f)
+            (subprocess     . #f)
+            (sysml-subprocs . 0)
+            (cbmc-subprocs  . 0)
+            (exit-code      . -1)
+            (oracle-bin     . "/opt/homebrew/bin/sysml")
+            (reason         . "invalid-oracle-telemetry-int"))
+          (let* ((seq   (%next-oracle-seq! seq-mtx seq-box))
+                 (path  (string-append "/tmp/kont_sysml_oracle_"
+                                       (number->string (##os-getpid)) "_"
+                                       (number->string seq) ".sysml"))
+                 (sysml-src
+                   (string-append
+                     "package CandidateOracle {\n"
+                     "  private import ScalarValues::*;\n"
+                     "  calc def Admitted {\n"
+                     "    return ok : Boolean =\n"
+                     "      " (number->string toks) " >= " (number->string min-ple-required) " and\n"
+                     "      " (number->string ple)  " >= " (number->string min-ple-required) " and\n"
+                     "      " (number->string nan)  " == 0 and\n"
+                     "      " (number->string slot) " >= 1;\n"
+                     "  }\n"
+                     "}\n")))
+            (try
+              (call-with-output-file (list path: path truncate: #t)
+                (lambda (p) (display sysml-src p)))
+              (let* ((proc (open-process
+                             (list path: "/opt/homebrew/bin/sysml"
+                                   arguments: (list "-strict" "-eval" "CandidateOracle::Admitted()" path)
+                                   stdin-redirection: #f
+                                   stdout-redirection: #t
+                                   stderr-redirection: #t)))
+                     (out  (let lp ((acc '()))
+                             (let ((ln (read-line proc)))
+                               (if (eof-object? ln)
+                                 (apply string-append (reverse acc))
+                                 (lp (cons (string-append ln "\n") acc))))))
+                     (st   (process-status proc)))
+                (with-catch void (lambda () (close-port proc)))
+                `((passed         . ,(and (= st 0) (%sub-contains? out "= true")))
+                  (subprocess     . #t)
+                  (sysml-subprocs . 1)
+                  (cbmc-subprocs  . 0)
+                  (exit-code      . ,st)
+                  (oracle-bin     . "/opt/homebrew/bin/sysml")))
+              (finally
+                (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
 (def (make-formal-cbmc-oracle-verifier min-ple-required)
-  ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle:
-  ;; generates a candidate-bound C11 proof obligation and runs real
-  ;; `/opt/homebrew/bin/cbmc --z3` via `open-process` argv list (NO shell!)
-  ;; while big MoE is parked at `active_big = 0`.
-  (let ((seq-box (box 0)))
+  ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle
+  ;; (`ADR-0177`, `REQ-JPROTO-94`): mutex-synchronized temp seq + exact u32 guard
+  ;; before writing C11 proof obligation and running `/opt/homebrew/bin/cbmc --z3`.
+  (unless (%oracle-nonneg-int? min-ple-required)
+    (error "make-formal-cbmc-oracle-verifier: invalid min-ple-required" min-ple-required))
+  (let ((seq-mtx (make-mutex 'kont-cbmc-oracle-seq))
+        (seq-box (box 0)))
     (lambda (_bname slot _mid res)
-      (let* ((seq   (+ (unbox seq-box) 1))
-             (_     (set-box! seq-box seq))
-             (toks  (cdr (assq 'total-tokens res)))
-             (ple   (cdr (assq 'total-ple-lookups res)))
-             (nan   (cdr (assq 'total-nan-inf res)))
-             (path  (string-append "/tmp/kont_cbmc_oracle_"
-                                   (number->string (##os-getpid)) "_"
-                                   (number->string seq) ".c"))
-             (c-src
-               (string-append
-                 "#include <assert.h>\n"
-                 "#include <stdint.h>\n"
-                 "int main(void) {\n"
-                 "    uint32_t slot = " (number->string slot) "u;\n"
-                 "    uint32_t toks = " (number->string toks) "u;\n"
-                 "    uint32_t ple  = " (number->string ple) "u;\n"
-                 "    uint32_t nan  = " (number->string nan) "u;\n"
-                 "    uint32_t req  = " (number->string min-ple-required) "u;\n"
-                 "    assert(slot >= 1u && slot <= 2u);\n"
-                 "    assert(toks >= req && ple >= req && nan == 0u);\n"
-                 "    return 0;\n"
-                 "}\n")))
-        (try
-          (call-with-output-file (list path: path truncate: #t)
-            (lambda (p) (display c-src p)))
-          (let* ((proc (open-process
-                         (list path: "/opt/homebrew/bin/cbmc"
-                               arguments: (list "--z3" path)
-                               stdin-redirection: #f
-                               stdout-redirection: #t
-                               stderr-redirection: #t)))
-                 (out  (let lp ((acc '()))
-                         (let ((ln (read-line proc)))
-                           (if (eof-object? ln)
-                             (apply string-append (reverse acc))
-                             (lp (cons (string-append ln "\n") acc))))))
-                 (st   (process-status proc)))
-            (with-catch void (lambda () (close-port proc)))
-            `((passed         . ,(and (= st 0) (%sub-contains? out "VERIFICATION SUCCESSFUL")))
-              (subprocess     . #t)
-              (sysml-subprocs . 0)
-              (cbmc-subprocs  . 1)
-              (exit-code      . ,st)
-              (oracle-bin     . "/opt/homebrew/bin/cbmc")))
-          (finally
-            (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))
+      (let* ((toks-p (and (list? res) (assq 'total-tokens res)))
+             (ple-p  (and (list? res) (assq 'total-ple-lookups res)))
+             (nan-p  (and (list? res) (assq 'total-nan-inf res)))
+             (toks   (and toks-p (cdr toks-p)))
+             (ple    (and ple-p (cdr ple-p)))
+             (nan    (and nan-p (cdr nan-p))))
+        (if (not (and (%oracle-nonneg-int? slot)
+                      (%oracle-nonneg-int? toks)
+                      (%oracle-nonneg-int? ple)
+                      (%oracle-nonneg-int? nan)))
+          `((passed         . #f)
+            (subprocess     . #f)
+            (sysml-subprocs . 0)
+            (cbmc-subprocs  . 0)
+            (exit-code      . -1)
+            (oracle-bin     . "/opt/homebrew/bin/cbmc")
+            (reason         . "invalid-oracle-telemetry-int"))
+          (let* ((seq   (%next-oracle-seq! seq-mtx seq-box))
+                 (path  (string-append "/tmp/kont_cbmc_oracle_"
+                                       (number->string (##os-getpid)) "_"
+                                       (number->string seq) ".c"))
+                 (c-src
+                   (string-append
+                     "#include <assert.h>\n"
+                     "#include <stdint.h>\n"
+                     "int main(void) {\n"
+                     "    uint32_t slot = " (number->string slot) "u;\n"
+                     "    uint32_t toks = " (number->string toks) "u;\n"
+                     "    uint32_t ple  = " (number->string ple) "u;\n"
+                     "    uint32_t nan  = " (number->string nan) "u;\n"
+                     "    uint32_t req  = " (number->string min-ple-required) "u;\n"
+                     "    assert(slot >= 1u && slot <= 2u);\n"
+                     "    assert(toks >= req && ple >= req && nan == 0u);\n"
+                     "    return 0;\n"
+                     "}\n")))
+            (try
+              (call-with-output-file (list path: path truncate: #t)
+                (lambda (p) (display c-src p)))
+              (let* ((proc (open-process
+                             (list path: "/opt/homebrew/bin/cbmc"
+                                   arguments: (list "--z3" path)
+                                   stdin-redirection: #f
+                                   stdout-redirection: #t
+                                   stderr-redirection: #t)))
+                     (out  (let lp ((acc '()))
+                             (let ((ln (read-line proc)))
+                               (if (eof-object? ln)
+                                 (apply string-append (reverse acc))
+                                 (lp (cons (string-append ln "\n") acc))))))
+                     (st   (process-status proc)))
+                (with-catch void (lambda () (close-port proc)))
+                `((passed         . ,(and (= st 0) (%sub-contains? out "VERIFICATION SUCCESSFUL")))
+                  (subprocess     . #t)
+                  (sysml-subprocs . 0)
+                  (cbmc-subprocs  . 1)
+                  (exit-code      . ,st)
+                  (oracle-bin     . "/opt/homebrew/bin/cbmc")))
+              (finally
+                (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
 (def (make-formal-dual-oracle-verifier min-ple-required)
   ;; Phase 53 (`REQ-IDWR-50`): Conjunctive Dual Formal Engine Oracle.

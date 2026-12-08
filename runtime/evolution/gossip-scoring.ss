@@ -59,7 +59,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/federated-lineage
-        :tao3k/kontinuum/runtime/evolution/ensemble-federation)
+        :tao3k/kontinuum/runtime/evolution/ensemble-federation
+        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle)
 
 ;; ============================================================================
 ;; Domain 6: Declarative `EvolvablePeerScoringPolicy.`
@@ -515,9 +516,74 @@
    ((hash-table? bundle-or-json)
     (let ((s (hash-get bundle-or-json "source_peer_id")))
       (if (and (string? s) (> (string-length s) 0)) s "peer-remote")))
+   ((string? bundle-or-json)
+    (with-exception-catcher
+      (lambda (_e) "peer-remote")
+      (lambda ()
+        (let ((obj (call-with-input-string bundle-or-json
+                     (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))
+          (let ((s (and (hash-table? obj) (hash-get obj "source_peer_id"))))
+            (if (and (string? s) (> (string-length s) 0)) s "peer-remote"))))))
    ((and (not (string? bundle-or-json)) (.slot? bundle-or-json 'source_peer_id))
     (.@ bundle-or-json source_peer_id))
    (else "peer-remote")))
+
+(def (%extract-bundle-inner-peers bundle-or-json)
+  ;; Extract inner bundle `source_peer_id` AND every envelope's `source_peer_id`
+  ;; fail-safely so quarantined peers cannot smuggle payloads under an honest
+  ;; outer transport identity (`ADR-0177`, `REQ-JPROTO-93`).
+  (def (%collect-from-hash h)
+    (let ((acc '()))
+      (let ((bp (hash-get h "source_peer_id")))
+        (when (and (string? bp) (> (string-length bp) 0))
+          (set! acc (cons bp acc))))
+      (let ((envs (hash-get h "envelopes")))
+        (when (list? envs)
+          (for-each
+            (lambda (e)
+              (when (hash-table? e)
+                (let ((ep (hash-get e "source_peer_id")))
+                  (when (and (string? ep) (> (string-length ep) 0))
+                    (set! acc (cons ep acc))))))
+            envs)))
+      acc))
+  (cond
+   ((hash-table? bundle-or-json) (%collect-from-hash bundle-or-json))
+   ((string? bundle-or-json)
+    (with-exception-catcher
+      (lambda (_e) '())
+      (lambda ()
+        (let ((obj (call-with-input-string bundle-or-json
+                     (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))
+          (if (hash-table? obj) (%collect-from-hash obj) '())))))
+   ((and (not (null? bundle-or-json)) (not (number? bundle-or-json)) (not (boolean? bundle-or-json)))
+    (let ((acc '()))
+      (when (.slot? bundle-or-json 'source_peer_id)
+        (let ((bp (.@ bundle-or-json source_peer_id)))
+          (when (and (string? bp) (> (string-length bp) 0))
+            (set! acc (cons bp acc)))))
+      (when (.slot? bundle-or-json 'envelopes)
+        (let ((envs (.@ bundle-or-json envelopes)))
+          (when (list? envs)
+            (for-each
+              (lambda (e)
+                (when (and (not (string? e)) (not (hash-table? e)) (.slot? e 'source_peer_id))
+                  (let ((ep (.@ e source_peer_id)))
+                    (when (and (string? ep) (> (string-length ep) 0))
+                      (set! acc (cons ep acc))))))
+              envs))))
+      acc))
+   (else '())))
+
+(def (%ledger-quarantined-peers-locked ledger)
+  (let ((tbl (peer-score-ledger-state-peer-table ledger))
+        (acc '()))
+    (for-each
+      (lambda (rec)
+        (when (string=? (peer-rep-rec-state rec) "quarantined")
+          (set! acc (cons (peer-rep-rec-peer-id rec) acc))))
+      (hash-values tbl))
+    acc))
 
 (def (%classify-peer-state score-val pol)
   (let ((gth (.@ pol graylist_threshold))
@@ -537,27 +603,52 @@
          (spid   (%extract-peer-id-fast bundle-or-json explicit-peer))
          (mtx    (peer-score-ledger-state-state-mtx ledger))
          (tag    (make-prompt-token 'gossip-stage-minus-one)))
-    ;; Inspect pre-gate peer state under ledger lock
+    ;; Inspect pre-gate peer state + Ascent Stage -1 quarantine cross-oracle under lock
     (mutex-lock! mtx)
     (let* ((pol       (peer-score-ledger-state-scoring-policy ledger))
            (prec      (%ensure-peer-rec! ledger spid source-cluster-id))
            (st-before (peer-rep-rec-state prec))
            (sc-before (peer-rep-rec-score prec))
-           (q-block?  (and (.@ pol quarantine_blocks_stage_zero)
-                           (string=? st-before "quarantined"))))
+           (q-peers   (%ledger-quarantined-peers-locked ledger))
+           (q-enforc? (.@ pol quarantine_blocks_stage_zero))
+           (q-block?  (and q-enforc? (string=? st-before "quarantined"))))
       (mutex-unlock! mtx)
-      (call-with-control-prompt
-        tag
-        (lambda ()
-          ;; STAGE -1: SRFI-226 `0 B` fail-closed pre-parse quarantine drop!
-          (when q-block?
-            (mutex-lock! mtx)
-            (set! (peer-rep-rec-stage-minus-one-drops prec)
-                  (+ (peer-rep-rec-stage-minus-one-drops prec) 1))
-            (set! (peer-score-ledger-state-stage-minus-one-drops-total ledger)
-                  (+ (peer-score-ledger-state-stage-minus-one-drops-total ledger) 1))
-            (mutex-unlock! mtx)
-            (abort-to-control-prompt tag "peer-quarantined"))
+      (let* ((inner-peers (%extract-bundle-inner-peers bundle-or-json))
+             (gov         (ascent-verify-ensemble-governance
+                            (.@ ost subcluster_id)
+                            (.@ ost lifecycle_state)
+                            (.@ ost bridged_clusters)
+                            spid
+                            source-cluster-id
+                            allow-defederated-import?: (.@ (.@ ost overlay_policy) allow_defederated_import)
+                            quarantined-peers: q-peers
+                            quarantine-blocks-stage-zero?: q-enforc?
+                            envelope-peer-ids: inner-peers))
+             (outer-q?    (or q-block? (cdr (assq 'outer-quarantine-blocked? gov))))
+             (inner-q?    (cdr (assq 'inner-quarantine-blocked? gov)))
+             (blk-inner   (cdr (assq 'blocked-inner-peers gov))))
+        (call-with-control-prompt
+          tag
+          (lambda ()
+            ;; STAGE -1: SRFI-226 `0 B` fail-closed pre-parse quarantine drop
+            ;; (outer transport peer OR inner smuggled bundle/envelope peer)!
+            (when (or outer-q? inner-q?)
+              (mutex-lock! mtx)
+              (set! (peer-rep-rec-stage-minus-one-drops prec)
+                    (+ (peer-rep-rec-stage-minus-one-drops prec) 1))
+              (for-each
+                (lambda (ip)
+                  (when (not (string=? ip spid))
+                    (let ((irec (hash-get (peer-score-ledger-state-peer-table ledger) ip)))
+                      (when irec
+                        (set! (peer-rep-rec-stage-minus-one-drops irec)
+                              (+ (peer-rep-rec-stage-minus-one-drops irec) 1))))))
+                blk-inner)
+              (set! (peer-score-ledger-state-stage-minus-one-drops-total ledger)
+                    (+ (peer-score-ledger-state-stage-minus-one-drops-total ledger) 1))
+              (mutex-unlock! mtx)
+              (abort-to-control-prompt tag
+                (if outer-q? "peer-quarantined" "inner-envelope-peer-quarantined")))
 
           ;; STAGES 0..3: Delegate to ensemble overlay 4-stage zero-trust pipeline
           (let* ((erep   (ensemble-receive-gossip!
@@ -656,4 +747,4 @@
                         digest_rejected_count:   0
                         frozen_rejected_count:   0
                         hardware_rejected_count: 0
-                        reason:                  drop-rsn)))))))
+                        reason:                  drop-rsn))))))))
