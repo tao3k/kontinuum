@@ -27,7 +27,7 @@
 (declare (not safe) (block))
 
 (import (only-in :clan/poo/object .cc .def .mix .o)
-        (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Or Exactly element?)
+        (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Any Or Exactly element?)
         (only-in :clan/poo/number Integer)
         "../contracts/types.ss"
         "../contracts/objects.ss")
@@ -424,8 +424,14 @@
                complexity-class: [(Exactly 'O-const)]
                zero-ffi?: [(Exactly #t)]
                zero-ulp-exact?: [(Exactly #t)]
+               mop-protocol-version: [PositiveInt]
                describe: [(.cc Function. inputs: [] outputs: [CollapseAlistType])]
                assert-contract!: [(.cc Function. inputs: [] outputs: [Object])]
+               admissible?: [(.cc Function. inputs: [Any] outputs: [Bool])]
+               capabilities: [(.cc Function. inputs: [] outputs: [List])]
+               diagnostics: [(.cc Function. inputs: [Any] outputs: [List])]
+               execute: [(.cc Function. inputs: [Any] outputs: [LifecycleResultType])]
+               specialize-for: [(.cc Function. inputs: [Object] outputs: [List])]
                make-slab: [(.cc Function. inputs: [PositiveInt UnitIntervalReal] outputs: [EpistemicDecisionCollapseSlabType])]
                canonical-key: [(.cc Function. inputs: [String String String (List String) String String PositiveInt] outputs: [Integer])]
                fact-mask: [(.cc Function. inputs: [(List String)] outputs: [NonNegativeInt])]

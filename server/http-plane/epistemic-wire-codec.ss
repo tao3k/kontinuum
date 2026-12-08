@@ -34,11 +34,22 @@
   openai-text-json-wire-codec
   openai-chat-sse-wire-codec
   openai-text-sse-wire-codec
-  ;; Zero-Alloc & Single-Alloc Production OpenAI Short-Circuit Encoders
+  ;; Wave-16 (`ADR-0203`) Control-Plane Staged JSON Codecs (`/v1/models` & OpenAI Errors)
+  openai-error-jsonProto.
+  openai-error-json-plan
+  openai-error-json-wire-codec
+  openai-model-list-jsonProto.
+  openai-model-list-json-plan
+  openai-model-list-json-wire-codec
+  ;; Zero-Alloc & Single-Alloc Production OpenAI Encoders
   encode-epistemic-short-circuit-json-into!
   encode-epistemic-short-circuit-json-u8
   encode-epistemic-short-circuit-sse-into!
-  encode-epistemic-short-circuit-sse-u8)
+  encode-epistemic-short-circuit-sse-u8
+  encode-openai-error-json-into!
+  encode-openai-error-json-u8
+  encode-openai-model-list-json-into!
+  encode-openai-model-list-json-u8)
 
 ;; -------------------------------------------------------------------------
 ;; 1. Shared Declarative OpenAI `walist` Schema Builders (Zero Raw JSON!)
@@ -163,6 +174,40 @@
             (%build-sse-meta-walist  (s 'req-id) (s 'model-name) #f (s 'created-s)
                                      (s 'dram-avoided) (s 'slot) (s 'graduated?) (s 'wep) (s 'gen)))))
 
+;; Wave-16 (`ADR-0203`): Declarative OpenAI Error & `/v1/models` Staged JSON Codecs
+;; (zero hash-table allocations, zero raw JSON strings, RFC-8259 exact via `:std/encoding/json`!)
+(defstaged-json-codec openai-error-json
+  format: 'json
+  slots: ((message :str) (err-type :str) (code :str))
+  schema:
+    (lambda (s)
+      (walist
+        (list
+          (cons "error"
+                (walist
+                  (list
+                    (cons "message" (s 'message))
+                    (cons "type"    (s 'err-type))
+                    (cons "param"   #!void)
+                    (cons "code"    (s 'code)))))))))
+
+(defstaged-json-codec openai-model-list-json
+  format: 'json
+  slots: ((model-id :str) (created-s :fx) (owned-by :str))
+  schema:
+    (lambda (s)
+      (walist
+        (list
+          (cons "object" "list")
+          (cons "data"
+                (list
+                  (walist
+                    (list
+                      (cons "id"       (s 'model-id))
+                      (cons "object"   "model")
+                      (cons "created"  (s 'created-s))
+                      (cons "owned_by" (s 'owned-by))))))))))
+
 ;; -------------------------------------------------------------------------
 ;; 3. Production Entrypoints (100% API-Compatible, Zero-Alloc `into!`)
 ;; -------------------------------------------------------------------------
@@ -204,3 +249,21 @@
   (if is-chat?
     (openai-chat-sse-encode-u8 req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)
     (openai-text-sse-encode-u8 req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)))
+
+(def (encode-openai-error-json-into! (dst : :u8vector) (off : :fixnum)
+                                     (message : :string) (err-type : :string)
+                                     (code : :string)) => :fixnum
+  (openai-error-json-encode-into! dst off message err-type code))
+
+(def (encode-openai-error-json-u8 (message : :string) (err-type : :string)
+                                  (code : :string)) => :u8vector
+  (openai-error-json-encode-u8 message err-type code))
+
+(def (encode-openai-model-list-json-into! (dst : :u8vector) (off : :fixnum)
+                                          (model-id : :string) (created-s : :fixnum)
+                                          (owned-by : :string)) => :fixnum
+  (openai-model-list-json-encode-into! dst off model-id created-s owned-by))
+
+(def (encode-openai-model-list-json-u8 (model-id : :string) (created-s : :fixnum)
+                                       (owned-by : :string)) => :u8vector
+  (openai-model-list-json-encode-u8 model-id created-s owned-by))

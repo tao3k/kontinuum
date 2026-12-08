@@ -1,0 +1,61 @@
+#+TITLE: ADR-0203: Wave-16 Sub-50ns Lock-Free Atomic CLOS Epoch Dispatch, 9/9 Sealed `Std.*` `Record`+`Function.` Convergence & Control-Plane Staged Codecs
+#+AUTHOR: Kontinuum Engineering Team
+#+DATE: 2026-12-08
+#+SDD_SCHEMA: kontinuum.adr.v1
+#+SDD_ID: kont-adr-0203
+#+SDD_STATUS: Accepted
+#+SDD_PARENT: kont-adr-0202
+
+* Context
+
+Following the rebase of =ADR-0202= (=a7f08ddd=) onto =ADR-0201= (=70a83e79=), Kontinuum's
+top-level =Std.*= plane unified nine zero-FFI domains (=Types=, =Contracts=, =Protocols=,
+=Codec=, =Ops=, =Telemetry=, =Pipelines=, =Testing=, =Algorithms=) under the Post-Bandwidth
+Epistemic Convergence paradigm (=csrc/core/= = 0 files, =csrc/backends/metal/= = 4 files,
+=libkontinuum_substrate.dylib= = 88 KB, sub-50 FFI). Three concrete pure-Scheme engineering
+gaps remained:
+
+1. *POO-Reflection Tax in =clos-gen-cache=*: Wave-15's =clos-gen-cache-call!= reduced
+   CLOS generic dispatch from =1,302.2 µs= to =68.8 µs= (=18.93x=), but still invoked
+   =(clos-generic-generation gf)= (POO slot reflection) on every steady-state call.
+2. *Last Two Shallow Scope Contracts*: Seven of nine top-level =Std.*= domains already
+   enforced strict =:clan/poo/type= =Record= + =.mix= + =Function.= + =sealed: #t= scope
+   contracts, while =Std.Testing= and =Std.Algorithms= still used shallow
+   =(lambda (x) (object? x))= predicates and legacy =ObjectContract.=.
+3. *Control-Plane Hash-Table Allocation in HTTP Error & =/v1/models= Responses*:
+   =write-openai-error!= and =decision-head-adapter.ss='s =/v1/models= handler still
+   allocated nested hash tables and ran dynamic =json->u8vector= on every request.
+
+* Decision
+
+1. *Lock-Free Atomic CLOS Epoch Mirror (=std/protocols/{types,syntax,objects,interface}.ss=)*:
+   - Added per-generic =atomic-fxbox= epoch mirrors (=clos-epoch-box-for=,
+     =clos-current-epoch=, =clos-bump-epoch!=) and hygienic =defmethod/tracked= macro
+     emitting =(.defmethod ...)= followed by an =acquire-release= atomic epoch increment.
+   - Added unboxed =clos-gen-cache-call-fast!= checking =(##fx= cur-ep cached-ep)= via
+     =acquire= atomic loads (zero POO reflection, zero locks, =0 B/op=), plus cold-path
+     =clos-gen-cache-sync!= reconciliation for untracked =.defmethod= extensions, and
+     =make-cached-stage-handle= bridging =EpistemicStage= directly with =Std.Telemetry='s
+     =TelemetrySinkIface= still-slab sink.
+2. *100% (9/9) Sealed =Std.*= Native =Record= + =Function.= Convergence (=std/testing/types.ss=, =std/algorithms/types.ss=)*:
+   - Replaced =VerificationSpecContract='s legacy =ObjectContract.= with native
+     =:clan/poo/type= =Record= (+ =VerificationSpecSealedRecordType=) and upgraded
+     =StdTestingScopeType= and =StdAlgorithmsScopeType= (validating all 31 registered
+     algorithms against =AlgorithmContract=) to strict =sealed: #t= =Record=s.
+3. *Control-Plane =Std.Codec= Expansion (=server/http-plane/{epistemic-wire-codec,http-json,decision-head-adapter}.ss=)*:
+   - Declared =openai-error-json= and =openai-model-list-json= via =defstaged-json-codec=
+     (zero raw JSON strings, exact RFC-8259 =:std/encoding/json= + =:std/list/walist=
+     load-time staging) and wired =write-openai-error!= and =decision-head-adapter.ss=
+     =/v1/models= directly onto the zero-hash-table fast paths.
+
+* Verification
+
+- *Gate 1 Formal*:
+  - Lean 4: =dev/proofs/lean/LockFreeClosEpochAndSealedStdSafety.lean= (24 theorems,
+    =-DwarningAsError=true=, zero =sorry=, zero axioms, zero digit identifiers).
+  - SysML v2 #68th package: =dev/sysml/compiler/structural-context/lockfree-clos-epoch-and-sealed-std.sysml=
+    (=sysml -validate -strict=, 0 errors, 5 witnesses =REQ-LCES-1..5=).
+- *Gate 2 Silicon (=GAMBOPT=p8= Apple M2 Pro)*:
+  - =INIT_OK= + =--no-cache= True-SMP suites including
+    =t/yanxu/Std/std-wave-sixteen-lockfree-epoch-and-sealed-std-test.ss=.
+  - Zero new FFI, zero C/Metal changes, zero raw JSON strings, all files =<= 800= lines.

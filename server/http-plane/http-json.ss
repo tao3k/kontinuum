@@ -13,7 +13,8 @@
         :std/encoding/json
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/http-plane/route-contract)
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
 
 (export now-s
         now-ms
@@ -294,13 +295,17 @@
                           (param :? :string := #f)
                           (extra : :list := '()))
   => :void
-  (let* ((err-obj (hash ("message" message)
-                        ("type" err-type)
-                        ("param" (or param #!void))
-                        ("code" code)))
-         (body (hash ("error" err-obj))))
-    (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
-    (write-json-response! resp status body)))
+  (if (and (not param) (null? extra))
+    ;; Wave-16 (`ADR-0203`): Zero hash-table allocation staged `Std.Codec` fast path!
+    (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
+                            (encode-openai-error-json-u8 message err-type code))
+    (let* ((err-obj (hash ("message" message)
+                          ("type" err-type)
+                          ("param" (or param #!void))
+                          ("code" code)))
+           (body (hash ("error" err-obj))))
+      (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
+      (write-json-response! resp status body))))
 
 (def (write-completion-response! (resp : ResponseHandler)
                                  (is-chat? : :boolean)

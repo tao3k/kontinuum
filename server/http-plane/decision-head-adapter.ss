@@ -34,6 +34,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head-metal
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
@@ -660,9 +661,9 @@
               ("admitted_routes" 5)
               ("decision_head" (live-decision-head-runtime-telemetry rt)))))
     (def (handle-models (_req : Request) (resp : ResponseHandler))
-      (write-json-response! resp OK
-        (hash ("object" "list")
-              ("data" (list (hash ("id" mname) ("object" "model") ("owned_by" "kontinuum")))))))
+      ;; Wave-16 (`ADR-0203`): Zero hash-table allocation staged `Std.Codec` `/v1/models`!
+      (ResponseHandler-write! resp OK '(("Content-Type" . "application/json"))
+                              (encode-openai-model-list-json-u8 mname (now-epoch-s) "kontinuum")))
     (def (handle-metrics (_req : Request) (resp : ResponseHandler))
       (poll-serve-dynamic-config-throttled!)
       (write-json-response! resp OK

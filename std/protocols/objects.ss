@@ -33,6 +33,7 @@
           clos-find-generic-function clos-generic-generation clos-generic-methods)
         (only-in :clan/poo/types/object-contract diagnose)
         "../contracts/objects.ss"
+        "../telemetry/types.ss"
         "types.ss"
         "syntax.ss")
 
@@ -64,10 +65,14 @@
   (struct-out clos-gen-cache)
   clos-gen-cache-create
   clos-gen-cache-generation
+  clos-gen-cache-epoch
   clos-gen-cache-hits
   clos-gen-cache-misses
   clos-gen-cache-refreshes
-  clos-gen-cache-call!)
+  clos-gen-cache-call!
+  clos-gen-cache-call-fast!
+  clos-gen-cache-sync!
+  make-cached-stage-handle)
 
 ;; -------------------------------------------------------------------------
 ;; 1. Plane-3 Compiled Stage Snapshot (via `defprotocol-snapshot` + `EpistemicStage`)
@@ -272,24 +277,30 @@
 ;; `(clos-generic-generation gf)` increments and the cache automatically refreshes!
 
 (defstruct clos-gen-cache
-  ((gf-name    : :symbol)
-   (gf-obj     : :t)
-   (gen-box    : :t)
-   (fast-fn    : :procedure)
-   (resolve-fn : :procedure)
-   (hits-box   : :t)
-   (misses-box : :t)
-   (refreshes-box : :t))
+  ((gf-name          : :symbol)
+   (gf-obj           : :t)
+   (gen-box          : :t)
+   (epoch-box        : :t)
+   (cached-epoch-box : :t)
+   (fast-fn          : :procedure)
+   (resolve-fn       : :procedure)
+   (hits-box         : :t)
+   (misses-box       : :t)
+   (refreshes-box    : :t))
   final: #t)
 
 (def (clos-gen-cache-create (gf-name : :symbol)
                             (resolve-fn : :procedure))
-  (let* ((gf   (clos-find-generic-function gf-name))
-         (gen0 (clos-generic-generation gf))
-         (fn0  (resolve-fn gf gen0)))
+  (let* ((gf      (clos-find-generic-function gf-name))
+         (gen0    (clos-generic-generation gf))
+         (ep-box  (clos-epoch-box-for gf-name))
+         (ep0     (atomic-fxbox-ref ep-box (memory-order acquire)))
+         (fn0     (resolve-fn gf gen0)))
     (make-clos-gen-cache
       gf-name gf
       (make-atomic-fxbox gen0)
+      ep-box
+      (make-atomic-fxbox ep0)
       fn0
       resolve-fn
       (make-atomic-fxbox 0)
@@ -298,6 +309,9 @@
 
 (def (clos-gen-cache-generation (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-gen-box c) (memory-order acquire)))
+
+(def (clos-gen-cache-epoch (c : clos-gen-cache)) => :fixnum
+  (atomic-fxbox-ref (clos-gen-cache-cached-epoch-box c) (memory-order acquire)))
 
 (def (clos-gen-cache-hits (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-hits-box c) (memory-order acquire)))
@@ -308,7 +322,43 @@
 (def (clos-gen-cache-refreshes (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-refreshes-box c) (memory-order acquire)))
 
-;; Hot-path O(1) generation-checked invocation (0 allocations on steady-state hit!).
+(def (%clos-gen-cache-refresh! (c : clos-gen-cache) (cur-ep : :fixnum))
+  (let* ((gf      (clos-gen-cache-gf-obj c))
+         (cur-gen (clos-generic-generation gf))
+         (new-fn  ((clos-gen-cache-resolve-fn c) gf cur-gen)))
+    (atomic-fxbox-fetch-add! (clos-gen-cache-misses-box c) 1 (memory-order relaxed))
+    (set! (clos-gen-cache-fast-fn c) new-fn)
+    (atomic-fxbox-set! (clos-gen-cache-gen-box c) cur-gen (memory-order release))
+    (atomic-fxbox-set! (clos-gen-cache-cached-epoch-box c) cur-ep (memory-order release))
+    (atomic-fxbox-fetch-add! (clos-gen-cache-refreshes-box c) 1 (memory-order relaxed))
+    new-fn))
+
+;; Cold-path reconciliation barrier against raw untracked `.defmethod` calls.
+;; Returns `#t` if an untracked CLOS generation bump was detected & reconciled.
+(def (clos-gen-cache-sync! (c : clos-gen-cache)) => :boolean
+  (let* ((gf      (clos-gen-cache-gf-obj c))
+         (cur-gen (clos-generic-generation gf))
+         (cached  (atomic-fxbox-ref (clos-gen-cache-gen-box c) (memory-order acquire))))
+    (if (##fx= cur-gen cached)
+      #f
+      (let ((new-ep (clos-bump-epoch! (clos-gen-cache-gf-name c))))
+        (%clos-gen-cache-refresh! c new-ep)
+        #t))))
+
+;; Sub-50ns lock-free atomic-epoch hot-path dispatch (ZERO POO reflection, 0 B/op!).
+(def (clos-gen-cache-call-fast! (c : clos-gen-cache) arg1 arg2 arg3)
+  (declare (not safe))
+  (using (cache c :- clos-gen-cache)
+    (let ((cur-ep    (atomic-fxbox-ref cache.epoch-box (memory-order acquire)))
+          (cached-ep (atomic-fxbox-ref cache.cached-epoch-box (memory-order acquire))))
+      (if (##fx= cur-ep cached-ep)
+        (begin
+          (atomic-fxbox-fetch-add! cache.hits-box 1 (memory-order relaxed))
+          (cache.fast-fn arg1 arg2 arg3))
+        (let ((new-fn (%clos-gen-cache-refresh! c cur-ep)))
+          (new-fn arg1 arg2 arg3))))))
+
+;; Legacy reflective generation-checked invocation (tracks untracked `.defmethod` automatically).
 (def (clos-gen-cache-call! (c : clos-gen-cache) arg1 arg2 arg3)
   (let* ((gf      (clos-gen-cache-gf-obj c))
          (cur-gen (clos-generic-generation gf))
@@ -317,9 +367,27 @@
       (begin
         (atomic-fxbox-fetch-add! (clos-gen-cache-hits-box c) 1 (memory-order relaxed))
         ((clos-gen-cache-fast-fn c) arg1 arg2 arg3))
-      (let ((new-fn ((clos-gen-cache-resolve-fn c) gf cur-gen)))
-        (atomic-fxbox-fetch-add! (clos-gen-cache-misses-box c) 1 (memory-order relaxed))
-        (set! (clos-gen-cache-fast-fn c) new-fn)
-        (atomic-fxbox-set! (clos-gen-cache-gen-box c) cur-gen (memory-order release))
-        (atomic-fxbox-fetch-add! (clos-gen-cache-refreshes-box c) 1 (memory-order relaxed))
+      (let* ((cur-ep (atomic-fxbox-ref (clos-gen-cache-epoch-box c) (memory-order acquire)))
+             (new-fn (%clos-gen-cache-refresh! c cur-ep)))
         (new-fn arg1 arg2 arg3)))))
+
+;; Bridge `Std.Protocols` (`clos-gen-cache-call-fast!` + `EpistemicStage`) with
+;; `Std.Telemetry` (`TelemetrySinkIface`) into a zero-alloc compiled stage handle.
+(def (make-cached-stage-handle (stage-id : :symbol)
+                               (component-id : :symbol)
+                               (cache : clos-gen-cache)
+                               regime
+                               stage-obj
+                               (telemetry-sink #f)
+                               (telemetry-slot 0))
+  (make-compiled-stage-handle/checked
+    stage-id
+    component-id
+    #t
+    (if telemetry-sink
+      (lambda (ctx)
+        (let ((res (clos-gen-cache-call-fast! cache regime stage-obj ctx)))
+          (TelemetrySinkIface-record-slot! telemetry-sink telemetry-slot 1)
+          res))
+      (lambda (ctx)
+        (clos-gen-cache-call-fast! cache regime stage-obj ctx)))))

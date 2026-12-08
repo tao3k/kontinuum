@@ -16,10 +16,13 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports.
 
-(import :std/list/walist)
+(import :std/list/walist
+        (only-in :clan/poo/mop .defmethod)
+        "types.ss")
 
 (export defprotocol-snapshot
-        defpipeline-chain)
+        defpipeline-chain
+        defmethod/tracked)
 
 (begin-syntax
   (def (%stx-id ctx . parts)
@@ -129,3 +132,21 @@
                                    body)))))))))
        #'(def (fn-name ctx-var)
            expanded)))))
+
+;; -------------------------------------------------------------------------
+;; 3. `defmethod/tracked`: CLOS `.defmethod` + Lock-Free Atomic Epoch Bump
+;; -------------------------------------------------------------------------
+;;
+;; Syntax:
+;;   (defmethod/tracked (gf-name arg-spec ...) body ...)
+;;
+;; Expands hygienically to `(.defmethod (gf-name arg-spec ...) body ...)`
+;; followed immediately by `(clos-bump-epoch! 'gf-name)` so every
+;; `clos-gen-cache-call-fast!` observer across all True-SMP cores sees an
+;; instant, lock-free cache invalidation on the very next acquire load.
+(defsyntax (defmethod/tracked stx)
+  (syntax-case stx ()
+    ((_ (gf-name arg ...) body ...)
+     #'(begin
+         (.defmethod (gf-name arg ...) body ...)
+         (clos-bump-epoch! 'gf-name)))))

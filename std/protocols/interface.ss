@@ -32,10 +32,15 @@
                         execute-stage-for-regime: impl.execute-stage-for-regime)
           dispatch-cache: (.o make: impl.clos-gen-cache-create
                               call!: impl.clos-gen-cache-call!
+                              call-fast!: impl.clos-gen-cache-call-fast!
+                              sync!: impl.clos-gen-cache-sync!
                               generation: impl.clos-gen-cache-generation
+                              epoch: impl.clos-gen-cache-epoch
+                              bump-epoch!: impl.clos-bump-epoch!
                               hits: impl.clos-gen-cache-hits
                               misses: impl.clos-gen-cache-misses
-                              refreshes: impl.clos-gen-cache-refreshes)
+                              refreshes: impl.clos-gen-cache-refreshes
+                              make-cached-stage: impl.make-cached-stage-handle)
           types: (.o protocol-component-record: ProtocolComponentRecordType
                      protocol-component-sealed: ProtocolComponentSealedRecordType
                      pipeline-stage-record: PipelineStageRecordType
