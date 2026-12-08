@@ -19,6 +19,31 @@
 (def (%id->str id)
   (if (symbol? id) (symbol->string id) (object->string id)))
 
+(def %c4-manifest-atomic-seq-mu (make-mutex 'c4-manifest-atomic-write-seq))
+(def %c4-manifest-atomic-seq 0)
+
+(def (%c4-manifest-write-atomic! (path : :string) (content : :string)) => :void
+  (let* ((seq (begin
+                (mutex-lock! %c4-manifest-atomic-seq-mu)
+                (try
+                  (set! %c4-manifest-atomic-seq (fx+ %c4-manifest-atomic-seq 1))
+                  %c4-manifest-atomic-seq
+                  (finally (mutex-unlock! %c4-manifest-atomic-seq-mu)))))
+         (tmp (string-append path ".c4m." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (display content p)
+          (newline p)
+          (force-output p)))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+
 (def (c4-manifest-write! (load-order : :list)
                          (unload-order : :list)
                          telemetry
@@ -33,10 +58,7 @@
                 ("unload_order" (map %id->str unload-order))
                 ("telemetry"    telemetry)
                 ("entries"      ordered-entries))))
-    (call-with-output-file (list path: manifest-path create: 'maybe truncate: #t)
-      (lambda (p)
-        (display (json->string payload) p)
-        (newline p)))
+    (%c4-manifest-write-atomic! manifest-path (json->string payload))
     (:- manifest-path :string)))
 
 (def (c4-manifest-read-digests (manifest-path : :string))

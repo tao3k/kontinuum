@@ -282,25 +282,73 @@
       (idwr-emmu-scope-publish! win (u8vector (u32vector-ref om 0)) q-tokens child-ghost segment-role: 2)
       (values win op om st))))
 
+(def %emmu-scope-atomic-seq-mu (make-mutex 'emmu-scope-atomic-write-seq))
+(def %emmu-scope-atomic-seq 0)
+
+(def (%emmu-scope-write-atomic! (cart-path : :string) form) => :void
+  (let* ((seq (begin
+                (mutex-lock! %emmu-scope-atomic-seq-mu)
+                (try
+                  (set! %emmu-scope-atomic-seq (fx+ %emmu-scope-atomic-seq 1))
+                  %emmu-scope-atomic-seq
+                  (finally (mutex-unlock! %emmu-scope-atomic-seq-mu)))))
+         (tmp (string-append cart-path ".escope." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (write form p)
+          (force-output p)))
+      (rename-file tmp cart-path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+
+(def (%u8-byte-list? xs) => :boolean
+  (if (and (list? xs)
+           (let lp ((r xs))
+             (cond ((null? r) #t)
+                   ((and (fixnum? (car r)) (fx>= (car r) 0) (fx<= (car r) 255))
+                    (lp (cdr r)))
+                   (else #f))))
+    #t
+    #f))
+
 (def (idwr-emmu-scope-park-cartridge! scope (cart-path : :string)
                                       verify-and-escape?: (ve? : :boolean := #t)) => :boolean
-  (call-with-output-file cart-path
-    (lambda (p)
-      (write (list (idwr-emmu-scope-domain scope)
-                   (idwr-emmu-scope-tok-len scope)
-                   (u8vector->list (idwr-emmu-scope-spine-hash scope))
-                   ve?)
-             p)))
-  #t)
+  (if (or (not (idwr-emmu-scope? scope))
+          (idwr-emmu-scope-closed? scope)
+          (fx= (string-length cart-path) 0))
+    #f
+    (begin
+      (%emmu-scope-write-atomic!
+        cart-path
+        (list (idwr-emmu-scope-domain scope)
+              (idwr-emmu-scope-tok-len scope)
+              (u8vector->list (idwr-emmu-scope-spine-hash scope))
+              ve?))
+      #t)))
 
 (def (idwr-emmu-scope-repark-symbolic! scope nvme-block-id: (bid : :fixnum := 1)) => :boolean
   (and (idwr-emmu-scope? scope) (not (idwr-emmu-scope-closed? scope))))
 
 (def (idwr-emmu-scope-recall-cartridge! scope (req-domain : :fixnum) (cart-path : :string)) => :boolean
-  (if (not (file-exists? cart-path))
+  (if (or (not (idwr-emmu-scope? scope))
+          (idwr-emmu-scope-closed? scope)
+          (fx= (string-length cart-path) 0)
+          (not (file-exists? cart-path)))
     #f
-    (let ((rec (call-with-input-file cart-path read)))
-      (if (and (pair? rec) (fx= (car rec) req-domain))
+    (let ((rec (with-catch (lambda (_) #f)
+                 (lambda () (call-with-input-file cart-path read)))))
+      (if (and (list? rec)
+               (fx>= (length rec) 3)
+               (fixnum? (car rec))
+               (fx= (car rec) req-domain)
+               (fixnum? (cadr rec))
+               (fx>= (cadr rec) 0)
+               (%u8-byte-list? (caddr rec)))
         (begin
           (idwr-emmu-scope-tok-len-set! scope (cadr rec))
           (idwr-emmu-scope-spine-hash-set! scope (list->u8vector (caddr rec)))

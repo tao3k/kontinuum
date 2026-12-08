@@ -19,6 +19,7 @@
         profile-bundle-active-policy-digest
         profile-bundle-active-generation
         profile-bundle-rollback-count
+        profile-bundle-ticket-count
         profile-bundle-reset!)
 
 (def +pb-magic+                #x4B50424E) ; "KPBN"
@@ -34,6 +35,13 @@
 (def +fnv64-offset+ 14695981039346656037)
 (def +fnv64-prime+  1099511628211)
 (def +u64-mask+     #xFFFFFFFFFFFFFFFF)
+(def +u32-max+      #xFFFFFFFF)
+
+(def (%pb-u64-exact? x) => :boolean
+  (if (and (integer? x) (exact? x) (>= x 0) (<= x +u64-mask+)) #t #f))
+
+(def (%pb-u32-exact? x) => :boolean
+  (if (and (integer? x) (exact? x) (>= x 0) (<= x +u32-max+)) #t #f))
 
 (def (%fnv64-mix-u32 h v)
   (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv64-prime+) +u64-mask+))
@@ -138,9 +146,18 @@
           (fx<= kdt-rule-count 0) (fx> kdt-rule-count +kdt-max-rules+)
           (fx< (u32vector-length kdt-u32) (fx* kdt-rule-count +kdt-words-per-rule+))
           (fx<= max-sram-bytes 0)
+          (not (%pb-u32-exact? max-sram-bytes))
           (not (u32vector? pol-u32))
           (not (fx= pol-word-count +rp-wire-words+))
-          (fx< (u32vector-length pol-u32) +rp-wire-words+))
+          (fx< (u32vector-length pol-u32) +rp-wire-words+)
+          (not (or (fx= require-0ulp 0) (fx= require-0ulp 1)))
+          (fx<= generation 0)
+          (not (%pb-u32-exact? generation))
+          (not (%pb-u64-exact? wbt-digest))
+          (not (%pb-u64-exact? plan-digest))
+          (not (%pb-u64-exact? kdt-digest))
+          (not (%pb-u64-exact? pol-digest))
+          (not (%pb-u64-exact? bun-digest)))
     0
     (let* ((req0? (not (fx= require-0ulp 0)))
            (kdt-copy (%clone-u32 kdt-u32 (fx* kdt-rule-count +kdt-words-per-rule+)))
@@ -200,9 +217,12 @@
       (let ((idx %pb-active-idx))
         (if (or (fx< idx 0) (fx> idx 1))
           -1
-          (begin
-            (u32vector-set! %pb-tickets idx (fx+ (u32vector-ref %pb-tickets idx) 1))
-            idx))))))
+          (let ((cur (u32vector-ref %pb-tickets idx)))
+            (if (>= cur +u32-max+)
+              -1
+              (begin
+                (u32vector-set! %pb-tickets idx (+ cur 1))
+                idx))))))))
 
 (def (profile-bundle-release-ticket! (slot-idx : :fixnum))
   (when (and (fx>= slot-idx 0) (fx<= slot-idx 1))
@@ -239,6 +259,11 @@
 
 (def (profile-bundle-rollback-count)
   (%with-pb-lock (lambda () %pb-rollbacks)))
+
+(def (profile-bundle-ticket-count (slot-idx : :fixnum))
+  (if (or (fx< slot-idx 0) (fx> slot-idx 1))
+    0
+    (%with-pb-lock (lambda () (u32vector-ref %pb-tickets slot-idx)))))
 
 (def (profile-bundle-reset!)
   (%with-pb-lock

@@ -211,12 +211,42 @@
                            (lp (fx+ i 1)))))))
         (encode! a-f32 a-cnt pbase)
         (encode! b-f32 b-cnt (+ pbase a-len))))
-    (call-with-output-file path (lambda (port) (write-subu8vector out 0 (u8vector-length out) port)))
+    (%st-write-atomic-bytes! path out)
     (u8vector-length out)))
+
+(def %st-atomic-seq-mu (make-mutex 'safetensors-atomic-write-seq))
+(def %st-atomic-seq 0)
+
+(def (%st-write-atomic-bytes! (path : :string) (out : :u8vector)) => :void
+  (let* ((seq (begin
+                (mutex-lock! %st-atomic-seq-mu)
+                (try
+                  (set! %st-atomic-seq (fx+ %st-atomic-seq 1))
+                  %st-atomic-seq
+                  (finally (mutex-unlock! %st-atomic-seq-mu)))))
+         (tmp (string-append path ".st." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (port)
+          (write-subu8vector out 0 (u8vector-length out) port)
+          (force-output port)))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (%ends-with? (s : :string) (sfx : :string)) => :boolean
   (let ((sl (string-length s)) (xl (string-length sfx)))
-    (and (>= sl xl) (equal? (substring s (- sl xl) sl) sfx))))
+    (if (fx< sl xl)
+      #f
+      (let ((base (fx- sl xl)))
+        (let lp ((i 0))
+          (cond ((fx>= i xl) #t)
+                ((char=? (string-ref s (fx+ base i)) (string-ref sfx i)) (lp (fx+ i 1)))
+                (else #f)))))))
 
 ;; Fail-closed loader for HuggingFace/PEFT `.safetensors` LoRA files (`F32` / `F16`).
 ;; Returns `(values #t delta-stratum)` or `(values #f error-symbol)`.

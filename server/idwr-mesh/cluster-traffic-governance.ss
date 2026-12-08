@@ -40,6 +40,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -104,14 +105,18 @@
 (def (%validate-traffic-governance-bounds! p)
   (let ((w (.ref p 'canary-weight-percent)) (smi (.ref p 'sheddable-max-cluster-inflight))
         (rpm (.ref p 'tenant-cluster-max-rpm)) (bst (.ref p 'tenant-cluster-burst)))
-    (unless (and (integer? w) (>= w 0) (<= w 100))
+    (unless (and (integer? w) (exact? w) (>= w 0) (<= w 100))
       (error "cluster-traffic-governance: canary-weight-percent must be in [0, 100]" w))
-    (unless (and (integer? smi) (>= smi 0) (<= smi 1024))
+    (unless (and (integer? smi) (exact? smi) (>= smi 0) (<= smi 1024))
       (error "cluster-traffic-governance: sheddable-max-cluster-inflight must be in [0, 1024]" smi))
-    (unless (and (integer? rpm) (>= rpm 1) (<= rpm 1000000))
+    (unless (and (integer? rpm) (exact? rpm) (>= rpm 1) (<= rpm 1000000))
       (error "cluster-traffic-governance: tenant-cluster-max-rpm must be in [1, 1000000]" rpm))
-    (unless (and (integer? bst) (>= bst 1) (<= bst 10000))
+    (unless (and (integer? bst) (exact? bst) (>= bst 1) (<= bst 10000))
       (error "cluster-traffic-governance: tenant-cluster-burst must be in [1, 10000]" bst))
+    ;; Cross-verify governance envelope with pure-Scheme Ascent oracle (ADR-0182).
+    (let ((ev (ascent-verify-traffic-admission "standard" #t 0 smi rpm bst w #t)))
+      (unless (router-aref ev 'admitted #f)
+        (error "cluster-traffic-governance: Ascent governance bounds rejected" ev)))
     p))
 
 ;; True POO Prototype Method Inheritance with `(next-method)` override on `reload!` to sync `canary-weight-box`!
@@ -231,6 +236,27 @@
 (def (%now-sec)
   (time->seconds (current-time)))
 
+(def +max-tenant-buckets+ 4096)
+
+(def (%prune-tenant-buckets-locked! buckets burst rate now)
+  (when (fx>= (hash-length buckets) +max-tenant-buckets+)
+    (let ((evict '()))
+      (hash-for-each
+        (lambda (k v)
+          (when (and (pair? v)
+                     (>= (+ (car v) (* rate (max 0.0 (- now (cdr v))))) burst))
+            (set! evict (cons k evict))))
+        buckets)
+      (for-each (lambda (k) (hash-remove! buckets k)) evict)
+      ;; Fallback bounded eviction if all buckets are actively throttled.
+      (when (fx>= (hash-length buckets) +max-tenant-buckets+)
+        (let ((ks (hash-keys buckets))
+              (drop (fxmax 1 (fxquotient +max-tenant-buckets+ 4))))
+          (let lp ((rest ks) (n drop))
+            (when (and (pair? rest) (fx> n 0))
+              (hash-remove! buckets (car rest))
+              (lp (cdr rest) (fx- n 1)))))))))
+
 (def (%consume-tenant-token! r bearer-tok)
   (let* ((mtx    (.@ r mtx))
          (st     (.@ r traffic-gov-state))
@@ -246,6 +272,7 @@
       (lambda ()
         (let* ((buckets (.@ st tenant-buckets))
                (cur     (hash-get buckets tkey))
+               (_       (unless cur (%prune-tenant-buckets-locked! buckets burst rate now)))
                (toks    (if (pair? cur)
                           (min burst (+ (car cur) (* rate (max 0.0 (- now (cdr cur))))))
                           burst)))
@@ -263,7 +290,8 @@
 (def (%sum-backend-inflight probes)
   (let lp ((xs probes) (acc 0))
     (if (null? xs) acc
-      (lp (cdr xs) (+ acc (router-aref (car xs) 'inflight 0))))))
+      (let ((v (router-aref (car xs) 'inflight 0)))
+        (lp (cdr xs) (+ acc (if (and (integer? v) (exact? v) (> v 0)) v 0)))))))
 
 (def (cluster-traffic-governance-admit-request! r conn req bearer-tok probes pre-inflight)
   (let* ((st       (.@ r traffic-gov-state))
@@ -275,10 +303,19 @@
                          ((string=? raw-prio "sheddable") "sheddable")
                          (else "standard")))
          (max-shed (.ref proto 'sheddable-max-cluster-inflight))
+         (max-rpm  (.ref proto 'tenant-cluster-max-rpm))
+         (burst    (.ref proto 'tenant-cluster-burst))
+         (c-weight (unbox (.@ st canary-weight-box)))
          (forbid-c (.ref proto 'forbid-shed-critical))
-         (c-infl   (max pre-inflight (%sum-backend-inflight probes))))
+         (safe-pre (if (and (integer? pre-inflight) (exact? pre-inflight) (> pre-inflight 0))
+                     pre-inflight
+                     0))
+         (c-infl   (max safe-pre (%sum-backend-inflight probes)))
+         (has-tok? (%consume-tenant-token! r bearer-tok))
+         (ev       (ascent-verify-traffic-admission
+                     prio has-tok? c-infl max-shed max-rpm burst c-weight forbid-c)))
     (cond
-     ((not (%consume-tenant-token! r bearer-tok))
+     ((router-aref ev 'rate-limited #f)
       (http-write-json-response conn "429 Too Many Requests"
         (list->hash-table
           `(("ok"            . #f)
@@ -288,7 +325,7 @@
         extra-headers: '(("Retry-After" . "1")
                          ("X-Router-RateLimit-Scope" . "cluster-fairness")))
       #f)
-     ((and (string=? prio "sheddable") (>= c-infl max-shed))
+     ((router-aref ev 'priority-shed #f)
       (%tg-bump! r 'priority-shed-503-box 1)
       (http-write-json-response conn "503 Service Unavailable"
         (list->hash-table
@@ -301,8 +338,14 @@
         extra-headers: `((,shed-hdr . "true")
                          ("X-Inference-Priority" . ,prio)))
       #f)
+     ((not (router-aref ev 'admitted #f))
+      (http-write-json-response conn "400 Bad Request"
+        (list->hash-table
+          `(("ok"    . #f)
+            ("error" . ,(router-aref ev 'reason "invalid_governance_bounds")))))
+      #f)
      (else
-      (when (and (string=? prio "critical") forbid-c)
+      (when (router-aref ev 'critical-protected #f)
         (%tg-bump! r 'critical-admitted-box 1))
       #t))))
 
@@ -333,8 +376,10 @@
           (else
            (lp (cdr rest) first-non (cons (car rest) others))))))
 
-;; Smooth Bresenham weighted canary scheduler with strict sticky EMMU affinity
-;; preservation and automatic healthy-peer fallback when canary is unavailable.
+;; Smooth Bresenham weighted canary scheduler backed by the pure-Scheme Ascent
+;; Stratified Canary Eligibility Oracle (ADR-0182): strictly excludes draining,
+;; drained, sleeping, quarantined, or probe-unhealthy canary backends while
+;; preserving sticky EMMU affinity and automatic healthy-peer fallback.
 (def (cluster-traffic-governance-apply-canary! r ranked top-loc prev-id)
   (let* ((st       (.@ r traffic-gov-state))
          (proto    (unbox (.@ st proto-box)))
@@ -347,25 +392,49 @@
                     (lambda () (values (unbox (.@ st canary-target-box))
                                        (unbox (.@ st canary-weight-box))))
                     (lambda () (mutex-unlock! mtx)))))
-      (cond
-       ((or (<= weight 0) (not (string? target)) (= (string-length target) 0))
-        (cons ranked `((,lane-hdr . "stable"))))
-       ((and preserve
-             (or (not (string=? top-loc "cold_miss"))
-                 (and (string? prev-id) (> (string-length prev-id) 0))))
-        (%tg-bump! r 'affinity-pinned-box 1)
-        (cons ranked `((,lane-hdr . "affinity-pinned"))))
-       (else
-        (let* ((canary-healthy?
-                 (let lp ((xs ranked))
-                   (cond ((null? xs) #f)
-                         ((%probe-matches-target? (car xs) target) #t)
-                         (else (lp (cdr xs)))))))
-          (if (not canary-healthy?)
-            (begin
-              (%tg-bump! r 'canary-fallbacks-box 1)
-              (%tg-bump! r 'stable-routes-box 1)
-              (cons ranked `((,lane-hdr . "stable-canary-fallback"))))
+      (let* ((tgt-nonempty? (and (string? target) (> (string-length target) 0)))
+             (sticky-pin?   (and preserve
+                                 (or (not (string=? top-loc "cold_miss"))
+                                     (and (string? prev-id) (> (string-length prev-id) 0)))))
+             (b-idxs '()) (m-idxs '()) (drg-idxs '()) (drd-idxs '())
+             (slp-idxs '()) (q-idxs '()) (unh-idxs '()))
+        (let lp ((xs ranked) (pos 0))
+          (when (pair? xs)
+            (let* ((pr   (car xs))
+                   (raw  (router-aref pr 'idx -1))
+                   (idx  (if (and (integer? raw) (exact? raw) (>= raw 0)) raw pos))
+                   (hlth (router-aref pr 'healthy #t))
+                   (slp? (router-aref pr 'sleeping #f)))
+              (set! b-idxs (cons idx b-idxs))
+              (when (and tgt-nonempty? (%probe-matches-target? pr target))
+                (set! m-idxs (cons idx m-idxs)))
+              (when (and (>= raw 0) (cluster-router-backend-draining? r raw))
+                (set! drg-idxs (cons idx drg-idxs)))
+              (when (and (>= raw 0) (cluster-router-backend-drained? r raw))
+                (set! drd-idxs (cons idx drd-idxs)))
+              (when slp?
+                (set! slp-idxs (cons idx slp-idxs)))
+              (when (and (>= raw 0) (cluster-router-backend-quarantined? r raw))
+                (set! q-idxs (cons idx q-idxs)))
+              (when (not hlth)
+                (set! unh-idxs (cons idx unh-idxs)))
+              (lp (cdr xs) (fx+ pos 1)))))
+        (let* ((ev   (ascent-verify-traffic-canary-plan
+                       b-idxs m-idxs drg-idxs drd-idxs slp-idxs q-idxs unh-idxs
+                       weight tgt-nonempty? sticky-pin?))
+               (lane (router-aref ev 'lane "stable"))
+               (elig (router-aref ev 'canary-eligible '())))
+          (cond
+           ((string=? lane "stable")
+            (cons ranked `((,lane-hdr . "stable"))))
+           ((string=? lane "affinity-pinned")
+            (%tg-bump! r 'affinity-pinned-box 1)
+            (cons ranked `((,lane-hdr . "affinity-pinned"))))
+           ((not (string=? lane "canary-ready"))
+            (%tg-bump! r 'canary-fallbacks-box 1)
+            (%tg-bump! r 'stable-routes-box 1)
+            (cons ranked `((,lane-hdr . "stable-canary-fallback"))))
+           (else
             (let ((pick-canary?
                     (dynamic-wind
                       (lambda () (mutex-lock! mtx))
@@ -375,15 +444,20 @@
                           (if (>= next 100)
                             (begin (set-box! ab (- next 100)) #t)
                             (begin (set-box! ab next) #f))))
-                      (lambda () (mutex-unlock! mtx)))))
+                      (lambda () (mutex-unlock! mtx))))
+                  (elig-pred?
+                    (lambda (pr)
+                      (let ((raw (router-aref pr 'idx -1)))
+                        (and (%probe-matches-target? pr target)
+                             (or (< raw 0) (pair? (memv raw elig))))))))
               (if pick-canary?
                 (begin
                   (%tg-bump! r 'canary-routes-box 1)
-                  (cons (%move-matching-first ranked (lambda (pr) (%probe-matches-target? pr target)))
+                  (cons (%move-matching-first ranked elig-pred?)
                         `((,lane-hdr . "canary"))))
                 (begin
                   (%tg-bump! r 'stable-routes-box 1)
-                  (cons (%move-nonmatching-first ranked (lambda (pr) (%probe-matches-target? pr target)))
+                  (cons (%move-nonmatching-first ranked elig-pred?)
                         `((,lane-hdr . "stable")))))))))))))
 
 (def (cluster-traffic-governance-set-canary! r body)
@@ -400,10 +474,12 @@
                (tgt (if (> (string-length nid) 0) nid url))
                (w1  (.ref req 'weight_percent))
                (w   (if (>= w1 0) w1 (.ref req 'weight-percent))))
-          (unless (and (integer? w) (>= w 0) (<= w 100))
+          (unless (and (integer? w) (exact? w) (>= w 0) (<= w 100))
             (error "weight_percent must be in [0, 100]" w))
           (when (and (> w 0) (= (string-length tgt) 0))
             (error "canary_node_id or canary_url required when weight_percent > 0"))
+          (when (and (> (string-length tgt) 0) (not (traffic-safe-target-string? tgt)))
+            (error "canary target contains forbidden control or whitespace characters" tgt))
           (dynamic-wind
             (lambda () (mutex-lock! mtx))
             (lambda ()

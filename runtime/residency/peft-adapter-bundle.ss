@@ -353,9 +353,33 @@
             (%encode-tensor-any! out (+ pbase a0) af acnt dt)
             (%encode-tensor-any! out (+ pbase b0) bf bcnt dt)))
         (reverse plan))
-      (call-with-output-file cfg-path (lambda (p) (write-json p cfg)))
-      (call-with-output-file st-path (lambda (p) (write-subu8vector out 0 (u8vector-length out) p)))
+      (%peft-write-atomic! cfg-path (lambda (p) (write-json p cfg)))
+      (%peft-write-atomic! st-path (lambda (p) (write-subu8vector out 0 (u8vector-length out) p)))
       (values cfg-path st-path (u8vector-length out)))))
+
+(def %peft-atomic-seq-mu (make-mutex 'peft-atomic-write-seq))
+(def %peft-atomic-seq 0)
+
+(def (%peft-write-atomic! (path : :string) writer) => :void
+  (let* ((seq (begin
+                (mutex-lock! %peft-atomic-seq-mu)
+                (try
+                  (set! %peft-atomic-seq (fx+ %peft-atomic-seq 1))
+                  %peft-atomic-seq
+                  (finally (mutex-unlock! %peft-atomic-seq-mu)))))
+         (tmp (string-append path ".peft." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (writer p)
+          (force-output p)))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (%resolve-pattern-number pat (prefix : :string) (tmod-s : :string) default-val)
   (if (not (hash-table? pat))
@@ -680,7 +704,7 @@
 
 (def (save-sealed-peft-manifest! (path : :string) bundle (epoch : :integer := 0))
   (let ((m (seal-peft-bundle-manifest bundle epoch)))
-    (call-with-output-file path (lambda (p) (write-json p m)))
+    (%peft-write-atomic! path (lambda (p) (write-json p m)))
     m))
 
 (def (load-and-verify-sealed-peft-manifest (path : :string))

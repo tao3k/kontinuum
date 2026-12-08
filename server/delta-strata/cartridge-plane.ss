@@ -152,7 +152,35 @@
         (unless renamed?
           (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
+(def +gdn-cartridge-top-keys+
+  '("schema" "cartridge_id" "domain_tag" "policy_seal" "n_heads" "dk" "dv"
+    "token_count" "has_hard_reset" "lineage_ids" "content_seal"
+    "a_f32_hex" "b_f32_hex" "outer_fnv64_seal"))
+
+(def (%verify-cartridge-top-keys doc) => :boolean
+  (if (and (hash-table? doc)
+           (fx= (hash-length doc) (length +gdn-cartridge-top-keys+))
+           (let lp ((ks (hash-keys doc)))
+             (cond ((null? ks) #t)
+                   ((and (string? (car ks)) (member (car ks) +gdn-cartridge-top-keys+))
+                    (lp (cdr ks)))
+                   (else #f))))
+    #t
+    #f))
+
+(def (%all-nonempty-strings? xs) => :boolean
+  (if (and (list? xs)
+           (let lp ((r xs))
+             (cond ((null? r) #t)
+                   ((and (string? (car r)) (fx> (string-length (car r)) 0))
+                    (lp (cdr r)))
+                   (else #f))))
+    #t
+    #f))
+
 ;; Fail-closed cross-PID reload (`404` missing, `422` corrupt/tampered, `403` tenant/policy).
+;; Enforces exact 14-key schema allowlist, whole-document canonical raw-byte parity
+;; `(string=? raw (tl-canonical-json doc))`, and double FNV-64 sealing (ADR-0182).
 (def (load-gdn-cartridge-disk! (in-path : :string) expected-domain expected-policy-seal)
   (cond
    ((fx= (string-length in-path) 0)
@@ -165,7 +193,7 @@
    (else
     (let* ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string in-path))))
            (doc (and (string? raw) (tl-parse-json raw))))
-      (if (not doc)
+      (if (not (and doc (%verify-cartridge-top-keys doc)))
         (values #f 422 (hash ("error" "corrupt-cartridge-json") ("path" in-path)))
         (let ((sch   (hash-get doc "schema"))
               (cid   (hash-get doc "cartridge_id"))
@@ -182,29 +210,32 @@
               (bhex  (hash-get doc "b_f32_hex"))
               (outer (hash-get doc "outer_fnv64_seal")))
           (if (not (and (equal? sch +gdn-cartridge-disk-schema+)
-                        (string? cid) (integer? d) (string? s)
+                        (string? cid) (integer? d) (exact? d) (string? s)
                         (fixnum? nh) (fixnum? dk) (fixnum? dv)
-                        (integer? tcnt) (>= tcnt 0) (boolean? rst?)
-                        (list? lin) (string? cseal) (string? ahex) (string? bhex)
+                        (integer? tcnt) (exact? tcnt) (>= tcnt 0) (boolean? rst?)
+                        (%all-nonempty-strings? lin)
+                        (string? cseal) (string? ahex) (string? bhex)
                         (string? outer)))
             (values #f 422 (hash ("error" "invalid-cartridge-schema") ("path" in-path)))
-            (let ((exp-outer (tl-hex64 (fnv64-string
-                                         (%outer-cartridge-payload
-                                           cid d s nh dk dv tcnt rst? lin cseal ahex bhex)))))
-              (if (not (string=? outer exp-outer))
-                (values #f 422 (hash ("error" "cartridge-outer-seal-mismatch") ("path" in-path)))
-                (let ((af (%hex->f32vector ahex (fx* nh (fx* dk dk))))
-                      (bf (%hex->f32vector bhex (fx* nh (fx* dk dv)))))
-                  (if (not (and af bf))
-                    (values #f 422 (hash ("error" "corrupt-cartridge-hex-payload") ("path" in-path)))
-                    (let ((cart (make-gdn-algebraic-cartridge-rec
-                                  cid d s nh dk dv tcnt rst? af bf lin cseal)))
-                      (let-values (((vok vcode vrep)
-                                    (verify-gdn-cartridge-integrity
-                                      cart expected-domain expected-policy-seal)))
-                        (if vok
-                          (values #t 200 cart)
-                          (values #f vcode vrep)))))))))))))))
+            (if (not (string=? raw (tl-canonical-json doc)))
+              (values #f 422 (hash ("error" "cartridge-canonical-parity-mismatch") ("path" in-path)))
+              (let ((exp-outer (tl-hex64 (fnv64-string
+                                           (%outer-cartridge-payload
+                                             cid d s nh dk dv tcnt rst? lin cseal ahex bhex)))))
+                (if (not (string=? outer exp-outer))
+                  (values #f 422 (hash ("error" "cartridge-outer-seal-mismatch") ("path" in-path)))
+                  (let ((af (%hex->f32vector ahex (fx* nh (fx* dk dk))))
+                        (bf (%hex->f32vector bhex (fx* nh (fx* dk dv)))))
+                    (if (not (and af bf))
+                      (values #f 422 (hash ("error" "corrupt-cartridge-hex-payload") ("path" in-path)))
+                      (let ((cart (make-gdn-algebraic-cartridge-rec
+                                    cid d s nh dk dv tcnt rst? af bf lin cseal)))
+                        (let-values (((vok vcode vrep)
+                                      (verify-gdn-cartridge-integrity
+                                        cart expected-domain expected-policy-seal)))
+                          (if vok
+                            (values #t 200 cart)
+                            (values #f vcode vrep))))))))))))))))
 
 ;; True-SMP mutex-guarded content-addressed Algebraic Cartridge Bank.
 ;; Stores atomic precompiled modules and FIFO-caches composed order permutations.

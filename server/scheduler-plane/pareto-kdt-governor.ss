@@ -161,42 +161,75 @@
         (%cas-advance-gen! (pareto-kdt-table-gen-word-box tbl) (if require-audit? 1 0))
         #t))))
 
-;; Persistent S-expression Pareto KDT profile cache (zero external dependencies)
+(def %pkdt-atomic-seq-mu (make-mutex 'pkdt-atomic-write-seq))
+(def %pkdt-atomic-seq 0)
+
+(def (%pkdt-write-atomic-form! (path : :string) form) => :void
+  (let* ((seq (begin
+                (mutex-lock! %pkdt-atomic-seq-mu)
+                (try
+                  (set! %pkdt-atomic-seq (fx+ %pkdt-atomic-seq 1))
+                  %pkdt-atomic-seq
+                  (finally (mutex-unlock! %pkdt-atomic-seq-mu)))))
+         (tmp (string-append path ".pkdt." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (port)
+          (write form port)
+          (newline port)
+          (force-output port)))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+
+;; Persistent S-expression Pareto KDT profile cache (atomic temp + rename, ADR-0182)
 (def (pareto-kdt-save-profile! (tbl : pareto-kdt-table) (path : :string)) => :boolean
-  (let* ((segs (pareto-kdt-table-segments tbl))
-         (n    (vector-length segs))
-         (w    (pareto-kdt-table-gen-word tbl))
-         (entries
-          (let lp ((i 0) (acc '()))
-            (if (fx>= i n)
-              (reverse acc)
-              (let ((s (:- (vector-ref segs i) kdt-segment)))
-                (lp (fx+ i 1)
-                    (cons (list i (kdt-segment-slot-id s) (kdt-segment-sram-bytes s)
-                                (kdt-segment-is-0ulp? s) (kdt-segment-active-us s))
-                          acc)))))))
-    (call-with-output-file path
-      (lambda (port)
-        (write (list 'kont-pareto-kdt-v1 (pareto-kdt-table-backend tbl)
-                     (kdt-word-custody w) (kdt-word-gen w) entries)
-               port)
-        (newline port)))
-    (atomic-fxbox-fetch-add! *pkdt-profile-io* 1 (memory-order relaxed))
-    #t))
+  (if (fx= (string-length path) 0)
+    #f
+    (let* ((segs (pareto-kdt-table-segments tbl))
+           (n    (vector-length segs))
+           (w    (pareto-kdt-table-gen-word tbl))
+           (entries
+            (let lp ((i 0) (acc '()))
+              (if (fx>= i n)
+                (reverse acc)
+                (let ((s (:- (vector-ref segs i) kdt-segment)))
+                  (lp (fx+ i 1)
+                      (cons (list i (kdt-segment-slot-id s) (kdt-segment-sram-bytes s)
+                                  (kdt-segment-is-0ulp? s) (kdt-segment-active-us s))
+                            acc)))))))
+      (%pkdt-write-atomic-form!
+        path
+        (list 'kont-pareto-kdt-v1 (pareto-kdt-table-backend tbl)
+              (kdt-word-custody w) (kdt-word-gen w) entries))
+      (atomic-fxbox-fetch-add! *pkdt-profile-io* 1 (memory-order relaxed))
+      #t)))
 
 (def (pareto-kdt-load-profile! (tbl : pareto-kdt-table) (path : :string)) => :fixnum
-  (let* ((form (call-with-input-file path read))
+  (let* ((form (with-catch (lambda (_) #f)
+                 (lambda () (and (fx> (string-length path) 0)
+                                 (file-exists? path)
+                                 (call-with-input-file path read)))))
          (applied 0))
-    (when (and (pair? form) (eq? (car form) 'kont-pareto-kdt-v1))
+    (when (and (list? form) (fx>= (length form) 5) (eq? (car form) 'kont-pareto-kdt-v1))
       (let ((entries (list-ref form 4)))
-        (for-each
-          (lambda (e)
-            (when (pareto-kdt-admit-candidate!
-                    tbl (:- (list-ref e 0) :fixnum) (:- (list-ref e 1) :fixnum)
-                    (:- (list-ref e 2) :fixnum) (:- (list-ref e 3) :boolean)
-                    (:- (list-ref e 4) :fixnum))
-              (set! applied (fx+ applied 1))))
-          entries)))
+        (when (list? entries)
+          (for-each
+            (lambda (e)
+              (when (and (list? e) (fx>= (length e) 5)
+                         (fixnum? (list-ref e 0)) (fixnum? (list-ref e 1))
+                         (fixnum? (list-ref e 2)) (boolean? (list-ref e 3))
+                         (fixnum? (list-ref e 4))
+                         (pareto-kdt-admit-candidate!
+                           tbl (:- (list-ref e 0) :fixnum) (:- (list-ref e 1) :fixnum)
+                           (:- (list-ref e 2) :fixnum) (:- (list-ref e 3) :boolean)
+                           (:- (list-ref e 4) :fixnum)))
+                (set! applied (fx+ applied 1))))
+            entries))))
     (atomic-fxbox-fetch-add! *pkdt-profile-io* 1 (memory-order relaxed))
     applied))
 

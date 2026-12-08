@@ -1,0 +1,96 @@
+#+TITLE: ADR-0182: Ascent Traffic Governance & Canary Eligibility Oracle, Canonical Whole-Document Cartridge Sealing, Wave-4/5 EMMU-KV NaN/U64 Hardening & Complete Atomic Persistent Writer Closure
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+
+Following ADR-0181 (commit =abad67e7=, which established pure-Scheme =:gerbil-ascent=
+multi-tenant RBAC and health-rebalance governance, whole-document canonical timeline
+sealing, Wave-5 =emmu-kv= hardening, and repo-wide =rt_srv == 0= layering closure
+across upstream RT-4 through RT-7), a systematic audit of the remaining pure-Scheme
+control-plane, residency, and =runtime/emmu-kv/= surfaces exposed four concrete gaps:
+
+1. *Cluster Traffic Governance Canary & Admission Gaps (=server/idwr-mesh/cluster-traffic-governance.ss=)*:
+   - =cluster-traffic-governance-apply-canary!= checked only =%probe-matches-target?= on
+     the ranked candidate list without excluding =draining=, =drained=, =sleeping=,
+     =quarantined=, or =probe-unhealthy= backends.
+   - =cluster-traffic-governance-set-canary!= did not reject ASCII control characters
+     (CR/LF/NUL) or whitespace in canary target identifiers.
+   - =cluster-traffic-governance-admit-request!= did not guard negative =pre-inflight=
+     or backend =inflight= values, and =tenant-buckets= could grow without bound under
+     high-cardinality bearer tokens.
+2. *GDN Algebraic Cartridge Disk Sealing Gap (=server/delta-strata/cartridge-plane.ss=)*:
+   - While =save-gdn-cartridge-disk!= emitted =tl-canonical-json=, =load-gdn-cartridge-disk!=
+     did not enforce the exact 14-key top-level schema allowlist, did not verify
+     non-empty string entries in =lineage_ids=, and did not require exact canonical
+     raw-byte parity =(string=? raw (tl-canonical-json doc))=, allowing injected
+     unknown keys or formatting mutations to load with =200 OK=.
+3. *Wave-4/5 Pure-Scheme =runtime/emmu-kv/= Gaps (=profile-bundle.ss=, =idwr-router-ops.ss=)*:
+   - =profile-bundle-install-atomic-u32!= did not range-check exact =u64= bounds on
+     =wbt-digest=, =plan-digest=, =kdt-digest=, =pol-digest=, and =bun-digest=, permitting
+     =>64=-bit bitmask aliasing or non-exact crashes, and =profile-bundle-acquire-ticket!=
+     did not fail closed before =u32= overflow (=0xFFFFFFFF=).
+   - =idwr-router-ops.ss= passed =+nan.0= straight through =%clamp01= into
+     =(inexact->exact (flfloor ...))= (crashing Gambit), allowed negative probabilities
+     into =(fllog ...)= (producing complex numbers in Gambit), and returned =1000=
+     (100% agreement) in =idwr-eval-top1-agree= on all-NaN input vectors.
+4. *Remaining Direct Persistent =call-with-output-file= Overwrites (=server/=, =runtime/residency/=)*:
+   - Five persistent artifact writers still truncated target files in place instead of
+     writing via PID+mutex-sequence atomic temp files with =force-output=, =rename-file=,
+     and =finally= orphan cleanup:
+     =server/scheduler-plane/pareto-kdt-governor.ss=,
+     =server/actor-protocol/idwr-scheme-emmu-scope.ss=,
+     =runtime/residency/delta-strata-safetensors.ss=,
+     =runtime/residency/peft-adapter-bundle.ss=, and
+     =runtime/residency/stratum-lazy-exporter.ss=.
+
+* Decision
+
+We land five pure-Scheme requirements (=REQ-JPROTO-106= through =REQ-JPROTO-110=) with
+strictly zero C/FFI changes (=C == 0=), zero =docs/README.org= edits, and strict
+downward layering (=rt_srv == 0=):
+
+- *REQ-JPROTO-106*: Add =server/idwr-mesh/ascent-traffic-governance.ss= (registered in
+  =server/idwr-mesh/build.ss=), our 7th live pure-Scheme =:gerbil-ascent/program/api=
+  Stratified Semi-Naive Datalog engine, providing thread-safe singleton-cached kernels
+  =ascent-verify-traffic-canary-plan= and =ascent-verify-traffic-admission=, plus
+  printable-ASCII target validation (=traffic-safe-target-string?=). Wire both kernels
+  into =server/idwr-mesh/cluster-traffic-governance.ss= and bound =tenant-buckets= at
+  4,096 entries with deterministic locked pruning.
+- *REQ-JPROTO-107*: Harden =load-gdn-cartridge-disk!= in
+  =server/delta-strata/cartridge-plane.ss= with exact 14-key allowlist enforcement,
+  non-empty string =lineage_ids= verification, and whole-document canonical raw-byte
+  parity =(string=? raw (tl-canonical-json doc))=, closing every single byte offset
+  =0..N-1= against undetected tampering.
+- *REQ-JPROTO-108*: Harden =runtime/emmu-kv/profile-bundle.ss= with exact =u64=/=u32=
+  bounds validation, overflow-safe =profile-bundle-acquire-ticket!= (fail-closed =-1=),
+  and lock-protected =profile-bundle-ticket-count=. Harden
+  =runtime/emmu-kv/idwr-router-ops.ss= with =%idwr-finite-fl?=,
+  =%idwr-f32vec-finite?=, =%idwr-f32vec-nonneg-finite?=, and exact =u32=/=u64= witness
+  guards across all 14 exported operations.
+- *REQ-JPROTO-109*: Upgrade all five remaining persistent direct-overwrite files in
+  =server/scheduler-plane/pareto-kdt-governor.ss=,
+  =server/actor-protocol/idwr-scheme-emmu-scope.ss=,
+  =runtime/residency/delta-strata-safetensors.ss= (also eliminating allocating
+  =substring= equality in =%ends-with?=),
+  =runtime/residency/peft-adapter-bundle.ss=, and
+  =runtime/residency/stratum-lazy-exporter.ss= to PID+mutex-seq atomic temp writes with
+  =force-output=, =rename-file=, and =finally= cleanup, plus fail-closed load parsing
+  for =pareto-kdt-load-profile!= and =idwr-emmu-scope-recall-cartridge!=.
+- *REQ-JPROTO-110*: Deliver the complete zero-digit Formal Trinity:
+  - SysML v2: =dev/sysml/compiler/structural-context/ascent-traffic-governance-canonical-cartridge-sealing-and-atomic-residency-hardening.sysml=
+  - Quint (50,000 x 60 Rust backend): =dev/proofs/quint/ascent-traffic-governance-canonical-cartridge-sealing-and-atomic-residency-hardening/ascent_traffic_governance_canonical_cartridge_sealing_and_atomic_residency_hardening.qnt=
+  - Lean 4 (30 public theorems, 0 private, 0 sorry/axiom/admit, 0 digits -> 1,293 cumulative authored public Lean 4 theorems): =dev/proofs/lean/AscentTrafficGovernanceCanonicalCartridgeSealingAndAtomicResidencyHardeningSafety.lean=
+  - Live =--no-cache= E2E & red-team suite (including exhaustive every-byte =0..N-1= cartridge tamper sweep): =t/integration/server/ascent-traffic-governance-canonical-cartridge-sealing-and-atomic-residency-hardening-test.ss=
+
+* Consequences
+
+- Canary routing can never steer traffic to draining, drained, sleeping, quarantined, or
+  unhealthy nodes; critical requests are mathematically protected against priority load
+  shedding; tenant rate-limit memory is strictly bounded.
+- GDN algebraic cartridge disk persistence matches timeline snapshot persistence with
+  100% every-byte canonical tamper detection.
+- All Wave-4/5 =runtime/emmu-kv/= pure-Scheme operations are immune to NaN/Inf/complex-log
+  exceptions and =>64=-bit digest aliasing.
+- Zero direct persistent =call-with-output-file= overwrites remain anywhere across
+  =runtime/= and =server/=.

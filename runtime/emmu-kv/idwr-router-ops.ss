@@ -54,18 +54,50 @@
 (def +idwr-ee-continue-slice+     2)
 (def +idwr-ee-escape-full+        3)
 
+(def +idwr-u32-max+               #xFFFFFFFF)
+(def +idwr-u64-max+               #xFFFFFFFFFFFFFFFF)
+
+(def (%idwr-finite-fl? (x : :flonum)) => :boolean
+  (if (and (not (flnan? x)) (not (flinfinite? x))) #t #f))
+
+(def (%idwr-f32vec-finite? (v : :f32vector) (n : :fixnum)) => :boolean
+  (let lp ((i 0))
+    (cond ((fx>= i n) #t)
+          ((not (%idwr-finite-fl? (f32vector-ref v i))) #f)
+          (else (lp (fx+ i 1))))))
+
+(def (%idwr-f32vec-nonneg-finite? (v : :f32vector) (n : :fixnum)) => :boolean
+  (let lp ((i 0))
+    (cond ((fx>= i n) #t)
+          (else
+           (let ((x (f32vector-ref v i)))
+             (if (and (%idwr-finite-fl? x) (fl>= x 0.0))
+               (lp (fx+ i 1))
+               #f))))))
+
+(def (%idwr-u32-exact? x) => :boolean
+  (if (and (integer? x) (exact? x) (>= x 0) (<= x +idwr-u32-max+)) #t #f))
+
+(def (%idwr-u64-exact? x) => :boolean
+  (if (and (integer? x) (exact? x) (>= x 0) (<= x +idwr-u64-max+)) #t #f))
+
 (def (%clamp01 (x : :flonum)) => :flonum
-  (cond ((fl< x 0.0) 0.0)
+  (cond ((not (%idwr-finite-fl? x)) 0.0)
+        ((fl< x 0.0) 0.0)
         ((fl> x 1.0) 1.0)
         (else x)))
 
 (def (%fl->u32-round (x : :flonum)) => :fixnum
-  (inexact->exact (flfloor (fl+ x 0.5))))
+  (if (or (not (%idwr-finite-fl? x)) (fl< x 0.0))
+    0
+    (inexact->exact (flfloor (fl+ x 0.5)))))
 
 (def (idwr-profile-admitted (shared-tok : :fixnum) (extra-enc : :fixnum)
                             (brier-delta : :fixnum) (max-brier : :fixnum))
   (if (and (not (fx= shared-tok 0))
            (fx= extra-enc 0)
+           (fx>= brier-delta 0)
+           (fx>= max-brier 0)
            (fx<= max-brier +idwr-max-brier-delta-milli+)
            (fx<= brier-delta max-brier))
     1 0))
@@ -73,15 +105,17 @@
 (def (idwr-witness-pack range-offset (profile-slot : :fixnum)
                         (confidence-u8 : :fixnum) (trigger-tag : :fixnum)
                         (flags : :fixnum))
-  (bitwise-ior
-    (bitwise-and range-offset #xFFFFFFFF)
-    (arithmetic-shift (fxand profile-slot #xFF) 32)
-    (arithmetic-shift (fxand confidence-u8 #xFF) 40)
-    (arithmetic-shift (fxand trigger-tag #xFF) 48)
-    (arithmetic-shift (fxand flags #xFF) 56)))
+  (let ((ro (if (%idwr-u32-exact? range-offset) range-offset 0)))
+    (bitwise-ior
+      (bitwise-and ro #xFFFFFFFF)
+      (arithmetic-shift (fxand profile-slot #xFF) 32)
+      (arithmetic-shift (fxand confidence-u8 #xFF) 40)
+      (arithmetic-shift (fxand trigger-tag #xFF) 48)
+      (arithmetic-shift (fxand flags #xFF) 56))))
 
 (def (idwr-witness-unpack! word (out5 : :u32vector))
-  (if (fx< (u32vector-length out5) 5)
+  (if (or (fx< (u32vector-length out5) 5)
+          (not (%idwr-u64-exact? word)))
     0
     (begin
       (u32vector-set! out5 0 (extract-bit-field 32 0 word))
@@ -139,13 +173,19 @@
                          (k : :fixnum) (dim : :fixnum)
                          (out-p : :f32vector) (out-m : :u32vector))
   (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+) (fx<= dim 0)
+          (not (%idwr-finite-fl? head-b))
           (fx< (f32vector-length opt-h) (fx* k dim))
           (fx< (f32vector-length wq) (fx* dim dim))
           (fx< (f32vector-length wk) (fx* dim dim))
           (fx< (f32vector-length wv) (fx* dim dim))
           (fx< (f32vector-length head-w) dim)
           (fx< (f32vector-length out-p) 21)
-          (fx< (u32vector-length out-m) 3))
+          (fx< (u32vector-length out-m) 3)
+          (not (%idwr-f32vec-finite? opt-h (fx* k dim)))
+          (not (%idwr-f32vec-finite? wq (fx* dim dim)))
+          (not (%idwr-f32vec-finite? wk (fx* dim dim)))
+          (not (%idwr-f32vec-finite? wv (fx* dim dim)))
+          (not (%idwr-f32vec-finite? head-w dim)))
     0
     (let* ((kd (fx* k dim))
            (q-buf (make-f32vector kd 0.0))
@@ -218,13 +258,21 @@
   (if (or (fx< (f32vector-length in-p) 21)
           (fx< (u32vector-length in-m) 3)
           (fx< (u64vector-length out3) 3)
-          (fx<= tau-up tau-down))
+          (fx<= tau-up tau-down)
+          (not (%idwr-finite-fl? lf))
+          (not (%idwr-finite-fl? lb))
+          (not (%idwr-finite-fl? (f32vector-ref in-p 20)))
+          (not (%idwr-u32-exact? range-offset))
+          (not (%idwr-u64-exact? recorded-witness)))
     0
     (let ((k (u32vector-ref in-m 1)))
       (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
               (fx< (f32vector-length fc) k)
               (fx< (f32vector-length bc) k)
-              (fx< (u8vector-length ap) k))
+              (fx< (u8vector-length ap) k)
+              (not (%idwr-f32vec-nonneg-finite? in-p k))
+              (not (%idwr-f32vec-finite? fc k))
+              (not (%idwr-f32vec-finite? bc k)))
         0
         (let-values (((best-a)
                       (let lp ((i 0) (ba 0) (bu -1e300))
@@ -280,11 +328,14 @@
           (fx< (u32vector-length in-m) 3)
           (fx< (u32vector-length out6) 6)
           (fx<= probe-layer 0)
-          (fx>= probe-layer total-layers))
+          (fx>= probe-layer total-layers)
+          (fx< tau-ee 0) (fx< tau-margin 0) (fx< brier-delta 0)
+          (not (%idwr-finite-fl? (f32vector-ref in-p 20))))
     0
     (let ((k (u32vector-ref in-m 1))
           (chosen (u32vector-ref in-m 0)))
-      (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+))
+      (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
+              (not (%idwr-f32vec-finite? in-p k)))
         0
         (let lp ((i 0) (top1 -1.0) (top2 -1.0))
           (if (fx>= i k)
@@ -323,7 +374,9 @@
                           (req-mb : :fixnum) (out4 : :u32vector))
   (if (or (fx< (f32vector-length in-p) 21)
           (fx< (u32vector-length in-m) 3)
-          (fx< (u32vector-length out4) 4))
+          (fx< (u32vector-length out4) 4)
+          (fx< req-mb 0) (fx< risk-milli 0) (fx< target-prof 0)
+          (not (%idwr-finite-fl? (f32vector-ref in-p 20))))
     0
     (let ((k (u32vector-ref in-m 1))
           (chosen (u32vector-ref in-m 0)))
@@ -401,9 +454,13 @@
                                 (tau-halt : :fixnum) (brier-delta : :fixnum)
                                 (out2 : :u32vector))
   (if (or (fx<= dim 0)
+          (fx< brier-delta 0)
+          (not (%idwr-finite-fl? pb))
           (fx< (f32vector-length h) dim)
           (fx< (f32vector-length pw) dim)
-          (fx< (u32vector-length out2) 2))
+          (fx< (u32vector-length out2) 2)
+          (not (%idwr-f32vec-finite? h dim))
+          (not (%idwr-f32vec-finite? pw dim)))
     0
     (let ((probe-bytes (fx* (fx+ dim 1) 4)))
       (if (fx> probe-bytes +idwr-max-parasitic-probe-b+)
@@ -426,13 +483,15 @@
   (if (or (fx<= ns 0) (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
           (fx< (f32vector-length rp) (fx* ns k))
           (fx< (f32vector-length qp) (fx* ns k))
-          (fx< (u32vector-length lb) ns))
+          (fx< (u32vector-length lb) ns)
+          (not (%idwr-f32vec-finite? rp (fx* ns k)))
+          (not (%idwr-f32vec-finite? qp (fx* ns k))))
     1000
     (let s-lp ((s 0) (b-ref 0.0) (b-q 0.0))
       (if (fx>= s ns)
         (let* ((denom (exact->inexact (fx* ns k)))
                (delta (flabs (fl/ (fl- b-q b-ref) denom)))
-               (clamped (if (fl> delta 1.0) 1.0 delta)))
+               (clamped (if (or (not (%idwr-finite-fl? delta)) (fl> delta 1.0)) 1.0 delta)))
           (%fl->u32-round (fl* clamped 1000.0)))
         (let ((y (u32vector-ref lb s))
               (base (fx* s k)))
@@ -448,7 +507,9 @@
                            (ns : :fixnum) (k : :fixnum))
   (if (or (fx<= ns 0) (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
           (fx< (f32vector-length rp) (fx* ns k))
-          (fx< (f32vector-length qp) (fx* ns k)))
+          (fx< (f32vector-length qp) (fx* ns k))
+          (not (%idwr-f32vec-finite? rp (fx* ns k)))
+          (not (%idwr-f32vec-finite? qp (fx* ns k))))
     0
     (let s-lp ((s 0) (agree 0))
       (if (fx>= s ns)
@@ -503,7 +564,9 @@
   (if (or (fx<= dim 0)
           (fx< (f32vector-length wv) (fx* dim dim))
           (fx< (f32vector-length hw) dim)
-          (fx< (f32vector-length out-we) dim))
+          (fx< (f32vector-length out-we) dim)
+          (not (%idwr-f32vec-finite? wv (fx* dim dim)))
+          (not (%idwr-f32vec-finite? hw dim)))
     0
     (let d-lp ((d 0))
       (if (fx>= d dim)
@@ -524,6 +587,7 @@
                                 (out-p : :f32vector) (out-m : :u32vector))
   (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
           (fx<= dim 0) (fx<= proj-dim 0) (fx> proj-dim 256)
+          (not (%idwr-finite-fl? hb))
           (fx< batch-rows k)
           (fx< (f32vector-length bx) (fx* batch-rows dim))
           (fx< (u32vector-length tn) k)
@@ -532,7 +596,12 @@
           (fx< (f32vector-length hw) dim)
           (fx< (f32vector-length we) dim)
           (fx< (f32vector-length out-p) 21)
-          (fx< (u32vector-length out-m) 3))
+          (fx< (u32vector-length out-m) 3)
+          (not (%idwr-f32vec-finite? bx (fx* batch-rows dim)))
+          (not (%idwr-f32vec-finite? wqt (fx* dim proj-dim)))
+          (not (%idwr-f32vec-finite? wkt (fx* dim proj-dim)))
+          (not (%idwr-f32vec-finite? hw dim))
+          (not (%idwr-f32vec-finite? we dim)))
     0
     (let ((max-row (let lp ((i 0) (mr 0))
                      (if (fx>= i k) mr
