@@ -7,7 +7,7 @@
 ;;;   `Qwen4-35B-A3B` (`V=151,665`) and `Gemma-4-26B/31B` (`V=262,144`):
 ;;;     1. Live `smp-parallel-sample-logits-f32!` with legacy `top_n=0` (forced Pass-2 `exp()`)
 ;;;     2. Live `smp-parallel-sample-logits-f32!` with `M14b` `top_n=-1` (zero-waste gate + `M14a` sparse-NEON!)
-;;;     3. `M14c` `smp-spsc-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — 1 FFI call, 0 GC!)
+;;;     3. `M14c` `smp-parallel-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — True-SMP!)
 ;;;   Verifies 100% bit-exact (`0-ULP`) parity and `gc=0` across 5 trials.
 
 (import :tao3k/kontinuum/server/smp-plane/smp-prep
@@ -116,8 +116,8 @@
       ;; Warmup + exactness check
       (smp-parallel-sample-logits-f32! V jobs-lp o-lp clps tcnts tids tlps 2 8)
       (smp-parallel-sample-logits-f32! V jobs-nolp o-nolp clps tcnts tids tlps 2 8)
-      (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
-      (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
+      (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
+      (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
       (let ((exact? (and (equal? o-lp o-nolp) (equal? o-lp o-s1) (equal? o-lp o-s8))))
         (displayln "=== " label " (V=" V " R=" R " H=" H " B=" B " stoch=" stoch? " exact=" exact? ") ===")
         (let tr ((t 1))
@@ -139,13 +139,13 @@
                    (g2 (gc-count))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
+                          (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
                           (lp (fx+ i 1)))))
                    (t3 (now-us))
                    (g3 (gc-count))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
+                          (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
                           (lp (fx+ i 1)))))
                    (t4 (now-us))
                    (g4 (gc-count))

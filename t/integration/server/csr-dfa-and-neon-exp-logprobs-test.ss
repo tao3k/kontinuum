@@ -89,7 +89,7 @@
             (c-kont-dfa-destroy dfa)
             (c-kont-tok-destroy tok)))))
 
-    (test-case "M15c: wait-free 16KiB SPSC multi-state cold DFA compilation parity across w=1/4/8/auto"
+    (test-case "M15c: True-SMP multi-state cold DFA compilation parity across w=1/4/8/auto"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (V   (c-kont-tok-vocab-size tok))
              (N   64)
@@ -107,17 +107,17 @@
              (p8 (make-u32vector N 0))
              (pa (make-u32vector N 0)))
         (try
-          (check (smp-spsc-compile-dfa-states! d1 tok V states N p1 active-w: 1) => N)
-          (check (smp-spsc-compile-dfa-states! d4 tok V states N p4 active-w: 4) => N)
-          (check (smp-spsc-compile-dfa-states! d8 tok V states N p8 active-w: 8) => N)
-          (check (smp-spsc-compile-dfa-states! da tok V states N pa active-w: 0) => N)
+          (check (smp-parallel-compile-dfa-states! d1 tok V states N p1 active-w: 1) => N)
+          (check (smp-parallel-compile-dfa-states! d4 tok V states N p4 active-w: 4) => N)
+          (check (smp-parallel-compile-dfa-states! d8 tok V states N p8 active-w: 8) => N)
+          (check (smp-parallel-compile-dfa-states! da tok V states N pa active-w: 0) => N)
           (check p4 => p1)
           (check p8 => p1)
           (check pa => p1)
           ;; Out-of-bounds state returns popcount 0 fail-closed
           (let ((oob-st (s32vector -1 N 0))
                 (oob-pop (make-u32vector 3 99)))
-            (check (smp-spsc-compile-dfa-states! d1 tok V oob-st 3 oob-pop active-w: 1) => 3)
+            (check (smp-parallel-compile-dfa-states! d1 tok V oob-st 3 oob-pop active-w: 1) => 3)
             (check (u32vector-ref oob-pop 0) => 0)
             (check (u32vector-ref oob-pop 1) => 0)
             (check (u32vector-ref oob-pop 2) => (u32vector-ref p1 0)))

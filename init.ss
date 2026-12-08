@@ -14,7 +14,9 @@
     mount: Std
     export: StdSource
     :test-dir "./t"
+    (types)
     (contracts)
+    (ops)
     (algorithms
       +smooth-roofline
       +csr-graph

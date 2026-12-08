@@ -12,7 +12,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorOffheapBioAndShmBatchSafety.lean` (8/8)
 ;;; and CBMC `6.11.0 --z3` (`0/113`, `3/3` negative mutants).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
+(import :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
@@ -89,35 +90,12 @@
         h21-compact-into!
         h21-verify-compacted-count
         h22-select-cascade-stage
-        ;; M4/M5a/M8 zero-syscall barrier stats, dual L2 cluster & 16KiB bytesNoCopy
-        shm-par-barrier-stats
+        ;; Dual L2 cluster, 16KiB bytesNoCopy, M5b page buf, M8/M10/M11 pure planners
         m4-partition-dual-cluster
         m4-pick-cluster-cursor
         m5-bytes-nocopy-eligible?
         m8-triple-overlap-wave-ns
-        ;; M7 16KiB-page wait-free SPSC worker ring, M5b page buf & M8 saved ns
-        spsc-worker-pool
-        spsc-worker-pool?
-        open-spsc-worker-pool!
-        close-spsc-worker-pool!
-        spsc-pool-mailbox-addr
-        spsc-pool-n-workers
-        spsc-dispatch-noop!
-        spsc-dispatch-hash-u32!
-        spsc-dispatch-memo-graft-batch!
-        spsc-pool-stats
-        spsc-pool-stats-ex
         m10-select-active-workers
-        spsc-dispatch-noop-subwake!
-        spsc-dispatch-memo-graft-batch-ex!
-        spsc-dispatch-prefix-hash-s32!
-        spsc-dispatch-h21-compact-batch!
-        spsc-dispatch-sample-logits-f32!
-        spsc-dispatch-sample-penalized-f32!
-        spsc-dispatch-dfa-compile-states!
-        spsc-dispatch-bpe-encode-batch!
-        ensure-default-spsc-pool!
-        shutdown-default-spsc-pool!
         m5b-alloc-page-buf!
         m5b-free-page-buf!
         m8-overlap-saved-ns
@@ -135,17 +113,7 @@
 
 (def (offheap-random-bytes (len : :fixnum)) => :u8vector
   (when (fx< len 0) (error "negative random length" len))
-  (let ((out (make-u8vector len 0)))
-    (when (fx> len 0)
-      (call-with-input-file "/dev/urandom"
-        (lambda (p)
-          (let lp ((off 0))
-            (when (fx< off len)
-              (let ((got (read-subu8vector out off len p)))
-                (when (fx<= got 0)
-                  (error "urandom short read" len off))
-                (lp (fx+ off got))))))))
-    out))
+  (if (fx= len 0) (make-u8vector 0) (random-bytes len)))
 
 (def (offheap-hkdf-sha256 (salt : :u8vector) (ikm : :u8vector)
                           (info : :u8vector) (okm-len : :fixnum)) => :u8vector
@@ -509,14 +477,6 @@
     (error "kont_h21_compact_draft failed" nf nm max-w))
   (:- (u64vector-ref meta4-u64 0) :fixnum))
 
-(def (shm-par-barrier-stats) => :list
-  (let ((out (make-u64vector 4 0)))
-    (c-kont-shm-par-barrier-stats out)
-    `((zero-syscall-wakes . ,(u64vector-ref out 0))
-      (cond-wakes . ,(u64vector-ref out 1))
-      (remote-steals . ,(u64vector-ref out 2))
-      (dispatches . ,(u64vector-ref out 3)))))
-
 (def (m4-partition-dual-cluster (count : :fixnum) (workers : :fixnum)
                                 (cpus-per-l2 : :fixnum := 4))
   (let ((out (make-u32vector 4 0)))
@@ -536,63 +496,6 @@
 (def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
   (m8-triple-overlap-ns-pure gpu-ns pcore-ns ecore-ns))
 
-;; --- Levers M7 (`16 KiB` Wait-Free SPSC Pool), M5b & M8 ---
-
-(defstruct spsc-worker-pool
-  ((ptr      : :t)
-   (closed-b : :t))
-  final: #t)
-
-(def (%assert-open-spsc (p : spsc-worker-pool))
-  (when (fx= (atomic-fxbox-ref p.closed-b (memory-order acquire)) 1)
-    (error "spsc-worker-pool already closed"))
-  p.ptr)
-
-(def (open-spsc-worker-pool! (n-workers : :fixnum)
-                             lane-kind: (lk : :fixnum := +lane-hot-p-core+)
-                             spin-iters: (sp : :fixnum := 0)) => spsc-worker-pool
-  (let ((p (c-kont-spsc-pool-create n-workers lk sp)))
-    (unless p (error "kont_spsc_pool_create failed" n-workers lk sp))
-    (make-spsc-worker-pool p (make-atomic-fxbox 0))))
-
-(def (close-spsc-worker-pool! (p : spsc-worker-pool)) => :void
-  (when (fx= (atomic-fxbox-swap! p.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-spsc-pool-destroy p.ptr))
-  (void))
-
-(def (spsc-pool-mailbox-addr (p : spsc-worker-pool))
-  (c-kont-spsc-pool-mailbox-addr (%assert-open-spsc p)))
-
-(def (spsc-pool-n-workers (p : spsc-worker-pool)) => :fixnum
-  (:- (c-kont-spsc-pool-n-workers (%assert-open-spsc p)) :fixnum))
-
-(def (spsc-dispatch-noop! (p : spsc-worker-pool)) => :boolean
-  (fx= (c-kont-spsc-dispatch-noop (%assert-open-spsc p)) 1))
-
-(def (spsc-dispatch-hash-u32! (p : spsc-worker-pool) in-u32 (count : :fixnum)
-                              (stride : :fixnum) out-u64) => :boolean
-  (fx= (c-kont-spsc-dispatch-hash-u32 (%assert-open-spsc p) in-u32 count stride out-u64) 1))
-
-(def (spsc-dispatch-memo-graft-batch! (p : spsc-worker-pool) (idx : spec-memo-index)
-                                      model-digest (quant-mode : :fixnum)
-                                      tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
-                                      out-toks-u32 out-lens-u32) => :fixnum
-  (%assert-open-spsc p)
-  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (smt-graft-batch-native! (%assert-open-smt idx)
-                                 model-digest quant-mode tails-4b-u32
-                                 batch-size (fxmin max-w +smt-max-draft+)
-                                 out-toks-u32 out-lens-u32)
-        :fixnum)))
-
-(def (spsc-pool-stats (p : spsc-worker-pool)) => :list
-  (let ((out (make-u64vector 4 0)))
-    (c-kont-spsc-pool-stats (%assert-open-spsc p) out)
-    `((waves . ,(u64vector-ref out 0))
-      (zero-syscall-wakes . ,(u64vector-ref out 1))
-      (cond-wakes . ,(u64vector-ref out 2))
-      (worker-acks . ,(u64vector-ref out 3)))))
-
 (def (m5b-alloc-page-buf! want-bytes)
   (let ((out (make-u64vector 2 0)))
     (unless (fx= (c-kont-m5b-alloc-page-buf want-bytes out) 1)
@@ -606,140 +509,12 @@
 (def (m8-overlap-saved-ns gpu-ns pcore-ns ecore-ns)
   (m8-overlap-saved-ns-pure gpu-ns pcore-ns ecore-ns))
 
-;; --- Levers M10 (Dynamic Sub-Wake), M7b (Prefix/H21 SPSC) & M11 Staging ---
-
 (def (m10-select-active-workers (work-units : :fixnum) (est-ns : :fixnum)
                                 (p-cpus-per-l2 : :fixnum) (max-workers : :fixnum)) => :fixnum
   (:- (m10-select-active-workers-pure work-units est-ns p-cpus-per-l2 max-workers) :fixnum))
-
-(def (spsc-dispatch-noop-subwake! (p : spsc-worker-pool) (active-w : :fixnum)) => :boolean
-  (fx= (c-kont-spsc-dispatch-noop-subwake (%assert-open-spsc p) active-w) 1))
-
-(def (spsc-dispatch-memo-graft-batch-ex! (p : spsc-worker-pool) (idx : spec-memo-index)
-                                         model-digest (quant-mode : :fixnum)
-                                         tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
-                                         (active-w : :fixnum) out-toks-u32 out-lens-u32) => :fixnum
-  (%assert-open-spsc p)
-  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (smt-graft-batch-native! (%assert-open-smt idx)
-                                 model-digest quant-mode tails-4b-u32
-                                 batch-size (fxmin max-w +smt-max-draft+)
-                                 out-toks-u32 out-lens-u32)
-        :fixnum)))
-
-(def (spsc-dispatch-prefix-hash-s32! (p : spsc-worker-pool)
-                                     all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
-                                     (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
-                                     out-hashes-u64 out-counts-s32
-                                     active-w: (aw : :fixnum := 0)) => :boolean
-  (if (or (fx<= n-reqs 0) (fx<= tpb 0) (fx<= blk-stride 0)) #f
-    (fx= (c-kont-spsc-dispatch-prefix-hash (%assert-open-spsc p)
-                                           all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
-                                           n-reqs tpb blk-stride aw out-hashes-u64 out-counts-s32)
-         1)))
-
-(def (spsc-dispatch-h21-compact-batch! (p : spsc-worker-pool) (idx : spec-memo-index)
-                                       model-digest (quant-mode : :fixnum)
-                                       tails-4b-u32 forced-toks-u32 forced-lens-u32
-                                       (forced-stride : :fixnum) (batch-size : :fixnum)
-                                       (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
-                                       active-w: (aw : :fixnum := 0)) => :fixnum
-  (%assert-open-spsc p)
-  (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (smt-h21-compact-batch-native! (%assert-open-smt idx)
-                                       model-digest quant-mode tails-4b-u32
-                                       forced-toks-u32 forced-lens-u32 forced-stride
-                                       batch-size (fxmin max-w +smt-max-draft+)
-                                       out-toks-u32 out-lens-u32 out-masks-u64)
-        :fixnum)))
-
-(def (spsc-dispatch-sample-logits-f32! (p : spsc-worker-pool)
-                                       all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
-                                       temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
-                                       seeds-u64 steps-u32 out-toks-s32
-                                       active-w: (aw : :fixnum := 0)) => :boolean
-  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) #f
-    (fx= (c-kont-spsc-dispatch-sample-f32 (%assert-open-spsc p)
-                                          all-logits-f32 n-reqs vocab-size
-                                          temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
-                                          seeds-u64 steps-u32 aw out-toks-s32)
-         1)))
-
-(def (spsc-dispatch-sample-penalized-f32! (p : spsc-worker-pool)
-                                          all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
-                                          params-f64 top-ks-s32 seeds-u64 steps-u32
-                                          hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
-                                          out-toks-s32
-                                          active-w: (aw : :fixnum := 0)) => :boolean
-  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) #f
-    (fx= (c-kont-spsc-dispatch-sample-pen-f32 (%assert-open-spsc p)
-                                              all-logits-f32 n-reqs vocab-size
-                                              params-f64 top-ks-s32 seeds-u64 steps-u32
-                                              hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
-                                              aw out-toks-s32)
-         1)))
-
-(def (spsc-dispatch-dfa-compile-states! (p : spsc-worker-pool)
-                                        dfa tok (vocab-size : :fixnum)
-                                        states-s32 (n-states : :fixnum)
-                                        out-pop-u32
-                                        active-w: (aw : :fixnum := 0)) => :boolean
-  (if (or (fx<= n-states 0) (fx<= vocab-size 0)) #f
-    (fx= (c-kont-spsc-dispatch-dfa-states (%assert-open-spsc p)
-                                          dfa tok vocab-size states-s32 n-states aw out-pop-u32)
-         1)))
-
-(def (spsc-dispatch-bpe-encode-batch! (p : spsc-worker-pool)
-                                      tok utf8-buf-u8
-                                      src-offs-u32 src-lens-u32
-                                      (n-reqs : :fixnum) (tok-stride : :fixnum)
-                                      out-ids-s32 out-lens-s32
-                                      active-w: (aw : :fixnum := 0)) => :boolean
-  (if (or (fx<= n-reqs 0) (fx<= tok-stride 0)) #f
-    (fx= (c-kont-spsc-dispatch-bpe-batch (%assert-open-spsc p)
-                                         tok utf8-buf-u8 src-offs-u32 src-lens-u32
-                                         n-reqs tok-stride aw out-ids-s32 out-lens-s32)
-         1)))
-
-(def (spsc-pool-stats-ex (p : spsc-worker-pool)) => :list
-  (let ((out (make-u64vector 6 0)))
-    (c-kont-spsc-pool-stats-ex (%assert-open-spsc p) out)
-    `((waves . ,(u64vector-ref out 0))
-      (zero-syscall-wakes . ,(u64vector-ref out 1))
-      (cond-wakes . ,(u64vector-ref out 2))
-      (worker-acks . ,(u64vector-ref out 3))
-      (subwake-waves . ,(u64vector-ref out 4))
-      (saved-wakes . ,(u64vector-ref out 5)))))
 
 (def (m11-staging-slot wave-id) => :fixnum
   (:- (m11-staging-slot-pure wave-id) :fixnum))
 
 (def (m11-slots-disjoint? gpu-wave pcore-wave) => :boolean
   (fx= (m11-slots-disjoint-pure gpu-wave pcore-wave) 1))
-
-;; Process-global lazy default SPSC pool (`n-workers: 8`, M10 auto sub-wakes 1/4/8!).
-(def *default-spsc-pool-mu* (make-mutex 'kont-default-spsc-pool))
-(def *default-spsc-pool* #f)
-
-(def (ensure-default-spsc-pool! (n-workers : :fixnum := 8)
-                                (spin-iters : :fixnum := 4096)) => spsc-worker-pool
-  (mutex-lock! *default-spsc-pool-mu*)
-  (let ((p *default-spsc-pool*))
-    (if (and (spsc-worker-pool? p)
-             (fx= (atomic-fxbox-ref (spsc-worker-pool-closed-b p) (memory-order acquire)) 0))
-      (begin
-        (mutex-unlock! *default-spsc-pool-mu*)
-        (:- p spsc-worker-pool))
-      (let ((np (open-spsc-worker-pool! n-workers lane-kind: +lane-hot-p-core+ spin-iters: spin-iters)))
-        (set! *default-spsc-pool* np)
-        (mutex-unlock! *default-spsc-pool-mu*)
-        np))))
-
-(def (shutdown-default-spsc-pool!) => :void
-  (mutex-lock! *default-spsc-pool-mu*)
-  (let ((p *default-spsc-pool*))
-    (set! *default-spsc-pool* #f)
-    (mutex-unlock! *default-spsc-pool-mu*)
-    (when (spsc-worker-pool? p)
-      (close-spsc-worker-pool! (:- p spsc-worker-pool))))
-  (void))

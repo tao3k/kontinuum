@@ -2,21 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Lever M8 + M11 — Apple M-Series 3-Engine Triple-Overlap Wave Coordinator
-;;; with Zero-Spawn Persistent P/E Dispatchers & `16 KiB` Double-Buffered Unified
-;;; Staging Ring (`server/actor-protocol/triple-overlap-scheduler.ss`).
+;;; Apple Silicon 3-Engine Triple-Overlap Wave Coordinator directly on Gerbil's
+;;; Unified Native Thread / Actor Scheduler (`server/actor-protocol/triple-overlap-scheduler.ss`,
+;;; ADR-0187 Wave-8).
 ;;;
 ;;; Overlaps all three distinct execution resources on Apple Silicon simultaneously:
 ;;;   - Lane 0 (GPU / AMX Wave `t`, reads `staging[t & 1]`): caller / Metal stream
-;;;   - Lane 1 (P-Core `HOT_P_CORE` persistent dispatcher + `M7` 16 KiB SPSC ring,
-;;;     writes `staging[(t + 1) & 1]`): Wave `t+1` prefix hash / `Byte-DFA x H19`
-;;;   - Lane 2 (E-Core `BG_E_CORE` persistent `QOS_CLASS_BACKGROUND` worker):
+;;;   - Lane 1 (P-Core `HOT_P_CORE` persistent Gerbil thread, writes `staging[(t + 1) & 1]`):
+;;;     receives `p-workers` concurrency budget for native `runtime/concurrency/nursery` dispatch
+;;;   - Lane 2 (E-Core `BG_E_CORE` persistent `QOS_CLASS_BACKGROUND` Gerbil thread):
 ;;;     Wave `t` async Ascent Datalog / TMS retraction / cold `F_RDADVISE` prefetch
 ;;;
-;;; Zero direct FFI imports (layers cleanly over `offheap-data-lane` and
-;;; `silicon-concurrency`).
-;;; Grounded in `SingleHostSpscRingAndTripleOverlapSafety.lean` (10/10) &
-;;; `SingleHostAdaptiveSubwakeAndStagingSafety.lean` (10/10 -> 120/120).
+;;; ZERO C pthread worker pools and ZERO redundant SMP pool wrappers.
 
 (import :std/sync/atomic
         :std/sync/completion
@@ -29,7 +26,7 @@
         triple-overlap-coordinator?
         open-triple-overlap-coordinator!
         close-triple-overlap-coordinator!
-        triple-overlap-p-pool
+        triple-overlap-p-workers
         triple-overlap-staging-slots
         triple-overlap-run-wave!
         triple-overlap-stats)
@@ -37,7 +34,7 @@
 (def (%now-ns) (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
 
 (defstruct triple-overlap-coordinator
-  ((p-pool        : spsc-worker-pool)
+  ((p-workers     : :fixnum)
    (p-thread      : :t)
    (e-thread      : :t)
    (staging-addrs : :u64vector)
@@ -71,11 +68,9 @@
     th))
 
 (def (open-triple-overlap-coordinator! p-workers: (pw : :fixnum := 4)
-                                       spin-iters: (sp : :fixnum := 4096)
                                        staging-bytes: (sb : :fixnum := 16384))
   => triple-overlap-coordinator
-  (let* ((pp  (open-spsc-worker-pool! pw lane-kind: +lane-hot-p-core+ spin-iters: sp))
-         (addrs (make-u64vector 2 0))
+  (let* ((addrs (make-u64vector 2 0))
          (eff-sb 0))
     (when (fx> sb 0)
       (let-values (((a0 sz0) (m5b-alloc-page-buf! sb))
@@ -83,9 +78,9 @@
         (u64vector-set! addrs 0 a0)
         (u64vector-set! addrs 1 a1)
         (set! eff-sb (:- (min sz0 sz1) :fixnum))))
-    (let ((pth (%spawn-persistent-lane 'kont-m11-pcore-disp silicon-pin-hot-p-core!))
-          (eth (%spawn-persistent-lane 'kont-m8-ecore-bg    silicon-pin-bg-e-core!)))
-      (make-triple-overlap-coordinator pp pth eth addrs eff-sb
+    (let ((pth (%spawn-persistent-lane 'kont-pcore-disp silicon-pin-hot-p-core!))
+          (eth (%spawn-persistent-lane 'kont-ecore-bg   silicon-pin-bg-e-core!)))
+      (make-triple-overlap-coordinator (fxmax 1 pw) pth eth addrs eff-sb
                                        (make-atomic-fxbox 0)
                                        (make-atomic-fxbox 0)
                                        (make-atomic-fxbox 0)))))
@@ -96,7 +91,6 @@
     (with-catch void (lambda () (thread-send c.e-thread 'stop)))
     (with-catch void (lambda () (thread-join! c.p-thread 2.0)))
     (with-catch void (lambda () (thread-join! c.e-thread 2.0)))
-    (close-spsc-worker-pool! c.p-pool)
     (let ((a0 (u64vector-ref c.staging-addrs 0))
           (a1 (u64vector-ref c.staging-addrs 1)))
       (u64vector-set! c.staging-addrs 0 0)
@@ -105,11 +99,9 @@
       (when (> a1 0) (m5b-free-page-buf! a1))))
   (void))
 
-(def (triple-overlap-p-pool (c : triple-overlap-coordinator)) => spsc-worker-pool
-  c.p-pool)
+(def (triple-overlap-p-workers (c : triple-overlap-coordinator)) => :fixnum
+  c.p-workers)
 
-;; M11: Return `((gpu-slot . s0) (gpu-addr . a0) (pcore-slot . s1) (pcore-addr . a1) (slot-bytes . sz))`
-;; for wave `wave-id` (strictly disjoint: `s0 != s1`, both `16 KiB` aligned!).
 (def (triple-overlap-staging-slots (c : triple-overlap-coordinator) (wave-id : :fixnum)) => :list
   (let* ((s0 (m11-staging-slot wave-id))
          (s1 (m11-staging-slot (fx+ wave-id 1))))
@@ -119,11 +111,6 @@
       (pcore-addr . ,(u64vector-ref c.staging-addrs s1))
       (slot-bytes . ,c.staging-bytes))))
 
-;; Execute one 3-engine overlapped wave concurrently with ZERO per-wave thread spawn:
-;;   - `gpu-thunk` runs inline on Lane 0 (caller, reading `staging[wave & 1]`)
-;;   - `pcore-fn` receives `(p-pool)` on persistent `HOT_P_CORE` dispatcher (writing `staging[(wave+1) & 1]`)
-;;   - `ecore-thunk` runs on persistent `QOS_CLASS_BACKGROUND` E-core worker
-;; Returns `(values gpu-res pcore-res ecore-res metrics-alist)`.
 (def (triple-overlap-run-wave! (c : triple-overlap-coordinator)
                                gpu-thunk pcore-fn ecore-thunk)
   (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1)
@@ -134,10 +121,8 @@
          (t-wall0 (%now-ns))
          (e-done (make-completion 'm8-e-done))
          (p-done (make-completion 'm11-p-done)))
-    ;; 1. Dispatch E-core & P-core lanes concurrently to persistent workers (0 spawn!)
     (thread-send c.e-thread (cons ecore-thunk e-done))
-    (thread-send c.p-thread (cons (lambda () (pcore-fn c.p-pool)) p-done))
-    ;; 2. Execute GPU/primary stage inline on Lane 0 while P-core & E-core run!
+    (thread-send c.p-thread (cons (lambda () (pcore-fn c.p-workers)) p-done))
     (let* ((tg0 (%now-ns))
            (g-res (gpu-thunk))
            (g-ns (max 1 (- (%now-ns) tg0)))
@@ -167,4 +152,4 @@
   `((waves . ,(atomic-fxbox-ref c.waves-b (memory-order acquire)))
     (theoretical-saved-ns . ,(atomic-fxbox-ref c.saved-ns (memory-order acquire)))
     (staging-bytes . ,c.staging-bytes)
-    (p-pool . ,(spsc-pool-stats-ex c.p-pool))))
+    (p-workers . ,c.p-workers)))

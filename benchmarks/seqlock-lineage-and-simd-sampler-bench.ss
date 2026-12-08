@@ -115,14 +115,14 @@
         (dynamic-wind void
           (lambda ()
             ;; Warmup
-            (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1)
-            (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o4 active-w: 4)
-            (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0)
+            (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1)
+            (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o4 active-w: 4)
+            (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0)
             (smp-parallel-sample-logits-f32! V jobs o-sp clp tc ti tl 2 4)
             ;; 1. Serial NEON w=1
             (let ((t0 (%now-ns)))
               (do ((i 0 (fx+ i 1))) ((fx= i iters))
-                (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1))
+                (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1))
               (let* ((w1-us (/ (/ (exact->inexact (max 1 (- (%now-ns) t0))) 1000.0) (exact->inexact iters)))
                      ;; 2. Legacy mutex smp-pool w=4
                      (t1 (%now-ns)))
@@ -132,12 +132,12 @@
                        ;; 3. M13 SPSC w=4
                        (gc4 (%gc-count)) (t2 (%now-ns)))
                   (do ((i 0 (fx+ i 1))) ((fx= i iters))
-                    (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o4 active-w: 4))
+                    (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o4 active-w: 4))
                   (let* ((w4-us (/ (/ (exact->inexact (max 1 (- (%now-ns) t2))) 1000.0) (exact->inexact iters)))
                          ;; 4. M13 SPSC M10 auto (w=8 dual-L2!)
                          (gc8 (%gc-count)) (t3 (%now-ns)))
                     (do ((i 0 (fx+ i 1))) ((fx= i iters))
-                      (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0))
+                      (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0))
                     (let* ((w8-us (/ (/ (exact->inexact (max 1 (- (%now-ns) t3))) 1000.0) (exact->inexact iters)))
                            (gc (- (%gc-count) gc4))
                            (ex (and (equal? o1 o4) (equal? o1 o8) (equal? o1 o-sp)))
@@ -146,8 +146,8 @@
                         (list "BENCH_M13_SAMPLER mode=" label " V=" V " R=" R
                               " w1_us=" (%fmt2 w1-us)
                               " smp_pool_us=" (%fmt2 sp-us)
-                              " spsc4_us=" (%fmt2 w4-us)
-                              " spsc8_us=" (%fmt2 w8-us)
+                              " smp4_us=" (%fmt2 w4-us)
+                              " smp8_us=" (%fmt2 w8-us)
                               " vs_w1_x=" (%fmt2 (/ w1-us (max 0.01 w8-us)))
                               " vs_sp_x=" (%fmt2 (/ sp-us (max 0.01 w8-us)))
                               " eff_gbs=" (%fmt2 gb-s)

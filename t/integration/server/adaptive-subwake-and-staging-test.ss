@@ -2,24 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Integration & Concurrency Tests for Round 16:
-;;;   - M10: Silicon-aware dynamic SPSC sub-wake (`1 / 4 / 8`) & per-worker
-;;;     independent `cmd_seq` preservation across mixed `w=1 -> w=4 -> w=8 -> w=4`
-;;;     waves on ONE persistent 8-worker pool (verifying `subwake-waves`, `saved-wakes`).
-;;;   - M7b: Live `server/smp-plane/smp-prep.ss` `smp-spsc-hash-prefix-batch!` &
-;;;     `smp-spsc-hash-prefix-packed!` 100% bit-exact (`equal?`) parity vs
-;;;     `smp-parallel-hash-prefix-batch!` across `active-w = 1, 4, 8, 0(auto)`.
-;;;   - M7b: Single-FFI fused parallel `H19` Boehm-seqlock + `H21` Byte-DFA
-;;;     singleton wave compaction (`smp-spsc-h21-compact-batch!`) bit-exact vs
-;;;     serial `spec-memo-graft-into!` + `h21-compact-into!`.
-;;;   - M11: Zero-spawn persistent P/E dispatcher + `16 KiB` double-buffered
-;;;     unified staging ring (`gpu-slot != pcore-slot`, both `m5-bytes-nocopy-eligible?`)
-;;;     and clean `shutdown-default-smp-pool!` teardown of BOTH pools.
-;;;
-;;; Grounded in `SingleHostAdaptiveSubwakeAndStagingSafety.lean` (10/10 -> 120/120)
-;;; and CBMC `adaptive-subwake-and-staging-c11/harness.c` (8/8 -> 83/83).
+;;; Integration & Concurrency Tests (ADR-0187 Wave-8 — 100% Native True-SMP Scheme):
+;;;   - Dynamic active-worker sub-selection (`1 / 4 / 8`) on persistent
+;;;     `std/algorithms/smp-parallel` Gambit-SMP worker pool
+;;;   - Live `server/smp-plane/smp-prep.ss` `smp-parallel-hash-prefix-packed!`
+;;;     bit-exact (`equal?`) parity vs `smp-parallel-hash-prefix-batch!` across
+;;;     `active-w = 1, 4, 8, 0 (auto)`
+;;;   - Fused True-SMP parallel `H19` Boehm-seqlock + `H21` Byte-DFA wave compaction
+;;;     (`smp-parallel-h21-compact-batch!`) bit-exact vs serial reference
+;;;   - Zero-spawn persistent P/E triple-overlap & `16 KiB` double-buffered staging ring
 
 (import :std/test
+        :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
@@ -42,34 +36,59 @@
     (do ((i 0 (fx+ i 1))) ((fx= i len) v)
       (s32vector-set! v i (fx+ base i)))))
 
-(def adaptive-subwake-and-staging-test
-  (test-suite "M10 Dynamic SPSC Sub-Wake, M7b Prefix/H21 SPSC & M11 Double-Buffer Staging"
+(def (%pack-prefix-jobs jobs)
+  (let* ((n (vector-length jobs))
+         (offs (make-u32vector n 0))
+         (lens (make-u32vector n 0))
+         (salts (make-u64vector n 0))
+         (total
+          (let lp ((i 0) (acc 0))
+            (if (fx>= i n) acc
+              (let ((j (vector-ref jobs i)))
+                (if (not j)
+                  (lp (fx+ i 1) acc)
+                  (let ((len (:- (vector-ref j 1) :fixnum)))
+                    (u32vector-set! offs i acc)
+                    (u32vector-set! lens i len)
+                    (u64vector-set! salts i (vector-ref j 2))
+                    (lp (fx+ i 1) (fx+ acc len))))))))
+         (flat (make-s32vector (fxmax 1 total) 0)))
+    (let cp ((i 0))
+      (when (fx< i n)
+        (let ((j (vector-ref jobs i)))
+          (when j
+            (let ((src (:- (vector-ref j 0) :s32vector))
+                  (len (u32vector-ref lens i))
+                  (off (u32vector-ref offs i)))
+              (let k-lp ((k 0))
+                (when (fx< k len)
+                  (s32vector-set! flat (fx+ off k) (s32vector-ref src k))
+                  (k-lp (fx+ k 1)))))))
+        (cp (fx+ i 1))))
+    (values flat offs lens salts)))
 
-    (test-case "M10 3-regime selector & per-worker seq preservation across mixed sub-wakes"
+(def adaptive-subwake-and-staging-test
+  (test-suite "True-SMP Dynamic Sub-Selection, Parallel Prefix/H21 & Double-Buffer Staging"
+
+    (test-case "3-regime selector & dynamic active-w sub-selection on unified Gerbil smp-worker-pool"
       (check (m10-select-active-workers 4 200 4 8) => 1)
       (check (m10-select-active-workers 256 35 4 8) => 4)
       (check (m10-select-active-workers 1024 240 4 8) => 8)
       (check (m10-select-active-workers 3 20000 4 8) => 3)
-      (let ((p (open-spsc-worker-pool! 8 spin-iters: 4096)))
+      (let ((p (create-smp-worker-pool 8 16)))
         (dynamic-wind void
           (lambda ()
-            ;; Interleave w=1, w=4, w=8, w=2, w=8 to prove idle workers resume cleanly!
-            (do ((i 0 (fx+ i 1))) ((fx= i 20))
-              (check (spsc-dispatch-noop-subwake! p 1) => #t)
-              (check (spsc-dispatch-noop-subwake! p 4) => #t)
-              (check (spsc-dispatch-noop-subwake! p 8) => #t)
-              (check (spsc-dispatch-noop-subwake! p 2) => #t)
-              (check (spsc-dispatch-noop-subwake! p 8) => #t))
-            (let ((st (spsc-pool-stats-ex p)))
-              (check (%al st 'waves) => 100)
-              ;; 20 * (1->7 saved + 4->4 saved + 2->6 saved) = 20 * 17 = 340 saved wakes!
-              (check (%al st 'subwake-waves) => 60)
-              (check (%al st 'saved-wakes) => 340)
-              ;; Worker acks: 20 * (0 + 3 + 7 + 1 + 7) = 360
-              (check (%al st 'worker-acks) => 360)))
-          (lambda () (close-spsc-worker-pool! p)))))
+            (let ((noop (lambda (_tid _sbuf _lo _hi) (void))))
+              ;; Interleave active-w = 1, 4, 8, 2, 8 on ONE persistent Gerbil thread pool!
+              (do ((i 0 (fx+ i 1))) ((fx= i 20))
+                (check (smp-pool-for-each-range! p 16 noop active-w: 1) => 1)
+                (check (smp-pool-for-each-range! p 16 noop active-w: 4) => 4)
+                (check (smp-pool-for-each-range! p 16 noop active-w: 8) => 8)
+                (check (smp-pool-for-each-range! p 16 noop active-w: 2) => 2)
+                (check (smp-pool-for-each-range! p 16 noop active-w: 8) => 8))))
+          (lambda () (smp-worker-pool-close! p)))))
 
-    (test-case "M7b live smp-prep SPSC prefix-block hashing bit-exact parity vs smp-pool"
+    (test-case "Live smp-prep True-SMP prefix-block hashing bit-exact parity across w=1/4/8/auto"
       (let* ((n-reqs 24) (tpb 16) (blk-stride 32)
              (jobs (make-vector n-reqs #f))
              (h-ref (make-u64vector (fx* n-reqs blk-stride) 0))
@@ -81,30 +100,30 @@
              (h-sa  (make-u64vector (fx* n-reqs blk-stride) 0))
              (c-sa  (make-s32vector n-reqs 0)))
         (do ((i 0 (fx+ i 1))) ((fx= i n-reqs))
-          ;; Mix empty/short/exact/overflow-stride prompt lengths to stress clamping!
           (let ((len (cond ((fx= (fxmodulo i 6) 0) 0)
                            ((fx= (fxmodulo i 6) 1) 12)
-                           ((fx= (fxmodulo i 6) 2) 600) ; > blk-stride * tpb = 512!
+                           ((fx= (fxmodulo i 6) 2) 600)
                            (else (fx+ 64 (fx* i 17))))))
             (vector-set! jobs i
               (vector (%make-s32-seq (fx+ 1000 (fx* i 97)) (fxmax 1 len))
                       len
                       (+ #x100000001 i)))))
-        (dynamic-wind void
-          (lambda ()
-            (check (> (smp-parallel-hash-prefix-batch! jobs tpb h-ref c-ref blk-stride 4) 0) => #t)
-            (check (smp-spsc-hash-prefix-batch! jobs tpb h-s1 c-s1 blk-stride active-w: 1) => n-reqs)
-            (check (smp-spsc-hash-prefix-batch! jobs tpb h-s4 c-s4 blk-stride active-w: 4) => n-reqs)
-            (check (smp-spsc-hash-prefix-batch! jobs tpb h-sa c-sa blk-stride active-w: 0) => n-reqs)
-            (check (equal? c-ref c-s1) => #t)
-            (check (equal? c-ref c-s4) => #t)
-            (check (equal? c-ref c-sa) => #t)
-            (check (equal? h-ref h-s1) => #t)
-            (check (equal? h-ref h-s4) => #t)
-            (check (equal? h-ref h-sa) => #t))
-          (lambda () (shutdown-default-smp-pool!)))))
+        (let-values (((flat offs lens salts) (%pack-prefix-jobs jobs)))
+          (dynamic-wind void
+            (lambda ()
+              (check (> (smp-parallel-hash-prefix-batch! jobs tpb h-ref c-ref blk-stride 4) 0) => #t)
+              (check (smp-parallel-hash-prefix-packed! flat offs lens salts n-reqs tpb blk-stride h-s1 c-s1 active-w: 1) => n-reqs)
+              (check (smp-parallel-hash-prefix-packed! flat offs lens salts n-reqs tpb blk-stride h-s4 c-s4 active-w: 4) => n-reqs)
+              (check (smp-parallel-hash-prefix-packed! flat offs lens salts n-reqs tpb blk-stride h-sa c-sa active-w: 0) => n-reqs)
+              (check (equal? c-ref c-s1) => #t)
+              (check (equal? c-ref c-s4) => #t)
+              (check (equal? c-ref c-sa) => #t)
+              (check (equal? h-ref h-s1) => #t)
+              (check (equal? h-ref h-s4) => #t)
+              (check (equal? h-ref h-sa) => #t))
+            (lambda () (shutdown-default-smp-pool!))))))
 
-    (test-case "M7b fused H19 Boehm-seqlock + H21 Byte-DFA batch compaction bit-exact parity"
+    (test-case "Fused H19 Boehm-seqlock + H21 Byte-DFA True-SMP batch compaction bit-exact parity"
       (let* ((idx (open-spec-memo-index! cap-traces: 512 max-trace-len: 128))
              (md #x35b0001600000001)
              (bs 48) (mw 63) (fstride 8)
@@ -131,7 +150,6 @@
                 (u32vector-set! flens i fl)
                 (do ((j 0 (fx+ j 1))) ((fx= j fl))
                   (u32vector-set! ftoks (fx+ (fx* i fstride) j) (fx+ 50000 (fx* i 10) j)))))
-            ;; Serial reference via individual `spec-memo-graft-into!` + `h21-compact-into!`
             (let ((ref-total 0)
                   (t4 (make-u32vector 4 0))
                   (m-buf (make-u32vector mw 0))
@@ -151,7 +169,7 @@
                     (do ((j 0 (fx+ j 1))) ((fx= j wl))
                       (u32vector-set! ot-ref (fx+ (fx* i mw) j) (u32vector-ref w-buf j)))
                     (set! ref-total (fx+ ref-total wl)))))
-              (let ((par-total (smp-spsc-h21-compact-batch!
+              (let ((par-total (smp-parallel-h21-compact-batch!
                                  idx md 4 tails ftoks flens fstride bs mw
                                  ot-par ol-par om-par active-w: 0)))
                 (check (> ref-total 0) => #t)
@@ -163,13 +181,13 @@
             (shutdown-default-smp-pool!)
             (close-spec-memo-index! idx)))))
 
-    (test-case "M11 zero-spawn persistent P/E triple-overlap & 16 KiB double-buffer staging"
+    (test-case "Zero-spawn persistent P/E triple-overlap & 16 KiB double-buffer staging"
       (check (m11-slots-disjoint? 0 1) => #t)
       (check (m11-slots-disjoint? 1 2) => #t)
       (check (m11-slots-disjoint? 4 4) => #f)
       (let* ((topo  (probe-silicon-topology))
              (pg    (%al (silicon-topology->alist topo) 'page-bytes))
-             (coord (open-triple-overlap-coordinator! p-workers: 4 spin-iters: 4096 staging-bytes: pg)))
+             (coord (open-triple-overlap-coordinator! p-workers: 4 staging-bytes: pg)))
         (dynamic-wind void
           (lambda ()
             (let ((s0 (triple-overlap-staging-slots coord 0))
@@ -185,10 +203,10 @@
               (let-values (((gr pr er met)
                             (triple-overlap-run-wave! coord
                               (lambda () (fx+ w 10))
-                              (lambda (pp) (spsc-dispatch-noop! pp))
+                              (lambda (pw) (parallel-for-each-range! 8 pw (lambda (_t _l _h) (void))))
                               (lambda () (fx+ w 20)))))
                 (check gr => (fx+ w 10))
-                (check pr => #t)
+                (check pr => 4)
                 (check er => (fx+ w 20))
                 (check (not (fx= (%al met 'gpu-slot) (%al met 'pcore-slot))) => #t)))
             (let ((st (triple-overlap-stats coord)))

@@ -1,0 +1,69 @@
+#+TITLE: ADR-0187: Wave-8 Zero-Legacy C Pthread Worker Pool & Spin-Barrier Eradication into Native True-SMP Scheme + Top-Level Std.Types & Std.Ops SSOT
+#+DATE: 2026-12-08
+#+AUTHOR: Kontinuum Core Engineering
+
+* ADR-0187: Wave-8 Zero-Legacy C Thread Pool Eradication & Std.Types / Std.Ops Convergence
+:PROPERTIES:
+:ID:       kont-adr-0187
+:STATUS:   Accepted
+:LAYER:    std, csrc, server, runtime, proofs
+:WAVE:     Wave-8
+:END:
+
+** Context
+After Wave-7 (ADR-0186, pushed at =fc766b01=, reducing explicit FFI to =559=), two C pthread
+concurrency pools and spin-barriers remained inside =csrc/core/= and =csrc/ffi-shm.ss=:
+1. =csrc/core/spsc_worker_ring.c= (=689L=), =csrc/core/spsc_worker_ring_ops.h=, and
+   =csrc/include/kont_spsc_worker_ring.h= exposing =14= =c-kont-spsc-*= FFI bindings.
+2. The =379L= =par_batch_pool_t= pthread worker pool and Dekker adaptive spin-barrier
+   in =csrc/core/shm_batch_ops.c= + =csrc/include/kont_single_host_barrier.h= exposing =6=
+   =c-kont-shm-*-par=, =c-kont-shm-*-adaptive=, and =c-kont-shm-par-*-stats= FFI bindings.
+
+Maintaining parallel C pthread pools alongside Gambit/Gerbil True-SMP (=-:p8=) OS threads
+fragmented CPU scheduling, duplicated worker-pool abstractions, and polluted the pure
+Scheme concurrency mental model. Meanwhile, core numeric/view types and reusable primitives
+(Castagnoli CRC32C, FNV-1a 64, SplitMix64, typed =f32vector= tensor ops) were duplicated
+across =std/algorithms/=, =runtime/=, and =server/=.
+
+** Decision
+1. *Complete Zero-Legacy C Thread Pool & Spin-Barrier Eradication (-20 Explicit FFI: 559 -> 539; 0 New FFI)*:
+   - Physically delete =csrc/core/spsc_worker_ring.c=, =csrc/core/spsc_worker_ring_ops.h=,
+     =csrc/include/kont_spsc_worker_ring.h=, =csrc/include/kont_single_host_barrier.h=,
+     =3= obsolete C-pool CBMC harnesses, =4= obsolete C-pool benchmarks, and
+     =t/integration/server/spsc-worker-ring-and-overlap-test.ss= (=12= deleted files total).
+   - Strip the entire =par_batch_pool_t= pthread pool and Dekker spin-barrier from
+     =csrc/core/shm_batch_ops.c= (=534L -> 168L=, zero =<pthread.h>=, zero =pthread_create=),
+     retaining only single-crossing non-threaded SHM slab helpers and the native VM-page
+     aligned staging allocator (=kont_m5b_alloc_page_buf= / =kont_m5b_free_page_buf=).
+   - Excise all =20= C concurrency pool FFI declarations from =csrc/ffi-shm.ss= and purge all
+     legacy =spsc-worker-pool= / =spsc-dispatch-*= / =smp-spsc-*= / =shm-par-barrier-stats=
+     symbols from =server/actor-protocol/offheap-data-lane.ss=,
+     =server/actor-protocol/triple-overlap-scheduler.ss=, =server/smp-plane/smp-pool.ss=,
+     and =server/smp-plane/smp-prep.ss=.
+2. *Top-Level Zero-FFI Standard Library (=Std.Types=, =Std.Ops=) & Unified Gerbil Thread Layer*:
+   - Introduce =std/types/= (=DTypeRegistry.=, =TensorViewOps.=, =dtype-spec=, =tensor-view=,
+     =byte-span=, =range-slice=).
+   - Introduce =std/ops/= (=HashOps.= directly reusing Gerbil stdlib =:std/crypto/digest=
+     =sha256=/=blake2s256=/=blake2b512= and =:std/crypto/random= =random-bytes= alongside
+     bit-exact SSOT =splitmix64=, =fnv64=, and =crc32c=; plus zero-alloc typed =f32vector=
+     =TensorOps.= =dot=/=axpy=/=argmax=/=rmsnorm=/=swiglu=/=softmax=/=rope-neox=/=matvec=).
+   - Unify ALL multi-core parallel dispatch directly onto Gerbil's existing native thread /
+     Actor runtime (=runtime/concurrency/nursery.ss= =parallel-for-each-range!= +
+     =server/smp-plane/smp-pool.ss=) without adding any redundant SMP pool abstraction in =std/=.
+   - Deduplicate scattered CRC32C/SplitMix64/FNV-64 implementations in
+     =std/algorithms/content-packstore.ss=, =std/algorithms/spherical-cone-gumbel.ss=,
+     =server/actor-protocol/shm-slab-lane.ss=, and =server/actor-protocol/offheap-data-lane.ss=.
+3. *Structural Module-Boundary Non-Overlap*:
+   - Extend =dev/check-actuator-boundary.ss= Rule 4 to forbid any C concurrency pool FFI
+     (=(c-kont-spsc-=, =(c-kont-shm-par-=, =-batch-par=, =-batch-adaptive=) in =csrc/ffi*.ss=
+     and enforce zero =csrc/ffi*= imports across all of =std/=.
+
+** Verification
+- *Lean 4*: =dev/proofs/lean/ZeroLegacyThreadPoolAndStdOpsSafety.lean= (28 theorems,
+  =-DwarningAsError=true=, zero =sorry=, zero digit identifiers).
+- *SysML v2 (#60th)*: =dev/sysml/compiler/structural-context/zero-legacy-thread-pool-and-std-ops-protocols.sysml=
+  (=sysml -validate -strict=, =0 errors=, =Audit() = true=, 5 witnesses).
+- *Native Dylib & Boundary*: =EXCISED_DYLIB_SYMBOLS=0=, =OTOOL_CRYPTO_SSL_HITS=0=,
+  =EXACT_CKONT_FFI_TOTAL=539=, =UNIQUE=539=, =DUPLICATES=0=, =PURE_PREFIX_FILES=0=.
+- *Apple M2 Pro True-SMP (=-:p8=)*: All =--no-cache= suites and live 8-core multi-core
+  parity & throughput benchmarks pass with 0-ULP determinism across =w=1/4/8=.

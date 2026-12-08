@@ -91,7 +91,7 @@
                  (gc-d (- (%gc-count) gc0))
                  (st1  (shm-par-pool-stats))
                  (gbps (/ total-bytes (* dt-s 1073741824.0)))
-                 (steals (- (%al st1 'helper-steals) (%al st0 'helper-steals)))
+                 (steals (- (%al st1 'helper-slots) (%al st0 'helper-slots)))
                  (clamped (- (%al st1 'clamped-serial) (%al st0 'clamped-serial)))
                  (pins (%al (shm-ring-stats r) 'total-pins -1)))
             (for-each display

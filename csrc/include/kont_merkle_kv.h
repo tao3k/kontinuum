@@ -190,19 +190,6 @@ int32_t kont_merkle_kv_compute_chain(uint64_t model_digest, uint32_t quant_mode,
                                      uint32_t count, const uint32_t *zone_ids,
                                      const uint64_t *block_digests, uint8_t *out_32n);
 
-/* Adaptive contention-aware dynamic work-stealing batch entrypoints (H13a). */
-int32_t  kont_shm_ring_fill_seal_batch_adaptive(kont_shm_ring_t *ring, uint32_t count,
-                                                uint32_t seed_base, uint32_t byte_len,
-                                                uint32_t stream_id, uint32_t base_block_idx,
-                                                int32_t compute_digest, uint32_t pressure_pct,
-                                                uint32_t max_workers, uint64_t *out_4n);
-uint32_t kont_shm_ring_consume_batch_adaptive(kont_shm_ring_t *ring, uint32_t count,
-                                              const uint64_t *in_4n, int32_t require_0ulp,
-                                              int32_t unpin_mode, uint32_t pressure_pct,
-                                              uint32_t max_workers);
-/* out4 = [dispatches, total_claims, helper_steals, clamped_serial_calls]. */
-int32_t  kont_shm_par_pool_stats(uint64_t out4[4]);
-
 #ifdef __cplusplus
 }
 #endif

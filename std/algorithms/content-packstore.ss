@@ -16,6 +16,7 @@
 
 (import :std/os/pid
         (only-in :clan/poo/object .def)
+        (only-in "../ops/hash-ops.ss" crc32c-subu8vector crc32c-u8vector)
         "../contracts/objects.ss"
         "stratified-quant.ss")
 
@@ -34,37 +35,7 @@
   packstore-stats!
   ContentAddressedPackStore.)
 
-;; --- Fast 256-Entry Table-Driven Castagnoli CRC32C (Polynomial 0x82F63B78) ---
-
-(def +crc32c-table+
-  (let ((tbl (make-u32vector 256 0)))
-    (let lp-i ((i 0))
-      (when (fx< i 256)
-        (let lp-b ((b 0) (c i))
-          (if (fx>= b 8)
-            (u32vector-set! tbl i c)
-            (lp-b (fx+ b 1)
-                  (if (fx= (fxand c 1) 1)
-                    (fxxor (fxarithmetic-shift-right c 1) #x82F63B78)
-                    (fxarithmetic-shift-right c 1)))))
-        (lp-i (fx+ i 1))))
-    tbl))
-
-(def (crc32c-subu8vector (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
-  (let ((tbl +crc32c-table+))
-    (let lp ((i start) (crc #xFFFFFFFF))
-      (if (fx>= i end)
-        (fxxor crc #xFFFFFFFF)
-        (let ((idx (fxand (fxxor crc (u8vector-ref buf i)) #xFF)))
-          (lp (fx+ i 1)
-              (fxxor (fxarithmetic-shift-right crc 8)
-                     (u32vector-ref tbl idx))))))))
-
-(def (crc32c-u8vector (buf : :u8vector) (len : :fixnum := -1)) => :fixnum
-  (let ((n (if (fx< len 0) (u8vector-length buf) len)))
-    (if (or (fx< n 0) (fx> n (u8vector-length buf)))
-      0
-      (crc32c-subu8vector buf 0 n))))
+;; Castagnoli CRC32C (`crc32c-subu8vector`, `crc32c-u8vector`) imported SSOT from `std/ops/hash-ops.ss`.
 
 ;; --- Little-Endian Binary Encoding Helpers ---
 

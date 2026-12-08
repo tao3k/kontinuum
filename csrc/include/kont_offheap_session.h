@@ -140,19 +140,9 @@ static inline int32_t kont_oh_par_should_fanout(uint32_t count, uint32_t byte_le
 #endif
 }
 
-/* Note: CSPRNG, SHA-256, and RFC 5869 HKDF-SHA256 are owned 100% by pure Gerbil/Gambit Scheme
- * (`server/actor-protocol/offheap-data-lane.ss` + `runtime/emmu-kv/container-lineage-ops.ss`). */
-
-/* --- Lever H5b-par: Persistent Multi-Core Parallel Batch SHM Ops --- */
-
-int32_t  kont_shm_ring_fill_seal_batch_par(kont_shm_ring_t *ring, uint32_t count,
-                                           uint32_t seed_base, uint32_t byte_len,
-                                           uint32_t stream_id, uint32_t base_block_idx,
-                                           int32_t compute_digest, uint32_t n_workers,
-                                           uint64_t *out_4n);
-uint32_t kont_shm_ring_pin_verify_unpin_batch_par(kont_shm_ring_t *ring, uint32_t count,
-                                                  const uint64_t *in_4n, int32_t require_0ulp,
-                                                  int32_t unpin_mode, uint32_t n_workers);
+/* Note: CSPRNG, SHA-256, RFC 5869 HKDF-SHA256, and multi-core batch dispatch
+ * are owned 100% by pure Gerbil/Gambit Scheme (`runtime/concurrency/nursery.ss`,
+ * `server/actor-protocol/shm-slab-lane.ss`, `server/actor-protocol/offheap-data-lane.ss`). */
 
 /* Direct off-heap raw address copy helpers for zero-GC expert / KV slab bridge. */
 int32_t kont_shm_ring_copy_from_addr_seal(kont_shm_ring_t *ring, uint32_t slot_idx,

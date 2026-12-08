@@ -131,11 +131,11 @@
                              r (vector 91 5 cnt outp) audit-0ulp?: #t auto-recycle?: #t
                              pressure-pct: 10 max-workers: mw) => cnt)))
                 '(4 8))
-              ;; Pool telemetry proves dynamic helper work-stealing & serial clamping ran
+              ;; Native True-SMP pool telemetry proves multi-core fan-out & serial clamping ran
               (let ((st1 (shm-par-pool-stats)))
                 (check (> (- (%al st1 'dispatches 0) (%al st0 'dispatches 0)) 0) => #t)
-                (check (> (- (%al st1 'total-claims 0) (%al st0 'total-claims 0)) 0) => #t)
-                (check (> (- (%al st1 'helper-steals 0) (%al st0 'helper-steals 0)) 0) => #t)
+                (check (> (- (%al st1 'total-slices 0) (%al st0 'total-slices 0)) 0) => #t)
+                (check (> (- (%al st1 'helper-slots 0) (%al st0 'helper-slots 0)) 0) => #t)
                 (check (>= (- (%al st1 'clamped-serial 0) (%al st0 'clamped-serial 0)) 2) => #t))
               ;; Single-bit tamper inside slot 37 rejected fail-closed with 0 leaked pins
               (let* ((outt (shm-ring-fill-seal-batch-adaptive!

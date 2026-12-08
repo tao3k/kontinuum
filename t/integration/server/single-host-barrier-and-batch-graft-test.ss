@@ -158,31 +158,32 @@
       (check (m4-pick-cluster-cursor 1 10 0) => 0)
       (check (m4-pick-cluster-cursor 0 0 0) => -1)
 
-      ;; Live back-to-back parallel fill+verify SHM waves exercising M4 Dekker spin-barrier!
+      ;; Live back-to-back parallel fill+verify SHM waves on native True-SMP Gambit pool!
       (let* ((path (string-append "/tmp/kont_r14_m4t_" (number->string (getpid)) "_"
                                   (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000000.0))))
                                   ".ring"))
              (ring (open-shm-slab-ring! path region-id: 14 n-slots: 64 slot-bytes: 65536 create?: #t))
-             (st0 (shm-par-barrier-stats))
+             (st0 (shm-par-pool-stats))
              (d0 (%al st0 'dispatches))
-             (z0 (%al st0 'zero-syscall-wakes))
-             (c0 (%al st0 'cond-wakes)))
+             (s0 (%al st0 'total-slices))
+             (h0 (%al st0 'helper-slots)))
         (dynamic-wind void
           (lambda ()
             (let* ((out (make-u64vector (fx* 32 4) 0))
                    (bv  (vector 14 1 32 out)))
               (do ((w 0 (fx+ w 1))) ((fx= w 8))
-                ;; 32 x 64 KiB = 2 MiB (>= 1 MiB fanout threshold) exercises M4 spin-barrier!
+                ;; 32 x 64 KiB = 2 MiB (>= 1 MiB fanout threshold) exercises True-SMP multi-core!
                 (check (u64vector? (shm-ring-fill-seal-batch-par!
                                      ring 32 w 65536 stream-id: 1 base-block-idx: (fx* w 32)
                                      audit-0ulp?: #t workers: 8 out-u64: out)) => #t)
                 (check (shm-ring-consume-batch-par! ring bv audit-0ulp?: #t auto-recycle?: #t workers: 8) => 32)))
-            (let* ((st1 (shm-par-barrier-stats))
+            (let* ((st1 (shm-par-pool-stats))
                    (dd (- (%al st1 'dispatches) d0))
-                   (dz (- (%al st1 'zero-syscall-wakes) z0))
-                   (dc (- (%al st1 'cond-wakes) c0)))
+                   (ds (- (%al st1 'total-slices) s0))
+                   (dh (- (%al st1 'helper-slots) h0)))
               (check dd => 16)
-              (check (+ dz dc) => dd)))
+              (check (>= ds (* dd 2)) => #t)
+              (check (> dh 0) => #t)))
           (lambda ()
             (close-shm-slab-ring! ring unlink?: #t))))
 

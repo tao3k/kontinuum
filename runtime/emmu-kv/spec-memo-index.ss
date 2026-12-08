@@ -5,7 +5,7 @@
 ;;; ADR-0179: Native Scheme Algebraic Speculative Memo-Tree Index (`H19`) &
 ;;; Neuro-Symbolic Byte-DFA x Graft Cascade Compactor (`H21`).
 ;;; Replaces `csrc/core/spec_memo_tree.c` (504L), `kont_spec_memo_tree.h` (210L),
-;;; and the 3 SMT/H21 SPSC bridge wrappers in `csrc/core/spsc_worker_ring.c`
+;;; Native pure-Scheme Speculative Memo-Tree (H19) & H21 wave compaction index.
 ;;; (-10 FFI in `csrc/ffi-shm.ss`).
 ;;; Uses Gambit native `make-hash-table` for O(1) 4-token anchor lookup.
 

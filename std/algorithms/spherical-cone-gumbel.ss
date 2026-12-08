@@ -29,6 +29,7 @@
 ;;;      realizations across speculative drafter and GPU verifier.
 
 (import (only-in :clan/poo/object .def)
+        (only-in "../ops/hash-ops.ss" splitmix64-step splitmix64-uniform-open01)
         "../contracts/objects.ss")
 
 (export
@@ -70,21 +71,7 @@
 ;; 2. Deterministic Coupled SplitMix64 PRNG & Numerically Stable Gumbel Math
 ;; -------------------------------------------------------------------------
 
-(def +u64-mask+ #xffffffffffffffff)
-(def +u53-scale+ (/ 1.0 9007199254740992.0)) ;; 2^-53
-
-(def (splitmix64-step state)
-  (let* ((s  (bitwise-and (+ state #x9e3779b97f4a7c15) +u64-mask+))
-         (z1 (bitwise-and (* (bitwise-xor s (arithmetic-shift s -30)) #xbf58476d1ce4e5b9) +u64-mask+))
-         (z2 (bitwise-and (* (bitwise-xor z1 (arithmetic-shift z1 -27)) #x94d049bb133111eb) +u64-mask+))
-         (z3 (bitwise-xor z2 (arithmetic-shift z2 -31))))
-    (values z3 s)))
-
-;; Uniform draw strictly in (0, 1) with 53-bit precision (never 0.0 or 1.0).
-(def (splitmix64-uniform-open01 state)
-  (let-values (((z next-s) (splitmix64-step state)))
-    (let ((u53 (arithmetic-shift z -11)))
-      (values (* (+ (exact->inexact u53) 0.5) +u53-scale+) next-s))))
+;; SplitMix64 (`splitmix64-step`, `splitmix64-uniform-open01`) imported SSOT from `std/ops/hash-ops.ss`.
 
 ;; Exact 32-bit Murmur3 coupled Gumbel(0, temp) noise — bit-identical to GPU
 ;; `mg_coupled_gumbel_f32` across Metal/CUDA/ROCm/Ascend/Vulkan & CPU P-Core drafter!

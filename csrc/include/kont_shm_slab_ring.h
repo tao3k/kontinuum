@@ -195,6 +195,10 @@ uint64_t kont_shm_ring_slot_word(const kont_shm_ring_t *ring, uint32_t slot_idx)
 /* Telemetry: out6 = [n_slots, slot_bytes, published, recycled, active_sealed, total_pins]. */
 int32_t kont_shm_ring_stats(const kont_shm_ring_t *ring, uint64_t out6[6]);
 
+/* Native VM-page aligned off-heap staging buffer (`16 KiB` on Apple Silicon). */
+void *kont_m5b_alloc_page_buf(uint64_t want_bytes, uint64_t *out_aligned_bytes);
+void  kont_m5b_free_page_buf(void *ptr);
+
 #ifdef __cplusplus
 }
 #endif

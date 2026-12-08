@@ -125,7 +125,7 @@
         (check tok-ref => 64)
         (check tok-neon => 64)))
 
-    (test-case "M14c: wait-free SPSC penalized+biased batch sampling 0-ULP parity across w=1/4/8/auto"
+    (test-case "M14c: True-SMP penalized+biased batch sampling 0-ULP parity across w=1/4/8/auto"
       (for-each
         (lambda (V)
           (let* ((R 16)
@@ -214,11 +214,11 @@
               ;; top_n=-1 skipped Pass 2; top_n=0 computed negative calibrated logprobs
               (check (f64vector-ref clps1 0) => 0.0)
               (check (< (f64vector-ref clps2 0) 0.0) => #t)
-              ;; M14c SPSC penalized batch sampling across w=1, 4, 8, auto
-              (check (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s1 active-w: 1) => R)
-              (check (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s4 active-w: 4) => R)
-              (check (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s8 active-w: 8) => R)
-              (check (smp-spsc-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans sa active-w: 0) => R)
+              ;; M14c True-SMP penalized batch sampling across w=1, 4, 8, auto
+              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s1 active-w: 1) => R)
+              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s4 active-w: 4) => R)
+              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s8 active-w: 8) => R)
+              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans sa active-w: 0) => R)
               (check s1 => ref-zro)
               (check s4 => ref-zro)
               (check s8 => ref-zro)

@@ -11,8 +11,12 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call .ref)
         (only-in :clan/poo/type element?)
+        :tao3k/kontinuum/std/types/types
+        :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/std/ops/tensor-ops
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/std/algorithms/csr-graph
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
@@ -27,6 +31,7 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/decode/engram-prior
         :tao3k/kontinuum/runtime/decode/l2-latent-propagator
+        :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer)
 
@@ -408,4 +413,59 @@
             (displayln "[STD-SINGLE-STREAM-OVERLAP] OK | waves=100 | actor_spawns="
                        (latent-propagator-state-ov-spawns st)
                        " | us_per_wave=" us-per-wave)))
-        (latent-propagator-close-overlap! st)))))
+        (latent-propagator-close-overlap! st))
+
+    (test-case "Std.Types & Std.Ops SSOT + unified Gerbil nursery parallel-for-each-range!"
+      (check (element? DTypeSymbol 'mxfp4) => #t)
+      (check (element? DTypeSymbol 'fp8_e4m3) => #t)
+      (check (.call DTypeRegistry. block-elems 'mxfp4) => 32)
+      (check (.call DTypeRegistry. block-bytes 'mxfp4) => 17)
+      (check (.call DTypeRegistry. bytes-for-elems 'mxfp4 64) => 34)
+      (check (.call DTypeRegistry. bytes-for-elems 'ptq1_0 128) => 28)
+      (let* ((tv (.call TensorViewOps. make-view (make-f32vector 64 0.0) 'f32 0 4 16 16))
+             (sp (.call TensorViewOps. make-byte-span 8 16 32))
+             (r0 (.call TensorViewOps. make-range-slice 0 10))
+             (r1 (.call TensorViewOps. make-range-slice 10 25)))
+        (check (.call TensorViewOps. valid? tv 64) => #t)
+        (check (.call TensorViewOps. numel tv) => 64)
+        (check (byte-span? sp) => #t)
+        (check (.call TensorViewOps. make-byte-span 24 16 32) => #f)
+        (check (.call TensorViewOps. range-slices-disjoint? r0 r1) => #t))
+      ;; HashOps SSOT: Gerbil stdlib sha256/blake2s256/random-bytes + CRC32C/FNV-64
+      (let ((payload (string->utf8 "123456789")))
+        (check (u8vector-length (.call HashOps. sha256 payload)) => 32)
+        (check (u8vector-length (.call HashOps. blake2s256 payload)) => 32)
+        (check (u8vector-length (.call HashOps. random-bytes 32)) => 32)
+        (check (.call HashOps. crc32c-u8vector payload) => #xE3069283)
+        (check (> (.call HashOps. crc32c-4lane-digest64 payload) 0) => #t)
+        (check (> (.call HashOps. fnv64-string "kontinuum") 0) => #t))
+      ;; TensorOps SSOT RMSNorm, SwiGLU, Softmax, RoPE-NeoX, Argmax & parallel matvec via runtime/concurrency/nursery
+      (let* ((x (f32vector 1.0 2.0 3.0 4.0))
+             (w (f32vector 1.0 1.0 1.0 1.0))
+             (out (make-f32vector 4 0.0)))
+        (.call TensorOps. rmsnorm-f32! x 0 w 0 out 0 4 1e-5)
+        (check (> (f32vector-ref out 3) (f32vector-ref out 0)) => #t)
+        (.call TensorOps. softmax-f32! x 0 out 0 4)
+        (let ((s (+ (f32vector-ref out 0) (f32vector-ref out 1)
+                    (f32vector-ref out 2) (f32vector-ref out 3))))
+          (check (< (abs (- s 1.0)) 1e-5) => #t))
+        (check (.call TensorOps. argmax-f32 out 0 4) => 3)
+        (.call TensorOps. swiglu-f32! x 0 w 0 out 0 4)
+        (check (> (f32vector-ref out 3) 3.9) => #t)
+        (.call TensorOps. rope-neox-f32! x 0 out 0 4 3 10000.0)
+        (check (finite? (f32vector-ref out 0)) => #t))
+      ;; Unified Gerbil thread nursery disjoint range fan-out + TensorOps matvec parity (`w=1 == w=8`)
+      (let* ((rows 32) (cols 64)
+             (wm (make-f32vector (fx* rows cols) 0.0))
+             (xv (make-f32vector cols 0.0))
+             (y1 (make-f32vector rows 0.0))
+             (y8 (make-f32vector rows 0.0)))
+        (do ((i 0 (fx+ i 1))) ((fx= i cols))
+          (f32vector-set! xv i (* 0.01 (exact->inexact (fx+ i 1)))))
+        (do ((i 0 (fx+ i 1))) ((fx= i (fx* rows cols)))
+          (f32vector-set! wm i (* 0.005 (exact->inexact (fxmodulo (fx+ i 7) 19)))))
+        (.call TensorOps. matvec-f32! wm xv y1 rows cols)
+        (check (parallel-for-each-range! rows 8
+                 (lambda (_tid lo hi) (.call TensorOps. matvec-rows-f32! wm xv y8 cols lo hi)))
+               => 8)
+        (check (equal? y1 y8) => #t)))))

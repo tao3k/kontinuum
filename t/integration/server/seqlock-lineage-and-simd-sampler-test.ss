@@ -8,8 +8,8 @@
 ;;;     strict tenant isolation (`key=0` & cross-tenant denied), exact sharded
 ;;;     hit sum conservation, and bit-exact draft parity!
 ;;;   - M13: Exact 0-ULP 16-wide ARM64 NEON finite block-skip argmax & threshold
-;;;     sampler (`csrc/core/sampler.c`) + wait-free M7 SPSC parallel batch logits
-;;;     sampling (`smp-spsc-sample-logits-f32!`) across `V = 151,665` (Qwen4) &
+;;;     sampler (`csrc/core/sampler.c`) + unified Gerbil-thread parallel batch logits
+;;;     sampling (`smp-parallel-sample-packed-f32!`) across `V = 151,665` (Qwen4) &
 ;;;     `V = 262,144` (Gemma-4), verifying `NaN`, `+Inf`, `-Inf`, `-0.0`, equal
 ;;;     ties (smallest ID wins), non-16-aligned tail, greedy & stochastic `min_p`/
 ;;;     `top_k`/`top_p` bit-exact parity (`w=1 == w=4 == w=8 == smp-pool`)!
@@ -132,9 +132,9 @@
 
         (dynamic-wind void
           (lambda ()
-            (check (smp-spsc-sample-logits-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => 4)
-            (check (smp-spsc-sample-logits-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o4 active-w: 4) => 4)
-            (check (smp-spsc-sample-logits-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => 4)
+            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => 4)
+            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o4 active-w: 4) => 4)
+            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => 4)
             (check (s32vector-ref o1 0) => 1027)
             (check (s32vector-ref o1 1) => -1)
             (check (s32vector-ref o1 2) => 5)
@@ -164,8 +164,8 @@
               (u64vector-set! seeds r (+ 100000 r)))
             (dynamic-wind void
               (lambda ()
-                (check (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => R)
-                (check (smp-spsc-sample-logits-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => R)
+                (check (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => R)
+                (check (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => R)
                 (check (equal? o1 o8) => #t)
                 (do ((r 0 (fx+ r 4))) ((fx= r 4))
                   (check (s32vector-ref o8 r) => (s32vector-ref expect-greedy r))))

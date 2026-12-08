@@ -307,10 +307,11 @@
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
-    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0185 / ADR-0186).
+    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0185 / ADR-0186 / ADR-0187).
     ;; - Top-level `std/` plane is 100% pure Scheme + POO (ZERO `csrc/ffi*` imports).
     ;; - EMMU & Verification/Oracle planes are 100% Scheme-owned (ZERO `csrc/ffi-emmu` or `csrc/ffi-verify` overlap).
     ;; - ZERO non-production C verifier/bench/self-test/fixture-emitter FFI bindings in `csrc/ffi*.ss`.
+    ;; - Concurrency & multi-core pooling are 100% True-SMP Scheme-owned (ZERO C SPSC / par-pool / spin-barrier FFI).
     (%for-each-ss (string-append srcdir "/std") "std"
       (lambda (full rel)
         (call-with-input-file full
@@ -350,7 +351,12 @@
                               (%sub-contains? cl "(c-kont-bench-")
                               (%sub-contains? cl "(c-kont-emit-")
                               (%sub-contains? cl "-self-test"))
-                      (set! leaks (cons (string-append "NON_PROD_VERIFY_FFI_LEAK: " rel) leaks))))
+                      (set! leaks (cons (string-append "NON_PROD_VERIFY_FFI_LEAK: " rel) leaks)))
+                    (when (or (%sub-contains? cl "(c-kont-spsc-")
+                              (%sub-contains? cl "(c-kont-shm-par-")
+                              (%sub-contains? cl "-batch-par")
+                              (%sub-contains? cl "-batch-adaptive"))
+                      (set! leaks (cons (string-append "C_CONCURRENCY_POOL_FFI_OVERLAP: " rel) leaks))))
                   (lp))))))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"

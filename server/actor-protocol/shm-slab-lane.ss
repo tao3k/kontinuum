@@ -11,7 +11,9 @@
 ;;; same-host multi-process disaggregated P/D KV handoff (`> 20-100+ GB/s`).
 ;;; Grounded in `ActorFastRpcAndShmArenaSafety.lean` (Thms 5-9) and CBMC 6.11.0.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
+(import :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/runtime/concurrency/nursery
+        :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :std/sync/atomic
@@ -348,7 +350,23 @@
                                   (if rec? +shm-unpin-recycle+ +shm-unpin-only+))
         :fixnum)))
 
-;; --- Lever H5b-par: Persistent Multi-Core Parallel Batch Fill / Audit0ULP ---
+;; --- Native True-SMP Multi-Core Parallel Batch Fill / Audit0ULP (ADR-0187) ---
+
+(def *shm-par-dispatches*     (make-atomic-fxbox 0))
+(def *shm-par-total-slices*   (make-atomic-fxbox 0))
+(def *shm-par-helper-slots*   (make-atomic-fxbox 0))
+(def *shm-par-clamped-serial* (make-atomic-fxbox 0))
+
+(def (%shm-should-fanout? (count : :fixnum) (byte-len : :fixnum) (workers : :fixnum)) => :boolean
+  (and (fx>= count 2) (fx>= workers 2) (>= (* count byte-len) 1048576)))
+
+(def (%shm-rollback-out! ptr out m)
+  (let lp ((j 0))
+    (when (fx< j m)
+      (let* ((ep (u64vector-ref out (fx* j 4)))
+             (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref out (fx+ (fx* j 4) 1)) -32) #xffffffff) :fixnum)))
+        (c-kont-shm-ring-abort-write ptr sl ep))
+      (lp (fx+ j 1)))))
 
 (def (shm-ring-fill-seal-batch-par! (r : shm-slab-ring) (count : :fixnum)
                                     (seed-base : :fixnum) (byte-len : :fixnum)
@@ -357,10 +375,58 @@
                                     audit-0ulp?: (audit? : :boolean := #t)
                                     workers: (workers : :fixnum := 4)
                                     out-u64: (out-opt :? :t := #f))
-  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
-    (and (fx= (c-kont-shm-fill-batch-par (%assert-open-ring r) count seed-base byte-len
-                                         stream-id b0 (if audit? 1 0) workers out) 1)
-         out)))
+  (let* ((ptr (%assert-open-ring r))
+         (out (or out-opt (make-u64vector (fx* (fxmax 1 count) 4) 0))))
+    (if (not (%shm-should-fanout? count byte-len workers))
+      (and (fx= (c-kont-shm-fill-batch ptr count seed-base byte-len stream-id b0
+                                       (if audit? 1 0) out) 1)
+           out)
+      (if (or (fx<= count 0) (fx> byte-len r.slot-bytes)
+              (fx< (u64vector-length out) (fx* count 4)))
+        #f
+        (let ((acq (make-u64vector 2 0)))
+          (let alp ((i 0))
+            (if (fx>= i count)
+              (let* ((eff-w (fxmin workers count))
+                     (dig-flag (if audit? 1 0))
+                     (fail-b (make-atomic-fxbox 0)))
+                (atomic-fxbox-fetch-add! *shm-par-dispatches* 1 (memory-order relaxed))
+                (let ((lanes
+                       (parallel-for-each-range!
+                         count eff-w
+                         (lambda (tid lo hi)
+                           (let ((d1 (make-u64vector 1 0)))
+                             (when (fx> tid 0)
+                               (atomic-fxbox-fetch-add! *shm-par-helper-slots* (fx- hi lo) (memory-order relaxed)))
+                             (let lp ((k lo))
+                               (when (fx< k hi)
+                                 (let* ((base (fx* k 4))
+                                        (ep (u64vector-ref out base))
+                                        (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref out (fx+ base 1)) -32)
+                                                             #xffffffff) :fixnum))
+                                        (bidx (:- (u64vector-ref out (fx+ base 3)) :fixnum)))
+                                   (if (fx= (c-kont-shm-ring-fill-seal ptr sl ep (fxand (fx+ seed-base k) #xff)
+                                                                       byte-len stream-id bidx dig-flag d1) 1)
+                                     (u64vector-set! out (fx+ base 2) (u64vector-ref d1 0))
+                                     (begin
+                                       (c-kont-shm-ring-abort-write ptr sl ep)
+                                       (atomic-fxbox-set! fail-b 1 (memory-order release)))))
+                                 (lp (fx+ k 1)))))))))
+                  (atomic-fxbox-fetch-add! *shm-par-total-slices* lanes (memory-order relaxed)))
+                (and (fx= (atomic-fxbox-ref fail-b (memory-order acquire)) 0) out))
+              (if (fx= (c-kont-shm-ring-acquire-write ptr acq) 0)
+                (begin
+                  (%shm-rollback-out! ptr out i)
+                  #f)
+                (let ((sl (u64vector-ref acq 0))
+                      (ep (u64vector-ref acq 1))
+                      (base (fx* i 4)))
+                  (u64vector-set! out base ep)
+                  (u64vector-set! out (fx+ base 1)
+                                  (bitwise-ior (arithmetic-shift sl 32) (bitwise-and byte-len #xffffffff)))
+                  (u64vector-set! out (fx+ base 2) 0)
+                  (u64vector-set! out (fx+ base 3) (fx+ b0 i))
+                  (alp (fx+ i 1)))))))))))
 
 (def (shm-ring-fill-batch-par-and-notify! (r : shm-slab-ring) (ehost : ensemble-actor-host)
                                           (peer-did : :string) (actor-name : :string)
@@ -385,12 +451,42 @@
                                   workers: (workers : :fixnum := 4)) => :fixnum
   (if (not (fx= (shm-batch-region-id batch) r.region-id))
     0
-    (:- (c-kont-shm-consume-batch-par (%assert-open-ring r) (shm-batch-count batch)
-                                      (shm-batch-u64 batch) (if audit? 1 0)
-                                      (if rec? +shm-unpin-recycle+ +shm-unpin-only+) workers)
-        :fixnum)))
+    (let* ((ptr (%assert-open-ring r))
+           (cnt (shm-batch-count batch))
+           (in-u64 (shm-batch-u64 batch))
+           (unpin-mode (if rec? +shm-unpin-recycle+ +shm-unpin-only+)))
+      (if (or (fx<= cnt 0) (not (u64vector? in-u64)) (fx< (u64vector-length in-u64) (fx* cnt 4)))
+        0
+        (let ((sample-len (:- (bitwise-and (u64vector-ref in-u64 1) #xffffffff) :fixnum)))
+          (if (or (not audit?) (not (%shm-should-fanout? cnt sample-len workers)))
+            (:- (c-kont-shm-consume-batch ptr cnt in-u64 (if audit? 1 0) unpin-mode) :fixnum)
+            (let* ((eff-w (fxmin workers cnt))
+                   (ok-total (make-atomic-fxbox 0)))
+              (atomic-fxbox-fetch-add! *shm-par-dispatches* 1 (memory-order relaxed))
+              (let ((lanes
+                     (parallel-for-each-range!
+                       cnt eff-w
+                       (lambda (tid lo hi)
+                         (when (fx> tid 0)
+                           (atomic-fxbox-fetch-add! *shm-par-helper-slots* (fx- hi lo) (memory-order relaxed)))
+                         (let lp ((k lo) (local-ok 0))
+                           (if (fx>= k hi)
+                             (when (fx> local-ok 0)
+                               (atomic-fxbox-fetch-add! ok-total local-ok (memory-order relaxed)))
+                             (let* ((base (fx* k 4))
+                                    (ep (u64vector-ref in-u64 base))
+                                    (sl (:- (bitwise-and (arithmetic-shift (u64vector-ref in-u64 (fx+ base 1)) -32)
+                                                         #xffffffff) :fixnum))
+                                    (dig (u64vector-ref in-u64 (fx+ base 2))))
+                               (if (fx= (c-kont-shm-ring-try-pin ptr sl ep) 1)
+                                 (let ((good? (fx= (c-kont-shm-ring-verify-digest64 ptr sl ep dig 1) 1)))
+                                   (c-kont-shm-ring-unpin ptr sl (if good? unpin-mode +shm-unpin-recycle+))
+                                   (lp (fx+ k 1) (if good? (fx+ local-ok 1) local-ok)))
+                                 (lp (fx+ k 1) local-ok)))))))))
+                (atomic-fxbox-fetch-add! *shm-par-total-slices* lanes (memory-order relaxed)))
+              (atomic-fxbox-ref ok-total (memory-order acquire)))))))))
 
-;; --- Lever H13a: Contention-Aware Adaptive Dynamic Work-Stealing Batch ---
+;; --- Contention-Aware Adaptive Native-Thread Batch Governor ---
 
 (def (shm-par-choose-workers (count : :fixnum) (byte-len : :fixnum)
                              (pressure-pct : :fixnum) (max-workers : :fixnum := 8)) => :fixnum
@@ -404,10 +500,12 @@
                                          pressure-pct: (press : :fixnum := 0)
                                          max-workers: (maxw : :fixnum := 8)
                                          out-u64: (out-opt :? :t := #f))
-  (let ((out (or out-opt (make-u64vector (fx* count 4)))))
-    (and (fx= (c-kont-shm-fill-batch-adaptive (%assert-open-ring r) count seed-base byte-len
-                                              stream-id b0 (if audit? 1 0) press maxw out) 1)
-         out)))
+  (let ((w (shm-par-choose-workers count byte-len press maxw)))
+    (when (and (fx= w 1) (fx>= press 80) (%shm-should-fanout? count byte-len maxw))
+      (atomic-fxbox-fetch-add! *shm-par-clamped-serial* 1 (memory-order relaxed)))
+    (shm-ring-fill-seal-batch-par! r count seed-base byte-len
+                                   stream-id: stream-id base-block-idx: b0
+                                   audit-0ulp?: audit? workers: w out-u64: out-opt)))
 
 (def (shm-ring-consume-batch-adaptive! (r : shm-slab-ring) (batch : :vector)
                                        audit-0ulp?: (audit? : :boolean := #t)
@@ -416,19 +514,22 @@
                                        max-workers: (maxw : :fixnum := 8)) => :fixnum
   (if (not (fx= (shm-batch-region-id batch) r.region-id))
     0
-    (:- (c-kont-shm-consume-batch-adaptive (%assert-open-ring r) (shm-batch-count batch)
-                                           (shm-batch-u64 batch) (if audit? 1 0)
-                                           (if rec? +shm-unpin-recycle+ +shm-unpin-only+)
-                                           press maxw)
-        :fixnum)))
+    (let* ((cnt (shm-batch-count batch))
+           (in-u64 (shm-batch-u64 batch)))
+      (if (or (fx<= cnt 0) (not (u64vector? in-u64)) (fx< (u64vector-length in-u64) (fx* cnt 4)))
+        0
+        (let* ((sample-len (:- (bitwise-and (u64vector-ref in-u64 1) #xffffffff) :fixnum))
+               (w (shm-par-choose-workers cnt sample-len press maxw)))
+          (when (and (fx= w 1) audit? (fx>= press 80) (%shm-should-fanout? cnt sample-len maxw))
+            (atomic-fxbox-fetch-add! *shm-par-clamped-serial* 1 (memory-order relaxed)))
+          (shm-ring-consume-batch-par! r batch audit-0ulp?: audit?
+                                       auto-recycle?: rec? workers: w))))))
 
 (def (shm-par-pool-stats) => :list
-  (let ((out (make-u64vector 4)))
-    (c-kont-shm-par-pool-stats out)
-    `((dispatches . ,(u64vector-ref out 0))
-      (total-claims . ,(u64vector-ref out 1))
-      (helper-steals . ,(u64vector-ref out 2))
-      (clamped-serial . ,(u64vector-ref out 3)))))
+  `((dispatches . ,(atomic-fxbox-ref *shm-par-dispatches* (memory-order acquire)))
+    (total-slices . ,(atomic-fxbox-ref *shm-par-total-slices* (memory-order acquire)))
+    (helper-slots . ,(atomic-fxbox-ref *shm-par-helper-slots* (memory-order acquire)))
+    (clamped-serial . ,(atomic-fxbox-ref *shm-par-clamped-serial* (memory-order acquire)))))
 
 ;; --- Lever H14a: Bi-Temporal Causal Merkle KV-Prefix C11 Primitives ---
 
@@ -618,72 +719,11 @@
             (lambda () (values #t (thunk r sl ep blen)))
             (lambda () (shm-ring-unpin! r sl unpin-mode))))))))
 
-;; Pure Gambit 256-entry reflected Castagnoli CRC32C table (0x82F63B78) +
-;; 4-lane scalar digest64 bit-exact with ARM64/SSE4.2 HW `kont_shm_digest64_bytes`.
-(def %shm-crc32c-table
-  (let ((tbl (make-u32vector 256 0)))
-    (let lp ((i 0))
-      (when (fx< i 256)
-        (let bit ((k 0) (c i))
-          (if (fx< k 8)
-            (let ((shifted (arithmetic-shift c -1)))
-              (bit (fx+ k 1)
-                   (if (fx= (bitwise-and c 1) 1)
-                     (bitwise-xor shifted #x82F63B78)
-                     shifted)))
-            (u32vector-set! tbl i c)))
-        (lp (fx+ i 1))))
-    tbl))
-
-(def (%shm-crc32c-u8 c b)
-  (bitwise-xor (u32vector-ref %shm-crc32c-table (fxand (bitwise-xor c b) #xFF))
-               (arithmetic-shift c -8)))
-
-(def (%shm-crc32c-u32 c w)
-  (let* ((c (%shm-crc32c-u8 c (bitwise-and w #xFF)))
-         (c (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -8) #xFF)))
-         (c (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -16) #xFF))))
-    (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -24) #xFF))))
-
-(def (%shm-crc32c-u64 c w)
-  (%shm-crc32c-u32 (%shm-crc32c-u32 c (bitwise-and w #xFFFFFFFF))
-                   (bitwise-and (arithmetic-shift w -32) #xFFFFFFFF)))
-
-(def (%shm-crc32c-slice8 c src off)
-  (let lp ((k 0) (acc c))
-    (if (fx< k 8)
-      (lp (fx+ k 1) (%shm-crc32c-u8 acc (u8vector-ref src (fx+ off k))))
-      acc)))
-
-(def (%shm-fmix64 h)
-  (let* ((m #xFFFFFFFFFFFFFFFF)
-         (h (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m))
-         (h (bitwise-and (* h #xFF51AFD7ED558CCD) m))
-         (h (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m))
-         (h (bitwise-and (* h #xC4CEB9FE1A85EC53) m)))
-    (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m)))
-
 (def (shm-ring-digest64-u8 (src : :u8vector) (len : :fixnum := -1))
   (c-kont-shm-digest64-u8 src (if (fx< len 0) (u8vector-length src) len)))
 
 (def (shm-ring-digest64-scalar-u8 (src : :u8vector) (len : :fixnum := -1))
-  (let ((n (if (fx< len 0) (u8vector-length src) (fxmin len (u8vector-length src)))))
-    (let lp ((i 0) (c0 #xFFFFFFFF) (c1 #xA5A55A5A) (c2 #x3C6EF372) (c3 #x510E527F))
-      (if (fx<= (fx+ i 32) n)
-        (lp (fx+ i 32)
-            (%shm-crc32c-slice8 c0 src i)
-            (%shm-crc32c-slice8 c1 src (fx+ i 8))
-            (%shm-crc32c-slice8 c2 src (fx+ i 16))
-            (%shm-crc32c-slice8 c3 src (fx+ i 24)))
-        (let lp8 ((j i) (a0 c0))
-          (if (fx<= (fx+ j 8) n)
-            (lp8 (fx+ j 8) (%shm-crc32c-slice8 a0 src j))
-            (let lp1 ((k j) (b0 a0))
-              (if (fx< k n)
-                (lp1 (fx+ k 1) (%shm-crc32c-u8 b0 (u8vector-ref src k)))
-                (let* ((lo (%shm-crc32c-u32 (%shm-crc32c-u64 b0 n) c2))
-                       (hi (%shm-crc32c-u32 (%shm-crc32c-u64 c1 (bitwise-xor n #x9E3779B97F4A7C15)) c3)))
-                  (%shm-fmix64 (bitwise-ior (arithmetic-shift hi 32) lo)))))))))))
+  (crc32c-4lane-digest64 src len))
 
 (def (shm-ring-digest-hw?) => :boolean
   (fx= (c-kont-shm-digest-is-hw) 1))

@@ -22,7 +22,6 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
 
 (export (struct-out smp-worker-pool)
@@ -131,7 +130,8 @@
 ;; scratch buffers (zero thread spawn and zero per-wave heap allocation).
 (def (smp-pool-for-each-range! (pool : smp-worker-pool)
                                (n : :fixnum)
-                               (worker-fn : :procedure))
+                               (worker-fn : :procedure)
+                               active-w: (active-w : :fixnum := 0))
   => :fixnum
   (using (p pool :- smp-worker-pool)
     (mutex-lock! p.dispatch-mu)
@@ -146,7 +146,8 @@
                (if (fx<= n 0)
                  0
                  (let* ((w p.workers)
-                        (eff-w (if (fx< n w) n w)))
+                        (req-w (if (or (fx<= active-w 0) (fx> active-w w)) w active-w))
+                        (eff-w (if (fx< n req-w) n req-w)))
                    (if (fx<= eff-w 1)
                      (begin
                        (set! p.epoch (fx+ p.epoch 1))
@@ -273,13 +274,19 @@
 (def (ensure-default-smp-pool! (workers : :fixnum := 4)) => smp-worker-pool
   (mutex-lock! *default-smp-pool-mu*)
   (let ((p *default-smp-pool*))
-    (if (and (smp-worker-pool? p) (not (smp-worker-pool-closed? p)))
+    (if (and (smp-worker-pool? p)
+             (not (smp-worker-pool-closed? p))
+             (fx>= (smp-worker-pool-workers p) workers))
       (begin
         (mutex-unlock! *default-smp-pool-mu*)
         (:- p smp-worker-pool))
-      (let ((np (create-smp-worker-pool workers 16)))
+      (let ((np (create-smp-worker-pool
+                  (fxmax workers (if (smp-worker-pool? p) (smp-worker-pool-workers p) 1))
+                  16)))
         (set! *default-smp-pool* np)
         (mutex-unlock! *default-smp-pool-mu*)
+        (when (and (smp-worker-pool? p) (not (smp-worker-pool-closed? p)))
+          (smp-worker-pool-close! (:- p smp-worker-pool)))
         np))))
 
 (def (shutdown-default-smp-pool!) => :void
@@ -288,5 +295,4 @@
     (set! *default-smp-pool* #f)
     (mutex-unlock! *default-smp-pool-mu*)
     (when p
-      (smp-worker-pool-close! p))
-    (shutdown-default-spsc-pool!)))
+      (smp-worker-pool-close! p))))

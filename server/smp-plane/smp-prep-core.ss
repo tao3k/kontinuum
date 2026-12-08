@@ -384,7 +384,8 @@
             (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
-      (let ((pool (ensure-default-smp-pool! w)))
+      (let* ((pool (ensure-default-smp-pool! w))
+             (lanes (%ensure-sampler-lanes! (fxmax w (smp-worker-pool-workers pool)))))
         (smp-pool-for-each-range!
          pool n
          (lambda (tid _sbuf lo hi)
@@ -393,7 +394,8 @@
                (when (fx< idx hi)
                  (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
                                    out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
-                 (lp (fx+ idx 1)))))))))
+                 (lp (fx+ idx 1))))))
+         active-w: w)))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-sample-waves* 1))
     w))
@@ -420,7 +422,8 @@
             (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
-      (let ((pool (ensure-default-smp-pool! w)))
+      (let* ((pool (ensure-default-smp-pool! w))
+             (lanes (%ensure-sampler-lanes! (fxmax w (smp-worker-pool-workers pool)))))
         (smp-pool-for-each-range!
          pool n
          (lambda (tid _sbuf lo hi)
@@ -429,7 +432,8 @@
                (when (fx< idx hi)
                  (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
                                    out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
-                 (lp (fx+ idx 1)))))))))
+                 (lp (fx+ idx 1))))))
+         active-w: w)))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-sample-waves* 1))
     w))

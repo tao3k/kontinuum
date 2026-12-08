@@ -7,7 +7,8 @@
 ;;; BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries. Re-exports core
 ;;; parallel map, draft/bitset staging & host batch sampling from `server/smp-plane/smp-prep-core.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
@@ -31,13 +32,12 @@
         smp-parallel-sample-waves-count
         smp-pool-hash-prefix-blocks!
         smp-parallel-hash-prefix-batch!
-        smp-spsc-hash-prefix-packed!
-        smp-spsc-hash-prefix-batch!
-        smp-spsc-h21-compact-batch!
-        smp-spsc-sample-logits-f32!
-        smp-spsc-sample-penalized-f32!
-        smp-spsc-compile-dfa-states!
-        smp-spsc-tokenize-u8-batch!
+        smp-parallel-hash-prefix-packed!
+        smp-parallel-h21-compact-batch!
+        smp-parallel-sample-packed-f32!
+        smp-parallel-sample-penalized-f32!
+        smp-parallel-compile-dfa-states!
+        smp-parallel-tokenize-packed-u8!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-u8-batch!
@@ -282,149 +282,288 @@
           (lp (fx+ i 1))))
       n))))
 
-;; Lever M7b + M10: Zero-GC single-FFI wait-free 16KiB SPSC parallel canonical
-;; FNV-64 prefix-block hashing (auto-sizes `active-w` via M10 when `active-w = 0`,
-;; bit-exact with `smp-parallel-hash-prefix-batch!`).
-(def (smp-spsc-hash-prefix-packed! all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
-                                   (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
-                                   out-hashes-u64 out-counts-s32
-                                   active-w: (aw : :fixnum := 0)) => :fixnum
-  (if (or (fx<= n-reqs 0) (fx<= tpb 0) (fx<= blk-stride 0)) 0
-    (begin
-      (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
-      (if (spsc-dispatch-prefix-hash-s32!
-            (ensure-default-spsc-pool! 8 4096)
-            all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
-            n-reqs tpb blk-stride out-hashes-u64 out-counts-s32 active-w: aw)
-        n-reqs
-        0))))
+;; Unified Gerbil-thread parallel canonical FNV-1a 64-bit prefix-block hashing
+;; over packed `s32vector` prompts (`std/ops/hash-ops.ss` + `smp-pool.ss`, ZERO C pools!).
+(def (smp-parallel-hash-prefix-packed! all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+                                       (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
+                                       out-hashes-u64 out-counts-s32
+                                       active-w: (aw : :fixnum := 0)) => :fixnum
+  (let ((nt (s32vector-length all-toks-s32)))
+    (if (or (fx<= n-reqs 0) (fx<= tpb 0) (fx<= blk-stride 0)
+            (fx< (u32vector-length req-offs-u32) n-reqs)
+            (fx< (u32vector-length req-lens-u32) n-reqs)
+            (fx< (u64vector-length req-salts-u64) n-reqs)
+            (fx< (u64vector-length out-hashes-u64) (fx* n-reqs blk-stride))
+            (fx< (s32vector-length out-counts-s32) n-reqs))
+      0
+      (let ((valid?
+             (let vlp ((i 0))
+               (if (fx>= i n-reqs) #t
+                 (let ((off (u32vector-ref req-offs-u32 i))
+                       (len (u32vector-ref req-lens-u32 i)))
+                   (if (or (> off nt) (> len (- nt off)))
+                     #f
+                     (vlp (fx+ i 1))))))))
+        (if (not valid?)
+          0
+          (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 500 4 8)))
+                 (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+            (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
+            (smp-pool-for-each-range!
+              pool n-reqs
+              (lambda (_tid _sbuf lo hi)
+                (let rlp ((i lo))
+                  (when (fx< i hi)
+                    (let ((nb (fnv64-prefix-blocks-s32!
+                                all-toks-s32
+                                (:- (u32vector-ref req-offs-u32 i) :fixnum)
+                                (:- (u32vector-ref req-lens-u32 i) :fixnum)
+                                tpb
+                                (u64vector-ref req-salts-u64 i)
+                                out-hashes-u64
+                                (fx* i blk-stride)
+                                blk-stride)))
+                      (s32vector-set! out-counts-s32 i nb))
+                    (rlp (fx+ i 1)))))
+              active-w: eff-w)
+            n-reqs))))))
 
-;; Convenience adapter accepting the same `#(tok-s32vec n-toks scope-salt)` job
-;; vector as `smp-parallel-hash-prefix-batch!`, dispatching via wait-free M7b SPSC.
-(def (smp-spsc-hash-prefix-batch! (jobs : :vector)
-                                  (tpb : :fixnum)
-                                  (out-hashes-u64 : :u64vector)
-                                  (out-counts-s32 : :s32vector)
-                                  (blk-stride : :fixnum)
-                                  active-w: (aw : :fixnum := 0)) => :fixnum
-  (let ((n (vector-length jobs)))
-    (if (fx<= n 0) 0
-      (let* ((offs  (make-u32vector n 0))
-             (lens  (make-u32vector n 0))
-             (salts (make-u64vector n 0))
-             (total
-              (let lp ((i 0) (acc 0))
-                (if (fx>= i n) acc
-                  (let ((j (vector-ref jobs i)))
-                    (if (not j)
-                      (lp (fx+ i 1) acc)
-                      (let ((len (:- (vector-ref j 1) :fixnum)))
-                        (u32vector-set! offs i acc)
-                        (u32vector-set! lens i len)
-                        (u64vector-set! salts i (vector-ref j 2))
-                        (lp (fx+ i 1) (fx+ acc len))))))))
-             (flat (make-s32vector (fxmax 1 total) 0)))
-        (let cp ((i 0))
-          (when (fx< i n)
-            (let ((j (vector-ref jobs i)))
-              (when j
-                (let ((src (:- (vector-ref j 0) :s32vector))
-                      (len (u32vector-ref lens i))
-                      (off (u32vector-ref offs i)))
-                  (let k-lp ((k 0))
-                    (when (fx< k len)
-                      (s32vector-set! flat (fx+ off k) (s32vector-ref src k))
-                      (k-lp (fx+ k 1)))))))
-            (cp (fx+ i 1))))
-        (smp-spsc-hash-prefix-packed! flat offs lens salts n tpb blk-stride
-                                      out-hashes-u64 out-counts-s32 active-w: aw)))))
+;; Native True-SMP parallel fused H19 Boehm-seqlock + H21 Byte-DFA compaction.
+(def (smp-parallel-h21-compact-batch! (idx : spec-memo-index)
+                                      model-digest (quant-mode : :fixnum)
+                                      tails-4b-u32 forced-toks-u32 forced-lens-u32
+                                      (forced-stride : :fixnum) (batch-size : :fixnum)
+                                      (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
+                                      active-w: (aw : :fixnum := 0)) => :fixnum
+  (let ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+)))
+    (if (or (fx<= batch-size 0) (fx<= mw 0)) 0
+      (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers batch-size 400 4 8)))
+             (pool (ensure-default-smp-pool! (fxmax 8 eff-w)))
+             (total (make-fx-counter 0)))
+        (smp-pool-for-each-range!
+          pool batch-size
+          (lambda (_tid _sbuf lo hi)
+            (let ((t4 (make-u32vector 4 0))
+                  (m-buf (make-u32vector mw 0))
+                  (f-buf (make-u32vector (fxmax 1 forced-stride) 0))
+                  (w-buf (make-u32vector mw 0))
+                  (meta4 (make-u64vector 4 0))
+                  (local-sum 0))
+              (let lp ((i lo))
+                (when (fx< i hi)
+                  (let ((tb (fx* i 4)))
+                    (u32vector-set! t4 0 (u32vector-ref tails-4b-u32 tb))
+                    (u32vector-set! t4 1 (u32vector-ref tails-4b-u32 (fx+ tb 1)))
+                    (u32vector-set! t4 2 (u32vector-ref tails-4b-u32 (fx+ tb 2)))
+                    (u32vector-set! t4 3 (u32vector-ref tails-4b-u32 (fx+ tb 3))))
+                  (let* ((nm (spec-memo-graft-into! idx model-digest quant-mode t4 mw m-buf))
+                         (fl-raw (:- (u32vector-ref forced-lens-u32 i) :fixnum))
+                         (fl (fxmin (fxmax 0 fl-raw) forced-stride))
+                         (fb (fx* i forced-stride)))
+                    (let flp ((j 0))
+                      (when (fx< j fl)
+                        (u32vector-set! f-buf j (u32vector-ref forced-toks-u32 (fx+ fb j)))
+                        (flp (fx+ j 1))))
+                    (let ((wl (h21-compact-into! f-buf fl m-buf nm mw w-buf meta4))
+                          (ob (fx* i mw)))
+                      (u32vector-set! out-lens-u32 i wl)
+                      (u64vector-set! out-masks-u64 i (u64vector-ref meta4 3))
+                      (let olp ((j 0))
+                        (when (fx< j wl)
+                          (u32vector-set! out-toks-u32 (fx+ ob j) (u32vector-ref w-buf j))
+                          (olp (fx+ j 1))))
+                      (set! local-sum (fx+ local-sum wl))))
+                  (lp (fx+ i 1))))
+              (when (fx> local-sum 0)
+                (fx-counter-add! total local-sum))))
+          active-w: eff-w)
+        (fx-counter-ref total)))))
 
-;; Lever M7b + M10: Single-FFI fused parallel `H19` Boehm-seqlock + `H21` Byte-DFA
-;; singleton wave compaction across `batch-size <= 256` requests over default SPSC pool.
-(def (smp-spsc-h21-compact-batch! (idx : spec-memo-index)
-                                  model-digest (quant-mode : :fixnum)
-                                  tails-4b-u32 forced-toks-u32 forced-lens-u32
-                                  (forced-stride : :fixnum) (batch-size : :fixnum)
-                                  (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
-                                  active-w: (aw : :fixnum := 0)) => :fixnum
-  (spsc-dispatch-h21-compact-batch!
-    (ensure-default-spsc-pool! 8 4096)
-    idx model-digest quant-mode tails-4b-u32 forced-toks-u32 forced-lens-u32
-    forced-stride batch-size max-w out-toks-u32 out-lens-u32 out-masks-u64
-    active-w: aw))
-
-;; Lever M13: Zero-GC single-FFI wait-free 16KiB SPSC parallel NEON batch logits
-;; sampling (`0-ULP` bit-exact with `kont_sample_logits_ex` across w=1/4/8!).
-(def (smp-spsc-sample-logits-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
-                                  temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
-                                  seeds-u64 steps-u32 out-toks-s32
-                                  active-w: (aw : :fixnum := 0)) => :fixnum
-  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) 0
-    (begin
+;; Native True-SMP parallel NEON batch logits sampling over packed `all-logits-f32`.
+(def (smp-parallel-sample-packed-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+                                      temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
+                                      seeds-u64 steps-u32 out-toks-s32
+                                      active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)
+          (< (f32vector-length all-logits-f32) (* n-reqs vocab-size))
+          (< (s32vector-length out-toks-s32) n-reqs))
+    0
+    (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
+           (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
       (fx-counter-add! *smp-parallel-sample-waves* 1)
-      (if (spsc-dispatch-sample-logits-f32!
-            (ensure-default-spsc-pool! 8 4096)
-            all-logits-f32 n-reqs vocab-size
-            temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
-            seeds-u64 steps-u32 out-toks-s32 active-w: aw)
-        n-reqs
-        0))))
+      (smp-pool-for-each-range!
+        pool n-reqs
+        (lambda (_tid _sbuf lo hi)
+          (let ((row (make-f32vector vocab-size 0.0))
+                (h0  (make-s32vector 1 0))
+                (fp  (make-f64vector 6 0.0))
+                (b0  (make-s32vector 1 0))
+                (bv  (make-f64vector 1 0.0))
+                (mf  (make-f64vector 2 0.0))
+                (ti  (make-s32vector 1 0))
+                (tl  (make-f64vector 1 0.0)))
+            (f64vector-set! fp 3 1.0)
+            (let lp ((r lo))
+              (when (fx< r hi)
+                (let ((src-off (fx* r vocab-size)))
+                  (subf32vector-move! all-logits-f32 src-off (fx+ src-off vocab-size) row 0))
+                (f64vector-set! fp 0 (f64vector-ref temps-f64 r))
+                (f64vector-set! fp 1 (f64vector-ref top-ps-f64 r))
+                (f64vector-set! fp 2 (f64vector-ref min-ps-f64 r))
+                (let ((tok (c-kont-sample-logits-ex-f32
+                             row vocab-size #f h0 0 fp
+                             (s32vector-ref top-ks-s32 r)
+                             (u64vector-ref seeds-u64 r)
+                             (u32vector-ref steps-u32 r)
+                             -1 b0 bv 0 mf ti tl)))
+                  (s32vector-set! out-toks-s32 r tok))
+                (lp (fx+ r 1))))))
+        active-w: eff-w)
+      n-reqs)))
 
-;; Lever M14c: Zero-GC single-FFI wait-free 16KiB SPSC parallel sparse-NEON
-;; penalized & logit-biased batch sampling (`params-f64` stride 6, `spans-u32` stride 4).
-(def (smp-spsc-sample-penalized-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
-                                     params-f64 top-ks-s32 seeds-u64 steps-u32
-                                     hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
-                                     out-toks-s32
-                                     active-w: (aw : :fixnum := 0)) => :fixnum
-  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)) 0
-    (begin
-      (fx-counter-add! *smp-parallel-sample-waves* 1)
-      (if (spsc-dispatch-sample-penalized-f32!
-            (ensure-default-spsc-pool! 8 4096)
-            all-logits-f32 n-reqs vocab-size
-            params-f64 top-ks-s32 seeds-u64 steps-u32
-            hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
-            out-toks-s32 active-w: aw)
-        n-reqs
-        0))))
+;; Native True-SMP parallel sparse-NEON penalized & logit-biased packed batch sampling.
+(def (smp-parallel-sample-penalized-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+                                         params-f64 top-ks-s32 seeds-u64 steps-u32
+                                         hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
+                                         out-toks-s32
+                                         active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-reqs 0) (fx<= vocab-size 0)
+          (< (f32vector-length all-logits-f32) (* n-reqs vocab-size))
+          (< (f64vector-length params-f64) (fx* n-reqs 6))
+          (< (u32vector-length spans-u32) (fx* n-reqs 4))
+          (< (s32vector-length out-toks-s32) n-reqs))
+    0
+    (let* ((hsz (s32vector-length hist-ids-s32))
+           (bsz (s32vector-length bias-ids-s32))
+           (bvsz (f64vector-length bias-vals-f64))
+           (spans-ok?
+            (let vlp ((i 0))
+              (if (fx>= i n-reqs) #t
+                (let* ((sb (fx* i 4))
+                       (ho (u32vector-ref spans-u32 sb))
+                       (hl (u32vector-ref spans-u32 (fx+ sb 1)))
+                       (bo (u32vector-ref spans-u32 (fx+ sb 2)))
+                       (bl (u32vector-ref spans-u32 (fx+ sb 3))))
+                  (if (or (and (> hl 0) (or (> ho hsz) (> hl (- hsz ho))))
+                          (and (> bl 0) (or (> bo bsz) (> bl (- bsz bo))
+                                            (> bo bvsz) (> bl (- bvsz bo)))))
+                    #f
+                    (vlp (fx+ i 1))))))))
+      (if (not spans-ok?)
+        0
+        (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
+               (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+          (fx-counter-add! *smp-parallel-sample-waves* 1)
+          (smp-pool-for-each-range!
+            pool n-reqs
+            (lambda (_tid _sbuf lo hi)
+              (let ((row (make-f32vector vocab-size 0.0))
+                    (fp  (make-f64vector 6 0.0))
+                    (mf  (make-f64vector 2 0.0))
+                    (ti  (make-s32vector 1 0))
+                    (tl  (make-f64vector 1 0.0))
+                    (h-empty (make-s32vector 1 0))
+                    (b-empty (make-s32vector 1 0))
+                    (bv-empty (make-f64vector 1 0.0)))
+                (let lp ((r lo))
+                  (when (fx< r hi)
+                    (let* ((src-off (fx* r vocab-size))
+                           (pb (fx* r 6))
+                           (sb (fx* r 4))
+                           (ho (:- (u32vector-ref spans-u32 sb) :fixnum))
+                           (hl (:- (u32vector-ref spans-u32 (fx+ sb 1)) :fixnum))
+                           (bo (:- (u32vector-ref spans-u32 (fx+ sb 2)) :fixnum))
+                           (bl (:- (u32vector-ref spans-u32 (fx+ sb 3)) :fixnum)))
+                      (subf32vector-move! all-logits-f32 src-off (fx+ src-off vocab-size) row 0)
+                      (subf64vector-move! params-f64 pb (fx+ pb 6) fp 0)
+                      (let ((hbuf (if (fx> hl 0)
+                                    (let ((v (make-s32vector hl 0)))
+                                      (subs32vector-move! hist-ids-s32 ho (fx+ ho hl) v 0)
+                                      v)
+                                    h-empty))
+                            (bbuf (if (fx> bl 0)
+                                    (let ((v (make-s32vector bl 0)))
+                                      (subs32vector-move! bias-ids-s32 bo (fx+ bo bl) v 0)
+                                      v)
+                                    b-empty))
+                            (bvbuf (if (fx> bl 0)
+                                     (let ((v (make-f64vector bl 0.0)))
+                                       (subf64vector-move! bias-vals-f64 bo (fx+ bo bl) v 0)
+                                       v)
+                                     bv-empty)))
+                        (let ((tok (c-kont-sample-logits-ex-f32
+                                     row vocab-size #f hbuf hl fp
+                                     (s32vector-ref top-ks-s32 r)
+                                     (u64vector-ref seeds-u64 r)
+                                     (u32vector-ref steps-u32 r)
+                                     -1 bbuf bvbuf bl mf ti tl)))
+                          (s32vector-set! out-toks-s32 r tok))))
+                    (lp (fx+ r 1))))))
+            active-w: eff-w)
+          n-reqs)))))
 
-;; Lever M15c: Zero-GC single-FFI wait-free 16KiB SPSC parallel First-Byte CSR
-;; cold Byte-DFA state mask compilation (`out-pop-u32[i]` = allowed popcount).
-(def (smp-spsc-compile-dfa-states! dfa tok (vocab-size : :fixnum)
-                                   states-s32 (n-states : :fixnum)
-                                   out-pop-u32
-                                   active-w: (aw : :fixnum := 0)) => :fixnum
-  (if (or (fx<= n-states 0) (fx<= vocab-size 0)) 0
-    (begin
+;; Native True-SMP parallel First-Byte CSR cold Byte-DFA state mask compilation.
+(def (smp-parallel-compile-dfa-states! dfa tok (vocab-size : :fixnum)
+                                       states-s32 (n-states : :fixnum)
+                                       out-pop-u32
+                                       active-w: (aw : :fixnum := 0)) => :fixnum
+  (if (or (fx<= n-states 0) (fx<= vocab-size 0) (not dfa) (not tok)
+          (< (s32vector-length states-s32) n-states)
+          (< (u32vector-length out-pop-u32) n-states))
+    0
+    (let* ((num-states (:- (c-kont-dfa-num-states dfa) :fixnum))
+           (eff-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
+           (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
       (fx-counter-add! *smp-parallel-bitset-waves* 1)
-      (if (spsc-dispatch-dfa-compile-states!
-            (ensure-default-spsc-pool! 8 4096)
-            dfa tok vocab-size states-s32 n-states out-pop-u32 active-w: aw)
-        n-states
-        0))))
+      (smp-pool-for-each-range!
+        pool n-states
+        (lambda (_tid _sbuf lo hi)
+          (let lp ((i lo))
+            (when (fx< i hi)
+              (let ((st (s32vector-ref states-s32 i)))
+                (if (and (fx>= st 0) (fx< st num-states))
+                  (let ((bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
+                    (u32vector-set! out-pop-u32 i (if bs (c-kont-bitset-popcount bs) 0)))
+                  (u32vector-set! out-pop-u32 i 0)))
+              (lp (fx+ i 1)))))
+        active-w: eff-w)
+      n-states)))
 
-;; Lever M16b: Zero-GC single-FFI wait-free 16KiB SPSC parallel O(N log N)
-;; Byte-Level BPE tokenization over a packed UTF-8 `u8vector` (`src-offs-u32`,
-;; `src-lens-u32` -> `out-ids-s32[i * tok-stride ..]`, `out-lens-s32[i]`).
-(def (smp-spsc-tokenize-u8-batch! tok
-                                  (utf8-buf : :u8vector)
-                                  (src-offs-u32 : :u32vector)
-                                  (src-lens-u32 : :u32vector)
-                                  (n-reqs : :fixnum)
-                                  (tok-stride : :fixnum)
-                                  (out-ids-s32 : :s32vector)
-                                  (out-lens-s32 : :s32vector)
-                                  active-w: (aw : :fixnum := 0)) => :fixnum
-  (if (or (fx<= n-reqs 0) (fx<= tok-stride 0)) 0
-    (begin
-      (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-      (if (spsc-dispatch-bpe-encode-batch!
-            (ensure-default-spsc-pool! 8 4096)
-            tok utf8-buf src-offs-u32 src-lens-u32
-            n-reqs tok-stride out-ids-s32 out-lens-s32 active-w: aw)
-        n-reqs
-        0))))
+;; Native True-SMP parallel O(N log N) Byte-Level BPE tokenization over packed UTF-8 `u8vector`.
+(def (smp-parallel-tokenize-packed-u8! tok
+                                       (utf8-buf : :u8vector)
+                                       (src-offs-u32 : :u32vector)
+                                       (src-lens-u32 : :u32vector)
+                                       (n-reqs : :fixnum)
+                                       (tok-stride : :fixnum)
+                                       (out-ids-s32 : :s32vector)
+                                       (out-lens-s32 : :s32vector)
+                                       active-w: (aw : :fixnum := 0)) => :fixnum
+  (let ((blen (u8vector-length utf8-buf)))
+    (if (or (fx<= n-reqs 0) (fx<= tok-stride 0)
+            (< (u32vector-length src-offs-u32) n-reqs)
+            (< (u32vector-length src-lens-u32) n-reqs)
+            (< (s32vector-length out-ids-s32) (* n-reqs tok-stride))
+            (< (s32vector-length out-lens-s32) n-reqs))
+      0
+      (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 20000 4 8)))
+             (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+        (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+        (smp-pool-for-each-range!
+          pool n-reqs
+          (lambda (_tid _sbuf lo hi)
+            (let lp ((i lo))
+              (when (fx< i hi)
+                (let ((off (u32vector-ref src-offs-u32 i))
+                      (len (u32vector-ref src-lens-u32 i)))
+                  (if (and (> len 0) (<= off blen) (<= len (- blen off)))
+                    (let ((cnt (c-kont-tok-encode-u8-into-s32-off
+                                 tok utf8-buf off len out-ids-s32 (fx* i tok-stride) tok-stride)))
+                      (s32vector-set! out-lens-s32 i (if (fx< cnt 0) 0 cnt)))
+                    (s32vector-set! out-lens-s32 i 0)))
+                (lp (fx+ i 1)))))
+          active-w: eff-w)
+        n-reqs))))
 
 ;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):
 ;; Encodes `R` independent prompt strings in `texts-vec` directly into caller-owned
