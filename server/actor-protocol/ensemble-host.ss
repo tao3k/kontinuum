@@ -524,28 +524,6 @@
   (send-reply! ensemble-host-send-reply!)
   (broadcast! ensemble-host-broadcast!))
 
-(def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host)
-                                            (peer-did : :string)
-                                            (actor-name : :string)
-                                            (tag : :string)
-                                            (stream-id : :fixnum)
-                                            (block-idx : :fixnum)
-                                            (raw-bytes : :u8vector))
-  => :void
-  (ensemble-host-send-raw-slab! h peer-did actor-name tag stream-id block-idx raw-bytes))
-
-(implement EnsembleWireTransport ensemble-actor-host
-  (did ensemble-host-did)
-  (actor-host ensemble-host-actor-host)
-  (listen! ensemble-host-listen!)
-  (connect! ensemble-host-connect!)
-  (disconnect-peer! ensemble-host-disconnect-peer!)
-  (set-disconnect-hook! ensemble-host-set-disconnect-hook!)
-  (listen-data! ensemble-host-listen-data!)
-  (connect-data! ensemble-host-connect-data!)
-  (send-raw-slab! %ensemble-host-send-raw-slab-default!)
-  (recycle-rx-slab! ensemble-host-recycle-rx-slab!))
-
 (def (open-ensemble-actor-host (did : :string) (cap-ctx : CapabilityContext)
                                config: (cfg :? NetworkConfig := #f)
                                limits: (lim :? NetworkLimits := #f)
@@ -657,6 +635,28 @@
           (remove-peer-channel! s c #t)
           (with-catch void (lambda () (Writer-close c.writer)))
           (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))))))
+
+(def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host)
+                                            (peer-did : :string)
+                                            (actor-name : :string)
+                                            (tag : :string)
+                                            (stream-id : :fixnum)
+                                            (block-idx : :fixnum)
+                                            (raw-bytes : :u8vector))
+  => :void
+  (ensemble-host-send-raw-slab! h peer-did actor-name tag stream-id block-idx raw-bytes))
+
+(implement EnsembleWireTransport ensemble-actor-host
+  (did ensemble-host-did)
+  (actor-host ensemble-host-actor-host)
+  (listen! ensemble-host-listen!)
+  (connect! ensemble-host-connect!)
+  (disconnect-peer! ensemble-host-disconnect-peer!)
+  (set-disconnect-hook! ensemble-host-set-disconnect-hook!)
+  (listen-data! ensemble-host-listen-data!)
+  (connect-data! ensemble-host-connect-data!)
+  (send-raw-slab! %ensemble-host-send-raw-slab-default!)
+  (recycle-rx-slab! ensemble-host-recycle-rx-slab!))
 
 (def (ensemble-host-connected-peer-dids (h : ensemble-actor-host)) => :list
   (using (s h :- ensemble-actor-host)
