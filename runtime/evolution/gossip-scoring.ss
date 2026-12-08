@@ -45,6 +45,7 @@
         gossip-ledger-policy
         gossip-ledger-set-policy!
         gossip-ledger-peer-entry
+        gossip-ledger-apply-penalty!
         gossip-ledger-snapshot
         gossip-peer-admitted?
         gossip-content-key
@@ -387,6 +388,23 @@
     (let ((rec (hash-get (peer-score-ledger-state-peer-table ledger) peer-id)))
       (mutex-unlock! mtx)
       (and rec (%peer-rec->proto rec)))))
+
+(def (gossip-ledger-apply-penalty! ledger peer-id subcluster-id penalty-points)
+  (let ((mtx (peer-score-ledger-state-state-mtx ledger)))
+    (mutex-lock! mtx)
+    (let* ((pol   (peer-score-ledger-state-scoring-policy ledger))
+           (prec  (%ensure-peer-rec! ledger peer-id subcluster-id))
+           (sc1   (- (peer-rep-rec-score prec) (abs penalty-points)))
+           (st1   (%classify-peer-state sc1 pol)))
+      (set! (peer-rep-rec-score prec) sc1)
+      (set! (peer-rep-rec-state prec) st1)
+      (when (not (string=? st1 "healthy"))
+        (set! (peer-rep-rec-prune-count prec) (+ (peer-rep-rec-prune-count prec) 1))
+        (set! (peer-score-ledger-state-prune-actions-total ledger)
+              (+ (peer-score-ledger-state-prune-actions-total ledger) 1)))
+      (let ((out (%peer-rec->proto prec)))
+        (mutex-unlock! mtx)
+        out))))
 
 (def (gossip-peer-admitted? ledger peer-id)
   (let ((mtx (peer-score-ledger-state-state-mtx ledger)))

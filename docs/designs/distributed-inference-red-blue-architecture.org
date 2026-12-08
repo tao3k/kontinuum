@@ -39,17 +39,20 @@ A disciplined Red Team rejects architectural complacency. Below are the *five co
 | *RT-1* | *Byzantine Spam, Smuggling Flood & Eclipse Attack* | Previously, Stage 0-3 rejected malicious bundles, but a Byzantine peer kept sending forged/smuggled bundles without reputation decay—wasting receiver CPU and occupying eager-mesh slots (=D=) | GossipSub v1.1 *Peer Scoring (=EvolvablePeerScoringPolicy.=)* + automatic graylist/quarantine + GRAFT/PRUNE + *Stage -1 (=peer-quarantined=, =0 B= SRFI-226)* drop BEFORE digest/JSON/oracle execution | *CLOSED in [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]]* |
 | *RT-2* | *Eager-Push Bandwidth Amplification on WAN / Bridges* | Pushing full serialized champion bundles to already-synced peers wastes inter-cluster bandwidth and triggers redundant validation | Content-addressed 2-Phase Lazy *=IHave -> IWant -> Delta Bundle=* anti-entropy (=gossip-content-key=, =gossip-compute-iwant=, =gossip-export-iwant-delta=): =0= records transferred once synced | *CLOSED in [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]]* |
 | *RT-3* | *Cross-SubCluster Bridge Qualification & Convergence* | Blocking unbridged foreign sub-clusters was proven, but end-to-end explicit bridge opening + delta sync + 2nd-round =0=-missing convergence needed direct verification | End-to-end pure-Scheme suite [[file:../../t/yanxu/Runtime/evolution-gossip-scoring-test.ss][evolution-gossip-scoring-test.ss]]: explicit bridge -> =IWant= delta -> 5-Stage Gate -> GRAFT boost -> Round 2 =0= missing keys | *CLOSED in [[file:../../t/yanxu/Runtime/evolution-gossip-scoring-test.ss][evolution-gossip-scoring-test.ss]]* |
-| *RT-4* | *HTTP JSON Serialization vs. Direct =:std/ensemble/network= Binary Wire* | Control overlays still benefit from binding directly onto =ensemble-host.ss= mTLS/Ed25519 DID/UCAN + binary =:std/actor/serde= + Bit-31 raw slabs rather than HTTP JSON | Next Wave: Bind =Runtime.evolution= overlay gossip + =IHave/IWant= RPCs directly onto =ensemble-host-call-fast-rpc!= with UCAN capability leases & automatic revocation on quarantine | *Next* |
+| *RT-4* | *HTTP JSON Serialization vs. Direct =:std/ensemble/network= Binary Wire* | Control overlays previously relied on HTTP JSON rather than binding directly onto =ensemble-host.ss= mTLS/Ed25519 DID/UCAN + binary =:std/actor/serde= | Bound =Runtime.evolution= overlay + scoring + 2-phase lazy =IHave -> IWant -> Delta= directly onto =ensemble-host.ss= mTLS 1.3 + Ed25519 DID + sub-cluster-scoped UCAN leases + cryptographic sender-DID binding + automatic UCAN revocation & physical =ensemble-host-disconnect-peer!= on quarantine (Domain 7 =EvolvableWireTransportPolicy.=) | *CLOSED in [[file:../../runtime/evolution/ensemble-wire.ss][ensemble-wire.ss]]* |
 | *RT-5* | *High-Concurrency Multi-GPU FP8 Continuous Batching & Disaggregated P/D Throughput* | On 8xH100/B200 racks at 200+ concurrent clients, vLLM/SGLang still lead in raw multi-GPU FP8 GEMM continuous batching and prefix-aware P/D router throughput | Pair =ensemble-host-send-raw-slab!= (Bit-31 zero-serde state slab streaming) with sub-cluster capability routing and online =Evolvable.= batching/P-D split policies | *Roadmap* |
 
-* 4. Higher-Level Architectural Synthesis: The Five-Stage Sovereign Immune System
+* 4. Higher-Level Architectural Synthesis: The Six-Stage Sovereign Immune System
 
-Combining [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] and [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]] yields a *Five-Stage Zero-Trust Immune System* inside top-level =Runtime.evolution=:
+Combining [[file:../../runtime/evolution/ensemble-wire.ss][ensemble-wire.ss]], [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]], and [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]] yields a *Six-Stage Zero-Trust Immune System* inside top-level =Runtime.evolution=:
 
 #+begin_example
-Inbound Peer Gossip / IHave Advertisement
+Inbound Binary mTLS 1.3 :std/actor/serde Envelope (Ed25519 DID Authenticated)
   |
-  +--> [Stage -1: GossipSub Peer Score & Quarantine Gate]  (0 B SRFI-226 BEFORE parse/digest/oracle!)
+  +--> [Stage -2: mTLS DID + UCAN Lease & Sender-Binding Gate] (0 B SRFI-226 BEFORE JSON!)
+  |       revoked DID / stolen lease / spoofed source_peer_id / oversized payload? -> DROP!
+  |
+  +--> [Stage -1: GossipSub Peer Score & Quarantine Gate]  (0 B SRFI-226 BEFORE digest/oracle!)
   |       quarantined peer? -> IMMEDIATE DROP (0 CPU spent on flood!)
   |
   +--> [Stage  0: Ensemble Sovereignty & Sub-Cluster / Explicit Bridge Gate] (0 B SRFI-226)
@@ -59,7 +62,8 @@ Inbound Peer Gossip / IHave Advertisement
   |       tampered payload? -> DROP + PENALIZE PEER SCORE (triggers PRUNE/quarantine)
   |
   +--> [Stage  2: Local Evolvable. POO Frozen-Slot Seal]   (0 B SRFI-226)
-  |       smuggled frozen/undeclared slot? -> DROP + SEVERE PENALTY (instant QUARANTINE!)
+  |       smuggled frozen/undeclared slot? -> DROP + SEVERE PENALTY -> QUARANTINE
+  |                                        -> AUTO UCAN REVOKE + PHYSICAL mTLS DISCONNECT!
   |
   +--> [Stage  3: Local Oracle Pareto Gate]                (Local Node Verification)
           safety & Pareto dominance satisfied?
@@ -70,5 +74,6 @@ Inbound Peer Gossip / IHave Advertisement
 * 5. Traceability
 - *Ensemble Overlay Architecture*: [[file:ensemble-overlay-federation-architecture.org][ensemble-overlay-federation-architecture.org]]
 - *Top-Level =Runtime.evolution= Peer Scoring & Lazy Anti-Entropy*: [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]] (100% pure Scheme, ZERO C/FFI/HTTP coupling)
-- *SysML v2 Network Immune System Model*: [[file:../../dev/sysml/compiler/structural-context/ensemble-gossip-scoring.sysml][ensemble-gossip-scoring.sysml]]
-- *Pure-Scheme Red-Team Verification Suite*: [[file:../../t/yanxu/Runtime/evolution-gossip-scoring-test.ss][evolution-gossip-scoring-test.ss]]
+- *Top-Level =Runtime.evolution= Binary mTLS Wire & UCAN Revocation (RT-4)*: [[file:../../runtime/evolution/ensemble-wire.ss][ensemble-wire.ss]] over [[file:../../server/actor-protocol/ensemble-host.ss][ensemble-host.ss]]
+- *SysML v2 Network Immune System & Binary Wire Models*: [[file:../../dev/sysml/compiler/structural-context/ensemble-gossip-scoring.sysml][ensemble-gossip-scoring.sysml]], [[file:../../dev/sysml/compiler/structural-context/ensemble-binary-wire-ucan.sysml][ensemble-binary-wire-ucan.sysml]]
+- *Pure-Scheme Red-Team & Live mTLS Multi-Host Verification Suites*: [[file:../../t/yanxu/Runtime/evolution-gossip-scoring-test.ss][evolution-gossip-scoring-test.ss]], [[file:../../t/yanxu/Runtime/evolution-ensemble-wire-test.ss][evolution-ensemble-wire-test.ss]]
