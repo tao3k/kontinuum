@@ -2,16 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXX)
+;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXXI)
 ;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, ADR-0193 / ADR-0195 / ADR-0196).
 ;;;
 ;;; Unifies ALL Post-Bandwidth Epistemic Convergence planes (0 C/FFI):
 ;;;   - Ceilings I-XIV: `EpistemicFrameScheduler` + `FrontierGovernanceCoord`
 ;;;   - Ceilings XVI-XXIV: Low-Mem Energy Engine, `LongHorizonCoordinator`, A/B
 ;;;     `ResumeRing`, Defect M8 `BranchGov`, Defect M9 `WorldDrift` surgical fence
-;;;   - Wave-11/12/13 (Ceilings XXV-XXX): `EpistemicServingPlane` (`REQ-EZPR-5`
-;;;     Boot Barrier, A/B `EpistemicSlabPackStore`, lock-free graduated L0 TLB,
-;;;     `probationary-distiller` `k>=3`, `Runtime.config` + `TurnConfigFence`).
+;;;   - Wave-11..14: `EpistemicServingPlane` (`REQ-EZPR-5` Boot Barrier, A/B
+;;;     `EpistemicSlabPackStore`, lock-free graduated L0 TLB, `probationary-distiller`
+;;;     `k>=3`, `Runtime.config` + `TurnConfigFence`, `CoherentServingLeaseSlab`).
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
@@ -29,7 +29,8 @@
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
-        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor)
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor)
 
 (export
   (struct-out post-bandwidth-live-bridge)
@@ -53,6 +54,7 @@
   post-bandwidth-seal-and-persist!
   post-bandwidth-spec-branch-fork!
   post-bandwidth-spec-branch-commit!
+  post-bandwidth-spec-branch-finish!
   post-bandwidth-scheduler-tick!
   post-bandwidth-on-fact-mutation!
   post-bandwidth-reverify-cone!
@@ -78,20 +80,17 @@
    (effect-ledger             : :t)
    (handoff-firewall          : :t)
    (config-fence              : :t)
+   (lease-slab                : :t)
    (slot-cap                  : :fixnum)
    (slot-cone-masks           : :s64vector)
+   (slot-policy-epochs        : :s64vector)
+   (slot-world-epochs         : :s64vector)
    (slot-next                 : :t)
    (scheduler-ticks           : :t)
    (fact-mutations-seen       : :t)
    (dirty-blocks-seen         : :t)
-   (http-short-circuit-hits   : :t)
    (http-hit-stripes          : :vector)
    (http-hit-pads             : :vector)
-   (http-short-circuit-misses : :t)
-   (http-boot-barrier-blocks  : :t)
-   (slab-commits              : :t)
-   (slab-revocations          : :t)
-   (spec-tree-scratch-waves   : :t)
    (last-island-code          : :t)
    (thermal-cap-mw            : :fixnum)
    (dirty-mask-box            : :t)        ;; atomic mirror of world-drift dirty mask
@@ -115,7 +114,6 @@
             (fxand (fx* (fxxor h (char->integer (string-ref fact-id i))) 16777619)
                    #x3FFFFFFF))))))
 
-;; Map island code to stable telemetry string.
 (def (%island-code->name (code : :fixnum)) => :string
   (cond ((fx= code 0) "host_cpu")
         ((fx= code 2) "matrix_cube")
@@ -138,40 +136,21 @@
          (lh  (make-long-horizon-coordinator))
          (rr  (resume-ring-create +HLHR-DEFAULT-MAX-SLOTS+ +HLHR-DEFAULT-SLOT-BYTES+))
          (bg  (branch-gov-create +SLBI-DEFAULT-MAX-BRANCHES+))
-         ;; Initialize all 52 fact-cone bits sealed cleanly at world-epoch 1.
          (wd  (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
          (el  (tool-effect-ledger-create))
          (hf  (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ (fx- (fxarithmetic-shift-left 1 16) 1)))
          (cf  (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+))
+         (cl  (coherent-lease-create #t +TQCE-PROJ-DFA+ 8))
          (hs  (make-padded-cpu-stripes)))
     (make-post-bandwidth-live-bridge
       (make-mutex 'post-bandwidth-live-bridge)
-      fs fg sp (probationary-distiller-create 256 3) lh rr bg wd el hf cf
-      cap
-      (make-s64vector cap 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (car hs)
-      (cdr hs)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 1)
-      thermal-cap-mw
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox (world-drift-epoch wd))
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 1)
-      (make-atomic-fxbox 1200)
-      #f
-      (make-atomic-fxbox -1)
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      fs fg sp (probationary-distiller-create 256 3) lh rr bg wd el hf cf cl cap
+      (make-s64vector cap 0) (make-s64vector cap 0) (make-s64vector cap 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (car hs) (cdr hs) (make-atomic-fxbox 1) thermal-cap-mw
+      (make-atomic-fxbox 0) (make-atomic-fxbox (world-drift-epoch wd)) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 1) (make-atomic-fxbox 1200) #f
+      (make-atomic-fxbox -1) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def %default-pb-bridge-mu (make-mutex 'default-pb-bridge))
 (def %default-pb-bridge #f)
@@ -197,11 +176,8 @@
     (mutex-unlock! %default-pb-bridge-mu)
     nb))
 
-;; REQ-EZPR-5 Cold-Start Boot Barrier:
-;;   - Hydrates durable alternating A/B `EpistemicSlabPackStore` against the
-;;     `Runtime.evidence` 4-tuple provenance seal (or clean `gen = 0` fallback).
-;;   - Re-populates `slot-cone-masks` directly from the hydrated `still` slab
-;;     invariant-mask words so surgical invalidation stays 100% coherent across restarts!
+;; REQ-EZPR-5 Cold-Start Boot Barrier: hydrates A/B PackStore & synchronizes
+;; slot-cone-masks, slot-policy-epochs, slot-world-epochs & cached slab generation.
 (def (post-bandwidth-boot-serving-plane! (br : post-bandwidth-live-bridge)
                                          (policy-epoch : :fixnum := 1)
                                          (resolve-morphism #f))
@@ -211,23 +187,27 @@
          (cm  (post-bandwidth-live-bridge-slot-cone-masks br)))
     (mutex-lock! mu)
     (let ((res (epistemic-serving-plane-boot! sp policy-epoch resolve-morphism)))
-      ;; Synchronize slot-cone-masks & cached slab generation from hydrated slab words.
       (let* ((emmu  (epistemic-serving-plane-emmu sp))
              (st    (.@ emmu state))
              (slab  (hash-ref st 'slab))
              (est   (.call emmu stats))
              (gen-p (assq 'hydrated-gen est))
              (words (gambit-emmu-slab-snapshot-words slab))
-             (lim   (fxmin cap (gambit-emmu-slab-capacity slab))))
+             (lim   (fxmin cap (gambit-emmu-slab-capacity slab)))
+             (spe   (post-bandwidth-live-bridge-slot-policy-epochs br))
+             (swe   (post-bandwidth-live-bridge-slot-world-epochs br))
+             (cur-p (coherent-lease-policy-epoch (post-bandwidth-live-bridge-lease-slab br)))
+             (cur-w (world-drift-epoch (post-bandwidth-live-bridge-world-drift br))))
         (atomic-fxbox-set! (post-bandwidth-live-bridge-cached-slab-gen-box br)
-                           (if gen-p (cdr gen-p) 0)
-                           (memory-order release))
+                           (if gen-p (cdr gen-p) 0) (memory-order release))
         (let lp ((s 0))
           (when (fx< s lim)
             (let* ((base (fx* s +emmu-slab-cell-words+))
                    (bh   (:- (##u64vector-ref words base) :fixnum))
                    (im   (:- (##u64vector-ref words (fx+ base 1)) :fixnum)))
-              (s64vector-set! cm s (if (fx= bh 0) 0 im)))
+              (if (fx= bh 0)
+                (begin (s64vector-set! cm s 0) (s64vector-set! spe s 0) (s64vector-set! swe s 0))
+                (begin (s64vector-set! cm s im) (s64vector-set! spe s cur-p) (s64vector-set! swe s cur-w))))
             (lp (fx+ s 1)))))
       (mutex-unlock! mu)
       res)))
@@ -235,10 +215,9 @@
 (def (post-bandwidth-serving-online? (br : post-bandwidth-live-bridge)) => :boolean
   (epistemic-serving-plane-online? (post-bandwidth-live-bridge-serving-plane br)))
 
-;; Install a verified deterministic `SpecComplete` short-circuit morphism into BOTH:
-;;   1. `EpistemicServingPlane` flat `still` L0 TLB (persisted via PackStore), and
-;;   2. `EpistemicFrameScheduler` L0 Seqlock TLB (coherent with VSync telemetry).
-;; Returns the allocated slot index.
+;; Install a verified deterministic `SpecComplete` short-circuit morphism into BOTH
+;; `EpistemicServingPlane` flat `still` L0 TLB and `EpistemicFrameScheduler`.
+;; M23b/M23c: fails closed (`-1`) on dirty cone or stale `compile-world-epoch`.
 (def (post-bandwidth-install-short-circuit! (br : post-bandwidth-live-bridge)
                                             (prompt-hash : :fixnum)
                                             (contract-hash : :fixnum)
@@ -246,145 +225,138 @@
                                             (handler-fn : :procedure)
                                             (rule-id : :fixnum := 1)
                                             (guard-ir-digest : :fixnum := 1)
-                                            (explicit-slot : :fixnum := -1))
+                                            (explicit-slot : :fixnum := -1)
+                                            (compile-world-epoch : :fixnum := 0))
   => :fixnum
-  (let* ((cap  (post-bandwidth-live-bridge-slot-cap br))
-         (slot (if (and (fx>= explicit-slot 0) (fx< explicit-slot cap))
-                 explicit-slot
-                 (fxremainder
-                   (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slot-next br) 1
-                                            (memory-order relaxed))
-                   cap)))
-         (bh   (mask-unboxed-lane (fxmax 1 prompt-hash)))
-         (ch   (fxand contract-hash #xFFFFF))
-         (im   (fxand cone-mask (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
-         (eva  (make-eva bh ch ch im +pb-zero-fwht+ 1 #f))
-         (sp   (post-bandwidth-live-bridge-serving-plane br))
-         (fs   (post-bandwidth-live-bridge-frame-sched br))
-         (mu   (post-bandwidth-live-bridge-mu br)))
+  (let* ((cap   (post-bandwidth-live-bridge-slot-cap br))
+         (bh    (mask-unboxed-lane (fxmax 1 prompt-hash)))
+         (ch    (fxand contract-hash #xFFFFF))
+         (im    (fxand cone-mask (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
+         (sp    (post-bandwidth-live-bridge-serving-plane br))
+         (fs    (post-bandwidth-live-bridge-frame-sched br))
+         (wd    (post-bandwidth-live-bridge-world-drift br))
+         (lease (post-bandwidth-live-bridge-lease-slab br))
+         (mu    (post-bandwidth-live-bridge-mu br)))
     (mutex-lock! mu)
-    (.call (epistemic-serving-plane-emmu sp) install-l0!
-           slot eva handler-fn #f +emmu-default-trust-radius+ rule-id guard-ir-digest)
-    (s64vector-set! (post-bandwidth-live-bridge-slot-cone-masks br) slot im)
-    (epistemic-scheduler-install-morphism!
-      fs bh im ch 0 0 0 0 0 rule-id guard-ir-digest im #t handler-fn 2 #t)
-    (mutex-unlock! mu)
-    slot))
+    (let ((ok? (coherent-lease-check-install!
+                 lease im (world-drift-dirty-mask wd)
+                 compile-world-epoch (world-drift-epoch wd))))
+      (if (not ok?)
+        (begin (mutex-unlock! mu) -1)
+        (let* ((slot (if (and (fx>= explicit-slot 0) (fx< explicit-slot cap))
+                       explicit-slot
+                       (fxremainder
+                         (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slot-next br) 1
+                                                  (memory-order relaxed))
+                         cap)))
+               (eva  (make-eva bh ch ch im +pb-zero-fwht+ 1 #f)))
+          (.call (epistemic-serving-plane-emmu sp) install-l0!
+                 slot eva handler-fn #f +emmu-default-trust-radius+ rule-id guard-ir-digest)
+          (s64vector-set! (post-bandwidth-live-bridge-slot-cone-masks br) slot im)
+          (s64vector-set! (post-bandwidth-live-bridge-slot-policy-epochs br) slot
+                          (coherent-lease-policy-epoch lease))
+          (s64vector-set! (post-bandwidth-live-bridge-slot-world-epochs br) slot
+                          (world-drift-epoch wd))
+          (epistemic-scheduler-install-morphism!
+            fs bh im ch 0 0 0 0 0 rule-id guard-ir-digest im #t handler-fn 2 #t)
+          (mutex-unlock! mu)
+          slot)))))
 
-;; Zero-Lock, Zero-Alloc Live HTTP Short-Circuit Fast Core (Wave-13 Silicon Fast Path):
-;;   1. `REQ-EZPR-5` Boot Barrier: single acquire read on `online-flag`.
-;;   2. Live `Runtime.config` toggle: single acquire read on `short-circuit-enabled-box`.
-;;   3. `SpecComplete` vs `IntentOpen` autonomy firewall.
-;;   4. Ceiling XXIV Defect M9 dirty-cone fence: lock-free acquire read on `dirty-mask-box`
-;;      (takes `br.mu` ONLY when `seal-world-epoch > 0` or a dirty bit intersects `im`).
-;;   5. Calls `epistemic-serving-plane-handle-fast!` directly (0 POO `.o`, 0 `make-eva`,
-;;      0 `stats` alist, 0 seqlock writes on graduated slots, 128B Per-CPU striped hits!).
+;; Zero-Lock, Zero-Alloc Live HTTP Short-Circuit Fast Core (Wave-13 + Wave-14 M23b/M23c).
 ;; Returns `(values status answer-or-#f slot world-epoch slab-gen)`.
 (def (post-bandwidth-try-http-short-circuit-fast! (br : post-bandwidth-live-bridge)
-                                                  (prompt-hash : :fixnum)
-                                                  (contract-hash : :fixnum)
-                                                  (cone-mask : :fixnum)
-                                                  (spec-complete? : :boolean)
-                                                  (ctx #f)
-                                                  (seal-world-epoch : :fixnum := 0)
-                                                  (dfa-bytes #f))
-  (let* ((sp  (post-bandwidth-live-bridge-serving-plane br))
-         (on? (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1)))
+                                                  (prompt-hash : :fixnum) (contract-hash : :fixnum)
+                                                  (cone-mask : :fixnum) (spec-complete? : :boolean)
+                                                  (ctx #f) (seal-world-epoch : :fixnum := 0) (dfa-bytes #f))
+  (let* ((sp    (post-bandwidth-live-bridge-serving-plane br))
+         (lease (post-bandwidth-live-bridge-lease-slab br))
+         (on?   (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1)))
     (cond
       ((not on?)
-       (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-boot-barrier-blocks br) 1
-                                (memory-order relaxed))
+       (coherent-lease-inc-boot-blocks! lease)
        (values 'boot-barrier-not-ready #f -1 0 0))
       ((##fx= (atomic-fxbox-ref (post-bandwidth-live-bridge-short-circuit-enabled-box br) (memory-order acquire)) 0)
-       (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-misses br) 1
-                                (memory-order relaxed))
+       (coherent-lease-inc-http-misses! lease)
        (values 'short-circuit-disabled #f -1
                (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire))
                (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire))))
       ((not spec-complete?)
-       (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-misses br) 1
-                                (memory-order relaxed))
+       (coherent-lease-inc-http-misses! lease)
        (values 'intent-open-gpu-fallback #f -1
                (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire))
                (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire))))
       (else
-       (let* ((im    (##fxand cone-mask (##fx- (##fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
-              (dmask (atomic-fxbox-ref (post-bandwidth-live-bridge-dirty-mask-box br) (memory-order acquire)))
+       (let* ((wd    (post-bandwidth-live-bridge-world-drift br))
+              (im    (##fxand cone-mask (##fx- (##fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
+              (dmask (world-drift-dirty-mask wd))
+              (wep   (world-drift-epoch wd))
+              (gen   (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire)))
               (clean?
-                (cond
-                  ((##fx= im 0) #t)
-                  ((and (##fx= seal-world-epoch 0) (##fx= (##fxand dmask im) 0)) #t)
-                  (else
-                   (let ((mu (post-bandwidth-live-bridge-mu br))
-                         (wd (post-bandwidth-live-bridge-world-drift br)))
-                     (mutex-lock! mu)
-                     (let* ((eff-ep (if (fx> seal-world-epoch 0)
-                                      seal-world-epoch
-                                      (world-drift-epoch wd)))
-                            (ok?    (world-drift-attempt-commit! wd eff-ep im)))
-                       (mutex-unlock! mu)
-                       ok?))))))
+                (if (and (##fx= seal-world-epoch 0) (or (##fx= im 0) (##fx= (##fxand dmask im) 0)))
+                  #t
+                  (let ((mu (post-bandwidth-live-bridge-mu br)))
+                    (mutex-lock! mu)
+                    (let* ((eff-ep (if (fx> seal-world-epoch 0) seal-world-epoch (world-drift-epoch wd)))
+                           (ok?    (world-drift-attempt-commit! wd eff-ep im)))
+                      (mutex-unlock! mu)
+                      ok?)))))
          (if (not clean?)
            (begin
-             (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1
-                                      (memory-order relaxed))
-             (values 'dirty-cone-reverify-required #f -1
-                     (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire))
-                     (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire))))
-           (let ((bh (mask-unboxed-lane (##fxmax 1 prompt-hash)))
-                 (ch (##fxand contract-hash #xFFFFF)))
-             (let-values (((status slot val)
-                           (epistemic-serving-plane-handle-fast!
-                             sp bh ch ch im +pb-zero-fwht+ #f ctx dfa-bytes #f 120)))
-               (let ((wep (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire)))
-                     (gen (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire))))
-                 (if (eq? status 'l0-short-circuit)
-                   (begin
-                     (padded-cpu-stripe-inc! (post-bandwidth-live-bridge-http-hit-stripes br))
-                     (values 'l0-short-circuit val slot wep gen))
-                   (begin
-                     (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-misses br) 1
-                                              (memory-order relaxed))
-                     (values (if (eq? status 'perm-dfa-rejected)
-                               'perm-dfa-rejected
-                               'l2-gpu-fallback)
-                             #f slot wep gen))))))))))))
+             (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1 (memory-order relaxed))
+             (values 'dirty-cone-reverify-required #f -1 wep gen))
+           (let* ((bh   (mask-unboxed-lane (##fxmax 1 prompt-hash)))
+                  (ch   (##fxand contract-hash #xFFFFF))
+                  (slab (epistemic-serving-plane-slab sp))
+                  (key  (##fxxor (##fxxor bh (##fxarithmetic-shift ch 20)) ch))
+                  (cand (gambit-emmu-slab-dir-lookup slab key)))
+             (if (##fx< cand 0)
+               (begin (coherent-lease-inc-http-misses! lease) (values 'l2-gpu-fallback #f -1 wep gen))
+               (let* ((cap     (post-bandwidth-live-bridge-slot-cap br))
+                      (slot-cm (if (##fx< cand cap) (s64vector-ref (post-bandwidth-live-bridge-slot-cone-masks br) cand) 0))
+                      (slot-pe (if (##fx< cand cap) (s64vector-ref (post-bandwidth-live-bridge-slot-policy-epochs br) cand) 0))
+                      (verdict (coherent-lease-check-serve! lease im slot-cm dmask slot-pe)))
+                 (cond
+                   ((eq? verdict 'dirty-cone-blocked)
+                    (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1 (memory-order relaxed))
+                    (values 'dirty-cone-reverify-required #f cand wep gen))
+                   ((eq? verdict 'config-epoch-stale)
+                    (coherent-lease-inc-http-misses! lease)
+                    (values 'config-epoch-stale #f cand wep gen))
+                   (else
+                    (let-values (((status slot val)
+                                  (epistemic-serving-plane-handle-fast!
+                                    sp bh ch ch im +pb-zero-fwht+ #f ctx dfa-bytes #f 120)))
+                      (if (eq? status 'l0-short-circuit)
+                        (begin (padded-cpu-stripe-inc! (post-bandwidth-live-bridge-http-hit-stripes br))
+                               (values 'l0-short-circuit val slot wep gen))
+                        (begin (coherent-lease-inc-http-misses! lease)
+                               (values (if (eq? status 'perm-dfa-rejected) 'perm-dfa-rejected 'l2-gpu-fallback)
+                                       #f slot wep gen)))))))))))))))
 
-;; Backward-compatible wrapper returning `(values status answer-or-#f telemetry-alist)`.
+;; Compact wrapper returning `(values status answer-or-#f telemetry-alist)`.
 (def (post-bandwidth-try-http-short-circuit! (br : post-bandwidth-live-bridge)
-                                             (prompt-hash : :fixnum)
-                                             (contract-hash : :fixnum)
-                                             (cone-mask : :fixnum)
-                                             (spec-complete? : :boolean)
-                                             (ctx #f)
-                                             (seal-world-epoch : :fixnum := 0)
-                                             (dfa-bytes #f))
+                                             (prompt-hash : :fixnum) (contract-hash : :fixnum)
+                                             (cone-mask : :fixnum) (spec-complete? : :boolean)
+                                             (ctx #f) (seal-world-epoch : :fixnum := 0) (dfa-bytes #f))
   (let-values (((status val slot wep gen)
                 (post-bandwidth-try-http-short-circuit-fast!
                   br prompt-hash contract-hash cone-mask spec-complete? ctx seal-world-epoch dfa-bytes)))
-    (cond
-      ((eq? status 'l0-short-circuit)
-       (let ((slab (epistemic-serving-plane-slab (post-bandwidth-live-bridge-serving-plane br))))
-         (values status val
-                 `((slot . ,slot)
-                   (graduated . ,(and (fx>= slot 0) (gambit-emmu-slab-graduated? slab slot)))
-                   (dram-bytes-avoided . ,+pb-default-est-weight-bytes+)
-                   (world-epoch . ,wep)
-                   (slab-generation . ,gen)))))
-      ((eq? status 'boot-barrier-not-ready)
-       (values status #f '((boot-barrier-online . #f))))
-      ((eq? status 'intent-open-gpu-fallback)
-       (values status #f '((reason . intent-open))))
-      ((eq? status 'dirty-cone-reverify-required)
-       (values status #f `((cone-mask . ,cone-mask) (world-epoch . ,wep))))
-      (else
-       (values status #f `((status . ,status) (world-epoch . ,wep)))))))
+    (let ((lease (post-bandwidth-live-bridge-lease-slab br)))
+      (cond
+        ((eq? status 'l0-short-circuit)
+         (let ((slab (epistemic-serving-plane-slab (post-bandwidth-live-bridge-serving-plane br))))
+           (values status val
+                   `((slot . ,slot) (graduated . ,(and (fx>= slot 0) (gambit-emmu-slab-graduated? slab slot)))
+                     (dram-bytes-avoided . ,+pb-default-est-weight-bytes+) (world-epoch . ,wep)
+                     (policy-epoch . ,(coherent-lease-policy-epoch lease)) (slab-generation . ,gen)))))
+        ((eq? status 'boot-barrier-not-ready) (values status #f '((boot-barrier-online . #f))))
+        ((eq? status 'intent-open-gpu-fallback) (values status #f '((reason . intent-open))))
+        ((eq? status 'dirty-cone-reverify-required) (values status #f `((cone-mask . ,cone-mask) (world-epoch . ,wep))))
+        ((eq? status 'config-epoch-stale)
+         (values status #f `((policy-epoch . ,(coherent-lease-policy-epoch lease)) (world-epoch . ,wep))))
+        (else (values status #f `((status . ,status) (world-epoch . ,wep))))))))
 
 ;; Wave-13 Pillar B: Live L2 -> L0 Automatic Probationary Upward Distillation (`k >= 3`).
-;; Observes verified deterministic `SpecComplete` L2 completions; after `k` consecutive
-;; identical clean-cone observations, automatically installs & graduates the morphism into
-;; the live L0 `still` slab (`0` restarts, Defect M9 dirty-cone guarded).
-;; Returns `(values verdict count slot)`.
 (def (post-bandwidth-observe-l2-completion! (br : post-bandwidth-live-bridge)
                                             (prompt-hash : :fixnum)
                                             (contract-hash : :fixnum)
@@ -413,17 +385,17 @@
                   (slot (post-bandwidth-install-short-circuit!
                           br prompt-hash contract-hash im
                           (lambda (_ctx) captured)
-                          rule-id guard-ir-digest))
-                  (slab (epistemic-serving-plane-slab (post-bandwidth-live-bridge-serving-plane br))))
-             ;; Already verified across `k` independent deterministic L2 runs; graduate immediately
-             ;; so subsequent reads hit the zero-write lock-free L0 fast path.
-             (let lp ((i 0))
-               (when (fx< i +emmu-probation-hits-required+)
-                 (gambit-emmu-slab-record-clean-hit! slab slot)
-                 (lp (fx+ i 1))))
-             (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-l2-auto-promotions br) 1
-                                      (memory-order relaxed))
-             (values 'promoted cnt slot))))))))
+                          rule-id guard-ir-digest)))
+             (if (fx< slot 0)
+               (values 'dirty-cone-rejected cnt -1)
+               (let ((slab (epistemic-serving-plane-slab (post-bandwidth-live-bridge-serving-plane br))))
+                 (let lp ((i 0))
+                   (when (fx< i +emmu-probation-hits-required+)
+                     (gambit-emmu-slab-record-clean-hit! slab slot)
+                     (lp (fx+ i 1))))
+                 (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-l2-auto-promotions br) 1
+                                          (memory-order relaxed))
+                 (values 'promoted cnt slot))))))))))
 
 ;; Wave-13 Pillar B: Mount read-only `___PERM` Byte DFA + Ceilings XXV-XXVI/M18 forwarding.
 (def (post-bandwidth-mount-perm-dfa! (br : post-bandwidth-live-bridge) (dfa : perm-byte-dfa)) => :void
@@ -498,35 +470,53 @@
         (when gen-p
           (atomic-fxbox-set! (post-bandwidth-live-bridge-cached-slab-gen-box br)
                              (cdr gen-p) (memory-order release))))
+      (coherent-lease-inc-slab-commits! (post-bandwidth-live-bridge-lease-slab br))
       (mutex-unlock! mu)
-      (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slab-commits br) 1
-                               (memory-order relaxed))
       res)))
 
-;; Ceiling XXIII Defect M8 speculative branch isolation helpers for `draft-provider.ss`.
+;; Ceiling XXIII/XXXI Defect M8/M23a speculative branch isolation & cold-miss liveness.
 (def (post-bandwidth-spec-branch-fork! (br : post-bandwidth-live-bridge)
                                        (n-branches : :fixnum)) => :fixnum
-  (let* ((mu (post-bandwidth-live-bridge-mu br))
-         (bg (post-bandwidth-live-bridge-branch-gov br))
-         (n  (fxmax 1 (fxmin +SLBI-DEFAULT-MAX-BRANCHES+ n-branches))))
-    (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-spec-tree-scratch-waves br) 1
-                             (memory-order relaxed))
+  (let* ((mu    (post-bandwidth-live-bridge-mu br))
+         (bg    (post-bandwidth-live-bridge-branch-gov br))
+         (lease (post-bandwidth-live-bridge-lease-slab br))
+         (n     (fxmax 1 (fxmin +SLBI-DEFAULT-MAX-BRANCHES+ n-branches))))
     (mutex-lock! mu)
+    (coherent-lease-inc-spec-waves! lease)
     (let* ((ok? (branch-gov-fork! bg n))
            (ep  (branch-gov-committed-epoch bg)))
       (mutex-unlock! mu)
       (if ok? ep -1))))
 
+;; Defect M23a wave-scoped finish: commits verified winner on `branch-epoch`, or
+;; releases exact `wave-count` branches strictly when still on `branch-epoch`.
+(def (post-bandwidth-spec-branch-finish! (br : post-bandwidth-live-bridge)
+                                         (branch-epoch : :fixnum)
+                                         (wave-count : :fixnum)
+                                         (verified? : :boolean)
+                                         (delta-mask : :fixnum := 1)) => :boolean
+  (let ((mu    (post-bandwidth-live-bridge-mu br))
+        (bg    (post-bandwidth-live-bridge-branch-gov br))
+        (lease (post-bandwidth-live-bridge-lease-slab br)))
+    (mutex-lock! mu)
+    (let ((ok?
+            (if verified?
+              (branch-gov-commit-winner! bg branch-epoch #t delta-mask)
+              (let ((st (branch-gov-release-wave! bg branch-epoch wave-count)))
+                (cond
+                  ((eq? st 'released-current-epoch)
+                   (coherent-lease-record-cold-miss-release! lease))
+                  ((eq? st 'stale-epoch-already-excised)
+                   (coherent-lease-record-stale-epoch-noop! lease)))
+                #f))))
+      (mutex-unlock! mu)
+      ok?)))
+
 (def (post-bandwidth-spec-branch-commit! (br : post-bandwidth-live-bridge)
                                          (branch-epoch : :fixnum)
                                          (verified? : :boolean)
                                          (delta-mask : :fixnum := 1)) => :boolean
-  (let ((mu (post-bandwidth-live-bridge-mu br))
-        (bg (post-bandwidth-live-bridge-branch-gov br)))
-    (mutex-lock! mu)
-    (let ((ok? (branch-gov-commit-winner! bg branch-epoch verified? delta-mask)))
-      (mutex-unlock! mu)
-      ok?)))
+  (post-bandwidth-spec-branch-finish! br branch-epoch 1 verified? delta-mask))
 
 ;; Live per-wave hook invoked by `Server.scheduler-plane/scheduler-core.ss`.
 (def (post-bandwidth-scheduler-tick! (br : post-bandwidth-live-bridge)
@@ -537,24 +527,17 @@
   (let* ((tick-n (fx+ (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-scheduler-ticks br) 1
                                                (memory-order relaxed))
                       1))
-         (gpu-us (if (> step-gpu-ms 0.0)
-                   (inexact->exact (round (* step-gpu-ms 1000.0)))
-                   0))
-         (k-ops  (fxmax 1 (fx+ (fx* (fxmax 1 active-reqs) 16)
-                               (fxquotient gpu-us 32))))
+         (gpu-us (if (> step-gpu-ms 0.0) (inexact->exact (round (* step-gpu-ms 1000.0))) 0))
+         (k-ops  (fxmax 1 (fx+ (fx* (fxmax 1 active-reqs) 16) (fxquotient gpu-us 32))))
          (island (asymmetric-island-route
                    k-ops (post-bandwidth-live-bridge-thermal-cap-mw br)
-                   10 4 5 2 6000
-                   45 2 18 1 18000
-                   120 1 40 1 28000))
+                   10 4 5 2 6000 45 2 18 1 18000 120 1 40 1 28000))
          (fg-wait (if (fx> (fx+ active-reqs pending-reqs) 0) 1 0))
          (press   (if (fx> gpu-us 3000) 1 0))
          (mu      (post-bandwidth-live-bridge-mu br)))
     (atomic-fxbox-set! (post-bandwidth-live-bridge-last-island-code br) island (memory-order release))
-    (epistemic-scheduler-begin-vsync-frame!
-      (post-bandwidth-live-bridge-frame-sched br) fg-wait press)
-    (epistemic-serving-plane-reset-vsync-frame!
-      (post-bandwidth-live-bridge-serving-plane br) tick-n fg-wait press)
+    (epistemic-scheduler-begin-vsync-frame! (post-bandwidth-live-bridge-frame-sched br) fg-wait press)
+    (epistemic-serving-plane-reset-vsync-frame! (post-bandwidth-live-bridge-serving-plane br) tick-n fg-wait press)
     (mutex-lock! mu)
     (let* ((lh (post-bandwidth-live-bridge-long-horizon br))
            (rr (post-bandwidth-live-bridge-resume-ring br))
@@ -568,14 +551,7 @@
     (mutex-unlock! mu)
     (void)))
 
-;; Single Coherent Invalidation Fence invoked by `Server.http-plane/metrics-routes.ss`:
-;;   1. Computes exact 1-bit surgical cone mask (`clean-cone-wasted == 0`).
-;;   2. Surgically invalidates ONLY matching entries in `EpistemicFrameScheduler` L0 TLB.
-;;   3. Surgically revokes ONLY matching slots in `EpistemicServingPlane` flat `still`
-;;      L0 slab via `subsumption-gc!` (zero split-brain stale answers; unrelated cones stay hot!).
-;;   4. Triggers Ceiling XXIV `world-drift-external-shift!` (Defect M9 fence).
-;;   5. When `valid?` is `#f` (retraction), logs verified Unsat-Core refutation in
-;;      `FrontierGovernanceCoord`, auto-quarantining the dead cone in `LineagePoolDrafter.`.
+;; Single Coherent Invalidation Fence invoked on fact mutation/retraction.
 (def (post-bandwidth-on-fact-mutation! (br : post-bandwidth-live-bridge)
                                        (fact-id : :string)
                                        (valid? : :boolean)
@@ -588,10 +564,8 @@
          (cm   (post-bandwidth-live-bridge-slot-cone-masks br))
          (cap  (post-bandwidth-live-bridge-slot-cap br))
          (mu   (post-bandwidth-live-bridge-mu br)))
-    (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-fact-mutations-seen br) 1
-                             (memory-order relaxed))
+    (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-fact-mutations-seen br) 1 (memory-order relaxed))
     (let ((tlb-inv (epistemic-scheduler-invalidate-cone! fs mask)))
-      ;; Also purge matching probationary L2 -> L0 candidates under the same coherent fence.
       (probationary-distiller-purge-cone! (post-bandwidth-live-bridge-distiller br) mask)
       (mutex-lock! mu)
       (let ((dirty-slots
@@ -600,14 +574,12 @@
                   acc
                   (let ((sm (s64vector-ref cm s)))
                     (if (and (not (fx= sm 0)) (not (fx= (fxand sm mask) 0)))
-                      (begin
-                        (s64vector-set! cm s 0)
-                        (lp (fx+ s 1) (cons s acc)))
+                      (begin (s64vector-set! cm s 0) (lp (fx+ s 1) (cons s acc)))
                       (lp (fx+ s 1) acc)))))))
         (when (pair? dirty-slots)
           (.call (epistemic-serving-plane-emmu sp) subsumption-gc! dirty-slots)
-          (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slab-revocations br)
-                                   (length dirty-slots) (memory-order relaxed))))
+          (coherent-lease-inc-slab-revocations!
+            (post-bandwidth-live-bridge-lease-slab br) (length dirty-slots))))
       (world-drift-external-shift! wd mask)
       (let ((new-ep (world-drift-epoch wd)))
         (atomic-fxbox-set! (post-bandwidth-live-bridge-dirty-mask-box br)
@@ -620,8 +592,7 @@
             fg (if (fx> lineage-key 0) lineage-key mask) #t #t #t #t))
         (values mask tlb-inv new-ep)))))
 
-;; Surgical re-verification after external fact mutation: clears ONLY the
-;; re-verified cone mask back into `sealed-mask`, restoring Defect M9 commit eligibility.
+;; Surgical re-verification after external fact mutation.
 (def (post-bandwidth-reverify-cone! (br : post-bandwidth-live-bridge)
                                     (cone-mask : :fixnum)
                                     (verified? : :boolean)) => :boolean
@@ -652,18 +623,18 @@
                  ok?)))))
     (if (not clean?)
       (begin
-        (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1
-                                 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1 (memory-order relaxed))
         (make-epistemic-dispatch-verdict 'dirty-cone-reverify-required 0 #t -1 8333 #t))
       (epistemic-scheduler-admit-request! (post-bandwidth-live-bridge-frame-sched br) req))))
 
 (def (%pb-total-http-hits (br : post-bandwidth-live-bridge)) => :fixnum
-  (fx+ (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-hits br) (memory-order acquire))
+  (fx+ (coherent-lease-http-hits (post-bandwidth-live-bridge-lease-slab br))
        (padded-cpu-stripe-sum (post-bandwidth-live-bridge-http-hit-stripes br))))
 
 ;; Compact `/health` Boot Barrier & Epistemic Convergence readiness payload.
 (def (post-bandwidth-health-summary (br : post-bandwidth-live-bridge))
   (let* ((sp      (post-bandwidth-live-bridge-serving-plane br))
+         (lease   (post-bandwidth-live-bridge-lease-slab br))
          (online? (epistemic-serving-plane-online? sp))
          (emmu-st (.call (epistemic-serving-plane-emmu sp) stats))
          (gen-p   (assq 'hydrated-gen emmu-st)))
@@ -672,21 +643,23 @@
            (fx= (atomic-fxbox-ref (post-bandwidth-live-bridge-short-circuit-enabled-box br) (memory-order acquire)) 1))
           ("slab_generation" (if gen-p (cdr gen-p) 0))
           ("http_short_circuit_hits" (%pb-total-http-hits br))
-          ("l2_auto_promotions"
-           (atomic-fxbox-ref (post-bandwidth-live-bridge-l2-auto-promotions br) (memory-order acquire)))
-          ("dynamic_config_gen"
-           (atomic-fxbox-ref (post-bandwidth-live-bridge-dynamic-config-gen-box br) (memory-order acquire)))
+          ("l2_auto_promotions" (atomic-fxbox-ref (post-bandwidth-live-bridge-l2-auto-promotions br) (memory-order acquire)))
+          ("dynamic_config_gen" (atomic-fxbox-ref (post-bandwidth-live-bridge-dynamic-config-gen-box br) (memory-order acquire)))
+          ("config_policy_epoch" (coherent-lease-policy-epoch lease))
           ("world_drift_epoch" (world-drift-epoch (post-bandwidth-live-bridge-world-drift br))))))
 
-;; Ceiling XXX (M22a-M22c): Turn-quiescent live config reload bridge hook.
+;; Ceiling XXX/XXXI (M22a-M22c x M23c): Turn-quiescent live config reload bridge hook.
 (def (post-bandwidth-hot-reload-config! (br : post-bandwidth-live-bridge)
                                         (enable-thinking? : :boolean)
                                         (proj-mode : :fixnum)
                                         (gdn-target : :fixnum))
-  (let ((mu (post-bandwidth-live-bridge-mu br))
-        (cf (post-bandwidth-live-bridge-config-fence br)))
+  (let ((mu    (post-bandwidth-live-bridge-mu br))
+        (cf    (post-bandwidth-live-bridge-config-fence br))
+        (lease (post-bandwidth-live-bridge-lease-slab br)))
     (mutex-lock! mu)
     (let ((st (turn-config-fence-apply-reload! cf enable-thinking? proj-mode gdn-target)))
+      (when (eq? st 'applied)
+        (coherent-lease-apply-config! lease enable-thinking? proj-mode gdn-target))
       (mutex-unlock! mu)
       st)))
 
@@ -710,40 +683,39 @@
          (nsr-val (if (fx> tot-req 0)
                     (fl/ (exact->inexact tot-sil) (exact->inexact tot-req))
                     (al ftel 'nsr 0.0)))
-         (mu   (post-bandwidth-live-bridge-mu br))
-         (lh   (post-bandwidth-live-bridge-long-horizon br))
-         (rr   (post-bandwidth-live-bridge-resume-ring br))
-         (bg   (post-bandwidth-live-bridge-branch-gov br))
-         (wd   (post-bandwidth-live-bridge-world-drift br))
-         (el   (post-bandwidth-live-bridge-effect-ledger br))
-         (hf   (post-bandwidth-live-bridge-handoff-firewall br))
-         (cf   (post-bandwidth-live-bridge-config-fence br)))
+         (mu    (post-bandwidth-live-bridge-mu br))
+         (lh    (post-bandwidth-live-bridge-long-horizon br))
+         (rr    (post-bandwidth-live-bridge-resume-ring br))
+         (bg    (post-bandwidth-live-bridge-branch-gov br))
+         (wd    (post-bandwidth-live-bridge-world-drift br))
+         (el    (post-bandwidth-live-bridge-effect-ledger br))
+         (hf    (post-bandwidth-live-bridge-handoff-firewall br))
+         (cf    (post-bandwidth-live-bridge-config-fence br))
+         (lease (post-bandwidth-live-bridge-lease-slab br)))
     (mutex-lock! mu)
-    (let ((lh-ep   (lh-coord-epoch lh))
-          (lh-st   (lh-coord-total-steps lh))
-          (lh-dr   (lh-coord-peak-drift lh))
-          (lh-by   (lh-coord-peak-bytes lh))
-          (lh-m6   (lh-coord-m6-blocked lh))
-          (lh-m7   (lh-coord-m7-rejected lh))
-          (rr-dur  (resume-ring-durable-milestones rr))
-          (rr-by   (resume-ring-active-bytes rr))
-          (bg-act  (branch-gov-active-branches bg))
-          (bg-lk   (branch-gov-cross-branch-leaks bg))
-          (wd-ep   (world-drift-epoch wd))
-          (wd-dty  (world-drift-dirty-mask wd))
-          (wd-stl  (world-drift-stale-commits wd))
-          (wd-blk  (world-drift-blocked-stale wd))
-          (wd-wst  (world-drift-clean-cone-wasted wd)))
+    (let ((lh-ep (lh-coord-epoch lh)) (lh-st (lh-coord-total-steps lh))
+          (lh-dr (lh-coord-peak-drift lh)) (lh-by (lh-coord-peak-bytes lh))
+          (lh-m6 (lh-coord-m6-blocked lh)) (lh-m7 (lh-coord-m7-rejected lh))
+          (rr-dur (resume-ring-durable-milestones rr)) (rr-by (resume-ring-active-bytes rr))
+          (bg-act (branch-gov-active-branches bg)) (bg-lk (branch-gov-cross-branch-leaks bg))
+          (wd-ep (world-drift-epoch wd)) (wd-dty (world-drift-dirty-mask wd))
+          (wd-stl (world-drift-stale-commits wd)) (wd-blk (world-drift-blocked-stale wd))
+          (wd-wst (world-drift-clean-cone-wasted wd))
+          (cl-pe (coherent-lease-policy-epoch lease)) (cl-di (coherent-lease-blocked-dirty-installs lease))
+          (cl-cs (coherent-lease-blocked-config-stale lease)) (cl-cb (coherent-lease-blocked-constraints lease))
+          (cl-cm (coherent-lease-cold-miss-releases lease)) (cl-sn (coherent-lease-stale-epoch-noops lease))
+          (cl-hm (coherent-lease-http-misses lease)) (cl-bb (coherent-lease-boot-blocks lease))
+          (cl-sc (coherent-lease-slab-commits lease)) (cl-sr (coherent-lease-slab-revocations lease))
+          (cl-sw (coherent-lease-spec-waves lease)) (cl-uw (coherent-lease-unnecessary-wipes lease)))
       (mutex-unlock! mu)
       (hash
         ("paradigm" "post_bandwidth_epistemic_convergence")
         ("epistemic_boot_barrier_online" (.@ spm online?))
         ("epistemic_slab_generation" (al emst 'hydrated-gen 0))
-        ("short_circuit_enabled"
-         (fx= (atomic-fxbox-ref (post-bandwidth-live-bridge-short-circuit-enabled-box br) (memory-order acquire)) 1))
+        ("short_circuit_enabled" (fx= (atomic-fxbox-ref (post-bandwidth-live-bridge-short-circuit-enabled-box br) (memory-order acquire)) 1))
         ("http_short_circuit_hits" hhit)
-        ("http_short_circuit_misses" (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-misses br) (memory-order acquire)))
-        ("http_boot_barrier_blocks" (atomic-fxbox-ref (post-bandwidth-live-bridge-http-boot-barrier-blocks br) (memory-order acquire)))
+        ("http_short_circuit_misses" cl-hm)
+        ("http_boot_barrier_blocks" cl-bb)
         ("l2_auto_promotions" (atomic-fxbox-ref (post-bandwidth-live-bridge-l2-auto-promotions br) (memory-order acquire)))
         ("probation_k_threshold" (al dtel 'k-threshold 3))
         ("probation_candidates" (al dtel 'candidates 0))
@@ -754,9 +726,9 @@
         ("dynamic_config_gen" (atomic-fxbox-ref (post-bandwidth-live-bridge-dynamic-config-gen-box br) (memory-order acquire)))
         ("dynamic_config_syncs" (atomic-fxbox-ref (post-bandwidth-live-bridge-dynamic-config-syncs br) (memory-order acquire)))
         ("active_slice_us" (atomic-fxbox-ref (post-bandwidth-live-bridge-active-slice-us-box br) (memory-order acquire)))
-        ("slab_commits" (atomic-fxbox-ref (post-bandwidth-live-bridge-slab-commits br) (memory-order acquire)))
-        ("slab_revocations" (atomic-fxbox-ref (post-bandwidth-live-bridge-slab-revocations br) (memory-order acquire)))
-        ("spec_tree_scratch_waves" (atomic-fxbox-ref (post-bandwidth-live-bridge-spec-tree-scratch-waves br) (memory-order acquire)))
+        ("slab_commits" cl-sc)
+        ("slab_revocations" cl-sr)
+        ("spec_tree_scratch_waves" cl-sw)
         ("scheduler_ticks" (atomic-fxbox-ref (post-bandwidth-live-bridge-scheduler-ticks br) (memory-order acquire)))
         ("fact_mutations_seen" (atomic-fxbox-ref (post-bandwidth-live-bridge-fact-mutations-seen br) (memory-order acquire)))
         ("dirty_cone_blocks" (atomic-fxbox-ref (post-bandwidth-live-bridge-dirty-blocks-seen br) (memory-order acquire)))
@@ -796,4 +768,12 @@
         ("config_fence_safe" (turn-config-fence-safe? cf))
         ("config_live_gen" (turn-config-fence-live-gen cf))
         ("config_gdn_soft_limit" (turn-config-fence-soft-limit cf))
-        ("config_gdn_draining_pinned" (turn-config-fence-draining-pinned-count cf))))))
+        ("config_gdn_draining_pinned" (turn-config-fence-draining-pinned-count cf))
+        ("config_policy_epoch" cl-pe)
+        ("blocked_dirty_installs" cl-di)
+        ("blocked_config_stale" cl-cs)
+        ("blocked_constraint_mismatches" cl-cb)
+        ("cold_miss_branch_releases" cl-cm)
+        ("stale_epoch_branch_noops" cl-sn)
+        ("unnecessary_config_wipes" cl-uw)
+        ("coherent_lease_safe" (coherent-lease-safe? lease))))))

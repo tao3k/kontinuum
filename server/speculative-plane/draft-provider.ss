@@ -306,7 +306,7 @@
                   (blp (fx+ b 1)))))
             (lambda ()
               (when (fx>= m8-ep 0)
-                (post-bandwidth-spec-branch-commit! bridge m8-ep (fx> added 0) (fxmax 1 nb)))
+                (post-bandwidth-spec-branch-finish! bridge m8-ep mb (fx> added 0) (fxmax 1 nb)))
               (%dp-release-scratch-slot! sidx)))
           (values (if (fx> added 0) nb 0) added))))))
 

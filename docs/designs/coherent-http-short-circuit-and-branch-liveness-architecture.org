@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Coherent HTTP Short-Circuit, Config-Epoch Binding & M8 Cold-Miss Branch Liveness Architecture (Ceiling XXXI / Defect M23)
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:2
+
+* Coherent HTTP Short-Circuit, Config-Epoch Binding & M8 Cold-Miss Branch Liveness Architecture :design:sdd:
+:PROPERTIES:
+:ID: kont-design-coherent-http-short-circuit-branch-liveness
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: architecture
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: formal-convergence
+:SDD_PARENT: [[id:kont-arch-red-blue-ceiling-break-audit][Red-Blue Ceiling Break Audit]]
+:SYSML_PACKAGE: CoherentHttpShortCircuitAndBranchLiveness
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/CoherentHttpShortCircuitAndBranchLivenessSafety.lean
+:QUINT_SPEC: dev/proofs/quint/coherent_http_short_circuit_branch_liveness_spec.qnt
+:END:
+
+** 1. Cross-Plane Defects Exposed by Formal Verification (Defect M23a-M23d)
+
+Auditing the newly unified ADR-0195 HTTP short-circuit plane (`epistemic-short-circuit-adapter.ss`, `post-bandwidth-live-bridge.ss`, `draft-provider.ss`) jointly against Ceilings XXIII (Defect M8), XXIV (Defect M9), and XXX (Defect M22) exposed four coupled cross-plane bugs:
+
+1. *Defect M23a (`M8 x True-SMP` Cold-Miss Branch Pool Starvation & Cross-Epoch Release Safety)*:
+   - `propose-lineage-tree-frontier-scratch!` forks `mb` branches via `post-bandwidth-spec-branch-fork!` and calls `post-bandwidth-spec-branch-commit!` with `verified? = (fx> added 0)` in its `dynamic-wind` cleanup.
+   - Because `branch-gov-commit-winner!` only resets `active-branches` when `verified? = #t` and `base-epoch = committed-epoch`, **two consecutive cold lineage misses (`added == 0`) permanently saturate `active-branches = 8`**, starving every subsequent speculative wave (`m8-ep = -1`) forever.
+   - Fix: Wave-scoped `branch-gov-release-wave!` + `post-bandwidth-spec-branch-finish!` releasing `min(active, wave-count)` strictly when `wave-epoch == committed-epoch` and executing a zero-clobber no-op when `wave-epoch != committed-epoch`.
+2. *Defect M23b (`ADR-0195 x M9` Dirty-Cone Install Poisoning & Zero-Mask Split-World Bypass)*:
+   - `post-bandwidth-install-short-circuit!` previously installed morphisms without checking whether `cone-mask` overlapped `world-drift-dirty-mask` or whether `compile-world-epoch` was stale.
+   - Standard OpenAI callers omitting `fact_ids` / `epistemic_cone_mask` (`req-mask = 0`) bypassed the dirty-cone guard completely, even when a matched L0 slot's stored `slot-cone-mask` overlapped `dirty-mask`.
+   - Fix: Fail-closed install gate (`blocked-dirty-installs`, returns `-1`) plus mandatory dual-mask (`req-mask` AND `slot-cone-mask`) verification on every L0 hit.
+3. *Defect M23c (`ADR-0195 x M22 x M13` Semantic Config-Epoch Drift & Output-Constraint Short-Circuit Contamination)*:
+   - `epistemic-request-spec-complete?` ignored `ban_substr`, `stop` sequences, and `enable_thinking` disagreement with the active serving policy.
+   - Hot-reloading `enable-thinking` or `fact-projection-mode` via `post-bandwidth-hot-reload-config!` did not advance a semantic `policy-epoch` checked against each L0 slot, allowing pre-reload answers to leak across policy flips while risking unnecessary wipes on pure GDN slot-limit changes.
+   - Fix: Separate semantic `policy-epoch` (`enable-thinking`, `fact-projection-mode`) from resource-only `gdn-snapshot-slots` reloads, stamp `slot-policy-epoch` on every installed L0 slot, and reject `ban_substr` / `stop` / `enable_thinking` mismatches fail-closed in `epistemic-request-spec-complete?`.
+4. *Defect M23d (Pillar-1 Zero-GC Bridge Slab & Fast-Path Lookup)*:
+   - Replaced 11 fragmented bridge `atomic-fxbox` counters with a single Pillar-1 128B (`16 x u64`) immortal `still` `u64vector` slab (`+coherent-serving-lease-governor`, `Std.Algorithms` Engine #29) and wired `epistemic-serving-plane-handle-fast-val!` on the `dfa-bytes = #f` HTTP short-circuit fast path.
+
+** 2. Formal Verification Anchors
+
+- *Lean 4 Proof (12 theorems, 0 sorry, 0 axioms)*: [[file:../../dev/proofs/lean/CoherentHttpShortCircuitAndBranchLivenessSafety.lean][CoherentHttpShortCircuitAndBranchLivenessSafety.lean]]
+- *Quint Adversarial Model (5 tests + 100,000 steps)*: [[file:../../dev/proofs/quint/coherent_http_short_circuit_branch_liveness_spec.qnt][coherent_http_short_circuit_branch_liveness_spec.qnt]]
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/coherent-http-short-circuit-and-branch-liveness.sysml][coherent-http-short-circuit-and-branch-liveness.sysml]]

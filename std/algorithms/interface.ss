@@ -41,7 +41,8 @@
           kontinuum.cap.diamond-suffix-salvage
           kontinuum.cap.still-ring-slab
           kontinuum.cap.tool-effect-and-causal-handoff
-          kontinuum.cap.turn-quiescent-config-governor)
+          kontinuum.cap.turn-quiescent-config-governor
+          kontinuum.cap.coherent-serving-lease-governor)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -73,7 +74,8 @@
                           diamond-suffix-salvage: impl.DiamondWaveComposer.
                           still-ring-slab: impl.StillByteRingSlab.
                           tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.
-                          turn-quiescent-config-governor: impl.TurnQuiescentConfigEngine.)))
+                          turn-quiescent-config-governor: impl.TurnQuiescentConfigEngine.
+                          coherent-serving-lease-governor: impl.CoherentServingLeaseEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -101,4 +103,5 @@
               diamond-suffix-salvage
               still-ring-slab
               tool-effect-and-causal-handoff
-              turn-quiescent-config-governor))
+              turn-quiescent-config-governor
+              coherent-serving-lease-governor))

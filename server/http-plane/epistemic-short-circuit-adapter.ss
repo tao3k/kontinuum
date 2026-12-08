@@ -15,6 +15,7 @@
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/net/http/server
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
 
@@ -60,24 +61,42 @@
                     (fxior acc (fact-id->cone-mask fid))
                     acc)))))))))
 
-;; Strict 0-ULP Determinism / SpecComplete Gate:
+;; Strict 0-ULP Determinism / SpecComplete + Output-Constraint Firewall (M23c):
 ;;   - `temperature <= 0.0` (greedy deterministic; never short-circuits stochastic sampling)
 ;;   - `n-choices == 1`
 ;;   - `not contaminated?`
 ;;   - `prompt-str` non-empty
-;;   - explicit `epistemic_bypass` not `#f`
+;;   - explicit `epistemic_short_circuit` not `#f`
+;;   - NO active `ban_substr` or `stop` sequence constraints (fail-closed to GPU)
+;;   - explicit `enable_thinking` boolean (when provided) MUST match active serving policy
+(def (%non-empty-stop-constraint? raw) => :boolean
+  (cond
+    ((string? raw) (fx> (string-length raw) 0))
+    ((pair? raw)   #t)
+    (else          #f)))
+
 (def (epistemic-request-spec-complete? (prompt-str : :string)
                                        (temperature : :flonum)
                                        (n-choices : :fixnum)
                                        (contaminated? : :boolean)
-                                       (obj #f)) => :boolean
+                                       (obj #f)
+                                       (active-thinking-opt 'any)) => :boolean
   (and (fx> (string-length prompt-str) 0)
        (fl<= temperature 0.0)
        (fx= n-choices 1)
        (not contaminated?)
-       (not (and (hash-table? obj)
-                 (hash-key? obj "epistemic_short_circuit")
-                 (eq? (json-get obj "epistemic_short_circuit") #f)))))
+       (or (not (hash-table? obj))
+           (let ((ban  (json-get obj "ban_substr"))
+                 (stp  (json-get obj "stop"))
+                 (eth  (json-get obj "enable_thinking")))
+             (and (not (and (hash-key? obj "epistemic_short_circuit")
+                            (eq? (json-get obj "epistemic_short_circuit") #f)))
+                  (not (and (string? ban) (fx> (string-length ban) 0)))
+                  (not (%non-empty-stop-constraint? stp))
+                  (or (not (hash-key? obj "enable_thinking"))
+                      (not (boolean? eth))
+                      (not (boolean? active-thinking-opt))
+                      (eq? eth active-thinking-opt)))))))
 
 ;; Build a 100% OpenAI-compliant JSON completion response for an L0 short-circuit hit.
 (def (build-epistemic-short-circuit-openai-payload (req-id : :string)
@@ -126,8 +145,14 @@
                                             (n-choices : :fixnum)
                                             (contaminated? : :boolean)
                                             (obj #f))
-  (let* ((spec-ok? (epistemic-request-spec-complete?
-                     prompt-str temperature n-choices contaminated? obj))
+  (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
+         (act-th?  (coherent-lease-active-thinking? lease))
+         (base-ok? (epistemic-request-spec-complete?
+                     prompt-str temperature n-choices contaminated? #f))
+         (spec-ok? (epistemic-request-spec-complete?
+                     prompt-str temperature n-choices contaminated? obj act-th?))
+         (_rec-cb  (when (and base-ok? (not spec-ok?))
+                     (coherent-lease-record-constraint-block! lease)))
          (phash    (epistemic-string-hash-unboxed prompt-str))
          (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
                      (epistemic-string-hash-unboxed contract-dig)

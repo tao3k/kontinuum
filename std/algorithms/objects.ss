@@ -31,7 +31,8 @@
         (only-in "diamond-suffix-salvage.ss" DiamondWaveComposer.)
         (only-in "still-ring-slab.ss" StillByteRingSlab.)
         (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.)
-        (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.))
+        (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.)
+        (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -63,4 +64,5 @@
   DiamondWaveComposer.
   StillByteRingSlab.
   ToolEffectAndHandoffEngine.
-  TurnQuiescentConfigEngine.)
+  TurnQuiescentConfigEngine.
+  CoherentServingLeaseEngine.)

@@ -46,6 +46,7 @@
   branch-gov-create
   branch-gov-fork!
   branch-gov-commit-winner!
+  branch-gov-release-wave!
   branch-gov-abort-loser!
   branch-gov-bulk-excise!
   branch-gov-active-branches
@@ -248,6 +249,25 @@
         (s64vector-set! st 5 (fx+ (s64vector-ref st 5) 1))
         #t)
       #f)))
+
+;; Defect M23a liveness closure: wave-scoped unverified / cold-miss release.
+;; Releases `min(active, wave-count)` strictly when `base-epoch == committed-epoch`
+;; so repeated cold misses never starve `active-branches == max-branches`, while
+;; delayed stale-epoch waves NEVER clobber a newer epoch's concurrently forked branches.
+(def (branch-gov-release-wave! st base-epoch wave-count)
+  (let ((act (s64vector-ref st 1))
+        (ep  (s64vector-ref st 2))
+        (cnt (if (fx> wave-count 0) wave-count 1)))
+    (cond
+      ((not (fx= base-epoch ep))
+       'stale-epoch-already-excised)
+      ((fx<= act 0)
+       'idle-noop)
+      (else
+       (let ((rel (fxmin act cnt)))
+         (s64vector-set! st 1 (fx- act rel))
+         (s64vector-set! st 5 (fx+ (s64vector-ref st 5) rel))
+         'released-current-epoch)))))
 
 (def (branch-gov-bulk-excise! st)
   (let ((act (s64vector-ref st 1)))
