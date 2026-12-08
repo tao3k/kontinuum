@@ -380,23 +380,36 @@
 (def (%eos? tok eos-ids)
   (and (pair? eos-ids) (memv tok eos-ids) #t))
 
-;; Confidence-gated suffix minimum n-gram floor: backs off 2->3->4
-;; on consecutive cold-turn misses so noisy CJK bigrams never trigger huge
-;; wasted MoE batches, while resetting to `suffix-min-n` immediately on hit!
+;; Confidence-gated zero-regret suffix minimum n-gram floor & probe cap:
+;;   - When Native MTP is attached & enabled, raise the suffix floor to `>= 4`-gram
+;;     so English/prose 2-grams and 3-grams never interrupt high-accuracy MTP (`B=2..3`),
+;;     while exact code/editing repeats (`>= 4`-gram) still jump immediately to wide waves!
+;;   - Without Native MTP, starts at `max(smin, 3)` on a cold stream so coding/editing
+;;     hits on the first 3-gram, while 2 consecutive cold misses jump to `6`-gram lockout.
 (def (%effective-suffix-min-n (eng : %decode-engine))
-  (let* ((strat  (%decode-engine-strategy eng))
-         (smin   (.@ strat suffix-min-n))
-         (smax   (.@ strat suffix-max-n))
-         (streak (%decode-engine-suffix-miss-streak eng))
-         (cold?  (= (%decode-engine-suffix-hits eng) 0))
-         (base   (if cold? (max smin 3) smin)))
-    (min smax (+ base (min 2 streak)))))
+  (let* ((strat    (%decode-engine-strategy eng))
+         (bk       (%decode-engine-backend eng))
+         (has-mtp? (and (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk) #t))
+         (smin     (.@ strat suffix-min-n))
+         (smax     (.@ strat suffix-max-n))
+         (streak   (%decode-engine-suffix-miss-streak eng))
+         (cold?    (= (%decode-engine-suffix-hits eng) 0))
+         (base     (cond
+                     (has-mtp? (max smin 4))
+                     (cold?    (max smin 3))
+                     (else     smin))))
+    (if (and cold? (>= streak 2))
+      (min smax (max 6 (+ base (* 2 streak))))
+      (min smax (+ base streak)))))
 
 (def (%effective-suffix-cap (eng : %decode-engine) (cap-g : :fixnum))
-  (if (or (= (%decode-engine-suffix-hits eng) 0)
-          (> (%decode-engine-suffix-miss-streak eng) 0))
-    (min cap-g 4)
-    cap-g))
+  (let ((hits   (%decode-engine-suffix-hits eng))
+        (streak (%decode-engine-suffix-miss-streak eng)))
+    (cond
+      ((and (= hits 0) (>= streak 1)) (min cap-g 2))
+      ((or (= hits 0) (> streak 0))   (min cap-g 4))
+      ((= hits 1)                     (min cap-g 8))
+      (else cap-g))))
 
 ;; Returns `(values draft-list from-suffix?)`.
 (def (%propose-draft (eng : %decode-engine) (cur-tok : :fixnum) (cap-gamma : :fixnum)
@@ -557,8 +570,10 @@
                                                        (.@ strat lossless?) #f))
                               '())))
                  ;; Native POO C4 Diamond Tree Composition: graft MTP + Zero-Cost Salvaged Suffix
-                 ;; as parallel root branches inside ONE single EMMU-KV verify wave!
-                 (tree-n1 (if (and use-tree? (> cap-g 0)
+                 ;; as parallel root branches inside ONE single EMMU-KV verify wave (non-recurrent only:
+                 ;; recurrent GDN/PLE models project trees to one chain, so keep Tier-1/Tier-2 linear!).
+                 (rec?    (decode-backend-recurrent? bk))
+                 (tree-n1 (if (and (not rec?) use-tree? (> cap-g 0)
                                    (or (> tree-n0 1) (pair? sal-xs))
                                    (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
                             (let* ((rem-room (- (+ 1 cap-g) tree-n0))
@@ -567,7 +582,7 @@
                                                '())))
                               (%graft-tree-branch! toks-in pars-in tree-n0 (+ 1 cap-g) mtp-xs))
                             tree-n0))
-                 (tree-n  (if (and use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 (+ 1 cap-g)))
+                 (tree-n  (if (and (not rec?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 (+ 1 cap-g)))
                             (%graft-tree-branch! toks-in pars-in tree-n1 (+ 1 cap-g) sal-xs)
                             tree-n1))
                  (from-suffix? (> tree-n0 1)))
@@ -630,15 +645,20 @@
                        (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
                        full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                     (begin
-                      ;; Update confidence-gated suffix backoff
+                      ;; Update confidence-gated suffix backoff (require >=2 drafted hits `n-acc >= 3`
+                      ;; to ramp horizon past initial probe cap, preventing 1-token prose collocations
+                      ;; from unlocking wide B=13..32 suffix waves!)
                       (when used-suffix?
-                        (if (> n-acc 1)
-                          (begin
-                            (set! (%decode-engine-suffix-miss-streak eng) 0)
-                            (set! (%decode-engine-suffix-hits eng)
-                                  (+ (%decode-engine-suffix-hits eng) 1)))
-                          (set! (%decode-engine-suffix-miss-streak eng)
-                                (min 4 (+ (%decode-engine-suffix-miss-streak eng) 1)))))
+                        (cond
+                          ((>= n-acc 3)
+                           (set! (%decode-engine-suffix-miss-streak eng) 0)
+                           (set! (%decode-engine-suffix-hits eng)
+                                 (+ (%decode-engine-suffix-hits eng) 1)))
+                          ((= n-acc 2)
+                           (set! (%decode-engine-suffix-miss-streak eng) 0))
+                          (else
+                           (set! (%decode-engine-suffix-miss-streak eng)
+                                 (min 4 (+ (%decode-engine-suffix-miss-streak eng) 1))))))
                       ;; Capture Hot Suffix Salvage tail `[d_{n-acc}..d_W]` under Zero-Thrash Gate
                       ;; (Lean Thm `zero_thrash_rejects_cold_miss`: NEVER chain salvage on salvage miss,
                       ;;  NEVER salvage a cold unaligned suffix miss; allow 1-shot MTP synonym salvage!).

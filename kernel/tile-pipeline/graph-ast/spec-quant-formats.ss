@@ -154,31 +154,28 @@
          (+ ,(.call L .dot 'q0 (%sym "x0_" m))
             ,(.call L .dot 'q1 (%sym "x1_" m))))))
 
-;; Shared 32-bit aligned scale/min unpack for 16B-aligned Q4_K (144B) & Q5_K (176B).
-(def (%k-scale-unpack-stmts tag)
-  (let ((w0 (%sym "sw0_" tag)) (w1 (%sym "sw1_" tag)) (w2 (%sym "sw2_" tag)))
-    `((decl uint sv0 (?: (< pair (u 2))
-                         (bit-and (shr ,w0 sh_p) (u 63))
-                         (bit-or (bit-and (shr ,w2 sh_p) (u 15))
-                                 (shl (bit-and (shr ,w0 (+ sh_p (u 6))) (u 3)) (u 4)))))
-      (decl uint mv0 (?: (< pair (u 2))
-                         (bit-and (shr ,w1 sh_p) (u 63))
-                         (bit-or (bit-and (shr ,w2 (+ sh_p (u 4))) (u 15))
-                                 (shl (bit-and (shr ,w1 (+ sh_p (u 6))) (u 3)) (u 4)))))
-      (decl uint sv1 (?: (< pair (u 2))
-                         (bit-and (shr ,w0 (+ sh_p (u 8))) (u 63))
-                         (bit-or (bit-and (shr ,w2 (+ sh_p (u 8))) (u 15))
-                                 (shl (bit-and (shr ,w0 (+ sh_p (u 14))) (u 3)) (u 4)))))
-      (decl uint mv1 (?: (< pair (u 2))
-                         (bit-and (shr ,w1 (+ sh_p (u 8))) (u 63))
-                         (bit-or (bit-and (shr ,w2 (+ sh_p (u 12))) (u 15))
-                                 (shl (bit-and (shr ,w1 (+ sh_p (u 14))) (u 3)) (u 4)))))
-      (decl float ds0 (* ,(%sym "d_" tag)  (call float sv0)))
-      (decl float dm0 (* ,(%sym "dm_" tag) (call float mv0)))
-      (decl float ds1 (* ,(%sym "d_" tag)  (call float sv1)))
-      (decl float dm1 (* ,(%sym "dm_" tag) (call float mv1))))))
+;; Shared branchless SIMD-in-register 32-bit scale/min unpack for 16B-aligned Q4_K (144B) & Q5_K (176B).
+(def (%k-scale-unpack-stmts L tag)
+  (let ((hd (%sym "hd_" tag)))
+    `((decl float d  ,(.call L .u16-as-f16 `(call ushort (bit-and (field ,hd x) (u 65535)))))
+      (decl float dm ,(.call L .u16-as-f16 `(call ushort (shr (field ,hd x) (u 16)))))
+      (decl uint sw0 (field ,hd y))
+      (decl uint sw1 (field ,hd z))
+      (decl uint sw2 (field ,hd w))
+      (decl uint sw (?: (< pair (u 2))
+                        (bit-and sw0 (u 1061109567))
+                        (bit-or (bit-and sw2 (u 252645135)) (bit-and (shr sw0 (u 2)) (u 808464432)))))
+      (decl uint mw (?: (< pair (u 2))
+                        (bit-and sw1 (u 1061109567))
+                        (bit-or (bit-and (shr sw2 (u 4)) (u 252645135)) (bit-and (shr sw1 (u 2)) (u 808464432)))))
+      (decl uint s16 (shr sw sh_p))
+      (decl uint m16 (shr mw sh_p))
+      (decl float ds0 (* d  (call float (bit-and s16 (u 255)))))
+      (decl float dm0 (* dm (call float (bit-and m16 (u 255)))))
+      (decl float ds1 (* d  (call float (bit-and (shr s16 (u 8)) (u 255)))))
+      (decl float dm1 (* dm (call float (bit-and (shr m16 (u 8)) (u 255))))))))
 
-;; Q4_K (tt=12): 256 elems / 144B (16B-aligned: d, dm, 3x uint scales, uint q32).
+;; Q4_K (tt=12): 256 elems / 144B (16B-aligned: uint4 header + uint q32).
 (.def (SpecQ4K. self [SpecQuantBase.])
   name:       "q4_k"
   type-id:    12
@@ -203,29 +200,25 @@
    (lambda (L tag bp)
      (let ((p (%sym "bp_" tag)))
        `((decl ,(.call L .gptr-ro 'uchar) ,p ,bp)
-         (decl float ,(%sym "d_" tag)   ,(.call L .ld-f16 p))
-         (decl float ,(%sym "dm_" tag)  ,(.call L .ld-f16 `(+ ,p (u 2))))
-         (decl uint  ,(%sym "sw0_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 4))))
-         (decl uint  ,(%sym "sw1_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 8))))
-         (decl uint  ,(%sym "sw2_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 12))))
+         (decl uint4 ,(%sym "hd_" tag)  ,(.call L .ld-ro 'uint4 p))
          (decl uint  ,(%sym "q32_" tag) ,(.call L .ld-ro 'uint `(+ (+ (+ ,p (u 16)) (* pair (u 32))) off))))))
   .unpack-w:
-   (lambda (_L tag)
+   (lambda (L tag)
      (let ((q32 (%sym "q32_" tag)))
        (append
-         (%k-scale-unpack-stmts tag)
+         (%k-scale-unpack-stmts L tag)
          `((decl float4 lo (call float4
              (bit-and ,q32 (u 15)) (bit-and (shr ,q32 (u 8)) (u 15))
              (bit-and (shr ,q32 (u 16)) (u 15)) (bit-and (shr ,q32 (u 24)) (u 15))))
            (decl float4 hi (call float4
              (bit-and (shr ,q32 (u 4)) (u 15)) (bit-and (shr ,q32 (u 12)) (u 15))
-             (bit-and (shr ,q32 (u 20)) (u 15)) (bit-and (shr ,q32 (u 28)) (u 15))))))))
+             (bit-and (shr ,q32 (u 20)) (u 15)) (shr ,q32 (u 28))))))))
   .fma-one:
    (lambda (L tag m)
      `(+ (- (* ds0 ,(.call L .dot 'lo (%sym "x0_" m))) (* dm0 ,(%sym "s0_" m)))
          (- (* ds1 ,(.call L .dot 'hi (%sym "x1_" m))) (* dm1 ,(%sym "s1_" m))))))
 
-;; Q5_K (tt=13): 256 elems / 176B (16B-aligned: d, dm, 3x uint scales, qh32, q32).
+;; Q5_K (tt=13): 256 elems / 176B (16B-aligned: uint4 header + uint qh + uint q32).
 (.def (SpecQ5K. self [SpecQ4K.])
   name:       "q5_k"
   type-id:    13
@@ -239,30 +232,22 @@
    (lambda (L tag bp)
      (let ((p (%sym "bp_" tag)))
        `((decl ,(.call L .gptr-ro 'uchar) ,p ,bp)
-         (decl float ,(%sym "d_" tag)   ,(.call L .ld-f16 p))
-         (decl float ,(%sym "dm_" tag)  ,(.call L .ld-f16 `(+ ,p (u 2))))
-         (decl uint  ,(%sym "sw0_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 4))))
-         (decl uint  ,(%sym "sw1_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 8))))
-         (decl uint  ,(%sym "sw2_" tag) ,(.call L .ld-ro 'uint `(+ ,p (u 12))))
+         (decl uint4 ,(%sym "hd_" tag)  ,(.call L .ld-ro 'uint4 p))
          (decl uint  ,(%sym "qh_" tag)  ,(.call L .ld-ro 'uint `(+ (+ ,p (u 16)) off)))
          (decl uint  ,(%sym "q32_" tag) ,(.call L .ld-ro 'uint `(+ (+ (+ ,p (u 48)) (* pair (u 32))) off))))))
   .unpack-w:
-   (lambda (_L tag)
+   (lambda (L tag)
      (let ((q32 (%sym "q32_" tag)) (qh (%sym "qh_" tag)))
        (append
-         (%k-scale-unpack-stmts tag)
-         `((decl uint qh0 (shr ,qh ib0))
-           (decl uint qh1 (shr qh0 (u 1)))
-           (decl float4 lo (call float4
-             (bit-or (bit-and ,q32 (u 15))             (shl (bit-and qh0 (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 8)) (u 15)) (shl (bit-and (shr qh0 (u 8)) (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 16)) (u 15)) (shl (bit-and (shr qh0 (u 16)) (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 24)) (u 15)) (shl (bit-and (shr qh0 (u 24)) (u 1)) (u 4)))))
-           (decl float4 hi (call float4
-             (bit-or (bit-and (shr ,q32 (u 4)) (u 15))  (shl (bit-and qh1 (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 12)) (u 15)) (shl (bit-and (shr qh1 (u 8)) (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 20)) (u 15)) (shl (bit-and (shr qh1 (u 16)) (u 1)) (u 4)))
-             (bit-or (bit-and (shr ,q32 (u 28)) (u 15)) (shl (bit-and (shr qh1 (u 24)) (u 1)) (u 4))))))))))
+         (%k-scale-unpack-stmts L tag)
+         `((decl uint h0 (bit-and (shr ,qh ib0) (u 16843009)))
+           (decl uint h1 (bit-and (shr ,qh (+ ib0 (u 1))) (u 16843009)))
+           (decl uint lb02 (bit-or (bit-and ,q32 (u 983055)) (shl (bit-and h0 (u 65537)) (u 4))))
+           (decl uint lb13 (bit-or (bit-and (shr ,q32 (u 8)) (u 983055)) (shl (bit-and (shr h0 (u 8)) (u 65537)) (u 4))))
+           (decl uint hb02 (bit-or (bit-and (shr ,q32 (u 4)) (u 983055)) (shl (bit-and h1 (u 65537)) (u 4))))
+           (decl uint hb13 (bit-or (bit-and (shr ,q32 (u 12)) (u 983055)) (shl (bit-and (shr h1 (u 8)) (u 65537)) (u 4))))
+           (decl float4 lo (call float4 (bit-and lb02 (u 31)) (bit-and lb13 (u 31)) (shr lb02 (u 16)) (shr lb13 (u 16))))
+           (decl float4 hi (call float4 (bit-and hb02 (u 31)) (bit-and hb13 (u 31)) (shr hb02 (u 16)) (shr hb13 (u 16)))))))))
 
 ;; IQ4_XS (tt=23): 256 elems / 136B (8B-aligned uint2 header + 4B aligned q32).
 (.def (SpecIQ4XS. self [SpecQuantBase.])

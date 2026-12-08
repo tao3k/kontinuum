@@ -162,26 +162,19 @@
 (def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum))
   (set! (graph-tape-encoder-shortlist-buf-id enc) buf-id)
   (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short)))
-
 (def (graph-tape-clear-shortlist! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-shortlist-buf-id enc) -1)
   (set! (graph-tape-encoder-shortlist-len enc) 0))
-
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
-  (set! (graph-tape-encoder-last-E enc) 256)
-  (set! (graph-tape-encoder-last-k enc) 8)
-  (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF)
-  (set! (graph-tape-encoder-gdn-idx enc) 0))
+  (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
+  (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0))
 
-;; -------------------------------------------------------------------------
 ;; Little-endian flat POD tape writers (zero heap alloc on hot path!)
-;; -------------------------------------------------------------------------
-
 (def (%put-u32! (u : :u8vector) (off : :fixnum) v)
-  (u8vector-set! u off          (bitwise-and v #xFF))
-  (u8vector-set! u (fx+ off 1)  (bitwise-and (arithmetic-shift v -8)  #xFF))
-  (u8vector-set! u (fx+ off 2)  (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! u (fx+ off 3)  (bitwise-and (arithmetic-shift v -24) #xFF)))
+  (u8vector-set! u off (bitwise-and v #xFF))
+  (u8vector-set! u (fx+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
+  (u8vector-set! u (fx+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
+  (u8vector-set! u (fx+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
 
 (def (%ensure-tape-slot! (enc : graph-tape-encoder))
   (let ((len (graph-tape-encoder-tape-len enc))
@@ -200,15 +193,8 @@
       (do ((i 0 (fx+ i 1))) ((fx= i 44)) (u8vector-set! u (fx+ base i) 0))
       base)))
 
-(def (%h-scratch bid)
-  (if (and (integer? bid) (>= bid 0) (< bid #x0FFFFFFF))
-    (bitwise-ior +gpu-buf-scratch+ bid)
-    +gpu-buf-none+))
-
-(def (%h-weight wid)
-  (if (and (integer? wid) (>= wid 0) (< wid #x0FFFFFFF))
-    (bitwise-ior +gpu-buf-weight+ wid)
-    +gpu-buf-none+))
+(def (%h-scratch bid) (if (and (integer? bid) (>= bid 0) (< bid #x0FFFFFFF)) (bitwise-ior +gpu-buf-scratch+ bid) +gpu-buf-none+))
+(def (%h-weight wid)  (if (and (integer? wid) (>= wid 0) (< wid #x0FFFFFFF)) (bitwise-ior +gpu-buf-weight+ wid) +gpu-buf-none+))
 
 (def (%rt-bufs enc)
   (let ((fn (graph-tape-encoder-runtime-bufs-fn enc)))
@@ -298,10 +284,7 @@
 (def (%ceil-div a b) (quotient (+ a (- b 1)) b))
 (def (%has-w? w) (and (>= w 0) (< w #x80000000)))
 
-;; -------------------------------------------------------------------------
-;; Pure-Scheme 23-Opcode Dispatch Encoder (replaces 641-line ObjC switch!)
-;; -------------------------------------------------------------------------
-
+;; Pure-Scheme 23-Opcode Dispatch Encoder.
 (def (%encode-one-op! (enc : graph-tape-encoder) (op : :u32vector)
                       (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean)
                       (active-topk : :fixnum) (expert-budget : :fixnum)
@@ -450,23 +433,27 @@
        (let* ((H u0) (E u1) (K u2) (flags u3)
               (eff-k (if (and (> active-topk 0) (< active-topk K)) active-topk K))
               (log-off (bitwise-and (+ (* B H 4) 255) (bitwise-not 255)))
-              (rp `(,H ,E ,K ,flags ,f0)))
+              (rp `(,H ,E ,K ,flags ,f0)) (mtmp (%rt-slot enc 3))
+              (has-norm? (not (fx= (bitwise-and flags 1) 0)))
+              (p1 (and (<= B 3) (%pso enc 1 "mg_router_proj_b1")))
+              (hr-buf (if has-norm? mtmp (%h-scratch b0))))
          (set! (graph-tape-encoder-last-E enc) E)
          (set! (graph-tape-encoder-last-k enc) eff-k)
          (set! (graph-tape-encoder-last-tw-buf enc) b2)
-         (let ((mtmp (%rt-slot enc 3)))
+         (when has-norm?
            (%emit-tg! enc (%pso enc 1 "mg_router_norm_b") B 1 1 256 1 1
-                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w1)) (2 ,mtmp 0))
-                      `((3 . ,rp)))
+                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w1)) (2 ,mtmp 0)) `((3 . ,rp))))
+         (if p1
+           (%emit-tg! enc p1 (%ceil-div E 2) B 1 64 1 1
+                      `((0 ,hr-buf 0) (1 ,(%h-weight w0))
+                        (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3))) `((5 . ,rp)))
            (%emit-tg! enc (%pso enc 1 "mg_router_proj_b") (%ceil-div E 4) (%ceil-div B 8) 1 128 1 1
-                      `((0 ,mtmp 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3))
-                        (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
-                      `((5 . ,rp) (6 ,B)))
-           (%emit-tg! enc (%pso enc 1 "mg_router_sel_b") B 1 1 32 1 1
-                      `((0 ,mtmp ,log-off) (1 ,(%h-weight w2))
-                        (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)))
-                      `((4 . ,rp) (5 ,eff-k))))))
-      ;; 9: MOE_GU (B=1 direct bypass when budget=0, or TG-SRAM coalesce + fast c1/amx)
+                      `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3))
+                        (3 ,mtmp ,log-off) (4 ,(%h-scratch b3))) `((5 . ,rp) (6 ,B))))
+         (%emit-tg! enc (%pso enc 1 "mg_router_sel_b") B 1 1 32 1 1
+                    `((0 ,mtmp ,log-off) (1 ,(%h-weight w2)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)))
+                    `((4 . ,rp) (5 ,eff-k)))))
+      ;; 9: MOE_GU (B=1 hoisted silicon-ceiling bypass when budget=0, or TG-SRAM coalesce + fast c1/amx)
       ((9)
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc)) (eff-k (if (> lk 0) lk u2))
               (act u3) (le (graph-tape-encoder-last-E enc)) (E (if (> le 0) le 256))
@@ -476,6 +463,11 @@
             (%emit-tg! enc (%pso enc 0 "mg_moe_gu_fused_q4_0") (%ceil-div ff-e 16) eff-k 1 128 1 1
                        `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)))
                        `((4 ,H) (5 ,ff-e) (6 ,act))))
+           ((and (<= B 3) (= expert-budget 0) split? (= tt 23) (%pso enc 1 "mg_moe_gu_b1_iq4xs"))
+            => (lambda (fi)
+                 (%emit-tg! enc fi (%ceil-div ff-e 4) (* B eff-k) 1 64 1 1
+                            `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2)))
+                            `((5 ,H) (6 ,ff-e) (7 ,act) (8 ,eff-k)))))
            ((and (= B 1) (= expert-budget 0) split? (memv tt '(13 23)))
             (%emit-tg! enc (%pso enc 0 (if (= tt 13) "mg_moe_gu_split_q5_k" "mg_moe_gu_split_iq4xs"))
                        (%ceil-div ff-e 16) eff-k 1 128 1 1
@@ -488,12 +480,13 @@
                            (7 ,(%h-scratch (graph-tape-encoder-last-tw-buf enc))) (9 ,pln))
                          `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,expert-budget)))
               (do ((q 0 (fx+ q 1))) ((fx= q max-q))
-                (let* ((fast-nm (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
-                       (cm-nm   (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
-                       (cm-pid  (and cm-nm (%pso enc 1 cm-nm)))
-                       (sx-nm   (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
-                       (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
-                       (pid (or (and fast-nm (%pso enc 1 fast-nm))
+                (let* ((fast-nm  (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
+                       (fast-pid (and fast-nm (%pso enc 1 fast-nm)))
+                       (cm-nm    (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
+                       (cm-pid   (and cm-nm (%pso enc 1 cm-nm)))
+                       (sx-nm    (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
+                       (sx-pid   (and sx-nm (%pso enc 1 sx-nm)))
+                       (pid (or fast-pid
                                 cm-pid sx-pid
                                 (%pso enc 1 (if split?
                                               (if (= q 0) "mg_moe_gu_c1_iq4xs" "mg_moe_gu_amx_iq4xs")
@@ -512,33 +505,37 @@
       ((10)
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
               (eff-k (if (> lk 0) lk u2)) (tt (if (%has-w? w0) t0 2)) (max-q (if (= B 1) 1 2)))
-         (if (and (= B 1) (= expert-budget 0) (memv tt '(2 12 13)))
-           (let ((fast-q4k (and (= tt 12) (%pso enc 1 "mg_moe_dn_b1_q4_k"))))
-             (if fast-q4k
-               (%emit-tg! enc fast-q4k (%ceil-div H 4) 1 1 64 1 1
-                          `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
-                          `((5 ,H) (6 ,ff-e) (7 ,eff-k)))
-               (%emit-tg! enc (%pso enc 0 (case tt ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
-                          (%ceil-div H 16) 1 1 128 1 1
-                          `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
-                          `((5 ,H) (6 ,ff-e) (7 ,eff-k)))))
-           (let ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3)))
-             (do ((q 0 (fx+ q 1))) ((fx= q max-q))
-               (let* ((fast-nm (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
-                      (cm-nm   (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
-                      (cm-pid  (and cm-nm (%pso enc 1 cm-nm)))
-                      (sx-nm   (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
-                      (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
-                      (pid (or (and fast-nm (%pso enc 1 fast-nm))
-                               cm-pid sx-pid
-                               (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
-                      (ioff (if (= q 0) 12 36)))
-                 (%emit-indir! enc pid bkt ioff (if sx-pid 256 128) 1 1
-                               `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,mtmp))
-                               `((4 ,H) (5 ,ff-e) (6 ,eff-k)))))
-             (%emit-th! enc (%pso enc 1 "mg_moe_down_reduce") H B 1 256 1 1
-                        `((0 ,mtmp) (1 ,(%h-scratch b2)) (2 ,(%h-scratch b3)))
-                        `((3 ,H) (4 ,eff-k) (5 ,B)))))))
+         (cond
+           ((and (<= B 3) (= expert-budget 0) (= tt 12) (%pso enc 1 "mg_moe_dn_b1_q4_k"))
+            => (lambda (fast-q4k)
+                 (%emit-tg! enc fast-q4k (%ceil-div H 4) B 1 64 1 1
+                            `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                            `((5 ,H) (6 ,ff-e) (7 ,eff-k)))))
+           ((and (= B 1) (= expert-budget 0) (memv tt '(2 12 13)))
+            (%emit-tg! enc (%pso enc 0 (case tt ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
+                       (%ceil-div H 16) 1 1 128 1 1
+                       `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                       `((5 ,H) (6 ,ff-e) (7 ,eff-k))))
+           (else
+            (let ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3)))
+              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
+                (let* ((fast-nm  (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
+                       (fast-pid (and fast-nm (%pso enc 1 fast-nm)))
+                       (cm-nm    (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
+                       (cm-pid   (and cm-nm (%pso enc 1 cm-nm)))
+                       (sx-nm    (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
+                       (sx-pid   (and sx-nm (%pso enc 1 sx-nm)))
+                       (pid (or fast-pid
+                                cm-pid sx-pid
+                                (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
+                       (tg (if sx-pid 256 128))
+                       (ioff (if (= q 0) 12 36)))
+                  (%emit-indir! enc pid bkt ioff tg 1 1
+                                `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,mtmp))
+                                `((4 ,H) (5 ,ff-e) (6 ,eff-k)))))
+              (%emit-th! enc (%pso enc 1 "mg_moe_down_reduce") H B 1 256 1 1
+                         `((0 ,mtmp) (1 ,(%h-scratch b2)) (2 ,(%h-scratch b3)))
+                         `((3 ,H) (4 ,eff-k) (5 ,B))))))))
       ;; 11: SHEXP_DOWN_ADD — B=1 direct / B=2..4 spec / B=5..16 sX-half 256t / AMX.
       ((11)
        (let* ((tt (if (%has-w? w0) t0 8))
@@ -628,12 +625,15 @@
        (let* ((nk u0) (nv u1) (dk u2)
               (ga (if (and gdn-readonly? (<= B (.@ pol gdn-readonly-max-b)) (= dk 128))
                     (bitwise-ior u3 2) u3))
-              (tg (if (= dk (.@ pol gdn-wide-tg-dk)) 512 128)))
-         (%emit-tg! enc (%pso enc 1 "mg_gdn_recurrence_b") nv 1 1 tg 1 1
-                    `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
+              (tg (if (= dk (.@ pol gdn-wide-tg-dk)) 512 128))
+              (b1-pid (and (= B 1) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_b1")))
+              (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
                       (2 ,(%h-weight w0)) (3 ,(%h-weight w1)) (4 ,(%h-weight w2))
-                      (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))
-                    `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)))))
+                      (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))
+         (if b1-pid
+           (%emit-tg! enc b1-pid nv 1 1 512 1 1 bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
+           (%emit-tg! enc (%pso enc 1 "mg_gdn_recurrence_b") nv 1 1 tg 1 1 bufs
+                      `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0))))))
       ;; 20: LM_HEAD_ARGMAX — 2D Shortlist (B=1..64, 30x-32x!) / B=1 / mv4 / mv4-2d / AMX!
       ((20)
        (when run-lm?

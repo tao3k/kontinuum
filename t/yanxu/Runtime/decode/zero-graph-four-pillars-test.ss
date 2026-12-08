@@ -19,6 +19,8 @@
                  emit-zero-shift-hoisted-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
                  emit-coalesced-lmhead-mma-tiles-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
@@ -76,19 +78,41 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 16 8192 2560 #t #t))
                => "mg_qmm_cbn_m16_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q8_0 1 64 2048 #t #t))
-               => "mg_qmm_spec_q8_0_m1")
+               => "mg_qmm_narrow_q8_0_m1")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q5_k 4 4096 2048 #t #t))
-               => "mg_qmm_camx_m8_q5_k")
+               => "mg_qmm_spec_q5_k_m4")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'bf16 1 2048 2048 #t #t))
+               => "mg_qmm_spec_bf16_m1")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'bf16 4 2048 2048 #t #t))
+               => "mg_qmm_spec_bf16_m4")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-down 'q8_0 2 260 8192 #t #t))
+               => "mg_hc_down_zshift_q8_0_m2")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-down 'q8_0 8 260 8192 #t #t))
+               => "mg_hc_down_zshift_q8_0_m8")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-down 'q8_0 16 260 2048 #t #t))
                => "mg_hc_dn_sx_q8_0_m8")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-up 'q6_k 2 2048 256 #t #t))
+               => "mg_hc_up_zshift_q6_k_m2")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-up 'q6_k 8 2048 256 #t #t))
+               => "mg_hc_up_zshift_q6_k_m8")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q8_0 1 512 2048 #t #t))
+               => "mg_glu_narrow_q8_0_m1")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #t))
                => "mg_glu_cbn_m16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 2 248320 2048 #t #t))
+               => "mg_lmhead_spec_q6_k_m2")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 8 262144 2816 #t #t))
-               => "mg_lmhead_cbn_m8_q6_k")
+               => "mg_lmhead_spec_q6_k_m8")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 16 262144 2816 #t #t))
                => "mg_lmhead_cbn_m16_q6_k")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 64 262144 2816 #t #t))
-               => "mg_lmhead_camx_m64_q6_k")))
+               => "mg_lmhead_camx_m64_q6_k")
+        ;; Verify 5-backend portability of silicon-ceiling quant & MoE/GDN tile modules
+        (for-each
+          (lambda (L)
+            (check (length (emit-silicon-ceiling-quant-tiles-ast L)) => 18)
+            (check (length (emit-silicon-ceiling-moe-gdn-tiles-ast L)) => 4))
+          (all-tile-lowerings))))
 
     (test-case "5. Pillar 2 Mid-Layer Compaction Fail-Closed Survival Validation & Plan Remapping"
       (let ((parents (s32vector -1 0 0 1 1 2 2 5)))

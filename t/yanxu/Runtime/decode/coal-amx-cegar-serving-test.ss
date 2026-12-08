@@ -132,12 +132,12 @@
       (check (plan-name (spec-qmm-plan 2 16 #t 4096 2560)) => "mg_qmm_cbn_m16_q4_0")
       (check (plan-name (spec-qmm-plan 2 32 #t))  => "mg_qmm_camx_m32_q4_0")
       (check (plan-name (spec-qmm-plan 2 64 #t))  => "mg_qmm_camx_m32_q4_0")
-      (check (plan-name (spec-lmhead-q6k-plan 14 8 #t))  => "mg_lmhead_cbn_m8_q6_k")
+      (check (plan-name (spec-lmhead-q6k-plan 14 8 #t))  => "mg_lmhead_spec_q6_k_m8")
       (check (plan-name (spec-lmhead-q6k-plan 14 16 #t)) => "mg_lmhead_cbn_m16_q6_k")
       (check (plan-name (spec-lmhead-q6k-plan 14 32 #t)) => "mg_lmhead_camx_m32_q6_k")
       (check (plan-name (spec-lmhead-q6k-plan 14 64 #t)) => "mg_lmhead_camx_m64_q6_k")
-      ;; B=1 GLU Q8_0 and SHEXP_DOWN Q8_0 parity with spec m1 (Qwen4 0-ULP fix!)
-      (check (plan-name (spec-glu-plan 8 1 #t))        => "mg_glu_spec_q8_0_m1")
+      ;; B=1 GLU Q8_0 (high-occupancy 64t narrow-N) and SHEXP_DOWN Q8_0 pure-FP32 0-ULP custody
+      (check (plan-name (spec-glu-plan 8 1 #t))        => "mg_glu_narrow_q8_0_m1")
       (check (plan-name (spec-shexp-down-plan 8 1 #t)) => "mg_shexp_down_spec_q8_0_m1")
       ;; PTQ1_0 (tt=143): 8-lane TG-LUT for B=1..4, sX-half 256t for B>=5
       (check (plan-name (spec-qmm-plan 143 1 #t)) => "mg_qmm_tglut_ptq1_m1")
@@ -346,7 +346,7 @@
       ;; Smooth Roofline 1-pass dominance + sX-half coverage + 0-ULP body precision gate
       (check (plan-name (spec-glu-plan 'q4_0 32 #t 9216 2560)) => "mg_glu_camx_m32_q4_0")
       (check (plan-name (spec-glu-plan 'q4_0 64 #t 9216 2560)) => "mg_glu_camx_m32_q4_0")
-      (check (plan-name (spec-qmm-plan 'q4_k 8 #t 4096 2048)) => "mg_qmm_sx_q4_k_m8")
+      (check (plan-name (spec-qmm-plan 'q4_k 8 #t 4096 2048)) => "mg_qmm_spec_q4_k_m8")
       (check (plan-name (spec-qmm-plan 'ptq1_0 32 #t 4096 2048)) => "mg_qmm_sx_ptq1_m8")
       (check (plan-name (spec-qmm-plan 'q4_0 64 #t 4096 2560)) => "mg_qmm_camx_m32_q4_0")
       (check (plan-name (spec-lmhead-q6k-plan 'q6_k 64 #t 262144 2816)) => "mg_lmhead_camx_m64_q6_k")

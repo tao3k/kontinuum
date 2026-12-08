@@ -112,6 +112,7 @@
         (nops       (gpu-prog-op-count prog))
         (prn-box    (box #f))
         (prn-on?    (box #f))
+        (prn-seeded?(box #f))
         (prn-streak (box 0))
         (prn-ran?   (box #f)))
     (make-custom-wave-actuator
@@ -133,7 +134,9 @@
         .update-lmhead-seeds!:
           (lambda (tok-list)
             (let ((p (unbox prn-box)))
-              (when p (exact-lmhead-pruner-update-seeds! p tok-list))))
+              (when (and p (pair? tok-list))
+                (exact-lmhead-pruner-update-seeds! p tok-list)
+                (set-box! prn-seeded? #t))))
         .pruner-stats:
           (lambda ()
             (let ((p (unbox prn-box)))
@@ -149,8 +152,9 @@
         .has-recurrent?:   (lambda () (gpu-prog-has-recurrent? prog))
         .begin-wave!:      (lambda (toks n save-rec plan-u8 _epoch)
                              (let ((p (and (unbox prn-on?) (unbox prn-box))))
-                               (when (and p (>= n 2) (<= n 4))
-                                 (exact-lmhead-pruner-update-seeds! p (%s32->list toks n))))
+                               (when (and p (>= n 1) (<= n 4))
+                                 (exact-lmhead-pruner-update-seeds! p (%s32->list toks n))
+                                 (when (>= n 2) (set-box! prn-seeded? #t))))
                              (gpu-prog-begin-wave! prog toks n save-rec plan-u8))
         .stage-h2d!:       (lambda (_toks _n _plan-u8 epoch)
                              (make-wave-ticket bid 0 epoch))
@@ -201,7 +205,8 @@
                              (let ((rc (gpu-prog-run-step! prog tenc tok temp seed meta4 #f)))
                                (let ((p (and (unbox prn-on?) (unbox prn-box))))
                                  (when (and p (= rc 0))
-                                   (exact-lmhead-pruner-update-seeds! p (list (u32vector-ref meta4 0)))))
+                                   (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
+                                   (set-box! prn-seeded? #t)))
                                rc))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle

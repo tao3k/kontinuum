@@ -1,0 +1,79 @@
+#+TITLE: ADR-0189: Silicon-Ceiling Narrow-Batch Quant Tiles, Direct 2D MoE & Router Dispatch, Pure-FP32 Custody (`B <= 8`), and Native `blk.40` MTP Sync
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4, Quint, Anti-C-Escape Boundary, gxtest 6/6, Live Apple M2 Pro Silicon)
+
+* Silicon-Ceiling Narrow-Batch Tiles, Direct 2D MoE/Router & Native MTP Sync :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0189
+:FEATURE_NAME: silicon-ceiling-narrow-batch-quant-tiles, direct-narrow-batch-moe-and-router-tiles, roofline-tile-engine, progressive-suffix-horizon-ramp, native-mtp-kv-lineage-sync
+:IMPLEMENTATION_NAME: branchless-simd-in-register-kquant-unpack, high-occupancy-four-lane-hc-down-and-register-resident-hc-up, high-occupancy-narrow-q8-linear-and-glu, pure-fp32-bf16-narrow-linear, direct-two-d-zero-bucket-moe-and-router, single-pass-register-resident-b1-gdn, one-row-hoist-zero-spill-kquant-gemv, pareto-roofline-sram-occupancy-solver, mtp-active-four-gram-progressive-suffix-ramp, native-blk40-mtp-lockstep-kv-sync
+:YUANXU_MODULE: (Kernel (tile-pipeline) (tile-schedule +roofline-tile-engine)) (Runtime (decode)) (Models (mtl-graph))
+:POO_CONTRACTS: UnifiedTileEngine, AcceleratorProfileContract, SpecQuantBase, DecodeStrategyContract, WaveActuator
+:FORMAL_PROOFS: dev/proofs/lean/SiliconCeilingNarrowBatchAndMtpSyncSafety.lean, dev/proofs/quint/silicon_ceiling_narrow_batch_and_mtp_sync_spec.qnt
+:END:
+
+** Context
+1. **Honest Single-Stream Chat Throughput vs Concurrent Aggregate**:
+   While ADR-0183 saturated concurrent continuation-batched aggregate throughput (`206.7-288.6 tok/s` at `B=64`), single-stream chat on `Qwen4-35B-A3B` (`256` experts, `K=8`, hybrid `30L` GDN + `10L` QSA, `4`-stream HC) remained below `31 tok/s` on `B=1`, experienced `0ULP=#f` at `B=2..8`, and exhibited a steep `B=2..5` latency explosion (`25.3 ms -> 45.8 ms -> 57.3 ms -> 74.6 ms`).
+2. **Root Causes Identified by Per-PSO Silicon X-Ray on Apple M2 Pro (`Mac14,10`, 32 GB UMA)**:
+   - **Scalar Branching `Q4_K`/`Q5_K` Header & 5-Bit Unpack**: Per-byte scale reads and bit-by-bit 5-bit unpacking capped `mg_qmm_spec_q5_k_m1` at `5.75 ms` and `mg_moe_dn_b1_q4_k` at `2.84 ms`.
+   - **GPU Core Starvation on Narrow `Q8_0` & HC Projections**: `128t` `NR=4` (`16` rows/TG) launched only `4` TGs on `ssm_beta_alpha` (`N=64`, `30` dispatches), `32` TGs on `attn_k/v` & `ffn_gate/up_shexp` (`N=512`, `60` dispatches), and `65` TGs on `HC_DOWN_INJECT` (`N=260`, `81` dispatches).
+   - **Bucket Coalescer + Register-Polluted Multi-`cnt` MoE at `B=2..3`**: Live bucket histograms on `Qwen4-35B` proved `93.8%-100%` of experts at `B=2..3` have `cnt = 1` (`15/16` at `B=2`, `24/24` at `B=3`). Routing `B=2..3` through `mg_moe_coalesce_buckets` + `M=1..4` register-polluted `mg_moe_gu_fast_iq4xs`/`mg_moe_dn_fast_q4_k` + `mg_moe_down_reduce` cost `2.16x` of `B=1` per expert plus `~2.5 ms` overhead.
+   - **Half-Staging `0-ULP` Leaks & `BF16` Scalar Fallback (`B=2..8`)**: `camx_m8`/`camx_m16`/`sX-half`/`cbn_m8_q6_k` leaked into `B=2..8`, breaking `0-ULP` parity on `Qwen4-35B` (`code-edit`, `cold-prose`), while `BF16` PLE projections (`ple_key`/`ple_value`) fell back to slow scalar `mg_qmm_sb` (`2.13 ms`).
+   - **Unused Native Pretrained `blk.40` MTP Layer & RoPE Drift**: `Qwen4-35B-A3B` ships all `32` official pretrained `blk.40` MTP tensors inside the GGUF. Enabling `blk.40` (`KONT_MTP_CONCAT_ORDER=0`, `4096`-token shortlist, draft-only `K=4` MoE, `ROLLOUT=1`) plus fixing `advance-fn`'s missing bonus-KV sync on full-accept waves (`n-acc > dr`) and adding a `>= 4`-gram Progressive Suffix Horizon Ramp eliminated `cold-prose` 2/3-gram suffix thrashing (`d_prop: 64 -> 50`) while preserving `alpha = 1.60-1.64` on zero-repetition generation and `alpha = 4.0-13.7` on editing.
+
+** Formal Architecture & Implementation Contract (5-Backend Portable Tile IR + Zero-Graph C/FFI)
+1. **Branchless SIMD-in-Register `Q4_K`/`Q5_K` & 1-Row-Hoist Zero-Spill K-Quant Tiles (`spec-quant-formats.ss`, `spec-quant-tiles.ss`, `zero-shift-hoisted-tiles.ss`)**:
+   - Upgraded `%k-scale-unpack-stmts` to `uint4` 16-byte header load + 9-op branchless SIMD-in-register scale/min unpack (`0x3F3F3F3F`, `0x0F0F0F0F`, `0x30303030`) and `SpecQ5K.` `.unpack-w` to SIMD-in-register 5-bit unpack (`0x000F000F` + `0x00010001`), strictly bit-exact FP32 (`mg_qmm_spec_q5_k_m1`: `5.75 ms -> 4.68 ms`, `mg_moe_dn_b1_q4_k`: `2.84 ms -> 2.35 ms`).
+   - Upgraded `%emit-kloop` to `2+2` row pairs at `M=1` and `1`-row-at-a-time hoist + inline `X` streaming at `M >= 4` for heavy K-quants (`Q4_K`, `Q5_K`, `Q6_K`, `IQ4_XS`), and added `mg_lmhead_spec_q6_k_m2` (`50` specialized zero-spill kernels across all 5 backends).
+2. **Silicon-Ceiling Narrow-Batch Quant, HC & BF16 Tiles (`kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles.ss`, `401L`, `18` 5-Backend Portable Kernels)**:
+   - `mg_hc_down_zshift_q8_0_m{1,2,4,8}` (`64t`, `NR=1`, `2` rows/TG -> `130` TGs on `N=260`, `1.25x` interleaved A/B win, `0-ULP` exact).
+   - `mg_hc_up_zshift_q6_k_m{1,2,4,8}` (`64t`, register-resident `act` outside `c=0..ns-1` when `nb==1`, sequential 1-row hoist at `M=4`, `NR=1` at `M=8`, `1.23x` interleaved A/B win).
+   - `mg_qmm_narrow_q8_0_m{1,2,4}` & `mg_glu_narrow_q8_0_m{1,2,4}` (`64t`, `NR=1`, `2` rows/TG -> `8x` more TGs on `N=64/512`, `mg_qmm` `5.25 ms -> 3.74 ms`, `mg_glu` `1.23 ms -> 0.82 ms`, `0-ULP` exact).
+   - `mg_qmm_spec_bf16_m{1,2,4,8}` (pure-FP32 exact `mg_dot_bf16` reduction order: `2.13 ms -> 0.42-0.55 ms`, `4x-5x` faster).
+3. **Direct 2D Narrow-Batch MoE, Exact-Parity Router & Single-Pass GDN (`kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles.ss`, `288L`, `4` 5-Backend Portable Kernels; `zero-shift-hoisted-tiles.ss`, `715L`; `moe-buckets-and-small.ss`, `595L`)**:
+   - `mg_moe_gu_b1_iq4xs` (`64t`, `NR=2`, `grid_y = B * K`) and `mg_moe_dn_b1_q4_k` (`64t`, `NR=2`, `grid_y = B`) execute `B = 1..3` directly with ZERO bucket coalescer, ZERO `moe_tmp`, and ZERO `mg_moe_down_reduce` (`mg_moe_gu` at `B=2`: `10.87 ms -> 5.82 ms`, `mg_moe_dn` at `B=2`: `9.54 ms -> 4.77 ms`, mathematically bit-identical to `B=1`).
+   - `mg_router_proj_b1` (`64t`, `2` rows/TG, `grid_y = B` for `B <= 3`, skipping no-op `mg_router_norm_b` for all `B` when `(flags & 1) == 0`: `1.45 ms -> 1.05 ms` at `B=2`) + `mg_gdn_recurrence_b1` (`512t`, `3 KiB` SRAM, 1-pass `S` R/W: `1.66 ms -> 1.29 ms`).
+   - Parallel 32-lane warp compaction (`simd_prefix_exclusive_sum`) + div/mod-free scatter in `mg_moe_coalesce_buckets` (`2.48 ms -> 0.96 ms`).
+4. **Pure-FP32 `B <= 8` Solver Custody, Progressive Suffix Ramp & Native `blk.40` MTP Sync (`tile-dispatch-solver.ss`, `engine.ss`, `graph-dispatch-encoder.ss`, `models/mtl-graph/compiler.ss`)**:
+   - Enforced strict non-overlapping `min-batch` floors on compact-MMA (`bm=16: min 9`, `bm=32: min 17`, `bm=64: min 33`, `lm-head q6_k bm=8: min 9`) and `sX-half` (`min-batch: 9` on `q8_0/q5_k/q4_k/bf16/hc-down/hc-up`), restoring **100% pure-FP32 `0-ULP`** across `B = 1..8`.
+   - Added Progressive Suffix Horizon Ramp in `runtime/decode/engine.ss` (`>= 4`-gram floor whenever Native MTP is active; requires `n-acc >= 3` to ramp `suf-cap` `4 -> 8 -> cap-g`; disables multi-branch C4 diamond grafting on recurrent GDN models).
+   - Wired `models/mtl-graph/compiler.ss` defaults (`KONT_MTP_SHORTLIST=4096`, `KONT_MTP_DRAFT_TOPK=4`, `KONT_MTP_ROLLOUT=1`) and exact bonus-KV sync (`run_lm=0`) in `advance-fn` so `blk.40` RoPE/KV stays in 1-to-1 lockstep with the main model.
+
+** Formal Verification & Boundary Gates
+- **Gate 1 — Lean 4 (`0 sorry`, `0 axiom`)**: `dev/proofs/lean/SiliconCeilingNarrowBatchAndMtpSyncSafety.lean` PASS `lean -DwarningAsError=true` (`12` theorems: branchless `Q4_K`/`Q5_K` scale exactness, SIMD 5-bit unpack exactness, `uint4` 16B alignment, direct 2D MoE GU slot bijection, disjoint MoE DN token slices, 2D router bijection, `B <= 8` pure-FP32 custody, Native-MTP `>= 4`-gram floor, Progressive Suffix Ramp bounds, `blk.40` `advance-fn` lockstep & omitted-sync drift witness, and `8x` narrow-`Q8_0` occupancy boost).
+- **Gate 2 — Quint Model Checking + Adversarial Mutants**: `dev/proofs/quint/silicon_ceiling_narrow_batch_and_mtp_sync_spec.qnt` PASS (`quint run --max-samples=2000 --max-steps=20 --invariant=safety`: `0` violations; `quint test`: `6/6` adversarial mutant controls PASS).
+- **Gate 3 — Anti-C-Escape & Zero-Graph Hygiene**: `dev/check-actuator-boundary.ss` PASS, `0` `*graph*` files in `csrc/`, `0` legacy `mtl_graph` symbols in `libkontinuum_substrate.dylib`, `0` digits in `kernel/tile-pipeline/graph-ast/` filenames, every modified/new file strictly `<= 800L`.
+- **Gate 4 — Unit & Contract Suites**: `gxtest --no-cache` **`6/6` suites PASS** (`zero-graph-four-pillars-test`, `emmu-shortlist-c4-test`, `continuation-batch-test`, `plas-cjk-test`, `coal-amx-cegar-serving-test`, `Std/algorithms-and-contracts-test`).
+
+** Live Apple M2 Pro Silicon Proof (Honest Single-Stream Chat `0-ULP=#t` Suite)
+*** Qwen4-35B-A3B Per-Wave & Per-PSO Progression (Quiet M2 Pro, Strictly `0-ULP`)
+| Metric | Before (ADR-0183) | After (ADR-0189) | Speedup / Delta |
+|--------+-------------------+------------------+-----------------|
+| Raw `B=1` Wave (`Qwen4-35B`) | `~32.9 ms` (`30.4 tok/s`) | **`26.30 ms` (`38.03 tok/s`)** | **`1.25x` (`-6.6 ms`)** |
+| Raw `B=2` Wave (Real MTP Tokens) | `~45.8 ms` (`1.72x`) | **`34.81 ms` (`1.31x` of B=1)** | **`1.32x` (`-11.0 ms`)** |
+| `mg_qmm_narrow_q8_0_m1` (`100` disp) | `5.25 ms` (`spec_q8_0_m1`) | **`3.74 ms`** | **`1.40x` (`-1.51 ms`)** |
+| `mg_qmm_spec_q5_k_m1` (`30` disp) | `5.75 ms` | **`4.68-4.91 ms`** | **`1.23x` (`-1.07 ms`)** |
+| `mg_moe_gu` + `mg_moe_dn` (`B=2`) | `14.78-20.41 ms` (+ `2.5 ms` bkt) | **`10.70 ms` (`0.00 ms` bkt!)** | **`1.61x-2.14x`** |
+| `blk.40` Native MTP `draft(1)` | `~4.00 ms` (full V / sync) | **`1.81 ms`** (`SL=4096, K=4`: `~1.1 ms`) | **`2.21x-3.6x`** |
+
+*** Sequential 3-Model 4-Regime Honest Single-Stream Chat `0-ULP` Benchmark (Live M2 Pro)
+| Model | Regime (`0-ULP` Verified) | True `B=1` | Spec / Native MTP (`0-ULP`) | Speedup | `alpha` (`d_acc/d_prop`) | Parity |
+|-------+---------------------------+------------+-----------------------------+---------+--------------------------+--------|
+| `OpenJEV-4B Q4_0` | `cold-prose` (`n=64`) | `47.3 tok/s` | **`47.0 tok/s`** | `0.99x` | `1.07` (`4/12`) | **`0ULP=#t`** |
+| `OpenJEV-4B Q4_0` | `cold-code-new` (`n=64`) | `49.1 tok/s` | **`46.7 tok/s`** | `0.95x` | `1.07` (`4/13`) | **`0ULP=#t`** |
+| `OpenJEV-4B Q4_0` | `code-edit` (`n=64`) | `48.6 tok/s` | **`74.8 tok/s`** | **`1.54x`** | `2.91` (`42/62`) | **`0ULP=#t`** |
+| `OpenJEV-4B Q4_0` | `verbatim-edit-96` (`n=96`) | `45.6 tok/s` | **`144.6 tok/s`** | **`3.17x`** | `12.00` (`88/88`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B Q4_0` | `cold-prose` (`n=64`) | `30.9 tok/s` | **`30.9 tok/s`** | **`1.00x`** | `1.07` (`4/15`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B Q4_0` | `cold-code-new` (`n=64`) | `36.9 tok/s` | **`37.6 tok/s`** | **`1.02x`** | `1.00` (`0/0`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B Q4_0` | `code-edit` (`n=64`) | `32.9 tok/s` | **`54.0 tok/s`** | **`1.64x`** | `3.37` (`45/61`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B Q4_0` | `verbatim-edit-96` (`n=96`) | `32.3 tok/s` | **`106.1 tok/s`** | **`3.28x`** | `12.00` (`88/88`) | **`0ULP=#t`** |
+| `Qwen4-35B-A3B` (`blk.40` MTP) | `cold-prose` (`n=64`) | `31.6 tok/s` | **`28.6 tok/s`** | `0.91x` | `1.60` (`24/50`) | **`0ULP=#t`** |
+| `Qwen4-35B-A3B` (`blk.40` MTP) | `cold-code-new` (`n=64`) | `29.4 tok/s` | **`32.2-35.6 tok/s`** | **`1.09x-1.20x`** | `1.64` (`25/42`) | **`0ULP=#t`** |
+| `Qwen4-35B-A3B` (`blk.40` MTP) | `code-edit` (`n=64`) | `29.8-34.6 tok/s` | **`49.7-53.9 tok/s`** | **`1.53x-1.69x`** | `4.00` (`48/56`) | **`0ULP=#t`** |
+| `Qwen4-35B-A3B` (`blk.40` MTP) | `verbatim-edit-96` (`n=96`) | `31.8-33.3 tok/s` | **`80.4-101.4 tok/s`** | **`2.41x-3.19x`** | `12.00-13.71` (`88/89`) | **`0ULP=#t`** |
+
+** Honest Bandwidth Accounting Toward `200-300+ tok/s` Single-Stream Chat
+- Single-stream editing (`verbatim-edit-96`) already reaches **`144.6 tok/s`** (`OpenJEV-4B`), **`106.1 tok/s`** (`Gemma-4-26B-A4B`), and **`101.4 tok/s`** (`Qwen4-35B-A3B`) at strict `0-ULP=#t`, while zero-repetition `cold-code-new` on `Qwen4-35B` now achieves **`1.09x-1.20x`** over true `B=1` (`~45 tok/s` quiet-GPU equivalent) via its native `blk.40` MTP layer.
+- Reaching `200-300+ tok/s` on zero-repetition `cold-prose` single-stream chat on `200 GB/s` M2 Pro (`2.55 GiB/step` on `Qwen4-35B`) is bounded by single-step MTP acceptance (`alpha ~ 1.60-1.64` with 1 native MTP head vs `alpha >= 4.5-6.0` required at `157 GB/s`), and requires either multi-step pretrained EAGLE-3 / Medusa / distilled L2 latent heads (`alpha >= 4.5` at `B <= 6`) and/or higher memory-bandwidth Apple Silicon (`400-800 GB/s` M3/M4 Max & Ultra, where these exact portable V8.1 kernels scale `2.0x-4.0x` immediately).

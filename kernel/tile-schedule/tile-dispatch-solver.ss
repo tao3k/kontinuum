@@ -65,7 +65,14 @@
                         accumulator-precision: prec
                         operand-a-reuse: reuse
                         batch-coverage-mode: 'multi-pass-tiled
-                        min-batch: 1 max-batch: 64
+                        min-batch: (cond
+                                     ((fx= bm 64) 33)
+                                     ((fx= bm 32) 17)
+                                     ((fx= bm 16) 9)
+                                     ((and (eq? op-kind 'lm-head) (eq? dt 'q6_k) (fx<= bm 8)) 9)
+                                     ((fx= bm 8) 5)
+                                     (else 1))
+                        max-batch: 64
                         requires-half-staging?: #t
                         uses-matrix-engine?: #t)))
                   `((8  fp32-zero-ulp        ,(if (fx= staged-w 2) 1 2))
@@ -84,7 +91,7 @@
              (lo (fx+ prev 1)))
         (lp (cdr xs) bm (cons (list lo bm bn) acc))))))
 
-(def (%build-register-gemv-family op-kind pso-prefix dtypes bm-bn-specs)
+(def (%build-register-gemv-family op-kind pso-prefix dtypes bm-bn-specs (tg-threads 128) (warps 4))
   (let ((ranges (%assign-batch-ranges bm-bn-specs)))
     (apply append
       (map (lambda (dt)
@@ -96,8 +103,8 @@
                           'zero-spill-register-specialized-gemv
                           'register-specialized-gemv op-kind dt
                           (string-append pso-prefix qstr "_m" (number->string bm))
-                          bm bn 32 128
-                          bank-pad: 0 staged-weights: 1 warps-per-tg: 4
+                          bm bn 32 tg-threads
+                          bank-pad: 0 staged-weights: 1 warps-per-tg: warps
                           accumulator-precision: 'fp32-zero-ulp
                           operand-a-reuse: (if (fx= bm 1) 1 2)
                           batch-coverage-mode: 'exact-single-pass
@@ -107,7 +114,7 @@
                     ranges)))
            dtypes))))
 
-(def (%build-sxhalf-simd-family op-kind pso-prefix dtypes tile-n max-b)
+(def (%build-sxhalf-simd-family op-kind pso-prefix dtypes tile-n max-b (min-b 5))
   (map (lambda (dt)
          (let ((qstr (if (eq? dt 'ptq1_0) "ptq1" (symbol->string dt))))
            (make-algebraic-tile-descriptor
@@ -120,7 +127,7 @@
              accumulator-precision: 'fp32-zero-ulp
              operand-a-reuse: 2
              batch-coverage-mode: 'multi-pass-tiled
-             min-batch: 5 max-batch: max-b
+             min-batch: min-b max-batch: max-b
              requires-half-staging?: #t
              uses-matrix-engine?: #f)))
        dtypes))
@@ -186,12 +193,15 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
         requires-half-staging?: #t uses-matrix-engine?: #t))
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
+    (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_k)           '((2 . 16) (4 . 16) (8 . 8)))
-    ;; `sX-half` covers `B=5..16` for narrow-N / high-occupancy Q8_0 (avoiding grid starvation!) and `B=5..8` for others!
-    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q8_0)           16 16)
-    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q4_0 q5_k q4_k q6_k bf16) 16 8)
-    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(ptq1_0)         16 64)
+    (%build-register-gemv-family 'linear "mg_qmm_spec_" '(bf16)           '((1 . 8)  (2 . 8)  (4 . 8)  (8 . 4)))
+    ;; Pure FP32 spec/zshift covers `B=1..8` (0-ULP!); `sX-half` covers `B=9..16` for narrow-N Q8_0 and `B=5..8` for Q4_0!
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q8_0)           16 16 9)
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q4_0 q6_k)      16 8  5)
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q5_k q4_k bf16) 16 8  9)
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(ptq1_0)         16 64 5)
     (%build-ternary-lut-family  'linear "mg_qmm_tglut_ptq1_m" 16)
 
     ;; Fused GATED_LINEAR_UNIT (SwiGLU / GeGLU)
@@ -212,13 +222,15 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
         requires-half-staging?: #t uses-matrix-engine?: #t))
     (%build-compact-mma-family  'gated-linear-unit "mg_glu_camx_m" '(q4_0 q8_0) 32 2)
+    (%build-register-gemv-family 'gated-linear-unit "mg_glu_narrow_" '(q8_0)     '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'gated-linear-unit "mg_glu_spec_" '(q4_0 q8_0) '((1 . 8) (2 . 8) (4 . 8) (8 . 4)))
     (%build-sxhalf-simd-family  'gated-linear-unit "mg_glu_sx_"   '(ptq1_0) 8 64)
     (%build-ternary-lut-family  'gated-linear-unit "mg_glu_tglut_ptq1_m" 8)
 
-    ;; Hyper-Connection DOWN (`Q8_0`) — allow `sX-half` up to `B=16` so narrow `N` avoids grid starvation!
+    ;; Hyper-Connection DOWN (`Q8_0`) — 4-lane high-occupancy pure FP32 (B<=8), sX-half (B=9..16), compact MMA (B=9..64)
+    (%build-zshift-hoisted-family 'hyperconnection-down "mg_hc_down_zshift_" '(q8_0) '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))
     (%build-register-gemv-family 'hyperconnection-down "mg_hc_down_spec_" '(q8_0) '((1 . 4) (4 . 4) (8 . 4)))
-    (%build-sxhalf-simd-family   'hyperconnection-down "mg_hc_dn_sx_"     '(q8_0) 8 16)
+    (%build-sxhalf-simd-family   'hyperconnection-down "mg_hc_dn_sx_"     '(q8_0) 8 16 9)
     (list
       (make-algebraic-tile-descriptor
         'compact-hyperconnection-mma 'zero-stot-compact-hc-down-mma
@@ -228,16 +240,17 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
-    ;; Hyper-Connection UP_MIX (`Q6_K`, zero `sTot` L2-resident accumulation!)
+    ;; Hyper-Connection UP_MIX (`Q6_K`, register-resident `act` B<=2, zero-spill B<=8 pure FP32, compact MMA B>=9!)
+    (%build-zshift-hoisted-family 'hyperconnection-up "mg_hc_up_zshift_" '(q6_k) '((1 . 4) (2 . 4) (4 . 4) (8 . 2)))
     (%build-register-gemv-family 'hyperconnection-up "mg_hc_up_spec_" '(q6_k) '((1 . 8) (4 . 8) (8 . 4)))
-    (%build-sxhalf-simd-family   'hyperconnection-up "mg_hc_up_sx_"   '(q6_k) 8 8)
+    (%build-sxhalf-simd-family   'hyperconnection-up "mg_hc_up_sx_"   '(q6_k) 8 8 9)
     (list
       (make-algebraic-tile-descriptor
         'compact-hyperconnection-mma 'zero-stot-compact-hc-up-mma
         'compact-sram-mma 'hyperconnection-up 'q6_k "mg_hc_up_camx_m32_q6_k"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Shared-Expert DOWN_ADD (`Q8_0`)
@@ -274,7 +287,7 @@
         'coalesced-narrow-mma 'lm-head 'q6_k "mg_lmhead_cbn_m8_q6_k"
         8 32 64 128 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 16
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
         requires-half-staging?: #t uses-matrix-engine?: #t)
       (make-algebraic-tile-descriptor
         'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-lmhead-mma
@@ -285,7 +298,7 @@
         requires-half-staging?: #t uses-matrix-engine?: #t))
     (%build-compact-mma-family   'lm-head "mg_lmhead_camx_m" '(q4_0 q6_k) 64 1)
     (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q4_0) '((1 . 16) (4 . 16)))
-    (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q6_k) '((1 . 16) (4 . 16) (8 . 8)))
+    (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q6_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
 
     ;; Adaptive Compact-SRAM MoE Hot-Bucket Tiles (sequential zero-spill `stripe-n=32`, `<= 8` live MMA tiles!)
     (list
@@ -392,13 +405,9 @@
                        (+ 1.0 (* 0.65 (/ (- 40.0 row-chunk) 40.0))))
                       ((eq? fam 'zero-shift-hoisted-gemv) 0.78)
                       (else 1.0)))
-         ;; Heavy K-quant (`q5_k`/`q6_k`) scalar tiles suffer register spill (GEMV `BM>=4`)
-         ;; or high scalar bit-unpack ALU cost (`sX-half` SIMD without matrix-engine reuse).
+         ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD incurs 256t SRAM staging & bit-unpack
+         ;; overhead without matrix-engine reuse; sub-pair streaming eliminates `BM=4` GEMV spill!
          (spill-pen (cond
-                      ((and (eq? fam 'register-specialized-gemv)
-                            (fx>= bm 4)
-                            (memq dt '(q5_k q6_k)))
-                       2.1)
                       ((and (eq? fam 'bank-free-half-staging-simd)
                             (memq dt '(q5_k q6_k)))
                        1.65)
@@ -417,20 +426,21 @@
                          1.0))
          (act-bytes    (* bf kf 4.0))
          (l1-window    (exact->inexact core-sr))
-         ;; Register-only tiles at `BM>=8` exceed scalar register budget and stream `X` per row (`2x` L1/L2 traffic).
+         ;; Register-only `BM>=8` tiles stream `X` per row out of L1/SLC (`1.15x` cache traffic
+         ;; instead of spilling registers — still benefits from L1/SLC broadcast caching!).
          (stream-x-k   (if (and (not mma?) (not staged?) (fx>= bm 8))
-                         2.0 1.0))
+                         1.15 1.0))
          ;; Non-SRAM tiles load `X` independently per warp (`rows/warp = bn / warps`),
          ;; whereas SRAM-staged tiles cooperatively share one `X` load across all `bn` rows.
          (x-groups     (if staged?
                          pass-x
                          (exact->inexact (%cdiv N (fxmax 1 (fxquotient bn warps))))))
-         ;; When `act-bytes` fits in per-core L1 (`<= 1.5*core-sram`) or shared SLC (`<= 16*core-sram`),
+         ;; When `act-bytes` fits in per-core L1 (`<= 1.5*core-sram`) or shared SLC (`<= 6*core-sram`),
          ;; broadcast caching amortizes repeated `X` fetches across threadgroup waves.
          (eff-x-groups (cond
-                         ((and (= stream-x-k 1.0) (<= act-bytes (* 1.5 l1-window)))
+                         ((<= act-bytes (* 1.5 l1-window))
                           (min x-groups (max 1.0 (* 16.0 (/ act-bytes l1-window)))))
-                         ((and (= stream-x-k 1.0) (<= act-bytes (* 6.0 l1-window)))
+                         ((<= act-bytes (* 6.0 l1-window))
                           (* 0.25 x-groups))
                          (else x-groups)))
          (x-bytes      (* eff-x-groups act-bytes reuse-k stream-x-k))

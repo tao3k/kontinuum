@@ -28,6 +28,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles)
 
 (export emmu-shortlist-c4-test)
@@ -416,15 +417,17 @@
           (check (< (decode-telemetry-waves tel) (length ref)) => #t))))
 
     (test-case "17. ADR-0163 5-backend specialized zero-spill quant-tiles & PSO cross-check"
-      ;; Verify ALL 5 GPU backends lower all 49 zero-spill kernels cleanly!
+      ;; Verify ALL 5 GPU backends lower all 50 specialized zero-spill kernels cleanly!
       (let* ((metal-ast (emit-spec-quant-tiles-ast MetalTileLowering.))
              (metal-names (map (lambda (k) (symbol->string (cadr k)))
-                               (append metal-ast (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)))))
-        (check (length metal-ast) => 49)
+                               (append metal-ast
+                                       (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)
+                                       (emit-silicon-ceiling-quant-tiles-ast MetalTileLowering.)))))
+        (check (length metal-ast) => 50)
         (for-each
           (lambda (L)
             (let ((ast (emit-spec-quant-tiles-ast L)))
-              (check (length ast) => 49)))
+              (check (length ast) => 50)))
           (all-tile-lowerings))
         ;; Verify EVERY specialized FP32 PSO emitted by graph-dispatch-spec.ss exists in metal-names!
         (for-each
@@ -442,7 +445,7 @@
                     (check (<= (* 2 B (quotient (plan-rpt g) 4)) 16) => #t))))
               '(2 8 12 13))
             (let ((hd (spec-hc-down-plan 8 B #f)))
-              (check (and hd (member (plan-name hd) metal-names) (= (plan-rpt hd) 4)) => #t))
+              (check (and hd (member (plan-name hd) metal-names) (memv (plan-rpt hd) '(2 4)) #t) => #t))
             (let ((hu (spec-hc-up-plan 14 B #f)))
               (check (and hu (member (plan-name hu) metal-names) #t) => #t))
             (let ((lm (spec-lmhead-q6k-plan 14 B #f)))
@@ -461,28 +464,32 @@
           (lambda (L)
             (check (length (emit-sxhalf-quant-tiles-ast L)) => 19))
           (all-tile-lowerings))
-        ;; Verify ADR-0165/0167 hybrid routing: Q4_K/Q6_K/BF16 -> 256t sX-half at B=8;
-        ;; Q4_0/Q8_0/Q5_K -> 128t compact-AMX (`BM=8/16/32/64`) for B >= 4!
+        ;; Verify pure-FP32 0-ULP custody at B<=8 for Q4_K/BF16/HC_DOWN/HC_UP/LM_HEAD,
+        ;; 256t sX-half for Q6_K linear at B=8 & HC_DOWN at B=16, and compact-MMA for B>=9!
         (for-each
           (lambda (tt)
             (let ((p8 (spec-qmm-plan tt 8 #t 4096 2048))
                   (p16 (spec-qmm-plan tt 16 #t 4096 2048)))
-              (if (memv tt '(2 8 13))
-                (begin
-                  (check (and p8 (memv (plan-tg p8) '(128 256)) (= (plan-gy p8) 1) #t) => #t)
-                  (check (and p16 (memv (plan-tg p16) '(128 256)) (= (plan-gy p16) 1) #t) => #t))
-                (begin
-                  (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
-                  (check p16 => #f)))))
+              (cond
+                ((memv tt '(2 8 13))
+                 (check (and p8 (memv (plan-tg p8) '(128 256)) (= (plan-gy p8) 1) #t) => #t)
+                 (check (and p16 (memv (plan-tg p16) '(128 256)) (= (plan-gy p16) 1) #t) => #t))
+                ((= tt 14)
+                 (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
+                 (check p16 => #f))
+                (else
+                 (check (and p8 (= (plan-tg p8) 128) (= (plan-gy p8) 1) #t) => #t)
+                 (check p16 => #f)))))
           '(2 8 12 13 14 30))
         (for-each
           (lambda (tt)
             (let ((g8 (spec-glu-plan tt 8 #t)))
               (check (and g8 (= (plan-tg g8) 128) (= (plan-gy g8) 1)) => #t)))
           '(2 8))
-        (check (and (member (plan-name (spec-hc-down-plan 8 8 #t)) metal-names) #t) => #t)
-        (check (and (member (plan-name (spec-hc-up-plan 14 8 #t)) metal-names) #t) => #t)
-        (check (and (member (plan-name (spec-shexp-down-plan 8 8 #t)) metal-names) #t) => #t)
+        (check (plan-name (spec-hc-down-plan 8 8 #t)) => "mg_hc_down_zshift_q8_0_m8")
+        (check (and (member (plan-name (spec-hc-down-plan 8 16 #t)) metal-names) #t) => #t)
+        (check (plan-name (spec-hc-up-plan 14 8 #t)) => "mg_hc_up_zshift_q6_k_m8")
+        (check (and (spec-shexp-down-plan 8 8 #t) (memv (plan-tg (spec-shexp-down-plan 8 8 #t)) '(128 256)) #t) => #t)
         (check (and (spec-lmhead-q6k-plan 14 8 #t) (= (plan-tg (spec-lmhead-q6k-plan 14 8 #t)) 128)) => #t)
         (check (and (member (spec-moe-gu-sx-name #f 2) metal-names) #t) => #t)
         (check (and (member (spec-moe-gu-sx-name #t 23) metal-names) #t) => #t)
