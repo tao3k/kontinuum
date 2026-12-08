@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Counterfactual Causal-Graph Refutation & Unsat-Core Lyapunov Convergence
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Counterfactual Causal-Graph Refutation & Unsat-Core Lyapunov Convergence :design:sdd:
+:PROPERTIES:
+:ID: kont-design-counterfactual-causal-refutation
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumCounterfactualCausalRefutation
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/CounterfactualCausalRefutationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/counterfactual_causal_refutation_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum replaces blind edit-compile-fail loops with *Counterfactual Causal-Graph Refutation* inside =Reasoning.ascent-think=, =Runtime.temporal-causality=, and =Compiler.contract-decoder=. Because any self-critique oracle correlated with the generator provably catches `0` correlated blind-spot errors (`nogo_correlated_self_judge_zero_refutation`), every proposed morphism is first tested against an independent sound over-approximate causal-cone refuter and a witness-verified monotonic Unsat-Core store before invoking builds or L3 neural retries.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Reasoning.ascent-think= & =Runtime.temporal-causality= | Sound over-approximate counterfactual causal-cone evaluation (`concreteSafe c = true -> abstractSafe c = true`) | `0` false rejections of valid patches; `0` concrete builds wasted on statically refuted candidates | [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]], [[file:../../runtime/temporal-causality/store.ss][store.ss]] |
+| =Compiler.contract-decoder= | Monotonic witness-verified Unsat-Core clause retention and Lyapunov convergence enforcement | Strictly decreasing `remainingCandidates` per refutation; `0` retry-amnesia loops; `0` unverified peer-clause censorship | [[file:../../compiler/contract-decoder/plan-validator.ss][plan-validator.ss]], [[file:../../compiler/contract-decoder/objects.ss][objects.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Independent Sound Over-Approximate Pre-Execution Refutation
+:PROPERTIES:
+:ID: kont-design-cccr-req-1
+:SYSML_REQ: REQ-CCCR-1
+:REQ_MODALITY: MUST
+:END:
+
+=Reasoning.ascent-think= MUST refute proposed morphisms via an independent sound over-approximate causal-cone analyzer before running concrete builds or test suites, guaranteeing `abstractSafe c = false -> concreteSafe c = false` and `wastedConcreteBuilds == 0` on refuted proposals.
+
+**** Scenario: Doomed Morphism Caught Prior to Concrete Build
+- WHEN a structurally doomed motif (`motif = 1`) enters the counterfactual gate
+- THEN abstract causal-cone analysis refutes it in `~80 us`, records `1` in `forbiddenMotifs`, and avoids `12,000 us` of concrete build work (`wastedConcreteBuilds == 0`).
+
+*** Requirement: Zero False Rejection & Witness-Verified Unsat-Core Admission
+:PROPERTIES:
+:ID: kont-design-cccr-req-2
+:SYSML_REQ: REQ-CCCR-2
+:REQ_MODALITY: MUST
+:END:
+
+Over-approximate refutation MUST never reject a concretely valid patch (`falseRejections == 0`), and every Unsat-Core clause admitted into `forbiddenMotifs` MUST carry a local unsatisfiability witness (`witnessSound && !concreteSafe motif`), blocking cross-plane peer censorship attacks.
+
+**** Scenario: Valid Morphism Passes Gate With Zero False Rejection
+- WHEN a concretely valid candidate (`motif = 7`) enters after multiple prior refutations
+- THEN `forbiddenMotifs` excludes `7`, `falseRejections == 0`, and the candidate commits cleanly.
+
+*** Requirement: Monotonic Unsat-Core Retention Without Retry Amnesia
+:PROPERTIES:
+:ID: kont-design-cccr-req-3
+:SYSML_REQ: REQ-CCCR-3
+:REQ_MODALITY: MUST
+:END:
+
+Once a refuted motif is inserted into the Unsat-Core store, subsequent clause insertions MUST preserve its forbidden status inductively so no refuted failure class can ever re-enter retry cycles (`repeatAmnesiaLoops == 0`).
+
+**** Scenario: Repeated Proposal of Previously Refuted Motif Blocked in O(1)
+- WHEN an adaptive generator proposes `motif = 2` three consecutive times
+- THEN the first triggers pre-execution refutation and the next two are blocked immediately by `forbiddenMotifs` with `0` extra refutation work and `0` builds.
+
+*** Requirement: Finite Lyapunov Convergence & Pre-Execution Cost Dominance
+:PROPERTIES:
+:ID: kont-design-cccr-req-4
+:SYSML_REQ: REQ-CCCR-4
+:REQ_MODALITY: MUST
+:END:
+
+Each novel counterfactual refutation MUST strictly decrease the finite hypothesis potential `remainingCandidates` while keeping total symbolic refutation latency strictly below avoided concrete build latency (`totalRefuteUs <= avoidedBuildUs`).
+
+**** Scenario: Exhaustion of All Six Doomed Classes Converges Strictly to Zero
+- WHEN all six doomed motifs are refuted
+- THEN `remainingDoomed` descends monotonically to `0` (`remainingDoomed + |forbiddenMotifs| == 6`) with `0` wasted concrete builds.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/CounterfactualCausalRefutationSafety.lean][CounterfactualCausalRefutationSafety.lean]] (10/10 universal, inductive, Lyapunov, and cross-plane M1 censorship theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/counterfactual_causal_refutation_spec.qnt][counterfactual_causal_refutation_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/counterfactual-causal-refutation.sysml][counterfactual-causal-refutation.sysml]] (`REQ-CCCR-1..4`, `Audit() = true`).

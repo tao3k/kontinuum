@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Confluent Non-Autoregressive Proof-Carrying AST & Graph-IR Diff Morphisms
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Confluent Non-Autoregressive Proof-Carrying AST & Graph-IR Diff Morphisms :design:sdd:
+:PROPERTIES:
+:ID: kont-design-non-autoregressive-graph-diff-morphism
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumNonAutoregressiveGraphDiffMorphism
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/NonAutoregressiveGraphDiffMorphismSafety.lean
+:QUINT_SPEC: dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Whenever an irreducible L3 epistemic fault fires, Kontinuum bypasses flat 1D left-to-right BPE text serialization and emits a bounded wave (`1 <= batchOps <= 16`) of *Proof-Carrying Typed Graph-Diff Primitives* directly verified by =Compiler.contract-decoder= and =Reasoning.ascent-think=, then committed atomically by =Compiler.live-evolution=.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Compiler.contract-decoder= & =Reasoning.ascent-think= | Disjoint target-cone verification, bounded wave sizing, and deterministic contract witness validation | `op1.nodeId != op2.nodeId` implies exact commutativity; `1 <= batchOps <= 16`; `tokensPerOp >= 8` (`>= 8x` decode-step collapse) | [[file:../../compiler/contract-decoder/plan-validator.ss][plan-validator.ss]], [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]] |
+| =Compiler.live-evolution= | Staged atomic Graph-IR commit gate, stale-epoch rejection, and bounded retry escalation to symbolic fallback | `0` torn AST states; `graphEpoch` advances by `1` iff all ops pass; `retries <= 2` before deterministic fallback | [[file:../../compiler/live-evolution/objects.ss][objects.ss]], [[file:../../compiler/live-evolution/interface.ss][interface.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Pairwise Disjoint Target-Cone Confluence
+:PROPERTIES:
+:ID: kont-design-nagd-req-1
+:SYSML_REQ: REQ-NAGD-1
+:REQ_MODALITY: MUST
+:END:
+
+=Compiler.contract-decoder= and =Reasoning.ascent-think= MUST verify pairwise disjoint target cones across every parallel AST diff batch before commit so that apply order cannot alter the resulting Graph-IR state (`applyOp b (applyOp a st) = applyOp a (applyOp b st)`).
+
+**** Scenario: Overlapping Target Cone Rejected Before Commit
+- WHEN an L3 wave emits two AST diff primitives targeting the same `nodeId`
+- THEN `batchAdmissible` evaluates to `false`, the staged wave is discarded with zero live Graph-IR mutation, and `retries` increments by `1`.
+
+*** Requirement: Atomic Staged Commit with Zero Torn Graph-IR States
+:PROPERTIES:
+:ID: kont-design-nagd-req-2
+:SYSML_REQ: REQ-NAGD-2
+:REQ_MODALITY: MUST
+:END:
+
+=Compiler.live-evolution= MUST stage every typed AST diff batch behind an atomic admissibility gate that advances `graphEpoch` by `1` only when every op satisfies epoch match, disjointness, and `contractWitness = true`; any single op failure MUST leave live Graph-IR bit-identical.
+
+**** Scenario: Partial Contract Failure Leaves Live Graph-IR Unmodified
+- WHEN `op1` passes contract verification and `op2` fails `contractWitness`
+- THEN `atomicCommitPair` aborts the entire wave (`st' = st`, `graphValid = true`, `tornCommits == 0`).
+
+*** Requirement: Bounded Wave Cardinality and Retry Termination
+:PROPERTIES:
+:ID: kont-design-nagd-req-3
+:SYSML_REQ: REQ-NAGD-3
+:REQ_MODALITY: MUST
+:END:
+
+Non-autoregressive patch waves MUST clamp batch size to `1 <= batchOps <= 16` and cap consecutive rejection retries at `<= 2` before escalating cleanly to deterministic symbolic recovery (`FALLBACK_SYMBOLIC`).
+
+**** Scenario: Three Consecutive Invalid Waves Trigger Deterministic Fallback
+- WHEN three consecutive L3 patch waves fail disjointness, contract, or epoch checks
+- THEN the state machine transitions to `FALLBACK_SYMBOLIC` (`retries <= 2`) and recovers cleanly without livelock.
+
+*** Requirement: Decode-Step Collapse and Stale-Epoch Replay Guard
+:PROPERTIES:
+:ID: kont-design-nagd-req-4
+:SYSML_REQ: REQ-NAGD-4
+:REQ_MODALITY: MUST
+:END:
+
+Each committed typed AST diff primitive MUST replace `>= 8` serialized BPE tokens (yielding `>= 8x` neural decode-step collapse on L3 faults), and any op stamped with `expectedEpoch < graphEpoch` MUST be rejected atomically.
+
+**** Scenario: Stale-Epoch Diff Replay Rejected
+- WHEN a delayed L3 wave arrives with `expectedEpoch == graphEpoch - 1`
+- THEN the commit gate rejects the wave and leaves live Graph-IR and `graphEpoch` untouched.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/NonAutoregressiveGraphDiffMorphismSafety.lean][NonAutoregressiveGraphDiffMorphismSafety.lean]] (8/8 theorems including Red-Team P1/P2 counterexamples, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt][non_autoregressive_graph_diff_morphism_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/non-autoregressive-graph-diff-morphism.sysml][non-autoregressive-graph-diff-morphism.sysml]] (`REQ-NAGD-1..4`, `Audit() = true`).

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Margin-Certified Lipschitz Depth-Adaptive Early-Exit Execution
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Margin-Certified Lipschitz Depth-Adaptive Early-Exit Execution :design:sdd:
+:PROPERTIES:
+:ID: kont-design-margin-certified-depth-adaptive-exit
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumMarginCertifiedDepthAdaptiveExit
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/MarginCertifiedDepthAdaptiveExitSafety.lean
+:QUINT_SPEC: dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Even on 100% cold-novelty (`NSR = 0%`) tokens that bypass L0/L1 and enter L3 neural execution, Kontinuum eliminates fixed-depth weight streaming by certifying depth-adaptive early exit via =Std.algorithms= `+interval-pruner`, =Kernel.tile-pipeline=, =Kernel.tile-schedule=, and =Runtime.recurrent-state=. Early exit fires strictly when the top-1 vs. top-2 logit margin strictly dominates twice the cumulative remaining-layer Lipschitz perturbation bound AND recurrent state integrity is preserved.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= `+interval-pruner` & =Kernel.tile-pipeline= | Compute cumulative remaining-layer perturbation bound `remPerturbBound(l)` and certify `z1 - z2 > 2 * remPerturbBound(l)` | `0` argmax flips for ANY residual perturbation `|d1|, |d2| <= remPerturbBound(l)`; `checkOverheadUs <= 40` | [[file:../../std/algorithms/interval-pruner.ss][interval-pruner.ss]], [[file:../../kernel/tile-pipeline/looped-depth-ast.ss][looped-depth-ast.ss]] |
+| =Runtime.recurrent-state= & =Kernel.tile-schedule= | Enforce recurrent sync barrier before tail skipping and preserve 120Hz VSync slice bounds | `exitLayer >= minRecurrentSyncLayer` or `tailRecurrentDelta == 0`; `lastSliceUs <= 1500`; skips `(totalLayers - exitLayer) * bytesPerLayer` DRAM reads | [[file:../../runtime/recurrent-state/objects.ss][objects.ss]], [[file:../../kernel/tile-schedule/online-solver.ss][online-solver.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Exact Argmax Preservation Margin Certificate
+:PROPERTIES:
+:ID: kont-design-mcde-req-1
+:SYSML_REQ: REQ-MCDE-1
+:REQ_MODALITY: MUST
+:END:
+
+=Std.algorithms= `+interval-pruner` and =Kernel.tile-pipeline= MUST admit early exit at layer `l < totalLayers` strictly when `z1(l) - z2(l) > 2 * remPerturbBound(l)`, guaranteeing `(z1 + d1) > (z2 + d2)` (`0` argmax flips) across all worst-case bounded tail perturbations.
+
+**** Scenario: Layer-16 Certified Early Exit Under Worst-Case Tail Perturbation
+- WHEN `margin = 1700 > 2 * remBound(16) = 1600` with worst-case adversarial tail perturbations `(-800, +800)`
+- THEN early exit commits with `argmaxFlips == 0` and skips `16` layers of DRAM weight reads.
+
+*** Requirement: Recurrent State Integrity Sync Barrier
+:PROPERTIES:
+:ID: kont-design-mcde-req-2
+:SYSML_REQ: REQ-MCDE-2
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.recurrent-state= MUST block early exit prior to `minRecurrentSyncLayer` whenever `tailRecurrentDelta > 0`, ensuring zero cross-token recurrent state desynchronization in hybrid models.
+
+**** Scenario: Premature Exit Before Stateful Recurrent Layer Blocked
+- WHEN `exitLayer = 6 < minRecurrentSyncLayer = 16` and `tailRecurrentDelta = 5 > 0`
+- THEN `recurrentSafe` evaluates to `false`, blocking exit until recurrent state layers complete.
+
+*** Requirement: Cold-Novelty DRAM Weight Savings & VSync Budget Preservation
+:PROPERTIES:
+:ID: kont-design-mcde-req-3
+:SYSML_REQ: REQ-MCDE-3
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-schedule= MUST skip all remaining `(totalLayers - exitLayer)` weight streams on certified early exit while keeping margin-check overhead `<= 40 us` and total frame slice `<= 1500 us`.
+
+**** Scenario: Certified Exit Saves Half of Full-Depth DRAM Reads Within VSync Slice
+- WHEN a cold-novelty token certifies exit at layer `16 / 32`
+- THEN `savedLayerBytes` increases by `16 * BYTES_PER_LAYER` and `lastSliceUs == 745 <= 1500`.
+
+*** Requirement: Deterministic Full-Depth Fallback on Tight Margin
+:PROPERTIES:
+:ID: kont-design-mcde-req-4
+:SYSML_REQ: REQ-MCDE-4
+:REQ_MODALITY: MUST
+:END:
+
+Whenever `margin <= 2 * remPerturbBound(l)`, execution MUST continue deterministically to deeper layers until either the monotonically shrinking remaining bound is cleared or `l == totalLayers` (`remPerturbBound(totalLayers) == 0`).
+
+**** Scenario: Ambiguous Token Completes Exact Full Depth
+- WHEN an ambiguous token never exceeds `2 * remPerturbBound(l)` across intermediate layers
+- THEN execution reaches layer `32` cleanly (`exitedEarly == false`, `argmaxFlips == 0`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/MarginCertifiedDepthAdaptiveExitSafety.lean][MarginCertifiedDepthAdaptiveExitSafety.lean]] (8/8 theorems including Red-Team D1/D2 counterexamples, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt][margin_certified_depth_adaptive_exit_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/margin-certified-depth-adaptive-exit.sysml][margin-certified-depth-adaptive-exit.sysml]] (`REQ-MCDE-1..4`, `Audit() = true`).

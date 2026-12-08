@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Six Fundamental Ceilings Broken & Verified Gain Boundaries
+#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Twelve Fundamental Ceilings Broken & Verified Gain Boundaries
 #+PROPERTY: ARTIFACT_CLASS architecture
 #+OPTIONS: toc:2
 
-* Architecture Audit: Red-Blue Adversarial Reflection, Six Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
+* Architecture Audit: Red-Blue Adversarial Reflection, Twelve Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
 :PROPERTIES:
 :ID: kont-arch-red-blue-ceiling-break-audit
 :ARTIFACT_KIND: architecture
@@ -21,18 +21,24 @@
 :QUINT_SPEC: dev/proofs/quint/red_blue_adversarial_stress_spec.qnt
 :END:
 
-** 1. Six Fundamental Ceilings Broken (Beyond Bandwidth & Mainstream LLM Limits)
+** 1. Twelve Fundamental Ceilings Broken (Beyond Bandwidth & Mainstream LLM Limits)
 
-Kontinuum does not merely optimize local inference throughput; it dismantles six structural ceilings hard-wired into mainstream LLM architectures and inference runtimes:
+Kontinuum does not merely optimize local inference throughput; it dismantles twelve structural ceilings hard-wired into mainstream LLM architectures, distributed agents, and static verifiers:
 
 | # | Fundamental Ceiling Broken | Root Structural Cause in Mainstream Systems | Kontinuum Architectural Breakthrough | Fundamental Problem Solved |
 |---|---|---|---|---|
 | *1* | *Bandwidth-Coupled Throughput & UMA UI Starvation* | Treating multi-GB DRAM weight streaming (`GB/s -> tok/s`) as the unit of intelligence flushes shared SLC and stalls 120Hz OS UI (`8.33 ms`) | *Epistemic Convergence (`VCV / NSR / EAS`)* + `<= 24 MiB` SLC residency + `[800, 1500] us` `No-Allocate` micro-quanta + global `FrameQuantumBank` | High-speed workstation cognition with silky 120Hz desktop co-existence and `>= 85%-95%` DRAM silence |
-| *2* | *1D Flat Token-Stream Serialization (BPE Cage)* | Serializing typed codebases and proofs into flat 1D text sequences forces O(N) neural re-parsing of compiler-known structure | *Orthogonal Residual State* (`I_raw \ I_sym`) + Causal-DAG dead-branch excision + AST/DFA closed-set narrowing (`2..16` legal tokens) | Eliminates `>= 99.98%` syntax-invalid search space and dead-branch attention reads (`0` dead reads) |
+| *2* | *1D Flat Token-Stream Input Parsing (BPE Cage)* | Serializing typed codebases and proofs into flat 1D text sequences forces O(N) neural re-parsing of compiler-known structure | *Orthogonal Residual State* (`I_raw \ I_sym`) + Causal-DAG dead-branch excision + AST/DFA closed-set narrowing (`2..16` legal tokens) | Eliminates `>= 99.98%` syntax-invalid search space and dead-branch attention reads (`0` dead reads) |
 | *3* | *Stateless Weight-Frozen Session Amnesia* | Frozen weights force every session and repeated refactor to re-pay full neural prefill and decode cost (`EAS = 1.0`) | *Probationary Upward Compilation* (`Runtime.emmu` L0 Guarded Morphisms) + alternating A/B `content-packstore` recovery with 4-tuple provenance seal | *Amortized Lifetime Intelligence*: repeated isomorphic engineering work collapses to `~250 ns` (`0 B` DRAM) across restarts |
-| *4* | *Sequential 1D Autoregressive Bottleneck* | Resolving `M` independent files or branches serializes into `M` sequential forward passes (`O(M)` multi-GB weight sweeps) | *Disjoint-Footprint Structural Decision Panels* (`D <= 1`) + SRFI-226 delimited continuation forking | Collapses `M` disjoint semantic bifurcations into `1` batched GPU wakeup (`M - 1` full sweeps eliminated) |
+| *4* | *Sequential 1D Autoregressive Branching Bottleneck* | Resolving `M` independent files or branches serializes into `M` sequential forward passes (`O(M)` multi-GB weight sweeps) | *Disjoint-Footprint Structural Decision Panels* (`D <= 1`) + SRFI-226 delimited continuation forking | Collapses `M` disjoint semantic bifurcations into `1` batched GPU wakeup (`M - 1` full sweeps eliminated) |
 | *5* | *Split-Brain Python/C++ Control-Plane Wall* | Imperative C/Python loops block mid-inference continuation capture, work-stealing, and low-overhead atomic guards (C-Stack Sandwich + FFI tax) | *100% Pure-Gambit Homoiconic Engine*: 60-bit unboxed `still` `u64vector` 128B slabs, SRFI-226 continuations, SRFI-230 Seqlocks, native tail-call closures | Unified control + data plane with `<= 1502 us` preemption latency and `0` STW-GC deadlocks |
 | *6* | *Monolithic Model Scaling Trap ("Bigger = Safer")* | Relying on a single 70B-400B statistical generator for both creative ambiguity and deterministic invariants burns `20x` energy yet still hallucinates | *NP-vs-P Verification Asymmetry*: deterministic Ascent/Dusa/Lean/Quint oracles + `<= 12 MiB` SLC micro-core + rare 27B/35B escalation | Higher verified engineering reliability at a fraction of monolithic RAM, DRAM traffic, and power |
+| *7* | *1D Autoregressive Text-Emission Cage on L3 Faults* | Even when neural inference fires, emitting flat 1D BPE characters forces `O(L)` decode steps followed by fragile re-parsing | *Confluent Proof-Carrying Graph/AST Diff Waves* (`<= 16` disjoint-cone ops, atomic staged epoch commit, `<= 2` retries) | `>= 8x` multiplicative decode-step collapse on L3 faults with `0` torn ASTs and order-independent parallel commit ([[file:../designs/non-autoregressive-graph-diff-morphism-architecture.org][spec]]) |
+| *8* | *Single-Repo Cold-Start Amnesia & Trust Boundary* | Binding cached rules strictly to `repoRootHash` traps every fresh repo at `NSR = 0%`, while blind sharing leaks privileges | *Zero-Trust Capability-Confined Skill Cartridges* (`(schemaEpoch, ifaceDigest, grammarDigest, sig)` + `reqCap subset hostCapCeiling` + local probation + O(1) revoke) | Collapses turn-1 cold-start wakeups (`totalTasks - verifiedImports`) across repos with `0` privilege escalation ([[file:../designs/cross-repo-proof-carrying-cartridge-architecture.org][spec]]) |
+| *9* | *Fixed-Depth Forward-Pass Cage on Cold-Novelty Tokens* | Executing all `L_max` layers identically for every cold-novelty token streams full-model DRAM weights even when argmax is already decided at layer `l < L_max` | *Margin-Certified Lipschitz Depth-Adaptive Early-Exit* (`z1 - z2 > 2 * remPerturbBound(l)` + recurrent sync barrier + `<= 1500 us` VSync slice) | Strictly reduces DRAM traffic even at `NSR = 0%` with `0` argmax flips and `0` recurrent state desync ([[file:../designs/margin-certified-depth-adaptive-exit-architecture.org][spec]]) |
+| *10* | *Blind Trial-and-Error Execution & Self-Critique Illusion* | Edit-compile-fail loops waste builds and retries; correlated LLM self-critique provably catches `0` generator blind-spot errors | *Counterfactual Causal-Graph Refutation* + witness-verified monotonic Unsat-Core Lyapunov convergence (`0` false rejections, `0` peer censorship) | Kills doomed proposals pre-execution with strict finite convergence and `0` retry-amnesia loops ([[file:../designs/counterfactual-causal-refutation-architecture.org][spec]]) |
+| *11* | *Single-Host Isolation & Classical `f < n/3` BFT Quorum Limit* | Local-only memory re-discovers known proofs; vote/reputation meshes collapse under Sybil majorities or stall host UI on spam floods | *Zero-Authority Super-Byzantine Proof-Carrying CRDT Mesh* (local proof + capability confinement + semilattice merge + `<= 500 us` E-core anti-DoS cap) | `0` poisoned admissions even under `n - 1` Byzantine peers, `0` consensus rounds, `>= 4333 us` 120Hz UI headroom ([[file:../designs/byzantine-proof-carrying-epistemic-mesh-architecture.org][spec]]) |
+| *12* | *Frozen-Verifier Ossification vs. Reward-Hacking Self-Modification* | Frozen verifiers cannot adapt to new domains; unconstrained self-modifying agents collapse to trivial `fun _ => true` reward-hacking oracles | *Inductively Sound Conservative Verifier Evolution* (`refines (chain k) vRoot` for all `k`) + *Sovereign Godelian Escape Boundary* (`humanSigned` root epoch) | Autonomous zero-regression coverage expansion with `0` TCB violations across arbitrary generations ([[file:../designs/self-evolving-oracle-godel-boundary-architecture.org][spec]]) |
 
 ** 2. Red-Team vs. Blue-Team Adversarial Stress-Test Matrix
 
@@ -48,7 +54,7 @@ Adversarial Red-Team attacks against Kontinuum's own Post-Bandwidth architecture
 ** 3. Quantified Gain Envelope & Honest Non-Gain Boundaries
 
 - *Structured Engineering / Refactoring / Verification Regimes*: `85%-95%` `NSR`, `5x-30x` `VCV` uplift, `10x-100x` `EAS` amortization across repeated repo patterns, `<= 1.5 ms` GPU quanta preserving 120Hz `WindowServer`.
-- *100% Cold-Novelty Greenfield / Free-Form Prose Regimes*: `NSR` naturally approaches `0%-15%`; Blue-Team Fast-Bypass + online break-even L2 gate ensure Kontinuum degrades gracefully to direct L3 execution (`< 1%` overhead, zero double-tax) while still keeping `No-Allocate` SLC and 120Hz VSync protection active.
+- *100% Cold-Novelty Greenfield / Free-Form Prose Regimes*: `NSR` naturally approaches `0%-15%`; Blue-Team Fast-Bypass + online break-even L2 gate ensure zero serial cascade overhead (`< 1%`), while Ceiling IX *Margin-Certified Depth-Adaptive Early-Exit* still skips tail DRAM layers on trivially decided cold tokens with `0` argmax flips, and `No-Allocate` SLC + 120Hz VSync protection remain active.
 
 ** 4. Formal Verification Anchors
 

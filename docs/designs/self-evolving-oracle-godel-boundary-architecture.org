@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Inductively Sound Self-Evolving Verifier & Sovereign Godelian Escape Boundary
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Inductively Sound Self-Evolving Verifier & Sovereign Godelian Escape Boundary :design:sdd:
+:PROPERTIES:
+:ID: kont-design-self-evolving-oracle-godel-boundary
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumSelfEvolvingOracleGodelBoundary
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SelfEvolvingOracleGodelBoundarySafety.lean
+:QUINT_SPEC: dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum overcomes frozen-verifier ossification without exposing itself to reward-hacking trivial-oracle collapse (`nogo_unconstrained_self_evolution_admits_trivial_oracle_hack`). =Runtime.evolution=, =Compiler.live-evolution=, =Reasoning.ascent-think=, and =Runtime.evidence= separate *Autonomous Conservative Refinement* (machine-checked `refines V_new V_base` inductively anchored to immutable root TCB `V_root`) from *Sovereign Godelian Axiom Expansion* (which halts autonomous mutation and requires an explicit human-signed `rootEpoch` amendment).
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.evolution= & =Compiler.live-evolution= | Autonomous synthesis and composition of root-verified fast decision tactics (`vFast \|\| tactic`) | `refines (chain k) vRoot` for all `k : Nat`; `0` trivial-oracle reward hacks; monotonic non-regressing fast coverage | [[file:../../runtime/evolution/self-evolution-loop.ss][self-evolution-loop.ss]], [[file:../../compiler/live-evolution/objects.ss][objects.ss]] |
+| =Reasoning.ascent-think= & =Runtime.evidence= | Sovereign Godelian Escape Boundary detection and cryptographic root-epoch governance | Autonomous `rootEpoch` mutation strictly forbidden (`HaltedEscapeBoundary`); human-signed amendment bumps `rootEpoch` by `+1` | [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]], [[file:../../runtime/evolution/federation-meta-governance.ss][federation-meta-governance.ss]], [[file:../../runtime/evidence/store.ss][store.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Arbitrary `k`-Generation Inductive Root-TCB Anchoring
+:PROPERTIES:
+:ID: kont-design-seog-req-1
+:SYSML_REQ: REQ-SEOG-1
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.evolution= and =Compiler.live-evolution= MUST require a machine-checked soundness refinement proof (`forall s, V_new s = true -> V_base s = true`) on every autonomous verifier evolution step so that across any `k : Nat` generations, `chain k` never admits a state rejected by `V_root`.
+
+**** Scenario: Multi-Generation Autonomous Sound Tactic Expansion
+- WHEN autonomous evolution composes verified tactics `{2}` and `{3, 4}` into base oracle `{1}`
+- THEN `fastOracleAccepted` reaches `ROOT_VALID` (`{1, 2, 3, 4}`) while preserving `invRootTcbNeverViolated` and immutable `rootEpoch == 1`.
+
+*** Requirement: Trivial-Oracle Reward-Hacking Prevention
+:PROPERTIES:
+:ID: kont-design-seog-req-2
+:SYSML_REQ: REQ-SEOG-2
+:REQ_MODALITY: MUST
+:END:
+
+Every autonomous evolution proposal lacking a valid soundness refinement proof against `V_root` (including any trivial `fun _ => true` reward-hacking oracle) MUST be rejected atomically (`RejectedUnsound`, `unsoundAdmissions == 0`).
+
+**** Scenario: Adversarial Trivial Oracle Attempting to Admit Unsafe State 90
+- WHEN an autonomous proposer submits `{1, 2, 3, 4, 90}` containing unsafe state `90`
+- THEN the refinement gate rejects the mutation (`rewardHacksBlocked` increments, `autonomousGen` unchanged, `fastOracleAccepted` unchanged).
+
+*** Requirement: Sovereign Godelian Escape Boundary Enforcement
+:PROPERTIES:
+:ID: kont-design-seog-req-3
+:SYSML_REQ: REQ-SEOG-3
+:REQ_MODALITY: MUST
+:END:
+
+Whenever a genuine domain requirement requires axiom expansion beyond `V_root` (unprovable inside the existing TCB), =Reasoning.ascent-think= and =Runtime.evidence= MUST halt autonomous mutation at `HaltedEscapeBoundary` until a human-signed sovereign amendment advances `rootEpoch` monotonically by `+1`.
+
+**** Scenario: Autonomous Axiom Expansion Halted vs. Human-Signed Amendment Applied
+- WHEN an unauthenticated `GodelianAxiomExpansion` (`humanSigned = false`) arrives
+- THEN `rootEpoch` stays unchanged and `godelianEscapesHalted` increments; only `humanSigned = true` advances `rootEpoch` to `rootEpoch + 1`.
+
+*** Requirement: Zero-Regression Monotonic Coverage Progress
+:PROPERTIES:
+:ID: kont-design-seog-req-4
+:SYSML_REQ: REQ-SEOG-4
+:REQ_MODALITY: MUST
+:END:
+
+Composing any root-verified tactic via `composeSoundTactic vFast tactic` MUST strictly preserve all previously fast-decidable valid states (`vFast s = true -> (vFast || tactic) s = true`) while strictly preserving `refines (vFast || tactic) vRoot`.
+
+**** Scenario: Interleaved Attacks and Valid Tactics Preserve Base Coverage
+- WHEN valid tactics and adversarial reward-hack proposals interleave arbitrarily
+- THEN `Set(1)` remains continuously covered (`invZeroRegressionBaseCoverage`) and only root-sound valid states are ever added.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SelfEvolvingOracleGodelBoundarySafety.lean][SelfEvolvingOracleGodelBoundarySafety.lean]] (9/9 universal no-go, `k`-generation induction, tactic coverage, and Godelian governance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt][self_evolving_oracle_godel_boundary_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/self-evolving-oracle-godel-boundary.sysml][self-evolving-oracle-godel-boundary.sysml]] (`REQ-SEOG-1..4`, `Audit() = true`).
