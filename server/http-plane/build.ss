@@ -47,6 +47,7 @@
         "emmu-federated-bloom-serving"
         "emmu-certified-continuation-orchestrator"
         "emmu-unified-serving-plane"
+        "epistemic-short-circuit-adapter"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"
               "-cc-options" ,%exe-cc-opts

@@ -182,6 +182,8 @@
             ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
             ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
             ("ensemble_actor" (current-ensemble-health-payload))
+            ("post_bandwidth_boot_barrier"
+             (post-bandwidth-health-summary (default-post-bandwidth-live-bridge)))
             ("structured_outputs_dfa" #t)
             ("openai_tool_calling_dfa" #t)
             ("streaming_tool_calls_sse" #t)

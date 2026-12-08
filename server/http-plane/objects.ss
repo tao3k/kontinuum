@@ -6,4 +6,4 @@
 
 (def module-name 'http-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("http-json" "route-contract" "metrics-routes" "agent-context-shield" "emmu-unified-serving-plane" "kontinuum-serve"))
+(def library-roots '("http-json" "route-contract" "metrics-routes" "agent-context-shield" "emmu-unified-serving-plane" "epistemic-short-circuit-adapter" "kontinuum-serve"))

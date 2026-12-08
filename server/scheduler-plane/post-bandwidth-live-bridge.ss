@@ -2,13 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live End-to-End Post-Bandwidth Serving Spine Bridge (Ceilings I-XXIV)
-;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, ADR-0193 Wave-10D).
+;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXVIII)
+;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, ADR-0193 / ADR-0195).
 ;;;
-;;; Unifies ALL Post-Bandwidth Epistemic Convergence planes into the live
-;;; `Server.scheduler-plane` wave loop (`scheduler-core.ss`) and
-;;; `Server.http-plane` `/metrics` & bi-temporal fact-mutation path
-;;; (`metrics-routes.ss`) with strictly ZERO C/FFI imports:
+;;; Unifies ALL Post-Bandwidth Epistemic Convergence planes into ONE authoritative
+;;; serving controller wired across `Server.scheduler-plane` (`scheduler-core.ss`),
+;;; `Server.http-plane` (`kontinuum-serve.ss`, `epistemic-short-circuit-adapter.ss`,
+;;; `metrics-routes.ss`), and `Server.speculative-plane` (`draft-provider.ss`) with
+;;; strictly ZERO C/FFI imports:
 ;;;   - Ceilings I-VI:     `EpistemicFrameScheduler` (Stage 0 P-core, L0 Seqlock
 ;;;                        TLB, Closed-Set, 120Hz FrameQuantumBank, VCV/NSR)
 ;;;   - Ceilings VII-XIV:  `FrontierGovernanceCoord` attached to live server
@@ -21,10 +22,19 @@
 ;;;   - Ceilings XXII-XXIV: `+long-horizon-resumable-branch-governor` (A/B crash-
 ;;;                        resumable milestone ring, Defect M8 branch firewall,
 ;;;                        Defect M9 surgical dirty-cone world-drift fence)
+;;;   - Wave-11/12 Closure: Live `EpistemicServingPlane` (`short-circuit-serving.ss`):
+;;;                        `REQ-EZPR-5` Boot Barrier, durable alternating A/B
+;;;                        `EpistemicSlabPackStore` cold-restart warm hydration,
+;;;                        lock-free flat `still` L0 TLB, single coherent surgical
+;;;                        invalidation fence across ALL L0 slabs & LineagePool!
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .@ .call)
+        :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
+        :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
+        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
@@ -36,27 +46,47 @@
   default-post-bandwidth-live-bridge
   reset-default-post-bandwidth-live-bridge!
   fact-id->cone-mask
+  post-bandwidth-boot-serving-plane!
+  post-bandwidth-serving-online?
+  post-bandwidth-install-short-circuit!
+  post-bandwidth-try-http-short-circuit!
+  post-bandwidth-seal-and-persist!
+  post-bandwidth-spec-branch-fork!
+  post-bandwidth-spec-branch-commit!
   post-bandwidth-scheduler-tick!
   post-bandwidth-on-fact-mutation!
   post-bandwidth-reverify-cone!
   post-bandwidth-dispatch-request!
+  post-bandwidth-health-summary
   post-bandwidth-live-metrics-payload)
 
 (def +pb-cone-bits+ 52) ;; stay strictly inside 56-bit world-drift mask
+(def +pb-default-est-weight-bytes+ 20000000) ;; 20 MB per avoided neural forward pass
+(def +pb-zero-fwht+ (fwht-pack-five-lanes (make-u8vector 32 0)))
 
 (defstruct post-bandwidth-live-bridge
-  ((mu                  : :t)
-   (frame-sched         : epistemic-frame-scheduler)
-   (frontier            : frontier-governance-coord)
-   (long-horizon        : :t)
-   (resume-ring         : :t)
-   (branch-gov          : :t)
-   (world-drift         : :t)
-   (scheduler-ticks     : :t)
-   (fact-mutations-seen : :t)
-   (dirty-blocks-seen   : :t)
-   (last-island-code    : :t)
-   (thermal-cap-mw      : :fixnum))
+  ((mu                        : :t)
+   (frame-sched               : epistemic-frame-scheduler)
+   (frontier                  : frontier-governance-coord)
+   (serving-plane             : epistemic-serving-plane)
+   (long-horizon              : :t)
+   (resume-ring               : :t)
+   (branch-gov                : :t)
+   (world-drift               : :t)
+   (slot-cap                  : :fixnum)
+   (slot-cone-masks           : :s64vector)
+   (slot-next                 : :t)
+   (scheduler-ticks           : :t)
+   (fact-mutations-seen       : :t)
+   (dirty-blocks-seen         : :t)
+   (http-short-circuit-hits   : :t)
+   (http-short-circuit-misses : :t)
+   (http-boot-barrier-blocks  : :t)
+   (slab-commits              : :t)
+   (slab-revocations          : :t)
+   (spec-tree-scratch-waves   : :t)
+   (last-island-code          : :t)
+   (thermal-cap-mw            : :fixnum))
   final: #t)
 
 ;; Deterministic 1-bit surgical cone mask in [0, 51] derived from fact ID string.
@@ -78,18 +108,34 @@
 (def (post-bandwidth-live-bridge-create
        (tlb-cap : :fixnum := 64)
        (thermal-cap-mw : :fixnum := +SILICON-TDP-CAP-MW+)
-       (lpool #f))
-  (let* ((lp (or lpool (ensure-lineage-pool!)))
-         (fs (epistemic-frame-scheduler-create tlb-cap))
-         (fg (frontier-governance-create 64 512 #b0111 #b1111 lp))
-         (lh (make-long-horizon-coordinator))
-         (rr (resume-ring-create +HLHR-DEFAULT-MAX-SLOTS+ +HLHR-DEFAULT-SLOT-BYTES+))
-         (bg (branch-gov-create +SLBI-DEFAULT-MAX-BRANCHES+))
+       (lpool #f)
+       (store-dir : :string := ".cache/epistemic-slab")
+       (model-id : :string := "kontinuum-default")
+       (grammar-id : :string := "openai-canonical-v1")
+       (abi-id : :string := "kontinuum-abi-v1"))
+  (let* ((cap (fxmax 16 tlb-cap))
+         (lp  (or lpool (ensure-lineage-pool!)))
+         (fs  (epistemic-frame-scheduler-create cap))
+         (fg  (frontier-governance-create 64 512 #b0111 #b1111 lp))
+         (sp  (epistemic-serving-plane-create
+                "kontinuum-live-bridge" store-dir model-id grammar-id abi-id cap))
+         (lh  (make-long-horizon-coordinator))
+         (rr  (resume-ring-create +HLHR-DEFAULT-MAX-SLOTS+ +HLHR-DEFAULT-SLOT-BYTES+))
+         (bg  (branch-gov-create +SLBI-DEFAULT-MAX-BRANCHES+))
          ;; Initialize all 52 fact-cone bits sealed cleanly at world-epoch 1.
-         (wd (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1))))
+         (wd  (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1))))
     (make-post-bandwidth-live-bridge
       (make-mutex 'post-bandwidth-live-bridge)
-      fs fg lh rr bg wd
+      fs fg sp lh rr bg wd
+      cap
+      (make-s64vector cap 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
@@ -112,18 +158,216 @@
           (mutex-unlock! %default-pb-bridge-mu)
           b)))))
 
-(def (reset-default-post-bandwidth-live-bridge!)
+(def (reset-default-post-bandwidth-live-bridge!
+       (store-dir : :string := ".cache/epistemic-slab"))
   (mutex-lock! %default-pb-bridge-mu)
-  (let ((nb (post-bandwidth-live-bridge-create)))
+  (let ((nb (post-bandwidth-live-bridge-create 64 +SILICON-TDP-CAP-MW+ #f store-dir)))
     (set! %default-pb-bridge nb)
     (mutex-unlock! %default-pb-bridge-mu)
     nb))
 
-;; Live per-wave hook invoked by `Server.scheduler-plane/scheduler-core.ss`:
-;;   1. Begins fresh 120Hz VSync FrameQuantumBank tick (`<= 4000 us` GPU, `>= 4333 us` UI headroom).
-;;   2. Routes workload across Host CPU / Vector SIMD / Matrix Cube under TDP cap (Ceiling XVII).
-;;   3. Advances Long-Horizon Coordinator step + seals milestone on k-max boundary (Ceilings XIX-XXI)
-;;      and appends durable checkpoint to Ceiling XXII A/B Resume Ring.
+;; REQ-EZPR-5 Cold-Start Boot Barrier:
+;;   - Hydrates durable alternating A/B `EpistemicSlabPackStore` against the
+;;     `Runtime.evidence` 4-tuple provenance seal (or clean `gen = 0` fallback).
+;;   - Re-populates `slot-cone-masks` directly from the hydrated `still` slab
+;;     invariant-mask words so surgical invalidation stays 100% coherent across restarts!
+(def (post-bandwidth-boot-serving-plane! (br : post-bandwidth-live-bridge)
+                                         (policy-epoch : :fixnum := 1)
+                                         (resolve-morphism #f))
+  (let* ((sp  (post-bandwidth-live-bridge-serving-plane br))
+         (mu  (post-bandwidth-live-bridge-mu br))
+         (cap (post-bandwidth-live-bridge-slot-cap br))
+         (cm  (post-bandwidth-live-bridge-slot-cone-masks br)))
+    (mutex-lock! mu)
+    (let ((res (epistemic-serving-plane-boot! sp policy-epoch resolve-morphism)))
+      ;; Synchronize slot-cone-masks from hydrated slab words (word +1 = invariant-mask).
+      (let* ((emmu  (epistemic-serving-plane-emmu sp))
+             (st    (.@ emmu state))
+             (slab  (hash-ref st 'slab))
+             (words (gambit-emmu-slab-snapshot-words slab))
+             (lim   (fxmin cap (gambit-emmu-slab-capacity slab))))
+        (let lp ((s 0))
+          (when (fx< s lim)
+            (let* ((base (fx* s +emmu-slab-cell-words+))
+                   (bh   (:- (##u64vector-ref words base) :fixnum))
+                   (im   (:- (##u64vector-ref words (fx+ base 1)) :fixnum)))
+              (s64vector-set! cm s (if (fx= bh 0) 0 im)))
+            (lp (fx+ s 1)))))
+      (mutex-unlock! mu)
+      res)))
+
+(def (post-bandwidth-serving-online? (br : post-bandwidth-live-bridge)) => :boolean
+  (epistemic-serving-plane-online? (post-bandwidth-live-bridge-serving-plane br)))
+
+;; Install a verified deterministic `SpecComplete` short-circuit morphism into BOTH:
+;;   1. `EpistemicServingPlane` flat `still` L0 TLB (persisted via PackStore), and
+;;   2. `EpistemicFrameScheduler` L0 Seqlock TLB (coherent with VSync telemetry).
+;; Returns the allocated slot index.
+(def (post-bandwidth-install-short-circuit! (br : post-bandwidth-live-bridge)
+                                            (prompt-hash : :fixnum)
+                                            (contract-hash : :fixnum)
+                                            (cone-mask : :fixnum)
+                                            (handler-fn : :procedure)
+                                            (rule-id : :fixnum := 1)
+                                            (guard-ir-digest : :fixnum := 1)
+                                            (explicit-slot : :fixnum := -1))
+  => :fixnum
+  (let* ((cap  (post-bandwidth-live-bridge-slot-cap br))
+         (slot (if (and (fx>= explicit-slot 0) (fx< explicit-slot cap))
+                 explicit-slot
+                 (fxremainder
+                   (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slot-next br) 1
+                                            (memory-order relaxed))
+                   cap)))
+         (bh   (mask-unboxed-lane (fxmax 1 prompt-hash)))
+         (ch   (fxand contract-hash #xFFFFF))
+         (im   (fxand cone-mask (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
+         (eva  (make-eva bh ch ch im +pb-zero-fwht+ 1 #f))
+         (sp   (post-bandwidth-live-bridge-serving-plane br))
+         (fs   (post-bandwidth-live-bridge-frame-sched br))
+         (mu   (post-bandwidth-live-bridge-mu br)))
+    (mutex-lock! mu)
+    (.call (epistemic-serving-plane-emmu sp) install-l0!
+           slot eva handler-fn #f +emmu-default-trust-radius+ rule-id guard-ir-digest)
+    (s64vector-set! (post-bandwidth-live-bridge-slot-cone-masks br) slot im)
+    (epistemic-scheduler-install-morphism!
+      fs bh im ch 0 0 0 0 0 rule-id guard-ir-digest im #t handler-fn 2 #t)
+    (mutex-unlock! mu)
+    slot))
+
+;; Live zero-DRAM HTTP/SSE Short-Circuit Gate invoked by `Server.http-plane`
+;; (`epistemic-short-circuit-adapter.ss` inside sealed `/v1/chat/completions` &
+;; `/v1/completions`) BEFORE waking the GPU or allocating KV pages:
+;;   1. `REQ-EZPR-5` Boot Barrier: refuses short-circuit until online.
+;;   2. `SpecComplete` vs `IntentOpen` autonomy firewall: refuses stochastic
+;;      (`temperature > 0`) or non-deterministic requests (zero hallucination risk).
+;;   3. Ceiling XXIV Defect M9 dirty-cone fence: fails closed if any touched fact
+;;      cone was mutated and not yet surgically re-verified.
+;;   4. Lock-free flat `still` L0 Morphism TLB lookup (`0 B` DRAM, `0` GPU wakeup).
+;; Returns `(values status answer-or-#f telemetry-alist)`.
+(def (post-bandwidth-try-http-short-circuit! (br : post-bandwidth-live-bridge)
+                                             (prompt-hash : :fixnum)
+                                             (contract-hash : :fixnum)
+                                             (cone-mask : :fixnum)
+                                             (spec-complete? : :boolean)
+                                             (ctx #f)
+                                             (seal-world-epoch : :fixnum := 0)
+                                             (dfa-bytes #f))
+  (let ((sp (post-bandwidth-live-bridge-serving-plane br)))
+    (cond
+      ((not (epistemic-serving-plane-online? sp))
+       (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-boot-barrier-blocks br) 1
+                                (memory-order relaxed))
+       (values 'boot-barrier-not-ready #f '((boot-barrier-online . #f))))
+      ((not spec-complete?)
+       (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-misses br) 1
+                                (memory-order relaxed))
+       (values 'intent-open-gpu-fallback #f '((reason . intent-open))))
+      (else
+       (let* ((mu (post-bandwidth-live-bridge-mu br))
+              (wd (post-bandwidth-live-bridge-world-drift br))
+              (im (fxand cone-mask (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
+              (clean?
+                (if (fx= im 0)
+                  #t
+                  (begin
+                    (mutex-lock! mu)
+                    (let* ((eff-ep (if (fx> seal-world-epoch 0)
+                                     seal-world-epoch
+                                     (world-drift-epoch wd)))
+                           (ok?    (world-drift-attempt-commit! wd eff-ep im)))
+                      (mutex-unlock! mu)
+                      ok?)))))
+         (if (not clean?)
+           (begin
+             (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-dirty-blocks-seen br) 1
+                                      (memory-order relaxed))
+             (values 'dirty-cone-reverify-required #f
+                     `((cone-mask . ,im)
+                       (world-epoch . ,(world-drift-epoch wd)))))
+           (let* ((bh  (mask-unboxed-lane (fxmax 1 prompt-hash)))
+                  (ch  (fxand contract-hash #xFFFFF))
+                  (eva (make-eva bh ch ch im +pb-zero-fwht+ 0 #f))
+                  (res (epistemic-serving-plane-handle!
+                         sp 0 eva ctx #t 0 1200 1 0 dfa-bytes -1 #f #f 120)))
+             (if (eq? (.@ res status) 'l0-short-circuit)
+               (begin
+                 (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-hits br) 1
+                                          (memory-order relaxed))
+                 ;; Synchronize hit into EpistemicFrameScheduler so VCV/NSR/DRAM metrics reflect it.
+                 (epistemic-scheduler-admit-request!
+                   (post-bandwidth-live-bridge-frame-sched br)
+                   (make-epistemic-request-desc
+                     bh im ch 0 0 0 0 0 0 1 #t #t 0 +pb-default-est-weight-bytes+ 1.2))
+                 (let* ((emmu-st (.call (epistemic-serving-plane-emmu sp) stats))
+                        (gen-p   (assq 'hydrated-gen emmu-st))
+                        (gen     (if gen-p (cdr gen-p) 0)))
+                   (values 'l0-short-circuit
+                           (.@ res value)
+                           `((slot . ,(.@ res slot))
+                             (graduated . ,(.@ res graduated?))
+                             (dram-bytes-avoided . ,+pb-default-est-weight-bytes+)
+                             (world-epoch . ,(world-drift-epoch wd))
+                             (slab-generation . ,gen)))))
+               (begin
+                 (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-http-short-circuit-misses br) 1
+                                          (memory-order relaxed))
+                 (values (if (eq? (.@ res status) 'perm-dfa-rejected)
+                           'perm-dfa-rejected
+                           'l2-gpu-fallback)
+                         #f
+                         `((status . ,(.@ res status))
+                           (world-epoch . ,(world-drift-epoch wd)))))))))))))
+
+;; Durable lock-step milestone seal + Subsumption GC + alternating A/B PackStore commit.
+(def (post-bandwidth-seal-and-persist! (br : post-bandwidth-live-bridge)
+                                       (verified? : :boolean := #t)
+                                       (folded-bytes : :fixnum := 2048)
+                                       (subsumed-slots : :list := '())
+                                       (simulate-crash-stage 'none))
+  (let* ((mu (post-bandwidth-live-bridge-mu br))
+         (sp (post-bandwidth-live-bridge-serving-plane br))
+         (cm (post-bandwidth-live-bridge-slot-cone-masks br))
+         (cap (post-bandwidth-live-bridge-slot-cap br)))
+    (mutex-lock! mu)
+    (for-each
+      (lambda (s)
+        (when (and (fixnum? s) (fx>= s 0) (fx< s cap))
+          (s64vector-set! cm s 0)))
+      subsumed-slots)
+    (let ((res (epistemic-serving-plane-seal-checkpoint!
+                 sp verified? folded-bytes subsumed-slots simulate-crash-stage)))
+      (mutex-unlock! mu)
+      (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slab-commits br) 1
+                               (memory-order relaxed))
+      res)))
+
+;; Ceiling XXIII Defect M8 speculative branch isolation helpers for `draft-provider.ss`.
+(def (post-bandwidth-spec-branch-fork! (br : post-bandwidth-live-bridge)
+                                       (n-branches : :fixnum)) => :fixnum
+  (let* ((mu (post-bandwidth-live-bridge-mu br))
+         (bg (post-bandwidth-live-bridge-branch-gov br))
+         (n  (fxmax 1 (fxmin +SLBI-DEFAULT-MAX-BRANCHES+ n-branches))))
+    (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-spec-tree-scratch-waves br) 1
+                             (memory-order relaxed))
+    (mutex-lock! mu)
+    (let* ((ok? (branch-gov-fork! bg n))
+           (ep  (branch-gov-committed-epoch bg)))
+      (mutex-unlock! mu)
+      (if ok? ep -1))))
+
+(def (post-bandwidth-spec-branch-commit! (br : post-bandwidth-live-bridge)
+                                         (branch-epoch : :fixnum)
+                                         (verified? : :boolean)
+                                         (delta-mask : :fixnum := 1)) => :boolean
+  (let ((mu (post-bandwidth-live-bridge-mu br))
+        (bg (post-bandwidth-live-bridge-branch-gov br)))
+    (mutex-lock! mu)
+    (let ((ok? (branch-gov-commit-winner! bg branch-epoch verified? delta-mask)))
+      (mutex-unlock! mu)
+      ok?)))
+
+;; Live per-wave hook invoked by `Server.scheduler-plane/scheduler-core.ss`.
 (def (post-bandwidth-scheduler-tick! (br : post-bandwidth-live-bridge)
                                      (step-gpu-ms : :flonum)
                                      (active-reqs : :fixnum)
@@ -141,12 +385,14 @@
                    10 4 5 2 6000
                    45 2 18 1 18000
                    120 1 40 1 28000))
-         (mu     (post-bandwidth-live-bridge-mu br)))
+         (fg-wait (if (fx> (fx+ active-reqs pending-reqs) 0) 1 0))
+         (press   (if (fx> gpu-us 3000) 1 0))
+         (mu      (post-bandwidth-live-bridge-mu br)))
     (atomic-fxbox-set! (post-bandwidth-live-bridge-last-island-code br) island (memory-order release))
     (epistemic-scheduler-begin-vsync-frame!
-      (post-bandwidth-live-bridge-frame-sched br)
-      (if (fx> (fx+ active-reqs pending-reqs) 0) 1 0)
-      (if (fx> gpu-us 3000) 1 0))
+      (post-bandwidth-live-bridge-frame-sched br) fg-wait press)
+    (epistemic-serving-plane-reset-vsync-frame!
+      (post-bandwidth-live-bridge-serving-plane br) tick-n fg-wait press)
     (mutex-lock! mu)
     (let* ((lh (post-bandwidth-live-bridge-long-horizon br))
            (rr (post-bandwidth-live-bridge-resume-ring br))
@@ -160,13 +406,14 @@
     (mutex-unlock! mu)
     (void)))
 
-;; Live bi-temporal fact mutation hook invoked by `Server.http-plane/metrics-routes.ss`:
+;; Single Coherent Invalidation Fence invoked by `Server.http-plane/metrics-routes.ss`:
 ;;   1. Computes exact 1-bit surgical cone mask (`clean-cone-wasted == 0`).
-;;   2. Surgically invalidates ONLY matching entries in L0 Seqlock TLB.
-;;   3. Triggers Ceiling XXIV `world-drift-external-shift!` (Defect M9 fence).
-;;   4. When `valid?` is `#f` (retraction), logs verified Unsat-Core refutation in
-;;      `FrontierGovernanceCoord`, automatically quarantining the dead cone in the
-;;      live `LineagePoolDrafter.`.
+;;   2. Surgically invalidates ONLY matching entries in `EpistemicFrameScheduler` L0 TLB.
+;;   3. Surgically revokes ONLY matching slots in `EpistemicServingPlane` flat `still`
+;;      L0 slab via `subsumption-gc!` (zero split-brain stale answers; unrelated cones stay hot!).
+;;   4. Triggers Ceiling XXIV `world-drift-external-shift!` (Defect M9 fence).
+;;   5. When `valid?` is `#f` (retraction), logs verified Unsat-Core refutation in
+;;      `FrontierGovernanceCoord`, auto-quarantining the dead cone in `LineagePoolDrafter.`.
 (def (post-bandwidth-on-fact-mutation! (br : post-bandwidth-live-bridge)
                                        (fact-id : :string)
                                        (valid? : :boolean)
@@ -174,12 +421,29 @@
   (let* ((mask (fact-id->cone-mask fact-id))
          (fs   (post-bandwidth-live-bridge-frame-sched br))
          (fg   (post-bandwidth-live-bridge-frontier br))
+         (sp   (post-bandwidth-live-bridge-serving-plane br))
          (wd   (post-bandwidth-live-bridge-world-drift br))
+         (cm   (post-bandwidth-live-bridge-slot-cone-masks br))
+         (cap  (post-bandwidth-live-bridge-slot-cap br))
          (mu   (post-bandwidth-live-bridge-mu br)))
     (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-fact-mutations-seen br) 1
                              (memory-order relaxed))
     (let ((tlb-inv (epistemic-scheduler-invalidate-cone! fs mask)))
       (mutex-lock! mu)
+      (let ((dirty-slots
+              (let lp ((s 0) (acc '()))
+                (if (fx>= s cap)
+                  acc
+                  (let ((sm (s64vector-ref cm s)))
+                    (if (and (not (fx= sm 0)) (not (fx= (fxand sm mask) 0)))
+                      (begin
+                        (s64vector-set! cm s 0)
+                        (lp (fx+ s 1) (cons s acc)))
+                      (lp (fx+ s 1) acc)))))))
+        (when (pair? dirty-slots)
+          (.call (epistemic-serving-plane-emmu sp) subsumption-gc! dirty-slots)
+          (atomic-fxbox-fetch-add! (post-bandwidth-live-bridge-slab-revocations br)
+                                   (length dirty-slots) (memory-order relaxed))))
       (world-drift-external-shift! wd mask)
       (let ((new-ep (world-drift-epoch wd)))
         (mutex-unlock! mu)
@@ -200,9 +464,7 @@
       (mutex-unlock! mu)
       ok?)))
 
-;; Unified live Post-Bandwidth request dispatch with Ceiling XXIV Defect M9 guard:
-;; blocks stale commits touching a dirty mutated fact cone BEFORE wasting GPU or
-;; committing stale state, then delegates clean requests to 4-stage `EpistemicFrameScheduler`.
+;; Unified live Post-Bandwidth request dispatch with Ceiling XXIV Defect M9 guard.
 (def (post-bandwidth-dispatch-request! (br : post-bandwidth-live-bridge)
                                        (req : epistemic-request-desc)
                                        (seal-world-epoch : :fixnum := 0))
@@ -225,10 +487,25 @@
         (make-epistemic-dispatch-verdict 'dirty-cone-reverify-required 0 #t -1 8333 #t))
       (epistemic-scheduler-admit-request! (post-bandwidth-live-bridge-frame-sched br) req))))
 
+;; Compact `/health` Boot Barrier & Epistemic Convergence readiness payload.
+(def (post-bandwidth-health-summary (br : post-bandwidth-live-bridge))
+  (let* ((sp      (post-bandwidth-live-bridge-serving-plane br))
+         (online? (epistemic-serving-plane-online? sp))
+         (emmu-st (.call (epistemic-serving-plane-emmu sp) stats))
+         (gen-p   (assq 'hydrated-gen emmu-st)))
+    (hash ("boot_barrier_online" online?)
+          ("slab_generation" (if gen-p (cdr gen-p) 0))
+          ("http_short_circuit_hits"
+           (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-hits br) (memory-order acquire)))
+          ("world_drift_epoch" (world-drift-epoch (post-bandwidth-live-bridge-world-drift br))))))
+
 ;; JSON-ready `/metrics` payload exported under `"post_bandwidth_convergence"`.
 (def (post-bandwidth-live-metrics-payload (br : post-bandwidth-live-bridge))
   (let* ((ftel (epistemic-scheduler-telemetry (post-bandwidth-live-bridge-frame-sched br)))
          (gtel (frontier-governance-telemetry (post-bandwidth-live-bridge-frontier br)))
+         (sp   (post-bandwidth-live-bridge-serving-plane br))
+         (spm  (epistemic-serving-plane-metrics sp 1.0))
+         (emst (.@ spm emmu-stats))
          (al   (lambda (a k d) (let ((p (assq k a))) (if p (cdr p) d))))
          (mu   (post-bandwidth-live-bridge-mu br))
          (lh   (post-bandwidth-live-bridge-long-horizon br))
@@ -254,6 +531,14 @@
       (mutex-unlock! mu)
       (hash
         ("paradigm" "post_bandwidth_epistemic_convergence")
+        ("epistemic_boot_barrier_online" (.@ spm online?))
+        ("epistemic_slab_generation" (al emst 'hydrated-gen 0))
+        ("http_short_circuit_hits" (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-hits br) (memory-order acquire)))
+        ("http_short_circuit_misses" (atomic-fxbox-ref (post-bandwidth-live-bridge-http-short-circuit-misses br) (memory-order acquire)))
+        ("http_boot_barrier_blocks" (atomic-fxbox-ref (post-bandwidth-live-bridge-http-boot-barrier-blocks br) (memory-order acquire)))
+        ("slab_commits" (atomic-fxbox-ref (post-bandwidth-live-bridge-slab-commits br) (memory-order acquire)))
+        ("slab_revocations" (atomic-fxbox-ref (post-bandwidth-live-bridge-slab-revocations br) (memory-order acquire)))
+        ("spec_tree_scratch_waves" (atomic-fxbox-ref (post-bandwidth-live-bridge-spec-tree-scratch-waves br) (memory-order acquire)))
         ("scheduler_ticks" (atomic-fxbox-ref (post-bandwidth-live-bridge-scheduler-ticks br) (memory-order acquire)))
         ("fact_mutations_seen" (atomic-fxbox-ref (post-bandwidth-live-bridge-fact-mutations-seen br) (memory-order acquire)))
         ("dirty_cone_blocks" (atomic-fxbox-ref (post-bandwidth-live-bridge-dirty-blocks-seen br) (memory-order acquire)))

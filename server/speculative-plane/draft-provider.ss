@@ -27,8 +27,10 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool
+        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
 
@@ -41,6 +43,8 @@
         adaptive-topk-branch-k
         propose-symbolic-dfa-tree-frontier!
         propose-lineage-tree-frontier!
+        propose-lineage-tree-frontier-scratch!
+        salvage-rejected-spec-suffix-zero-ulp
         propose-mtp-head-frontier!
         propose-self-spec-topk-tree-frontier!
         draft-provider-propose-frontier!
@@ -71,6 +75,43 @@
 (def *dp-adaptive-branch-waves* (make-atomic-fxbox 0))
 (def *dp-root-fallbacks*        (make-atomic-fxbox 0))
 (def *dp-drafted-nodes*         (make-atomic-fxbox 0))
+(def *dp-lineage-scratch-waves* (make-atomic-fxbox 0))
+(def *dp-m8-branch-waves*       (make-atomic-fxbox 0))
+(def *dp-hot-suffix-salvages*   (make-atomic-fxbox 0))
+
+;; 8-slot lock-free CAS scratch pool for zero-alloc multi-branch lineage tree drafting.
+;; Each slot stores #(busy-atomic-fxbox lp-scratch btoks-s32 blens-u32).
+(def +dp-scratch-slots+ 8)
+(def *dp-scratch-pool*
+  (let ((v (make-vector +dp-scratch-slots+ #f)))
+    (let lp ((i 0))
+      (when (fx< i +dp-scratch-slots+)
+        (vector-set! v i
+          (vector (make-atomic-fxbox 0)
+                  (lineage-pool-make-scratch)
+                  (make-s32vector 32 0)
+                  (make-u32vector 4 0)))
+        (lp (fx+ i 1))))
+    v))
+(def *dp-scratch-cursor* (make-atomic-fxbox 0))
+
+(def (%dp-acquire-scratch-slot!)
+  (let ((start (fxand (atomic-fxbox-fetch-add! *dp-scratch-cursor* 1 (memory-order relaxed)) 7)))
+    (let lp ((off 0))
+      (if (fx>= off +dp-scratch-slots+)
+        (values -1 (lineage-pool-make-scratch) (make-s32vector 32 0) (make-u32vector 4 0))
+        (let* ((idx  (fxand (fx+ start off) 7))
+               (slot (vector-ref *dp-scratch-pool* idx))
+               (busy (vector-ref slot 0)))
+          (if (fx= (atomic-fxbox-compare-and-swap! busy 0 1 (memory-order acquire-release)) 0)
+            (values idx (vector-ref slot 1) (vector-ref slot 2) (vector-ref slot 3))
+            (lp (fx+ off 1))))))))
+
+(def (%dp-release-scratch-slot! (idx : :fixnum)) => :void
+  (when (and (fx>= idx 0) (fx< idx +dp-scratch-slots+))
+    (let ((busy (vector-ref (vector-ref *dp-scratch-pool* idx) 0)))
+      (atomic-fxbox-set! busy 0 (memory-order release))))
+  (void))
 
 (def (register-external-draft-provider! (prov : draft-provider)) => :void
   (mutex-lock! *dp-ext-mu*)
@@ -126,6 +167,9 @@
   (atomic-fxbox-set! *dp-root-fallbacks* 0 (memory-order release))
   (atomic-fxbox-set! *dp-drafted-nodes* 0 (memory-order release))
   (atomic-fxbox-set! *dp-lookahead-fires* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-lineage-scratch-waves* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-m8-branch-waves* 0 (memory-order release))
+  (atomic-fxbox-set! *dp-hot-suffix-salvages* 0 (memory-order release))
   (void))
 
 ;; Lean Thm 4 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`): confidence-adaptive
@@ -224,32 +268,69 @@
                   (set! n-branches b-added))))))
         (values n-branches added)))))
 
-;; 1. 0-ms Warm Lineage Suffix Multi-Branch Tree Provider.
-(def (propose-lineage-tree-frontier! (req : gen-req) (max-w : :fixnum)
-                                     (max-b : :fixnum) (f : spec-tree-frontier))
+;; 1. Zero-Alloc 0-ms Warm Lineage Suffix Multi-Branch Tree Provider
+;;    gated by Ceiling XXIII Defect M8 cross-branch isolation firewall (ADR-0195).
+(def (propose-lineage-tree-frontier-scratch! pool (lkey : :fixnum)
+                                             (hbuf : :s32vector) (hlen : :fixnum)
+                                             (max-w : :fixnum) (max-b : :fixnum)
+                                             (f : spec-tree-frontier)
+                                             (br #f))
   (let* ((mw (fxmax 1 (fxmin 8 max-w)))
          (mb (fxmax 1 (fxmin 4 max-b)))
-         (btoks (make-s32vector (fx* mb mw) 0))
-         (blens (make-u32vector mb 0))
-         (nb (let-values (((hbuf hlen) (get-req-history-s32! req)))
-               (if (fx> hlen 1)
-                 (lineage-pool-propose-tree!
-                   (ensure-lineage-pool!) (req-lineage-key req)
-                   hbuf hlen mw 2 mb btoks blens)
-                 0)))
-         (added 0))
-    (let blp ((b 0))
-      (when (fx< b nb)
-        (let ((bl (fxmin mw (u32vector-ref blens b))))
-          (let dlp ((d 0) (par 0))
-            (when (and (fx< d bl) (fx>= par 0))
-              (let ((nid (spec-tree-atomic-append!
-                           f par (s32vector-ref btoks (fx+ (fx* b mw) d)))))
-                (when (fx> nid 0)
-                  (set! added (fx+ added 1))
-                  (dlp (fx+ d 1) nid))))))
-        (blp (fx+ b 1))))
-    (values (if (fx> added 0) nb 0) added)))
+         (bridge (if (post-bandwidth-live-bridge? br) br (default-post-bandwidth-live-bridge))))
+    (if (fx<= hlen 1)
+      (values 0 0)
+      (let-values (((sidx scratch btoks blens) (%dp-acquire-scratch-slot!)))
+        (let ((added 0)
+              (nb 0)
+              (m8-ep -1))
+          (dynamic-wind
+            void
+            (lambda ()
+              (set! m8-ep (post-bandwidth-spec-branch-fork! bridge mb))
+              (atomic-fxbox-fetch-add! *dp-lineage-scratch-waves* 1 (memory-order relaxed))
+              (when (fx>= m8-ep 0)
+                (atomic-fxbox-fetch-add! *dp-m8-branch-waves* 1 (memory-order relaxed)))
+              (set! nb (lineage-pool-propose-tree-scratch!
+                         pool lkey hbuf hlen mw 2 mb btoks blens scratch))
+              (let blp ((b 0))
+                (when (fx< b nb)
+                  (let ((bl (fxmin mw (u32vector-ref blens b))))
+                    (let dlp ((d 0) (par 0))
+                      (when (and (fx< d bl) (fx>= par 0))
+                        (let ((nid (spec-tree-atomic-append!
+                                     f par (s32vector-ref btoks (fx+ (fx* b mw) d)))))
+                          (when (fx> nid 0)
+                            (set! added (fx+ added 1))
+                            (dlp (fx+ d 1) nid))))))
+                  (blp (fx+ b 1)))))
+            (lambda ()
+              (when (fx>= m8-ep 0)
+                (post-bandwidth-spec-branch-commit! bridge m8-ep (fx> added 0) (fxmax 1 nb)))
+              (%dp-release-scratch-slot! sidx)))
+          (values (if (fx> added 0) nb 0) added))))))
+
+(def (propose-lineage-tree-frontier! (req : gen-req) (max-w : :fixnum)
+                                     (max-b : :fixnum) (f : spec-tree-frontier))
+  (let-values (((hbuf hlen) (get-req-history-s32! req)))
+    (propose-lineage-tree-frontier-scratch!
+      (ensure-lineage-pool!) (req-lineage-key req) hbuf hlen max-w max-b f #f)))
+
+;; Strict 0-ULP Hot-Suffix Salvage over rejected speculative waves via
+;; `Std.Algorithms` `+diamond-suffix-salvage` (`reuse-shifted-state?` unconditionally `#f`).
+(def (salvage-rejected-spec-suffix-zero-ulp (draft-tokens : :list)
+                                            (reject-idx : :fixnum)
+                                            (target-tok : :fixnum)
+                                            (spine-pos-before : :fixnum)
+                                            (anchor-pos : :fixnum)
+                                            (max-seq : :fixnum)
+                                            (max-graft : :fixnum := 8)
+                                            (wave-epoch : :fixnum := 0))
+  (let* ((rec  (capture-hot-suffix draft-tokens reject-idx target-tok spine-pos-before wave-epoch))
+         (plan (plan-hot-suffix-graft rec anchor-pos max-seq max-graft #t #f 0.95 #f 0)))
+    (when (fx> (salvage-graft-plan-draft-steps-saved plan) 0)
+      (atomic-fxbox-fetch-add! *dp-hot-suffix-salvages* 1 (memory-order relaxed)))
+    plan))
 
 ;; 2. Zero-Extra-RAM Cold `SelfSpecTopKTree` Provider (T=1 logits -> K branches x depth D).
 ;;    - Uses O(1) COW forks (fail-closed `dynamic-wind` restoring `loop_passes` and releasing
@@ -484,4 +565,7 @@
           ("root_only_fallbacks"   (atomic-fxbox-ref *dp-root-fallbacks* (memory-order acquire)))
           ("total_drafted_nodes"   (atomic-fxbox-ref *dp-drafted-nodes* (memory-order acquire)))
           ("lookahead_hook_fires"  (atomic-fxbox-ref *dp-lookahead-fires* (memory-order acquire)))
+          ("lineage_scratch_waves" (atomic-fxbox-ref *dp-lineage-scratch-waves* (memory-order acquire)))
+          ("m8_branch_waves"       (atomic-fxbox-ref *dp-m8-branch-waves* (memory-order acquire)))
+          ("hot_suffix_salvages"   (atomic-fxbox-ref *dp-hot-suffix-salvages* (memory-order acquire)))
           ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))
