@@ -9,7 +9,11 @@
 ;;; ZERO duplicate hashing, quantization, or slab formulas: every algorithm is
 ;;; delegated to Kontinuum's canonical `std/` & `emmu-kv/` single sources.
 
-(import (only-in :tao3k/kontinuum/std/types/objects dtype-bytes-for-elems)
+(import (only-in :tao3k/kontinuum/std/types/objects
+                 dtype-bytes-for-elems
+                 dtype-symbol->proto
+                 dtype-proto-bytes-for-elems
+                 F32DType.)
         (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +fnv64-prime+ +u64-mask+
                  splitmix64-step fnv64-mix-u8 fnv64-mix-u32)
@@ -31,6 +35,7 @@
         +cacheline-bytes+
         align-up-64
         dtype-int->sym
+        dtype-int->proto
         dtype-matrix-bytes
         fnv64-mix-u16-le
         fnv64-mix-u32-le
@@ -80,8 +85,11 @@
     ((11) 'ptq1_0)
     (else 'f32)))
 
+(def (dtype-int->proto dt)
+  (or (dtype-symbol->proto (dtype-int->sym dt)) F32DType.))
+
 (def (dtype-matrix-bytes dt rows cols)
-  (* rows (dtype-bytes-for-elems (dtype-int->sym dt) cols)))
+  (* rows (dtype-proto-bytes-for-elems (dtype-int->proto dt) cols)))
 
 ;; Byte-level LE FNV-1a helpers (`fnv64-mix-u16-le`, `fnv64-mix-u32-le`,
 ;; `fnv64-f32vector`) re-exported directly from `std/ops/binary-cursor-ops`.

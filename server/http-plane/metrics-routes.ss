@@ -6,7 +6,11 @@
 ;;; `/metrics` response builders, bi-temporal fact-update dispatch, and
 ;;; ProducerDigest epoch-key formatting.
 
-(import
+(import (only-in :clan/poo/object .def)
+        (only-in :clan/poo/mop .defmethod)
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
@@ -59,12 +63,23 @@
         epoch->producer-key
         record-ascent-admission-stats!
         ascent-scheduler-metrics
+        AscentSchedulerTelemetryCollector.
+        build-std-telemetry-prometheus-metrics
         register-ensemble-health-provider!
         register-decision-head-telemetry-provider!)
 
-(def %ascent-plas-reorders (make-atomic-fxbox 0))
-(def %ascent-sla-urgent-admits (make-atomic-fxbox 0))
-(def %ascent-admission-passes (make-atomic-fxbox 0))
+;; Compiled 128B cache-line-isolated `still` telemetry sink replacing loose atomic boxes.
+(def %ascent-telemetry-sink
+  (make-still-telemetry-sink 4 '(ascent-admission-passes ascent-plas-reorders ascent-sla-urgent-admits)))
+(def +ascent-slot-passes+   (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-admission-passes))
+(def +ascent-slot-reorders+ (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-plas-reorders))
+(def +ascent-slot-urgent+   (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-sla-urgent-admits))
+
+(.def (AscentSchedulerTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name: 'ascent-scheduler-telemetry
+  implementation-name: 'still-slab-ascent-scheduler-collector
+  telemetry-sink: %ascent-telemetry-sink)
+
 (def %ensemble-health-provider (box #f))
 (def %decision-head-telemetry-provider (box #f))
 
@@ -92,18 +107,28 @@
 
 (def (record-ascent-admission-stats! (reordered : :fixnum) (urgent : :fixnum))
   => :void
-  (atomic-fxbox-fetch-add! %ascent-admission-passes 1 (memory-order relaxed))
+  (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-passes+ 1)
   (when (fx> reordered 0)
-    (atomic-fxbox-fetch-add! %ascent-plas-reorders reordered (memory-order relaxed)))
+    (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-reorders+ reordered))
   (when (fx> urgent 0)
-    (atomic-fxbox-fetch-add! %ascent-sla-urgent-admits urgent (memory-order relaxed)))
+    (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-urgent+ urgent))
   (void))
 
 (def (ascent-scheduler-metrics)
-  (hash ("policy" "plas_sla_aging")
-        ("admission_passes" (atomic-fxbox-ref %ascent-admission-passes (memory-order acquire)))
-        ("plas_reorders" (atomic-fxbox-ref %ascent-plas-reorders (memory-order acquire)))
-        ("sla_urgent_admissions" (atomic-fxbox-ref %ascent-sla-urgent-admits (memory-order acquire)))))
+  (let-values (((_cp passes _mp _lp)   (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-passes+))
+               ((_cr reorders _mr _lr) (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-reorders+))
+               ((_cu urgent _mu _lu)   (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-urgent+)))
+    (hash ("policy" "plas_sla_aging")
+          ("admission_passes" (fxmax 0 passes))
+          ("plas_reorders" (fxmax 0 reorders))
+          ("sla_urgent_admissions" (fxmax 0 urgent)))))
+
+;; Unified Prometheus text-exposition exporter aggregated via CLOS `policy-append`
+;; across registered `Std.Telemetry` serving-plane collectors.
+(def (build-std-telemetry-prometheus-metrics) => :list
+  (append (telemetry-prometheus-lines AscentSchedulerTelemetryCollector.)
+          (telemetry-prometheus-lines SubblockPrefixCacheCollector.)
+          (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
@@ -367,7 +392,9 @@
             ("peak_rss_kb" (host-process-peak-rss-kb))
             ("adr74_overclock" (current-overclock-telemetry-payload))
             ("post_bandwidth_convergence"
-             (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))))))
+             (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))
+            ("std_telemetry_prometheus_lines"
+             (length (build-std-telemetry-prometheus-metrics)))))))
 
 (def (apply-fact-update-one! (st : server-state) (obj :~ hash-table?))
   (using (s st :- server-state)

@@ -11,9 +11,22 @@
 ;;; inheriting from `AlgorithmEngineBase.` (`std/contracts/objects.ss`).
 
 (import :clan/poo/object
-        (only-in :clan/poo/mop .defgeneric)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
+        (only-in :tao3k/kontinuum/std/contracts/objects
+                 AlgorithmEngineBase.
+                 engine-contract-admissible? engine-contract-admissible?$clos-generic
+                 engine-capabilities         engine-capabilities$clos-generic
+                 engine-specialize           engine-specialize$clos-generic
+                 ServingRegimeBase.
+                 PostBandwidthServingRegime.
+                 ColdNoveltyServingRegime.
+                 RecurrentBarrierServingRegime.)
+        (only-in :tao3k/kontinuum/std/telemetry/objects
+                 TelemetryCollectorBase.
+                 make-still-telemetry-sink
+                 telemetry-sink-slot-index
+                 telemetry-sink-record-slot!)
         :tao3k/kontinuum/runtime/inference-engine/metal-evaluator
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
@@ -33,6 +46,9 @@
         engine-backend-ready?
         engine-actuator-placeholder?
         engine-actuator-dir
+        ExecutionEngineTelemetryCollector.
+        make-execution-engine-telemetry-collector
+        engine-telemetry-sink
         (struct-out exec-plan)
         (struct-out exec-ticket)
         (struct-out batch-context)
@@ -274,6 +290,69 @@
 (def (metal-available)
   (backend-available "metal"))
 
+;; Open CLOS-MOP protocol methods on the pure-Scheme execution engine hierarchy.
+(.defmethod (engine-contract-admissible? (eng (prototype ExecutionEngineProto.)) _ctx)
+  (qualifier (contract-and))
+  (if (.slot? eng 'engine-state)
+    (let ((p (%active-plan eng)))
+      (and (exec-plan? p)
+           (fx>= (atomic-fxbox-ref (exec-plan-refcount-box p)) 1)))
+    #t))
+
+(.defmethod (engine-capabilities (eng (prototype ExecutionEngineProto.)))
+  (qualifier policy-append)
+  '(pure-scheme-poo-engine refcounted-plan-hotswap))
+
+(.defmethod (engine-capabilities (eng (prototype CpuExecutionEngineProto.)))
+  (qualifier policy-append)
+  '(smp-cpu-evaluator))
+
+(.defmethod (engine-capabilities (eng (prototype MetalExecutionEngineProto.)))
+  (qualifier policy-append)
+  '(metal-blind-actuator async-ticket-pipeline zero-copy-uma))
+
+;; 2-Arg CLOS-MOP Multi-Dispatch over `(ExecutionEngineProto., ServingRegimeBase.)`.
+(.defmethod (engine-specialize (eng (prototype CpuExecutionEngineProto.))
+                               (r (prototype PostBandwidthServingRegime.)))
+  (list (cons 'backend 'cpu)
+        (cons 'regime (.@ r regime-name))
+        (cons 'dispatch 'forced-first-cpu-deterministic)
+        (cons 'dram-bypass? #t)))
+
+(.defmethod (engine-specialize (eng (prototype MetalExecutionEngineProto.))
+                               (r (prototype PostBandwidthServingRegime.)))
+  (list (cons 'backend 'metal)
+        (cons 'regime (.@ r regime-name))
+        (cons 'dispatch 'forced-first-metal-blind-actuator)
+        (cons 'async-pipeline? #t)
+        (cons 'dram-bypass? #t)))
+
+(.defmethod (engine-specialize (eng (prototype ExecutionEngineProto.))
+                               (r (prototype ColdNoveltyServingRegime.)))
+  (list (cons 'backend (string->symbol (.@ eng backend-name)))
+        (cons 'regime (.@ r regime-name))
+        (cons 'dispatch 'cold-novelty-direct-forward)
+        (cons 'dram-bypass? #f)))
+
+(.defmethod (engine-specialize (eng (prototype ExecutionEngineProto.))
+                               (r (prototype RecurrentBarrierServingRegime.)))
+  (list (cons 'backend (string->symbol (.@ eng backend-name)))
+        (cons 'regime (.@ r regime-name))
+        (cons 'dispatch 'recurrent-barrier-synchronized)
+        (cons 'recurrent-sync? #t)))
+
+(.def (ExecutionEngineTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name: 'execution-engine-telemetry
+  implementation-name: 'still-slab-execution-engine-collector
+  telemetry-sink: #f)
+
+(def (engine-telemetry-sink eng)
+  (and (engine-instance? eng) (hash-ref (%eng-st eng) 'telemetry-sink #f)))
+
+(def (make-execution-engine-telemetry-collector eng)
+  (.o (:: @ ExecutionEngineTelemetryCollector.)
+    telemetry-sink: (engine-telemetry-sink eng)))
+
 (def (engine-instance? x)
   (and (object? x)
        (with-catch (lambda (_e) #f)
@@ -291,11 +370,19 @@
                (pid     (atomic-fxbox-fetch-add! *next-plan-id-b* 1))
                (plan    (make-exec-plan pid bname (model-state-kind model) (model-weight-dtype model)
                                         2 1 (dag-desc-default 1) #f (make-atomic-fxbox 1)))
+               (tsink   (make-still-telemetry-sink
+                          8 '(engine-batch-execs engine-plan-hotswaps
+                              engine-async-submits engine-reclaim-passes)))
                (st      (hash
                           (model model) (arena arena)
                           (max-batch max-batch) (max-seq max-seq-len)
                           (plan-mu (make-mutex 'engine-plan))
                           (active-plan plan)
+                          (telemetry-sink tsink)
+                          (ts-batch   (telemetry-sink-slot-index tsink 'engine-batch-execs))
+                          (ts-hotswap (telemetry-sink-slot-index tsink 'engine-plan-hotswaps))
+                          (ts-async   (telemetry-sink-slot-index tsink 'engine-async-submits))
+                          (ts-reclaim (telemetry-sink-slot-index tsink 'engine-reclaim-passes))
                           (inflight (make-atomic-fxbox 0))
                           (next-slot (make-atomic-fxbox 0))
                           (wake-fd -1)
@@ -362,6 +449,8 @@
           (let ((old (hash-ref (%eng-st eng) 'active-plan #f)))
             (hash-put! (%eng-st eng) 'active-plan np)
             (mutex-unlock! mu)
+            (telemetry-sink-record-slot! (hash-ref (%eng-st eng) 'telemetry-sink)
+                                         (hash-ref (%eng-st eng) 'ts-hotswap) 1)
             (%plan-release! old)
             1))))))
 
@@ -605,6 +694,8 @@
       (let* ((est (%eng-st eng-or-f))
              (dt  (max 0.001 (* (- (real-time) t0) 1000.0))))
         (hash-put! est 'gpu-cmds      (+ (hash-ref est 'gpu-cmds 0) 1))
+        (telemetry-sink-record-slot! (hash-ref est 'telemetry-sink)
+                                     (hash-ref est 'ts-batch) n)
         (hash-put! est 'gpu-active-ms (+ (hash-ref est 'gpu-active-ms 0.0) dt))
         (hash-put! est 'gpu-union-ms  (+ (hash-ref est 'gpu-union-ms 0.0) dt))
         (hash-put! est 'gpu-window-ms (+ (hash-ref est 'gpu-window-ms 0.0) dt))
@@ -635,6 +726,8 @@
            (rbox (box 0)))
       (%plan-retain! plan)
       (atomic-fxbox-fetch-add! (hash-ref est 'inflight) 1)
+      (telemetry-sink-record-slot! (hash-ref est 'telemetry-sink)
+                                   (hash-ref est 'ts-async) 1)
       ;; Execute deterministically and mark ticket ready (0-bubble async contract)
       (let ((ran (%exec-batch-core! (engine-model eng) bc eng compute-logits)))
         (set-box! rbox ran)
@@ -704,7 +797,9 @@
   (when (engine-instance? eng)
     (let* ((m   (engine-model eng))
            (ext (quotient (model-mmap-bytes m) 1024)))
-      (hash-put! (%eng-st eng) 'reclaimed-kb ext)))
+      (hash-put! (%eng-st eng) 'reclaimed-kb ext)
+      (telemetry-sink-record-slot! (hash-ref (%eng-st eng) 'telemetry-sink)
+                                   (hash-ref (%eng-st eng) 'ts-reclaim) ext)))
   (void))
 
 (def (engine-q2t-mmap-bytes eng)

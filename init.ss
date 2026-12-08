@@ -20,6 +20,7 @@
     (codec)
     (ops)
     (telemetry)
+    (cache)
     (pipelines)
     (testing)
     (algorithms

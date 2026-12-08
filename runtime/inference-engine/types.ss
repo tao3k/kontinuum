@@ -2,9 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record String List Any)
+(import (only-in :clan/poo/object .cc .mix)
+        (only-in :clan/poo/type define-type Type. Function. Record String List OrFalse)
         (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/types EngineProtocolContract StructRecordType)
         (only-in "../recurrent-state/objects.ss" KVPoolType)
         "./objects.ss"
         "./model-objects.ss"
@@ -21,6 +22,8 @@
         BatchContextType
         DecodeContextType
         BpeTokenizerType
+        ArenaHandleType
+        ExecutionEngineProtoRecord
         InferenceEngineScopeType)
 
 (define-type (BranchSpecList @ Type.)
@@ -56,6 +59,18 @@
 (define-type (BpeTokenizerType @ Type.)
   .element?: bpe-tokenizer?)
 
+(define-type ArenaHandleType
+  StructRecordType)
+
+;; Composable `Record` + `.mix` contract satisfied by every POO execution engine prototype.
+(define-type ExecutionEngineProtoRecord
+  (.cc (.mix (Record backend-name: [String]
+                     device-name: [String]
+                     supports-async-pipeline: [Integer]
+                     zero-copy-arena: [Integer])
+             EngineProtocolContract)
+       identity: 'inference-engine/engine-proto-record))
+
 (define-type InferenceEngineScopeType
   (.cc (Record run-continuation-tree-search:
                [(.cc Function. inputs: [KVPoolType (List String) BranchSpecList BranchScoreFn]
@@ -69,16 +84,16 @@
                      outputs: [AgentLifecycleReportType])]
                model-create:
                [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer Integer Integer]
-                     outputs: [Any])]
+                     outputs: [(OrFalse ModelInstanceType)])]
                engine-create:
-               [(.cc Function. inputs: [String ModelInstanceType Any Integer Integer]
-                     outputs: [Any])]
+               [(.cc Function. inputs: [String ModelInstanceType ArenaHandleType Integer Integer]
+                     outputs: [(OrFalse ExecutionEngineType)])]
                batch-ctx-create:
                [(.cc Function. inputs: [ModelInstanceType Integer Integer]
-                     outputs: [Any])]
+                     outputs: [(OrFalse BatchContextType)])]
                tok-load:
                [(.cc Function. inputs: [String]
-                     outputs: [Any])]
+                     outputs: [(OrFalse BpeTokenizerType)])]
                tok-create-synthetic-bpe:
                [(.cc Function. inputs: []
                      outputs: [BpeTokenizerType])])

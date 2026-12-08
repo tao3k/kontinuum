@@ -8,16 +8,16 @@
 ;;; Single source of truth for canonical domain symbols, native Gerbil
 ;;; `:std/interface` behavioral contracts (`AlgorithmEngineIface`), sealed
 ;;; lifecycle results (`lifecycle-result`), composable `:clan/poo/type`
-;;; `Record` + `.mix` + `Function.` contracts (`AlgorithmContract`,
-;;; `EngineProtocolContract`, `StillSlabSchemaContract`), and Yuanxu
-;;; `Record`-based feature scope contract builders.
+;;; `Record` + `.mix` + `Function.` algebraic contracts (ZERO unsafe `Any`),
+;;; and Yuanxu `Record`-based feature scope contract builders.
 
 (import :std/interface
         (only-in :clan/poo/object .cc .mix object?)
         (only-in :clan/poo/type
                  define-type Type Type. Function. Record
-                 Object Symbol String Bool Any List Or Exactly)
-        (only-in :clan/poo/number Integer))
+                 Object Symbol String Bool Unit Keyword List Pair Or OrFalse Exactly)
+        (only-in :clan/poo/number Integer Real)
+        (only-in :clan/poo/mop ClosGenericProtocol ClosMethodBundle ClosGenericFunction))
 
 (export
   PositiveInt
@@ -26,6 +26,20 @@
   UnitIntervalReal
   QuantDtypeSymbol
   AccumulatorPrecisionSymbol
+  ScalarValueType
+  HashTableType
+  VectorType
+  StructRecordType
+  DomainValueType
+  DiagnosticEntryType
+  FieldOffsetEntryType
+  FieldMaskEntryType
+  SlotBindingPairType
+  ProtocolContextType
+  WireDTypeInputType
+  QuantBlockSpecType
+  SlotTraceThunkType
+  SlotTraceResultType
   AlgorithmEngineIface
   AlgorithmEngineIface?
   is-AlgorithmEngineIface?
@@ -35,7 +49,6 @@
   AlgorithmEngineIface-describe
   (struct-out lifecycle-result)
   LifecycleResultType
-  AnyFunctionType
   AlgorithmContract
   AlgorithmRecordType
   EngineProtocolContract
@@ -74,6 +87,48 @@
   (Or (Exactly 'fp32-zero-ulp)
       (Exactly 'fp16-high-throughput)))
 
+;; Strict algebraic domain value types — ZERO `Any` escape hatches.
+(define-type ScalarValueType
+  (Or Bool Symbol String Integer Real))
+
+(define-type (HashTableType @ Type.)
+  identity: 'std/hash-table
+  .element?: hash-table?)
+
+(define-type (VectorType @ Type.)
+  identity: 'std/vector
+  .element?: (lambda (x)
+               (or (vector? x) (u8vector? x) (f32vector? x)
+                   (f64vector? x) (s32vector? x) (u64vector? x))))
+
+(define-type (StructRecordType @ Type.)
+  identity: 'std/struct-record
+  .element?: (lambda (x) (and (##structure? x) (not (object? x)))))
+
+(define-type DomainValueType
+  (Or ScalarValueType Object Type StructRecordType VectorType HashTableType))
+
+(define-type DiagnosticEntryType
+  (Pair Symbol (Or ScalarValueType (List ScalarValueType))))
+
+(define-type FieldOffsetEntryType
+  (Pair Symbol NonNegativeInt))
+
+(define-type FieldMaskEntryType
+  (Pair Symbol PositiveInt))
+
+(define-type SlotBindingPairType
+  (Pair Symbol DomainValueType))
+
+(define-type ProtocolContextType
+  (Or Object (List DiagnosticEntryType) HashTableType))
+
+(define-type WireDTypeInputType
+  (Or Integer Symbol))
+
+(define-type QuantBlockSpecType
+  (Pair PositiveInt PositiveInt))
+
 ;; Native Gerbil `:std/interface` O(1) vtable contract for typed engine structs.
 (interface AlgorithmEngineIface
   (feature-name) => :symbol
@@ -94,8 +149,11 @@
   identity: 'std/lifecycle-result
   .element?: lifecycle-result?)
 
-(define-type AnyFunctionType
-  (.cc Function. inputs: [] rest: Any outputs: [Any]))
+(define-type SlotTraceThunkType
+  (.cc Function. inputs: [] outputs: [DomainValueType]))
+
+(define-type SlotTraceResultType
+  (Pair DomainValueType (List Symbol)))
 
 ;; ============================================================================
 ;; Composable `:clan/poo/type` `Record` Contracts (Open Subtyping + `.mix`)
@@ -124,8 +182,8 @@
                      stride-words: [PositiveInt]
                      pad-words: [NonNegativeInt]
                      field-count: [PositiveInt]
-                     field-offsets: [(List Any)]
-                     field-masks: [(List Any)])
+                     field-offsets: [(List FieldOffsetEntryType)]
+                     field-masks: [(List FieldMaskEntryType)])
              EngineProtocolContract)
        identity: 'kontinuum.std.still-slab-schema-contract))
 
@@ -167,26 +225,28 @@
                              still-slab-schema-contract: [Type])
                      sealed: #t)]
                protocols:
-               [(.cc (Record std-contract-protocol: [Any]
-                             engine-contract-admissible?: [(.cc Function. inputs: [Object Any] outputs: [Bool])]
+               [(.cc (Record std-contract-protocol: [ClosGenericProtocol]
+                             engine-contract-admissible?: [(.cc Function. inputs: [Object ProtocolContextType] outputs: [Bool])]
                              engine-capabilities: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
-                             engine-diagnostics: [(.cc Function. inputs: [Object Any] outputs: [(List Any)])]
-                             engine-execute: [(.cc Function. inputs: [Object Any] outputs: [LifecycleResultType])]
-                             engine-specialize: [(.cc Function. inputs: [Object Object] outputs: [(List Any)])]
+                             engine-diagnostics: [(.cc Function. inputs: [Object ProtocolContextType] outputs: [(List DiagnosticEntryType)])]
+                             engine-execute: [(.cc Function. inputs: [Object ProtocolContextType] outputs: [LifecycleResultType])]
+                             engine-specialize: [(.cc Function. inputs: [Object Object] outputs: [(List DiagnosticEntryType)])]
                              engine-extension-tags: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
-                             activate-contract-bundle-once!: [(.cc Function. inputs: [Symbol Any Any] outputs: [Bool])]
+                             activate-contract-bundle-once!: [(.cc Function. inputs: [Symbol ClosMethodBundle ClosGenericFunction] outputs: [Bool])]
                              contract-bundle-activated?: [(.cc Function. inputs: [Symbol] outputs: [Bool])])
                      sealed: #t)]
                lenses:
-               [(.cc (Record trace-slot-dependencies: [(.cc Function. inputs: [AnyFunctionType] outputs: [Any])]
-                             derive-prototype-with-lens: [(.cc Function. inputs: [Object Symbol Any] outputs: [Object])]
-                             derive-prototype-with-slots: [(.cc Function. inputs: [Object (List Any)] outputs: [Object])]
+               [(.cc (Record trace-slot-dependencies: [(.cc Function. inputs: [SlotTraceThunkType] outputs: [SlotTraceResultType])]
+                             derive-prototype-with-lens: [(.cc Function. inputs: [Object Symbol DomainValueType] outputs: [Object])]
+                             derive-prototype-with-slots: [(.cc Function. inputs: [Object (List SlotBindingPairType)] outputs: [Object])]
                              causal-cone-affected?: [(.cc Function. inputs: [(List Symbol) (List Symbol)] outputs: [Bool])])
                      sealed: #t)]
-               make-feature-scope-contract: [AnyFunctionType]
-               ggml-wire-dtype->symbol: [(.cc Function. inputs: [Any] outputs: [Symbol])]
+               make-feature-scope-contract: [(.cc Function. inputs: [Symbol Symbol Symbol Symbol]
+                                                  rest: (Or Keyword Symbol Bool)
+                                                  outputs: [Type])]
+               ggml-wire-dtype->symbol: [(.cc Function. inputs: [WireDTypeInputType] outputs: [Symbol])]
                symbol->ggml-wire-dtype: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
-               quant-dtype-block-spec: [(.cc Function. inputs: [Symbol] outputs: [Any])]
+               quant-dtype-block-spec: [(.cc Function. inputs: [Symbol] outputs: [QuantBlockSpecType])]
                quant-dtype-bytes-per-weight: [(.cc Function. inputs: [Symbol] outputs: [PositiveReal])])
        identity: 'std/contracts-scope
        sealed: #t))

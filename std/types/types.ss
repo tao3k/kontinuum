@@ -12,9 +12,11 @@
 ;;;   - Overflow-safe byte spans (`byte-span`) & disjoint index ranges (`range-slice`)
 ;;;   - Reusable POO type predicates (`DTypeSymbol`, `TensorViewType`, `ByteSpanType`, `RangeSliceType`)
 
-(import (only-in :clan/poo/object .cc object?)
-        (only-in :clan/poo/type define-type Type Type. Record Function. Object Symbol Bool Any Or Exactly)
-        (only-in :clan/poo/number Integer))
+(import (only-in :std/iter Iterator? is-Iterator?)
+        (only-in :clan/poo/object .cc object?)
+        (only-in :clan/poo/type define-type Type Type. Record Function. Object Symbol Bool Or OrFalse Pair Exactly)
+        (only-in :clan/poo/number Integer Real)
+        (only-in "still-slab.ss" StillSlabIface? is-StillSlabIface?))
 
 (export DTypeSymbol
         NumericPrecisionSymbol
@@ -29,9 +31,13 @@
         range-slices-disjoint?
         tensor-view-numel
         tensor-view-valid?
+        DTypeSpecType
         TensorViewType
         ByteSpanType
         RangeSliceType
+        StillSlabIfaceType
+        IteratorType
+        DTypeBlockGeometryType
         DTypeProtoRecord
         StdTypesScopeType)
 
@@ -141,9 +147,20 @@
   identity: 'std/range-slice
   .element?: range-slice?)
 
-(define-type (RealValueType @ Type.)
-  identity: 'std/real-value
-  .element?: real?)
+(define-type (DTypeSpecType @ Type.)
+  identity: 'std/dtype-spec
+  .element?: dtype-spec?)
+
+(define-type (StillSlabIfaceType @ Type.)
+  identity: 'std/still-slab-iface
+  .element?: (lambda (x) (or (StillSlabIface? x) (is-StillSlabIface? x))))
+
+(define-type (IteratorType @ Type.)
+  identity: 'std/iterator
+  .element?: (lambda (x) (or (Iterator? x) (is-Iterator? x))))
+
+(define-type DTypeBlockGeometryType
+  (Pair Integer Integer))
 
 ;; Open structural `Record` contract satisfied by every `DTypeProto.` prototype.
 (define-type DTypeProtoRecord
@@ -151,7 +168,7 @@
                ggml-wire-id: [Integer]
                block-elems: [Integer]
                block-bytes: [Integer]
-               bits-per-weight: [RealValueType]
+               bits-per-weight: [Real]
                quantized?: [Bool])
        identity: 'std/dtype-proto-record))
 
@@ -173,7 +190,7 @@
                              range-slice: [Type])
                      sealed: #t)]
                generics:
-               [(.cc (Record dtype-proto-block-geometry: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [Any])]
+               [(.cc (Record dtype-proto-block-geometry: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [DTypeBlockGeometryType])]
                              dtype-proto-bytes-for-elems: [(.cc Function. inputs: [DTypeProtoRecord Integer] outputs: [Integer])]
                              dtype-proto-quantized?: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [Bool])]
                              dtype-proto-zero-ulp-compatible?: [(.cc Function. inputs: [DTypeProtoRecord DTypeProtoRecord] outputs: [Bool])])
@@ -184,15 +201,15 @@
                              unboxed-mask: [(.cc Function. inputs: [Integer] outputs: [Integer])]
                              seqlock-next-even: [(.cc Function. inputs: [Integer] outputs: [Integer])]
                              cell-aligned-byte-addr: [(.cc Function. inputs: [Integer Integer Integer Integer] outputs: [Integer])]
-                             in-still-slab-slots: [(.cc Function. inputs: [Any] outputs: [Any])])
+                             in-still-slab-slots: [(.cc Function. inputs: [StillSlabIfaceType] outputs: [IteratorType])])
                      sealed: #t)]
                register-dtype-proto!: [(.cc Function. inputs: [DTypeProtoRecord] outputs: [DTypeProtoRecord])]
-               dtype-symbol->proto: [(.cc Function. inputs: [Symbol] outputs: [Any])]
-               dtype-lookup: [(.cc Function. inputs: [Symbol] outputs: [Any])]
+               dtype-symbol->proto: [(.cc Function. inputs: [Symbol] outputs: [(OrFalse DTypeProtoRecord)])]
+               dtype-lookup: [(.cc Function. inputs: [Symbol] outputs: [(OrFalse DTypeSpecType)])]
                dtype-known?: [(.cc Function. inputs: [Symbol] outputs: [Bool])]
                dtype-block-elems: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
                dtype-block-bytes: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
                dtype-bytes-for-elems: [(.cc Function. inputs: [Symbol Integer] outputs: [Integer])]
-               dtype-bits-per-weight: [(.cc Function. inputs: [Symbol] outputs: [RealValueType])])
+               dtype-bits-per-weight: [(.cc Function. inputs: [Symbol] outputs: [Real])])
        identity: 'std/types-scope
        sealed: #t))

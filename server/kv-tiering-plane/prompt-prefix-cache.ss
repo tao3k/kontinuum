@@ -2,28 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XVII-2 (ADR-0068): Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache
-;;; (`server/kv-tiering-plane/prompt-prefix-cache.ss`).
+;;; Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache Backed by `Std.Cache`
+;;; & `Std.Telemetry` (`server/kv-tiering-plane/prompt-prefix-cache.ss`).
 ;;;
-;;; Eliminates redundant 96-layer short-prompt prefill on `tpb=64` models
-;;; (`Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` + `Looped-Qwen3.8-27B T=3`) where
+;;; Eliminates redundant 96-layer short-prompt prefill on `tpb=64` models where
 ;;; prompts `< 64` tokens (or unaligned tails `plen % 64 != 0`) cannot enter the
-;;; full-block `kont_radix_t` cache:
-;;;   - Captures an immutable O(1) COW `kont_seq_fork` snapshot right at the end
-;;;     of J2 fused final-token prefill (`pos = plen`), paired with the exact
-;;;     0-ULP first generated token `first-tok`.
-;;;   - Strictly keyed by `(scope-key, producer-key, phash, plen, loop-passes,
-;;;     deterministic-gemm)` PLUS exact element-by-element token vector match
-;;;     (ZERO hash-collision risk, ZERO cross-tenant/producer/mode aliasing).
-;;;   - Decoupled-SSM headroom guard: only retains entries when `ssm_free >= 3`
-;;;     (bounded `<= 2` entries; `<= 1` when `ssm_cap <= 7`).
-;;;   - Guaranteed zero-leak teardown: wired into `sweep-expired-sessions!` on
-;;;     both MemoryGovernor pressure reclaim and `SIGTERM` shutdown.
-;;;
-;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; full-block radix cache:
+;;;   - Backed by `Std.Cache` (`TtlFirstLruEvictionPolicy.` + deterministic
+;;;     `on-evict!` releasing `emmu-seq-release-all!` on every eviction/sweep).
+;;;   - Backed by `Std.Telemetry` (`SubblockPrefixCacheCollector.` + 128B
+;;;     `still` metric slab for zero-GC `saved_prefill_tokens` tracking).
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
+(import (only-in :clan/poo/object .def)
+        (only-in :clan/poo/mop .defmethod)
+        :tao3k/kontinuum/std/cache/objects
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
@@ -34,7 +28,8 @@
         lookup-subblock-prefix-extension!
         sweep-subblock-prompt-cache!
         reset-subblock-prompt-cache-metrics!
-        subblock-prompt-cache-metrics)
+        subblock-prompt-cache-metrics
+        SubblockPrefixCacheCollector.)
 
 (def +subblock-ttl-ms+ 120000)
 
@@ -44,22 +39,51 @@
    (pvec        :  :vector)
    (plen        :  :fixnum)
    (first-tok   :  :fixnum)
-   (seq         :? :t)
-   (last-hit-ms :- :integer))
+   (seq         :? :t))
   final: #t
   id: tao3k/kontinuum#subblock-prefix-entry)
 
-(def %sb-cache       (make-hash-table))
-(def %sb-hits        (make-atomic-fxbox 0))
-(def %sb-stores      (make-atomic-fxbox 0))
-(def %sb-evictions   (make-atomic-fxbox 0))
-(def %sb-saved-toks  (make-atomic-fxbox 0))
+(def (%release-subblock-entry! _k (ce : cache-entry)) => :void
+  (let ((p (cache-entry-payload ce)))
+    (when (subblock-prefix-entry? p)
+      (using (se p :- subblock-prefix-entry)
+        (when se.seq
+          (emmu-seq-release-all! se.seq)
+          (set! se.seq #f)))))
+  (void))
+
+;; `Std.Cache` bounded store with deterministic zero-leak COW sequence teardown.
+(def %sb-cache-store
+  (make-bounded-cache-store
+    2
+    policy: TtlFirstLruEvictionPolicy.
+    name: 'subblock-prompt-prefix-cache
+    default-ttl-ms: 0
+    auto-evict?: #t
+    on-evict!: %release-subblock-entry!))
+
+;; `Std.Telemetry` compiled 128B `still` sink for saved prefill tokens.
+(def %sb-saved-sink
+  (make-still-telemetry-sink 2 '(saved-prefill-tokens)))
+(def +sb-saved-slot+
+  (telemetry-sink-slot-index %sb-saved-sink 'saved-prefill-tokens))
+
+;; Composable `Std.Telemetry` collector merging `Std.Cache` stats + saved tokens.
+(.def (SubblockPrefixCacheCollector. self [CacheTelemetryCollector.])
+  feature-name: 'subblock-prompt-prefix-cache
+  implementation-name: 'std-cache-and-still-telemetry-subblock-prefix-cache
+  cache-store: %sb-cache-store
+  metric-prefix: "subblock_prefix_cache")
+
+(.defmethod (telemetry-collect (c (prototype SubblockPrefixCacheCollector.)))
+  (qualifier policy-append)
+  (let-values (((cnt sum-v max-v last-v) (telemetry-sink-read-slot %sb-saved-sink +sb-saved-slot+)))
+    (list (make-metric-entry 'subblock_prefix_cache_saved_prefill_tokens
+                             (fxmax 0 cnt) (fxmax 0 sum-v) (fxmax 0 max-v) (fxmax 0 last-v)))))
 
 (def (reset-subblock-prompt-cache-metrics!) => :void
-  (atomic-fxbox-set! %sb-hits 0 (memory-order release))
-  (atomic-fxbox-set! %sb-stores 0 (memory-order release))
-  (atomic-fxbox-set! %sb-evictions 0 (memory-order release))
-  (atomic-fxbox-set! %sb-saved-toks 0 (memory-order release))
+  (cache-store-reset-stats! %sb-cache-store)
+  (set! %sb-saved-sink (make-still-telemetry-sink 2 '(saved-prefill-tokens)))
   (void))
 
 (def (%subblock-req-eligible? (req : gen-req)) => :boolean
@@ -117,26 +141,6 @@
         (lp (fx+ i 1)))
        (else #f)))))
 
-(def (%evict-oldest-subblock-entry!) => :void
-  (let ((oldest-k #f)
-        (oldest-e #f)
-        (oldest-t 0))
-    (hash-for-each
-      (lambda (k (e :- subblock-prefix-entry))
-        (when (or (not oldest-e) (< e.last-hit-ms oldest-t))
-          (set! oldest-k k)
-          (set! oldest-e e)
-          (set! oldest-t e.last-hit-ms)))
-      %sb-cache)
-    (when (and oldest-k oldest-e)
-      (using (oe oldest-e :- subblock-prefix-entry)
-        (when oe.seq
-          (emmu-seq-release-all! oe.seq)
-          (set! oe.seq #f)))
-      (hash-remove! %sb-cache oldest-k)
-      (atomic-fxbox-fetch-add! %sb-evictions 1 (memory-order relaxed))))
-  (void))
-
 ;;; Capture an immutable O(1) COW post-prefill snapshot right after J2 fused
 ;;; final-token prefill when `plen` is sub-block or unaligned to `tokens-per-block`.
 (def (store-subblock-prompt-prefix! (st : server-state) (req : gen-req)
@@ -159,15 +163,14 @@
                (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
                (max-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
                (key      (%subblock-cache-key s r))
-               (existing (hash-get %sb-cache key)))
+               (now      (now-ms))
+               (existing (cache-store-lookup-entry! %sb-cache-store key now)))
           (cond
-           (existing
-            (using (e existing :- subblock-prefix-entry)
-              (set! e.last-hit-ms (now-ms))))
+           (existing (void))
            ((or (not ssm-dec?) (fx>= ssm-free 3))
             (let trim ()
-              (when (fx>= (hash-length %sb-cache) max-cap)
-                (%evict-oldest-subblock-entry!)
+              (when (fx>= (cache-store-live-count %sb-cache-store) max-cap)
+                (cache-store-evict-lru! %sb-cache-store now 1)
                 (trim)))
             (let ((forked (emmu-seq-fork r.seq)))
               (when forked
@@ -176,65 +179,66 @@
                     (when (fx< i r.plen)
                       (vector-set! pclone i (vector-ref r.pvec i))
                       (cp (fx+ i 1))))
-                  (hash-put! %sb-cache key
-                    (subblock-prefix-entry key (%subblock-scope-tag s r) pclone r.plen first-tok forked (now-ms)))
-                  (atomic-fxbox-fetch-add! %sb-stores 1 (memory-order relaxed))))))))))
+                  (let ((tag (%subblock-scope-tag s r)))
+                    (unless (cache-store-insert!
+                              %sb-cache-store key tag
+                              (subblock-prefix-entry key tag pclone r.plen first-tok forked)
+                              now 0 0 auto-evict?: #t)
+                      (emmu-seq-release-all! forked)))))))))))
     (void)))
 
-;;; Stage XVIII: Longest strict prefix extension lookup (`e.plen < r.plen`) inside
-;;; the bounded `%sb-cache` sharing the exact same single COW SSM slot, gated by
-;;; strict 4-tuple scope + producer + loop-passes + determinism tag AND token equality.
-;;; Returns `(values forked-seq matched-plen)` or `(values #f 0)`.
+;;; Longest strict prefix extension lookup (`e.plen < r.plen`) inside the
+;;; bounded `Std.Cache` store, gated by strict scope + producer + token equality.
 (def (lookup-subblock-prefix-extension! (st : server-state) (req : gen-req) (now : :integer))
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (if (or r.disable-sharing? (fx= (hash-length %sb-cache) 0) (fx<= r.plen 2))
+    (if (or r.disable-sharing? (fx= (cache-store-live-count %sb-cache-store) 0) (fx<= r.plen 2))
       (values #f 0)
       (let ((tag  (%subblock-scope-tag s r))
             (best #f)
+            (best-k #f)
             (blen 0))
-        (hash-for-each
-          (lambda (_k (e :- subblock-prefix-entry))
-            (when (and e.seq
-                       (fx> e.plen blen)
-                       (fx< e.plen r.plen)
-                       (string=? e.scope-tag tag)
-                       (%pvec-prefix-equal? e.pvec r.pvec e.plen))
-              (set! best e)
-              (set! blen e.plen)))
-          %sb-cache)
+        (cache-store-for-each-entry %sb-cache-store
+          (lambda (k ce)
+            (let ((p (cache-entry-payload ce)))
+              (when (subblock-prefix-entry? p)
+                (using (e p :- subblock-prefix-entry)
+                  (when (and e.seq
+                             (fx> e.plen blen)
+                             (fx< e.plen r.plen)
+                             (string=? e.scope-tag tag)
+                             (%pvec-prefix-equal? e.pvec r.pvec e.plen))
+                    (set! best e)
+                    (set! best-k k)
+                    (set! blen e.plen)))))))
         (if best
           (using (be best :- subblock-prefix-entry)
             (let ((forked (emmu-seq-fork be.seq)))
               (if forked
                 (begin
-                  (set! be.last-hit-ms now)
-                  (atomic-fxbox-fetch-add! %sb-hits 1 (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! %sb-saved-toks blen (memory-order relaxed))
+                  (cache-store-lookup-entry! %sb-cache-store best-k now)
+                  (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ blen)
                   (values forked blen))
                 (values #f 0))))
           (values #f 0))))))
 
 ;;; Lookup an exact-token sub-block post-prefill COW snapshot.
-;;; Returns `(values forked-seq first-tok)` on hit, or `(values #f -1)` on miss.
 (def (lookup-subblock-prompt-prefix! (st : server-state) (req : gen-req) (now : :integer))
   (using ((s st :- server-state)
           (r req :- gen-req))
     (if (and (%subblock-req-eligible? r) (fx> r.max-tokens 1))
-      (let* ((key   (%subblock-cache-key s r))
-             (entry (hash-get %sb-cache key)))
-        (if (and entry
-                 (using (e entry :- subblock-prefix-entry)
+      (let* ((key ( %subblock-cache-key s r))
+             (payload (cache-store-lookup! %sb-cache-store key now)))
+        (if (and (subblock-prefix-entry? payload)
+                 (using (e payload :- subblock-prefix-entry)
                    (and e.seq
                         (fx= e.plen r.plen)
                         (%pvec-exact-equal? e.pvec r.pvec r.plen))))
-          (using (e entry :- subblock-prefix-entry)
+          (using (e payload :- subblock-prefix-entry)
             (let ((forked (emmu-seq-fork e.seq)))
               (if forked
                 (begin
-                  (set! e.last-hit-ms now)
-                  (atomic-fxbox-fetch-add! %sb-hits 1 (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! %sb-saved-toks r.plen (memory-order relaxed))
+                  (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ r.plen)
                   (values forked e.first-tok))
                 (values #f -1))))
           (values #f -1)))
@@ -242,27 +246,14 @@
 
 ;;; Release expired (or all when `force-all? = #t`) cached COW snapshots cleanly.
 (def (sweep-subblock-prompt-cache! (force-all? : :boolean) (now : :integer)) => :void
-  (let ((to-del '()))
-    (hash-for-each
-      (lambda (k (e :- subblock-prefix-entry))
-        (when (or force-all? (>= (- now e.last-hit-ms) +subblock-ttl-ms+))
-          (set! to-del (cons (cons k e) to-del))))
-      %sb-cache)
-    (for-each
-      (lambda (pair)
-        (let ((e (:- (cdr pair) subblock-prefix-entry)))
-          (using (se e :- subblock-prefix-entry)
-            (when se.seq
-              (emmu-seq-release-all! se.seq)
-              (set! se.seq #f))))
-        (hash-remove! %sb-cache (car pair))
-        (atomic-fxbox-fetch-add! %sb-evictions 1 (memory-order relaxed)))
-      to-del))
+  (cache-store-sweep-expired! %sb-cache-store now force-all? idle-ttl-ms: +subblock-ttl-ms+)
   (void))
 
 (def (subblock-prompt-cache-metrics)
-  (hash ("entries" (hash-length %sb-cache))
-        ("hits" (atomic-fxbox-ref %sb-hits (memory-order acquire)))
-        ("stores" (atomic-fxbox-ref %sb-stores (memory-order acquire)))
-        ("evictions" (atomic-fxbox-ref %sb-evictions (memory-order acquire)))
-        ("saved_prefill_tokens" (atomic-fxbox-ref %sb-saved-toks (memory-order acquire)))))
+  (let-values (((hits _misses inserts evictions _inv) (cache-store-read-stats %sb-cache-store))
+               ((_cnt saved-sum _mx _lv) (telemetry-sink-read-slot %sb-saved-sink +sb-saved-slot+)))
+    (hash ("entries" (cache-store-live-count %sb-cache-store))
+          ("hits" hits)
+          ("stores" inserts)
+          ("evictions" evictions)
+          ("saved_prefill_tokens" (fxmax 0 saved-sum)))))

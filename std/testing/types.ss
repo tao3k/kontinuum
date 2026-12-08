@@ -4,16 +4,18 @@
 ;;;
 ;;; Foundational Yuanxu Standard Library Testing Types (`std/testing/types.ss`).
 ;;;
-;;; Canonical POO contracts and asymptotic complexity class symbols for
-;;; declarative property-based testing, empirical time-complexity verification,
-;;; and zero-allocation microbenchmarking across `Std.Algorithms`.
+;;; Canonical sealed `Record` + `Function.` algebraic contracts (ZERO `Any`)
+;;; and asymptotic complexity class symbols for declarative property-based
+;;; testing, empirical time-complexity verification, and zero-allocation
+;;; microbenchmarking across `Std`.
 
-(import (only-in :clan/poo/object .cc .mix)
-        (only-in :clan/poo/type define-type Type Function. Record Any Bool Object Symbol Or Exactly)
+(import (only-in :clan/poo/object .cc .mix object?)
+        (only-in :clan/poo/type define-type Type Type. Record Function. Bool Object Symbol Unit List Or Exactly)
         "../contracts/types.ss")
 
 (export
   ComplexityClassSymbol
+  SpecEntryRecordType
   VerificationSpecContract
   VerificationSpecSealedRecordType
   StdTestingPrototypesType
@@ -43,16 +45,20 @@
      (error "Unknown complexity class; expected O-const, O-log-n, O-linear, O-n-log-n, or O-quad"
             cls))))
 
+(define-type (SpecEntryRecordType @ Type.)
+  identity: 'std/spec-entry-record
+  .element?: (lambda (x) (or (##structure? x) (object? x))))
+
 ;; Native `:clan/poo/type` open `Record` contract satisfied by every declarative
-;; algorithm verification spec prototype (replaces legacy `ObjectContract.`, ADR-0203).
+;; algorithm verification spec prototype (ZERO unsafe `Any`).
 (define-type VerificationSpecContract
   (.cc (Record spec-name: [Symbol]
                engine: [AlgorithmContract]
                zero-ffi-required?: [Bool]
                zero-ulp-required?: [Bool]
-               properties: [Any]
-               complexity-laws: [Any]
-               benchmarks: [Any])
+               properties: [(List SpecEntryRecordType)]
+               complexity-laws: [(List SpecEntryRecordType)]
+               benchmarks: [(List SpecEntryRecordType)])
        identity: 'kontinuum.std.verification-spec-contract))
 
 ;; Strict `sealed: #t` `Record` for closed verification-spec payloads.
@@ -61,9 +67,9 @@
        identity: 'kontinuum.std.verification-spec-sealed-record
        sealed: #t))
 
-;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`, ADR-0203).
+;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`, ZERO `Any`).
 (define-type StdTestingPrototypesType
-  (.cc (Record algorithm-verification-spec: [Object])
+  (.cc (Record algorithm-verification-spec: [VerificationSpecContract])
        identity: 'std/testing-prototypes
        sealed: #t))
 
@@ -76,7 +82,7 @@
 (define-type StdTestingScopeType
   (.cc (Record prototypes: [StdTestingPrototypesType]
                types: [StdTestingDescriptorsType]
-               normalize-complexity-class: [(.cc Function. inputs: [Symbol] outputs: [Symbol])]
-               verify-spec-in-test-suite!: [(.cc Function. inputs: [Object] outputs: [Any])])
+               normalize-complexity-class: [(.cc Function. inputs: [Symbol] outputs: [ComplexityClassSymbol])]
+               verify-spec-in-test-suite!: [(.cc Function. inputs: [VerificationSpecContract] outputs: [Unit])])
        identity: 'std/testing-scope
        sealed: #t))

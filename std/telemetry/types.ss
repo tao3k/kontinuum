@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Top-Level Yuanxu `Std.Telemetry` Domain Interfaces, Sealed `Record`
-;;; Contracts & Scope Types (`std/telemetry/types.ss`).
+;;; Algebraic Contracts & Scope Types (`std/telemetry/types.ss`, ZERO `Any`).
 ;;;
 ;;; Formal Feature Name:        'unified-still-slab-telemetry-domain
 ;;; Formal Implementation Name: 'interface-vtable-and-cacheline-isolated-still-metric-slab
 
 (import :std/interface
         (only-in :clan/poo/object .cc .mix)
-        (only-in :clan/poo/type define-type Type. Record Function. Object Symbol String Any List)
+        (only-in :clan/poo/type define-type Type. Record Function. Object Symbol String Unit List Pair OrFalse)
         (only-in :clan/poo/number Integer)
         "../contracts/types.ss")
 
@@ -31,6 +31,8 @@
 
   (struct-out metric-entry)
   MetricEntryType
+  TelemetrySinkType
+  MetricAlistEntryType
   TelemetryCollectorRecord
   StdTelemetryScopeType)
 
@@ -60,10 +62,19 @@
   identity: 'std/metric-entry
   .element?: metric-entry?)
 
+(define-type (TelemetrySinkType @ Type.)
+  identity: 'std/telemetry-sink
+  .element?: (lambda (x) (or (TelemetrySinkIface? x) (is-TelemetrySinkIface? x))))
+
+(define-type MetricAlistEntryType
+  (Pair Symbol (List (Pair Symbol Integer))))
+
 ;; Composable `Record` contract satisfied by every POO telemetry collector prototype.
 (define-type TelemetryCollectorRecord
-  (.cc (.mix (Record telemetry-sink: [Any]
-                     make-sink: [AnyFunctionType]
+  (.cc (.mix (Record telemetry-sink: [(OrFalse TelemetrySinkType)]
+                     make-sink: [(.cc Function. inputs: [PositiveInt]
+                                      optional: [(List Symbol)]
+                                      outputs: [TelemetrySinkType])]
                      collect: [(.cc Function. inputs: [] outputs: [(List MetricEntryType)])]
                      export-prometheus: [(.cc Function. inputs: [] outputs: [(List String)])])
              EngineProtocolContract)
@@ -83,15 +94,18 @@
                              telemetry-prometheus-lines: [(.cc Function. inputs: [Object] outputs: [(List String)])])
                      sealed: #t)]
                sink:
-               [(.cc (Record make: [AnyFunctionType]
-                             register-slot!: [(.cc Function. inputs: [Any Symbol] outputs: [NonNegativeInt])]
-                             slot-index: [(.cc Function. inputs: [Any Symbol] outputs: [Integer])]
-                             record-slot!: [(.cc Function. inputs: [Any NonNegativeInt Integer] outputs: [Any])]
-                             record-sample!: [(.cc Function. inputs: [Any Symbol Integer] outputs: [Any])]
-                             read-slot: [AnyFunctionType]
-                             snapshot: [(.cc Function. inputs: [Any] outputs: [(List MetricEntryType)])]
-                             snapshot->alist: [(.cc Function. inputs: [Any] outputs: [(List Any)])]
-                             prometheus-lines: [(.cc Function. inputs: [Any] outputs: [(List String)])])
+               [(.cc (Record make: [(.cc Function. inputs: [PositiveInt]
+                                         optional: [(List Symbol)]
+                                         outputs: [TelemetrySinkType])]
+                             register-slot!: [(.cc Function. inputs: [TelemetrySinkType Symbol] outputs: [NonNegativeInt])]
+                             slot-index: [(.cc Function. inputs: [TelemetrySinkType Symbol] outputs: [Integer])]
+                             record-slot!: [(.cc Function. inputs: [TelemetrySinkType NonNegativeInt Integer] outputs: [Unit])]
+                             record-sample!: [(.cc Function. inputs: [TelemetrySinkType Symbol Integer] outputs: [Unit])]
+                             read-slot: [(.cc Function. inputs: [TelemetrySinkType NonNegativeInt]
+                                               outputs: [Integer Integer Integer Integer])]
+                             snapshot: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List MetricEntryType)])]
+                             snapshot->alist: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List MetricAlistEntryType)])]
+                             prometheus-lines: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List String)])])
                      sealed: #t)])
        identity: 'std/telemetry-scope
        sealed: #t))

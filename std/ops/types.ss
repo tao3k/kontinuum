@@ -2,16 +2,34 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Sealed `Record` + `Function.` Contracts & Scope Type for `Std.Ops`
-;;; (`std/ops/types.ss`).
+;;; Sealed `Record` + `Function.` Algebraic Contracts & Scope Type for
+;;; `Std.Ops` (`std/ops/types.ss`, ZERO unsafe `Any`).
 
 (import (only-in :clan/poo/object .cc .mix)
-        (only-in :clan/poo/type define-type Record Function. Object Symbol Any)
-        (only-in :clan/poo/number Integer)
+        (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bytes Bool Unit List Pair Or)
+        (only-in :clan/poo/number Integer Real)
+        "../types/types.ss"
         "../contracts/types.ss")
 
-(export TensorOpRecord
+(export F32VectorType
+        TensorDimSpecType
+        TensorOpArgsType
+        TensorOpResultType
+        TensorOpRecord
         StdOpsScopeType)
+
+(define-type (F32VectorType @ Type.)
+  identity: 'std/f32vector
+  .element?: f32vector?)
+
+(define-type TensorDimSpecType
+  (Or PositiveInt (Pair PositiveInt PositiveInt)))
+
+(define-type TensorOpArgsType
+  (List (Or F32VectorType Real Integer)))
+
+(define-type TensorOpResultType
+  (Or F32VectorType Real Unit))
 
 ;; Open Record contract satisfied by every POO tensor operator prototype.
 (define-type TensorOpRecord
@@ -42,17 +60,17 @@
                              float-parity-ops: [EngineProtocolContract])
                      sealed: #t)]
                generics:
-               [(.cc (Record tensor-op-flops: [(.cc Function. inputs: [TensorOpRecord Any] outputs: [Integer])]
-                             tensor-op-apply: [(.cc Function. inputs: [TensorOpRecord Object Any] outputs: [Any])]
-                             codec-encode: [(.cc Function. inputs: [EngineProtocolContract Any] outputs: [Any])]
-                             codec-decode: [(.cc Function. inputs: [EngineProtocolContract Any] outputs: [Any])]
-                             codec-hash: [(.cc Function. inputs: [EngineProtocolContract Any Any Any] outputs: [Any])]
-                             cursor-read-u16: [(.cc Function. inputs: [EngineProtocolContract Any Any] outputs: [Integer])]
-                             cursor-read-u32: [(.cc Function. inputs: [EngineProtocolContract Any Any] outputs: [Integer])]
-                             cursor-read-u64: [(.cc Function. inputs: [EngineProtocolContract Any Any] outputs: [Integer])]
-                             cursor-read-f32: [(.cc Function. inputs: [EngineProtocolContract Any Any] outputs: [Any])]
-                             cursor-skip: [(.cc Function. inputs: [EngineProtocolContract Any Any Any Any] outputs: [Any])]
-                             parity-equal?: [(.cc Function. inputs: [EngineProtocolContract Any Any Any] outputs: [Any])])
+               [(.cc (Record tensor-op-flops: [(.cc Function. inputs: [TensorOpRecord TensorDimSpecType] outputs: [NonNegativeInt])]
+                             tensor-op-apply: [(.cc Function. inputs: [TensorOpRecord DTypeProtoRecord TensorOpArgsType] outputs: [TensorOpResultType])]
+                             codec-encode: [(.cc Function. inputs: [EngineProtocolContract (Or String Bytes)] outputs: [(Or String Bytes)])]
+                             codec-decode: [(.cc Function. inputs: [EngineProtocolContract (Or String Bytes)] outputs: [(Or String Bytes)])]
+                             codec-hash: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt] outputs: [NonNegativeInt])]
+                             cursor-read-u16: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Integer])]
+                             cursor-read-u32: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Integer])]
+                             cursor-read-u64: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Integer])]
+                             cursor-read-f32: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Real])]
+                             cursor-skip: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt Integer] outputs: [NonNegativeInt])]
+                             parity-equal?: [(.cc Function. inputs: [EngineProtocolContract F32VectorType F32VectorType NonNegativeInt] outputs: [Bool])])
                      sealed: #t)])
        identity: 'std/ops-scope
        sealed: #t))

@@ -57,6 +57,7 @@
   telemetry-sink-read-slot
   telemetry-sink-snapshot
   telemetry-sink-snapshot->alist
+  metric-entries->prometheus-lines
   telemetry-sink-prometheus-lines
 
   ;; Open CLOS-MOP Multi-Mixin Telemetry Generics (+ `$clos-generic`)
@@ -214,7 +215,7 @@
           (string-set! out i (if (or (char=? ch #\-) (char=? ch #\/) (char=? ch #\.)) #\_ ch))
           (lp (fx+ i 1)))))))
 
-(def (telemetry-sink-prometheus-lines (sink : still-telemetry-sink)) => :list
+(def (metric-entries->prometheus-lines (entries : :list)) => :list
   (apply append
     (map (lambda (e)
            (using (m e :- metric-entry)
@@ -222,7 +223,10 @@
                (list (string-append "kontinuum_" nm "_count " (number->string m.count))
                      (string-append "kontinuum_" nm "_sum "   (number->string m.sum-val))
                      (string-append "kontinuum_" nm "_max "   (number->string m.max-val))))))
-         (telemetry-sink-snapshot sink))))
+         entries)))
+
+(def (telemetry-sink-prometheus-lines (sink : still-telemetry-sink)) => :list
+  (metric-entries->prometheus-lines (telemetry-sink-snapshot sink)))
 
 (def (%sink-slot-count (sink : still-telemetry-sink)) => :fixnum
   (metric-slot-slab-capacity (still-telemetry-sink-slab sink)))
@@ -275,10 +279,7 @@
 
 (.defmethod (telemetry-prometheus-lines (c (prototype TelemetryCollectorBase.)))
   (qualifier policy-append)
-  (let ((sk (.@ c telemetry-sink)))
-    (if (still-telemetry-sink? sk)
-      (telemetry-sink-prometheus-lines sk)
-      '())))
+  (metric-entries->prometheus-lines (telemetry-collect c)))
 
 ;; ============================================================================
 ;; 4. SRFI-226 Zero-Capture Capability-Passing Telemetry Macros

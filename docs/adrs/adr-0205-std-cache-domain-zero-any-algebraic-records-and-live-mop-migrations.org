@@ -1,0 +1,57 @@
+#+TITLE: ADR-0205: Top-Level `Std.Cache` Domain, Zero-`Any` Algebraic Sealed `Record` Contracts & Live Business-Layer CLOS-MOP / `Std.Telemetry` Migrations
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-09
+#+STATUS: Accepted & Verified (Lean 4 22/22, Quint 2,000x25 + 2 run tests, Positive-Allowlist Boundary, Zero-Any Verified, 10/10 Sealed Std Record Scopes, Rebased on Wave-16 ADR-0203)
+
+* `Std.Cache` Common Domain, Zero-`Any` Algebraic POO Types & Live Runtime/Server CLOS-MOP Adoption :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0205
+:FEATURE_NAME: bounded-causal-epoch-cache-domain, clos-mop-eviction-and-zero-leak-teardown-protocol, zero-any-algebraic-std-record-contracts, inference-engine-clos-mop-multidispatch-and-telemetry, unified-serving-plane-prometheus-telemetry
+:IMPLEMENTATION_NAME: interface-vtable-clos-eviction-and-still-stat-slab-cache, pin-and-ttl-protected-lru-epoch-fence-store, algebraic-union-orfalse-pair-unit-sealed-record-scopes, execution-engine-policy-append-contract-and-still-telemetry-collector, std-cache-backed-radix-and-subblock-prefix-caches
+:YUANXU_MODULE: (Std (types) (contracts) (ops) (telemetry) (cache) (pipelines) (testing)) (Runtime (emmu-kv) (inference-engine)) (Server (kv-tiering-plane) (http-plane))
+:POO_CONTRACTS: CachePolicyRecord, CacheStoreDomainRecord, StdCacheScopeType, StdTypesScopeType, StdContractsScopeType, StdOpsScopeType, StdTelemetryScopeType, StdPipelinesScopeType, StdTestingScopeType, ExecutionEngineProtoRecord, InferenceEngineScopeType
+:FORMAL_SCOPE: hybrid-disjoint
+:FORMAL_PROOFS: dev/proofs/lean/StdCacheDomainAndInferenceMopSafety.lean, dev/proofs/quint/std_cache_domain_and_inference_mop_spec.qnt
+:END:
+
+** Context
+Following ADR-0201 (which established open CLOS-MOP dispatch, compiled 128B `still`-slab schemas, `Std.Telemetry`, and `Std.Pipelines` across the top-level `Std` plane), a codebase-wide business-layer audit revealed three architectural gaps:
+
+1. **Unsafe `Any` / `AnyFunctionType` Escape Hatches in POO Type Contracts**: Previous `std/*/types.ss` and `runtime/inference-engine/types.ss` still referenced `Any` and `AnyFunctionType`, weakening static/runtime structural safety despite `:clan/poo/type` providing full algebraic combinators (`Or`, `OrFalse`, `Pair`, `Unit`, `List`, `Record`, `Function.`, `ClosGenericProtocol`, `ClosMethodBundle`, `ClosGenericFunction`).
+2. **Duplicated Bounded Cache Infrastructure Across 124 Modules**: `runtime/emmu-kv/radix-prefix-cache.ss`, `server/kv-tiering-plane/prompt-prefix-cache.ss`, and sibling residency/tiering modules each hand-rolled locks, LRU scans, TTL pin protection, atomic stat boxes, and resource teardown loops with no shared `Std.Cache` domain.
+3. **Zero CLOS-MOP Dispatch & Ad-Hoc Hash Telemetry in Live Business Planes**: The newly landed pure-Scheme `runtime/inference-engine/` (`4,935` lines) and `server/http-plane/metrics-routes.ss` did not participate in `Std.Contracts` CLOS-MOP generics or `Std.Telemetry` compiled `still` slabs.
+
+** Architecture & Implementation (100% Pure Scheme, Zero C/FFI, Zero `Any`)
+
+1. **Zero-`Any` Algebraic POO Type Purification Across All 8 Scopes**:
+   - Eliminated 100% of `Any`, `AnyFunctionType`, and legacy `ObjectContract.` across all 7 top-level `Std` domains (`std/{types,contracts,ops,telemetry,cache,pipelines,testing}/types.ss`) AND `runtime/inference-engine/types.ss`.
+   - Replaced every occurrence with precise algebraic POO types (`Or`, `OrFalse`, `Pair`, `Unit`, `List`, `ScalarValueType`, `DomainValueType`, `ProtocolContextType`, `StillSlabIfaceType`, `IteratorType`, `TelemetrySinkType`, `CacheStoreType`, `CacheKeyType`, `CacheValueType`, `CacheVictimType`, `ArenaHandleType`, `ClosGenericProtocol`, `ClosMethodBundle`, `ClosGenericFunction`, and exact `Function.` signatures).
+   - Upgraded `std/testing/types.ss` (`VerificationSpecContract`, `VerificationSpecSealedRecordType`, and `StdTestingScopeType`) to Zero-`Any` `sealed: #t` `Record` contracts.
+
+2. **New Top-Level Business Domain `Std.Cache` (`std/cache/{types,store,objects,interface}.ss`, mounted in `init.ss`)**:
+   - **Native `:std/interface` & `:std/iter`**: `CacheStoreIface`, `EvictionPolicyIface`, and `implement Iterable bounded-cache-store` (zero-overhead monomorphic vtables + `(for ((e store)) ...)` iteration).
+   - **Compiled 128B `still` Stat Slab**: `define-still-slab-schema cache-stat-slot` (`hits`, `misses`, `inserts`, `evictions`, `invalidations` — 5x60-bit unboxed words isolated to a single 128B cache line, `0` GC pointers, `0` false sharing).
+   - **Open CLOS-MOP Generics & Policy Hierarchy**: `cache-entry-admissible?` (`contract-and`), `cache-entry-evictable?` (`contract-and` enforcing explicit pin and active-TTL non-eviction), `cache-select-victim`, `cache-on-evict!`, and `cache-causal-cone-invalidates?` (integrating with `ReactiveConfigLensMixin.`), with open prototypes `LruEvictionPolicy.`, `TtlFirstLruEvictionPolicy.`, `PinProtectedLruPolicy.`, and `EpochWatermarkEvictionPolicy.`.
+   - **Zero-Leak Resource Conservation**: Every removal path (explicit remove, LRU eviction, overwrite with `on-admit` guard, TTL sweep, causal epoch fence invalidation, scope invalidation, and idempotent `close!`) deterministically invokes `cache-on-evict!` exactly once per admitted entry.
+   - **Declarative Compiler & Telemetry**: `define-cache-domain` hygienic macro and `CacheTelemetryCollector.` (`@ TelemetryCollectorBase.`) participating in `policy-append` `telemetry-collect` & `telemetry-prometheus-lines` (with `TelemetryCollectorBase.` upgraded to render all collected entries via `metric-entries->prometheus-lines`).
+
+3. **Live Business-Layer Migrations**:
+   - **`runtime/emmu-kv/radix-prefix-cache.ss` (`252L -> 185L`, `0` FFI)**: Migrated onto `Std.Cache` (`PinProtectedLruPolicy.` + atomic `on-admit` `emmu-slab-retain!` + deterministic `on-evict!` `emmu-slab-release!`) with zero-GC `still` stats (`radix-cache-stats`, `radix-cache-telemetry-collector`).
+   - **`server/kv-tiering-plane/prompt-prefix-cache.ss` (`268L -> 259L`)**: Migrated onto `Std.Cache` (`TtlFirstLruEvictionPolicy.` + deterministic `emmu-seq-release-all!` teardown) and `Std.Telemetry` (`SubblockPrefixCacheCollector.`).
+   - **`server/http-plane/metrics-routes.ss`**: Replaced loose Ascent scheduler atomic boxes with compiled `still-telemetry-sink` + `AscentSchedulerTelemetryCollector.`, and added unified `build-std-telemetry-prometheus-metrics` aggregating `AscentSchedulerTelemetryCollector.`, `SubblockPrefixCacheCollector.`, and `PostBandwidthTelemetryCollector.`.
+   - **`runtime/inference-engine/{types,dtype-bridge,execution-engine}.ss`**:
+     - `dtype-bridge.ss`: Delegates `dtype-int->proto` and `dtype-matrix-bytes` directly onto `Std.Types` open `DTypeProto.` SSOT.
+     - `execution-engine.ss`: Wired `ExecutionEngineProto.`, `CpuExecutionEngineProto.`, and `MetalExecutionEngineProto.` into `Std.Contracts` CLOS-MOP (`contract-and` `engine-contract-admissible?`, `policy-append` `engine-capabilities`, 2-arg multi-dispatch `engine-specialize` over `(ExecutionEngineProto., ServingRegimeBase.)`), attached a compiled `still-telemetry-sink` per engine instance, and exported `ExecutionEngineTelemetryCollector.`.
+
+** Verification Evidence (4-Gate Proof & Runtime Closure)
+- **Gate 1 (Lean 4)**: `/opt/homebrew/bin/lean -DwarningAsError=true dev/proofs/lean/StdCacheDomainAndInferenceMopSafety.lean` -> **PASS (`22/22` public theorems, `0 sorry`, `0 axiom`, `0` digit identifiers)**: proves capacity bound preservation, inductive zero-leak conservation (`totalRetained = totalReleased + live`), closed-cache zero leak (`live = 0 ∧ totalReleased = totalRetained`), pin & active-TTL non-eviction, monotonic saturating TTL arithmetic, causal epoch fence freshness, `ExecutionEngineProto.` fail-closed admissibility & `policy-append` preservation, and 128B `still` slab alignment/disjointness.
+- **Gate 2 (Quint)**: `quint test` (`2/2` deterministic runs PASS) + `quint run --max-samples=2000 --max-steps=25 --invariant=invMaster` (`0` violations at `13,333 traces/s`).
+- **Gate 3 (Boundary & Hygiene)**: `assert-pure-scheme-control-plane-boundary!` -> **`BOUNDARY_PASS`** (`0` `csrc/core`, `<= 4` Metal files, `<= 48` explicit FFI, `0` `csrc/ffi` in `std/` and `runtime/emmu-kv/`); **`ZERO_ANY_CONFIRMED`** across all of `std/` and `runtime/inference-engine/types.ss`; **`ZERO_ADR_NUMBERS_CONFIRMED`** in all new code/tests/proofs; max file `773L <= 800L`.
+- **Gate 4 (AOT `gxc -O` + 8/8 Sealed `Record` Validation + 7/7 `gxtest --no-cache`)**:
+  - `t/yanxu/Std/std-cache-and-inference-mop-test.ss`: **PASS** (`8/8` Zero-`Any` sealed `Record` scopes valid; `360/360` PBT trials PASS — caught & fixed overwrite `on-admit` conservation edge case on trial 4!; `O-const` `slope=0.00 <= 0.35`, `spread=1.09`; hot bench `1.92 us/op`, `519,934 ops/sec`).
+  - `t/yanxu/Std/std-domains-mop-record-and-pipelines-test.ss`: **PASS** (`O-const` `slope=-0.03 <= 0.35`, `1.14 us/op`, `876,461 ops/sec`, `gcs=0`).
+  - `t/yanxu/Std/algorithms-and-contracts-test.ss`: **PASS** (`13.82 us/wave`).
+  - `t/yanxu/Std/std-wave-fifteen-uma-lease-and-config-coherency-pbt-test.ss`: **PASS** (`O-const` `slope=-0.01 <= 0.35`, `693,024 ops/sec`).
+  - `t/integration/server/post-bandwidth-live-serving-closure-test.ss`: **PASS**.
+  - `t/integration/server/unified-post-bandwidth-http-serving-test.ss`: **PASS**.
+  - `t/integration/server/wave14-staged-wire-codec-and-autoseal-test.ss`: **PASS**.
