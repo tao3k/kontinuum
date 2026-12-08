@@ -117,7 +117,11 @@
     ("KONT_IDWR_MAX_WAVE8_FFI_TOTAL"             42 "Strict Wave-8 ceiling on 4-domain hardware-only native sidecar FFI bindings")
     ("KONT_IDWR_STATELESS_NEON_ABI_VERSION"       1 "REQ-IDWR-114 Wave-9 pure-system 18-primitive native sidecar ABI version")
     ("KONT_IDWR_MAX_WAVE9_FFI_TOTAL"             18 "Strict Wave-9 ceiling on pure-system & hardware 4-domain sidecar FFI bindings")
-    ("KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS"            3 "Strict Wave-9 ceiling on opaque OS/Metal C ptr-types (0 in Domain 4)")))
+    ("KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS"            3 "Strict Wave-9 ceiling on opaque OS/Metal C ptr-types (0 in Domain 4)")
+    ("KONT_IDWR_PLAS_STREAM_DECODE_ABI_VERSION"   1 "REQ-IDWR-115 Wave-10 multi-step self-speculative streaming PLAS decode ABI version")
+    ("KONT_IDWR_MAX_WAVE10_FFI_TOTAL"            18 "Strict Wave-10 zero-growth ceiling on 4-domain hardware sidecar FFI bindings")
+    ("KONT_IDWR_WAVE10_NEW_FFI_MAX"               0 "Zero new C FFI bindings permitted for Wave-10 streaming decode")
+    ("KONT_IDWR_WAVE10_MIN_STREAM_STEPS"          8 "Minimum multi-step autoregressive decode horizon for Wave-10 verification")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))

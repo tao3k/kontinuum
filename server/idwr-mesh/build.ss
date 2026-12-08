@@ -23,6 +23,7 @@
         "depth-width-wavefront"
         "scheme-model-bundle"
         "plas-epistemic-wavefront"
+        "plas-stream-decode"
         "plas-serving-router"
         "zerocopy-head-and-breath"
         "epistemic-pipeline"

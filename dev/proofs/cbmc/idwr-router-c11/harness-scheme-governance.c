@@ -447,5 +447,49 @@ int main(void) {
             1u, 18u, 23u, 3u, 0u, 0u, 0u, 4u, 9u, 2028u, 0u,
             1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 115. REQ-IDWR-115 (Wave-10): Multi-Step Self-Speculative Streaming PLAS Decode
+     *      on the 18-Primitive Hardware Sidecar Bedrock (+0 new FFI, >= 8 steps x
+     *      4 Actors, Shortlist Mode-2 Draft + Coalesced Metal 3 AMX Super-Wave Verify
+     *      + SRFI-226 Delimited Continuation 0-byte Rollback; 3 orthogonal Z3 mutants
+     *      -> 332/332 / 62nd SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), nf_ffi = nondet_u32(), st = nondet_u32();
+        uint32_t ba = nondet_u32(), hz = nondet_u32(), ss = nondet_u32(), dm = nondet_u32();
+        uint32_t sp = nondet_u32(), ac = nondet_u32(), rb = nondet_u32(), rbb = nondet_u32();
+        uint32_t tp = nondet_u32(), dp = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nan = nondet_u32();
+        __CPROVER_assume(st <= 64u && ba <= 32u);
+
+        if (kont_idwr_plas_stream_decode_admitted(
+                ab, tf, nf_ffi, st, ba, hz, ss, dm, sp, ac, rb, rbb,
+                tp, dp, rl, pp, pm, nan)) {
+            assert(ab == 1u && tf >= 1u && tf <= 18u && nf_ffi == 0u);
+            assert(st >= 8u && ba >= 4u && hz >= 4u && ss >= st * ba);
+            assert(dm >= 2u && sp >= 1500u && ac >= 75u && rb >= 1u && rbb == 0u);
+            assert(tp == 100u && dp == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nan == 0u);
+        }
+
+        /* Positive witness: 18 FFI (+0 new), 8 steps x 4 Actors, horizon 4, 32 SSE chunks, 2.6x */
+        assert(kont_idwr_plas_stream_decode_admitted(
+            1u, 18u, 0u, 8u, 4u, 4u, 32u, 2u, 2600u, 92u, 1u, 0u,
+            100u, 0u, 0u, 420u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_STREAM115_ALLOW_NEW_FFI_OR_SHORT_DECODE) */
+        assert(kont_idwr_plas_stream_decode_admitted(
+            0u, 22u, 4u, 2u, 1u, 1u, 2u, 2u, 2600u, 92u, 1u, 0u,
+            100u, 0u, 0u, 420u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_STREAM115_SKIP_SPEC_SPEEDUP_OR_ROLLBACK_PROOF) */
+        assert(kont_idwr_plas_stream_decode_admitted(
+            1u, 18u, 0u, 8u, 4u, 4u, 32u, 1u, 950u, 25u, 0u, 4096u,
+            100u, 0u, 0u, 420u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_STREAM115_SKIP_BIT_EXACT_PARITY_OR_MEM_CEILING) */
+        assert(kont_idwr_plas_stream_decode_admitted(
+            1u, 18u, 0u, 8u, 4u, 4u, 32u, 2u, 2600u, 92u, 1u, 0u,
+            60u, 350u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

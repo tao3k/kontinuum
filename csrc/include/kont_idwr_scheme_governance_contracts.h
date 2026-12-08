@@ -513,6 +513,51 @@ static inline int32_t kont_idwr_stateless_neon_sidecar_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-115 (Wave-10): Multi-Step Self-Speculative Streaming PLAS Decode
+ *               on the 18-Primitive Hardware Sidecar Bedrock (`+0` new FFI;
+ *               `steps >= 8`, `batch >= 4`, `horizon >= 4`, `sse >= 32`;
+ *               Shortlist Mode-2 Draft + Coalesced Metal 3 AMX Super-Wave
+ *               Verify + SRFI-226 Delimited Continuation 0-byte Rollback;
+ *               `100%` bit-exact token parity, `0 ppm` drift, `<= 512 MiB`
+ *               dual-model 42.66 GiB RAM; 3 orthogonal Z3 mutants ->
+ *               332/332 / 62nd SysML v2 package!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_plas_stream_decode_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t new_ffi_count,
+    uint32_t generated_steps,
+    uint32_t batch_actors,
+    uint32_t draft_horizon,
+    uint32_t sse_chunks_emitted,
+    uint32_t dual_models_hot,
+    uint32_t min_spec_speedup_milli,
+    uint32_t min_draft_accept_pct,
+    uint32_t srfi_rollbacks_proven,
+    uint32_t rollback_bytes,
+    uint32_t exact_token_parity_pct,
+    uint32_t max_logit_drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_STREAM115_ALLOW_NEW_FFI_OR_SHORT_DECODE
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 18u || new_ffi_count != 0u) return 0;
+    if (generated_steps < 8u || batch_actors < 4u || draft_horizon < 4u) return 0;
+    if (sse_chunks_emitted < generated_steps * batch_actors) return 0;
+#endif
+#ifndef MUTANT_IDWR_STREAM115_SKIP_SPEC_SPEEDUP_OR_ROLLBACK_PROOF
+    if (dual_models_hot < 2u || min_spec_speedup_milli < 1500u) return 0;
+    if (min_draft_accept_pct < 75u || srfi_rollbacks_proven < 1u || rollback_bytes != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_STREAM115_SKIP_BIT_EXACT_PARITY_OR_MEM_CEILING
+    if (exact_token_parity_pct != 100u || max_logit_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

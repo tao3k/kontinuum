@@ -85,6 +85,10 @@
 #define KONT_IDWR_STATELESS_NEON_ABI_VERSION 1u /* REQ-IDWR-114 Wave-9 pure-system 18-primitive native sidecar ABI version */
 #define KONT_IDWR_MAX_WAVE9_FFI_TOTAL 18u /* Strict Wave-9 ceiling on pure-system & hardware 4-domain sidecar FFI bindings */
 #define KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS 3u /* Strict Wave-9 ceiling on opaque OS/Metal C ptr-types (0 in Domain 4) */
+#define KONT_IDWR_PLAS_STREAM_DECODE_ABI_VERSION 1u /* REQ-IDWR-115 Wave-10 multi-step self-speculative streaming PLAS decode ABI version */
+#define KONT_IDWR_MAX_WAVE10_FFI_TOTAL 18u /* Strict Wave-10 zero-growth ceiling on 4-domain hardware sidecar FFI bindings */
+#define KONT_IDWR_WAVE10_NEW_FFI_MAX 0u /* Zero new C FFI bindings permitted for Wave-10 streaming decode */
+#define KONT_IDWR_WAVE10_MIN_STREAM_STEPS 8u /* Minimum multi-step autoregressive decode horizon for Wave-10 verification */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");

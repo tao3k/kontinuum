@@ -45,7 +45,8 @@
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront)
+        :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront
+        :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` 3-in-1 roundtrip capable).
 (def PlasLiveMetalMetrics
@@ -724,6 +725,23 @@
      ((http-rl-match? rl "GET" "/v1/plas/neon-sidecar/audit")
       (let ((rep (audit-stateless-neon-sidecar ".")))
         (cons "200 OK" (proto->json-hash StatelessNeonSidecarReport. rep))))
+
+     ((http-rl-match? rl "POST" "/v1/plas/stream/decode")
+      (let* ((obj    (http-json-parse body))
+             (mstr   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+             (prompt (http-json-extract-str obj "prompt" "Verify self-speculative streaming decode on Apple Silicon Metal 3 AMX and ARM64 NEON."))
+             (pol-ov (let ((p (and (hash-table? obj) (hash-get obj "policy"))))
+                       (if (hash-table? p) p obj)))
+             (slot   (if (http-str-find-sub (string-downcase mstr) "gemma" 0)
+                       (.@ gw gemma-slot) (.@ gw qwen-slot)))
+             (mtx    (.@ ps state-mtx)))
+        (mutex-lock! mtx)
+        (let ((rec (with-exception-catcher
+                     (lambda (e) (mutex-unlock! mtx) (raise e))
+                     (lambda ()
+                       (let ((r (plas-run-stream-decode! slot prompt policy-override: pol-ov)))
+                         (mutex-unlock! mtx) r)))))
+          (cons "200 OK" (proto->json-hash PlasStreamDecodeMetrics rec)))))
 
      (else #f))))
 
