@@ -21,22 +21,17 @@
 :QUINT_SPEC: dev/proofs/quint/post_bandwidth_epistemic_convergence_spec.qnt
 :END:
 
-** 1. Paradigm Correction: Breaking Out of the Von Neumann Bandwidth Cage
+** 1. Performance Coordinate System: Epistemic Convergence & Compilation
 
-Mainstream inference engines—and even bandwidth-throttled or leverage-multiplied designs (=tok/s = GB/s * tok/GB=)—remain imprisoned inside one unexamined assumption: *that intelligence equals continuously pumping multi-GB weight matrices across LPDDR/HBM to emit token streams*. Under that coordinate system, higher performance permanently collides with the host OS on Unified Memory Architecture (UMA) workstations:
-1. *Memory-Controller HoL Blocking*: Saturated DRAM bursts stall CPU compilers and macOS 120Hz =WindowServer= / CoreAnimation frames (`8.33 ms` deadline).
-2. *SLC Tsunami Eviction*: Repeated multi-GB weight scans flush shared `16-48 MiB` System-Level Cache (SLC), evicting UI textures, font atlases, and IDE hot sets.
-3. *Category Errors*: Emitting 10,000 non-converging =<think>= tokens at `200 tok/s` eliminates `0` bits of task uncertainty, while using a 35B probabilistic oracle to execute deterministic AST/type/grammar transitions substitutes brute-force DRAM traffic for missing symbolic compilation.
+Kontinuum treats multi-GB DRAM weight streaming as an expensive *L3 Epistemic Cache Miss (`L3-ECM`)* and optimizes workstation execution directly around *Epistemic Convergence & Compilation* under 120Hz Unified Memory Architecture (UMA) host co-existence (`8.33 ms` =WindowServer= deadline, `16-48 MiB` shared SLC):
 
-Kontinuum *inverts the coordinate system 100%* from *Bandwidth Utilization* to *Epistemic Convergence & Compilation*:
-
-| Performance Axis | Von Neumann Bandwidth Cage (Rejected) | Epistemic Convergence & Compilation (Kontinuum) |
-|---|---|---|
-| *Primary Metric* | Raw `tok/s` & `DRAM Bandwidth %` | *Verified Convergence Velocity (`VCV`)* ($\Delta H / \Delta t$, `Verified Commits / Joule`) |
-| *DRAM Weight Read Role* | Primary engine of productivity | *L3 Epistemic Cache Miss (`L3-ECM`)* — an expensive fallback to minimize toward `0` |
-| *Silence Target* | `NSR = 0%` (every token reads multi-GB weights) | *DRAM Neural Silence Ratio (`NSR`)* `>= 85%-95%` resolved at `0 B` DRAM weight traffic |
-| *Amortization Curve* | Flat `1.0` slope (100th isomorphic task pays full DRAM) | *Epistemic Amortization Slope (`EAS`)* collapsing to `O(1) ns` (`0 B` DRAM) via compilation |
-| *Host UI Co-Existence* | Zero-sum bus war requiring artificial throttling | Naturally orthogonal: 90% work stays inside `< 24 MiB` on-chip cache; rare misses obey `< 1.5 ms` VSync etiquette |
+| Performance Axis | Kontinuum Authoritative Target |
+|---|---|
+| *Primary Metric* | *Verified Convergence Velocity (`VCV`)* ($\Delta H / \Delta t$, `Verified Commits / Joule`); non-converging token exhaust scores `VCV = 0` |
+| *DRAM Weight Read Role* | *L3 Epistemic Cache Miss (`L3-ECM`)* — fallback path minimized toward `0` |
+| *Silence Target* | *DRAM Neural Silence Ratio (`NSR`)* `>= 85%-95%` resolved at `0 B` DRAM weight traffic |
+| *Amortization Curve* | *Epistemic Amortization Slope (`EAS`)* collapsing repeated isomorphic tasks to `O(1) ns` (`0 B` DRAM) via compilation |
+| *Host UI Co-Existence* | Active cognitive engine locked inside `<= 24 MiB` SLC; rare L3 faults obey `[800, 1500] us` micro-quanta and `No-Allocate` SLC bypass |
 
 ** 2. Four Post-Bandwidth Execution Paradigms & Yuanxu Architecture Decomposition
 

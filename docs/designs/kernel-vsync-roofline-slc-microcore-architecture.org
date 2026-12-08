@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: VSync Pareto Roofline, No-Allocate SLC Bypass & Looped Micro-Core
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: VSync Pareto Roofline, No-Allocate SLC Bypass & Looped Micro-Core :design:sdd:
+:PROPERTIES:
+:ID: kont-design-kernel-vsync-roofline-slc-microcore
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumKernelVsyncRooflineSlcMicroCore
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/KernelVsyncRooflineAndSlcMicroCoreSafety.lean
+:QUINT_SPEC: dev/proofs/quint/kernel_vsync_roofline_and_slc_microcore_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum governs GPU tile execution and on-chip residency under a single objective: maximize verified cognitive convergence while keeping shared System-Level Cache (SLC) and 120Hz =WindowServer= frames strictly undisturbed.
+
+| Yuanxu Plane & Feature | Role | Hard Budget / Invariant | Implementation Substrate |
+|---|---|---|---|
+| =Kernel.tile-schedule +roofline-tile-engine= | VSync Pareto GPU micro-quantum planner | `sliceUs in [800, 1500]`, `inFlight <= 2` (`<= 3000 us / 8333 us` frame) | [[file:../../kernel/tile-schedule/tile-dispatch-solver.ss][tile-dispatch-solver.ss]], [[file:../../std/algorithms/smooth-roofline.ss][smooth-roofline.ss]] |
+| =Kernel.tile-pipeline= (`looped-depth-ast`) | On-chip `ptq1` looped micro-core | `<= 12 MiB` SLC footprint, `0 B` DRAM weight reads | [[file:../../kernel/tile-pipeline/looped-depth-ast.ss][looped-depth-ast.ss]] |
+| =Std.algorithms +residency-vm= | Shared SLC partition governor | `tlb <= 8` + `lattice <= 4` + `core <= 12 <= 24 MiB`; host UI `>= 8 MiB` | [[file:../../std/algorithms/residency-vm.ss][residency-vm.ss]] |
+| =Std.algorithms +suffix-automaton= / =+ngram-engram= | Tier-1 zero-DRAM structural/copy drafting | `0 B` DRAM weight traffic behind Tier-0 forced materialization | [[file:../../std/algorithms/suffix-automaton.ss][suffix-automaton.ss]], [[file:../../std/algorithms/ngram-engram.ss][ngram-engram.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: `[800, 1500] us` VSync Pareto Micro-Quantum Envelope
+:PROPERTIES:
+:ID: kont-design-kvrs-req-1
+:SYSML_REQ: REQ-KVRS-1
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-schedule +roofline-tile-engine= and =Std.algorithms +smooth-roofline= MUST clamp every GPU micro-quantum strictly to `[800, 1500] us` with `inFlight <= 2`, guaranteeing `>= 87.5%` launch-amortized tile efficiency at the lower floor and `>= 5333 us` residual headroom per `8333 us` 120Hz frame.
+
+**** Scenario: Out-of-Band Requested Slice Clamped to Pareto Envelope
+- WHEN the planner receives an extreme slice request (`200 us` or `4000 us`)
+- THEN `clampSliceUs` bounds execution strictly to `800 us` or `1500 us` (`invSliceParetoBand`).
+
+*** Requirement: Mandatory `No-Allocate` SLC Bypass on L3 DRAM Dispatches
+:PROPERTIES:
+:ID: kont-design-kvrs-req-2
+:SYSML_REQ: REQ-KVRS-2
+:REQ_MODALITY: MUST
+:END:
+
+Every L3 DRAM weight dispatch MUST enable streaming `No-Allocate` SLC bypass so DRAM weight transfers evict `0 MiB` from the protected host UI SLC partition (`hostUiSlcMiB >= 8 MiB` on `>= 32 MiB` chips).
+
+**** Scenario: Full `24 MiB` Kontinuum SLC Partition Under Active L3 Fault
+- WHEN Kontinuum occupies its maximum `8 + 4 + 12 = 24 MiB` SLC allocation and dispatches an L3 micro-quantum
+- THEN `No-Allocate` streaming preserves `hostUiSlcMiB == 8 MiB` untouched (`invSlcResidencyProtected`).
+
+*** Requirement: `<= 12 MiB` Looped Micro-Core On-Chip Residency
+:PROPERTIES:
+:ID: kont-design-kvrs-req-3
+:SYSML_REQ: REQ-KVRS-3
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-pipeline= `looped-depth-ast` and =Std.algorithms +residency-vm= MUST lock the looped micro-core inside `<= 12 MiB` SLC (`<= 24 MiB` combined with `<= 8 MiB` TLB and `<= 4 MiB` lattice/DFA), executing at `0 B` DRAM weights.
+
+**** Scenario: Looped Micro-Core Execution Step
+- WHEN an inference step resolves inside the SLC-resident `looped-depth-ast` micro-core
+- THEN `loopedCoreDramBytes == 0` and total SLC occupancy remains `<= 24 MiB`.
+
+*** Requirement: Tier-1 Zero-DRAM Structural & Copy Drafting
+:PROPERTIES:
+:ID: kont-design-kvrs-req-4
+:SYSML_REQ: REQ-KVRS-4
+:REQ_MODALITY: MUST
+:END:
+
+=Std.algorithms +suffix-automaton= and =+ngram-engram= MUST execute Tier-1 structural and verbatim copy drafting strictly on-chip (`tier1DramBytes == 0`) behind Tier-0 forced deterministic materialization.
+
+**** Scenario: Code Edit Structural Reuse Draft
+- WHEN an edit step matches an active suffix or engram span (`spanLen >= 1`)
+- THEN Tier-1 drafting emits candidate tokens with `0 B` DRAM weight traffic (`invZeroDramOnChipPaths`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/KernelVsyncRooflineAndSlcMicroCoreSafety.lean][KernelVsyncRooflineAndSlcMicroCoreSafety.lean]] (8/8 theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/kernel_vsync_roofline_and_slc_microcore_spec.qnt][kernel_vsync_roofline_and_slc_microcore_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/kernel-vsync-roofline-slc-microcore.sysml][kernel-vsync-roofline-slc-microcore.sysml]] (`REQ-KVRS-1..4`, `Audit() = true`).

@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Pure-Gambit Slab Zero-Copy Persistence, Dual-Superblock Crash Recovery & Epistemic Provenance Sealing
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Pure-Gambit Slab Zero-Copy Persistence, Dual-Superblock Crash Recovery & Epistemic Provenance Sealing :design:sdd:
+:PROPERTIES:
+:ID: kont-design-emmu-zero-copy-persistence-recovery
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEmmuZeroCopyPersistenceRecovery
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuZeroCopyPersistenceRecoverySafety.lean
+:QUINT_SPEC: dev/proofs/quint/emmu_zero_copy_persistence_recovery_spec.qnt
+:END:
+
+** 1. Architectural Contract & Crash Failure-Mode Sealing
+
+Graduated `L0` Guarded Morphisms and `L1` Orthogonal Residuals persist across daemon restarts via =Std.algorithms +content-packstore= so cold start restores high DRAM Neural Silence Ratio (`NSR`) in a single sequential load while enforcing seven non-negotiable integrity invariants:
+
+| Integrity Axis | Enforced Mechanism | Verified Invariant |
+|---|---|---|
+| *ASLR & Rebuild Safety* | Canonical symbolic-IR `(ruleId, guardIrDigest)` persistence | `0` raw Gambit closure pointers persisted; closures re-bind post-verification |
+| *Crash Consistency* | Immutable `slab_<gen>.pack` -> `fsync` -> `manifest.tmp` -> `fsync` -> alternating A/B rename | `SIGKILL` at any micro-stage preserves `>= 1` intact durable generation |
+| *Bit-Rot Closure* | Full header & payload checksum before raising `slabReady = true` | Corrupted slot rejected atomically with fallback to opposite intact slot or `gen = 0` |
+| *Provenance Sealing* | 4-tuple seal `(modelDigest, grammarDigest, runtimeAbiDigest, policyEpoch)` | Any drift blocks cold-start hydration cleanly (`staleSealAdmittedCount == 0`) |
+| *Gambit Slab Geometry* | Hydrate-time 128B alignment & 60-bit unboxed lane gate | `payloadOffset % 128 == 0` AND `maxWordValue <= 2^60 - 1` (high 4 bits == `0`) |
+| *Anti-Rollback Selection* | Monotonic selection across intact seal-matched superblocks | Always restores `max(slotA.gen, slotB.gen)` |
+| *Cross-Branch Freshness* | Global disk epoch counter `nextDiskGen = max(slotA.gen, slotB.gen) + 1` | Zero pack-ID collisions after branch switches or bit-rot fallbacks |
+
+** 2. Module Decomposition & Yuanxu Plane Ownership
+
+| Yuanxu Namespace | Responsibility | Verified Bound / Invariant | Existing Substrate |
+|---|---|---|---|
+| =Std.algorithms +content-packstore= | Immutable `slab_<gen>.pack` writer + alternating A/B superblock atomic rename | `2` superblock slots, `0` in-place overwrites, `nextGen = max(A,B) + 1` | [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]] |
+| =Runtime.evidence= | 4-tuple provenance seal computation and cold-start equality verification | `(modelDigest, grammarDigest, runtimeAbiDigest, policyEpoch)` exact match | [[file:../../runtime/evidence/store.ss][store.ss]] |
+| =Runtime.emmu +durable-streaming-checkpoint= | Zero-copy bulk hydration into `still` `u64vector` + canonical IR closure re-binding | `0` raw pointers persisted, `offset % 128 == 0`, `word < 2^60` | [[file:../../runtime/emmu/durable-streaming-checkpoint.ss][durable-streaming-checkpoint.ss]], [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]] |
+| =Server.delimited-control +crash-recovery= | Hydration-before-accept barrier gating foreground L0 reads on boot | `not(runtimeOnline) => not(slabReady)`; atomic fallback to `prevGen` or `gen 0` | [[file:../../server/delimited-control/features/crash-recovery/interface.ss][interface.ss]], [[file:../../server/delimited-control/checkpoint.ss][checkpoint.ss]] |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Alternating A/B Superblock Crash Consistency
+:PROPERTIES:
+:ID: kont-design-ezpr-req-1
+:SYSML_REQ: REQ-EZPR-1
+:REQ_MODALITY: MUST
+:END:
+
+=Std.algorithms +content-packstore= MUST persist slab generations through immutable payload files, explicit `fsync` barriers, temporary manifest staging, and atomic POSIX rename onto alternating superblock slots (`gen % 2`), strictly forbidding in-place manifest overwrites.
+
+**** Scenario: Process Receives SIGKILL Mid-Staging of Generation 2
+- WHEN generation `1` is durably sealed in slot B and the process crashes after writing `slab_2.pack` before superblock rename
+- THEN cold-start recovery restores intact generation `1` with zero data loss (`activeGen == 1`, `invAllSafety`).
+
+*** Requirement: Address-Independent Canonical Morphism Serialization
+:PROPERTIES:
+:ID: kont-design-ezpr-req-2
+:SYSML_REQ: REQ-EZPR-2
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu +durable-streaming-checkpoint= MUST NEVER persist raw Gambit closure addresses; disk packs MUST store canonical `(ruleId, guardIrDigest)` descriptors re-bound to native closures only after verification succeeds.
+
+**** Scenario: Daemon Restarts Under Fresh ASLR Base Address
+- WHEN the process restarts with a shifted code-segment base address (`base1 != base2`)
+- THEN hydrated L0 morphisms resolve cleanly via canonical `(ruleId, guardIrDigest)` without pointer corruption.
+
+*** Requirement: 4-Tuple Epistemic Provenance Seal Gating Cold-Start Hydration
+:PROPERTIES:
+:ID: kont-design-ezpr-req-3
+:SYSML_REQ: REQ-EZPR-3
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.evidence= MUST bind every persisted generation to `(modelDigest, grammarDigest, runtimeAbiDigest, policyEpoch)`; any drift in any component MUST block hydration and boot cleanly at `gen = 0` (`0` stale-seal execution).
+
+**** Scenario: User Switches Git Branch Offline Before Daemon Restart
+- WHEN `liveSeal` changes from `1` to `2` offline while slot B holds intact generation `1` for seal `1`
+- THEN cold start rejects stale L0 hydration (`activeGen == 0`), and returning to branch seal `1` restores warm generation `1` cleanly.
+
+*** Requirement: Closed Bit-Rot, 128B Alignment & 60-Bit Fixnum Hydration Gate
+:PROPERTIES:
+:ID: kont-design-ezpr-req-4
+:SYSML_REQ: REQ-EZPR-4
+:REQ_MODALITY: MUST
+:END:
+
+Cold-start hydration MUST verify checksum integrity, `payloadOffset % 128 == 0`, and `maxWordValue <= 2^60 - 1` before raising `slabReady = true`. Any failure MUST reject the corrupted generation completely and fall back to the intact opposite slot (or clean `gen = 0`).
+
+**** Scenario: Disk Bit-Rot Corrupts Latest Generation 2 in Slot A
+- WHEN generation `1` (slot B) and generation `2` (slot A) are committed and bit-rot corrupts slot A offline
+- THEN recovery rejects slot A atomically and falls back to intact generation `1` in slot B (`corruptedAdmittedCount == 0`).
+
+*** Requirement: Global Monotonic Disk Epoch Counter Preventing Branch-Switch Collisions
+:PROPERTIES:
+:ID: kont-design-ezpr-req-5
+:SYSML_REQ: REQ-EZPR-5
+:REQ_MODALITY: MUST
+:END:
+
+New persisted generations MUST allocate `nextDiskGen = max(slotA.gen, slotB.gen) + 1` rather than `activeGen + 1`, preventing generation ID collisions after provenance resets or bit-rot fallbacks and eliminating rollback replay of older intact generations.
+
+**** Scenario: Commit After Branch-Switch Cold Boot Never Collides With Prior Seal Pack
+- WHEN a branch switch boots cleanly at `activeGen == 0` while disk holds `slotB.gen == 1`
+- THEN the next staged pack receives `stagingGen == 2 > max(slotA.gen, slotB.gen)` (`invWriteStageBounded`).
+
+** 4. Formal Verification Evidence (Orthogonal Scope Ownership)
+
+- *Lean 4 Algebraic & Counterexample Proofs* ([[file:../../dev/proofs/lean/EmmuZeroCopyPersistenceRecoverySafety.lean][EmmuZeroCopyPersistenceRecoverySafety.lean]]): 9/9 theorems under `-DwarningAsError=true` (`0` axioms) — proving in-place crash vulnerability (`inplace_overwrite_crash_loses_durable_state`), raw-pointer ASLR counterexample (`raw_pointer_serialization_unsafe_under_aslr`), dual-superblock crash preservation, provenance seal closure, bit-rot rejection, 60-bit/128B geometry preservation, monotonic anti-rollback recovery, cold-start NSR amortization advantage, and global monotonic disk epoch freshness (`monotonic_disk_epoch_prevents_branch_switch_gen_collision`).
+- *Quint Crash-Recovery State Machine* ([[file:../../dev/proofs/quint/emmu_zero_copy_persistence_recovery_spec.qnt][emmu_zero_copy_persistence_recovery_spec.qnt]]): 6/6 adversarial crash/bit-rot/branch-drift tests PASS + `5,000 x 35` traces `0` violations across `invAllSafety`.
+- *SysML v2 Structural Contract* ([[file:../../dev/sysml/compiler/structural-context/emmu-zero-copy-persistence-recovery.sysml][emmu-zero-copy-persistence-recovery.sysml]]): `-validate -strict` (`no errors`) and `Audit() = true`.

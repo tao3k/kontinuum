@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Symbolic-First Request Routing & Sealed Local VCV/NSR/EAS Policy Evolution
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Symbolic-First Request Routing & Sealed Local VCV/NSR/EAS Policy Evolution :design:sdd:
+:PROPERTIES:
+:ID: kont-design-symbolic-routing-and-policy-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumSymbolicRoutingAndPolicyEvolution
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+=Compiler= and =Reasoning= act as Kontinuum's primary execution engine, =Server.scheduler-plane= routes closed symbolic tasks directly to P-cores with zero GPU submissions, and =Runtime.evolution= optimizes local `VCV / NSR / EAS` parameters strictly inside sealed safety bounds while distributed `RT-1..RT-12` stays sealed in standby.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Compiler= & =Reasoning= | Symbolic-First closure (`|O(C)| = 1`), closed-set narrowing (`2..16`), disjoint bifurcation folding | Zero out-of-grammar proposals (`>= 149,984 / 150,000` pruned before scoring) | [[file:../../compiler/contract-decoder/plan-validator.ss][plan-validator.ss]], [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]] |
+| =Server.scheduler-plane=, =Server.smp-plane=, =Server.http-plane= | Epistemic request routing and L3-fault-only batching | `unresolvedBifurcations == 0 => 0 GPU submits, 0 B DRAM`; `m >= 2` disjoint faults fold to `1` panel | [[file:../../server/scheduler-plane/scheduler-admission.ss][scheduler-admission.ss]], [[file:../../server/smp-plane/smp-executor.ss][smp-executor.ss]], [[file:../../server/http-plane/kontinuum-serve.ss][kontinuum-serve.ss]] |
+| =Runtime.evolution= | Local `VCV / NSR / EAS` policy evolver (`kMin`, `trustRadius`, `treeWidth`, `sliceUs`) | `kMin >= 3`, `trustRadius <= 16` shrink-only, `treeWidth in [1, 16]`, `sliceUs in [800, 1500]`, `distributedActive == false` | [[file:../../runtime/evolution/self-evolution-loop.ss][self-evolution-loop.ss]], [[file:../../runtime/evolution/workload-feedback-mutator.ss][workload-feedback-mutator.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Zero-GPU Routing for Symbolically Closed Requests
+:PROPERTIES:
+:ID: kont-design-srpe-req-1
+:SYSML_REQ: REQ-SRPE-1
+:REQ_MODALITY: MUST
+:END:
+
+=Server.scheduler-plane=, =Server.smp-plane=, and =Server.http-plane= MUST route every request with `unresolvedBifurcations == 0` straight to P-core symbolic execution with `0` GPU submissions and `0 B` DRAM weight reads, reserving GPU batching strictly for irreducible L3 epistemic faults.
+
+**** Scenario: Purely Symbolic Code Transform Request
+- WHEN an incoming request resolves to `unresolvedBifurcations == 0` under =Compiler.contract-decoder= and =Reasoning.ascent-think=
+- THEN the scheduler executes directly on P-core (`pCoreGpuSubmits == 0`, `pCoreDramBytes == 0`).
+
+*** Requirement: Disjoint Structural Decision Panel Folding & Closed-Set Narrowing
+:PROPERTIES:
+:ID: kont-design-srpe-req-2
+:SYSML_REQ: REQ-SRPE-2
+:REQ_MODALITY: MUST
+:END:
+
+=Compiler.contract-decoder= and =Reasoning.ascent-think= MUST fold `m >= 2` disjoint irreducible bifurcations (`|O(C)| > 1`) into a single batched Structural Decision Panel (reducing `m` GPU wakeups to `1`) and restrict legal candidate sets to `<= 16` valid tokens before any neural scoring.
+
+**** Scenario: Three Independent Irreducible Ambiguities Folded Into One Dispatch
+- WHEN `3` disjoint bifurcations enqueue before dispatch
+- THEN one Structural Decision Panel resolves all three (`batchedPanelsDispatched == 1`).
+
+*** Requirement: Sealed Safety Envelope for Local Policy Evolution
+:PROPERTIES:
+:ID: kont-design-srpe-req-3
+:SYSML_REQ: REQ-SRPE-3
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.evolution= MUST project every candidate mutation `(kMin, trustRadius, treeWidth, sliceUs)` through the sealed safety envelope (`kMin >= 3`, `trustRadius <= cur.trustRadius <= 16`, `1 <= treeWidth <= 16`, `800 <= sliceUs <= 1500`), rejecting out-of-envelope or radius-widening proposals atomically.
+
+**** Scenario: Candidate Attempting Wide Speculative Tree or Radius Expansion
+- WHEN an evolutionary proposal sets `treeWidth = 64, sliceUs = 3200` or attempts to widen `trustRadius` from `10` to `14`
+- THEN `evolvePolicySafe` rejects the mutation and retains the sealed current policy (`invPolicyEnvelopeSealed`).
+
+*** Requirement: Distributed `RT-1..RT-12` Standby Isolation
+:PROPERTIES:
+:ID: kont-design-srpe-req-4
+:SYSML_REQ: REQ-SRPE-4
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.evolution= MUST keep distributed `RT-1..RT-12` mesh activation strictly disabled (`distributedActive == false`) during local workstation evolution, rejecting any candidate attempting unsolicited distributed wakeup.
+
+**** Scenario: Candidate Requests Unsolicited Distributed Mesh Activation
+- WHEN an evolutionary candidate sets `distributedActive = true`
+- THEN the safety envelope rejects the candidate with zero mesh side effects.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean][SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean]] (8/8 theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt][symbolic_routing_and_policy_evolution_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/symbolic-routing-and-policy-evolution.sysml][symbolic-routing-and-policy-evolution.sysml]] (`REQ-SRPE-1..4`, `Audit() = true`).

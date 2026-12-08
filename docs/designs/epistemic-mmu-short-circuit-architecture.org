@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Engineering Design Spec: Refactored Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator
+#+TITLE: Engineering Design Spec: Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator
 #+PROPERTY: ARTIFACT_CLASS design
 #+OPTIONS: toc:3
 
-* Engineering Design Spec: Refactored Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator :design:sdd:
+* Engineering Design Spec: Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator :design:sdd:
 :PROPERTIES:
 :ID: kont-design-epistemic-mmu-short-circuit
 :ARTIFACT_KIND: design
@@ -21,18 +21,18 @@
 :QUINT_SPEC: dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt
 :END:
 
-** 1. Architectural Inversion: From Tensor Feeder to Short-Circuit Epistemic MMU
+** 1. Architectural Mandate: Pure-Gambit Short-Circuit Epistemic MMU
 
-Under the prior bandwidth frame, an inference MMU treated *100% attention-state tensor hit* as victory—ignoring that consuming that tensor still wakes a 27B/35B backbone, streams multi-GB weights across DRAM, and flushes shared SLC. Under Kontinuum's *Post-Bandwidth Epistemic Convergence Paradigm* ([[file:post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]), =Runtime.emmu= inverts its primary mandate: *translate a virtual epistemic address (=EVA=) straight into a verified symbolic morphism on-chip, demoting multi-GB DRAM tensor & weight reads to a last-resort L2 Epistemic Page Fault*.
+Under Kontinuum's Post-Bandwidth Epistemic Convergence architecture ([[file:post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]), =Runtime.emmu= translates a virtual epistemic address (=EVA=) directly into a verified on-chip symbolic morphism, treating multi-GB DRAM tensor and weight reads as a last-resort L2 Epistemic Page Fault:
 
-| Axis | Prior Tensor-Feeder MMU (Superseded) | Refactored =Runtime.emmu= (Pure-Gambit Short-Circuit MMU) |
-|---|---|---|
-| *Control & Slab Substrate* | C11 structs / bytecode `switch` + FFI marshaling (C-Stack Sandwich blocks SRFI-226) | *100% Pure Gerbil/Gambit*: 128B header-compensated `still` `u64vector` slab (`0` GC pointers) + 60-bit unboxed lanes + flat tail-call closures |
-| *Highest Hit Class* | Attention-state tensor hit (still wakes GPU backbone) | *L0 Morphism TLB Hit* (`~100-500 ns`, `0` GPU wakeup, `0 B` DRAM weights) |
-| *Evolution Direction* | Downward cooling (`GPU -> Q8 -> Disk`) | *Probationary Upward Compilation*: verified L2 trajectories compile into L0 TLB entries, then evict tensors to cold NVMe |
-| *Residual Tensor Payload* | Full raw file / AST neural tokens (redundant with CST) | *Orthogonal Residual State* ($\mathcal{I}_{\text{raw}} \setminus \mathcal{I}_{\text{sym}}$) with exact lossless partition conservation |
-| *Cache Coloring* | Shared DRAM/SLC streaming across weights & OS UI | `<= 24 MiB` SLC locked (`<= 8 MiB` module TLB + `<= 6 MiB` lattice/trie + `<= 10 MiB` micro-core); DRAM quarantined `No-Allocate` |
-| *Page-Fault Dispatch* | Immediate uncoalesced GPU kernel per miss | *3-Trigger Fault Elevator*: zero-wait single-Actor dispatch + concurrent coalescing + bounded foreground deadline (`<= 2000 us`) |
+| Architectural Axis | =Runtime.emmu= Authoritative Contract |
+|---|---|
+| *Control & Slab Substrate* | *100% Pure Gerbil/Gambit*: 128B header-compensated `still` `u64vector` slab (`0` GC pointers) + 60-bit unboxed lanes + flat tail-call closures |
+| *Primary Hit Class* | *L0 Morphism TLB Hit* (`~100-500 ns`, `0` GPU wakeup, `0 B` DRAM weights) |
+| *Compilation Direction* | *Probationary Upward Compilation*: verified L2 trajectories compile into L0 TLB entries (`>= 3` clean hits), then evict warm residuals to cold NVMe |
+| *Residual Tensor Payload* | *Orthogonal Residual State* ($\mathcal{I}_{\text{raw}} \setminus \mathcal{I}_{\text{sym}}$) with lossless partition conservation (`sym + res = raw`) |
+| *Cache Coloring* | `<= 24 MiB` SLC locked (`<= 8 MiB` module TLB + `<= 6 MiB` lattice/trie + `<= 10 MiB` micro-core); DRAM weight streams quarantined `No-Allocate` |
+| *Page-Fault Dispatch* | *3-Trigger Fault Elevator*: work-conserving single-Actor zero-wait dispatch + concurrent coalescing + bounded foreground deadline (`<= 2000 us`) |
 
 ** 2. Module Decomposition & Yuanxu Interfaces Under =Runtime.emmu=
 
