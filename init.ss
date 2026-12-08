@@ -16,6 +16,8 @@
     :test-dir "./t"
     (types)
     (contracts)
+    (protocols)
+    (codec)
     (ops)
     (telemetry)
     (pipelines)

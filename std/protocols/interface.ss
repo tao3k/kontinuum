@@ -1,0 +1,45 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu module declaration for `Std.Protocols` (ADR-0202 Wave-15).
+
+(import (only-in :clan/poo/object .def .o)
+        "types.ss"
+        (prefix-in "objects.ss" impl.))
+
+(export Protocols)
+
+(.def Protocols
+  identity: 'protocols
+  tags: '(kontinuum
+          kontinuum.layer.std
+          kontinuum.cap.mop-protocols
+          kontinuum.cap.staged-dispatch)
+  core:
+  (.o admissions: (.o)
+      scope-contract: StdProtocolsScopeType
+      exports:
+      (.o prototypes: (.o protocol-component-base: impl.ProtocolComponentBase.
+                          lowered-snapshot-mixin: impl.LoweredSnapshotMixin.
+                          pipeline-stage-base: impl.PipelineStageBase.)
+          classes: (.o protocol-component: impl.ProtocolComponentClass
+                       pipeline-stage: impl.PipelineStageClass
+                       make-checked-protocol-class: impl.make-checked-protocol-class)
+          generics: (.o protocol-component-id: impl.protocol-component-id
+                        protocol-validated: impl.protocol-validated
+                        lower-protocol: impl.lower-protocol
+                        execute-stage-for-regime: impl.execute-stage-for-regime)
+          dispatch-cache: (.o make: impl.clos-gen-cache-create
+                              call!: impl.clos-gen-cache-call!
+                              generation: impl.clos-gen-cache-generation
+                              hits: impl.clos-gen-cache-hits
+                              misses: impl.clos-gen-cache-misses
+                              refreshes: impl.clos-gen-cache-refreshes)
+          types: (.o protocol-component-record: ProtocolComponentRecordType
+                     protocol-component-sealed: ProtocolComponentSealedRecordType
+                     pipeline-stage-record: PipelineStageRecordType
+                     pipeline-stage-sealed: PipelineStageSealedRecordType
+                     protocol-component-contract: ProtocolComponentContract
+                     pipeline-stage-contract: PipelineStageContract)))
+  features: (.o))

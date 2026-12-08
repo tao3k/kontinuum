@@ -21,7 +21,8 @@
 ;;; `(.def NewDType. [QuantDTypeProto.] ...)` + `(register-dtype-proto! NewDType.)`
 ;;; + open CLOS `.defmethod`s without modifying `Std.Types`.
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/list/walist
+        (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "types.ss"
         "still-slab.ss")
@@ -57,6 +58,7 @@
   dtype-proto-bytes-for-elems     dtype-proto-bytes-for-elems$clos-generic
   dtype-proto-quantized?          dtype-proto-quantized?$clos-generic
   dtype-proto-zero-ulp-compatible? dtype-proto-zero-ulp-compatible?$clos-generic
+  dtype-byte-footprint            dtype-byte-footprint$clos-generic
 
   ;; Open Extensible Registry & Backward-Compatible Lookup API
   register-dtype-proto!
@@ -224,17 +226,60 @@
 (def (dtype-all-specs) => :list
   (hash-values +dtype-spec-table+))
 
-(.def DTypeRegistry.
-  lookup: (lambda (sym) (dtype-lookup sym))
+(defmethod {:json dtype-spec}
+  (lambda (self)
+    (using (d self :- dtype-spec)
+      (walist (list (cons "name" (symbol->string d.name))
+                    (cons "ggml_wire_id" d.ggml-wire-id)
+                    (cons "block_elems" d.block-elems)
+                    (cons "block_bytes" d.block-bytes)
+                    (cons "bits_per_weight" d.bits-per-weight)
+                    (cons "quantized" d.quantized?))))))
+
+(def (%dtype-spec-find specs sym)
+  (let lp ((xs specs))
+    (cond
+      ((null? xs) #f)
+      ((eq? (dtype-spec-name (car xs)) sym) (car xs))
+      (else (lp (cdr xs))))))
+
+(def (%dtype-spec-bytes-for-elems spec n-elems)
+  (let ((be (dtype-spec-block-elems spec))
+        (bb (dtype-spec-block-bytes spec)))
+    (if (<= n-elems 0)
+      0
+      (* (quotient (+ n-elems (- be 1)) be) bb))))
+
+(.def (DTypeRegistry. self)
+  specs: (dtype-all-specs)
+  lookup: (lambda (sym)
+            (or (%dtype-spec-find (.@ self specs) sym)
+                (dtype-lookup sym)))
   proto: (lambda (sym) (dtype-symbol->proto sym))
   register!: (lambda (proto) (register-dtype-proto! proto))
-  known?: (lambda (sym) (dtype-known? sym))
-  block-elems: (lambda (sym) (dtype-block-elems sym))
-  block-bytes: (lambda (sym) (dtype-block-bytes sym))
-  bytes-for-elems: (lambda (sym n) (dtype-bytes-for-elems sym n))
-  bits-per-weight: (lambda (sym) (dtype-bits-per-weight sym))
-  all-specs: (lambda () (dtype-all-specs))
+  known?: (lambda (sym) (if (.call self lookup sym) #t #f))
+  block-elems: (lambda (sym)
+                 (let ((sp (.call self lookup sym)))
+                   (unless sp (error "unknown dtype symbol" sym))
+                   (dtype-spec-block-elems sp)))
+  block-bytes: (lambda (sym)
+                 (let ((sp (.call self lookup sym)))
+                   (unless sp (error "unknown dtype symbol" sym))
+                   (dtype-spec-block-bytes sp)))
+  bytes-for-elems: (lambda (sym n)
+                     (let ((sp (.call self lookup sym)))
+                       (unless sp (error "unknown dtype symbol" sym))
+                       (%dtype-spec-bytes-for-elems sp n)))
+  bits-per-weight: (lambda (sym)
+                     (let ((sp (.call self lookup sym)))
+                       (unless sp (error "unknown dtype symbol" sym))
+                       (dtype-spec-bits-per-weight sp)))
+  all-specs: (lambda () (.@ self specs))
   all-protos: (lambda () (dtype-proto-all)))
+
+(.defgeneric dtype-byte-footprint (registry sym n-elems))
+(.defmethod (dtype-byte-footprint (registry (prototype DTypeRegistry.)) sym n-elems)
+  (.call registry bytes-for-elems sym n-elems))
 
 (def TensorViewOps.
   (let ((%tv-make make-tensor-view)

@@ -11,7 +11,8 @@
 ;;; delegated directly to `Std.Types`'s open `DTypeProto.` hierarchy (SSOT).
 
 (import :std/sync/spinlock
-        (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .slot? object?)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
         (only-in :clan/poo/type element?)
         "../types/objects.ss"
         "types.ss"
@@ -21,6 +22,9 @@
   (import: "types.ss")
   (import: "protocols.ss")
   AlgorithmEngineBase.
+  AlgorithmEngineClass
+  engine-describe
+  engine-describe$clos-generic
   SpinlockMemoizedMixin.
   ggml-wire-dtype->symbol
   symbol->ggml-wire-dtype
@@ -46,6 +50,17 @@
                       (unless (element? AlgorithmContract self)
                         (error "AlgorithmContract violation" self))
                       self))
+
+;; Checked class factory enforcing `AlgorithmContract` at instantiation.
+(.def AlgorithmEngineClass
+  .new/checked: (lambda (overrides)
+                  (let ((inst (.cc AlgorithmEngineBase. overrides)))
+                    (.call inst assert-contract!))))
+
+;; Open CLOS-MOP descriptor generic over any `AlgorithmEngineBase.` prototype.
+(.defgeneric engine-describe (engine))
+(.defmethod (engine-describe (engine (prototype AlgorithmEngineBase.)))
+  (.call engine describe))
 
 (.def (SpinlockMemoizedMixin. self [AlgorithmEngineBase.])
   make-memo-cache: (lambda ()

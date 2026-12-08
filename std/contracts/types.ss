@@ -37,6 +37,7 @@
   LifecycleResultType
   AnyFunctionType
   AlgorithmContract
+  AlgorithmRecordType
   EngineProtocolContract
   StillSlabSchemaContract
   make-feature-scope-contract
@@ -109,6 +110,9 @@
        identity: 'kontinuum.std.algorithm-contract))
 
 ;; Composed Record contract extending `AlgorithmContract` with MOP protocol metadata.
+;; Canonical alias for open `Record` algorithm contract.
+(def AlgorithmRecordType AlgorithmContract)
+
 (define-type EngineProtocolContract
   (.cc (.mix (Record mop-protocol-version: [PositiveInt])
              AlgorithmContract)
