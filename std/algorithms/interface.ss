@@ -42,7 +42,8 @@
           kontinuum.cap.still-ring-slab
           kontinuum.cap.tool-effect-and-causal-handoff
           kontinuum.cap.turn-quiescent-config-governor
-          kontinuum.cap.coherent-serving-lease-governor)
+          kontinuum.cap.coherent-serving-lease-governor
+          kontinuum.cap.decision-head-uma-lease-governor)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -75,7 +76,8 @@
                           still-ring-slab: impl.StillByteRingSlab.
                           tool-effect-and-causal-handoff: impl.ToolEffectAndHandoffEngine.
                           turn-quiescent-config-governor: impl.TurnQuiescentConfigEngine.
-                          coherent-serving-lease-governor: impl.CoherentServingLeaseEngine.)))
+                          coherent-serving-lease-governor: impl.CoherentServingLeaseEngine.
+                          decision-head-uma-lease-governor: impl.DecisionHeadUmaLeaseEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -104,4 +106,5 @@
               still-ring-slab
               tool-effect-and-causal-handoff
               turn-quiescent-config-governor
-              coherent-serving-lease-governor))
+              coherent-serving-lease-governor
+              decision-head-uma-lease-governor))

@@ -54,7 +54,8 @@
    mlp0-w mlp0-b mlp2-w mlp2-b
    metal-eval-fn
    metal-resident-eval-fn
-   metal-act-info-fn)
+   metal-act-info-fn
+   metal-lease-fn)
   final: #t)
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
@@ -212,7 +213,7 @@
                  H D L NH HD F eps temp
                  qpw qpb opw opb qcw ocw blks
                  #f #f #f #f #f #f
-                 #f #f #f)))
+                 #f #f #f #f)))
             ((linear-probe)
              (let* ((pw-nm (bind 'probe-w))
                     (pb-nm (bind 'probe-b))
@@ -230,7 +231,7 @@
                    (get pw-nm d-in)
                    (geto pb-nm 1)
                    #f #f #f #f
-                   #f #f #f))))
+                   #f #f #f #f))))
             ((mlp-verifier)
              (let* ((m0w-nm (bind 'mlp0-w))
                     (m0b-nm (bind 'mlp0-b))
@@ -253,7 +254,7 @@
                    (geto m0b-nm F)
                    (get m2w-nm F)
                    (geto m2b-nm 1)
-                   #f #f #f))))
+                   #f #f #f #f))))
             (else
              (error "decision-head-load: unsupported head-kind" kind))))))))
 
@@ -272,9 +273,10 @@
 (def (set-decision-head-metal-eval-fn! head fn)
   (set! (decision-head-metal-eval-fn head) fn))
 
-(def (set-decision-head-metal-resident-hooks! head resident-fn act-info-fn)
+(def (set-decision-head-metal-resident-hooks! head resident-fn act-info-fn (lease-fn #f))
   (set! (decision-head-metal-resident-eval-fn head) resident-fn)
-  (set! (decision-head-metal-act-info-fn head) act-info-fn))
+  (set! (decision-head-metal-act-info-fn head) act-info-fn)
+  (set! (decision-head-metal-lease-fn head) lease-fn))
 
 (def (decision-head-info head)
   (list (cons 'head-profile-id (.@ (decision-head-profile head) head-profile-id))

@@ -20,11 +20,14 @@
 ;;;     buffers immune to `gpu-prog-reset!`, with automatic CPU fallback.
 
 (import :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head.ss")
 
 (export
   (struct-out decision-head-metal-mount)
   decision-head-mount-metal!
+  with-decision-head-metal-lease!
+  decision-head-metal-mount-lease-telemetry
   decision-head-eval-metal
   decision-head-eval-metal-resident!
   decision-head-verify-metal-parity!)
@@ -364,8 +367,31 @@ kernel void dh_scale_logits_f32(
    ;; Scratch activation offsets
    a-qh a-oh a-concat a-qemb a-opts a-norm a-qkv a-attn a-ffn a-qc a-oc a-logits
    tape-u8 logits-f32
-   mount-ms)
+   mount-ms
+   mount-mu uma-lease)
   final: #t)
+
+(def (%dh-actor-id)
+  (fxmax 1 (fxand (##object->serial-number (current-thread)) #x3FFFFFFF)))
+
+;; M29b: Exclusive True-SMP Metal UMA mount lease spanning zero-copy blits + tape eval.
+(def (with-decision-head-metal-lease! mnt thunk)
+  (let ((mu  (decision-head-metal-mount-mount-mu mnt))
+        (ul  (decision-head-metal-mount-uma-lease mnt))
+        (aid (%dh-actor-id)))
+    (when (fx> (uma-lease-owner ul) 0)
+      (uma-lease-record-wait-contention! ul))
+    (mutex-lock! mu)
+    (unwind-protect
+      (let-values (((ok? lgen) (uma-lease-try-acquire! ul aid)))
+        (unless ok?
+          (error "with-decision-head-metal-lease!: exclusive UMA lease violation" aid))
+        (unwind-protect (thunk aid lgen)
+          (uma-lease-release! ul aid)))
+      (mutex-unlock! mu))))
+
+(def (decision-head-metal-mount-lease-telemetry mnt)
+  (uma-lease-telemetry (decision-head-metal-mount-uma-lease mnt)))
 
 (def (%resolve-gpu-prog prog-or-sess)
   (cond
@@ -498,17 +524,21 @@ kernel void dh_scale_logits_f32(
                   a-qh a-oh a-concat a-qemb a-opts a-norm a-qkv a-attn a-ffn a-qc a-oc a-logits
                   (make-u8vector (fx* n-disps +dev-disp-bytes+) 0)
                   (make-f32vector mk 0.0)
-                  (- (%now-ms) t0))))
+                  (- (%now-ms) t0)
+                  (make-mutex 'decision-head-metal-mount)
+                  (uma-lease-create))))
           (set-decision-head-metal-eval-fn!
             head
             (lambda (h qh ohs temp-ov)
               (decision-head-eval-metal mnt h qh ohs temp-ov)))
           (set-decision-head-metal-resident-hooks!
             head
-            (lambda (h k temp-ov)
-              (decision-head-eval-metal-resident! mnt h k temp-ov))
+            (lambda (h k temp-ov (aid #f) (lgen #f))
+              (decision-head-eval-metal-resident! mnt h k temp-ov aid lgen))
             (lambda ()
-              (values prog act-buf a-qh a-oh mk)))
+              (values prog act-buf a-qh a-oh mk))
+            (lambda (thunk)
+              (with-decision-head-metal-lease! mnt thunk)))
           mnt)))))
 
 ;; Shared core: executes ONE Metal blind tape over already-populated `a-qh` and
@@ -663,16 +693,21 @@ kernel void dh_scale_logits_f32(
             (f64vector-set! probs k (fl* (f64vector-ref probs k) inv-z)))))
       (values best-idx probs logits (- (%now-ms) t0)))))
 
-;; M22 Zero-Copy Resident Evaluator: assumes `a-qh` and `a-oh[0..K-1]` are
-;; already resident in `act-buf` (populated via `model-session-copy-hidden-to-buf!`).
-(def (decision-head-eval-metal-resident! mnt head K (temp-override #f))
+;; M22+M29b Zero-Copy Resident Evaluator: enforces exclusive UMA lease & generation fence.
+(def (decision-head-eval-metal-resident! mnt head K (temp-override #f) (actor-id #f) (lease-gen #f))
   (let ((HD (decision-head-head-dim head)))
     (when (or (fx< K 2)
               (fx> K (decision-head-metal-mount-max-k mnt))
               (and (eq? (decision-head-head-kind head) 'option-set-interactor-bilinear)
                    (fx> HD +dh-metal-max-hd+)))
       (error "decision-head-eval-metal-resident!: out-of-bounds K or HD" K HD))
-    (%eval-metal-core! mnt head K temp-override (%now-ms))))
+    (if (and (fixnum? actor-id) (fixnum? lease-gen))
+      (let ((ul (decision-head-metal-mount-uma-lease mnt)))
+        (unless (uma-lease-verify-resident! ul actor-id lease-gen)
+          (error "decision-head-eval-metal-resident!: stale or unowned UMA lease" actor-id lease-gen))
+        (%eval-metal-core! mnt head K temp-override (%now-ms)))
+      (with-decision-head-metal-lease!
+        mnt (lambda (_aid _lg) (%eval-metal-core! mnt head K temp-override (%now-ms)))))))
 
 ;; Standard Host-Input Metal Evaluator (auto-fallback to CPU if K > max-k or HD > 256).
 (def (decision-head-eval-metal mnt head q-hidden opt-hiddens (temp-override #f))
@@ -689,19 +724,22 @@ kernel void dh_scale_logits_f32(
                 (fx> HD +dh-metal-max-hd+)))
        (decision-head-eval-cpu head q-hidden opt-hiddens temp-override))
       (else
-       (let ((t0   (%now-ms))
-             (prog (decision-head-metal-mount-prog mnt))
-             (ab   (decision-head-metal-mount-act-buf mnt))
-             (a-qh (decision-head-metal-mount-a-qh mnt))
-             (a-oh (decision-head-metal-mount-a-oh mnt)))
-         (gpu-prog-write-f32! prog ab a-qh q-hidden H)
-         (if (list? opt-hiddens)
-           (let lp ((xs opt-hiddens) (i 0))
-             (when (pair? xs)
-               (gpu-prog-write-f32! prog ab (fx+ a-oh (fx* i (fx* H 4))) (car xs) H)
-               (lp (cdr xs) (fx+ i 1))))
-           (gpu-prog-write-f32! prog ab a-oh opt-hiddens (fx* K H)))
-         (%eval-metal-core! mnt head K temp-override t0))))))
+       (with-decision-head-metal-lease!
+         mnt
+         (lambda (_aid _lg)
+           (let ((t0   (%now-ms))
+                 (prog (decision-head-metal-mount-prog mnt))
+                 (ab   (decision-head-metal-mount-act-buf mnt))
+                 (a-qh (decision-head-metal-mount-a-qh mnt))
+                 (a-oh (decision-head-metal-mount-a-oh mnt)))
+             (gpu-prog-write-f32! prog ab a-qh q-hidden H)
+             (if (list? opt-hiddens)
+               (let lp ((xs opt-hiddens) (i 0))
+                 (when (pair? xs)
+                   (gpu-prog-write-f32! prog ab (fx+ a-oh (fx* i (fx* H 4))) (car xs) H)
+                   (lp (cdr xs) (fx+ i 1))))
+               (gpu-prog-write-f32! prog ab a-oh opt-hiddens (fx* K H)))
+             (%eval-metal-core! mnt head K temp-override t0))))))))
 
 ;; M18/M24 Parity Verifier: runs Metal UMA tape vs Pure-Scheme CPU reference.
 (def (decision-head-verify-metal-parity! mnt head q-hidden opt-hiddens (tol 1e-3))

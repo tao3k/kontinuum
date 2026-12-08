@@ -33,9 +33,11 @@
   probationary-distiller-note-promotion-and-check-seal!
   probationary-distiller-observe!
   probationary-distiller-purge-cone!
+  probationary-distiller-purge-all!
   probationary-distiller-candidate-count
   probationary-distiller-telemetry
-  serving-config-proto->bridge-params)
+  serving-config-proto->bridge-params
+  serving-config-proto->semantic-params)
 
 (def +distiller-default-max-entries+ 256)
 (def +distiller-default-k+ 3)
@@ -210,6 +212,17 @@
           (atomic-fxbox-fetch-add! d.cone-purges n (memory-order relaxed)))
         n))))
 
+(def (probationary-distiller-purge-all! (d : probationary-distiller)) => :fixnum
+  (let ((mu d.mu)
+        (tbl d.table))
+    (mutex-lock! mu)
+    (let ((n (hash-length tbl)))
+      (when (fx> n 0) (hash-clear! tbl))
+      (mutex-unlock! mu)
+      (when (fx> n 0)
+        (atomic-fxbox-fetch-add! d.cone-purges n (memory-order relaxed)))
+      n)))
+
 (def (probationary-distiller-candidate-count (d : probationary-distiller)) => :fixnum
   (mutex-lock! d.mu)
   (let ((n (hash-length d.table)))
@@ -247,3 +260,18 @@
            (cl-sl  (fxmax 100 (fxmin 1500 (if (fixnum? sl-us) sl-us 1200))))
            (cl-k   (fxmax 1 (fxmin 16 (if (fixnum? k-raw) k-raw +distiller-default-k+)))))
       (values mw en? cl-sl cl-k fmode))))
+
+;; M29a: Extract semantic serving policy knobs (`enable-thinking?`, `proj-mode-code`,
+;; `gdn-snapshot-slots`) from `ServingConfigDomain.` for TurnConfigFence & LeaseSlab sync.
+(def (serving-config-proto->semantic-params proto)
+  (if (not (object? proto))
+    (values #t 1 8)
+    (let* ((eth   (if (.slot? proto 'enable-thinking) (not (not (.@ proto enable-thinking))) #t))
+           (fmode (if (.slot? proto 'fact-projection-mode) (.@ proto fact-projection-mode) 'dfa-constrained))
+           (gdn   (if (.slot? proto 'gdn-snapshot-slots) (.@ proto gdn-snapshot-slots) 8))
+           (pcode (cond ((eq? fmode 'disabled) 0)
+                        ((eq? fmode 'decision-head) 2)
+                        ((eq? fmode 'tool-boundary) 3)
+                        (else 1)))
+           (cl-g  (fxmax 1 (fxmin 32 (if (fixnum? gdn) gdn 8)))))
+      (values eth pcode cl-g))))

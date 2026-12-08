@@ -47,7 +47,8 @@
       +still-ring-slab
       +tool-effect-and-causal-handoff
       +turn-quiescent-config-governor
-      +coherent-serving-lease-governor)
+      +coherent-serving-lease-governor
+      +decision-head-uma-lease-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

@@ -197,7 +197,10 @@
                     contract-err
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
-                  (let* ((_cfg-reloaded (poll-serve-dynamic-config-throttled!))
+                  (let* ((_cfg-reloaded (let ((n (poll-serve-dynamic-config-throttled!)))
+                                          (when (fx> n 0)
+                                            (post-bandwidth-sync-dynamic-config! (default-post-bandwidth-live-bridge)))
+                                          n))
                          (_pb-cfg-sync  (when (fx> _cfg-reloaded 0)
                                           (post-bandwidth-sync-dynamic-config!
                                             (default-post-bandwidth-live-bridge))))

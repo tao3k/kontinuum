@@ -32,7 +32,8 @@
         (only-in "still-ring-slab.ss" StillByteRingSlab.)
         (only-in "tool-effect-and-causal-handoff.ss" ToolEffectAndHandoffEngine.)
         (only-in "turn-quiescent-config-governor.ss" TurnQuiescentConfigEngine.)
-        (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.))
+        (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.)
+        (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -65,4 +66,5 @@
   StillByteRingSlab.
   ToolEffectAndHandoffEngine.
   TurnQuiescentConfigEngine.
-  CoherentServingLeaseEngine.)
+  CoherentServingLeaseEngine.
+  DecisionHeadUmaLeaseEngine.)
