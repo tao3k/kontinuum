@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Fifteen Fundamental Ceilings Broken & Verified Gain Boundaries
+#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Eighteen Fundamental Ceilings Broken & Verified Gain Boundaries
 #+PROPERTY: ARTIFACT_CLASS architecture
 #+OPTIONS: toc:2
 
-* Architecture Audit: Red-Blue Adversarial Reflection, Fifteen Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
+* Architecture Audit: Red-Blue Adversarial Reflection, Eighteen Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
 :PROPERTIES:
 :ID: kont-arch-red-blue-ceiling-break-audit
 :ARTIFACT_KIND: architecture
@@ -21,9 +21,9 @@
 :QUINT_SPEC: dev/proofs/quint/red_blue_adversarial_stress_spec.qnt
 :END:
 
-** 1. Fifteen Fundamental Ceilings Broken (Beyond Bandwidth & Mainstream LLM Limits)
+** 1. Eighteen Fundamental Ceilings Broken (Beyond Bandwidth, Transformer Attention History & Single-Vendor Silicon)
 
-Kontinuum does not merely optimize local inference throughput; it dismantles fifteen structural ceilings hard-wired into mainstream LLM architectures, distributed agents, static compilers, and forward-only runtimes:
+Kontinuum does not merely optimize local inference throughput; it dismantles eighteen structural ceilings hard-wired into mainstream Transformer engines, single-vendor accelerators, static compilers, and forward-only runtimes:
 
 | # | Fundamental Ceiling Broken | Root Structural Cause in Mainstream Systems | Kontinuum Architectural Breakthrough | Fundamental Problem Solved |
 |---|---|---|---|---|
@@ -42,6 +42,9 @@ Kontinuum does not merely optimize local inference throughput; it dismantles fif
 | *13* | *Fixed Kernel Library & Static Compiler-Backend Split* | Lowering symbolic equivalence classes onto fixed hand-written kernels pays redundant intermediate DRAM round-trips and GPU launches, while unconstrained fusion risks OOB/aliasing/VSync UB | *Proof-Carrying Epistemic-to-Silicon Joint Synthesis* (compositional fusion induction + bounds/alias proof + `<= 1500 us` VSync / `<= 24 MiB` SLC + Defect M2 effect fence) | Eliminates `2 * (stages - 1) * tileBytes` DRAM round-trips and `stages - 1` launches with `0` OOB/drift/rewind leaks ([[file:../designs/epistemic-to-silicon-joint-synthesis-architecture.org][spec]]) |
 | *14* | *Forward-Only Irreversible Execution & Full-Prefix Rollback Recompute* | Irreversible state overwrites force discarding downstream work and re-running full prefill/derivation from step `0` whenever an assumption or mid-trace premise changes | *Reversible Epistemic Continuation & Zero-Recompute Time-Travel* (invertible causal delta group action + surgical causal-cone rewind + SRFI-226 branch isolation + monotonic 44-bit epoch) | Exact arbitrary `k`-step rewind of affected causal cones with `0` full-prefix recomputes and `0` ABA header replay ([[file:../designs/reversible-epistemic-continuation-architecture.org][spec]]) |
 | *15* | *Raw Token & Dense Tensor Representation Tax* | Serializing dense neural activations or raw token streams wastes bus/DRAM bits and energy on structure already entailed by shared proofs and CSTs, while unwitnessed lossy compression corrupts kernels | *Information-Theoretic Semantic Residual Compression & Bijective Transport* (exact `decode (encode raw) = raw` + `0`-bit entailment collapse + Defect M3 rejection gate) | Strict MDL wire-bit and energy dominance (`proofBits + residualBits < rawTensorBits`) with `0` silent corruptions ([[file:../designs/semantic-residual-compression-transport-architecture.org][spec]]) |
+| *16* | *Growing `O(N)` Transformer Attention-History & FP16/Q4 Low-RAM Wall* | Retaining linear per-token attention keys across long chat sessions and FP16/Q4 weights provably OOMs cheap single machines and degrades ITL linearly with turn count | *Keyless Constant-Memory State Folding* (`O(1)` folded recurrent state + `<= 32` bounded sparse exact-recall anchors + margin-safe `<= 2`-bit LUT weights `>= 8x` smaller than FP16) | Constant `O(1)` working RAM (`<= 2048 MiB`) and constant interactive chat ITL (`<= 8000 us`) with `0` argmax flips across arbitrary turns ([[file:../designs/keyless-constant-memory-state-folding-architecture.org][spec]]) |
+| *17* | *Peak-TFLOPS Vanity & CUDA-Only Silicon Homogeneity* | Waking high-power Matrix/Cube arrays for narrow-batch chat wastes Joules, trips thermal throttling, and locks engines to one vendor while unfenced UB writes corrupt tensors | *Energy-Optimal Asymmetric Silicon Lowering* (`J/VCA` break-even router across Ascend DaVinci Cube/Vector/UB, Apple Metal/AMX, and Commodity CPU + Defect M4 ping-pong UB fence + `<= 35000 mW` TDP cap) | Strictly lower Joules/answer and latency on low-cost & Huawei Ascend hardware with `0` UB bank races and `0` multi-backend drift ([[file:../designs/asymmetric-silicon-energy-optimal-lowering-architecture.org][spec]]) |
+| *18* | *Fit-Full-Model-in-RAM-or-Swap-Collapse Wall* | Relying on OS `mmap`/swap demand-paging on low-RAM single machines stalls interactive chat on every synchronous page fault, while unfenced prefetch rings clobber active layers | *Zero-Swap Overlapped Ping-Pong Weight Streaming & Fused Register/UB Dequant* (`2`-slot generation-fenced ring + `prefetchUs <= computeUs` + `0` FP16 DRAM spills + Defect M5 guard) | Depth-independent working RAM (`<= 512 MiB`) with `0` swap faults, `0` active-slot clobbers, and full I/O latency hiding ([[file:../designs/zero-swap-streaming-chat-latency-architecture.org][spec]]) |
 
 ** 2. Red-Team vs. Blue-Team Adversarial Stress-Test Matrix
 

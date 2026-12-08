@@ -23,7 +23,8 @@
         (only-in "epistemic-tlb-slab.ss" EpistemicTlbSlab.)
         (only-in "epistemic-governor.ss" EpistemicGovernor.)
         (only-in "epistemic-frontier-kernels.ss" EpistemicFrontierKernels.)
-        "lineage-pool.ss")
+        "lineage-pool.ss"
+        (only-in "single-node-lowmem-energy-engine.ss" SingleNodeLowmemEnergyEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -47,4 +48,5 @@
   EpistemicTlbSlab.
   EpistemicGovernor.
   EpistemicFrontierKernels.
-  LineagePoolDrafter.)
+  LineagePoolDrafter.
+  SingleNodeLowmemEnergyEngine.)

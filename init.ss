@@ -38,7 +38,8 @@
       +epistemic-tlb-slab
       +epistemic-governor
       +epistemic-frontier-kernels
-      +lineage-pool)
+      +lineage-pool
+      +single-node-lowmem-energy-engine)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

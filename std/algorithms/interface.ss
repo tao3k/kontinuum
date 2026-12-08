@@ -33,7 +33,8 @@
           kontinuum.cap.epistemic-tlb-slab
           kontinuum.cap.epistemic-governor
           kontinuum.cap.epistemic-frontier-kernels
-          kontinuum.cap.lineage-pool)
+          kontinuum.cap.lineage-pool
+          kontinuum.cap.single-node-lowmem-energy-engine)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -57,7 +58,8 @@
                           epistemic-tlb-slab: impl.EpistemicTlbSlab.
                           epistemic-governor: impl.EpistemicGovernor.
                           epistemic-frontier-kernels: impl.EpistemicFrontierKernels.
-                          lineage-pool: impl.LineagePoolDrafter.)))
+                          lineage-pool: impl.LineagePoolDrafter.
+                          single-node-lowmem-energy-engine: impl.SingleNodeLowmemEnergyEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -77,4 +79,5 @@
               epistemic-tlb-slab
               epistemic-governor
               epistemic-frontier-kernels
-              lineage-pool))
+              lineage-pool
+              single-node-lowmem-energy-engine))
