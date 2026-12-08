@@ -29,7 +29,9 @@
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
 
-(export make-cbmc-verifier-engine
+(export +idwr-tcp-max-frame-bytes+
+        idwr-tcp-frame-length-valid?
+        make-cbmc-verifier-engine
         make-sysml-verifier-engine
         memtree-journal-consolidate-episode!
         spawn-idwr-tcp-bridge!
@@ -61,6 +63,28 @@
     ((%substr? out "assertion")           'cbmc-assertion-failure)
     (else                                 'cbmc-verification-failed)))
 
+(def +idwr-tcp-max-frame-bytes+ 1048576)
+
+(def %oracle-tmp-mu (make-mutex 'kont-oracle-tmp-seq))
+(def %oracle-tmp-seq 0)
+
+(def (%next-oracle-tmp-path (prefix : :string) (ci : :fixnum) (ext : :string)) => :string
+  (mutex-lock! %oracle-tmp-mu)
+  (let ((n (fx+ %oracle-tmp-seq 1)))
+    (set! %oracle-tmp-seq n)
+    (mutex-unlock! %oracle-tmp-mu)
+    (string-append prefix "_" (number->string (##os-getpid)) "_"
+                   (number->string n) "_" (number->string ci) ext)))
+
+(def (idwr-tcp-frame-length-valid? blen (max-bytes +idwr-tcp-max-frame-bytes+)) => :boolean
+  (if (and (fixnum? blen)
+           (fixnum? max-bytes)
+           (fx> max-bytes 0)
+           (fx<= max-bytes +idwr-tcp-max-frame-bytes+)
+           (fx> blen 0)
+           (fx<= blen max-bytes))
+    #t #f))
+
 (def (make-cbmc-verifier-engine eid cand-harness-fn
                                 cbmc-path:   (cbin : :string := "/opt/homebrew/bin/cbmc")
                                 include-dir: (inc #f)
@@ -69,7 +93,7 @@
     eid
     (lambda (_self _child ci _probs prov)
       (let* ((src  (cand-harness-fn ci prov))
-             (path (string-append tpre "_" (number->string ci) ".c"))
+             (path (%next-oracle-tmp-path tpre ci ".c"))
              (args (append '("--z3" "--bounds-check" "--signed-overflow-check" "--unsigned-overflow-check")
                            (if inc (list "-I" inc) '())
                            (list path))))
@@ -92,7 +116,7 @@
     eid
     (lambda (_self _child ci _probs prov)
       (let* ((src  (cand-sysml-fn ci prov))
-             (path (string-append tpre "_" (number->string ci) ".sysml"))
+             (path (%next-oracle-tmp-path tpre ci ".sysml"))
              (args (append '("-strict" "-no-record-cache" "-validate")
                            (if cexpr (list "-calc" cexpr) '())
                            (list path))))
@@ -184,7 +208,7 @@
             #f
             (lp (fx+ off got))))))))
 
-(def (%read-framed-u8 port)
+(def (%read-framed-u8 port (max-bytes +idwr-tcp-max-frame-bytes+))
   (let ((hdr (%read-exact-u8 port 4)))
     (if (not hdr)
       #f
@@ -193,19 +217,27 @@
                          (* (u8vector-ref hdr 2) 256)
                          (u8vector-ref hdr 3)))
              (blen    (bitwise-and raw-hdr #x3fffffff)))
-        (let ((body (%read-exact-u8 port blen)))
-          (if (not body)
-            #f
-            (let ((full (make-u8vector (fx+ 4 blen) 0)))
-              (subu8vector-move! hdr 0 4 full 0)
-              (subu8vector-move! body 0 blen full 4)
-              (cons 'framed full))))))))
+        (if (not (idwr-tcp-frame-length-valid? blen max-bytes))
+          #f
+          (let ((body (%read-exact-u8 port blen)))
+            (if (not body)
+              #f
+              (let ((full (make-u8vector (fx+ 4 blen) 0)))
+                (subu8vector-move! hdr 0 4 full 0)
+                (subu8vector-move! body 0 blen full 4)
+                (cons 'framed full)))))))))
 
 ;; Spawns a real loopback TCP listener serving length-prefixed binary `fast-rpc`
 ;; `OP_IDWR_DECIDE` (`opcode 16`) frames directly backed by a live `idwr-mesh-actor`.
 ;; Handler callback `(on-req decoded-alist) -> framed-reply-pair`.
-(def (spawn-idwr-tcp-bridge! (port-num : :fixnum) on-req-fn)
-  (let* ((srv     (open-tcp-server (list port-number: port-num
+;; Fail-closed frame length cap (`ADR-0176`, `REQ-JPROTO-89`): rejects zero or
+;; oversized frames BEFORE heap allocation (`<= +idwr-tcp-max-frame-bytes+`).
+(def (spawn-idwr-tcp-bridge! (port-num : :fixnum) on-req-fn
+                             max-frame-bytes: (max-bytes : :fixnum := +idwr-tcp-max-frame-bytes+))
+  (let* ((cap     (if (and (fx> max-bytes 0) (fx<= max-bytes +idwr-tcp-max-frame-bytes+))
+                    max-bytes
+                    +idwr-tcp-max-frame-bytes+))
+         (srv     (open-tcp-server (list port-number: port-num
                                          local-address: "127.0.0.1"
                                          reuse-address: #t)))
          (run-box (box #t))
@@ -216,7 +248,7 @@
                           (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                             (when (and conn (port? conn))
                               (try
-                                (let ((req-frame (%read-framed-u8 conn)))
+                                (let ((req-frame (%read-framed-u8 conn cap)))
                                   (when req-frame
                                     (let* ((dec (decode-idwr-mesh-fast-rpc "tcp-peer" req-frame))
                                            (rep (on-req-fn dec))
@@ -229,14 +261,15 @@
     (thread-start! th)
     (vector srv run-box th port-num)))
 
-(def (idwr-tcp-exchange-frame (port-num : :fixnum) req-framed-pair)
+(def (idwr-tcp-exchange-frame (port-num : :fixnum) req-framed-pair
+                              max-frame-bytes: (max-bytes : :fixnum := +idwr-tcp-max-frame-bytes+))
   (let ((conn (open-tcp-client (list server-address: "127.0.0.1" port-number: port-num))))
     (try
       (let ((raw (cdr req-framed-pair)))
         (write-subu8vector raw 0 (u8vector-length raw) conn)
         (force-output conn))
-      (let ((rep (%read-framed-u8 conn)))
-        (unless rep (error "idwr-tcp-exchange-frame: truncated TCP reply"))
+      (let ((rep (%read-framed-u8 conn max-bytes)))
+        (unless rep (error "idwr-tcp-exchange-frame: truncated or oversized TCP reply"))
         (decode-idwr-mesh-fast-rpc "127.0.0.1" rep))
       (finally (with-catch void (lambda () (close-port conn)))))))
 

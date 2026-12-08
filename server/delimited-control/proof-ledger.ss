@@ -24,7 +24,8 @@
         :std/algorithm/witness
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/delimited-control/session-timeline)
+        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner)
 
 (export
   idwr-proof-merkle-dag-admitted?
@@ -679,22 +680,65 @@
         ;; Critical-path LPT + model-affinity Kahn topological wave scheduler
         (let loop ((scheduled '()) (cur-model #f) (switches 0) (count 0))
           (if (>= count n)
-            (let ((order (reverse scheduled))
-                  (cp-alist
-                    (let clp ((u 0) (acc '()))
-                      (if (>= u n)
-                        (reverse acc)
-                        (clp (+ u 1)
-                             (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
-              `((was-cyclic            . ,cyclic?)
-                (post-break-acyclic    . ,acyc-ok?)
-                (scc-count-before      . ,scc0)
-                (scc-count-after       . ,(scc-partition-count part-dag))
-                (broken-cycle-edges    . ,broken)
-                (broken-cycle-count    . ,(length broken))
-                (model-switches        . ,switches)
-                (critical-path-weights . ,cp-alist)
-                (execution-order       . ,order)))
+            (let* ((order (reverse scheduled))
+                   (ord-ids (map (lambda (s) (cdr (assq 'id s))) order))
+                   (pre-edges
+                     (let elp ((u 0) (acc '()))
+                       (if (>= u n)
+                         acc
+                         (let ((uid (compact-graph-key g0 u)))
+                           (elp (+ u 1)
+                                (append (map (lambda (v) (cons uid (compact-graph-key g0 v)))
+                                             (compact-graph-neighbors g0 u))
+                                        acc))))))
+                   (post-edges
+                     (let elp ((u 0) (acc '()))
+                       (if (>= u n)
+                         acc
+                         (let ((uid (compact-graph-key g-dag u)))
+                           (elp (+ u 1)
+                                (append (map (lambda (v) (cons uid (compact-graph-key g-dag v)))
+                                             (compact-graph-neighbors g-dag u))
+                                        acc))))))
+                   (tenants
+                     (let tlp ((xs task-specs) (acc '()))
+                       (if (null? xs)
+                         (reverse acc)
+                         (let* ((s (car xs))
+                                (tp (assq 'tenant s)))
+                           (if (and tp (cdr tp))
+                             (tlp (cdr xs) (cons (cons (cdr (assq 'id s)) (cdr tp)) acc))
+                             (tlp (cdr xs) acc))))))
+                   (cp-alist
+                     (let clp ((u 0) (acc '()))
+                       (if (>= u n)
+                         (reverse acc)
+                         (clp (+ u 1)
+                              (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
+              (let-values (((asc-ok? asc-rep)
+                            (ascent-verify-workflow-schedule ids pre-edges post-edges ord-ids
+                                                             tenants: tenants)))
+                (if (not (and asc-ok?
+                              (eq? (not (not cyclic?))
+                                   (not (not (cdr (assq 'was-cyclic asc-rep)))))))
+                  #f
+                  (let-values (((_fr-ok? fr-rep)
+                                (ascent-workflow-ready-frontier ids post-edges '() '())))
+                    `((was-cyclic            . ,cyclic?)
+                      (post-break-acyclic    . ,acyc-ok?)
+                      (scc-count-before      . ,scc0)
+                      (scc-count-after       . ,(scc-partition-count part-dag))
+                      (broken-cycle-edges    . ,broken)
+                      (broken-cycle-count    . ,(length broken))
+                      (model-switches        . ,switches)
+                      (ascent-engine         . "gerbil-ascent-semi-naive")
+                      (ascent-verified       . #t)
+                      (ascent-pre-cycles     . ,(cdr (assq 'pre-cycle-nodes asc-rep)))
+                      (ascent-initial-ready  . ,(if (and fr-rep (assq 'ready-tasks fr-rep))
+                                                  (cdr (assq 'ready-tasks fr-rep))
+                                                  '()))
+                      (critical-path-weights . ,cp-alist)
+                      (execution-order       . ,order))))))
             (let ((best-u
                     (let find ((u 0) (bu -1) (b-cp -1) (b-aff -1))
                       (if (>= u n)

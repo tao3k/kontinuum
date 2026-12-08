@@ -37,6 +37,7 @@
         tx-file-fnv64
         tx-workspace-safe-rel-path?
         tx-workspace-resolve-path
+        tx-plan-admit-with-ascent
         make-tx-workspace
         tx-workspace-write!
         tx-workspace-rollback!
@@ -71,8 +72,18 @@
           (begin (close-input-port p) (list->string (reverse acc)))
           (lp (cons ch acc)))))))
 
+(def %tx-tmp-seq-mu (make-mutex 'kont-tx-tmp-seq))
+(def %tx-tmp-seq 0)
+
+(def (%next-tx-tmp-suffix) => :string
+  (mutex-lock! %tx-tmp-seq-mu)
+  (let ((n (fx+ %tx-tmp-seq 1)))
+    (set! %tx-tmp-seq n)
+    (mutex-unlock! %tx-tmp-seq-mu)
+    (string-append ".tx." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
+
 (def (%write-file-atomic! (path : :string) (content : :string))
-  (let ((tmp (string-append path ".tx.tmp")))
+  (let ((tmp (string-append path (%next-tx-tmp-suffix))))
     (let ((p (open-output-file tmp)))
       (display content p)
       (force-output p)
@@ -397,6 +408,73 @@
 (def (%cand-files cand)
   (let ((f (assq 'files cand))) (if f (cdr f) '())))
 
+(def (%cand-patch-units cand)
+  (let ((u (assq 'patch-units cand))) (if u (cdr u) #f)))
+
+;; Pre-write fail-closed admission gate (`ADR-0176`, `REQ-JPROTO-87`):
+;; validates every candidate relative path via `tx-workspace-safe-rel-path?`
+;; AND runs compiled `:gerbil-ascent` Kernel #3 (`ascent-verify-tx-dag-conflicts`)
+;; over either explicit `(patch-units ...)` or plain `(files ...)` declarations
+;; BEFORE mutating a single byte on disk.
+;; Returns `(values ok? reason-tag detail-alist)`.
+(def (tx-plan-admit-with-ascent cand)
+  (let* ((units (%cand-patch-units cand))
+         (files (%cand-files cand))
+         (patch-deps '())
+         (patch-writes '())
+         (unsafe-paths '()))
+    (if (list? units)
+      (for-each
+        (lambda (u)
+          (let* ((pid  (let ((p (assq 'id u))) (and p (cdr p))))
+                 (deps (let ((d (assq 'deps u))) (if (and d (list? (cdr d))) (cdr d) '())))
+                 (ufs  (let ((f (assq 'files u))) (if (and f (list? (cdr f))) (cdr f) '()))))
+            (for-each
+              (lambda (d) (set! patch-deps (cons (cons d pid) patch-deps)))
+              deps)
+            (for-each
+              (lambda (fc)
+                (let ((rel (and (pair? fc) (car fc))))
+                  (if (tx-workspace-safe-rel-path? rel)
+                    (set! patch-writes (cons (cons pid rel) patch-writes))
+                    (set! unsafe-paths (cons rel unsafe-paths)))))
+              ufs)))
+        units)
+      (let lp ((fs files) (i 0))
+        (when (pair? fs)
+          (let* ((fc  (car fs))
+                 (rel (and (pair? fc) (car fc))))
+            (if (tx-workspace-safe-rel-path? rel)
+              (set! patch-writes (cons (cons (list 'file-write i) rel) patch-writes))
+              (set! unsafe-paths (cons rel unsafe-paths))))
+          (lp (cdr fs) (fx+ i 1)))))
+    (if (pair? unsafe-paths)
+      (values #f 'tx-unsafe-rel-path
+              `((admitted? . #f)
+                (reason . tx-unsafe-rel-path)
+                (unsafe-paths . ,(reverse unsafe-paths))))
+      (let-values (((dag-ok? cycs cfgs)
+                    (ascent-verify-tx-dag-conflicts (reverse patch-deps) (reverse patch-writes))))
+        (cond
+         ((not (null? cycs))
+          (values #f 'tx-patch-dag-cycle
+                  `((admitted? . #f)
+                    (reason . tx-patch-dag-cycle)
+                    (cycles . ,cycs)
+                    (conflicts . ,cfgs))))
+         ((not (null? cfgs))
+          (values #f 'tx-patch-write-conflict
+                  `((admitted? . #f)
+                    (reason . tx-patch-write-conflict)
+                    (cycles . ,cycs)
+                    (conflicts . ,cfgs))))
+         (else
+          (values #t 'tx-plan-admitted
+                  `((admitted? . #t)
+                    (ascent-engine . "gerbil-ascent-semi-naive")
+                    (cycles . ())
+                    (conflicts . ())))))))))
+
 (def (run-triplane-epistemic-tx! parent-scope packstore (req-domain : :fixnum)
                                  (child-emmu-slot : :fixnum)
                                  (ws-root : :string)
@@ -433,6 +511,7 @@
          (attempts 0)
          (backtracks 0)
          (cdcl-skipped 0)
+         (ascent-tx-rejected 0)
          (tx-checks-passed 0))
     (let lp ((order ranked))
       (if (null? order)
@@ -441,6 +520,7 @@
           (attempts . ,attempts)
           (backtracks . ,backtracks)
           (cdcl-skipped . ,cdcl-skipped)
+          (ascent-tx-rejected . ,ascent-tx-rejected)
           (learned-tags . ,(cdcl-store-conflicts cstore))
           (pack-put-stats . ,pack-put-stats)
           (pack-recall-stats . ,pack-recall-stats)
@@ -459,74 +539,82 @@
             (begin
               (set! cdcl-skipped (fx+ cdcl-skipped 1))
               (lp (cdr order)))
-            (let* ((_ (set! attempts (fx+ attempts 1)))
-                   (child (idwr-emmu-scope-fork parent-scope child-emmu-slot))
-                   (ctoks (cdr (assq 'tokens cand)))
-                   (_ (idwr-emmu-scope-publish! child (u8vector (bitwise-and (fx+ idx 1) #xff)) ctoks gh16 segment-role: 2))
-                   (files (%cand-files cand)))
-              ;; Mutate workspace files atomically inside this speculative branch
-              (for-each (lambda (fc) (tx-workspace-write! ws (car fc) (cdr fc))) files)
-              ;; Run parallel True-SMP formal verifiers against disk + child scope
-              (let-values (((all-ok? notes) (%parallel-verify-all verifiers child idx probs cand)))
-                (if all-ok?
-                  (let* ((cm (tx-workspace-commit! ws))
-                         (f-mut (cdr (assq 'files-mutated cm)))
-                         (f-ex (cdr (assq 'files-digest-exact cm)))
-                         (learned-after (length (cdcl-store-conflicts cstore)))
-                         (admitted? (idwr-triplane-tx-admitted?
-                                      1 1 0 1 0 f-mut f-ex learned-before learned-after)))
-                    (unless admitted?
-                      (error "REQ-IDWR-17 triplane commit contract violated" cm))
-                    (set! tx-checks-passed (fx+ tx-checks-passed 1))
-                    `((verified? . #t)
-                      (winning-index . ,idx)
-                      (winning-candidate . ,cand)
-                      (winning-scope . ,child)
-                      (verifier-notes . ,notes)
-                      (attempts . ,attempts)
-                      (backtracks . ,backtracks)
-                      (cdcl-skipped . ,cdcl-skipped)
-                      (learned-tags . ,(cdcl-store-conflicts cstore))
-                      (pack-put-stats . ,pack-put-stats)
-                      (pack-recall-stats . ,pack-recall-stats)
-                      (tx-checks-passed . ,tx-checks-passed)
-                      (workspace-commit . ,cm)
-                      (evaluator-result . ,eval-res)
-                      (candidates . ,raw-cands)))
-                  ;; FAIL -> Tri-Plane Atomic Rollback:
-                  ;;   1. Learn symbolic CDCL conflict tags
-                  ;;   2. Rollback multi-file workspace bit-exactly
-                  ;;   3. Release failed child scope, lazily park/repark parent in PackStore,
-                  ;;      and zero-syscall recall parent via single-mmap PackStore!
-                  (begin
-                    (for-each (lambda (n)
-                                (unless (memq n '(clang-ws-clean cbmc-ws-proven sysml-ws-valid))
-                                  (cdcl-store-learn! cstore n)))
-                              notes)
-                    (let* ((rb (tx-workspace-rollback! ws))
-                           (f-mut (cdr (assq 'files-mutated rb)))
-                           (f-ex (cdr (assq 'files-digest-exact rb)))
-                           (learned-after (length (cdcl-store-conflicts cstore))))
-                      (idwr-emmu-scope-close! child)
-                      (when (and (< backtracks max-bt) (not (null? (cdr order))))
-                        (if (not parked?)
-                          (begin
-                            (set! pack-put-stats
-                              (idwr-emmu-scope-park-pack! parent-scope packstore verify-and-escape?: #t))
-                            (unless pack-put-stats
-                              (error "PackStore lazy park failed"))
-                            (set! parked? #t))
-                          (unless (idwr-emmu-scope-repark-symbolic! parent-scope nvme-block-id: 1)
-                            (error "Symbolic repark failed")))
-                        (let ((rst (idwr-emmu-scope-recall-pack! parent-scope packstore req-domain)))
-                          (unless rst
-                            (error "PackStore zero-syscall recall failed"))
-                          (set! pack-recall-stats rst)
-                          (set! backtracks (fx+ backtracks 1))
-                          (let* ((rsys (cdr (assq 'restore-syscalls rst)))
-                                 (admitted? (idwr-triplane-tx-admitted?
-                                              0 0 rsys 1 0 f-mut f-ex learned-before learned-after)))
-                            (unless admitted?
-                              (error "REQ-IDWR-17 triplane rollback contract violated" rb rst))
-                            (set! tx-checks-passed (fx+ tx-checks-passed 1)))))
-                      (lp (cdr order)))))))))))))
+            (let-values (((plan-ok? plan-tag _plan-rep) (tx-plan-admit-with-ascent cand)))
+              (if (not plan-ok?)
+                (begin
+                  ;; Fail-closed BEFORE touching disk or forking GPU scope
+                  (set! ascent-tx-rejected (fx+ ascent-tx-rejected 1))
+                  (cdcl-store-learn! cstore plan-tag)
+                  (lp (cdr order)))
+                (let* ((_ (set! attempts (fx+ attempts 1)))
+                       (child (idwr-emmu-scope-fork parent-scope child-emmu-slot))
+                       (ctoks (cdr (assq 'tokens cand)))
+                       (_ (idwr-emmu-scope-publish! child (u8vector (bitwise-and (fx+ idx 1) #xff)) ctoks gh16 segment-role: 2))
+                       (files (%cand-files cand)))
+                  ;; Mutate workspace files atomically inside this speculative branch
+                  (for-each (lambda (fc) (tx-workspace-write! ws (car fc) (cdr fc))) files)
+                  ;; Run parallel True-SMP formal verifiers against disk + child scope
+                  (let-values (((all-ok? notes) (%parallel-verify-all verifiers child idx probs cand)))
+                    (if all-ok?
+                      (let* ((cm (tx-workspace-commit! ws))
+                             (f-mut (cdr (assq 'files-mutated cm)))
+                             (f-ex (cdr (assq 'files-digest-exact cm)))
+                             (learned-after (length (cdcl-store-conflicts cstore)))
+                             (admitted? (idwr-triplane-tx-admitted?
+                                          1 1 0 1 0 f-mut f-ex learned-before learned-after)))
+                        (unless admitted?
+                          (error "REQ-IDWR-17 triplane commit contract violated" cm))
+                        (set! tx-checks-passed (fx+ tx-checks-passed 1))
+                        `((verified? . #t)
+                          (winning-index . ,idx)
+                          (winning-candidate . ,cand)
+                          (winning-scope . ,child)
+                          (verifier-notes . ,notes)
+                          (attempts . ,attempts)
+                          (backtracks . ,backtracks)
+                          (cdcl-skipped . ,cdcl-skipped)
+                          (ascent-tx-rejected . ,ascent-tx-rejected)
+                          (learned-tags . ,(cdcl-store-conflicts cstore))
+                          (pack-put-stats . ,pack-put-stats)
+                          (pack-recall-stats . ,pack-recall-stats)
+                          (tx-checks-passed . ,tx-checks-passed)
+                          (workspace-commit . ,cm)
+                          (evaluator-result . ,eval-res)
+                          (candidates . ,raw-cands)))
+                      ;; FAIL -> Tri-Plane Atomic Rollback:
+                      ;;   1. Learn symbolic CDCL conflict tags
+                      ;;   2. Rollback multi-file workspace bit-exactly
+                      ;;   3. Release failed child scope, lazily park/repark parent in PackStore,
+                      ;;      and zero-syscall recall parent via single-mmap PackStore!
+                      (begin
+                        (for-each (lambda (n)
+                                    (unless (memq n '(clang-ws-clean cbmc-ws-proven sysml-ws-valid))
+                                      (cdcl-store-learn! cstore n)))
+                                  notes)
+                        (let* ((rb (tx-workspace-rollback! ws))
+                               (f-mut (cdr (assq 'files-mutated rb)))
+                               (f-ex (cdr (assq 'files-digest-exact rb)))
+                               (learned-after (length (cdcl-store-conflicts cstore))))
+                          (idwr-emmu-scope-close! child)
+                          (when (and (< backtracks max-bt) (not (null? (cdr order))))
+                            (if (not parked?)
+                              (begin
+                                (set! pack-put-stats
+                                  (idwr-emmu-scope-park-pack! parent-scope packstore verify-and-escape?: #t))
+                                (unless pack-put-stats
+                                  (error "PackStore lazy park failed"))
+                                (set! parked? #t))
+                              (unless (idwr-emmu-scope-repark-symbolic! parent-scope nvme-block-id: 1)
+                                (error "Symbolic repark failed")))
+                            (let ((rst (idwr-emmu-scope-recall-pack! parent-scope packstore req-domain)))
+                              (unless rst
+                                (error "PackStore zero-syscall recall failed"))
+                              (set! pack-recall-stats rst)
+                              (set! backtracks (fx+ backtracks 1))
+                              (let* ((rsys (cdr (assq 'restore-syscalls rst)))
+                                     (admitted? (idwr-triplane-tx-admitted?
+                                                  0 0 rsys 1 0 f-mut f-ex learned-before learned-after)))
+                                (unless admitted?
+                                  (error "REQ-IDWR-17 triplane rollback contract violated" rb rst))
+                                (set! tx-checks-passed (fx+ tx-checks-passed 1)))))
+                          (lp (cdr order)))))))))))))))

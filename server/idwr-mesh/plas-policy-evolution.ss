@@ -443,7 +443,7 @@
          (plen   (string-length prefix))
          (rlen   (string-length rl)))
     (and (>= rlen plen)
-         (string=? (substring rl 0 plen) prefix)
+         (string-prefix? prefix rl)
          (or (= rlen plen)
              (let ((ch (string-ref rl plen)))
                (or (char=? ch #\space) (char=? ch #\?)))))))

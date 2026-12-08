@@ -367,6 +367,17 @@
     ((%str-contains? err "expected ")             'syntax-error)
     (else                                         'compiler-error)))
 
+(def %clang-tmp-mu (make-mutex 'kont-clang-tmp-seq))
+(def %clang-tmp-seq 0)
+
+(def (%next-clang-tmp-path (prefix : :string) (ci : :fixnum)) => :string
+  (mutex-lock! %clang-tmp-mu)
+  (let ((n (fx+ %clang-tmp-seq 1)))
+    (set! %clang-tmp-seq n)
+    (mutex-unlock! %clang-tmp-mu)
+    (string-append prefix "_" (number->string (##os-getpid)) "_"
+                   (number->string n) "_" (number->string ci) ".c")))
+
 ;; Creates a genuine `OracleVerifierEngine.` that compiles each candidate's C11 source
 ;; with real `/usr/bin/clang -fsyntax-only -Wall -Werror -std=c11` and emits a structured
 ;; symbolic conflict tag on failure so `AscentCdclCriticEngine.` drives CDCL backjumping!
@@ -377,7 +388,7 @@
     eid
     (lambda (_self _child ci _probs prov)
       (let* ((src  (cand-source-fn ci prov))
-             (path (string-append tpre "_" (number->string ci) ".c")))
+             (path (%next-clang-tmp-path tpre ci)))
         (try
           (call-with-output-file path (lambda (p) (display src p)))
           (let* ((proc (open-process (list path: cbin
