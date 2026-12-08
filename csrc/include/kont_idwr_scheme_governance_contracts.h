@@ -611,6 +611,59 @@ static inline int32_t kont_idwr_plas_policy_evolution_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-117 (Wave-12): Unified Top-Level `Runtime.evolution` Declarative
+ *               Engine + Persistent Champion Lineage Ledger, Cross-Session
+ *               Cold-Restart Hydration, One-Click SRFI-226 Generation Rollback
+ *               & Online Telemetry-Triggered Auto-Evolution (`+0` new FFI ->
+ *               18 total; `generic_domains >= 3`, `guard_sealed_rejects >= 1`,
+ *               `dual_models_persisted >= 2`, `min_lineage_gens >= 2`,
+ *               `cold_hydration_ok = 1`, `rollback_ok = 1`,
+ *               `invalid_rollback_rejected = 1`, `srfi_rollback_bytes = 0`,
+ *               `online_breach_detected = 1`, `auto_evolve_triggered = 1`,
+ *               `post_evolve_speedup >= 1500`, `post_evolve_accept >= 75`,
+ *               `100%` parity, `0 ppm` drift, `<= 512 MiB` RAM; 3 orthogonal
+ *               Z3 mutants -> 338/338 / 64th SysML v2!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_policy_lineage_autoevolve_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t new_ffi_count,
+    uint32_t generic_domains_proven,
+    uint32_t guard_sealed_rejects,
+    uint32_t dual_models_persisted,
+    uint32_t min_lineage_gens,
+    uint32_t cold_hydration_ok,
+    uint32_t rollback_ok,
+    uint32_t invalid_rollback_rejected,
+    uint32_t srfi_rollback_bytes,
+    uint32_t online_breach_detected,
+    uint32_t auto_evolve_triggered,
+    uint32_t post_evolve_speedup_milli,
+    uint32_t post_evolve_accept_pct,
+    uint32_t parity_pct,
+    uint32_t drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_LIN117_ALLOW_NEW_FFI_OR_UNDER_THREE_DOMAINS
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 18u || new_ffi_count != 0u) return 0;
+    if (generic_domains_proven < 3u || guard_sealed_rejects < 1u) return 0;
+    if (dual_models_persisted < 2u || min_lineage_gens < 2u) return 0;
+#endif
+#ifndef MUTANT_IDWR_LIN117_SKIP_HYDRATION_ROLLBACK_OR_AUTOEVOLVE
+    if (cold_hydration_ok != 1u || rollback_ok != 1u || invalid_rollback_rejected != 1u || srfi_rollback_bytes != 0u) return 0;
+    if (online_breach_detected != 1u || auto_evolve_triggered != 1u) return 0;
+    if (post_evolve_speedup_milli < 1500u || post_evolve_accept_pct < 75u) return 0;
+#endif
+#ifndef MUTANT_IDWR_LIN117_SKIP_PARITY_OR_MEM_CEILING
+    if (parity_pct != 100u || drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

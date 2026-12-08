@@ -25,7 +25,7 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
-        :tao3k/kontinuum/server/idwr-mesh/evolution-engine
+        :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)

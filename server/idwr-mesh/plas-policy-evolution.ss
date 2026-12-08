@@ -2,24 +2,24 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Declarative PLAS Live Evolution Extensions & HTTP Routes
-;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116`, Wave-11).
+;;; Feature Namespace: MESH Declarative Live Evolution Consumer & HTTP Routes
+;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116` / `REQ-IDWR-117`).
 ;;;
 ;;; Architecture:
-;;;   Demonstrates how ANY domain POO / `json-proto` prototype declaratively
-;;;   inherits from `Evolvable.` (`server/idwr-mesh/evolution-engine.ss`) via
-;;;   `(:: @ [DomainProto. Evolvable.])` to expose ONLY safe tunable genes while
-;;;   sealing invariant slots (`frozen_slots`) against Agent tampering:
+;;;   Thin MESH domain adapter consuming the unified top-level Evolution engine
+;;;   (`runtime/evolution/declarative-engine.ss` + `runtime/evolution/lineage-registry.ss`)
+;;;   with ZERO duplicated engine logic and ZERO new C FFI (`18 -> 18`):
 ;;;     1. Domain 1 (Live 42.66 GiB Hardware Streaming Decode):
 ;;;          - `EvolvableQwenStreamPolicy.`  (`:: @ [QwenStreamPolicy. Evolvable.]`)
 ;;;          - `EvolvableGemmaStreamPolicy.` (`:: @ [GemmaStreamPolicy. Evolvable.]`)
-;;;          - Declaratively exposes ONLY `shortlist_window`, `causal_emb_alpha`,
-;;;            `residual_moe_alpha`; SEALS `steps`, `batch_actors`, `draft_horizon`,
-;;;            `moe_layers`, `k_max`, `max_cold_per_layer`, `tau_milli`!
+;;;          - Exposes ONLY `shortlist_window`, `causal_emb_alpha`, `residual_moe_alpha`;
+;;;            SEALS `steps`, `batch_actors`, `draft_horizon`, `moe_layers`,
+;;;            `k_max`, `max_cold_per_layer`, `tau_milli` via SRFI-226 `0`-byte gate.
 ;;;     2. Domain 2 (Independent Wavefront Budget POO + `json-proto` Prototype):
 ;;;          - `EvolvableWavefrontBudget.` (`:: @ [WavefrontBudget. Evolvable.]`)
-;;;          - Proves the exact same `run-evolution-engine!` optimizes arbitrary
-;;;            POO / `json-proto` prototypes with zero engine modification!
+;;;     3. Persistent Lineage Registry (`*plas-lineage-registry*`), Cold-Restart
+;;;          Hydration, One-Click SRFI-226 Rollback, and Live-Traffic Telemetry
+;;;          Auto-Evolution delegated cleanly to `runtime/evolution/lineage-registry.ss`.
 
 (export EvolvableQwenStreamPolicy.
         EvolvableGemmaStreamPolicy.
@@ -28,15 +28,23 @@
         EvolvableWavefrontBudget.
         PlasEvolutionReport
         PlasActivePoliciesSnapshot
+        plas-lineage-registry
         evolvable-stream-policy-for-model
         active-stream-policy-for-model
         reset-active-stream-policies!
         plas-run-policy-evolution!
         plas-run-wavefront-budget-evolution!
+        plas-observe-live-decode-telemetry!
+        plas-online-telemetry-status
+        plas-run-online-auto-evolve!
+        plas-policy-lineage-rollback!
+        plas-policy-lineage-hydrate!
         plas-policy-evolution-admitted?
+        plas-policy-lineage-autoevolve-admitted?
         plas-evolution-report->json
         plas-handle-policy-evolve-http!
-        plas-handle-policy-active-http)
+        plas-handle-policy-active-http
+        plas-try-policy-http-route!)
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
@@ -44,13 +52,15 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
-        :tao3k/kontinuum/server/idwr-mesh/evolution-engine)
+        :tao3k/kontinuum/runtime/evolution/declarative-engine
+        :tao3k/kontinuum/runtime/evolution/lineage-registry)
 
 ;; ============================================================================
 ;; Domain 1: Declarative `Evolvable.` Extensions for PLAS Streaming Policies
-;;   ONLY `shortlist_window`, `causal_emb_alpha`, `residual_moe_alpha` are
-;;   mutable by Live Evolution Agents; ALL hardware/contract slots are SEALED!
 ;; ============================================================================
+(def +qwen-model-id+ "qwen4-35b-a3b")
+(def +gemma-model-id+ "gemma-4-26b-a4b")
+
 (def +qwen-stream-evolvable-genes+
   (list (evolution-choice-gene "shortlist_window" '(768 1280 512))
         (evolution-real-gene   "causal_emb_alpha"   0.004 0.020 0.65)
@@ -84,8 +94,7 @@
       base_lineage_depth:  1))
 
 ;; ============================================================================
-;; Domain 2: Independent POO + `json-proto` Prototype Inheriting `Evolvable.`
-;;   Proves ANY POO / `json-proto` prototype plugs directly into `evolution-engine.ss`!
+;; Domain 2: Independent Wavefront Budget POO + `json-proto` Prototype
 ;; ============================================================================
 (def WavefrontBudgetSpec
   (Record
@@ -111,7 +120,7 @@
       frozen_slots: '("safety_cap_mb")
       base_lineage_depth: 1))
 
-;; Strong-Typed `json-proto` PLAS Evolution Report (embeds `champion_policy`).
+;; Strong-Typed `json-proto` PLAS Evolution Report & Active Snapshot
 (def PlasEvolutionReport
   (Record
     model_id:               [String]
@@ -140,22 +149,31 @@
     peak_mtl_mb:            [Integer]
     nan_inf:                [Integer]))
 
-;; Strong-Typed `json-proto` Active Registry Snapshot for `GET /v1/plas/policy/active`.
 (def PlasActivePoliciesSnapshot
   (Record
     qwen_policy:      [PlasStreamPolicySpec]
     gemma_policy:     [PlasStreamPolicySpec]
     promotions_total: [Integer]))
 
-;; Per-Model Atomic Active Policy Registry.
-(def *active-policy-mtx* (make-mutex 'plas-active-policy))
-(def *active-qwen-policy* (box EvolvableQwenStreamPolicy.))
-(def *active-gemma-policy* (box EvolvableGemmaStreamPolicy.))
-(def *promotions-total* (box 0))
+;; ============================================================================
+;; MESH Instance of Top-Level Unified `Runtime.evolution` Lineage Registry
+;; ============================================================================
+(def *plas-lineage-registry*
+  (make-lineage-registry
+    "plas-stream-policy"
+    PlasStreamPolicySpec
+    (list (cons +qwen-model-id+  EvolvableQwenStreamPolicy.)
+          (cons +gemma-model-id+ EvolvableGemmaStreamPolicy.))
+    manifest-path: "/tmp/plas_policy_lineage_manifest.json"))
+
+(def (plas-lineage-registry) *plas-lineage-registry*)
 
 (def (%is-gemma-model? model-id)
   (and (string? model-id)
        (not (not (http-str-find-sub (string-downcase model-id) "gemma" 0)))))
+
+(def (%canonical-model-id model-id)
+  (if (%is-gemma-model? model-id) +gemma-model-id+ +qwen-model-id+))
 
 (def (evolvable-stream-policy-for-model model-id)
   (if (%is-gemma-model? model-id)
@@ -163,40 +181,22 @@
     EvolvableQwenStreamPolicy.))
 
 (def (active-stream-policy-for-model model-id)
-  (mutex-lock! *active-policy-mtx*)
-  (let ((pol (if (%is-gemma-model? model-id)
-               (unbox *active-gemma-policy*)
-               (unbox *active-qwen-policy*))))
-    (mutex-unlock! *active-policy-mtx*)
-    pol))
+  (lineage-registry-active-proto *plas-lineage-registry* (%canonical-model-id model-id)))
 
-(def (reset-active-stream-policies!)
-  (mutex-lock! *active-policy-mtx*)
-  (set-box! *active-qwen-policy* EvolvableQwenStreamPolicy.)
-  (set-box! *active-gemma-policy* EvolvableGemmaStreamPolicy.)
-  (set-box! *promotions-total* 0)
-  (mutex-unlock! *active-policy-mtx*)
-  #t)
-
-(def (%promote-active-policy! model-id pol)
-  (let ((vpol (validate PlasStreamPolicySpec pol)))
-    (mutex-lock! *active-policy-mtx*)
-    (if (%is-gemma-model? model-id)
-      (set-box! *active-gemma-policy* vpol)
-      (set-box! *active-qwen-policy* vpol))
-    (set-box! *promotions-total* (+ (unbox *promotions-total*) 1))
-    (mutex-unlock! *active-policy-mtx*)
-    #t))
+(def (reset-active-stream-policies! manifest-path: (mpath #f))
+  (lineage-registry-reset! *plas-lineage-registry* manifest-path: mpath))
 
 (def (%pareto-score-milli spd-m acc-pct phys-mb)
   (+ spd-m (* 5 acc-pct) (- (max 0 (- phys-mb 384)))))
 
-;; Live Hardware Fitness Oracle plugged into generic `run-evolution-engine!`.
+;; Live Hardware Fitness Oracle plugged into top-level `run-evolution-engine!`.
 (def (plas-run-policy-evolution! slot prompt
                                  engine-override: (eng-ov #f)
                                  snapshot-path: (snap-arg #f)
+                                 manifest-path: (mpath #f)
+                                 record-lineage?: (rec-lin? #t)
                                  repo-root: (repo-root "."))
-  (let* ((model-id  (.@ slot id))
+  (let* ((model-id  (%canonical-model-id (.@ slot id)))
          (mtag      (if (%is-gemma-model? model-id) "gemma" "qwen"))
          (target    (evolvable-stream-policy-for-model model-id))
          (eng-cfg   (if eng-ov
@@ -227,7 +227,17 @@
                     engine-cfg: eng-cfg
                     tag-prefix: mtag
                     snapshot-path: snap-path
-                    promote-fn: (lambda (p) (%promote-active-policy! model-id p)))))
+                    promote-fn: (lambda (_p) #t))))
+      (when rec-lin?
+        (lineage-registry-record-promotion!
+          *plas-lineage-registry* model-id champ
+          speedup-milli: (.@ sum champion_speedup_milli)
+          accept-pct:    (.@ sum champion_accept_pct)
+          parity-pct:    (.@ sum champion_parity_pct)
+          drift-ppm:     (.@ sum champion_drift_ppm)
+          origin:        "manual-evolve"
+          snapshot-path: (.@ sum snapshot_path)
+          manifest-path: mpath))
       (let ((v-pp (max (.@ sum peak_phys_mb)
                        (quotient (c-kont-idwr-phys-footprint-kb) 1024))))
         (validate PlasEvolutionReport
@@ -257,7 +267,7 @@
                       peak_mtl_mb:            (.@ sum peak_mtl_mb)
                       nan_inf:                (.@ sum nan_inf)))))))
 
-;; Domain 2 Driver: Runs the EXACT SAME generic `run-evolution-engine!` on
+;; Domain 2 Driver: Runs the EXACT SAME top-level `run-evolution-engine!` on
 ;; `EvolvableWavefrontBudget.` (independent POO + `json-proto` prototype!).
 (def (plas-run-wavefront-budget-evolution!
        snapshot-path: (snap-path "/tmp/plas_evolved_wavefront_budget.json"))
@@ -284,7 +294,53 @@
       tag-prefix: "wf-budget"
       snapshot-path: snap-path)))
 
-;; Formal admission predicate mirroring CBMC Z3 `kont_idwr_plas_policy_evolution_admitted`.
+;; ============================================================================
+;; Thin MESH Delegations to Top-Level `Runtime.evolution` Lineage & Telemetry
+;; ============================================================================
+(def (plas-observe-live-decode-telemetry! model-id stream-metrics)
+  (lineage-registry-observe-telemetry!
+    *plas-lineage-registry*
+    (%canonical-model-id model-id)
+    (.@ stream-metrics policy_name)
+    (.@ stream-metrics spec_speedup_milli)
+    (.@ stream-metrics draft_accept_pct)
+    (.@ stream-metrics exact_token_parity_pct)
+    (.@ stream-metrics max_logit_drift_ppm)
+    (.@ stream-metrics peak_phys_mb)))
+
+(def (plas-online-telemetry-status model-id)
+  (lineage-registry-telemetry-status *plas-lineage-registry* (%canonical-model-id model-id)))
+
+(def (plas-policy-lineage-rollback! model-id target-gen manifest-path: (mpath #f))
+  (lineage-registry-rollback! *plas-lineage-registry* (%canonical-model-id model-id) target-gen
+                              manifest-path: mpath))
+
+(def (plas-policy-lineage-hydrate! path)
+  (lineage-registry-hydrate! *plas-lineage-registry* path))
+
+(def (plas-run-online-auto-evolve! slot prompt
+                                   force?: (force? #f)
+                                   engine-override: (eng-ov #f)
+                                   snapshot-path: (snap-arg #f)
+                                   manifest-path: (mpath #f)
+                                   repo-root: (repo-root "."))
+  (let ((cid (%canonical-model-id (.@ slot id))))
+    (lineage-registry-run-auto-evolve!
+      *plas-lineage-registry* cid
+      (lambda ()
+        (plas-run-policy-evolution! slot prompt
+                                    engine-override: eng-ov
+                                    snapshot-path: snap-arg
+                                    manifest-path: mpath
+                                    record-lineage?: #f
+                                    repo-root: repo-root))
+      force?: force?
+      manifest-path: mpath
+      fallback-phys-mb: (quotient (c-kont-idwr-phys-footprint-kb) 1024))))
+
+;; ============================================================================
+;; Formal Admission Predicates (REQ-IDWR-116 & REQ-IDWR-117)
+;; ============================================================================
 (def (plas-policy-evolution-admitted?
        abi-check-ok total-ffi new-ffi generations candidates-eval
        candidates-admitted candidates-rejected sealed-slot-rejects
@@ -307,19 +363,51 @@
        (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
        (= nan-inf 0)))
 
+(def (plas-policy-lineage-autoevolve-admitted?
+       abi-check-ok total-ffi new-ffi generic-domains-proven guard-sealed-rejects
+       dual-models-persisted min-lineage-gens cold-hydration-ok
+       rollback-ok invalid-rollback-rejected srfi-rollback-bytes
+       online-breach-detected auto-evolve-triggered
+       post-evolve-speedup-milli post-evolve-accept-pct
+       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1)
+       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
+       (>= generic-domains-proven 3) (>= guard-sealed-rejects 1)
+       (>= dual-models-persisted 2) (>= min-lineage-gens 2) (= cold-hydration-ok 1)
+       (= rollback-ok 1) (= invalid-rollback-rejected 1) (= srfi-rollback-bytes 0)
+       (= online-breach-detected 1) (= auto-evolve-triggered 1)
+       (>= post-evolve-speedup-milli 1500) (>= post-evolve-accept-pct 75)
+       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
+       (= nan-inf 0)))
+
 (def (plas-evolution-report->json rec)
   (call-with-output-string
     (lambda (p) (write-json p (proto->json-hash PlasEvolutionReport rec)))))
 
-;; HTTP Handler: `POST /v1/plas/policy/evolve`
+;; ============================================================================
+;; Unified Anchored HTTP Route Dispatcher for `/v1/plas/policy/*`
+;; ============================================================================
+(def (%route-match? rl method path)
+  (let* ((prefix (string-append method " " path))
+         (plen   (string-length prefix))
+         (rlen   (string-length rl)))
+    (and (>= rlen plen)
+         (string=? (substring rl 0 plen) prefix)
+         (or (= rlen plen)
+             (let ((ch (string-ref rl plen)))
+               (or (char=? ch #\space) (char=? ch #\?)))))))
+
 (def (plas-handle-policy-evolve-http! gw ps body)
   (let* ((obj    (http-json-parse body))
-         (mstr   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+         (mstr   (http-json-extract-str obj "model" +qwen-model-id+))
          (prompt (http-json-extract-str obj "prompt" "Evolve PLAS streaming speculation policy over declarative Evolvable POO inheritance."))
          (eng-ov (let ((e (and (hash-table? obj) (hash-get obj "engine"))))
                    (if (hash-table? e) e obj)))
          (snap   (let ((s (and (hash-table? obj) (hash-get obj "snapshot_path"))))
                    (if (and (string? s) (> (string-length s) 0)) s #f)))
+         (mpath  (let ((m (and (hash-table? obj) (hash-get obj "manifest_path"))))
+                   (if (and (string? m) (> (string-length m) 0)) m #f)))
          (slot   (if (%is-gemma-model? mstr) (.@ gw gemma-slot) (.@ gw qwen-slot)))
          (mtx    (.@ ps state-mtx)))
     (mutex-lock! mtx)
@@ -328,16 +416,74 @@
                  (lambda ()
                    (let ((r (plas-run-policy-evolution! slot prompt
                                                         engine-override: eng-ov
-                                                        snapshot-path: snap)))
+                                                        snapshot-path: snap
+                                                        manifest-path: mpath)))
                      (mutex-unlock! mtx) r)))))
       (cons "200 OK" (proto->json-hash PlasEvolutionReport rec)))))
 
-;; HTTP Handler: `GET /v1/plas/policy/active`
 (def (plas-handle-policy-active-http)
-  (mutex-lock! *active-policy-mtx*)
   (let ((rec (validate PlasActivePoliciesSnapshot
-                       (.o qwen_policy:      (unbox *active-qwen-policy*)
-                           gemma_policy:     (unbox *active-gemma-policy*)
-                           promotions_total: (unbox *promotions-total*)))))
-    (mutex-unlock! *active-policy-mtx*)
+                       (.o qwen_policy:      (active-stream-policy-for-model +qwen-model-id+)
+                           gemma_policy:     (active-stream-policy-for-model +gemma-model-id+)
+                           promotions_total: (lineage-registry-promotions-total *plas-lineage-registry*)))))
     (cons "200 OK" (proto->json-hash PlasActivePoliciesSnapshot rec))))
+
+(def (plas-try-policy-http-route! gw ps rl body)
+  (cond
+   ((%route-match? rl "POST" "/v1/plas/policy/evolve")
+    (plas-handle-policy-evolve-http! gw ps body))
+
+   ((%route-match? rl "GET" "/v1/plas/policy/active")
+    (plas-handle-policy-active-http))
+
+   ((%route-match? rl "GET" "/v1/plas/policy/history")
+    (let* ((man (lineage-registry-manifest-snapshot *plas-lineage-registry*))
+           (qt  (plas-online-telemetry-status +qwen-model-id+))
+           (gt  (plas-online-telemetry-status +gemma-model-id+))
+           (rep (validate LineageHistoryResponse
+                          (.o manifest: man telemetry: (list qt gt)))))
+      (cons "200 OK" (proto->json-hash LineageHistoryResponse rep))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/rollback")
+    (let* ((obj   (http-json-parse body))
+           (mstr  (http-json-extract-str obj "model" +qwen-model-id+))
+           (tgen  (http-json-extract-int obj "target_generation" 0))
+           (mpath (let ((m (and (hash-table? obj) (hash-get obj "manifest_path"))))
+                    (if (and (string? m) (> (string-length m) 0)) m #f)))
+           (rep   (plas-policy-lineage-rollback! mstr tgen manifest-path: mpath)))
+      (cons "200 OK" (proto->json-hash LineageRollbackReport rep))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/hydrate")
+    (let* ((obj   (http-json-parse body))
+           (mpath (http-json-extract-str obj "manifest_path"
+                                         (lineage-registry-manifest-path *plas-lineage-registry*)))
+           (rep   (plas-policy-lineage-hydrate! mpath)))
+      (cons "200 OK" (proto->json-hash LineageHydrationReport rep))))
+
+   ((%route-match? rl "POST" "/v1/plas/policy/auto-evolve")
+    (let* ((obj    (http-json-parse body))
+           (mstr   (http-json-extract-str obj "model" +qwen-model-id+))
+           (prompt (http-json-extract-str obj "prompt" "Online telemetry-triggered adaptive PLAS policy evolution."))
+           (force? (and (hash-table? obj) (eq? (hash-get obj "force") #t)))
+           (eng-ov (let ((e (and (hash-table? obj) (hash-get obj "engine"))))
+                     (if (hash-table? e) e obj)))
+           (snap   (let ((s (and (hash-table? obj) (hash-get obj "snapshot_path"))))
+                     (if (and (string? s) (> (string-length s) 0)) s #f)))
+           (mpath  (let ((m (and (hash-table? obj) (hash-get obj "manifest_path"))))
+                     (if (and (string? m) (> (string-length m) 0)) m #f)))
+           (slot   (if (%is-gemma-model? mstr) (.@ gw gemma-slot) (.@ gw qwen-slot)))
+           (mtx    (.@ ps state-mtx)))
+      (mutex-lock! mtx)
+      (let ((rep (with-exception-catcher
+                   (lambda (e) (mutex-unlock! mtx) (raise e))
+                   (lambda ()
+                     (let ((r (plas-run-online-auto-evolve!
+                                slot prompt
+                                force?: force?
+                                engine-override: eng-ov
+                                snapshot-path: snap
+                                manifest-path: mpath)))
+                       (mutex-unlock! mtx) r)))))
+        (cons "200 OK" (proto->json-hash OnlineAutoEvolveReport rep)))))
+
+   (else #f)))

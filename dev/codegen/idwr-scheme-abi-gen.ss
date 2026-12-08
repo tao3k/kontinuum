@@ -125,7 +125,11 @@
     ("KONT_IDWR_POLICY_EVOLUTION_ABI_VERSION"     1 "REQ-IDWR-116 Wave-11 live-evolution autonomous policy optimizer ABI version")
     ("KONT_IDWR_MAX_WAVE11_FFI_TOTAL"            18 "Strict Wave-11 zero-growth ceiling on 4-domain hardware sidecar FFI bindings")
     ("KONT_IDWR_WAVE11_NEW_FFI_MAX"               0 "Zero new C FFI bindings permitted for Wave-11 live-evolution optimizer")
-    ("KONT_IDWR_WAVE11_MIN_GENERATIONS"           2 "Minimum multi-generation POO prototype evolution depth for Wave-11")))
+    ("KONT_IDWR_WAVE11_MIN_GENERATIONS"           2 "Minimum multi-generation POO prototype evolution depth for Wave-11")
+    ("KONT_IDWR_LINEAGE_AUTOEVOLVE_ABI_VERSION"   1 "REQ-IDWR-117 Wave-12 top-level Runtime.evolution lineage registry and online auto-evolution ABI version")
+    ("KONT_IDWR_MAX_WAVE12_FFI_TOTAL"            18 "Strict Wave-12 zero-growth ceiling on 4-domain hardware sidecar FFI bindings")
+    ("KONT_IDWR_WAVE12_NEW_FFI_MAX"               0 "Zero new C FFI bindings permitted for Wave-12 persistent lineage and online auto-evolution")
+    ("KONT_IDWR_WAVE12_MIN_DOMAINS"               3 "Minimum independent POO Evolvable domains proven over top-level Runtime.evolution")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))

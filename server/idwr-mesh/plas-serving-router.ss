@@ -743,15 +743,10 @@
                      (lambda ()
                        (let ((r (plas-run-stream-decode! slot prompt policy: active policy-override: pol-ov)))
                          (mutex-unlock! mtx) r)))))
+          (plas-observe-live-decode-telemetry! (.@ slot id) rec)
           (cons "200 OK" (proto->json-hash PlasStreamDecodeMetrics rec)))))
 
-     ((http-rl-match? rl "POST" "/v1/plas/policy/evolve")
-      (plas-handle-policy-evolve-http! gw ps body))
-
-     ((http-rl-match? rl "GET" "/v1/plas/policy/active")
-      (plas-handle-policy-active-http))
-
-     (else #f))))
+     (else (plas-try-policy-http-route! gw ps rl body)))))
 
 (def (plas-live-metal-serving-contract-admitted?
        native-only c-ast-ok c-del-w2 elastic-ok hw-models
