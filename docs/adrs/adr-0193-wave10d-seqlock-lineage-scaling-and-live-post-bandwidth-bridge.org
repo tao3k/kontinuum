@@ -1,0 +1,72 @@
+#+TITLE: ADR-0193: Wave-10D SRFI-230 Seqlock Multi-Core LineagePoolDrafter & Live End-to-End Post-Bandwidth Serving Spine Bridge (Ceilings I–XXIV)
+#+STATUS: Accepted
+#+DATE: 2026-12-08
+#+PROPERTY: ID kont-adr-0193
+#+PROPERTY: SDD_SCHEMA kontinuum.adr.v1
+#+PROPERTY: SDD_PARENT kont-adr-0192
+
+* Context
+
+Wave-10C ([[file:adr-0192-wave10c-post-bandwidth-server-spine-and-sharded-lineage.org][ADR-0192]]) introduced `EpistemicFrameScheduler` (Ceilings I–VI),
+`FrontierGovernanceCoord` (Ceilings VII–XIV), and a lock-sharded 2-level DAG
+(`pool.mu -> slot.mu`) for `LineagePoolDrafter.`. Live Apple M2 Pro (`-:p8`)
+silicon measurements exposed two remaining architectural ceilings:
+
+1. *LineagePoolDrafter Flat Scaling Ceiling (`321.9 -> 324.8 -> 320.7 kops/s` across `w=1/4/8`)*:
+   Even with per-slot mutexes, every `propose` read still acquired global `pool.mu`
+   for `key-tbl` lookup, acquired per-slot `slot.mu`, mutated a single global
+   `hits-box` cache line (`LOCK XADD` contention), and allocated temporary
+   candidate vectors on every call.
+2. *Live Serving Loop Disconnection Across Ceilings I–XXIV*:
+   `EpistemicFrameScheduler`, `FrontierGovernanceCoord`, `LongHorizonCoordinator`
+   (Ceilings XIX–XXI), `SingleNodeLowmemEnergyEngine` (Ceilings XVI–XVIII), and
+   `LongHorizonResumableBranchGovernor` (Ceilings XXII–XXIV) had zero live callers
+   in `Server.scheduler-plane/scheduler-core.ss` or `Server.http-plane/metrics-routes.ss`.
+
+* Decision
+
+1. *Lock-Free SRFI-230 Seqlock + Zero-Alloc `LineagePoolDrafter.`*
+   (`std/algorithms/lineage-pool-core.ss` 525L + `std/algorithms/lineage-pool.ss` 526L):
+   - Add per-slot SRFI-230 Seqlock (`seq-box`: even=quiescent, odd=writer-active;
+     `acquire-release` begin, `release` end) strictly under the existing 2-level
+     writer DAG (`pool.mu -> slot.mu`).
+   - Publish an immutable power-of-2 open-addressed slot directory snapshot
+     (`dir-box`) on rare slot allocation/eviction so reads probe O(1) with ZERO
+     mutexes.
+   - Replace the single global `hits-box` with 16 `AtomicFxBox` stripes separated
+     by 128-byte cache-line pads (matching Apple M2 Pro cache-line width).
+   - Guard lock-free fast-path with atomic `quarantine-cnt-box == 0` and
+     `parent-cnt-box == 0` checks so Ascent lineage edges and Ceiling X
+     Unsat-Core quarantines are instantaneously visible.
+   - Implement a zero-allocation single-branch hot path (`%lp-try-propose-ngram-seqlock!`)
+     for `lineage-pool-propose-ngram!`, `lineage-pool-propose-vsync!`, and
+     `lineage-pool-propose-ex!`, plus reusable multi-branch scratch
+     (`lineage-pool-make-scratch`, `lineage-pool-propose-tree-scratch!`).
+
+2. *Unified Live End-to-End Post-Bandwidth Serving Spine Bridge*
+   (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, 290L):
+   - Unify Ceilings I–XXIV into a single zero-FFI `post-bandwidth-live-bridge`
+     coupled to the live global `LineagePoolDrafter.`.
+   - Wire `(post-bandwidth-scheduler-tick! ...)` directly into
+     `server/scheduler-plane/scheduler-core.ss` (`scheduler-loop!`) for live 120Hz
+     `FrameQuantumBank` ticking, Ceiling XVII asymmetric Host/Vector/Matrix energy
+     routing (`<= 35 W`), and Ceilings XIX–XXII lock-stepped long-horizon milestone
+     sealing.
+   - Wire `(post-bandwidth-on-fact-mutation! ...)` and `"post_bandwidth_convergence"`
+     telemetry directly into `server/http-plane/metrics-routes.ss`
+     (`apply-fact-update-one!` & `build-metrics-payload`), coupling live bi-temporal
+     fact mutations to surgical L0 TLB cone invalidation, Ceiling XXIV Defect M9
+     `world-drift-external-shift!` (`clean_cone_wasted == 0`, `stale_commits == 0`),
+     and automatic Ceiling X Unsat-Core quarantine on fact retractions.
+
+* Verification
+
+- *Lean 4*: `dev/proofs/lean/SeqlockLineageAndLiveServingBridgeSafety.lean`
+  (`24/24` theorems, `-DwarningAsError=true`, `0 sorry`, `0 axioms`, `DIGIT_IDENTS=[]`).
+- *SysML v2*: `dev/sysml/compiler/structural-context/seqlock-lineage-and-live-bridge-protocols.sysml`
+  (`sysml -validate -strict`, `0 errors`, `Audit() = true`).
+- *True-SMP Silicon (`-:p8` Apple M2 Pro)*:
+  `LineagePoolDrafter.` scales from `439.9 kops/s` (`w=1`) -> `1,515.5 kops/s`
+  (`w=4`, `3.45x`) -> `2,583.0 kops/s` (`w=8`, `5.87x` scaling, `8.05x` faster
+  than Wave-10C's `320.7 kops/s` and `8.94x` faster than Wave-9's `289 kops/s`),
+  with `0` new FFI bindings and `0` production `smp` filenames.

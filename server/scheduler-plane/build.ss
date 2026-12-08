@@ -8,6 +8,8 @@
   (.o spec:
       '("serve-types-records"
         "serve-types"
+        "epistemic-frame-scheduler"
+        "post-bandwidth-live-bridge"
         "scheduler-admission"
         "scheduler-credit"
         "scheduler-core"
@@ -21,5 +23,4 @@
         "runtime-profile"
         "hw-calibration"
         "cadence-evolution-bootstrap"
-        "epistemic-frame-scheduler"
         "plane-roots")))

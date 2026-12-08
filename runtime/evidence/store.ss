@@ -12,7 +12,7 @@
 ;;;   - `modules/ai-agentic-context/funs-epistemic-consolidation` + `funs-trust-lattice`:
 ;;;       real Slice 51 Quarantine-Before-Recall (`memory-candidate`, `endorsement-receipt`,
 ;;;       `admit-memory-promotion`)
-;;;   - `../temporal-causality/store.ss`:
+;;;   - `../../reasoning/temporal-causality/store.ss`:
 ;;;       real upstream `AgenticAILabBitemporalConeReceipt` & Truth-Maintenance closure.
 ;;;
 ;;; Pure domain module — zero HTTP or JSON-library coupling.
@@ -36,7 +36,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
                  epistemic-provenance-seal-create
                  epistemic-provenance-seal-equal?)
-        "../temporal-causality/store.ss")
+        "../../reasoning/temporal-causality/store.ss")
 
 (export (struct-out producer-digest)
         (struct-out evidence-entry)

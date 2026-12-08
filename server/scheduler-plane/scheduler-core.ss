@@ -43,6 +43,7 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export compute-idle-coalesce-target
@@ -771,6 +772,8 @@
             (when pure-dec-wave?
               (scheduler-fastpath-record-decode-host-us! host-us))))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
+        (post-bandwidth-scheduler-tick!
+          (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
         (loop)))))))))
         (lambda ()
           (moe-strata-attach-fiber-min-epoch-probe! #f)

@@ -46,6 +46,7 @@
         :tao3k/kontinuum/server/compute-plane/kernel-staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
                  smp-tokenize-waves-count
@@ -348,7 +349,9 @@
                                    (max (quotient (c-kont-model-mmap-bytes s.model) (* 1024 1024))
                                         (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))))
             ("peak_rss_kb" (host-process-peak-rss-kb))
-            ("adr74_overclock" (current-overclock-telemetry-payload))))))
+            ("adr74_overclock" (current-overclock-telemetry-payload))
+            ("post_bandwidth_convergence"
+             (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))))))
 
 (def (apply-fact-update-one! (st : server-state) (obj :~ hash-table?))
   (using (s st :- server-state)
@@ -373,7 +376,9 @@
                (let ((ci (invalidate-continuations-from-fact-response!
                            (default-continuation-registry) fid resp valid? sup auto-ab?)))
                  (when ci
-                   (hash-put! resp "continuation_invalidation" ci))))
+                   (hash-put! resp "continuation_invalidation" ci)))
+               (post-bandwidth-on-fact-mutation!
+                 (default-post-bandwidth-live-bridge) fid valid?))
              resp)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))

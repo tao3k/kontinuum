@@ -13,4 +13,5 @@
     "pareto-kdt-governor"
     "runtime-profile"
     "cadence-evolution-bootstrap"
-    "epistemic-frame-scheduler"))
+    "epistemic-frame-scheduler"
+    "post-bandwidth-live-bridge"))

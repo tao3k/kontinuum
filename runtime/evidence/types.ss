@@ -6,7 +6,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List Or Exactly)
         (only-in :clan/poo/number Integer)
-        (only-in "../temporal-causality/store.ss" fact-store?)
+        (only-in "../../reasoning/temporal-causality/store.ss" fact-store?)
         (only-in "store.ss" producer-digest? evidence-store?))
 
 (export ProducerDigestType
