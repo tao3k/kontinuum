@@ -13,13 +13,13 @@
 ;;;        GPU attention bitmasks (`u64vector` of length `n_nodes`)
 ;;;      - Computes transitive `retracted_cone` when speculative branches are pruned
 ;;;   2. Temporal Causality Expert Budget Governor (`ascent-govern-decode-experts`):
-;;;      - Calls `runtime/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`,
+;;;      - Calls `reasoning/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`,
 ;;;        Lean 4 Theorem 16: `safe_evict ∩ (must_pin ∪ causal_active) = ∅`)
 ;;;      - Packs `causal_active ∪ must_pin` into a 512-bit `u64vector` (8 words) for
 ;;;        EMMU-KV GPU dispatch plans.
 
 (import :gerbil-ascent/program/api
-        :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)
+        :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger)
 
 (export
   (struct-out causal-spec-tree-cert)
@@ -201,7 +201,7 @@
       expert-ids)
     v))
 
-;; Invokes `runtime/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`)
+;; Invokes `reasoning/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`)
 ;; to derive Lean-4-Theorem-16-certified `causal_active ∪ must_pin` expert retention set
 ;; and `safe_evict` set across decode waves, packing a 512-bit mask for EMMU-KV!
 (def (ascent-govern-decode-experts all-experts

@@ -17,6 +17,7 @@
 ;;;   kontinuum version | --version   Print version banner
 
 (import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        :tao3k/kontinuum/runtime/config/cli-bridge
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
@@ -36,6 +37,7 @@
     (proto-format-cli-mesh-usage) "\n"
     (proto-format-cli-router-usage) "\n"
     "  kontinuum desktop [worker-port]\n"
+    "  kontinuum config <sync|show|check> --config-dir <DIR>\n"
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
 
@@ -77,6 +79,8 @@
     (values 'version '()))
    ((string=? (car args) "serve")
     (values 'serve (cdr args)))
+   ((string=? (car args) "config")
+    (values 'config (cdr args)))
    ((string=? (car args) "gateway")
     (values 'gateway (cdr args)))
    ((or (string=? (car args) "mesh")
@@ -117,7 +121,13 @@
              (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
              (exit 2))
             (else
+             (let ((cdir (getenv "KONTINUUM_CONFIG_DIR" #f)))
+               (when (and (string? cdir) (fx> (string-length cdir) 0))
+                 (bootstrap-serve-dynamic-config! cdir)))
              (serve-main)))))
+        ((config)
+         (let ((rc (run-kontinuum-config-subcommand! rest)))
+           (unless (fx= rc 0) (exit rc))))
         ((gateway)
          (apply desktop-main (cons "serve" rest)))
         ((mesh)

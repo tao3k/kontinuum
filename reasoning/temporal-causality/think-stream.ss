@@ -5,14 +5,15 @@
 ;;; Top-Level Domain `Reasoning` / Subdomain `ascent-think` (ADR-0073 Plane B):
 ;;; Supervised True-SMP `:std/actor` Lane-B Co-Processor, Incremental `<think>`
 ;;; Clause Extractor, and Lock-Free SRFI-230 Verdict Handoff
-;;; (`reasoning/ascent-think/stream.ss`).
+;;; (`reasoning/temporal-causality/think-stream.ss`).
 ;;;
 ;;; Strictly ZERO dependency on `server/` — serving adapters only attach/detach
 ;;; request IDs and pass a tokenizer decode/encode closure.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :std/sync/completion
-        :tao3k/kontinuum/reasoning/ascent-think/deduction)
+        "store.ss"
+        "think-deduction.ss")
 
 (export (struct-out ascent-think-stream)
         proto:/kontinuum-ascent-think
@@ -29,6 +30,9 @@
         ascent-think-advance-floors!
         ascent-think-unified-rewind-floor
         ascent-think-request-rewind!
+        ascent-think-consume-pending-rewind!
+        temporal-causality-retract-and-rewind-think!
+        ascent-think-observe-certified-fact!
         ascent-think-observe-live-piece!
         ascent-think-observe-live-token!
         ascent-think-stage-forced-drafts!
@@ -39,6 +43,7 @@
 (def *at-live-clauses*    (make-fx-counter 0))
 (def *at-live-injects*    (make-fx-counter 0))
 (def *at-live-rewinds*    (make-fx-counter 0))
+(def *at-rewinds-consumed* (make-fx-counter 0))
 (def *at-live-mu*         (make-mutex 'kont-ascent-think-live))
 (def *at-live-actor*      #f)
 (def *at-streams-mu*      (make-mutex 'kont-ascent-think-streams))
@@ -75,13 +80,14 @@
   (fx-counter-set! *at-live-clauses* 0)
   (fx-counter-set! *at-live-injects* 0)
   (fx-counter-set! *at-live-rewinds* 0)
+  (fx-counter-set! *at-rewinds-consumed* 0)
   (void))
 
 ;;; =========================================================================
 ;;; 1. Supervised True-SMP `:std/actor` Lane-B Co-Processor
 ;;; =========================================================================
 
-(def proto:/kontinuum-ascent-think "/tao3k/kontinuum/reasoning/ascent-think/v1")
+(def proto:/kontinuum-ascent-think "/tao3k/kontinuum/reasoning/temporal-causality/v1")
 
 (def (%dispatch-coprocessor-msg msg)
   (match msg
@@ -335,6 +341,71 @@
             (fx-counter-add! *at-live-rewinds* 1)
             'rewind-admitted)))))))
 
+;; M17: Bounded-wave rewind consumer called from `spec-batch.ss` after each decode wave.
+;; Atomically checks & clears `rewind-requested?` so zero rewind signals are dropped.
+(def (ascent-think-consume-pending-rewind! (req-id : :string)) => :boolean
+  (if (fx<= (fx-counter-ref *at-streams-count*) 0)
+    #f
+    (let ((st (lookup-req-ascent-think-stream req-id)))
+      (if (not (ascent-think-stream? st))
+        #f
+        (using (s st :- ascent-think-stream)
+          (if s.rewind-requested?
+            (begin
+              (set! s.rewind-requested? #f)
+              (fx-counter-add! *at-rewinds-consumed* 1)
+              #t)
+            #f))))))
+
+;; Unified Bi-Temporal Causality x Live `<think>` Bridge:
+;; Retracts `fact-id` in `fs` at `(valid-time, knowledge-time)`, computes upstream
+;; TMS reverse-dependency invalidation closure, and if the affected cone is non-empty
+;; (or the retracted fact matches), admits a checked surgical rewind on `req-id`
+;; respecting `unified-rewind-floor` and `max-rewinds`!
+;; Returns `(values fact-resp affected-conclusions rewind-verdict)`.
+(def (temporal-causality-retract-and-rewind-think!
+       (fs : fact-store)
+       (req-id : :string)
+       (fact-id : :string)
+       (target-pos : :fixnum)
+       (label : :string := "retracted")
+       (valid-time : :fixnum := 0)
+       (knowledge-time : :fixnum := 0))
+  (let* ((resp     (fact-store-upsert! fs fact-id #f 0.0 label valid-time knowledge-time))
+         (tms-plan (and (hash-table? resp) (hash-get resp "invalidation_plan")))
+         (affected (if (hash-table? tms-plan)
+                     (or (hash-get tms-plan "affected_conclusion_identities") '())
+                     '()))
+         (verdict  (ascent-think-request-rewind! req-id target-pos)))
+    (values resp affected verdict)))
+
+;; M13 + M14: Certified sidecar / Byte-DFA / tool-boundary fact ingestion.
+;; Bypasses free-prose regex completely, checks certified projection mode +
+;; strict net-gain short-circuit gating, and stages clean `</think>\n\n` tokens.
+(def (ascent-think-observe-certified-fact! (req-id : :string)
+                                           (fact-triple : :list)
+                                           (projection-mode : :symbol)
+                                           (est-remaining : :fixnum)
+                                           (inject-cost : :fixnum)
+                                           (answer-overhead : :fixnum)
+                                           (encode-fn #f)) => :symbol
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      'none
+      (using (s st :- ascent-think-stream)
+        (if s.closed?
+          'closed
+          (begin
+            (when (not s.in-think?) (set! s.in-think? #t))
+            (set! s.extracted-facts (append s.extracted-facts (list fact-triple)))
+            (fx-counter-add! *at-live-clauses* 1)
+            (let ((vd (ascent-deduce-certified-think-state
+                        s.spec s.extracted-facts projection-mode
+                        est-remaining inject-cost answer-overhead
+                        s.audit-0ulp? s.frontier-closed? s.opaque-frame?
+                        s.rewinds-used s.max-rewinds)))
+              (%apply-stream-verdict! s vd encode-fn))))))))
+
 (def (detach-req-ascent-think-stream! (req-id : :string)) => :void
   (when (fx> (fx-counter-ref *at-streams-count*) 0)
     (mutex-lock! *at-streams-mu*)
@@ -487,19 +558,22 @@
   (mutex-lock! *at-live-mu*)
   (let ((live? (not (not *at-live-actor*))))
     (mutex-unlock! *at-live-mu*)
-    (hash ("domain"           "reasoning/ascent-think")
+    (hash ("domain"           "reasoning/temporal-causality")
           ("hot_path_wired"   #t)
           ("live_actor"       live?)
           ("active_streams"   (fx-counter-ref *at-streams-count*))
           ("live_clauses"     (fx-counter-ref *at-live-clauses*))
           ("live_injects"     (fx-counter-ref *at-live-injects*))
           ("live_rewinds"     (fx-counter-ref *at-live-rewinds*))
+          ("rewinds_consumed" (fx-counter-ref *at-rewinds-consumed*))
           ("probes"           (fx-counter-ref *at-probes*))
           ("short_circuits"   (fx-counter-ref *at-short-circuits*))
           ("early_rewinds"    (fx-counter-ref *at-early-rewinds*))
           ("audit_blocks"            (fx-counter-ref *at-audit-blocks*))
           ("frontier_blocks"         (fx-counter-ref *at-frontier-blocks*))
           ("rewind_budget_exhausted" (fx-counter-ref *at-rewind-budget-exhausted*))
+          ("uncertified_blocks"      (fx-counter-ref *at-uncertified-blocks*))
+          ("net_negative_blocks"     (fx-counter-ref *at-net-negative-blocks*))
           ("receipt_hits"            (fx-counter-ref *at-receipt-hits*))
           ("receipt_misses"   (fx-counter-ref *at-receipt-misses*))
           ("receipt_ambig"    (fx-counter-ref *at-receipt-ambig*)))))

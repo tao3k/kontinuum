@@ -5,7 +5,7 @@
 ;;; ADR-0142 (`REQ-JPROTO-16..20`) True-SMP Integration & Parity Test:
 ;;;   - REQ-JPROTO-16: `gerbil.pkg` pinned to unified `agentic-ai-lab@0ce15a63`,
 ;;;                    RFC 169 `temporal-causality/*/func.ss` imports in
-;;;                    `runtime/temporal-causality/store.ss`, zero legacy
+;;;                    `reasoning/temporal-causality/store.ss`, zero legacy
 ;;;                    `funs.ssi` ghosts, and live upstream call parity.
 ;;;   - REQ-JPROTO-17: Plane-1 `profiles/inference/json-proto-codec.ss` (and
 ;;;                    Plane-2 re-export `runtime/residency/json-proto-codec.ss`)
@@ -28,7 +28,7 @@
         (only-in :clan/poo/object .def .o .ref .slot? object?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/runtime/temporal-causality/store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/func
                  agentic-ai-lab-temporal-instant
                  agentic-ai-lab-temporal-compare)
@@ -68,19 +68,19 @@
                  "github.com/tao3k/agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3")
                => #t)
         (check (sexp-file-imports-symbol?
-                 "runtime/temporal-causality/store.ss"
+                 "reasoning/temporal-causality/store.ss"
                  ':tao3k/agentic-ai-lab/modules/temporal-causality/time/func)
                => #t)
         (check (sexp-file-imports-symbol?
-                 "runtime/temporal-causality/store.ss"
+                 "reasoning/temporal-causality/store.ss"
                  ':tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func)
                => #t)
         (check (sexp-file-imports-symbol?
-                 "runtime/temporal-causality/store.ss"
+                 "reasoning/temporal-causality/store.ss"
                  ':tao3k/agentic-ai-lab/modules/temporal-causality/time/funs)
                => #f)
         (check (sexp-file-imports-symbol?
-                 "runtime/temporal-causality/store.ss"
+                 "reasoning/temporal-causality/store.ss"
                  ':tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/funs)
                => #f)
         (check (str-contains? bj "modules/ai-agentic-context/prototypes") => #t))

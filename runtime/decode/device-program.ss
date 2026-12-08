@@ -78,6 +78,8 @@
   gpu-prog-recur-snapshot!
   gpu-prog-recur-restore!
   gpu-prog-recur-replay!
+  gpu-prog-buf-byte-size
+  gpu-prog-blit-pairs!
   f32->u32-bits)
 
 ;; Pure-Scheme op-kind IDs
@@ -682,6 +684,24 @@
           (if (< tk 0) -2
             ;; Wait only if ring nearly full; otherwise let hardware order CBs!
             (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0)))))))
+
+(def (gpu-prog-buf-byte-size prog h)
+  (if (and (>= h 0) (< h (gpu-program-n-bufs prog)))
+    (vector-ref (gpu-program-buf-bytes prog) h)
+    0))
+
+(def (gpu-prog-blit-pairs! prog pairs)
+  (if (null? pairs)
+    0
+    (let* ((nd   (length pairs))
+           (tape (make-u8vector (* nd +dev-disp-bytes+) 0)))
+      (let lp ((xs pairs) (i 0))
+        (when (pair? xs)
+          (%write-blit-copy! tape i (caar xs) (cdar xs))
+          (lp (cdr xs) (+ i 1))))
+      (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
+        (if (< tk 0) -2
+          (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0))))))
 
 (def (gpu-prog-recur-snapshot! prog)
   (%ensure-recur-scanned! prog)

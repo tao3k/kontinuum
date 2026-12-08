@@ -109,9 +109,12 @@
           (set! acc (cons im-s acc))
           (set! acc (append (reverse (mg-tok-encode-list tok "assistant\n")) acc))
           (set! acc (cons th-s acc))
-          (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))
-          (set! acc (cons th-e acc))
-          (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))
+          (if (current-enable-thinking?)
+            (set! acc (append (reverse (mg-tok-encode-list tok "\n")) acc))
+            (begin
+              (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))
+              (set! acc (cons th-e acc))
+              (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))))
           (reverse acc)))))
    (else
     ;; Standard ChatML (`qwen2`, `qwen3`, `llama` instruct)

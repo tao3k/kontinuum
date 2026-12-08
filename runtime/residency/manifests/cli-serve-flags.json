@@ -10,6 +10,7 @@
     { "flag": "--format",      "arg-hint": "F",    "env-var": "KONTINUUM_FORMAT",      "group": "canonical", "adr": "ADR-0128", "summary": "Checkpoint serialization format" },
     { "flag": "--linear-mode", "arg-hint": "M",    "env-var": "KONTINUUM_LINEAR_MODE", "group": "canonical", "adr": "ADR-0128", "summary": "Linear kernel dispatch mode" },
     { "flag": "--kv-dtype",    "arg-hint": "K",    "env-var": "KONTINUUM_KV_DTYPE",    "group": "canonical", "adr": "ADR-0128", "summary": "KV cache precision dtype" },
-    { "flag": "--max-seq-len", "arg-hint": "N",    "env-var": "KONTINUUM_MAX_SEQ_LEN", "group": "canonical", "adr": "ADR-0128", "summary": "Maximum context sequence length" }
+    { "flag": "--max-seq-len", "arg-hint": "N",    "env-var": "KONTINUUM_MAX_SEQ_LEN", "group": "canonical", "adr": "ADR-0128", "summary": "Maximum context sequence length" },
+    { "flag": "--config-dir",  "arg-hint": "DIR",  "env-var": "KONTINUUM_CONFIG_DIR",  "group": "canonical", "adr": "ADR-0191", "summary": "Declarative Dynamic Configuration Interface directory (interface.ss)" }
   ]
 }

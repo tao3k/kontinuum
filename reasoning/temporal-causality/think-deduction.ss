@@ -5,7 +5,7 @@
 ;;; Top-Level Domain `Reasoning` / Subdomain `ascent-think` (ADR-0073 Plane B):
 ;;; Pure Embedded `:gerbil-ascent` Semi-Naive Datalog `<think>` Deduction &
 ;;; `ContinuationChoiceElimination.lean` Exact Receipt Choice Elimination
-;;; (`reasoning/ascent-think/deduction.ss`).
+;;; (`reasoning/temporal-causality/think-deduction.ss`).
 ;;;
 ;;; Strictly ZERO dependency on `server/` — algebraic effects are injected via
 ;;; dependency inversion (`set-ascent-think-effect-dispatcher!`).
@@ -18,6 +18,11 @@
         set-ascent-think-effect-dispatcher!
         ascent-think-dispatch-effect!
         ascent-deduce-think-state
+        ascent-certified-projection-mode?
+        ascent-short-circuit-net-gain?
+        ascent-format-clean-think-close
+        ascent-format-role-boundary-update
+        ascent-deduce-certified-think-state
         ascent-decide-from-receipts
         ascent-use-dred-incremental?
         ascent-think-step-with-effects!
@@ -30,6 +35,8 @@
         *at-receipt-hits*
         *at-receipt-misses*
         *at-receipt-ambig*
+        *at-uncertified-blocks*
+        *at-net-negative-blocks*
         reset-ascent-think-deduction-metrics!)
 
 ;; Declarative task knowledge specification for in-flight `<think>` deduction:
@@ -66,6 +73,8 @@
 (def *at-receipt-hits*            (make-fx-counter 0))
 (def *at-receipt-misses*          (make-fx-counter 0))
 (def *at-receipt-ambig*           (make-fx-counter 0))
+(def *at-uncertified-blocks*      (make-fx-counter 0))
+(def *at-net-negative-blocks*     (make-fx-counter 0))
 
 ;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
 (def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
@@ -95,6 +104,8 @@
   (fx-counter-set! *at-receipt-hits* 0)
   (fx-counter-set! *at-receipt-misses* 0)
   (fx-counter-set! *at-receipt-ambig* 0)
+  (fx-counter-set! *at-uncertified-blocks* 0)
+  (fx-counter-set! *at-net-negative-blocks* 0)
   (void))
 
 ;;; =========================================================================
@@ -362,6 +373,69 @@
        (fx>= c-track 0)
        (fx> total-edges 0)
        (fx< (fx+ (fx* 2 affected) c-track) total-edges)))
+
+(def (ascent-certified-projection-mode? m) => :boolean
+  (and (symbol? m)
+       (or (eq? m 'dfa-constrained)
+           (eq? m 'decision-head-sidecar)
+           (eq? m 'tool-boundary))))
+
+(def (ascent-short-circuit-net-gain? (est-remaining : :fixnum)
+                                     (inject-cost : :fixnum)
+                                     (answer-overhead : :fixnum)) => :boolean
+  (fx> est-remaining (fx+ inject-cost answer-overhead)))
+
+;; M14: Clean `</think>\n\n` closure eliminating prose echo after forced short-circuit.
+(def (ascent-format-clean-think-close) => :string
+  "</think>\n\n")
+
+;; M14: ChatML Role-Boundary formatter for bi-temporal external world updates.
+;; Strictly rejects `'raw-in-think` framing fail-closed (returns `#f`).
+(def (ascent-format-role-boundary-update (frame : :symbol)
+                                         (update-text : :string)
+                                         (open-think-after? : :boolean := #f))
+  (if (not (eq? frame 'chatml-role-boundary))
+    #f
+    (string-append
+      "</think><|im_end|>\n<|im_start|>user\n"
+      update-text
+      "<|im_end|>\n<|im_start|>assistant\n"
+      (if open-think-after? "<think>\n" "<think>\n\n</think>\n\n"))))
+
+;; M13 + M14: Certified `<think>` deduction wrapper enforcing:
+;;   1. Certified fact-projection mode (`dfa-constrained | decision-head-sidecar | tool-boundary`),
+;;   2. Strict net-gain short-circuit gating (`est-remaining > inject-cost + answer-overhead`),
+;;   3. Clean `</think>\n\n` closure token without verbose `[Ascent verified: ...]` echo.
+(def (ascent-deduce-certified-think-state (spec : ascent-think-spec)
+                                          (clause-facts : :list)
+                                          (projection-mode : :symbol)
+                                          (est-remaining : :fixnum)
+                                          (inject-cost : :fixnum)
+                                          (answer-overhead : :fixnum)
+                                          (audit-0ulp? : :boolean := #f)
+                                          (frontier-closed? : :boolean := #t)
+                                          (opaque-frame? : :boolean := #f)
+                                          (rewinds-used : :fixnum := 0)
+                                          (max-rewinds : :fixnum := 3))
+  => ascent-think-verdict
+  (if (not (ascent-certified-projection-mode? projection-mode))
+    (begin
+      (fx-counter-add! *at-uncertified-blocks* 1)
+      (make-ascent-think-verdict 'uncertified-projection-blocked '() '() 0 ""))
+    (let ((vd (ascent-deduce-think-state spec clause-facts audit-0ulp?
+                                         frontier-closed? opaque-frame?
+                                         rewinds-used max-rewinds)))
+      (using (v vd :- ascent-think-verdict)
+        (if (eq? v.action 'short-circuit-think)
+          (if (ascent-short-circuit-net-gain? est-remaining inject-cost answer-overhead)
+            (make-ascent-think-verdict
+              'short-circuit-think v.solved-goals v.conflicts v.derived-count
+              (ascent-format-clean-think-close))
+            (begin
+              (fx-counter-add! *at-net-negative-blocks* 1)
+              (make-ascent-think-verdict
+                'net-negative-short-circuit-blocked v.solved-goals v.conflicts v.derived-count "")))
+          vd)))))
 
 ;;; Execute one Lane-B Ascent probe and dispatch algebraic effects
 ;;; (`'ascent-subgoal-solved` or `'ascent-contradiction`) via the injected handler.

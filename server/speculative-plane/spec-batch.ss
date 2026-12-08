@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/emmu/wave-executor
         :tao3k/kontinuum/runtime/emmu/pipeline-compiler
         :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor
-        :tao3k/kontinuum/reasoning/ascent-think/objects
+        :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/server/scheduler-plane/mode-selector)
 
 (export dispatch-decode-wave!
@@ -579,19 +579,25 @@
                                             (set! r.last-tok nt)
                                             (set! r.decode-step (fx+ r.decode-step 1))
                                             (advance-req-dfa! s r nt)
-                                            ;; Plane B (ADR-0073): O(1) fast-path live `<think>` clause observation.
-                                            (when s.tok
-                                              (ascent-think-observe-live-token! r.id nt dec-fn enc-fn))
-                                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                                  (hit-stop? (and (pair? r.stop-seqs)
-                                                                  (gen-ids-hit-stop-tail?
-                                                                    s.tok r.gen-ids r.stop-seqs))))
-                                              (when r.stream?
-                                                (smp-post-emit-token! s r nt))
-                                              (cond
-                                               (hit-stop? 'stop)
-                                               (hit-len? 'length)
-                                               (else (tok-lp (fx+ i 1))))))))))))
+                                            ;; Plane B (ADR-0073 + Ceiling XXVIII M17): O(1) live `<think>` observation
+                                            ;; + bounded-wave (`<= 1` wave) rewind signal consumption (0 dropped signals).
+                                            (let ((rewind-hit?
+                                                   (if s.tok
+                                                     (begin
+                                                       (ascent-think-observe-live-token! r.id nt dec-fn enc-fn)
+                                                       (ascent-think-consume-pending-rewind! r.id))
+                                                     #f)))
+                                              (let ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                                    (hit-stop? (and (pair? r.stop-seqs)
+                                                                    (gen-ids-hit-stop-tail?
+                                                                      s.tok r.gen-ids r.stop-seqs))))
+                                                (when (and r.stream? (not rewind-hit?))
+                                                  (smp-post-emit-token! s r nt))
+                                                (cond
+                                                 (rewind-hit? 'ascent_rewind)
+                                                 (hit-stop? 'stop)
+                                                 (hit-len? 'length)
+                                                 (else (tok-lp (fx+ i 1)))))))))))))
                               ;; Feed committed deterministic suffix into wait-free seqlock memo-tree.
                               (when (and (not stochastic?) (fx>= acc 1))
                                 (let-values (((chist chlen) (get-req-history-s32! r)))

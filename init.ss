@@ -67,7 +67,7 @@
     (emmu-kv)
     (recurrent-state)
     (inference-engine)
-    (temporal-causality)
+    (config)
     (evidence)
     (evolution)
     (substrate-bridge)
@@ -124,7 +124,7 @@
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
-  ;; ── Neuro-Symbolic Reasoning & Ascent In-Flight Deduction Plane (ADR-0073) ──
+  ;; ── Neuro-Symbolic Reasoning, Bi-Temporal Causality & OpenJEV Decision Head ──
   :load-modules "./reasoning"
     mode: auto
     mount: Reasoning

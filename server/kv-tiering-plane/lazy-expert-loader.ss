@@ -6,7 +6,7 @@
 ;;; Core domain implementations live in their standalone runtime modules:
 ;;;   - `:tao3k/kontinuum/runtime/residency/stratum-lazy-loader`
 ;;;   - `:tao3k/kontinuum/runtime/residency/host-load-balancer`
-;;;   - `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger`
+;;;   - `:tao3k/kontinuum/reasoning/temporal-causality/expert-trigger`
 ;;;   - `:tao3k/kontinuum/runtime/evolution/overclock-pareto`
 
 (import :tao3k/kontinuum/runtime/residency/stratum-lazy-loader

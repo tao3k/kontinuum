@@ -57,7 +57,7 @@
           tao3k/kontinuum/runtime/batch-coalescer/interface
           tao3k/kontinuum/runtime/recurrent-state/interface
           tao3k/kontinuum/runtime/inference-engine/interface
-          tao3k/kontinuum/runtime/temporal-causality/interface
+          tao3k/kontinuum/reasoning/temporal-causality/interface
           tao3k/kontinuum/runtime/evidence/interface
           tao3k/kontinuum/runtime/evolution/interface
           tao3k/kontinuum/compiler/contract-decoder/interface
@@ -90,7 +90,8 @@
           tao3k/kontinuum/server/compute-plane/interface
           tao3k/kontinuum/server/epistemic-plane/interface
           tao3k/kontinuum/server/http-plane/interface
-          tao3k/kontinuum/reasoning/ascent-think/interface
+          tao3k/kontinuum/profiles/config/interface
+          tao3k/kontinuum/runtime/config/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface

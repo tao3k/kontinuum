@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Temporal Causality x Live `:gerbil-ascent` Semi-Naive Datalog
-;;; Expert Trigger Engine (`runtime/temporal-causality/expert-trigger.ss`).
+;;; Expert Trigger Engine (`reasoning/temporal-causality/expert-trigger.ss`).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO C11 dependency):
 ;;;   - Models bi-temporal causal transitions (`causal_edge`), valid-time active

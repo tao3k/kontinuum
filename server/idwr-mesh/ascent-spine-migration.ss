@@ -7,7 +7,7 @@
 ;;; `REQ-IDWR-61`).
 ;;;
 ;;; Connects three formally verified Kontinuum pillars into a live closed loop:
-;;;   1. `:tao3k/kontinuum/runtime/temporal-causality/expert-trigger`
+;;;   1. `:tao3k/kontinuum/reasoning/temporal-causality/expert-trigger`
 ;;;      (live `:gerbil-ascent` Semi-Naive Datalog with stratified negation &
 ;;;       Lean 4 Theorem 16: `safe_evict ∩ (must_pin ∪ causal_active) == ∅`).
 ;;;   2. ADR-0074 C11 Anti-Thrashing Hysteresis Cooldown (`kont_lazy_hysteresis_cooled`)
@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/temporal-causality/expert-trigger
+        :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
 
 (export AscentSpineMigrator.

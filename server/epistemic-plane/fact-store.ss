@@ -5,7 +5,7 @@
 ;;; Thin compatibility re-export for `kontinuum-serve`.
 ;;; Domain state, reverse dependency indexing, selective invalidation,
 ;;; bi-temporal causal cone checks, and the monotonic write ledger live in
-;;; `Runtime.temporal-causality` (`runtime/temporal-causality/store.ss`).
+;;; `Reasoning.temporal-causality` (`reasoning/temporal-causality/store.ss`).
 
-(import :tao3k/kontinuum/runtime/temporal-causality/store)
-(export (import: :tao3k/kontinuum/runtime/temporal-causality/store))
+(import :tao3k/kontinuum/reasoning/temporal-causality/store)
+(export (import: :tao3k/kontinuum/reasoning/temporal-causality/store))

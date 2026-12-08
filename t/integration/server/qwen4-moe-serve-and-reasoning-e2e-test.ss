@@ -14,7 +14,7 @@
 ;;;      `kont_model_load` & `kont_engine_submit` + native 1L MTP on CPU and
 ;;;      Live Apple Silicon Metal (`c-kont-verify-qwen4-moe-full-metal-0ulp`
 ;;;      & `c-kont-verify-qwen4-moe-engine-submit-0ulp`), with guaranteed cleanup.
-;;;   4. Top-level Yuanxu `Reasoning` domain (`reasoning/ascent-think/`)
+;;;   4. Top-level Yuanxu `Reasoning` domain (`reasoning/temporal-causality/`)
 ;;;      `<think> ... </think> final answer` token streaming, structured
 ;;;      deduction hook execution, forced draft staging, and zero `server/`
 ;;;      import boundary verification.
@@ -42,8 +42,8 @@
         :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/reasoning/ascent-think/deduction
-        :tao3k/kontinuum/reasoning/ascent-think/stream
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        :tao3k/kontinuum/reasoning/temporal-causality/think-stream
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
@@ -258,16 +258,17 @@
       (when (= (c-kont-backend-available "metal") 1)
         (check (> (c-kont-metal-generated-shader-digest "qwen4_moe") 0) => #t)))
 
-    (test-case "4. Top-Level Reasoning/ascent-think <think> Stream, Deduction Hook & Zero server/ Imports"
-      ;; Confirm top-level Yuanxu Reasoning domain mount & strict zero-server/ import separation.
-      (check (.has? Reasoning ascent-think) => #t)
+    (test-case "4. Unified Reasoning.temporal-causality <think> Stream, Deduction Hook & Zero server/ Imports"
+      ;; Confirm unified Yuanxu Reasoning.temporal-causality mount & strict zero-server/ import separation.
+      (check (.has? Reasoning temporal-causality) => #t)
       (for-each
         (lambda (f) (when (file-exists? f) (check (%file-imports-server? f) => #f)))
-        '("reasoning/ascent-think/deduction.ss"
-          "reasoning/ascent-think/stream.ss"
-          "reasoning/ascent-think/objects.ss"
-          "reasoning/ascent-think/interface.ss"
-          "reasoning/ascent-think/types.ss"))
+        '("reasoning/temporal-causality/think-deduction.ss"
+          "reasoning/temporal-causality/think-stream.ss"
+          "reasoning/temporal-causality/openjev-decision-head.ss"
+          "reasoning/temporal-causality/objects.ss"
+          "reasoning/temporal-causality/interface.ss"
+          "reasoning/temporal-causality/types.ss"))
       (let* ((nat-req "q4-e2e-natural-think")
              (ded-req "q4-e2e-deduced-think")
              (tok-pieces '#("<think>" " verifying " "fact(q4_step, routed_ok, true)" " </think>" " final answer"))
@@ -326,7 +327,7 @@
               (check (s32vector-ref sbuf 1) => 902)
               (check (s32vector-ref sbuf 2) => 903)
               (check (ascent-think-observe-live-token! ded-req 4 decode-fn encode-fn) => 'closed)
-              (check (hash-get (ascent-think-coprocessor-telemetry) "domain") => "reasoning/ascent-think")))
+              (check (hash-get (ascent-think-coprocessor-telemetry) "domain") => "reasoning/temporal-causality")))
           (begin
             (detach-req-ascent-think-stream! nat-req)
             (detach-req-ascent-think-stream! ded-req)

@@ -61,7 +61,8 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine
-        :tao3k/kontinuum/reasoning/ascent-think/objects)
+        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/objects)
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -187,7 +188,8 @@
                     contract-err
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
-                  (let* ((live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
+                  (let* ((_cfg-reloaded (poll-serve-dynamic-config-throttled!))
+                         (live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))
                          (fact-updates-raw (json-get obj "fact_updates"))
                          (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
@@ -195,7 +197,14 @@
                          (msgs (json-get obj "messages"))
                          (raw-prompt (json-get obj "prompt"))
                          (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
-                         (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
+                         (et-raw (json-get obj "enable_thinking"))
+                         (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
+                         (max-toks (if (and (real? mt-raw) (> mt-raw 0))
+                                     (inexact->exact (floor mt-raw))
+                                     (if enable-thinking?
+                                       (fx+ (active-serve-thinking-max-tokens 256)
+                                            (active-serve-answer-max-tokens 128))
+                                       (active-serve-default-max-tokens 32))))
                          (n-raw (json-get obj "n"))
                          (n-choices (if (and (integer? n-raw) (exact? n-raw) (> n-raw 1)) n-raw 1))
                          (stream? (eq? (json-get obj "stream") #t))
@@ -233,14 +242,34 @@
                                  (contract-dig (canonical-contract-digest tool-spec rf-spec))
                                  (shield-on? (agent-shield-enabled-for-request? eff-obj is-chat?))
                                  (arch-name (c-kont-model-arch-name s.model))
-                                 (base-prompt (cond (shield-on? "")
-                                                    ((list? msgs)
-                                                     (format-chat-prompt msgs tools-block arch-name))
-                                                    ((string? raw-prompt) raw-prompt)
-                                                    (else "")))
+                                 (raw-base-prompt (cond (shield-on? "")
+                                                        ((list? msgs)
+                                                         (format-chat-prompt msgs tools-block arch-name))
+                                                        ((string? raw-prompt) raw-prompt)
+                                                        (else "")))
+                                 (base-prompt
+                                  (let ((sup "<think>\n\n</think>\n\n"))
+                                    (if (and enable-thinking?
+                                             (fx>= (string-length raw-base-prompt) (string-length sup))
+                                             (string=? (substring raw-base-prompt
+                                                                  (fx- (string-length raw-base-prompt) (string-length sup))
+                                                                  (string-length raw-base-prompt))
+                                                       sup))
+                                      (string-append
+                                        (substring raw-base-prompt 0
+                                                   (fx- (string-length raw-base-prompt) (string-length sup)))
+                                        "<think>\n")
+                                      raw-base-prompt)))
+                                 (_at-attached
+                                  (when enable-thinking?
+                                    (attach-req-ascent-think-stream!
+                                      req-id
+                                      (make-ascent-think-spec '() '() '() '())
+                                      (fx= s.deterministic-gemm 1))))
                                  (dfa-handed-off? #f))
                             (with-catch
                               (lambda (e)
+                                (when enable-thinking? (detach-req-ascent-think-stream! req-id))
                                 (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
                                 (write-openai-error! resp Bad-Request
                                   (call-with-output-string (lambda (p) (display-exception e p)))

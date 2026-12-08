@@ -1,0 +1,17 @@
+{
+  "profile-id": "host-symbiotic-default",
+  "slice-us": 1200,
+  "max-tree-width": 8,
+  "policy-bits": 0,
+  "bandwidth-cap-pct": 75,
+  "vsync-yield-us": 200,
+  "max-gen-tokens": 20,
+  "enable-thinking": true,
+  "thinking-max-tokens": 256,
+  "answer-max-tokens": 128,
+  "fact-projection-mode": "dfa-constrained",
+  "rewind-role-boundary": true,
+  "gdn-snapshot-slots": 4,
+  "k-max": 8,
+  "prompt-prefix": "Concise verified reply:"
+}

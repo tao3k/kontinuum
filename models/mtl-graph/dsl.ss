@@ -25,6 +25,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist)
@@ -95,8 +96,20 @@
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!
+  model-session-hidden-size
+  model-session-read-hidden-f32!
+  current-enable-thinking?
   model-session-begin-chat!
+  model-session-begin-chat-ex!
+  model-session-inject-tokens!
+  model-session-attach-gdn-pool!
+  model-session-gdn-pool
+  model-session-snapshot-slot!
+  model-session-rewind-slot-with-role-update!
   model-session-next-piece!)
+
+(def current-enable-thinking? (make-parameter #t))
+(def +session-gdn-pools+ (make-hash-table-eq))
 
 (def (mg-meta-str store key (default-val ""))
   (let* ((buf (make-u8vector 512 0))
@@ -453,6 +466,122 @@
                 (vector-set! sess 9 #f)
                 n)
               -4)))))))
+
+;; Locate the final post-RMSNorm hidden-state buffer (`b-h`) feeding `+mg-op-lm-head-argmax+`.
+(def (%session-lmhead-hidden-info sess)
+  (let* ((g    (vector-ref sess 2))
+         (nops (gpu-prog-op-count g))
+         (op   (make-u32vector 40 0)))
+    (let lp ((i (- nops 1)))
+      (if (< i 0)
+        (values -1 0)
+        (begin
+          (gpu-prog-read-op g i op)
+          (if (= (u32vector-ref op 0) +mg-op-lm-head-argmax+)
+            (values (u32vector-ref op 1) (u32vector-ref op 26))
+            (lp (- i 1))))))))
+
+(def (model-session-hidden-size sess)
+  (let-values (((_buf hdim) (%session-lmhead-hidden-info sess)))
+    hdim))
+
+;; Read the live post-RMSNorm backbone hidden state (`H` floats, row 0) directly off Metal UMA!
+;; Returns the number of floats read (`H`), or `-1` if unavailable.
+(def (model-session-read-hidden-f32! sess out-f32 (row-idx 0))
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< (f32vector-length out-f32) hdim))
+      -1
+      (let ((g (vector-ref sess 2)))
+        (gpu-prog-read-f32! g hbuf (* row-idx hdim) out-f32 hdim)
+        hdim))))
+
+(def (model-session-begin-chat-ex! sess turns-wire (enable-thinking? #t))
+  (parameterize ((current-enable-thinking? enable-thinking?))
+    (model-session-begin-chat! sess turns-wire)))
+
+;; Append forced tokens (e.g., clean `</think>\n\n` or ChatML role-boundary delta)
+;; directly into live Metal KV+GDN state WITHOUT resetting prefix memory!
+(def (model-session-inject-tokens! sess forced-toks)
+  (if (or (null? forced-toks) (not (vector-ref sess 8)))
+    0
+    (let* ((g     (vector-ref sess 2))
+           (tenc  (vector-ref sess 14))
+           (cur   (vector-ref sess 7))
+           (seq   (cons cur forced-toks))
+           (n     (length seq))
+           (n-pf  (- n 1))
+           (nops  (gpu-prog-op-count g))
+           (pos0  (gpu-prog-pos g))
+           (chunk 8)
+           (s32   (make-s32vector n 0)))
+      (let lp ((xs seq) (i 0))
+        (when (< i n)
+          (s32vector-set! s32 i (car xs))
+          (lp (cdr xs) (+ i 1))))
+      (let ((cin  (make-s32vector chunk 0))
+            (cout (make-s32vector chunk -1))
+            (st4  (make-u32vector 4 0)))
+        (let lp ((c0 0))
+          (when (< c0 n-pf)
+            (let ((cb (min chunk (- n-pf c0))))
+              (do ((j 0 (+ j 1))) ((= j cb))
+                (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+              (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                     (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb (+ pos0 c0) 0 0) -1))
+                     (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                     (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
+                (unless (= r2 0)
+                  (error "model-session-inject-tokens!: GPU wave failed" r0 tk r1 r2)))
+              (lp (+ c0 cb))))))
+      (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
+      (vector-set! sess 8 #t)
+      (vector-set! sess 9 #f)
+      (length forced-toks))))
+
+(def (model-session-attach-gdn-pool! sess (slot-cap 4))
+  (let ((pool (make-gdn-lineage-pool (vector-ref sess 2) slot-cap)))
+    (hash-put! +session-gdn-pools+ sess pool)
+    pool))
+
+(def (model-session-gdn-pool sess)
+  (or (hash-get +session-gdn-pools+ sess)
+      (model-session-attach-gdn-pool! sess 4)))
+
+(def (model-session-snapshot-slot! sess (parent-id -1) (epoch 1))
+  (let ((pool (model-session-gdn-pool sess)))
+    (gdn-pool-alloc-and-snapshot! pool parent-id epoch (vector-ref sess 7))))
+
+;; M14 + M15: Atomic multi-slot Metal GDN restore + GQA position rewind +
+;; ChatML role-boundary external update injection (`</think><|im_end|>\n<|im_start|>user\n...`).
+;; Returns `(values rc injected-toks restored-pos restored-epoch)`.
+(def (model-session-rewind-slot-with-role-update!
+       sess slot-id unified-floor update-text (open-think-after? #f))
+  (let ((pool (model-session-gdn-pool sess))
+        (tok  (vector-ref sess 3)))
+    (let-values (((rc rpos rep rtok) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+      (if (not (= rc 0))
+        (values rc 0 rpos rep)
+        (begin
+          (vector-set! sess 7 rtok)
+          (vector-set! sess 8 #t)
+          (vector-set! sess 9 #f)
+          ;; Enforce M14 ChatML role boundary (qwen35/qwen4 special token IDs)
+          (let* ((im-s 248045) (im-e 248046) (th-s 248068) (th-e 248069)
+                 (nl   (mg-tok-encode-list tok "\n"))
+                 (nl2  (mg-tok-encode-list tok "\n\n"))
+                 (role-ids
+                  (append
+                    (list th-e im-e) nl
+                    (list im-s) (mg-tok-encode-list tok "user\n")
+                    (mg-tok-encode-list tok update-text)
+                    (list im-e) nl
+                    (list im-s) (mg-tok-encode-list tok "assistant\n")
+                    (list th-s)
+                    (if open-think-after?
+                      nl
+                      (append nl2 (list th-e) nl2))))
+                 (ninj (model-session-inject-tokens! sess role-ids)))
+            (values 0 ninj rpos rep)))))))
 
 (def (model-session-next-piece! sess temperature rng-seed out-u8 out-u32-4)
   (cond

@@ -4,7 +4,7 @@
 
 ;;; Yuanxu qualification test for `Runtime.evidence`.
 (import :std/test
-        "../../../../runtime/temporal-causality/store.ss"
+        "../../../../reasoning/temporal-causality/store.ss"
         "../../../../runtime/evidence/store.ss")
 (export evidence-test)
 

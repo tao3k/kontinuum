@@ -17,7 +17,7 @@
 (import :std/test
         :std/sync/completion
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/reasoning/ascent-think/objects
+        :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
@@ -136,7 +136,7 @@
              (v     (completion-wait! fut))
              (tel   (ascent-think-coprocessor-telemetry)))
         (check (ascent-think-verdict-action v) => 'short-circuit-think)
-        (check (hash-get tel "domain") => "reasoning/ascent-think")
+        (check (hash-get tel "domain") => "reasoning/temporal-causality")
         (check (hash-get tel "hot_path_wired") => #t)
         (check (hash-get tel "live_actor") => #t)
         (check (fx> (hash-get tel "probes") 0) => #t)

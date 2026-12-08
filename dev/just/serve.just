@@ -3,6 +3,7 @@
 
 smp_serve_bin := gerbil_path + "/bin/kontinuum"
 smp_build_max_heap := env_var_or_default("KONTINUUM_BUILD_MAX_HEAP", "6G")
+config_dir := env_var_or_default("KONTINUUM_CONFIG_DIR", justfile_directory() + "/.data/config")
 
 # Incrementally compile True-SMP FFI + server libraries via native content-addressed CAS
 # (`compile --cas`, ADR-0164) without relinking the full `kontinuum` executable.
@@ -78,10 +79,10 @@ serve-cas-stats:
 
 # Compile and launch the True-SMP Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]
-serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve
-    "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" serve --port "{{ port }}" --model-dir "{{ model_dir }}" --dtype "{{ dtype }}" --backend "{{ backend }}" --format "{{ format }}"
+serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve
+    "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" serve --port "{{ port }}" --model-dir "{{ model_dir }}" --dtype "{{ dtype }}" --backend "{{ backend }}" --format "{{ format }}" --config-dir "{{ cfg_dir }}"
 
-# Unified single-binary launcher (`kontinuum <serve|gateway|mesh|desktop> [flags]`).
+# Unified single-binary launcher (`kontinuum <serve|gateway|mesh|desktop|config> [flags]`).
 [group('serve')]
 kontinuum *args: build-serve
     "{{ smp_serve_bin }}" {{ args }}
@@ -90,9 +91,39 @@ kontinuum *args: build-serve
 # compiled `.o1` shared libraries (`build-serve-libs`) with ZERO 55MB AOT `exe:` relink.
 # Production releases and E2E suites continue using full AOT `just build-serve` / `just serve`.
 [group('serve')]
-serve-dev port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve-libs
-    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" \
+serve-dev port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve-libs
+    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" KONTINUUM_CONFIG_DIR="{{ cfg_dir }}" \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" \
       DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" \
       GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxi" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" -e '(import "./server/http-plane/kontinuum.ss") (main "serve")'
+
+# Declarative Dynamic Configuration Interface (`Profiles.Config` + `Runtime.config`) under `.data/config`.
+[group('serve')]
+config-sync cfg_dir=config_dir:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/runtime/config/cli-bridge) (run-kontinuum-config-subcommand! (list "sync" "--config-dir" "{{ cfg_dir }}"))'
+
+[group('serve')]
+config-check cfg_dir=config_dir:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/runtime/config/cli-bridge) (let ((rc (run-kontinuum-config-subcommand! (list "check" "--config-dir" "{{ cfg_dir }}")))) (unless (= rc 0) (exit rc)))'
+
+[group('serve')]
+config-show cfg_dir=config_dir domain="serving":
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/runtime/config/cli-bridge) (run-kontinuum-config-subcommand! (list "show" "--config-dir" "{{ cfg_dir }}" "--domain" "{{ domain }}"))'
+
+# Live Apple Metal OpenJEV-4B E2E: `.data/config/interface.ss` POO Hot-Reload + Long-Horizon + Evolution.
+[group('serve')]
+bench-openjev-long-horizon-evo cfg_dir=config_dir:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/benchmarks/openjev-long-horizon-evolution-e2e-bench) (run-openjev-long-horizon-evolution-e2e! "{{ cfg_dir }}")'

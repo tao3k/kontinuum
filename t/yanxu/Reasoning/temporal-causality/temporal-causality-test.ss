@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Yuanxu qualification test for `Runtime.temporal-causality` (directly backed
+;;; Yuanxu qualification test for `Reasoning.temporal-causality` (directly backed
 ;;; by upstream `tao3k/agentic-ai-lab` bi-temporal cone & truth-maintenance).
 (import :std/test
-        "../../../../runtime/temporal-causality/store.ss")
+        "../../../../reasoning/temporal-causality/store.ss")
 (export temporal-causality-test)
 
 (def temporal-causality-test
-  (test-suite "Runtime.temporal-causality bi-temporal fact store, cone receipt and TMS closure"
+  (test-suite "Reasoning.temporal-causality bi-temporal fact store, cone receipt and TMS closure"
     (test-case "bi-temporal cone stays clean on unrelated key and turns dirty on late knowledge_time retraction"
       (let ((fs (make-live-fact-store)))
         (fact-store-upsert! fs "101" #t #f #f 10 5)

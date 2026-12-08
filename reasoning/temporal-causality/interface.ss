@@ -12,7 +12,7 @@
 (.def TemporalCausality
   identity: 'temporal-causality
   tags: '(kontinuum
-          kontinuum.layer.runtime
+          kontinuum.layer.reasoning
           kontinuum.cap.temporal-causality
           kontinuum.cap.bitemporal-fact-store
           kontinuum.cap.selective-invalidation)
