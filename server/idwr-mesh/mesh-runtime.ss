@@ -35,34 +35,31 @@
                                  (##f32vector-ref b (##fx+ ob j)))))
             s))))))
 
-;; 100% Pure-Scheme Epistemic Policy for Endogenous Self-Gating (ZERO endogenous-gate FFI!):
+;; 100% Pure-Scheme Epistemic Policy for Endogenous Self-Gating (`REQ-IDWR-114`):
 ;;   Computes exact `sin(theta_b) = sqrt(max(0, ||x||^2 - ||V_r x||^2) / ||x||^2)`
-;;   and normalized Shannon router entropy `H_hat_b`. Uses existing ARM64 NEON
-;;   `z = V_r x` projection when `sb` holds a hardware bank handle, or pure Scheme
-;;   when `sb` is a basis-only pure-Scheme `SpectralBank.`.
+;;   and normalized Shannon router entropy `H_hat_b` using the stateless Domain-4
+;;   ARM64 NEON `c-kont-idwr-neon-f32-gemm` (`z = x * V_r^T`, ZERO opaque C handle!).
 (def (endogenous-self-gate! sb x-f32 router-wts-f32 wave-tokens k-max
                             escape-thresh-milli: (escape-thresh-milli 450)
                             risk-thresh-milli: (risk-thresh-milli 650)
                             exit-conf-thresh-milli: (exit-conf-thresh-milli 600))
-  (let* ((bx (and sb (.@ sb handle-box)))
-         (h  (and bx (unbox bx)))
-         (vr (and sb (.@ sb vr-f32)))
+  (let* ((vr (and sb (.@ sb vr-f32)))
          (R  (and sb (.@ sb rank-r)))
          (H  (and sb (.@ sb hidden-dim))))
-    (unless (and (or h vr) (> R 0) (> H 0) (> wave-tokens 0) (<= wave-tokens 32) (> k-max 0))
+    (unless (and vr (> R 0) (> H 0) (> wave-tokens 0) (<= wave-tokens 32) (> k-max 0))
       (error "endogenous-self-gate!: invalid SpectralBank or wave dimensions" wave-tokens k-max R H))
     (let* ((t0       (time->seconds (current-time)))
            (esc-lim  (fl/ (exact->inexact escape-thresh-milli) 1000.0))
            (risk-lim (fl/ (exact->inexact risk-thresh-milli)   1000.0))
            (inv-lnk  (if (fx> k-max 1) (fl/ 1.0 (fllog (exact->inexact k-max))) 0.0))
            (esc-vec  (make-f32vector wave-tokens 0.0))
-           (xsq-vec  (and h (make-f32vector wave-tokens 0.0)))
-           (z-vec    (and h (make-f32vector (fx* wave-tokens R) 0.0)))
-           (_        (when h
-                       (let ((f4 (make-f64vector 4 0.0)) (u6 (make-u64vector 6 0)))
-                         (unless (= 1 (c-kont-idwr-spectral-manifold-forward
-                                       h #xffffffff x-f32 wave-tokens xsq-vec z-vec f4 u6))
-                           (error "endogenous-self-gate!: NEON basis projection failed")))))
+           (xsq-vec  (make-f32vector wave-tokens 0.0))
+           (z-vec    (make-f32vector (fx* wave-tokens R) 0.0))
+           (_        (unless (and (= 1 (c-kont-idwr-neon-f32-gemm
+                                         x-f32 0 x-f32 0 wave-tokens 1 H 8 xsq-vec 0))
+                                  (= 1 (c-kont-idwr-neon-f32-gemm
+                                         x-f32 0 vr 0 wave-tokens R H 1 z-vec 0)))
+                       (error "endogenous-self-gate!: NEON basis projection failed")))
            (dmask    0)
            (ndirty   0)
            (nan-inf  0)
@@ -72,20 +69,11 @@
            (sum-risk 0.0))
       (let lb ((b 0))
         (when (fx< b wave-tokens)
-          (let* ((ob   (fx* b H))
-                 (x-sq (if h
-                         (f32vector-ref xsq-vec b)
-                         (%eg-dot-f32 x-f32 ob x-f32 ob H)))
-                 (z-sq (if h
-                         (let ((oz (fx* b R)))
-                           (let lk ((k 0) (acc 0.0))
-                             (if (fx< k R)
-                               (let ((zk (f32vector-ref z-vec (fx+ oz k))))
-                                 (lk (fx+ k 1) (fl+ acc (fl* zk zk))))
-                               acc)))
+          (let* ((x-sq (f32vector-ref xsq-vec b))
+                 (z-sq (let ((oz (fx* b R)))
                          (let lk ((k 0) (acc 0.0))
                            (if (fx< k R)
-                             (let ((zk (%eg-dot-f32 vr (fx* k H) x-f32 ob H)))
+                             (let ((zk (f32vector-ref z-vec (fx+ oz k))))
                                (lk (fx+ k 1) (fl+ acc (fl* zk zk))))
                              acc))))
                  (psq  (let ((d (fl- x-sq z-sq))) (if (fl< d 0.0) 0.0 d)))

@@ -152,11 +152,16 @@
             (when (and (pair? ps) (fx< s n-slots))
               (let ((old-eid (vector-ref cur-sp s)))
                 (if (hash-get evic-ht (%layer-sym L old-eid))
-                  (let ((rc (c-kont-idwr-spine-lda-migrate-slot
-                              h L s (car ps) cool (if emergency? 1 0) u4)))
+                  (let ((rc (c-kont-slda-hw-slot-ctrl
+                              h 1 L s (car ps) cool (if emergency? 1 0) (make-u32vector 1 0) 0 u4)))
                     (cond
                       ((= rc 1)
                        (vector-set! cur-sp s (car ps))
+                       (let ((sv (.@ sw spine-eids-vec)))
+                         (when (and sv (< L (vector-length sv)))
+                           (let ((row (vector-ref sv L)))
+                             (when (and row (< s (u32vector-length row)))
+                               (u32vector-set! row s (car ps))))))
                        (set! tot-mig (fx+ tot-mig 1))
                        (set! tot-qsbr (u64vector-ref u4 3))
                        (lp (cdr ps) (fx+ s 1)))

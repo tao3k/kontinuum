@@ -17,7 +17,10 @@
         predictive-5d-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-idwr-emmu)
+        :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)
+
+(def +neon-bp-plane1-cand+ 2)
 
 (def +os-span-op-prefetch+ 0)
 (def +os-span-op-mincore+  1)
@@ -172,33 +175,117 @@
             (for-each (lambda (sp) (%span-op sp +os-span-op-unmap+)) (vector-ref layer-spans L))
             (ulp (+ L 1))))))))
 
+;; Pure-Scheme Top-K candidate selection + Stateless Domain-4 ARM64 NEON
+;; Sparse Plane-1 residual refinement (`REQ-IDWR-114`: ZERO `idwr_predictive_pager.c`!).
 (def (bitplane-topk-refine! bp x-f32 wave-tokens row-start row-count topk-cand
                             n-threads: (n-threads 8))
-  (let* ((h     (unbox (.@ bp handle-box)))
-         (_     (unless h (error "BitplanePager closed" (.@ bp kbp-path))))
-         (brows (make-u32vector wave-tokens 0))
-         (bvals (make-f32vector wave-tokens 0.0))
-         (f4    (make-f64vector 4 0.0))
-         (u8    (make-u64vector 8 0)))
-    (unless (= (c-kont-idwr-bitplane-topk-refine
-                h x-f32 wave-tokens row-start row-count topk-cand n-threads
-                brows bvals f4 u8)
-               1)
-      (error "kont_idwr_bitplane_topk_refine failed" row-start row-count topk-cand))
-    (.o plane0-ms:            (f64vector-ref f4 0)
-        refine-ms:            (f64vector-ref f4 1)
-        total-ms:             (f64vector-ref f4 2)
-        plane1-io-saving-pct: (f64vector-ref f4 3)
-        row-count:            (u64vector-ref u8 0)
-        topk-cand:            (u64vector-ref u8 1)
-        unique-cand-rows:     (u64vector-ref u8 2)
-        plane1-bytes-touched: (u64vector-ref u8 3)
-        plane1-bytes-total:   (u64vector-ref u8 4)
-        plane0-recompute-ops: (u64vector-ref u8 5)
-        anon-slab-bytes:      (u64vector-ref u8 6)
-        nan-inf:              (u64vector-ref u8 7)
-        best-rows-u32:        brows
-        best-vals-f32:        bvals)))
+  (let* ((bx   (.@ bp handle-box))
+         (hdr  (.@ bp hdr-u64))
+         (kbp  (.@ bp kbp-path)))
+    (unless (and bx (unbox bx) hdr (> wave-tokens 0) (<= wave-tokens 32)
+                 (> row-count 0) (> topk-cand 0) (<= topk-cand row-count) (<= topk-cand 256))
+      (error "bitplane-topk-refine!: BitplanePager closed or invalid args" row-start row-count topk-cand))
+    ;; Phase 1: Coarse screen ALL rows using Plane-0 ONLY (Plane-1 strictly unmapped!)
+    (let* ((p0       (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count n-threads: n-threads))
+           (y0       (.@ p0 y0-f32))
+           (p0-ms    (.@ p0 wall-ms))
+           (t-r0     (%now-ms))
+           (n-cols   (u64vector-ref hdr 1))
+           (nb-row   (quotient n-cols 32))
+           (rb-p1    (* nb-row 8))
+           (slice-b  (* row-count rb-p1))
+           (c-rows   (make-u32vector (* wave-tokens topk-cand) 0))
+           (c-vals   (make-f32vector (* wave-tokens topk-cand) 0.0))
+           (seen     (make-u8vector row-count 0))
+           (uniq-cnt 0))
+      ;; Pure-Scheme Top-K selection per token + unique union row counter
+      (let lb ((b 0))
+        (when (fx< b wave-tokens)
+          (let ((yb0 (fx* b row-count))
+                (cb0 (fx* b topk-cand))
+                (filled 0)
+                (min-v -1e30)
+                (min-pos 0))
+            (let lr ((r 0))
+              (when (fx< r row-count)
+                (let ((v (f32vector-ref y0 (fx+ yb0 r))))
+                  (cond
+                   ((fx< filled topk-cand)
+                    (u32vector-set! c-rows (fx+ cb0 filled) r)
+                    (f32vector-set! c-vals (fx+ cb0 filled) v)
+                    (set! filled (fx+ filled 1))
+                    (when (fx= filled topk-cand)
+                      (set! min-v (f32vector-ref c-vals cb0))
+                      (set! min-pos 0)
+                      (let lj ((j 1))
+                        (when (fx< j topk-cand)
+                          (let ((cv (f32vector-ref c-vals (fx+ cb0 j))))
+                            (when (fl< cv min-v) (set! min-v cv) (set! min-pos j)))
+                          (lj (fx+ j 1))))))
+                   ((fl> v min-v)
+                    (u32vector-set! c-rows (fx+ cb0 min-pos) r)
+                    (f32vector-set! c-vals (fx+ cb0 min-pos) v)
+                    (set! min-v (f32vector-ref c-vals cb0))
+                    (set! min-pos 0)
+                    (let lj ((j 1))
+                      (when (fx< j topk-cand)
+                        (let ((cv (f32vector-ref c-vals (fx+ cb0 j))))
+                          (when (fl< cv min-v) (set! min-v cv) (set! min-pos j)))
+                        (lj (fx+ j 1)))))))
+                (lr (fx+ r 1))))
+            (let lj ((j 0))
+              (when (fx< j topk-cand)
+                (let ((r (u32vector-ref c-rows (fx+ cb0 j))))
+                  (when (fx= (u8vector-ref seen r) 0)
+                    (u8vector-set! seen r 1)
+                    (set! uniq-cnt (fx+ uniq-cnt 1))))
+                (lj (fx+ j 1)))))
+          (lb (fx+ b 1))))
+      ;; Phase 2: Stateless NEON sparse Plane-1 residual ONLY on candidate rows!
+      (unless (= 1 (c-kont-idwr-neon-bitplane-op
+                     +neon-bp-plane1-cand+ "" kbp hdr x-f32 wave-tokens row-start row-count
+                     topk-cand c-rows n-threads c-vals (make-u64vector 8 0)))
+        (error "kont_idwr_neon_bitplane_op (Plane-1 Top-K cand) failed" topk-cand))
+      (let* ((brows (make-u32vector wave-tokens 0))
+             (bvals (make-f32vector wave-tokens 0.0))
+             (nan   (.@ p0 nan-inf)))
+        (let lb ((b 0))
+          (when (fx< b wave-tokens)
+            (let ((cb0 (fx* b topk-cand))
+                  (br  (u32vector-ref c-rows (fx* b topk-cand)))
+                  (bv  -1e30))
+              (let lj ((j 0))
+                (when (fx< j topk-cand)
+                  (let ((v (f32vector-ref c-vals (fx+ cb0 j))))
+                    (unless (flfinite? v) (set! nan (fx+ nan 1)))
+                    (when (or (fx= j 0) (fl> v bv))
+                      (set! bv v)
+                      (set! br (u32vector-ref c-rows (fx+ cb0 j)))))
+                  (lj (fx+ j 1))))
+              (u32vector-set! brows b br)
+              (f32vector-set! bvals b bv))
+            (lb (fx+ b 1))))
+        (let* ((ref-ms  (- (%now-ms) t-r0))
+               (p1-tch  (* uniq-cnt rb-p1))
+               (save-pc (if (> slice-b 0)
+                          (* 100.0 (- 1.0 (/ (exact->inexact p1-tch) (exact->inexact slice-b))))
+                          0.0))
+               (v-rc    row-count)
+               (v-tk    topk-cand))
+          (.o plane0-ms:            p0-ms
+              refine-ms:            ref-ms
+              total-ms:             (+ p0-ms ref-ms)
+              plane1-io-saving-pct: save-pc
+              row-count:            v-rc
+              topk-cand:            v-tk
+              unique-cand-rows:     uniq-cnt
+              plane1-bytes-touched: p1-tch
+              plane1-bytes-total:   slice-b
+              plane0-recompute-ops: 0
+              anon-slab-bytes:      0
+              nan-inf:              nan
+              best-rows-u32:        brows
+              best-vals-f32:        bvals))))))
 
 (def (predictive-5d-contract-admitted? anon-bytes lookahead-layers mincore-after-pct
                                        evicted-pages topk-p1-saving-pct plane0-recomp-ops

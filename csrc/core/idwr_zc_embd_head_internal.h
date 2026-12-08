@@ -1,8 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Internal shared struct for Zero-Copy Row `token_embd` & Tiled `output.weight`
- * LM-Head (`REQ-IDWR-63..64`). */
+ * Internal inline helpers for Domain-4 ARM64 NEON sidecar (`REQ-IDWR-114`).
+ * ZERO opaque component structs (`kont_idwr_zc_embd_head_t` physically excised!). */
 
 #ifndef KONT_IDWR_ZC_EMBD_HEAD_INTERNAL_H
 #define KONT_IDWR_ZC_EMBD_HEAD_INTERNAL_H
@@ -28,26 +28,6 @@ static inline double idwr_now_ms(void) {
 #define ZCH_GGML_Q4_0   2u
 #define ZCH_GGML_Q5_K   13u
 #define ZCH_GGML_Q6_K   14u
-
-typedef struct {
-    uint64_t data_off;
-    uint32_t hidden_dim;
-    uint32_t vocab_size;
-    uint32_t dtype;
-    size_t   row_bytes;
-    uint64_t total_bytes;
-    uint32_t present;
-} zch_tensor_t;
-
-struct kont_idwr_zc_embd_head {
-    int          fd;
-    size_t       file_bytes;
-    size_t       page_size;
-    uint64_t     data_base;
-    zch_tensor_t embd;
-    zch_tensor_t head; /* Tied to `embd` if `output.weight` absent */
-    uint32_t     head_is_tied;
-};
 
 static inline float zch_fp16_to_f32_inline(uint16_t h) {
     uint32_t sign = (uint32_t)(h >> 15) << 31;

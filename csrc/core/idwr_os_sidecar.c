@@ -585,3 +585,16 @@ int32_t kont_idwr_sparse_pager_file_info(const kont_idwr_sparse_pager_t *p,
     if (out_page_size) *out_page_size = p->page_size;
     return 1;
 }
+
+/* Unified Metal NoCopy pair transfer (`op=0`: load expert from pager; `op=1`: slot->L1; `op=2`: L1->slot) */
+int32_t kont_idwr_os_nocopy_xfer(kont_idwr_sparse_pager_t *pager,
+                                 kont_idwr_os_nocopy_pair_t *pair,
+                                 uint32_t op,
+                                 uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                 uint64_t out_u64_2[2]) {
+    if (!pair) return 0;
+    if (op == 0u) return kont_idwr_os_nocopy_load_expert(pager, a0, a1, pair, a2, a3, out_u64_2);
+    if (op == 1u) return kont_idwr_os_nocopy_slot_xfer(pair, a0, a1, a2, a3, 0u);
+    if (op == 2u) return kont_idwr_os_nocopy_slot_xfer(pair, a0, a1, a2, a3, 1u);
+    return 0;
+}

@@ -57,9 +57,10 @@
         spine-eids-vec: (make-vector p-layers (make-u32vector 0 0)))))
 
 (def (pin-layer-spine! sw layer-idx eids-u32)
-  (let ((h (unbox (.@ sw handle-box)))
-        (n (u32vector-length eids-u32)))
-    (unless (and h (= 1 (c-kont-idwr-spine-lda-pin-layer h layer-idx eids-u32 n)))
+  (let ((h   (unbox (.@ sw handle-box)))
+        (n   (u32vector-length eids-u32))
+        (u4  (make-u64vector 4 0)))
+    (unless (and h (= 1 (c-kont-slda-hw-slot-ctrl h 0 layer-idx n 0 0 0 eids-u32 0 u4)))
       (error "Failed to pin persistent Tier-0 Hot-Spine" (.@ sw model-id) layer-idx))
     (let ((sv (.@ sw spine-eids-vec)))
       (when (and sv (< layer-idx (vector-length sv)))
@@ -77,9 +78,10 @@
                                 (cooldown-epochs 0) (emergency? #t))
   (let* ((h  (unbox (.@ sw handle-box)))
          (u4 (make-u64vector 4 0))
+         (dum (make-u32vector 1 0))
          (rc (if h
-               (c-kont-idwr-spine-lda-migrate-slot
-                 h layer-idx slot-idx new-eid cooldown-epochs (if emergency? 1 0) u4)
+               (c-kont-slda-hw-slot-ctrl
+                 h 1 layer-idx slot-idx new-eid cooldown-epochs (if emergency? 1 0) dum 0 u4)
                0)))
     (when (= rc 1)
       (let ((sv (.@ sw spine-eids-vec)))

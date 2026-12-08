@@ -114,7 +114,10 @@
     ("KONT_IDWR_SCHEME_BPE_ABI_VERSION"           1 "REQ-IDWR-112 Wave-7 pure-Scheme Gerbil-stdlib GGUF BPE tokenizer ABI version")
     ("KONT_IDWR_MAX_WAVE7_FFI_TOTAL"             50 "Strict Wave-7 sub-50 ceiling on hardware-only 4-domain native sidecar FFI bindings")
     ("KONT_IDWR_COMPONENT_SHELL_ABI_VERSION"      1 "REQ-IDWR-113 Wave-8 component C shell excision ABI version")
-    ("KONT_IDWR_MAX_WAVE8_FFI_TOTAL"             42 "Strict Wave-8 ceiling on 4-domain hardware-only native sidecar FFI bindings")))
+    ("KONT_IDWR_MAX_WAVE8_FFI_TOTAL"             42 "Strict Wave-8 ceiling on 4-domain hardware-only native sidecar FFI bindings")
+    ("KONT_IDWR_STATELESS_NEON_ABI_VERSION"       1 "REQ-IDWR-114 Wave-9 pure-system 18-primitive native sidecar ABI version")
+    ("KONT_IDWR_MAX_WAVE9_FFI_TOTAL"             18 "Strict Wave-9 ceiling on pure-system & hardware 4-domain sidecar FFI bindings")
+    ("KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS"            3 "Strict Wave-9 ceiling on opaque OS/Metal C ptr-types (0 in Domain 4)")))
 
 (def (idwr-scheme-abi-c-ast)
   (let ((defs (map (lambda (sp) `(c-define-u32 ,(car sp) ,(cadr sp) ,(caddr sp)))
@@ -173,7 +176,13 @@
          ((== KONT_IDWR_COMPONENT_SHELL_ABI_VERSION 1)
           "REQ-IDWR-113 Wave-8 component C shell excision ABI version must equal 1")
          ((<= KONT_IDWR_MAX_WAVE8_FFI_TOTAL 42)
-          "Wave-8 hardware-only native sidecar FFI ceiling must stay strictly <= 42 bindings")))))
+          "Wave-8 hardware-only native sidecar FFI ceiling must stay strictly <= 42 bindings")
+         ((== KONT_IDWR_STATELESS_NEON_ABI_VERSION 1)
+          "REQ-IDWR-114 Wave-9 stateless Domain-4 ARM64 NEON sidecar ABI version must equal 1")
+         ((<= KONT_IDWR_MAX_WAVE9_FFI_TOTAL 18)
+          "Wave-9 pure-system & hardware native sidecar FFI ceiling must stay strictly <= 18 bindings")
+         ((<= KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS 3)
+          "Wave-9 opaque OS/Metal C ptr-types must stay strictly <= 3 (zero in Domain 4)")))))
 
 (def +repo-root+
   (path-normalize (path-expand "../.." (path-directory (this-source-file)))))

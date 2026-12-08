@@ -45,6 +45,7 @@
   ZeroCGgufParserReport.
   SchemeBpeTokenizerReport.
   ComponentShellExcisionReport.
+  StatelessNeonSidecarReport.
   +native-sidecar-domain-catalog+
   cap-query-raw!
   cap-darwin-vm-probe
@@ -71,7 +72,10 @@
   scheme-bpe-tokenizer-report->json
   component-shell-excision-admitted?
   audit-component-shell-excision
-  component-shell-excision-report->json)
+  component-shell-excision-report->json
+  stateless-neon-sidecar-admitted?
+  audit-stateless-neon-sidecar
+  stateless-neon-sidecar-report->json)
 
 (def +sidecar-domain-darwin-mach-vm+    1)
 (def +sidecar-domain-posix-zerocopy-io+ 2)
@@ -351,35 +355,27 @@
        (= nan-inf 0)))
 
 (def (%find-substring (hay : :string) (needle : :string) (start : :fixnum))
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
+  (let ((hlen (string-length hay)) (nlen (string-length needle)))
     (cond
      ((fx= nlen 0) start)
      ((fx> (fx+ start nlen) hlen) #f)
      (else
-      (let ((limit (fx- hlen nlen))
-            (c0 (string-ref needle 0)))
+      (let ((limit (fx- hlen nlen)) (c0 (string-ref needle 0)))
         (let lp ((i start))
-          (cond
-           ((fx> i limit) #f)
-           ((and (char=? (string-ref hay i) c0)
-                 (let ml ((j 1))
-                   (cond
-                    ((fx= j nlen) #t)
-                    ((char=? (string-ref hay (fx+ i j)) (string-ref needle j)) (ml (fx+ j 1)))
-                    (else #f))))
-            i)
-           (else (lp (fx+ i 1))))))))))
+          (cond ((fx> i limit) #f)
+                ((and (char=? (string-ref hay i) c0)
+                      (let ml ((j 1))
+                        (or (fx= j nlen)
+                            (and (char=? (string-ref hay (fx+ i j)) (string-ref needle j)) (ml (fx+ j 1))))))
+                 i)
+                (else (lp (fx+ i 1))))))))))
 
 (def (%count-substring hay needle)
   (let ((nlen (string-length needle)))
-    (if (fx= nlen 0)
-      0
+    (if (fx= nlen 0) 0
       (let lp ((i 0) (cnt 0))
         (let ((pos (%find-substring hay needle i)))
-          (if pos
-            (lp (fx+ pos nlen) (fx+ cnt 1))
-            cnt))))))
+          (if pos (lp (fx+ pos nlen) (fx+ cnt 1)) cnt))))))
 
 (def (audit-ffi-surface-convergence (repo-root "."))
   (let* ((ffi-txt     (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
@@ -714,5 +710,65 @@
 
 (def (component-shell-excision-report->json rep)
   (call-with-output-string
-    (lambda (p)
-      (write-json p (proto->json-hash ComponentShellExcisionReport. rep)))))
+    (lambda (p) (write-json p (proto->json-hash ComponentShellExcisionReport. rep)))))
+
+;; REQ-IDWR-114 (Wave-9): Pure-System 18-Primitive Native Sidecar Bedrock (`41 -> 18` FFI!)
+(def StatelessNeonSidecarReport.
+  (Record
+    total-ffi-count:         [Integer]
+    wave-nine-net-ffi-cut:   [Integer]
+    cumulative-ffi-excised:  [Integer]
+    opaque-ptr-count:        [Integer]
+    spectral-shell-ffi:      [Integer]
+    bitplane-shell-ffi:      [Integer]
+    dense-router-shell-ffi:  [Integer]
+    stateless-neon-ffi:      [Integer]
+    deleted-wave-nine-files: [Integer]
+    new-per-component-ffi:   [Integer]))
+
+(def (stateless-neon-sidecar-admitted?
+       abi-check-ok total-ffi wave-nine-cut opaque-ptrs
+       spectral-ffi bitplane-ffi dense-router-ffi stateless-neon-ffi
+       deleted-files deleted-lines new-per-comp
+       dual-models-hot min-hw-speedup-x1000 token-parity-pct
+       max-drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
+  (and (= abi-check-ok 1) (>= total-ffi 1) (<= total-ffi 18)
+       (>= wave-nine-cut 23) (<= opaque-ptrs 3) (= stateless-neon-ffi 4)
+       (= spectral-ffi 0) (= bitplane-ffi 0) (= dense-router-ffi 0) (= new-per-comp 0)
+       (>= deleted-files 9) (>= deleted-lines 2000)
+       (>= dual-models-hot 2) (>= min-hw-speedup-x1000 1500)
+       (= token-parity-pct 100) (= max-drift-ppm 0) (= reloads 0)
+       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512) (= nan-inf 0)))
+
+(def (audit-stateless-neon-sidecar (repo-root "."))
+  (let* ((ffi-txt (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+         (tot-ffi (%count-ffi-fns ffi-txt))
+         (sp-ffi  (%count-substring ffi-txt "(c-kont-idwr-spectral-"))
+         (bp-ffi  (%count-substring ffi-txt "(c-kont-idwr-bitplane-"))
+         (dr-ffi  (+ (%count-substring ffi-txt "(c-kont-idwr-zc-dense-router-")
+                     (%count-substring ffi-txt "(c-kont-idwr-zc-embd-head-")))
+         (sn-ffi  (%count-substring ffi-txt "(c-kont-idwr-neon-"))
+         (op-cnt  (let lp ((ps '("kont_idwr_sparse_pager_t" "kont_idwr_os_nocopy_pair_t"
+                                 "kont_idwr_spine_lda_wavefront_t" "kont_idwr_zc_embd_head_t"
+                                 "kont_idwr_zc_dense_router_t" "kont_idwr_bitplane_pager_t"
+                                 "kont_idwr_spectral_bank_t")) (acc 0))
+                    (if (null? ps) acc
+                      (lp (cdr ps) (+ acc (if (%string-contains? ffi-txt (car ps)) 1 0))))))
+         (del-cnt (let lp ((xs '("csrc/core/idwr_spectral_basis.c" "csrc/include/kont_idwr_spectral_basis.h"
+                                 "csrc/core/idwr_bitplane_pager.c" "csrc/include/kont_idwr_bitplane.h"
+                                 "csrc/core/idwr_predictive_pager.c" "csrc/include/kont_idwr_predictive_pager.h"
+                                 "csrc/core/idwr_zerocopy_dense_router.c" "csrc/include/kont_idwr_dense_router.h"
+                                 "csrc/core/idwr_zerocopy_head_and_breath.c")) (acc 0))
+                    (if (null? xs) acc
+                      (lp (cdr xs) (+ acc (if (file-exists? (string-append repo-root "/" (car xs))) 0 1))))))
+         (new-pc  (if (%string-contains? ffi-txt "stateless-neon-audit") 1 0)))
+    (.o (:: @ StatelessNeonSidecarReport.)
+        total-ffi-count: tot-ffi wave-nine-net-ffi-cut: (max 0 (- 41 tot-ffi))
+        cumulative-ffi-excised: (max 0 (- 217 tot-ffi)) opaque-ptr-count: op-cnt
+        spectral-shell-ffi: sp-ffi bitplane-shell-ffi: bp-ffi
+        dense-router-shell-ffi: dr-ffi stateless-neon-ffi: sn-ffi
+        deleted-wave-nine-files: del-cnt new-per-component-ffi: new-pc)))
+
+(def (stateless-neon-sidecar-report->json rep)
+  (call-with-output-string
+    (lambda (p) (write-json p (proto->json-hash StatelessNeonSidecarReport. rep)))))

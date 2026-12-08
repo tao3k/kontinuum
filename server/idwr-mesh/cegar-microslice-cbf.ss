@@ -291,14 +291,14 @@
          (b4   (make-u64vector 4 0))
          (dum  (make-u32vector 1 0)))
     (let ((mtl-before (cdr (assq 'mtl-alloc-mb aud0)))
-          (cur-slots  (c-kont-slda-hw-wave-epoch-bump h))
+          (cur-slots  (c-kont-slda-hw-slot-ctrl h 6 0 0 0 0 0 dum 0 b4))
           (aud        aud0)
           (breathed   0))
       (let lp ((cs cur-slots))
         (when (and (> (+ (cdr (assq 'mtl-alloc-mb aud)) incoming-est-mb) barrier-limit-mb)
                    (> cs 0))
           (let ((ns (- cs 1)))
-            (when (= 1 (c-kont-idwr-spine-lda-breathe-slots h ns dum 0 b4))
+            (when (= 1 (c-kont-slda-hw-slot-ctrl h 2 ns 0 0 0 0 dum 0 b4))
               ;; Keep Scheme `spine-eids-vec` in lockstep with breathed Metal 3 Tier-0 Spine!
               (let ((sv (.@ sw-parked spine-eids-vec)))
                 (when sv

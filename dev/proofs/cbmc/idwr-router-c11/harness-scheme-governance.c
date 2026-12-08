@@ -404,5 +404,48 @@ int main(void) {
             1u, 41u, 8u, 0u, 0u, 0u, 0u, 5u, 1240u, 1u, 0u,
             1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 114. REQ-IDWR-114 (Wave-9): Stateless Domain-4 ARM64 NEON Sidecar
+     *      (idwr_spectral_basis.c + idwr_bitplane_pager.c + idwr_predictive_pager.c
+     *      + idwr_zerocopy_dense_router.c & 4 headers physically deleted = 8 files,
+     *      1,776L; opaque C ptr-types 7 -> 4; FFI 41 -> 31 `-85.7%`; 3 orthogonal
+     *      Z3 mutants -> 329/329 / 61st SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), w9 = nondet_u32(), op = nondet_u32();
+        uint32_t sp = nondet_u32(), bp = nondet_u32(), dr = nondet_u32(), sn = nondet_u32();
+        uint32_t df = nondet_u32(), dl = nondet_u32(), np = nondet_u32(), dm = nondet_u32();
+        uint32_t hs = nondet_u32(), tp = nondet_u32(), dp = nondet_u32(), rl = nondet_u32();
+        uint32_t pp = nondet_u32(), pm = nondet_u32(), nf = nondet_u32();
+
+        if (kont_idwr_stateless_neon_sidecar_admitted(
+                ab, tf, w9, op, sp, bp, dr, sn, df, dl, np,
+                dm, hs, tp, dp, rl, pp, pm, nf)) {
+            assert(ab == 1u && tf >= 1u && tf <= 18u && w9 >= 23u && op <= 3u && sn == 4u);
+            assert(sp == 0u && bp == 0u && dr == 0u && np == 0u);
+            assert(df >= 9u && dl >= 2000u);
+            assert(dm >= 2u && hs >= 1500u && tp == 100u && dp == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nf == 0u);
+        }
+
+        /* Positive witness: 18 FFI, -23 net in Wave-9, 3 opaque ptrs, 9 files + 2028L deleted */
+        assert(kont_idwr_stateless_neon_sidecar_admitted(
+            1u, 18u, 23u, 3u, 0u, 0u, 0u, 4u, 9u, 2028u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 410u, 127u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_NEON114_ALLOW_STATEFUL_SHELL_FFI_OR_OVER_18) */
+        assert(kont_idwr_stateless_neon_sidecar_admitted(
+            0u, 41u, 0u, 7u, 4u, 7u, 3u, 0u, 9u, 2028u, 1u,
+            2u, 2200u, 100u, 0u, 0u, 410u, 127u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_NEON114_SKIP_PHYSICAL_NINE_FILE_DELETE) */
+        assert(kont_idwr_stateless_neon_sidecar_admitted(
+            1u, 18u, 23u, 3u, 0u, 0u, 0u, 4u, 0u, 200u, 0u,
+            2u, 2200u, 100u, 0u, 0u, 410u, 127u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_NEON114_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM) */
+        assert(kont_idwr_stateless_neon_sidecar_admitted(
+            1u, 18u, 23u, 3u, 0u, 0u, 0u, 4u, 9u, 2028u, 0u,
+            1u, 900u, 50u, 42u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

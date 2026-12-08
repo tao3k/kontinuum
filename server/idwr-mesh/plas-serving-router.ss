@@ -721,6 +721,10 @@
       (let ((rep (audit-component-shell-excision ".")))
         (cons "200 OK" (proto->json-hash ComponentShellExcisionReport. rep))))
 
+     ((http-rl-match? rl "GET" "/v1/plas/neon-sidecar/audit")
+      (let ((rep (audit-stateless-neon-sidecar ".")))
+        (cons "200 OK" (proto->json-hash StatelessNeonSidecarReport. rep))))
+
      (else #f))))
 
 (def (plas-live-metal-serving-contract-admitted?

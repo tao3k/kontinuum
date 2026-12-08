@@ -716,3 +716,77 @@ uint32_t kont_slda_hw_spine_strata(const kont_idwr_spine_lda_wavefront_t *ew,
     if (!ew || layer_idx >= ew->total_layers || slot_idx >= ew->spine_cnt[layer_idx]) return 0u;
     return ew->spine[layer_idx][slot_idx].active ? ew->spine[layer_idx][slot_idx].n_strata : 0u;
 }
+
+static int32_t slda_breathe_slots_local(kont_idwr_spine_lda_wavefront_t *ew,
+                                        uint32_t target_s,
+                                        const uint32_t *exp_eids,
+                                        uint32_t stride,
+                                        uint64_t out_u64_4[4]) {
+    if (!ew || target_s > ew->max_spine_per_layer) return 0;
+    uint64_t shed = 0ULL, added = 0ULL, safe_ep = ew->gpu_epoch + 1ULL;
+    for (uint32_t L = 0u; L < ew->total_layers; ++L) {
+        uint32_t cur = ew->spine_cnt[L];
+        if (target_s < cur) {
+            for (uint32_t s = target_s; s < cur; ++s) {
+                slda_spine_exp_t *sp = &ew->spine[L][s];
+                if (!sp->active) continue;
+                if (!kont_lazy_qsbr_reclaimable(sp->last_used_epoch, safe_ep, safe_ep, KONT_LAZY_NO_PARKED_EPOCH)) return 0;
+                for (uint32_t i = 0u; i < sp->n_strata; ++i) slda_unmap_host(&sp->st[i], 1);
+                memset(sp, 0, sizeof(*sp));
+                ++shed; ++ew->qsbr_guards_passed;
+            }
+            ew->spine_cnt[L] = target_s;
+        } else if (target_s > cur) {
+            if (!exp_eids || stride < target_s) return 0;
+            if (!kont_idwr_spine_lda_pin_layer_spine(ew, L, exp_eids + (size_t)L * (size_t)stride, target_s)) return 0;
+            added += (uint64_t)(target_s - cur);
+        }
+    }
+    if (out_u64_4) {
+        out_u64_4[0] = (uint64_t)target_s; out_u64_4[1] = shed; out_u64_4[2] = added;
+        out_u64_4[3] = ew->mtl_dev ? (kont_metal_device_allocated_bytes(ew->mtl_dev) / (1024ULL * 1024ULL)) : 0ULL;
+    }
+    return 1;
+}
+
+/* Unified Metal 3 Zero-Copy Slot & Async Bank Control (`op=0..6`) */
+int64_t kont_slda_hw_slot_ctrl(kont_idwr_spine_lda_wavefront_t *ew,
+                               uint32_t op,
+                               uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
+                               const uint32_t *in_u32,
+                               uint64_t *out_u64_4) {
+    if (!ew) return -1;
+    switch (op) {
+        case 0u: return (int64_t)kont_idwr_spine_lda_pin_layer_spine(ew, a0, in_u32, a1);
+        case 1u: return (int64_t)kont_idwr_spine_lda_migrate_slot(ew, a0, a1, a2, a3, a4, out_u64_4);
+        case 2u: return (int64_t)slda_breathe_slots_local(ew, a0, in_u32, a1, out_u64_4);
+        case 3u: return (int64_t)kont_slda_hw_bank_submit(ew, a0, a1, in_u32, a2, a3, a4);
+        case 4u: return (int64_t)kont_slda_hw_bank_wait(ew, a0);
+        case 5u: return (int64_t)kont_slda_hw_spine_strata(ew, a0, a1);
+        case 6u: return (int64_t)kont_slda_hw_wave_epoch_bump(ew);
+        default: return -1;
+    }
+}
+
+/* Unified Single-CommandBuffer Metal 3 AMX Dispatch (`mode=0` superblock, `mode=1` mixed-layer) */
+int32_t kont_slda_hw_dispatch(kont_idwr_spine_lda_wavefront_t *ew,
+                              uint32_t mode,
+                              uint32_t a0, uint32_t a1,
+                              uint32_t active_tokens, uint32_t k_disp,
+                              uint32_t in_parity, uint32_t layer_stride,
+                              const uint32_t *plan_meta_u32,
+                              const uint32_t *packed_ids_u32,
+                              const float *packed_wts_f32,
+                              double out_f64_1[1], uint64_t out_u64_3[3]) {
+    if (mode == 0u) {
+        return kont_slda_hw_dispatch_superblock(ew, a0, a1, active_tokens, k_disp, in_parity,
+                                                layer_stride, plan_meta_u32, packed_ids_u32,
+                                                packed_wts_f32, out_f64_1, out_u64_3);
+    }
+    if (mode == 1u) {
+        return kont_slda_hw_dispatch_mixed_layer(ew, a0, a1, active_tokens, k_disp, in_parity,
+                                                 layer_stride, plan_meta_u32, packed_ids_u32,
+                                                 packed_wts_f32, out_f64_1, out_u64_3);
+    }
+    return 0;
+}

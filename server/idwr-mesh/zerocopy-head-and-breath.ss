@@ -4,7 +4,9 @@
 ;;;
 ;;; Feature Namespace: Elastic Spine Breathing + Zero-Copy Row `token_embd` &
 ;;; Tiled `output.weight` LM-Head Streaming + 4-Metric Honest Darwin Memory Audit
-;;; (`server/idwr-mesh/zerocopy-head-and-breath.ss`, `REQ-IDWR-63`).
+;;; (`server/idwr-mesh/zerocopy-head-and-breath.ss`, `REQ-IDWR-63` -> `REQ-IDWR-114`:
+;;; ZERO opaque `kont_idwr_zc_embd_head_t` C struct — pure-Scheme tensor descriptors
+;;; over stateless `c-kont-idwr-neon-lm-head-op` + `c-kont-slda-hw-slot-ctrl`!).
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
@@ -25,53 +27,66 @@
         idwr-elastic-breath-and-head-admitted?
         idwr-neon-wavefront-lm-head-admitted?)
 
+(def +neon-lm-mode-embd+  0)
+(def +neon-lm-mode-full+  1)
+(def +neon-lm-mode-short+ 2)
+(def +lm-dum-u32+ (make-u32vector 1 0))
+(def +lm-dum-f32+ (make-f32vector 1 0.0))
+
 (.def (ZeroCopyEmbdHead. self)
   engine-id:  'zerocopy-embd-head
   role:       'row-embd-and-tiled-lm-head-zerocopy
   handle-box: #f
+  embd-desc:  #f
+  head-desc:  #f
   gguf-path:  "")
 
-;; REQ-IDWR-103: Open from a shared AOT Scheme GGUF index (ZERO C GGUF parsing!).
+;; Pure-Scheme descriptor open from GGUF index (ZERO C open/close FFI!).
 (def (open-zerocopy-embd-head-from-index! gidx)
-  (let ((h (gguf-index->embd-head-open gidx)))
+  (let* ((pair (gguf-index->embd-head-open gidx))
+         (gp   (gguf-index-path gidx)))
     (.o (:: @ ZeroCopyEmbdHead.)
-        handle-box: (box h)
-        gguf-path:  (gguf-index-path gidx))))
+        handle-box: (box #t)
+        embd-desc:  (car pair)
+        head-desc:  (cdr pair)
+        gguf-path:  gp)))
 
 (def (open-zerocopy-embd-head! p-path)
   (let ((gidx (if (string? p-path)
-                (gguf-parse-header-scheme p-path)
+                (gguf-parse-header-scheme-cached p-path)
                 p-path)))
     (open-zerocopy-embd-head-from-index! gidx)))
 
 (def (close-zerocopy-embd-head! zh)
   (when zh
-    (let ((h (unbox (.@ zh handle-box))))
-      (when h
-        (c-kont-idwr-zc-embd-head-close h)
-        (set-box! (.@ zh handle-box) #f)))))
+    (let ((bx (.@ zh handle-box)))
+      (when bx (set-box! bx #f)))))
 
 (def (zerocopy-embd-lookup-wave! zh tids-u32 (out-f32 #f))
-  (let* ((h   (unbox (.@ zh handle-box)))
+  (let* ((bx  (.@ zh handle-box))
+         (gp  (.@ zh gguf-path))
+         (ed  (.@ zh embd-desc))
+         (_   (unless (and bx (unbox bx) ed) (error "ZeroCopyEmbdHead closed" gp)))
          (n   (u32vector-length tids-u32))
-         (f3  (make-f64vector 3 0.0))
-         (u6  (make-u64vector 6 0))
-         (buf (or out-f32 (make-f32vector 1 0.0)))
+         (f4  (make-f64vector 4 0.0))
+         (u8  (make-u64vector 8 0))
+         (buf (or out-f32 +lm-dum-f32+))
          (cap (if out-f32 (f32vector-length out-f32) 0))
-         (ok  (c-kont-idwr-zc-embd-lookup-wave h tids-u32 n buf cap f3 u6)))
-    (unless (= ok 1) (error "ZeroCopyEmbdHead lookup failed" (.@ zh gguf-path)))
-    `((wall-ms                . ,(f64vector-ref f3 0))
-      (l2-norm                . ,(f64vector-ref f3 1))
-      (compression-x          . ,(f64vector-ref f3 2))
-      (vocab-size             . ,(u64vector-ref u6 0))
-      (hidden-dim             . ,(u64vector-ref u6 1))
-      (full-embd-mb           . ,(u64vector-ref u6 2))
-      (peak-window-kb         . ,(u64vector-ref u6 3))
-      (anon-weight-slab-bytes . ,(u64vector-ref u6 4))
-      (dtype                  . ,(u64vector-ref u6 5)))))
+         (ok  (c-kont-idwr-neon-lm-head-op
+                gp ed +neon-lm-mode-embd+ n cap 0 0
+                tids-u32 +lm-dum-f32+ +lm-dum-u32+ buf f4 u8)))
+    (unless (= ok 1) (error "ZeroCopyEmbdHead stateless lookup failed" gp))
+    `((wall-ms                . ,(f64vector-ref f4 0))
+      (l2-norm                . ,(f64vector-ref f4 1))
+      (compression-x          . ,(f64vector-ref f4 2))
+      (vocab-size             . ,(u64vector-ref u8 0))
+      (hidden-dim             . ,(u64vector-ref u8 1))
+      (full-embd-mb           . ,(u64vector-ref u8 2))
+      (peak-window-kb         . ,(u64vector-ref u8 3))
+      (anon-weight-slab-bytes . ,(u64vector-ref u8 4))
+      (dtype                  . ,(u64vector-ref u8 5)))))
 
-;; REQ-IDWR-113: Delegates single-token tiled argmax directly to ARM64 NEON
-;; `zerocopy-lm-head-neon-wave!` (legacy scalar C `tile_argmax` excised!).
+;; Delegates single-token tiled argmax directly to ARM64 NEON `zerocopy-lm-head-neon-wave!`.
 (def (zerocopy-lm-head-tile-argmax! zh hidden-f32 tile-mb (n-threads 8))
   (let* ((r  (zerocopy-lm-head-neon-wave! zh hidden-f32 1 tile-mb n-threads))
          (bl (cdr (assq 'best-logit-0 r)))
@@ -90,8 +105,7 @@
       (head-is-tied           . #f)
       (dtype                  . 0))))
 
-;; REQ-IDWR-111: 100% Pure-Scheme 4-Metric Honest Darwin Memory Audit composing the
-;; 4-Domain Native Sidecar Capability Facade (ZERO dedicated `memory-audit` C FFI!).
+;; 100% Pure-Scheme 4-Metric Honest Darwin Memory Audit via 4-Domain Native Sidecar!
 (def (memory-audit-4metric sw (min-headroom-mb 2048))
   (let* ((mem   (cap-darwin-memory-breakdown))
          (vm    (cap-darwin-vm-probe min-headroom-mb))
@@ -106,8 +120,8 @@
 (def (spine-breathe-slots! sw target-slots (expand-eids-u32 #f) (expand-stride 0))
   (let* ((h   (unbox (.@ sw handle-box)))
          (u4  (make-u64vector 4 0))
-         (ev  (or expand-eids-u32 (make-u32vector 1 0)))
-         (ok  (c-kont-idwr-spine-lda-breathe-slots h target-slots ev expand-stride u4)))
+         (ev  (or expand-eids-u32 +lm-dum-u32+))
+         (ok  (c-kont-slda-hw-slot-ctrl h 2 target-slots expand-stride 0 0 0 ev 0 u4)))
     (unless (= ok 1) (error "spine-breathe-slots! failed" target-slots))
     (let ((sv (.@ sw spine-eids-vec)))
       (when sv
@@ -138,14 +152,18 @@
          head-tile-mb head-parity-ppm embd-peak-kb max-ab nan-inf)))
 
 (def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads 8))
-  (let* ((h    (unbox (.@ zh handle-box)))
+  (let* ((bx   (.@ zh handle-box))
+         (gp   (.@ zh gguf-path))
+         (hd   (.@ zh head-desc))
+         (_    (unless (and bx (unbox bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
          (ids  (make-u32vector wave-tokens 0))
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))
          (u8   (make-u64vector 8 0))
-         (ok   (c-kont-idwr-zc-lm-head-neon-wave
-                 h hidden-wave-f32 wave-tokens tile-mb n-threads ids lgs f4 u8)))
-    (unless (= ok 1) (error "NEON wavefront LM-Head failed" (.@ zh gguf-path)))
+         (ok   (c-kont-idwr-neon-lm-head-op
+                 gp hd +neon-lm-mode-full+ wave-tokens tile-mb n-threads 0
+                 +lm-dum-u32+ hidden-wave-f32 ids lgs f4 u8)))
+    (unless (= ok 1) (error "NEON wavefront LM-Head failed" gp))
     `((wall-ms                . ,(f64vector-ref f4 0))
       (ms-per-tok             . ,(f64vector-ref f4 1))
       (tok-per-sec            . ,(f64vector-ref f4 2))
@@ -162,14 +180,18 @@
       (full-head-mb           . ,(u64vector-ref u8 7)))))
 
 (def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads 8))
-  (let* ((h    (unbox (.@ zh handle-box)))
+  (let* ((bx   (.@ zh handle-box))
+         (gp   (.@ zh gguf-path))
+         (hd   (.@ zh head-desc))
+         (_    (unless (and bx (unbox bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
          (ids  (make-u32vector wave-tokens 0))
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))
          (u8   (make-u64vector 8 0))
-         (ok   (c-kont-idwr-zc-lm-head-shortlist-neon
-                 h hidden-wave-f32 wave-tokens start-id count n-threads ids lgs f4 u8)))
-    (unless (= ok 1) (error "NEON shortlist LM-Head failed" (.@ zh gguf-path)))
+         (ok   (c-kont-idwr-neon-lm-head-op
+                 gp hd +neon-lm-mode-short+ wave-tokens start-id count n-threads
+                 +lm-dum-u32+ hidden-wave-f32 ids lgs f4 u8)))
+    (unless (= ok 1) (error "NEON shortlist LM-Head failed" gp))
     `((wall-ms                . ,(f64vector-ref f4 0))
       (ms-per-tok             . ,(f64vector-ref f4 1))
       (tok-per-sec            . ,(f64vector-ref f4 2))

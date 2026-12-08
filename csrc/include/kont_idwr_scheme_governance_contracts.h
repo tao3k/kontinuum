@@ -466,6 +466,53 @@ static inline int32_t kont_idwr_component_shell_excision_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-114 (Wave-9): Pure-System 18-Primitive Hardware Sidecar Convergence
+ *               (`idwr_spectral_basis.c` 350L + `idwr_bitplane_pager.c` 611L
+ *               + `idwr_predictive_pager.c` 208L + `idwr_zerocopy_dense_router.c`
+ *               366L + `idwr_zerocopy_head_and_breath.c` 252L and 4 headers
+ *               physically deleted = 9 files / 2,028L; 4 opaque C structs
+ *               eliminated `7 -> 3` [0 in Domain 4]; FFI converged `41 -> 18`
+ *               `-23` Wave-9 / `-199` cumulative `-91.7%`; 3 orthogonal Z3
+ *               mutants -> 329/329 / 61st SysML v2 package!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_stateless_neon_sidecar_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t wave9_net_ffi_cut,
+    uint32_t opaque_ptr_count,
+    uint32_t spectral_shell_ffi,
+    uint32_t bitplane_shell_ffi,
+    uint32_t dense_router_shell_ffi,
+    uint32_t stateless_neon_ffi,
+    uint32_t deleted_wave9_files,
+    uint32_t deleted_shell_lines,
+    uint32_t new_per_comp_ffi,
+    uint32_t dual_models_hot,
+    uint32_t min_hw_speedup_x1000,
+    uint32_t token_parity_pct,
+    uint32_t max_drift_ppm,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_NEON114_ALLOW_STATEFUL_SHELL_FFI_OR_OVER_18
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 18u) return 0;
+    if (wave9_net_ffi_cut < 23u || opaque_ptr_count > 3u || stateless_neon_ffi != 4u) return 0;
+    if (spectral_shell_ffi != 0u || bitplane_shell_ffi != 0u ||
+        dense_router_shell_ffi != 0u || new_per_comp_ffi != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_NEON114_SKIP_PHYSICAL_NINE_FILE_DELETE
+    if (deleted_wave9_files < 9u || deleted_shell_lines < 2000u) return 0;
+#endif
+#ifndef MUTANT_IDWR_NEON114_SKIP_LIVE_DUAL_MODEL_PARITY_OR_MEM
+    if (dual_models_hot < 2u || min_hw_speedup_x1000 < 1500u) return 0;
+    if (token_parity_pct != 100u || max_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

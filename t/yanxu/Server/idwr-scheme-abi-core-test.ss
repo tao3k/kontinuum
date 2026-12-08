@@ -73,33 +73,32 @@
         (c-kont-idwr-pager-close pg-g-s)
         (c-kont-idwr-pager-close pg-g-c)
 
-          ;; Actuator 2: Zero-Copy Dense Router (Gemma-4-26B, 30L)
+          ;; Actuator 2: Pure-Scheme Dense Router wire (Gemma-4-26B, 30L — ZERO C struct!)
           (let ((dr (gguf-index->dense-router-open g-idx 30)))
-            (assert-true "dense router open table" (not (not dr)))
-            (c-kont-idwr-zc-dense-router-close dr))
+            (assert-true "dense router pure-scheme wire" (and (pair? dr) (> (car dr) 0))))
 
-          ;; Actuator 3: Zero-Copy Embd + LM-Head (Gemma-4-26B)
-          (let* ((zh   (gguf-index->embd-head-open g-idx))
+          ;; Actuator 3: Stateless Embd + LM-Head (Gemma-4-26B — ZERO opaque C struct!)
+          (let* ((eh   (gguf-index->embd-head-open g-idx))
                  (tids (u32vector 1 2 3 4))
                  (emb  (make-f32vector (* 4 2816) 0.0))
-                 (ef64 (make-f64vector 3 0.0))
-                 (eu64 (make-u64vector 6 0)))
-            (assert-true "embd lookup via table"
-                         (= 1 (c-kont-idwr-zc-embd-lookup-wave zh tids 4 emb (* 4 2816) ef64 eu64)))
-            (c-kont-idwr-zc-embd-head-close zh))
+                 (ef64 (make-f64vector 4 0.0))
+                 (eu64 (make-u64vector 8 0)))
+            (assert-true "embd lookup stateless neon"
+                         (= 1 (c-kont-idwr-neon-lm-head-op
+                                (gguf-index-path g-idx) (car eh) 0 4 (* 4 2816) 0 0
+                                tids (make-f32vector 1 0.0) (make-u32vector 1 0) emb ef64 eu64))))
 
           ;; Actuator 4: Bit-Plane Q4_0 Splitter at Scheme offset (Gemma-4-26B blk.0.ffn_gate.weight)
           (let ((bp8 (gguf-index->bitplane-split g-idx "blk.0.ffn_gate.weight" "/tmp/sa102_gemma_l0.kbp")))
             (assert-true "bitplane split at offset"
                          (and (> (u64vector-ref bp8 0) 0) (> (u64vector-ref bp8 4) 0))))
 
-          ;; Actuator 5: Spectral Basis Builder at Scheme offsets (Gemma-4-26B blk.0 router + ffn_gate_up_exps)
-          (let-values (((sb sbf sbu)
+          ;; Actuator 5: Stateless NEON Spectral Basis Builder (Gemma-4-26B — ZERO C struct!)
+          (let-values (((coeffs sbf sbu)
                         (gguf-index->spectral-bank-build g-idx "blk.0.ffn_gate_inp.weight"
                                                          "blk.0.ffn_gate_up_exps.weight" 16 4 64)))
-            (assert-true "spectral bank build at offsets"
-                         (and sb (= (u64vector-ref sbu 0) 16) (= (u64vector-ref sbu 3) 4)))
-            (c-kont-idwr-spectral-bank-close sb))
+            (assert-true "spectral bank stateless neon build"
+                         (and (f32vector? coeffs) (= (u64vector-ref sbu 0) 16) (= (u64vector-ref sbu 3) 4))))
 
           (displayln "SA102-WAVE1-GGUF | qwen_tensors=" (vector-length (gguf-index-tensors q-idx))
                      " | qwen_parse_ms=" (round (* 10.0 (- tq1 tq0))) "/10"

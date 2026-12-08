@@ -255,41 +255,10 @@ void kont_idwr_spine_lda_close(kont_idwr_spine_lda_wavefront_t *ew);
 
 int32_t kont_idwr_darwin_vm_pressure_probe(uint32_t min_desktop_headroom_mb, uint32_t out_u32_5[5]);
 
-/* Elastic Spine Breathing + Zero-Copy Row `token_embd` & Tiled `output.weight` LM-Head
- * (`csrc/core/idwr_zerocopy_head_and_breath.c`, `REQ-IDWR-63`). */
-int32_t kont_idwr_spine_lda_breathe_slots(kont_idwr_spine_lda_wavefront_t *ew,
-                                          uint32_t target_slots_per_layer,
-                                          const uint32_t *expand_eids_l_s,
-                                          uint32_t expand_stride,
-                                          uint64_t out_u64_4[4]);
-typedef struct kont_idwr_zc_embd_head kont_idwr_zc_embd_head_t;
-void    kont_idwr_zc_embd_head_close(kont_idwr_zc_embd_head_t *zh);
-int32_t kont_idwr_zc_embd_lookup_wave(kont_idwr_zc_embd_head_t *zh,
-                                      const uint32_t *token_ids,
-                                      uint32_t n_tokens,
-                                      float *out_f32,
-                                      uint32_t out_cap_elems,
-                                      double out_f64_3[3],
-                                      uint64_t out_u64_6[6]);
-int32_t kont_idwr_zc_lm_head_neon_wave(kont_idwr_zc_embd_head_t *zh,
-                                       const float *hidden_wave_f32,
-                                       uint32_t wave_tokens,
-                                       uint32_t tile_mb,
-                                       uint32_t n_threads,
-                                       uint32_t *out_argmax_ids,
-                                       float *out_best_logits,
-                                       double out_f64_4[4],
-                                       uint64_t out_u64_8[8]);
-int32_t kont_idwr_zc_lm_head_shortlist_neon(kont_idwr_zc_embd_head_t *zh,
-                                            const float *hidden_wave_f32,
-                                            uint32_t wave_tokens,
-                                            uint32_t shortlist_start_id,
-                                            uint32_t shortlist_count,
-                                            uint32_t n_threads,
-                                            uint32_t *out_argmax_ids,
-                                            float *out_best_logits,
-                                            double out_f64_4[4],
-                                            uint64_t out_u64_8[8]);
+/* Note (REQ-IDWR-114 Wave-9): `idwr_zerocopy_head_and_breath.c` (252L) and opaque
+ * `kont_idwr_zc_embd_head_t` physically deleted! Spine breathing moved into
+ * `kont_slda_hw_slot_ctrl`, and row embedding / NEON LM-Head moved into stateless
+ * `kont_idwr_neon_lm_head_op` (`kont_idwr_neon_sidecar.h`)! */
 
 #ifdef __cplusplus
 }

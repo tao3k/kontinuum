@@ -38,6 +38,9 @@
      ((fx> (u32vector-ref meta (fx+ (fx* nl +preplan-layer-words+) 2)) 0) nl)
      (else (lp (fx+ nl 1))))))
 
+(def +slda-dum-u32+ (make-u32vector 1 0))
+(def +slda-dum-u64+ (make-u64vector 4 0))
+
 (def (%layer-spine-strata h (meta : :u32vector) (L : :fixnum))
   (let* ((mb  (fx* L +preplan-layer-words+))
          (nsp (u32vector-ref meta (fx+ mb 1))))
@@ -45,7 +48,7 @@
       (if (fx>= i nsp)
         acc
         (let ((slot (u32vector-ref meta (fx+ mb +preplan-hdr-words+ i))))
-          (lp (fx+ i 1) (fx+ acc (c-kont-slda-hw-spine-strata h L slot))))))))
+          (lp (fx+ i 1) (fx+ acc (c-kont-slda-hw-slot-ctrl h 5 L slot 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+))))))))
 
 ;; Universal 100% Scheme Wavefront Executor over atomic C hardware primitives.
 ;; Returns an alist with full hardware + planning telemetry.
@@ -118,7 +121,7 @@
           (let* ((mb (fx* inflight-l +preplan-layer-words+))
                  (nc (u32vector-ref meta (fx+ mb 2)))
                  (coff (fx+ mb +preplan-hdr-words+ +preplan-max-spine+)))
-            (c-kont-slda-hw-bank-submit h 0 inflight-l meta coff nc rel-u32 0)))
+            (c-kont-slda-hw-slot-ctrl h 3 0 inflight-l nc rel-u32 0 meta coff +slda-dum-u64+)))
         ;; 3. Pure-Scheme Layer Execution Loop (Mode A Superblock + Mode B Async Cold + Early-Exit).
         (let ((final-l
                (let lp ((L start-l))
@@ -147,8 +150,8 @@
                                                    (if (fx> (fx+ sid need) (fx+ 1 +hw-super-strata+))
                                                      (values s sa)
                                                      (glp (fx+ s 1) (fx+ sid need) (fx+ sa cnsp)))))))))))
-                           (unless (= 1 (c-kont-slda-hw-dispatch-superblock
-                                          h L S active kd parity lstride meta pids pwts f1 u3))
+                           (unless (= 1 (c-kont-slda-hw-dispatch
+                                          h 0 L S active kd parity lstride meta pids pwts f1 u3))
                              (error "scheme-run-wavefront-range!: superblock dispatch failed" L S))
                            (set! gpu-ms (+ gpu-ms (f64vector-ref f1 0)))
                            (set! parity (u64vector-ref u3 0))
@@ -170,7 +173,7 @@
                          (let* ((gb inflight-b)
                                 (ib (fx- 1 gb))
                                 (tw (%now-ms)))
-                           (unless (= 1 (c-kont-slda-hw-bank-wait h gb))
+                           (unless (= 1 (c-kont-slda-hw-slot-ctrl h 4 gb 0 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+))
                              (error "scheme-run-wavefront-range!: bank wait failed" L gb))
                            (set! wait-ms (+ wait-ms (- (%now-ms) tw)))
                            ;; Lookahead prefetch next cold layer on idle bank `ib`.
@@ -180,15 +183,15 @@
                                (let* ((nmb  (fx* nl +preplan-layer-words+))
                                       (nnc  (u32vector-ref meta (fx+ nmb 2)))
                                       (ncof (fx+ nmb +preplan-hdr-words+ +preplan-max-spine+)))
-                                 (c-kont-slda-hw-bank-submit h ib nl meta ncof nnc rel-u32 0)
+                                 (c-kont-slda-hw-slot-ctrl h 3 ib nl nnc rel-u32 0 meta ncof +slda-dum-u64+)
                                  (set! inflight-l nl)
                                  (set! inflight-b ib))
                                (begin
-                                 (c-kont-slda-hw-bank-submit h ib 0 meta 0 0 rel-u32 1)
+                                 (c-kont-slda-hw-slot-ctrl h 3 ib 0 0 rel-u32 1 meta 0 +slda-dum-u64+)
                                  (set! inflight-l -1))))
                            ;; Fire single-CB mixed GPU dispatch on bank `gb`.
-                           (unless (= 1 (c-kont-slda-hw-dispatch-mixed-layer
-                                          h L gb active kd parity lstride meta pids pwts f1 u3))
+                           (unless (= 1 (c-kont-slda-hw-dispatch
+                                          h 1 L gb active kd parity lstride meta pids pwts f1 u3))
                              (error "scheme-run-wavefront-range!: mixed dispatch failed" L gb))
                            (set! gpu-ms (+ gpu-ms (f64vector-ref f1 0)))
                            (set! parity (u64vector-ref u3 0))
@@ -200,17 +203,17 @@
                            (set! cold-mmaps (+ cold-mmaps ncd))
                            (set! layers-exec (+ layers-exec 1))
                            (when (fx< inflight-l 0)
-                             (c-kont-slda-hw-bank-wait h ib))
+                             (c-kont-slda-hw-slot-ctrl h 4 ib 0 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+))
                            (let ((next-l (fx+ L 1)))
                              (if (and can-ex? (fx>= next-l min-ex) (fx< next-l end-l))
                                (begin (set! early-exited? #t) next-l)
                                (lp next-l)))))))))))
           ;; 4. Drain both E-core async banks, bump wave epoch, and read active buffer telemetry.
-          (c-kont-slda-hw-wave-epoch-bump h)
-          (c-kont-slda-hw-bank-submit h 0 0 meta 0 0 rel-u32 1)
-          (c-kont-slda-hw-bank-wait h 0)
-          (c-kont-slda-hw-bank-submit h 1 0 meta 0 0 rel-u32 1)
-          (c-kont-slda-hw-bank-wait h 1)
+          (c-kont-slda-hw-slot-ctrl h 6 0 0 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+)
+          (c-kont-slda-hw-slot-ctrl h 3 0 0 0 rel-u32 1 meta 0 +slda-dum-u64+)
+          (c-kont-slda-hw-slot-ctrl h 4 0 0 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+)
+          (c-kont-slda-hw-slot-ctrl h 3 1 0 0 rel-u32 1 meta 0 +slda-dum-u64+)
+          (c-kont-slda-hw-slot-ctrl h 4 1 0 0 0 0 +slda-dum-u32+ 0 +slda-dum-u64+)
           (let* ((wall-ms (- (%now-ms) t0))
                  (act-buf (or out-act-f32 dummy))
                  (act-cap (if out-act-f32 (f32vector-length out-act-f32) 0)))

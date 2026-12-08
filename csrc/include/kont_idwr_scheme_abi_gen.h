@@ -82,6 +82,9 @@
 #define KONT_IDWR_MAX_WAVE7_FFI_TOTAL 50u /* Strict Wave-7 sub-50 ceiling on hardware-only 4-domain native sidecar FFI bindings */
 #define KONT_IDWR_COMPONENT_SHELL_ABI_VERSION 1u /* REQ-IDWR-113 Wave-8 component C shell excision ABI version */
 #define KONT_IDWR_MAX_WAVE8_FFI_TOTAL 42u /* Strict Wave-8 ceiling on 4-domain hardware-only native sidecar FFI bindings */
+#define KONT_IDWR_STATELESS_NEON_ABI_VERSION 1u /* REQ-IDWR-114 Wave-9 pure-system 18-primitive native sidecar ABI version */
+#define KONT_IDWR_MAX_WAVE9_FFI_TOTAL 18u /* Strict Wave-9 ceiling on pure-system & hardware 4-domain sidecar FFI bindings */
+#define KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS 3u /* Strict Wave-9 ceiling on opaque OS/Metal C ptr-types (0 in Domain 4) */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert((KONT_IDWR_OJ_TENSOR_COUNT == KONT_IDWR_OJ_BASE_TENSORS + 2u * KONT_IDWR_OJ_BLOCK_TENSORS), "OpenJev tensor count must equal 6 base + 2 * 12 block tensors");
@@ -108,6 +111,9 @@ _Static_assert((KONT_IDWR_SCHEME_BPE_ABI_VERSION == 1u), "REQ-IDWR-112 pure-Sche
 _Static_assert((KONT_IDWR_MAX_WAVE7_FFI_TOTAL <= 50u), "Wave-7 hardware-only native sidecar FFI ceiling must stay strictly <= 50 bindings");
 _Static_assert((KONT_IDWR_COMPONENT_SHELL_ABI_VERSION == 1u), "REQ-IDWR-113 Wave-8 component C shell excision ABI version must equal 1");
 _Static_assert((KONT_IDWR_MAX_WAVE8_FFI_TOTAL <= 42u), "Wave-8 hardware-only native sidecar FFI ceiling must stay strictly <= 42 bindings");
+_Static_assert((KONT_IDWR_STATELESS_NEON_ABI_VERSION == 1u), "REQ-IDWR-114 Wave-9 stateless Domain-4 ARM64 NEON sidecar ABI version must equal 1");
+_Static_assert((KONT_IDWR_MAX_WAVE9_FFI_TOTAL <= 18u), "Wave-9 pure-system & hardware native sidecar FFI ceiling must stay strictly <= 18 bindings");
+_Static_assert((KONT_IDWR_MAX_WAVE9_OPAQUE_PTRS <= 3u), "Wave-9 opaque OS/Metal C ptr-types must stay strictly <= 3 (zero in Domain 4)");
 #endif
 
 #endif /* KONT_IDWR_SCHEME_ABI_GEN_H */
