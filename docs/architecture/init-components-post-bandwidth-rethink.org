@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architecture Audit: Rethinking All `init.ss` Components Beyond the Bandwidth Cage (Attention, Fast Drafting & Scheduling)
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+OPTIONS: toc:2
+
+* Architecture Audit: Rethinking All `init.ss` Components Beyond the Bandwidth Cage :architecture:audit:sdd:
+:PROPERTIES:
+:ID: kont-arch-init-components-post-bandwidth-rethink
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: audit
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumPostBandwidthComponents
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/PostBandwidthAttentionAndDraftingSafety.lean
+:QUINT_SPEC: dev/proofs/quint/post_bandwidth_attention_and_drafting_spec.qnt
+:END:
+
+** 1. Executive Conclusion: Every `init.ss` Plane Shifts Once Bandwidth Stops Defining Performance
+
+Escaping the Von Neumann bandwidth cage ([[file:../designs/post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]) does *not* affect only =Runtime.emmu=. Auditing every mounted component plane in [[file:../../init.ss][init.ss]] reveals that *Attention*, *Fast Drafting*, *Roofline Scheduling*, and *Server Request Routing* were all previously optimizing raw `GB/s` or `tok/s`. Below is the complete component-by-component correction ledger.
+
+** 2. Full `init.ss` Component Re-Evaluation Matrix
+
+| =init.ss= Plane & Components | Old Bandwidth-Cage Objective | Refactored Post-Bandwidth Role (`VCV / NSR / EAS`) | Action |
+|---|---|---|---|
+| =Std.Algorithms= (+suffix-automaton, +ngram-engram, +latent-micro-propagator, +interval-pruner, +smooth-roofline, +residency-vm, +content-packstore) | Accelerate per-token DRAM loops | Zero-FFI on-chip engines: =+interval-pruner= certifies margin-safe Attention skipping; =+smooth-roofline= switches from max-GB/s to `[800, 1500] us` VSync Pareto; drafters sit behind forced-span & break-even gates | *Recalibrate objectives* |
+| =Kernel.tile-pipeline= & =Kernel.tile-schedule= (flash-gqa, lineage-gqa, looped-depth-ast, +roofline-tile-engine) | Saturate `99.4%` DRAM ceiling | =lineage-gqa= -> *Causal-DAG Margin-Safe Residual Attention*; =+roofline-tile-engine= -> `[800, 1500] us` VSync micro-quantum planner + `No-Allocate` SLC bypass; =looped-depth-ast= -> `<= 12 MiB` SLC micro-core | *Redesign Attention & Roofline* |
+| =Runtime.emmu= & =Runtime.recurrent-state= | Tensor feeder caching attention pages in VRAM | *100% Pure-Gambit Short-Circuit Epistemic MMU* (`L0 TLB -> L1 SLC -> L2 Fault`, 60-bit `still` `u64vector` 128B slabs, Probationary Upward Compilation, 3-Trigger Elevator) | *Redesigned & proved* |
+| =Runtime.decode= & =Server.speculative-plane= | Predict more raw tokens per weight read (`tok/s`) | *4-Tier Forced-First Speculative Pipeline*: Tier-0 forced spans skip verify; Tier-1 zero-DRAM suffix/engram; Tier-2 AST-narrowed L2 ranker behind break-even gate; VSync-bounded tree width (`W <= 16`) | *Redesign Drafting* |
+| =Compiler= & =Reasoning= (contract-decoder, live-evolution, ascent-think, graph-ir) | Post-filter / sidecar around LLM | *Promoted to Primary Execution Engine*: Symbolic-First closure (`|O(C)| = 1`), V8-style Tiered Guarded-JIT + SRFI-226 `DeoptTrap`, Disjoint-Footprint `Structural Decision Panel` (`D <= 1`) | *Promote to primary* |
+| =Runtime.continuation=, =Runtime.concurrency=, =Server.delimited-control= | Async HTTP/SSE & thread pools | *Zero-Spin Host Co-Existence Spine*: SRFI-226 Actor yield (`spinWaitCores == 0`), 60-bit SRFI-230 Seqlock, IRQ-enabled bounded retry (0 STW-GC deadlock), `> 15%` jitter breath yield | *Keep & enforce* |
+| =Runtime.evolution= (`RT-1..RT-12`) | Distributed federation & local policy search | *Local `VCV/NSR/EAS` Policy Evolver* (evolving `k_min`, `R_trust`, `W_tree`, `sliceUs` inside sealed safety invariants; distributed `RT-1..RT-12` remains sealed standby) | *Recalibrate fitness* |
+| =Server.scheduler-plane=, =Server.smp-plane=, =Server.http-plane= | Continuous-batching token server | *Epistemic Request Scheduler*: routes purely symbolic requests (`0` unresolved bifurcations) straight to P-core pool with `0` GPU submits; batches only genuine `L3-ECM` misses | *Align scheduler* |
+
+** 3. Deep Redesign I — Attention: From Flat Token-Sequence Scan to Causal-DAG Margin-Safe Attention
+
+1. *Zero Attention on Silent Steps*: On `85%-95%` of steps resolved by L0 Morphism TLB, forced DFA, or Guarded-JIT, Attention FLOPs and DRAM reads are strictly `0`.
+2. *Dead-Branch Excision Before DRAM Read (Lean Thm 1)*: Traditional sliding windows attend over dead `<think>` retries and superseded edits. =Kernel.tile-pipeline= =lineage-gqa= + =Runtime.temporal-causality= excise pruned Dusa `bot` branches and superseded edits *before* Attention reads DRAM (`deadBranchReadCount == 0`).
+3. *Hybrid Head-Role Collapse (Lean Thm 3)*: `75%` recurrent layers + `85%` local-syntax heads (`sink=4 + window=128 = 132`, constant SRAM/L2 footprint independent of context length) confine context-scaling retrieval to at most `3.75%` (`25% * 15%`) of layer-head pairs.
+4. *Margin-Safe Interval Attention Certificate (Lean Thm 2 + Quint `narrowMarginTriggersExactAuditFallbackZeroFlipTest`)*: Using =Std.Algorithms= =+interval-pruner= outward-rounded upper bounds on skipped pages (`maxPerturb`), skipping pages is certified *100% lossless (`0` argmax flips)* iff `logit1 - logit2 > 2 * maxPerturb`. Whenever the margin is narrow (`<= 2 * maxPerturb`), Attention fails closed to exact full-page `Audit0ULP` evaluation.
+
+** 4. Deep Redesign II — Fast Drafting: From Raw Token Prediction to 4-Tier Forced-First VSync-Bounded Drafting
+
+1. *Stop Drafting Deterministic Tokens (Lean Thm 4)*: Guessing syntax braces, JSON keys, or uniquely determined AST tokens with a drafter and then paying a neural verify pass is a bandwidth-cage category error. Split the stream strictly into:
+   - *Tier 0 (`|O(C)| = 1` — Forced Deterministic Span)*: Materialized directly on P-core via =Compiler.contract-decoder= + Ascent (`0` neural verify passes, `0 B` DRAM weights).
+   - *Tier 1 (Zero-DRAM Structural / Copy Draft)*: =Std.Algorithms= =+suffix-automaton= + =+ngram-engram= (`0 B` DRAM weight traffic on code edits and verbatim reuse).
+   - *Tier 2 (AST-Narrowed Closed-Set L2 Ranker)*: =Std.Algorithms= =+latent-micro-propagator= restricted strictly to DFA/AST-legal candidates (`2-16` choices, eliminating syntax-invalid draft waste; Lean Thm 6) behind the exact online break-even bypass gate (`hits * cL3 > tries * cRank`) so unaligned `cold-prose` suffers `0` double-tax.
+2. *Two-Constraint VSync Tree-Width Cap (Lean Thm 5 + Quint `wideTreeClampedToVsyncMicroQuantumBudgetTest`)*: Wide `B=64` speculative waves that run `> 3 ms/slice` break 120Hz `WindowServer` frame budgets. Tree width `W_tree` is strictly clamped so BOTH `sliceUs(W_tree) <= 1500 us` (`W_tree <= 16`) AND marginal expected verified gain exceeds marginal verify cost!
+
+** 5. Traceability & Formal Verification Anchors
+
+- *Lean 4 Attention & Drafting Proofs (8 theorems)*: [[file:../../dev/proofs/lean/PostBandwidthAttentionAndDraftingSafety.lean::namespace Kontinuum.PostBandwidthAttentionAndDraftingSafety][PostBandwidthAttentionAndDraftingSafety.lean]]
+- *Quint Attention Margin-Fallback & 4-Tier Drafting Protocol (6 tests)*: [[file:../../dev/proofs/quint/post_bandwidth_attention_and_drafting_spec.qnt::module post_bandwidth_attention_and_drafting_spec][post_bandwidth_attention_and_drafting_spec.qnt]]
+- *SysML v2 Component Contract*: [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-components-attention-drafting.sysml::package KontinuumPostBandwidthComponents][KontinuumPostBandwidthComponents]] (`REQ-PBC-1..4`, `Audit() = true`)
+- *Refactored Short-Circuit EMMU Spec*: [[file:../designs/epistemic-mmu-short-circuit-architecture.org][epistemic-mmu-short-circuit-architecture.org]]
+- *ROI Calibration & Counterexamples Audit*: [[file:epistemic-gain-calibration-and-alternatives.org][epistemic-gain-calibration-and-alternatives.org]]
+- *Yuanxu Component Registry*: [[file:../../init.ss][init.ss]]

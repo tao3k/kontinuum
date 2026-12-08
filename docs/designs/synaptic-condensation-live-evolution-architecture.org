@@ -1,0 +1,171 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Single-Machine Live Evolution Across Yuanxu Namespaces
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Single-Machine Live Evolution Across Yuanxu Namespaces :design:sdd:
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-live-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumSynapticLiveEvolution
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SynapticCondensationLiveEvolutionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/synaptic_condensation_live_evolution_spec.qnt
+:END:
+
+** 1. Architectural Sovereignty: Explicit Yuanxu Namespaces Over Offloaded Fine-Tuning
+
+Kontinuum absorbs two silicon-physics realities validated by heterogeneous MoE work (weights-stationary cold-expert compute over host RAM; in-place quantized expert adaptation) while rejecting split Python/PyTorch/YAML/busy-polling shells ([[file:../architecture/why-we-dont-need-ktransformers.org][why-we-dont-need-ktransformers.org]]). Crucially, under Kontinuum's *Post-Bandwidth Epistemic Convergence Paradigm* ([[file:post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]), multi-GB DRAM weight streaming is treated strictly as an *L3 Epistemic Cache Miss (`L3-ECM`)*: live evolution optimizes *Verified Convergence Velocity (`VCV`)* and *DRAM Neural Silence Ratio (`NSR`)* by condensing recurring domain instincts into `2-16 MiB` adapters and SLC-resident micro-cores rather than chasing raw `tok/s` bandwidth saturation. All single-machine live evolution composes strictly inside existing *Yuanxu hierarchical namespaces* (=init.ss=) with `0` Python/PyTorch dependencies, `0` runtime autograd tape, and `rt_srv == 0`.
+
+** 2. Five-Plane Decoupled Architecture & Narrow POO Interface Contracts
+
+To prevent monolithic coupling between serving, storage, synchronization, compilation, and verification, the system is decomposed into *five strictly decoupled planes* communicating only through narrow POO / immutable-record contracts:
+
+| Plane & Owning Yuanxu Namespace | Narrow Contract Boundary | Forbidden Imports / Coupling | Concrete Substrate |
+|---|---|---|---|
+| *Plane A*: =Runtime.residency.placement-lattice= | =ColdExpertExecutor.= (hot / exfold / cpu-amx / opt-in rpc) | Zero GPU driver or network daemon imports | [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]] |
+| *Plane B1*: =Runtime.residency.synaptic-adapter= (Storage) | =AdapterSlabRing.= (`>= 3` off-heap `2-16 MiB` slots + FNV-64 seal) | Zero scheduler / decode-loop state | [[file:../../runtime/residency/peft-adapter-bundle.ss][peft-adapter-bundle.ss]] |
+| *Plane B2*: =Runtime.residency.synaptic-adapter= (Publish) | =SeqlockEpochPublisher.= (SRFI-230 `EVEN -> ODD -> EVEN` + `O(1)` rollback) | Zero slab allocator mutations | [[file:../../compiler/live-evolution/objects.ss][compiler/live-evolution/objects.ss]] |
+| *Plane B3*: =Runtime.residency.synaptic-adapter= (Reclaim) | =QsbrSlabReclaimer.= (Actor lease refcount + GPU CB fence + rollback pin) | Zero optimizer / model math | =Std.Algorithms= (+residency-vm) |
+| *Plane B4*: =Runtime.residency.synaptic-adapter= (Persist) | =AdapterPersistenceStore.= (`fsync` + atomic rename + cold-boot selector) | Zero runtime serving state | [[file:../../runtime/residency/peft-adapter-bundle.ss][peft-adapter-bundle.ss]] |
+| *Plane B5*: =Runtime.residency.synaptic-adapter= (Bank) | =DomainAdapterBank.= (`4` resident slots + generational `(slot, gen)` anti-ABA) | Zero unbounded disk-domain RAM growth | =Std.Algorithms= (+content-packstore) |
+| *Plane C*: =Compiler.live-evolution.choice-rlvr= | Immutable =ContrastiveWitness= (`pass` vs `bot`, base & prompt digests) | Zero GPU kernel / Seqlock imports | [[file:../../compiler/live-evolution/objects.ss][compiler/live-evolution/objects.ss]] |
+| *Plane D*: =Compiler.graph-ir.dual-reverse= + =Kernel.tile-pipeline.affine-swizzle= | Pure compile-time =SliceSchedule= + padded =AffineSwizzlePlan= ($\pi_{\text{ISA}}$) | Zero runtime mutable state | [[file:../../compiler/graph-ir/plan-bytecode.ss][plan-bytecode.ss]], [[file:../../compiler/abi/c-ast.ss][c-ast.ss]], [[file:../../compiler/abi/gpu-dsl.ss][gpu-dsl.ss]] |
+| *Plane E*: =Runtime.decode= (Foreground Serving) | Read-only =PinnedAdapterLease.= (`slot, epoch, ProducerDigest` via SRFI-226) | Completely isolated from background evolution faults | [[file:../../runtime/decode/l2-latent-propagator.ss][l2-latent-propagator.ss]], [[file:../../runtime/decode/engine.ss][engine.ss]] |
+
+#+begin_example
+[Plane C: choice-rlvr] --ContrastiveWitness--> [Plane D: dual-reverse slices <= 1ms]
+                                                        |
+                                                        v  (writes ONLY QSBR-free staging slot)
+[Plane B3: QsbrSlabReclaimer.] <--Actor/GPU fences-- [Plane B1: 3-Slot AdapterSlabRing.]
+                                                        |
+                                                        v  (complete slices + 0-reg + 0B Ref-KL + seal)
+[Plane E: Runtime.decode] <---PinnedAdapterLease---- [Plane B2: SeqlockEpochPublisher.]
+  (immune to bg fault latch; pins ProducerDigest per wave; SRFI-226 domain-mark scoped)
+#+end_example
+
+Affine swizzle coordinate permutation over arbitrary logical shapes `(R, C)` padded via `padUp` with quant-group divisibility $g \mid T_c$:
+$$\pi_{\text{ISA}} : (r, c) \longmapsto \left(\left\lfloor \frac{r}{T_r} \right\rfloor \left\lceil \frac{C}{T_c} \right\rceil + \left\lfloor \frac{c}{T_c} \right\rfloor\right) T_r T_c + (r \bmod T_r) T_c + (c \bmod T_c)$$
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Triple-Buffered Memory Floor, Lexical Cutoff & Quant-Group-Safe Padded Swizzle
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-1
+:SYSML_REQ: REQ-SCLE-1
+:REQ_MODALITY: MUST
+:END:
+
+=Compiler.graph-ir.dual-reverse= and =Kernel.tile-pipeline.affine-swizzle= MUST preserve triple-buffered (`3 x 16 MiB`) peak evolution memory `<= 5120 MiB` (`4912 MiB` for 48-layer `L_lex=16, K=4`), freeze lexical foundation layers $l < L_{\text{lex}}$ ($3 L_{\text{lex}} \ge L$), transpose `64x64` bit-packed tiles strictly in core SRAM (`8704 B <= 32768 B`, `0 B` DRAM dequantization), pad arbitrary matrix shapes via `padUp` with zero-weight padding and $g \mid T_c$ (zero cross-tile quantization scale tearing), and never fold Protected Spine tokens.
+
+**** Scenario: Unaligned Dimension (`N = 260`) & Triple-Buffered Evolution Slice
+- WHEN a layer projection has non-tile-multiple dimension `N = 260` with `Q4_0` group size `g = 32` and tile width `T_c = 64` during a 3-slot evolution wave
+- THEN `padUp(260, 64) = 320` keeps every 32-weight scale block inside one tile column with `0` dot drift from zero-padded lanes, and total 3-slot evolution peak stays `4912 MiB <= 5120 MiB`.
+
+*** Requirement: Seqlock Atomic Publication, Domain Isolation & Sub-Millisecond Preemption
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-2
+:SYSML_REQ: REQ-SCLE-2
+:REQ_MODALITY: MUST
+:END:
+
+=SeqlockEpochPublisher.= MUST flip SRFI-230 Seqlock `EVEN -> ODD -> EVEN` strictly after passing zero-regression, `0 B` Ref-KL (`adapterScale = 0`), Frobenius, and FNV-64 seal gates with `O(1)` rollback, isolate deltas via SRFI-226 `continuation-mark` domain fingerprints, and preempt background single-layer micro-slices within `<= 1000 us` with `0` spin-wait cores.
+
+**** Scenario: Foreground Interactive Arrival Mid-Evolution Slice
+- WHEN an interactive foreground request arrives during an active background evolution micro-slice
+- THEN the background Actor SHALL yield via SRFI-226 at the current `<= 1000 us` slice boundary with `0` busy-polling cores and `0` torn reads or cross-domain delta bleed.
+
+*** Requirement: QSBR 3-Slot Zero-UAF Reclamation & Continuation-Pinned Epoch Purity
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-3
+:SYSML_REQ: REQ-SCLE-3
+:REQ_MODALITY: MUST
+:END:
+
+=AdapterSlabRing.= MUST maintain `>= 3` physical off-heap slab slots (proven strictly necessary by Lean 4 Theorem 10 pigeonhole bound for concurrent live serving + `O(1)` rollback + staging); =QsbrSlabReclaimer.= MUST block slot reuse while `slot == live`, `slot == rollback`, `actorRefs > 0`, or `gpuInflightCB > 0`; and =Runtime.decode= MUST pin `(slot, epoch, ProducerDigest)` per wave via =PinnedAdapterLease.= so mid-wave Seqlock swaps never mix epochs across speculative draft/verify or cached attention state.
+
+**** Scenario: Seqlock Publication Mid-Speculative Wave With In-Flight GPU CB
+- WHEN foreground Actor `A` pins `(slot 0, epoch 0)` and submits a GPU command buffer while background evolution publishes `(slot 1, epoch 2)` (moving `slot 0` to rollback custody)
+- THEN Actor `A` SHALL finish its wave on untouched `slot 0` (`mixedEpochWaveCount == 0`), and any subsequent background staging SHALL claim only `slot 2` (`useAfterFreeCount == 0`).
+
+*** Requirement: Complete-Slice Barrier, Convex Multi-Adapter Composition & Fault Isolation
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-4
+:SYSML_REQ: REQ-SCLE-4
+:REQ_MODALITY: MUST
+:END:
+
+Gate audit MUST enforce `completedSlices == totalSlices` (zero partial-gradient publication across preemptions); runtime composition of multiple certified adapters MUST enforce convex weights ($\sum w_i \le 10000$ bps, preserving Frobenius & KL bounds by construction); and background evolution hardware/OOM/NaN faults MUST trip only an isolated `evoFaultLatched` state, discarding dirty staging while leaving foreground serving 100% available.
+
+**** Scenario: Background GPU OOM Fault During Slice 2 of 4
+- WHEN a background evolution slice faults mid-epoch while an interactive foreground request arrives
+- THEN `evoFaultLatched` SHALL discard the dirty staging slab (`completedSlices := 0`, `partialGradPublishCount == 0`), and the foreground Actor SHALL serve cleanly on the pinned live slab (`faultPoisonCount == 0`).
+
+*** Requirement: Crash-Atomic Persistence & Fail-Closed Cold-Restart Recovery
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-5
+:SYSML_REQ: REQ-SCLE-5
+:REQ_MODALITY: MUST
+:END:
+
+=AdapterPersistenceStore.= MUST commit via strict `write(blob.tmp) -> fsync(blob.tmp) -> write(manifest.tmp) -> fsync(manifest.tmp) -> atomic_rename(manifest.tmp -> manifest.live)` with zero unlink-before-rename crash window. Cold restart MUST discard orphan `.tmp` files, verify whole-document canonical FNV-64 seal + blob completeness + `adapterBaseDigest == loadedBaseDigest`, select the strictly higher monotonic `generationSeq` among usable live/rollback manifests, and fall back deterministically to `bootBaseOnly` (`0-ULP`) if neither matches.
+
+**** Scenario: SIGKILL Mid-Blob-Write & Bit-Flip Tamper / Base-Weight Upgrade on Cold Boot
+- WHEN `SIGKILL` hits mid-write of generation 2 (or a disk bit-flip corrupts generation 2, or base weights are upgraded on disk)
+- THEN cold boot SHALL never load orphan `.tmp` artifacts (`orphanLoadedCount == 0`), SHALL fall back cleanly to sealed generation 1 rollback on live tamper, and SHALL boot `bootBaseOnly` on base-digest mismatch (`corruptBootCount == 0`).
+
+*** Requirement: Bounded Multi-Domain Bank, Generational Anti-ABA & Speculative/RLS Conditioning
+:PROPERTIES:
+:ID: kont-design-synaptic-condensation-req-6
+:SYSML_REQ: REQ-SCLE-6
+:REQ_MODALITY: MUST
+:END:
+
+=DomainAdapterBank.= MUST cap resident memory at `4` domain slots + `1` staging slot (`4944 MiB <= 5120 MiB` constant RAM for any unbounded number of disk domains), protect LRU-QSBR eviction with generational handles `(slotIdx, slotGen)` (strictly incrementing on reload -> `0` ABA), and degrade fail-closed to exact `0-ULP` base-only if all slots are pinned by active foreground waves. =Runtime.decode= MUST enforce exact integer speculative break-even (`alpha * T1 > Tver + Texposed`), draft-independent `0-ULP` target verification, and strictly positive clamped Sherman-Morrison RLS denominators (`lambda + quad >= lambdaMin > 0`).
+
+**** Scenario: Six Disk Domains Competing for Bounded Bank Under Concurrent Foreground Leases
+- WHEN 6 project domains request adapters concurrently against a bounded resident bank whose slots are all pinned by active foreground waves
+- THEN the arriving cold domain SHALL degrade cleanly to `0-ULP` base-only (`evictionUafCount == 0`, `abaViolationCount == 0`, `bankOverflowCount == 0`), and subsequent eviction after lease release SHALL increment `slotGen` to invalidate any stale handle.
+
+** 4. Failure Modes & Formal Red-Team Hardening Ledger (12 Holes Found & Closed Pre-Code)
+
+Formal scrutiny uncovered twelve concrete systems vulnerabilities across concurrency, geometry, persistence, multi-domain eviction, and online speculative conditioning—each now structurally eliminated and machine-checked before writing runtime code:
+
+| # | Vulnerability Uncovered by Red-Team Formal Audit | Structural Decoupling Fix | Machine-Checked Proof |
+|---|---|---|---|
+| *H1* | 2-slot Seqlock swap without QSBR + GPU CB fence causes silent GPU Use-After-Free | 3-slot =AdapterSlabRing.= + =QsbrSlabReclaimer.= (Actor + GPU CB fences + rollback pin) | Lean Thm 10 + Quint `qsbrBlocksReuseWhileInflightTest` |
+| *H2* | Mid-wave / mid-prefix Seqlock swap mixes attention-state epochs, breaking `0-ULP` parity | =PinnedAdapterLease.= pins `(slot, epoch, ProducerDigest)` per wave via SRFI-226 | Quint `pinnedLeaseImmuneToMidWaveSwapTraceTest` |
+| *H3* | Non-tile-multiple dims (e.g. `N=260`) cause OOB or split `Q4_0`/`Q6_K` scale blocks across tiles | `padUp` + Quant-Group Divisibility Law (`g | tc`) + zero-padded lane dot invariance | Lean Thm 5 & Thm 6 (arbitrary `rows, cols`) |
+| *H4* | Non-divisible slice counts, 3-slot RAM overhead & multi-adapter composition blow up norms/floor | Universal `ceilDiv` 3-slot floor (`4912 <= 5120 MiB`) + Convex Composition Law ($\sum w_i \le 10000$) | Lean Thm 3 & Thm 9 |
+| *H5* | Preempted incomplete slices or background GPU faults corrupt Shadow Slab / stall foreground | `completedSlices == TOTAL_SLICES` barrier + Plane-Isolated `evoFaultLatched` | Quint `bgFaultIsolatedFromForegroundTest` + `partialGradientCannotPublishTest` |
+| *H6* | Monolithic coupling between storage, publish, reclaim, witness oracle & foreground decode | 5-Plane Narrow POO Contracts (`rt_srv == 0`, zero circular deps, independent testing) | SysML v2 `KontinuumSynapticLiveEvolution::Audit() = true` |
+| *H7* | Power loss / `SIGKILL` mid-persist or disk bit-flip loads half-written blob / orphan `.tmp` | =AdapterPersistenceStore.= `fsync` + atomic rename + whole-doc seal + rollback/base fallback | Lean2 Thm 6 + Quint2 `crashMidBlobWriteRecoversCleanPreviousGenTest` & `bitFlipTamperOnLiveFallsBackToRollbackTest` |
+| *H8* | Base-model weight upgrade on disk or manifest replay downgrades/corrupts adapter custody | `adapterBaseDigest == loadedBaseDigest` check + strict monotonic `generationSeq` | Lean2 Thm 6 + Quint2 `baseModelUpgradeForcesBaseOnlyFallbackTest` & `crashAfterAtomicRenameBootsNewGenTest` |
+| *H9* | Multi-domain LRU eviction under concurrent leases causes UAF or ABA domain aliasing | =DomainAdapterBank.= generational `(slotIdx, slotGen)` + pin-immune eviction + base-only degradation | Lean2 Thm 2 + Quint2 `allSlotsPinnedDegradesFailClosedTest` & `multiDomainBankZeroAbaTraceTest` |
+| *H10* | Unbounded project domains on disk overflow the `5 GiB` single-machine memory floor | Constant-RAM bounded bank (`4` resident + `1` staging = `4944 MiB <= 5120 MiB`) | Lean2 Thm 1 (`bounded_domain_bank_constant_ram_for_unbounded_disk_domains`) |
+| *H11* | Overfitted L2 latent propagator / adapter drops speculative `alpha` below `B=1` break-even | Exact integer break-even (`alpha * T1 > Tver + Texposed`) + auto-throttle `gamma -> 0` + `0-ULP` verify | Lean2 Thm 3 & Thm 4 |
+| *H12* | Rank-1 Sherman-Morrison RLS forgetting drift drives denominator to `0` (`NaN`/`+inf`) | Clamped `lambda >= lambdaMin > 0` + PSD quadratic form (`lambda + quad >= lambdaMin > 0`) | Lean2 Thm 5 |
+
+** 5. Staged Single-Machine Engineering Roadmap
+
+1. *Phase 1 — Plane B + Plane C + Plane E (Top-Stratum =Runtime.residency.synaptic-adapter= & On-Chip L2/SLC Alignment)*: Build 3-slot =AdapterSlabRing.= + =SeqlockEpochPublisher.= + =QsbrSlabReclaimer.= + =AdapterPersistenceStore.= + =DomainAdapterBank.= + =PinnedAdapterLease.= in pure Gerbil Scheme (`< 800L` per module, `rt_srv == 0`), pairing top-stratum sparse `lm_head`/MoE router adapters ([[file:../../runtime/residency/peft-adapter-bundle.ss][peft-adapter-bundle.ss]]) with [[file:../../runtime/decode/l2-latent-propagator.ss][l2-latent-propagator.ss]] and Dusa `choice-rlvr` witnesses. Primary Target: raise *Verified Convergence Velocity (`VCV`)* and *DRAM Neural Silence Ratio (`NSR`)* while minimizing DRAM weight bytes per verified commit under strict `0-ULP` lossless verification.
+2. *Phase 2 — Plane D (=Compiler.graph-ir.dual-reverse= & =Kernel.tile-pipeline.affine-swizzle=)*: Add 3 minimal evolution opcodes (`OP_ADAPTER_FWD_ADD`, `OP_QUANT_EXPERT_BWD_DX`, `OP_ADAPTER_ADAMW_STEP`) over $l \ge L_{\text{lex}}$ with $K$-layer slice recomputation, padded `64x64` in-register transpose kernels, and `< 1.0 ms` micro-slice preemption.
+3. *Phase 3 — Optional =ensemble-peer-rpc= Multi-Node Activation*: Bind onto the sealed distributed runtime ([[file:../../runtime/evolution/transport-interface.ss][transport-interface.ss]], [[file:distributed-inference-red-blue-architecture.org][distributed-inference-red-blue-architecture.org]]) only on multi-host opt-in.
+
+** 6. Verification & Disjoint Formal Division of Labor
+
+| Artifact | Exclusive Formal Responsibility | Machine-Checked Gate |
+|---|---|---|
+| [[file:../../dev/proofs/lean/SynapticCondensationLiveEvolutionSafety.lean::namespace Kontinuum.SynapticCondensationLiveEvolutionSafety][SynapticCondensationLiveEvolutionSafety.lean]] | *Core Algebraic, Memory-Geometry & Composition Proofs (10 theorems)*: placement partition, lexical cutoff, universal `ceilDiv` + 3-slot floor, `64x64` SRAM transpose/0-DRAM, padded affine swizzle + quant-group containment, zero-pad dot, 0-RAM Ref-KL, `choice-rlvr` soundness, convex multi-adapter composition, 3-slot pigeonhole necessity | `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`) |
+| [[file:../../dev/proofs/lean/SynapticPersistenceBankAndSpeculativeSafety.lean::namespace Kontinuum.SynapticPersistenceBankAndSpeculativeSafety][SynapticPersistenceBankAndSpeculativeSafety.lean]] | *Deep-Boundary Algebraic, Conditioning & Recovery Proofs (6 theorems)*: constant-RAM domain bank (`4944 <= 5120 MiB`), generational handle anti-ABA, integer speculative break-even dominance, draft-independent `0-ULP` verification, Sherman-Morrison RLS denominator positivity, cold-recovery fail-closed selection | `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`) |
+| [[file:../../dev/proofs/quint/synaptic_condensation_live_evolution_spec.qnt::module synaptic_condensation_live_evolution_spec][synaptic_condensation_live_evolution_spec.qnt]] | *Core Concurrency, QSBR & Fault-Isolation Protocol*: 3-slot QSBR + GPU CB fence zero-UAF, SRFI-226 =PinnedAdapterLease.= mid-wave swap immunity, 4-slice completion barrier + `<= 1 ms` preemption, plane-isolated `evoFaultLatched`, SRFI-230 Seqlock `EVEN -> ODD -> EVEN` & `O(1)` rollback | `quint run --max-samples=5000 --max-steps=35 --invariant=invAllSafety` + `quint test` (`6/6` PASS) |
+| [[file:../../dev/proofs/quint/synaptic_persistence_and_domain_bank_spec.qnt::module synaptic_persistence_and_domain_bank_spec][synaptic_persistence_and_domain_bank_spec.qnt]] | *Crash-Atomic Persistence & Multi-Domain Bank Eviction Protocol*: `SIGKILL` crash at any write stage, disk bit-flip rollback, base-model upgrade base-only fallback, 6-domain-to-3-slot LRU-QSBR eviction + generational anti-ABA + all-pinned base-only degradation | `quint run --max-samples=5000 --max-steps=35 --invariant=invAllSafety` + `quint test` (`6/6` PASS) |
+| [[file:../../dev/sysml/compiler/structural-context/synaptic-condensation-live-evolution.sysml::package KontinuumSynapticLiveEvolution][synaptic-condensation-live-evolution.sysml]] | *5-Plane Decoupled Structural Contract*: Yuanxu namespace boundaries, narrow POO interfaces (incl. `AdapterPersistenceStore.` & `DomainAdapterBank.`), `REQ-SCLE-1..6`, unified `Audit()` | `sysml -validate -strict` (`no errors`) + `Audit() = true` |

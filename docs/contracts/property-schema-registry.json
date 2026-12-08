@@ -13,7 +13,10 @@
         { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
         { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
         { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
-        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" },
+        { "key": "FORMAL_SCOPE", "required": false, "valueRule": { "kind": "oneOf", "values": ["algebraic-lean", "protocol-quint", "hybrid-disjoint", "structural-sysml"] } },
+        { "key": "LEAN_PROOF", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/lean/" } },
+        { "key": "QUINT_SPEC", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/quint/" } }
       ]
     },
     {
@@ -29,7 +32,10 @@
         { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
         { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
         { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
-        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" },
+        { "key": "FORMAL_SCOPE", "required": false, "valueRule": { "kind": "oneOf", "values": ["algebraic-lean", "protocol-quint", "hybrid-disjoint", "structural-sysml"] } },
+        { "key": "LEAN_PROOF", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/lean/" } },
+        { "key": "QUINT_SPEC", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/quint/" } }
       ]
     },
     {
@@ -45,7 +51,10 @@
         { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
         { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
         { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
-        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" }
+        { "key": "SYSML_PACKAGE", "required": false, "valueRule": "nonEmpty" },
+        { "key": "FORMAL_SCOPE", "required": false, "valueRule": { "kind": "oneOf", "values": ["algebraic-lean", "protocol-quint", "hybrid-disjoint", "structural-sysml"] } },
+        { "key": "LEAN_PROOF", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/lean/" } },
+        { "key": "QUINT_SPEC", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/quint/" } }
       ]
     },
     {
@@ -61,7 +70,10 @@
         { "key": "SDD_STATUS", "required": true, "valueRule": { "kind": "oneOf", "values": ["draft", "review", "accepted", "superseded"] } },
         { "key": "SDD_VIEWPOINT", "required": true, "valueRule": { "kind": "oneOf", "values": ["runtime", "kernel", "compiler", "memory", "protocol", "verification", "governance"] } },
         { "key": "SDD_PARENT", "required": true, "valueRule": "nonEmpty" },
-        { "key": "SYSML_PACKAGE", "required": true, "valueRule": "nonEmpty" }
+        { "key": "SYSML_PACKAGE", "required": true, "valueRule": "nonEmpty" },
+        { "key": "FORMAL_SCOPE", "required": false, "valueRule": { "kind": "oneOf", "values": ["algebraic-lean", "protocol-quint", "hybrid-disjoint", "structural-sysml"] } },
+        { "key": "LEAN_PROOF", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/lean/" } },
+        { "key": "QUINT_SPEC", "required": false, "valueRule": { "kind": "prefix", "value": "dev/proofs/quint/" } }
       ]
     }
   ]

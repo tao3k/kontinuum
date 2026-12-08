@@ -18,6 +18,11 @@ by conjunction with =kontinuum.adr.v1= and =kontinuum.document-root.v1=:
 2. Requires behavior-facing =Requirement:= heading with at least one nested =Scenario:= heading.
 3. Requires at least one concrete link (Lean 4 / Quint / CBMC / SysML / benchmark evidence)
    inside the Verification/Evidence subtree — preventing paper-only claims.
+4. Optional scope-owned formal properties (=:FORMAL_SCOPE:=, =:LEAN_PROOF:=,
+   =:QUINT_SPEC:=): neither Lean 4 nor Quint is mandatory; when =:FORMAL_SCOPE:=
+   is set, enforces disjoint ownership (=algebraic-lean= forbids =:QUINT_SPEC:=,
+   =protocol-quint= forbids =:LEAN_PROOF:=, =structural-sysml= omits both,
+   =hybrid-disjoint= allows both strictly for orthogonal layers).
 
 #+name: kontinuum-adr-strict-assertions
 #+begin_src scheme :org-contract
@@ -66,4 +71,32 @@ by conjunction with =kontinuum.adr.v1= and =kontinuum.document-root.v1=:
   (expect at-least 1)
   (message "Strict ADR Verification/Evidence section must cite at least one formal proof or evidence link")
   (fix "add [[file:...]] links to Lean 4 / Quint / CBMC / SysML / benchmark artifacts under Verification"))
+(assert-org-element "adr-strict.formal-scope-algebraic-lean-forbids-quint" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "algebraic-lean")
+            (property-contains property:QUINT_SPEC ""))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=algebraic-lean is owned by Lean 4; do not duplicate with :QUINT_SPEC:")
+  (fix "omit :QUINT_SPEC: or switch :FORMAL_SCOPE: to hybrid-disjoint for an orthogonal concurrent protocol"))
+(assert-org-element "adr-strict.formal-scope-protocol-quint-forbids-lean" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "protocol-quint")
+            (property-contains property:LEAN_PROOF ""))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=protocol-quint is owned by Quint; do not duplicate with :LEAN_PROOF:")
+  (fix "omit :LEAN_PROOF: or switch :FORMAL_SCOPE: to hybrid-disjoint for an orthogonal algebraic proof"))
+(assert-org-element "adr-strict.formal-scope-structural-sysml-forbids-lean-and-quint" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "structural-sysml")
+            (any-of (property-contains property:LEAN_PROOF "")
+                    (property-contains property:QUINT_SPEC "")))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=structural-sysml is owned by SysML v2 alone; omit :LEAN_PROOF: and :QUINT_SPEC:")
+  (fix "remove :LEAN_PROOF:/:QUINT_SPEC: or update :FORMAL_SCOPE: to match the verifier owning this ADR"))
 #+end_src

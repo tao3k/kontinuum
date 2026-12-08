@@ -22,6 +22,16 @@ Copy this template into =docs/designs/<slug>.org=, change =:ARTIFACT_KIND: desig
 =:SYSML_PACKAGE:= and each =Requirement:= =:SYSML_REQ:= to real SysML v2
 declarations under =dev/sysml/=, and validate with =just verify-docs=.
 
+Optional formal-scope properties (neither =:LEAN_PROOF:= nor =:QUINT_SPEC:= is
+mandatory; declare =:FORMAL_SCOPE:= to pin verifier ownership and avoid
+duplicate Lean/Quint modeling):
+- =:FORMAL_SCOPE: algebraic-lean= -> Lean 4 owns unbounded algebra/geometry/pure
+  functions (optional =:LEAN_PROOF: dev/proofs/lean/...=; =:QUINT_SPEC:= forbidden).
+- =:FORMAL_SCOPE: protocol-quint= -> Quint owns concurrent stateful protocols &
+  interleavings (optional =:QUINT_SPEC: dev/proofs/quint/...=; =:LEAN_PROOF:= forbidden).
+- =:FORMAL_SCOPE: structural-sysml= -> SysML v2 structural contract only (omit both).
+- =:FORMAL_SCOPE: hybrid-disjoint= -> both optional, strictly non-overlapping layers.
+
 ** 1. Scope & Owning Decisions
 
 State the exact engineering scope, owning ADR/RFC links, and explicit non-goals.

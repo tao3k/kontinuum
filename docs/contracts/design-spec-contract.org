@@ -28,6 +28,12 @@ Orthogonal three-layer property discipline:
    table, explicit Failure Modes / Adversarial Mutants section, and concrete
    Verification / Exit Criteria links (cross-checked for zero dead links and live
    SysML/proof anchor existence by =dev/verify-docs-contracts.ss=).
+4. Optional scope-owned formal verification properties (=:FORMAL_SCOPE:=,
+   =:LEAN_PROOF:=, =:QUINT_SPEC:= — all optional): neither Lean 4 nor Quint is
+   mandatory; when =:FORMAL_SCOPE:= is declared, ownership is strictly separated
+   so Lean 4 (=algebraic-lean=) and Quint (=protocol-quint=) never duplicate one
+   another (=structural-sysml= omits both; =hybrid-disjoint= permits both only
+   for strictly orthogonal algebraic and stateful-protocol layers).
 
 #+name: kontinuum-design-spec-assertions
 #+begin_src scheme :org-contract
@@ -154,4 +160,32 @@ Orthogonal three-layer property discipline:
   (expect at-least 1)
   (message "Engineering Design Spec Verification/Exit section must cite at least one live file link")
   (fix "add verified [[file:...]] links to SysML, Lean 4, Quint, CBMC, or test files under Verification"))
+(assert-org-element "design.formal-scope-algebraic-lean-forbids-quint" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "algebraic-lean")
+            (property-contains property:QUINT_SPEC ""))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=algebraic-lean is owned by Lean 4; do not duplicate with :QUINT_SPEC:")
+  (fix "omit :QUINT_SPEC: (both :LEAN_PROOF: and :QUINT_SPEC: are optional), or use hybrid-disjoint only for an orthogonal concurrent protocol"))
+(assert-org-element "design.formal-scope-protocol-quint-forbids-lean" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "protocol-quint")
+            (property-contains property:LEAN_PROOF ""))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=protocol-quint is owned by Quint; do not duplicate with :LEAN_PROOF:")
+  (fix "omit :LEAN_PROOF: (both :LEAN_PROOF: and :QUINT_SPEC: are optional), or use hybrid-disjoint only for an orthogonal algebraic proof"))
+(assert-org-element "design.formal-scope-structural-sysml-forbids-lean-and-quint" error
+  (bindings)
+  (org-elements headline
+    (all-of (property property:FORMAL_SCOPE "structural-sysml")
+            (any-of (property-contains property:LEAN_PROOF "")
+                    (property-contains property:QUINT_SPEC "")))
+    (at scope))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=structural-sysml is owned by SysML v2 alone; omit :LEAN_PROOF: and :QUINT_SPEC:")
+  (fix "remove :LEAN_PROOF:/:QUINT_SPEC: or update :FORMAL_SCOPE: to match the verifier owning this spec"))
 #+end_src
