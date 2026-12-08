@@ -56,7 +56,8 @@
       +decision-head-uma-lease-governor
       +epistemic-decision-collapse
       +proof-carrying-skill-cartridge
-      +epistemic-decision-packstore)
+      +epistemic-decision-packstore
+      +reversible-epistemic-continuation)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

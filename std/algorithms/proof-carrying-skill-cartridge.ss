@@ -31,7 +31,7 @@
         (only-in :clan/poo/object .cc .def .mix .o .@ .ref)
         (only-in :clan/poo/type
                  define-type Type. Record Function. Symbol String Bool
-                 List Object Any Exactly element?)
+                 List Object Exactly element?)
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "../contracts/types.ss"
@@ -709,21 +709,21 @@
                mop-protocol-version: [PositiveInt]
                describe: [(.cc Function. inputs: [] outputs: [CartridgeAlistType])]
                assert-contract!: [(.cc Function. inputs: [] outputs: [Object])]
-               admissible?: [(.cc Function. inputs: [Any] outputs: [Bool])]
+               admissible?: [(.cc Function. inputs: [ProtocolContextType] outputs: [Bool])]
                capabilities: [(.cc Function. inputs: [] outputs: [List])]
-               diagnostics: [(.cc Function. inputs: [Any] outputs: [List])]
-               execute: [(.cc Function. inputs: [Any] outputs: [LifecycleResultType])]
+               diagnostics: [(.cc Function. inputs: [ProtocolContextType] outputs: [List])]
+               execute: [(.cc Function. inputs: [ProtocolContextType] outputs: [LifecycleResultType])]
                specialize-for: [(.cc Function. inputs: [Object] outputs: [List])]
-               make-bank: [(.cc Function. inputs: [PositiveInt String String NonNegativeInt] rest: Any outputs: [SkillCartridgeBankType])]
+               make-bank: [(.cc Function. inputs: [PositiveInt String String NonNegativeInt] rest: DomainValueType outputs: [SkillCartridgeBankType])]
                cap-subset?: [(.cc Function. inputs: [NonNegativeInt NonNegativeInt] outputs: [Bool])]
                seal-valid?: [(.cc Function. inputs: [PositiveInt String String Bool PositiveInt String String] outputs: [Bool])]
-               import!: [(.cc Function. inputs: [SkillCartridgeBankType] rest: Any outputs: [Bool])]
-               verify-local!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt Function.] outputs: [Bool])]
+               import!: [(.cc Function. inputs: [SkillCartridgeBankType] rest: DomainValueType outputs: [Bool])]
+               verify-local!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt (.cc Function. inputs: [PositiveInt] outputs: [Bool])] outputs: [Bool])]
                lookup-fast: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt] outputs: [Integer])]
                revoke-foreign!: [(.cc Function. inputs: [SkillCartridgeBankType] outputs: [PositiveInt])]
                seed-collapse!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt EpistemicDecisionCollapseSlabType] outputs: [Bool])]
-               encode-wire-u8: [(.cc Function. inputs: [SkillCartridgeManifestContract] outputs: [Any])]
-               decode-wire-u8: [(.cc Function. inputs: [Any] outputs: [SkillCartridgeManifestContract])]
+               encode-wire-u8: [(.cc Function. inputs: [SkillCartridgeManifestContract] outputs: [U8VectorType])]
+               decode-wire-u8: [(.cc Function. inputs: [U8VectorType] outputs: [SkillCartridgeManifestContract])]
                safe?: [(.cc Function. inputs: [SkillCartridgeBankType] outputs: [Bool])]
                telemetry: [(.cc Function. inputs: [SkillCartridgeBankType] outputs: [CartridgeAlistType])])
        identity: 'std/proof-carrying-skill-cartridge-engine

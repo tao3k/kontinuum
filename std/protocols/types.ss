@@ -18,7 +18,7 @@
         :std/sync/spinlock
         (only-in :clan/poo/object .o .cc .mix)
         (only-in :clan/poo/number Integer)
-        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Exactly List Any)
+        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Or OrFalse Exactly List)
         (only-in :clan/poo/types/object-contract ObjectContract.)
         "../contracts/types.ss")
 
@@ -89,7 +89,7 @@
   (Exactly #t))
 
 (define-type StageRunnerFnType
-  (.cc Function. inputs: [Any] outputs: [Any]))
+  (.cc Function. inputs: [ProtocolContextType] outputs: [DomainValueType]))
 
 ;; Open base Record composed via `.mix` onto `AlgorithmRecordType` (`Std.Contracts`)!
 (define-type ProtocolComponentRecordType
@@ -194,23 +194,23 @@
 (define-type StdProtocolsGenericsType
   (.cc (Record protocol-component-id: [(.cc Function. inputs: [Object] outputs: [Symbol])]
                protocol-validated: [(.cc Function. inputs: [Object] outputs: [Object])]
-               lower-protocol: [(.cc Function. inputs: [Symbol Object] outputs: [Any])]
-               execute-stage-for-regime: [(.cc Function. inputs: [Symbol Object Any] outputs: [Any])])
+               lower-protocol: [(.cc Function. inputs: [Symbol Object] outputs: [DomainValueType])]
+               execute-stage-for-regime: [(.cc Function. inputs: [Symbol Object ProtocolContextType] outputs: [DomainValueType])])
        identity: 'std/protocols-generics
        sealed: #t))
 
 (define-type StdProtocolsDispatchCacheType
-  (.cc (Record make: [(.cc Function. inputs: [Symbol (.cc Function. inputs: [Any Integer] outputs: [Any])] outputs: [Any])]
-               call!: [(.cc Function. inputs: [Any Any Any Any] outputs: [Any])]
-               call-fast!: [(.cc Function. inputs: [Any Any Any Any] outputs: [Any])]
-               sync!: [(.cc Function. inputs: [Any] outputs: [Bool])]
-               generation: [(.cc Function. inputs: [Any] outputs: [Integer])]
-               epoch: [(.cc Function. inputs: [Any] outputs: [Integer])]
+  (.cc (Record make: [(.cc Function. inputs: [Symbol (.cc Function. inputs: [DomainValueType Integer] outputs: [DomainValueType])] outputs: [StructRecordType])]
+               call!: [(.cc Function. inputs: [StructRecordType DomainValueType DomainValueType ProtocolContextType] outputs: [DomainValueType])]
+               call-fast!: [(.cc Function. inputs: [StructRecordType DomainValueType DomainValueType ProtocolContextType] outputs: [DomainValueType])]
+               sync!: [(.cc Function. inputs: [StructRecordType] outputs: [Bool])]
+               generation: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
+               epoch: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
                bump-epoch!: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
-               hits: [(.cc Function. inputs: [Any] outputs: [Integer])]
-               misses: [(.cc Function. inputs: [Any] outputs: [Integer])]
-               refreshes: [(.cc Function. inputs: [Any] outputs: [Integer])]
-               make-cached-stage: [(.cc Function. inputs: [Symbol Symbol Any Any Any] optional: [Any Integer] outputs: [Any])])
+               hits: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
+               misses: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
+               refreshes: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
+               make-cached-stage: [(.cc Function. inputs: [Symbol Symbol DomainValueType DomainValueType DomainValueType] optional: [DomainValueType Integer] outputs: [StructRecordType])])
        identity: 'std/protocols-dispatch-cache
        sealed: #t))
 

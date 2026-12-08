@@ -46,7 +46,8 @@
           kontinuum.cap.decision-head-uma-lease-governor
           kontinuum.cap.epistemic-decision-collapse
           kontinuum.cap.proof-carrying-skill-cartridge
-          kontinuum.cap.epistemic-decision-packstore)
+          kontinuum.cap.epistemic-decision-packstore
+          kontinuum.cap.reversible-epistemic-continuation)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -83,7 +84,8 @@
                           decision-head-uma-lease-governor: impl.DecisionHeadUmaLeaseEngine.
                           epistemic-decision-collapse: impl.EpistemicDecisionCollapseEngine.
                           proof-carrying-skill-cartridge: impl.ProofCarryingSkillCartridgeEngine.
-                          epistemic-decision-packstore: impl.EpistemicDecisionPackStore.)))
+                          epistemic-decision-packstore: impl.EpistemicDecisionPackStore.
+                          reversible-epistemic-continuation: impl.ReversibleContinuationEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -116,4 +118,5 @@
               decision-head-uma-lease-governor
               epistemic-decision-collapse
               proof-carrying-skill-cartridge
-              epistemic-decision-packstore))
+              epistemic-decision-packstore
+              reversible-epistemic-continuation))

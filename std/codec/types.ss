@@ -10,7 +10,7 @@
 
 (import (only-in :clan/poo/object .o .cc .mix)
         (only-in :clan/poo/number Integer)
-        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Or Exactly List Any)
+        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Or Exactly List)
         (only-in :clan/poo/types/object-contract ObjectContract.)
         "../contracts/types.ss"
         "../protocols/types.ss")
@@ -109,8 +109,8 @@
 
 (define-type SchemaBuilderFnType
   (.cc Function.
-       inputs: [(.cc Function. inputs: [Symbol] outputs: [Any])]
-       outputs: [Any]))
+       inputs: [(.cc Function. inputs: [Symbol] outputs: [DomainValueType])]
+       outputs: [DomainValueType]))
 
 ;; Native `:clan/poo/type` Record composed via `.mix` onto `ProtocolComponentRecordType`!
 (define-type StagedCodecRecordType
@@ -155,16 +155,16 @@
        sealed: #t))
 
 (define-type StdCodecGenericsType
-  (.cc (Record encode-wire-frame: [(.cc Function. inputs: [WireFormatSymbol Object U8VectorType Integer Any] outputs: [Integer])])
+  (.cc (Record encode-wire-frame: [(.cc Function. inputs: [WireFormatSymbol Object U8VectorType Integer VectorType] outputs: [Integer])])
        identity: 'std/codec-generics
        sealed: #t))
 
 (define-type StdCodecCompilerType
   (.cc (Record make-still-scratch-u8: [(.cc Function. inputs: [] optional: [Integer] outputs: [U8VectorType])]
-               compile-json-plan: [(.cc Function. inputs: [Symbol SlotSpecListType Any] outputs: [StagedJsonPlanType])]
-               compile-sse-plan: [(.cc Function. inputs: [Symbol SlotSpecListType Any] optional: [Bool] outputs: [StagedJsonPlanType])]
-               encode-into!: [(.cc Function. inputs: [StagedJsonPlanType U8VectorType Integer Any] outputs: [Integer])]
-               encode-u8: [(.cc Function. inputs: [StagedJsonPlanType Any] outputs: [U8VectorType])])
+               compile-json-plan: [(.cc Function. inputs: [Symbol SlotSpecListType SchemaBuilderFnType] outputs: [StagedJsonPlanType])]
+               compile-sse-plan: [(.cc Function. inputs: [Symbol SlotSpecListType SchemaBuilderFnType] optional: [Bool] outputs: [StagedJsonPlanType])]
+               encode-into!: [(.cc Function. inputs: [StagedJsonPlanType U8VectorType Integer VectorType] outputs: [Integer])]
+               encode-u8: [(.cc Function. inputs: [StagedJsonPlanType VectorType] outputs: [U8VectorType])])
        identity: 'std/codec-compiler
        sealed: #t))
 

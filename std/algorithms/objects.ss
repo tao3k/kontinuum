@@ -36,7 +36,8 @@
         (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.)
         (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.)
         (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.)
-        (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.))
+        (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.)
+        (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -73,4 +74,5 @@
   DecisionHeadUmaLeaseEngine.
   EpistemicDecisionCollapseEngine.
   ProofCarryingSkillCartridgeEngine.
-  EpistemicDecisionPackStore.)
+  EpistemicDecisionPackStore.
+  ReversibleContinuationEngine.)

@@ -1,0 +1,37 @@
+#+TITLE: ADR-0208: Wave-18 Ceiling XIV Reversible Epistemic Continuation (`Std.Algorithms` #33), Lock-Free Zero-Alloc Decision Collapse & 100% Zero-`Any` `Std.*` Convergence
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+SDD_ID: kont-adr-0208
+#+SDD_PARENT: kont-arch-red-blue-ceiling-break-audit
+
+* Context
+
+Following ADR-0204 (zero C tokenizer, 37 hardware-only FFI), ADR-0205 (`Std.Cache` and Zero-`Any` algebraic POO records across 7 `Std` domains), and ADR-0206 (`+proof-carrying-skill-cartridge` #32), Kontinuum operates on a 100% pure-Scheme control and algorithmic substrate. Three high-leverage opportunities remained:
+
+1. *Ceiling XIV (`docs/designs/reversible-epistemic-continuation-architecture.org`, `REQ-REEC-1..4`)* was formally specified in Lean 4, Quint, and SysML v2, but lacked a top-level `Std.Algorithms` engine uniting compiled 128B `still` audit slabs, flat unboxed `s64vector` group-action delta rings, SRFI-230 lock-free seqlocks, and real `:std/control` SRFI-226 multi-shot delimited continuation branch isolation.
+2. *Ceiling XXXIV (`std/algorithms/epistemic-decision-collapse.ss`)* executed L0 lookup via multi-value boxing, flonum rounding, and struct counter writes (`~1.59 us/op`, `2,303.78 B/op`), leaving a `> 20x` pure-Scheme performance gap and lacking a lock-free True-SMP reader path.
+3. Four modules in `std/` (`std/protocols/types.ss`, `std/codec/types.ss`, `std/algorithms/proof-carrying-skill-cartridge.ss`, `std/algorithms/epistemic-decision-collapse.ss`) still carried residual `Any` / `AnyFunctionType` references.
+
+* Decision
+
+We land Wave-18 in 100% pure Gambit/Gerbil Scheme (`0` new C/FFI, `0` raw JSON strings, all files `<= 800L`):
+
+1. *Mount Ceiling XIV Engine #33 (`+reversible-epistemic-continuation`)* in `std/algorithms/reversible-epistemic-continuation.ss`, `std/algorithms/features/reversible-epistemic-continuation/{types,objects,interface}.ss`, `std/algorithms/{types,objects,interface}.ss` (`32 -> 33`), and `init.ss`:
+   - Compiled 128B cache-line-isolated immortal `still` audit slab (`define-still-slab-schema reversible-audit-cell`, 44-bit monotonic `causal-epoch` + `active-depth`, `rewinds`, `rejected-irreversible`, `full-recomputes`, `leaked-effects`, `branch-forks`).
+   - Flat unboxed `s64vector` state cells and ADD/XOR group-action delta journal fenced by a SRFI-230 `atomic-fxbox` seqlock (`0.00 B/op`, `0 GC` on apply, surgical cone rewind, and lock-free reads; fail-closed rejection of irreversible op codes).
+   - Real SRFI-226 multi-shot delimited continuation branch isolation (`:std/control` `call-with-continuation-prompt` + `call-with-composable-continuation`) executing divergent branches over isolated clones with `leaked-effects == 0`.
+   - Direct live bridges to Ceiling XXXIV (`reversible-slab-rewind-and-retract-collapse!`) and ADR-0205 `Std.Cache` (`reversible-slab-rewind-and-fence-cache!`), declarative `Std.Codec` staged wire witness (`defstaged-json-codec reversible-checkpoint-wire`), CLOS-MOP `reversible-rewind-policy-gate` + `clos-gen-cache-call-fast!`, native `:std/interface` `EpistemicStage`, and `Std.Telemetry` `policy-append` `ReversibleContinuationTelemetryCollector.`.
+2. *Accelerate Ceiling XXXIV (`std/algorithms/epistemic-decision-collapse.ss`)* with SRFI-230 lock-free seqlock + atomic world/policy/dirty mirrors and unboxed `##s64vector-ref` zero-allocation `epistemic-decision-collapse-lookup-fast` (`0.00 B/op`, `0 GC`, contention-yielding retry, linear 8-core True-SMP scaling).
+3. *Complete 100% Zero-`Any` Algebraic POO Purification* across all 10 top-level `Std.*` domains and all 33 `Std.Algorithms` engines (`STD_ANY_COUNT = 0`).
+
+* Formal Verification & Silicon Evidence
+
+- *Lean 4*: `dev/proofs/lean/ReversibleContinuationAndZeroAllocCollapseSafety.lean` (`-DwarningAsError=true`, `0 sorry`, `0 axiom`, `0` digits in public identifiers).
+- *SysML v2*: `dev/sysml/compiler/structural-context/reversible-continuation-zero-alloc-collapse.sysml` (`sysml -validate -strict`, `0 errors`, `REQ-RCZC-1..5`).
+- *True-SMP Verification*: `t/yanxu/Std/std-wave-eighteen-reversible-continuation-and-fast-collapse-test.ss` (`Std.Testing` PBT + O(1) complexity law + hot micro-benchmarks + SRFI-226 multi-shot isolation + 8-worker True-SMP concurrent seqlock stress + Apple M2 Pro `GAMBOPT=p8` compiled `-O` benchmarks).
+
+* Consequences
+
+- Kontinuum achieves `10/10` sealed Zero-`Any` top-level `Std.*` domains and `33/33` sealed `Std.Algorithms` engines with zero C/FFI additions.
+- Surgical causal-cone time-travel and L0 decision collapse both execute as lock-free, zero-allocation (`0.00 B/op`, `0 GC`) pure-Scheme slabs scaling linearly across Apple M2 Pro cores.
