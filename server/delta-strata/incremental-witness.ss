@@ -31,6 +31,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/proof-audit)
 
 (export make-snapshot-audit-cache
@@ -309,7 +310,7 @@
 (def (diff-policy-timeline-snapshots src-left src-right
                                      domain-tag: (dtag-filter #f)
                                      audit-cache: (audit-cache #f))
-  (if (and dtag-filter (not (and (integer? dtag-filter) (> dtag-filter 0))))
+  (if (and dtag-filter (not (and (integer? dtag-filter) (exact? dtag-filter) (> dtag-filter 0) (<= dtag-filter +rc-max-u32+))))
     (values #f 400 (hash ("error" "invalid-domain-tag")))
     (let-values (((lok? lcode l-aud l-hit?)
                   (%resolve-policy-timeline-source src-left "left" dtag-filter audit-cache)))
@@ -410,13 +411,17 @@
     (let ((j (tl-parse-json body)))
       (if (not j)
         (%inc-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let* ((lp  (hash-get j "left_path"))
-               (rp  (hash-get j "right_path"))
-               (dt  (hash-get j "domain_tag"))
-               (sl  (if (equal? lp "live") tl lp))
-               (sr  (if (equal? rp "live") tl rp)))
-          (let-values (((ok? code rep)
-                        (diff-policy-timeline-snapshots
-                          sl sr domain-tag: dt audit-cache: audit-cache)))
-            (%inc-json-resp ok? code rep))))))
+        (let* ((lp (rc-opt-string j "left_path" 'invalid))
+               (rp (rc-opt-string j "right_path" 'invalid))
+               (dt (rc-opt-exact-int j "domain_tag" #f 1 +rc-max-u32+)))
+          (if (or (rc-any-invalid? (list lp rp dt))
+                  (fx= (string-length lp) 0)
+                  (fx= (string-length rp) 0))
+            (%inc-json-resp #f 400 (hash ("error" "invalid-diff-snapshots-parameter")))
+            (let ((sl (if (equal? lp "live") tl lp))
+                  (sr (if (equal? rp "live") tl rp)))
+              (let-values (((ok? code rep)
+                            (diff-policy-timeline-snapshots
+                              sl sr domain-tag: dt audit-cache: audit-cache)))
+                (%inc-json-resp ok? code rep))))))))
    (else #f)))

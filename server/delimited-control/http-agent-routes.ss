@@ -21,6 +21,7 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -31,6 +32,7 @@
 
 (export
   http-str-contains?
+  http-parse-json-strict
   http-parse-json
   http-json-int
   http-json-string
@@ -48,32 +50,35 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (http-str-contains? hay needle)
-  (and (string? hay) (string? needle)
-       (let ((hn (string-length hay))
-             (nn (string-length needle)))
-         (cond
-          ((fx= nn 0) #t)
-          ((fx> nn hn) #f)
-          (else
-           (let ((lim (fx- hn nn)))
-             (let lp ((i 0))
-               (cond
-                ((fx> i lim) #f)
-                ((let ck ((k 0))
-                   (cond
-                    ((fx>= k nn) #t)
-                    ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
-                    (else #f))) #t)
-                (else (lp (fx+ i 1)))))))))))
+  (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
+
+;;; Fail-closed JSON object parser (`ADR-0172`): returns an empty hash table ONLY
+;;; for empty/whitespace-only bodies (e.g. GET or empty POST), returns the parsed
+;;; hash table for valid JSON objects, and returns `#f` on any malformed or non-object
+;;; non-empty body.
+(def (http-parse-json-strict body)
+  (if (not (string? body))
+    #f
+    (let* ((n (string-length body))
+           (all-ws?
+            (let lp ((i 0))
+              (cond
+               ((fx>= i n) #t)
+               ((let ((c (string-ref body i)))
+                  (or (char=? c #\space) (char=? c #\tab)
+                      (char=? c #\newline) (char=? c #\return)))
+                (lp (fx+ i 1)))
+               (else #f)))))
+      (if all-ws?
+        (make-hash-table)
+        (with-catch
+          (lambda (_e) #f)
+          (lambda ()
+            (let ((obj (string->json body %json-read-opts)))
+              (if (hash-table? obj) obj #f))))))))
 
 (def (http-parse-json body)
-  (with-catch
-    (lambda (_e) (make-hash-table))
-    (lambda ()
-      (let ((obj (and (string? body)
-                      (> (string-length body) 0)
-                      (string->json body %json-read-opts))))
-        (if (hash-table? obj) obj (make-hash-table))))))
+  (http-parse-json-strict body))
 
 (def (http-json-int obj key default-val)
   (let ((v (and (hash-table? obj) (hash-get obj key))))
@@ -135,62 +140,74 @@
             ("total_nan_inf" (unbox (.@ plane total-nan-box)))))))
 
 (def (handle-http-fork! gw conn body with-admission!)
-  (with-admission! gw
-    (lambda ()
-      (let* ((req      (http-parse-json body))
-             (plane    (.@ gw plane))
-             (max-toks (max 2 (min 32 (http-json-int req "max_tokens" 6))))
-             (branches
-               (with-idwr-control-plane plane
-                 (lambda ()
-                   (with-epistemic-fork-scope plane
-                     (lambda ()
-                       (let ((slot (idwr-eff-fork-epistemic! plane '(1 2))))
-                         (idwr-eff-decode! plane body slot max-toks 6144)))))))
-             (g-res  (cdr (assq 1 branches)))
-             (q-res  (cdr (assq 2 branches)))
-             (g-toks (cdr (assq 'total-tokens g-res)))
-             (q-toks (cdr (assq 'total-tokens q-res)))
-             (max-ab (unbox (.@ plane max-active-big-box))))
-        (http-send-json! conn "200 OK"
-          (hash ("forked" #t)
-                ("multishot_promoted" #t)
-                ("branches" 2)
-                ("gemma_tokens" g-toks)
-                ("qwen_tokens" q-toks)
-                ("max_active_big" max-ab)
-                ("coord_gpu_mb" 0)))))))
+  (let ((req (http-parse-json-strict body)))
+    (if (not req)
+      (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-json-body")))
+      (let ((raw-max (rc-opt-exact-int req "max_tokens" 6 1 +rc-max-u32+)))
+        (if (eq? raw-max 'invalid)
+          (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-max-tokens")))
+          (with-admission! gw
+            (lambda ()
+              (let* ((plane    (.@ gw plane))
+                     (max-toks (max 2 (min 32 raw-max)))
+                     (branches
+                       (with-idwr-control-plane plane
+                         (lambda ()
+                           (with-epistemic-fork-scope plane
+                             (lambda ()
+                               (let ((slot (idwr-eff-fork-epistemic! plane '(1 2))))
+                                 (idwr-eff-decode! plane body slot max-toks 6144)))))))
+                     (g-res  (cdr (assq 1 branches)))
+                     (q-res  (cdr (assq 2 branches)))
+                     (g-toks (cdr (assq 'total-tokens g-res)))
+                     (q-toks (cdr (assq 'total-tokens q-res)))
+                     (max-ab (unbox (.@ plane max-active-big-box))))
+                (http-send-json! conn "200 OK"
+                  (hash ("forked" #t)
+                        ("multishot_promoted" #t)
+                        ("branches" 2)
+                        ("gemma_tokens" g-toks)
+                        ("qwen_tokens" q-toks)
+                        ("max_active_big" max-ab)
+                        ("coord_gpu_mb" 0)))))))))))
 
 (def (handle-http-hibernate! gw conn body with-admission!)
-  (with-admission! gw
-    (lambda ()
-      (let* ((req      (http-parse-json body))
-             (sess     (.@ gw session))
-             (plane    (.@ gw plane))
-             (ckptr    (.@ gw ckptr))
-             (pre-toks (max 2 (min 16 (http-json-int req "pre_tokens" 4))))
-             (rem-toks (max 2 (min 16 (http-json-int req "remaining_tokens" 4))))
-             (path     (string-append "/tmp/kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt")))
-        (let-values (((_is-g slot _mid) (http-model-slot-from-req req body)))
-          (let* ((hib
-                   (with-hibernating-continuation ckptr sess
-                     (lambda ()
-                       (let* ((pre (with-idwr-control-plane plane
-                                     (lambda () (idwr-eff-decode! plane body slot pre-toks 6144))))
-                              (cur (cdr (assq 'last-token-id pre)))
-                              (ple (cdr (assq 'total-ple-lookups pre))))
-                         (idwr-eff-hibernate-at-cut!
-                           ckptr path slot cur (+ pre-toks rem-toks) pre-toks ple rem-toks 42)))))
-                 (old-pid   (cdr (assq 'hibernated-pid hib)))
-                 (cand-port (+ (.@ sess tcp-port) 1))
-                 (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
-            (set-box! (.@ gw hibernated-box) (list path old-pid next-port))
-            (http-send-json! conn "200 OK"
-              (hash ("hibernated" #t)
-                    ("worker_rss_mb" 0)
-                    ("hibernated_pid" old-pid)
-                    ("seal" (cdr (assq 'seal hib)))
-                    ("cursor_tok" (cdr (assq 'cursor-tok hib)))))))))))
+  (let ((req (http-parse-json-strict body)))
+    (if (not req)
+      (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-json-body")))
+      (let* ((m-str    (rc-opt-string req "model" ""))
+             (raw-pre  (rc-opt-exact-int req "pre_tokens" 4 1 +rc-max-u32+))
+             (raw-rem  (rc-opt-exact-int req "remaining_tokens" 4 1 +rc-max-u32+)))
+        (if (rc-any-invalid? (list m-str raw-pre raw-rem))
+          (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-hibernate-parameter")))
+          (with-admission! gw
+            (lambda ()
+              (let* ((sess     (.@ gw session))
+                     (plane    (.@ gw plane))
+                     (ckptr    (.@ gw ckptr))
+                     (pre-toks (max 2 (min 16 raw-pre)))
+                     (rem-toks (max 2 (min 16 raw-rem)))
+                     (path     (string-append "/tmp/kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt")))
+                (let-values (((_is-g slot _mid) (http-model-slot-from-req req body)))
+                  (let* ((hib
+                           (with-hibernating-continuation ckptr sess
+                             (lambda ()
+                               (let* ((pre (with-idwr-control-plane plane
+                                             (lambda () (idwr-eff-decode! plane body slot pre-toks 6144))))
+                                      (cur (cdr (assq 'last-token-id pre)))
+                                      (ple (cdr (assq 'total-ple-lookups pre))))
+                                 (idwr-eff-hibernate-at-cut!
+                                   ckptr path slot cur (+ pre-toks rem-toks) pre-toks ple rem-toks 42)))))
+                         (old-pid   (cdr (assq 'hibernated-pid hib)))
+                         (cand-port (+ (.@ sess tcp-port) 1))
+                         (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
+                    (set-box! (.@ gw hibernated-box) (list path old-pid next-port))
+                    (http-send-json! conn "200 OK"
+                      (hash ("hibernated" #t)
+                            ("worker_rss_mb" 0)
+                            ("hibernated_pid" old-pid)
+                            ("seal" (cdr (assq 'seal hib)))
+                            ("cursor_tok" (cdr (assq 'cursor-tok hib)))))))))))))))
 
 (def (handle-http-resume! gw conn with-admission!)
   (with-admission! gw
@@ -227,160 +244,172 @@
                           ("coord_gpu_mb" 0))))))))))))
 
 (def (handle-http-tool-loop! gw conn body with-admission!)
-  (with-admission! gw
-    (lambda ()
-      (let* ((req         (http-parse-json body))
-             (pre-m-str   (http-json-string req "model" ""))
-             (pre-gemma?  (http-str-contains? pre-m-str "gemma"))
-             (pre-slot    (if pre-gemma? 1 2))
-             (pre-model   (if pre-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
-             (pre-tok     (if pre-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
-             (post-m-str  (http-json-string req "post_model" ""))
-             (post-gemma? (http-str-contains? post-m-str "gemma"))
-             (post-slot   (if post-gemma? 1 pre-slot))
-             (post-model  (if post-gemma? "gemma-4-26b-a4b" pre-model))
-             (post-tok    (if post-gemma? (.@ gw tok-gemma) pre-tok))
-             (pre-n       (max 2 (min 32 (http-json-int req "pre_tokens" 6))))
-             (post-n      (max 2 (min 32 (http-json-int req "post_tokens" 6))))
-             (plane       (.@ gw plane))
-             (strm        (.@ gw streamer))
-             (disconn?    (box #f)))
-        (def (send-sse! obj)
-          (unless (unbox disconn?)
-            (with-catch
-              (lambda (_e) (set-box! disconn? #t))
-              (lambda () (http-send-sse-json! conn obj)))))
-        (def (stream-phase! slot model-id tok prompt-text ntoks)
-          (unless (unbox disconn?)
-            (with-token-stream-handler
-              strm
-              (lambda (_step _tid piece)
-                (send-sse!
-                  (hash ("id" "chatcmpl-kont-agent")
-                        ("object" "chat.completion.chunk")
-                        ("model" model-id)
-                        ("choices" (list (hash ("index" 0)
-                                               ("delta" (hash ("content" piece)))
-                                               ("finish_reason" #!void)))))))
-              (lambda (_step _tid _piece) (unbox disconn?))
-              (lambda ()
-                (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
-        (with-catch
-          (lambda (_e) (set-box! disconn? #t))
-          (lambda ()
-            (display (string-append "HTTP/1.1 200 OK\r\n"
-                                    "Content-Type: text/event-stream\r\n"
-                                    "Cache-Control: no-cache\r\n"
-                                    "Connection: close\r\n\r\n")
-                     conn)
-            (force-output conn)))
-        (set-box! (.@ gw barrier-armed-box) 1)
-        (unless (unbox disconn?)
-          (with-idwr-commit-barrier
+  (let ((req (http-parse-json-strict body)))
+    (if (not req)
+      (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-json-body")))
+      (let* ((pre-m-str   (rc-opt-string req "model" ""))
+             (post-m-str  (rc-opt-string req "post_model" ""))
+             (raw-pre-n   (rc-opt-exact-int req "pre_tokens" 6 1 +rc-max-u32+))
+             (raw-post-n  (rc-opt-exact-int req "post_tokens" 6 1 +rc-max-u32+)))
+        (if (rc-any-invalid? (list pre-m-str post-m-str raw-pre-n raw-post-n))
+          (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-tool-loop-parameter")))
+          (with-admission! gw
             (lambda ()
-              (with-idwr-control-plane plane
-                (lambda ()
-                  (stream-phase! pre-slot pre-model pre-tok body pre-n)
+              (let* ((pre-gemma?  (http-str-contains? pre-m-str "gemma"))
+                     (pre-slot    (if pre-gemma? 1 2))
+                     (pre-model   (if pre-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+                     (pre-tok     (if pre-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
+                     (post-gemma? (http-str-contains? post-m-str "gemma"))
+                     (post-slot   (if post-gemma? 1 pre-slot))
+                     (post-model  (if post-gemma? "gemma-4-26b-a4b" pre-model))
+                     (post-tok    (if post-gemma? (.@ gw tok-gemma) pre-tok))
+                     (pre-n       (max 2 (min 32 raw-pre-n)))
+                     (post-n      (max 2 (min 32 raw-post-n)))
+                     (plane       (.@ gw plane))
+                     (strm        (.@ gw streamer))
+                     (disconn?    (box #f)))
+                (def (send-sse! obj)
                   (unless (unbox disconn?)
-                    (let ((tool-obs
-                            (idwr-eff-tool-suspend! plane
-                              (lambda ()
-                                (let* ((vm      (darwin-vm-pressure-probe 6144))
-                                       (avail   (cdr (assq 'avail-ram-mb vm)))
-                                       (park-ab (unbox (.@ plane tool-park-active-box)))
-                                       (recl-mb (unbox (.@ plane tool-park-reclaim-box)))
-                                       (prss-mb (unbox (.@ plane tool-park-rss-box))))
-                                  (list avail park-ab recl-mb prss-mb))))))
-                      (send-sse!
-                        (hash ("id" "chatcmpl-kont-agent")
-                              ("object" "chat.completion.tool_result")
-                              ("tool_name" "darwin_memory_inspect")
-                              ("macOS_avail_mb" (list-ref tool-obs 0))
-                              ("parked_active_big" (list-ref tool-obs 1))
-                              ("parked_reclaimed_mb" (list-ref tool-obs 2))
-                              ("parked_rss_mb" (list-ref tool-obs 3))))
-                      (stream-phase! post-slot post-model post-tok
-                                     (string-append "Tool result avail=" (number->string (list-ref tool-obs 0)))
-                                     post-n)))))))
-          (unless (unbox disconn?)
-            (with-catch void
-              (lambda ()
-                (display "data: [DONE]\n\n" conn)
-                (force-output conn)))))))))
+                    (with-catch
+                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda () (http-send-sse-json! conn obj)))))
+                (def (stream-phase! slot model-id tok prompt-text ntoks)
+                  (unless (unbox disconn?)
+                    (with-token-stream-handler
+                      strm
+                      (lambda (_step _tid piece)
+                        (send-sse!
+                          (hash ("id" "chatcmpl-kont-agent")
+                                ("object" "chat.completion.chunk")
+                                ("model" model-id)
+                                ("choices" (list (hash ("index" 0)
+                                                       ("delta" (hash ("content" piece)))
+                                                       ("finish_reason" #!void)))))))
+                      (lambda (_step _tid _piece) (unbox disconn?))
+                      (lambda ()
+                        (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
+                (with-catch
+                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda ()
+                    (display (string-append "HTTP/1.1 200 OK\r\n"
+                                            "Content-Type: text/event-stream\r\n"
+                                            "Cache-Control: no-cache\r\n"
+                                            "Connection: close\r\n\r\n")
+                             conn)
+                    (force-output conn)))
+                (set-box! (.@ gw barrier-armed-box) 1)
+                (unless (unbox disconn?)
+                  (with-idwr-commit-barrier
+                    (lambda ()
+                      (with-idwr-control-plane plane
+                        (lambda ()
+                          (stream-phase! pre-slot pre-model pre-tok body pre-n)
+                          (unless (unbox disconn?)
+                            (let ((tool-obs
+                                    (idwr-eff-tool-suspend! plane
+                                      (lambda ()
+                                        (let* ((vm      (darwin-vm-pressure-probe 6144))
+                                               (avail   (cdr (assq 'avail-ram-mb vm)))
+                                               (park-ab (unbox (.@ plane tool-park-active-box)))
+                                               (recl-mb (unbox (.@ plane tool-park-reclaim-box)))
+                                               (prss-mb (unbox (.@ plane tool-park-rss-box))))
+                                          (list avail park-ab recl-mb prss-mb))))))
+                              (send-sse!
+                                (hash ("id" "chatcmpl-kont-agent")
+                                      ("object" "chat.completion.tool_result")
+                                      ("tool_name" "darwin_memory_inspect")
+                                      ("macOS_avail_mb" (list-ref tool-obs 0))
+                                      ("parked_active_big" (list-ref tool-obs 1))
+                                      ("parked_reclaimed_mb" (list-ref tool-obs 2))
+                                      ("parked_rss_mb" (list-ref tool-obs 3))))
+                              (stream-phase! post-slot post-model post-tok
+                                             (string-append "Tool result avail=" (number->string (list-ref tool-obs 0)))
+                                             post-n)))))))
+                  (unless (unbox disconn?)
+                    (with-catch void
+                      (lambda ()
+                        (display "data: [DONE]\n\n" conn)
+                        (force-output conn)))))))))))))
 
 (def (handle-http-resilient-search! gw conn body with-admission!)
-  (with-admission! gw
-    (lambda ()
-      (let* ((req      (http-parse-json body))
-             (plane    (.@ gw plane))
-             (eng      (.@ gw search-eng))
-             (sess     (.@ gw session))
-             (probe-n  (max 2 (min 8 (http-json-int req "probe_tokens" 4))))
-             (full-n   (max 6 (min 24 (http-json-int req "branch_tokens" 12))))
-             (prune-sv (max 4 (- (+ full-n probe-n) probe-n)))
-             (disconn? (box #f)))
-        (def (send-sse! obj)
-          (unless (unbox disconn?)
-            (with-catch
-              (lambda (_e) (set-box! disconn? #t))
-              (lambda () (http-send-sse-json! conn obj)))))
-        (with-catch
-          (lambda (_e) (set-box! disconn? #t))
-          (lambda ()
-            (display (string-append "HTTP/1.1 200 OK\r\n"
-                                    "Content-Type: text/event-stream\r\n"
-                                    "Cache-Control: no-cache\r\n"
-                                    "Connection: close\r\n\r\n")
-                     conn)
-            (force-output conn)))
-        (set-box! (.@ gw barrier-armed-box) 1)
-        (unless (unbox disconn?)
-          (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
-                                   (list 'low-conf-pruned 1 (+ full-n probe-n) #t)
-                                   (list 'qwen-40l 2 full-n #f)))
-                 (_results
-                   (with-resilient-continuation-supervisor eng
-                     (lambda ()
-                       (with-pruned-epistemic-tree eng
-                         (lambda ()
-                           (let* ((cand   (idwr-eff-branch-choice! eng candidates))
-                                  (bname  (list-ref cand 0))
-                                  (slot   (list-ref cand 1))
-                                  (ntoks  (list-ref cand 2))
-                                  (prune? (list-ref cand 3)))
-                             (if prune?
-                               (begin
-                                 (idwr-eff-resilient-decode! eng body slot probe-n 6144)
-                                 (send-sse!
-                                   (hash ("object" "search.branch_pruned")
-                                         ("branch" (symbol->string bname))
-                                         ("probe_tokens" probe-n)
-                                         ("saved_tokens" prune-sv)))
-                                 (idwr-eff-prune-branch! eng prune-sv 'low-entropy-confidence))
-                               (let ((res (idwr-eff-resilient-decode! eng body slot ntoks 6144)))
-                                 (send-sse!
-                                   (hash ("object" "search.branch_complete")
-                                         ("branch" (symbol->string bname))
-                                         ("tokens" (cdr (assq 'total-tokens res)))
-                                         ("ple_lookups" (cdr (assq 'total-ple-lookups res)))))
-                                 res))))))))
-                 (explored (unbox (.@ eng branches-explored-box)))
-                 (pruned   (unbox (.@ eng branches-pruned-box)))
-                 (saved    (unbox (.@ eng tokens-saved-box)))
-                 (healed   (unbox (.@ eng crashes-recovered-box)))
-                 (max-ab   (unbox (.@ plane max-active-big-box)))
-                 (cur-pid  (session-worker-pid sess)))
-            (send-sse!
-              (hash ("object" "search.summary")
-                    ("branches_explored" explored)
-                    ("branches_pruned" pruned)
-                    ("tokens_saved" saved)
-                    ("sigkill_recovered" healed)
-                    ("worker_pid" cur-pid)
-                    ("max_active_big" max-ab)
-                    ("coord_gpu_mb" 0)))
-            (unless (unbox disconn?)
-              (with-catch void
-                (lambda ()
-                  (display "data: [DONE]\n\n" conn)
-                  (force-output conn))))))))))
+  (let ((req (http-parse-json-strict body)))
+    (if (not req)
+      (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-json-body")))
+      (let* ((raw-probe (rc-opt-exact-int req "probe_tokens" 4 1 +rc-max-u32+))
+             (raw-full  (rc-opt-exact-int req "branch_tokens" 12 1 +rc-max-u32+)))
+        (if (rc-any-invalid? (list raw-probe raw-full))
+          (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-search-parameter")))
+          (with-admission! gw
+            (lambda ()
+              (let* ((plane    (.@ gw plane))
+                     (eng      (.@ gw search-eng))
+                     (sess     (.@ gw session))
+                     (probe-n  (max 2 (min 8 raw-probe)))
+                     (full-n   (max 6 (min 24 raw-full)))
+                     (prune-sv (max 4 (- (+ full-n probe-n) probe-n)))
+                     (disconn? (box #f)))
+                (def (send-sse! obj)
+                  (unless (unbox disconn?)
+                    (with-catch
+                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda () (http-send-sse-json! conn obj)))))
+                (with-catch
+                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda ()
+                    (display (string-append "HTTP/1.1 200 OK\r\n"
+                                            "Content-Type: text/event-stream\r\n"
+                                            "Cache-Control: no-cache\r\n"
+                                            "Connection: close\r\n\r\n")
+                             conn)
+                    (force-output conn)))
+                (set-box! (.@ gw barrier-armed-box) 1)
+                (unless (unbox disconn?)
+                  (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
+                                           (list 'low-conf-pruned 1 (+ full-n probe-n) #t)
+                                           (list 'qwen-40l 2 full-n #f)))
+                         (_results
+                           (with-resilient-continuation-supervisor eng
+                             (lambda ()
+                               (with-pruned-epistemic-tree eng
+                                 (lambda ()
+                                   (let* ((cand   (idwr-eff-branch-choice! eng candidates))
+                                          (bname  (list-ref cand 0))
+                                          (slot   (list-ref cand 1))
+                                          (ntoks  (list-ref cand 2))
+                                          (prune? (list-ref cand 3)))
+                                     (if prune?
+                                       (begin
+                                         (idwr-eff-resilient-decode! eng body slot probe-n 6144)
+                                         (send-sse!
+                                           (hash ("object" "search.branch_pruned")
+                                                 ("branch" (symbol->string bname))
+                                                 ("probe_tokens" probe-n)
+                                                 ("saved_tokens" prune-sv)))
+                                         (idwr-eff-prune-branch! eng prune-sv 'low-entropy-confidence))
+                                       (let ((res (idwr-eff-resilient-decode! eng body slot ntoks 6144)))
+                                         (send-sse!
+                                           (hash ("object" "search.branch_complete")
+                                                 ("branch" (symbol->string bname))
+                                                 ("tokens" (cdr (assq 'total-tokens res)))
+                                                 ("ple_lookups" (cdr (assq 'total-ple-lookups res)))))
+                                         res))))))))
+                         (explored (unbox (.@ eng branches-explored-box)))
+                         (pruned   (unbox (.@ eng branches-pruned-box)))
+                         (saved    (unbox (.@ eng tokens-saved-box)))
+                         (healed   (unbox (.@ eng crashes-recovered-box)))
+                         (max-ab   (unbox (.@ plane max-active-big-box)))
+                         (cur-pid  (session-worker-pid sess)))
+                    (send-sse!
+                      (hash ("object" "search.summary")
+                            ("branches_explored" explored)
+                            ("branches_pruned" pruned)
+                            ("tokens_saved" saved)
+                            ("sigkill_recovered" healed)
+                            ("worker_pid" cur-pid)
+                            ("max_active_big" max-ab)
+                            ("coord_gpu_mb" 0)))
+                    (unless (unbox disconn?)
+                      (with-catch void
+                        (lambda ()
+                          (display "data: [DONE]\n\n" conn)
+                          (force-output conn))))))))))))))

@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb)
 
 (export spawn-idwr-mesh-actor!
@@ -348,11 +349,7 @@
 ;;; 3. Real C11 Compiler Execution Oracle (`clang -fsyntax-only -Wall -Werror`)
 ;;; =========================================================================
 (def (%str-contains? (hay : :string) (needle : :string)) => :boolean
-  (let ((hl (string-length hay))
-        (nl (string-length needle)))
-    (if (fx= nl 0)
-      #t
-      (and (string-contains hay needle) #t))))
+  (rc-string-contains? hay needle))
 
 (def (%read-all-string port)
   (let lp ((acc '()))

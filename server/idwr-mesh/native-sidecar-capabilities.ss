@@ -20,6 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
@@ -248,8 +249,7 @@
     ""))
 
 (def (%string-contains? hay needle)
-  (or (= (string-length needle) 0)
-      (not (not (string-contains hay needle)))))
+  (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
 
 (def (%count-ffi-fns ffi-text)
   (%count-substring ffi-text "(c-kont-"))

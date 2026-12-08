@@ -34,13 +34,14 @@
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "wormhole-attractor missing key" k))))
 
 (def (%str-has? hay sub)
-  (and (string-contains hay sub) #t))
+  (and (string? hay) (string? sub) (rc-string-contains? hay sub)))
 
 (def (%extract-top2-per-layer eids-u32 layers wave k-max n-experts)
   (let ((out (make-vector layers #f))

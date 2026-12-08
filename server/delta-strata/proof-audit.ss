@@ -27,6 +27,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export fnv64-witness-mix
@@ -483,9 +484,15 @@
                    ((string? bid-in) bid-in)
                    (else #f))))
     (cond
+     ((and bid-in (not bid))
+      (values #f 400 (hash ("error" "invalid-bundle-id"))))
+     ((and new-dig (not (string? new-dig)))
+      (values #f 400 (hash ("error" "invalid-new-content-fnv64"))))
+     ((and old-ps (not (string? old-ps)))
+      (values #f 400 (hash ("error" "invalid-old-policy-seal"))))
      ((and (not bid) (not (string? old-ps)))
       (values #f 400 (hash ("error" "bundle-id-or-old-policy-seal-required"))))
-     ((and dtag (not (and (integer? dtag) (> dtag 0))))
+     ((and dtag (not (and (integer? dtag) (exact? dtag) (> dtag 0) (<= dtag +rc-max-u32+))))
       (values #f 400 (hash ("error" "invalid-domain-tag"))))
      (else
       ;; Build full-timeline graph to prove cross-tenant edges never leak into `dtag`'s cone!
@@ -583,12 +590,18 @@
     (let ((j (tl-parse-json body)))
       (if (not j)
         (%json-audit-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let-values (((ok? code rep)
-                      (compute-policy-swap-dirty-cone
-                        tl
-                        bundle-id: (hash-get j "bundle_id")
-                        new-content-fnv64: (hash-get j "new_content_fnv64")
-                        old-policy-seal: (hash-get j "old_policy_seal")
-                        domain-tag: (hash-get j "domain_tag"))))
-          (%json-audit-resp ok? code rep)))))
+        (let* ((bid  (rc-opt-string j "bundle_id" #f))
+               (ndig (rc-opt-string j "new_content_fnv64" #f))
+               (ops  (rc-opt-string j "old_policy_seal" #f))
+               (dtag (rc-opt-exact-int j "domain_tag" #f 1 +rc-max-u32+)))
+          (if (rc-any-invalid? (list bid ndig ops dtag))
+            (%json-audit-resp #f 400 (hash ("error" "invalid-dirty-cone-parameter")))
+            (let-values (((ok? code rep)
+                          (compute-policy-swap-dirty-cone
+                            tl
+                            bundle-id: bid
+                            new-content-fnv64: ndig
+                            old-policy-seal: ops
+                            domain-tag: dtag)))
+              (%json-audit-resp ok? code rep)))))))
    (else #f)))

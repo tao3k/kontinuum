@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
 
 (export make-cbmc-verifier-engine
@@ -39,10 +40,7 @@
 ;;; 1. Pure-Scheme Process Output Helpers
 ;;; =========================================================================
 (def (%substr? (hay : :string) (needle : :string)) => :boolean
-  (let ((hl (string-length hay)) (nl (string-length needle)))
-    (if (fx= nl 0)
-      #t
-      (and (string-contains hay needle) #t))))
+  (rc-string-contains? hay needle))
 
 (def (%drain-port-str port)
   (let lp ((acc '()))

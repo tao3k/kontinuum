@@ -20,17 +20,14 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
 
 (export
   execute-verified-epistemic-workflow!)
 
 (def (%wf-str-contains? hay needle)
-  (let ((hlen (string-length hay))
-        (nlen (string-length needle)))
-    (if (= nlen 0)
-      #t
-      (and (string-contains hay needle) #t))))
+  (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
 
 (def (%send-posix-sigkill! pid)
   ;; Deterministic POSIX `SIGKILL` via strict `/bin/kill` allowlist (zero shell).

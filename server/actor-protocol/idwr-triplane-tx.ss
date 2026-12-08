@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles)
 
 (export tx-string-fnv64
@@ -234,10 +235,7 @@
 ;;; 3. Workspace-Aware Real Formal Oracles (clang + cbmc --z3 + sysml)
 ;;; =========================================================================
 (def (%substr? (hay : :string) (needle : :string)) => :boolean
-  (let ((hl (string-length hay)) (nl (string-length needle)))
-    (if (fx= nl 0)
-      #t
-      (and (string-contains hay needle) #t))))
+  (rc-string-contains? hay needle))
 
 (def (%read-all-str port)
   (let lp ((acc '()))

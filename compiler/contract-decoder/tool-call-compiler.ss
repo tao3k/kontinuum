@@ -173,12 +173,23 @@
         (make-tool-call-spec mode parallel? names forced dfa-rf prompt-block))))))
 
 (def (%find-substr (hay : :string) (needle : :string) (from : :fixnum))
+  ;; Pure zero-alloc `char=?` scanner (`ADR-0172`): immune to Gerbil `builtin.ssxi.ss:1465`
+  ;; `string-contains` `boolean::t` return-type DCE under `optimize: #t`.
   (let ((hl (string-length hay))
         (nl (string-length needle)))
-    (if (or (fx= nl 0) (fx> (fx+ from nl) hl))
+    (if (or (fx< from 0) (fx= nl 0) (fx> (fx+ from nl) hl))
       #f
-      (let ((pos (string-contains hay needle from)))
-        (and (fixnum? pos) pos)))))
+      (let ((lim (fx- hl nl)))
+        (let lp ((i from :- :fixnum))
+          (cond
+           ((fx> i lim) #f)
+           ((let ck ((k 0 :- :fixnum))
+              (cond
+               ((fx>= k nl) #t)
+               ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+               (else #f)))
+            i)
+           (else (lp (fx+ i 1)))))))))
 
 (def (%trim-ws (s : :string))
   => :string

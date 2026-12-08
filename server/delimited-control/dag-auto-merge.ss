@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delimited-control/proof-ledger)
 
 (export
@@ -82,9 +83,7 @@
          park-ab max-ab coord-gpu nan)))
 
 (def (%sub-contains? hay needle)
-  (let ((hn (string-length hay)) (nn (string-length needle)))
-    (if (> nn hn) #f
-      (and (string-contains hay needle) #t))))
+  (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
 
 (def (formal-oracle-policy-allowed? policy)
   (and (string? policy)

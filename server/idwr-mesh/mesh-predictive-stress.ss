@@ -20,13 +20,14 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
         :tao3k/kontinuum/server/idwr-mesh/predictive-pager
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "predictive-stress missing key" k))))
 
 (def (%str-has? hay sub)
-  (and (string-contains hay sub) #t))
+  (and (string? hay) (string? sub) (rc-string-contains? hay sub)))
 
 (.def (UnifiedMeshPredictivePager. self)
   cache-engine: 'emmu-cache

@@ -52,8 +52,23 @@
   => :boolean
   (let ((hl (string-length haystack))
         (nl (string-length needle)))
-    (if (fx> nl hl) #f
-      (and (string-contains haystack needle) #t))))
+    (cond
+     ((fx= nl 0) #t)
+     ((fx> nl hl) #f)
+     (else
+      (let ((lim (fx- hl nl)))
+        (let lp ((i 0 :- :fixnum))
+          => :boolean
+          (cond
+           ((fx> i lim) #f)
+           ((let ck ((k 0 :- :fixnum))
+              => :boolean
+              (cond
+               ((fx>= k nl) #t)
+               ((char=? (string-ref haystack (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+               (else #f)))
+            #t)
+           (else (lp (fx+ i 1))))))))))
 
 (def (%pv-str-prefix? (s : :string) (pre : :string))
   => :boolean

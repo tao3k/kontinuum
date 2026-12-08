@@ -24,7 +24,11 @@
         rc-opt-finite-float
         rc-opt-string
         rc-any-invalid?
+        rc-string-contains-at
+        rc-string-contains?
         rc-query-exact-int
+        rc-query-string
+        rc-http-request-line-match?
         rc-single-segment-tail
         validate-canonical-generate-request)
 
@@ -86,6 +90,115 @@
      ((null? rs) #f)
      ((eq? (car rs) 'invalid) #t)
      (else (lp (cdr rs))))))
+
+;;; Compiler-safe zero-allocation substring index scanner (`ADR-0172`).
+;;; Immune to Gerbil `builtin.ssxi.ss:1465` `string-contains` `boolean::t` return-type
+;;; DCE miscompilation under `optimize: #t`. Returns exact fixnum index `>= from`, or `#f`.
+(def (rc-string-contains-at (hay : :string) (needle : :string) (from : :fixnum))
+  (let ((hl (string-length hay))
+        (nl (string-length needle)))
+    (cond
+     ((or (fx< from 0) (fx> from hl)) #f)
+     ((fx= nl 0) from)
+     ((fx> (fx+ from nl) hl) #f)
+     (else
+      (let ((lim (fx- hl nl)))
+        (let lp ((i from))
+          (cond
+           ((fx> i lim) #f)
+           ((let ck ((k 0))
+              (cond
+               ((fx>= k nl) #t)
+               ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+               (else #f)))
+            i)
+           (else (lp (fx+ i 1))))))))))
+
+;;; Compiler-safe zero-allocation substring predicate (`ADR-0172`).
+(def (rc-string-contains? (hay : :string) (needle : :string))
+  => :boolean
+  (if (rc-string-contains-at hay needle 0) #t #f))
+
+;;; Fail-closed anchored query-parameter string extractor (`ADR-0172`).
+;;; Parses ONLY within the URI target (stops at first `#\space` after request-target if
+;;; passed a full HTTP/1.1 request line), strictly after `?` at exact `?key=` or `&key=`
+;;; boundaries. Returns `default` if absent or empty.
+(def (rc-query-string (req-or-path : :string) (key : :string) (default : :string))
+  => :string
+  (let* ((raw-n (string-length req-or-path))
+         (kn    (string-length key))
+         ;; If `req-or-path` begins with `METHOD SP TARGET`, advance to `TARGET` and stop at next SP.
+         (sp1   (let lp ((i 0))
+                  (cond
+                   ((fx>= i raw-n) #f)
+                   ((char=? (string-ref req-or-path i) #\space) i)
+                   (else (lp (fx+ i 1))))))
+         (start (if (and sp1 (fx< (fx+ sp1 1) raw-n) (char=? (string-ref req-or-path (fx+ sp1 1)) #\/))
+                  (fx+ sp1 1)
+                  0))
+         (end   (let lp ((i start))
+                  (cond
+                   ((fx>= i raw-n) raw-n)
+                   ((or (char=? (string-ref req-or-path i) #\space)
+                        (char=? (string-ref req-or-path i) #\#))
+                    i)
+                   (else (lp (fx+ i 1))))))
+         (q     (let lp ((i start))
+                  (cond
+                   ((fx>= i end) #f)
+                   ((char=? (string-ref req-or-path i) #\?) i)
+                   (else (lp (fx+ i 1)))))))
+    (if (not q)
+      default
+      (let scan ((i (fx+ q 1)))
+        (if (fx>= i end)
+          default
+          (let* ((amp (let lp2 ((j i))
+                        (if (or (fx>= j end) (char=? (string-ref req-or-path j) #\&))
+                          j
+                          (lp2 (fx+ j 1)))))
+                 (match-key?
+                  (and (fx> (fx- amp i) kn)
+                       (char=? (string-ref req-or-path (fx+ i kn)) #\=)
+                       (let ck ((k 0))
+                         (cond
+                          ((fx>= k kn) #t)
+                          ((char=? (string-ref req-or-path (fx+ i k)) (string-ref key k))
+                           (ck (fx+ k 1)))
+                          (else #f))))))
+            (if match-key?
+              (let ((vs (fx+ i kn 1)))
+                (if (fx< vs amp)
+                  (substring req-or-path vs amp)
+                  default))
+              (scan (fx+ amp 1)))))))))
+
+;;; Fail-closed anchored HTTP/1.1 request-line matcher (`ADR-0172`).
+;;; Verifies `req-line` begins with `method` + SP + `exact-path` terminated strictly by
+;;; `?`, SP, or end-of-string (zero allocations; blocks query/suffix route hijacking).
+(def (rc-http-request-line-match? (req-line : :string) (method : :string) (exact-path : :string))
+  => :boolean
+  (let ((rn (string-length req-line))
+        (mn (string-length method))
+        (pn (string-length exact-path)))
+    (and (fx>= rn (fx+ mn 1 pn))
+         (let cm ((i 0))
+           (cond
+            ((fx>= i mn) #t)
+            ((char=? (string-ref req-line i) (string-ref method i)) (cm (fx+ i 1)))
+            (else #f)))
+         (char=? (string-ref req-line mn) #\space)
+         (let ((pstart (fx+ mn 1)))
+           (and (let cp ((j 0))
+                  (cond
+                   ((fx>= j pn) #t)
+                   ((char=? (string-ref req-line (fx+ pstart j)) (string-ref exact-path j))
+                    (cp (fx+ j 1)))
+                   (else #f)))
+                (let ((pend (fx+ pstart pn)))
+                  (or (fx= pend rn)
+                      (let ((c (string-ref req-line pend)))
+                        (or (char=? c #\space) (char=? c #\?))))))))))
 
 ;;; Fail-closed anchored query-parameter exact integer extractor (`ADR-0169`).
 ;;; Parses ONLY after `?` at exact `?key=` or `&key=` parameter boundaries,
