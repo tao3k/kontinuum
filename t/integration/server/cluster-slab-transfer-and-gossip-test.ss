@@ -23,7 +23,8 @@
 ;;;        Tier-1 `oc_amx_pretrans` hot-expert pool (`rc == 2`, `0-ULP` verified, `0` SHM leaks!)
 ;;;        and preserves bit-exact Apple Metal `B=1 == B=4` 0-ULP parity!
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/actor
         :std/io
         :std/net/address
@@ -40,7 +41,6 @@
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner

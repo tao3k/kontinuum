@@ -20,7 +20,8 @@
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
 ;;;      (`corrupt_rejects >= 1`, zero leaked KV slabs, zero leaked SSM slots).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime

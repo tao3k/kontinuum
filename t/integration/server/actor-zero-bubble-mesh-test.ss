@@ -8,7 +8,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorWireCoalescingAndOverlapSafety.lean`.
 ;;; Strictly zero `thread-sleep!`, pure Feature Name symbols.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/actor
         :std/io
@@ -26,7 +27,6 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/http-plane/http-json

@@ -8,6 +8,7 @@
 ;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid

@@ -31,6 +31,7 @@
 ;;;      - Clean `SIGTERM` teardown (`live_cow_slabs == 0`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/actor
         :std/control
         :std/io

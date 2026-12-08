@@ -16,7 +16,8 @@
 ;;;   - `dev/proofs/lean/LiveEvolutionActorHandoff.lean`
 ;;;   - `dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean`
 
-(import (only-in :clan/poo/object .ref)
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .ref)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate)

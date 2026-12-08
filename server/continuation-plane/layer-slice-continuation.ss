@@ -19,12 +19,11 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/completion
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/compute-plane/worker-executor

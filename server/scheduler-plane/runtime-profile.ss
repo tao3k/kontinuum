@@ -13,11 +13,10 @@
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
- :tao3k/kontinuum/csrc/ffi-engine
- :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile

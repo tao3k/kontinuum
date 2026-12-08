@@ -17,7 +17,8 @@
 ;;;        - Verifies Tier-3 SHA-256 Merkle Disk warm-boot recovery across
 ;;;          full server restart with exact replay parity and `live_cow_slabs=0`.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi

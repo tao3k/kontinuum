@@ -6,13 +6,12 @@
 ;;; (`server/speculative-plane/self-spec-core.ss`, split from `server/speculative-plane/self-spec.ss`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types

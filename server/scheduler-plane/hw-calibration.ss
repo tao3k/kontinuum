@@ -15,10 +15,9 @@
 ;;;   - Lean 4 Theorems 54--55, 59--60, 77
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 

@@ -9,7 +9,8 @@
 ;;;     schema, streaming SSE, Radix-TTL reuse, opaque `kv_scope` isolation,
 ;;;     and tight-arena HBM<->DRAM offload/restore with exact 0 slab/DRAM leaks.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi

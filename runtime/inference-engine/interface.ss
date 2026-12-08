@@ -5,7 +5,9 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "model-objects.ss" mdl.)
+        (prefix-in "execution-engine.ss" eng.))
 (export InferenceEngine)
 
 (.def InferenceEngine
@@ -13,13 +15,16 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.continuation
-          kontinuum.cap.smp-tree-search)
+          kontinuum.cap.smp-tree-search
+          kontinuum.cap.zero-c-core-engine)
   core:
   (.o admissions: (.o)
       scope-contract: InferenceEngineScopeType
       exports:
-      (export-impl-slots impl.
-        run-continuation-tree-search
-        run-deep-continuation-tree
-        run-agent-suspend-lifecycle))
+      (.o run-continuation-tree-search: impl.run-continuation-tree-search
+          run-deep-continuation-tree: impl.run-deep-continuation-tree
+          run-agent-suspend-lifecycle: impl.run-agent-suspend-lifecycle
+          model-create: mdl.model-create
+          engine-create: eng.engine-create
+          batch-ctx-create: eng.batch-ctx-create))
   features: (.o))

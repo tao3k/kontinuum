@@ -8,7 +8,8 @@
 ;;;   Zero-Race Causal-Chain Prefill, O(1) Semantic Rollback, DRAM/Tier-3 Disk
 ;;;   Conservation, and All 8 Quantized GGUF v3 Weight Dtypes (CPU + Metal).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         (only-in :tao3k/kontinuum/server/scheduler-plane/serve-types
                  model-prefix-align-pos

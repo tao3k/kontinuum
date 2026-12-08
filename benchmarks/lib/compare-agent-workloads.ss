@@ -8,6 +8,7 @@
 ;;;   [5] Deterministic RLVR / GRPO Rollout (G=32, 0-ULP) + C_token Breakdown
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops

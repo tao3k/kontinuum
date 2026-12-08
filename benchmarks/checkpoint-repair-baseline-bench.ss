@@ -37,6 +37,7 @@
 ;;;        and `live_cow_slabs_after == 0`.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler

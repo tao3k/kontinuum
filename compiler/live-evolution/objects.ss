@@ -14,7 +14,8 @@
 ;;;   3. Lock-free SRFI-230 atomic epoch publication & fail-closed hardware
 ;;;      fault latch, bridged to SRFI-226 one-shot Gerbil Actor turns.
 
-(import (only-in :clan/poo/object .o .ref)
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
                  relational-choice-program
                  relational-choice-solve
@@ -45,7 +46,7 @@
                  graph-marlin-dispatch->c-abi-vector
                  make-marlin-execution-receipt
                  reconcile-marlin-execution-receipt)
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         (only-in "../../reasoning/evolution/atomic.ss"
                  make-fx-counter
                  fx-counter-ref

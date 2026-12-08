@@ -9,6 +9,7 @@
 ;;; `benchmarks/lib/eval-http.ss` (zero duplicated client boilerplate).
 
 (import :std/encoding/json
+        :tao3k/kontinuum/runtime/evolution/engine
         "../../../benchmarks/lib/eval-http.ss")
 
 (export %string-contains?
@@ -87,30 +88,8 @@
         ((char=? (string-ref s i) ch) i)
         (else (lp (+ i 1)))))))
 
-(def (%run-metal-eval-worker worker-bin op msl-source fn-name dim batch (timeout-s 10))
-  (let ((p (open-process
-             (list path: worker-bin
-                   arguments: (list op fn-name
-                                    (number->string dim)
-                                    (number->string batch)
-                                    (number->string timeout-s))
-                   stdin-redirection: #t
-                   stdout-redirection: #t
-                   stderr-redirection: #f))))
-    (display msl-source p)
-    (force-output p)
-    (close-output-port p)
-    (let* ((lines
-             (let lp ((acc '()))
-               (let ((ln (read-line p)))
-                 (if (eof-object? ln)
-                   (reverse acc)
-                   (lp (cons (%string-trim-cr ln) acc))))))
-           (_ (close-input-port p))
-           (st (process-status p)))
-      (unless (= st 0)
-        (error "kontinuum-metal-eval-worker failed" op st lines))
-      (string->json (car (reverse lines)) %json-opts))))
+(def (%run-metal-eval-worker _worker-bin op msl-source fn-name dim batch (timeout-s 10))
+  (run-isolated-metal-eval op msl-source fn-name dim batch timeout-s))
 
 (def +valid-msl+
   (string-append

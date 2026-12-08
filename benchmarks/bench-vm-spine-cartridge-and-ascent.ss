@@ -16,7 +16,8 @@
 ;;;   3. Live Embedded `:gerbil-ascent` Datalog `context_graph` Multi-Session
 ;;;      Spine Discovery & Stratified-Negation PIC Admission.
 
-(import :std/encoding/json
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi
         "./lib/eval-http.ss")

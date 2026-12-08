@@ -12,6 +12,7 @@
 ;;; execution with full C_token attribution and zero-leak KV verification.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :gerbil-ascent/program/api
         :tao3k/kontinuum/csrc/ffi
         (only-in "../graph-ir/objects.ss"

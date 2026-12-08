@@ -9,6 +9,7 @@
 ;;;   3. Non-multiple-of-4 kv_mul=2 & kv_mul=6 mixed full-group4 + tail heads 0-ULP
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi)
 

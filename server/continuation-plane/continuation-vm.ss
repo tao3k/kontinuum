@@ -21,7 +21,8 @@
 ;;; (Lean 4 Theorems 1, 2, 6 + Quint `composable_continuation_program_and_plan_ir`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
-(import :std/control
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime

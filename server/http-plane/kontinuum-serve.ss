@@ -8,7 +8,8 @@
 ;;; speculative COW verify, Vyukov SMP post-step pipeline, and SRFI-226
 ;;; verified plan rollback.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
@@ -20,11 +21,8 @@
         :std/os/signal-handler
         :std/net/http/server
         :std/time/timeout
-        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store

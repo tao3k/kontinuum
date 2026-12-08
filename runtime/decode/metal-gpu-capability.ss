@@ -12,8 +12,9 @@
 ;;;     dispatch encoding, 0-ULP differential verification, Roofline GB/s
 ;;;     measurement, and CEGAR live-buffer continuation control live in Scheme!
 
-(import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/csrc/ffi-platform)
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .def .o .@)
+)
 
 (export
   +mtl-cap-op-words+

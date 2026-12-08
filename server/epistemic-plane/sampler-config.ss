@@ -260,7 +260,7 @@
 
 ;;; Sample one decode row from `engine` using the portable C11 0-ULP sampler.
 ;;; Returns `(values token-id logprob-entry-or-#f)`.
-(def (sample-engine-batch-row! (eng : :foreign)
+(def (sample-engine-batch-row! (eng : :t)
                                (tok : :foreign)
                                (batch-idx : :fixnum)
                                (mask :? :t)

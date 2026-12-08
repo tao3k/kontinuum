@@ -20,7 +20,8 @@
 ;;;   3. Production `start-live-server-cadence-evolution!` + `live-pareto-kdt-observe-wave!`
 ;;;      + `/metrics` JSON exposition + idempotent zero-leak teardown (`Lean 4 Thm 4`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/string/utf8
@@ -36,7 +37,6 @@
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator

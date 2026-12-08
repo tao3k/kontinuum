@@ -6,13 +6,13 @@
 ;;; Transactional SSE Buffer, and Live Fact-Dependency Binding Helpers
 ;;; (`server/scheduler-plane/serve-types-records.ss`, split from `server/scheduler-plane/serve-types.ss`).
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store
@@ -278,13 +278,13 @@
 ;;; Fixed-slot Gerbil v0.19 typed Global Continuous-Batching Server State.
 (defstruct server-state
   ((model-name       :  :string)
-   (model            :  :foreign)
-   (tok              :  :foreign)
+   (model            :  :t)
+   (tok              :  :t)
    (digit-table      :  :vector)
    (arena            :  :t)
-   (engine           :  :foreign)
-   (bctx             :  :foreign)
-   (bctx-pf          :  :foreign)
+   (engine           :  :t)
+   (bctx             :  :t)
+   (bctx-pf          :  :t)
    (radix            :  radix-cache)
    (max-batch        :  :fixnum)
    (max-seq-len      :  :fixnum)

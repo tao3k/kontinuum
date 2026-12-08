@@ -12,9 +12,8 @@
 ;;;   qualifies promotable kernels in isolated OS subprocess `kontinuum-metal-eval-worker`,
 ;;;   and atomically promotes certified 0-ULP PSOs.
 
-(import :tao3k/kontinuum/csrc/ffi-platform
- :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/profiles/inference/kernel-profile
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging

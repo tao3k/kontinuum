@@ -12,7 +12,8 @@
 ;;;   greedy decode, SSE streaming, SplitMix64 seeded sampling, calibrated
 ;;;   logprobs, Byte-DFA JSON Schema structured outputs, and 0-slab SIGTERM drain.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi

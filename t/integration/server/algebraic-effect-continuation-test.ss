@@ -15,6 +15,7 @@
 ;;;      hard-watermark preemption powered purely by algebraic effect handlers.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference/concurrency-core

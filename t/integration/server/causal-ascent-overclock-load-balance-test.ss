@@ -20,11 +20,11 @@
 ;;;   4. Live Apple Silicon Metal `B=1 == B=4` 0-ULP Parity across host yield, causal
 ;;;      retraction early-eviction, proactive prefetch, and rebound!
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader

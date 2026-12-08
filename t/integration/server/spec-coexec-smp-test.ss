@@ -15,6 +15,7 @@
 ;;;   3. Persistent-pool `smp-verify-spec-logits-f32!` parity (`W=1 == W=4 == Pure-Scheme Oracle`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/csrc/ffi

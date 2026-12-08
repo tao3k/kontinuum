@@ -16,6 +16,7 @@
 ;;;      with bit-exact `fnv64` logits parity and zero COW slab leaks.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :tao3k/kontinuum/csrc/ffi

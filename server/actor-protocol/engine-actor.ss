@@ -15,14 +15,14 @@
 ;;;     `nursery-spawn-actor/name` (zero orphan actors), lock-free `:std/sync/completion`,
 ;;;     and SRFI-230 atomic CAS pruning.
 
-(import :std/actor
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/control
         :std/error
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/http-plane/http-json

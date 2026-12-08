@@ -16,7 +16,8 @@
 ;;;     JSON (`prompt_tokens` counted once, `completion_tokens = sum_k ctoks_k`).
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/io
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/io
         :std/encoding/json
         :std/sync/atomic
         :std/net/http/server

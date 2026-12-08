@@ -7,11 +7,10 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
 ;;; Re-exports Pass-1/Pass-3 lane helpers from `server/compute-plane/spec-verify-lanes.ss`.
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/compute-plane/worker-executor

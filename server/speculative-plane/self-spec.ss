@@ -7,12 +7,12 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 ;;; Re-exports core self-speculation & metrics from `server/speculative-plane/self-spec-core.ss`.
 
-(import :std/actor
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/compute-plane/worker-executor

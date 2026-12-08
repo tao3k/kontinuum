@@ -185,51 +185,10 @@
 (def (host-process-rss-kb)          (%host-tel 9))
 (def (host-process-peak-rss-kb)     (%host-tel 10))
 
-;; Register Scheme <-> Hardware POD View Synchronization Hooks on Load
-(def (%sync-arena->pod! arena)
-  (if (not (emmu-slab-arena? arena))
-    arena
-    (let* ((sp (emmu-slab-arena-ssm-pool arena))
-           (sp-pod (and (emmu-slab-arena? sp) (%sync-arena->pod! sp)))
-           (hw (emmu-arena-high-water-live-index arena))
-           (cur (emmu-slab-arena-c-view arena)))
-      (if cur
-        (begin
-          (%pod-arena-update cur (emmu-slab-arena-slab-addr arena)
-                             (emmu-slab-arena-slab-alloc-bytes arena) hw sp-pod)
-          cur)
-        (let ((pod (%pod-arena-new (emmu-slab-arena-slab-addr arena)
-                                   (emmu-slab-arena-slab-alloc-bytes arena)
-                                   (emmu-slab-arena-max-blocks arena)
-                                   (emmu-slab-arena-bytes-per-block arena)
-                                   hw sp-pod)))
-          (set! (emmu-slab-arena-c-view arena) pod)
-          (set! (emmu-slab-arena-c-view-free-fn arena) %pod-arena-free)
-          pod)))))
-
-(def (%sync-seq->pod! seq pos tpb)
-  (if (not (emmu-seq? seq))
-    seq
-    (begin
-      (emmu-seq-ensure-writable-block! seq (fxquotient pos (fxmax 1 tpb)))
-      (when (emmu-slab-arena? (emmu-slab-arena-ssm-pool (emmu-seq-arena seq)))
-        (emmu-seq-ensure-writable-ssm-slot! seq))
-      (emmu-seq-detach-prefix! seq)
-      (let* ((a (emmu-seq-arena seq))
-             (apod (%sync-arena->pod! a))
-             (cur (emmu-seq-c-handle seq))
-             (pod (if cur cur
-                      (let ((p (%pod-seq-new apod (emmu-seq-max-blocks seq))))
-                        (set! (emmu-seq-c-handle seq) p)
-                        (set! (emmu-seq-c-free-fn seq) %pod-seq-free)
-                        p))))
-        (%pod-seq-sync pod apod (emmu-seq-num-blocks seq)
-                       (emmu-seq-block-ids seq) (emmu-seq-ssm-slot-id seq))
-        pod))))
-
+;; Register Scheme Bitset Words Hook for Stateless Tokenizer Substring Ban
 (def (%bitset->words mask)
   (if (vocab-bitset? mask)
     (values (vocab-bitset-words mask) (vocab-bitset-vocab-size mask))
     (values #f 0)))
 
-(register-emmu-pod-hooks! %sync-arena->pod! %sync-seq->pod! %bitset->words)
+(register-emmu-bitset-hook! %bitset->words)

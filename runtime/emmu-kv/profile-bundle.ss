@@ -6,10 +6,10 @@
 ;;; Double-Buffer Registry & O(1) Rollback.
 ;;; Replaces `csrc/core/profile_bundle.c` (333L) & `kont_profile_bundle.h` (114L)
 ;;; (-9 FFI in `csrc/ffi-looped.ss`). Pushes ONLY the underlying hardware kernel
-;;; dispatch table (`c-kont-kernel-dispatch-install-u32`) across FFI when committing
+;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import (only-in :tao3k/kontinuum/csrc/ffi-looped c-kont-kernel-dispatch-install-u32))
+(import (only-in :tao3k/kontinuum/runtime/inference-engine/plan-policy kdt-install-u32!))
 
 (export profile-bundle-install-atomic-u32!
         profile-bundle-rollback!
@@ -175,7 +175,7 @@
              ((not (%bundle-slot-valid? cand floor0?)) 0)
              ;; Refuse overwriting inactive slot if a straggler wave still pins a ticket on it.
              ((not (fx= (u32vector-ref %pb-tickets nxt) 0)) 0)
-             ((not (fx= (c-kont-kernel-dispatch-install-u32
+             ((not (fx= (kdt-install-u32!
                          kdt-copy kdt-rule-count max-sram-bytes
                          (if req0? 1 0) generation kdt-digest)
                         1))
@@ -197,7 +197,7 @@
             (cond
              ((not (and cur-sl prev-sl)) 0)
              ((not (%bundle-slot-valid? prev-sl (pb-slot-require-0ulp? cur-sl))) 0)
-             ((not (fx= (c-kont-kernel-dispatch-install-u32
+             ((not (fx= (kdt-install-u32!
                          (pb-slot-kdt-words prev-sl)
                          (pb-slot-kdt-rule-count prev-sl)
                          (pb-slot-max-sram-bytes prev-sl)

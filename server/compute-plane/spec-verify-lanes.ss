@@ -6,10 +6,10 @@
 ;;; Pass-3 Keyed Host Verification Helpers (`server/compute-plane/spec-verify-lanes.ss`,
 ;;; split from `server/compute-plane/spec-verify.ss`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
         :tao3k/kontinuum/server/epistemic-plane/sampler-config)

@@ -21,7 +21,8 @@
 ;;;   5. OpenAI `/v1/chat/completions` streaming SSE + `qwen4_moe` GGUF +
 ;;;      Ascent-Think `<think>` reasoning vs assistant answer delta lifecycle.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -32,11 +33,8 @@
         (only-in :std/net/http/server make-Request)
         (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/qwen-moe

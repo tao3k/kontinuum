@@ -15,7 +15,7 @@
 ;;;      `server/scheduler-plane/scheduler-core.ss` and pass live lifecycle/wave smoke verification.
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-platform
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
@@ -130,9 +130,9 @@
                                      srv-files)))
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
           (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 0) => #t)
-          (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t))
-        ;; ADR-0071 & ADR-0189 (`maxAbiHeaderLines < 600`, pruned to minimal 2-header ABI):
-        (check (>= (length abi-files) 2) => #t)
+          (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 0) => #t))
+        ;; ADR-0071 & ADR-0198 (`maxAbiHeaderLines < 600`, single minimal tokenizer ABI header):
+        (check (>= (length abi-files) 1) => #t)
         (for-each
           (lambda (h)
             (check (< (%count-file-lines (string-append "csrc/include/" h)) 600) => #t))

@@ -17,7 +17,8 @@
 ;;;      late `developer` injections, tool shuffles, Context Compaction, and
 ;;;      full process-restart Tier-3 Disk Cartridge hydration + HBM re-pinning.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi

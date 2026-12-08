@@ -15,10 +15,10 @@
 ;;;      non-floor experts under hard/crit pressure, NEVER touching `AnchorFloor`!
 ;;;   5. Live CPU & Apple Metal `B=1 == B=4` 0-ULP Parity across real physical unload & reload!
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .call)
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)

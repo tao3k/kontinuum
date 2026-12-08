@@ -17,6 +17,7 @@
 ;;;      `Looped-Qwen3.8-27B` 32GB macOS Memory Budget Accounting.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/control
         :tao3k/kontinuum/models/looped-depth/oracles

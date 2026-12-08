@@ -14,7 +14,8 @@
 ;;;      Fail-Closed `Audit0ULP` Custody, Scheme==C11 FNV-64 Digest & Sliced
 ;;;      Prefix-Block Merkle Hash Parity (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object

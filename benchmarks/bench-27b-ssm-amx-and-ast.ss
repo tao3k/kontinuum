@@ -10,7 +10,8 @@
 ;;;   + 32 KiB TG SRAM bounds, and compiles every kernel LIVE on Apple Metal
 ;;;   (`MTLDevice newLibraryWithSource:` via `c-kont-metal-verify-msl-compiles`).
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
         :tao3k/kontinuum/csrc/ffi)

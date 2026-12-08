@@ -7,10 +7,10 @@
 ;;;
 ;;; Enforces strictly what IS allowed to exist in `csrc/` (zero deleted-file
 ;;; graveyards):
-;;;   - Exact positive allowlists for `csrc/*.ss`, `csrc/include/`, `csrc/core/`, `csrc/verify/`
-;;;   - Strict monotonic ceiling `<= 252` explicit FFI bindings across `csrc/ffi*.ss`
-;;;   - Strictly `<= 52` files & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
-;;;   - `std/` has `0` `csrc/ffi` imports; `runtime/emmu-kv/` allows only `profile-bundle.ss`
+;;;   - Exact positive allowlists for `csrc/*.ss`, `csrc/include/`, `csrc/core/` (0 files), `csrc/verify/`
+;;;   - Strict monotonic ceiling `<= 48` explicit FFI bindings across `csrc/ffi*.ss`
+;;;   - Strictly `<= 4` files & `0` hardcoded `kernel void` shaders in `csrc/backends/metal/`
+;;;   - `std/` and `runtime/emmu-kv/` both have `0` `csrc/ffi` imports
 ;;;   - 3 Anti-C-Escape Hard Boundaries (CPU_CAST_ESCAPE, GPU_CONTROL_PLANE_ESCAPE, VENDOR_SYNTAX_IN_PORTABLE_IR)
 
 (export assert-pure-scheme-control-plane-boundary!
@@ -87,31 +87,15 @@
 (def (assert-pure-scheme-control-plane-boundary! (srcdir : :string)) => :void
   (let ((allowed-ss
          '("build.ss" "ffi.ss" "ffi-syntax.ss" "ffi-engine.ss" "ffi-gpu-device.ss"
-           "ffi-looped.ss" "ffi-model-props.ss" "ffi-platform.ss" "ffi-shm.ss"))
+           "ffi-platform.ss" "ffi-shm.ss"))
         (allowed-inc
-         '("kont_abi.h" "kont_abi_eval_slice.h" "kont_activation_neon.h" "kont_backend.h"
-           "kont_backend_defaults.h" "kont_bitset_neon.h" "kont_container_bounds.h"
-           "kont_cpu_pool_sync.h" "kont_dag_desc.h" "kont_dag_flags_gen.h"
-           "kont_dtype_matrix_gen.h" "kont_frontier_fusion.h" "kont_gemm_4b4r_neon.h"
-           "kont_gpu_device.h" "kont_gpu_dispatch.h" "kont_gqa_group4_neon.h"
-           "kont_hotpath_kernels.h" "kont_linear_backend.h"
-           "kont_metal_mmap_window.h" "kont_model_spec.h" "kont_plan_bytecode.h"
-           "kont_profile_dispatch.h" "kont_qwen4_engine.h"
-           "kont_qwen4_loader.h" "kont_qwen4_moe.h" "kont_qwen4_qsa_neon.h"
-           "kont_silicon_concurrency.h" "kont_tensor.h" "kont_weight_binding.h"))
-        (allowed-core
-         '("cpu_gqa_simd.h" "dag_desc.c" "dtype_traits.c" "engine_facade.c"
-           "frontier_fusion_plan.c" "gpu_device_stubs.c" "hybrid_ssm.c" "hybrid_ssm_cpu.c"
-           "hybrid_ssm_cpu_workers.h" "hybrid_ssm_tree_workers.h" "kont_internal.h"
-           "looped_depth.c" "looped_depth.h" "looped_depth_loader.c"
-           "mla_moe.c" "mla_moe_fixtures.c" "mla_moe_scratch.h" "model.c" "model_spec.c"
-           "plan_bytecode.c" "prim_attn_geglu.c" "prim_hc_ple_qsa.c" "profile_dispatch.c"
-           "qwen35_ops.h" "qwen4_moe_ref_engine.c" "qwen4_moe_ref_exec.c" "registry.c"
-           "silicon_concurrency.c" "substrate_process_guard.c" "topology.c" "weight_binding.c"))
+         '("kont_abi.h" "kont_container_bounds.h" "kont_gpu_device.h"
+           "kont_gpu_dispatch.h" "kont_hotpath_kernels.h" "kont_silicon_concurrency.h"))
+        (allowed-core '())
         (allowed-verify '("accel_ci_stubs.h" "cuda_vmm_ci_stub.h"))
         (metal-dir  (string-append srcdir "/csrc/backends/metal"))
-        (max-files  48)
-        (max-ffi    183)
+        (max-files  4)
+        (max-ffi    48)
         (leaks      '()))
     ;; 1. Positive directory allowlists for `csrc/`
     (set! leaks (%check-allowlist (string-append srcdir "/csrc") "csrc" allowed-ss ".ss" leaks))
@@ -190,7 +174,7 @@
         "kernel/tile-pipeline/vpt-shaders"
         "kernel/tile-pipeline/profiles"
         "runtime/decode/platforms"))
-    ;; 5. Pure-Scheme boundary: `std/` has 0 `csrc/ffi` imports; `runtime/emmu-kv/` allows only `profile-bundle.ss`
+    ;; 5. Pure-Scheme boundary: BOTH `std/` and `runtime/emmu-kv/` have 0 `csrc/ffi` imports
     (%for-each-ss (string-append srcdir "/std") "std"
       (lambda (full rel)
         (call-with-input-file full
@@ -203,15 +187,14 @@
                   (lp))))))))
     (%for-each-ss (string-append srcdir "/runtime/emmu-kv") "runtime/emmu-kv"
       (lambda (full rel)
-        (unless (string=? rel "runtime/emmu-kv/profile-bundle.ss")
-          (call-with-input-file full
-            (lambda (p)
-              (let lp ()
-                (let ((ln (read-line p)))
-                  (unless (eof-object? ln)
-                    (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
-                      (set! leaks (cons (string-append "EMMU_KV_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
-                    (lp)))))))))
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ()
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (when (%sub-contains? (%strip-comment ln) "csrc/ffi")
+                    (set! leaks (cons (string-append "EMMU_KV_FFI_BOUNDARY_VIOLATION: " rel) leaks)))
+                  (lp))))))))
     ;; 6. Three Mechanical Anti-C-Escape Hard Boundaries
     (for-each
       (lambda (sub)

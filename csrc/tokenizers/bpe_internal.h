@@ -9,8 +9,26 @@
 #ifndef KONT_BPE_INTERNAL_H
 #define KONT_BPE_INTERNAL_H
 
-#include "kont_internal.h"
+#include "kont_abi.h"
 #include <stdatomic.h>
+#include <string.h>
+
+static inline void kont_bitset_clear_all(kont_bitset_t *bs) {
+    if (bs && bs->words && bs->n_words > 0u) {
+        memset(bs->words, 0, (size_t)bs->n_words * sizeof(uint64_t));
+    }
+}
+static inline void kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id) {
+    if (bs && bs->words && token_id < bs->vocab_size) {
+        bs->words[token_id >> 6u] |= (1ULL << (token_id & 63u));
+    }
+}
+static inline void kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id) {
+    if (bs && bs->words && token_id < bs->vocab_size) {
+        bs->words[token_id >> 6u] &= ~(1ULL << (token_id & 63u));
+    }
+}
+kont_tokenizer_t *kont_tok_load_gguf(const char *path);
 
 #define TOK_HASH_EMPTY 0xFFFFFFFFu
 

@@ -9,22 +9,23 @@
 
 (import :std/test
         :std/encoding/json
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         "./http-e2e-helpers.ss")
 
 (export sealed-openai-e2e-test)
 
 (def sealed-openai-e2e-test
   (test-suite "Sealed 5-Route OpenAI Live E2E & Isolated Metal 0-ULP Subprocess (Pure Scheme)"
-    (test-case "Part 1: Isolated OS-Subprocess Metal GPU 0-ULP Qualification (all 3 Transformer ops)"
-      (let ((worker-bin ".gerbil/runtime/kontinuum-metal-eval-worker"))
-        (check (file-exists? worker-bin) => #t)
+    (test-case "Part 1: Pure-Scheme Metal GPU 0-ULP Qualification via Blind Actuator (all 3 Transformer ops)"
+      (let ((worker-bin #f))
+        (c-kont-metal-eval-reset-worker)
+        (check (c-kont-metal-eval-is-healthy) => 1)
         ;; 1. rmsnorm_f32 valid -> qualified-0ulp
         (let ((mq (%run-metal-eval-worker worker-bin "rmsnorm_f32" +valid-msl+ "kont_http_cand_ok" 512 8)))
           (check (%hget mq "status") => "qualified-0ulp")
           (check (%hget mq "exact_0ulp") => #t)
           (check (%hget mq "weight_intact") => #t)
-          (check (%hget mq "isolated_subprocess") => #t)
-          (displayln "[SCHEME METAL SUBPROCESS rmsnorm_f32]  compile=" (%hget mq "compile_us")
+          (displayln "[SCHEME METAL EVALUATOR rmsnorm_f32]  compile=" (%hget mq "compile_us")
                      " us, base=" (%hget mq "baseline_us") " us, cand=" (%hget mq "candidate_us") " us"))
         ;; 2. rmsnorm_f32 drift -> diff-mismatch
         (let ((mq (%run-metal-eval-worker worker-bin "rmsnorm_f32" +drift-msl+ "kont_http_cand_drift" 512 8)))

@@ -23,11 +23,10 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :std/net/http/server
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json

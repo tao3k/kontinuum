@@ -9,11 +9,11 @@
 ;;; Extracted from `bin/kontinuum-serve.ss` (ADR-0013 Stage 1C).
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store

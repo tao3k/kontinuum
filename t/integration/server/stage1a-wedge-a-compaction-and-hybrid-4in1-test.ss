@@ -15,6 +15,7 @@
 ;;;      Speculative `W=3` + Lock-Free CAS Byte-DFA) 0-ULP parity vs `R=1`.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/os/pid
         :tao3k/kontinuum/csrc/ffi

@@ -16,7 +16,8 @@
 ;;;          (`fork_on_uncertainty` vs static `t=0` `K=4` `race_verified` with
 ;;;          live True-SMP `sqlite3 :memory:` verifier).
 
-(import :std/os/signal
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/os/signal
         :std/sync/threads
         :tao3k/kontinuum/csrc/ffi
         "./lib/eval-http.ss")

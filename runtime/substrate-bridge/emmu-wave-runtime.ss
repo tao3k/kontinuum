@@ -12,7 +12,8 @@
 ;;; `ffi-ctx-governed-wave`, `ffi-graded-sparse-serving`) and all excised C
 ;;; SIMD/EMMU/Spec orchestration bindings.
 
-(import :tao3k/kontinuum/csrc/ffi-shm
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/emmu-kv/simd-kernels

@@ -6,7 +6,8 @@
 ;;; Tier Offload, `/metrics` Telemetry & Real `engine-actor` P/D Execution Test
 ;;; (`t/integration/server/scheduler-credit-admission-test.ss`, `REQ-ANIP-1/2/6/7`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/actor
         :std/os/pid
@@ -14,7 +15,6 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry

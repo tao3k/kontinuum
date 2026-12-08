@@ -29,7 +29,8 @@
 ;;;      reclaims losing branches' COW slabs (`O(prefix_blocks)` metadata release),
 ;;;      guaranteeing `live_cow_slabs == 0`.
 
-(import :std/control
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/race-coordinator

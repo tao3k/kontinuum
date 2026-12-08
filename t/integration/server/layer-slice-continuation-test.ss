@@ -9,6 +9,7 @@
 ;;; Watermark Preemption, and File-Backed mmap `F_RDADVISE`/`MADV_DONTNEED`.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/os/pid
         :std/sync/completion

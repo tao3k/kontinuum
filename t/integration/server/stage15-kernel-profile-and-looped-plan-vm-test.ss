@@ -21,6 +21,7 @@
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test

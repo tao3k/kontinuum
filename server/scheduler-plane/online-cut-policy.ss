@@ -8,9 +8,9 @@
 ;;;
 ;;; Typed AOT policy module: ZERO `Any` types and ZERO Metal coupling.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering

@@ -7,6 +7,7 @@
 ;;; across BOTH GGUF and HuggingFace Safetensors (`Dense GQA` + `Hybrid DeltaNet SSM`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid

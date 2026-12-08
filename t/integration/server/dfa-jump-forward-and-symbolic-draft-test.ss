@@ -14,10 +14,10 @@
 ;;;      matches Serial `B=1` Byte-DFA masked decoding bit-for-bit (100% forced-span
 ;;;      acceptance, 4x wave compression, zero COW slab leaks).
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/pid
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors

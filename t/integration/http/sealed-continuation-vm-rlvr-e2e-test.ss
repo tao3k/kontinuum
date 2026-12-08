@@ -22,7 +22,8 @@
 ;;;        `ssm-snapshot` (`rewinds_executed >= 2`, `reprefilled_prompt_tokens == 0`,
 ;;;        `live_cow_slabs_delta == 0`), proving zero SSM corruption across rewinds.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi
         "./http-e2e-helpers.ss")

@@ -6,6 +6,7 @@
 ;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/csrc/ffi

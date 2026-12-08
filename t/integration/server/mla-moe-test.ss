@@ -7,7 +7,8 @@
 ;;; 0-ULP Sparse MoE (Softmax & Sigmoid+Aux-Free Bias, unbounded E > 256)
 ;;; across Portable C11 CPU SIMD and Apple Silicon Metal GPU.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :tao3k/kontinuum/csrc/ffi)
 

@@ -26,7 +26,8 @@
 ;;;   5. Zero polling sleeps — single-writer scheduler wakeup via condvar +
 ;;;      `:std/sync/completion` and hardware-fence `await-engine-ticket-coop!`.
 
-(import :std/control
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard

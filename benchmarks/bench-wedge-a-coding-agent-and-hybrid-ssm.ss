@@ -14,7 +14,8 @@
 ;;; Run via:
 ;;;   just verify-script benchmarks/bench-wedge-a-coding-agent-and-hybrid-ssm.ss .cache/models/Qwen2.5-3B-Instruct 4
 
-(import :std/encoding/json
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi
         "./lib/eval-http.ss")

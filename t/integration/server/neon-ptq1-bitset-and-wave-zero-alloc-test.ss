@@ -8,9 +8,10 @@
 ;;;   3. Reusable speculative-wave scratch bitset slab & O(1) step-history prepend
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine)
+)
 
 (export neon-ptq1-bitset-and-wave-zero-alloc-test)
 

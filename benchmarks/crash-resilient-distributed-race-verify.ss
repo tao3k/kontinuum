@@ -26,6 +26,7 @@
 ;;;     fail closed (`error = audit-0ulp-fail-closed`, `fast_worker_served = 0`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/actor
         :std/io

@@ -6,15 +6,13 @@
 ;;; Wake/Reclaim Helpers for `kontinuum-serve` (`server/scheduler-plane/serve-types.ss`).
 ;;; Re-exports core typed records & request mailbox from `server/scheduler-plane/serve-types-records.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/os/device
         :std/sync/atomic
         :std/sync/completion
         :std/time/timeout
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-model-props
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types-records)
@@ -114,7 +112,7 @@
 ;; Pure-Scheme prefix boundary arithmetic (ADR-0188 Wave-9: replaces
 ;; `c-kont-model-prefix-{align-pos,keep-blocks,publish-tokens}` C FFI).
 ;; `KONT_STATE_SSM_SNAPSHOT == 2` requires exact `tokens_per_block` alignment.
-(def (model-prefix-align-pos (model : :foreign) (best-lcp : :fixnum) (plen : :fixnum))
+(def (model-prefix-align-pos (model : :t) (best-lcp : :fixnum) (plen : :fixnum))
   => :fixnum
   (if (or (fx<= plen 0) (fx<= best-lcp 0))
     0
@@ -124,7 +122,7 @@
           (fx* (fxquotient max-pos tpb) tpb))
         max-pos))))
 
-(def (model-prefix-keep-blocks (model : :foreign) (prefix-tokens : :fixnum))
+(def (model-prefix-keep-blocks (model : :t) (prefix-tokens : :fixnum))
   => :fixnum
   (if (fx<= prefix-tokens 0)
     0
@@ -133,7 +131,7 @@
         (fxquotient prefix-tokens tpb)
         (fxquotient (fx+ prefix-tokens tpb -1) tpb)))))
 
-(def (model-prefix-publish-tokens (model : :foreign) (raw-tok-len : :fixnum))
+(def (model-prefix-publish-tokens (model : :t) (raw-tok-len : :fixnum))
   => :fixnum
   (if (fx<= raw-tok-len 0)
     0
@@ -147,7 +145,7 @@
 ;; On decoupled SSM pools, `raw-tl >= tpb` aligns to exact KV-block boundaries
 ;; (`floor(raw-tl / tpb) * tpb`) for zero partial-KV COW copies and Tier-3 disk
 ;; cartridge parity; sub-block spines (`0 < raw-tl < tpb`) publish at exact `raw-tl`.
-(def (prefix-stratum-publish-tokens (model : :foreign) (raw-tl : :fixnum) (tpb : :fixnum))
+(def (prefix-stratum-publish-tokens (model : :t) (raw-tl : :fixnum) (tpb : :fixnum))
   => :fixnum
   (cond
    ((fx<= raw-tl 0) 0)
@@ -333,7 +331,7 @@
 
 ;; Proved lost-wakeup-free order (`ActorSmpZeroSleepWakeup.lean`):
 ;; drain stale bytes BEFORE acquire-recheck of hardware fence status.
-(def (await-engine-ticket-coop! (st : server-state) ticket (bctx : :foreign))
+(def (await-engine-ticket-coop! (st : server-state) ticket (bctx : :t))
   => :fixnum
   (using (s st :- server-state)
     (let ((eng s.engine)

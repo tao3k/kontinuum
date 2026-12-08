@@ -8,6 +8,7 @@
 ;;;   [6] Live Metal GPU Long-Horizon Tool-Agent Resume (Radix-TTL vs Naive LRU)
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/control

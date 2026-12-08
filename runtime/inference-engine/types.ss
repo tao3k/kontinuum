@@ -3,16 +3,22 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record String List)
+        (only-in :clan/poo/type define-type Type. Function. Record String List Any)
         (only-in :clan/poo/number Integer)
         (only-in "../recurrent-state/objects.ss" KVPoolType)
-        "./objects.ss")
+        "./objects.ss"
+        "./model-objects.ss"
+        "./execution-engine.ss")
 (export BranchSpecList
         AgentSpecList
         BranchScoreFn
         TreeSearchReportType
         DeepTreeReportType
         AgentLifecycleReportType
+        ModelInstanceType
+        ExecutionEngineType
+        BatchContextType
+        DecodeContextType
         InferenceEngineScopeType)
 
 (define-type (BranchSpecList @ Type.)
@@ -33,6 +39,18 @@
 (define-type (AgentLifecycleReportType @ Type.)
   .element?: agent-lifecycle-report?)
 
+(define-type (ModelInstanceType @ Type.)
+  .element?: model-instance?)
+
+(define-type (ExecutionEngineType @ Type.)
+  .element?: engine-instance?)
+
+(define-type (BatchContextType @ Type.)
+  .element?: batch-context?)
+
+(define-type (DecodeContextType @ Type.)
+  .element?: decode-context?)
+
 (define-type InferenceEngineScopeType
   (.cc (Record run-continuation-tree-search:
                [(.cc Function. inputs: [KVPoolType (List String) BranchSpecList BranchScoreFn]
@@ -43,6 +61,15 @@
                      outputs: [DeepTreeReportType])]
                run-agent-suspend-lifecycle:
                [(.cc Function. inputs: [KVPoolType AgentSpecList]
-                     outputs: [AgentLifecycleReportType])])
+                     outputs: [AgentLifecycleReportType])]
+               model-create:
+               [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer Integer Integer]
+                     outputs: [Any])]
+               engine-create:
+               [(.cc Function. inputs: [String ModelInstanceType Any Integer Integer]
+                     outputs: [Any])]
+               batch-ctx-create:
+               [(.cc Function. inputs: [ModelInstanceType Integer Integer]
+                     outputs: [Any])])
        identity: 'inference-engine/scope
        sealed: #t))

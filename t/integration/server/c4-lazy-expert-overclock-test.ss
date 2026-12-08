@@ -16,11 +16,11 @@
 ;;;   4. Live CPU & Apple Silicon Metal 0-ULP (`B=1 == B=4`) MoE invariance across
 ;;;      C4 cold unload & lazy reload.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .o .@ .call .mix)
         (only-in :std/encoding/json string->json JSONReadOptions)
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/profiles/inference/headroom-overclock

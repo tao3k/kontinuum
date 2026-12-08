@@ -15,6 +15,7 @@
 ;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :std/test

@@ -10,6 +10,7 @@
 ;;;   3. NeoX RoPE 4-wide NEON rotation bit-exact parity across heads & steps
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/csrc/ffi)
 

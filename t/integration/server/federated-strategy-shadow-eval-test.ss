@@ -24,7 +24,8 @@
 ;;;        counts live `live-pareto-kdt-observe-wave!` waves, and double
 ;;;        `shutdown-live-cadence-orchestrator!` clears all hooks idempotently with zero leaks.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/os/pid
         :std/string/utf8
         :std/net/address
@@ -37,7 +38,6 @@
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator

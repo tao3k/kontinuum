@@ -12,6 +12,7 @@
 ;;; falls back to a portable sequential nursery.
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/csrc/ffi
         "types.ss")
 

@@ -8,8 +8,7 @@
 ;;; promotion/rollback C11 actuators.
 
 (import :tao3k/kontinuum/reasoning/evolution/engine
-        :tao3k/kontinuum/csrc/ffi-platform
-        (only-in :tao3k/kontinuum/csrc/ffi-engine c-kont-metal-available))
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/engine)
         run-isolated-metal-eval

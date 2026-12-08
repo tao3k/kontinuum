@@ -3,7 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Yuanxu qualification test for `Runtime.evolution`.
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :tao3k/kontinuum/csrc/ffi
         "../../../../runtime/evolution/metal-eval-bridge.ss")
 (export evolution-test)

@@ -6,10 +6,10 @@
 ;;; `tool_choice` / `parallel_tool_calls`, and Zero-Leak Streaming SSE
 ;;; `delta.tool_calls` Runtime Glue for PR #1's Sealed 5-Route OpenAI Server.
 
-(import :std/sync/atomic
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/plan-repair

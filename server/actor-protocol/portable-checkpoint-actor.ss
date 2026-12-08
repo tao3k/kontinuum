@@ -22,7 +22,8 @@
 ;;;        directly to `descriptor.dfa-state`, and execute SRFI-226 delimited
 ;;;        semantic suffix repair with exact `live_cow_slabs == slabs_before`.
 
-(import :std/actor
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/control
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/csrc/ffi-engine

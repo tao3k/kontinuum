@@ -19,14 +19,13 @@
 ;;;      when a `serve-ensemble-handle` is active (`attach-ensemble-federated-evolution!`).
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         (only-in :clan/poo/object .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/std/algorithms/residency-vm
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator

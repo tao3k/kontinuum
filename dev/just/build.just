@@ -3,7 +3,7 @@
 
 # Auto-discovered portable OS-agnostic C11 substrate sources (zero manual source lists).
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_dirs := "csrc/core csrc/formats csrc/tokenizers csrc/backends/cpu csrc/backends/linear"
+c_portable_dirs := "csrc/tokenizers"
 cpu_verify_cflags := env_var_or_default("KONTINUUM_CPU_CFLAGS", if os() == "macos" { "-O3 -std=c11 -Wall -Wextra -Werror" } else { "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror" })
 cpu_expected_isa := env_var_or_default("KONTINUUM_EXPECTED_ISA", "")
 cpu_verify_scalar := env_var_or_default("KONTINUUM_VERIFY_SCALAR", "1")
@@ -99,7 +99,7 @@ build-native-lib: generate-metal-shaders
     cc_prefix=""; if command -v ccache >/dev/null 2>&1; then cc_prefix="ccache "; fi; \
     c_srcs=$(find {{ c_portable_dirs }} -name '*.c' | sort); \
     m_srcs=""; \
-    if [ "$(uname -s)" = "Darwin" ]; then m_srcs=$(find csrc/backends/metal csrc/backends/linear -name '*.m' | sort); fi; \
+    if [ "$(uname -s)" = "Darwin" ]; then m_srcs=$(find csrc/backends/metal -name '*.m' | sort); fi; \
     dep_stale() { \
       local src="$1" obj="$2" dep="$2.d"; \
       if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ] || [ ! -f "$dep" ]; then return 0; fi; \
@@ -126,15 +126,15 @@ build-native-lib: generate-metal-shaders
       if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
         printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
           set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; dep="${obj}.d"; cache="'"$obj_cache"'"; \
-          flags="-O3 -std=c11 -Wall -Wextra -fPIC -I\"'"$root"'/csrc/include\" -I\"'"$root"'/csrc/core\" -I\"'"$root"'/csrc/tokenizers\" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL"; \
+          flags="-O3 -std=c11 -Wall -Wextra -fPIC -I\"'"$root"'/csrc/include\" -I\"'"$root"'/csrc/tokenizers\" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL"; \
           if [ -n "'"$cc_prefix"'" ]; then \
-            ccache cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
+            ccache cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
           else \
-            key=$( (printf "c:%s\n" "$flags"; cc -E -P -std=c11 -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}") | shasum -a 256 | awk "{print \$1}" ); \
+            key=$( (printf "c:%s\n" "$flags"; cc -E -P -std=c11 -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}") | shasum -a 256 | awk "{print \$1}" ); \
             if [ -f "$cache/$key.o" ] && [ -f "$cache/$key.d" ]; then \
               cp -f "$cache/$key.o" "$obj"; cp -f "$cache/$key.d" "$dep"; touch "$obj" "$dep"; \
             else \
-              cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
+              cc -O3 -std=c11 -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/tokenizers" -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "$obj"; \
               cp -f "$obj" "$cache/$key.o.tmp.$$" && mv -f "$cache/$key.o.tmp.$$" "$cache/$key.o"; \
               cp -f "$dep" "$cache/$key.d.tmp.$$" && mv -f "$cache/$key.d.tmp.$$" "$cache/$key.d"; \
             fi; \
@@ -144,13 +144,13 @@ build-native-lib: generate-metal-shaders
         printf '%s' "$need_m" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
           set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; dep="${mobj}.d"; cache="'"$obj_cache"'"; gen="'"$rt"'/generated"; \
           if [ -n "'"$cc_prefix"'" ]; then \
-            ccache cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+            ccache cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
           else \
-            key=$( (printf "m:arc:O3\n"; cc -E -P -fobjc-arc -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}") | shasum -a 256 | awk "{print \$1}" ); \
+            key=$( (printf "m:arc:O3\n"; cc -E -P -fobjc-arc -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}") | shasum -a 256 | awk "{print \$1}" ); \
             if [ -f "$cache/$key.o" ] && [ -f "$cache/$key.d" ]; then \
               cp -f "$cache/$key.o" "$mobj"; cp -f "$cache/$key.d" "$dep"; touch "$mobj" "$dep"; \
             else \
-              cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
+              cc -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/backends/metal" -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "$mobj"; \
               cp -f "$mobj" "$cache/$key.o.tmp.$$" && mv -f "$cache/$key.o.tmp.$$" "$cache/$key.o"; \
               cp -f "$dep" "$cache/$key.d.tmp.$$" && mv -f "$cache/$key.d.tmp.$$" "$cache/$key.d"; \
             fi; \
@@ -161,17 +161,13 @@ build-native-lib: generate-metal-shaders
           -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lpthread -lm \
           -install_name "$lib" -o "$lib"; \
       fi; \
-      wbin="$rt/kontinuum-metal-eval-worker"; wsrc="$root/csrc/backends/metal/kontinuum_metal_eval_worker.c"; \
-      if [ ! -f "$wbin" ] || [ "$wsrc" -nt "$wbin" ] || [ "$lib" -nt "$wbin" ]; then \
-        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -I"$root/csrc/include" "$wsrc" \
-          -L"$rt" -lkontinuum_substrate -Wl,-rpath,"$rt" -o "$wbin"; \
-      fi; \
+      rm -f "$rt/kontinuum-metal-eval-worker"; \
     else \
       if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
         printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
           set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; dep="${obj}.d"; \
           '"$cc_prefix"'cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -MMD -MF "$dep" -c \
-            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
+            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/tokenizers" \
             "'"$root"'/${src}" -o "${obj}"' _; \
       fi; \
       if [ "$need_link" -eq 1 ] || [ ! -f "$lib" ]; then \

@@ -10,6 +10,7 @@
 ;;;   4. On-Disk HF Gemma-4 Safetensors Checkpoint -> WBT Install -> F32 & MXFP4 0-ULP
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test

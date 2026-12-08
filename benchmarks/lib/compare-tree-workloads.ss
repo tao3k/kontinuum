@@ -8,6 +8,7 @@
 ;;;   [2] Mid-Stream Dependent Semantic Contract Rollback (SRFI-226 Checkpoint)
 
 (import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/benchmarks/lib/common)

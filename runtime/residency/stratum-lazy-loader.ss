@@ -14,14 +14,11 @@
 ;;;     and GGUF 3-segment `(gate, up, down)` physical extent index.
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/csrc/ffi-engine
-        (only-in :tao3k/kontinuum/csrc/ffi-looped c-kont-model-mmap-bytes)
         (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-mmap-copy-u8)
-        (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 c-kont-mtl-cap-buf-alloc c-kont-mtl-cap-release)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  headroom-overclock-desc

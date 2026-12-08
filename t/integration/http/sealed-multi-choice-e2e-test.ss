@@ -20,7 +20,8 @@
 ;;;      - Fail-closed 400 validation errors (`n=0`, `n=17`, out-of-range penalties/bias)
 ;;;      - Clean SIGTERM drain with `live_cow_slabs=0, dram_live_slabs=0`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/encoding/json
         :std/os/signal

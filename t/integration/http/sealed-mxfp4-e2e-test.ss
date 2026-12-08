@@ -12,7 +12,8 @@
 ;;;        SSE streaming, Byte-DFA `json_object`, COW `n=4` branching, exact
 ;;;        `Safetensors == GGUF` and `Metal == CPU` generated text parity, and `live_cow_slabs=0`.
 
-(import :std/test
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         :tao3k/kontinuum/csrc/ffi

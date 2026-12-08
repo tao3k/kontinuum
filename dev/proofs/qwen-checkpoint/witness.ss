@@ -1,7 +1,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; One SMP handler drives either bound plan. Only the numerical reference
 ;;; and the observer use the parent pipe. SSE uses the native serving writer.
-(import :std/control :std/encoding/json :std/net/http/server :std/time/timeout
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control :std/encoding/json :std/net/http/server :std/time/timeout
         :tao3k/kontinuum/csrc/ffi :tao3k/kontinuum/server/http-plane/http-json)
 
 (def in (current-input-port))

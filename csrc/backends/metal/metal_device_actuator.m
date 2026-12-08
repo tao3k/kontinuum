@@ -19,12 +19,13 @@
 #include <sys/resource.h>
 
 kont_gpu_device_t *kont_gpu_dev_create(kont_gguf_store_t *store) {
-    if (!store || !store->dev) return NULL;
+    id<MTLDevice> dev = (store && store->dev) ? store->dev : MTLCreateSystemDefaultDevice();
+    if (!dev) return NULL;
     @autoreleasepool {
         kont_gpu_device_t *d = (kont_gpu_device_t *)calloc(1u, sizeof(*d));
         if (!d) return NULL;
         d->store = store;
-        d->dev   = store->dev;
+        d->dev   = dev;
         d->queue = [d->dev newCommandQueue];
         d->dummy_buf = [d->dev newBufferWithLength:4096u options:MTLResourceStorageModeShared];
         if (!d->queue || !d->dummy_buf) {
@@ -71,7 +72,7 @@ uint64_t kont_gpu_dev_buf_bytes(const kont_gpu_device_t *d, uint32_t buf_id) {
 
 int32_t kont_gpu_dev_bind_weight(kont_gpu_device_t *d, const char *tensor_name,
                                  uint64_t out_info_2[2]) {
-    if (!d || !tensor_name || d->n_weights >= KONT_DEV_MAX_WEIGHTS) return -1;
+    if (!d || !d->store || !tensor_name || d->n_weights >= KONT_DEV_MAX_WEIGHTS) return -1;
     kont_gpu_wref_t wr;
     if (!kont_gguf_store_ensure_gpu_tensor(d->store, tensor_name, &wr)) return -1;
     uint32_t id = d->n_weights++;
@@ -152,6 +153,10 @@ int32_t kont_gpu_dev_compile_pso(kont_gpu_device_t *d, const char *shader_src,
     @autoreleasepool {
         NSError *err = nil;
         MTLCompileOptions *opts = [MTLCompileOptions new];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
         NSString *src = [NSString stringWithUTF8String:shader_src];
         if (!src) return -2;
         id<MTLLibrary> lib = [d->dev newLibraryWithSource:src options:opts error:&err];
