@@ -46,7 +46,8 @@
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront
-        :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode)
+        :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
+        :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` 3-in-1 roundtrip capable).
 (def PlasLiveMetalMetrics
@@ -734,14 +735,21 @@
                        (if (hash-table? p) p obj)))
              (slot   (if (http-str-find-sub (string-downcase mstr) "gemma" 0)
                        (.@ gw gemma-slot) (.@ gw qwen-slot)))
+             (active (active-stream-policy-for-model (.@ slot id)))
              (mtx    (.@ ps state-mtx)))
         (mutex-lock! mtx)
         (let ((rec (with-exception-catcher
                      (lambda (e) (mutex-unlock! mtx) (raise e))
                      (lambda ()
-                       (let ((r (plas-run-stream-decode! slot prompt policy-override: pol-ov)))
+                       (let ((r (plas-run-stream-decode! slot prompt policy: active policy-override: pol-ov)))
                          (mutex-unlock! mtx) r)))))
           (cons "200 OK" (proto->json-hash PlasStreamDecodeMetrics rec)))))
+
+     ((http-rl-match? rl "POST" "/v1/plas/policy/evolve")
+      (plas-handle-policy-evolve-http! gw ps body))
+
+     ((http-rl-match? rl "GET" "/v1/plas/policy/active")
+      (plas-handle-policy-active-http))
 
      (else #f))))
 

@@ -558,6 +558,59 @@ static inline int32_t kont_idwr_plas_stream_decode_admitted(
     return 1;
 }
 
+/* =========================================================================
+ * REQ-IDWR-116 (Wave-11): Generic Declarative POO + `json-proto` Live
+ *               Evolution Engine (`Evolvable.` mixin + `EvolutionEngine.`)
+ *               with Default-Deny Frozen-Slot SRFI-226 Sealing (`+0` new FFI
+ *               -> 18 total; `generations >= 2`, `candidates >= 4`,
+ *               `admitted >= 2`, `rejected >= 1`, `sealed_rejects >= 1`,
+ *               SRFI-226 `0`-byte rollback; `dual_models >= 2`,
+ *               `generic_domains >= 2`, `base_immut = 1`, `lineage_depth >= 2`,
+ *               `snapshot_rt = 1`, `promoted = 1`; `100%` bit-exact parity,
+ *               `0 ppm` drift, `<= 512 MiB` RAM; 3 orthogonal Z3 mutants ->
+ *               335/335 / 63rd SysML v2!).
+ * ========================================================================= */
+static inline int32_t kont_idwr_plas_policy_evolution_admitted(
+    uint32_t abi_check_ok,
+    uint32_t total_ffi_count,
+    uint32_t new_ffi_count,
+    uint32_t generations_run,
+    uint32_t candidates_evaluated,
+    uint32_t candidates_admitted,
+    uint32_t candidates_rejected,
+    uint32_t sealed_slot_rejects,
+    uint32_t srfi_rollbacks_proven,
+    uint32_t rollback_bytes,
+    uint32_t dual_models_evolved,
+    uint32_t generic_domains_proven,
+    uint32_t min_champion_speedup_milli,
+    uint32_t min_champion_accept_pct,
+    uint32_t champion_parity_pct,
+    uint32_t champion_drift_ppm,
+    uint32_t base_immutable_ok,
+    uint32_t lineage_depth,
+    uint32_t snapshot_roundtrip_ok,
+    uint32_t active_promoted,
+    uint32_t reloads,
+    uint32_t peak_phys_mb,
+    uint32_t peak_mtl_mb,
+    uint32_t nan_inf_count) {
+#ifndef MUTANT_IDWR_EVOL116_ALLOW_NEW_FFI_OR_SHALLOW_EVOLUTION
+    if (abi_check_ok != 1u || total_ffi_count == 0u || total_ffi_count > 18u || new_ffi_count != 0u) return 0;
+    if (generations_run < 2u || candidates_evaluated < 4u || candidates_admitted < 2u) return 0;
+    if (candidates_rejected < 1u || sealed_slot_rejects < 1u || srfi_rollbacks_proven < 1u || rollback_bytes != 0u) return 0;
+#endif
+#ifndef MUTANT_IDWR_EVOL116_SKIP_IMMUTABILITY_OR_SNAPSHOT_PROMOTION
+    if (dual_models_evolved < 2u || generic_domains_proven < 2u || min_champion_speedup_milli < 1500u || min_champion_accept_pct < 75u) return 0;
+    if (base_immutable_ok != 1u || lineage_depth < 2u || snapshot_roundtrip_ok != 1u || active_promoted != 1u) return 0;
+#endif
+#ifndef MUTANT_IDWR_EVOL116_SKIP_PARITY_OR_MEM_CEILING
+    if (champion_parity_pct != 100u || champion_drift_ppm != 0u || reloads != 0u) return 0;
+    if (peak_phys_mb == 0u || peak_phys_mb > 512u || peak_mtl_mb > 512u || nan_inf_count != 0u) return 0;
+#endif
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

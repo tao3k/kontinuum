@@ -491,5 +491,53 @@ int main(void) {
             1u, 18u, 0u, 8u, 4u, 4u, 32u, 2u, 2600u, 92u, 1u, 0u,
             60u, 350u, 2u, 1024u, 1024u, 1u) == 0);
     }
+
+    /* 116. REQ-IDWR-116 (Wave-11): Generic Declarative POO + `json-proto` Live
+     *      Evolution Engine (`Evolvable.` + `EvolutionEngine.`) with Default-Deny
+     *      Frozen-Slot SRFI-226 Sealing (`+0` new FFI -> 18 total; `gens >= 2`,
+     *      `cands >= 4`, `adm >= 2`, `rej >= 1`, `sealed_rej >= 1`, SRFI-226
+     *      0-byte rollback, `dual_models >= 2`, `generic_domains >= 2`,
+     *      `base_immut = 1`, `lineage_depth >= 2`, `snap_rt = 1`, `promoted = 1`,
+     *      `100%` parity, `0 ppm` drift, `<= 512 MiB` RAM; 3 orthogonal Z3
+     *      mutants -> 335/335 / 63rd SysML v2 package!) */
+    {
+        uint32_t ab = nondet_u32(), tf = nondet_u32(), nf_ffi = nondet_u32(), gn = nondet_u32();
+        uint32_t ce = nondet_u32(), ca = nondet_u32(), cr = nondet_u32(), sl = nondet_u32();
+        uint32_t rb = nondet_u32(), rbb = nondet_u32(), dm = nondet_u32(), gd = nondet_u32();
+        uint32_t sp = nondet_u32(), ac = nondet_u32(), tp = nondet_u32(), dp = nondet_u32();
+        uint32_t im = nondet_u32(), ld = nondet_u32(), sr = nondet_u32(), pr = nondet_u32();
+        uint32_t rl = nondet_u32(), pp = nondet_u32(), pm = nondet_u32(), nan = nondet_u32();
+
+        if (kont_idwr_plas_policy_evolution_admitted(
+                ab, tf, nf_ffi, gn, ce, ca, cr, sl, rb, rbb, dm, gd, sp, ac,
+                tp, dp, im, ld, sr, pr, rl, pp, pm, nan)) {
+            assert(ab == 1u && tf >= 1u && tf <= 18u && nf_ffi == 0u);
+            assert(gn >= 2u && ce >= 4u && ca >= 2u && cr >= 1u && sl >= 1u && rb >= 1u && rbb == 0u);
+            assert(dm >= 2u && gd >= 2u && sp >= 1500u && ac >= 75u);
+            assert(im == 1u && ld >= 2u && sr == 1u && pr == 1u);
+            assert(tp == 100u && dp == 0u && rl == 0u);
+            assert(pp >= 1u && pp <= 512u && pm <= 512u && nan == 0u);
+        }
+
+        /* Positive witness: 18 FFI (+0 new), 2 gens, 5 cands, 1 sealed-slot reject, 2 domains */
+        assert(kont_idwr_plas_policy_evolution_admitted(
+            1u, 18u, 0u, 2u, 5u, 4u, 1u, 1u, 1u, 0u, 2u, 2u, 2400u, 87u,
+            100u, 0u, 1u, 3u, 1u, 1u, 0u, 460u, 100u, 0u) == 1);
+
+        /* Negative witness 1 (kills MUTANT_IDWR_EVOL116_ALLOW_NEW_FFI_OR_SHALLOW_EVOLUTION) */
+        assert(kont_idwr_plas_policy_evolution_admitted(
+            0u, 24u, 6u, 1u, 1u, 1u, 0u, 0u, 0u, 4096u, 2u, 2u, 2400u, 87u,
+            100u, 0u, 1u, 3u, 1u, 1u, 0u, 460u, 100u, 0u) == 0);
+
+        /* Negative witness 2 (kills MUTANT_IDWR_EVOL116_SKIP_IMMUTABILITY_OR_SNAPSHOT_PROMOTION) */
+        assert(kont_idwr_plas_policy_evolution_admitted(
+            1u, 18u, 0u, 2u, 5u, 4u, 1u, 1u, 1u, 0u, 1u, 1u, 900u, 30u,
+            100u, 0u, 0u, 1u, 0u, 0u, 0u, 460u, 100u, 0u) == 0);
+
+        /* Negative witness 3 (kills MUTANT_IDWR_EVOL116_SKIP_PARITY_OR_MEM_CEILING) */
+        assert(kont_idwr_plas_policy_evolution_admitted(
+            1u, 18u, 0u, 2u, 5u, 4u, 1u, 1u, 1u, 0u, 2u, 2u, 2400u, 87u,
+            70u, 420u, 1u, 3u, 1u, 1u, 2u, 1024u, 1024u, 1u) == 0);
+    }
     return 0;
 }

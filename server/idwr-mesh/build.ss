@@ -24,6 +24,8 @@
         "scheme-model-bundle"
         "plas-epistemic-wavefront"
         "plas-stream-decode"
+        "evolution-engine"
+        "plas-policy-evolution"
         "plas-serving-router"
         "zerocopy-head-and-breath"
         "epistemic-pipeline"
