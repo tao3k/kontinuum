@@ -27,6 +27,8 @@
   residency-inward-hi
   residency-evict-admitted?
   residency-admit-admitted?
+  slc-partition-within-quota?
+  slc-host-ui-headroom-mib
   (struct-out residency-vm)
   residency-vm-create
   residency-vm-close!
@@ -347,6 +349,26 @@
       (u64vector-set! out14 13 (residency-vm-evictions vm))
       1)))
 
+;; Post-Bandwidth Shared SLC 3-Partition Quota (`REQ-KVRS-2..3`, `REQ-EMMU-SC-5`):
+;; `tlb <= 8 MiB`, `lattice <= 6 MiB`, `core <= 12 MiB`, combined `<= 24 MiB`,
+;; preserving `>= 8 MiB` host WindowServer UI headroom on `>= 32 MiB` chips.
+(def (slc-partition-within-quota? (tlb-mib : :fixnum)
+                                  (lattice-mib : :fixnum)
+                                  (core-mib : :fixnum)
+                                  (chip-slc-mib 32)) => :boolean
+  (let ((total (fx+ tlb-mib lattice-mib core-mib)))
+    (and (fx>= tlb-mib 0) (fx<= tlb-mib 8)
+         (fx>= lattice-mib 0) (fx<= lattice-mib 6)
+         (fx>= core-mib 0) (fx<= core-mib 12)
+         (fx<= total 24)
+         (fx>= (fx- chip-slc-mib total) 8))))
+
+(def (slc-host-ui-headroom-mib (tlb-mib : :fixnum)
+                               (lattice-mib : :fixnum)
+                               (core-mib : :fixnum)
+                               (chip-slc-mib 32)) => :fixnum
+  (fxmax 0 (fx- chip-slc-mib (fx+ tlb-mib lattice-mib core-mib))))
+
 (.def (DemandPagedResidencyGovernor. self [AlgorithmEngineBase.])
   feature-name: 'residency-vm
   implementation-name: 'demand-paged-qsbr-lfu-lru-residency-governor
@@ -359,4 +381,6 @@
   reclaim-cold!: residency-vm-reclaim-cold!
   set-budget!: residency-vm-set-budget!
   slot-resident-bytes: residency-vm-slot-resident-bytes
-  stats!: residency-vm-stats!)
+  stats!: residency-vm-stats!
+  slc-within-quota?: slc-partition-within-quota?
+  slc-ui-headroom: slc-host-ui-headroom-mib)

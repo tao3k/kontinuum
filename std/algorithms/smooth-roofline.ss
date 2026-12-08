@@ -19,6 +19,10 @@
   little-law-sram-occupancy
   occupancy-effective-bw-scale
   select-pareto-min-cost
+  clamp-vsync-slice-us
+  vsync-microquantum-admissible?
+  vsync-tree-width-clamp
+  l3-dispatch-no-allocate?
   SmoothRooflineOptimizer.)
 
 ;; Smooth Roofline execution time (microseconds) with partial memory/compute
@@ -64,6 +68,38 @@
           (lp (cdr cs) cand c)
           (lp (cdr cs) best best-cost))))))
 
+;; Post-Bandwidth Two-Sided VSync Pareto Micro-Quantum Clamp (`[800, 1500] us`).
+;; Guarantees `<= 10%` fixed dispatch overhead (`80 us / 800 us`) and
+;; `>= 5333 us` host UI margin (`8333 - 2 * 1500`) inside 120Hz VSync frames.
+(def (clamp-vsync-slice-us (req-us : :fixnum)) => :fixnum
+  (fxmax 800 (fxmin 1500 req-us)))
+
+(def (vsync-microquantum-admissible? (slice-us : :fixnum)
+                                     (in-flight : :fixnum)
+                                     (fixed-ovh-us 80)
+                                     (max-ovh-pct 10)
+                                     (vsync-frame-us 8333)
+                                     (ui-margin-us 5333)) => :boolean
+  (and (fx>= slice-us 800)
+       (fx<= slice-us 1500)
+       (fx>= in-flight 1)
+       (fx<= in-flight 2)
+       (fx<= (fx* 100 fixed-ovh-us) (fx* max-ovh-pct slice-us))
+       (fx<= (fx+ (fx* in-flight slice-us) ui-margin-us) vsync-frame-us)))
+
+;; Dual-constraint VSync speculative tree-width clamp (`W <= 16`, `slice <= 1500 us`).
+(def (vsync-tree-width-clamp (requested-w : :fixnum)
+                             (per-branch-us : :fixnum)) => :fixnum
+  (let* ((w-cap (fxmax 1 (fxmin 16 requested-w)))
+         (by-us (if (fx<= per-branch-us 0)
+                  w-cap
+                  (fxmax 1 (fxquotient 1500 per-branch-us)))))
+    (fxmin w-cap by-us)))
+
+;; Mandatory streaming `No-Allocate` SLC bypass on L3 DRAM weight dispatches.
+(def (l3-dispatch-no-allocate? (dram-weight-bytes : :fixnum)) => :boolean
+  (fx> dram-weight-bytes 0))
+
 (.def (SmoothRooflineOptimizer. self [SpinlockMemoizedMixin.])
   feature-name: 'smooth-roofline-optimizer
   implementation-name: 'williams-waterman-patterson-smooth-roofline-pareto-solver
@@ -75,4 +111,8 @@
   bw-scale: (lambda (tgs min-tgs)
               (occupancy-effective-bw-scale tgs min-tgs))
   select-pareto: (lambda (candidates cost-fn)
-                   (select-pareto-min-cost candidates cost-fn)))
+                   (select-pareto-min-cost candidates cost-fn))
+  clamp-vsync-slice: clamp-vsync-slice-us
+  vsync-admissible?: vsync-microquantum-admissible?
+  clamp-tree-width: vsync-tree-width-clamp
+  no-allocate-bypass?: l3-dispatch-no-allocate?)

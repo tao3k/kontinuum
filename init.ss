@@ -34,7 +34,9 @@
       +spec-roofline
       +plas-tree-reshaper
       +utf-bpe-normalizer
-      +lossless-gemv-cegar-planner)
+      +lossless-gemv-cegar-planner
+      +epistemic-tlb-slab
+      +epistemic-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

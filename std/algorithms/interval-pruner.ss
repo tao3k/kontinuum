@@ -24,6 +24,7 @@
   interval-pruner-close!
   interval-pruner-build-block!
   interval-pruner-prune!
+  margin-safe-attention-certify
   IntervalBoundPruner.)
 
 (defstruct interval-pruner-slab
@@ -202,6 +203,17 @@
                       (u32vector-set! out-kept-u32 n-kept b)
                       (lp (fx+ b 1) (fx+ n-elig 1) (fx+ n-kept 1) n-pruned n-prot))))))))))))
 
+;; Post-Bandwidth Margin-Safe Interval Attention Certificate:
+;; Certifies `0` argmax flips iff `logit-top - logit-second > 2.0 * max-perturb`.
+;; Whenever margin narrows (`<= 2.0 * max-perturb`), fails closed to exact full-page audit.
+(def (margin-safe-attention-certify (logit-top : :flonum)
+                                    (logit-second : :flonum)
+                                    (max-perturb : :flonum)) => :symbol
+  (if (and (fl>= max-perturb 0.0)
+           (fl> (fl- logit-top logit-second) (fl* 2.0 max-perturb)))
+    'skip-safe
+    'audit-full-ulp))
+
 (.def (IntervalBoundPruner. self [AlgorithmEngineBase.])
   feature-name: 'interval-pruner
   implementation-name: 'outward-rounded-fp16-super32-interval-pruner
@@ -212,4 +224,5 @@
   build-block!: (lambda (slab idx keys nt dom seq-ver)
                   (interval-pruner-build-block! slab idx keys nt dom seq-ver))
   prune!: (lambda (slab q nb dom ns nl thresh out-idx out-stats)
-            (interval-pruner-prune! slab q nb dom ns nl thresh out-idx out-stats)))
+            (interval-pruner-prune! slab q nb dom ns nl thresh out-idx out-stats))
+  certify-margin: margin-safe-attention-certify)

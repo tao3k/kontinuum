@@ -19,7 +19,9 @@
         "spec-roofline.ss"
         "plas-tree-reshaper.ss"
         (only-in "utf-bpe-normalizer.ss" UtfBpeNormalizer.)
-        (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.))
+        (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.)
+        (only-in "epistemic-tlb-slab.ss" EpistemicTlbSlab.)
+        (only-in "epistemic-governor.ss" EpistemicGovernor.))
 
 (export
   SmoothRooflineOptimizer.
@@ -39,4 +41,6 @@
   SingleUserConstantBudgetReshaper.
   CloudConfidenceTruncateReshaper.
   UtfBpeNormalizer.
-  LosslessGemvCegarPlanner.)
+  LosslessGemvCegarPlanner.
+  EpistemicTlbSlab.
+  EpistemicGovernor.)

@@ -29,7 +29,9 @@
           kontinuum.cap.spec-roofline
           kontinuum.cap.plas-tree-reshaper
           kontinuum.cap.utf-bpe-normalizer
-          kontinuum.cap.lossless-gemv-cegar-planner)
+          kontinuum.cap.lossless-gemv-cegar-planner
+          kontinuum.cap.epistemic-tlb-slab
+          kontinuum.cap.epistemic-governor)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -49,7 +51,9 @@
                           spec-roofline: impl.SpeculativeRooflineSolver.
                           plas-tree-reshaper: impl.PlasTreeReshaper.
                           utf-bpe-normalizer: impl.UtfBpeNormalizer.
-                          lossless-gemv-cegar-planner: impl.LosslessGemvCegarPlanner.)))
+                          lossless-gemv-cegar-planner: impl.LosslessGemvCegarPlanner.
+                          epistemic-tlb-slab: impl.EpistemicTlbSlab.
+                          epistemic-governor: impl.EpistemicGovernor.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -65,4 +69,6 @@
               spec-roofline
               plas-tree-reshaper
               utf-bpe-normalizer
-              lossless-gemv-cegar-planner))
+              lossless-gemv-cegar-planner
+              epistemic-tlb-slab
+              epistemic-governor))
