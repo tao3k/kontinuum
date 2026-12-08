@@ -31,7 +31,12 @@
         byte-dfa-step-token
         byte-dfa-get-state-mask
         byte-dfa-state-allowed-tokens-s32!
-        byte-dfa-jump-forward-s32!)
+        byte-dfa-jump-forward-s32!
+        (struct-out perm-byte-dfa)
+        byte-dfa-mount-perm-csr
+        byte-dfa-perm-step
+        byte-dfa-perm-accept?
+        byte-dfa-perm-match-bytes)
 
 (def +dfa-max-states+ 65536)
 
@@ -391,3 +396,69 @@
                       (begin
                         (s32vector-set! out-s32 k tid)
                         (lp (fx+ k 1) ns)))))))))))))
+
+;; ============================================================================
+;; Zero-Copy Pointer-Free `___PERM` CSR DFA Mount (Memory-Domain Matrix #2)
+;; ============================================================================
+;; Directly binds immutable `___PERM` `.o1` arrays (`state-offsets`, `edge-symbols`,
+;; `edge-targets`, `accept-bitset`) into `runtime/emmu-kv/byte-dfa` with 0 copies,
+;; 0 heap allocations, and 0 GC pointers on transition lookup.
+
+(defstruct perm-byte-dfa
+  ((num-states    : :fixnum)
+   (state-offsets : :u32vector)
+   (edge-symbols  : :u32vector)
+   (edge-targets  : :u32vector)
+   (accept-bitset : :u64vector))
+  final: #t)
+
+(def (byte-dfa-mount-perm-csr (num-states : :fixnum)
+                              (state-offsets : :u32vector)
+                              (edge-symbols : :u32vector)
+                              (edge-targets : :u32vector)
+                              (accept-bitset : :u64vector))
+  (when (or (fx<= num-states 0)
+            (not (fx= (##u32vector-length state-offsets) (fx+ num-states 1)))
+            (not (fx= (##u32vector-length edge-symbols) (##u32vector-length edge-targets))))
+    (error "byte-dfa-mount-perm-csr: invalid CSR geometry" num-states))
+  (make-perm-byte-dfa num-states state-offsets edge-symbols edge-targets accept-bitset))
+
+;; Zero-allocation binary search DFA step over mounted `___PERM` CSR arrays.
+;; Returns next state fixnum, or `-1` on rejected transition.
+(def (byte-dfa-perm-step (dfa : perm-byte-dfa) (state : :fixnum) (sym : :fixnum)) => :fixnum
+  (if (or (##fx< state 0) (##fx>= state dfa.num-states))
+    -1
+    (let* ((offs dfa.state-offsets)
+           (syms dfa.edge-symbols)
+           (tgts dfa.edge-targets)
+           (lo0  (:- (##u32vector-ref offs state) :fixnum))
+           (hi0  (##fx- (:- (##u32vector-ref offs (##fx+ state 1)) :fixnum) 1)))
+      (let lp ((lo lo0 :- :fixnum) (hi hi0 :- :fixnum)) => :fixnum
+        (if (##fx> lo hi)
+          -1
+          (let* ((mid (##fxarithmetic-shift-right (##fx+ lo hi) 1))
+                 (ms  (:- (##u32vector-ref syms mid) :fixnum)))
+            (cond
+              ((##fx= ms sym) (:- (##u32vector-ref tgts mid) :fixnum))
+              ((##fx< ms sym) (lp (##fx+ mid 1) hi))
+              (else           (lp lo (##fx- mid 1))))))))))
+
+;; O(1) accept-state query over 60-bit-per-word unboxed `___PERM` bitset.
+(def (byte-dfa-perm-accept? (dfa : perm-byte-dfa) (state : :fixnum)) => :boolean
+  (if (or (##fx< state 0) (##fx>= state dfa.num-states))
+    #f
+    (let ((w-idx (##fxquotient state 60))
+          (b-idx (##fxremainder state 60)))
+      (if (##fx>= w-idx (##u64vector-length dfa.accept-bitset))
+        #f
+        (let ((word (:- (##u64vector-ref dfa.accept-bitset w-idx) :fixnum)))
+          (not (##fx= (##fxand (##fxarithmetic-shift-right word b-idx) 1) 0)))))))
+
+;; Zero-allocation full byte-sequence walk returning final state (`>= 0`) or `-1`.
+(def (byte-dfa-perm-match-bytes (dfa : perm-byte-dfa) (start-state : :fixnum)
+                                (buf : :u8vector) (start : :fixnum) (end : :fixnum))
+  => :fixnum
+  (let lp ((i start :- :fixnum) (st start-state :- :fixnum)) => :fixnum
+    (if (or (##fx>= i end) (##fx< st 0))
+      st
+      (lp (##fx+ i 1) (byte-dfa-perm-step dfa st (##u8vector-ref buf i))))))

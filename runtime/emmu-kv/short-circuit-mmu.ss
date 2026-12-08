@@ -18,6 +18,9 @@
         :std/sync/atomic
         :std/sync/threads
         :tao3k/kontinuum/std/contracts/objects
+        (prefix-in :tao3k/kontinuum/std/algorithms/epistemic-governor gov.)
+        :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
+        :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab)
 
 (export EpistemicLevelBase.
@@ -28,6 +31,7 @@
         UpwardCompilerMixin.
         ResidualStateMixin.
         FaultElevatorMixin.
+        EpistemicPersistenceMixin.
         ShortCircuitEmmu.
         make-eva
         make-short-circuit-emmu-instance)
@@ -94,18 +98,19 @@
         (begin
           (atomic-fxbox-fetch-add! (hash-ref st 'l2-faults) 1)
           (values L2EpistemicFaultLevel. -1 %emmu-deopt-sentinel))
-        (let* ((key (%eva-key eva))
-               (slot (with-lock (hash-ref st 'mu)
-                       (lambda () (hash-get (hash-ref st 'slot-index) key)))))
-          (if (and (fixnum? slot) (fx>= slot 0))
+        (let* ((slab (hash-ref st 'slab))
+               (key  (%eva-key eva))
+               ;; Lock-free, zero-GC-pointer flat `still` directory lookup (0 mutex, 0 heap hash-table).
+               (slot (gambit-emmu-slab-dir-lookup slab key)))
+          (if (fx>= slot 0)
             (let-values (((hit? handler)
                           (gambit-emmu-slab-lookup-tlb
-                           (hash-ref st 'slab) slot
+                           slab slot
                            (.@ eva split-merkle-spine)
                            (.@ eva invariant-mask)
                            (.@ eva intent-schema)
                            (.@ eva fwht-lanes))))
-              (if hit?
+              (if (eq? hit? 'l0-hit)
                 (begin
                   (atomic-fxbox-fetch-add! (hash-ref st 'l0-hits) 1)
                   (values L0MorphismTlbLevel. slot handler))
@@ -125,21 +130,24 @@
   probation-hits-required: +emmu-probation-hits-required+
 
   install-l0!:
-  (lambda (slot eva handler (warm-res #f) (trust-radius (.@ self default-trust-radius)))
+  (lambda (slot eva handler (warm-res #f) (trust-radius (.@ self default-trust-radius))
+                (rule-id 0) (guard-ir-digest 0))
     (let* ((st (.@ self state))
            (slab (hash-ref st 'slab))
            (key (%eva-key eva)))
       (gambit-emmu-slab-install-morphism!
        slab slot (.@ eva split-merkle-spine) (.@ eva invariant-mask)
        (.@ eva intent-schema) (.@ eva fwht-lanes) handler
-       trust-radius: (fxmin trust-radius (.@ L0MorphismTlbLevel. max-trust-radius)))
+       trust-radius: (fxmin trust-radius (.@ L0MorphismTlbLevel. max-trust-radius))
+       rule-id: rule-id
+       guard-ir-digest: guard-ir-digest
+       choice-context: (.@ eva choice-context))
+      (let ((added? (gambit-emmu-slab-dir-put! slab key slot)))
+        (when added? (atomic-fxbox-fetch-add! (hash-ref st 'active-bytes) 128)))
       (with-lock (hash-ref st 'mu)
         (lambda ()
-          (let ((prev? (hash-get (hash-ref st 'slot-index) key)))
-            (hash-put! (hash-ref st 'slot-index) key slot)
-            (when warm-res (hash-put! (hash-ref st 'warm-residuals) slot warm-res))
-            (hash-remove! (hash-ref st 'nvme-evicted) slot)
-            (unless prev? (atomic-fxbox-fetch-add! (hash-ref st 'active-bytes) 128)))))
+          (when warm-res (hash-put! (hash-ref st 'warm-residuals) slot warm-res))
+          (hash-remove! (hash-ref st 'nvme-evicted) slot)))
       slot))
 
   confirm-hit!:
@@ -270,8 +278,127 @@
                                            (fxmax 1 us-per-node)))))
       (fxmax 1 (fxmin req-width (fxmin (.@ self vsync-max-tree-width) max-by-us))))))
 
-;; ── 6. Unified Composable Short-Circuit EMMU Prototype ──
-(.def (ShortCircuitEmmu. self [FaultElevatorMixin.])
+;; ── 6. Mixin 5: Zero-Copy Slab Persistence, Boot Barrier & Symbolic-First Routing ──
+(.def (EpistemicPersistenceMixin. self [FaultElevatorMixin.])
+  slab-ready?:
+  (lambda ()
+    (fx= (atomic-fxbox-ref (hash-ref (.@ self state) 'slab-ready) (memory-order acquire)) 1))
+
+  runtime-online?:
+  (lambda ()
+    (fx= (atomic-fxbox-ref (hash-ref (.@ self state) 'runtime-online) (memory-order acquire)) 1))
+
+  ;; REQ-EZPR-5 Boot Barrier: NEVER transition online until `slab-ready?` is `#t`!
+  boot-online!:
+  (lambda ()
+    (let ((st (.@ self state)))
+      (if (fx= (atomic-fxbox-ref (hash-ref st 'slab-ready) (memory-order acquire)) 1)
+        (begin
+          (atomic-fxbox-set! (hash-ref st 'runtime-online) 1 (memory-order release))
+          #t)
+        #f)))
+
+  ;; Atomic alternating dual-superblock commit via `Std.Algorithms` `+epistemic-slab-packstore`.
+  commit-slab!:
+  (lambda (store-dir seal (simulate-crash-stage 'none))
+    (let* ((st   (.@ self state))
+           (slab (hash-ref st 'slab))
+           (snap (gambit-emmu-slab-snapshot-words slab))
+           (res  (epistemic-slab-store-commit-raw!
+                   store-dir (gambit-emmu-slab-capacity slab) snap 0 seal simulate-crash-stage)))
+      (when (slab-commit-result-committed? res)
+        (atomic-fxbox-set! (hash-ref st 'hydrated-gen)
+                           (slab-commit-result-generation res)
+                           (memory-order release)))
+      res))
+
+  ;; Cold-start verified hydration + ASLR-safe canonical closure re-binding (`REQ-EZPR-1..5`).
+  hydrate-slab!:
+  (lambda (store-dir live-seal (resolve-morphism #f))
+    (let* ((st   (.@ self state))
+           (slab (hash-ref st 'slab))
+           (raw  (epistemic-slab-store-hydrate-raw
+                   store-dir live-seal (gambit-emmu-slab-capacity slab)))
+           (disk-words (slab-raw-hydrate-result-words raw))
+           (gen        (slab-raw-hydrate-result-generation raw)))
+      (let-values (((restored rebound sentinels entries)
+                    (if (and (slab-raw-hydrate-result-hydrated-from-disk? raw)
+                             (u64vector? disk-words))
+                      (gambit-emmu-slab-hydrate-words!
+                        slab disk-words (slab-raw-hydrate-result-capacity-slots raw)
+                        resolve-morphism)
+                      (values 0 0 0 '()))))
+        (gambit-emmu-slab-dir-clear! slab)
+        (for-each
+          (lambda (e)
+            (let* ((slot   (car e))
+                   (bh     (cadr e))
+                   (dt     (caddr e))
+                   (ch-ctx (cadddr e))
+                   (key    (bitwise-xor
+                             (mask-unboxed-lane bh)
+                             (arithmetic-shift (fxand dt #xFFFFF) 20)
+                             (fxand ch-ctx #xFFFFF))))
+              (gambit-emmu-slab-dir-put! slab key slot)))
+          entries)
+        (atomic-fxbox-set! (hash-ref st 'active-bytes) (fx* rebound 128))
+        (atomic-fxbox-set! (hash-ref st 'hydrated-gen) gen (memory-order release))
+        (atomic-fxbox-set! (hash-ref st 'slab-ready) 1 (memory-order release))
+        (.o (generation          := gen)
+            (slab-ready?         := #t)
+            (hydrated-from-disk? := (slab-raw-hydrate-result-hydrated-from-disk? raw))
+            (fallback-used?      := (slab-raw-hydrate-result-fallback-used? raw))
+            (rejected-stale      := (slab-raw-hydrate-result-rejected-stale raw))
+            (rejected-corrupt    := (slab-raw-hydrate-result-rejected-corrupt raw))
+            (restored-cells      := restored)
+            (rebound-closures    := rebound)
+            (sentinel-slots      := sentinels)))))
+
+  ;; AOT tail-call morphism cascade + native SRFI-226 L2 fault suspension.
+  with-fault-prompt:
+  (lambda (thunk on-fault)
+    (with-epistemic-fault-prompt thunk on-fault))
+
+  tail-cascade:
+  (lambda (slots init-ctx)
+    (gambit-emmu-slab-tail-cascade (hash-ref (.@ self state) 'slab) slots init-ctx))
+
+  ;; Pure SRFI-230 pre-allocated immortal `still` `u8vector` ring slots (`gc = 0`).
+  enqueue-tx-frame!:
+  (lambda (src src-start len (flags 0))
+    (still-byte-ring-try-enqueue-slice! (hash-ref (.@ self state) 'tx-ring) src src-start len flags))
+
+  dequeue-tx-frame!:
+  (lambda (dst dst-start)
+    (still-byte-ring-try-dequeue-slice! (hash-ref (.@ self state) 'tx-ring) dst dst-start))
+
+  recv-port-into-ring!:
+  (lambda (port want-len (flags 0))
+    (still-byte-ring-try-read-from-port! (hash-ref (.@ self state) 'rx-ring) port want-len flags))
+
+  send-ring-to-port!:
+  (lambda (port)
+    (still-byte-ring-try-write-to-port! (hash-ref (.@ self state) 'tx-ring) port))
+
+  dequeue-rx-frame!:
+  (lambda (dst dst-start)
+    (still-byte-ring-try-dequeue-slice! (hash-ref (.@ self state) 'rx-ring) dst dst-start))
+
+  ;; Symbolic-First Routing & Cold-Novelty Fast-Bypass (`Std.Algorithms` `+epistemic-governor`).
+  route-symbolic-first:
+  (lambda (unresolved-bifurcations legal-choices
+           (fingerprint-known? #t) (grammar-constrained? #t) (recent-nsr-pct 85))
+    (if (and (fx> unresolved-bifurcations 0)
+             (gov.cold-novelty-fast-bypass? fingerprint-known? grammar-constrained? recent-nsr-pct))
+      'cold-novelty-l3-bypass
+      (gov.symbolic-route-decision unresolved-bifurcations legal-choices)))
+
+  disjoint-panel-foldable?:
+  (lambda (read-a write-a read-b write-b dep-depth)
+    (gov.disjoint-panel-foldable? read-a write-a read-b write-b dep-depth)))
+
+;; ── 7. Unified Composable Short-Circuit EMMU Prototype ──
+(.def (ShortCircuitEmmu. self [EpistemicPersistenceMixin.])
   feature-name: 'short-circuit-emmu
   implementation-name: 'pure-gambit-poo-short-circuit-emmu
   module-id: "default"
@@ -282,6 +409,9 @@
       (list (cons 'module-id (.@ self module-id))
             (cons 'active-bytes (atomic-fxbox-ref (hash-ref st 'active-bytes)))
             (cons 'quota-bytes (.@ self tlb-quota-bytes))
+            (cons 'slab-ready? (fx= (atomic-fxbox-ref (hash-ref st 'slab-ready)) 1))
+            (cons 'runtime-online? (fx= (atomic-fxbox-ref (hash-ref st 'runtime-online)) 1))
+            (cons 'hydrated-gen (atomic-fxbox-ref (hash-ref st 'hydrated-gen)))
             (cons 'l0-hits (atomic-fxbox-ref (hash-ref st 'l0-hits)))
             (cons 'l1-hits (atomic-fxbox-ref (hash-ref st 'l1-hits)))
             (cons 'l2-faults (atomic-fxbox-ref (hash-ref st 'l2-faults)))
@@ -298,11 +428,15 @@
          (cells (fxmin (fxmax max-cells 16) (fxmax 16 (fxquotient eff-quota 128))))
          (st (make-hash-table)))
     (hash-put! st 'slab (gambit-emmu-slab-create cells))
+    (hash-put! st 'rx-ring (still-byte-ring-create 64 512))
+    (hash-put! st 'tx-ring (still-byte-ring-create 64 512))
     (hash-put! st 'mu (make-mutex 'short-circuit-emmu))
-    (hash-put! st 'slot-index (make-hash-table))
     (hash-put! st 'warm-residuals (make-hash-table))
     (hash-put! st 'nvme-evicted (make-hash-table))
     (hash-put! st 'elevator-queue '())
+    (hash-put! st 'slab-ready (make-atomic-fxbox 0))
+    (hash-put! st 'runtime-online (make-atomic-fxbox 0))
+    (hash-put! st 'hydrated-gen (make-atomic-fxbox 0))
     (hash-put! st 'active-bytes (make-atomic-fxbox 0))
     (hash-put! st 'l0-hits (make-atomic-fxbox 0))
     (hash-put! st 'l1-hits (make-atomic-fxbox 0))

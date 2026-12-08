@@ -506,8 +506,9 @@
 
 ;; Exact upstream standard-encoding/math filename allowlist (ADR-0154 `cabc3137`, ADR-0178 `afe08b19`).
 ;; Keeps `exec_digits` fail-closed (`0`) against any new phase/version digit in executable `.ss` paths.
+;; Empty as of Wave-11 (`c4-diamond-salvage.ss` converged into `Std.Algorithms` `+diamond-suffix-salvage`).
 (def +upstream-encoding-ss-allowlist+
-  '("runtime/decode/c4-diamond-salvage.ss"))
+  '())
 
 ;; Pure in-process modularity, layering & zero-digit hygiene audit (zero `/bin/sh` forks,
 ;; comment-invariant S-exp AST import & `build.ss` `(exe: ...)` checks).

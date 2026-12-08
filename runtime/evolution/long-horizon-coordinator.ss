@@ -16,7 +16,11 @@
 ;;;   `lineage-epoch == ascent-epoch == evolution-epoch`
 ;;; across milestone seals and dead-branch excisions.
 
-(import :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution)
+(import (only-in :clan/poo/object .@ .call .o)
+        :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
+        :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
+        :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
+        :tao3k/kontinuum/runtime/evidence/store)
 
 (export
   make-long-horizon-coordinator
@@ -36,7 +40,10 @@
   lh-coord-evaluate-policy!
   lh-coord-run-workload!
   lh-coord-run-flat-baseline
-  lh-coord-summary)
+  lh-coord-summary
+  lh-coord-epistemic-step!
+  lh-coord-epistemic-seal-and-commit!
+  lh-coord-epistemic-excise-and-revoke!)
 
 ;; Coordinator representation:
 ;;   vector of 5 slots:
@@ -302,3 +309,95 @@
     (s64vector-set! out 10 (evolution-governor-goodhart-accepted evo))
     (s64vector-set! out 11 (evolution-governor-promotions evo))
     out))
+
+;; ============================================================================
+;; Closed-Loop Coupling with Zero-C11-FFI `ShortCircuitEmmu.` + `EpistemicSlabPackStore.`
+;; ============================================================================
+
+;; Execute one post-bandwidth cognitive step coupled to `ShortCircuitEmmu.`:
+;;   - L0 hit: zero DRAM weight traffic, confirms probation hit (`k >= 3` graduation),
+;;     advances Lineage+Ascent epoch step with `gpu-invoked? = #f`.
+;;   - L1 hit: closed-set SLC narrow panel (`gpu-invoked? = #f`).
+;;   - L2 fault: invokes `l2-resolve-fn` `(lambda (eva) (values result-val compiled-proc rule-id guard-id))`,
+;;     optionally compiles a fresh L0 morphism into `target-slot`, and advances Lineage+Ascent.
+(def (lh-coord-epistemic-step! c emmu eva ctx
+                               (step-drift : :fixnum)
+                               (delta-fact-mask : :fixnum)
+                               (branch-alive? : :boolean)
+                               (target-slot : :fixnum := -1)
+                               (l2-resolve-fn #f))
+  (let ((ep-now (lh-coord-epoch c)))
+    (let-values (((lvl slot handler) (.call emmu translate eva)))
+      (let ((lname (.@ lvl level-name)))
+        (cond
+          ((eq? lname 'l0-morphism-tlb)
+           (let* ((val   (handler ctx))
+                  (grad? (.call emmu confirm-hit! slot))
+                  (ok?   (lh-coord-step! c step-drift delta-fact-mask ep-now branch-alive?)))
+             (.o (level        := 'l0-morphism-tlb)
+                 (slot         := slot)
+                 (value        := val)
+                 (graduated?   := grad?)
+                 (gpu-invoked? := #f)
+                 (dram-bytes   := 0)
+                 (step-ok?     := ok?))))
+          ((eq? lname 'l1-slc-micro-core)
+           (let ((ok? (lh-coord-step! c step-drift delta-fact-mask ep-now branch-alive?)))
+             (.o (level        := 'l1-slc-micro-core)
+                 (slot         := -1)
+                 (value        := ctx)
+                 (graduated?   := #f)
+                 (gpu-invoked? := #f)
+                 (dram-bytes   := 0)
+                 (step-ok?     := ok?))))
+          (else
+           (let-values (((val new-proc rid gid)
+                         (if (procedure? l2-resolve-fn)
+                           (l2-resolve-fn eva ctx)
+                           (values ctx #f 0 0))))
+             (when (and (fx>= target-slot 0) (procedure? new-proc))
+               (.call emmu install-l0! target-slot eva new-proc #f
+                      +emmu-default-trust-radius+ rid gid))
+             (let ((ok? (lh-coord-step! c step-drift delta-fact-mask ep-now branch-alive?)))
+               (.o (level        := 'l2-epistemic-fault)
+                   (slot         := target-slot)
+                   (value        := val)
+                   (graduated?   := #f)
+                   (gpu-invoked? := #t)
+                   (dram-bytes   := 1)
+                   (step-ok?     := ok?))))))))))
+
+;; Verifier-confirmed milestone seal + Subsumption GC + durable A/B slab commit:
+;; Keeps Lineage, Ascent, Evolution, and Epistemic Provenance Seal epoch lock-stepped.
+(def (lh-coord-epistemic-seal-and-commit! c emmu
+                                          (verified? : :boolean)
+                                          (folded-bytes : :fixnum)
+                                          (subsumed-slots : :list)
+                                          (store-dir : :string)
+                                          (model-id : :string)
+                                          (grammar-id : :string)
+                                          (abi-id : :string)
+                                          (simulate-crash-stage 'none))
+  (let ((sealed? (lh-coord-seal-milestone! c verified? folded-bytes)))
+    (if (not sealed?)
+      (.o (sealed? := #f) (epoch := (lh-coord-epoch c)) (reclaimed := 0) (commit := #f) (seal := #f))
+      (let* ((reclaimed (if (pair? subsumed-slots)
+                          (.call emmu subsumption-gc! subsumed-slots)
+                          0))
+             (ep-new    (lh-coord-epoch c))
+             (seal      (evidence-store-build-provenance-seal model-id grammar-id abi-id ep-new))
+             (commit    (.call emmu commit-slab! store-dir seal simulate-crash-stage)))
+        (.o (sealed?   := #t)
+            (epoch     := ep-new)
+            (reclaimed := reclaimed)
+            (seal      := seal)
+            (commit    := commit))))))
+
+;; Dead-branch excision + immediate fail-closed L0 slot revocation (`%emmu-deopt-sentinel`).
+(def (lh-coord-epistemic-excise-and-revoke! c emmu (speculative-slots : :list))
+  (lh-coord-excise-dead-branch! c)
+  (let ((revoked (if (pair? speculative-slots)
+                   (.call emmu subsumption-gc! speculative-slots)
+                   0)))
+    (.o (epoch   := (lh-coord-epoch c))
+        (revoked := revoked))))

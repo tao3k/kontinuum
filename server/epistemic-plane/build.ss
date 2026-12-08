@@ -13,4 +13,5 @@
         "multi-choice"
         "plan-repair"
         "program-verifiers"
-        "sampler-config")))
+        "sampler-config"
+        "short-circuit-serving")))

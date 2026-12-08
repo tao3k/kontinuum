@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
-        :tao3k/kontinuum/runtime/decode/c4-diamond-salvage
+        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/types
@@ -120,10 +120,10 @@
                => 'fallback-full)))
 
     (test-case "6. Native POO C4 diamond linearization visits shared root strictly ONCE"
-      (let* ((ord (.call UnifiedC4WaveComposer. .c4-precedence-order))
+      (let* ((ord (.call DiamondWaveComposer. .diamond-precedence-order))
              (names (map (lambda (nd) (.@ nd mixin-name)) ord)))
-        (check (c4-count-node-visits ord DiamondProposalBase.) => 1)
-        (check names => '(unified-c4-wave-composer
+        (check (diamond-count-node-visits ord DiamondProposalBase.) => 1)
+        (check names => '(diamond-wave-composer
                           hot-suffix-salvage
                           external-skeleton
                           mtp-neural
@@ -131,13 +131,13 @@
                           bpe-dual-hyp
                           diamond-base))))
 
-    (test-case "7. Hot suffix salvage + RoPE offset shift + strict 0-ULP KV-reuse gate"
+    (test-case "7. Hot suffix salvage + RoPE offset shift + strict 0-ULP state-reuse gate"
       ;; Wave drafted: ["因为"(10), "统一"(11), "内存"(12), "消除"(13), "拷贝"(14)]
       ;; Target corrected step 0 to "由于"(99) (with BPE span 1->2 -> delta=+1)
       (let* ((hs (capture-hot-suffix '(10 11 12 13 14) 0 99 20 7 1 2 0.985))
-             ;; Strict 0-ULP mode MUST keep reuse-shifted-kv? = #f even at cosine=0.985!
+             ;; Strict 0-ULP mode MUST keep reuse-shifted-state? = #f even at cosine=0.985!
              (p-strict (plan-hot-suffix-graft hs 22 512 8 #t #t 0.95))
-             ;; Explicit opt-in approx mode with cosine 0.985 >= 0.95 allows KV graft
+             ;; Explicit opt-in approx mode with cosine 0.985 >= 0.95 allows state graft
              (p-approx (plan-hot-suffix-graft hs 22 512 8 #f #t 0.95))
              ;; Low cosine 0.80 blocked even in approx mode!
              (hs-low   (capture-hot-suffix '(10 11 12) 0 99 20 7 1 1 0.80))
@@ -145,10 +145,10 @@
         (check (salvage-graft-plan-tokens p-strict) => '(11 12 13 14))
         (check (salvage-graft-plan-rope-delta-pos p-strict) => 1)
         (check (salvage-graft-plan-shifted-positions p-strict) => '(22 23 24 25))
-        (check (salvage-graft-plan-reuse-shifted-kv? p-strict) => #f)
+        (check (salvage-graft-plan-reuse-shifted-state? p-strict) => #f)
         (check (salvage-graft-plan-draft-steps-saved p-strict) => 4)
-        (check (salvage-graft-plan-reuse-shifted-kv? p-approx) => #t)
-        (check (salvage-graft-plan-reuse-shifted-kv? p-low) => #f)))
+        (check (salvage-graft-plan-reuse-shifted-state? p-approx) => #t)
+        (check (salvage-graft-plan-reuse-shifted-state? p-low) => #f)))
 
     (test-case "8. Hot suffix salvage rejects illegal UTF-8 cross-token byte phase"
       ;; Token 0: "中" (3 bytes complete), Token 1: dangling continuation 0x80 (lead-need=1)
@@ -160,11 +160,11 @@
              (plan (plan-hot-suffix-graft hs 11 128 8 #t #f 0.95 ptbl 0)))
         ;; Token 0 is complete (accepted), Token 1 needs lead cont from debt=0 -> stops!
         (check (salvage-graft-plan-tokens plan) => '(0))
-        (check (salvage-graft-plan-utf8-valid? plan) => #f)))
+        (check (salvage-graft-plan-utf-valid? plan) => #f)))
 
     (test-case "9. Language-blind ExternalSkeletonMixin defaults cleanly to empty '()"
-      (let* ((ctx (make-c4-wave-context neural-tokens: '(7 8)))
-             (res (.call UnifiedC4WaveComposer. .compose-wave ctx)))
+      (let* ((ctx (make-diamond-wave-context neural-tokens: '(7 8)))
+             (res (.call DiamondWaveComposer. .compose-wave ctx)))
         (check (.@ res forced-skeleton-tokens) => '())
         (check (.@ res hot-vocab-tokens) => '())
         (check (.@ res wave-tokens) => '(7 8))
@@ -175,7 +175,7 @@
              (run-for
                (lambda (b)
                  (let* ((sst (make-emmu-kv-shortlist 1024 512 16))
-                        (ctx (make-c4-wave-context
+                        (ctx (make-diamond-wave-context
                                backend-id: b
                                wave-budget: 8
                                anchor-pos: 31
@@ -187,9 +187,14 @@
                                neural-tokens: '(201 202 111)
                                engram-tokens: '(501 502)
                                bpe-fork-tokens: '(601)))
-                        (res (.call UnifiedC4WaveComposer. .compose-wave ctx sst)))
-                   (check (.@ res c4-root-visits) => 1)
-                   (check (.@ res reuse-shifted-kv?) => #f)
+                        (sync-shortlist!
+                          (lambda (htoks wtoks etoks)
+                            (when (pair? htoks)
+                              (emmu-shortlist-record-ast-tokens! sst htoks))
+                            (emmu-shortlist-compose! sst wtoks etoks)))
+                        (res (.call DiamondWaveComposer. .compose-wave ctx sync-shortlist!)))
+                   (check (.@ res diamond-root-visits) => 1)
+                   (check (.@ res reuse-shifted-state?) => #f)
                    ;; AST identifiers seeded into EMMU-KV shortlist automatically!
                    (check (emmu-shortlist-contains? sst 301) => #t)
                    (check (emmu-shortlist-contains? sst 302) => #t)

@@ -42,7 +42,9 @@
       +single-node-lowmem-energy-engine
       +long-horizon-lineage-ascent-evolution
       +long-horizon-resumable-branch-governor
-      +epistemic-slab-packstore)
+      +epistemic-slab-packstore
+      +diamond-suffix-salvage
+      +still-ring-slab)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

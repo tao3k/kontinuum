@@ -16,7 +16,9 @@
   epistemic-slab-validate-words-unboxed?: epistemic-slab-validate-words-unboxed?
   epistemic-slab-store-read-superblock: epistemic-slab-store-read-superblock
   epistemic-slab-store-next-disk-gen: epistemic-slab-store-next-disk-gen
+  epistemic-slab-store-commit-raw!: epistemic-slab-store-commit-raw!
   epistemic-slab-store-commit!: epistemic-slab-store-commit!
+  epistemic-slab-store-hydrate-raw: epistemic-slab-store-hydrate-raw
   epistemic-slab-store-hydrate: epistemic-slab-store-hydrate)
 
 (def (EnableEpistemicSlabPackStore (inherited :~ object?))

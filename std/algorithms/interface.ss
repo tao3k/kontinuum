@@ -37,7 +37,9 @@
           kontinuum.cap.single-node-lowmem-energy-engine
           kontinuum.cap.long-horizon-lineage-ascent-evolution
           kontinuum.cap.long-horizon-resumable-branch-governor
-          kontinuum.cap.epistemic-slab-packstore)
+          kontinuum.cap.epistemic-slab-packstore
+          kontinuum.cap.diamond-suffix-salvage
+          kontinuum.cap.still-ring-slab)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -65,7 +67,9 @@
                           single-node-lowmem-energy-engine: impl.SingleNodeLowmemEnergyEngine.
                           long-horizon-lineage-ascent-evolution: impl.LongHorizonLineageAscentEvolution.
                           long-horizon-resumable-branch-governor: impl.LongHorizonResumableBranchGovernor.
-                          epistemic-slab-packstore: impl.EpistemicSlabPackStore.)))
+                          epistemic-slab-packstore: impl.EpistemicSlabPackStore.
+                          diamond-suffix-salvage: impl.DiamondWaveComposer.
+                          still-ring-slab: impl.StillByteRingSlab.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -89,4 +93,6 @@
               single-node-lowmem-energy-engine
               long-horizon-lineage-ascent-evolution
               long-horizon-resumable-branch-governor
-              epistemic-slab-packstore))
+              epistemic-slab-packstore
+              diamond-suffix-salvage
+              still-ring-slab))

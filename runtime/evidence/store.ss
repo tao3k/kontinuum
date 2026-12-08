@@ -33,6 +33,9 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation
                  agentic-ai-lab-ai-agentic-context-memory-candidate
                  agentic-ai-lab-ai-agentic-context-admit-memory-promotion)
+        (only-in :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
+                 epistemic-provenance-seal-create
+                 epistemic-provenance-seal-equal?)
         "../temporal-causality/store.ss")
 
 (export (struct-out producer-digest)
@@ -49,6 +52,8 @@
         evidence-admit-quarantine-promotion
         evidence-assess-calibration
         admissible-causal-tiers
+        evidence-store-build-provenance-seal
+        evidence-store-provenance-matches?
         evidence-store-execute-or-bypass!)
 
 (def (%now-s)
@@ -81,6 +86,30 @@
           (call-with-output-string
             (lambda (port)
               (write (list 'kontinuum.evidence-payload.v1 qdig cdig payload) port))))))))
+
+(def (%sha256-sixty-bit-digest (tag : :symbol) (payload : :string)) => :fixnum
+  (let* ((raw  (sha256 (string->utf8 (string-append (symbol->string tag) ":" payload))))
+         (mask (- (arithmetic-shift 1 60) 1)))
+    (let lp ((i 0 :- :fixnum) (acc 0)) => :fixnum
+      (if (fx>= i 8)
+        (:- (bitwise-and acc mask) :fixnum)
+        (lp (fx+ i 1)
+            (bitwise-ior acc (arithmetic-shift (u8vector-ref raw i) (fx* i 8))))))))
+
+;; Build a deterministic 4-tuple Epistemic Provenance Seal (`REQ-EZPR-2`)
+;; binding `(model-id, grammar-id, runtime-abi-id, policy-epoch)` into 60-bit unboxed lanes.
+(def (evidence-store-build-provenance-seal (model-id : :string)
+                                           (grammar-id : :string)
+                                           (runtime-abi-id : :string)
+                                           (policy-epoch : :fixnum))
+  (epistemic-provenance-seal-create
+    (%sha256-sixty-bit-digest 'model model-id)
+    (%sha256-sixty-bit-digest 'grammar grammar-id)
+    (%sha256-sixty-bit-digest 'runtime-abi runtime-abi-id)
+    policy-epoch))
+
+(def (evidence-store-provenance-matches? seal-a seal-b) => :boolean
+  (epistemic-provenance-seal-equal? seal-a seal-b))
 
 (def (%normalize-origin-trust v)
   => :symbol

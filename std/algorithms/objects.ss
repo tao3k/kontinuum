@@ -27,7 +27,9 @@
         (only-in "single-node-lowmem-energy-engine.ss" SingleNodeLowmemEnergyEngine.)
         (only-in "long-horizon-lineage-ascent-evolution.ss" LongHorizonLineageAscentEvolution.)
         (only-in "long-horizon-resumable-branch-governor.ss" LongHorizonResumableBranchGovernor.)
-        (only-in "epistemic-slab-packstore.ss" EpistemicSlabPackStore.))
+        (only-in "epistemic-slab-packstore.ss" EpistemicSlabPackStore.)
+        (only-in "diamond-suffix-salvage.ss" DiamondWaveComposer.)
+        (only-in "still-ring-slab.ss" StillByteRingSlab.))
 
 (export
   SmoothRooflineOptimizer.
@@ -55,4 +57,6 @@
   SingleNodeLowmemEnergyEngine.
   LongHorizonLineageAscentEvolution.
   LongHorizonResumableBranchGovernor.
-  EpistemicSlabPackStore.)
+  EpistemicSlabPackStore.
+  DiamondWaveComposer.
+  StillByteRingSlab.)

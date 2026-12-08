@@ -28,12 +28,12 @@
         :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
+        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         "types.ss"
         "platform-profile.ss"
         "metal-wave-actuator.ss"
         "causal-spec.ss"
-        "continuation-batch.ss"
-        "c4-diamond-salvage.ss")
+        "continuation-batch.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry

@@ -15,6 +15,7 @@
   (.o (feature := 'epistemic-tlb)
       (library := 'tao3k/kontinuum/runtime/emmu/features/epistemic-tlb/interface)
       (tlb-mixin := EpistemicTlbMixin.)
+      (persistence-mixin := EpistemicPersistenceMixin.)
       (short-circuit-emmu := ShortCircuitEmmu.)
       (l0-level := L0MorphismTlbLevel.)
       (l1-level := L1SlcMicroCoreLevel.)

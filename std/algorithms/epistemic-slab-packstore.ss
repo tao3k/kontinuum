@@ -53,12 +53,15 @@
   (struct-out slab-superblock-info)
   (struct-out slab-commit-result)
   (struct-out slab-hydrate-result)
+  (struct-out slab-raw-hydrate-result)
   epistemic-slab-pack-path
   epistemic-slab-superblock-path
   epistemic-slab-validate-words-unboxed?
   epistemic-slab-store-read-superblock
   epistemic-slab-store-next-disk-gen
+  epistemic-slab-store-commit-raw!
   epistemic-slab-store-commit!
+  epistemic-slab-store-hydrate-raw
   epistemic-slab-store-hydrate
   EpistemicSlabPackStore.)
 
@@ -136,6 +139,18 @@
    (corrupted-count   : :fixnum)
    (rebound-closures  : :fixnum)
    (sentinel-closures : :fixnum))
+  transparent: #t
+  final: #t)
+
+(defstruct slab-raw-hydrate-result
+  ((words               : :t)
+   (capacity-slots      : :fixnum)
+   (generation          : :fixnum)
+   (slab-ready?         : :boolean)
+   (hydrated-from-disk? : :boolean)
+   (fallback-used?      : :boolean)
+   (rejected-stale      : :fixnum)
+   (rejected-corrupt    : :fixnum))
   transparent: #t
   final: #t)
 
@@ -323,21 +338,27 @@
         (lp (fx+ g 1))
         g))))
 
+(def (%serialize-raw-words (cap : :fixnum) (words : :u64vector) (pad : :fixnum))
+  (let* ((n-w (fx* cap +words-per-cell+))
+         (len (##u64vector-length words)))
+    (if (or (fx<= cap 0) (fx< pad 0) (fx> (fx+ pad n-w) len))
+      #f
+      (let ((buf (make-u8vector (fx* n-w 8) 0)))
+        (let lp ((i 0))
+          (if (fx>= i n-w)
+            buf
+            (let ((w (##u64vector-ref words (fx+ pad i))))
+              (if (not (unboxed-fixnum-word? w))
+                #f
+                (begin
+                  (%put-u64-le! buf (fx* i 8) w)
+                  (lp (fx+ i 1)))))))))))
+
 (def (%serialize-slab-payload (slab : epistemic-tlb-slab))
-  (let* ((cap   (epistemic-tlb-slab-capacity-slots slab))
-         (pad   (epistemic-tlb-slab-pad-words slab))
-         (words (epistemic-tlb-slab-words slab))
-         (n-w   (fx* cap +words-per-cell+))
-         (buf   (make-u8vector (fx* n-w 8) 0)))
-    (let lp ((i 0))
-      (if (fx>= i n-w)
-        buf
-        (let ((w (##u64vector-ref words (fx+ pad i))))
-          (if (not (unboxed-fixnum-word? w))
-            #f
-            (begin
-              (%put-u64-le! buf (fx* i 8) w)
-              (lp (fx+ i 1)))))))))
+  (%serialize-raw-words
+    (epistemic-tlb-slab-capacity-slots slab)
+    (epistemic-tlb-slab-words slab)
+    (epistemic-tlb-slab-pad-words slab)))
 
 (def (%encode-pack-header (gen : :fixnum) (cap : :fixnum)
                           (seal : epistemic-provenance-seal)
@@ -363,17 +384,18 @@
 ;;   'none               -> full durable commit
 ;;   'after-pack         -> simulates SIGKILL after writing `slab_<gen>.pack` before manifest
 ;;   'after-manifest-tmp -> simulates SIGKILL after staging `superblock.tmp` before atomic rename
-(def (epistemic-slab-store-commit! (store-dir : :string)
-                                   (slab : epistemic-tlb-slab)
-                                   (seal : epistemic-provenance-seal)
-                                   (simulate-crash-stage 'none))
+(def (epistemic-slab-store-commit-raw! (store-dir : :string)
+                                       (cap : :fixnum)
+                                       (words : :u64vector)
+                                       (pad : :fixnum)
+                                       (seal : epistemic-provenance-seal)
+                                       (simulate-crash-stage 'none))
   (create-directory* store-dir)
-  (let ((payload (%serialize-slab-payload slab)))
+  (let ((payload (%serialize-raw-words cap words pad)))
     (if (not payload)
       (make-slab-commit-result #f 0 0 "" "" 0 'invalid-word)
       (let* ((gen        (epistemic-slab-store-next-disk-gen store-dir))
              (parity     (fxand gen 1))
-             (cap        (epistemic-tlb-slab-capacity-slots slab))
              (pay-crc    (crc32c-u8vector payload))
              (pack-hdr   (%encode-pack-header gen cap seal pay-crc))
              (pack-path  (epistemic-slab-pack-path store-dir gen))
@@ -395,6 +417,18 @@
              (let ((ok (%write-atomic-u8s! sblk-path "sblk" (list sblk-bytes))))
                (make-slab-commit-result ok gen parity pack-path sblk-path pay-crc
                                         (if ok 'committed 'superblock-rename-failed))))))))))
+
+(def (epistemic-slab-store-commit! (store-dir : :string)
+                                   (slab : epistemic-tlb-slab)
+                                   (seal : epistemic-provenance-seal)
+                                   (simulate-crash-stage 'none))
+  (epistemic-slab-store-commit-raw!
+    store-dir
+    (epistemic-tlb-slab-capacity-slots slab)
+    (epistemic-tlb-slab-words slab)
+    (epistemic-tlb-slab-pad-words slab)
+    seal
+    simulate-crash-stage))
 
 ;; ============================================================================
 ;; 4. Cold-Start Verification, Anti-Rollback Selection & Canonical Re-Binding
@@ -542,8 +576,54 @@
                         #t #t (or attempted-any? (fx> corrupt-cnt 0) (fx> stale-cnt 0))
                         stale-cnt corrupt-cnt rebound sentinels))))))))))))
 
+;; Raw-slab cold-start hydration returning verified unboxed `u64vector` words (`cap * 16`)
+;; so any 128B still-slab runtime (e.g. `gambit-emmu-slab`) shares the exact A/B verifier.
+(def (epistemic-slab-store-hydrate-raw (store-dir : :string)
+                                       (live-seal : epistemic-provenance-seal)
+                                       (default-slots : :fixnum))
+  (let* ((sa (epistemic-slab-store-read-superblock store-dir +superblock-slot-even+))
+         (sb (epistemic-slab-store-read-superblock store-dir +superblock-slot-odd+))
+         (ordered (if (and (slab-superblock-info-valid? sb)
+                           (or (not (slab-superblock-info-valid? sa))
+                               (fx> (slab-superblock-info-generation sb)
+                                    (slab-superblock-info-generation sa))))
+                    (list sb sa)
+                    (list sa sb)))
+         (init-corrupt (fx+ (if (slab-superblock-info-corrupted? sa) 1 0)
+                            (if (slab-superblock-info-corrupted? sb) 1 0))))
+    (let lp ((rest ordered)
+             (stale-cnt 0)
+             (corrupt-cnt init-corrupt)
+             (attempted-any? #f))
+      (if (null? rest)
+        (make-slab-raw-hydrate-result
+          #f default-slots 0 #t #f
+          (or (fx> stale-cnt 0) (fx> corrupt-cnt 0))
+          stale-cnt corrupt-cnt)
+        (let ((cand (car rest)))
+          (if (not (slab-superblock-info-valid? cand))
+            (lp (cdr rest) stale-cnt corrupt-cnt (or attempted-any? (slab-superblock-info-corrupted? cand)))
+            (if (not (epistemic-provenance-seal-equal?
+                       (slab-superblock-info-seal cand) live-seal))
+              (lp (cdr rest) (fx+ stale-cnt 1) corrupt-cnt #t)
+              (let-values (((ok? pack-buf) (%verify-and-read-pack store-dir cand live-seal)))
+                (if (not ok?)
+                  (lp (cdr rest) stale-cnt (fx+ corrupt-cnt 1) #t)
+                  (let* ((cap     (slab-superblock-info-capacity-slots cand))
+                         (pay-off (slab-superblock-info-payload-offset cand))
+                         (n-w     (fx* cap +words-per-cell+))
+                         (out-w   (make-u64vector n-w 0)))
+                    (let lp-w ((i 0))
+                      (when (fx< i n-w)
+                        (##u64vector-set! out-w i (%get-u64-le pack-buf (fx+ pay-off (fx* i 8))))
+                        (lp-w (fx+ i 1))))
+                    (make-slab-raw-hydrate-result
+                      out-w cap (slab-superblock-info-generation cand)
+                      #t #t (or attempted-any? (fx> corrupt-cnt 0) (fx> stale-cnt 0))
+                      stale-cnt corrupt-cnt)))))))))))
+
 ;; ============================================================================
-;; 5. POO Algorithm Engine Prototype (`Std.Algorithms` Engine #19)
+;; 5. POO Algorithm Engine Prototype (`Std.Algorithms` Engine #24)
 ;; ============================================================================
 
 (.def (EpistemicSlabPackStore. @ AlgorithmEngineBase.)
@@ -555,5 +635,7 @@
   validate-words-unboxed?: epistemic-slab-validate-words-unboxed?
   read-superblock: epistemic-slab-store-read-superblock
   next-disk-gen: epistemic-slab-store-next-disk-gen
+  commit-raw!: epistemic-slab-store-commit-raw!
+  hydrate-raw: epistemic-slab-store-hydrate-raw
   commit!: epistemic-slab-store-commit!
   hydrate: epistemic-slab-store-hydrate)
