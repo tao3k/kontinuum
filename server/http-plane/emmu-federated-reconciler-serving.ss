@@ -17,6 +17,7 @@
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
@@ -155,12 +156,15 @@
        td session-id target-node-id source-meta peer-ht quorum-term)
   (let* ((src-id (or (hash-get source-meta "node_id") "source-node"))
          (src-host (or (hash-get source-meta "host") "127.0.0.1"))
-         (src-port (or (hash-get source-meta "port") 0))
+         (src-port-v (rc-opt-exact-int source-meta "port" 0 0 +rc-max-port+))
+         (src-port (if (exact-integer? src-port-v) src-port-v 0))
          (ticket-hex (or (hash-get source-meta "ticket_digest_hex") ""))
          (dst-host (if (hash-table? peer-ht) (or (hash-get peer-ht "host") "127.0.0.1") "127.0.0.1"))
-         (dst-port (if (hash-table? peer-ht) (or (hash-get peer-ht "port") 0) 0))
+         (dst-port-v (if (hash-table? peer-ht) (rc-opt-exact-int peer-ht "port" 0 0 +rc-max-port+) 0))
+         (dst-port (if (exact-integer? dst-port-v) dst-port-v 0))
          (orch-host (or (hash-get source-meta "orchestrator_host") src-host))
-         (orch-port (or (hash-get source-meta "orchestrator_port") src-port))
+         (orch-port-v (rc-opt-exact-int source-meta "orchestrator_port" src-port 0 +rc-max-port+))
+         (orch-port (if (exact-integer? orch-port-v) orch-port-v src-port))
          (req-ht (hash
                   ("tenant_domain" td)
                   ("session_id" session-id)
@@ -201,12 +205,18 @@
              (batch-id (or (hash-get j "batch_id") "batch-evac"))
              (sids (hash-get j "session_ids"))
              (peers-raw (hash-get j "peers"))
-             (max-pp (or (hash-get j "max_sessions_per_peer") 8))
+             (max-pp (rc-opt-exact-int j "max_sessions_per_peer" 8 1 +rc-max-u32+))
              (src-drain (let ((d (hash-get j "source_draining")))
                           (if (boolean? d) d #t)))
              (exec-live? (and (hash-get j "execute_live") #t))
              (source-meta (or (hash-get j "source") (make-hash-table)))
-             (base-term (or (hash-get j "quorum_term") 1)))
+             (base-term (rc-opt-exact-int j "quorum_term" 1 0 +rc-max-u32+))
+             (src-port-chk (if (hash-table? source-meta)
+                             (rc-opt-exact-int source-meta "port" 0 0 +rc-max-port+)
+                             'invalid))
+             (orch-port-chk (if (hash-table? source-meta)
+                              (rc-opt-exact-int source-meta "orchestrator_port" 0 0 +rc-max-port+)
+                              'invalid)))
         (cond
          ((or (not (exact-integer? td)) (<= td 0))
           (%fqr-json #f 403 (hash ("error" "forbidden-zero-tenant"))))
@@ -214,6 +224,8 @@
           (%fqr-json #f 403 (hash ("error" "tenant-firewall-quarantined"))))
          ((not (list? sids))
           (%fqr-json #f 400 (hash ("error" "session-ids-must-be-list"))))
+         ((rc-any-invalid? (list max-pp base-term src-port-chk orch-port-chk))
+          (%fqr-json #f 400 (hash ("error" "invalid-reconciler-parameter"))))
          (else
           (let-values (((healthy-ids drain-n open-n total-n peer-map) (%fqr-parse-peers peers-raw)))
             (let-values (((admitted? code status assignments deferred ceil)
@@ -226,11 +238,12 @@
                            source-draining?: src-drain)))
               (let* ((assign-objs
                       (map (lambda (kv)
-                             (let ((p (hash-get peer-map (cdr kv))))
+                             (let* ((p (hash-get peer-map (cdr kv)))
+                                    (pv (if (hash-table? p) (rc-opt-exact-int p "port" 0 0 +rc-max-port+) 0)))
                                (hash ("session_id" (car kv))
                                      ("target_node_id" (cdr kv))
                                      ("target_host" (if (hash-table? p) (or (hash-get p "host") "") ""))
-                                     ("target_port" (if (hash-table? p) (or (hash-get p "port") 0) 0)))))
+                                     ("target_port" (if (exact-integer? pv) pv 0)))))
                            assignments))
                      (live-receipts
                       (if (and admitted? exec-live?)
@@ -280,28 +293,34 @@
               (not (hash-table? ca)) (not (hash-table? cb)))
           (%fqr-json #f 400 (hash ("error" "missing-session-or-claims"))))
          (else
-          (let-values (((admitted? code outcome winner-node winner-term winner-epoch)
-                        (federated-reconciler-reconcile-split-brain!
-                         rec sid td
-                         (or (hash-get ca "node_id") "node-a")
-                         (or (hash-get ca "quorum_term") 0)
-                         (or (hash-get ca "fencing_epoch") 0)
-                         (or (hash-get ca "tx_phase") "idle")
-                         (or (hash-get ca "digest_hex") "")
-                         (or (hash-get cb "node_id") "node-b")
-                         (or (hash-get cb "quorum_term") 0)
-                         (or (hash-get cb "fencing_epoch") 0)
-                         (or (hash-get cb "tx_phase") "idle")
-                         (or (hash-get cb "digest_hex") ""))))
-            (%fqr-json admitted? code
-                       (hash
-                        ("session_id" sid)
-                        ("tenant_domain" td)
-                        ("outcome" (symbol->string outcome))
-                        ("winner_node_id" winner-node)
-                        ("winner_term" winner-term)
-                        ("winner_epoch" winner-epoch)
-                        ("quarantined" (eq? outcome 'quarantine)))))))))))
+          (let ((ca-term (rc-opt-exact-int ca "quorum_term" 0 0 +rc-max-u32+))
+                (ca-ep   (rc-opt-exact-int ca "fencing_epoch" 0 0 +rc-max-u32+))
+                (cb-term (rc-opt-exact-int cb "quorum_term" 0 0 +rc-max-u32+))
+                (cb-ep   (rc-opt-exact-int cb "fencing_epoch" 0 0 +rc-max-u32+)))
+            (if (rc-any-invalid? (list ca-term ca-ep cb-term cb-ep))
+              (%fqr-json #f 400 (hash ("error" "invalid-reconciler-parameter")))
+              (let-values (((admitted? code outcome winner-node winner-term winner-epoch)
+                            (federated-reconciler-reconcile-split-brain!
+                             rec sid td
+                             (or (hash-get ca "node_id") "node-a")
+                             ca-term
+                             ca-ep
+                             (or (hash-get ca "tx_phase") "idle")
+                             (or (hash-get ca "digest_hex") "")
+                             (or (hash-get cb "node_id") "node-b")
+                             cb-term
+                             cb-ep
+                             (or (hash-get cb "tx_phase") "idle")
+                             (or (hash-get cb "digest_hex") ""))))
+                (%fqr-json admitted? code
+                           (hash
+                            ("session_id" sid)
+                            ("tenant_domain" td)
+                            ("outcome" (symbol->string outcome))
+                            ("winner_node_id" winner-node)
+                            ("winner_term" winner-term)
+                            ("winner_epoch" winner-epoch)
+                            ("quarantined" (eq? outcome 'quarantine)))))))))))))
 
 (def (%fqr-format-reattach-sse sid next-seq replay-count chunks)
   (let* ((header-frame

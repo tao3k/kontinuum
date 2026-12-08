@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
@@ -200,23 +201,26 @@
              (src-ep (hash-get env "source_epoch"))
              (inc-ep (or (hash-get env "target_epoch") (hash-get env "incoming_epoch")))
              (hops   (hash-get env "hop_count"))
-             (ckpts  (or (hash-get env "checkpoint_count") 1))
+             (ckpts  (rc-opt-exact-int env "checkpoint_count" 1 1 +rc-max-u32+))
              (mid    (or (hash-get env "model_id") "emmu-runtime-model"))
              (tkt    (or (hash-get env "ticket_digest_hex") ""))
              (seal   (or (hash-get env "envelope_seal_hex") "")))
         (cond
-         ((or (not (integer? td)) (<= td 0))
+         ((or (not (exact-integer? td)) (<= td 0))
           (%dhm-json #f 403 (hash ("error" "invalid-tenant-domain")
                                   ("reason" "invalid-tenant"))))
          ((or (not (string? sid)) (= (string-length sid) 0)
               (not (string? src)) (= (string-length src) 0)
-              (not (integer? src-ep)) (not (integer? inc-ep)) (not (integer? hops)))
+              (not (exact-integer? src-ep)) (< src-ep 0)
+              (not (exact-integer? inc-ep)) (< inc-ep 0)
+              (not (exact-integer? hops)) (< hops 0)
+              (eq? ckpts 'invalid))
           (%dhm-json #f 400 (hash ("error" "malformed-handoff-envelope"))))
          (else
           (let-values (((ok? status reason new-ep)
                         (distributed-handoff-mesh-accept!
                           mesh sid td src src-ep inc-ep hops
-                          (if (integer? ckpts) ckpts 1)
+                          ckpts
                           (if (string? tkt) tkt "")
                           (if (string? seal) seal "")
                           model-id: (if (string? mid) mid "emmu-runtime-model")
@@ -343,26 +347,29 @@
         (let ((j (tl-parse-json body)))
           (if (not (hash-table? j))
             (%dhm-json #f 400 (hash ("error" "invalid-json-body")))
-            (let* ((td   (or (hash-get j "tenant_domain") 0))
-                   (sid  (or (hash-get j "session_id") (hash-get j "cache_affinity_key") ""))
-                   (mid  (or (hash-get j "model") (hash-get j "model_id") "emmu-runtime-model"))
-                   (res  (distributed-protocol-bridge-probe-affinity!
-                           br
-                           (if (integer? td) td 0)
-                           (if (string? mid) mid "emmu-runtime-model")
-                           session-id: (if (string? sid) sid "")
-                           drain-coord: drain
-                           quota-ctrl: quota))
-                   (ht   (make-hash-table)))
-              (for-each
-                (lambda (kv)
-                  (let ((k (symbol->string (car kv)))
-                        (v (cdr kv)))
-                    (hash-put! ht (%dash->underscore k)
-                               (if (symbol? v) (symbol->string v) v))))
-                res)
-              (hash-put! ht "node_id" (EmmuDistributedNodeBundle-node-id b))
-              (%dhm-json #t 200 ht)))))
+            (let ((td (rc-opt-exact-int j "tenant_domain" 'invalid 1 +rc-max-u32+)))
+              (if (eq? td 'invalid)
+                (%dhm-json #f 403 (hash ("error" "invalid-tenant-domain")
+                                        ("reason" "invalid-tenant")))
+                (let* ((sid  (or (hash-get j "session_id") (hash-get j "cache_affinity_key") ""))
+                       (mid  (or (hash-get j "model") (hash-get j "model_id") "emmu-runtime-model"))
+                       (res  (distributed-protocol-bridge-probe-affinity!
+                               br
+                               td
+                               (if (string? mid) mid "emmu-runtime-model")
+                               session-id: (if (string? sid) sid "")
+                               drain-coord: drain
+                               quota-ctrl: quota))
+                       (ht   (make-hash-table)))
+                  (for-each
+                    (lambda (kv)
+                      (let ((k (symbol->string (car kv)))
+                            (v (cdr kv)))
+                        (hash-put! ht (%dash->underscore k)
+                                   (if (symbol? v) (symbol->string v) v))))
+                    res)
+                  (hash-put! ht "node_id" (EmmuDistributedNodeBundle-node-id b))
+                  (%dhm-json #t 200 ht)))))))
        ((and (string=? method "POST")
              (string=? path "/v1/emmu/sessions/durable-stream/drain/begin"))
         (let-values (((ok? status dres)

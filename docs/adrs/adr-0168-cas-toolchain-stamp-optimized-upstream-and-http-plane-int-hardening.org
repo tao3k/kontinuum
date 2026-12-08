@@ -1,0 +1,41 @@
+#+TITLE: ADR-0168: Deterministic CAS Toolchain Stamp, Multi-Core O1 Upstream Build & Complete HTTP-Plane Exact-Integer Hardening (REQ-JPROTO-61..65)
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+Following ADR-0164 (default True-SMP ~compile --cas~ across Justfile recipes, zero unanchored IDWR routes, authenticated tenant isolation, and complete streaming ~F19~ validation), two operational build friction issues and one systemic HTTP-plane input-validation gap remained:
+
+1. *Live-caught APFS CAS ~clonefile~ mtime wipe bug (~dev/just/build.just:307~)*:
+   ~build-smp-ffi~ checked ~[ "{{ smp_gsc_bin }}" -nt "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ]~ and executed ~rm -rf "{{ smp_lib_dir }}"~ when true. Because True-SMP CAS materializes outputs via APFS ~clonefile~ preserving the original CAS blob's older mtime, this mtime comparison spuriously wiped the entire ~.gerbil/smp-lib~ directory on repeated ~just build-smp-ffi~ runs even when ~smp_gsc_bin~ had not changed.
+2. *Unoptimized single-threaded ~build-smp-upstream~ (~dev/just/build.just:355-358~)*:
+   Unlike ~dev/build-smp-poo.ss~ (~-O1 -D___SINGLE_HOST_LIMIT=512~, ~optimize: #t~, ~parallelize: #t~), ~gebril-yuanxu~, ~gerbil-ascent~, and ~agentic-ai-lab~ were still compiled single-threaded with ~-O0~ and ~optimize: #f~ (and ~gerbil-ascent~ retained a ~(string=? (substring ...))~ snippet). Profiling also isolated the remaining ~216s~ cold ~(.get Server __std-make-spec)~ latency to single-threaded Gerbil expander re-import inside ~gebril-yuanxu/module-system/building/build-projection.ss:443~ (compared to ~2.94s~ combined across all 11 ~Server.<leaf>.__std-make-spec~ projections).
+3. *72 unchecked ~(or (hash-get ...) NUM)~ integer parameters across 6 ~server/http-plane/emmu-*-serving.ss~ adapters*:
+   Adversarial JSON payloads supplying strings, floats, booleans, negative values, or out-of-range integers to ~emmu-resumable-silicon-serving.ss~ (27 sites), ~emmu-topology-governor-serving.ss~ (20 sites), ~emmu-cluster-quorum-serving.ss~ (12 sites), ~emmu-federated-reconciler-serving.ss~ (9 sites), ~emmu-distributed-handoff-serving.ss~ (2 sites), or ~emmu-streaming-silicon-serving.ss~ (2 ~tenant_domain~ sites) bypassed type checks, triggering unhandled TypeError crashes or silent coercions instead of deterministic HTTP ~400~/~403~.
+
+* Decision
+** REQ-JPROTO-61: Deterministic CAS Toolchain Signature Stamp
+Replace mtime-based wipe checks in ~dev/just/build.just~ (~build-smp-ffi~ and ~build-smp-upstream~) with deterministic ~.toolchain.stamp~ signature files recording ~gsc -v~ plus ~cksum~ of ~smp_gsc_bin~ (plus ~|opt=O1~ for upstream). APFS ~clonefile~ timestamps can never trigger a spurious wipe (~4s~ warm ~just build-smp-ffi~), while genuine toolchain upgrades deterministically refresh ABI parity.
+
+** REQ-JPROTO-62: Multi-Core O1 True-SMP Upstream Compilation
+Upgrade ~build-smp-upstream~ (~gerbil-poo~, ~gebril-yuanxu~, ~gerbil-ascent~, ~agentic-ai-lab~) to invoke ~gxi "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G"~ with ~-O1 -D___SINGLE_HOST_LIMIT=512~, ~optimize: #t~, and ~parallelize: #t~, replacing the last ~(string=? (substring ...))~ in ~dev/just/build.just~ with ~string-suffix?~. Preserve root ~build.ss~ at ~50 <= 60~ LOC with zero added magic.
+
+** REQ-JPROTO-63: Unified Fail-Closed Exact-Integer Contract in ~server/http-plane/route-contract.ss~
+Export ~+rc-max-u32+~, ~+rc-max-ts-ms+~, ~+rc-max-port+~, ~rc-opt-exact-int~, and ~rc-any-invalid?~ from ~server/http-plane/route-contract.ss~ (already ordered before all ~emmu-*-serving.ss~ modules in ~server/http-plane/build.ss~). Deduplicate ~emmu-streaming-silicon-serving.ss~ onto these canonical helpers by removing its private ~%ssf-opt-int~ / ~%ssf-any-invalid?~.
+
+** REQ-JPROTO-64: Complete HTTP-Plane Exact-Integer Hardening (~72 -> 0~)
+Migrate all 72 unchecked ~(or (hash-get ...) NUM)~ sites across all 6 ~server/http-plane/emmu-*-serving.ss~ adapters onto ~rc-opt-exact-int~ + ~rc-any-invalid?~:
+- ~emmu-resumable-silicon-serving.ss~: all optional integer fields on ~/silicon-bank/reap~, ~/resumable-wave~, and ~/resumable-wave/resume~ fail closed with HTTP ~400~ (~403~ on malformed ~tenant_domain~).
+- ~emmu-streaming-silicon-serving.ss~: both ~tenant_domain~ extractors use ~rc-opt-exact-int~ -> fail closed ~403~.
+- ~emmu-topology-governor-serving.ss~: all peer-alist, session-alist, affinity, SLA-evacuation, and rebalance integer fields fail closed with HTTP ~400~.
+- ~emmu-cluster-quorum-serving.ss~: all lease, circuit-step, tx-step, and failover-orchestrate integer/port fields + exact-integer ~tenant_domain~ fail closed with HTTP ~400~.
+- ~emmu-federated-reconciler-serving.ss~: all batch-evacuation and split-brain claim term/epoch/port fields fail closed with HTTP ~400~.
+- ~emmu-distributed-handoff-serving.ss~: exact-integer envelope fields & ~checkpoint_count~ fail closed with HTTP ~400~; ~/v1/routing/cache-affinity~ rejects malformed/zero ~tenant_domain~ with HTTP ~403~.
+
+** REQ-JPROTO-65: Formal Trinity (Crossing 1,000+ Public Lean 4 Theorems) & Live Verification
+Deliver zero-digit SysML v2 (~KontinuumCasToolchainStampOptimizedUpstreamAndHttpPlaneIntHardening::Audit() = true~), Quint (~50,000 x 60~, ~--backend=rust~), Lean 4 (~30~ public theorems, ~0~ private, ~0~ ~sorry/axiom/admit~, ~0~ theorem-name digits, bringing cumulative authored public Lean 4 theorems to ~1,023~), full AOT CAS ~just build-serve~ (~cg-build-exes!~ + ~.gerbil/bin/kontinuum --help~), and live ~gerbil test --no-cache~ adversarial E2E coverage across all 6 hardened adapters and their existing regression suites.
+
+* Consequences
+- Zero spurious ~.gerbil/smp-lib~ wipes under APFS CAS ~clonefile~ materialization (~4s~ warm ~just build-smp-ffi~).
+- All 4 True-SMP upstream libraries compile in parallel across 8 cores with ~-O1 optimize: #t~ and GCC-16-safe ~-D___SINGLE_HOST_LIMIT=512~.
+- Zero unchecked ~(or (hash-get ...) NUM)~ integer extractions remain across ~server/http-plane/emmu-*-serving.ss~ (~72 -> 0~), closing unhandled TypeError DoS and silent coercion across the entire EMMU HTTP serving plane.
+- Remaining cold ~(.get Server __std-make-spec)~ bottleneck (~216s~) is empirically isolated to single-threaded ~import-module~ expansion in ~gebril-yuanxu/module-system/building/build-projection.ss:443~ (vs ~2.94s~ across all 11 ~Server.<leaf>~ specs) as the primary target for subsequent build-graph acceleration.

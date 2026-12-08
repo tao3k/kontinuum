@@ -15,6 +15,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-resumable-silicon-route
@@ -137,32 +138,34 @@
       (let ((j (if (= (string-length body) 0) (hash) (tl-parse-json body))))
         (if (not (hash-table? j))
             (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
-            (let* ((ov-uma? (if (hash-get j "override_uma") #t #f))
-                   (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                   (ov-press (or (hash-get j "override_pressure_level") 0))
-                   (min-fl (or (hash-get j "min_avail_floor_mib") 4096))
-                   (trig (or (hash-get j "tier_trigger_avail_mib") 10240))
-                   (now-ms (hash-get j "now_ms"))
-                   (btel (dual-silicon-bank-telemetry bk))
-                   (idle-now (cdr (assq 'idle-slots btel)))
-                   (plan (plan-wave-lifecycle 1
-                           override-uma?: ov-uma?
-                           override-avail-mib: ov-avail
-                           override-pressure-level: ov-press
-                           min-avail-floor-mib: min-fl
-                           tier-trigger-avail-mib: trig
-                           idle-slots: idle-now))
-                   (ev-want (or (hash-get j "force_evict_count")
-                                (cdr (assq 'evict-idle-target plan))))
-                   (ev-now (dual-silicon-bank-evict-under-pressure! bk ev-want))
-                   (reaped (reap-expired-checkpoints! reg now-ms: now-ms)))
-              (%rsb-json #t 200
-                (hash ("evicted_idle_slots" ev-now)
-                      ("reaped_expired_checkpoints" reaped)
-                      ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
-                      ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
-                      ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))
-                      ("registry" (%rsb-reg-tel->hash (resumable-wave-registry-telemetry reg)))))))))
+            (let* ((ov-uma?  (if (hash-get j "override_uma") #t #f))
+                   (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
+                   (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
+                   (min-fl   (rc-opt-exact-int j "min_avail_floor_mib" 4096 0 +rc-max-u32+))
+                   (trig     (rc-opt-exact-int j "tier_trigger_avail_mib" 10240 0 +rc-max-u32+))
+                   (now-ms   (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+))
+                   (req-ev   (rc-opt-exact-int j "force_evict_count" #f 0 1024)))
+              (if (rc-any-invalid? (list ov-avail ov-press min-fl trig now-ms req-ev))
+                  (%rsb-json #f 400 (hash ("error" "invalid-reap-parameter")))
+                  (let* ((btel (dual-silicon-bank-telemetry bk))
+                         (idle-now (cdr (assq 'idle-slots btel)))
+                         (plan (plan-wave-lifecycle 1
+                                 override-uma?: ov-uma?
+                                 override-avail-mib: ov-avail
+                                 override-pressure-level: ov-press
+                                 min-avail-floor-mib: min-fl
+                                 tier-trigger-avail-mib: trig
+                                 idle-slots: idle-now))
+                         (ev-want (or req-ev (cdr (assq 'evict-idle-target plan))))
+                         (ev-now (dual-silicon-bank-evict-under-pressure! bk ev-want))
+                         (reaped (reap-expired-checkpoints! reg now-ms: now-ms)))
+                    (%rsb-json #t 200
+                      (hash ("evicted_idle_slots" ev-now)
+                            ("reaped_expired_checkpoints" reaped)
+                            ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
+                            ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
+                            ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))
+                            ("registry" (%rsb-reg-tel->hash (resumable-wave-registry-telemetry reg)))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave
      ((and (equal? method "POST")
@@ -170,126 +173,131 @@
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
             (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
-            (let ((tenant (or (hash-get j "tenant_domain") 0)))
-              (if (not (rsb-valid-tenant-domain? tenant))
+            (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+)))
+              (if (or (eq? tenant 'invalid) (not (rsb-valid-tenant-domain? tenant)))
                   (%rsb-json #f 403 (hash ("error" "forbidden-invalid-tenant-domain")))
                   (let* ((fw-q? (or (and (procedure? fw-q-fn) (fw-q-fn tenant))
                                     (if (hash-get j "firewall_quarantined") #t #f)))
                          (audit? (if (hash-get j "audit_exact") #t #f))
                          (auto-tier? (let ((v (hash-get j "auto_tier_requested"))) (if (eq? v #f) #f #t)))
-                         (ov-uma? (if (hash-get j "override_uma") #t #f))
-                         (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                         (ov-press (or (hash-get j "override_pressure_level") 0))
-                         (min-fl (or (hash-get j "min_avail_floor_mib") 4096))
-                         (trig (or (hash-get j "tier_trigger_avail_mib") 10240))
-                         (n-layers (or (hash-get j "n_layers") 16))
-                         (n-experts (or (hash-get j "n_experts") 64))
-                         (hdim (or (hash-get j "hidden_dim") 512))
-                         (sffn (or (hash-get j "sffn") 256))
-                         (shffn (or (hash-get j "shffn") 256))
-                         (b-log (or (hash-get j "b_logical") 64))
-                         (top-k (or (hash-get j "top_k") 4))
-                         (vocab (or (hash-get j "vocab_size") 4096))
-                         (n-reqs (or (hash-get j "n_reqs") 4))
-                         (cands (or (hash-get j "cand_count") 256))
-                         (tot-toks (or (hash-get j "total_task_tokens") 256))
-                         (c-think (or (hash-get j "candidate_think_elide") 160))
-                         (c-jump (or (hash-get j "candidate_jump_fwd") 48))
-                         (draft-w (or (hash-get j "draft_window") 16))
-                         (raw-tps (or (hash-get j "raw_neural_tok_s") 1000000))
-                         (ttl-ms (or (hash-get j "ttl_ms") +rsb-default-ttl-ms+))
-                         (now-ms (hash-get j "now_ms"))
-                         (btel (dual-silicon-bank-telemetry bk))
-                         (rtel (resumable-wave-registry-telemetry reg))
-                         (plan (plan-wave-lifecycle tenant
-                                 audit-exact?: audit?
-                                 firewall-quarantined?: fw-q?
-                                 override-uma?: ov-uma?
-                                 override-avail-mib: ov-avail
-                                 override-pressure-level: ov-press
-                                 min-avail-floor-mib: min-fl
-                                 tier-trigger-avail-mib: trig
-                                 auto-tier-requested?: auto-tier?
-                                 n-experts: n-experts
-                                 idle-slots: (cdr (assq 'idle-slots btel))
-                                 parked-count: (cdr (assq 'active-parked rtel))
-                                 max-parked: (cdr (assq 'max-parked rtel))))
-                         (wact (cdr (assq 'wave-action plan)))
-                         (ev-want (cdr (assq 'evict-idle-target plan)))
-                         (ev-now (if (> ev-want 0)
-                                     (dual-silicon-bank-evict-under-pressure! bk ev-want)
-                                     0)))
-                    (cond
-                     ((eq? wact 'reject-capacity)
-                      (%rsb-json #f 503
-                        (hash ("error" "resumable-wave-registry-full")
-                              ("wave_action" "reject-capacity")
-                              ("pinned_leases" 0)
-                              ("evicted_idle_slots" ev-now))))
-                     ((eq? wact 'park-pressure)
-                      (let ((pay (list (cons 'n-layers n-layers) (cons 'n-experts n-experts)
-                                       (cons 'hidden-dim hdim) (cons 'sffn sffn) (cons 'shffn shffn)
-                                       (cons 'b-logical b-log) (cons 'top-k top-k)
-                                       (cons 'vocab-size vocab) (cons 'n-reqs n-reqs)
-                                       (cons 'cand-count cands) (cons 'audit-exact? audit?)
-                                       (cons 'auto-tier-requested? auto-tier?)
-                                       (cons 'total-task-tokens tot-toks)
-                                       (cons 'cand-think-elide c-think)
-                                       (cons 'cand-jump-fwd c-jump)
-                                       (cons 'draft-window draft-w)
-                                       (cons 'raw-neural-tok-s raw-tps))))
-                        (let-values (((pok? pcode cp-or-err)
-                                      (park-pressure-wave! reg tenant pay ttl-ms: ttl-ms now-ms: now-ms)))
-                          (if (not pok?)
-                              (%rsb-json #f pcode
-                                (hash ("error" cp-or-err)
-                                      ("pinned_leases" 0)
-                                      ("evicted_idle_slots" ev-now)))
-                              (%rsb-json #t 202
-                                (hash ("tenant_domain" tenant)
-                                      ("wave_action" "park-pressure")
-                                      ("residency_action" "suspend-host")
-                                      ("checkpoint_id" (ResumableWaveCheckpoint-checkpoint-id cp-or-err))
-                                      ("pinned_leases" 0)
-                                      ("evicted_idle_slots" ev-now)
-                                      ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
-                                      ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
-                                      ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))))
-                     (else
-                      (let-values (((aok? acode lease-or-err)
-                                    (dual-silicon-bank-acquire!
-                                      bk tenant n-layers n-experts hdim sffn shffn
-                                      b-log top-k vocab n-reqs cands)))
-                        (if (not aok?)
-                            (%rsb-json #f acode
-                              (hash ("error" lease-or-err)
-                                    ("evicted_idle_slots" ev-now)))
-                            (dynamic-wind
-                              void
-                              (lambda ()
-                                (let* ((eff-audit? (cdr (assq 'effective-audit-exact? plan)))
-                                       (esc (plan-escape-compaction
-                                              tenant tot-toks c-think c-jump #t #t #t #t
-                                              draft-w audit? fw-q?))
-                                       (resid (cdr (assq 'residual-tokens esc)))
-                                       (eff-tps (compute-effective-task-tok-s raw-tps tot-toks resid)))
-                                  (%rsb-json #t 200
-                                    (hash ("tenant_domain" tenant)
-                                          ("wave_action" (symbol->string wact))
-                                          ("residency_action" (symbol->string (cdr (assq 'residency-action plan))))
-                                          ("cache_hit" (DualSiliconLease-cache-hit? lease-or-err))
-                                          ("slot_id" (DualSiliconLease-slot-id lease-or-err))
-                                          ("effective_audit_exact" eff-audit?)
-                                          ("firewall_quarantined" fw-q?)
-                                          ("residual_tokens" resid)
-                                          ("escape_gain_bps" (cdr (assq 'escape-gain-bps esc)))
-                                          ("raw_neural_tok_s" raw-tps)
-                                          ("effective_task_tok_s" eff-tps)
-                                          ("evicted_idle_slots" ev-now)
-                                          ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
-                                          ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
-                                          ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))
-                              (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))
+                         (ov-uma?   (if (hash-get j "override_uma") #t #f))
+                         (ov-avail  (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
+                         (ov-press  (rc-opt-exact-int j "override_pressure_level" 0 0 16))
+                         (min-fl    (rc-opt-exact-int j "min_avail_floor_mib" 4096 0 +rc-max-u32+))
+                         (trig      (rc-opt-exact-int j "tier_trigger_avail_mib" 10240 0 +rc-max-u32+))
+                         (n-layers  (rc-opt-exact-int j "n_layers" 16 1 1024))
+                         (n-experts (rc-opt-exact-int j "n_experts" 64 1 65536))
+                         (hdim      (rc-opt-exact-int j "hidden_dim" 512 1 1048576))
+                         (sffn      (rc-opt-exact-int j "sffn" 256 1 1048576))
+                         (shffn     (rc-opt-exact-int j "shffn" 256 1 1048576))
+                         (b-log     (rc-opt-exact-int j "b_logical" 64 1 65536))
+                         (top-k     (rc-opt-exact-int j "top_k" 4 1 65536))
+                         (vocab     (rc-opt-exact-int j "vocab_size" 4096 1 16777216))
+                         (n-reqs    (rc-opt-exact-int j "n_reqs" 4 1 65536))
+                         (cands     (rc-opt-exact-int j "cand_count" 256 1 1048576))
+                         (tot-toks  (rc-opt-exact-int j "total_task_tokens" 256 1 +rc-max-u32+))
+                         (c-think   (rc-opt-exact-int j "candidate_think_elide" 160 0 1048576))
+                         (c-jump    (rc-opt-exact-int j "candidate_jump_fwd" 48 0 1048576))
+                         (draft-w   (rc-opt-exact-int j "draft_window" 16 1 65536))
+                         (raw-tps   (rc-opt-exact-int j "raw_neural_tok_s" 1000000 1 +rc-max-ts-ms+))
+                         (ttl-ms    (rc-opt-exact-int j "ttl_ms" +rsb-default-ttl-ms+ 1 +rc-max-ts-ms+))
+                         (now-ms    (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+)))
+                    (if (rc-any-invalid?
+                          (list ov-avail ov-press min-fl trig n-layers n-experts hdim sffn shffn
+                                b-log top-k vocab n-reqs cands tot-toks c-think c-jump
+                                draft-w raw-tps ttl-ms now-ms))
+                        (%rsb-json #f 400 (hash ("error" "invalid-resumable-wave-parameter")))
+                        (let* ((btel (dual-silicon-bank-telemetry bk))
+                               (rtel (resumable-wave-registry-telemetry reg))
+                               (plan (plan-wave-lifecycle tenant
+                                       audit-exact?: audit?
+                                       firewall-quarantined?: fw-q?
+                                       override-uma?: ov-uma?
+                                       override-avail-mib: ov-avail
+                                       override-pressure-level: ov-press
+                                       min-avail-floor-mib: min-fl
+                                       tier-trigger-avail-mib: trig
+                                       auto-tier-requested?: auto-tier?
+                                       n-experts: n-experts
+                                       idle-slots: (cdr (assq 'idle-slots btel))
+                                       parked-count: (cdr (assq 'active-parked rtel))
+                                       max-parked: (cdr (assq 'max-parked rtel))))
+                               (wact (cdr (assq 'wave-action plan)))
+                               (ev-want (cdr (assq 'evict-idle-target plan)))
+                               (ev-now (if (> ev-want 0)
+                                           (dual-silicon-bank-evict-under-pressure! bk ev-want)
+                                           0)))
+                          (cond
+                           ((eq? wact 'reject-capacity)
+                            (%rsb-json #f 503
+                              (hash ("error" "resumable-wave-registry-full")
+                                    ("wave_action" "reject-capacity")
+                                    ("pinned_leases" 0)
+                                    ("evicted_idle_slots" ev-now))))
+                           ((eq? wact 'park-pressure)
+                            (let ((pay (list (cons 'n-layers n-layers) (cons 'n-experts n-experts)
+                                             (cons 'hidden-dim hdim) (cons 'sffn sffn) (cons 'shffn shffn)
+                                             (cons 'b-logical b-log) (cons 'top-k top-k)
+                                             (cons 'vocab-size vocab) (cons 'n-reqs n-reqs)
+                                             (cons 'cand-count cands) (cons 'audit-exact? audit?)
+                                             (cons 'auto-tier-requested? auto-tier?)
+                                             (cons 'total-task-tokens tot-toks)
+                                             (cons 'cand-think-elide c-think)
+                                             (cons 'cand-jump-fwd c-jump)
+                                             (cons 'draft-window draft-w)
+                                             (cons 'raw-neural-tok-s raw-tps))))
+                              (let-values (((pok? pcode cp-or-err)
+                                            (park-pressure-wave! reg tenant pay ttl-ms: ttl-ms now-ms: now-ms)))
+                                (if (not pok?)
+                                    (%rsb-json #f pcode
+                                      (hash ("error" cp-or-err)
+                                            ("pinned_leases" 0)
+                                            ("evicted_idle_slots" ev-now)))
+                                    (%rsb-json #t 202
+                                      (hash ("tenant_domain" tenant)
+                                            ("wave_action" "park-pressure")
+                                            ("residency_action" "suspend-host")
+                                            ("checkpoint_id" (ResumableWaveCheckpoint-checkpoint-id cp-or-err))
+                                            ("pinned_leases" 0)
+                                            ("evicted_idle_slots" ev-now)
+                                            ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
+                                            ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
+                                            ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))))
+                           (else
+                            (let-values (((aok? acode lease-or-err)
+                                          (dual-silicon-bank-acquire!
+                                            bk tenant n-layers n-experts hdim sffn shffn
+                                            b-log top-k vocab n-reqs cands)))
+                              (if (not aok?)
+                                  (%rsb-json #f acode
+                                    (hash ("error" lease-or-err)
+                                          ("evicted_idle_slots" ev-now)))
+                                  (dynamic-wind
+                                    void
+                                    (lambda ()
+                                      (let* ((eff-audit? (cdr (assq 'effective-audit-exact? plan)))
+                                             (esc (plan-escape-compaction
+                                                    tenant tot-toks c-think c-jump #t #t #t #t
+                                                    draft-w audit? fw-q?))
+                                             (resid (cdr (assq 'residual-tokens esc)))
+                                             (eff-tps (compute-effective-task-tok-s raw-tps tot-toks resid)))
+                                        (%rsb-json #t 200
+                                          (hash ("tenant_domain" tenant)
+                                                ("wave_action" (symbol->string wact))
+                                                ("residency_action" (symbol->string (cdr (assq 'residency-action plan))))
+                                                ("cache_hit" (DualSiliconLease-cache-hit? lease-or-err))
+                                                ("slot_id" (DualSiliconLease-slot-id lease-or-err))
+                                                ("effective_audit_exact" eff-audit?)
+                                                ("firewall_quarantined" fw-q?)
+                                                ("residual_tokens" resid)
+                                                ("escape_gain_bps" (cdr (assq 'escape-gain-bps esc)))
+                                                ("raw_neural_tok_s" raw-tps)
+                                                ("effective_task_tok_s" eff-tps)
+                                                ("evicted_idle_slots" ev-now)
+                                                ("live_avail_mib" (cdr (assq 'live-avail-mib plan)))
+                                                ("live_pressure_level" (cdr (assq 'live-pressure-level plan)))
+                                                ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))
+                                    (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave/resume
      ((and (equal? method "POST")
@@ -297,102 +305,105 @@
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
             (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
-            (let ((tenant (or (hash-get j "tenant_domain") 0))
+            (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+))
                   (cid (hash-get j "checkpoint_id")))
               (cond
-               ((not (rsb-valid-tenant-domain? tenant))
+               ((or (eq? tenant 'invalid) (not (rsb-valid-tenant-domain? tenant)))
                 (%rsb-json #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
                ((not (and (string? cid) (> (string-length cid) 0)))
                 (%rsb-json #f 400 (hash ("error" "missing-checkpoint-id"))))
                (else
                 (let* ((fw-q? (or (and (procedure? fw-q-fn) (fw-q-fn tenant))
                                   (if (hash-get j "firewall_quarantined") #t #f)))
-                       (ov-uma? (if (hash-get j "override_uma") #t #f))
-                       (ov-avail (or (hash-get j "override_avail_mib") 16384))
-                       (ov-press (or (hash-get j "override_pressure_level") 0))
-                       (now-ms (or (hash-get j "now_ms")
-                                   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))
-                       (btel (dual-silicon-bank-telemetry bk))
-                       (idle-now (cdr (assq 'idle-slots btel)))
-                       (lookup
-                        (resumable-wave-registry-try-resume!
-                          reg cid tenant idle-now
-                          live-firewall-quarantined?: fw-q?
-                          override-uma?: ov-uma?
-                          override-avail-mib: ov-avail
-                          override-pressure-level: ov-press
-                          now-ms: now-ms)))
-                  (case (car lookup)
-                    ((missing)
-                     (%rsb-json #f 404 (hash ("error" "checkpoint-not-found"))))
-                    ((reject)
-                     (%rsb-json #f (list-ref lookup 1)
-                       (hash ("error" (symbol->string (list-ref lookup 2)))
-                             ("resume_decision" (symbol->string (list-ref lookup 2))))))
-                    ((stay)
-                     (let* ((rplan (list-ref lookup 3))
-                            (ev-want (cdr (assq 'evict-idle-target rplan)))
-                            (ev-now (if (> ev-want 0)
-                                        (dual-silicon-bank-evict-under-pressure! bk ev-want)
-                                        0)))
-                       (%rsb-json #t 202
-                         (hash ("checkpoint_id" cid)
-                               ("resume_decision" "stay-parked-pressure")
-                               ("pinned_leases" 0)
-                               ("evicted_idle_slots" ev-now)))))
-                    ((exec)
-                     (let* ((dec (list-ref lookup 1))
-                            (rplan (list-ref lookup 2))
-                            (pay (list-ref lookup 3))
-                            (ev-want (cdr (assq 'evict-idle-target rplan)))
-                            (ev-now (if (> ev-want 0)
-                                        (dual-silicon-bank-evict-under-pressure! bk ev-want)
-                                        0)))
-                       (let-values (((aok? acode lease-or-err)
-                                     (dual-silicon-bank-acquire!
-                                       bk tenant
-                                       (cdr (assq 'n-layers pay))
-                                       (cdr (assq 'n-experts pay))
-                                       (cdr (assq 'hidden-dim pay))
-                                       (cdr (assq 'sffn pay))
-                                       (cdr (assq 'shffn pay))
-                                       (cdr (assq 'b-logical pay))
-                                       (cdr (assq 'top-k pay))
-                                       (cdr (assq 'vocab-size pay))
-                                       (cdr (assq 'n-reqs pay))
-                                       (cdr (assq 'cand-count pay)))))
-                         (if (not aok?)
-                             (%rsb-json #f acode (hash ("error" lease-or-err)))
-                             (dynamic-wind
-                               void
-                               (lambda ()
-                                 (let* ((tot-toks (cdr (assq 'total-task-tokens pay)))
-                                        (raw-tps (cdr (assq 'raw-neural-tok-s pay)))
-                                        (esc (plan-escape-compaction
-                                               tenant tot-toks
-                                               (cdr (assq 'cand-think-elide pay))
-                                               (cdr (assq 'cand-jump-fwd pay))
-                                               #t #t #t #t
-                                               (cdr (assq 'draft-window pay))
-                                               (cdr (assq 'audit-exact? pay))
-                                               fw-q?))
-                                        (resid (cdr (assq 'residual-tokens esc)))
-                                        (eff-tps (compute-effective-task-tok-s raw-tps tot-toks resid)))
-                                   (%rsb-json #t 200
-                                     (hash ("tenant_domain" tenant)
-                                           ("checkpoint_id" cid)
-                                           ("resume_decision" (symbol->string dec))
-                                           ("residency_action" (symbol->string (cdr (assq 'residency-action rplan))))
-                                           ("effective_audit_exact" (cdr (assq 'effective-audit-exact? rplan)))
-                                           ("allow_escape_compaction" (cdr (assq 'allow-escape-compaction? rplan)))
-                                           ("firewall_quarantined" fw-q?)
-                                           ("cache_hit" (DualSiliconLease-cache-hit? lease-or-err))
-                                           ("slot_id" (DualSiliconLease-slot-id lease-or-err))
-                                           ("residual_tokens" resid)
-                                           ("escape_gain_bps" (cdr (assq 'escape-gain-bps esc)))
-                                           ("raw_neural_tok_s" raw-tps)
-                                           ("effective_task_tok_s" eff-tps)
-                                           ("evicted_idle_slots" ev-now)
-                                           ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))
-                               (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))))
+                       (ov-uma?  (if (hash-get j "override_uma") #t #f))
+                       (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
+                       (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
+                       (now-ms   (rc-opt-exact-int j "now_ms"
+                                   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))
+                                   0 +rc-max-ts-ms+)))
+                  (if (rc-any-invalid? (list ov-avail ov-press now-ms))
+                      (%rsb-json #f 400 (hash ("error" "invalid-resume-parameter")))
+                      (let* ((btel (dual-silicon-bank-telemetry bk))
+                             (idle-now (cdr (assq 'idle-slots btel)))
+                             (lookup
+                              (resumable-wave-registry-try-resume!
+                                reg cid tenant idle-now
+                                live-firewall-quarantined?: fw-q?
+                                override-uma?: ov-uma?
+                                override-avail-mib: ov-avail
+                                override-pressure-level: ov-press
+                                now-ms: now-ms)))
+                        (case (car lookup)
+                          ((missing)
+                           (%rsb-json #f 404 (hash ("error" "checkpoint-not-found"))))
+                          ((reject)
+                           (%rsb-json #f (list-ref lookup 1)
+                             (hash ("error" (symbol->string (list-ref lookup 2)))
+                                   ("resume_decision" (symbol->string (list-ref lookup 2))))))
+                          ((stay)
+                           (let* ((rplan (list-ref lookup 3))
+                                  (ev-want (cdr (assq 'evict-idle-target rplan)))
+                                  (ev-now (if (> ev-want 0)
+                                              (dual-silicon-bank-evict-under-pressure! bk ev-want)
+                                              0)))
+                             (%rsb-json #t 202
+                               (hash ("checkpoint_id" cid)
+                                     ("resume_decision" "stay-parked-pressure")
+                                     ("pinned_leases" 0)
+                                     ("evicted_idle_slots" ev-now)))))
+                          ((exec)
+                           (let* ((dec (list-ref lookup 1))
+                                  (rplan (list-ref lookup 2))
+                                  (pay (list-ref lookup 3))
+                                  (ev-want (cdr (assq 'evict-idle-target rplan)))
+                                  (ev-now (if (> ev-want 0)
+                                              (dual-silicon-bank-evict-under-pressure! bk ev-want)
+                                              0)))
+                             (let-values (((aok? acode lease-or-err)
+                                           (dual-silicon-bank-acquire!
+                                             bk tenant
+                                             (cdr (assq 'n-layers pay))
+                                             (cdr (assq 'n-experts pay))
+                                             (cdr (assq 'hidden-dim pay))
+                                             (cdr (assq 'sffn pay))
+                                             (cdr (assq 'shffn pay))
+                                             (cdr (assq 'b-logical pay))
+                                             (cdr (assq 'top-k pay))
+                                             (cdr (assq 'vocab-size pay))
+                                             (cdr (assq 'n-reqs pay))
+                                             (cdr (assq 'cand-count pay)))))
+                               (if (not aok?)
+                                   (%rsb-json #f acode (hash ("error" lease-or-err)))
+                                   (dynamic-wind
+                                     void
+                                     (lambda ()
+                                       (let* ((tot-toks (cdr (assq 'total-task-tokens pay)))
+                                              (raw-tps (cdr (assq 'raw-neural-tok-s pay)))
+                                              (esc (plan-escape-compaction
+                                                     tenant tot-toks
+                                                     (cdr (assq 'cand-think-elide pay))
+                                                     (cdr (assq 'cand-jump-fwd pay))
+                                                     #t #t #t #t
+                                                     (cdr (assq 'draft-window pay))
+                                                     (cdr (assq 'audit-exact? pay))
+                                                     fw-q?))
+                                              (resid (cdr (assq 'residual-tokens esc)))
+                                              (eff-tps (compute-effective-task-tok-s raw-tps tot-toks resid)))
+                                         (%rsb-json #t 200
+                                           (hash ("tenant_domain" tenant)
+                                                 ("checkpoint_id" cid)
+                                                 ("resume_decision" (symbol->string dec))
+                                                 ("residency_action" (symbol->string (cdr (assq 'residency-action rplan))))
+                                                 ("effective_audit_exact" (cdr (assq 'effective-audit-exact? rplan)))
+                                                 ("allow_escape_compaction" (cdr (assq 'allow-escape-compaction? rplan)))
+                                                 ("firewall_quarantined" fw-q?)
+                                                 ("cache_hit" (DualSiliconLease-cache-hit? lease-or-err))
+                                                 ("slot_id" (DualSiliconLease-slot-id lease-or-err))
+                                                 ("residual_tokens" resid)
+                                                 ("escape_gain_bps" (cdr (assq 'escape-gain-bps esc)))
+                                                 ("raw_neural_tok_s" raw-tps)
+                                                 ("effective_task_tok_s" eff-tps)
+                                                 ("evicted_idle_slots" ev-now)
+                                                 ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))
+                                     (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))))))
      (else #f))))

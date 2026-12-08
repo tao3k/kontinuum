@@ -18,6 +18,7 @@
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
@@ -145,18 +146,20 @@
       (let* ((td (hash-get j "tenant_domain"))
              (sid (or (hash-get j "session_id") ""))
              (cand (or (hash-get j "candidate_node_id") ""))
-             (votes (or (hash-get j "votes_granted") 0))
-             (pterm (or (hash-get j "proposed_term") 0))
-             (cs (hash-get j "cluster_size"))
-             (cv (or (hash-get j "conflicting_votes") 0))
+             (votes (rc-opt-exact-int j "votes_granted" 0 0 +rc-max-u32+))
+             (pterm (rc-opt-exact-int j "proposed_term" 0 0 +rc-max-u32+))
+             (cs (rc-opt-exact-int j "cluster_size" #f 1 +rc-max-u32+))
+             (cv (rc-opt-exact-int j "conflicting_votes" 0 0 +rc-max-u32+))
              (cht (and (hash-get j "conflicting_higher_term") #t))
-             (now-ms (hash-get j "now_ms"))
-             (ttl (hash-get j "lease_ttl_ms")))
+             (now-ms (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+))
+             (ttl (rc-opt-exact-int j "lease_ttl_ms" #f 1 +rc-max-ts-ms+)))
         (cond
-          ((not (integer? td))
+          ((not (exact-integer? td))
            (%cqf-json #f 400 (hash ("error" "invalid-tenant-domain"))))
           ((and firewall-fn (> td 0) (firewall-fn td))
            (%cqf-json #f 403 (hash ("error" "tenant-quarantined") ("tenant_domain" td))))
+          ((rc-any-invalid? (list votes pterm cs cv now-ms ttl))
+           (%cqf-json #f 400 (hash ("error" "invalid-quorum-parameter"))))
           (else
            (let-values (((ok? code lstatus reason rec qneeded)
                          (cluster-quorum-acquire-lease!
@@ -183,14 +186,16 @@
       (let* ((td (hash-get j "tenant_domain"))
              (pid (or (hash-get j "peer_id") ""))
              (ev (%sym-or-str->sym (hash-get j "event") 'invalid))
-             (now-ms (hash-get j "now_ms"))
-             (ft (hash-get j "failure_threshold"))
-             (cd (hash-get j "cooldown_ms")))
+             (now-ms (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+))
+             (ft (rc-opt-exact-int j "failure_threshold" #f 1 +rc-max-u32+))
+             (cd (rc-opt-exact-int j "cooldown_ms" #f 0 +rc-max-ts-ms+)))
         (cond
-          ((and (integer? td) (> td 0) firewall-fn (firewall-fn td))
+          ((and (exact-integer? td) (> td 0) firewall-fn (firewall-fn td))
            (%cqf-json #f 403 (hash ("error" "tenant-quarantined") ("tenant_domain" td))))
           ((= (string-length pid) 0)
            (%cqf-json #f 400 (hash ("error" "missing-peer-id"))))
+          ((rc-any-invalid? (list now-ms ft cd))
+           (%cqf-json #f 400 (hash ("error" "invalid-quorum-parameter"))))
           (else
            (let-values (((allow? code nstate reason cb)
                          (cluster-quorum-step-circuit!
@@ -217,16 +222,18 @@
              (src (or (hash-get j "source_node_id") ""))
              (dst (or (hash-get j "target_node_id") ""))
              (act (%sym-or-str->sym (hash-get j "action") 'invalid))
-             (rterm (or (hash-get j "quorum_term") 0))
-             (dhi (or (hash-get j "digest_hi") 0))
-             (dlo (or (hash-get j "digest_lo") 0))
+             (rterm (rc-opt-exact-int j "quorum_term" 0 0 +rc-max-u32+))
+             (dhi (rc-opt-exact-int j "digest_hi" 0 0 +rc-max-ts-ms+))
+             (dlo (rc-opt-exact-int j "digest_lo" 0 0 +rc-max-ts-ms+))
              (seal (or (hash-get j "seal_hex") ""))
-             (now-ms (hash-get j "now_ms")))
+             (now-ms (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+)))
         (cond
-          ((not (integer? td))
+          ((not (exact-integer? td))
            (%cqf-json #f 400 (hash ("error" "invalid-tenant-domain"))))
           ((and firewall-fn (> td 0) (firewall-fn td))
            (%cqf-json #f 403 (hash ("error" "tenant-quarantined") ("tenant_domain" td))))
+          ((rc-any-invalid? (list rterm dhi dlo now-ms))
+           (%cqf-json #f 400 (hash ("error" "invalid-quorum-parameter"))))
           (else
            (let-values (((ok? code phase replay? reason _rec)
                          (cluster-quorum-step-tx!
@@ -330,7 +337,9 @@
                             ("quorum_term" pterm)
                             ("quorum_needed" qneeded)
                             ("phase" "committed")
-                            ("target_epoch" (if (hash-table? env) (or (hash-get env "target_epoch") 0) 0))
+                            ("target_epoch" (let ((te (and (hash-table? env)
+                                                           (rc-opt-exact-int env "target_epoch" 0 0 +rc-max-u32+))))
+                                              (if (exact-integer? te) te 0)))
                             ("lost_ack_replay_verified" (and replay-ok? replay-idemp?))
                             ("quorum_caps" (cluster-quorum-failover-caps))))))))))))))
 
@@ -350,20 +359,22 @@
              (txid (or (hash-get j "tx_id") (string-append "tx-" sid)))
              (src-id (or (hash-get j "source_node_id") ""))
              (src-host (or (hash-get j "source_host") "127.0.0.1"))
-             (src-port (or (hash-get j "source_port") 0))
-             (pterm (or (hash-get j "proposed_term") 1))
-             (cs (or (hash-get j "cluster_size") 3))
-             (votes (or (hash-get j "votes_granted") 2))
+             (src-port (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
+             (pterm (rc-opt-exact-int j "proposed_term" 1 0 +rc-max-u32+))
+             (cs (rc-opt-exact-int j "cluster_size" 3 1 +rc-max-u32+))
+             (votes (rc-opt-exact-int j "votes_granted" 2 0 +rc-max-u32+))
              (peers (or (hash-get j "peers") '()))
              (ticket-hex (or (hash-get j "ticket_digest_hex") ""))
              (sim-lost-ack? (and (hash-get j "simulate_lost_ack") #t)))
         (cond
-          ((not (integer? td))
+          ((not (exact-integer? td))
            (%cqf-json #f 400 (hash ("error" "invalid-tenant-domain"))))
           ((<= td 0)
            (%cqf-json #f 403 (hash ("error" "tenant-zero"))))
           ((and firewall-fn (firewall-fn td))
            (%cqf-json #f 403 (hash ("error" "tenant-quarantined") ("tenant_domain" td))))
+          ((or (not (list? peers)) (rc-any-invalid? (list src-port pterm cs votes)))
+           (%cqf-json #f 400 (hash ("error" "invalid-quorum-parameter"))))
           ((or (= (string-length sid) 0) (= (string-length src-id) 0) (<= src-port 0))
            (%cqf-json #f 400 (hash ("error" "missing-source-or-session"))))
           (else
@@ -373,11 +384,11 @@
                      (lambda (p)
                        (and (hash-table? p)
                             (let ((pid (or (hash-get p "node_id") ""))
-                                  (pport (or (hash-get p "port") 0))
+                                  (pport (rc-opt-exact-int p "port" 0 0 +rc-max-port+))
                                   (draining? (and (hash-get p "draining") #t))
                                   (ready? (not (eq? (hash-get p "ready") #f))))
-                              (and (> (string-length pid) 0)
-                                   (> pport 0)
+                              (and (string? pid) (> (string-length pid) 0)
+                                   (exact-integer? pport) (> pport 0)
                                    (not (string=? pid src-id))
                                    (not draining?)
                                    ready?

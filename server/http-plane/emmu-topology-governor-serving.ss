@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
@@ -133,21 +134,30 @@
         (let ((h (car xs)))
           (if (not (hash-table? h))
             (lp (cdr xs) acc)
-            (lp (cdr xs)
-                (cons
-                  `((peer-id . ,(or (hash-get h "peer_id") "unknown"))
-                    (shared-prefix-blocks . ,(or (hash-get h "shared_prefix_blocks") 0))
-                    (total-prefix-blocks . ,(or (hash-get h "total_prefix_blocks") 1))
-                    (free-kv-blocks . ,(or (hash-get h "free_kv_blocks") 0))
-                    (min-required-kv-blocks . ,(or (hash-get h "min_required_kv_blocks") 1))
-                    (active-sessions . ,(or (hash-get h "active_sessions") 0))
-                    (max-sessions . ,(or (hash-get h "max_sessions") 1))
-                    (healthy . ,(if (hash-key? h "healthy") (and (hash-get h "healthy") #t) #t))
-                    (draining . ,(and (hash-get h "draining") #t))
-                    (circuit-open . ,(and (hash-get h "circuit_open") #t))
-                    (host . ,(or (hash-get h "host") "127.0.0.1"))
-                    (port . ,(or (hash-get h "port") 0)))
-                  acc))))))))
+            (let ((spb (rc-opt-exact-int h "shared_prefix_blocks" 0 0 +rc-max-u32+))
+                  (tpb (rc-opt-exact-int h "total_prefix_blocks" 1 0 +rc-max-u32+))
+                  (fkb (rc-opt-exact-int h "free_kv_blocks" 0 0 +rc-max-u32+))
+                  (mkb (rc-opt-exact-int h "min_required_kv_blocks" 1 0 +rc-max-u32+))
+                  (act (rc-opt-exact-int h "active_sessions" 0 0 +rc-max-u32+))
+                  (mxs (rc-opt-exact-int h "max_sessions" 1 0 +rc-max-u32+))
+                  (prt (rc-opt-exact-int h "port" 0 0 +rc-max-port+)))
+              (if (rc-any-invalid? (list spb tpb fkb mkb act mxs prt))
+                'invalid
+                (lp (cdr xs)
+                    (cons
+                      `((peer-id . ,(or (hash-get h "peer_id") "unknown"))
+                        (shared-prefix-blocks . ,spb)
+                        (total-prefix-blocks . ,tpb)
+                        (free-kv-blocks . ,fkb)
+                        (min-required-kv-blocks . ,mkb)
+                        (active-sessions . ,act)
+                        (max-sessions . ,mxs)
+                        (healthy . ,(if (hash-key? h "healthy") (and (hash-get h "healthy") #t) #t))
+                        (draining . ,(and (hash-get h "draining") #t))
+                        (circuit-open . ,(and (hash-get h "circuit_open") #t))
+                        (host . ,(or (hash-get h "host") "127.0.0.1"))
+                        (port . ,prt))
+                      acc))))))))))
 
 (def (%etg-affinity-record->hash rec)
   (hash
@@ -165,36 +175,38 @@
       (%etg-json #f 400 (hash ("error" "invalid-json-body")))
       (let* ((td (hash-get j "tenant_domain"))
              (peers-raw (hash-get j "peers"))
-             (aw (or (hash-get j "affinity_weight_bps") 6000))
-             (hw (or (hash-get j "headroom_weight_bps") 4000)))
+             (aw (rc-opt-exact-int j "affinity_weight_bps" 6000 0 +rc-max-u32+))
+             (hw (rc-opt-exact-int j "headroom_weight_bps" 4000 0 +rc-max-u32+)))
         (cond
          ((or (not (exact-integer? td)) (<= td 0))
           (%etg-json #f 403 (hash ("error" "forbidden-zero-tenant"))))
          ((and (procedure? fw-fn) (fw-fn td))
           (%etg-json #f 403 (hash ("error" "tenant-firewall-quarantined"))))
          ((or (not (list? peers-raw)) (null? peers-raw)
-              (not (exact-integer? aw)) (not (exact-integer? hw)))
+              (rc-any-invalid? (list aw hw)))
           (%etg-json #f 400 (hash ("error" "missing-or-invalid-peers"))))
          (else
-          (let* ((alists (%etg-parse-peer-alists peers-raw))
-                 (ranked (topology-governor-rank-peers!
-                           gov td alists
-                           affinity-weight-bps: aw
-                           headroom-weight-bps: hw))
-                 (best (and (pair? ranked)
-                            (AffinityScoreRecord-admitted? (car ranked))
-                            (car ranked)))
-                 (top-code (if best
-                             200
-                             (if (pair? ranked)
-                               (AffinityScoreRecord-http-status (car ranked))
-                               503))))
-            (%etg-json (and best #t) top-code
-                       (hash
-                         ("tenant_domain" td)
-                         ("best_peer_id" (if best (AffinityScoreRecord-peer-id best) ""))
-                         ("best_score_bps" (if best (AffinityScoreRecord-score-bps best) 0))
-                         ("ranked_peers" (map %etg-affinity-record->hash ranked)))))))))))
+          (let ((alists (%etg-parse-peer-alists peers-raw)))
+            (if (eq? alists 'invalid)
+              (%etg-json #f 400 (hash ("error" "invalid-peer-parameter")))
+              (let* ((ranked (topology-governor-rank-peers!
+                               gov td alists
+                               affinity-weight-bps: aw
+                               headroom-weight-bps: hw))
+                     (best (and (pair? ranked)
+                                (AffinityScoreRecord-admitted? (car ranked))
+                                (car ranked)))
+                     (top-code (if best
+                                 200
+                                 (if (pair? ranked)
+                                   (AffinityScoreRecord-http-status (car ranked))
+                                   503))))
+                (%etg-json (and best #t) top-code
+                           (hash
+                             ("tenant_domain" td)
+                             ("best_peer_id" (if best (AffinityScoreRecord-peer-id best) ""))
+                             ("best_score_bps" (if best (AffinityScoreRecord-score-bps best) 0))
+                             ("ranked_peers" (map %etg-affinity-record->hash ranked)))))))))))))
 
 (def (%etg-parse-session-alists raw-sessions)
   (if (not (list? raw-sessions))
@@ -205,17 +217,22 @@
         (let ((h (car xs)))
           (if (not (hash-table? h))
             (lp (cdr xs) acc)
-            (lp (cdr xs)
-                (cons
-                  `((session-id . ,(or (hash-get h "session_id") ""))
-                    (sla-tier . ,(or (hash-get h "sla_tier") "batch"))
-                    (source-host . ,(or (hash-get h "source_host") "127.0.0.1"))
-                    (source-port . ,(or (hash-get h "source_port") 0))
-                    (ticket-digest-hex . ,(or (hash-get h "ticket_digest_hex") ""))
-                    (fencing-epoch . ,(or (hash-get h "fencing_epoch") 1))
-                    (quorum-term . ,(or (hash-get h "quorum_term") 1))
-                    (source-node-id . ,(or (hash-get h "source_node_id") "node-a")))
-                  acc))))))))
+            (let ((sprt (rc-opt-exact-int h "source_port" 0 0 +rc-max-port+))
+                  (fep  (rc-opt-exact-int h "fencing_epoch" 1 0 +rc-max-u32+))
+                  (qtm  (rc-opt-exact-int h "quorum_term" 1 0 +rc-max-u32+)))
+              (if (rc-any-invalid? (list sprt fep qtm))
+                'invalid
+                (lp (cdr xs)
+                    (cons
+                      `((session-id . ,(or (hash-get h "session_id") ""))
+                        (sla-tier . ,(or (hash-get h "sla_tier") "batch"))
+                        (source-host . ,(or (hash-get h "source_host") "127.0.0.1"))
+                        (source-port . ,sprt)
+                        (ticket-digest-hex . ,(or (hash-get h "ticket_digest_hex") ""))
+                        (fencing-epoch . ,fep)
+                        (quorum-term . ,qtm)
+                        (source-node-id . ,(or (hash-get h "source_node_id") "node-a")))
+                      acc))))))))))
 
 (def (%etg-find-alist key val xs)
   (let lp ((rs xs))
@@ -294,10 +311,10 @@
              (plan-id (or (hash-get j "plan_id") "sla-plan"))
              (sessions-raw (hash-get j "sessions"))
              (peers-raw (hash-get j "peers"))
-             (cap-per-peer (or (hash-get j "capacity_per_peer") 4))
-             (reserved-crit (or (hash-get j "reserved_critical_slots") 0))
-             (aw (or (hash-get j "affinity_weight_bps") 6000))
-             (hw (or (hash-get j "headroom_weight_bps") 4000))
+             (cap-per-peer (rc-opt-exact-int j "capacity_per_peer" 4 1 +rc-max-u32+))
+             (reserved-crit (rc-opt-exact-int j "reserved_critical_slots" 0 0 +rc-max-u32+))
+             (aw (rc-opt-exact-int j "affinity_weight_bps" 6000 0 +rc-max-u32+))
+             (hw (rc-opt-exact-int j "headroom_weight_bps" 4000 0 +rc-max-u32+))
              (exec-live? (and (hash-get j "execute_live") #t)))
         (cond
          ((or (not (exact-integer? td)) (<= td 0))
@@ -306,45 +323,49 @@
           (%etg-json #f 403 (hash ("error" "tenant-firewall-quarantined"))))
          ((or (not (list? sessions-raw)) (not (list? peers-raw)))
           (%etg-json #f 400 (hash ("error" "missing-sessions-or-peers"))))
+         ((rc-any-invalid? (list cap-per-peer reserved-crit aw hw))
+          (%etg-json #f 400 (hash ("error" "invalid-topology-parameter"))))
          (else
           (let* ((sess-alists (%etg-parse-session-alists sessions-raw))
                  (peer-alists (%etg-parse-peer-alists peers-raw)))
-            (let-values (((admitted? code rec reason-code)
-                          (topology-governor-plan-sla-evacuation!
-                            gov plan-id td sess-alists peer-alists
-                            capacity-per-peer: cap-per-peer
-                            reserved-critical-slots: reserved-crit
-                            affinity-weight-bps: aw
-                            headroom-weight-bps: hw)))
-              (let* ((assigns (SlaEvacuationPlanRecord-assignments rec))
-                     (assign-hashes
-                       (map (lambda (a)
-                              (hash
-                                ("session_id" (cdr (assoc 'session-id a)))
-                                ("sla_tier" (symbol->string (cdr (assoc 'sla-tier a))))
-                                ("target_peer_id" (cdr (assoc 'target-peer-id a)))
-                                ("affinity_score_bps" (cdr (assoc 'affinity-score-bps a)))
-                                ("prefix_bps" (cdr (assoc 'prefix-bps a)))))
-                            assigns))
-                     (live-results
-                       (if (and admitted? exec-live?)
+            (if (or (eq? sess-alists 'invalid) (eq? peer-alists 'invalid))
+              (%etg-json #f 400 (hash ("error" "invalid-topology-parameter")))
+              (let-values (((admitted? code rec reason-code)
+                            (topology-governor-plan-sla-evacuation!
+                              gov plan-id td sess-alists peer-alists
+                              capacity-per-peer: cap-per-peer
+                              reserved-critical-slots: reserved-crit
+                              affinity-weight-bps: aw
+                              headroom-weight-bps: hw)))
+                (let* ((assigns (SlaEvacuationPlanRecord-assignments rec))
+                       (assign-hashes
                          (map (lambda (a)
-                                (%etg-execute-live-assignment
-                                  td plan-id a sess-alists peer-alists))
-                              assigns)
-                         '())))
-                (%etg-json admitted? code
-                           (hash
-                             ("plan_id" plan-id)
-                             ("tenant_domain" td)
-                             ("critical_admitted" (SlaEvacuationPlanRecord-critical-admitted rec))
-                             ("interactive_admitted" (SlaEvacuationPlanRecord-interactive-admitted rec))
-                             ("batch_admitted" (SlaEvacuationPlanRecord-batch-admitted rec))
-                             ("total_deferred" (SlaEvacuationPlanRecord-total-deferred rec))
-                             ("reason_code" reason-code)
-                             ("assignments" assign-hashes)
-                             ("deferred_sessions" (SlaEvacuationPlanRecord-deferred-sessions rec))
-                             ("live_results" live-results))))))))))))
+                                (hash
+                                  ("session_id" (cdr (assoc 'session-id a)))
+                                  ("sla_tier" (symbol->string (cdr (assoc 'sla-tier a))))
+                                  ("target_peer_id" (cdr (assoc 'target-peer-id a)))
+                                  ("affinity_score_bps" (cdr (assoc 'affinity-score-bps a)))
+                                  ("prefix_bps" (cdr (assoc 'prefix-bps a)))))
+                              assigns))
+                       (live-results
+                         (if (and admitted? exec-live?)
+                           (map (lambda (a)
+                                  (%etg-execute-live-assignment
+                                    td plan-id a sess-alists peer-alists))
+                                assigns)
+                           '())))
+                  (%etg-json admitted? code
+                             (hash
+                               ("plan_id" plan-id)
+                               ("tenant_domain" td)
+                               ("critical_admitted" (SlaEvacuationPlanRecord-critical-admitted rec))
+                               ("interactive_admitted" (SlaEvacuationPlanRecord-interactive-admitted rec))
+                               ("batch_admitted" (SlaEvacuationPlanRecord-batch-admitted rec))
+                               ("total_deferred" (SlaEvacuationPlanRecord-total-deferred rec))
+                               ("reason_code" reason-code)
+                               ("assignments" assign-hashes)
+                               ("deferred_sessions" (SlaEvacuationPlanRecord-deferred-sessions rec))
+                               ("live_results" live-results)))))))))))))
 
 (def (%etg-handle-rebalance gov body fw-fn)
   (let ((j (tl-parse-json body)))
@@ -354,11 +375,11 @@
              (epoch (hash-get j "topology_epoch"))
              (max-l (hash-get j "max_peer_load_bps"))
              (min-l (hash-get j "min_peer_load_bps"))
-             (skew-th (or (hash-get j "skew_threshold_bps") 2000))
+             (skew-th (rc-opt-exact-int j "skew_threshold_bps" 2000 0 +rc-max-u32+))
              (now-ms (hash-get j "now_ms"))
-             (cd-ms (or (hash-get j "cooldown_ms") 5000))
-             (max-mig (or (hash-get j "max_migrations_per_wave") 4))
-             (elig (or (hash-get j "eligible_sessions") 0))
+             (cd-ms (rc-opt-exact-int j "cooldown_ms" 5000 0 +rc-max-ts-ms+))
+             (max-mig (rc-opt-exact-int j "max_migrations_per_wave" 4 0 +rc-max-u32+))
+             (elig (rc-opt-exact-int j "eligible_sessions" 0 0 +rc-max-u32+))
              (seal (hash-get j "topology_seal_hex")))
         (cond
          ((or (not (exact-integer? td)) (<= td 0))
@@ -371,6 +392,8 @@
               (not (exact-integer? now-ms))
               (not (string? seal)))
           (%etg-json #f 400 (hash ("error" "missing-rebalance-fields"))))
+         ((rc-any-invalid? (list skew-th cd-ms max-mig elig))
+          (%etg-json #f 400 (hash ("error" "invalid-rebalance-parameter"))))
          (else
           (let-values (((admitted? code rec)
                         (topology-governor-evaluate-rebalance!

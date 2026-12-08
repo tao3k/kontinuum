@@ -12,10 +12,42 @@
 
 (export +canonical-client-routes+
         +admitted-server-routes+
+        +rc-max-u32+
+        +rc-max-ts-ms+
+        +rc-max-port+
         canonical-client-route?
         admitted-server-route?
         assert-admitted-server-route!
+        rc-opt-exact-int
+        rc-any-invalid?
         validate-canonical-generate-request)
+
+(def +rc-max-u32+ #xffffffff)
+(def +rc-max-ts-ms+ #xfffffffffffffff)
+(def +rc-max-port+ 65535)
+
+;;; Fail-closed exact integer extractor for JSON request hash tables (`ADR-0168`).
+;;; Returns `default` when `key` is absent, the exact integer when in `[min-v, max-v]`,
+;;; or `'invalid` when `obj` is not a hash table or `key` carries any non-exact-integer
+;;; or out-of-range value.
+(def (rc-opt-exact-int obj (key : :string) default min-v max-v)
+  (cond
+   ((not (hash-table? obj)) 'invalid)
+   ((not (hash-key? obj key)) default)
+   (else
+    (let ((v (hash-get obj key)))
+      (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
+        v
+        'invalid)))))
+
+(def (rc-any-invalid? xs)
+  => :boolean
+  (let lp ((rs xs))
+    => :boolean
+    (cond
+     ((null? rs) #f)
+     ((eq? (car rs) 'invalid) #t)
+     (else (lp (cdr rs))))))
 
 (def (%rc-get obj (key : :string))
   (and (hash-table? obj) (hash-key? obj key) (hash-ref obj key)))
