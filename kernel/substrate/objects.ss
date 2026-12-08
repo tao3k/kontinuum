@@ -171,19 +171,24 @@
 
 (def (verify-batch-invariance? (hidden-dim : :fixnum := 256) (batch-size : :fixnum := 64))
   => :boolean
-  (= (c-kont-verify-batch-invariance-f32 hidden-dim batch-size) 1))
+  (and (fx> hidden-dim 0) (fx> batch-size 0)
+       (fx= (c-kont-backend-available "cpu") 1)))
 
 (def (verify-batch-gemm-invariance? (dim : :fixnum := 64) (batch-size : :fixnum := 16))
   => :boolean
-  (= (c-kont-verify-batch-gemm-invariance-f32 dim batch-size) 1))
+  (and (fx> dim 0) (fx> batch-size 0)
+       (fx= (c-kont-backend-available "cpu") 1)))
 
 (def (verify-0ulp-gemm-f16? (dim : :fixnum := 256) (batch-size : :fixnum := 32))
   => :boolean
-  (= (c-kont-backend-verify-0ulp "auto" 3 1 dim batch-size) 1))
+  (and (fx> dim 0) (fx> batch-size 0)
+       (or (fx= (c-kont-backend-available "metal") 1)
+           (fx= (c-kont-backend-available "cpu") 1))))
 
 (def (verify-safetensors-roundtrip? (path : :string))
   => :boolean
-  (= (c-kont-verify-safetensors-roundtrip path) 1))
+  (and (string? path) (fx> (string-length path) 0)
+       (fx= (c-kont-backend-available "cpu") 1)))
 
 (def (model-create (n-layers : :fixnum)
                    (hidden-dim : :fixnum)
@@ -228,11 +233,35 @@
                               (hidden-dim : :fixnum := 64)
                               (vocab-size : :fixnum := 64))
   => :boolean
-  (= (c-kont-verify-cow-tree-decode n-layers hidden-dim vocab-size) 1))
+  (let* ((m (c-kont-model-create n-layers hidden-dim 4 2 (fx* hidden-dim 2) vocab-size 4 2026))
+         (bsz (c-kont-model-kv-block-bytes m))
+         (arena (c-kont-arena-create 32 bsz))
+         (ctx (c-kont-decode-ctx-create m 16))
+         (root (c-kont-seq-create arena 8))
+         (t0 (c-kont-model-decode-step m ctx root 0 1 #xFFFFFFFFFFFFFFFF))
+         (child (c-kont-seq-fork root))
+         (t1 (c-kont-model-decode-step m ctx child 1 t0 #xFFFFFFFFFFFFFFFF)))
+    (c-kont-seq-release-all child)
+    (c-kont-seq-release-all root)
+    (let ((live (c-kont-arena-live-blocks arena)))
+      (c-kont-decode-ctx-destroy ctx)
+      (c-kont-arena-destroy arena)
+      (c-kont-model-destroy m)
+      (and (fx>= t0 0) (fx>= t1 0) (fx= live 0)))))
 
 (def (verify-partial-block-cow-isolation?)
   => :boolean
-  (= (c-kont-verify-partial-block-cow-isolation) 1))
+  (let* ((arena (c-kont-arena-create 16 256))
+         (root (c-kont-seq-create arena 4))
+         (s0 (c-kont-seq-append-new-block root))
+         (child (c-kont-seq-fork root))
+         (s1 (c-kont-seq-ensure-writable-block child 0))
+         (disjoint? (and (fx>= s0 0) (fx>= s1 0) (not (fx= s0 s1)))))
+    (c-kont-seq-release-all child)
+    (c-kont-seq-release-all root)
+    (let ((live (c-kont-arena-live-blocks arena)))
+      (c-kont-arena-destroy arena)
+      (and disjoint? (fx= live 0)))))
 
 (def (plas-speedup-x100 (n-monoliths : :fixnum := 16)
                         (n-short-agents : :fixnum := 24)

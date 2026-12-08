@@ -3,7 +3,7 @@
 
 # Auto-discovered portable OS-agnostic C11 substrate sources (zero manual source lists).
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_dirs := "csrc/core csrc/verify csrc/formats csrc/tokenizers csrc/backends/cpu csrc/backends/linear"
+c_portable_dirs := "csrc/core csrc/formats csrc/tokenizers csrc/backends/cpu csrc/backends/linear"
 cpu_verify_cflags := env_var_or_default("KONTINUUM_CPU_CFLAGS", if os() == "macos" { "-O3 -std=c11 -Wall -Wextra -Werror" } else { "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror" })
 cpu_expected_isa := env_var_or_default("KONTINUUM_EXPECTED_ISA", "")
 cpu_verify_scalar := env_var_or_default("KONTINUUM_VERIFY_SCALAR", "1")
@@ -193,7 +193,7 @@ verify-portable-c11: prepare-store
     root="{{ justfile_directory() }}"; pdir="{{ native_runtime_dir }}/portable-check"; jobs="{{ GERBIL_BUILD_CORES }}"; \
     rm -rf "$pdir"; mkdir -p "$pdir/objs" "$pdir/scalar" "$pdir/logs"; \
     trap 'rm -rf "$pdir"' EXIT; \
-    srcs=$(find {{ c_portable_dirs }} csrc/backends/ascend csrc/backends/rocm csrc/backends/vulkan -name '*.c' | sort); \
+    srcs=$(find {{ c_portable_dirs }} csrc/verify csrc/backends/ascend csrc/backends/rocm csrc/backends/vulkan -name '*.c' | sort); \
     objs=""; \
     for src in $srcs; do rel="${src#csrc/}"; objs="${objs} $pdir/objs/$(echo "${rel%.c}" | tr '/' '_').o"; done; \
     printf '%s\n' $srcs | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \

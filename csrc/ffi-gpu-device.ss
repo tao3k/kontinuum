@@ -44,7 +44,6 @@
     (c-kont-gpu-dev-create          (kont_gguf_store_t*) kont_gpu_device_t* "kont_gpu_dev_create")
     (c-kont-gpu-dev-close           (kont_gpu_device_t*) void "kont_gpu_dev_close")
     (c-kont-gpu-dev-alloc-buf       (kont_gpu_device_t* unsigned-int64 unsigned-int32) int32 "kont_gpu_dev_alloc_buf")
-    (c-kont-gpu-dev-buf-bytes       (kont_gpu_device_t* unsigned-int32) unsigned-int64 "kont_gpu_dev_buf_bytes")
     (c-kont-gpu-dev-bind-weight     (kont_gpu_device_t* nonnull-char-string scheme-object) int32 "gd_bind_weight_shim")
     (c-kont-gpu-dev-write-buf-u8    (kont_gpu_device_t* unsigned-int32 unsigned-int64 scheme-object unsigned-int64) int32 "gd_write_u8_shim")
     (c-kont-gpu-dev-write-buf-u32   (kont_gpu_device_t* unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "gd_write_u32_shim")

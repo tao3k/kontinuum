@@ -1,9 +1,9 @@
-#+TITLE: ADR-0184: Wave-6 Complete Zero-Legacy EMMU C/FFI Eradication (-24 FFI: 662 -> 638) & Top-Level Yuanxu `Std.Algorithms` POO Plane
+#+TITLE: ADR-0185: Wave-6 Complete Zero-Legacy EMMU C/FFI Eradication (-24 FFI: 662 -> 638) & Top-Level Yuanxu `Std.Algorithms` POO Plane
 #+OPTIONS: toc:nil num:nil
 
-* ADR-0184: Complete Zero-Legacy EMMU C/FFI Eradication & Top-Level `Std.Algorithms` POO Plane
+* ADR-0185: Complete Zero-Legacy EMMU C/FFI Eradication & Top-Level `Std.Algorithms` POO Plane
 :PROPERTIES:
-:ID: kont-adr-0184
+:ID: kont-adr-0185
 :STATUS: accepted
 :SDD_PARENT: kont-adr-0179
 :END:

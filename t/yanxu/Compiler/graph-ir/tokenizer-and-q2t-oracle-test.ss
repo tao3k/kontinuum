@@ -22,6 +22,7 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+        :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/tokenizer-and-ternary-oracles
         :tao3k/kontinuum/csrc/ffi
@@ -114,7 +115,7 @@
                         (f32vector-set! src i (* 0.7 (sin (* 0.13 (exact->inexact (+ i sd))))))
                         (vector-set! xvec i (* 0.5 (cos (* 0.17 (exact->inexact (+ i sd))))))
                         (lp (+ i 1))))
-                    (let ((rc (c-kont-ptq1-quantize-dequant-f32 src pkt deq K))
+                    (let ((rc (ptq1-quantize-dequant-f32! src pkt deq K))
                           (magic-ok? (and (= (oracle-q2t-code-to-f32-magic 0) -1.0)
                                           (= (oracle-q2t-code-to-f32-magic 1)  0.0)
                                           (= (oracle-q2t-code-to-f32-magic 2)  1.0))))

@@ -16,16 +16,11 @@
   (syntax-case stx ()
     ((ctx)
      (let* ((specs   +model-prop-ffi-specs+)
-            (pspecs  +program-custody-ffi-specs+)
-            (syms    (append (map car specs) (map car pspecs)))
+            (syms    (map car specs))
             (defs    (map (lambda (sp)
                             `(define ,(car sp)
                                (c-lambda (kont_model_t*) ,(caddr sp) ,(cadr sp))))
-                          specs))
-            (pdefs   (map (lambda (sp)
-                            `(define ,(car sp)
-                               (c-lambda ,(caddr sp) ,(cadddr sp) ,(cadr sp))))
-                          pspecs)))
+                          specs)))
        (datum->syntax
         #'ctx
         `(begin
@@ -33,11 +28,9 @@
            (extern ,@syms)
            (begin-foreign
              (c-declare "#include \"kont_abi.h\"")
-             (c-declare "#include \"kont_program_budget.h\"")
              (c-define-type kont_model_t "kont_model_t")
              (c-define-type kont_model_t* (pointer kont_model_t))
              (namespace ("tao3k/kontinuum/csrc/ffi-model-props#" ,@syms))
-             ,@defs
-             ,@pdefs)))))))
+             ,@defs)))))))
 
 (define-model-prop-c-lambdas)

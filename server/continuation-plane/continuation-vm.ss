@@ -455,12 +455,11 @@
            (work-seq #f)
            (root-ckpt #f)
            (branches '()))
-      (unless (fx= (c-kont-program-budget-check-params
-                     (program-budget-max-tokens bud)
-                     (program-budget-max-branches bud)
-                     (program-budget-max-rewinds bud)
-                     (program-budget-max-wall-ms bud))
-                   1)
+      (unless (program-budget-params-valid?
+                (program-budget-max-tokens bud)
+                (program-budget-max-branches bud)
+                (program-budget-max-rewinds bud)
+                (program-budget-max-wall-ms bud))
         (when own-dfa (c-kont-dfa-destroy own-dfa))
         (error "C11 CBMC #41 program budget custody rejected parameters" req-id))
       (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
@@ -670,9 +669,8 @@
                      (c11-rcpt-ok?
                       (begin
                         (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
-                        (fx= (c-kont-rollout-receipt-check
-                               spawned pref-blks saved-blks (if s.linear-0ulp? 1 0) 0 (fxmax 0 slabs-delta))
-                             1)))
+                        (rollout-receipt-valid?
+                          spawned pref-blks saved-blks (if s.linear-0ulp? 1 0) 0 (fxmax 0 slabs-delta))))
                      (traj-hashes (map (lambda (b) (%branch->receipt-hash b sp.return-token-ids? sp.return-logprobs?)) branches))
                      (unc-forked? (and fork-box (vector-ref fork-box 0) #t))
                      (fk-step (if unc-forked? (:- (vector-ref fork-box 1) :fixnum) -1))

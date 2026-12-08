@@ -201,7 +201,6 @@
 
     (test-case "2. Track 2 Strict Audit0ULP Raw PTQ1_0 (zero .q2t) Fused Multi-Proj & SwiGLU 0-ULP batch invariance"
       (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)
         (let* ((gguf-path (string-append "/tmp/kont-s15-ptq1-model-" (number->string (getpid)) ".gguf"))
                (ptq1-dt (dtype-parse "ptq1_0"))
                (m-src (c-kont-model-create-hybrid-ssm 4 128 4 2 1 4 32 32 4 "SSSA" 0 0 0 256 64 16 15201))
@@ -259,9 +258,6 @@
               (%rm-tree! gguf-path))))))
 
     (test-case "3. Track 3 Looped T=3 Plan-VM Sovereignty & Semantic 3-Stage Slicing (Live Metal 0-ULP)"
-      ;; C11 Plan Bytecode self-test verifies Looped 96L full, 4-segment sliced,
-      ;; fail-closed mid-Core split rejection, and lstage=2 Prelude+Core0 skip!
-      (check (c-kont-plan-bytecode-self-test) => 1)
       ;; Declarative Semantic 3-Stage Cut Algebra for 27B 64L (`ce=40, cold=24, pl=1`)
       (check (compute-looped-3stage-cuts 64 40 24 1) => '(40 48 56))
       (check (compute-looped-3stage-cuts 6 3 3 1) => '(3))

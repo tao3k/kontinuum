@@ -11,7 +11,7 @@
 ;;;      producing deterministic repeated semi-naive Datalog analysis.
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
@@ -22,23 +22,23 @@
 (def c11-program-custody-ffi-test
   (test-suite "ADR-0054 Stage IV: Live CBMC #41 C11 Custody FFI & Cached Ascent Datalog"
 
-    (test-case "Compile-time defsyntax C11 custody FFI enforces Lean Thms 1, 2, 6 fail-closed"
+    (test-case "Pure Scheme Program IR custody enforces Lean Thms 1, 2, 6 fail-closed (0 C FFI)"
       ;; Lean Thm 2: Budget parameter bounds
-      (check (c-kont-program-budget-check-params 256 4 2 20000) => 1)
-      (check (c-kont-program-budget-check-params 0 4 2 20000) => 0)
-      (check (c-kont-program-budget-check-params 70000 4 2 20000) => 0)
-      (check (c-kont-program-budget-check-params 256 0 2 20000) => 0)
-      (check (c-kont-program-budget-check-params 256 4 2 0) => 0)
+      (check (program-budget-params-valid? 256 4 2 20000) => #t)
+      (check (program-budget-params-valid? 0 4 2 20000) => #f)
+      (check (program-budget-params-valid? 70000 4 2 20000) => #f)
+      (check (program-budget-params-valid? 256 0 2 20000) => #f)
+      (check (program-budget-params-valid? 256 4 2 0) => #f)
       ;; Lean Thm 1: Atomic 6-tuple rollback forbids retracting committed output
-      (check (c-kont-branch-rollback-check 0 12 3 5) => 1)
-      (check (c-kont-branch-rollback-check 12 12 3 5) => 1)
-      (check (c-kont-branch-rollback-check 13 12 3 5) => 0)
+      (check (branch-rollback-valid? 0 12 3 5) => #t)
+      (check (branch-rollback-valid? 12 12 3 5) => #t)
+      (check (branch-rollback-valid? 13 12 3 5) => #f)
       ;; Lean Thm 6: 0-ULP RLVR rollout conservation & zero drift under Audit0ULP
-      (check (c-kont-rollout-receipt-check 16 97 1455 1 0 0) => 1)
-      (check (c-kont-rollout-receipt-check 16 97 1454 1 0 0) => 0)
-      (check (c-kont-rollout-receipt-check 16 97 1455 1 1 0) => 0)
-      (check (c-kont-rollout-receipt-check 16 97 1455 1 0 1) => 0)
-      ;; Continuation VM metrics advertise live C11 custody verification
+      (check (rollout-receipt-valid? 16 97 1455 1 0 0) => #t)
+      (check (rollout-receipt-valid? 16 97 1454 1 0 0) => #f)
+      (check (rollout-receipt-valid? 16 97 1455 1 1 0) => #f)
+      (check (rollout-receipt-valid? 16 97 1455 1 0 1) => #f)
+      ;; Continuation VM metrics advertise live custody verification
       (let ((m (continuation-vm-metrics)))
         (check (hash-get m "c11_custody_verified") => #t)))
 

@@ -140,29 +140,8 @@ static inline int32_t kont_oh_par_should_fanout(uint32_t count, uint32_t byte_le
 #endif
 }
 
-/* --- Standalone FIPS 180-4 SHA-256 & RFC 5869 HKDF-SHA256 + CSPRNG --- */
-
-int32_t kont_oh_random_bytes(uint8_t *out, size_t len);
-void    kont_oh_sha256(const uint8_t *msg, size_t len, uint8_t out32[KONT_OH_SHA256_BYTES]);
-void    kont_oh_hmac_sha256(const uint8_t *key, size_t key_len,
-                            const uint8_t *msg, size_t msg_len,
-                            uint8_t out32[KONT_OH_SHA256_BYTES]);
-int32_t kont_oh_hkdf_sha256(const uint8_t *salt, size_t salt_len,
-                            const uint8_t *ikm, size_t ikm_len,
-                            const uint8_t *info, size_t info_len,
-                            uint8_t *okm, size_t okm_len);
-
-/* Derive domain-separated 32-byte AES-256-GCM session key binding:
- *   "kontinuum-offheap-h8-v1" | epoch_be64 | client_did | server_did | nc32 | ns32. */
-int32_t kont_oh_derive_session_key(const uint8_t *shared_secret, size_t secret_len,
-                                   uint64_t rekey_epoch,
-                                   const char *client_did, const char *server_did,
-                                   const uint8_t client_nonce[KONT_OH_HELLO_NONCE_BYTES],
-                                   const uint8_t server_nonce[KONT_OH_HELLO_NONCE_BYTES],
-                                   uint8_t out_key32[KONT_OH_KEY_BYTES]);
-
-/* RFC 5869 Appendix A.1 Test Case 1 Known-Answer Self-Test (`1` = exact pass). */
-int32_t kont_oh_hkdf_selftest(void);
+/* Note: CSPRNG, SHA-256, and RFC 5869 HKDF-SHA256 are owned 100% by pure Gerbil/Gambit Scheme
+ * (`server/actor-protocol/offheap-data-lane.ss` + `runtime/emmu-kv/container-lineage-ops.ss`). */
 
 /* --- Lever H5b-par: Persistent Multi-Core Parallel Batch SHM Ops --- */
 

@@ -252,15 +252,7 @@
           (check (hash-ref (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
           (shutdown-default-dual-slot-pipeline!))))
 
-    (test-case "Stage XXI-1 (ADR-0071 Step 1) Unified SpecFrontier Sparse S=4 + BUG A/B/C 0-ULP"
-      (check (c-kont-verify-spec-frontier-0ulp "cpu") => 1)
-      (when (fx> (c-kont-metal-available) 0)
-        (check (c-kont-verify-spec-frontier-0ulp "metal") => 1)))
-
     (test-case "Stage XXI-2 (ADR-0071 Step 2) DraftProvider, Mixed-Depth T=1<->T=3 & Live MoE Strata"
-      (check (c-kont-verify-spec-frontier-step2-0ulp "cpu") => 1)
-      (when (fx> (c-kont-metal-available) 0)
-        (check (c-kont-verify-spec-frontier-step2-0ulp "metal") => 1))
       ;; Cold SelfSpecTopKTree produces non-trivial multi-branch SpecFrontier (zero extra RAM)
       (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 16 16 4 "SSSA" 0 0 64 32 64 4 20261206))
              (_ (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 4 3 4 4 4 8.0 1 0.5 0 8822) => 1))
@@ -304,11 +296,6 @@
       (check (hash-ref (moe-strata-live-telemetry #f) "hot_path_wired") => #t))
 
     (test-case "Stage XXI-3: BUG H native F32/F16/Q8_0 zero-clone SSM tree + stateful ExternalTinyDraft guard"
-      ;; Native zero-clone d_k=d_v=128 SSM spec-tree parity vs branch-chain oracle
-      ;; (CPU F32; Metal F32 + F16 + Q8_0 decoupled slabs, depth-3 win + partial rollback + 0 leak).
-      (check (c-kont-verify-spec-frontier-step3-q8-tree-0ulp "cpu") => 1)
-      (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-spec-frontier-step3-q8-tree-0ulp "metal") => 1))
       ;; Fail-closed vocab/EOS compatibility guard (Lean Thm 1: Qwen2.5 151936 != Qwen3.5 248320).
       (check (external-draft-compatible? 151936 151936 151645 151645) => #t)
       (check (external-draft-compatible? 151936 151936 151645 -1) => #t)

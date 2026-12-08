@@ -21,7 +21,8 @@
           kontinuum.cap.stratified-quant
           kontinuum.cap.interval-pruner
           kontinuum.cap.content-packstore
-          kontinuum.cap.residency-vm)
+          kontinuum.cap.residency-vm
+          kontinuum.cap.quant-codecs)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -33,7 +34,8 @@
                           stratified-quant: impl.StratifiedQuantCodec.
                           interval-pruner: impl.IntervalBoundPruner.
                           content-packstore: impl.ContentAddressedPackStore.
-                          residency-vm: impl.DemandPagedResidencyGovernor.)))
+                          residency-vm: impl.DemandPagedResidencyGovernor.
+                          quant-codecs: impl.QuantCodecEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -41,4 +43,5 @@
               stratified-quant
               interval-pruner
               content-packstore
-              residency-vm))
+              residency-vm
+              quant-codecs))

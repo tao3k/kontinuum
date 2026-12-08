@@ -569,7 +569,6 @@
   (fns
     ;; Portable CPU SIMD Q4_0 & Pthread Pool Introspection / Verifier
     (c-kont-cpu-pool-thread-count     ()                     unsigned-int32      "kont_cpu_pool_thread_count")
-    (c-kont-verify-cpu-simd-q4-parity (unsigned-int32 unsigned-int32) int32      "kont_verify_cpu_simd_q4_parity")
     ;; C Substrate Mechanism Framework Read-Only Capability Manifest (ADR-0089)
     (c-kont-substrate-framework-caps-u64 (scheme-object)     int32               "kont_substrate_fw_caps_u64_shim")
     ;; Stateless ARM64 I8MM (SMMLA) / SDOT Microkernels & CSR MoE Bucket Ops (ADR-0090)

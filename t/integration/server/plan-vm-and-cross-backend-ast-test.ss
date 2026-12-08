@@ -159,7 +159,6 @@
 (def plan-vm-and-cross-backend-ast-test
   (test-suite "P3 Unified Plan Bytecode VM & P4 Cross-Backend S-Expr Kernel AST Emitter"
     (test-case "1. P3 Unified Plan Bytecode VM 0-ULP parity across CPU & Metal (Dense GQA, MLA-MoE, Hybrid DeltaNet SSM)"
-      (check (c-kont-plan-bytecode-self-test) => 1)
       (let* ((backends (if (= (c-kont-backend-available "metal") 1) '("cpu" "metal") '("cpu")))
              (m-gqa    (c-kont-model-create 2 64 4 2 128 64 4 8101))
              (m-mla    (c-kont-model-create-mla-moe 2 128 4 48 32 16 8 2 96 64 64 8 8102))

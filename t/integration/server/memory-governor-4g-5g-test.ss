@@ -135,8 +135,6 @@
 
     (test-case "3. Live Apple Metal Zero-Copy Looped T=3 Overlay + mincore/MADV_DONTNEED 0-ULP"
       (when (fx= (c-kont-backend-available "metal") 1)
-        ;; Live Metal file/anon mmap + mincore() + madvise(MADV_DONTNEED) + post-eviction PTQ1_0 GEMM 0-ULP!
-        (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)
         ;; Synthetic Hybrid-SSM model with H=1024 + Looped T=3 overlay (matrices >= 16 KB -> zero-copy wrapped!)
         (let* ((m     (c-kont-model-create-hybrid-ssm 4 1024 8 2 2 4 64 64 4 "SSSA" 0 0 0 0 128 8 9401))
                (_     (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 3 3 16 16 16 32.0 1 0.5 0 7777) => 1))

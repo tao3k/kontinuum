@@ -129,7 +129,7 @@
         (let ((srv-lib-files (filter (lambda (f) (not (string=? f "server/http-plane/kontinuum-serve.ss")))
                                      srv-files)))
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-platform") 3) => #t)
-          (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 5) => #t)
+          (check (= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-verify") 0) => #t)
           (check (<= (%count-importers srv-lib-files ":tao3k/kontinuum/csrc/ffi-looped") 25) => #t))
         ;; ADR-0071 Step 0 (`maxAbiHeaderLines < 800`, strict `< 600` budget):
         (check (>= (length abi-files) 4) => #t)

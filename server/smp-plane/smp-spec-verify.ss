@@ -11,7 +11,6 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
-        :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/smp-plane/smp-executor

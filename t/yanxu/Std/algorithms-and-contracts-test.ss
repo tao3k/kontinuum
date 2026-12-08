@@ -21,6 +21,7 @@
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/std/algorithms/residency-vm
+        :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer)
 
@@ -253,4 +254,53 @@
       (check (residency-inward-hi 12287 4096) => 8192)
       (check (residency-evict-admitted? #t 10 10 0 #t) => #f)
       (check (residency-evict-admitted? #f 1 0 0 #t) => #f)
-      (check (residency-evict-admitted? #f 1 1 0 #t) => #t))))
+      (check (residency-evict-admitted? #f 1 1 0 #t) => #t))
+
+    (test-case "QuantCodecEngine. zero-FFI POO codecs: FP8 E4M3FN, MXFP4, Q8_0, PTQ1, CoreOps & LoopCD"
+      ;; 1. POO prototype contract (zero self-shadowing)
+      (check (.@ QuantCodecEngine. feature-name) => 'quant-codecs)
+      (check (.@ QuantCodecEngine. zero-ffi?) => #t)
+      ;; 2. Exhaustive 256-code FP8 E4M3FN NaN isolation (0x7F/0xFF only)
+      (let ((u8s (make-u8vector 256 0))
+            (deq (make-f32vector 256 0.0)))
+        (let lp ((b 0))
+          (when (fx< b 256) (u8vector-set! u8s b b) (lp (fx+ b 1))))
+        (check (.call QuantCodecEngine. fp8-e4m3-dequant-u8! u8s deq 256) => 1)
+        (check (flnan? (f32vector-ref deq #x7F)) => #t)
+        (check (flnan? (f32vector-ref deq #xFF)) => #t)
+        (check (flfinite? (f32vector-ref deq #x7E)) => #t)
+        (check (fl= (f32vector-ref deq #x7E) 448.0) => #t))
+      ;; 3. MXFP4 E2M1 + Q8_0 + PTQ1_0 fixed-point roundtrip
+      (let ((x32 (make-f32vector 32 0.0))
+            (mpkt (make-u8vector 17 0))
+            (mdeq (make-f32vector 32 0.0))
+            (qpkt (make-u8vector 34 0))
+            (qdeq (make-f32vector 32 0.0)))
+        (let lp ((i 0))
+          (when (fx< i 32)
+            (f32vector-set! x32 i (fl* 0.125 (exact->inexact (fx- i 16))))
+            (lp (fx+ i 1))))
+        (check (.call QuantCodecEngine. mxfp4-quantize-dequant! x32 mpkt mdeq 1) => 1)
+        (check (.call QuantCodecEngine. q8-0-kv-quantize-dequant! x32 qpkt qdeq 1) => 1)
+        (check (< (flabs (fl- (f32vector-ref qdeq 0) (f32vector-ref x32 0))) 0.05) => #t))
+      (let ((x128 (make-f32vector 128 0.0))
+            (p1 (make-u8vector 28 0))
+            (d1 (make-f32vector 128 0.0))
+            (p2 (make-u8vector 28 0))
+            (d2 (make-f32vector 128 0.0)))
+        (let lp ((i 0))
+          (when (fx< i 128)
+            (f32vector-set! x128 i (fl* 0.7 (flsin (fl* 0.13 (exact->inexact i)))))
+            (lp (fx+ i 1))))
+        (check (.call QuantCodecEngine. ptq1-quantize-dequant! x128 p1 d1 128) => 1)
+        (check (.call QuantCodecEngine. ptq1-quantize-dequant! d1 p2 d2 128) => 1)
+        (check (equal? d1 d2) => #t))
+      ;; 4. CoreOps Softmax sum==1 & LoopCD-Hidden RMS match
+      (let ((a (f32vector 1.0 2.0 3.0 4.0))
+            (b (f32vector 1.0 1.0 1.0 1.0))
+            (out (make-f32vector 4 0.0)))
+        (check (.call QuantCodecEngine. core-ops-eval! 2 a b out 4 0 0 0.0) => 1)
+        (let ((sm (fl+ (fl+ (f32vector-ref out 0) (f32vector-ref out 1))
+                       (fl+ (f32vector-ref out 2) (f32vector-ref out 3)))))
+          (check (< (flabs (fl- sm 1.0)) 1e-5) => #t))
+        (check (.call QuantCodecEngine. looped-cd-hidden-eval! a b out 1 4 0.5 1) => 1)))))

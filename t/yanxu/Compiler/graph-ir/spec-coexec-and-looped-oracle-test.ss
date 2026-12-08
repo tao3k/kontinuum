@@ -21,6 +21,7 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+        :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/models/oracles/spec-and-looped-oracles
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
@@ -157,7 +158,7 @@
                           (f32vector-set! sf-f i a)
                           (f32vector-set! sr-f i b))
                         (lp (+ i 1))))
-                    (let* ((rc (c-kont-looped-cd-hidden-eval-f32 sf-f sr-f c-out 1 H omega rm))
+                    (let* ((rc (looped-cd-hidden-eval-f32! sf-f sr-f c-out 1 H omega rm))
                            (o-out (oracle-looped-cd-hidden sf-v sr-v omega (= rm 1))))
                       (and (= rc 1)
                            (let chk ((i 0))

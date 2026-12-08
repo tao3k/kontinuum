@@ -50,11 +50,6 @@
 
 (def lockfree-pool-gqa-kv-and-rope-test
   (test-suite "Lock-Free Adaptive-Spin CPU Pool, 4-Acc NEON GQA Q8_0 KV & NeoX RoPE"
-    (test-case "Lock-free CPU pool preserves 0-ULP Q4_0/F16/Q8_0 & Qwen4 primitives across bursts"
-      (check (c-kont-verify-qwen4-moe-primitives-0ulp) => 1)
-      (check (c-kont-verify-batch-invariance-f32 128 4) => 1)
-      (check (c-kont-verify-batch-gemm-invariance-f32 128 4) => 1))
-
     (test-case "Gemma-4 Q8_0 KV quantizer + 4-acc NEON GQA + NeoX RoPE 0-ULP multi-step"
       (let* ((m (c-kont-model-create 2 256 4 2 384 191 8 8601))
              (ok-act (c-kont-model-set-ffn-act-kind m 1))

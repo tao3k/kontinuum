@@ -16,7 +16,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/server/smp-plane/smp-executor
-        :tao3k/kontinuum/csrc/ffi-verify)
+        :tao3k/kontinuum/csrc/ffi-engine)
 
 (export smp-parallel-quant-mxfp4-rows!
         smp-parallel-dequant-rows-f32!

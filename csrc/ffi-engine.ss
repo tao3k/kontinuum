@@ -4,10 +4,7 @@
 ;;;
 ;;; Unified Inference Engine, Model/Format/Backend Registry, Stateless BPE
 ;;; Tokenizer, Speculative COW Tree/Wave, Lineage Pool, and Deterministic
-;;; Multi-Mode Sampler FFI bindings.
-;;; Conformance verifiers, benchmarks, and fixture emitters live in
-;;; `:tao3k/kontinuum/csrc/ffi-verify`; both are re-exported transparently by
-;;; `:tao3k/kontinuum/csrc/ffi`.
+;;; Multi-Mode Sampler FFI bindings (`csrc/ffi-engine.ss`).
 
 (import :tao3k/kontinuum/csrc/ffi-syntax
         :tao3k/kontinuum/csrc/ffi-model-props)
@@ -145,6 +142,49 @@
     "static int32_t kont_model_lazy_import_expert_slab_u8_shim(kont_model_t *m, uint32_t l, uint32_t e, ___SCMOBJ src_u8, uint64_t src_len, uint64_t expected_digest) {
       if (src_len > (uint64_t)___U8VECTORSIZE(src_u8)) return 0;
       return kont_model_lazy_import_expert_slab_bytes(m, l, e, ___CAST(const uint8_t *, ___BODY_AS(src_u8, ___tU8VECTOR)), src_len, expected_digest);
+    }"
+    "static int32_t kont_sample_logits_ex_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
+      const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+      int32_t nlp = kont_m14_need_logprobs(tn), etn = kont_m14_effective_top_n(tn);
+      kont_sampler_cfg_t cfg; memset(&cfg, 0, sizeof(cfg));
+      cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
+      cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
+      cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = etn;
+      cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
+      cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
+      cfg.bias_len = blen;
+      double clp = 0.0; int32_t tc = 0;
+      int32_t r = kont_sample_logits_ex(___CAST(const float *, ___BODY_AS(lg, ___tF32VECTOR)), V, m, hl ? ___CAST(const int32_t *, ___BODY_AS(h, ___tS32VECTOR)) : NULL, hl, &cfg, nlp ? &clp : NULL, etn > 0 ? ___CAST(int32_t *, ___BODY_AS(ti, ___tS32VECTOR)) : NULL, etn > 0 ? ___CAST(double *, ___BODY_AS(tl, ___tF64VECTOR)) : NULL, nlp ? &tc : NULL);
+      double *out = ___CAST(double *, ___BODY_AS(mf, ___tF64VECTOR)); out[0] = clp; out[1] = (double)tc; return r;
+    }"
+    "static int32_t kont_tok_encode_s32vec_off_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
+      if (!tok || !text || cap <= 0) return 0;
+      size_t vec_len = (size_t)___S32VECTORSIZE(s32vec);
+      if ((size_t)out_off >= vec_len) return 0;
+      size_t avail = vec_len - (size_t)out_off;
+      int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
+      return kont_tok_encode_into(tok, text, strlen(text), ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, eff_cap);
+    }"
+    "static int32_t kont_tok_encode_u8_s32vec_off_shim(const kont_tokenizer_t *tok, ___SCMOBJ u8vec, uint32_t byte_off, uint32_t byte_len, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
+      if (!tok || cap <= 0) return 0;
+      size_t u8_len = (size_t)___U8VECTORSIZE(u8vec), vec_len = (size_t)___S32VECTORSIZE(s32vec);
+      if ((size_t)byte_off > u8_len || (size_t)byte_len > u8_len - (size_t)byte_off || (size_t)out_off >= vec_len) return 0;
+      size_t avail = vec_len - (size_t)out_off;
+      int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
+      return kont_tok_encode_into(tok, ___CAST(const char *, ___BODY_AS(u8vec, ___tU8VECTOR)) + byte_off, (size_t)byte_len, ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, eff_cap);
+    }"
+    "static int32_t kont_dtype_quant_mxfp4_rows_f32_shim(___SCMOBJ src_f32, ___SCMOBJ dst_u8, uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+      if (row_lo > row_hi || cols == 0u || (cols & 31u) != 0u) return 0;
+      if ((size_t)___F32VECTORSIZE(src_f32) < (size_t)row_hi * (size_t)cols || (size_t)___U8VECTORSIZE(dst_u8) < (size_t)row_hi * (size_t)(cols / 32u) * 17u) return 0;
+      return kont_dtype_quant_mxfp4_rows_f32(___CAST(const float *, ___BODY_AS(src_f32, ___tF32VECTOR)), ___CAST(uint8_t *, ___BODY_AS(dst_u8, ___tU8VECTOR)), row_lo, row_hi, cols);
+    }"
+    "static int32_t kont_dtype_dequant_rows_f32_shim(int32_t dt, ___SCMOBJ src_u8, ___SCMOBJ dst_f32, uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
+      if (row_lo > row_hi || cols == 0u) return 0;
+      if (row_lo != row_hi) {
+        uint64_t need_u8 = kont_dtype_matrix_bytes_u64(dt, row_hi, cols);
+        if (need_u8 == 0ULL || (uint64_t)___U8VECTORSIZE(src_u8) < need_u8 || (size_t)___F32VECTORSIZE(dst_f32) < (size_t)row_hi * (size_t)cols) return 0;
+      }
+      return kont_dtype_dequant_rows_f32(dt, ___CAST(const uint8_t *, ___BODY_AS(src_u8, ___tU8VECTOR)), ___CAST(float *, ___BODY_AS(dst_f32, ___tF32VECTOR)), row_lo, row_hi, cols);
     }")
   (internal
     (c-kont-engine-batch-submit-raw (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
@@ -334,7 +374,13 @@
     (c-kont-model-lazy-hot-slab-metal-nocopy-ok      (kont_model_t* unsigned-int32 unsigned-int32) int32 "kont_model_lazy_hot_slab_metal_nocopy_ok")
     ;; Phase 24: Transport-Adaptive 3-Tier Carrier Selector & Live Self-Evolution Cooldown Tuning
     (c-kont-model-lazy-set-cooldown-epochs           (kont_model_t* unsigned-int64) unsigned-int64 "kont_model_lazy_set_cooldown_epochs")
-    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")))
+    (c-kont-model-lazy-get-cooldown-epochs           (kont_model_t*) unsigned-int64 "kont_model_lazy_get_cooldown_epochs")
+    ;; Production SMP Hot-Path Sampler, Offset BPE & Row Codec Bindings (relocated from excised ffi-verify.ss)
+    (c-kont-sample-logits-ex-f32                     (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim")
+    (c-kont-tok-encode-into-s32-off                  (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim")
+    (c-kont-tok-encode-u8-into-s32-off               (kont_tokenizer_t* scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_tok_encode_u8_s32vec_off_shim")
+    (c-kont-dtype-quant-mxfp4-rows-f32               (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_quant_mxfp4_rows_f32_shim")
+    (c-kont-dtype-dequant-rows-f32                   (int32 scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_dtype_dequant_rows_f32_shim")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

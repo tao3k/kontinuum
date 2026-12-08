@@ -15,7 +15,6 @@
 
 (export +dag-flag-specs+
         +model-prop-ffi-specs+
-        +program-custody-ffi-specs+
         +spec-limit-specs+
         +dtype-capability-specs+)
 
@@ -78,23 +77,6 @@
     (c-kont-model-logical-cache-slots     "kont_model_logical_cache_slots"     unsigned-int32)
     (c-kont-model-loop-passes             "kont_model_loop_passes"             unsigned-int32)
     (c-kont-model-loop-max-passes         "kont_model_loop_max_passes"         unsigned-int32)))
-
-;; CBMC #41-verified C11 Program IR Budget, Atomic 6-Tuple Rollback & 0-ULP RLVR
-;; Custody ABI (`csrc/include/kont_program_budget.h`, ADR-0054 Stage IV).
-;; Entry format: (scheme-sym c-fn-name (arg-types ...) ret-type)
-(def +program-custody-ffi-specs+
-  '((c-kont-program-budget-check-params
-     "kont_program_budget_check_params"
-     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
-     int32)
-    (c-kont-branch-rollback-check
-     "kont_branch_rollback_check"
-     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
-     int32)
-    (c-kont-rollout-receipt-check
-     "kont_rollout_receipt_check"
-     (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
-     int32)))
 
 ;; Single-source Speculation & CopySpec buffer-capacity ABI limits (ADR-0072).
 ;; Shared across C11 (`csrc/include/kont_spec_limits_gen.h` via `dev/codegen/spec-gen.ss`)

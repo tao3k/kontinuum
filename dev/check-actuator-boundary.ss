@@ -306,9 +306,10 @@
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
-    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0184).
+    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0185 / ADR-0186).
     ;; - Top-level `std/` plane is 100% pure Scheme + POO (ZERO `csrc/ffi*` imports).
-    ;; - EMMU is a 100% Scheme-owned module boundary (ZERO `csrc/ffi-emmu` imports or sidecar).
+    ;; - EMMU & Verification/Oracle planes are 100% Scheme-owned (ZERO `csrc/ffi-emmu` or `csrc/ffi-verify` overlap).
+    ;; - ZERO non-production C verifier/bench/self-test/fixture-emitter FFI bindings in `csrc/ffi*.ss`.
     (%for-each-ss (string-append srcdir "/std") "std"
       (lambda (full rel)
         (call-with-input-file full
@@ -331,9 +332,25 @@
                     (unless (eof-object? ln)
                       (let ((cl (%strip-comment ln)))
                         (when (%sub-contains? cl "csrc/ffi-emmu")
-                          (set! leaks (cons (string-append "EMMU_FFI_OVERLAP: " rel) leaks))))
+                          (set! leaks (cons (string-append "EMMU_FFI_OVERLAP: " rel) leaks)))
+                        (when (%sub-contains? cl "csrc/ffi-verify")
+                          (set! leaks (cons (string-append "VERIFY_FFI_OVERLAP: " rel) leaks))))
                       (lp)))))))))
-      '("std" "runtime" "server" "kernel"))
+      '("std" "runtime" "server" "kernel" "csrc"))
+    (%for-each-ss (string-append srcdir "/csrc") "csrc"
+      (lambda (full rel)
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ()
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (let ((cl (%strip-comment ln)))
+                    (when (or (%sub-contains? cl "(c-kont-verify-")
+                              (%sub-contains? cl "(c-kont-bench-")
+                              (%sub-contains? cl "(c-kont-emit-")
+                              (%sub-contains? cl "-self-test"))
+                      (set! leaks (cons (string-append "NON_PROD_VERIFY_FFI_LEAK: " rel) leaks))))
+                  (lp))))))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

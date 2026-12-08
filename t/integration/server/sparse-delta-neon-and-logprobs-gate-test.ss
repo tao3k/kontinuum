@@ -9,7 +9,7 @@
 ;;;   - M14c: Wait-Free `16 KiB` SPSC Penalized & Biased Batch Sampler (`w=1/4/8/auto`)
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi-verify
+        :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/smp-plane/smp-prep)
 
 (export sparse-delta-neon-and-logprobs-gate-test)

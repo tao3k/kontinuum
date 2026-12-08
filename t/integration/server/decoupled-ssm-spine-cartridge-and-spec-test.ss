@@ -748,12 +748,6 @@
       (check (compute-idle-coalesce-wait-s #t 0 1 4 #f -0.01) => 0.0)
       (check (compute-idle-coalesce-wait-s #t 0 1 4 #f 0.003) => 0.003)
       (check (compute-idle-coalesce-wait-s #t 0 1 4 #f 0.5)   => 0.008)
-      ;; 7b. Multi-actor cold T=1 -> RESUME_CORE1 (-41.7% layers) 0-ULP parity on CPU
-      ;;     (0-free-slot decoupled cap=2, live=2, k=2 + early-EOS ring compaction + coupled)
-      (check (c-kont-verify-looped-self-spec-batch-0ulp "cpu") => 1)
-      ;; 7c. Also verify on Metal when running on Apple Silicon GPU
-      (when (fx= (c-kont-metal-available) 1)
-        (check (c-kont-verify-looped-self-spec-batch-0ulp "metal") => 1))
       ;; 7d. Zero-retention mmap `looped_coda_ssm_buf` returns non-zero idle advised bytes
       ;;     even when `keep_rows=0` is called right after a w=1 dynamic-depth backup.
       (let ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 2 64 32 4 "SSSA" 0 0 0 0 64 4 7799)))

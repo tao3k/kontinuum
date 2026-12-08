@@ -373,14 +373,13 @@
                  (let ((rpos (checkpoint-restore-view-materialized-kv-pos rv))
                        (rdfa (checkpoint-restore-view-dfa-state rv))
                        (rrng (checkpoint-restore-view-sampler-step rv)))
-                   ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) + CBMC #41 C11 custody
+                   ;; Enforce Lean Theorem 1 (`atomic_branch_tuple_rollback_sync`) custody in pure Scheme
                    (let ((c11-rb-ok?
-                          (fx= (c-kont-branch-rollback-check
-                                 eff-floor
-                                 target-pos
-                                 (fxmax 0 rdfa)
-                                 (fxmax 0 rrng))
-                               1)))
+                          (branch-rollback-valid?
+                            eff-floor
+                            target-pos
+                            (fxmax 0 rdfa)
+                            (fxmax 0 rrng))))
                      (atomic-fxbox-fetch-add! %vm-c11-custody-checks 1 (memory-order relaxed))
                      (unless (and c11-rb-ok?
                                   (program-branch-rollback-coherent?

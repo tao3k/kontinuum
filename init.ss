@@ -23,7 +23,8 @@
       +stratified-quant
       +interval-pruner
       +content-packstore
-      +residency-vm)
+      +residency-vm
+      +quant-codecs)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

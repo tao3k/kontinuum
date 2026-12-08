@@ -33,6 +33,9 @@
         parse-inference-program-spec
         parse-rlvr-rollout->program-spec
         program-budget-admit-step?
+        program-budget-params-valid?
+        branch-rollback-valid?
+        rollout-receipt-valid?
         program-cow-prefix-blocks-saved
         program-branch-rollback-coherent?
         program-uncertainty-fork-admit?
@@ -510,6 +513,39 @@
 ;; ============================================================================
 ;; 4. Pure Formal-Invariant Algebra (Mirrors Lean 4 Theorems 1, 2, 6)
 ;; ============================================================================
+
+(def (program-budget-params-valid? (max-tokens : :fixnum)
+                                   (max-branches : :fixnum)
+                                   (max-rewinds : :fixnum)
+                                   (max-wall-ms : :fixnum))
+  => :boolean
+  (and (fx>= max-tokens 1) (fx<= max-tokens 65536)
+       (fx>= max-branches 1) (fx<= max-branches 64)
+       (fx>= max-rewinds 0) (fx<= max-rewinds 256)
+       (fx>= max-wall-ms 1) (fx<= max-wall-ms 600000)))
+
+(def (branch-rollback-valid? (committed-out-pos : :fixnum)
+                             (ckpt-pos : :fixnum)
+                             (dfa-state : :fixnum)
+                             (rng-step : :fixnum))
+  => :boolean
+  (and (fx>= committed-out-pos 0)
+       (fx>= ckpt-pos committed-out-pos)
+       (fx>= dfa-state 0)
+       (fx>= rng-step 0)))
+
+(def (rollout-receipt-valid? (group-size : :fixnum)
+                             (prefix-blocks : :fixnum)
+                             (saved-prefix-blocks : :fixnum)
+                             (audit-0ulp : :fixnum)
+                             (max-drift-ulp : :fixnum)
+                             (live-slabs-after-drain : :fixnum))
+  => :boolean
+  (and (fx>= group-size 1) (fx<= group-size 64)
+       (fx>= prefix-blocks 0)
+       (fx= saved-prefix-blocks (fx* (fx- group-size 1) prefix-blocks))
+       (or (fx= audit-0ulp 0) (fx= max-drift-ulp 0))
+       (fx= live-slabs-after-drain 0)))
 
 (def (program-budget-admit-step? (bud : program-budget)
                                  (used-toks : :fixnum)

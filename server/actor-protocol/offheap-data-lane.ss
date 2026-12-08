@@ -135,9 +135,16 @@
 
 (def (offheap-random-bytes (len : :fixnum)) => :u8vector
   (when (fx< len 0) (error "negative random length" len))
-  (let ((out (make-u8vector len)))
-    (unless (fx= (c-kont-oh-random-bytes out len) 1)
-      (error "kont_oh_random_bytes failed" len))
+  (let ((out (make-u8vector len 0)))
+    (when (fx> len 0)
+      (call-with-input-file "/dev/urandom"
+        (lambda (p)
+          (let lp ((off 0))
+            (when (fx< off len)
+              (let ((got (read-subu8vector out off len p)))
+                (when (fx<= got 0)
+                  (error "urandom short read" len off))
+                (lp (fx+ off got))))))))
     out))
 
 (def (offheap-hkdf-sha256 (salt : :u8vector) (ikm : :u8vector)

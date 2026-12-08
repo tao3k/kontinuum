@@ -27,11 +27,6 @@
         (check (hash-get m "used_bytes") => 0)
         (check (hash-get m "corrupt_rejects") => 0)))
 
-    (test-case "C11 Tier-3 disk KV 0-ULP oracle passes on CPU (FP16 & Q8_0, restart, tamper, LRU)"
-      (check (c-kont-verify-tier3-disk-kv-0ulp "cpu") => 1)
-      (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-tier3-disk-kv-0ulp "metal") => 1)))
-
     (test-case "direct C11 disk store persist, restart reload, domain isolation, and 0-slab drain"
       (let* ((dir (string-append "/tmp/kont-unit-disk-" (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))))
              (bpb 4096)

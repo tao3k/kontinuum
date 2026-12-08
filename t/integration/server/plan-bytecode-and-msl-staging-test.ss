@@ -41,8 +41,6 @@
 (def plan-bytecode-and-msl-staging-test
   (test-suite "Leverage 2: Scheme Plan Bytecode, MSL Staging & Layer-4 Provider Custody"
     (test-case "Pillar 1: Unbounded 64L unrolled Hybrid-SSM (>384 ops) & custom S-expr onboarding"
-      (check (c-kont-plan-bytecode-self-test) => 1)
-      (check (c-kont-attn-provider-self-test) => 1)
       ;; 64-layer heterogeneous 3:1 Looped Hybrid-SSM compiles to an unbounded unrolled bytecode stream:
       ;; 48 SSM * 6 + 16 GQA * 8 = 416 base ops + 20 Stage XV-3 stateless Looped ops (ANCHOR_SAVE x2,
       ;; WORKSPACE_ENTER x1, CROSS_PASS_MIX x16, CD_HIDDEN x1) = 436 raw ops -> 46 Prelude+Coda
@@ -169,7 +167,6 @@
               (check (c-kont-metal-pso-generation) => 10)
               (check (hash-get (hash-get res "metal_qualification") "status") => "diff-mismatch"))
             ;; 7. Stage III Layer-4 Dynamic Provider Plugin ABI fail-closed FFI check
-            (check (c-kont-provider-plugin-self-test "") => 1)
             (check (c-kont-provider-loaded-plugin-count) => 0)
             ;; 8. Genesis rollback cleanly restores PSO generation == 0
             (evolution-engine-reset-worker! evo)

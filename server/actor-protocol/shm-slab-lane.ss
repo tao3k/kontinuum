@@ -618,11 +618,72 @@
             (lambda () (values #t (thunk r sl ep blen)))
             (lambda () (shm-ring-unpin! r sl unpin-mode))))))))
 
+;; Pure Gambit 256-entry reflected Castagnoli CRC32C table (0x82F63B78) +
+;; 4-lane scalar digest64 bit-exact with ARM64/SSE4.2 HW `kont_shm_digest64_bytes`.
+(def %shm-crc32c-table
+  (let ((tbl (make-u32vector 256 0)))
+    (let lp ((i 0))
+      (when (fx< i 256)
+        (let bit ((k 0) (c i))
+          (if (fx< k 8)
+            (let ((shifted (arithmetic-shift c -1)))
+              (bit (fx+ k 1)
+                   (if (fx= (bitwise-and c 1) 1)
+                     (bitwise-xor shifted #x82F63B78)
+                     shifted)))
+            (u32vector-set! tbl i c)))
+        (lp (fx+ i 1))))
+    tbl))
+
+(def (%shm-crc32c-u8 c b)
+  (bitwise-xor (u32vector-ref %shm-crc32c-table (fxand (bitwise-xor c b) #xFF))
+               (arithmetic-shift c -8)))
+
+(def (%shm-crc32c-u32 c w)
+  (let* ((c (%shm-crc32c-u8 c (bitwise-and w #xFF)))
+         (c (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -8) #xFF)))
+         (c (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -16) #xFF))))
+    (%shm-crc32c-u8 c (bitwise-and (arithmetic-shift w -24) #xFF))))
+
+(def (%shm-crc32c-u64 c w)
+  (%shm-crc32c-u32 (%shm-crc32c-u32 c (bitwise-and w #xFFFFFFFF))
+                   (bitwise-and (arithmetic-shift w -32) #xFFFFFFFF)))
+
+(def (%shm-crc32c-slice8 c src off)
+  (let lp ((k 0) (acc c))
+    (if (fx< k 8)
+      (lp (fx+ k 1) (%shm-crc32c-u8 acc (u8vector-ref src (fx+ off k))))
+      acc)))
+
+(def (%shm-fmix64 h)
+  (let* ((m #xFFFFFFFFFFFFFFFF)
+         (h (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m))
+         (h (bitwise-and (* h #xFF51AFD7ED558CCD) m))
+         (h (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m))
+         (h (bitwise-and (* h #xC4CEB9FE1A85EC53) m)))
+    (bitwise-and (bitwise-xor h (arithmetic-shift h -33)) m)))
+
 (def (shm-ring-digest64-u8 (src : :u8vector) (len : :fixnum := -1))
   (c-kont-shm-digest64-u8 src (if (fx< len 0) (u8vector-length src) len)))
 
 (def (shm-ring-digest64-scalar-u8 (src : :u8vector) (len : :fixnum := -1))
-  (c-kont-shm-digest64-scalar-u8 src (if (fx< len 0) (u8vector-length src) len)))
+  (let ((n (if (fx< len 0) (u8vector-length src) (fxmin len (u8vector-length src)))))
+    (let lp ((i 0) (c0 #xFFFFFFFF) (c1 #xA5A55A5A) (c2 #x3C6EF372) (c3 #x510E527F))
+      (if (fx<= (fx+ i 32) n)
+        (lp (fx+ i 32)
+            (%shm-crc32c-slice8 c0 src i)
+            (%shm-crc32c-slice8 c1 src (fx+ i 8))
+            (%shm-crc32c-slice8 c2 src (fx+ i 16))
+            (%shm-crc32c-slice8 c3 src (fx+ i 24)))
+        (let lp8 ((j i) (a0 c0))
+          (if (fx<= (fx+ j 8) n)
+            (lp8 (fx+ j 8) (%shm-crc32c-slice8 a0 src j))
+            (let lp1 ((k j) (b0 a0))
+              (if (fx< k n)
+                (lp1 (fx+ k 1) (%shm-crc32c-u8 b0 (u8vector-ref src k)))
+                (let* ((lo (%shm-crc32c-u32 (%shm-crc32c-u64 b0 n) c2))
+                       (hi (%shm-crc32c-u32 (%shm-crc32c-u64 c1 (bitwise-xor n #x9E3779B97F4A7C15)) c3)))
+                  (%shm-fmix64 (bitwise-ior (arithmetic-shift hi 32) lo)))))))))))
 
 (def (shm-ring-digest-hw?) => :boolean
   (fx= (c-kont-shm-digest-is-hw) 1))

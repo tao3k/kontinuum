@@ -11,7 +11,8 @@
         "stratified-quant.ss"
         "interval-pruner.ss"
         "content-packstore.ss"
-        "residency-vm.ss")
+        "residency-vm.ss"
+        "quant-codecs.ss")
 
 (export
   SmoothRooflineOptimizer.
@@ -21,4 +22,5 @@
   StratifiedQuantCodec.
   IntervalBoundPruner.
   ContentAddressedPackStore.
-  DemandPagedResidencyGovernor.)
+  DemandPagedResidencyGovernor.
+  QuantCodecEngine.)

@@ -17,9 +17,9 @@
         :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/server/smp-plane/smp-quant
+        :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-verify)
+        :tao3k/kontinuum/csrc/ffi-engine)
 (export models-spec-test)
 
 (def models-spec-test
@@ -101,7 +101,7 @@
                               (f32vector-set! x-f32 i (exact->inexact xv))
                               (vector-set! x-vec i (f32vector-ref x-f32 i))
                               (xlp (+ i 1) s1))))
-                        (let* ((c-ok (= (c-kont-fp8-2d-block-matvec-f32 w-u8 s-f32 x-f32 y-c rows cols g bc) 1))
+                        (let* ((c-ok (= (fp8-2d-block-matvec-f32! w-u8 s-f32 x-f32 y-c rows cols g bc) 1))
                                (y-scm (oracle-fp8-2d-block-matvec-f32 w-vec ref-scales x-vec rows cols g bc))
                                ;; Also verify GCD-refined index matches unrefined per-expert scale!
                                (gcd-ok?

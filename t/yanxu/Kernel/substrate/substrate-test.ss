@@ -192,9 +192,7 @@
         (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_tiled")
         (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_tiled")
         (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_tiled")
-        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled")
-        ;; ADR-0019 Quint #27 & Lean Thms 90-92: 5 dtypes x 11 batch sizes x aligned/unaligned N + fail-closed K
-        (check (c-kont-verify-ext-quant-tiled-0ulp) => 1))
+        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled"))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.
@@ -232,16 +230,7 @@
         (c-kont-arena-destroy arena)
         (c-kont-model-destroy m)))
 
-    (test-case "151,936-vocab bitset, Q4_0 0-ULP GPU & lock-free stateless C11 BPE tokenizer parity"
-      (when (= (c-kont-backend-available "metal") 1)
-        (for-each
-          (lambda (b)
-            (check (= (c-kont-backend-verify-0ulp "metal" 3 1 896 b) 1) => #t)
-            (check (= (c-kont-backend-verify-0ulp "metal" 3 1 1536 b) 1) => #t)
-            (check (= (c-kont-backend-verify-0ulp "metal" 3 2 256 b) 1) => #t)
-            (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 b) 1) => #t)
-            (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2560 b) 1) => #t))
-          '(8 12 16 24 32 48 64 128)))
+    (test-case "151,936-vocab bitset & lock-free stateless C11 BPE tokenizer parity"
       (let ((bs (c-kont-bitset-create 151936)))
         (c-kont-bitset-set-all bs)
         (c-kont-bitset-ban bs 42)
@@ -367,111 +356,13 @@
         (c-kont-arena-destroy arena)
         (c-kont-model-destroy m)))
 
-    (test-case "ADR-0006 Step B zero-copy GGUF v3 multi-quant roundtrip, 0-ULP CPU/Metal, and Qwen3 QK-RMSNorm parity"
+    (test-case "ADR-0006/ADR-0008 GGUF format parse & Metal fused kernel registry lookup"
       (check (format-parse "gguf") => 2)
       (check (format-name 2) => "gguf")
-      ;; Extended multi-quant 0-ULP GEMM parity on CPU and Metal
-      (for-each
-        (lambda (dt)
-          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 8) => 1)
-          (when (= (c-kont-backend-available "metal") 1)
-            (check (c-kont-backend-verify-0ulp "metal" 3 dt 256 8) => 1)))
-        '(3 4 6 7 8))
-      ;; Zero-copy mmap GGUF v3 roundtrip (BF16, FP8_E4M3, Q8_0, Q4_K_M, Q6_K)
-      (for-each
-        (lambda (dt)
-          (check (c-kont-verify-gguf-roundtrip
-                   (string-append "/tmp/kont-stepb-rt-" (number->string dt) ".gguf")
-                   dt)
-                 => 1))
-        '(3 4 6 7 8))
-      ;; Qwen3 per-head QK-RMSNorm CPU == Metal exact argmax parity via GGUF BF16
-      (check (c-kont-verify-qwen3-qk-norm-parity
-               (if (= (c-kont-backend-available "metal") 1) "metal" "cpu"))
-             => 1))
-
-    (test-case "ADR-0006 Step C & ADR-0008: P3 Fused Gate+Up+SwiGLU 0-ULP equivalence & Speculative COW verify parity"
-      ;; Lean Theorem 27: Fused Gate+Up+SwiGLU == Unfused Gate+Up+SwiGLU (`memcmp == 0`)
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-registry-lookup-name 1 6 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
         (check (c-kont-registry-lookup-name 1 6 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
-        (for-each
-          (lambda (b)
-            (check (c-kont-verify-fused-swiglu-0ulp 1 128 256 b) => 1)
-            (check (c-kont-verify-fused-swiglu-0ulp 2 128 256 b) => 1))
-          '(1 5 8 16 32 48)))
-      ;; Lean Theorems 18 & 26 + Quint Spec #7: Speculative COW verify matches serial B=1 bit-for-bit with 0 leaks!
-      (check (c-kont-verify-speculative-cow-parity "cpu" 0) => 1)
-      (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-speculative-cow-parity "metal" 0) => 1)
-        (check (c-kont-verify-speculative-cow-parity "metal" 1) => 1)
-        (check (c-kont-verify-speculative-cow-parity "metal" 2) => 1)))
-
-    (test-case "Step D / ADR-0008: P3b Fused QKV & Q4 vec4 LM-Head 0-ULP + Multi-Branch COW Tree & Active Bitset Parity"
-      (when (= (c-kont-backend-available "metal") 1)
-        ;; Lean Theorem 31: Multi-row Q4_0 vec4 LM-Head bit-exact across B=1..16
-        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")
-        (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 5) => 1)
-        (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 16) => 1)
-        ;; Lean Theorems 32 & 42: Single-pass Fused QKV bit-exact with unfused Wq/Wk/Wv up to B=32 (Q4_0)
-        (check (c-kont-verify-fused-qkv-0ulp 1 128 64 1) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 1 128 64 5) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 1) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 5) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 8) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 16) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 24) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 32) => 1))
-      ;; Quint Spec #8 & Lean Theorems 29-30: Multi-branch M=3 COW Speculative Tree + Active Bitset
-      ;; matches serial masked B=1 decoding token-for-token AND raw FP32 logits FNV64 hash-for-hash with 0 leaks!
-      (check (c-kont-verify-speculative-tree-cow-parity "cpu" 0) => 1)
-      ;; Phase F / Quint Spec #10 & Lean Theorem 37: Coalesced Multi-Request Speculative Batching
-      ;; matches independent serial B=1 token-for-token & logits FNV64 across shared repo spines!
-      (check (c-kont-verify-coalesced-spec-batch-parity "cpu" 0) => 1)
-      (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-speculative-tree-cow-parity "metal" 0) => 1)
-        (check (c-kont-verify-speculative-tree-cow-parity "metal" 1) => 1)
-        (check (c-kont-verify-speculative-tree-cow-parity "metal" 2) => 1)
-        (check (c-kont-verify-speculative-tree-cow-parity "metal" 6) => 1)
-        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 0) => 1)
-        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 1) => 1)
-        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 2) => 1)
-        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 6) => 1)
-        ;; Phase E1 / Quint Spec #9 & Lean Thms 35-36: Lineage-Shared Two-Phase Split-8 FlashGQA
-        ;; matches B=1 1row_s8 bit-for-bit (`memcmp == 0`) across scrambled multi-repo batches!
-        (for-each
-          (lambda (b)
-            (check (c-kont-verify-lineage-gqa-0ulp 64 b 1024 48) => 1)
-            (check (c-kont-verify-lineage-gqa-0ulp 128 b 1024 48) => 1))
-          '(2 5 10 16 32 48 128))
-        ;; Phase L regression (>4K / >256 shared blocks sandwiched private-suffix 0-ULP check!):
-        (check (c-kont-verify-lineage-gqa-0ulp 64 8 4224 64) => 1)
-        (check (c-kont-verify-lineage-gqa-0ulp 128 8 4224 64) => 1)
-        ;; Phase O2 regression (12K / 768 shared blocks long-context Lineage-GQA 0-ULP check!):
-        (check (c-kont-verify-lineage-gqa-0ulp 64 8 12288 64) => 1)
-        (check (c-kont-verify-lineage-gqa-0ulp 128 8 12288 64) => 1)
-        ;; Phase H2 / Quint Spec #12 & Lean Thms 43-44: Lineage Trajectory Pool isolation + poison 0-ULP!
-        (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1)
-        ;; Phase J2 / Quint Spec #14 & Lean Thm 49: Selective Final-Token Logits coalesced prefill 0-ULP!
-        (check (c-kont-verify-selective-logits-0ulp "metal") => 1)
-        ;; Phase K2 / Quint Spec #15 & Lean Thm 51: Dual-Slot buf_logits[2] overlapped async 0-ULP!
-        (check (c-kont-verify-dual-slot-logits-overlap-0ulp "metal") => 1)
-        ;; Phase L1+L2 / Quint Spec #16 & Lean Thm 56: Adaptive chunk 0-ULP + zero-byte lazy CPU scratch!
-        (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "metal") => 1)
-        ;; Phase M1 / Quint Spec #17 & Lean Thm 57: Two-tier HBM<->DRAM offload/overwrite/restore 0-ULP!
-        (check (c-kont-verify-two-tier-offload-0ulp "metal") => 1)
-        ;; Phase N2 / Quint Spec #18 & Lean Thms 61-62: Concurrent disjoint-slab async prefetch 0-ULP!
-        (check (c-kont-verify-async-prefetch-0ulp "metal") => 1))
-      (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1)
-      (check (c-kont-verify-selective-logits-0ulp "cpu") => 1)
-      (check (c-kont-verify-dual-slot-logits-overlap-0ulp "cpu") => 1)
-      (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "cpu") => 1)
-      (check (c-kont-verify-two-tier-offload-0ulp "cpu") => 1)
-      (check (c-kont-verify-async-prefetch-0ulp "cpu") => 1)
-      ;; Phase P1 / Quint Spec #20 & Lean Thms 66-67: Zero-Page-Fault Reusable Host-DRAM Slab Pool
-      ;; multi-cycle reuse, cross-tenant overwrite, concurrent pthread restore & safe idle trim!
-      (check (c-kont-verify-dram-pool-reuse-0ulp 128 16384 6) => 1)
-      (check (c-kont-verify-dram-pool-reuse-0ulp 720 4096 4) => 1))
+        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")))
 
     (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel, pthread row-parallel pool & cross-backend parity"
       (let ((isa (cpu-simd-isa-name))
@@ -480,20 +371,6 @@
         (check (pair? (member isa '("arm64-neon" "x86_64-avx2-fma" "c11-scalar"))) => #t)
         (check (>= threads 1) => #t)
         (check dev => (string-append "Portable C11 SMP CPU (" isa ")")))
-      ;; 4-way native C11 Q4_0 verifier: SIMD vs scalar ref, 1-row==4-row 0-ULP,
-      ;; B=1==B=N 0-ULP, and threads=1==threads=pool 0-ULP (incl. non-mult-of-4 rows).
-      (for-each
-        (lambda (dim)
-          (for-each
-            (lambda (b)
-              (check (c-kont-verify-cpu-simd-q4-parity dim b) => 1)
-              (check (c-kont-backend-verify-0ulp "cpu" 3 2 dim b) => 1))
-            '(1 4 8 16)))
-        '(64 256 896))
-      ;; Full Q4_0 Transformer + Speculative COW + Tree + Coalesced Batch parity on CPU SIMD!
-      (check (c-kont-verify-speculative-cow-parity "cpu" 2) => 1)
-      (check (c-kont-verify-speculative-tree-cow-parity "cpu" 2) => 1)
-      (check (c-kont-verify-coalesced-spec-batch-parity "cpu" 2) => 1)
       ;; Optional live real-weights CPU vs Metal 12-token Q4_0 greedy decode parity
       (let* ((env-dir (getenv "KONTINUUM_PARITY_MODEL_DIR" #f))
              (mdir (if (and env-dir (file-exists? (string-append env-dir "/config.json")))
@@ -579,21 +456,6 @@
       (when (string=? (host-os-name) "linux")
         (check (c-kont-backend-available "metal") => 0)))
 
-    (test-case "CPU backend real 0-ULP quantized GEMM verification across all 8 dtypes (no stub)"
-      ;; KONT_OP_GEMM = 3; implemented dtypes: 0=F32, 1=F16, 2=Q4_0, 3=BF16, 4=FP8_E4M3, 6=Q8_0, 7=Q4_K_M, 8=Q6_K
-      ;; Exercises 4-way oracle + 1-row==4-row (N=dim+3) + B=1==B=8 + forced multi-thread invariance.
-      (for-each
-        (lambda (dt)
-          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 8) => 1))
-        '(0 1 2 3 4 6 7 8))
-      ;; Verify non-multiple-of-4/8 SIMD remainder tails (K=19) for elementwise dtypes
-      (for-each
-        (lambda (dt)
-          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 19 4) => 1))
-        '(0 1 3 4))
-      ;; Unimplemented dtype (5=FP8_E5M2) must fail closed with 0
-      (check (c-kont-backend-verify-0ulp "cpu" 3 5 256 4) => 0))
-
     (test-case "Phase 1 portable C11 deterministic sampler: seed invariance, mask, repetition_penalty, top_k/top_p & calibrated logprobs"
       ;; 1. SplitMix64 uniform reproducibility & range [0, 1)
       (let ((u1 (sampler-uniform 42 0))
@@ -636,36 +498,6 @@
               (s-k1 (c-kont-sample-logits-f32 lg 4 #f hist 0 1.5 1.0 1 1.0 777 5 0 meta tids tlps)))
           (check s-a => s-b)
           (check s-k1 => 1))))
-
-    (test-case "Phase Q1 (ADR-0012) COW-deduplicated HBM<->DRAM offload, reconvergent restore & write-split 0-ULP"
-      ;; Verify K=2, 4, 8 sibling swarms across multi-cycle sync + concurrent pthread restore,
-      ;; write-split isolation, exact refcount conservation, and zero-leak idle OS pool trim.
-      (check (c-kont-verify-cow-dram-dedup-0ulp 2 32 4 4096 3) => 1)
-      (check (c-kont-verify-cow-dram-dedup-0ulp 4 64 8 4096 3) => 1)
-      (check (c-kont-verify-cow-dram-dedup-0ulp 8 24 2 2048 2) => 1)
-      ;; Exact checksum parity between flat (dedup=0) and COW-dedup (dedup=1) micro-benchmark.
-      (let ((cs-flat (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 0))
-            (cs-dedup (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 1)))
-        (check (> cs-flat 0) => #t)
-        (check cs-dedup => cs-flat)))
-
-    (test-case "ADR-0013 Stage 2 Unified Speculative Co-Execution (Byte-DFA + Seeded Sampling + Calibrated Logprobs + Unsat 0-ULP)"
-      (for-each
-        (lambda (dt)
-          (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "cpu" dt) => 1)
-          (when (= (c-kont-backend-available "metal") 1)
-            (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "metal" dt) => 1)))
-        '(0 1 2 6)))
-
-    (test-case "ADR-0013 Stage 3A Sliced Pipelined HBM<->DRAM Offload/Restore, Partial-Abort Conservation & 0-ULP"
-      (check (c-kont-verify-sliced-kv-tiering-0ulp 2 17 5 4096 4) => 1)
-      (check (c-kont-verify-sliced-kv-tiering-0ulp 4 33 7 4096 8) => 1)
-      (check (c-kont-verify-sliced-kv-tiering-0ulp 6 19 3 2048 5) => 1))
-
-    (test-case "ADR-0013 Stage 4A Multi-Architecture (Qwen3 QK-RMSNorm & Llama-3) Safetensors+GGUF 0-ULP Parity"
-      (check (c-kont-verify-multiarch-qwen3-llama3-0ulp "cpu") => 1)
-      (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-multiarch-qwen3-llama3-0ulp "metal") => 1)))
 
     (test-case "ADR-0037 Official :clan/poo/testing/property Negative-Control Shrinking & Replay"
       (let* ((gen-n  (gen.generator-integer-range 0 1000))

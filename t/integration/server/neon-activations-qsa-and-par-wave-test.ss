@@ -17,9 +17,6 @@
 
 (def neon-activations-qsa-and-par-wave-test
   (test-suite "Single-Host NEON Activations, 4-Head QSA Tile & Parallel Pass-3 Wave"
-    (test-case "Qwen4 HC/PLE/QSA 0-ULP self-verifier passes with NEON register tile"
-      (check (c-kont-verify-qwen4-moe-primitives-0ulp) => 1))
-
     (test-case "Gemma-4 GeGLU + Softcap B=1 == B=4 0-ULP invariance on non-16-multiple FFN"
       (let* ((V 131) ;; prime vocab size exercising NEON lane-0 tail
              (F 73)  ;; prime FFN size exercising NEON lane-0 tail

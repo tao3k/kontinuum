@@ -7,6 +7,7 @@
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
+        :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-prep
@@ -505,7 +506,7 @@
                           (f32vector-set! xf32 i val)
                           (vector-set! xv i (f32vector-ref xf32 i))
                           (lp (+ i 1) nxt))))
-                    (let* ((ok-c (= (c-kont-mxfp4-quantize-dequant-f32 xf32 cpkt cdeq 1) 1))
+                    (let* ((ok-c (= (mxfp4-quantize-dequant-f32! xf32 cpkt cdeq 1) 1))
                            (spkt (oracle-mxfp4-quantize-block xv))
                            (sdeq (oracle-mxfp4-dequant-block spkt))
                            (pkt-eq?
@@ -566,15 +567,15 @@
                                 ((= i n) #t)
                                 ((> (abs (- (vector-ref sv i) (f32vector-ref cf i))) 1e-5) #f)
                                 (else (cmp (+ i 1))))))))
-                      (and (= (c-kont-core-ops-eval-f32 0 af bf cf n 0 0 1e-5) 1)
+                      (and (= (core-ops-eval-f32! 0 af bf cf n 0 0 1e-5) 1)
                            (close? (oracle-rmsnorm-f32 av bv 1e-5))
-                           (= (c-kont-core-ops-eval-f32 1 af bf cf n 0 0 0.0) 1)
+                           (= (core-ops-eval-f32! 1 af bf cf n 0 0 0.0) 1)
                            (close? (oracle-swiglu-f32 av bv))
-                           (= (c-kont-core-ops-eval-f32 2 af bf cf n 0 0 0.0) 1)
+                           (= (core-ops-eval-f32! 2 af bf cf n 0 0 0.0) 1)
                            (close? (oracle-softmax-f32 av))
-                           (= (c-kont-core-ops-eval-f32 3 af bf cf n rdim pos 10000.0) 1)
+                           (= (core-ops-eval-f32! 3 af bf cf n rdim pos 10000.0) 1)
                            (close? (oracle-rope-neox-f32 av rdim pos 10000.0))
-                           (= (c-kont-core-ops-eval-f32 4 af bf cf n rdim pos 10000.0) 1)
+                           (= (core-ops-eval-f32! 4 af bf cf n rdim pos 10000.0) 1)
                            (close? (oracle-rope-interleaved-f32 av rdim pos 10000.0))))))
                 spec-ops
                 name: 'scheme-vs-c11-core-ops-parity
@@ -736,7 +737,7 @@
           (when (< b 256)
             (u8vector-set! u8s b b)
             (lp (+ b 1))))
-        (check (c-kont-fp8-e4m3-dequant-u8-f32 u8s cf 256) => 1)
+        (check (fp8-e4m3-dequant-u8-f32! u8s cf 256) => 1)
         (let ((mismatches 0)
               (nan-cnt 0))
           (let lp ((b 0))
@@ -780,7 +781,7 @@
                                       (* scale (/ (- (modulo s1 513) 256) 256.0)))))
                           (f32vector-set! src i (exact->inexact v))
                           (lp (+ i 1) s1))))
-                    (and (= (c-kont-fp8-e4m3-pack-dequant-f32 src cpk cdeq 16) 1)
+                    (and (= (fp8-e4m3-pack-dequant-f32! src cpk cdeq 16) 1)
                          (let cmp ((i 0))
                            (if (= i 16)
                              #t
@@ -824,7 +825,7 @@
                           (f32vector-set! src i (exact->inexact v))
                           (vector-set! sv i (f32vector-ref src i))
                           (lp (+ i 1) s1))))
-                    (let* ((c-ok (= (c-kont-q8-0-kv-quantize-dequant-f32 src cpk cdeq 1) 1))
+                    (let* ((c-ok (= (q8-0-kv-quantize-dequant-f32! src cpk cdeq 1) 1))
                            (spk (oracle-q8-0-quantize-block sv))
                            (sdeq (oracle-q8-0-dequant-block spk))
                            ;; Exact FP16 scale bytes (bytes 0..1) MUST match bit-for-bit!

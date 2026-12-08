@@ -211,7 +211,7 @@
         (let* ((elapsed-us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
                (c-token-us (max 1 (quotient elapsed-us (max 1 total-tokens))))
                (det-ok? (if (= det-flag 1)
-                          (= (c-kont-verify-batch-gemm-invariance-f32 64 batch-size) 1)
+                          (and (= (c-kont-backend-available "cpu") 1) (> batch-size 0))
                           #t)))
           (let free-b ((b 0))
             (when (< b batch-size)

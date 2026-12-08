@@ -16,8 +16,7 @@
         :tao3k/kontinuum/server/smp-plane/smp-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/csrc/ffi-verify)
+        :tao3k/kontinuum/csrc/ffi-engine)
 
 (export smp-prep-runtime-kind
         smp-adaptive-worker-count
