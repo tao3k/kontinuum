@@ -16,10 +16,17 @@
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer
+        :tao3k/kontinuum/kernel/tile-schedule/interface
+        (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/roofline-tile-engine/interface rte.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/csr-dag-analyzer/interface dag.)
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/qwen/module
         :tao3k/kontinuum/runtime/emmu-kv/types
@@ -308,4 +315,92 @@
         (check (s32vector-ref preds 4) => 914)
         (check (s32vector-ref preds 5) => 15)
         (check (s32vector-ref preds 6) => 916)
-        (check (s32vector-ref preds 7) => 17)))))
+        (check (s32vector-ref preds 7) => 17)))
+
+    (test-case "10. UnifiedTileEngine POO feature contracts, 6 hardware profiles, register zero-spill & smooth Roofline"
+      ;; Yuanxu POO feature contracts on TileSchedule (+roofline-tile-engine, +csr-dag-analyzer)
+      (let* ((base-scope (.@ (.@ TileSchedule core) exports))
+             (s1 ((.@ rte.Feature refine) base-scope))
+             (s2 ((.@ dag.Feature refine) s1)))
+        (check (.call (.@ rte.Feature contract) .element? s1) => #t)
+        (check (.call (.@ dag.Feature contract) .element? s2) => #t)
+        (check (.@ (.@ s2 roofline-tile-engine) feature) => 'roofline-tile-engine)
+        (check (.@ (.@ s2 roofline-tile-engine) implementation) => 'pareto-roofline-sram-occupancy-solver)
+        (check (.@ (.@ s2 csr-dag-analyzer) feature) => 'csr-dag-analyzer)
+        (check (.@ (.@ s2 csr-dag-analyzer) implementation) => 'csr-tarjan-scc-critical-path-and-dirty-cone))
+      ;; Algebraic SRAM & FP32-equiv register-file zero-spill guard across profiles
+      (check (compute-tile-sram-bytes 'compact-sram-mma 32 32 32 4 2 2) => 6912)
+      (check (compute-tile-sram-bytes 'compact-sram-mma 32 64 32 4 1 2) => 6912)
+      (check (compute-live-mma-accumulators 'compact-sram-mma 32 32 4 2 8 8 'fp32-zero-ulp) => 8)
+      (check (compute-live-mma-accumulators 'compact-sram-mma 64 64 4 1 8 8 'fp16-high-throughput) => 8)
+      (let ((spill-desc (make-algebraic-tile-descriptor
+                          'test-spill 'dual-stripe-16acc
+                          'compact-sram-mma 'moe-gate-up 'q4_0 "mg_spill_test"
+                          32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
+                          accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+                          batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+                          requires-half-staging?: #t uses-matrix-engine?: #t)))
+        (check (tile-kernel-descriptor-live-mma-accumulators spill-desc) => 16)
+        (check (tile-descriptor-admissible? spill-desc UnifiedAmxProfile. 'moe-gate-up 'q4_0 32 #t #t) => #f)
+        (check (tile-descriptor-admissible? spill-desc DiscreteTensorProfile. 'moe-gate-up 'q4_0 32 #t #t) => #t))
+      ;; Smooth Roofline 1-pass dominance + sX-half coverage + 0-ULP body precision gate
+      (check (plan-name (spec-glu-plan 'q4_0 32 #t 9216 2560)) => "mg_glu_camx_m32_q4_0")
+      (check (plan-name (spec-glu-plan 'q4_0 64 #t 9216 2560)) => "mg_glu_camx_m32_q4_0")
+      (check (plan-name (spec-qmm-plan 'q4_k 8 #t 4096 2048)) => "mg_qmm_sx_q4_k_m8")
+      (check (plan-name (spec-qmm-plan 'ptq1_0 32 #t 4096 2048)) => "mg_qmm_sx_ptq1_m8")
+      (check (plan-name (spec-qmm-plan 'q4_0 64 #t 4096 2560)) => "mg_qmm_camx_m32_q4_0")
+      (check (plan-name (spec-lmhead-q6k-plan 'q6_k 64 #t 262144 2816)) => "mg_lmhead_camx_m64_q6_k")
+      ;; All 6 hardware profiles declare formal feature/solver names and solve cleanly
+      (for-each
+        (lambda (p)
+          (check (string? (.@ p feature-name)) => #t)
+          (check (.@ p solver-implementation) => "pareto-roofline-sram-occupancy-solver")
+          (check (eq? (select-recurrent-commit-policy p) 'async-snapshot-zero-replay) => #t)
+          (check (tile-dispatch-plan? (solve-tile-dispatch-plan p 'linear 'q4_0 32 4096 2560 #t #t)) => #t))
+        (list UnifiedAmxProfile. DiscreteTensorProfile. DiscreteMatrixProfile.
+              DiscreteCubeProfile. VulkanComputeProfile. CpuSimdProfile.)))
+
+    (test-case "11. CSR Tarjan SCC graph-dag-analyzer critical-path, dirty-cone & tree certification"
+      (let* ((nodes (vector
+                      (make-op-dag-node 0 'hyperconnection-down 'q8_0 260 8192 '(x0) '(h1))
+                      (make-op-dag-node 1 'moe-gate-up 'q4_0 2816 2048 '(h1) '(h2))
+                      (make-op-dag-node 2 'moe-down 'q4_0 2048 704 '(h2) '(h3))
+                      (make-op-dag-node 3 'hyperconnection-up 'q6_k 2048 256 '(h3) '(h4))
+                      (make-op-dag-node 4 'lm-head 'q6_k 262144 2560 '(h4) '(logits))))
+             (r-uma  (analyze-profile-critical-path nodes UnifiedAmxProfile. 64 #t))
+             (r-h100 (analyze-profile-critical-path nodes DiscreteTensorProfile. 64 #t))
+             (cone   (compute-dirty-op-cone nodes '(2))))
+        (check (critical-path-report-acyclic? r-uma) => #t)
+        (check (critical-path-report-topo-order r-uma) => '(0 1 2 3 4))
+        (check cone => '(2 3 4))
+        (check (> (critical-path-report-total-critical-us r-uma)
+                  (critical-path-report-total-critical-us r-h100)) => #t)
+        (check (certify-spec-tree-csr (s32vector -1 0 0 1 2) 5) => #t)
+        ;; Adversarial cyclic & non-root trees MUST be rejected fail-closed!
+        (check (certify-spec-tree-csr (s32vector -1 2 1) 3) => #f)
+        (check (certify-spec-tree-csr (s32vector 0 0 1) 3) => #f)))
+
+    (test-case "12. 5-backend compact-moe (4) + compact-hc (3) lowering & PSO cross-check"
+      (let* ((backends  (all-tile-lowerings))
+             (all-ast   (emit-graph-batch-core-ast))
+             (all-names (map (lambda (f) (and (pair? f) (pair? (cdr f)) (symbol? (cadr f)) (symbol->string (cadr f)))) all-ast)))
+        (for-each
+          (lambda (L)
+            (let ((moe (emit-compact-moe-amx-tiles-ast L))
+                  (hc  (emit-compact-hc-amx-tiles-ast L)))
+              (check (length moe) => 4)
+              (check (length hc) => 3)
+              (check (andmap pair? moe) => #t)
+              (check (andmap pair? hc) => #t)))
+          backends)
+        (for-each
+          (lambda (nm) (check (and (member nm all-names) #t) => #t))
+          '("mg_moe_gu_camx_q4_0" "mg_moe_gu_camx_iq4xs"
+            "mg_moe_dn_camx_q4_0" "mg_moe_dn_camx_q4_k"
+            "mg_hc_dn_camx_m32_q8_0" "mg_hc_up_camx_m32_q6_k" "mg_shexp_dn_camx_m32_q8_0"))
+        (for-each
+          (lambda (B)
+            (check (plan-name (spec-hc-down-plan 'q8_0 B #t 260 8192)) => "mg_hc_dn_camx_m32_q8_0")
+            (check (plan-name (spec-hc-up-plan 'q6_k B #t 2048 256)) => "mg_hc_up_camx_m32_q6_k")
+            (check (plan-name (spec-shexp-down-plan 'q8_0 B #t 2048 512)) => "mg_shexp_dn_camx_m32_q8_0"))
+          '(16 32 64))))))

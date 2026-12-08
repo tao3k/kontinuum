@@ -95,11 +95,17 @@
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"
-    mode: auto
+    mode: explicit
     mount: Kernel
     export: KernelSource
     :profiles (exec.persistent-megakernel assurance.batch-invariant)
     :test-dir "./t"
+    (ring-buffer)
+    (substrate)
+    (tile-pipeline)
+    (tile-schedule
+      +roofline-tile-engine
+      +csr-dag-analyzer)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

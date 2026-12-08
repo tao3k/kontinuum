@@ -21,6 +21,7 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
@@ -189,6 +190,11 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
+(def +backend-recurrent-table+ (make-hash-table-eq weak-keys: #t))
+
+(def (decode-backend-recurrent? bk)
+  (and (hash-get +backend-recurrent-table+ bk) #t))
+
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD; ADR-0154).
 (def (make-actuator-decode-backend actuator eos-ids
@@ -203,7 +209,9 @@
   (let-values (((fwd-fn _sched-st _sched)
                 (make-continuation-forward-fn
                   actuator scheduler-proto aux-thunk-box require-0ulp? profile-override)))
-  (let* ((has-rec? (.call actuator .has-recurrent?))
+  (let* ((prof     (or profile-override (.@ actuator profile)))
+         (pref-sn? (profile-prefer-snap-over-ro-gdn? prof))
+         (has-rec? (.call actuator .has-recurrent?))
          (kvp      (or kv-proto (if has-rec? EmmuKvLinearChain. EmmuKvBranchingTree.)))
          (emmu-st  (.call kvp .make-state (.call actuator .max-seq)))
          (meta4    (make-u32vector 4 0))
@@ -232,6 +240,7 @@
                        (values nxt nanf)))))
     (do ((i 1 (+ i 1))) ((= i +emmu-kv-max-nodes+))
       (s32vector-set! lin-pars i (- i 1)))
+    (let ((bk
     (make-decode-backend
      step-fn
      (lambda (toks-s32 n temp seed out-s32)
@@ -239,7 +248,7 @@
        (let-values (((na nanf)
                      (.call EmmuKvLinearChain. .verify-on-actuator!
                        emmu-st toks-s32 lin-pars #f n 0 (exact->inexact temp) seed out-s32 meta4
-                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step)))
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn?)))
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (mtp-advance-fn na (- na 1) (s32-prefix->list out-s32 na)))
          (values na nanf)))
@@ -248,7 +257,7 @@
        (let-values (((na nanf)
                      (.call kvp .verify-on-actuator!
                        emmu-st toks-s32 pars-s32 masks-u64-opt n akb (exact->inexact temp) seed out-s32 meta4
-                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step)))
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn?)))
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (let ((lslot (let ((sl (emmu-kv-tree-state-acc-nodes emmu-st)))
                           (if (and sl (> na 0)) (u32vector-ref sl (- na 1)) (- na 1)))))
@@ -273,7 +282,9 @@
            fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn)))
      pos-fn
      mseq-fn
-     eos-ids))))
+     eos-ids)))
+      (when has-rec? (hash-put! +backend-recurrent-table+ bk #t))
+      bk))))
 
 ;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.
 (def (make-metal-graph-decode-backend graph eos-ids
@@ -512,8 +523,11 @@
                                               pos mseq))))
                  (eff-mn  (%effective-suffix-min-n eng))
                  (suf-cap (%effective-suffix-cap eng cap-g))
+                 ;; ADR-0168: Recurrent-hybrid models (GDN/PLE) project trees to a single deepest chain;
+                 ;; pass `max-branches = 1` so 100% of `suf-cap` builds the primary match chain!
+                 (eff-br  (if (decode-backend-recurrent? bk) 1 (.@ strat tree-branch)))
                  (tree-n0 (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
-                            (suffix-drafter-propose-tree sd cur (+ 1 suf-cap) (.@ strat tree-branch) toks-in pars-in eff-mn)
+                            (suffix-drafter-propose-tree sd cur (+ 1 suf-cap) eff-br toks-in pars-in eff-mn)
                             1))
                  (sal-xs  (let ((hs (%decode-engine-hot-suffix eng)))
                             (if (and sal-en? (> cap-g 0) (pair? (hot-suffix-record-tokens hs)))

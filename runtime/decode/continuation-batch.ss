@@ -26,6 +26,7 @@
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "platform-profile.ss")
 
 (export
@@ -539,8 +540,11 @@
        (if (not (can-dispatch-zero-ulp? prof require-0ulp?))
          -12 ; fail-closed: backend not hardware-qualified for 0-ULP (Lean Thm 31/33)
          (let* ((ep       (%sched-state-epoch st))
+                ;; ADR-0168: Profile-driven recurrent snap-vs-readonly decision (ZERO hardcoding!):
+                ;; reads `async-blit-us` vs `recur-replay-base-us` from the active hardware profile.
+                (prefer-snap? (profile-prefer-snap-over-ro-gdn? prof))
                 (save-rec (cond
-                            ((and has-rec? (> n 1) (<= n 8) (not (= run-lm 0))) 2)
+                            ((and (not prefer-snap?) has-rec? (> n 1) (<= n 8) (not (= run-lm 0))) 2)
                             ((and has-rec? (> n 1) (not (= run-lm 0))) 1)
                             (else 0)))
                 (pos0     (.call actuator .pos))

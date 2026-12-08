@@ -381,7 +381,7 @@
               (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 8 12 13 14)) 16 4))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1))))
               (imms `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (7 ,tt)))
-              (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B sxh?)))
+              (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B sxh? N K)))
               (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
@@ -409,7 +409,7 @@
        (let* ((N u0) (K u1) (act u2) (tt (if (%has-w? w0) t0 2))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1))))
               (imms `((4 ,N) (5 ,K) (6 ,B) (7 ,act) (8 ,tt)))
-              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh?)))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh? N K)))
               (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
@@ -491,10 +491,12 @@
                        `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,expert-budget)))
             (do ((q 0 (fx+ q 1))) ((fx= q max-q))
               (let* ((fast-nm (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
-                     (sx-nm   (and (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
+                     (cm-nm   (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
+                     (cm-pid  (and cm-nm (%pso enc 1 cm-nm)))
+                     (sx-nm   (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
                      (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
                      (pid (or (and fast-nm (%pso enc 1 fast-nm))
-                              sx-pid
+                              cm-pid sx-pid
                               (%pso enc 1 (if split?
                                             (if (= q 0) "mg_moe_gu_c1_iq4xs" "mg_moe_gu_amx_iq4xs")
                                             (if (= q 0) "mg_moe_gu_c1_q4_0"  "mg_moe_gu_amx_q4_0")))))
@@ -520,10 +522,12 @@
            (begin
              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
                (let* ((fast-nm (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
-                      (sx-nm   (and (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
+                      (cm-nm   (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
+                      (cm-pid  (and cm-nm (%pso enc 1 cm-nm)))
+                      (sx-nm   (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
                       (sx-pid  (and sx-nm (%pso enc 1 sx-nm)))
                       (pid (or (and fast-nm (%pso enc 1 fast-nm))
-                               sx-pid
+                               cm-pid sx-pid
                                (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
                       (ioff (if (= q 0) 12 36)))
                  (%emit-indir! enc pid +gpu-spec-buckets+ ioff (if sx-pid 256 128) 1 1
@@ -536,7 +540,7 @@
       ((11)
        (let* ((tt (if (%has-w? w0) t0 8))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-shexp-down-plan tt B sxh?)))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-shexp-down-plan tt B sxh? u0 u1)))
               (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
@@ -557,7 +561,7 @@
       ((13)
        (let* ((N u0) (CH u1) (LR u2) (tt (if (%has-w? w0) t0 8))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-down-plan tt B sxh?)))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-down-plan tt B sxh? N CH)))
               (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            ((and (= B 1) (= tt 13))
@@ -576,7 +580,7 @@
       ((14)
        (let* ((H u0) (LR u1) (ns u2) (tt (if (%has-w? w0) t0 14))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
-              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-up-plan tt B sxh?)))
+              (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-hc-up-plan tt B sxh? H LR)))
               (sp-p (and sp (%pso enc 1 (plan-name sp)))))
          (cond
            (sp-p
@@ -645,7 +649,7 @@
                             (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
                 (lm-sp   (and spec? (<= B (.@ pol lm-spec-max-batch))
                               (not (and (> B mv4-max) (eq? wb-mode 'amx)))
-                              (spec-lmhead-q6k-plan tt B sxh?)))
+                              (spec-lmhead-q6k-plan tt B sxh? V H)))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
              (sl-pid

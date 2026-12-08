@@ -4,7 +4,7 @@
 ;;;
 ;;; Whole-System Multi-Platform Capability Profiles, Dual-Topology Memory
 ;;; Admission, Fast-Cache Delta-Log Guard & Backend-Agnostic `WaveActuator.`
-;;; Protocol (`runtime/decode/platform-profile.ss`, ADR-0154).
+;;; Protocol (`runtime/decode/platform-profile.ss`).
 ;;;
 ;;; Covers ALL 6 backend families without vendor `#ifdef` branches in Scheme:
 ;;;   - `unified-amx`     (`metal`,  unified zero-copy UMA + SLC)
@@ -81,26 +81,41 @@
 
 (define-type AcceleratorProfileContract
   (.cc (Record
-        name:                  [String  default: "unified-amx"]
-        backend-id:            [String  default: "metal"]
-        device-class:          [String  default: "unified-gpu"]
-        memory-topology:       [String  default: "unified"]
-        kernel-emitter:        [String  default: "msl"]
-        bandwidth-gbps:        [Integer default: 165]
-        ridge-batch:           [Integer default: 16]
-        fast-cache-mib:        [Integer default: 24]
-        device-hbm-mib:        [Integer default: 0]
-        host-ram-mib:          [Integer default: 32768]
-        resident-ngram-cap-mb: [Integer default: 32]
-        dma-h2d-us:            [Integer default: 0]
-        dma-d2h-us:            [Integer default: 0]
-        sync-ticket-kind:      [String  default: "metal-cb"]
-        cold-index-io-mode:    [String  default: "nocache-pread"]
-        draft-plane:           [String  default: "hybrid-cpu-engram-device-mtp"]
-        expert-sketch-words:   [Integer default: 8]
-        zero-ulp-qualified?:   [Bool    default: #t]
-        max-inflight-tickets:  [Integer default: 4]
-        description:           [String  default: ""])))
+        name:                    [String  default: "unified-amx"]
+        feature-name:            [String  default: "unified-memory-matrix-engine"]
+        solver-implementation:   [String  default: "pareto-roofline-sram-occupancy-solver"]
+        backend-id:              [String  default: "metal"]
+        device-class:            [String  default: "unified-gpu"]
+        memory-topology:         [String  default: "unified"]
+        kernel-emitter:          [String  default: "msl"]
+        bandwidth-gbps:          [Integer default: 165]
+        l2-bandwidth-gbps:       [Integer default: 600]
+        mma-tflops-x10:          [Integer default: 58]
+        simd-tflops-x10:         [Integer default: 16]
+        mma-stage-overhead-us:   [Integer default: 14]
+        mem-compute-overlap-pct: [Integer default: 80]
+        max-live-mma-tiles:      [Integer default: 8]
+        core-sram-bytes:         [Integer default: 32768]
+        warp-size:               [Integer default: 32]
+        min-tgs-per-core:        [Integer default: 3]
+        fp16-mma-2x?:            [Bool    default: #t]
+        async-blit-us:           [Integer default: 80]
+        recur-replay-base-us:    [Integer default: 1800]
+        moe-hot-bm:              [Integer default: 32]
+        ridge-batch:             [Integer default: 16]
+        fast-cache-mib:          [Integer default: 24]
+        device-hbm-mib:          [Integer default: 0]
+        host-ram-mib:            [Integer default: 32768]
+        resident-ngram-cap-mb:   [Integer default: 32]
+        dma-h2d-us:              [Integer default: 0]
+        dma-d2h-us:              [Integer default: 0]
+        sync-ticket-kind:        [String  default: "metal-cb"]
+        cold-index-io-mode:      [String  default: "nocache-pread"]
+        draft-plane:             [String  default: "hybrid-cpu-engram-device-mtp"]
+        expert-sketch-words:     [Integer default: 8]
+        zero-ulp-qualified?:     [Bool    default: #t]
+        max-inflight-tickets:    [Integer default: 4]
+        description:             [String  default: ""])))
 
 (def UnifiedAmxProfile.
   (json-proto AcceleratorProfileContract "./platforms/unified-amx.json"))

@@ -13,6 +13,8 @@
           kontinuum.layer.kernel
           kontinuum.cap.persistent-kernel
           kontinuum.cap.composable-schedule-dsl
+          kontinuum.cap.roofline-tile-engine
+          kontinuum.cap.csr-dag-analyzer
           kontinuum.assurance.batch-invariant)
   core:
   (.o admissions: (.o)
@@ -42,4 +44,5 @@
           verify-schedule-legality: impl.verify-schedule-legality
           solve-joint-schedule: impl.solve-joint-schedule
           lower-schedule-to-metal-plan: impl.lower-schedule-to-metal-plan))
-  features: (.o))
+  features: '(roofline-tile-engine
+              csr-dag-analyzer))

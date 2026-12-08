@@ -264,7 +264,8 @@
                                        temp seed out-accepted-s32 meta4
                                        forward-plan-fn compact-kv-fn set-pos-fn pos-fn
                                        has-recur-fn recur-snap-fn recur-restore-fn
-                                       recur-replay-fn step-fn)
+                                       recur-replay-fn step-fn
+                                       (prefer-snap? #t))
   (if (or (fx<= n-nodes 1) (> temp 1e-4))
     (let-values (((nxt nanf) (step-fn (s32vector-ref toks-s32 0) temp seed)))
       (if (or (fx< nxt 0) (fx> nanf 0))
@@ -278,10 +279,9 @@
                                            ascent-masks-opt has-rec?)))
       (if (not ok?)
         (values 0 1)
-        (let ((ro-gdn? (and has-rec? (fx<= (emmu-kv-tree-state-eff-n st) 8))))
-          ;; ADR-0094: for B<=8 recurrent waves, skip 60 MiB GDN S_all snapshot!
-          ;; `begin_wave(save_rec=2)` snapshots only tiny ~2.9 MiB conv1d/PLE rings in-band
-          ;; and executes `mg_gdn_recurrence_b` READ-ONLY against `S_all`.
+        ;; ADR-0168: Profile-driven snap-vs-readonly recurrent policy (`prefer-snap?` comes
+        ;; from `profile-prefer-snap-over-ro-gdn?` on the active hardware profile!).
+        (let ((ro-gdn? (and (not prefer-snap?) has-rec? (fx<= (emmu-kv-tree-state-eff-n st) 8))))
           (when (and has-rec? (not ro-gdn?)) (recur-snap-fn))
           (let* ((eff-n (emmu-kv-tree-state-eff-n st))
                  (preds (emmu-kv-tree-state-pred-tokens st))

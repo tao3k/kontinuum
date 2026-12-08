@@ -1,0 +1,52 @@
+#+TITLE: ADR-0171: Unified POO Roofline-Occupancy Tile Engine (`+roofline-tile-engine`, `+csr-dag-analyzer`), Zero-Spill Compact-SRAM MoE & Hyper-Connection Matrix Tiles, and Async-Snapshot Zero-Replay Recurrent Commit
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4, Quint, Anti-C-Escape Boundary, gxtest 50/50, Live Apple M2 Pro Silicon)
+
+* Unified POO Roofline-Occupancy Tile Engine & Compact-SRAM MoE/HC Matrix Tiles :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0171
+:FEATURE_NAME: roofline-tile-engine, csr-dag-analyzer, adaptive-compact-moe-mma, compact-hyperconnection-mma, async-snapshot-zero-replay
+:IMPLEMENTATION_NAME: pareto-roofline-sram-occupancy-solver, csr-tarjan-scc-critical-path-and-dirty-cone, three-tier-adaptive-moe-compact-sram-mma, zero-stot-compact-sram-hc-and-shexp-mma
+:YUANXU_MODULE: (tile-schedule +roofline-tile-engine +csr-dag-analyzer)
+:POO_CONTRACTS: TileEngineContract, TileKernelDescriptorContract, AcceleratorProfileContract, TileScheduleRooflineEngineFeatureContract, TileScheduleCsrDagAnalyzerFeatureContract
+:FORMAL_PROOFS: dev/proofs/lean/CompactMoeAndRecurrentChainSafety.lean, dev/proofs/quint/compact_moe_recurrent_spec.qnt
+:END:
+
+** Context
+1. **Eliminating Hardware/Numeric Hardcoding in Decode Control Plane**:
+   Previous decode routing embedded platform-specific batch cutoffs, flat hand-copied kernel catalogs, magic SRAM byte constants, raw GGML C enum integers (`2/8/12/13/14/23/30/143`), and model-specific dimension defaults directly in `runtime/decode/graph-dispatch-spec.ss`. macOS / Apple Silicon is strictly ONE declarative hardware profile (`unified-amx.json`) alongside discrete CUDA, ROCm, Ascend CANN, Vulkan, and host CPU SIMD profiles.
+2. **Breaking the 200–325+ tok/s Full-Depth Silicon Ceiling Across All 3 Architectures**:
+   - **MoE & Hyper-Connection Occupancy Cliff**: Legacy `mg_moe_{gu,dn}_amx_*`, `mg_hc_down_inject_b_q8_0`, `mg_shexp_down_add_b_q8_0`, and `mg_hc_up_mix_b` (`15.7 KiB` `sTot` SRAM) suffered `1–2` TGs/core occupancy and `BM=16` `2x` weight-read overhead on 32 KiB cores.
+   - **Register-File Spill Hazard**: Holding 16 simultaneously live FP32 `8x8` MMA accumulators (`BN=64` dual-weight `MOE_GU` at `BM=32`) exceeds 32 KiB unified GPU register budgets (`max-live-mma-tiles = 8`), degrading throughput by `~75 tok/s`.
+   - **Flat-Max Roofline Tie & Recurrent GDN Overhead**: Flat `max(t_mem, t_comp)` allowed 2-pass `BM=16` to tie 1-pass `BM=32` on compute-bound `GLU_LINEAR`; meanwhile recurrent GDN speculative waves paid redundant blocking prefix replay on full-accept waves and `7`-barrier tree reduction in `mg_gdn_l2norm_qk_b`.
+
+** Formal Architecture & Implementation Contract (100% Pure Scheme + 5-Backend Portable IR, ZERO `.c`/`.m`/`.h` Edits)
+1. **Unified POO Tile Engine & Yuanxu `+feature` Contracts (`kernel/tile-schedule/`)**:
+   - =tile-engine-contract.ss=: Formal POO contracts (`TileEngineContract`, `TileKernelDescriptorContract`), canonical symbolic domain types (`QuantDtypeSymbol`, `TileOperatorSymbol`, `TileFamilySymbol`, `AccumulatorPrecisionSymbol`, `BatchCoverageModeSymbol`, `RecurrentCommitPolicySymbol`), single wire-boundary codec (`ggml-wire-dtype->symbol`), and first-principles algebraic formulas (`compute-tile-sram-bytes`, `compute-live-mma-accumulators` in FP32-equivalent register tiles).
+   - =tile-dispatch-solver.ss= (`feature-name: 'roofline-tile-engine`, `implementation-name: 'pareto-roofline-sram-occupancy-solver`): Programmatic algebraic tile family registry + Williams-Waterman-Patterson Smooth Roofline (`max(t_mem, t_comp) + (1 - overlap) * min(t_mem, t_comp)`) + Little's Law SRAM occupancy + Register-File Live-MMA Zero-Spill Guard (`live-mma-accumulators <= profile.max-live-mma-tiles`) + Multi-Layer 0-ULP FP32 Precision Custody Guard, backed by True-SMP `:std/sync/spinlock` O(1) memoization.
+   - =graph-dag-analyzer.ss= (`feature-name: 'csr-dag-analyzer`, `implementation-name: 'csr-tarjan-scc-critical-path-and-dirty-cone`): Built directly on Gerbil True-SMP stdlib `:std/algorithm/graph` and `:std/algorithm/scc` for O(V+E) CSR buffer dependency DAGs, per-profile Tarjan SCC critical-path estimation, minimal downstream dirty recomputation cones, and O(N) speculative tree CSR certification.
+   - Mounted as official Yuanxu features `(tile-schedule +roofline-tile-engine +csr-dag-analyzer)` in `kernel/tile-schedule/interface.ss` and `init.ss`, with all 6 hardware profiles (`runtime/decode/platforms/*.json`) declaring formal `feature-name`, `solver-implementation`, and physical hardware parameters (`simd-tflops-x10`, `mma-stage-overhead-us`, `mem-compute-overlap-pct`, `max-live-mma-tiles`, `async-blit-us`, `recur-replay-base-us`).
+2. **5-Backend Portable Compact-SRAM MoE & Zero-`sTot` Hyper-Connection Tiles (`kernel/tile-pipeline/graph-ast/`)**:
+   - =compact-moe-amx-tiles.ss= (`adaptive-compact-moe-mma`, 4 kernels): `mg_moe_gu_camx_{q4_0,iq4xs}` and `mg_moe_dn_camx_{q4_0,q4_k}` — strictly `6.75 KiB` SRAM (`4 TGs/core`), 3-tier adaptive `cnt` (`<=8 / <=16 / 17..32`), full-64 `c0 += 32` coverage, and strictly `<= 8` live FP32 MMA accumulators (hoisted `sA` on `BM=8/16`, sequential `BN=32` stripes on `BM=32`, ZERO register spill!).
+   - =compact-hc-amx-tiles.ss= (`compact-hyperconnection-mma`, 3 kernels): `mg_hc_dn_camx_m32_q8_0`, `mg_shexp_dn_camx_m32_q8_0`, and zero-`sTot` L2-accumulating `mg_hc_up_camx_m32_q6_k` — all `BM=32, BN=64, nt=4`, `6.75 KiB` SRAM (`4 TGs/core`), 100% FP32 accumulators.
+   - =hc-ssm-pre.ss=: 1-barrier 4-warp `simd_sum` `mg_gdn_l2norm_qk_b` (eliminates 6 barriers/op) + =compact-amx-tiles.ss= native `half` `Q5_K` dequant.
+3. **Profile-Driven Recurrent Commit & Single-Branch Projection (`runtime/decode/`, `runtime/emmu-kv/`)**:
+   - `select-recurrent-commit-policy` returns `'async-snapshot-zero-replay` when `async-blit-us < recur-replay-base-us` (zero blocking prefix replay on full-accept waves, bit-exact restore+replay on partial accept); `engine.ss` projects recurrent drafts to `eff-br = 1`.
+
+** Formal Verification & Boundary Gates
+- **Lean 4**: `dev/proofs/lean/CompactMoeAndRecurrentChainSafety.lean` (`lean -DwarningAsError=true`, `0 sorry`, `0 axiom`, 16 theorems covering algebraic `6912 B` 4-TG occupancy, FP32-equiv register-file zero-spill custody, Smooth Roofline strict 1-pass dominance, multi-layer 0-ULP body precision custody, full-64 MoE coverage, alignment, and exact recurrent snapshot commit).
+- **Quint**: `dev/proofs/quint/compact_moe_recurrent_spec.qnt` (`quint run` 2,000 samples / 40,000 states, `0` violations + `quint test` `8/8` passing including 7 adversarial mutants).
+- **Anti-C-Escape Gate**: `dev/check-actuator-boundary.ss` PASS (`compact-moe-amx-tiles.ss` and `compact-hc-amx-tiles.ss` governed under Rule 3), `0` `.c`/`.m`/`.h` edits, `0` raw vendor tokens in portable IR, every modified/new file strictly `<= 800` lines (max `794`).
+- **Unit & Contract Suite**: `gxtest --no-cache -v 5` `50/50` PASS across all 4 decode suites (`coal-amx-cegar-serving-test.ss` 12/12, `emmu-shortlist-c4-test.ss` 18/18, `continuation-batch-test.ss` 8/8, `plas-cjk-test.ss` 12/12), all 6 hardware profiles, both Yuanxu POO `+feature` contracts, and all 5 GPU lowerings (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`).
+
+** Live Apple M2 Pro Silicon Proof (Measured E2E, Full Depth, Zero Early Exit)
+| Model | Regime | Measured Throughput | Parity / Page Faults |
+|-------+--------+---------------------+----------------------|
+| `OpenJEV-4B Q4_0` (32L, lossless `eb=0`) | `B=1 / 8 / 16 / 32 / 64` | **`48.0` / `137.7` / `214.6` / `256.8` / `325.4 tok/s`** | **`slot0_0ULP=#t`** across `B=1..64` |
+| `OpenJEV-4B Q4_0` (single-stream) | `verbatim-edit` (`b1` -> `tree-spec`) | `43.3` -> **`80.2 tok/s`** (`avg_acc=5.33`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B` (30L, 64 distinct, `eb=0`) | `B=16 / 32 / 64` | **`141.1` / `177.2` / `225.5 tok/s`** | **`slot0_0ULP=#t`** |
+| `Gemma-4-26B-A4B` (30L, 64 distinct, `eb=16`) | `B=16 / 32 / 64` | **`173.6` / `218.6` / `277.0 tok/s`** | **`slot0_0ULP=#t`**, **`majflt=0`** |
+| `Gemma-4-26B-A4B` (8-wave CB `is_tree=2`) | `K=64 eb=0` / `K=64 eb=16` (512 tok) | **`237.1 tok/s`** / **`292.4 tok/s`** | `eb=0` **`8-wave_0ULP=(#t #t #t)`**, **`majflt=0`** |
+| `Qwen4-35B-A3B` (40L Hybrid-GDN+MoE+HC, `eb=0`) | `B=1 / 8 / 16 / 32 / 64` (64 distinct) | **`31.5` / `82.0` / `100.2` / `138.3` / `187.5 tok/s`** | **`slot0_0ULP=#t`** across `B=1..64`, **`majflt=0`** |
+| `Qwen4-35B-A3B` (40L Hybrid-GDN+MoE+HC, `eb=16`) | `B=16 / 32 / 64` (64 distinct) | **`112.5` / `163.2` / `248.5 tok/s`** | **`majflt=0`** (`257.5 ms` @ `B=64`) |

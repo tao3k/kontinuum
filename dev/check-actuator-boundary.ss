@@ -273,6 +273,8 @@
           "kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles.ss"
           "kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/compact-amx-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
     (unless (null? leaks)

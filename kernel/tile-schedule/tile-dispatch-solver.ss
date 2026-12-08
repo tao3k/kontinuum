@@ -1,0 +1,413 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified Roofline-Occupancy POO Tile Engine & Pareto Dispatch Solver
+;;; (`kernel/tile-schedule/tile-dispatch-solver.ss`).
+;;;
+;;; Formal Feature Name:        `roofline-tile-engine`
+;;; Formal Implementation Name: `pareto-roofline-sram-occupancy-solver`
+;;;
+;;; Architectural Properties:
+;;;   - ZERO hardcoded macOS/Apple/CUDA thresholds, ZERO raw C enum numbers,
+;;;     ZERO magic SRAM byte constants, and ZERO model-specific dimension defaults.
+;;;   - Every tile descriptor's SRAM footprint and live MMA accumulator count are
+;;;     derived algebraically from tile geometry (`tile-engine-contract.ss`).
+;;;   - Smooth Williams-Waterman-Patterson Roofline + Little's Law SRAM Occupancy
+;;;     + Register-File Live-MMA Admissibility Guard parameterized purely by the
+;;;     active `AcceleratorProfileContract` JSON profile.
+;;;   - True-SMP `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
+
+(import (only-in :clan/poo/object .def .@ .call)
+        :std/sync/spinlock
+        "./tile-engine-contract.ss")
+
+(export
+  (import: "./tile-engine-contract.ss")
+  +unified-tile-descriptors+
+  tile-descriptor-admissible?
+  tile-descriptor-predict-us
+  UnifiedTileEngine.
+  solve-tile-dispatch-plan
+  solve-moe-hot-tile-name
+  select-recurrent-commit-policy
+  profile-prefer-snap-over-ro-gdn?
+  flush-tile-dispatch-cache!)
+
+(def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
+  (fxquotient (fx+ a (fx- b 1)) b))
+
+;; -------------------------------------------------------------------------
+;; 1. Programmatic Algebraic Tile Family Catalog (ZERO Magic SRAM Numbers!)
+;; -------------------------------------------------------------------------
+
+(def (%build-compact-mma-family op-kind pso-prefix dtypes tile-n staged-w)
+  (apply append
+    (map (lambda (dt)
+           (let ((qstr (symbol->string dt)))
+             (map (lambda (spec)
+                    (let ((bm    (car spec))
+                          (prec  (cadr spec))
+                          (reuse (caddr spec)))
+                      (make-algebraic-tile-descriptor
+                        'compact-sram-mma-tiles
+                        (if (eq? prec 'fp32-zero-ulp)
+                          'zero-branch-compact-sram-mma-fp32
+                          'zero-branch-compact-sram-mma-fp16)
+                        'compact-sram-mma op-kind dt
+                        (string-append pso-prefix (number->string bm) "_" qstr)
+                        bm tile-n 32 128
+                        stripe-n: tile-n
+                        bank-pad: 4
+                        staged-weights: staged-w
+                        warps-per-tg: 4
+                        accumulator-precision: prec
+                        operand-a-reuse: reuse
+                        batch-coverage-mode: 'multi-pass-tiled
+                        min-batch: 1 max-batch: 64
+                        requires-half-staging?: #t
+                        uses-matrix-engine?: #t)))
+                  `((8  fp32-zero-ulp        ,(if (fx= staged-w 2) 1 2))
+                    (16 fp32-zero-ulp        ,(if (fx= staged-w 2) 1 2))
+                    (32 fp32-zero-ulp        ,(if (fx= staged-w 2) 2 4))
+                    (64 fp16-high-throughput ,(if (fx= staged-w 2) 2 4))))))
+         dtypes)))
+
+(def (%build-register-gemv-family op-kind pso-prefix dtypes bm-bn-specs)
+  (apply append
+    (map (lambda (dt)
+           (let ((qstr (symbol->string dt)))
+             (map (lambda (pair)
+                    (let ((bm (car pair)) (bn (cdr pair)))
+                      (make-algebraic-tile-descriptor
+                        'register-specialized-gemv
+                        'zero-spill-register-specialized-gemv
+                        'register-specialized-gemv op-kind dt
+                        (string-append pso-prefix qstr "_m" (number->string bm))
+                        bm bn 32 128
+                        bank-pad: 0 staged-weights: 1 warps-per-tg: 4
+                        accumulator-precision: 'fp32-zero-ulp
+                        operand-a-reuse: (if (fx= bm 1) 1 2)
+                        batch-coverage-mode: 'exact-single-pass
+                        min-batch: 1 max-batch: bm
+                        requires-half-staging?: #f
+                        uses-matrix-engine?: #f)))
+                  bm-bn-specs)))
+         dtypes)))
+
+(def (%build-sxhalf-simd-family op-kind pso-prefix dtypes tile-n max-b)
+  (map (lambda (dt)
+         (let ((qstr (if (eq? dt 'ptq1_0) "ptq1" (symbol->string dt))))
+           (make-algebraic-tile-descriptor
+             'bank-free-half-staging-simd
+             'bank-free-sxhalf-256t-simd
+             'bank-free-half-staging-simd op-kind dt
+             (string-append pso-prefix qstr "_m8")
+             8 tile-n 256 256
+             bank-pad: 8 staged-weights: 1 warps-per-tg: 8
+             accumulator-precision: 'fp32-zero-ulp
+             operand-a-reuse: 2
+             batch-coverage-mode: 'multi-pass-tiled
+             min-batch: 5 max-batch: max-b
+             requires-half-staging?: #t
+             uses-matrix-engine?: #f)))
+       dtypes))
+
+(def (%build-ternary-lut-family op-kind pso-prefix tile-n)
+  (map (lambda (bm)
+         (make-algebraic-tile-descriptor
+           'ternary-lut-simd
+           'threadgroup-lut-ternary-simd
+           'ternary-lut-simd op-kind 'ptq1_0
+           (string-append pso-prefix (number->string bm))
+           bm tile-n 128 128
+           bank-pad: 0 staged-weights: 1 warps-per-tg: 4
+           accumulator-precision: 'fp32-zero-ulp
+           operand-a-reuse: (if (fx= bm 1) 1 2)
+           batch-coverage-mode: 'exact-single-pass
+           min-batch: 1 max-batch: bm
+           requires-half-staging?: #f
+           uses-matrix-engine?: #f))
+       '(1 2 4)))
+
+(def +unified-tile-descriptors+
+  (append
+    ;; LINEAR projections: Compact-SRAM MMA + Register-Specialized GEMV + sX-half + Ternary LUT
+    (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
+    (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
+    (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_k)           '((2 . 16) (4 . 16) (8 . 8)))
+    ;; `sX-half` covers `B=5..8` for formats with AMX fallback (`Q4_K`/`Q6_K`/`BF16`) and `B=5..64` for `PTQ1_0`!
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q4_k q6_k bf16) 16 8)
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(ptq1_0)         16 64)
+    (%build-ternary-lut-family  'linear "mg_qmm_tglut_ptq1_m" 16)
+
+    ;; Fused GATED_LINEAR_UNIT (SwiGLU / GeGLU)
+    (%build-compact-mma-family  'gated-linear-unit "mg_glu_camx_m" '(q4_0 q8_0) 32 2)
+    (%build-register-gemv-family 'gated-linear-unit "mg_glu_spec_" '(q4_0 q8_0) '((1 . 8) (2 . 8) (4 . 8) (8 . 4)))
+    (%build-sxhalf-simd-family  'gated-linear-unit "mg_glu_sx_"   '(ptq1_0) 8 64)
+    (%build-ternary-lut-family  'gated-linear-unit "mg_glu_tglut_ptq1_m" 8)
+
+    ;; Hyper-Connection DOWN (`Q8_0`)
+    (%build-register-gemv-family 'hyperconnection-down "mg_hc_down_spec_" '(q8_0) '((1 . 4) (4 . 4) (8 . 4)))
+    (%build-sxhalf-simd-family   'hyperconnection-down "mg_hc_dn_sx_"     '(q8_0) 8 8)
+    (list
+      (make-algebraic-tile-descriptor
+        'compact-hyperconnection-mma 'zero-stot-compact-hc-down-mma
+        'compact-sram-mma 'hyperconnection-down 'q8_0 "mg_hc_dn_camx_m32_q8_0"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t))
+
+    ;; Hyper-Connection UP_MIX (`Q6_K`, zero `sTot` L2-resident accumulation!)
+    (%build-register-gemv-family 'hyperconnection-up "mg_hc_up_spec_" '(q6_k) '((1 . 8) (4 . 8) (8 . 4)))
+    (%build-sxhalf-simd-family   'hyperconnection-up "mg_hc_up_sx_"   '(q6_k) 8 8)
+    (list
+      (make-algebraic-tile-descriptor
+        'compact-hyperconnection-mma 'zero-stot-compact-hc-up-mma
+        'compact-sram-mma 'hyperconnection-up 'q6_k "mg_hc_up_camx_m32_q6_k"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t))
+
+    ;; Shared-Expert DOWN_ADD (`Q8_0`)
+    (%build-register-gemv-family 'shared-expert-down "mg_shexp_down_spec_" '(q8_0) '((1 . 16) (4 . 16) (8 . 8)))
+    (%build-sxhalf-simd-family   'shared-expert-down "mg_shexp_dn_sx_"     '(q8_0) 16 8)
+    (list
+      (make-algebraic-tile-descriptor
+        'compact-hyperconnection-mma 'fused-shexp-down-compact-mma
+        'compact-sram-mma 'shared-expert-down 'q8_0 "mg_shexp_dn_camx_m32_q8_0"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t))
+
+    ;; Terminal LM_HEAD (`Q4_0`, `Q6_K`) — single terminal layer allows FP16-acc 1-pass `BM=64`
+    (%build-compact-mma-family   'lm-head "mg_lmhead_camx_m" '(q4_0 q6_k) 64 1)
+    (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q4_0) '((1 . 16) (4 . 16)))
+    (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q6_k) '((1 . 16) (4 . 16) (8 . 8)))
+
+    ;; Adaptive Compact-SRAM MoE Hot-Bucket Tiles (sequential zero-spill `stripe-n=32`, `<= 8` live MMA tiles!)
+    (list
+      (make-algebraic-tile-descriptor
+        'adaptive-compact-moe-mma 'three-tier-adaptive-moe-gu-mma
+        'compact-sram-mma 'moe-gate-up 'q4_0 "mg_moe_gu_camx_q4_0"
+        32 64 32 128 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t)
+      (make-algebraic-tile-descriptor
+        'adaptive-compact-moe-mma 'three-tier-adaptive-moe-gu-mma
+        'compact-sram-mma 'moe-gate-up 'iq4_xs "mg_moe_gu_camx_iq4xs"
+        32 64 32 128 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t)
+      (make-algebraic-tile-descriptor
+        'adaptive-compact-moe-mma 'three-tier-adaptive-moe-down-mma
+        'compact-sram-mma 'moe-down 'q4_0 "mg_moe_dn_camx_q4_0"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t)
+      (make-algebraic-tile-descriptor
+        'adaptive-compact-moe-mma 'three-tier-adaptive-moe-down-mma
+        'compact-sram-mma 'moe-down 'q4_k "mg_moe_dn_camx_q4_k"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        requires-half-staging?: #t uses-matrix-engine?: #t))))
+
+;; -------------------------------------------------------------------------
+;; 2. First-Principles Admissibility Gate & Smooth Roofline Physics Model
+;; -------------------------------------------------------------------------
+
+;; Hard formal admissibility gate:
+;;   1. Exact symbolic `(op-kind, weight-dtype)` match
+;;   2. Batch coverage (`min-batch <= B <= max-batch`)
+;;   3. Half-staging capability match
+;;   4. SRAM capacity guard (`sram-bytes <= profile.core-sram-bytes`)
+;;   5. Register-file zero-spill guard (`live-mma-accumulators <= profile.max-live-mma-tiles`)
+;;   6. Multi-layer 0-ULP FP32 accumulator custody guard (exempting single terminal `lm-head`)
+(def (tile-descriptor-admissible? (desc : tile-kernel-descriptor) profile
+                                  (op-kind : :symbol) (dtype : :symbol) (B : :fixnum)
+                                  (sxhalf? : :boolean) (require-0ulp-body? : :boolean))
+  => :boolean
+  (let ((core-sram  (.@ profile core-sram-bytes))
+        (max-live   (.@ profile max-live-mma-tiles)))
+    (and (eq? (tile-kernel-descriptor-op-kind desc) op-kind)
+         (eq? (tile-kernel-descriptor-weight-dtype desc) dtype)
+         (fx>= B (tile-kernel-descriptor-min-batch desc))
+         (fx<= B (tile-kernel-descriptor-max-batch desc))
+         (or sxhalf? (not (tile-kernel-descriptor-requires-half-staging? desc)))
+         (fx<= (tile-kernel-descriptor-sram-bytes desc) core-sram)
+         (fx<= (tile-kernel-descriptor-live-mma-accumulators desc) max-live)
+         (or (not require-0ulp-body?)
+             (eq? op-kind 'lm-head)
+             (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp)))))
+
+;; Williams-Waterman-Patterson Smooth Roofline + Little's Law SRAM Occupancy + Reuse Model.
+;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
+(def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
+                                 (B : :fixnum) (N : :fixnum) (K : :fixnum))
+  => :flonum
+  (let* ((bm       (tile-kernel-descriptor-tile-m desc))
+         (bn       (tile-kernel-descriptor-tile-n desc))
+         (sram     (tile-kernel-descriptor-sram-bytes desc))
+         (mma?     (tile-kernel-descriptor-uses-matrix-engine? desc))
+         (fp16?    (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp16-high-throughput))
+         (w-mult   (exact->inexact (max 1 (tile-kernel-descriptor-staged-weights desc))))
+         (bpw      (quant-dtype-bytes-per-weight (tile-kernel-descriptor-weight-dtype desc)))
+         (bw-gbps  (exact->inexact (max 1 (.@ profile bandwidth-gbps))))
+         (l2-gbps  (exact->inexact (max 1 (.@ profile l2-bandwidth-gbps))))
+         (mma-tf   (* 0.1 (exact->inexact (max 1 (.@ profile mma-tflops-x10)))))
+         (simd-tf  (* 0.1 (exact->inexact (max 1 (.@ profile simd-tflops-x10)))))
+         (stage-us (exact->inexact (max 0 (.@ profile mma-stage-overhead-us))))
+         (ov-pct   (max 0 (min 100 (.@ profile mem-compute-overlap-pct))))
+         (ov-res   (* 0.01 (exact->inexact (- 100 ov-pct))))
+         (core-sr  (max 1024 (.@ profile core-sram-bytes)))
+         (min-tgs  (max 1 (.@ profile min-tgs-per-core)))
+         (fp16-2x? (.@ profile fp16-mma-2x?))
+         (pass-w   (exact->inexact (%cdiv B bm)))
+         (pass-x   (exact->inexact (%cdiv N bn)))
+         (pad-m    (* pass-w (exact->inexact bm)))
+         (pad-n    (* pass-x (exact->inexact bn)))
+         (nf       (exact->inexact (max 1 N)))
+         (kf       (exact->inexact (max 1 K)))
+         (bf       (exact->inexact (max 1 B)))
+         ;; DRAM weight transfer time (us)
+         (w-bytes  (* w-mult pass-w nf kf bpw))
+         (t-w      (/ (* w-bytes 1e-3) bw-gbps))
+         ;; Activation L2 transfer time (us), scaled inversely by operand-A reuse when B > 16
+         (reuse        (max 1 (tile-kernel-descriptor-operand-a-reuse desc)))
+         (target-reuse (fxmax 1 (fxquotient 4 (fxmax 1 (tile-kernel-descriptor-staged-weights desc)))))
+         (reuse-k      (if (and mma? (fx> B 16) (fx< reuse target-reuse))
+                         (/ (exact->inexact target-reuse) (exact->inexact reuse))
+                         1.0))
+         (x-bytes  (* pass-x bf kf 4.0 reuse-k))
+         (t-x      (/ (* x-bytes 1e-3) l2-gbps))
+         ;; Cooperative SRAM staging & barrier amortization overhead for matrix-engine tiles
+         (waste-r  (/ pad-m bf))
+         (t-stage  (if mma? (* stage-us pass-w waste-r) 0.0))
+         (t-mem    (+ t-w t-x t-stage))
+         ;; Compute time (us): FLOPs / (effective_TFLOPS * 1e6)
+         (eff-tf   (if mma?
+                     (if (and fp16? fp16-2x?) (* 2.0 mma-tf) mma-tf)
+                     simd-tf))
+         (flops    (* w-mult 2.0 pad-m pad-n kf))
+         (t-comp   (/ (* flops 1e-6) (max 0.05 eff-tf)))
+         ;; Smooth Roofline combines critical bottleneck + non-overlapped residual traffic,
+         ;; ensuring 1-pass tiles (`pass-w=1`) STRICTLY dominate 2-pass tiles (`pass-w=2`)
+         ;; even in compute-bound regimes!
+         (t-smooth (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))))
+         ;; Little's Law SRAM occupancy penalty when TG SRAM forces < min-tgs-per-core
+         (tgs-core (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
+         (occ-pen  (if (fx< tgs-core min-tgs)
+                     (/ (exact->inexact min-tgs) (exact->inexact tgs-core))
+                     1.0)))
+    (* t-smooth occ-pen)))
+
+;; -------------------------------------------------------------------------
+;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
+;; -------------------------------------------------------------------------
+
+(def +tile-engine-lock+ (SpinLock))
+(def +tile-engine-cache+ (make-hash-table))
+(def +tile-engine-extra-descs+ '())
+
+(def (flush-tile-dispatch-cache!)
+  (with-spin-lock +tile-engine-lock+
+    (lambda () (hash-clear! +tile-engine-cache+))))
+
+;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys
+(def (%dim-bucket (d : :fixnum)) => :fixnum
+  (let ((clamped (fxmax 64 d)))
+    (fxarithmetic-shift-left 1 (fx- (integer-length clamped) 1))))
+
+(.def (UnifiedTileEngine. self)
+  feature-name:        'roofline-tile-engine
+  implementation-name: 'pareto-roofline-sram-occupancy-solver
+  dag-algorithm:       'csr-tarjan-scc-critical-path
+  base-catalog:        +unified-tile-descriptors+
+
+  .descriptors:
+   (lambda ()
+     (with-spin-lock +tile-engine-lock+
+       (lambda () (append +tile-engine-extra-descs+ (.@ self base-catalog)))))
+
+  .register-descriptor!:
+   (lambda (desc)
+     (unless (tile-kernel-descriptor? desc)
+       (error "UnifiedTileEngine.register-descriptor!: expected tile-kernel-descriptor" desc))
+     (with-spin-lock +tile-engine-lock+
+       (lambda ()
+         (set! +tile-engine-extra-descs+ (cons desc +tile-engine-extra-descs+))
+         (hash-clear! +tile-engine-cache+)))
+     desc)
+
+  .admissible?:
+   (lambda (desc profile op-kind dtype B (sxhalf? #t) (require-0ulp-body? #t))
+     (tile-descriptor-admissible? desc profile op-kind (ggml-wire-dtype->symbol dtype) B sxhalf? require-0ulp-body?))
+
+  .predict-latency-us:
+   (lambda (desc profile B N K)
+     (tile-descriptor-predict-us desc profile B N K))
+
+  .select-recurrent-commit-policy:
+   (lambda (profile)
+     (if (fx< (.@ profile async-blit-us) (.@ profile recur-replay-base-us))
+       'async-snapshot-zero-replay
+       'readonly-prefix-replay))
+
+  .solve-plan:
+   (lambda (profile op-kind dtype-or-id B N K (sxhalf? #t) (require-0ulp-body? #t))
+     (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
+            (key (list (.@ profile name) op-kind dtype B (%dim-bucket N) (%dim-bucket K) sxhalf? require-0ulp-body?))
+            (cached (with-spin-lock +tile-engine-lock+ (lambda () (hash-get +tile-engine-cache+ key)))))
+       (if cached
+         (if (eq? cached 'none) #f cached)
+         (let lp ((cs (.call self .descriptors)) (best #f) (best-us +inf.0))
+           (if (null? cs)
+             (let ((res (and best
+                             (make-tile-dispatch-plan
+                               (tile-kernel-descriptor-feature-name best)
+                               (tile-kernel-descriptor-implementation-name best)
+                               (tile-kernel-descriptor-pso-name best)
+                               (tile-kernel-descriptor-tile-n best)
+                               (%cdiv B (tile-kernel-descriptor-tile-m best))
+                               (tile-kernel-descriptor-tg-threads best)
+                               best-us
+                               (tile-kernel-descriptor-tile-m best)
+                               (tile-kernel-descriptor-sram-bytes best)
+                               (tile-kernel-descriptor-live-mma-accumulators best)))))
+               (with-spin-lock +tile-engine-lock+
+                 (lambda () (hash-put! +tile-engine-cache+ key (or res 'none))))
+               res)
+             (let ((c (car cs)))
+               (if (tile-descriptor-admissible? c profile op-kind dtype B sxhalf? require-0ulp-body?)
+                 (let ((us (tile-descriptor-predict-us c profile B N K)))
+                   (if (< us best-us)
+                     (lp (cdr cs) c us)
+                     (lp (cdr cs) best best-us)))
+                 (lp (cdr cs) best best-us)))))))))
+
+;; -------------------------------------------------------------------------
+;; 4. Clean Functional Entrypoints Delegating to `UnifiedTileEngine.`
+;; -------------------------------------------------------------------------
+
+(def (solve-tile-dispatch-plan profile (op-kind : :symbol) dtype-or-id
+                               (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                               (sxhalf? #t) (require-0ulp-body? #t))
+  (.call UnifiedTileEngine. .solve-plan profile op-kind dtype-or-id B N K sxhalf? require-0ulp-body?))
+
+(def (solve-moe-hot-tile-name profile (op-kind : :symbol) dtype-or-id
+                              (B : :fixnum) (N : :fixnum) (K : :fixnum) (sxhalf? #t))
+  (let ((sol (solve-tile-dispatch-plan profile op-kind dtype-or-id B N K sxhalf? #t)))
+    (and sol (tile-dispatch-plan-pso-name sol))))
+
+(def (select-recurrent-commit-policy profile)
+  (.call UnifiedTileEngine. .select-recurrent-commit-policy profile))
+
+(def (profile-prefer-snap-over-ro-gdn? profile) => :boolean
+  (eq? (select-recurrent-commit-policy profile) 'async-snapshot-zero-replay))
