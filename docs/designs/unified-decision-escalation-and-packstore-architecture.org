@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXV — Unified Cross-Plane Decision Collapse, Live L1->L2 Escalation & Durable A/B L0 PackStore
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXV: Unified Cross-Plane Decision Collapse, Live L1->L2 Escalation & Durable A/B L0 PackStore :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-unified-decision-escalation-and-packstore
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-decision-collapse-and-yuanxu-bench][Ceiling XXXIV: 3-Tier Epistemic Decision-Collapse & Yuanxu Benchmark Governance]]
+:SYSML_PACKAGE: UnifiedDecisionEscalationAndPackstore
+:END:
+
+** 1. Scope & Failure Modes (M34)
+
+Ceiling XXXV unifies Kontinuum's text-generation epistemic serving spine
+(`PostBandwidthLiveBridge`), structured non-autoregressive `DecisionHead`
+collapse plane (`EpistemicDecisionCollapseEngine`), Wave-15's epoch-bound M29c
+prefix-anchor cache, and durable A/B CRC32C L0 packstore hydration into a single
+post-bandwidth serving architecture:
+
+1. *Failure Mode M34a (Cross-Plane Bi-Temporal Split-Brain)*:
+   Retracting a fact on `PostBandwidthLiveBridge` invalidated text L0 while
+   requiring a separate retraction call on `live-decision-head-runtime`.
+   Fixed by a lock-safe causal fact-mutation observer hook on
+   `PostBandwidthLiveBridge` sharing the exact 52-bit FNV-1a cone mask.
+2. *Failure Mode M34b (Passive L2 Uncertainty Escalation)*:
+   Low-confidence Tier-1 `DecisionHead` outputs (`p < min_confidence`) returned
+   only a bare `l2-escalate` marker. Fixed by live automatic L1->L2 prefix-anchored
+   autoregressive synthesis (`auto_escalate: true`) reusing the M29 pinned GDN
+   prefix anchor with M19 `</think>` de-echo and strictly zero L0 sealing.
+3. *Failure Mode M34c (Cold-Start GPU Penalty After Restart)*:
+   Process restarts emptied the L0 decision slab, waking Metal GPU on Request #1.
+   Fixed by `std/algorithms/epistemic-decision-packstore.ss` backed by
+   alternating A/B dual-superblock CRC32C `EpistemicSlabPackStore.` with 4-tuple
+   epistemic provenance gating.
+4. *Failure Mode M34d (Per-Machine Benchmark Module Proliferation & Build Leakage)*:
+   Hardware accelerators (Apple Silicon Metal, NVIDIA CUDA SM89/SM90, etc.) are
+   Profiles (`Profiles.platforms` `HardwareProfileConfigType`), never separate
+   DecisionHead modules. Fixed by a hardware-agnostic `Benchmarks.decision-head`
+   owner parameterized by `HardwareProfileConfigType` via `.mix` composition,
+   strictly excluded from default top-level `build.ss` via `.make-spec-without`.
+
+** 2. Module Ownership & Interface Architecture
+
+- `std/algorithms/epistemic-decision-packstore.ss` +
+  `std/algorithms/features/epistemic-decision-packstore/{types,objects,interface}.ss`:
+  Zero-C/FFI A/B dual-superblock CRC32C persistence engine for
+  `epistemic-decision-collapse` slabs backed by `EpistemicSlabPackStore.`,
+  sealed with `:clan/poo/type` native `Record` + `.mix` + `Function.` +
+  `sealed: #t` contracts.
+- `server/scheduler-plane/post-bandwidth-live-bridge.ss`:
+  Adds lock-safe `post-bandwidth-register-fact-observer!` /
+  `post-bandwidth-unregister-fact-observer!` broadcasting atomic 52-bit cone
+  retractions and reverifications to attached planes.
+- `server/http-plane/decision-collapse-coordinator.ss`,
+  `server/http-plane/decision-head-adapter.ss`, and
+  `server/http-plane/route-contract.ss`:
+  Wires cross-plane observer registration, passes synchronized
+  `(world-epoch, policy-epoch)` into Wave-15 M29c prefix-anchor validation,
+  executes live L1->L2 prefix-anchored autoregressive escalation with M19
+  de-echo over JSON and SSE, and exposes cold-start L0 persist/hydrate APIs.
+- `reasoning/temporal-causality/decision-head-backend-profiles.ss` &
+  `reasoning/temporal-causality/decision-head-backend.ss`:
+  Converges the legacy macOS-specific `decision-head-metal.ss` (deleted, zero
+  shims) into a single hardware-agnostic `decision-head-mount-backend!` /
+  `decision-head-eval-device-resident!` layer driven exclusively by sealed
+  `DecisionHeadBackendProfileContract` `.mix` profiles (`AppleMetal`, `Cuda`,
+  `PortableCpu`, or future ROCm/Vulkan profiles resolved directly from
+  `Profiles.platforms` hardware records).
+- `benchmarks/decision-head/{types,objects,interface}.ss`:
+  Hardware-agnostic Yuanxu `Benchmarks.decision-head` owner (mounted alongside
+  `Benchmarks.decision-collapse` in `init.ss`), composing any machine backend
+  (`MacOSAppleSiliconHardwareProfile.`, `CudaSm89HardwareProfile.`, etc.) via
+  `HardwareProfileConfigType` + `.mix`, strictly excluded from default `build.ss`
+  via `.make-spec-without` and compiled on demand via `build.ss --benchmarks`.
+
+** 3. Formal Verification & Live Evidence Links
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`, 0 `axiom`):
+  [[file:../../dev/proofs/lean/UnifiedDecisionEscalationAndDurablePackstoreSafety.lean][UnifiedDecisionEscalationAndDurablePackstoreSafety.lean]]
+- Quint (Apalache 12 steps + Rust 500,000 steps):
+  [[file:../../dev/proofs/quint/unified_decision_escalation_packstore_spec.qnt][unified_decision_escalation_packstore_spec.qnt]]
+- SysML v2 (`/opt/homebrew/bin/sysml -validate -strict`):
+  [[file:../../dev/sysml/compiler/structural-context/unified-decision-escalation-and-packstore.sysml][unified-decision-escalation-and-packstore.sysml]]
+- Live Apple M2 Pro Metal + TCP HTTP/1.1 + SSE E2E:
+  [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss][live-decision-head-http-e2e-test.ss]]
+- Hygienic `Std.Testing` PBT, `O(1)` Complexity & Hot Micro-Benchmarks:
+  [[file:../../t/yanxu/Std/std-decision-packstore-and-uma-lease-pbt-test.ss][std-decision-packstore-and-uma-lease-pbt-test.ss]]
+- Multi-Owner Yuanxu `Benchmarks` Filter & Profile-Driven `.mix` Qualification:
+  [[file:../../t/yanxu/Benchmarks/decision-head/decision-head-test.ss][decision-head-test.ss]]
+
+** 4. Requirements & Acceptance Scenarios
+
+*** Requirement: Cross-Plane Bi-Temporal Causal Coherence
+:PROPERTIES:
+:SYSML_REQ: REQ-UDEP-1
+:REQ_MODALITY: MUST
+:END:
+
+A single call to `post-bandwidth-on-fact-mutation!` MUST atomically retract the
+identical 52-bit causal cone across both `PostBandwidthLiveBridge` and attached
+`live-decision-head-runtime` slabs while preserving 100% of disjoint cones.
+
+**** Scenario: Single Bridge Retraction Fences Both Planes Without Disturbing Disjoint Decisions
+- GIVEN certified Decision A (cone `node_a_offline`) and Decision B (cone `node_b_healthy`) sealed in L0
+- WHEN `post-bandwidth-on-fact-mutation!` retracts `"node_a_offline"`
+- THEN Decision A misses L0 (`cone_blocks` increments, `stale_serves == 0`) while Decision B remains an L0 hit (`gpu_invoked == false`).
+
+*** Requirement: Live Automatic L1->L2 Prefix-Anchored Escalation
+:PROPERTIES:
+:SYSML_REQ: REQ-UDEP-2
+:REQ_MODALITY: MUST
+:END:
+
+When a `decision_request` enables `auto_escalate: true` and Tier-1
+`winner_probability < min_confidence`, the HTTP/SSE adapter MUST automatically
+continue autoregressive generation from the validated M29 prefix anchor with
+M19 `</think>` de-echo and strictly NEVER seal the uncertain output into L0.
+
+**** Scenario: Low-Confidence Decision Streams Grounded Tier-2 Rationale Over Live SSE
+- GIVEN a `decision_request` with `min_confidence: 0.99`, `auto_escalate: true`, and `stream: true`
+- WHEN Tier-1 Metal DecisionHead returns `winner_probability < 0.99`
+- THEN the same HTTP/SSE turn emits grounded Tier-2 tokens with `tier: "l2-autoregressive-escalated"`, `sealed_to_l0: false`, and zero raw `</think>` leakage.
+
+*** Requirement: Durable A/B CRC32C Provenance-Gated L0 Hydration
+:PROPERTIES:
+:SYSML_REQ: REQ-UDEP-3
+:REQ_MODALITY: MUST
+:END:
+
+Persisted L0 decision slabs MUST pass Castagnoli CRC32C and 4-tuple provenance
+verification before hydration, enabling Request #1 after cold restart to serve
+at Tier-0 with zero GPU dispatches while failing closed on bit-rot or drift.
+
+**** Scenario: Cold-Start Restart Serves Request #1 in Sub-Millisecond Zero-GPU L0
+- GIVEN a committed A/B packstore from a warmed runtime
+- WHEN a fresh `live-decision-head-runtime` hydrates the packstore and serves Request #1
+- THEN Request #1 returns `tier: "l0-epistemic-decision-hit"` with `gpu_invoked: false` and `head_gpu_ms: 0.0`, while bit-rot or model/policy drift cleanly hydrates `0` entries.
+
+*** Requirement: Wave-15 Watermark & Epoch-Bound Prefix-Anchor Coupling
+:PROPERTIES:
+:SYSML_REQ: REQ-UDEP-4
+:REQ_MODALITY: MUST
+:END:
+
+Both `decision-head-score-session!` and `decision-head-prefix-cache-continue-chat!`
+MUST receive synchronized `(world-epoch, policy-epoch)` from the live collapse slab.
+
+**** Scenario: World or Policy Epoch Bump Invalidates Stale M29c Prefix Anchor
+- GIVEN an active session M29 prefix anchor bound to `(world=1, policy=1)`
+- WHEN a bi-temporal fact mutation or `.data/config/interface.ss` reload advances epoch
+- THEN Wave-15 validation rejects the stale anchor before GPU restore.
+
+*** Requirement: Multi-Owner Yuanxu Benchmarks & Std.Testing Separation
+:PROPERTIES:
+:SYSML_REQ: REQ-UDEP-5
+:REQ_MODALITY: MUST
+:END:
+
+Both `Benchmarks.decision-collapse` and hardware-agnostic `Benchmarks.decision-head`
+MUST use native `:clan/poo/type` `Record` + `.mix` + `Function.` + `sealed: #t`
+contracts, bind machine backends exclusively via `Profiles.platforms`
+`HardwareProfileConfigType` `.mix` composition (zero per-machine modules), remain
+excluded from top-level `.make-spec-without`, compile via `build.ss --benchmarks`,
+and keep pure component micro-benchmarks in `Std.Testing`.
+
+**** Scenario: Top-Level Production Build Excludes All Benchmarks Owners
+- GIVEN `init.ss` mounting `(decision-collapse)` and `(decision-head)` under `Benchmarks`
+- WHEN evaluating `.make-spec-without` vs `.make-spec-for mounts: '(Benchmarks)`
+- THEN production targets contain `0` `benchmarks/*` entries while `--benchmarks` selects both owners and `.mix` binds both Metal and CUDA profiles cleanly.
+
+** 5. Quantitative Performance & Safety Budget
+
+| Metric | Budget / Guarantee | Verification Anchor |
+|--------+--------------------+---------------------|
+| Cold-start hydrated Request #1 L0 latency | `< 1.0 ms`, `gpu_invoked = #f`, `head_gpu_ms = 0.0` | `live-decision-head-http-e2e-test.ss` |
+| Pure `DecisionHeadUmaLeaseEngine.` prefix-anchor check | `O-const` (`slope <= 0.35`) | `std-decision-packstore-and-uma-lease-pbt-test.ss` |
+| Stale L0 serves, uncertain L0 seals, stale packstore hydrations | `0` | Lean 4 + Quint Apalache 12 / Rust 500k |
+| Production `build.ss` `benchmarks/*` leakage | `0` | `decision-head-test.ss` |
+| Direct C/FFI imports in `std/`, `benchmarks/`, `decision-*.ss` | `0` | Hygiene check |
+| Lean 4 `sorry` / `axiom` count under `-DwarningAsError=true` | `0` | `UnifiedDecisionEscalationAndDurablePackstoreSafety.lean` |

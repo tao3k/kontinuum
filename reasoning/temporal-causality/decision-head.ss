@@ -271,10 +271,10 @@
         (model-session-reset! sess)
         (let-values (((_hb r _hd) (model-session-forward-hidden! sess q-toks)))
           (set! q-row r))))
-    ;; M22+M27+M29b+M30: Exclusive Metal UMA lease spanning queue-ordered async q-hidden blit + K option blits + resident eval!
-    (let* ((rfn    (decision-head-metal-resident-eval-fn head))
-           (afn    (decision-head-metal-act-info-fn head))
-           (lfn    (decision-head-metal-lease-fn head))
+    ;; M22+M27+M29b+M30: Exclusive device lease spanning queue-ordered async q-hidden blit + K option blits + resident eval!
+    (let* ((rfn    (decision-head-device-resident-eval-fn head))
+           (afn    (decision-head-device-act-info-fn head))
+           (lfn    (decision-head-device-lease-fn head))
            (m-info (and (procedure? rfn) (procedure? afn) (fx>= K 2)
                         (let-values (((mprog act-buf a-qh a-oh max-k) (afn)))
                           (and (eq? mprog (vector-ref sess 2)) (fx<= K max-k)

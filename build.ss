@@ -11,8 +11,7 @@
         (only-in "./dev/check-actuator-boundary.ss" assert-no-server-umbrella-ffi-imports! assert-pure-scheme-control-plane-boundary!))
 
 (def %cli
-  (getopt (flag 'ffi "--ffi") (flag 'server-libs "--server-libs") (flag 'server "--server")
-          (flag 'benchmarks "--benchmarks")
+  (getopt (flag 'ffi "--ffi") (flag 'server-libs "--server-libs") (flag 'server "--server") (flag 'benchmarks "--benchmarks")
           (option 'libdir "--libdir" default: #f) (option 'bindir "--bindir" default: #f) (rest-arguments 'rest)))
 
 (def (daemon-manifest-fresh? ddir)
@@ -29,8 +28,7 @@
          (rest   (or (hash-get opt 'rest) '()))
          (srv?   (or (hash-get opt 'server-libs) (hash-get opt 'server)))
          (ddir   (path-expand (cond ((hash-get opt 'ffi) "daemon/ffi") ((hash-get opt 'server) "daemon/server")
-                                    ((hash-get opt 'server-libs) "daemon/server-libs")
-                                    ((hash-get opt 'benchmarks) "daemon/benchmarks")
+                                    ((hash-get opt 'server-libs) "daemon/server-libs") ((hash-get opt 'benchmarks) "daemon/benchmarks")
                                     (else "daemon/core")) (gerbil-path)))
          (cmd    (and (pair? rest) (car rest)))
          (sub    (and (pair? rest) (pair? (cdr rest)) (cadr rest)))
@@ -48,8 +46,7 @@
                           (assert-no-server-umbrella-ffi-imports! raw)
                           (assert-pure-scheme-control-plane-boundary! ".")
                           (attach-ffi-sidecar-flags raw (and (hash-get opt 'server) #t))))
-                  ((hash-get opt 'benchmarks)
-                   (.call tao3k/kontinuum.init.exports .make-spec-for mounts: '(Benchmarks)))
+                  ((hash-get opt 'benchmarks) (.call tao3k/kontinuum.init.exports .make-spec-for mounts: '(Benchmarks)))
                   (else (.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs Server Benchmarks))))))
     (when (and srv? (not skip?) (not (equal? rest '("spec"))))
       (if (and (pair? rest) (or (member "--cas" rest) (member "--cas-dir" rest) (member cmd '("daemon" "watch"))))

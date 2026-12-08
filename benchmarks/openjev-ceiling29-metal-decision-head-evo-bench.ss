@@ -168,7 +168,7 @@
                  (ld-ms (- (now-ms) tl0))
                  (_    (unless (decision-head? head)
                          (error "decision-head-load-dir failed" model-dir)))
-                 (mnt  (decision-head-mount-metal! head sess 32)))
+                 (mnt  (decision-head-mount-backend! head sess #f 32)))
             ;; =================================================================
             ;; PART 1 (M18 + M20): Zero-Copy Metal UMA Decision-Head Parity,
             ;;        Reset-Immunity, ~100x Speedup & Policy-Gated Authority
@@ -180,8 +180,8 @@
                          " L=" (aget hinfo 'set-layers) " NH=" (aget hinfo 'set-heads)
                          " HD=" (aget hinfo 'head-dim) " F=" (aget hinfo 'ffn-dim))
               (displayln "  Discovered & mounted: load_ms=" (fmt-num ld-ms)
-                         " metal_mount_ms=" (fmt-num (decision-head-metal-mount-mount-ms mnt))
-                         " metal_mounted?=" (decision-head-metal-mounted? head)))
+                         " device_mount_ms=" (fmt-num (decision-head-device-mount-mount-ms mnt))
+                         " device_mounted?=" (decision-head-device-mounted? head)))
             (let* ((out-u8 (make-u8vector 256 0))
                    (meta4  (make-u32vector 4 0))
                    (qh     (make-f32vector H 0.0))
@@ -206,19 +206,19 @@
               (model-session-read-hidden-f32! sess oh1 0)
               (gdn-pool-release-slot! pool s0)
               ;; Warm up 1 Metal call, then verify exact Metal vs CPU parity!
-              (decision-head-eval-metal mnt head qh (list oh0 oh1))
-              (let* ((par (decision-head-verify-metal-parity! mnt head qh (list oh0 oh1) 1e-3))
-                     ;; Verify Permutation Equivariance on Metal!
+              (decision-head-eval-device mnt head qh (list oh0 oh1))
+              (let* ((par (decision-head-verify-backend-parity! mnt head qh (list oh0 oh1) 1e-3))
+                     ;; Verify Permutation Equivariance on Device!
                      (_rev-vals
-                      (let-values (((i-f p-f _l-f _m-f) (decision-head-eval-metal mnt head qh (list oh0 oh1)))
-                                   ((i-r p-r _l-r _m-r) (decision-head-eval-metal mnt head qh (list oh1 oh0))))
+                      (let-values (((i-f p-f _l-f _m-f) (decision-head-eval-device mnt head qh (list oh0 oh1)))
+                                   ((i-r p-r _l-r _m-r) (decision-head-eval-device mnt head qh (list oh1 oh0))))
                         (let ((pdiff (flabs (fl- (f64vector-ref p-f 0) (f64vector-ref p-r 1)))))
                           (unless (and (= i-f 0) (= i-r 1) (< pdiff 1e-4))
                             (error "M18 Metal permutation equivariance failed" i-f i-r pdiff))
                           (list i-f i-r (f64vector-ref p-f 0) pdiff))))
                      ;; Verify M18 Reset Immunity across `gpu-prog-reset!`!
                      (_ (gpu-prog-reset! prog))
-                     (par-after (decision-head-verify-metal-parity! mnt head qh (list oh0 oh1) 1e-3)))
+                     (par-after (decision-head-verify-backend-parity! mnt head qh (list oh0 oh1) 1e-3)))
                 (unless (and (aget par 'parity-ok?) (aget par-after 'parity-ok?))
                   (error "M18 Metal parity or reset-immunity failed" par par-after))
                 (displayln "  Metal vs CPU Parity: ok?=" (aget par 'parity-ok?)
@@ -253,7 +253,7 @@
                 (poll-serve-dynamic-config!)
                 (displayln "  M20 Policy Gate: dfa_mode_verdict=" v-blk
                            " -> hot_switched_mode=" (active-serve-fact-projection-mode 'dfa-constrained)
-                           " (metal_head_still_mounted?=" (decision-head-metal-mounted? head)
+                           " (device_head_still_mounted?=" (decision-head-device-mounted? head)
                            ", weight_reloads=0)")))
 
             ;; =================================================================
@@ -459,11 +459,11 @@
                          " answer_max=" (active-serve-answer-max-tokens 0)
                          " fact_proj_mode=" (active-serve-fact-projection-mode 'dfa-constrained)
                          " gdn_slots=" (active-serve-gdn-snapshot-slots 0)
-                         " metal_head_mounted?=" (decision-head-metal-mounted? head))
+                         " device_head_mounted?=" (decision-head-device-mounted? head))
               (unless (and (= (active-serve-thinking-max-tokens 0) 128)
                            (= (active-serve-answer-max-tokens 0) 64)
                            (eq? (active-serve-fact-projection-mode 'dfa-constrained) 'decision-head)
-                           (decision-head-metal-mounted? head))
+                           (decision-head-device-mounted? head))
                 (error "Expected smooth Pareto winner active with Metal decision head preserved"))))
           (begin
             (model-session-close! sess)

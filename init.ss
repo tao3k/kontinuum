@@ -55,7 +55,8 @@
       +coherent-serving-lease-governor
       +decision-head-uma-lease-governor
       +epistemic-decision-collapse
-      +proof-carrying-skill-cartridge)
+      +proof-carrying-skill-cartridge
+      +epistemic-decision-packstore)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
@@ -244,4 +245,5 @@
     mount: Benchmarks
     export: BenchmarksSource
     :test-dir "./t"
-    (decision-collapse))
+    (decision-collapse)
+    (decision-head))

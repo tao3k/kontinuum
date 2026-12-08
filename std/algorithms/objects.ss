@@ -35,7 +35,8 @@
         (only-in "coherent-serving-lease-governor.ss" CoherentServingLeaseEngine.)
         (only-in "decision-head-uma-lease-governor.ss" DecisionHeadUmaLeaseEngine.)
         (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.)
-        (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.))
+        (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.)
+        (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.))
 
 (export
   SmoothRooflineOptimizer.
@@ -71,4 +72,5 @@
   CoherentServingLeaseEngine.
   DecisionHeadUmaLeaseEngine.
   EpistemicDecisionCollapseEngine.
-  ProofCarryingSkillCartridgeEngine.)
+  ProofCarryingSkillCartridgeEngine.
+  EpistemicDecisionPackStore.)

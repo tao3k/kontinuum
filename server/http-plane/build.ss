@@ -49,6 +49,7 @@
         "emmu-unified-serving-plane"
         "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
+        "decision-collapse-coordinator"
         "decision-head-adapter"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"

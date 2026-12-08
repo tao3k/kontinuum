@@ -45,7 +45,8 @@
           kontinuum.cap.coherent-serving-lease-governor
           kontinuum.cap.decision-head-uma-lease-governor
           kontinuum.cap.epistemic-decision-collapse
-          kontinuum.cap.proof-carrying-skill-cartridge)
+          kontinuum.cap.proof-carrying-skill-cartridge
+          kontinuum.cap.epistemic-decision-packstore)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -81,7 +82,8 @@
                           coherent-serving-lease-governor: impl.CoherentServingLeaseEngine.
                           decision-head-uma-lease-governor: impl.DecisionHeadUmaLeaseEngine.
                           epistemic-decision-collapse: impl.EpistemicDecisionCollapseEngine.
-                          proof-carrying-skill-cartridge: impl.ProofCarryingSkillCartridgeEngine.)))
+                          proof-carrying-skill-cartridge: impl.ProofCarryingSkillCartridgeEngine.
+                          epistemic-decision-packstore: impl.EpistemicDecisionPackStore.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -113,4 +115,5 @@
               coherent-serving-lease-governor
               decision-head-uma-lease-governor
               epistemic-decision-collapse
-              proof-carrying-skill-cartridge))
+              proof-carrying-skill-cartridge
+              epistemic-decision-packstore))

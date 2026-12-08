@@ -199,7 +199,7 @@
          (prog  (vector-ref sess 2))
          (H     (model-session-hidden-size sess))
          (head  (decision-head-load-dir +default-openjev-dir+))
-         (mnt   (decision-head-mount-metal! head sess)))
+         (mnt   (decision-head-mount-backend! head sess)))
     (unwind-protect
       (begin
         ;; ====================================================================
@@ -445,9 +445,9 @@
                  (lp-head (decision-head-load lp-path lp-prof))
                  (ms-head (decision-head-load ms-path ms-prof))
                  (mr-head (decision-head-load mr-path mr-prof))
-                 (lp-mnt  (decision-head-mount-metal! lp-head sess))
-                 (ms-mnt  (decision-head-mount-metal! ms-head sess))
-                 (mr-mnt  (decision-head-mount-metal! mr-head sess)))
+                 (lp-mnt  (decision-head-mount-backend! lp-head sess))
+                 (ms-mnt  (decision-head-mount-backend! ms-head sess))
+                 (mr-mnt  (decision-head-mount-backend! mr-head sess)))
             ;; Verify parity BEFORE and AFTER `gpu-prog-reset!` for every kind!
             (gpu-prog-reset! prog)
             (for-each
@@ -455,7 +455,7 @@
                 (let* ((label (car entry))
                        (hd    (cadr entry))
                        (mt    (caddr entry))
-                       (par   (decision-head-verify-metal-parity! mt hd q-vec o-vecs 1e-3)))
+                       (par   (decision-head-verify-backend-parity! mt hd q-vec o-vecs 1e-3)))
                   (displayln "  M24 " label " (kind=" (decision-head-head-kind hd)
                              " act=" (decision-head-activation hd)
                              " concat=" (decision-head-concat-query? hd)

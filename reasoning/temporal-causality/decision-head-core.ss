@@ -18,9 +18,11 @@
   decision-head-load
   decision-head-load-dir
   decision-head-info
-  decision-head-metal-mounted?
-  set-decision-head-metal-eval-fn!
-  set-decision-head-metal-resident-hooks!
+  decision-head-backend-id
+  set-decision-head-backend-id!
+  decision-head-device-mounted?
+  set-decision-head-device-eval-fn!
+  set-decision-head-device-resident-hooks!
   decision-head-eval-cpu
   decision-head-eval)
 
@@ -52,10 +54,11 @@
    blocks
    probe-w probe-b
    mlp0-w mlp0-b mlp2-w mlp2-b
-   metal-eval-fn
-   metal-resident-eval-fn
-   metal-act-info-fn
-   metal-lease-fn)
+   device-backend-id
+   device-eval-fn
+   device-resident-eval-fn
+   device-act-info-fn
+   device-lease-fn)
   final: #t)
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
@@ -213,7 +216,7 @@
                  H D L NH HD F eps temp
                  qpw qpb opw opb qcw ocw blks
                  #f #f #f #f #f #f
-                 #f #f #f #f)))
+                 'portable-cpu #f #f #f #f)))
             ((linear-probe)
              (let* ((pw-nm (bind 'probe-w))
                     (pb-nm (bind 'probe-b))
@@ -231,7 +234,7 @@
                    (get pw-nm d-in)
                    (geto pb-nm 1)
                    #f #f #f #f
-                   #f #f #f #f))))
+                   'portable-cpu #f #f #f #f))))
             ((mlp-verifier)
              (let* ((m0w-nm (bind 'mlp0-w))
                     (m0b-nm (bind 'mlp0-b))
@@ -254,7 +257,7 @@
                    (geto m0b-nm F)
                    (get m2w-nm F)
                    (geto m2b-nm 1)
-                   #f #f #f #f))))
+                   'portable-cpu #f #f #f #f))))
             (else
              (error "decision-head-load: unsupported head-kind" kind))))))))
 
@@ -266,17 +269,25 @@
          (let ((resolved (resolve-decision-head-profile-from-dir model-dir base-profile)))
            (decision-head-load path resolved)))))
 
-(def (decision-head-metal-mounted? head)
+(def (decision-head-backend-id head)
+  (if (decision-head? head)
+    (or (decision-head-device-backend-id head) 'portable-cpu)
+    'portable-cpu))
+
+(def (set-decision-head-backend-id! head bid)
+  (set! (decision-head-device-backend-id head) bid))
+
+(def (decision-head-device-mounted? head)
   (and (decision-head? head)
-       (procedure? (decision-head-metal-eval-fn head))))
+       (procedure? (decision-head-device-eval-fn head))))
 
-(def (set-decision-head-metal-eval-fn! head fn)
-  (set! (decision-head-metal-eval-fn head) fn))
+(def (set-decision-head-device-eval-fn! head fn)
+  (set! (decision-head-device-eval-fn head) fn))
 
-(def (set-decision-head-metal-resident-hooks! head resident-fn act-info-fn (lease-fn #f))
-  (set! (decision-head-metal-resident-eval-fn head) resident-fn)
-  (set! (decision-head-metal-act-info-fn head) act-info-fn)
-  (set! (decision-head-metal-lease-fn head) lease-fn))
+(def (set-decision-head-device-resident-hooks! head resident-fn act-info-fn (lease-fn #f))
+  (set! (decision-head-device-resident-eval-fn head) resident-fn)
+  (set! (decision-head-device-act-info-fn head) act-info-fn)
+  (set! (decision-head-device-lease-fn head) lease-fn))
 
 (def (decision-head-info head)
   (list (cons 'head-profile-id (.@ (decision-head-profile head) head-profile-id))
@@ -293,7 +304,8 @@
         (cons 'ffn-dim (decision-head-ffn-dim head))
         (cons 'layer-norm-eps (decision-head-ln-eps head))
         (cons 'temperature (decision-head-temperature head))
-        (cons 'metal-mounted? (decision-head-metal-mounted? head))))
+        (cons 'backend (decision-head-backend-id head))
+        (cons 'device-mounted? (decision-head-device-mounted? head))))
 
 ;; ============================================================================
 ;; Dimension-Agnostic Multi-Kind Pure-Scheme Flonum Reference Kernels (ZERO C/FFI)
@@ -540,8 +552,8 @@
            (%dh-finish-logits logits K t0)))))))
 
 (def (decision-head-eval head q-hidden opt-hiddens (temp-override #f))
-  (let ((mfn (decision-head-metal-eval-fn head)))
-    (if (procedure? mfn)
-      (mfn head q-hidden opt-hiddens temp-override)
+  (let ((dfn (decision-head-device-eval-fn head)))
+    (if (procedure? dfn)
+      (dfn head q-hidden opt-hiddens temp-override)
       (decision-head-eval-cpu head q-hidden opt-hiddens temp-override))))
 

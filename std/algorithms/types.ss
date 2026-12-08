@@ -49,7 +49,8 @@
                coherent-serving-lease-governor: [AlgorithmContract]
                decision-head-uma-lease-governor: [AlgorithmContract]
                epistemic-decision-collapse: [AlgorithmContract]
-               proof-carrying-skill-cartridge: [AlgorithmContract])
+               proof-carrying-skill-cartridge: [AlgorithmContract]
+               epistemic-decision-packstore: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

@@ -29,7 +29,10 @@
         (only-in :std/net/http/client
                  http-get http-post Request-status Request-content Request-close)
         :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
+        :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
@@ -189,7 +192,8 @@
                       (check (hash-get j "admitted_routes") => 5)
                       (let ((dh (hash-get j "decision_head")))
                         (check (hash-get dh "mounted") => #t)
-                        (check (hash-get dh "metal_mounted") => #t)
+                        (check (hash-get dh "device_mounted") => #t)
+                        (check (hash-get dh "backend") => "apple-metal")
                         (check (hash-get dh "head_kind") => "option-set-interactor-bilinear")
                         (check (hash-get dh "fact_projection_mode") => "decision-head")
                         (check (hash-get dh "weight_reloads") => 0)))
@@ -241,7 +245,8 @@
                           (check (hash-get dh "zero_copy_handoffs") => 5)
                           (check (hash-get dh "host_roundtrips") => 0)
                           (check (hash-get dh "lmhead_calls") => 0)
-                          (check (hash-get dh "metal_mounted") => #t)))
+                          (check (hash-get dh "device_mounted") => #t)
+                          (check (hash-get dh "backend") => "apple-metal")))
                       ;; Turn 2 (monotonic anchor growth -> M29 promotion #1)
                       (set! anchor (string-append anchor "- Verified: Node A is quarantined.\n"))
                       (let-values (((st tx)
@@ -440,7 +445,105 @@
                           (let* ((j (%parse-json tx))
                                  (dh (hash-get (hash-get j "kontinuum") "decision_head")))
                             (check (hash-get dh "tier") => "l0-epistemic-decision-hit")
-                            (check (hash-get dh "gpu_invoked") => #f))))
+                            (check (hash-get dh "gpu_invoked") => #f)))
+
+                        ;; 2E-5: Ceiling XXXV (`REQ-UDEP-1`) Unified Cross-Plane Bi-Temporal Fact Fence:
+                        ;; A SINGLE `post-bandwidth-on-fact-mutation!` on `PostBandwidthLiveBridge`
+                        ;; atomically fences Decision B's L0 slot via the registered observer!
+                        (let ((pb-br (default-post-bandwidth-live-bridge)))
+                          (post-bandwidth-on-fact-mutation! pb-br "cluster_b_storage_ok" #f)
+                          (let-values (((st tx)
+                                        (%http-post-raw
+                                          (string-append base "/v1/completions")
+                                          (hash ("model" "openjev-4b")
+                                                ("stream" #f)
+                                                ("decision_request" dreq-b)))))
+                            (check st => 200)
+                            (let* ((j (%parse-json tx))
+                                   (dh (hash-get (hash-get j "kontinuum") "decision_head")))
+                              (check (hash-get dh "tier") => "l1-metal-decision-head")
+                              (check (hash-get dh "gpu_invoked") => #t)
+                              (check (hash-get dh "sealed_to_l0") => #f)))
+                          ;; Reverify cone via bridge -> Decision B's sealed L0 entry immediately restores to 0-GPU L0 hit!
+                          (post-bandwidth-reverify-cone! pb-br (fact-id->cone-mask "cluster_b_storage_ok") #t)
+                          (let-values (((st tx)
+                                        (%http-post-raw
+                                          (string-append base "/v1/completions")
+                                          (hash ("model" "openjev-4b")
+                                                ("stream" #f)
+                                                ("decision_request" dreq-b)))))
+                            (check st => 200)
+                            (let* ((j (%parse-json tx))
+                                   (dh (hash-get (hash-get j "kontinuum") "decision_head")))
+                              (check (hash-get dh "tier") => "l0-epistemic-decision-hit")
+                              (check (hash-get dh "gpu_invoked") => #f))))
+
+                        ;; 2E-6: Ceiling XXXV (`REQ-UDEP-2`) Live Automatic L1->L2 Prefix-Anchored SSE Escalation:
+                        ;; Uncertain Tier-1 (`p < 0.9999`) + `auto_escalate: #t` streams grounded Tier-2
+                        ;; rationale live over SSE with M19 `</think>` de-echo and strictly `sealed_to_l0 == #f`!
+                        (let-values (((st tx)
+                                      (%http-post-raw
+                                        (string-append base "/v1/chat/completions")
+                                        (hash ("model" "openjev-4b")
+                                              ("stream" #t)
+                                              ("session_id" sid)
+                                              ("decision_request"
+                                               (hash ("state" (hash ("anchor" anchor) ("delta" "\nUpdate: telemetry drift detected on Node B.")))
+                                                     ("question" "Which mitigation should operators execute?")
+                                                     ("options" '("Run live health probe on Node B." "Trigger immediate failover to Node C."))
+                                                     ("min_confidence" 0.9999)
+                                                     ("auto_escalate" #t)
+                                                     ("escalation_max_tokens" 24)
+                                                     ("enable_thinking" #f)
+                                                     ("session_id" sid)))))))
+                          (check st => 200)
+                          (let-values (((esc-txt kont saw-done?) (%parse-sse-stream tx)))
+                            (let ((dh (hash-get kont "decision_head")))
+                              (check saw-done? => #t)
+                              (check (hash-get dh "tier") => "l2-autoregressive-escalated")
+                              (check (hash-get dh "l2_escalated") => #t)
+                              (check (hash-get dh "l2_streamed") => #t)
+                              (check (hash-get dh "sealed_to_l0") => #f)
+                              (check (> (hash-get dh "l2_completion_tokens") 0) => #t)
+                              (check (> (string-length esc-txt) 0) => #t)
+                              (check (%str-contains? esc-txt "</think>") => #f)
+                              (displayln "  [LIVE-HTTP-L2-ESCALATION] p=" (hash-get dh "winner_probability")
+                                         " l2_toks=" (hash-get dh "l2_completion_tokens")
+                                         " saved_pfx=" (hash-get dh "l2_prefix_tokens_saved")
+                                         " text=" esc-txt))))
+
+                        ;; 2E-7: Ceiling XXXV (`REQ-UDEP-3`) Durable A/B CRC32C PackStore Cold-Start Hydration:
+                        ;; Commit live L0 slab -> wipe live slab (simulating cold restart) -> hydrate ->
+                        ;; Request #1 serves at Tier-0 in < 1 ms with 0 GPU!
+                        (let ((pack-dir (string-append "/tmp/kont-c35-live-pack-" (number->string (getpid)))))
+                          (unwind-protect
+                            (let* ((c-rec (live-decision-head-persist-l0! rt pack-dir)))
+                              (check (decision-packstore-commit-receipt-ok? c-rec) => #t)
+                              (check (>= (decision-packstore-commit-receipt-entries c-rec) 1) => #t)
+                              (epistemic-decision-collapse-reset! (live-decision-head-runtime-collapse-slab rt))
+                              (let ((h-rec (live-decision-head-hydrate-l0! rt pack-dir)))
+                                (check (decision-packstore-hydrate-receipt-ok? h-rec) => #t)
+                                (check (>= (decision-packstore-hydrate-receipt-hydrated-count h-rec) 1) => #t)
+                                (let-values (((st tx)
+                                              (%http-post-raw
+                                                (string-append base "/v1/completions")
+                                                (hash ("model" "openjev-4b")
+                                                      ("stream" #f)
+                                                      ("decision_request" dreq-b)))))
+                                  (check st => 200)
+                                  (let* ((j (%parse-json tx))
+                                         (dh (hash-get (hash-get j "kontinuum") "decision_head")))
+                                    (check (hash-get dh "tier") => "l0-epistemic-decision-hit")
+                                    (check (hash-get dh "gpu_invoked") => #f)
+                                    (check (= (hash-get dh "head_gpu_ms") 0.0) => #t)
+                                    (displayln "  [LIVE-HTTP-COLD-HYDRATE] hydrated="
+                                               (decision-packstore-hydrate-receipt-hydrated-count h-rec)
+                                               " req1_ms=" (hash-get dh "total_ms")
+                                               " gpu_invoked=#f")))))
+                            (when (file-exists? pack-dir)
+                              (for-each (lambda (f) (delete-file (string-append pack-dir "/" f)))
+                                        (directory-files pack-dir))
+                              (delete-directory pack-dir)))))
 
                       ;; 2F. Live `.data/config/interface.ss` hot-reload with 0 weight reloads (`REQ-LDHS-4`)
                       (thread-sleep! 1.1)
@@ -451,13 +554,16 @@
                           (check (hash-get dh "fact_projection_mode") => "dfa-constrained")
                           (check (hash-get dh "enable_thinking_default") => #f)
                           (check (hash-get dh "weight_reloads") => 0)
-                          (check (hash-get dh "requests_served") => 10)
+                          (check (hash-get dh "requests_served") => 14)
                           (check (hash-get dh "rejected_bad_requests") => 1)
                           (check (hash-get dh "live_slot_overwrites") => 0)
-                          (check (>= (hash-get dh "l0_decision_hits") 3) => #t)
-                          (check (>= (hash-get dh "l1_auto_seals") 2) => #t)
-                          (check (= (hash-get dh "surgical_retractions") 1) => #t)
-                          (check (>= (hash-get dh "cone_blocks") 1) => #t)
+                          (check (>= (hash-get dh "l0_decision_hits") 4) => #t)
+                          (check (>= (hash-get dh "l1_auto_seals") 3) => #t)
+                          (check (>= (hash-get dh "l2_auto_escalated") 1) => #t)
+                          (check (>= (hash-get dh "cross_plane_retracts") 1) => #t)
+                          (check (>= (hash-get dh "packstore_hydrated_entries") 1) => #t)
+                          (check (>= (hash-get dh "surgical_retractions") 2) => #t)
+                          (check (>= (hash-get dh "cone_blocks") 2) => #t)
                           (check (= (hash-get dh "stale_serves") 0) => #t)
                           (check (>= (hash-get dh "prefix_hits") 4) => #t)
                           (check (>= (hash-get dh "prefix_promotions") 3) => #t)
@@ -465,7 +571,9 @@
                           (displayln "  [LIVE-HTTP-METRICS] reqs=" (hash-get dh "requests_served")
                                      " l0_hits=" (hash-get dh "l0_decision_hits")
                                      " l1_seals=" (hash-get dh "l1_auto_seals")
-                                     " retracts=" (hash-get dh "surgical_retractions")
+                                     " l2_esc=" (hash-get dh "l2_auto_escalated")
+                                     " xplane_ret=" (hash-get dh "cross_plane_retracts")
+                                     " hyd=" (hash-get dh "packstore_hydrated_entries")
                                      " cone_blk=" (hash-get dh "cone_blocks")
                                      " stale=" (hash-get dh "stale_serves")
                                      " p_hits=" (hash-get dh "prefix_hits")

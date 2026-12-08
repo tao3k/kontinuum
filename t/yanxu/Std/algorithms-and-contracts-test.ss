@@ -39,6 +39,7 @@
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
+        :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/runtime/decode/platform-profile
@@ -103,6 +104,7 @@
       (check (element? AlgorithmContract ToolEffectAndHandoffEngine.) => #t)
       (check (element? AlgorithmContract EpistemicDecisionCollapseEngine.) => #t)
       (check (element? AlgorithmContract ProofCarryingSkillCartridgeEngine.) => #t)
+      (check (element? AlgorithmContract EpistemicDecisionPackStore.) => #t)
       (check (element? AlgorithmContract TurnQuiescentConfigEngine.) => #t)
       (check (.call TurnQuiescentConfigEngine. run-self-check) => #t)
       (check (element? AlgorithmContract CoherentServingLeaseEngine.) => #t)

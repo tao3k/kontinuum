@@ -11,79 +11,32 @@ prepare-store:
     mkdir -p "{{ gerbil_path }}/lib" "{{ smp_gerbil_path }}/lib" "{{ smp_lib_dir }}" "{{ gerbil_path }}/bin" "{{ native_runtime_dir }}"
     if [ ! -e "{{ gerbil_path }}/pkg" ] && [ "{{ lab_cohort_root }}" != "{{ gerbil_path }}" ] && [ -d "{{ lab_cohort_root }}/pkg" ]; then ln -s "{{ lab_cohort_root }}/pkg" "{{ gerbil_path }}/pkg"; fi
 
-# Install standalone dependency cohort via agentic-ai-lab (Gerbil package root).
 [group('dependency')]
 deps:
     mkdir -p "{{ gerbil_path }}"
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
+    {{ std_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Single-source build-time Metal shader header codegen (ADR-0071 Pillar III,
-# `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`, `shadow_handwritten_count == 0`):
-# Emits ALL 31 `.gerbil/runtime/generated/shaders_*.gen.h` headers directly from
-# `kernel/tile-pipeline/*-ast.ss` CSTs across 5 parallel domain groups when missing or stale.
+# Single-source parallel Metal shader header codegen (ADR-0071).
 [group('build')]
 generate-metal-shaders: prepare-store
-    @set -euo pipefail; \
-    if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi; \
-    root="{{ justfile_directory() }}"; gen_dir="{{ native_runtime_dir }}/generated"; \
-    mkdir -p "$gen_dir"; \
-    common_deps="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
-    group_stale() { \
-      local grp="$1" outs="$2" deps="$3"; \
-      local stamp="$gen_dir/.group-${grp}.stamp"; \
-      if [ ! -f "$stamp" ]; then return 0; fi; \
-      for out in $outs; do if [ ! -f "$out" ]; then return 0; fi; done; \
-      for dep in $common_deps $deps; do \
-        if [ "$dep" -nt "$stamp" ]; then return 0; fi; \
-      done; \
-      return 1; \
-    }; \
-    need_groups=""; \
-    if group_stale ptq1 \
-      "$gen_dir/shaders_ptq1_s18_roofline.gen.h $gen_dir/shaders_ptq1_s20_pretrans.gen.h $gen_dir/shaders_ptq1_x3_fast.gen.h $gen_dir/shaders_ptq1_x3_strict.gen.h $gen_dir/shaders_looped_depth.gen.h $gen_dir/shaders_hybrid_ssm.gen.h $gen_dir/shaders_hybrid_ssm_27b.gen.h $gen_dir/shaders_q2t_bm8_fast.gen.h $gen_dir/shaders_q2t_bm8_audit.gen.h $gen_dir/shaders_ptq1_b1_fast.gen.h $gen_dir/shaders_ptq1_fast.gen.h $gen_dir/shaders_ptq1_amx.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-unary-quant.ss $root/kernel/tile-pipeline/unary-quant-roofline-ast.ss $root/kernel/tile-pipeline/unary-quant-pretrans-ast.ss $root/kernel/tile-pipeline/unary-quant-amx-ast.ss $root/kernel/tile-pipeline/unary-quant-fast-ast.ss $root/kernel/tile-pipeline/unary-quant-strict-ast.ss $root/kernel/tile-pipeline/unary-quant-single-batch-fast-ast.ss $root/kernel/tile-pipeline/unary-quant-alg-ast.ss $root/kernel/tile-pipeline/unary-quant-amx-wide-k-ast.ss $root/kernel/tile-pipeline/looped-depth-ast.ss $root/kernel/tile-pipeline/ssm-ast.ss $root/kernel/tile-pipeline/ssm-ast-ops.ss $root/kernel/tile-pipeline/hybrid-ssm-ast.ss $root/kernel/tile-pipeline/hybrid-ssm-dense-ast.ss $root/kernel/tile-pipeline/ternary-quant-tile-ast.ss $root/kernel/tile-pipeline/msl-staging.ss $root/kernel/tile-pipeline/msl-staging-fwht.ss $root/kernel/tile-pipeline/qwen-hybrid-ops-ast.ss"; then \
-      need_groups="${need_groups}ptq1"$'\n'; \
-    fi; \
-    if group_stale core \
-      "$gen_dir/shaders_gemm.gen.h $gen_dir/shaders_f16_gemm.gen.h $gen_dir/shaders_decode_fast.gen.h $gen_dir/shaders_p3b_decode.gen.h $gen_dir/shaders_q2t.gen.h $gen_dir/shaders_spec_tree.gen.h $gen_dir/shaders_p3c_decode_bw.gen.h $gen_dir/shaders_idwr.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-core.ss $root/kernel/tile-pipeline/stratum-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss $root/kernel/tile-pipeline/gemm-core-ast.ss $root/kernel/tile-pipeline/half-gemm-ast.ss $root/kernel/tile-pipeline/decode-fast-ast.ss $root/kernel/tile-pipeline/decode-stage-b-ast.ss $root/kernel/tile-pipeline/ternary-quant-core-ast.ss $root/kernel/tile-pipeline/ternary-quant-core-amx-ast.ss $root/kernel/tile-pipeline/spec-tree-ast.ss $root/kernel/tile-pipeline/decode-stage-bw-ast.ss $root/kernel/tile-pipeline/option-interact-ast.ss $root/kernel/tile-pipeline/openjev-head-ast.ss"; then \
-      need_groups="${need_groups}core"$'\n'; \
-    fi; \
-    if group_stale attn \
-      "$gen_dir/shaders_attn.gen.h $gen_dir/shaders_flash_gqa.gen.h $gen_dir/shaders_lineage_gqa.gen.h $gen_dir/shaders_flash_gqa_d256.gen.h $gen_dir/shaders_lineage_gqa_d256.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-attn.ss $root/kernel/tile-pipeline/attn-core-ast.ss $root/kernel/tile-pipeline/flash-gqa-ast.ss $root/kernel/tile-pipeline/lineage-gqa-ast.ss $root/kernel/tile-pipeline/flash-gqa-wide-ast.ss $root/kernel/tile-pipeline/lineage-gqa-wide-ast.ss"; then \
-      need_groups="${need_groups}attn"$'\n'; \
-    fi; \
-    if group_stale quant \
-      "$gen_dir/shaders_dequant_traits.gen.h $gen_dir/shaders_quant_ext.gen.h $gen_dir/shaders_fused_ext.gen.h $gen_dir/shaders_fused_p3.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-quant.ss $root/kernel/tile-pipeline/dequant-traits-ast.ss $root/kernel/tile-pipeline/quant-ext-ast.ss $root/kernel/tile-pipeline/fused-ext-ast.ss $root/kernel/tile-pipeline/fused-decode-stage-ast.ss"; then \
-      need_groups="${need_groups}quant"$'\n'; \
-    fi; \
-    if group_stale mla \
-      "$gen_dir/shaders_mla_moe.gen.h $gen_dir/shaders_moe_router.gen.h $gen_dir/shaders_mla_amx.gen.h $gen_dir/shaders_moe_fused.gen.h $gen_dir/shaders_qwen4_moe.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-mla.ss $root/kernel/tile-pipeline/mla-moe-ast.ss $root/kernel/tile-pipeline/moe-router-ast.ss $root/kernel/tile-pipeline/mla-amx-ast.ss $root/kernel/tile-pipeline/moe-fused-ast.ss $root/kernel/tile-pipeline/qwen-moe-ast.ss $root/kernel/tile-pipeline/qwen-moe-layer-ast.ss $root/kernel/tile-pipeline/stratum-tile.ss $root/kernel/tile-pipeline/tile-algebra.ss"; then \
-      need_groups="${need_groups}mla"$'\n'; \
-    fi; \
-    if group_stale vpt \
-      "$gen_dir/shaders_vpt_moe.gen.h" \
-      "$root/kernel/tile-pipeline/shader-bundles-vpt.ss $(echo $root/kernel/tile-pipeline/vpt-shaders/*.ss)"; then \
-      need_groups="${need_groups}vpt"$'\n'; \
-    fi; \
-    if [ -n "$(printf '%s' "$need_groups" | sed '/^$/d')" ]; then \
-      if [ -n "{{ smp_gerbil_bin }}" ] && [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
-        smp_core_fresh=1; \
-        for core_m in compiler/abi/c/tree compiler/abi/c/audit compiler/abi/c-ast compiler/abi/gpu-dsl kernel/tile-pipeline/msl-staging-core; do \
-          if [ ! -f "{{ smp_lib_dir }}/tao3k/kontinuum/${core_m}.ssi" ] || [ "$root/${core_m}.ss" -nt "{{ smp_lib_dir }}/tao3k/kontinuum/${core_m}.ssi" ]; then smp_core_fresh=0; break; fi; \
-        done; \
-        gen_lp="$root:{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib"; \
-        if [ "$smp_core_fresh" -eq 1 ]; then gen_lp="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:$root"; fi; \
-        printf '%s' "$need_groups" | sed '/^$/d' | xargs -P 5 -n 1 bash -c \
-          'set -euo pipefail; GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="'"$gen_lp"'" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen_dir"'" && touch "'"$gen_dir"'/.group-$1.stamp"' _; \
-      else \
-        printf '%s' "$need_groups" | sed '/^$/d' | xargs -P 5 -n 1 bash -c \
-          'set -euo pipefail; GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="'"$root"':{{ kontinuum_loadpath }}" {{ darwin_env }} gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen_dir"'" && touch "'"$gen_dir"'/.group-$1.stamp"' _; \
-      fi; \
+    @set -euo pipefail; [ "$(uname -s)" = "Darwin" ] || exit 0; \
+    root="{{ justfile_directory() }}"; gen="{{ native_runtime_dir }}/generated"; mkdir -p "$gen"; \
+    common="$root/dev/codegen/metal-shader-gen.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
+    need=""; \
+    check_grp() { local g="$1" s="$gen/.group-$1.stamp"; shift; \
+      if [ ! -f "$s" ] || [ -n "$(find $common "$@" -newer "$s" 2>/dev/null | head -n 1)" ]; then need="${need}${g}"$'\n'; fi; }; \
+    check_grp ptq1 $root/kernel/tile-pipeline/{shader-bundles-unary-quant,unary-quant-*,looped-depth-ast,ssm-ast*,hybrid-ssm-*,ternary-quant-tile-ast,msl-staging,msl-staging-fwht,qwen-hybrid-ops-ast}.ss; \
+    check_grp core $root/kernel/tile-pipeline/{shader-bundles-core,stratum-tile,tile-algebra,gemm-core-ast,half-gemm-ast,decode-fast-ast,decode-stage-*,ternary-quant-core-*,spec-tree-ast,option-interact-ast,openjev-head-ast}.ss; \
+    check_grp attn $root/kernel/tile-pipeline/{shader-bundles-attn,attn-core-ast,flash-gqa-*,lineage-gqa-*}.ss; \
+    check_grp quant $root/kernel/tile-pipeline/{shader-bundles-quant,dequant-traits-ast,quant-ext-ast,fused-ext-ast,fused-decode-stage-ast}.ss; \
+    check_grp mla $root/kernel/tile-pipeline/{shader-bundles-mla,mla-*,moe-*,qwen-moe-*,stratum-tile,tile-algebra}.ss; \
+    check_grp vpt $root/kernel/tile-pipeline/shader-bundles-vpt.ss $root/kernel/tile-pipeline/vpt-shaders/*.ss; \
+    need=$(printf '%s' "$need" | sed '/^$/d'); [ -n "$need" ] || exit 0; \
+    if [ -x "{{ smp_gerbil_bin }}/gxi" ]; then \
+      printf '%s\n' $need | xargs -P 6 -n 1 bash -c '{{ smp_env }} "{{ smp_gerbil_bin }}/gxi" "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen"'" && touch "'"$gen"'/.group-$1.stamp"' _; \
+    else \
+      printf '%s\n' $need | xargs -P 6 -n 1 bash -c '{{ std_env }} gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen"'" && touch "'"$gen"'/.group-$1.stamp"' _; \
     fi
 
 # Build the blind Apple Metal hardware actuator shared library on Darwin
@@ -143,8 +96,7 @@ build-native-lib: generate-metal-shaders
 # Build the blind hardware actuator library & Gerbil FFI (strictly 37 hardware/OS bindings).
 [group('build')]
 build-substrate: build-native-lib
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gxi build.ss --ffi
+    {{ std_env }} gxi build.ss --ffi compile --cas
 
 # Verify strictly portable POSIX C11 hardware/bounds headers (ZERO `.c` files in `csrc/`, ZERO Metal/Accelerate).
 # Single unified gate invoked identically locally and from GitHub Actions CI.
@@ -194,122 +146,67 @@ verify-portable-c11: prepare-store
       | {{ darwin_env }} cc -x c {{ cpu_verify_cflags }} -I"$root/csrc/include" - -o "$pdir/verify_portable_headers"; \
     "$pdir/verify_portable_headers"
 
-# Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
+# Compile all Yuanxu domain mounts via native `gerbil build --cas` (parallel GERBIL_BUILD_CORES).
 [group('build')]
 build *args: build-substrate
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} build {{ args }}
+    {{ std_env }} gerbil {{ gerbil_runtime_opts }} build --cas {{ args }}
 
-# Sync Kontinuum's dedicated Gerbil-SMP worktree (`smp_kontinuum_worktree`) to the latest
-# `smp` branch commit, reusing pre-built artifacts via APFS CoW clone when up-to-date or
-# running Gerbil's own Darwin-optimized incremental `./build.sh` when `smp` advances.
 [group('build')]
 sync-gerbil-smp branch="smp":
-    @set -euo pipefail; \
-    if [ ! -d "{{ smp_upstream_worktree }}" ]; then echo "ERROR: upstream gerbil-smp worktree not found at {{ smp_upstream_worktree }}"; exit 1; fi; \
-    target_rev=$(git -C "{{ smp_upstream_worktree }}" rev-parse "{{ branch }}"); \
-    upstream_head=$(git -C "{{ smp_upstream_worktree }}" rev-parse HEAD); \
-    if [ ! -d "{{ smp_kontinuum_worktree }}" ]; then \
-      echo "[sync-gerbil-smp] Creating dedicated worktree {{ smp_kontinuum_worktree }} @ ${target_rev:0:9} ..."; \
-      git -C "{{ smp_upstream_worktree }}" worktree add --detach "{{ smp_kontinuum_worktree }}" "$target_rev"; \
-    else \
-      cur_rev=$(git -C "{{ smp_kontinuum_worktree }}" rev-parse HEAD); \
-      if [ "$cur_rev" != "$target_rev" ]; then \
-        echo "[sync-gerbil-smp] Fast-forwarding {{ smp_kontinuum_worktree }} ${cur_rev:0:9} -> ${target_rev:0:9} ..."; \
-        git -C "{{ smp_kontinuum_worktree }}" checkout --detach "$target_rev"; \
-      fi; \
-    fi; \
+    @set -euo pipefail; [ -d "{{ smp_upstream_worktree }}" ] || { echo "ERROR: upstream gerbil-smp not found"; exit 1; }; \
+    rev=$(git -C "{{ smp_upstream_worktree }}" rev-parse "{{ branch }}"); head=$(git -C "{{ smp_upstream_worktree }}" rev-parse HEAD); \
+    if [ ! -d "{{ smp_kontinuum_worktree }}" ]; then git -C "{{ smp_upstream_worktree }}" worktree add --detach "{{ smp_kontinuum_worktree }}" "$rev"; \
+    elif [ "$(git -C "{{ smp_kontinuum_worktree }}" rev-parse HEAD)" != "$rev" ]; then git -C "{{ smp_kontinuum_worktree }}" checkout --detach "$rev"; fi; \
     stamp="{{ smp_kontinuum_worktree }}/build/.kontinuum-smp-rev"; \
-    if [ -x "{{ smp_kontinuum_worktree }}/build/bin/gxi" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$target_rev" ]; then \
-      echo "[sync-gerbil-smp] Already synced @ ${target_rev:0:9}: $({{ smp_kontinuum_worktree }}/build/bin/gxi -v)"; \
-      exit 0; \
-    fi; \
-    if [ "$upstream_head" = "$target_rev" ] && [ -x "{{ smp_upstream_worktree }}/build/bin/gxi" ]; then \
-      echo "[sync-gerbil-smp] Reusing built toolchain from {{ smp_upstream_worktree }}/build (CoW clone) ..."; \
-      rm -rf "{{ smp_kontinuum_worktree }}/build"; \
-      if [ "$(uname -s)" = "Darwin" ]; then /bin/cp -cR "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build"; else cp -a "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build"; fi; \
-    else \
-      echo "[sync-gerbil-smp] Building Gerbil-SMP incrementally in {{ smp_kontinuum_worktree }} ..."; \
-      (cd "{{ smp_kontinuum_worktree }}" && ./build.sh); \
-    fi; \
-    printf '%s\n' "$target_rev" > "$stamp"; \
-    echo "SYNC_GERBIL_SMP_OK rev=${target_rev:0:9} version=$({{ smp_kontinuum_worktree }}/build/bin/gxi -v)"
+    if [ -x "{{ smp_kontinuum_worktree }}/build/bin/gxi" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$rev" ]; then exit 0; fi; \
+    if [ "$head" = "$rev" ] && [ -x "{{ smp_upstream_worktree }}/build/bin/gxi" ]; then rm -rf "{{ smp_kontinuum_worktree }}/build"; \
+      [ "$(uname -s)" = "Darwin" ] && /bin/cp -cR "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build" || cp -a "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build"; \
+    else (cd "{{ smp_kontinuum_worktree }}" && ./build.sh); fi; \
+    printf '%s\n' "$rev" > "$stamp"; echo "SYNC_GERBIL_SMP_OK rev=${rev:0:9}"
 
-# Compile only the True-SMP FFI modules incrementally via official `:std/build-script` CAS into `smp_lib_dir`.
 [private]
 build-smp-ffi: build-native-lib build-smp-upstream
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    @test -x "{{ smp_gerbil_bin }}/gxi" || { echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; }
     @tc_sig="$("{{ smp_gsc_bin }}" -v 2>&1 | head -n 1)|$(cksum "{{ smp_gsc_bin }}" | awk '{print $1":"$2}')"; \
     stamp="{{ smp_lib_dir }}/.toolchain.stamp"; \
     if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ] && { [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$tc_sig" ]; }; then \
-      echo "[build-smp-ffi] Toolchain ABI changed; refreshing {{ smp_lib_dir }} ..."; \
-      rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/kontinuum-build-deps" "{{ smp_gerbil_path }}/kontinuum-build-deps"; \
-      mkdir -p "{{ smp_lib_dir }}"; \
-    fi; \
+      rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/kontinuum-build-deps" "{{ smp_gerbil_path }}/kontinuum-build-deps"; mkdir -p "{{ smp_lib_dir }}"; fi; \
     printf '%s\n' "$tc_sig" > "$stamp"
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" build.ss --ffi --libdir "{{ smp_lib_dir }}" compile --cas
+    {{ smp_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" build.ss --ffi --libdir "{{ smp_lib_dir }}" compile --cas
 
-# Incrementally compile local upstream `gerbil-poo` + `gebril-yuanxu` + `gerbil-ascent` + `tao3k/agentic-ai-lab`
-# inference-boundary modules (`temporal-causality` + physical 4-tuple `kv-prefix-admit`) under True-SMP Gerbil into `smp_gerbil_path/lib`.
-# Gateway routing, Cedar policy, and agent orchestration belong strictly in Weaver (ADR-0015).
-# Zero network access: reads solely from local `.gerbil/pkg/github.com/tao3k/*` and skips when fresh.
 [private]
 build-smp-upstream: prepare-store
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    @out="{{ smp_gerbil_path }}/lib"; \
-    tc_sig="$("{{ smp_gsc_bin }}" -v 2>&1 | head -n 1)|$(cksum "{{ smp_gsc_bin }}" | awk '{print $1":"$2}')|opt=O1"; \
-    stamp="$out/.toolchain.stamp"; \
-    sentinel="$out/tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation.ssi"; \
-    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$tc_sig" ] && [ -f "$sentinel" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/temporal-causality/time/func.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/ai-agentic-context/prototypes.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/funflow/durable-dag-effects.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/funflow/durable-dag.ssi" ]; then \
-      exit 0; \
-    fi; \
-    if [ -f "$out/clan/poo/object.ssi" ] && { [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$tc_sig" ]; }; then \
-      rm -rf "$out"; \
-      mkdir -p "$out"; \
-    fi; \
-    pkg_root="{{ gerbil_path }}/pkg/github.com/tao3k"; \
-    if [ ! -d "$pkg_root/gerbil-poo" ]; then pkg_root="{{ lab_cohort_root }}/pkg/github.com/tao3k"; fi; \
-    lab_src=""; \
-    for cand in "$pkg_root/agentic-ai-lab" "{{ parent_directory(upstream_lab_root) }}" "{{ smp_gerbil_path }}/src/agentic-ai-lab"; do \
-      if [ -f "$cand/modules/temporal-causality/time/func.ss" ] && [ -f "$cand/modules/temporal-causality/time/bitemporal-cone.ss" ] && [ -f "$cand/modules/ai-agentic-context/prototypes.ss" ]; then \
-        lab_src="$cand"; break; \
-      fi; \
-    done; \
-    if [ -z "$lab_src" ]; then \
-      echo "ERROR: agentic-ai-lab@0ce15a63+ (RFC 169 temporal-causality/*/func.ss & ai-agentic-context/prototypes.ss) not found; run 'just deps' or set AGENTIC_AI_LAB_UPSTREAM_ROOT"; \
-      exit 1; \
-    fi; \
-    echo "[build-smp-upstream] Compiling local gerbil-poo + gebril-yuanxu + gerbil-ascent + agentic-ai-lab (-O1, optimize: #t, {{ GERBIL_BUILD_CORES }} cores, $lab_src) into $out ..."; \
+    @test -x "{{ smp_gerbil_bin }}/gxc" || { echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; }
+    @out="{{ smp_gerbil_path }}/lib"; tc_sig="$("{{ smp_gsc_bin }}" -v 2>&1 | head -n 1)|$(cksum "{{ smp_gsc_bin }}" | awk '{print $1":"$2}')|opt=O1"; stamp="$out/.toolchain.stamp"; \
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$tc_sig" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/temporal-causality/time/func.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/ai-agentic-context/prototypes.ssi" ] && [ -f "$out/tao3k/agentic-ai-lab/modules/funflow/durable-dag.ssi" ]; then exit 0; fi; \
+    if [ -f "$out/clan/poo/object.ssi" ] && { [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$tc_sig" ]; }; then rm -rf "$out"; mkdir -p "$out"; fi; \
+    pkg="{{ gerbil_path }}/pkg/github.com/tao3k"; [ -d "$pkg/gerbil-poo" ] || pkg="{{ lab_cohort_root }}/pkg/github.com/tao3k"; \
+    lab=""; for c in "$pkg/agentic-ai-lab" "{{ parent_directory(upstream_lab_root) }}" "{{ smp_gerbil_path }}/src/agentic-ai-lab"; do \
+      [ -f "$c/modules/temporal-causality/time/func.ss" ] && [ -f "$c/modules/ai-agentic-context/prototypes.ss" ] && { lab="$c"; break; }; done; \
+    [ -n "$lab" ] || { echo "ERROR: agentic-ai-lab@0ce15a63+ not found; run 'just deps'"; exit 1; }; \
     if [ ! -f "$out/clan/poo/object.ssi" ]; then \
-      poo_src="$pkg_root/gerbil-poo"; \
-      if ! GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" "{{ smp_gerbil_bin }}/gxi" -e '(import (only-in :std/hash/misc hash-ref/default))' >/dev/null 2>&1 && grep -q 'hash-ref/default' "$poo_src/object.ss" 2>/dev/null; then \
-        poo_src="{{ smp_gerbil_path }}/src/gerbil-poo"; \
-        rm -rf "$poo_src"; mkdir -p "$(dirname "$poo_src")"; \
-        cp -RL "$pkg_root/gerbil-poo" "$poo_src"; \
-        rm -rf "$poo_src/.git" "$poo_src/.gerbil" "$poo_src/t"; \
-        find "$poo_src" -name '*.ss' -exec perl -pi -e 's/\bhash-ref\/default\b/hash-ref\/else/g' {} +; \
-      fi; \
-      (cd "$poo_src" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" "{{ justfile_directory() }}/dev/build-smp-poo.ss" "." "$out"); \
-    fi; \
-    if [ ! -f "$out/tao3k/gebril-yuanxu/types/contracts.ssi" ] && [ ! -f "$out/tao3k/yuanxu/types/contracts.ssi" ]; then (cd "$pkg_root/gebril-yuanxu" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make "./core-spec.ss") (def mods (quote ("module-system/selection/init-syntax" "module-system/source/autoload-declarations" "module-system/source/module-binding" "prelude" "types/contracts" "composition/roles" "module-system/source/observations" "module-system/building/program-products" "module-system/source/compiled-role" "object/role-syntax" "object/syntax" "ops/types" "ops/progress" "ops/func" "ops/config" "ops/process-script" "module-system/source/objects" "module-system/source/publication" "module-system/schema/relations" "module-system/types" "module-system/config" "module-system/objects" "module-system/authoring/roles" "module-system/source/interface" "module-system/source/role-forms" "utilities/algorithms" "module-system/authoring/import-policy" "utilities/product-syntax" "utilities/final-projection-syntax" "module-system/observability/presentation" "module-system/authoring/admission" "module-system/source/imports" "module-system/selection/flags" "module-system/selection/objects" "module-system/source/init" "module-system/source/admission" "module-system/graph/funs" "utilities/functional" "module-system/feature/model" "module-system/feature/resolver" "module-system/feature/feature-manifest" "module-system/feature/composition" "module-system/convergence/types" "module-system/source/selection" "module-system/feature/scope" "module-system/building/products" "module-system/building/source-package" "module-system/source/types" "module-system/source/deferred-declaration" "module-system/bootstrap/body-inclusion" "module-system/source/config-prelude" "module-system/source/module-prelude" "graph/types-core" "graph/algorithms-list-support" "graph/algorithms" "profile-composition/module-prototype-syntax" "configuration/slot-origin" "admission/source" "configuration/json" "configuration/diagnostics" "types/ports" "module-system/source/build-binding" "module-system/building/interface" "module-system/selection/init-expansion" "module-system/building/program-publication" "module-system/interface" "module-system/source/static-inputs" "module-system/building/build-projection" "module-system/loader/load-path" "module-system/source/collection" "module-system/source/directory" "module-system/source/reader-evaluation" "module-system/source/reader-support" "module-system/source/import-provenance" "module-system/source/reader-session" "module-system/source/role-context" "module-system/source/reader-preparation" "module-system/source/reader-guards" "module-system/source/configuration-reader" "module-system/source/publication-reader" "module-system/source/reader" "module-system/building/configuration-source" "module-system/building/source-closure" "lang" "module-system/source/preparation" "module-system/source/link" "module-system/feature/capability-model" "module-system/building/package" "module-system/building/artifacts" "module-system/source/build" "ops/selected-packages" "ops/objects"))) (def existing (filter (lambda (m) (file-exists? (string-append m ".ss"))) mods)) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) existing)) (make spec srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); fi; \
-    if [ ! -f "$out/gerbil-ascent/rules/interface.ssi" ]; then (cd "$pkg_root/gerbil-ascent" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make) (def (collect-ss d) (let lp ((fs (directory-files d)) (acc (quote ()))) (if (null? fs) acc (let ((f (car fs))) (if (string-suffix? ".ss" f) (lp (cdr fs) (cons (string-append d "/" (substring f 0 (- (string-length f) 3))) acc)) (lp (cdr fs) acc)))))) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) (append (collect-ss "core") (collect-ss "table") (collect-ss "rules") (collect-ss "program")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); fi; \
+      poo="$pkg/gerbil-poo"; \
+      if ! GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" "{{ smp_gerbil_bin }}/gxi" -e '(import (only-in :std/hash/misc hash-ref/default))' >/dev/null 2>&1 && grep -q 'hash-ref/default' "$poo/object.ss" 2>/dev/null; then \
+        poo="{{ smp_gerbil_path }}/src/gerbil-poo"; rm -rf "$poo"; mkdir -p "$(dirname "$poo")"; cp -RL "$pkg/gerbil-poo" "$poo"; rm -rf "$poo/.git" "$poo/.gerbil" "$poo/t"; find "$poo" -name '*.ss' -exec perl -pi -e 's/\bhash-ref\/default\b/hash-ref\/else/g' {} +; fi; \
+      (cd "$poo" && {{ smp_env }} GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" "{{ justfile_directory() }}/dev/build-smp-poo.ss" "." "$out"); fi; \
+    if [ ! -f "$out/tao3k/gebril-yuanxu/types/contracts.ssi" ] && [ ! -f "$out/tao3k/yuanxu/types/contracts.ssi" ]; then \
+      (cd "$pkg/gebril-yuanxu" && {{ smp_env }} GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make "./core-spec.ss") (def mods (quote ("module-system/selection/init-syntax" "module-system/source/autoload-declarations" "module-system/source/module-binding" "prelude" "types/contracts" "composition/roles" "module-system/source/observations" "module-system/building/program-products" "module-system/source/compiled-role" "object/role-syntax" "object/syntax" "ops/types" "ops/progress" "ops/func" "ops/config" "ops/process-script" "module-system/source/objects" "module-system/source/publication" "module-system/schema/relations" "module-system/types" "module-system/config" "module-system/objects" "module-system/authoring/roles" "module-system/source/interface" "module-system/source/role-forms" "utilities/algorithms" "module-system/authoring/import-policy" "utilities/product-syntax" "utilities/final-projection-syntax" "module-system/observability/presentation" "module-system/authoring/admission" "module-system/source/imports" "module-system/selection/flags" "module-system/selection/objects" "module-system/source/init" "module-system/source/admission" "module-system/graph/funs" "utilities/functional" "module-system/feature/model" "module-system/feature/resolver" "module-system/feature/feature-manifest" "module-system/feature/composition" "module-system/convergence/types" "module-system/source/selection" "module-system/feature/scope" "module-system/building/products" "module-system/building/source-package" "module-system/source/types" "module-system/source/deferred-declaration" "module-system/bootstrap/body-inclusion" "module-system/source/config-prelude" "module-system/source/module-prelude" "graph/types-core" "graph/algorithms-list-support" "graph/algorithms" "profile-composition/module-prototype-syntax" "configuration/slot-origin" "admission/source" "configuration/json" "configuration/diagnostics" "types/ports" "module-system/source/build-binding" "module-system/building/interface" "module-system/selection/init-expansion" "module-system/building/program-publication" "module-system/interface" "module-system/source/static-inputs" "module-system/building/build-projection" "module-system/loader/load-path" "module-system/source/collection" "module-system/source/directory" "module-system/source/reader-evaluation" "module-system/source/reader-support" "module-system/source/import-provenance" "module-system/source/reader-session" "module-system/source/role-context" "module-system/source/reader-preparation" "module-system/source/reader-guards" "module-system/source/configuration-reader" "module-system/source/publication-reader" "module-system/source/reader" "module-system/building/configuration-source" "module-system/building/source-closure" "lang" "module-system/source/preparation" "module-system/source/link" "module-system/feature/capability-model" "module-system/building/package" "module-system/building/artifacts" "module-system/source/build" "ops/selected-packages" "ops/objects"))) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) (filter (lambda (m) (file-exists? (string-append m ".ss"))) mods)) srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); fi; \
+    if [ ! -f "$out/gerbil-ascent/rules/interface.ssi" ]; then \
+      (cd "$pkg/gerbil-ascent" && {{ smp_env }} GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make) (def (collect-ss d) (filter-map (lambda (f) (and (string-suffix? ".ss" f) (string-append d "/" (substring f 0 (- (string-length f) 3))))) (directory-files d))) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) (append (collect-ss "core") (collect-ss "table") (collect-ss "rules") (collect-ss "program"))) srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); fi; \
     rm -f "$out"/tao3k/agentic-ai-lab/modules/temporal-causality/*/funs.ssi "$out"/tao3k/agentic-ai-lab/modules/temporal-causality/*/funs*.scm; \
-    (cd "$lab_src" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) (quote ("modules/temporal-causality/time/types" "modules/temporal-causality/time/func" "modules/temporal-causality/time/objects" "modules/temporal-causality/time/bitemporal-cone" "modules/temporal-causality/revisions/types" "modules/temporal-causality/revisions/func" "modules/temporal-causality/revisions/objects" "modules/temporal-causality/truth-maintenance/types" "modules/temporal-causality/truth-maintenance/func" "modules/temporal-causality/truth-maintenance/objects" "modules/temporal-causality/evidence/types" "modules/temporal-causality/evidence/func" "modules/temporal-causality/evidence/objects" "modules/temporal-causality/evidence/calibration" "modules/ai-agentic-context/types" "modules/ai-agentic-context/prototypes" "modules/ai-agentic-context/funs-scope" "modules/ai-agentic-context/funs-trust-lattice" "modules/ai-agentic-context/funs-epistemic-consolidation" "modules/funflow/durable-dag-effects" "modules/funflow/durable-dag")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); \
+    (cd "$lab" && {{ smp_env }} GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap=6G" -e '(import :std/make) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O1 -D___SINGLE_HOST_LIMIT=512")) (quote ("modules/temporal-causality/time/types" "modules/temporal-causality/time/func" "modules/temporal-causality/time/objects" "modules/temporal-causality/time/bitemporal-cone" "modules/temporal-causality/revisions/types" "modules/temporal-causality/revisions/func" "modules/temporal-causality/revisions/objects" "modules/temporal-causality/truth-maintenance/types" "modules/temporal-causality/truth-maintenance/func" "modules/temporal-causality/truth-maintenance/objects" "modules/temporal-causality/evidence/types" "modules/temporal-causality/evidence/func" "modules/temporal-causality/evidence/objects" "modules/temporal-causality/evidence/calibration" "modules/ai-agentic-context/types" "modules/ai-agentic-context/prototypes" "modules/ai-agentic-context/funs-scope" "modules/ai-agentic-context/funs-trust-lattice" "modules/ai-agentic-context/funs-epistemic-consolidation" "modules/funflow/durable-dag-effects" "modules/funflow/durable-dag"))) srcdir: "." libdir: "'"$out"'" optimize: #t parallelize: #t)'); \
     printf '%s\n' "$tc_sig" > "$stamp"
 
-# Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir` (parallel incremental :std/make).
 [private]
 build-smp-libs: build-smp-ffi
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ gerbil_max_heap }}" -e '(import :std/make) (def cc "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512") (def ld "-L{{ native_runtime_dir }} -lkontinuum_substrate") (def mods (quote ("benchmarks/lib/common" "benchmarks/lib/adaptive-scheduler" "benchmarks/lib/compare-tree-workloads" "benchmarks/lib/compare-agent-workloads" "benchmarks/lib/metal-mvp0-workloads" "benchmarks/lib/smp-fork-baselines"))) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" cc "-ld-options" ld)) mods) srcdir: "{{ justfile_directory() }}" libdir: "{{ smp_lib_dir }}" build-deps: "{{ smp_gerbil_path }}/smp-bench-libs-deps" optimize: #t parallelize: #t)'
+    {{ smp_env }} "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ gerbil_max_heap }}" -e '(import :std/make) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" "-ld-options" "-L{{ native_runtime_dir }} -lkontinuum_substrate")) (quote ("benchmarks/lib/common" "benchmarks/lib/adaptive-scheduler" "benchmarks/lib/compare-tree-workloads" "benchmarks/lib/compare-agent-workloads" "benchmarks/lib/metal-mvp0-workloads" "benchmarks/lib/smp-fork-baselines"))) srcdir: "{{ justfile_directory() }}" libdir: "{{ smp_lib_dir }}" build-deps: "{{ smp_gerbil_path }}/smp-bench-libs-deps" optimize: #t parallelize: #t)'
 
 # Stage III: Package self-contained relocatable multi-agent workstation bundle (`dist/kontinuum-workstation-<os>-<arch>/` + `.tar.gz`).
 [group('build')]
 package-workstation out_dir="dist": build-serve
     bash "{{ justfile_directory() }}/dev/package-workstation.sh" "{{ out_dir }}"
 
-# Clean local compiled artifacts.
 [group('build')]
 clean:
-    if [ -d "{{ gerbil_path }}" ]; then GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} clean || true; fi
+    if [ -d "{{ gerbil_path }}" ]; then {{ std_env }} gerbil {{ gerbil_runtime_opts }} clean || true; fi
     rm -rf "{{ gerbil_path }}/lib/tao3k/kontinuum" "{{ gerbil_path }}/lib/static/tao3k__kontinuum__"* "{{ smp_lib_dir }}" "{{ native_runtime_dir }}" "{{ gerbil_path }}/bin/kontinuum-"*

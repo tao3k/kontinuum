@@ -2,16 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXXI)
-;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, ADR-0193 / ADR-0195 / ADR-0196).
-;;;
-;;; Unifies ALL Post-Bandwidth Epistemic Convergence planes (0 C/FFI):
-;;;   - Ceilings I-XIV: `EpistemicFrameScheduler` + `FrontierGovernanceCoord`
-;;;   - Ceilings XVI-XXIV: Low-Mem Energy Engine, `LongHorizonCoordinator`, A/B
-;;;     `ResumeRing`, Defect M8 `BranchGov`, Defect M9 `WorldDrift` surgical fence
-;;;   - Wave-11..14: `EpistemicServingPlane` (`REQ-EZPR-5` Boot Barrier, A/B
-;;;     `EpistemicSlabPackStore`, lock-free graduated L0 TLB, `probationary-distiller`
-;;;     `k>=3`, `Runtime.config` + `TurnConfigFence`, `CoherentServingLeaseSlab`).
+;;; Unified Live Post-Bandwidth Serving Spine Bridge (Ceilings I-XXXV)
+;;; (`server/scheduler-plane/post-bandwidth-live-bridge.ss`, 0 C/FFI).
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
@@ -60,6 +52,8 @@
   post-bandwidth-scheduler-tick!
   post-bandwidth-on-fact-mutation!
   post-bandwidth-reverify-cone!
+  post-bandwidth-register-fact-observer!
+  post-bandwidth-unregister-fact-observer!
   post-bandwidth-dispatch-request!
   post-bandwidth-health-summary
   post-bandwidth-hot-reload-config!
@@ -574,7 +568,17 @@
     (mutex-unlock! mu)
     (void)))
 
-;; Single Coherent Invalidation Fence invoked on fact mutation/retraction.
+(def %pb-fact-observers-mu (make-mutex 'pb-fact-observers))
+(def %pb-fact-observers '())
+(def (post-bandwidth-register-fact-observer! (id : :symbol) (fn : :procedure))
+  (mutex-lock! %pb-fact-observers-mu) (set! %pb-fact-observers (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) %pb-fact-observers))) (mutex-unlock! %pb-fact-observers-mu) (void))
+(def (post-bandwidth-unregister-fact-observer! (id : :symbol))
+  (mutex-lock! %pb-fact-observers-mu) (set! %pb-fact-observers (filter (lambda (p) (not (eq? (car p) id))) %pb-fact-observers)) (mutex-unlock! %pb-fact-observers-mu) (void))
+(def (%pb-notify-fact-observers! op mask fact-id world-epoch)
+  (mutex-lock! %pb-fact-observers-mu)
+  (let ((obs %pb-fact-observers)) (mutex-unlock! %pb-fact-observers-mu)
+    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) obs)))
+
 (def (post-bandwidth-on-fact-mutation! (br : post-bandwidth-live-bridge)
                                        (fact-id : :string)
                                        (valid? : :boolean)
@@ -613,15 +617,17 @@
         (when (not valid?)
           (frontier-refute-and-quarantine!
             fg (if (fx> lineage-key 0) lineage-key mask) #t #t #t #t))
+        (%pb-notify-fact-observers! 'retract mask fact-id new-ep)
         (values mask tlb-inv new-ep)))))
 
-;; Surgical re-verification after external fact mutation.
 (def (post-bandwidth-reverify-cone! (br : post-bandwidth-live-bridge) (cone-mask : :fixnum) (verified? : :boolean)) => :boolean
   (let ((mu (post-bandwidth-live-bridge-mu br)) (wd (post-bandwidth-live-bridge-world-drift br)))
     (mutex-lock! mu)
-    (let ((ok? (world-drift-surgical-reverify! wd cone-mask verified?)))
+    (let ((ok? (world-drift-surgical-reverify! wd cone-mask verified?))
+          (ep  (world-drift-epoch wd)))
       (atomic-fxbox-set! (post-bandwidth-live-bridge-dirty-mask-box br) (world-drift-dirty-mask wd) (memory-order release))
       (mutex-unlock! mu)
+      (when ok? (%pb-notify-fact-observers! 'reverify cone-mask "" ep))
       ok?)))
 
 ;; Unified live Post-Bandwidth request dispatch with Ceiling XXIV Defect M9 guard.

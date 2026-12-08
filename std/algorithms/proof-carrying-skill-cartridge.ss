@@ -718,7 +718,7 @@
                cap-subset?: [(.cc Function. inputs: [NonNegativeInt NonNegativeInt] outputs: [Bool])]
                seal-valid?: [(.cc Function. inputs: [PositiveInt String String Bool PositiveInt String String] outputs: [Bool])]
                import!: [(.cc Function. inputs: [SkillCartridgeBankType] rest: Any outputs: [Bool])]
-               verify-local!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt AnyFunctionType] outputs: [Bool])]
+               verify-local!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt Function.] outputs: [Bool])]
                lookup-fast: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt] outputs: [Integer])]
                revoke-foreign!: [(.cc Function. inputs: [SkillCartridgeBankType] outputs: [PositiveInt])]
                seed-collapse!: [(.cc Function. inputs: [SkillCartridgeBankType PositiveInt EpistemicDecisionCollapseSlabType] outputs: [Bool])]
