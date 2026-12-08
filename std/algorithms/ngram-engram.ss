@@ -38,9 +38,7 @@
 (def +engram-bytes-per-slot+ 14) ; 8B key + 4B token-id + 2B survival score
 (def +engram-empty-key+      0)
 (def +engram-max-probe+      8)
-(def +fnv1a-offset-64+       #xcbf29ce484222325)
-(def +fnv1a-prime-64+        #x00000100000001b3)
-(def +u64-mask+              #xffffffffffffffff)
+(def +engram-key-mask+       #x00FFFFFFFFFFFFFF) ; 56-bit fixnum-safe fingerprint (zero bignum alloc)
 
 (def (engram-next-pow2 (n : :fixnum))
   (let lp ((p 16))
@@ -53,17 +51,22 @@
   (let ((bytes (engram-capacity-footprint-bytes capacity)))
     (quotient (+ bytes 1048575) 1048576)))
 
-;; Order-preserving FNV-1a 64-bit hash of `ctx[start .. start+len)` plus `order` tag.
-;; Guarantees result != 0 (0 is the empty sentinel).
+;; Zero-allocation order-preserving 56-bit fixnum fingerprint of `ctx[start .. start+len)`
+;; plus `slot-rank`. Fits strictly inside 60-bit Gambit fixnums so both hashing and
+;; `u64vector-ref` allocate 0 heap bytes. Guarantees result != 0 (0 is the empty sentinel).
 (def (engram-hash-context (ctx : :s32vector) (start : :fixnum) (len : :fixnum) (slot-rank : :fixnum))
-  (let lp ((i 0) (h (bitwise-and (* (bitwise-xor +fnv1a-offset-64+ (+ (* len 31) slot-rank))
-                                    +fnv1a-prime-64+)
-                                 +u64-mask+)))
-    (if (fx>= i len)
-      (if (= h +engram-empty-key+) 1 h)
-      (let* ((tok (bitwise-and (s32vector-ref ctx (fx+ start i)) #xffffffff))
-             (h1  (bitwise-and (* (bitwise-xor h tok) +fnv1a-prime-64+) +u64-mask+)))
-        (lp (fx+ i 1) h1)))))
+  (let* ((seed (fxand (fx+ (fx* (fx+ (fx* len 31) slot-rank) 26544357) 1469598103)
+                      +engram-key-mask+)))
+    (let lp ((i 0) (h seed))
+      (if (fx>= i len)
+        (if (fx= h +engram-empty-key+) 1 h)
+        (let* ((tok (fxand (s32vector-ref ctx (fx+ start i)) #x3FFFFFFF))
+               (x   (fxxor h (fx+ tok (fx* (fx+ i 1) 1000003))))
+               (lo  (fxand x #x0FFFFFFF))
+               (hi  (fxarithmetic-shift-right x 28))
+               (h1  (fxand (fx+ (fx* lo 16777619) (fxxor (fx* hi 26544357) hi))
+                           +engram-key-mask+)))
+          (lp (fx+ i 1) h1))))))
 
 (defstruct engram-table
   (capacity     ; power of two
@@ -113,7 +116,7 @@
          (scores (engram-table-scores tbl))
          (key    (engram-hash-context ctx start len slot-rank))
          (sc     (min 1000 (max 0 score-milli)))
-         (base   (fxand (bitwise-and key #x3fffffff) mask)))
+         (base   (fxand key mask)))
     (let lp ((p 0) (weak-idx -1) (weak-sc 1001))
       (if (fx>= p +engram-max-probe+)
         (if (and (fx>= weak-idx 0) (fx> sc weak-sc))
@@ -164,7 +167,7 @@
                        (mask (engram-table-mask tbl))
                        (keys (engram-table-keys tbl))
                        (toks (engram-table-toks tbl))
-                       (base (fxand (bitwise-and key #x3fffffff) mask))
+                       (base (fxand key mask))
                        (hit  (let plp ((p 0))
                                (if (fx>= p +engram-max-probe+)
                                  'free
@@ -201,14 +204,14 @@
           (let rank-lp ((r 0))
             (when (and (fx< r fan) (fx< found cap-o))
               (let* ((key  (engram-hash-context ctx start ord r))
-                     (base (fxand (bitwise-and key #x3fffffff) mask)))
+                     (base (fxand key mask)))
                 (let plp ((p 0))
                   (when (fx< p +engram-max-probe+)
                     (let* ((idx (fxand (fx+ base p) mask))
                            (k   (u64vector-ref keys idx)))
                       (cond
-                       ((= k +engram-empty-key+) (void))
-                       ((= k key)
+                       ((fx= k +engram-empty-key+) (void))
+                       ((fx= k key)
                         (let ((tid (u32vector-ref toks idx))
                               (sc  (u16vector-ref scores idx)))
                           (let dup-lp ((j 0))

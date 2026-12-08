@@ -11,7 +11,8 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record String Bool Any)
-        (only-in :clan/poo/number Integer Real))
+        (only-in :clan/poo/number Integer Real)
+        :tao3k/kontinuum/std/algorithms/spec-roofline)
 
 (export
   DecodeStrategyContract
@@ -67,32 +68,6 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum#decode-telemetry)
-
-(defstruct moe-model-hw-spec
-  ((name         : :string)
-   (num-experts  : :fixnum)
-   (top-k        : :fixnum)
-   (dense-mb     : :flonum)
-   (lm-head-mb   : :flonum)
-   (expert-mb    : :flonum)
-   (zipf-factor  : :flonum))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#moe-model-hw-spec)
-
-(defstruct roofline-estimate
-  ((batch-size          : :fixnum)
-   (unique-experts      : :flonum)
-   (mean-toks-per-exp   : :flonum)
-   (active-mb           : :flonum)
-   (verify-ms           : :flonum)
-   (verify-roofline-tps : :flonum)
-   (expected-tau        : :flonum)
-   (effective-tps       : :flonum)
-   (sparse-gemv-needed? : :boolean))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#roofline-estimate)
 
 (define-type (DecodeTelemetryType @ Type.)
   .element?: decode-telemetry?)

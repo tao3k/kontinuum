@@ -196,9 +196,7 @@ uint64_t      kont_disk_store_evictions(const kont_disk_store_t *ds);
 uint64_t      kont_disk_store_corrupt_rejects(const kont_disk_store_t *ds);
 int32_t       kont_verify_tier3_disk_kv_0ulp(const char *backend_name);
 
-/* Crash-Safe POSIX Atomic Monotonic Coordinator Epoch Ledger (`write`+`fsync`+`rename`). */
-int64_t       kont_epoch_ledger_read(const char *path);
-int64_t       kont_epoch_ledger_persist(const char *path, uint64_t new_epoch);
+/* Note: coordinator epoch ledger C implementation (`epoch_ledger.c`) excised (zero runtime/FFI callers). */
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)

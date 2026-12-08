@@ -25,7 +25,9 @@
           kontinuum.cap.quant-codecs
           kontinuum.cap.suffix-automaton
           kontinuum.cap.ngram-engram
-          kontinuum.cap.latent-micro-propagator)
+          kontinuum.cap.latent-micro-propagator
+          kontinuum.cap.spec-roofline
+          kontinuum.cap.plas-tree-reshaper)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -41,7 +43,9 @@
                           quant-codecs: impl.QuantCodecEngine.
                           suffix-automaton: impl.SuffixTreeDrafter.
                           ngram-engram: impl.OpenAddressedEngramPrior.
-                          latent-micro-propagator: impl.LatentMicroPropagatorBase.)))
+                          latent-micro-propagator: impl.LatentMicroPropagatorBase.
+                          spec-roofline: impl.SpeculativeRooflineSolver.
+                          plas-tree-reshaper: impl.PlasTreeReshaper.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -53,4 +57,6 @@
               quant-codecs
               suffix-automaton
               ngram-engram
-              latent-micro-propagator))
+              latent-micro-propagator
+              spec-roofline
+              plas-tree-reshaper))

@@ -124,7 +124,8 @@
                       "csrc/backends/metal/metal_graph_store.m"
                       "csrc/backends/cuda/cuda_graph_capture.cuh"
                       "csrc/ffi-mtl-graph.ss"
-                      "csrc/core/offheap_session_kdf.c"))
+                      "csrc/core/offheap_session_kdf.c"
+                      "csrc/core/epoch_ledger.c"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_gpu_device.h"

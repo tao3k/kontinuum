@@ -111,17 +111,18 @@
 
 (def (%now-ms) (* 1000.0 (time->seconds (current-time))))
 
+;; Zero-allocation 56-bit fixnum bigram key & probe hash (zero bignum boxing).
 (def (%bigram-key (a : :fixnum) (b : :fixnum))
-  (let* ((ua (bitwise-and a #xffffffff))
-         (ub (bitwise-and b #xffffffff))
-         (k  (bitwise-ior (arithmetic-shift ua 32) ub)))
-    (if (= k 0) 1 k)))
+  (let* ((ua (fxand a #x0FFFFFFF))
+         (ub (fxand b #x0FFFFFFF))
+         (k  (fxior (fxarithmetic-shift-left ua 28) ub)))
+    (if (fx= k 0) 1 k)))
 
-(def (%bigram-hash-idx (k : :integer))
-  (let* ((h (bitwise-xor k (arithmetic-shift k -33)))
-         (h (bitwise-and (* h #xff51afd7ed558ccd) #xffffffffffffffff))
-         (h (bitwise-xor h (arithmetic-shift h -33))))
-    (fxand (bitwise-and h #x3fffffff) +latent-bigram-mask+)))
+(def (%bigram-hash-idx (k : :fixnum))
+  (let* ((lo (fxand k #x0FFFFFFF))
+         (hi (fxarithmetic-shift-right k 28))
+         (h  (fxxor (fx* lo 26544357) (fx* hi 16777619))))
+    (fxand (fxxor h (fxarithmetic-shift-right h 16)) +latent-bigram-mask+)))
 
 (def (%bigram-observe! (st : latent-propagator-state) (a : :fixnum) (b : :fixnum) (nxt : :fixnum))
   (let* ((keys (latent-propagator-state-bg-keys st))
@@ -277,24 +278,32 @@
           (lp (cdr xs) (fx+ n 1))))))
   st)
 
-;; Zero-copy offset signed strided-block orthogonal sketch (`h-f32[off..off+H) -> unit-norm R^d`).
+;; Zero-copy, zero-division loop-interchanged signed strided-block orthogonal sketch
+;; (`h-f32[off..off+H) -> unit-norm R^d`). Uses unboxed flonum accumulators and exact
+;; per-bucket summation order `i = j, j+d, j+2d, ...` with zero modulo/quotient ops.
 (def (latent-sketch-hidden-slice-into! (h-f32 : :f32vector) (off : :fixnum) (H : :fixnum)
                                        (out-f64 : :f64vector) (d : :fixnum))
-  (f64vector-fill! out-f64 0.0)
-  (let lp ((i 0))
-    (when (fx< i H)
-      (let* ((j   (fxmodulo i d))
-             (blk (fxquotient i d))
-             (sgn (if (fx= (fxand (fx+ blk (fxarithmetic-shift i -4)) 1) 0) 1.0 -1.0))
-             (v   (exact->inexact (f32vector-ref h-f32 (fx+ off i)))))
-        (f64vector-set! out-f64 j (+ (f64vector-ref out-f64 j) (* sgn v)))
-        (lp (fx+ i 1)))))
-  (let* ((ss (let lp ((j 0) (acc 0.0))
-               (if (fx>= j d) acc
-                 (let ((v (f64vector-ref out-f64 j))) (lp (fx+ j 1) (+ acc (* v v)))))))
-         (inv (if (> ss 1.0e-12) (/ 1.0 (sqrt ss)) 0.0)))
-    (do ((j 0 (fx+ j 1))) ((fx>= j d) out-f64)
-      (f64vector-set! out-f64 j (* (f64vector-ref out-f64 j) inv)))))
+  (declare (not safe))
+  (let lp-j ((j 0) (ss 0.0))
+    (if (fx>= j d)
+      (let ((inv (if (fl> ss 1.0e-12) (fl/ 1.0 (flsqrt ss)) 0.0)))
+        (let lp-n ((k 0))
+          (if (fx>= k d)
+            out-f64
+            (begin
+              (##f64vector-set! out-f64 k (fl* (##f64vector-ref out-f64 k) inv))
+              (lp-n (fx+ k 1))))))
+      (let lp-i ((i j) (blk 0) (acc 0.0))
+        (if (fx>= i H)
+          (begin
+            (##f64vector-set! out-f64 j acc)
+            (lp-j (fx+ j 1) (fl+ ss (fl* acc acc))))
+          (let ((v (##f32vector-ref h-f32 (fx+ off i))))
+            (lp-i (fx+ i d)
+                  (fx+ blk 1)
+                  (if (fx= (fxand (fx+ blk (fxarithmetic-shift-right i 4)) 1) 0)
+                    (fl+ acc v)
+                    (fl- acc v)))))))))
 
 (def (latent-sketch-hidden-into! (h-f32 : :f32vector) (H : :fixnum)
                                  (out-f64 : :f64vector) (d : :fixnum))

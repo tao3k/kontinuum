@@ -2,31 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Continuous Tenant-Regime DSpark Tree Reshaper, PLAS Expert Affinity
-;;; Sketch Utilities & Batch-Invariant Canonical Slot Ordering (`0-ULP`)
-;;; (`runtime/decode/plas-tree-reshaper.ss`, ADR-0154, REQ-MPLAT-7).
+;;; Top-Level Yuanxu `Std.Algorithms` Engine: Continuous Tenant-Regime PLAS
+;;; Expert-Affinity Tree Reshaper & Batch-Invariant Canonical Slot Sorter (`0-ULP`)
+;;; (`std/algorithms/plas-tree-reshaper.ss`, ADR-0154, REQ-MPLAT-7).
 ;;;
-;;; Zero upward imports into `server/`: expert sketches are plain unboxed
-;;; `u32vector[words]` (default `words = 8` -> 256 experts, wire-compatible
-;;; with `server/idwr-mesh/plas-epistemic-wavefront.ss` Pillar 3, extensible
-;;; to 512+ experts via `AcceleratorProfileContract.expert-sketch-words`).
+;;; Formal Feature Name:        `plas-tree-reshaper`
+;;; Formal Implementation Name: `unboxed-expert-bitset-greedy-canonical-tree-reshaper`
 ;;;
-;;; Unifying Multi-Platform Regime Law (no vendor `#ifdef`!):
-;;;   - `active-tenants * wave-budget <= ridge-batch` -> `'spare-reshape`
-;;;     (INVERTS DeepInfer: keeps constant wave budget `W`, warps width x depth)
-;;;   - `active-tenants * wave-budget >  ridge-batch` -> `'saturated-truncate`
-;;;     (DeepInfer cloud mode: trims low-survival tail slots for waiting tenants)
-;;;
-;;; Formal Grounding:
-;;;   - Lean 4: `dev/proofs/lean/PlasCjkMultiPlatformSafety.lean` (Thms 17-25, 31)
-;;;   - Quint:  `dev/proofs/quint/plas-cjk-multiplatform/` (inv8-inv10, inv13, inv15)
+;;; Architectural Properties:
+;;;   - ZERO C/FFI imports, ZERO upward imports into `runtime/` or `server/`.
+;;;   - Unboxed `u32vector[words]` expert affinity sketches with `O(words)` popcnt,
+;;;     marginal popcnt, union, and Hamming distance.
+;;;   - Genuine POO hierarchy inheriting `AlgorithmEngineBase.`:
+;;;     `PlasTreeReshaper.` -> `SingleUserConstantBudgetReshaper.` / `CloudConfidenceTruncateReshaper.`
 
 (import (only-in :clan/poo/object .def .o .@ .+ .call)
-        "platform-profile.ss"
-        "utf8-bpe-normalizer.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
-  ;; Wire-compatible PLAS Pillar 3 unboxed Expert Affinity Sketch ops
+  ;; Wire-compatible PLAS unboxed Expert Affinity Sketch ops
   make-plas-sketch
   plas-sketch-set!
   plas-sketch-popcnt
@@ -43,22 +37,39 @@
   ;; Batch-Invariant Deterministic Canonical Slot Sorting (`0-ULP`)
   canonical-sort-tree-nodes
   pack-bundle-to-tree-vectors
-  ;; Genuine POO Reshaper Hierarchy (base + `.+` incremental subclasses)
+  ;; Genuine POO Reshaper Hierarchy (inheriting AlgorithmEngineBase.)
   PlasTreeReshaper.
   SingleUserConstantBudgetReshaper.
   CloudConfidenceTruncateReshaper.
   reshape-speculative-wave)
+
+;; Pure lexicographic u8vector comparator (zero upward imports).
+(def (%u8vec-lex<? (a : :u8vector) (b : :u8vector))
+  (let ((la (u8vector-length a))
+        (lb (u8vector-length b)))
+    (let lp ((i 0))
+      (cond
+       ((and (fx>= i la) (fx>= i lb)) #f)
+       ((fx>= i la) #t)
+       ((fx>= i lb) #f)
+       (else
+        (let ((ba (u8vector-ref a i))
+              (bb (u8vector-ref b i)))
+          (cond
+           ((fx< ba bb) #t)
+           ((fx> ba bb) #f)
+           (else (lp (fx+ i 1))))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Wire-Compatible Unboxed Expert Affinity Sketch (`u32vector[words]`)
 ;; -------------------------------------------------------------------------
 
 (def (make-plas-sketch (words : :fixnum := 8))
-  (make-u32vector (max 1 words) 0))
+  (make-u32vector (fxmax 1 words) 0))
 
 (def (plas-sketch-set! (sk : :u32vector) (eid : :fixnum))
   (let* ((nbits (fxarithmetic-shift (u32vector-length sk) 5))
-         (e     (modulo (max 0 eid) nbits))
+         (e     (fxmodulo (fxmax 0 eid) nbits))
          (word  (fxarithmetic-shift-right e 5))
          (bit   (fxand e 31)))
     (u32vector-set! sk word (fxior (u32vector-ref sk word) (fxarithmetic-shift 1 bit)))))
@@ -112,10 +123,6 @@
       'spare-reshape
       'saturated-truncate)))
 
-;; Exact bandwidth-amortized survival score (Lean Thm 22):
-;;   `survival_milli * base_mb / (base_mb + expert_mb * marginal_popcnt)`
-;; Zero-marginal Free-Rider siblings (`marg == 0`) strictly dominate equal-survival
-;; candidates that pull cold routed MoE experts across memory bandwidth!
 (def (compute-bw-amortized-score (survival-milli : :fixnum)
                                  (marginal-experts : :fixnum)
                                  (base-mb : :flonum := 667.0)
@@ -131,28 +138,28 @@
 ;; -------------------------------------------------------------------------
 
 (defstruct draft-candidate
-  (token-id       ; fixnum target vocabulary id
-   orig-idx       ; fixnum unique id within candidate pool
-   parent-orig    ; fixnum `-1` for root or parent's `orig-idx`
-   depth          ; fixnum `0` for root, `parent.depth + 1`
-   survival-milli ; fixnum `0..1000` calibrated survival probability
-   utf8-bytes     ; u8vector raw token bytes (for canonical 0-ULP sorting)
-   sketch         ; #f or u32vector[words] expert affinity sketch
-   source-tag)    ; symbol: 'root | 'mtp | 'engram | 'suffix | 'bpe-split | 'dspark
+  (token-id
+   orig-idx
+   parent-orig
+   depth
+   survival-milli
+   utf8-bytes
+   sketch
+   source-tag)
   transparent: #t)
 
 (defstruct predraft-bundle
-  (wave-epoch        ; fixnum epoch when prepared (fenced against stale launch!)
-   backend-id        ; string originating backend id
-   regime            ; symbol: 'spare-reshape | 'saturated-truncate
-   nodes             ; list of `draft-candidate` in canonical 0-ULP slot order
-   parent-slots      ; s32vector remapped canonical parent slot index per node (`-1` for root)
-   hot-sketch        ; u32vector initial hot expert sketch
-   union-sketch      ; u32vector final union expert sketch across selected nodes
-   union-popcnt      ; fixnum `popcnt(union-sketch)`
-   freed-slots       ; fixnum reclaimed from BPE coalescing
-   truncated-count   ; fixnum dropped low-survival candidates (0 unless saturated/over-budget)
-   canonical-sorted?); boolean `#t` after `canonical-sort-tree-nodes`
+  (wave-epoch
+   backend-id
+   regime
+   nodes
+   parent-slots
+   hot-sketch
+   union-sketch
+   union-popcnt
+   freed-slots
+   truncated-count
+   canonical-sorted?)
   transparent: #t)
 
 (def (predraft-bundle-fresh? (b : predraft-bundle) (current-epoch : :fixnum) (expected-backend : :string))
@@ -162,8 +169,6 @@
 
 ;; -------------------------------------------------------------------------
 ;; 4. Batch-Invariant Deterministic Canonical Slot Sorting (`0-ULP`)
-;;    Total order: `(depth, canonical-parent-slot, utf8-bytes-lex, token-id)`
-;;    Uses built-in O(n log n) `list-sort` (zero hand-rolled sort!).
 ;; -------------------------------------------------------------------------
 
 (def (%node-canon<? a pa b pb)
@@ -178,12 +183,10 @@
       (let ((ba (draft-candidate-utf8-bytes a))
             (bb (draft-candidate-utf8-bytes b)))
         (cond
-         ((u8vector-lex<? ba bb) #t)
-         ((u8vector-lex<? bb ba) #f)
+         ((%u8vec-lex<? ba bb) #t)
+         ((%u8vec-lex<? bb ba) #f)
          (else (fx< (draft-candidate-token-id a) (draft-candidate-token-id b)))))))))
 
-;; Assigns permutation-invariant canonical slot indices breadth-first by depth.
-;; Returns `(values sorted-nodes parent-slots-s32)`.
 (def (canonical-sort-tree-nodes nodes)
   (let ((max-d (let lp ((xs nodes) (m -1))
                  (if (null? xs) m (lp (cdr xs) (max m (draft-candidate-depth (car xs)))))))
@@ -200,7 +203,6 @@
                             (let ((p (if (fx< (draft-candidate-parent-orig nd) 0)
                                        -1
                                        (or (hash-get orig->slot (draft-candidate-parent-orig nd)) -1))))
-                              ;; Include only roots (`d=0`) or nodes whose parent is already placed!
                               (if (or (fx= d 0) (fx>= p 0))
                                 (flp (cdr xs) (cons (cons nd p) acc))
                                 (flp (cdr xs) acc)))
@@ -235,7 +237,7 @@
     (values toks pars n)))
 
 ;; -------------------------------------------------------------------------
-;; 5. Genuine POO Reshaper Hierarchy (Base + `.+` Incremental Subclasses)
+;; 5. Genuine POO Reshaper Hierarchy (Inheriting AlgorithmEngineBase.)
 ;; -------------------------------------------------------------------------
 
 (def (%greedy-select-tree candidates wave-budget hot-sketch base-mb exp-mb min-surv)
@@ -245,7 +247,6 @@
          (chosen   '())
          (n-chosen 0))
     (plas-sketch-union-into! union-sk hot-sketch)
-    ;; Always admit roots (`depth == 0`, `parent-orig < 0`) first (canonical order)
     (let* ((roots (list-sort
                     (lambda (a b) (%node-canon<? a -1 b -1))
                     (let rlp ((xs candidates) (acc '()))
@@ -262,7 +263,6 @@
                     (set! chosen (cons r chosen))
                     (set! n-chosen (fx+ n-chosen 1))))
                 roots))
-    ;; Iteratively pick frontier node maximizing bandwidth-amortized survival gain!
     (let grow ()
       (when (fx< n-chosen wave-budget)
         (let ((best-nd #f)
@@ -294,16 +294,28 @@
             (grow)))))
     (values (reverse chosen) union-sk (- (length candidates) n-chosen))))
 
-(.def (PlasTreeReshaper. self)
+(.def (PlasTreeReshaper. self [AlgorithmEngineBase.])
+  feature-name:        'plas-tree-reshaper
+  implementation-name: 'unboxed-expert-bitset-greedy-canonical-tree-reshaper
+  zero-ulp-exact?:     #t
   regime-name:         'spare-reshape
   base-weight-mb:      667.0
   expert-weight-mb:    85.0
   min-survival-milli:  0
   contention-slope:    0
-  .effective-threshold:
+  make-sketch:         make-plas-sketch
+  sketch-set!:         plas-sketch-set!
+  sketch-popcnt:       plas-sketch-popcnt
+  sketch-marginal:     plas-sketch-marginal-popcnt
+  bw-amortized-score:  compute-bw-amortized-score
+  canonical-sort:      canonical-sort-tree-nodes
+  effective-threshold:
   (lambda (_profile _active-tenants _wave-budget)
     (.@ self min-survival-milli))
-  .reshape:
+  .effective-threshold:
+  (lambda (profile active-tenants wave-budget)
+    (.call self effective-threshold profile active-tenants wave-budget))
+  reshape:
   (lambda (profile candidates wave-budget active-tenants wave-epoch
                    (hot-sketch-opt #f) (freed-slots 0))
     (let* ((words  (max 1 (.@ profile expert-sketch-words)))
@@ -325,22 +337,32 @@
             (plas-sketch-popcnt union-sk)
             (max 0 freed-slots)
             (max 0 dropped)
-            #t))))))
+            #t)))))
+  .reshape:
+  (lambda (profile candidates wave-budget active-tenants wave-epoch
+                   (hot-sketch-opt #f) (freed-slots 0))
+    (.call self reshape profile candidates wave-budget active-tenants wave-epoch
+           hot-sketch-opt freed-slots)))
 
-;; Spare-slot regime (Apple/Edge/single-tenant workstation GPU/NPU):
-;; INVERTS DeepInfer — NEVER truncates below constant budget `W` (`min-survival-milli: 0`)!
 (def SingleUserConstantBudgetReshaper.
   (.+ PlasTreeReshaper.
-      (.o regime-name:        'spare-reshape
-          min-survival-milli: 0)))
+      (.o implementation-name: 'single-user-constant-budget-reshaper
+          regime-name:         'spare-reshape
+          min-survival-milli:  0)))
 
-;; Saturated multi-tenant regime (cloud NVIDIA/ROCm/Ascend cluster):
-;; DeepInfer confidence-scheduled suffix truncation scaled continuously by load/ridge ratio!
 (def CloudConfidenceTruncateReshaper.
   (.+ PlasTreeReshaper.
-      (.o regime-name:        'saturated-truncate
-          min-survival-milli: 350
-          contention-slope:   120
+      (.o implementation-name: 'cloud-confidence-truncate-reshaper
+          regime-name:         'saturated-truncate
+          min-survival-milli:  350
+          contention-slope:    120
+          effective-threshold:
+          (lambda (profile active-tenants wave-budget)
+            (let* ((load  (* (max 1 active-tenants) (max 1 wave-budget)))
+                   (ridge (max 1 (.@ profile ridge-batch)))
+                   (ratio (/ (exact->inexact load) (exact->inexact ridge)))
+                   (extra (inexact->exact (floor (* 120.0 (max 0.0 (- ratio 1.0)))))))
+              (min 850 (+ 350 extra))))
           .effective-threshold:
           (lambda (profile active-tenants wave-budget)
             (let* ((load  (* (max 1 active-tenants) (max 1 wave-budget)))
@@ -349,7 +371,6 @@
                    (extra (inexact->exact (floor (* 120.0 (max 0.0 (- ratio 1.0)))))))
               (min 850 (+ 350 extra)))))))
 
-;; Unified continuous dispatcher selecting reshaper solely from `active-tenants * W` vs `ridge-batch`.
 (def (reshape-speculative-wave profile candidates wave-budget active-tenants wave-epoch
                                (hot-sketch-opt #f) (freed-slots 0)
                                (base-mb #f) (exp-mb #f))

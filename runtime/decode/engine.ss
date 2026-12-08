@@ -25,11 +25,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
+        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
         "types.ss"
         "platform-profile.ss"
         "metal-wave-actuator.ss"
-        "roofline.ss"
-        "suffix.ss"
         "causal-spec.ss"
         "continuation-batch.ss"
         "c4-diamond-salvage.ss"

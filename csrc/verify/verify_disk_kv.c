@@ -279,36 +279,6 @@ static int verify_one_kv_dtype(const char *backend_name, int32_t kv_dtype, uint3
         if (ds_reader) kont_disk_store_destroy(ds_reader);
         if (ds_writer) kont_disk_store_destroy(ds_writer);
         rm_tree_shallow(peer_dir);
-
-        /* Verify POSIX atomic monotonic coordinator epoch ledger + corruption fail-closed */
-        char led_path[256];
-        snprintf(led_path, sizeof(led_path), "/tmp/kont-epoch-ledger-%ld-%u.bin", (long)getpid(), salt);
-        (void)unlink(led_path);
-        if (kont_epoch_ledger_read(led_path) != 0 ||
-            kont_epoch_ledger_persist(led_path, 1ULL) != 1 ||
-            kont_epoch_ledger_persist(led_path, 3ULL) != 3 ||
-            kont_epoch_ledger_persist(led_path, 2ULL) != -2 ||
-            kont_epoch_ledger_persist(led_path, 3ULL) != -2 ||
-            kont_epoch_ledger_read(led_path) != 3) {
-            ok = 0;
-        }
-        if (ok) {
-            int cfd = open(led_path, O_RDWR);
-            if (cfd >= 0) {
-                uint8_t b0 = 0u;
-                if (read(cfd, &b0, 1u) == 1) {
-                    b0 ^= 0xFFu;
-                    (void)lseek(cfd, 0, SEEK_SET);
-                    (void)write(cfd, &b0, 1u);
-                }
-                close(cfd);
-            }
-            if (kont_epoch_ledger_read(led_path) >= 0 ||
-                kont_epoch_ledger_persist(led_path, 4ULL) >= 0) {
-                ok = 0;
-            }
-        }
-        (void)unlink(led_path);
     }
 
     kont_disk_store_destroy(ds2);

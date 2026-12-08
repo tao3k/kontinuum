@@ -4,9 +4,9 @@
 ;;;
 ;;; Yuanxu Implementation Objects for `runtime/decode/` (`runtime/decode/objects.ss`).
 
-(import "types.ss"
-        "roofline.ss"
-        "suffix.ss"
+(import :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        "types.ss"
         "engine.ss")
 
 (export

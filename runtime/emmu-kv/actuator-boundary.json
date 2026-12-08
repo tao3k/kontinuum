@@ -37,7 +37,9 @@
     "native-scheme-spec-memo-index-h21-compactor",
     "native-scheme-profile-bundle-atomic-registry",
     "std-algorithms-stratified-quant-interval-pruner-packstore-residency-vm",
-    "std-algorithms-single-stream-suffix-engram-latent-propagator"
+    "std-algorithms-single-stream-suffix-engram-latent-propagator",
+    "std-testing-hygienic-poo-pbt-complexity-bench",
+    "std-algorithms-spec-roofline-plas-tree-reshaper-full-convergence"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_gguf_store_",
@@ -109,7 +111,8 @@
     "csrc/backends/metal/metal_graph_store.m",
     "csrc/backends/cuda/cuda_graph_capture.cuh",
     "csrc/ffi-mtl-graph.ss",
-    "csrc/core/offheap_session_kdf.c"
+    "csrc/core/offheap_session_kdf.c",
+    "csrc/core/epoch_ledger.c"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",

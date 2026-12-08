@@ -17,6 +17,7 @@
     (types)
     (contracts)
     (ops)
+    (testing)
     (algorithms
       +smooth-roofline
       +csr-graph
@@ -29,7 +30,9 @@
       +quant-codecs
       +suffix-automaton
       +ngram-engram
-      +latent-micro-propagator)
+      +latent-micro-propagator
+      +spec-roofline
+      +plas-tree-reshaper)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

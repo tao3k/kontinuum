@@ -40,6 +40,10 @@
    forbidden-c-files:            [(List String)]
    forbidden-c-symbols:          [(List String)]
    cpu-no-cast-dirs:             [(List String)]
+   pure-scheme-module-boundaries:
+   [(Record
+     std:  [(Record forbidden-import-prefix: [String])]
+     emmu: [(Record forbidden-import-prefix: [String])])]
    forbidden-cpu-cast-imports:   [(List String)]
    governed-portable-tile-files: [(List String)]
    forbidden-vendor-gpu-tokens:  [(List String)]

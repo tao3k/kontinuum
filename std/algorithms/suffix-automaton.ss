@@ -60,13 +60,18 @@
 (def (suffix-drafter-size (sd : %suffix-drafter))
   (%suffix-drafter-len sd))
 
+;; Zero-allocation 56-bit fixnum polynomial/xor mix (never overflows 60-bit fixnum).
 (def (%ngram-key (vec : :s32vector) (start : :fixnum) (n : :fixnum))
-  (let lp ((i 0) (h (+ (* n 2654435761) 1469598103)))
+  (let lp ((i 0) (h (fxand (fx+ (fx* n 26544357) 1469598103) #x00FFFFFFFFFFFFFF)))
     (if (fx>= i n)
-      (bitwise-and h #x3FFFFFFFFFFFFFFF)
-      (let* ((tok (s32vector-ref vec (fx+ start i)))
-             (h2  (bitwise-xor h (+ tok (* (fx+ i 1) 1000003)))))
-        (lp (fx+ i 1) (bitwise-and (* h2 16777619) #x3FFFFFFFFFFFFFFF))))))
+      h
+      (let* ((tok (fxand (s32vector-ref vec (fx+ start i)) #x3FFFFFFF))
+             (x   (fxxor h (fx+ tok (fx* (fx+ i 1) 1000003))))
+             (lo  (fxand x #x0FFFFFFF))
+             (hi  (fxarithmetic-shift-right x 28))
+             (h2  (fxand (fx+ (fx* lo 16777619) (fxxor (fx* hi 26544357) hi))
+                         #x00FFFFFFFFFFFFFF)))
+        (lp (fx+ i 1) h2)))))
 
 (def (%ngram-matches? (vec : :s32vector) (a : :fixnum) (b : :fixnum) (n : :fixnum))
   (let lp ((i 0))

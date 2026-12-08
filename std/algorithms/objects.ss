@@ -15,7 +15,9 @@
         "quant-codecs.ss"
         "suffix-automaton.ss"
         "ngram-engram.ss"
-        "latent-micro-propagator.ss")
+        "latent-micro-propagator.ss"
+        "spec-roofline.ss"
+        "plas-tree-reshaper.ss")
 
 (export
   SmoothRooflineOptimizer.
@@ -29,4 +31,8 @@
   QuantCodecEngine.
   SuffixTreeDrafter.
   OpenAddressedEngramPrior.
-  LatentMicroPropagatorBase.)
+  LatentMicroPropagatorBase.
+  SpeculativeRooflineSolver.
+  PlasTreeReshaper.
+  SingleUserConstantBudgetReshaper.
+  CloudConfidenceTruncateReshaper.)

@@ -2,21 +2,29 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; First-Principles Hardware Roofline & Coupon-Collector MoE Analytical Solver
-;;; (`runtime/decode/roofline.ss`).
+;;; Top-Level Yuanxu `Std.Algorithms` Engine: First-Principles Hardware Roofline
+;;; & Coupon-Collector MoE Analytical Speculative Horizon Solver
+;;; (`std/algorithms/spec-roofline.ss`).
 ;;;
-;;; Implements the closed-form physics equations proved in
-;;; `dev/proofs/lean/SpeculativeDecodeEngine.lean` (Theorems 2-5):
-;;;   1. Coupon-Collector + Zipf MoE unique-expert scaling U(B)
-;;;   2. Memory-bandwidth verification floor T_verify(B) = M(U(B)) / BW_eff
-;;;   3. Sparse-bucket regime detector (mean tokens/expert <= 4 -> coalesced GEMV)
-;;;   4. Amdahl speculative effective throughput E[tau(gamma, alpha)] / T_total
-;;;   5. Optimal horizon gamma* selector for any (model, alpha, T_draft, BW)
+;;; Formal Feature Name:        `speculative-roofline-solver`
+;;; Formal Implementation Name: `coupon-collector-zipf-amdahl-speculative-roofline`
+;;;
+;;; Architectural Properties:
+;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports, 100% hardware-agnostic.
+;;;   - Closed-form physics equations proved in
+;;;     `dev/proofs/lean/SpeculativeDecodeEngine.lean` (Theorems 2-5):
+;;;       1. Coupon-Collector + Zipf MoE unique-expert scaling `U(B)`
+;;;       2. Memory-bandwidth verification floor `T_verify(B) = M(U(B)) / BW_eff`
+;;;       3. Sparse-bucket regime detector (`mean tokens/expert <= 4 -> coalesced GEMV`)
+;;;       4. Amdahl speculative effective throughput `E[tau(gamma, alpha)] / T_total`
+;;;       5. Optimal horizon `gamma*` selector for any `(model, alpha, T_draft, BW)`
 
-(import (only-in :clan/poo/object .@)
-        "types.ss")
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
+  (struct-out moe-model-hw-spec)
+  (struct-out roofline-estimate)
   +hw-spec-gemma4-26b+
   +hw-spec-qwen4-35b+
   moe-expected-unique-experts
@@ -26,11 +34,38 @@
   estimate-platform-roofline
   select-optimal-gamma
   select-platform-optimal-gamma
-  required-tau-for-tps)
+  required-tau-for-tps
+  SpeculativeRooflineSolver.)
 
-;; Silicon-calibrated active-weight profiles (M2 Pro, empirically validated U(B)):
-;;   Gemma-4-26B-A4B: 30L Q4_0 + Q6_K LM-head (E=128, k=8), U(1)=8, U(8)=39, U(16)=55, U(32)=66
-;;   Qwen4-35B-A3B:   40L IQ4_XS/Q4_K/Q8_0 + Q6_K LM-head (E=256, k=8), U(1)=8, U(8)=51, U(16)=76, U(32)=93
+(defstruct moe-model-hw-spec
+  ((name         : :string)
+   (num-experts  : :fixnum)
+   (top-k        : :fixnum)
+   (dense-mb     : :flonum)
+   (lm-head-mb   : :flonum)
+   (expert-mb    : :flonum)
+   (zipf-factor  : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#moe-model-hw-spec)
+
+(defstruct roofline-estimate
+  ((batch-size          : :fixnum)
+   (unique-experts      : :flonum)
+   (mean-toks-per-exp   : :flonum)
+   (active-mb           : :flonum)
+   (verify-ms           : :flonum)
+   (verify-roofline-tps : :flonum)
+   (expected-tau        : :flonum)
+   (effective-tps       : :flonum)
+   (sparse-gemv-needed? : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#roofline-estimate)
+
+;; Silicon-calibrated active-weight profiles (empirically validated U(B)):
+;;   Gemma-4-26B-A4B: E=128, k=8, U(1)=8, U(8)=39, U(16)=55, U(32)=66
+;;   Qwen4-35B-A3B:   E=256, k=8, U(1)=8, U(8)=51, U(16)=76, U(32)=93
 (def +hw-spec-gemma4-26b+
   (make-moe-model-hw-spec "gemma-4-26b-a4b" 128 8 885.0 605.0 100.4 0.62))
 
@@ -48,7 +83,6 @@
     (if (<= B 1)
       k
       (let* ((uniform-u (* E (- 1.0 (expt (- 1.0 (/ k E)) bf))))
-             ;; Empirical Zipf skew pulls unique count smoothly down from uniform coupon-collector
              (skewed-u  (+ k (* zf (- uniform-u k)))))
         (min E (* bf k) (max k skewed-u))))))
 
@@ -70,7 +104,6 @@
         (/ (- 1.0 (expt a (exact->inexact (+ g 1)))) (- 1.0 a))))))
 
 ;; Minimum accepted tokens tau* needed to achieve target-tps given total wave wall time (ms).
-;; Directly implements Lean Theorem 4: tau >= ceil(target_tps * total_ms / 1000).
 (def (required-tau-for-tps (target-tps : :flonum) (total-ms : :flonum))
   (/ (* target-tps total-ms) 1000.0))
 
@@ -87,7 +120,6 @@
          (U (moe-expected-unique-experts spec b-clamped k-used))
          (m-bar (/ (exact->inexact (* b-clamped k-used)) (max 1.0 U)))
          (active-mb (moe-active-bytes-mb spec U))
-         ;; bw-gbps GB/s = bw-gbps MB/ms
          (verify-ms (/ active-mb (max 1.0 bw-gbps)))
          (verify-tps (/ (* (exact->inexact b-clamped) 1000.0) (max 1e-6 verify-ms)))
          (tau (expected-accept-length (- b-clamped 1) alpha))
@@ -97,10 +129,7 @@
      b-clamped U m-bar active-mb verify-ms verify-tps tau eff-tps (<= m-bar 4.0))))
 
 ;; Multi-platform profile-driven roofline (ADR-0154, Lean Thms 26-28):
-;; reads `bandwidth-gbps` and `dma-h2d-us` from any `AcceleratorProfileContract`
-;; (Apple Metal, NVIDIA CUDA, Huawei Ascend CANN, AMD ROCm, Vulkan, CPU SIMD).
-;; When `overlap?` is true, Wave `t+1` drafting + H2D DMA hides behind Wave `t` verify:
-;;   `total_ms = max(verify_ms, t_draft_ms + dma_h2d_ms)`.
+;; reads `bandwidth-gbps` and `dma-h2d-us` from any POO accelerator profile object.
 (def (estimate-platform-roofline profile
                                  (spec : moe-model-hw-spec)
                                  (B : :fixnum)
@@ -127,7 +156,7 @@
     (make-roofline-estimate
       b-clamped U m-bar active-mb verify-ms verify-tps tau eff-tps (<= m-bar 4.0))))
 
-;; Sweep gamma in [0 .. max-gamma] using a declarative `AcceleratorProfileContract`.
+;; Sweep gamma in [0 .. max-gamma] using a POO accelerator profile.
 (def (select-platform-optimal-gamma profile
                                     (spec : moe-model-hw-spec)
                                     (alpha : :flonum)
@@ -146,7 +175,7 @@
           (lp (+ g 1) g est)
           (lp (+ g 1) best-g best-est))))))
 
-;; Sweep gamma in [0 .. max-gamma] and return `(values best-gamma best-estimate)` maximizing effective TPS.
+;; Sweep gamma in [0 .. max-gamma] returning `(values best-gamma best-estimate)`.
 (def (select-optimal-gamma (spec : moe-model-hw-spec)
                            (alpha : :flonum)
                            (t-draft-per-tok-ms : :flonum)
@@ -163,3 +192,25 @@
                    (roofline-estimate-effective-tps best-est)))
           (lp (+ g 1) g est)
           (lp (+ g 1) best-g best-est))))))
+
+(def %fn-expected-unique-experts moe-expected-unique-experts)
+(def %fn-active-bytes-mb moe-active-bytes-mb)
+(def %fn-expected-accept-length expected-accept-length)
+(def %fn-required-tau-for-tps required-tau-for-tps)
+(def %fn-estimate-decode-roofline estimate-decode-roofline)
+(def %fn-estimate-platform-roofline estimate-platform-roofline)
+(def %fn-select-optimal-gamma select-optimal-gamma)
+(def %fn-select-platform-optimal-gamma select-platform-optimal-gamma)
+
+(.def (SpeculativeRooflineSolver. self [AlgorithmEngineBase.])
+  feature-name: 'speculative-roofline-solver
+  implementation-name: 'coupon-collector-zipf-amdahl-speculative-roofline
+  zero-ulp-exact?: #t
+  expected-unique-experts: %fn-expected-unique-experts
+  active-bytes-mb: %fn-active-bytes-mb
+  expected-accept-length: %fn-expected-accept-length
+  required-tau-for-tps: %fn-required-tau-for-tps
+  estimate-roofline: %fn-estimate-decode-roofline
+  estimate-platform-roofline: %fn-estimate-platform-roofline
+  select-optimal-gamma: %fn-select-optimal-gamma
+  select-platform-optimal-gamma: %fn-select-platform-optimal-gamma)

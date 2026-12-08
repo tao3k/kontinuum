@@ -18,9 +18,9 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/roofline
-        :tao3k/kontinuum/runtime/decode/suffix
         :tao3k/kontinuum/runtime/decode/causal-spec
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/emmu-kv/types
