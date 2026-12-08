@@ -13,6 +13,7 @@
 (export +canonical-client-routes+
         +admitted-server-routes+
         +rc-max-u32+
+        +rc-max-u64+
         +rc-max-ts-ms+
         +rc-max-port+
         canonical-client-route?
@@ -20,9 +21,12 @@
         assert-admitted-server-route!
         rc-opt-exact-int
         rc-any-invalid?
+        rc-query-exact-int
+        rc-single-segment-tail
         validate-canonical-generate-request)
 
 (def +rc-max-u32+ #xffffffff)
+(def +rc-max-u64+ #xffffffffffffffff)
 (def +rc-max-ts-ms+ #xfffffffffffffff)
 (def +rc-max-port+ 65535)
 
@@ -48,6 +52,76 @@
      ((null? rs) #f)
      ((eq? (car rs) 'invalid) #t)
      (else (lp (cdr rs))))))
+
+;;; Fail-closed anchored query-parameter exact integer extractor (`ADR-0169`).
+;;; Parses ONLY after `?` at exact `?key=` or `&key=` parameter boundaries,
+;;; requiring ASCII decimal digits (optional leading `-` only when `min-v < 0`).
+;;; Returns `default` when absent, exact integer in `[min-v, max-v]`, or `'invalid`.
+(def (rc-query-exact-int (path : :string) (key : :string) default min-v max-v)
+  (let* ((n  (string-length path))
+         (kn (string-length key))
+         (q  (let lp ((i 0))
+               (cond
+                ((fx>= i n) #f)
+                ((char=? (string-ref path i) #\?) i)
+                (else (lp (fx+ i 1)))))))
+    (if (not q)
+      default
+      (let scan ((i (fx+ q 1)))
+        (if (fx>= i n)
+          default
+          (let* ((amp (let lp2 ((j i))
+                        (if (or (fx>= j n) (char=? (string-ref path j) #\&)) j (lp2 (fx+ j 1)))))
+                 (match-key?
+                  (and (fx> (fx- amp i) kn)
+                       (char=? (string-ref path (fx+ i kn)) #\=)
+                       (let ck ((k 0))
+                         (cond
+                          ((fx>= k kn) #t)
+                          ((char=? (string-ref path (fx+ i k)) (string-ref key k)) (ck (fx+ k 1)))
+                          (else #f))))))
+            (if match-key?
+              (let ((vs (fx+ i kn 1)))
+                (if (fx>= vs amp)
+                  'invalid
+                  (let* ((neg? (char=? (string-ref path vs) #\-))
+                         (ds   (if neg? (fx+ vs 1) vs)))
+                    (if (or (fx>= ds amp)
+                            (let chk ((p ds))
+                              (cond
+                               ((fx>= p amp) #f)
+                               ((let ((c (string-ref path p)))
+                                  (or (char<? c #\0) (char>? c #\9))) #t)
+                               (else (chk (fx+ p 1))))))
+                      'invalid
+                      (let ((v (string->number (substring path vs amp))))
+                        (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
+                          v
+                          'invalid))))))
+              (scan (fx+ amp 1)))))))))
+
+;;; Strict single-segment tail extractor for REST item paths like `/v1/protocols/{id}` (`ADR-0169`).
+;;; Returns the non-empty tail string when `path` starts with `prefix` and the tail
+;;; contains zero `/`, `?`, `#`, or `..` path-traversal segments; otherwise `#f`.
+(def (rc-single-segment-tail (prefix : :string) (path : :string))
+  (let ((pn (string-length prefix))
+        (sn (string-length path)))
+    (and (fx> sn pn)
+         (let ck ((i 0))
+           (cond
+            ((fx>= i pn) #t)
+            ((char=? (string-ref prefix i) (string-ref path i)) (ck (fx+ i 1)))
+            (else #f)))
+         (let scan ((i pn))
+           (cond
+            ((fx>= i sn) #t)
+            ((let ((c (string-ref path i)))
+               (or (char=? c #\/) (char=? c #\?) (char=? c #\#))) #f)
+            ((and (char=? (string-ref path i) #\.)
+                  (fx< (fx+ i 1) sn)
+                  (char=? (string-ref path (fx+ i 1)) #\.)) #f)
+            (else (scan (fx+ i 1)))))
+         (substring path pn sn))))
 
 (def (%rc-get obj (key : :string))
   (and (hash-table? obj) (hash-key? obj key) (hash-ref obj key)))

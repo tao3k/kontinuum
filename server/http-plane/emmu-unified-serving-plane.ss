@@ -17,7 +17,7 @@
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
-                 %has-prefix? %str-find-substr)
+                 %has-prefix?)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-classify-path)
         :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
@@ -37,6 +37,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
+        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+                 +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-unified-wave-route
@@ -81,33 +83,18 @@
         (hash-put! *emmu-session-firewall-table* tenant fw)
         fw)))
 
-(def (%extract-query-tenant-domain (path : :string))
-  (let* ((needle "tenant_domain=")
-         (idx    (%str-find-substr path needle 0)))
-    (and idx
-         (let* ((n     (string-length path))
-                (start (fx+ idx (string-length needle)))
-                (end   (let lp2 ((j start))
-                         (if (or (fx>= j n) (char=? (string-ref path j) #\&)) j (lp2 (fx+ j 1)))))
-                (v     (string->number (substring path start end))))
-           (and (integer? v) (exact? v) (>= v 0) v)))))
-
 (def (%asg-json-resp (ok? : :boolean) (code : :fixnum) ht)
   (let ((out (hash-copy ht)))
     (hash-put! out "ok" ok?)
     (values code "application/json" (tl-to-json out))))
 
 (def (%parse-positive-int j key default-val)
-  (let ((v (hash-get j key)))
-    (cond ((not v) default-val)
-          ((and (fixnum? v) (> v 0)) v)
-          (else #f))))
+  (let ((v (rc-opt-exact-int j key default-val 1 +rc-max-u32+)))
+    (if (eq? v 'invalid) #f v)))
 
 (def (%parse-nonneg-int j key default-val)
-  (let ((v (hash-get j key)))
-    (cond ((not v) default-val)
-          ((and (fixnum? v) (>= v 0)) v)
-          (else #f))))
+  (let ((v (rc-opt-exact-int j key default-val 0 +rc-max-u32+)))
+    (if (eq? v 'invalid) #f v)))
 
 ;; Composable IoC HTTP/SSE router for the unified whole-layer EMMU serving plane.
 ;; Returns `(values status content-type body)` for handled routes or `#f` otherwise.
@@ -597,11 +584,19 @@
                            ("os_pressure_level" plvl)
                            ("union_cand_count" cand-cnt))))))))))))
    ;; ADR-0115: Per-Tenant Online Calibrated EMA + CEGAR Telemetry Inspection
+   ;; Strictly anchored to exact `/v1/emmu/sessions/telemetry` or `?` query string (`ADR-0169`).
    ((and (equal? method "GET")
-         (%has-prefix? "/v1/emmu/sessions/telemetry" path))
-    (let* ((q-ten (%extract-query-tenant-domain path))
+         (or (string=? path "/v1/emmu/sessions/telemetry")
+             (%has-prefix? "/v1/emmu/sessions/telemetry?" path)))
+    (let* ((q-ten (rc-query-exact-int path "tenant_domain" #f 0 +rc-max-u32+))
            (j     (and (not q-ten) (> (string-length body) 0) (tl-parse-json body)))
-           (tenant (or q-ten (and j (hash-get j "tenant_domain")) 0)))
+           (b-ten (and (hash-table? j) (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
+           (tenant (cond
+                    ((eq? q-ten 'invalid) #f)
+                    (q-ten q-ten)
+                    ((eq? b-ten 'invalid) #f)
+                    (b-ten b-ten)
+                    (else 0))))
       (if (not (valid-tenant-domain? tenant))
           (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain")))
           (let ((snap

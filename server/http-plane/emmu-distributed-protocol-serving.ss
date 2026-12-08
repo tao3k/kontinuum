@@ -17,9 +17,7 @@
 ;;;   - `POST /v1/protocols/negotiate`    (Plane-1 fail-closed cap negotiation & dispatch)
 ;;;   - `POST /v1/routing/cache-affinity` (K8s GIE EPP / SGLang drain-aware affinity probe)
 
-(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
-                 %has-prefix?)
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+(import :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -29,6 +27,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
+        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+                 +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid? rc-single-segment-tail)
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-distributed-protocol-route
@@ -44,10 +44,6 @@
   (let ((cp (hash-copy ht)))
     (hash-put! cp "ok" ok?)
     (values code "application/json" (tl-to-json cp))))
-
-(def (%json-int j k default)
-  (let ((v (hash-get j k)))
-    (if (and (integer? v) (exact? v)) v default)))
 
 (def (%json-str j k default)
   (let ((v (hash-get j k)))
@@ -126,18 +122,20 @@
       (%alist->json-hash (graceful-drain-telemetry drain-coord))
       (hash ("drain_state" "inactive") ("lock_held" #f))))
    ((eq? op 'quota-admit)
-    (let* ((req-sess   (%json-int j "req_sessions" 1))
-           (req-bytes  (%json-int j "req_bytes" 1024))
-           (req-tokens (%json-int j "req_tokens" 32)))
-      (let-values (((ok? code qinfo)
-                    (admit-tenant-silicon-quota!
-                      quota-ctrl drain-coord tenant req-sess req-bytes req-tokens)))
-        (hash ("admitted" ok?)
-              ("http_status" code)
-              ("reason" (symbol->string (let ((p (assq 'reason qinfo))) (if p (cdr p) 'ok))))
-              ("active_sessions" (let ((p (assq 'active-sessions qinfo))) (if p (cdr p) 0)))
-              ("used_bytes" (let ((p (assq 'used-bytes qinfo))) (if p (cdr p) 0)))
-              ("used_tokens" (let ((p (assq 'used-tokens qinfo))) (if p (cdr p) 0)))))))
+    (let ((req-sess   (rc-opt-exact-int j "req_sessions" 1 0 +rc-max-ts-ms+))
+          (req-bytes  (rc-opt-exact-int j "req_bytes" 1024 0 +rc-max-ts-ms+))
+          (req-tokens (rc-opt-exact-int j "req_tokens" 32 0 +rc-max-ts-ms+)))
+      (if (rc-any-invalid? (list req-sess req-bytes req-tokens))
+        (hash ("admitted" #f) ("http_status" 400) ("error" "invalid-quota-params"))
+        (let-values (((ok? code qinfo)
+                      (admit-tenant-silicon-quota!
+                        quota-ctrl drain-coord tenant req-sess req-bytes req-tokens)))
+          (hash ("admitted" ok?)
+                ("http_status" code)
+                ("reason" (symbol->string (let ((p (assq 'reason qinfo))) (if p (cdr p) 'ok))))
+                ("active_sessions" (let ((p (assq 'active-sessions qinfo))) (if p (cdr p) 0)))
+                ("used_bytes" (let ((p (assq 'used-bytes qinfo))) (if p (cdr p) 0)))
+                ("used_tokens" (let ((p (assq 'used-tokens qinfo))) (if p (cdr p) 0))))))))
    ((eq? op 'audit-verify)
     (let ((v (verify-emmu-audit-chain audit-ctrl)))
       (hash ("valid" (cdr (assq 'valid? v)))
@@ -148,34 +146,38 @@
    ((eq? op 'policy-telemetry)
     (%alist->json-hash (audit-chain-policy-telemetry audit-ctrl)))
    ((eq? op 'policy-reload)
-    (let* ((new-ep  (%json-int j "policy_epoch" (+ (AuditChainPolicyController-policy-epoch audit-ctrl) 1)))
-           (msess   (%json-int j "max_sessions" (AuditChainPolicyController-max-sessions audit-ctrl)))
-           (mbytes  (%json-int j "max_bytes" (AuditChainPolicyController-max-bytes audit-ctrl)))
-           (mtoks   (%json-int j "max_tokens" (AuditChainPolicyController-max-tokens audit-ctrl)))
-           (maudit  (%json-int j "max_audit_bytes" (AuditChainPolicyController-max-audit-bytes audit-ctrl)))
-           (res     (apply-emmu-policy-reload!
-                      audit-ctrl tenant new-ep msess mbytes mtoks maudit
-                      quota-ctrl: quota-ctrl)))
-      (hash ("applied" (cdr (assq 'applied? res)))
-            ("status" (symbol->string (cdr (assq 'status res))))
-            ("http_status" (cdr (assq 'http-status res)))
-            ("policy_epoch" (cdr (assq 'policy-epoch res)))
-            ("max_sessions" (cdr (assq 'max-sessions res))))))
+    (let ((new-ep  (rc-opt-exact-int j "policy_epoch" (+ (AuditChainPolicyController-policy-epoch audit-ctrl) 1) 0 +rc-max-ts-ms+))
+          (msess   (rc-opt-exact-int j "max_sessions" (AuditChainPolicyController-max-sessions audit-ctrl) 0 +rc-max-ts-ms+))
+          (mbytes  (rc-opt-exact-int j "max_bytes" (AuditChainPolicyController-max-bytes audit-ctrl) 0 +rc-max-ts-ms+))
+          (mtoks   (rc-opt-exact-int j "max_tokens" (AuditChainPolicyController-max-tokens audit-ctrl) 0 +rc-max-ts-ms+))
+          (maudit  (rc-opt-exact-int j "max_audit_bytes" (AuditChainPolicyController-max-audit-bytes audit-ctrl) 0 +rc-max-ts-ms+)))
+      (if (rc-any-invalid? (list new-ep msess mbytes mtoks maudit))
+        (hash ("applied" #f) ("http_status" 400) ("error" "invalid-policy-reload-params"))
+        (let ((res (apply-emmu-policy-reload!
+                     audit-ctrl tenant new-ep msess mbytes mtoks maudit
+                     quota-ctrl: quota-ctrl)))
+          (hash ("applied" (cdr (assq 'applied? res)))
+                ("status" (symbol->string (cdr (assq 'status res))))
+                ("http_status" (cdr (assq 'http-status res)))
+                ("policy_epoch" (cdr (assq 'policy-epoch res)))
+                ("max_sessions" (cdr (assq 'max-sessions res))))))))
    ((eq? op 'session-register)
-    (let* ((sid   (%json-str j "session_id" "sess-default"))
-           (model (%json-str j "model" "generic-model"))
-           (ck    (%json-str j "prompt_cache_key" ""))
-           (ep    (%json-int j "checkpoint_epoch" 1))
-           (rec   (distributed-protocol-bridge-register-session!
-                    br sid tenant model prompt-cache-key: ck checkpoint-epoch: ep))
-           (fp    (distributed-protocol-bridge-compute-fingerprint
-                    tenant ep (AuditChainPolicyController-policy-epoch audit-ctrl) sid)))
-      (hash ("registered" #t)
-            ("session_id" (DistributedSessionAffinity-session-id rec))
-            ("model_family" (DistributedSessionAffinity-model-family rec))
-            ("prompt_cache_key" (DistributedSessionAffinity-prompt-cache-key rec))
-            ("checkpoint_epoch" (DistributedSessionAffinity-checkpoint-epoch rec))
-            ("cluster_fingerprint" fp))))
+    (let ((sid   (%json-str j "session_id" "sess-default"))
+          (model (%json-str j "model" "generic-model"))
+          (ck    (%json-str j "prompt_cache_key" ""))
+          (ep    (rc-opt-exact-int j "checkpoint_epoch" 1 0 +rc-max-ts-ms+)))
+      (if (eq? ep 'invalid)
+        (hash ("registered" #f) ("http_status" 400) ("error" "invalid-session-register-params"))
+        (let* ((rec (distributed-protocol-bridge-register-session!
+                      br sid tenant model prompt-cache-key: ck checkpoint-epoch: ep))
+               (fp  (distributed-protocol-bridge-compute-fingerprint
+                      tenant ep (AuditChainPolicyController-policy-epoch audit-ctrl) sid)))
+          (hash ("registered" #t)
+                ("session_id" (DistributedSessionAffinity-session-id rec))
+                ("model_family" (DistributedSessionAffinity-model-family rec))
+                ("prompt_cache_key" (DistributedSessionAffinity-prompt-cache-key rec))
+                ("checkpoint_epoch" (DistributedSessionAffinity-checkpoint-epoch rec))
+                ("cluster_fingerprint" fp))))))
    (else (hash ("error" "unsupported_operation")))))
 
 (def (dispatch-emmu-distributed-protocol-route
@@ -203,25 +205,25 @@
         (hash-put! tel "protocol_count" (length (protocol-registry-ids reg)))
         (%dpb-json #t 200 tel)))
 
-     ;; 3. Single composed json-proto protocol item
-     ((and (string=? method "GET") (%has-prefix? "/v1/protocols/" path))
-      (let* ((pid  (substring path 14 (string-length path)))
-             (item (protocol-registry-item-json reg pid)))
-        (if item
-          (%dpb-json #t 200 (hash ("protocol_id" pid)
-                                  ("node_id" (DistributedProtocolBridge-node-id br))
-                                  ("protocol" item)))
-          (%dpb-json #f 404 (hash ("error" "protocol_not_found")
-                                  ("protocol_id" pid))))))
+     ;; 3. Single composed json-proto protocol item (strict single-segment tail, ADR-0169)
+     ((and (string=? method "GET") (rc-single-segment-tail "/v1/protocols/" path))
+      => (lambda (pid)
+           (let ((item (protocol-registry-item-json reg pid)))
+             (if item
+               (%dpb-json #t 200 (hash ("protocol_id" pid)
+                                       ("node_id" (DistributedProtocolBridge-node-id br))
+                                       ("protocol" item)))
+               (%dpb-json #f 404 (hash ("error" "protocol_not_found")
+                                       ("protocol_id" pid)))))))
 
      ;; 4. Tenant-sealed runtime json-proto extension load with Plane-1 capacity/schema gate
      ((and (string=? method "POST") (string=? path "/v1/protocols/load"))
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (%dpb-json #f 400 (hash ("error" "invalid-json-body")))
-          (let ((tenant (%json-int j "tenant_domain" 0)))
+          (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
             (cond
-             ((<= tenant 0)
+             ((or (eq? tenant 'invalid) (<= tenant 0))
               (%dpb-json #f 403 (hash ("error" "invalid-tenant-domain"))))
              ((and (procedure? fw-quarantined?) (fw-quarantined? tenant))
               (%dpb-json #f 403 (hash ("error" "tenant-firewall-quarantined"))))
@@ -267,17 +269,19 @@
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (%dpb-json #f 400 (hash ("error" "invalid-json-body")))
-          (let ((tenant (%json-int j "tenant_domain" 0)))
+          (let ((tenant   (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+))
+                (req-caps (rc-opt-exact-int j "required_caps" 0 0 +rc-max-ts-ms+)))
             (cond
-             ((<= tenant 0)
+             ((or (eq? tenant 'invalid) (<= tenant 0))
               (%dpb-json #f 403 (hash ("error" "invalid-tenant-domain"))))
+             ((eq? req-caps 'invalid)
+              (%dpb-json #f 400 (hash ("error" "invalid-negotiate-params"))))
              ((and (procedure? fw-quarantined?) (fw-quarantined? tenant))
               (%dpb-json #f 403 (hash ("error" "tenant-firewall-quarantined"))))
              (else
               (let* ((pid        (%json-str j "protocol_id" "kontinuum-emmu-silicon-control-v1"))
                      (proto-obj  (protocol-registry-get reg pid))
                      (op         (%json-op-sym j))
-                     (req-caps   (%json-int j "required_caps" 0))
                      (neg        (distributed-protocol-bridge-negotiate!
                                    br tenant (and proto-obj #t) op
                                    required-caps: req-caps
@@ -316,38 +320,40 @@
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (%dpb-json #f 400 (hash ("error" "invalid-json-body")))
-          (let* ((tenant    (%json-int j "tenant_domain" 0))
-                 (model     (%json-str j "model" "generic-model"))
-                 (sid       (let ((s1 (%json-str j "session_id" "")))
-                              (if (> (string-length s1) 0) s1 (%json-str j "previous_response_id" ""))))
-                 (ck        (%json-str j "prompt_cache_key" ""))
-                 (xm-ok?    (%json-bool j "cross_model_bridge" #t))
-                 (pr        (distributed-protocol-bridge-probe-affinity!
-                              br tenant model
-                              session-id: sid
-                              prompt-cache-key: ck
-                              cross-model-bridge-enabled?: xm-ok?
-                              drain-coord: drain-c
-                              quota-ctrl: quota-c
-                              audit-ctrl: audit-c)))
-            (%dpb-json #t (cdr (assq 'http-status pr))
-              (hash ("protocol_id" "kontinuum-emmu-silicon-control-v1")
-                    ("cache_engine" "emmu-cache")
-                    ("hardware_dpb_caps" (distributed-protocol-bridge-caps))
-                    ("node_id" (cdr (assq 'node-id pr)))
-                    ("model" model)
-                    ("model_family" (cdr (assq 'model-family pr)))
-                    ("resident" (cdr (assq 'resident? pr)))
-                    ("is_sleeping" (cdr (assq 'is-sleeping? pr)))
-                    ("locality" (cdr (assq 'locality-wire pr)))
-                    ("affinity_score" (cdr (assq 'affinity-score pr)))
-                    ("score_milli" (cdr (assq 'score-milli pr)))
-                    ("recommended_action" (cdr (assq 'action-wire pr)))
-                    ("cache_affinity_key" (cdr (assq 'cache-affinity-key pr)))
-                    ("cluster_fingerprint" (cdr (assq 'cluster-fingerprint pr)))
-                    ("active_inflight" (cdr (assq 'active-inflight pr)))
-                    ("checkpoint_epoch" (cdr (assq 'checkpoint-epoch pr)))
-                    ("policy_epoch" (cdr (assq 'policy-epoch pr)))
-                    ("audit_chain_seq" (cdr (assq 'audit-chain-seq pr)))))))))
+          (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
+            (if (or (eq? tenant 'invalid) (<= tenant 0))
+              (%dpb-json #f 403 (hash ("error" "invalid-tenant-domain")))
+              (let* ((model     (%json-str j "model" "generic-model"))
+                     (sid       (let ((s1 (%json-str j "session_id" "")))
+                                  (if (> (string-length s1) 0) s1 (%json-str j "previous_response_id" ""))))
+                     (ck        (%json-str j "prompt_cache_key" ""))
+                     (xm-ok?    (%json-bool j "cross_model_bridge" #t))
+                     (pr        (distributed-protocol-bridge-probe-affinity!
+                                  br tenant model
+                                  session-id: sid
+                                  prompt-cache-key: ck
+                                  cross-model-bridge-enabled?: xm-ok?
+                                  drain-coord: drain-c
+                                  quota-ctrl: quota-c
+                                  audit-ctrl: audit-c)))
+                (%dpb-json #t (cdr (assq 'http-status pr))
+                  (hash ("protocol_id" "kontinuum-emmu-silicon-control-v1")
+                        ("cache_engine" "emmu-cache")
+                        ("hardware_dpb_caps" (distributed-protocol-bridge-caps))
+                        ("node_id" (cdr (assq 'node-id pr)))
+                        ("model" model)
+                        ("model_family" (cdr (assq 'model-family pr)))
+                        ("resident" (cdr (assq 'resident? pr)))
+                        ("is_sleeping" (cdr (assq 'is-sleeping? pr)))
+                        ("locality" (cdr (assq 'locality-wire pr)))
+                        ("affinity_score" (cdr (assq 'affinity-score pr)))
+                        ("score_milli" (cdr (assq 'score-milli pr)))
+                        ("recommended_action" (cdr (assq 'action-wire pr)))
+                        ("cache_affinity_key" (cdr (assq 'cache-affinity-key pr)))
+                        ("cluster_fingerprint" (cdr (assq 'cluster-fingerprint pr)))
+                        ("active_inflight" (cdr (assq 'active-inflight pr)))
+                        ("checkpoint_epoch" (cdr (assq 'checkpoint-epoch pr)))
+                        ("policy_epoch" (cdr (assq 'policy-epoch pr)))
+                        ("audit_chain_seq" (cdr (assq 'audit-chain-seq pr)))))))))))
 
      (else #f))))

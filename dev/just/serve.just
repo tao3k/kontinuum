@@ -33,6 +33,49 @@ build-serve-debug: build-native-lib build-smp-upstream
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" compile --cas --debug
 
+# Start the resident True-SMP 8-core WorkspaceDaemon for `--server-libs` (ADR-0169).
+# Pays the one-time Yuanxu Server graph projection once, then auto-attaches subsequent
+# `just build-serve-libs` calls in < 1s with kqueue watch + speculative CAS pre-warming.
+[group('serve')]
+serve-libs-daemon-start: build-native-lib build-smp-upstream
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server-libs --libdir "{{ smp_lib_dir }}" daemon start --max-heap-mb 4096
+
+# Query status or stop the resident `--server-libs` WorkspaceDaemon (O(1) fast-path).
+[group('serve')]
+serve-libs-daemon-status:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p2,max-heap=1G" build.ss --server-libs --libdir "{{ smp_lib_dir }}" daemon status
+
+[group('serve')]
+serve-libs-daemon-stop:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p2,max-heap=1G" build.ss --server-libs --libdir "{{ smp_lib_dir }}" daemon stop
+
+# Start / inspect / stop the resident True-SMP WorkspaceDaemon for full AOT `--server`.
+[group('serve')]
+serve-daemon-start: build-native-lib build-smp-upstream
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ smp_build_max_heap }}" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" daemon start --max-heap-mb 4096
+
+[group('serve')]
+serve-daemon-status:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p2,max-heap=1G" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" daemon status
+
+[group('serve')]
+serve-daemon-stop:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p2,max-heap=1G" build.ss --server --libdir "{{ smp_lib_dir }}" --bindir "{{ gerbil_path }}/bin" daemon stop
+
+# Inspect True-SMP content-addressed build cache statistics (O(1) bypass of Yuanxu projection).
+[group('serve')]
+serve-cas-stats:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" "-:p2,max-heap=1G" build.ss --server-libs --libdir "{{ smp_lib_dir }}" cas stats
+
 # Compile and launch the True-SMP Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]
 serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve

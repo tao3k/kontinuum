@@ -17,6 +17,8 @@
 (import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
+        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+                 +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-durable-checkpoint-route
@@ -69,10 +71,6 @@
   (let ((cp (hash-copy ht)))
     (hash-put! cp "ok" ok?)
     (values code "application/json" (tl-to-json cp))))
-
-(def (%json-int j k default)
-  (let ((v (hash-get j k)))
-    (if (and (integer? v) (exact? v)) v default)))
 
 (def (%json-bool j k default)
   (if (hash-key? j k)
@@ -128,36 +126,42 @@
         (%dsc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store   (%ensure-dsc-store!))
                (bank    (current-emmu-resumable-silicon-bank))
-               (tenant  (%json-int j "tenant_domain" 0))
+               (tenant  (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+))
                (sid     (let ((s (hash-get j "session_id"))) (and (string? s) (> (string-length s) 0) s)))
-               (nl      (%json-int j "n_layers" 16))
-               (ne      (%json-int j "n_experts" 128))
-               (hd      (%json-int j "hidden_dim" 512))
-               (exf     (%json-int j "sffn" 256))
-               (shf     (%json-int j "shffn" 256))
-               (vs      (%json-int j "vocab_size" 32768))
-               (tk      (%json-int j "top_k" 4))
-               (nh      (%json-int j "n_hot" 48))
-               (cc      (%json-int j "cand_count" 256))
-               (tot     (%json-int j "total_tokens" 1024))
-               (ctok    (%json-int j "chunk_tokens" 256))
-               (ttl     (%json-int j "ttl_ms" +dsc-default-ttl-ms+))
-               (audit?  (%json-bool j "audit_exact" #f))
-               (fw-ovr? (%json-bool j "firewall_quarantined" #f))
-               (fw-live? (and (procedure? fw-fn) (fw-fn tenant)))
-               (fw-q?   (or fw-ovr? fw-live?)))
-          (let-values (((ok? code res)
-                        (start-durable-streaming-wave!
-                          store bank tenant
-                          session-id: sid
-                          n-layers: nl n-experts: ne hidden-dim: hd
-                          sffn: exf shffn: shf vocab-size: vs
-                          top-k: tk n-hot: nh cand-count: cc
-                          total-tokens: tot chunk-tokens: ctok ttl-ms: ttl
-                          audit-exact?: audit? firewall-quarantined?: fw-q?)))
-            (if ok?
-              (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
-              (%dsc-json #f code (%err-alist->hash res))))))))
+               (nl      (rc-opt-exact-int j "n_layers" 16 1 +rc-max-u32+))
+               (ne      (rc-opt-exact-int j "n_experts" 128 1 +rc-max-u32+))
+               (hd      (rc-opt-exact-int j "hidden_dim" 512 1 +rc-max-u32+))
+               (exf     (rc-opt-exact-int j "sffn" 256 1 +rc-max-u32+))
+               (shf     (rc-opt-exact-int j "shffn" 256 1 +rc-max-u32+))
+               (vs      (rc-opt-exact-int j "vocab_size" 32768 1 +rc-max-u32+))
+               (tk      (rc-opt-exact-int j "top_k" 4 1 +rc-max-u32+))
+               (nh      (rc-opt-exact-int j "n_hot" 48 0 +rc-max-u32+))
+               (cc      (rc-opt-exact-int j "cand_count" 256 1 +rc-max-u32+))
+               (tot     (rc-opt-exact-int j "total_tokens" 1024 1 +rc-max-u32+))
+               (ctok    (rc-opt-exact-int j "chunk_tokens" 256 1 +rc-max-u32+))
+               (ttl     (rc-opt-exact-int j "ttl_ms" +dsc-default-ttl-ms+ 1 +rc-max-ts-ms+)))
+          (cond
+           ((eq? tenant 'invalid)
+            (%dsc-json #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
+           ((rc-any-invalid? (list nl ne hd exf shf vs tk nh cc tot ctok ttl))
+            (%dsc-json #f 400 (hash ("error" "invalid-durable-checkpoint-params"))))
+           (else
+            (let* ((audit?  (%json-bool j "audit_exact" #f))
+                   (fw-ovr? (%json-bool j "firewall_quarantined" #f))
+                   (fw-live? (and (procedure? fw-fn) (> tenant 0) (fw-fn tenant)))
+                   (fw-q?   (or fw-ovr? fw-live?)))
+              (let-values (((ok? code res)
+                            (start-durable-streaming-wave!
+                              store bank tenant
+                              session-id: sid
+                              n-layers: nl n-experts: ne hidden-dim: hd
+                              sffn: exf shffn: shf vocab-size: vs
+                              top-k: tk n-hot: nh cand-count: cc
+                              total-tokens: tot chunk-tokens: ctok ttl-ms: ttl
+                              audit-exact?: audit? firewall-quarantined?: fw-q?)))
+                (if ok?
+                  (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
+                  (%dsc-json #f code (%err-alist->hash res)))))))))))
 
    ;; POST /v1/emmu/sessions/durable-stream/resume
    ((and (equal? method "POST")
@@ -168,34 +172,39 @@
         (let* ((store   (%ensure-dsc-store!))
                (bank    (current-emmu-resumable-silicon-bank))
                (sid     (or (hash-get j "session_id") (hash-get j "checkpoint_id") ""))
-               (tenant  (%json-int j "tenant_domain" 0))
-               (cursor  (%json-int j "resume_cursor" 0))
-               (nl      (%json-int j "n_layers" 16))
-               (ne      (%json-int j "n_experts" 128))
-               (hd      (%json-int j "hidden_dim" 512))
-               (exf     (%json-int j "sffn" 256))
-               (shf     (%json-int j "shffn" 256))
-               (vs      (%json-int j "vocab_size" 32768))
-               (tk      (%json-int j "top_k" 4))
-               (fw-ovr? (%json-bool j "firewall_quarantined" #f))
-               (fw-live? (and (procedure? fw-fn) (fw-fn tenant)))
-               (fw-q?   (or fw-ovr? fw-live?))
-               (fdisk?  (%json-bool j "force_disk_rehydrate" #f))
-               (now-ov  (let ((v (hash-get j "now_ms")))
-                          (and (integer? v) (exact? v) (>= v 0) v))))
-          (if (not (and (string? sid) (> (string-length sid) 0)))
-            (%dsc-json #f 400 (hash ("error" "missing-session-id")))
-            (let-values (((ok? code res)
-                          (resume-durable-streaming-wave!
-                            store bank sid tenant cursor
-                            n-layers: nl n-experts: ne hidden-dim: hd
-                            sffn: exf shffn: shf vocab-size: vs top-k: tk
-                            firewall-quarantined?: fw-q?
-                            force-disk-rehydrate?: fdisk?
-                            now-ms: now-ov)))
-              (if ok?
-                (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
-                (%dsc-json #f code (%err-alist->hash res)))))))))
+               (tenant  (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+))
+               (cursor  (rc-opt-exact-int j "resume_cursor" 0 0 +rc-max-u32+))
+               (nl      (rc-opt-exact-int j "n_layers" 16 1 +rc-max-u32+))
+               (ne      (rc-opt-exact-int j "n_experts" 128 1 +rc-max-u32+))
+               (hd      (rc-opt-exact-int j "hidden_dim" 512 1 +rc-max-u32+))
+               (exf     (rc-opt-exact-int j "sffn" 256 1 +rc-max-u32+))
+               (shf     (rc-opt-exact-int j "shffn" 256 1 +rc-max-u32+))
+               (vs      (rc-opt-exact-int j "vocab_size" 32768 1 +rc-max-u32+))
+               (tk      (rc-opt-exact-int j "top_k" 4 1 +rc-max-u32+))
+               (now-ov  (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+)))
+          (cond
+           ((eq? tenant 'invalid)
+            (%dsc-json #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
+           ((rc-any-invalid? (list cursor nl ne hd exf shf vs tk now-ov))
+            (%dsc-json #f 400 (hash ("error" "invalid-durable-checkpoint-params"))))
+           ((not (and (string? sid) (> (string-length sid) 0)))
+            (%dsc-json #f 400 (hash ("error" "missing-session-id"))))
+           (else
+            (let* ((fw-ovr? (%json-bool j "firewall_quarantined" #f))
+                   (fw-live? (and (procedure? fw-fn) (> tenant 0) (fw-fn tenant)))
+                   (fw-q?   (or fw-ovr? fw-live?))
+                   (fdisk?  (%json-bool j "force_disk_rehydrate" #f)))
+              (let-values (((ok? code res)
+                            (resume-durable-streaming-wave!
+                              store bank sid tenant cursor
+                              n-layers: nl n-experts: ne hidden-dim: hd
+                              sffn: exf shffn: shf vocab-size: vs top-k: tk
+                              firewall-quarantined?: fw-q?
+                              force-disk-rehydrate?: fdisk?
+                              now-ms: now-ov)))
+                (if ok?
+                  (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
+                  (%dsc-json #f code (%err-alist->hash res)))))))))))
 
    ;; POST /v1/emmu/sessions/durable-stream/rehydrate
    ((and (equal? method "POST")
@@ -204,29 +213,34 @@
       (if (not (hash-table? j))
         (%dsc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store   (%ensure-dsc-store!))
-               (tenant  (%json-int j "tenant_domain" 0))
-               (nl      (%json-int j "n_layers" 16))
-               (ne      (%json-int j "n_experts" 128))
-               (hd      (%json-int j "hidden_dim" 512))
-               (exf     (%json-int j "sffn" 256))
-               (shf     (%json-int j "shffn" 256))
-               (vs      (%json-int j "vocab_size" 32768))
-               (tk      (%json-int j "top_k" 4))
-               (fw-ovr? (%json-bool j "firewall_quarantined" #f))
-               (fw-live? (and (procedure? fw-fn) (fw-fn tenant)))
-               (now-ov  (let ((v (hash-get j "now_ms")))
-                          (and (integer? v) (exact? v) (>= v 0) v)))
-               (gdig    (compute-dsc-geometry-digest nl ne hd shf exf vs tk))
-               (summary (rehydrate-durable-checkpoint-dir!
-                          store tenant gdig
-                          live-firewall-quarantined?: (or fw-ovr? fw-live?)
-                          now-ms: now-ov)))
-          (%dsc-json #t 200
-                     (hash ("tenant_domain" tenant)
-                           ("geometry_digest" (number->string gdig))
-                           ("verified_count" (cdr (assq 'verified-count summary)))
-                           ("self_healed_count" (cdr (assq 'self-healed-count summary)))
-                           ("rejected_count" (cdr (assq 'rejected-count summary)))
-                           ("session_ids" (cdr (assq 'session-ids summary)))))))))
+               (tenant  (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+))
+               (nl      (rc-opt-exact-int j "n_layers" 16 1 +rc-max-u32+))
+               (ne      (rc-opt-exact-int j "n_experts" 128 1 +rc-max-u32+))
+               (hd      (rc-opt-exact-int j "hidden_dim" 512 1 +rc-max-u32+))
+               (exf     (rc-opt-exact-int j "sffn" 256 1 +rc-max-u32+))
+               (shf     (rc-opt-exact-int j "shffn" 256 1 +rc-max-u32+))
+               (vs      (rc-opt-exact-int j "vocab_size" 32768 1 +rc-max-u32+))
+               (tk      (rc-opt-exact-int j "top_k" 4 1 +rc-max-u32+))
+               (now-ov  (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+)))
+          (cond
+           ((or (eq? tenant 'invalid) (<= tenant 0))
+            (%dsc-json #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
+           ((rc-any-invalid? (list nl ne hd exf shf vs tk now-ov))
+            (%dsc-json #f 400 (hash ("error" "invalid-durable-checkpoint-params"))))
+           (else
+            (let* ((fw-ovr? (%json-bool j "firewall_quarantined" #f))
+                   (fw-live? (and (procedure? fw-fn) (fw-fn tenant)))
+                   (gdig    (compute-dsc-geometry-digest nl ne hd shf exf vs tk))
+                   (summary (rehydrate-durable-checkpoint-dir!
+                              store tenant gdig
+                              live-firewall-quarantined?: (or fw-ovr? fw-live?)
+                              now-ms: now-ov)))
+              (%dsc-json #t 200
+                         (hash ("tenant_domain" tenant)
+                               ("geometry_digest" (number->string gdig))
+                               ("verified_count" (cdr (assq 'verified-count summary)))
+                               ("self_healed_count" (cdr (assq 'self-healed-count summary)))
+                               ("rejected_count" (cdr (assq 'rejected-count summary)))
+                               ("session_ids" (cdr (assq 'session-ids summary))))))))))))
 
    (else #f)))

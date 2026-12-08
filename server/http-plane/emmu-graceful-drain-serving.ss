@@ -19,6 +19,8 @@
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
+        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+                 +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int)
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-graceful-drain-route
@@ -33,10 +35,6 @@
   (let ((cp (hash-copy ht)))
     (hash-put! cp "ok" ok?)
     (values code "application/json" (tl-to-json cp))))
-
-(def (%json-int j k default)
-  (let ((v (hash-get j k)))
-    (if (and (integer? v) (exact? v)) v default)))
 
 (def (%json-bool j k default)
   (if (hash-key? j k)
@@ -150,9 +148,13 @@
         (let* ((th     (hash-get j "handoff_ticket"))
                (ticket (hash->handoff-ticket th))
                (takeover? (%json-bool j "standby_takeover" #t))
-               (max-slots (%json-int j "max_slots" 4)))
-          (if (not (GracefulHandoffTicket? ticket))
-            (%gdc-json #f 400 (hash ("error" "missing-or-invalid-handoff-ticket")))
+               (max-slots (rc-opt-exact-int j "max_slots" 4 1 +rc-max-u32+)))
+          (cond
+           ((eq? max-slots 'invalid)
+            (%gdc-json #f 400 (hash ("error" "invalid-drain-params"))))
+           ((not (GracefulHandoffTicket? ticket))
+            (%gdc-json #f 400 (hash ("error" "missing-or-invalid-handoff-ticket"))))
+           (else
             (let* ((old-store (current-emmu-durable-checkpoint-store))
                    (sdir      (DurableCheckpointStore-store-dir old-store)))
               ;; Standby takeover: drop old in-memory store & acquire fresh OS flock + epoch+1
@@ -191,7 +193,7 @@
                                        ("drain_state" (symbol->string (cdr (assq 'drain-state hres))))
                                        ("sealed_sessions_count" (cdr (assq 'sealed-sessions-count hres)))
                                        ("rehydrated_count" (cdr (assq 'rehydrated-count hres)))
-                                       ("quarantined_sessions_count" (cdr (assq 'quarantined-sessions-count hres)))))))))))))))
+                                       ("quarantined_sessions_count" (cdr (assq 'quarantined-sessions-count hres))))))))))))))))
 
    ((and (string=? method "POST")
          (string=? path "/v1/emmu/sessions/durable-stream/drain/admit"))
@@ -200,29 +202,31 @@
         (%gdc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store (current-emmu-durable-checkpoint-store))
                (new-start? (%json-bool j "is_new_start" #t))
-               (req-ep (%json-int j "req_fence_epoch" 0))
+               (req-ep (rc-opt-exact-int j "req_fence_epoch" 0 0 +rc-max-ts-ms+))
                (action (hash-get j "action")))
-          (let-values (((ok? code coord-or-err) (%ensure-active-coord! store)))
-            (if (not ok?)
-              (%gdc-json #f code (hash ("error" (cdr (assq 'error coord-or-err)))))
-              (if (and (string? action) (string=? action "leave"))
-                (let ((rem (graceful-drain-leave-request! coord-or-err)))
-                  (%gdc-json #t 200 (hash ("inflight_waves" rem))))
-                (let-values (((aok? acode ares)
-                              (graceful-drain-admit-request! coord-or-err new-start? req-fence-epoch: req-ep)))
-                  (if (not aok?)
-                    (%gdc-json #f acode
-                               (hash ("error" (cdr (assq 'error ares)))
-                                     ("admission" (symbol->string (cdr (assq 'admission ares))))
-                                     ("writer_fence_epoch" (cdr (assq 'writer-fence-epoch ares)))
-                                     ("committed_dir_epoch" (cdr (assq 'committed-dir-epoch ares)))
-                                     ("drain_state" (symbol->string (cdr (assq 'drain-state ares))))))
-                    (begin
-                      (unless (%json-bool j "hold_inflight" #f)
-                        (graceful-drain-leave-request! coord-or-err))
-                      (%gdc-json #t 200
-                                 (hash ("admission" "ok")
+          (if (eq? req-ep 'invalid)
+            (%gdc-json #f 400 (hash ("error" "invalid-drain-params")))
+            (let-values (((ok? code coord-or-err) (%ensure-active-coord! store)))
+              (if (not ok?)
+                (%gdc-json #f code (hash ("error" (cdr (assq 'error coord-or-err)))))
+                (if (and (string? action) (string=? action "leave"))
+                  (let ((rem (graceful-drain-leave-request! coord-or-err)))
+                    (%gdc-json #t 200 (hash ("inflight_waves" rem))))
+                  (let-values (((aok? acode ares)
+                                (graceful-drain-admit-request! coord-or-err new-start? req-fence-epoch: req-ep)))
+                    (if (not aok?)
+                      (%gdc-json #f acode
+                                 (hash ("error" (cdr (assq 'error ares)))
+                                       ("admission" (symbol->string (cdr (assq 'admission ares))))
                                        ("writer_fence_epoch" (cdr (assq 'writer-fence-epoch ares)))
-                                       ("drain_state" (symbol->string (cdr (assq 'drain-state ares))))))))))))))))
+                                       ("committed_dir_epoch" (cdr (assq 'committed-dir-epoch ares)))
+                                       ("drain_state" (symbol->string (cdr (assq 'drain-state ares))))))
+                      (begin
+                        (unless (%json-bool j "hold_inflight" #f)
+                          (graceful-drain-leave-request! coord-or-err))
+                        (%gdc-json #t 200
+                                   (hash ("admission" "ok")
+                                         ("writer_fence_epoch" (cdr (assq 'writer-fence-epoch ares)))
+                                         ("drain_state" (symbol->string (cdr (assq 'drain-state ares)))))))))))))))))
 
    (else #f)))

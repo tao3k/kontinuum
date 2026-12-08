@@ -48,11 +48,23 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (http-str-contains? hay needle)
-  (let ((hn (string-length hay))
-        (nn (string-length needle)))
-    (if (> nn hn)
-      #f
-      (and (string-contains hay needle) #t))))
+  (and (string? hay) (string? needle)
+       (let ((hn (string-length hay))
+             (nn (string-length needle)))
+         (cond
+          ((fx= nn 0) #t)
+          ((fx> nn hn) #f)
+          (else
+           (let ((lim (fx- hn nn)))
+             (let lp ((i 0))
+               (cond
+                ((fx> i lim) #f)
+                ((let ck ((k 0))
+                   (cond
+                    ((fx>= k nn) #t)
+                    ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+                    (else #f))) #t)
+                (else (lp (fx+ i 1)))))))))))
 
 (def (http-parse-json body)
   (with-catch
@@ -65,7 +77,7 @@
 
 (def (http-json-int obj key default-val)
   (let ((v (and (hash-table? obj) (hash-get obj key))))
-    (if (integer? v) v default-val)))
+    (if (and (integer? v) (exact? v)) v default-val)))
 
 (def (http-json-string obj key default-val)
   (let ((v (and (hash-table? obj) (hash-get obj key))))

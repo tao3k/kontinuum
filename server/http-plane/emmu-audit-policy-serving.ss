@@ -17,6 +17,8 @@
 (import :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
+        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+                 +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export dispatch-emmu-audit-policy-route
@@ -31,10 +33,6 @@
   (let ((cp (hash-copy ht)))
     (hash-put! cp "ok" ok?)
     (values code "application/json" (tl-to-json cp))))
-
-(def (%json-int j k default)
-  (let ((v (hash-get j k)))
-    (if (and (integer? v) (exact? v)) v default)))
 
 (def (%json-str j k default)
   (let ((v (hash-get j k)))
@@ -157,69 +155,73 @@
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (%acpr-json #f 400 (hash ("error" "invalid-json-body")))
-          (let ((tenant (%json-int j "tenant_domain" 0)))
+          (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
             (cond
-             ((<= tenant 0)
+             ((or (eq? tenant 'invalid) (<= tenant 0))
               (%acpr-json #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
              ((and fw-fn (fw-fn tenant))
               (%acpr-json #f 403 (hash ("error" "tenant-firewall-quarantined")
                                        ("tenant_domain" tenant))))
              (else
-              (let* ((kind   (%json-event-kind j 'operator-note))
-                     (hstat  (%json-int j "http_status" 200))
-                     (detail (%json-str j "detail" "audit-event"))
-                     (rec    (append-emmu-audit-entry! ctrl tenant kind hstat detail)))
-                (%acpr-json #t 200
-                            (hash ("hardware_acpr_caps" (audit-chain-policy-reload-caps))
-                                  ("seq" (cdr (assq 'seq rec)))
-                                  ("policy_epoch" (cdr (assq 'policy-epoch rec)))
-                                  ("tenant_domain" (cdr (assq 'tenant-domain rec)))
-                                  ("event_kind" (symbol->string (cdr (assq 'event-kind rec))))
-                                  ("http_status" (cdr (assq 'http-status rec)))
-                                  ("payload_digest" (cdr (assq 'payload-digest rec)))
-                                  ("prev_hash" (cdr (assq 'prev-hash rec)))
-                                  ("entry_hash" (cdr (assq 'entry-hash rec)))
-                                  ("rotated" (cdr (assq 'rotated? rec)))
-                                  ("rotations_total" (cdr (assq 'rotations-total rec)))
-                                  ("file_bytes" (cdr (assq 'file-bytes rec))))))))))))
+              (let ((hstat (rc-opt-exact-int j "http_status" 200 100 599)))
+                (if (eq? hstat 'invalid)
+                  (%acpr-json #f 400 (hash ("error" "invalid-audit-params")))
+                  (let* ((kind   (%json-event-kind j 'operator-note))
+                         (detail (%json-str j "detail" "audit-event"))
+                         (rec    (append-emmu-audit-entry! ctrl tenant kind hstat detail)))
+                    (%acpr-json #t 200
+                                (hash ("hardware_acpr_caps" (audit-chain-policy-reload-caps))
+                                      ("seq" (cdr (assq 'seq rec)))
+                                      ("policy_epoch" (cdr (assq 'policy-epoch rec)))
+                                      ("tenant_domain" (cdr (assq 'tenant-domain rec)))
+                                      ("event_kind" (symbol->string (cdr (assq 'event-kind rec))))
+                                      ("http_status" (cdr (assq 'http-status rec)))
+                                      ("payload_digest" (cdr (assq 'payload-digest rec)))
+                                      ("prev_hash" (cdr (assq 'prev-hash rec)))
+                                      ("entry_hash" (cdr (assq 'entry-hash rec)))
+                                      ("rotated" (cdr (assq 'rotated? rec)))
+                                      ("rotations_total" (cdr (assq 'rotations-total rec)))
+                                      ("file_bytes" (cdr (assq 'file-bytes rec))))))))))))))
 
      ;; POST /v1/emmu/policy/reload
      ((and (string=? method "POST") (string=? path "/v1/emmu/policy/reload"))
       (let ((j (tl-parse-json body)))
         (if (not (hash-table? j))
           (%acpr-json #f 400 (hash ("error" "invalid-json-body")))
-          (let ((tenant (%json-int j "tenant_domain" 0)))
+          (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
             (cond
-             ((<= tenant 0)
+             ((or (eq? tenant 'invalid) (<= tenant 0))
               (%acpr-json #f 403 (hash ("error" "forbidden-zero-tenant-domain"))))
              ((and fw-fn (fw-fn tenant))
               (%acpr-json #f 403 (hash ("error" "tenant-firewall-quarantined")
                                        ("tenant_domain" tenant))))
              (else
               (let* ((qctrl (current-emmu-observability-quota-controller))
-                     (ms    (%json-int j "max_sessions" (AuditChainPolicyController-max-sessions ctrl)))
-                     (mb    (%json-int j "max_bytes" (AuditChainPolicyController-max-bytes ctrl)))
-                     (mt    (%json-int j "max_tokens" (AuditChainPolicyController-max-tokens ctrl)))
-                     (ma    (%json-int j "max_audit_bytes" (AuditChainPolicyController-max-audit-bytes ctrl)))
+                     (ms    (rc-opt-exact-int j "max_sessions" (AuditChainPolicyController-max-sessions ctrl) 0 +rc-max-ts-ms+))
+                     (mb    (rc-opt-exact-int j "max_bytes" (AuditChainPolicyController-max-bytes ctrl) 0 +rc-max-ts-ms+))
+                     (mt    (rc-opt-exact-int j "max_tokens" (AuditChainPolicyController-max-tokens ctrl) 0 +rc-max-ts-ms+))
+                     (ma    (rc-opt-exact-int j "max_audit_bytes" (AuditChainPolicyController-max-audit-bytes ctrl) 0 +rc-max-ts-ms+))
+                     (ep    (rc-opt-exact-int j "policy_epoch" (+ (AuditChainPolicyController-policy-epoch ctrl) 1) 0 +rc-max-ts-ms+))
                      (trig? (eq? (hash-get j "trigger_sighup") #t)))
-                (if trig?
-                  (begin
-                    (stage-pending-sighup-policy! ctrl ms mb mt ma)
-                    (install-emmu-sighup-handler!)
-                    (raise-emmu-sighup-self!)
-                    (let* ((res  (poll-and-apply-sighup-policy-reload! ctrl tenant quota-ctrl: qctrl))
-                           (code (cdr (assq 'http-status res)))
-                           (ok?  (cdr (assq 'applied? res))))
-                      (%acpr-json ok? code (%reload->hash res))))
-                  (let* ((ep     (%json-int j "policy_epoch" (+ (AuditChainPolicyController-policy-epoch ctrl) 1)))
-                         (detail (%json-str j "detail" "http-policy-hot-reload"))
-                         (res    (apply-emmu-policy-reload!
-                                   ctrl tenant ep ms mb mt ma
-                                   quota-ctrl: qctrl
-                                   event-kind: 'policy-reload
-                                   detail: detail))
-                         (code   (cdr (assq 'http-status res)))
-                         (ok?    (cdr (assq 'applied? res))))
-                    (%acpr-json ok? code (%reload->hash res)))))))))))
+                (if (rc-any-invalid? (list ms mb mt ma ep))
+                  (%acpr-json #f 400 (hash ("error" "invalid-policy-reload-params")))
+                  (if trig?
+                    (begin
+                      (stage-pending-sighup-policy! ctrl ms mb mt ma)
+                      (install-emmu-sighup-handler!)
+                      (raise-emmu-sighup-self!)
+                      (let* ((res  (poll-and-apply-sighup-policy-reload! ctrl tenant quota-ctrl: qctrl))
+                             (code (cdr (assq 'http-status res)))
+                             (ok?  (cdr (assq 'applied? res))))
+                        (%acpr-json ok? code (%reload->hash res))))
+                    (let* ((detail (%json-str j "detail" "http-policy-hot-reload"))
+                           (res    (apply-emmu-policy-reload!
+                                     ctrl tenant ep ms mb mt ma
+                                     quota-ctrl: qctrl
+                                     event-kind: 'policy-reload
+                                     detail: detail))
+                           (code   (cdr (assq 'http-status res)))
+                           (ok?    (cdr (assq 'applied? res))))
+                      (%acpr-json ok? code (%reload->hash res))))))))))))
 
      (else #f))))
