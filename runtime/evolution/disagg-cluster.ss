@@ -593,7 +593,10 @@
       th)))
 
 (def (disagg-worker-stop! (w : %disagg-worker))
-  (let ((th (do-with-lock (%disagg-worker-mu w) (%disagg-worker-actor-thread w))))
+  (let ((th (do-with-lock (%disagg-worker-mu w)
+              (let ((cur (%disagg-worker-actor-thread w)))
+                (set! (%disagg-worker-actor-thread w) #f)
+                cur))))
     (when th
       (let ((done (make-completion 'disagg-worker-stop)))
         (with-catch void (lambda () (thread-send th (cons 'stop done))))

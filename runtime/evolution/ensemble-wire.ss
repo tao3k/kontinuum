@@ -624,10 +624,11 @@
                                         (let ((r (%handle-inbound-push! node src-did lease-json bundle-json)))
                                           (if (string? r) (values r #f) r))))
                             (--> rep-json)
-                            ;; Physically sever live mTLS TCP link AFTER posting the reply!
+                            ;; Physically sever live mTLS TCP link AFTER flushing the reply!
                             (when disc?
                               (spawn/name (list 'evo-wire-disc src-did)
                                 (lambda ()
+                                  (thread-sleep! 0.025)
                                   (with-catch void
                                     (lambda () (ensemble-host-disconnect-peer! host src-did))))))))
                         (loop))
@@ -650,7 +651,18 @@
       (when th (with-catch void (lambda () (thread-join! th)))))))
 
 (def (ensemble-wire-connect-peer! node remote-did remote-addrs)
-  (ensemble-host-connect! (%wire-node-host node) remote-did remote-addrs))
+  ;; Retry briefly if a recently-severed mTLS connection is still draining out
+  ;; of the underlying network connection pool on loopback reconnect.
+  (let loop ((attempts 0))
+    (with-catch
+      (lambda (e)
+        (if (< attempts 3)
+          (begin
+            (thread-sleep! 0.025)
+            (loop (+ attempts 1)))
+          (raise e)))
+      (lambda ()
+        (ensemble-host-connect! (%wire-node-host node) remote-did remote-addrs)))))
 
 ;; ============================================================================
 ;; Client-Side Binary mTLS RPCs (`push-bundle!` & 2-Phase Lazy `sync-peer!`)
