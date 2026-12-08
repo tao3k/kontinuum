@@ -12,7 +12,7 @@
 ;;;   - Backed by Lean 4 Theorems 17–18 (`C4LazyExpertOverclockSafety.lean`) and
 ;;;     CBMC-verified C11 overflow-safe admission & federated headroom primitives.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :gerbil-ascent/program/api
         :tao3k/kontinuum/csrc/ffi-engine)
 
@@ -51,7 +51,7 @@
   => :boolean
   (and (>= peer-safe-headroom 0)
        (>= expert-bytes 0)
-       (fx= (:- (lazy-cluster-peer-can-accept-offload-pure
+       (fx= (:- (lazy-cluster-peer-can-accept-offload
                   peer-safe-headroom peer-vm-pressure expert-bytes)
                 :fixnum)
             1)))
@@ -68,7 +68,7 @@
         (lp (cdr rest)
             (if (and (fx= (cluster-peer-capacity-vm-pressure-level p) 0)
                      (> (cluster-peer-capacity-safe-headroom-bytes p) 0))
-              (:- (lazy-cluster-total-safe-headroom-pure
+              (:- (lazy-cluster-total-safe-headroom
                     acc (cluster-peer-capacity-safe-headroom-bytes p))
                   :integer)
               acc))))))

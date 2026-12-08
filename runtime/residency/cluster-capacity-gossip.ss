@@ -13,7 +13,7 @@
 ;;;     `kont_lazy_cluster_effective_peer_safe_headroom`: stale or pressured peers
 ;;;     automatically drop to `effective_safe_headroom == 0` (fail-closed crash safety).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :std/sync/concurrent
         :tao3k/kontinuum/csrc/ffi-engine
@@ -61,7 +61,7 @@
                             (max-stale-epochs : :integer))
   => :boolean
   (and (>= now-epoch 0) (>= peer-epoch 0) (>= max-stale-epochs 0)
-       (fx= (:- (lazy-cluster-peer-heartbeat-fresh-pure
+       (fx= (:- (lazy-cluster-peer-heartbeat-fresh
                   now-epoch peer-epoch max-stale-epochs)
                 :fixnum)
             1)))
@@ -74,7 +74,7 @@
   => :integer
   (if (or (< peer-safe 0) (< peer-pressure 0) (< now-epoch 0) (< peer-epoch 0) (< max-stale-epochs 0))
     0
-    (:- (lazy-cluster-effective-peer-safe-headroom-pure
+    (:- (lazy-cluster-effective-peer-safe-headroom
           peer-safe peer-pressure now-epoch peer-epoch max-stale-epochs)
         :integer)))
 
@@ -118,7 +118,7 @@
                                (vm-pressure-level : :fixnum)
                                (heartbeat-epoch : :integer))
   => :boolean
-  (let ((h-safe (:- (lazy-host-safe-headroom-pure
+  (let ((h-safe (:- (lazy-host-safe-headroom
                       (max 0 usable-bytes) (max 0 floor-bytes)
                       (max 0 host-avail-bytes) (max 0 host-reserve-bytes)
                       (max 0 vm-pressure-level))
@@ -172,7 +172,7 @@
           (if fr?
             (when (and (fx= pr 0) (> eff 0))
               (set! fresh-healthy (fx+ fresh-healthy 1))
-              (set! eff-sum (:- (lazy-cluster-total-safe-headroom-pure eff-sum eff) :integer)))
+              (set! eff-sum (:- (lazy-cluster-total-safe-headroom eff-sum eff) :integer)))
             (set! stale (fx+ stale 1)))))
       (%snapshot-peers d))
     `((local-node-id . ,d.local-node-id)

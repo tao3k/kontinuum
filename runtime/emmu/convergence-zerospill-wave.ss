@@ -15,7 +15,8 @@
 ;;;     stateless mechanism (`policy_bits == 0`).
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave)
 
 (export ConvergenceZeroSpillWavePolicy
         make-convergence-zerospill-wave-policy
@@ -104,7 +105,7 @@
   (ConvergenceZeroSpillWavePolicy? x))
 
 (def (convergence-zerospill-wave-caps)
-  (c-kont-czw-caps))
+  (czw-cap-mask))
 
 (def (czw-policy-flags (pol : ConvergenceZeroSpillWavePolicy))
   (+ (if (ConvergenceZeroSpillWavePolicy-enable-merkle? pol) 1 0)

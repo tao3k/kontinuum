@@ -13,8 +13,11 @@
 ;;; run in pure Gerbil-Scheme.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
-        :tao3k/kontinuum/csrc/ffi-audit-chain-policy-reload
+        (only-in :std/encoding/hex hex-encode hex-decode)
+        (only-in :std/vector/u8vector u8vector-u32-set! u8vector-u64-set! little)
+        (only-in :std/os/signal SIGHUP kill)
+        (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
+        (only-in :std/os/pid getpid)
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain)
 
 (export audit-chain-policy-reload-caps
@@ -64,14 +67,10 @@
   (= (audit-chain-policy-reload-caps) +acpr-caps-all+))
 
 (def (%acpr-put-le32! buf off v)
-  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+  (u8vector-u32-set! buf off (bitwise-and v #xFFFFFFFF) little))
 
 (def (%acpr-put-le64! buf off v)
-  (%acpr-put-le32! buf off (bitwise-and v #xFFFFFFFF))
-  (%acpr-put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+  (u8vector-u64-set! buf off (bitwise-and v +acpr-u64-max+) little))
 
 (def (%acpr-ct-eq32? a b)
   (if (and (u8vector? a) (u8vector? b)
@@ -85,28 +84,10 @@
 (def (%u8vec->hex (u : :u8vector))
   (hex-encode u))
 
-(def (%hex-nibble (ch : :char))
-  (let ((c (char->integer ch)))
-    (cond
-     ((and (>= c 48) (<= c 57)) (- c 48))
-     ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
-     ((and (>= c 65) (<= c 70)) (+ 10 (- c 65)))
-     (else #f))))
-
 (def (%hex->u8vec32 (s : :string))
   (if (not (= (string-length s) 64))
     #f
-    (let ((out (make-u8vector 32 0)))
-      (let loop ((i 0))
-        (if (>= i 32)
-          out
-          (let ((hi (%hex-nibble (string-ref s (* 2 i))))
-                (lo (%hex-nibble (string-ref s (+ (* 2 i) 1)))))
-            (if (and hi lo)
-              (begin
-                (u8vector-set! out i (bitwise-ior (arithmetic-shift hi 4) lo))
-                (loop (+ i 1)))
-              #f)))))))
+    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))))
 
 (def (%genesis-hash32)
   (make-u8vector 32 0))
@@ -389,7 +370,7 @@
       0
       0
       0
-      (c-kont-acpr-poll-sighup-count)
+      (poll-emmu-sighup-count)
       0
       gen
       1
@@ -398,21 +379,54 @@
       #f
       #f)))
 
+(def %acpr-sighup-mu        (make-mutex 'emmu-acpr-sighup))
+(def %acpr-sighup-installed #f)
+(def %acpr-sighup-count     0)
+
 (def (install-emmu-sighup-handler!)
-  (= (c-kont-acpr-install-sighup) 1))
+  (mutex-lock! %acpr-sighup-mu)
+  (set! %acpr-sighup-installed #t)
+  (mutex-unlock! %acpr-sighup-mu)
+  (add-signal-handler! SIGHUP
+    (lambda ()
+      (mutex-lock! %acpr-sighup-mu)
+      (when (< %acpr-sighup-count #x7fffffff)
+        (set! %acpr-sighup-count (+ %acpr-sighup-count 1)))
+      (mutex-unlock! %acpr-sighup-mu)))
+  #t)
 
 (def (restore-emmu-sighup-handler!)
-  (= (c-kont-acpr-restore-sighup) 1))
+  (mutex-lock! %acpr-sighup-mu)
+  (if (not %acpr-sighup-installed)
+    (begin (mutex-unlock! %acpr-sighup-mu) #t)
+    (begin
+      (set! %acpr-sighup-installed #f)
+      (mutex-unlock! %acpr-sighup-mu)
+      (remove-signal-handler! SIGHUP)
+      #t)))
 
 (def (poll-emmu-sighup-count)
-  (c-kont-acpr-poll-sighup-count))
+  (mutex-lock! %acpr-sighup-mu)
+  (let ((c %acpr-sighup-count))
+    (mutex-unlock! %acpr-sighup-mu)
+    c))
 
 (def (reset-emmu-sighup-count!)
-  (c-kont-acpr-reset-sighup-count)
+  (mutex-lock! %acpr-sighup-mu)
+  (set! %acpr-sighup-count 0)
+  (mutex-unlock! %acpr-sighup-mu)
   #t)
 
 (def (raise-emmu-sighup-self!)
-  (= (c-kont-acpr-raise-sighup-self) 1))
+  (unless %acpr-sighup-installed
+    (install-emmu-sighup-handler!))
+  (let ((before (poll-emmu-sighup-count)))
+    (kill (getpid) SIGHUP)
+    (let wait ((i 0))
+      (when (and (= (poll-emmu-sighup-count) before) (< i 100))
+        (thread-sleep! 0.001)
+        (wait (+ i 1))))
+    #t))
 
 (def (stage-pending-sighup-policy! (ctrl : AuditChainPolicyController)
                                    (max-sessions : :integer)
@@ -677,7 +691,7 @@
 (def (poll-and-apply-sighup-policy-reload! (ctrl : AuditChainPolicyController)
                                            (tenant-domain : :integer)
                                            quota-ctrl: (quota-ctrl #f))
-  (let* ((cur-sig (c-kont-acpr-poll-sighup-count))
+  (let* ((cur-sig (poll-emmu-sighup-count))
          (mu      (AuditChainPolicyController-mu ctrl)))
     (mutex-lock! mu)
     (let ((prev-seen (AuditChainPolicyController-sighup-seen-count ctrl)))
@@ -725,7 +739,7 @@
                  (rotations-total . ,(AuditChainPolicyController-rotations-total ctrl))
                  (reloads-applied . ,(AuditChainPolicyController-reloads-applied ctrl))
                  (reloads-rejected . ,(AuditChainPolicyController-reloads-rejected ctrl))
-                 (sighup-count . ,(c-kont-acpr-poll-sighup-count))
+                 (sighup-count . ,(poll-emmu-sighup-count))
                  (sighup-seen-count . ,(AuditChainPolicyController-sighup-seen-count ctrl))
                  (last-seq . ,(AuditChainPolicyController-last-seq ctrl))
                  (tail-hash . ,(%u8vec->hex (AuditChainPolicyController-tail-hash ctrl))))))

@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         (only-in :clan/poo/object .get .cc)
         (prefix-in :clan/poo/testing/property pbt.)
@@ -411,7 +412,7 @@
                               ((fx= mode 2) (fxior #xE0 (fxand raw0 #x0F)))
                               (else         (fxior #xF0 (fxand raw0 #x07)))))
                          (buf (u8vector b0 b1 b2 b3))
-                         (packed (bpe-decode-utf8-cp-pure buf len))
+                         (packed (bpe-decode-utf8-cp buf len))
                          (c-cp (fxarithmetic-shift-right packed 3))
                          (c-adv (fxand packed 7)))
                     (let-values (((o-cp o-adv) (oracle-utf8-decode-cp buf len)))
@@ -539,12 +540,12 @@
                          (hlen (if wrap? (- #xffffffffffffffff 5) raw-h))
                          (max-h 1048576)
                          (o-hdr (oracle-st-hdr-bounds-valid? fsz hlen max-h))
-                         (c-hdr (= (c-kont-st-hdr-bounds-valid fsz hlen max-h) 1))
+                         (c-hdr (= (st-hdr-bounds-valid fsz hlen max-h) 1))
                          (o-aln (oracle-gguf-align-up raw-h align fsz))
-                         (c-aln (c-kont-gguf-align-up-checked raw-h align fsz))
+                         (c-aln (gguf-align-up-checked raw-h align fsz))
                          (fname (vector-ref names nidx))
                          (o-fn (oracle-st-shard-filename-safe? fname))
-                         (c-fn (= (c-kont-st-shard-filename-safe fname) 1)))
+                         (c-fn (= (st-shard-filename-safe fname) 1)))
                     (and (eq? o-hdr c-hdr)
                          (if wrap? (not c-hdr) #t)
                          (= o-aln c-aln)
@@ -594,7 +595,7 @@
                     (smp-parallel-hash-tensor-spans! buf spans h1 1)
                     (smp-parallel-hash-tensor-spans! buf spans h4 4)
                     ;; Also verify OOB span returns 0 fail-closed
-                    (let* ((oob-ok (and (= (format-fnv64-span-u8-pure buf tot 1) 0)
+                    (let* ((oob-ok (and (= (format-fnv64-span-u8 buf tot 1) 0)
                                         (= (oracle-format-fnv64-span-u8 buf tot 1) 0)))
                            (span-ok
                             (let chk ((k 0))
@@ -663,7 +664,7 @@
                          (budget (list-ref tup 1))
                          (use-plas (list-ref tup 2))
                          (sd (list-ref tup 3))
-                         (sched (c-kont-plas-create np))
+                         (sched (plas-create np))
                          (o-progs (make-vector np #f))
                          (act (make-s32vector np 1))
                          (pid (make-u32vector np 0))
@@ -677,7 +678,7 @@
                         (let* ((p-id (fx+ 100 (fx- np i)))
                                (r-toks (fx+ 1 (fxmodulo (fx+ sd (fx* i 7)) 5)))
                                (a-step (fxmodulo (fx+ sd (fx* i 3)) 3)))
-                          (c-kont-plas-submit sched p-id r-toks a-step)
+                          (plas-submit! sched p-id r-toks a-step)
                           (u32vector-set! pid i p-id)
                           (u32vector-set! att i 0)
                           (u32vector-set! rem i r-toks)
@@ -685,17 +686,17 @@
                           (vector-set! o-progs i (vector #t p-id 0 r-toks a-step)))
                         (lp (fx+ i 1))))
                     ;; Duplicate active prog_id MUST be rejected fail-closed!
-                    (let* ((dup-rej? (= (c-kont-plas-submit sched (fx+ 100 np) 3 0) 0))
-                           (k1 (c-kont-plas-step sched budget use-plas))
-                           (k2 (c-kont-plas-step-arrays np act pid att rem arr budget use-plas out-a 0 np))
+                    (let* ((dup-rej? (= (plas-submit! sched (fx+ 100 np) 3 0) 0))
+                           (k1 (plas-step! sched budget use-plas))
+                           (k2 (plas-step-arrays! np act pid att rem arr budget use-plas out-a 0 np))
                            (c-list1 (let lp ((i 0) (acc '()))
                                       (if (fx>= i k1) (reverse acc)
-                                        (lp (fx+ i 1) (cons (c-kont-plas-last-picked-at sched i) acc)))))
+                                        (lp (fx+ i 1) (cons (plas-last-picked-at sched i) acc)))))
                            (c-list2 (let lp ((i 0) (acc '()))
                                       (if (fx>= i k2) (reverse acc)
                                         (lp (fx+ i 1) (cons (u32vector-ref out-a i) acc))))))
                       (let-values (((o-list _next) (oracle-plas-step o-progs budget (= use-plas 1))))
-                        (c-kont-plas-destroy sched)
+                        (plas-destroy! sched)
                         ;; Also test Radix LRU eviction of unpinned entry at last_access_ms == UINT64_MAX!
                         (let* ((ar (c-kont-arena-create 4 64))
                                (rx (c-kont-radix-create ar 2))
@@ -788,13 +789,13 @@
                          (r  (list-ref tup 1))
                          (c  (list-ref tup 2))
                          (sd (list-ref tup 3))
-                         (c-bytes (dtype-matrix-bytes-pure dt r c))
+                         (c-bytes (dtype-matrix-bytes dt r c))
                          (o-bytes (oracle-dtype-matrix-bytes dt r c))
                          ;; Concrete 64-bit overflow F32: 0xFFFFFFFF x 0xFFFFFFFF x 4 > UINT64_MAX -> 0
-                         (ov-ok (= (dtype-matrix-bytes-pure 0 #xffffffff #xffffffff) 0))
+                         (ov-ok (= (dtype-matrix-bytes 0 #xffffffff #xffffffff) 0))
                          ;; Audit0ULP custody: AWQ_INT4 (9) MUST NOT advertise 0-ULP support
-                         (awq-ok (= (dtype-supports-0ulp-pure 9) 0))
-                         (mxfp4-ok (= (dtype-supports-0ulp-pure 10) 1))
+                         (awq-ok (= (dtype-supports-0ulp 9) 0))
+                         (mxfp4-ok (= (dtype-supports-0ulp 10) 1))
                          ;; Subnormal MXFP4 guard: 1.0e-45f -> E8M0 code == 0 (never 255 NaN), finite dequant
                          (sub-src (make-f32vector 32 1.0e-45))
                          (sub-dst (make-u8vector 17 255))
@@ -810,9 +811,9 @@
                          (fw-o (make-f32vector 4 0.0))
                          (big-blk (arithmetic-shift 1 21))
                          (fw-rej-ok (and (not (oracle-fwht-block-valid? big-blk big-blk))
-                                         (= (c-kont-fwht-f32 fw-x fw-s fw-o 1 big-blk big-blk 0) 0)
+                                         (= (fwht-f32! fw-x fw-s fw-o 1 big-blk big-blk 0) 0)
                                          (oracle-fwht-block-valid? 4 4)
-                                         (= (c-kont-fwht-f32 fw-x fw-s fw-o 1 4 4 0) 1))))
+                                         (= (fwht-f32! fw-x fw-s fw-o 1 4 4 0) 1))))
                     (and (= c-bytes o-bytes)
                          ov-ok awq-ok mxfp4-ok q-ok d-ok
                          (= e-code e-oracle)
@@ -862,8 +863,8 @@
                            ;; Reject AWQ_INT4 (9) & split-SoA Q4_0 (2) fail-closed
                            (rej-awq (= (smp-parallel-dequant-rows-f32! 9 q1 d1 rows cols 4) 0))
                            (rej-q4  (= (smp-parallel-dequant-rows-f32! 2 q1 d1 rows cols 4) 0))
-                           (hq1 (format-fnv64-span-u8-pure q1 0 n-u8))
-                           (hq4 (format-fnv64-span-u8-pure q4 0 n-u8)))
+                           (hq1 (format-fnv64-span-u8 q1 0 n-u8))
+                           (hq4 (format-fnv64-span-u8 q4 0 n-u8)))
                       (and (= rq1 1) (= rq4 1) (= rd1 1) (= rd4 1)
                            rej-awq rej-q4
                            (= hq1 hq4)

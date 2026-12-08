@@ -11,8 +11,8 @@
 (import :tao3k/kontinuum/csrc/ffi-syntax)
 
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-shm#"
-  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_branch_steal.h" "kont_single_flight.h" "kont_spec_memo_tree.h" "kont_silicon_concurrency.h" "kont_single_host_barrier.h" "kont_spsc_worker_ring.h" "kont_idwr.h" "kont_idwr_head.h")
-  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_bs_table_t kont_smt_index_t kont_spsc_pool_t kont_dfa_t kont_tokenizer_t kont_openjev_head_t kont_metal_openjev_head_t)
+  (headers "kont_shm_slab_ring.h" "kont_shm_offheap_io.h" "kont_offheap_session.h" "kont_merkle_kv.h" "kont_single_flight.h" "kont_spec_memo_tree.h" "kont_silicon_concurrency.h" "kont_single_host_barrier.h" "kont_spsc_worker_ring.h" "kont_idwr.h" "kont_idwr_head.h")
+  (ptr-types kont_shm_ring_t kont_offheap_server_t kont_offheap_client_t kont_smt_index_t kont_spsc_pool_t kont_dfa_t kont_tokenizer_t kont_openjev_head_t kont_metal_openjev_head_t)
   (decls
     "static int32_t kont_shm_acquire_write_shim(kont_shm_ring_t *r, ___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 2u) return 0; uint32_t sl = 0u; uint64_t ep = 0ULL; int32_t ok = kont_shm_ring_acquire_write(r, &sl, &ep); uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR)); op[0] = (uint64_t)sl; op[1] = ep; return ok; }"
     "static int32_t kont_shm_write_seal_shim(kont_shm_ring_t *r, uint32_t slot, uint64_t epoch, ___SCMOBJ src_u8, uint32_t len, uint32_t sid, uint32_t bidx, int32_t digest, ___SCMOBJ out_u64) { if ((size_t)len > (size_t)___U8VECTORSIZE(src_u8) || (size_t)___U64VECTORSIZE(out_u64) < 1u) return 0; const uint8_t *sp = (len > 0u) ? ___CAST(const uint8_t*, ___BODY_AS(src_u8, ___tU8VECTOR)) : NULL; uint64_t dig = 0ULL; int32_t ok = kont_shm_ring_write_and_seal(r, slot, epoch, sp, len, sid, bidx, digest, &dig); ___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = dig; return ok; }"
@@ -39,11 +39,6 @@
     "static uint32_t kont_shm_consume_batch_adaptive_shim(kont_shm_ring_t *r, uint32_t cnt, ___SCMOBJ in_u64, int32_t req0, int32_t mode, uint32_t press, uint32_t maxw) { if ((size_t)cnt * 4u > (size_t)___U64VECTORSIZE(in_u64)) return 0u; return kont_shm_ring_consume_batch_adaptive(r, cnt, ___CAST(const uint64_t*, ___BODY_AS(in_u64, ___tU64VECTOR)), req0, mode, press, maxw); }"
     "static int32_t kont_shm_par_pool_stats_shim(___SCMOBJ out_u64) { if ((size_t)___U64VECTORSIZE(out_u64) < 4u) return 0; return kont_shm_par_pool_stats(___CAST(uint64_t*, ___BODY_AS(out_u64, ___tU64VECTOR))); }"
     "static int32_t kont_mkv_compute_chain_shim(uint64_t mdig, uint32_t qmode, uint32_t cnt, ___SCMOBJ zones_u32, ___SCMOBJ digs_u64, ___SCMOBJ out_u8) { if (cnt == 0u) return 1; if ((size_t)cnt > (size_t)___U32VECTORSIZE(zones_u32) || (size_t)cnt > (size_t)___U64VECTORSIZE(digs_u64) || (size_t)cnt * 32u > (size_t)___U8VECTORSIZE(out_u8)) return 0; return kont_merkle_kv_compute_chain(mdig, qmode, cnt, ___CAST(const uint32_t*, ___BODY_AS(zones_u32, ___tU32VECTOR)), ___CAST(const uint64_t*, ___BODY_AS(digs_u64, ___tU64VECTOR)), ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR))); }"
-    "static int32_t kont_bs_park_shim(kont_bs_table_t *t, uint32_t sl, uint64_t bid, uint64_t ep, uint64_t pkt, uint32_t mcp, uint32_t bc, ___SCMOBJ r32, ___SCMOBJ ow) { if ((size_t)___U8VECTORSIZE(r32) < 32u || (size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_park(t, sl, bid, ep, pkt, mcp, bc, ___CAST(const uint8_t*, ___BODY_AS(r32, ___tU8VECTOR)), &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
-    "static int32_t kont_bs_resume_shim(kont_bs_table_t *t, uint32_t sl, uint64_t ep, ___SCMOBJ ow) { if ((size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_try_local_resume(t, sl, ep, &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
-    "static int32_t kont_bs_steal_shim(kont_bs_table_t *t, uint32_t sl, uint64_t ep, uint64_t dl, ___SCMOBJ om5, ___SCMOBJ or32) { if ((size_t)___U64VECTORSIZE(om5) < 5u || (size_t)___U8VECTORSIZE(or32) < 32u) return KONT_BS_ST_NOT_FOUND; uint64_t *op = ___CAST(uint64_t*, ___BODY_AS(om5, ___tU64VECTOR)); uint64_t w = 0ULL; int32_t rc = kont_bs_slot_try_steal(t, sl, ep, dl, &w, op + 1, ___CAST(uint8_t*, ___BODY_AS(or32, ___tU8VECTOR))); op[0] = w; return rc; }"
-    "static int32_t kont_bs_accept_shim(kont_bs_table_t *t, uint32_t sl, uint32_t cg, uint64_t ce, uint64_t ep, uint32_t rv, uint64_t rd, ___SCMOBJ ow) { if ((size_t)___U64VECTORSIZE(ow) < 1u) return KONT_BS_ST_NOT_FOUND; uint64_t w = 0ULL; int32_t rc = kont_bs_slot_accept_result(t, sl, cg, ce, ep, rv, rd, &w); ___CAST(uint64_t*, ___BODY_AS(ow, ___tU64VECTOR))[0] = w; return rc; }"
-    "static int32_t kont_bs_stats_shim(kont_bs_table_t *t, ___SCMOBJ out6) { if ((size_t)___U64VECTORSIZE(out6) < 6u) return 0; return kont_bs_table_stats(t, ___CAST(uint64_t*, ___BODY_AS(out6, ___tU64VECTOR))); }"
     "static int32_t kont_sf_compute_key_shim(___SCMOBJ zr, uint64_t edb, uint64_t md, uint32_t qm, uint32_t df, uint64_t sd, uint64_t kt, ___SCMOBJ out) { if ((size_t)___U8VECTORSIZE(zr) < 32u || (size_t)___U8VECTORSIZE(out) < 32u) return 0; return kont_sf_compute_key(___CAST(const uint8_t*, ___BODY_AS(zr, ___tU8VECTOR)), edb, md, qm, df, sd, kt, ___CAST(uint8_t*, ___BODY_AS(out, ___tU8VECTOR))); }"
     "static int32_t kont_tp_probe_caps_shim(___SCMOBJ out12) { if ((size_t)___S32VECTORSIZE(out12) < 12u) return 0; return kont_tp_probe_host_caps(___CAST(int32_t*, ___BODY_AS(out12, ___tS32VECTOR))); }"
     "static int32_t kont_tp_select_driver_shim(int32_t shm, int32_t req, ___SCMOBJ caps12, int32_t mtls, uint32_t pb, uint32_t sc) { if ((size_t)___S32VECTORSIZE(caps12) < 12u) return KONT_TP_REJECT_NO_AEAD; const int32_t *p = ___CAST(const int32_t*, ___BODY_AS(caps12, ___tS32VECTOR)); kont_tp_caps_t r = {p[0],p[1],p[2],p[3]}, u = {p[4],p[5],p[6],p[7]}, t = {p[8],p[9],p[10],p[11]}; return kont_tp_select_driver(shm, req, r, u, t, mtls, pb, sc); }"
@@ -138,18 +133,6 @@
     ;; H14a bi-temporal Causal Merkle KV-Prefix DAG primitives
     (c-kont-mkv-compute-chain         (unsigned-int64 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_mkv_compute_chain_shim")
     ;; H15 wait-free atomic 64-bit branch lease table & H14b suffix/peer helpers
-    (c-kont-bs-table-create           (unsigned-int32) kont_bs_table_t* "kont_bs_table_create")
-    (c-kont-bs-table-destroy          (kont_bs_table_t*) void "kont_bs_table_destroy")
-    (c-kont-bs-table-n-slots          (kont_bs_table_t*) unsigned-int32 "kont_bs_table_n_slots")
-    (c-kont-bs-slot-park              (kont_bs_table_t* unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_bs_park_shim")
-    (c-kont-bs-slot-mark-dirty        (kont_bs_table_t* unsigned-int32) int32 "kont_bs_slot_mark_dirty")
-    (c-kont-bs-slot-try-local-resume  (kont_bs_table_t* unsigned-int32 unsigned-int64 scheme-object) int32 "kont_bs_resume_shim")
-    (c-kont-bs-slot-try-steal         (kont_bs_table_t* unsigned-int32 unsigned-int64 unsigned-int64 scheme-object scheme-object) int32 "kont_bs_steal_shim")
-    (c-kont-bs-slot-accept-result     (kont_bs_table_t* unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int64 scheme-object) int32 "kont_bs_accept_shim")
-    (c-kont-bs-slot-cancel-race       (kont_bs_table_t* unsigned-int32 unsigned-int64) int32 "kont_bs_slot_cancel_race")
-    (c-kont-bs-table-reclaim-expired  (kont_bs_table_t* unsigned-int64) unsigned-int32 "kont_bs_table_reclaim_expired")
-    (c-kont-bs-slot-word              (kont_bs_table_t* unsigned-int32) unsigned-int64 "kont_bs_slot_word")
-    (c-kont-bs-table-stats            (kont_bs_table_t* scheme-object) int32 "kont_bs_stats_shim")
     ;; H17 single-flight continuation forest & H16a pluggable transport ABI
     (c-kont-sf-compute-key            (scheme-object unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_sf_compute_key_shim")
     (c-kont-tp-probe-host-caps        (scheme-object) int32 "kont_tp_probe_caps_shim")

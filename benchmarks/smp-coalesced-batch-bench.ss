@@ -14,7 +14,8 @@
 ;;;   4. 151,936-Token (Qwen2.5 Production Vocab) XGrammar-Aligned Bitset Masking Latency
 ;;;   5. Fast-Path C11 RadixTree + Continuum TTL Pinning & Autellix PLAS vs FIFO Speedup
 
-(import :std/control
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/control
         :std/sync/atomic
         :std/sync/channel
         :std/sync/nursery
@@ -181,7 +182,7 @@
 ;;; 4. Autellix PLAS vs FIFO Short-Agent p95 Latency Speedup
 ;;; -------------------------------------------------------------------------
 (def (run-plas-bench)
-  (let* ((sp-x100 (c-kont-plas-bench-vs-fifo-x100 16 32 8))
+  (let* ((sp-x100 (plas-bench-vs-fifo-x100 16 32 8))
          (sp (/ (exact->inexact sp-x100) 100.0)))
     (unless (> sp-x100 200) (error "PLAS speedup check failed" sp-x100))
     (displayln "  [5] Fast-Path C11 Autellix PLAS vs FIFO (16 monoliths + 32 short agents, budget=8): "

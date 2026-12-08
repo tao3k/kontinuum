@@ -29,7 +29,10 @@
     "offheap-lane-planners-and-native-stdlib-hkdf-sha256",
     "superwave-merkle-compaction-and-spec-tree-verify",
     "universal-dtype-cluster-headroom-and-splitmix-sampler",
-    "c4-lazy-expert-overclock-pure-scheme-state-machine"
+    "c4-lazy-expert-overclock-pure-scheme-state-machine",
+    "native-stdlib-posix-signal-and-flock-lifecycle",
+    "pure-scheme-branch-steal-lease-table",
+    "pure-scheme-container-bounds-lineage-plas-fwht-crc32c-epoch-ledger"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_mtl_store_",
@@ -102,7 +105,18 @@
     "csrc/core/substrate_resumable_silicon_bank.c",
     "csrc/core/substrate_streaming_silicon_fabric.c",
     "csrc/ffi-resumable-silicon-bank.ss",
-    "csrc/ffi-streaming-silicon-fabric.ss"
+    "csrc/ffi-streaming-silicon-fabric.ss",
+    "csrc/ffi-observability-quota-drain.ss",
+    "csrc/core/substrate_observability_quota_drain.c",
+    "csrc/include/kont_emmu_observability_quota_drain.h",
+    "csrc/ffi-audit-chain-policy-reload.ss",
+    "csrc/core/substrate_audit_chain_policy_reload.c",
+    "csrc/include/kont_emmu_audit_chain_policy_reload.h",
+    "csrc/ffi-graceful-drain-checkpoint.ss",
+    "csrc/core/substrate_graceful_drain_checkpoint.c",
+    "csrc/include/kont_emmu_graceful_drain_checkpoint.h",
+    "csrc/core/branch_steal_ops.c",
+    "csrc/include/kont_branch_steal.h"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",

@@ -94,7 +94,18 @@
                       "csrc/core/substrate_resumable_silicon_bank.c"
                       "csrc/core/substrate_streaming_silicon_fabric.c"
                       "csrc/ffi-resumable-silicon-bank.ss"
-                      "csrc/ffi-streaming-silicon-fabric.ss"))
+                      "csrc/ffi-streaming-silicon-fabric.ss"
+                      "csrc/ffi-observability-quota-drain.ss"
+                      "csrc/core/substrate_observability_quota_drain.c"
+                      "csrc/include/kont_emmu_observability_quota_drain.h"
+                      "csrc/ffi-audit-chain-policy-reload.ss"
+                      "csrc/core/substrate_audit_chain_policy_reload.c"
+                      "csrc/include/kont_emmu_audit_chain_policy_reload.h"
+                      "csrc/ffi-graceful-drain-checkpoint.ss"
+                      "csrc/core/substrate_graceful_drain_checkpoint.c"
+                      "csrc/include/kont_emmu_graceful_drain_checkpoint.h"
+                      "csrc/core/branch_steal_ops.c"
+                      "csrc/include/kont_branch_steal.h"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_mtl_graph.h"

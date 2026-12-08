@@ -8,7 +8,7 @@
 ;;; speculative COW verify, Vyukov SMP post-step pipeline, and SRFI-226
 ;;; verified plan rollback.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :std/os/device
         :std/os/fcntl
@@ -140,7 +140,7 @@
 
     (def (compile-context-graph! graph-obj ep scope)
       (let* ((ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
-             (prod-key (epoch->producer-key ep (dtype-name-pure (c-kont-model-kv-dtype s.model))))
+             (prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
              (healthy? (eq? (json-get ep "worker_healthy") #t))
              (retracted (fact-store-retracted-ids s.facts)))
         (graph-kv-compile-request!
@@ -186,7 +186,7 @@
                     contract-err
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
-                  (let* ((live-prod-key (epoch->producer-key ep (dtype-name-pure (c-kont-model-kv-dtype s.model))))
+                  (let* ((live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))
                          (fact-updates-raw (json-get obj "fact_updates"))
                          (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
@@ -444,7 +444,7 @@
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
-                       linear-mode-req backend-canon (dtype-name-pure w-dtype))))
+                       linear-mode-req backend-canon (dtype-name w-dtype))))
            ;; Wave B1: Zero-copy single-buffer mmap Metal weight views (default on >= 2 GiB mmap models).
            (mmap-bytes (c-kont-model-mmap-bytes model))
            (wmem-mode (cond ((string=? weight-mem-req "mmap") 1)
@@ -493,10 +493,10 @@
                          ssm-state-req ssm-decoupled))))
            (_ (if (string=? kv-dtype-req "auto")
                 (when (and is-hybrid-ssm? (fx= ssm-decoupled 1) (fx= det-flag 0))
-                  (let ((q8-id (dtype-parse-pure "q8_0")))
+                  (let ((q8-id (dtype-parse "q8_0")))
                     (when (fx>= q8-id 0)
                       (c-kont-model-set-kv-dtype model q8-id))))
-                (let ((kv-dt-id (dtype-parse-pure kv-dtype-req)))
+                (let ((kv-dt-id (dtype-parse kv-dtype-req)))
                   (when (or (fx< kv-dt-id 0)
                             (not (fx= (c-kont-model-set-kv-dtype model kv-dt-id) 0)))
                     (c-kont-model-destroy model)
@@ -665,8 +665,8 @@
                  " | Model: " model-name
                  " | Backend: " (c-kont-engine-backend-name engine)
                  " | Device: " (c-kont-engine-device-name engine)
-                 " | Dtype: " (dtype-name-pure (c-kont-model-weight-dtype model))
-                 " | KV: " (dtype-name-pure (c-kont-model-kv-dtype model))
+                 " | Dtype: " (dtype-name (c-kont-model-weight-dtype model))
+                 " | KV: " (dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
                  " (" (c-kont-engine-active-plan-op-count engine) " ops)"
                  " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)

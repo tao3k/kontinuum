@@ -23,7 +23,7 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-model-props
@@ -548,7 +548,7 @@
     (if (not dm)
       #f
       (let* ((_ (when (fx= det-gemm 0)
-                  (let ((q8-id (dtype-parse-pure "q8_0")))
+                  (let ((q8-id (dtype-parse "q8_0")))
                     (when (fx>= q8-id 0)
                       (c-kont-model-set-kv-dtype dm q8-id)))))
              (tok-path (if (fx= (c-kont-format-probe model-dir) 2)

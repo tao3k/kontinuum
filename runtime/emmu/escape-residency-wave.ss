@@ -11,7 +11,8 @@
 ;;; hardcoded model names or layer counts, and exact 1:1 mirror of pure-C11
 ;;; contract `csrc/include/kont_emmu_escape_residency_bridge.h`.
 
-(import :tao3k/kontinuum/csrc/ffi-escape-residency-wave
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-escape-residency-wave
         :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
         :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
@@ -134,7 +135,7 @@
   transparent: #t)
 
 (def (escape-residency-wave-caps)
-  (:- (c-kont-erw-caps) :fixnum))
+  (:- (erw-cap-mask) :fixnum))
 
 (def (emmu-has-escape-residency-wave?)
   (= (bitwise-and (escape-residency-wave-caps) +erw-cap-all+) +erw-cap-all+))

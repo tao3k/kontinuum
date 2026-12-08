@@ -7,7 +7,8 @@
 ;;;   [4] Nested 3-Tag Multi-Prompt Composition + Continuation Marks + Barrier
 ;;;   [5] Deterministic RLVR / GRPO Rollout (G=32, 0-ULP) + C_token Breakdown
 
-(import :std/control
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/control
         :std/sync/atomic
         :std/sync/nursery
         :std/actor
@@ -79,7 +80,7 @@
          (lru-reprefill-ms 0.0)
          (ttl-resume-ms 0.0)
          (rpc-ms 0.0)
-         (plas-speedup (/ (exact->inexact (c-kont-plas-bench-vs-fifo-x100 16 32 8)) 100.0)))
+         (plas-speedup (/ (exact->inexact (plas-bench-vs-fifo-x100 16 32 8)) 100.0)))
 
     (let iloop ((i 0))
       (when (fx< i n-agents)

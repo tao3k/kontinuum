@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -163,17 +164,17 @@
 
     (test-case "ADR-0006 11-dtype traits, 6-tuple 0-ULP kernel registry, plan hot-swap, and backend isolation"
       ;; 11-dtype ABI contract (Day-1 FP8_E4M3 / BF16 / Q4_K_M / MXFP4 declaration)
-      (check (dtype-name-pure 0) => "f32")
-      (check (dtype-name-pure 1) => "f16")
-      (check (dtype-name-pure 2) => "q4_0")
-      (check (dtype-name-pure 3) => "bf16")
-      (check (dtype-name-pure 4) => "fp8_e4m3")
-      (check (dtype-name-pure 7) => "q4_k_m")
-      (check (dtype-name-pure 10) => "mxfp4")
-      (check (dtype-parse-pure "fp8_e4m3") => 4)
-      (check (dtype-parse-pure "q4") => 2)
-      (check (dtype-is-quantized-pure 4) => 1)
-      (check (dtype-supports-0ulp-pure 4) => 1)
+      (check (dtype-name 0) => "f32")
+      (check (dtype-name 1) => "f16")
+      (check (dtype-name 2) => "q4_0")
+      (check (dtype-name 3) => "bf16")
+      (check (dtype-name 4) => "fp8_e4m3")
+      (check (dtype-name 7) => "q4_k_m")
+      (check (dtype-name 10) => "mxfp4")
+      (check (dtype-parse "fp8_e4m3") => 4)
+      (check (dtype-parse "q4") => 2)
+      (check (dtype-is-quantized 4) => 1)
+      (check (dtype-supports-0ulp 4) => 1)
 
       ;; Lean Theorem 15 & Quint `invNoUnverified0UlpDispatch`:
       ;; Fast non-0ULP kernels are selected ONLY when require_0ulp=0 and strictly rejected under require_0ulp=1.
@@ -594,9 +595,9 @@
 
     (test-case "Phase 1 portable C11 deterministic sampler: seed invariance, mask, repetition_penalty, top_k/top_p & calibrated logprobs"
       ;; 1. SplitMix64 uniform reproducibility & range [0, 1)
-      (let ((u1 (sampler-uniform-pure 42 0))
-            (u2 (sampler-uniform-pure 42 0))
-            (u3 (sampler-uniform-pure 42 1)))
+      (let ((u1 (sampler-uniform 42 0))
+            (u2 (sampler-uniform 42 0))
+            (u3 (sampler-uniform 42 1)))
         (check (= u1 u2) => #t)
         (check (and (>= u1 0.0) (< u1 1.0)) => #t)
         (check (not (= u1 u3)) => #t))

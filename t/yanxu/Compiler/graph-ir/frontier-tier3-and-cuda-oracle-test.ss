@@ -10,7 +10,8 @@
 ;;;   5. CUDA Split-8 Bounded-SMEM Flash-MLA Partition + Split-SoA `Q8_0` GDN State +
 ;;;      Scheme DAG Bits 25--26 & Unknown Bit 27 Rejection (40 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -56,7 +57,7 @@
                       (when (< i len)
                         (u8vector-set! buf i (modulo (+ seed (* i step)) 256))
                         (lp (+ i 1))))
-                    (and (= (sha256-hash-u8-pure! buf len c-out) 1)
+                    (and (= (sha256-hash-u8! buf len c-out) 1)
                          (%u8vec-eq? c-out (oracle-sha256-u8vector buf len)))))
                 (%tuple-spec 3) name: 'sha256-c11-vs-scheme-oracle cases: 40 seed: 20260901)))
         (require-passed rep)))
@@ -84,7 +85,7 @@
                          (s0 off)
                          (s1 (if (= kind 5) (+ off (max 0 (- exp-s 1))) (+ off exp-s)))
                          (s-sz (if (= kind 3) (- (+ off exp-s) 1) (+ off exp-s 32)))
-                         (c-ok (= (c-kont-container-check-mxfp4-pair b0 b1 b-sz s0 s1 s-sz rows cols) 1))
+                         (c-ok (= (container-check-mxfp4-pair b0 b1 b-sz s0 s1 s-sz rows cols) 1))
                          (s-ok (oracle-mxfp4-pair-valid? b0 b1 b-sz s0 s1 s-sz rows cols)))
                     (eq? c-ok s-ok)))
                 (%tuple-spec 4) name: 'mxfp4-pair-span-bounds cases: 40 seed: 20260902)))
@@ -112,7 +113,7 @@
                             ((5) (string-append "{\"weight_block_size\": [" (number->string br) ", " (number->string bc) "}"))
                             (else "{\"other\": [64, 64]}")))
                          (out (make-u32vector 2 0))
-                         (c-ok (= (c-kont-container-check-fp8-block-size cfg out) 1))
+                         (c-ok (= (container-check-fp8-block-size cfg out) 1))
                          (s-res (oracle-parse-fp8-block-size cfg)))
                     (if s-res
                       (and c-ok

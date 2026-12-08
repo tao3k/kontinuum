@@ -15,7 +15,8 @@
 ;;;     Compaction (`B_logical <= 4,096 -> B_unique`), Monotone Spine-Join,
 ;;;     Online GPU ExFold + Serpentine SLC, and Open `N`-Bank (`N in [2..4]`) Ring.
 
-(import :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring)
 
 (export +tpr-cap-on-gpu-q2-requant+
         +tpr-cap-pyramid-merkle+
@@ -62,7 +63,7 @@
 (def +tpr-cap-audit-q4k-lock+    8)
 
 (def (tiered-pyramid-ring-caps) => :fixnum
-  (:- (c-kont-tpr-caps) :fixnum))
+  (:- (tpr-cap-mask) :fixnum))
 
 (def (emmu-has-tiered-pyramid-ring?) => :boolean
   (= (bitwise-and (tiered-pyramid-ring-caps) 15) 15))

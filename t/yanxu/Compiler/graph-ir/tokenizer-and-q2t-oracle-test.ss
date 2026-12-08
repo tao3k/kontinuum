@@ -14,7 +14,8 @@
 ;;;      Fail-Closed `Audit0ULP` Custody, Scheme==C11 FNV-64 Digest & Sliced
 ;;;      Prefix-Block Merkle Hash Parity (50 cases).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -259,7 +260,7 @@
                           (s32vector-set! tok-s32 (+ off i) tid)
                           (vector-set! tok-vec i tid))
                         (lp (+ i 1))))
-                    (let* ((nb (c-kont-prefix-block-hashes-s32-slice tok-s32 off ntoks tpb salt out-h 2))
+                    (let* ((nb (prefix-block-hashes-s32-slice! tok-s32 off ntoks tpb salt out-h 2))
                            (oh (oracle-prefix-block-hashes tok-vec tpb salt)))
                       (and (eq? (validate-lowered-dag dag audit?) 'ok)
                            (= (lowered-dag-digest dag) c-dig)

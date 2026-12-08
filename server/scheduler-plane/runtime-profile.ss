@@ -12,7 +12,7 @@
 ;;;   governance floor, validates fail-closed, and exposes zero-alloc getters
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/csrc/ffi-arena
  :tao3k/kontinuum/csrc/ffi-engine
  :tao3k/kontinuum/csrc/ffi-looped
@@ -153,7 +153,7 @@
     ht))
 
 (def (dtype-code->symbol (code : :fixnum)) => :symbol
-  (or (hash-get %dtype-name->sym-table (dtype-name-pure code)) 'f32))
+  (or (hash-get %dtype-name->sym-table (dtype-name code)) 'f32))
 
 (def %weight-mem-code->sym-vec '#(auto mmap-raw anonymous-q2t mmap-q2t))
 

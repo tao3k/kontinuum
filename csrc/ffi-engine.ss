@@ -63,9 +63,6 @@
       if (!tok || !text || cap <= 0) return 0;
       return kont_tok_encode_into(tok, text, strlen(text), ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off, cap);
     }"
-    "static int32_t kont_prefix_block_hashes_s32_slice_shim(___SCMOBJ tok_v, uint32_t tok_off, uint32_t n_toks, uint32_t tpb, uint64_t salt, ___SCMOBJ out_v, uint32_t out_off) {
-      return kont_prefix_block_hashes_s32(___CAST(const int32_t *, ___BODY_AS(tok_v, ___tS32VECTOR)) + tok_off, n_toks, tpb, salt, ___CAST(uint64_t *, ___BODY_AS(out_v, ___tU64VECTOR)) + out_off);
-    }"
     "static int32_t kont_spec_propose_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32) {
       return kont_spec_propose_ngram(___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)), hist_len, max_w, min_n, ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)));
     }"
@@ -277,7 +274,6 @@
     (c-kont-tok-encode-into-s32    (kont_tokenizer_t* UTF-8-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim")
     (c-kont-tok-encode-into-slice  (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_slice_shim")
     (c-kont-tok-decode-piece-into-u8 (kont_tokenizer_t* int32 scheme-object) int32 "kont_tok_decode_piece_u8_shim")
-    (c-kont-prefix-block-hashes-s32-slice (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_prefix_block_hashes_s32_slice_shim")
     (c-kont-tok-filter-bitset-ban-substr (kont_tokenizer_t* kont_bitset_t* UTF-8-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr")
     ;; Speculative COW Tree/Wave, Lineage Pool & Deterministic Multi-Mode Sampler
     (c-kont-spec-propose-ngram-s32 (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spec_propose_s32_shim")

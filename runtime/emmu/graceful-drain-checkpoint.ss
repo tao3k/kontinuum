@@ -12,8 +12,12 @@
 ;;; `:std/crypto/digest` & `:std/encoding/hex`.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/encoding/hex hex-encode)
-        :tao3k/kontinuum/csrc/ffi-graceful-drain-checkpoint
+        (only-in :std/encoding/hex hex-encode hex-decode)
+        (only-in :std/vector/u8vector u8vector-u32-set! u8vector-u64-set! u8vector-u64-ref little)
+        (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
+        (only-in :std/os/device device-close)
+        (only-in :std/os/pid getpid)
+        (only-in :std/error Timeout?)
         :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank)
@@ -71,38 +75,18 @@
   (= (graceful-drain-checkpoint-caps) +gdc-caps-all+))
 
 (def (%gdc-put-le32! buf off v)
-  (u8vector-set! buf (+ off 0) (bitwise-and v #xFF))
-  (u8vector-set! buf (+ off 1) (bitwise-and (arithmetic-shift v -8) #xFF))
-  (u8vector-set! buf (+ off 2) (bitwise-and (arithmetic-shift v -16) #xFF))
-  (u8vector-set! buf (+ off 3) (bitwise-and (arithmetic-shift v -24) #xFF)))
+  (u8vector-u32-set! buf off (bitwise-and v #xFFFFFFFF) little))
 
 (def (%gdc-put-le64! buf off v)
-  (%gdc-put-le32! buf off (bitwise-and v #xFFFFFFFF))
-  (%gdc-put-le32! buf (+ off 4) (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+  (u8vector-u64-set! buf off (bitwise-and v #xFFFFFFFFFFFFFFFF) little))
 
 (def (%gdc-load-le64 u)
-  (let lp ((i 7) (acc 0))
-    (if (< i 0) acc (lp (- i 1) (bitwise-ior (arithmetic-shift acc 8) (u8vector-ref u i))))))
-
-(def (%gdc-hex-nibble ch)
-  (let ((c (char->integer ch)))
-    (cond ((and (>= c 48) (<= c 57)) (- c 48))
-          ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
-          ((and (>= c 65) (<= c 70)) (+ 10 (- c 65)))
-          (else #f))))
+  (u8vector-u64-ref u 0 little))
 
 (def (%gdc-hex->u8-32 s)
   (if (or (not (string? s)) (not (= (string-length s) 64)))
     #f
-    (let ((out (make-u8vector 32 0)))
-      (let lp ((i 0))
-        (if (= i 32)
-          out
-          (let ((hi (%gdc-hex-nibble (string-ref s (* i 2))))
-                (lo (%gdc-hex-nibble (string-ref s (+ (* i 2) 1)))))
-            (if (and hi lo)
-              (begin (u8vector-set! out i (+ (* hi 16) lo)) (lp (+ i 1)))
-              #f)))))))
+    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))))
 
 (def (graceful-drain-directory-digest dir-path)
   (let* ((pbytes (if (string? dir-path) (string->utf8 dir-path) (u8vector)))
@@ -317,8 +301,28 @@
    last-handoff-ticket)
   final: #t)
 
+(def (%gdc-lock-active? fd)
+  (and fd (not (and (fixnum? fd) (fx< fd 0)))))
+
+(def (%gdc-try-acquire-lock! lpath)
+  (if (or (not (string? lpath)) (= (string-length lpath) 0))
+    (values 'io-error #f)
+    (with-catch
+      (lambda (e)
+        (if (Timeout? e)
+          (values 'contended #f)
+          (values 'io-error #f)))
+      (lambda ()
+        (let ((dev (open-output-file/lock lpath 0)))
+          (values 'ok dev))))))
+
+(def (%gdc-release-lock! dev)
+  (when (%gdc-lock-active? dev)
+    (with-catch (lambda (_) (void)) (lambda () (flock dev LOCK_UN)))
+    (with-catch (lambda (_) (void)) (lambda () (device-close dev)))))
+
 (def (GracefulDrainCoordinator-lock-held? (c : GracefulDrainCoordinator))
-  (>= (GracefulDrainCoordinator-lock-fd c) 0))
+  (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd c)))
 
 (def (%with-gdc-lock (c : GracefulDrainCoordinator) thunk)
   (let ((mu (GracefulDrainCoordinator-mu c)))
@@ -381,44 +385,44 @@
 (def (acquire-graceful-drain-coordinator! checkpoint-dir)
   (dsc-ensure-dir! checkpoint-dir)
   (let* ((lpath (string-append checkpoint-dir "/.emmu-writer.lock"))
-         (epath (string-append checkpoint-dir "/.emmu-fence-epoch"))
-         (fd    (c-kont-gdc-try-acquire-lock lpath)))
-    (cond
-     ((= fd -1)
-      (values #f 409
-              `((error . "writer-lock-contended")
-                (lock-status . contended)
-                (lock-path . ,lpath))))
-     ((< fd 0)
-      (values #f 500
-              `((error . "writer-lock-io-error")
-                (lock-status . io-error)
-                (lock-path . ,lpath))))
-     (else
-      (let* ((prev-epoch (%read-committed-epoch epath))
-             (next-epoch (+ prev-epoch 1))
-             (pid        (c-kont-gdc-current-pid))
-             (ddig       (graceful-drain-directory-digest checkpoint-dir)))
-        (%write-committed-epoch! epath next-epoch)
-        (values #t 200
-                (make-GracefulDrainCoordinator
-                  (make-mutex 'emmu-graceful-drain)
-                  checkpoint-dir lpath epath fd pid next-epoch ddig
-                  'active 0 0 0 0 0 0 0 #f)))))))
+         (epath (string-append checkpoint-dir "/.emmu-fence-epoch")))
+    (let-values (((st dev) (%gdc-try-acquire-lock! lpath)))
+      (cond
+       ((eq? st 'contended)
+        (values #f 409
+                `((error . "writer-lock-contended")
+                  (lock-status . contended)
+                  (lock-path . ,lpath))))
+       ((not (eq? st 'ok))
+        (values #f 500
+                `((error . "writer-lock-io-error")
+                  (lock-status . io-error)
+                  (lock-path . ,lpath))))
+       (else
+        (let* ((prev-epoch (%read-committed-epoch epath))
+               (next-epoch (+ prev-epoch 1))
+               (pid        (let ((p (getpid))) (if (> p 0) p 1)))
+               (ddig       (graceful-drain-directory-digest checkpoint-dir)))
+          (%write-committed-epoch! epath next-epoch)
+          (values #t 200
+                  (make-GracefulDrainCoordinator
+                    (make-mutex 'emmu-graceful-drain)
+                    checkpoint-dir lpath epath dev pid next-epoch ddig
+                    'active 0 0 0 0 0 0 0 #f))))))))
 
 (def (release-graceful-drain-coordinator! (coord : GracefulDrainCoordinator))
   (%with-gdc-lock coord
     (lambda ()
       (let ((fd (GracefulDrainCoordinator-lock-fd coord)))
-        (when (>= fd 0)
-          (c-kont-gdc-release-lock fd)
-          (set! (GracefulDrainCoordinator-lock-fd coord) -1))
+        (when (%gdc-lock-active? fd)
+          (%gdc-release-lock! fd)
+          (set! (GracefulDrainCoordinator-lock-fd coord) #f))
         #t))))
 
 (def (graceful-drain-allow-fenced-write? (coord : GracefulDrainCoordinator))
   (%with-gdc-lock coord
     (lambda ()
-      (let* ((held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+      (let* ((held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd coord)))
              (my-ep (GracefulDrainCoordinator-writer-fence-epoch coord))
              (cm-ep (%read-committed-epoch (GracefulDrainCoordinator-epoch-path coord))))
         (%gdc-allow-fenced-write-pure held? my-ep cm-ep)))))
@@ -430,7 +434,7 @@
   (%with-gdc-lock coord
     (lambda ()
       (let* ((st    (GracefulDrainCoordinator-drain-state coord))
-             (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+             (held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd coord)))
              (my-ep (GracefulDrainCoordinator-writer-fence-epoch coord))
              (cm-ep (%read-committed-epoch (GracefulDrainCoordinator-epoch-path coord)))
              ;; Also guard against zombie epoch even if caller passed 0
@@ -483,7 +487,7 @@
                 (%with-gdc-lock coord
                   (lambda ()
                     (let* ((st    (GracefulDrainCoordinator-drain-state coord))
-                           (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+                           (held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd coord)))
                            (ep    (GracefulDrainCoordinator-writer-fence-epoch coord))
                            (inf   (GracefulDrainCoordinator-inflight-waves coord)))
                       (let-values (((ok? _ns http)
@@ -551,7 +555,7 @@
           (%with-gdc-lock coord
             (lambda ()
               (let* ((st    (GracefulDrainCoordinator-drain-state coord))
-                     (held? (>= (GracefulDrainCoordinator-lock-fd coord) 0))
+                     (held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd coord)))
                      (ep    (GracefulDrainCoordinator-writer-fence-epoch coord))
                      (inf   (GracefulDrainCoordinator-inflight-waves coord)))
                 (let-values (((ok1? _ns1 http1)
@@ -587,9 +591,9 @@
                               mroot seal-hex)))
                       ;; Release POSIX kernel flock BEFORE transitioning SEALED -> STOPPED
                       (let ((fd (GracefulDrainCoordinator-lock-fd coord)))
-                        (when (>= fd 0)
-                          (c-kont-gdc-release-lock fd)
-                          (set! (GracefulDrainCoordinator-lock-fd coord) -1)))
+                        (when (%gdc-lock-active? fd)
+                          (%gdc-release-lock! fd)
+                          (set! (GracefulDrainCoordinator-lock-fd coord) #f)))
                       (let-values (((ok2? _ns2 _h2)
                                     (%gdc-step-fsm-pure 'sealed #f ep inf rem-slots rem-handles 'stopped)))
                         (when ok2?
@@ -655,7 +659,7 @@
   (let ((rehyd-n (%verify-and-rehydrate-all-tenants! target-store)))
     (%with-gdc-lock target-coord
       (lambda ()
-        (let* ((held? (>= (GracefulDrainCoordinator-lock-fd target-coord) 0))
+        (let* ((held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd target-coord)))
                (t-ep  (GracefulDrainCoordinator-writer-fence-epoch target-coord))
                (t-dig (GracefulDrainCoordinator-directory-digest target-coord)))
           (let-values (((ok? st http)
@@ -690,7 +694,7 @@
     (lambda ()
       `((caps . ,(graceful-drain-checkpoint-caps))
         (checkpoint-dir . ,(GracefulDrainCoordinator-checkpoint-dir coord))
-        (lock-held? . ,(>= (GracefulDrainCoordinator-lock-fd coord) 0))
+        (lock-held? . ,(%gdc-lock-active? (GracefulDrainCoordinator-lock-fd coord)))
         (owner-pid . ,(GracefulDrainCoordinator-owner-pid coord))
         (writer-fence-epoch . ,(GracefulDrainCoordinator-writer-fence-epoch coord))
         (committed-dir-epoch . ,(%read-committed-epoch (GracefulDrainCoordinator-epoch-path coord)))

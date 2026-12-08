@@ -14,7 +14,8 @@
 ;;;     function injection!
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-graded-sparse-serving)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-graded-sparse-serving)
 
 (export +gss-cap-graded-k-routing+
         +gss-cap-blk-sparse-dn+
@@ -75,7 +76,7 @@
 (def +gss-graded-k-max-ceil-bps+  9500)
 
 (def (graded-sparse-serving-caps) => :fixnum
-  (:- (c-kont-gss-caps) :fixnum))
+  (:- (gss-cap-mask) :fixnum))
 
 (def (emmu-has-graded-sparse-serving?) => :boolean
   (= (bitwise-and (graded-sparse-serving-caps) 31) 31))

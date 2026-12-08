@@ -11,7 +11,10 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
-(import :tao3k/kontinuum/csrc/ffi-observability-quota-drain
+(import (only-in :std/vector/u8vector u8vector-u32-ref u8vector-u64-ref little)
+        (only-in :std/os/signal SIGTERM SIGINT kill)
+        (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
+        (only-in :std/os/pid getpid)
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint)
@@ -101,16 +104,10 @@
     (values (or cs? cb? ct?) ns nb nt)))
 
 (def (%read-u32-le (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior
-    (u8vector-ref buf off)
-    (arithmetic-shift (u8vector-ref buf (+ off 1)) 8)
-    (arithmetic-shift (u8vector-ref buf (+ off 2)) 16)
-    (arithmetic-shift (u8vector-ref buf (+ off 3)) 24)))
+  (u8vector-u32-ref buf off little))
 
 (def (%read-u64-le (buf : :u8vector) (off : :fixnum))
-  (bitwise-ior
-    (%read-u32-le buf off)
-    (arithmetic-shift (%read-u32-le buf (+ off 4)) 32)))
+  (u8vector-u64-ref buf off little))
 
 (def (%signal-code->sym (code : :fixnum))
   (cond
@@ -150,19 +147,7 @@
    ((= code 5) 'reject-tokens)
    (else 'reject-invalid)))
 
-;; Inline deterministic ascending sort for integer tenant keys (no external sort import).
-(def (%sort-ints xs)
-  (let insert-all ((rest xs) (sorted '()))
-    (if (null? rest)
-      sorted
-      (let ((x (car rest)))
-        (insert-all
-          (cdr rest)
-          (let ins ((s sorted))
-            (cond
-             ((null? s) (list x))
-             ((<= x (car s)) (cons x s))
-             (else (cons (car s) (ins (cdr s)))))))))))
+(def (%sort-ints xs) (list-sort < xs))
 
 (defstruct TenantQuotaUsage
   (tenant-domain
@@ -237,32 +222,85 @@
         (set! (ObservabilityQuotaController-max-tokens-per-tenant ctrl) max-tokens)
         #t))))
 
+(def %oqd-sig-mu        (make-mutex 'emmu-oqd-signal))
+(def %oqd-sig-installed #f)
+(def %oqd-stop-signal   0)
+(def %oqd-signal-count  0)
+
+(def (%oqd-record-signal! (code : :fixnum))
+  (mutex-lock! %oqd-sig-mu)
+  (when (fx= %oqd-stop-signal 0)
+    (set! %oqd-stop-signal code))
+  (when (fx< %oqd-signal-count 1000000)
+    (set! %oqd-signal-count (fx+ %oqd-signal-count 1)))
+  (mutex-unlock! %oqd-sig-mu))
+
+(def (%oqd-poll-signal-code)
+  (mutex-lock! %oqd-sig-mu)
+  (let ((s %oqd-stop-signal))
+    (mutex-unlock! %oqd-sig-mu)
+    s))
+
+(def (%oqd-poll-signal-count)
+  (mutex-lock! %oqd-sig-mu)
+  (let ((c %oqd-signal-count))
+    (mutex-unlock! %oqd-sig-mu)
+    c))
+
 (def (install-emmu-signal-handlers!)
-  (= (c-kont-oqd-install-signal-handlers) 0))
+  (mutex-lock! %oqd-sig-mu)
+  (if %oqd-sig-installed
+    (begin (mutex-unlock! %oqd-sig-mu) #t)
+    (begin
+      (set! %oqd-sig-installed #t)
+      (mutex-unlock! %oqd-sig-mu)
+      (add-signal-handler! SIGTERM (lambda () (%oqd-record-signal! 1)))
+      (add-signal-handler! SIGINT  (lambda () (%oqd-record-signal! 2)))
+      #t)))
 
 (def (restore-emmu-signal-handlers!)
-  (= (c-kont-oqd-restore-signal-handlers) 0))
+  (mutex-lock! %oqd-sig-mu)
+  (if (not %oqd-sig-installed)
+    (begin (mutex-unlock! %oqd-sig-mu) #t)
+    (begin
+      (set! %oqd-sig-installed #f)
+      (mutex-unlock! %oqd-sig-mu)
+      (remove-signal-handler! SIGTERM)
+      (remove-signal-handler! SIGINT)
+      #t)))
 
 (def (poll-emmu-signal-state)
-  (%signal-code->sym (c-kont-oqd-poll-signal-state)))
+  (%signal-code->sym (%oqd-poll-signal-code)))
 
 (def (emmu-signal-count)
-  (c-kont-oqd-signal-count))
+  (%oqd-poll-signal-count))
 
 (def (reset-emmu-signal-latch!)
-  (c-kont-oqd-reset-signal-latch)
+  (mutex-lock! %oqd-sig-mu)
+  (set! %oqd-stop-signal 0)
+  (set! %oqd-signal-count 0)
+  (mutex-unlock! %oqd-sig-mu)
   #t)
 
 (def (raise-emmu-self-signal! sig-kind)
   (let ((code (%signal-sym->code sig-kind)))
     (if (= code 0)
       #f
-      (= (c-kont-oqd-raise-self-signal code) 0))))
+      (begin
+        (install-emmu-signal-handlers!)
+        (let ((before (%oqd-poll-signal-count))
+              (signo  (if (= code 1) SIGTERM SIGINT)))
+          (kill (getpid) signo)
+          (let wait ((i 0))
+            (when (and (= (%oqd-poll-signal-count) before) (< i 100))
+              (thread-sleep! 0.001)
+              (wait (+ i 1))))
+          #t)))))
 
 (def (evaluate-emmu-probes (ctrl : ObservabilityQuotaController) coord bank
                            probe-kind: (probe-kind 'readyz))
-  (let* ((sig-code (c-kont-oqd-poll-signal-state))
-         (sig-cnt  (c-kont-oqd-signal-count))
+  (let* ((sig-code (%oqd-poll-signal-code))
+         (sig-cnt  (%oqd-poll-signal-count))
          (has-coord? (GracefulDrainCoordinator? coord))
          (drain-sym (if has-coord? (GracefulDrainCoordinator-drain-state coord) 'stopped))
          (drain-code (if has-coord? (%drain-sym->code drain-sym) 3))
@@ -306,7 +344,7 @@
          (rs (if (and (integer? req-sessions) (exact? req-sessions) (>= req-sessions 0)) req-sessions 0))
          (rb (if (and (integer? req-bytes) (exact? req-bytes) (>= req-bytes 0)) req-bytes 0))
          (rt (if (and (integer? req-tokens) (exact? req-tokens) (>= req-tokens 0)) req-tokens 0))
-         (sig-code (c-kont-oqd-poll-signal-state))
+         (sig-code (%oqd-poll-signal-code))
          (has-coord? (GracefulDrainCoordinator? coord))
          (drain-code (if has-coord? (%drain-sym->code (GracefulDrainCoordinator-drain-state coord)) 3))
          (lock-u32 (if (and has-coord? (GracefulDrainCoordinator-lock-held? coord)) 1 0)))
@@ -494,8 +532,8 @@
       (set! (ObservabilityQuotaController-metrics-scrapes-total ctrl)
             (+ (ObservabilityQuotaController-metrics-scrapes-total ctrl) 1))))
   (let* ((probe (evaluate-emmu-probes ctrl coord bank probe-kind: 'healthz))
-         (sig-code (c-kont-oqd-poll-signal-state))
-         (sig-cnt  (c-kont-oqd-signal-count))
+         (sig-code (%oqd-poll-signal-code))
+         (sig-cnt  (%oqd-poll-signal-count))
          (has-coord? (GracefulDrainCoordinator? coord))
          (drain-code (if has-coord? (%drain-sym->code (GracefulDrainCoordinator-drain-state coord)) 3))
          (lock-u32 (if (and has-coord? (GracefulDrainCoordinator-lock-held? coord)) 1 0))

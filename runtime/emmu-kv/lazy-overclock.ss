@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ADR-0162: Pure-Scheme C4-Linearized 6-State Lazy Expert Residency &
-;;; Overclock Headroom State-Machine (`runtime/emmu-kv/pure-lazy-overclock.ss`).
+;;; Overclock Headroom State-Machine (`runtime/emmu-kv/lazy-overclock.ss`).
 ;;;
 ;;; Replaces ALL 15 standalone `c-kont-lazy-*` C FFI bindings in `csrc/ffi-engine.ss`
 ;;; with a thread-safe, exact 64-bit packed-word Gerbil-Scheme state-machine.
@@ -11,21 +11,21 @@
 
 (export lazy-overclock-ctx
         lazy-overclock-ctx?
-        pure-lazy-overclock-create
-        pure-lazy-overclock-destroy!
-        pure-lazy-advance-epoch!
-        pure-lazy-set-c4-rank!
-        pure-lazy-alloc-overclock!
-        pure-lazy-shed-overclock!
-        pure-lazy-load-expert!
-        pure-lazy-pin-expert!
-        pure-lazy-unpin-expert!
-        pure-lazy-begin-drain-c4-packed!
-        pure-lazy-complete-drain-qsbr!
-        pure-lazy-slot-word
-        pure-lazy-overclock-stat-field
-        pure-lazy-set-cooldown-epochs!
-        pure-lazy-get-cooldown-epochs)
+        lazy-overclock-create
+        lazy-overclock-destroy!
+        lazy-advance-epoch!
+        lazy-set-c4-rank!
+        lazy-alloc-overclock!
+        lazy-shed-overclock!
+        lazy-load-expert!
+        lazy-pin-expert!
+        lazy-unpin-expert!
+        lazy-begin-drain-c4-packed!
+        lazy-complete-drain-qsbr!
+        lazy-slot-word
+        lazy-overclock-stat-field
+        lazy-set-cooldown-epochs!
+        lazy-get-cooldown-epochs)
 
 (def +lazy-cold-mmap+     0)
 (def +lazy-prefetching+   1)
@@ -120,7 +120,7 @@
           (+ (lazy-overclock-ctx-oc-shed-bytes ctx) freed)))
       freed)))
 
-(def (pure-lazy-overclock-create (n-layers : :fixnum) (n-experts : :fixnum)
+(def (lazy-overclock-create (n-layers : :fixnum) (n-experts : :fixnum)
                                  expert-bytes usable-bytes floor-bytes cooldown-epochs)
   (let ((total (fx* n-layers n-experts)))
     (if (or (fx<= n-layers 0) (fx<= n-experts 0) (<= expert-bytes 0)
@@ -136,10 +136,10 @@
           entries 0 +oc-default-lanes+ lanes
           0 0 0 0 1 0 0 0 0 0 0 0 0)))))
 
-(def (pure-lazy-overclock-destroy! ctx)
+(def (lazy-overclock-destroy! ctx)
   (void))
 
-(def (pure-lazy-advance-epoch! ctx)
+(def (lazy-advance-epoch! ctx)
   (if (not (lazy-overclock-ctx? ctx))
     0
     (with-ctx-lock ctx
@@ -149,7 +149,7 @@
           (set! (lazy-overclock-ctx-epoch-clock ctx) next)
           (bitwise-and (+ (bitwise-and prev +lazy-epoch-mask+) 1) +lazy-epoch-mask+))))))
 
-(def (pure-lazy-set-c4-rank! ctx (layer : :fixnum) (expert : :fixnum) (c4-rank : :fixnum)) => :fixnum
+(def (lazy-set-c4-rank! ctx (layer : :fixnum) (expert : :fixnum) (c4-rank : :fixnum)) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx))
           (fx< layer 0) (fx>= layer (lazy-overclock-ctx-n-layers ctx))
           (fx< expert 0) (fx>= expert (lazy-overclock-ctx-n-experts ctx))
@@ -165,7 +165,7 @@
                             c4-rank (lazy-unpack-epoch w)))
           0)))))
 
-(def (pure-lazy-alloc-overclock! ctx (lane : :fixnum) delta-bytes) => :fixnum
+(def (lazy-alloc-overclock! ctx (lane : :fixnum) delta-bytes) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx)) (fx< lane 0) (fx>= lane +oc-max-lanes+))
     0
     (if (= delta-bytes 0)
@@ -183,12 +183,12 @@
                 (u64vector-set! lanes lane (+ (u64vector-ref lanes lane) delta-bytes))
                 1))))))))
 
-(def (pure-lazy-shed-overclock! ctx target-bytes)
+(def (lazy-shed-overclock! ctx target-bytes)
   (if (or (not (lazy-overclock-ctx? ctx)) (<= target-bytes 0))
     0
     (with-ctx-lock ctx (lambda () (%shed-overclock-locked! ctx target-bytes)))))
 
-(def (pure-lazy-load-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
+(def (lazy-load-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx))
           (fx< layer 0) (fx>= layer (lazy-overclock-ctx-n-layers ctx))
           (fx< expert 0) (fx>= expert (lazy-overclock-ctx-n-experts ctx)))
@@ -231,7 +231,7 @@
                          (fx+ (lazy-overclock-ctx-hot-slots ctx) 1))
                        1))))))))))))
 
-(def (pure-lazy-pin-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
+(def (lazy-pin-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx))
           (fx< layer 0) (fx>= layer (lazy-overclock-ctx-n-layers ctx))
           (fx< expert 0) (fx>= expert (lazy-overclock-ctx-n-experts ctx)))
@@ -256,7 +256,7 @@
                   (fx+ (lazy-overclock-ctx-pinned-slots ctx) 1)))
               1)))))))
 
-(def (pure-lazy-unpin-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
+(def (lazy-unpin-expert! ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx))
           (fx< layer 0) (fx>= layer (lazy-overclock-ctx-n-layers ctx))
           (fx< expert 0) (fx>= expert (lazy-overclock-ctx-n-experts ctx)))
@@ -279,7 +279,7 @@
                   (fx- (lazy-overclock-ctx-pinned-slots ctx) 1)))
               1)))))))
 
-(def (pure-lazy-begin-drain-c4-packed! ctx (emergency-crit : :fixnum))
+(def (lazy-begin-drain-c4-packed! ctx (emergency-crit : :fixnum))
   (if (not (lazy-overclock-ctx? ctx))
     -1
     (with-ctx-lock ctx
@@ -323,7 +323,7 @@
                   (else
                    (lp (fx+ i 1) victim best-rank best-ep)))))))))))
 
-(def (pure-lazy-complete-drain-qsbr! ctx (layer : :fixnum) (expert : :fixnum)
+(def (lazy-complete-drain-qsbr! ctx (layer : :fixnum) (expert : :fixnum)
                                      cpu-safe-epoch gpu-fence-epoch min-parked-epoch
                                      (export-to-warm : :fixnum)) => :fixnum
   (if (or (not (lazy-overclock-ctx? ctx))
@@ -366,7 +366,7 @@
                       (+ (lazy-overclock-ctx-dynamic-unloads ctx) 1)))
                   1)))))))))
 
-(def (pure-lazy-slot-word ctx (layer : :fixnum) (expert : :fixnum))
+(def (lazy-slot-word ctx (layer : :fixnum) (expert : :fixnum))
   (if (or (not (lazy-overclock-ctx? ctx))
           (fx< layer 0) (fx>= layer (lazy-overclock-ctx-n-layers ctx))
           (fx< expert 0) (fx>= expert (lazy-overclock-ctx-n-experts ctx)))
@@ -376,7 +376,7 @@
         (u64vector-ref (lazy-overclock-ctx-entries ctx)
                        (fx+ (fx* layer (lazy-overclock-ctx-n-experts ctx)) expert))))))
 
-(def (pure-lazy-overclock-stat-field ctx (field-id : :fixnum))
+(def (lazy-overclock-stat-field ctx (field-id : :fixnum))
   (if (not (lazy-overclock-ctx? ctx))
     0
     (with-ctx-lock ctx
@@ -420,7 +420,7 @@
                 ((35) (min (lazy-overclock-ctx-active-oc-lanes ctx) +oc-max-lanes+))
                 (else 0)))))))))
 
-(def (pure-lazy-set-cooldown-epochs! ctx new-cooldown)
+(def (lazy-set-cooldown-epochs! ctx new-cooldown)
   (if (not (lazy-overclock-ctx? ctx))
     0
     (with-ctx-lock ctx
@@ -429,7 +429,7 @@
           (set! (lazy-overclock-ctx-cooldown-epochs ctx) eff)
           eff)))))
 
-(def (pure-lazy-get-cooldown-epochs ctx)
+(def (lazy-get-cooldown-epochs ctx)
   (if (not (lazy-overclock-ctx? ctx))
     0
     (with-ctx-lock ctx

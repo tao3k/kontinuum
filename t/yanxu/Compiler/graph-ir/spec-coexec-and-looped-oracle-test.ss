@@ -6,14 +6,15 @@
 ;;;   1. Fail-Closed NaN-Safe Masked Argmax: pure-Scheme `oracle-masked-argmax-f32`
 ;;;      vs C11 `c-kont-bitset-apply-and-argmax-f32` (50 cases).
 ;;;   2. Blockwise Signed FWHT Hadamard Rotation: pure-Scheme `oracle-fwht-signed`
-;;;      vs C11 `c-kont-fwht-f32` + involution `inv(fwd(x)) == x` (50 cases).
+;;;      vs C11 `fwht-f32!` + involution `inv(fwd(x)) == x` (50 cases).
 ;;;   3. `LoopCD-Hidden` Contrastive Exit: pure-Scheme `oracle-looped-cd-hidden`
 ;;;      vs C11 `c-kont-looped-cd-hidden-eval-f32` (`rms_match=0/1`, 50 cases).
 ;;;   4. Coalesced Speculative Co-Execution Wave + Selective-Logits Compaction +
 ;;;      Compute DAG Bits 18 & 19 (`KONT_DAG_CUDA_SELECTIVE_LOGITS`,
 ;;;      `KONT_DAG_CUDA_LOOPED_DEPTH`) Scheme-vs-C11 FNV-64 Digest Parity (50 cases).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -110,8 +111,8 @@
                           (f32vector-set! x-f32 i xv)
                           (f32vector-set! s-f32 i sv))
                         (lp (+ i 1))))
-                    (let* ((rc1 (c-kont-fwht-f32 x-f32 s-f32 c-fwd 1 W blk 0))
-                           (rc2 (c-kont-fwht-f32 c-fwd s-f32 c-inv 1 W blk 1))
+                    (let* ((rc1 (fwht-f32! x-f32 s-f32 c-fwd 1 W blk 0))
+                           (rc2 (fwht-f32! c-fwd s-f32 c-inv 1 W blk 1))
                            (o-fwd (oracle-fwht-signed x-vec s-vec blk #f))
                            (o-inv (oracle-fwht-signed o-fwd s-vec blk #t)))
                       (and (= rc1 1) (= rc2 1)

@@ -17,7 +17,7 @@
 ;;;     & live physical `mmap` (`F_RDADVISE` / `MADV_WILLNEED` / `MADV_DONTNEED`).
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-lazy-overclock
+(import :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter
@@ -182,14 +182,14 @@
          (n-dyn        (length unload-specs)))
     (when (fx> n-dyn 255)
       (error "C4 prototype dynamic-strata exceeds 255 rank slots" n-dyn))
-    (let ((ctx (pure-lazy-overclock-create
+    (let ((ctx (lazy-overclock-create
                  n-layers n-experts expert-bytes usable-bytes floor-bytes cooldown-epochs)))
       (unless ctx
         (error "kont_lazy_overclock_create failed" n-layers n-experts usable-bytes floor-bytes))
       (let-values (((stbl slot->id)
                     (%index-stratum-specs!
                       load-specs unload-specs
-                      (lambda (l e r) (pure-lazy-set-c4-rank! ctx l e r)))))
+                      (lambda (l e r) (lazy-set-c4-rank! ctx l e r)))))
         (make-c4-lazy-handle ctx #f stbl slot->id
                              (map car load-specs) (map car unload-specs))))))
 
@@ -260,13 +260,13 @@
 (def (c4-lazy-handle-destroy! (h : c4-lazy-handle)) => :void
   (cond
    ((c4-lazy-handle-model h) => c-kont-model-detach-lazy-overclock)
-   ((c4-lazy-handle-ctx h)   => pure-lazy-overclock-destroy!))
+   ((c4-lazy-handle-ctx h)   => lazy-overclock-destroy!))
   (void))
 
 (def (%c11-load! (h : c4-lazy-handle) (l : :fixnum) (e : :fixnum)) => :fixnum
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-load-expert (c4-lazy-handle-model h) l e)
-        (pure-lazy-load-expert! (c4-lazy-handle-ctx h) l e))
+        (lazy-load-expert! (c4-lazy-handle-ctx h) l e))
       :fixnum))
 
 (def (c4-lazy-handle-bootstrap-floor! (h : c4-lazy-handle)) => :fixnum
@@ -295,7 +295,7 @@
   (let ((sp (%lookup-spec h id)))
     (fx= (:- (if (c4-lazy-handle-model h)
                (c-kont-model-lazy-pin-expert (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-               (pure-lazy-pin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
+               (lazy-pin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
              :fixnum)
          1)))
 
@@ -303,33 +303,33 @@
   (let ((sp (%lookup-spec h id)))
     (fx= (:- (if (c4-lazy-handle-model h)
                (c-kont-model-lazy-unpin-expert (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-               (pure-lazy-unpin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
+               (lazy-unpin-expert! (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))
              :fixnum)
          1)))
 
 (def (c4-lazy-handle-alloc-overclock! (h : c4-lazy-handle) (lane : :fixnum) (delta : :integer)) => :boolean
   (fx= (:- (if (c4-lazy-handle-model h)
              (c-kont-model-lazy-alloc-overclock (c4-lazy-handle-model h) lane delta)
-             (pure-lazy-alloc-overclock! (c4-lazy-handle-ctx h) lane delta))
+             (lazy-alloc-overclock! (c4-lazy-handle-ctx h) lane delta))
            :fixnum)
        1))
 
 (def (c4-lazy-handle-shed-overclock! (h : c4-lazy-handle) (target : :integer)) => :integer
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-shed-overclock (c4-lazy-handle-model h) target)
-        (pure-lazy-shed-overclock! (c4-lazy-handle-ctx h) target))
+        (lazy-shed-overclock! (c4-lazy-handle-ctx h) target))
       :integer))
 
 (def (c4-lazy-handle-advance-epoch! (h : c4-lazy-handle)) => :integer
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-advance-epoch (c4-lazy-handle-model h))
-        (pure-lazy-advance-epoch! (c4-lazy-handle-ctx h)))
+        (lazy-advance-epoch! (c4-lazy-handle-ctx h)))
       :integer))
 
 (def (c4-lazy-handle-begin-drain! (h : c4-lazy-handle) (emergency-crit? : :boolean := #f))
   (let ((packed (if (c4-lazy-handle-model h)
                   (c-kont-model-lazy-begin-drain-c4-packed (c4-lazy-handle-model h) (if emergency-crit? 1 0))
-                  (pure-lazy-begin-drain-c4-packed! (c4-lazy-handle-ctx h) (if emergency-crit? 1 0)))))
+                  (lazy-begin-drain-c4-packed! (c4-lazy-handle-ctx h) (if emergency-crit? 1 0)))))
     (if (< packed 0)
       #f
       (let ((coord (cons (arithmetic-shift packed -32) (bitwise-and packed #xFFFFFFFF))))
@@ -348,7 +348,7 @@
                (c-kont-model-lazy-complete-drain-qsbr
                  (c4-lazy-handle-model h) layer expert
                  cpu-ep gpu-ep min-pk (if export-to-warm? 1 0))
-               (pure-lazy-complete-drain-qsbr!
+               (lazy-complete-drain-qsbr!
                  (c4-lazy-handle-ctx h) layer expert
                  cpu-ep gpu-ep min-pk (if export-to-warm? 1 0)))
              :fixnum)
@@ -358,7 +358,7 @@
   (let ((sp (%lookup-spec h id)))
     (if (c4-lazy-handle-model h)
       (c-kont-model-lazy-slot-word (c4-lazy-handle-model h) (list-ref sp 1) (list-ref sp 2))
-      (pure-lazy-slot-word (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))))
+      (lazy-slot-word (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)))))
 
 (def (c4-lazy-handle-node-state (h : c4-lazy-handle) (id : :symbol)) => :fixnum
   (:- (lazy-word-state (%slot-word h id)) :fixnum))
@@ -501,13 +501,13 @@
 (def (c4-lazy-handle-set-cooldown-epochs! (h : c4-lazy-handle) (new-cd : :integer)) => :integer
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-set-cooldown-epochs (c4-lazy-handle-model h) (max 1 new-cd))
-        (pure-lazy-set-cooldown-epochs! (c4-lazy-handle-ctx h) (max 1 new-cd)))
+        (lazy-set-cooldown-epochs! (c4-lazy-handle-ctx h) (max 1 new-cd)))
       :integer))
 
 (def (c4-lazy-handle-cooldown-epochs (h : c4-lazy-handle)) => :integer
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-get-cooldown-epochs (c4-lazy-handle-model h))
-        (pure-lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)))
+        (lazy-get-cooldown-epochs (c4-lazy-handle-ctx h)))
       :integer))
 
 (def (c4-lazy-handle-oc-lane-bytes (h : c4-lazy-handle) (lane : :fixnum)) => :integer
@@ -516,20 +516,20 @@
     (let ((fid (fx+ 100 lane)))
       (:- (if (c4-lazy-handle-model h)
             (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) fid)
-            (pure-lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid))
+            (lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid))
           :integer))))
 
 (def (c4-lazy-handle-active-oc-lanes (h : c4-lazy-handle)) => :fixnum
   (:- (if (c4-lazy-handle-model h)
         (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) 35)
-        (pure-lazy-overclock-stat-field (c4-lazy-handle-ctx h) 35))
+        (lazy-overclock-stat-field (c4-lazy-handle-ctx h) 35))
       :fixnum))
 
 (def (c4-lazy-handle-telemetry (h : c4-lazy-handle))
   (let ((sf (lambda (fid)
               (if (c4-lazy-handle-model h)
                 (c-kont-model-lazy-stat-field (c4-lazy-handle-model h) fid)
-                (pure-lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid)))))
+                (lazy-overclock-stat-field (c4-lazy-handle-ctx h) fid)))))
     (hash ("usable_bytes"          (sf 0))  ("floor_bytes"           (sf 1))
           ("headroom_cap_bytes"    (sf 2))  ("hot_expert_bytes"      (sf 3))
           ("overclock_total_bytes" (sf 4))  ("oc_amx_pretrans_bytes" (sf 5))

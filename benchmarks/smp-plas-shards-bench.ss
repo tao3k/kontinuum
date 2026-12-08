@@ -9,7 +9,8 @@
 ;;; trials), comparing `W=1` serial vs `W=4` persistent Gambit-SMP pool and
 ;;; verifying 100% bit-exact pick-order checksum parity + PLAS vs FIFO p95 gain.
 
-(import :tao3k/kontinuum/server/smp-plane/smp-pool
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/server/smp-plane/smp-pool
         :tao3k/kontinuum/server/smp-plane/smp-prep
         :tao3k/kontinuum/csrc/ffi)
 (export main)
@@ -93,7 +94,7 @@
          (out4 (make-u32vector (fx* n-shards budget) 0))
          (cnt1 (make-s32vector n-shards 0))
          (cnt4 (make-s32vector n-shards 0))
-         (plas-x100 (c-kont-plas-bench-vs-fifo-x100 16 64 8)))
+         (plas-x100 (plas-bench-vs-fifo-x100 16 64 8)))
     ;; Warmup & exact parity check across 20 full scheduling steps
     (let ((ck1 0) (ck4 0))
       (let wlp ((st 0))

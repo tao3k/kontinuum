@@ -12,7 +12,7 @@
 ;;;   - Lock-free provider registration powering `/metrics` JSON & Prometheus text
 ;;;     exposition for the Open Multi-Cadence Self-Evolution Control Loop (Lean Thm 24).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/csrc/ffi-engine)
 
 (export select-expert-transport
@@ -30,7 +30,7 @@
                               (net-cost-ns : :integer)
                               (nvme-cost-ns : :integer))
   => :symbol
-  (let ((code (:- (lazy-cluster-select-transport-pure
+  (let ((code (:- (lazy-cluster-select-transport
                     (if same-host-shm-ok? 1 0) (max 0 shm-cost-ns)
                     (if cross-host-roi-ok? 1 0) (max 0 net-cost-ns)
                     (max 0 nvme-cost-ns))

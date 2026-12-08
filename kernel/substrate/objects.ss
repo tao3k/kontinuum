@@ -8,7 +8,8 @@
 ;;; & fixed-tile GEMM verifiers, safetensors mmap loader, and Transformer
 ;;; decode micro-engine with Gerbil v0.19 typed FFI boundary contracts.
 
-(import :tao3k/kontinuum/csrc/ffi)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi)
 
 (export backend-symbol
         hardware-topology
@@ -236,7 +237,7 @@
                         (n-short-agents : :fixnum := 24)
                         (budget : :fixnum := 8))
   => :integer
-  (:- (c-kont-plas-bench-vs-fifo-x100 n-monoliths n-short-agents budget) :integer))
+  (:- (plas-bench-vs-fifo-x100 n-monoliths n-short-agents budget) :integer))
 
 (def (benchmark-c11-ring (ops : :fixnum := 5000000))
   => :list

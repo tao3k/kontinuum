@@ -6,7 +6,7 @@
 ;;; `/metrics` response builders, bi-temporal fact-update dispatch, and
 ;;; ProducerDigest epoch-key formatting.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
@@ -145,8 +145,8 @@
             ("http_stack" "gerbil-std-net-http-server")
             ("backend" (c-kont-engine-backend-name s.engine))
             ("device" (c-kont-engine-device-name s.engine))
-            ("dtype" (dtype-name-pure (c-kont-model-weight-dtype s.model)))
-            ("kv_dtype" (dtype-name-pure (c-kont-model-kv-dtype s.model)))
+            ("dtype" (dtype-name (c-kont-model-weight-dtype s.model)))
+            ("kv_dtype" (dtype-name (c-kont-model-kv-dtype s.model)))
             ("weight_mem_mode" (weight-mem-mode->string (c-kont-model-weight-mem-mode s.model)))
             ("rss_mb" rss-mb)
             ("mmap_file_mb" mmap-mb)
@@ -239,7 +239,7 @@
             ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
             ("arena_blocks_capacity" s.arena-blocks)
             ("bytes_per_slab" s.bytes-per-block)
-            ("kv_dtype" (dtype-name-pure (c-kont-model-kv-dtype s.model)))
+            ("kv_dtype" (dtype-name (c-kont-model-kv-dtype s.model)))
             ("hbm_live_bytes" (* (c-kont-arena-live-blocks s.arena) s.bytes-per-block))
             ("hbm_peak_bytes" (* (c-kont-arena-peak-live-blocks s.arena) s.bytes-per-block))
             ("kv_tiering" (kv-tiering-metrics s))

@@ -16,7 +16,8 @@
 ;;;      (`PTQ1_0` 1.75b vs `MXFP4` 4.25b vs `Q4_0` 4.50b vs `F16` 16.0b) +
 ;;;      `Looped-Qwen3.8-27B` 32GB macOS Memory Budget Accounting.
 
-(import :std/control
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/control
         :tao3k/kontinuum/models/looped-depth/oracles
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)
@@ -64,7 +65,7 @@
          (sch-rot (fwht-block-oracle x128 s128 64 #f))
          (c-signs (f32vec-from-vec s128))
          (c-rot (make-f32vector 128 0.0))
-         (ok-fw (c-kont-fwht-f32 c-src c-signs c-rot 1 128 64 0))
+         (ok-fw (fwht-f32! c-src c-signs c-rot 1 128 64 0))
          (fwht-max-err
           (let lp ((i 0) (e 0.0))
             (if (= i 128) e

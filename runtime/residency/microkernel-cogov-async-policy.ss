@@ -8,14 +8,12 @@
 ;;;
 ;;; Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`) and ZERO new
 ;;; C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`).
-;;; Queries Lever-E `csrc/ffi-*` capability functions directly (`c-kont-tpr-caps`,
-;;; `c-kont-czw-caps`, `c-kont-e2e-caps`) without importing legacy `runtime/emmu/*`
+;;; Queries Lever-E `csrc/ffi-*` capability functions directly (`tpr-cap-mask`,
+;;; `czw-cap-mask`, `e2e-cap-mask`) without importing legacy `runtime/emmu/*`
 ;;; wrappers affected by Audit F7* (`superwave-unify.ss:71`, `vpt-megawave-live.ss:66`,
 ;;; `tiered-pyramid-ring.ss:64`).
 
-(import (only-in :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring c-kont-tpr-caps)
-        (only-in :tao3k/kontinuum/csrc/ffi-convergence-zerospill-wave c-kont-czw-caps)
-        (only-in :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave c-kont-e2e-caps)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
                  +microkernel-os-page-bytes-16k+
                  +microkernel-default-cbf-floor-mb+
@@ -47,9 +45,9 @@
 
 ;; Live read-only 3-engine upstream capability query (`ADR-0111` + `ADR-0112` + `ADR-0113`).
 (def (probe-all-upstream-emmu-caps)
-  (let ((tpr (%safe-caps (lambda () (c-kont-tpr-caps))))
-        (czw (%safe-caps (lambda () (c-kont-czw-caps))))
-        (e2e (%safe-caps (lambda () (c-kont-e2e-caps)))))
+  (let ((tpr (%safe-caps (lambda () (tpr-cap-mask))))
+        (czw (%safe-caps (lambda () (czw-cap-mask))))
+        (e2e (%safe-caps (lambda () (e2e-cap-mask)))))
     (hash ("engine_count" 3)
           ("adr0111_tpr_mask" tpr)
           ("adr0111_tpr_available" (> tpr 0))

@@ -12,6 +12,7 @@
 ;;; Grounded in `ActorFastRpcAndShmArenaSafety.lean` (Thms 5-9) and CBMC 6.11.0.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+        :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
@@ -493,78 +494,54 @@
   t.ptr)
 
 (def (open-branch-lease-table! (n-slots : :fixnum := 256)) => branch-lease-table
-  (let ((p (c-kont-bs-table-create n-slots)))
-    (unless p (error "kont_bs_table_create failed" n-slots))
-    (make-branch-lease-table p (:- (c-kont-bs-table-n-slots p) :fixnum) (make-atomic-fxbox 0))))
+  (let ((p (bs-table-create n-slots)))
+    (unless p (error "bs-table-create failed" n-slots))
+    (make-branch-lease-table p (bs-table-n-slots p) (make-atomic-fxbox 0))))
 
 (def (close-branch-lease-table! (t : branch-lease-table)) => :void
   (when (fx= (atomic-fxbox-swap! t.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-bs-table-destroy t.ptr))
+    (bs-table-destroy! t.ptr))
   (void))
 
 (def (branch-lease-word-parts w)
-  (values (:- (bitwise-and (arithmetic-shift w -61) #x7) :fixnum)
-          (not (fx= (:- (bitwise-and (arithmetic-shift w -60) 1) :fixnum) 0))
-          (:- (bitwise-and (arithmetic-shift w -44) #xffff) :fixnum)
-          (bitwise-and w #xfffffffffff)))
+  (values (:- (bs-word-state w) :fixnum)
+          (not (fx= (:- (bs-word-dirty w) :fixnum) 0))
+          (:- (bs-word-gen w) :fixnum)
+          (bs-word-epoch w)))
 
 (def (branch-lease-slot-word (t : branch-lease-table) (slot : :fixnum))
-  (c-kont-bs-slot-word (%assert-open-bst t) slot))
+  (bs-slot-word (%assert-open-bst t) slot))
 
 (def (branch-lease-park! (t : branch-lease-table) (slot : :fixnum) branch-id race-epoch
                          park-kt (min-cut-pos : :fixnum) (block-count : :fixnum)
                          (root32 : :u8vector))
-  (let* ((ow (make-u64vector 1))
-         (rc (:- (c-kont-bs-slot-park (%assert-open-bst t) slot branch-id race-epoch
-                                      park-kt min-cut-pos block-count root32 ow) :fixnum)))
-    (values rc (u64vector-ref ow 0))))
+  (bs-slot-park! (%assert-open-bst t) slot branch-id race-epoch
+                      park-kt min-cut-pos block-count root32))
 
 (def (branch-lease-mark-dirty! (t : branch-lease-table) (slot : :fixnum)) => :fixnum
-  (:- (c-kont-bs-slot-mark-dirty (%assert-open-bst t) slot) :fixnum))
+  (bs-slot-mark-dirty! (%assert-open-bst t) slot))
 
 (def (branch-lease-try-local-resume! (t : branch-lease-table) (slot : :fixnum) cur-race-epoch)
-  (let* ((ow (make-u64vector 1))
-         (rc (:- (c-kont-bs-slot-try-local-resume (%assert-open-bst t) slot cur-race-epoch ow) :fixnum)))
-    (values rc (u64vector-ref ow 0))))
+  (bs-slot-try-local-resume! (%assert-open-bst t) slot cur-race-epoch))
 
 (def (branch-lease-try-steal! (t : branch-lease-table) (slot : :fixnum)
                               cur-race-epoch deadline-ns)
-  (let* ((om (make-u64vector 5))
-         (r32 (make-u8vector 32))
-         (rc (:- (c-kont-bs-slot-try-steal (%assert-open-bst t) slot cur-race-epoch
-                                           deadline-ns om r32) :fixnum)))
-    (values rc
-            (u64vector-ref om 0)  ;; word
-            (u64vector-ref om 1)  ;; branch-id
-            (u64vector-ref om 2)  ;; park-kt
-            (:- (u64vector-ref om 3) :fixnum) ;; min-cut-pos
-            (:- (u64vector-ref om 4) :fixnum) ;; block-count
-            r32)))
+  (bs-slot-try-steal! (%assert-open-bst t) slot cur-race-epoch deadline-ns))
 
 (def (branch-lease-accept-result! (t : branch-lease-table) (slot : :fixnum)
                                   (claim-gen : :fixnum) claim-epoch cur-race-epoch
                                   (result-val : :fixnum) result-digest64)
-  (let* ((ow (make-u64vector 1))
-         (rc (:- (c-kont-bs-slot-accept-result (%assert-open-bst t) slot claim-gen claim-epoch
-                                               cur-race-epoch result-val result-digest64 ow)
-                 :fixnum)))
-    (values rc (u64vector-ref ow 0))))
+  (bs-slot-accept-result! (%assert-open-bst t) slot claim-gen claim-epoch
+                               cur-race-epoch result-val result-digest64))
 
 (def (branch-lease-cancel-race! (t : branch-lease-table) (slot : :fixnum) fence-epoch) => :fixnum
-  (:- (c-kont-bs-slot-cancel-race (%assert-open-bst t) slot fence-epoch) :fixnum))
+  (bs-slot-cancel-race! (%assert-open-bst t) slot fence-epoch))
 
 (def (branch-lease-reclaim-expired! (t : branch-lease-table) now-ns) => :fixnum
-  (:- (c-kont-bs-table-reclaim-expired (%assert-open-bst t) now-ns) :fixnum))
+  (bs-table-reclaim-expired! (%assert-open-bst t) now-ns))
 
 (def (branch-lease-stats (t : branch-lease-table)) => :list
-  (let ((out (make-u64vector 6)))
-    (c-kont-bs-table-stats (%assert-open-bst t) out)
-    `((local-qsbr-pins . ,(u64vector-ref out 0))
-      (parked-total . ,(u64vector-ref out 1))
-      (steals-ok . ,(u64vector-ref out 2))
-      (steals-rejected . ,(u64vector-ref out 3))
-      (results-ok . ,(u64vector-ref out 4))
-      (reclaimed-expired . ,(u64vector-ref out 5)))))
+  (bs-table-stats (%assert-open-bst t)))
 
 ;; Direct off-heap raw address copy (0 B Gambit GC heap) for expert / KV bridge.
 (def (shm-ring-copy-from-addr-seal! (r : shm-slab-ring) (slot-idx : :fixnum) epoch

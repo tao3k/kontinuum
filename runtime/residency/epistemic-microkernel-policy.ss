@@ -15,8 +15,7 @@
 ;;;   - `REQ-IDWR-68`: 16 KiB OS page-aligned `.kbp` 5D bit-plane zero-recompute upgrade
 ;;;   - `ADR-0120..0123`: 7 pairwise-disjoint SRFI-226 algebraic effects + 4 pressure effects
 
-(import (only-in :tao3k/kontinuum/csrc/ffi-tiered-pyramid-ring
-                 c-kont-tpr-caps)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
@@ -79,7 +78,7 @@
 ;; Imports `csrc/ffi-tiered-pyramid-ring` directly to avoid sibling type-signature bug F7
 ;; in `runtime/emmu/tiered-pyramid-ring.ss:64-65` without touching `runtime/emmu/*`.
 (def (probe-live-tiered-pyramid-ring-caps)
-  (let* ((raw    (with-catch (lambda (_) 0) (lambda () (c-kont-tpr-caps))))
+  (let* ((raw    (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
          (mask   (if (integer? raw) raw 0))
          (avail? (> mask 0)))
     (hash ("available" avail?)

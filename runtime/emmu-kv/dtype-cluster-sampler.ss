@@ -5,7 +5,7 @@
 ;;; ADR-0162: Zero-FFI Pure-Scheme Universal 12-DType Traits, Cluster Overclock
 ;;; Headroom Planners, SplitMix64 Deterministic Sampler PRNG, FNV-64 Span Hash,
 ;;; UTF-8 BPE Codepoint Decoder, SSM Ring Budget Guard, and Native `:std/crypto/digest`
-;;; SHA-256 (`runtime/emmu-kv/pure-dtype-cluster-sampler.ss`).
+;;; SHA-256 (`runtime/emmu-kv/dtype-cluster-sampler.ss`).
 ;;;
 ;;; Replaces 17 pure-logic/crypto C FFI bindings across `csrc/ffi-engine.ss` (12),
 ;;; `csrc/ffi-verify.ss` (3), `csrc/ffi-arena.ss` (1), and `csrc/ffi-looped.ss` (1).
@@ -13,23 +13,23 @@
 
 (import :std/crypto/digest)
 
-(export dtype-name-pure
-        dtype-parse-pure
-        dtype-is-quantized-pure
-        dtype-supports-0ulp-pure
-        dtype-matrix-bytes-pure
-        lazy-host-safe-headroom-pure
-        lazy-cluster-peer-can-accept-offload-pure
-        lazy-cluster-total-safe-headroom-pure
-        lazy-cluster-peer-heartbeat-fresh-pure
-        lazy-cluster-effective-peer-safe-headroom-pure
-        lazy-cluster-select-transport-pure
-        sampler-uniform-pure
-        sampler-choice-seed-pure
-        format-fnv64-span-u8-pure
-        bpe-decode-utf8-cp-pure
-        ssm-ring-max-rows-checked-pure
-        sha256-hash-u8-pure!)
+(export dtype-name
+        dtype-parse
+        dtype-is-quantized
+        dtype-supports-0ulp
+        dtype-matrix-bytes
+        lazy-host-safe-headroom
+        lazy-cluster-peer-can-accept-offload
+        lazy-cluster-total-safe-headroom
+        lazy-cluster-peer-heartbeat-fresh
+        lazy-cluster-effective-peer-safe-headroom
+        lazy-cluster-select-transport
+        sampler-uniform
+        sampler-choice-seed
+        format-fnv64-span-u8
+        bpe-decode-utf8-cp
+        ssm-ring-max-rows-checked
+        sha256-hash-u8!)
 
 ;; ============================================================================
 ;; 1. Universal 12-DType Traits Table (`csrc/core/dtype_traits.c`)
@@ -51,12 +51,12 @@
 (def +dtype-supports-0ulp+
   '#(1 1 1 1 1 1 1 1 1 0 1 1))
 
-(def (dtype-name-pure (dt : :fixnum)) => :string
+(def (dtype-name (dt : :fixnum)) => :string
   (if (and (fx>= dt 0) (fx< dt 12))
     (vector-ref +dtype-names+ dt)
     "unknown"))
 
-(def (dtype-parse-pure (name : :string)) => :fixnum
+(def (dtype-parse (name : :string)) => :fixnum
   (if (fx= (string-length name) 0)
     -1
     (let ((s (string-downcase name)))
@@ -75,17 +75,17 @@
         ((or (string=? s "ptq1_0") (string=? s "ptq1") (string=? s "bonsai")) 11)
         (else -1)))))
 
-(def (dtype-is-quantized-pure (dt : :fixnum)) => :fixnum
+(def (dtype-is-quantized (dt : :fixnum)) => :fixnum
   (if (and (fx>= dt 0) (fx< dt 12))
     (vector-ref +dtype-is-quantized+ dt)
     0))
 
-(def (dtype-supports-0ulp-pure (dt : :fixnum)) => :fixnum
+(def (dtype-supports-0ulp (dt : :fixnum)) => :fixnum
   (if (and (fx>= dt 0) (fx< dt 12))
     (vector-ref +dtype-supports-0ulp+ dt)
     0))
 
-(def (dtype-matrix-bytes-pure (dt : :fixnum) rows cols)
+(def (dtype-matrix-bytes (dt : :fixnum) rows cols)
   (let ((res
          (cond
            ((or (fx< dt 0) (fx>= dt 12) (<= rows 0) (<= cols 0)) 0)
@@ -112,7 +112,7 @@
 (def +u64-max+  #xFFFFFFFFFFFFFFFF)
 (def +u64-mask+ #xFFFFFFFFFFFFFFFF)
 
-(def (lazy-host-safe-headroom-pure usable floor host-avail host-reserve vm-pressure)
+(def (lazy-host-safe-headroom usable floor host-avail host-reserve vm-pressure)
   (if (>= vm-pressure 2)
     0
     (let* ((model-free (if (> usable floor) (- usable floor) 0))
@@ -120,32 +120,32 @@
            (raw        (min model-free host-free)))
       (if (= vm-pressure 1) (quotient raw 2) raw))))
 
-(def (lazy-cluster-peer-can-accept-offload-pure peer-safe-headroom peer-vm-pressure expert-bytes) => :fixnum
+(def (lazy-cluster-peer-can-accept-offload peer-safe-headroom peer-vm-pressure expert-bytes) => :fixnum
   (if (and (= peer-vm-pressure 0)
            (> expert-bytes 0)
            (>= peer-safe-headroom expert-bytes))
     1
     0))
 
-(def (lazy-cluster-total-safe-headroom-pure local-safe peer-safe)
+(def (lazy-cluster-total-safe-headroom local-safe peer-safe)
   (if (> local-safe (- +u64-max+ peer-safe))
     +u64-max+
     (+ local-safe peer-safe)))
 
-(def (lazy-cluster-peer-heartbeat-fresh-pure now-epoch peer-epoch max-stale-epochs) => :fixnum
+(def (lazy-cluster-peer-heartbeat-fresh now-epoch peer-epoch max-stale-epochs) => :fixnum
   (if (and (<= peer-epoch now-epoch)
            (<= (- now-epoch peer-epoch) max-stale-epochs))
     1
     0))
 
-(def (lazy-cluster-effective-peer-safe-headroom-pure peer-safe-headroom peer-vm-pressure
+(def (lazy-cluster-effective-peer-safe-headroom peer-safe-headroom peer-vm-pressure
                                                      now-epoch peer-epoch max-stale-epochs)
   (if (and (= peer-vm-pressure 0)
-           (fx= (lazy-cluster-peer-heartbeat-fresh-pure now-epoch peer-epoch max-stale-epochs) 1))
+           (fx= (lazy-cluster-peer-heartbeat-fresh now-epoch peer-epoch max-stale-epochs) 1))
     peer-safe-headroom
     0))
 
-(def (lazy-cluster-select-transport-pure same-host-shm-ok shm-cost-ns
+(def (lazy-cluster-select-transport same-host-shm-ok shm-cost-ns
                                          cross-host-roi-ok net-cost-ns nvme-cost-ns) => :fixnum
   (cond
     ((and (not (= same-host-shm-ok 0)) (< shm-cost-ns nvme-cost-ns)) 1)
@@ -162,14 +162,14 @@
          (z3 (bitwise-and (* (bitwise-xor z2 (arithmetic-shift z2 -27)) #x94d049bb133111eb) +u64-mask+)))
     (bitwise-xor z3 (arithmetic-shift z3 -31))))
 
-(def (sampler-uniform-pure seed step) => :flonum
+(def (sampler-uniform seed step) => :flonum
   (let* ((s64 (bitwise-and seed +u64-mask+))
          (p64 (bitwise-and (* (bitwise-and step #xFFFFFFFF) #x9e3779b97f4a7c15) +u64-mask+))
          (z   (splitmix64-mix (bitwise-xor s64 p64 #x517cc1b727220a95))))
     (fl* (exact->inexact (arithmetic-shift z -11))
          (fl/ 1.0 9007199254740992.0))))
 
-(def (sampler-choice-seed-pure base-seed choice-index)
+(def (sampler-choice-seed base-seed choice-index)
   (let ((b64 (bitwise-and base-seed +u64-mask+))
         (idx (bitwise-and choice-index #xFFFFFFFF)))
     (if (= idx 0)
@@ -182,7 +182,7 @@
 ;; 4. FNV-64 Span Hash, UTF-8 BPE Codepoint, SSM Ring Guard & Native SHA-256
 ;; ============================================================================
 
-(def (format-fnv64-span-u8-pure (buf : :u8vector) off len)
+(def (format-fnv64-span-u8 (buf : :u8vector) off len)
   (let ((blen (u8vector-length buf)))
     (if (or (< off 0) (< len 0) (> off blen) (> len (- blen off)))
       0
@@ -194,7 +194,7 @@
                 (bitwise-and (* (bitwise-xor h (u8vector-ref buf i)) 1099511628211)
                              +u64-mask+))))))))
 
-(def (bpe-decode-utf8-cp-pure (buf : :u8vector) (len : :fixnum)) => :fixnum
+(def (bpe-decode-utf8-cp (buf : :u8vector) (len : :fixnum)) => :fixnum
   (let ((eff (min len (u8vector-length buf))))
     (if (fx<= eff 0)
       0
@@ -226,13 +226,13 @@
           (else
            (fxior (fxarithmetic-shift-left c0 3) 1)))))))
 
-(def (ssm-ring-max-rows-checked-pure ring-budget-mib ssm-slot-bytes)
+(def (ssm-ring-max-rows-checked ring-budget-mib ssm-slot-bytes)
   (if (or (<= ring-budget-mib 0) (<= ssm-slot-bytes 0))
     0
     (let ((rows (quotient (* ring-budget-mib 1048576) ssm-slot-bytes)))
       (if (> rows #xFFFFFFFF) #xFFFFFFFF rows))))
 
-(def (sha256-hash-u8-pure! (in-u8 : :u8vector) (len : :fixnum) (out32 : :u8vector)) => :fixnum
+(def (sha256-hash-u8! (in-u8 : :u8vector) (len : :fixnum) (out32 : :u8vector)) => :fixnum
   (if (or (fx< len 0) (fx> len (u8vector-length in-u8)) (fx< (u8vector-length out32) 32))
     0
     (let* ((slice (if (fx= len (u8vector-length in-u8)) in-u8 (subu8vector in-u8 0 len)))

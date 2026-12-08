@@ -14,7 +14,8 @@
 ;;;      + `kont_metal_vpt_await_cb`) overlapped asynchronously with TDP-paced
 ;;;     4 E-Core `ATTN-3` Stage-0 workers via `dynamic-wave-execute-tdp-paced-smp!`.
 
-(import :tao3k/kontinuum/csrc/ffi-vpt-megawave
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-vpt-megawave
         :tao3k/kontinuum/runtime/emmu/superwave-unify
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
@@ -64,7 +65,7 @@
 (def +vpt-megawave-cap-online-exfold+ 8)
 
 (def (vpt-megawave-caps) => :fixnum
-  (:- (c-kont-vpt-megawave-caps) :fixnum))
+  (:- (vpt-megawave-cap-mask) :fixnum))
 
 (def (emmu-has-vpt-megawave-live?) => :boolean
   (= (bitwise-and (vpt-megawave-caps) 15) 15))

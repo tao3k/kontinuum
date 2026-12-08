@@ -15,7 +15,7 @@
 ;;;      `write + fsync + atomic rename + parent-dir fsync` in `arena_disk.c`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-arena)
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops)
 
 (export (struct-out coordinator-epoch-ledger)
         epoch-ledger-open-and-advance!
@@ -34,11 +34,11 @@
 ;; Fails closed if the on-disk ledger header/complement integrity check fails.
 (def (epoch-ledger-open-and-advance! (path : :string))
   => coordinator-epoch-ledger
-  (let ((prev (c-kont-epoch-ledger-read path)))
+  (let ((prev (epoch-ledger-read path)))
     (when (fx< prev 0)
       (error "Coordinator epoch ledger corrupt or unreadable (fail-closed)" path prev))
     (let* ((boot-ep (fx+ prev 1))
-           (rc (c-kont-epoch-ledger-persist path boot-ep)))
+           (rc (epoch-ledger-persist! path boot-ep)))
       (unless (fx= rc boot-ep)
         (error "Failed to atomically persist coordinator boot epoch" path boot-ep rc))
       (make-coordinator-epoch-ledger
@@ -51,7 +51,7 @@
 (def (epoch-ledger-commit! (ledger : coordinator-epoch-ledger) (new-epoch : :fixnum))
   => :fixnum
   (using (el ledger :- coordinator-epoch-ledger)
-    (let ((rc (c-kont-epoch-ledger-persist el.path new-epoch)))
+    (let ((rc (epoch-ledger-persist! el.path new-epoch)))
       (unless (fx= rc new-epoch)
         (error "Monotonic coordinator epoch persist rejected or failed" el.path new-epoch rc))
       (atomic-fxbox-set! el.last-saved new-epoch (memory-order release))

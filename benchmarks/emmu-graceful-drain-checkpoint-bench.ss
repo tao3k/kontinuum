@@ -13,7 +13,8 @@
 ;;;   [3] Standby Daemon Live Handoff Takeover (flock epoch E -> E+1 + SHA-256 Verify + Rehydrate)
 ;;;   [4] Post-Handoff Live Loopback TCP Strict SSE Resume across fresh silicon handles
 
-(import :tao3k/kontinuum/csrc/ffi-graceful-drain-checkpoint
+(import (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
+        (only-in :std/os/device device-close)
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
@@ -119,10 +120,10 @@
            (t0 (%now-ms)))
       (let lp ((i 0))
         (when (< i 500)
-          (let ((fd1 (c-kont-gdc-try-acquire-lock lpath))
-                (fd2 (c-kont-gdc-try-acquire-lock lpath)))
-            (when (>= fd2 0) (c-kont-gdc-release-lock fd2))
-            (when (>= fd1 0) (c-kont-gdc-release-lock fd1)))
+          (let ((f1 (with-catch (lambda (_) #f) (lambda () (open-output-file/lock lpath 0))))
+                (f2 (with-catch (lambda (_) #f) (lambda () (open-output-file/lock lpath 0)))))
+            (when f2 (flock f2 LOCK_UN) (device-close f2))
+            (when f1 (flock f1 LOCK_UN) (device-close f1)))
           (lp (+ i 1))))
       (let* ((dt-ms (- (%now-ms) t0))
              (us-cyc (/ (* dt-ms 1000.0) 500.0)))

@@ -11,6 +11,7 @@
 ;;;   `csrc/core/emmu.c` (`kont_emmu.h`) verified by Lean 4 + Quint + CBMC 22/22.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/csrc/ffi-emmu
         (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
 
@@ -326,7 +327,7 @@
    (u64vector-ref v 3) (u64vector-ref v 4) (u64vector-ref v 5)))
 
 (def (emmu-crc32c (buf : :u8vector)) => :fixnum
-  (c-kont-emmu-crc32c buf (u8vector-length buf)))
+  (crc32c-u8vector buf (u8vector-length buf)))
 
 (def (emmu-cart-save! (path : :string) (domain : :fixnum) (h-spine : :u8vector)
                       (parent-h-spine : :u8vector) (ghost-sig : :u8vector)

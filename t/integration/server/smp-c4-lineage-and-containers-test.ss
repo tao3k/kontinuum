@@ -6,7 +6,8 @@
 ;;; Lineage Planner, Persistent-Pool SMP Batch C4 Graph-KV Linearization, &
 ;;; Scheme Compute DAG Bit 22 (`KONT_DAG_CUDA_LINEAGE_GQA`).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/test
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/container-and-lineage-oracles
@@ -53,17 +54,17 @@
     (test-case "C11 container security guards match pure-Scheme oracles on adversarial inputs"
       (let ((out (make-u64vector 1 0)))
         ;; Safetensors uint64 wraparound & 64 MiB cap
-        (check (= (c-kont-container-check-st-header 0 1024) 0) => #t)
-        (check (= (c-kont-container-check-st-header #xffffffffffffffff 1024) 0) => #t)
-        (check (= (c-kont-container-check-st-header (- #xffffffffffffffff 7) 1024) 0) => #t)
-        (check (= (c-kont-container-check-st-header (+ +st-max-header-bytes+ 1) (+ +st-max-header-bytes+ 1024)) 0) => #t)
-        (check (= (c-kont-container-check-st-header 64 72) 1) => #t)
+        (check (= (container-check-st-header 0 1024) 0) => #t)
+        (check (= (container-check-st-header #xffffffffffffffff 1024) 0) => #t)
+        (check (= (container-check-st-header (- #xffffffffffffffff 7) 1024) 0) => #t)
+        (check (= (container-check-st-header (+ +st-max-header-bytes+ 1) (+ +st-max-header-bytes+ 1024)) 0) => #t)
+        (check (= (container-check-st-header 64 72) 1) => #t)
         (check (oracle-st-header-bounds-valid? 64 72) => #t)
         (check (oracle-st-header-bounds-valid? (- #xffffffffffffffff 7) 1024) => #f)
         ;; Safetensors shard path traversal rejection
         (for-each
           (lambda (name)
-            (check (= (c-kont-container-check-st-shard-name name)
+            (check (= (container-check-st-shard-name name)
                       (if (oracle-st-safe-shard-filename? name) 1 0))
                    => #t))
           '("model-00001-of-00004.safetensors"
@@ -75,10 +76,10 @@
             "a..b.safetensors"
             ""))
         ;; GGUF power-of-2 general.alignment & overflow-proof alignment
-        (check (= (c-kont-container-check-gguf-align 100 3 4096 out) 0) => #t)
+        (check (= (container-check-gguf-align 100 3 4096 out) 0) => #t)
         (check (= (oracle-gguf-align-data-offset 100 3 4096) -1) => #t)
-        (check (= (c-kont-container-check-gguf-align 4090 32 4095 out) 0) => #t)
-        (check (= (c-kont-container-check-gguf-align 100 32 4096 out) 1) => #t)
+        (check (= (container-check-gguf-align 4090 32 4095 out) 0) => #t)
+        (check (= (container-check-gguf-align 100 32 4096 out) 1) => #t)
         (check (= (u64vector-ref out 0) 128) => #t)
         (check (= (oracle-gguf-align-data-offset 100 32 4096) 128) => #t)))
 
@@ -102,7 +103,7 @@
               (s32vector-set! pt (+ (* b max-blks) 6) (+ 500 b))
               (u32vector-set! pos b (+ (* 6 16) (modulo b 7))))
             (lp (+ b 1))))
-        (let ((c-act (c-kont-lineage-build-plan-flat pt pos B max-blks 16 c-rows c-sh meta)))
+        (let ((c-act (lineage-build-plan-flat! pt pos B max-blks 16 c-rows c-sh meta)))
           (let-values (((o-act o-tgr o-ng o-saved o-rows o-sh)
                         (oracle-lineage-cluster-plan pt pos B max-blks 16)))
             (check (= c-act 1) => #t)

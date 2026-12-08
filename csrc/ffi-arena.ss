@@ -12,7 +12,7 @@
 (define-c-ffi "tao3k/kontinuum/csrc/ffi-arena#"
   (headers "kont_abi.h" "kont_dfa.h")
   (ptr-types kont_arena_t kont_seq_t kont_offload_seq_t kont_disk_store_t
-             kont_dfa_t kont_ring_t kont_bitset_t kont_radix_t kont_plas_t kont_tokenizer_t)
+             kont_dfa_t kont_ring_t kont_bitset_t kont_radix_t kont_tokenizer_t)
   (decls
     "static int32_t kont_disk_put_u32_shim(kont_disk_store_t *ds, kont_seq_t *seq, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); return kont_disk_store_put_seq_prefix(ds, seq, tp, n_tokens, dom); }"
     "static kont_seq_t* kont_disk_load_u32_shim(kont_disk_store_t *ds, kont_arena_t *a, uint32_t max_blks, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_u32) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR)); uint32_t loaded = 0u; kont_seq_t *s = kont_disk_store_load_prefix(ds, a, max_blks, tp, n_tokens, dom, &loaded); op[0] = loaded; return s; }"
@@ -119,8 +119,6 @@
     (c-kont-disk-store-evictions   (kont_disk_store_t*) unsigned-int64 "kont_disk_store_evictions")
     (c-kont-disk-store-corrupt-rejects (kont_disk_store_t*) unsigned-int64 "kont_disk_store_corrupt_rejects")
     (c-kont-verify-tier3-disk-kv-0ulp (nonnull-char-string) int32 "kont_verify_tier3_disk_kv_0ulp")
-    (c-kont-epoch-ledger-read      (nonnull-char-string) int64 "kont_epoch_ledger_read")
-    (c-kont-epoch-ledger-persist   (nonnull-char-string unsigned-int64) int64 "kont_epoch_ledger_persist")
     ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
     (c-kont-dfa-create             (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create")
     (c-kont-dfa-destroy            (kont_dfa_t*) void "kont_dfa_destroy")
@@ -168,10 +166,4 @@
     (c-kont-radix-pin-ttl          (kont_radix_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_radix_pin_ttl")
     (c-kont-radix-release          (kont_radix_t* unsigned-int64) int32 "kont_radix_release")
     (c-kont-radix-evict-lru        (kont_radix_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_radix_evict_lru")
-    (c-kont-radix-live-entries     (kont_radix_t*) unsigned-int32 "kont_radix_live_entries")
-    (c-kont-plas-create            (unsigned-int32) kont_plas_t* "kont_plas_create")
-    (c-kont-plas-destroy           (kont_plas_t*) void "kont_plas_destroy")
-    (c-kont-plas-submit            (kont_plas_t* unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_plas_submit")
-    (c-kont-plas-step              (kont_plas_t* unsigned-int32 int32) int32 "kont_plas_step")
-    (c-kont-plas-last-picked-at    (kont_plas_t* unsigned-int32) unsigned-int32 "kont_plas_last_picked_at")
-    (c-kont-plas-bench-vs-fifo-x100 (unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_plas_bench_vs_fifo_x100")))
+    (c-kont-radix-live-entries     (kont_radix_t*) unsigned-int32 "kont_radix_live_entries")))

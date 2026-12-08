@@ -11,7 +11,8 @@
 ;;; hardcoded model names or layer counts, and exact 1:1 mirror of pure-C11
 ;;; contract `csrc/include/kont_emmu_ctx_governed_wave_bridge.h`.
 
-(import :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-ctx-governed-wave
         :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
 (export +cgw-cap-active-shared+
@@ -83,7 +84,7 @@
   (cond ((< x lo) lo) ((> x hi) hi) (else x)))
 
 (def (ctx-governed-wave-caps)
-  (let ((raw (with-catch (lambda (_) 0) (lambda () (c-kont-cgw-caps)))))
+  (let ((raw (with-catch (lambda (_) 0) (lambda () (cgw-cap-mask)))))
     (:- (if (fixnum? raw) raw 0) :fixnum)))
 
 (def (emmu-has-ctx-governed-wave?)

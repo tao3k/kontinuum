@@ -5,7 +5,8 @@
 ;;; Continuous Batching Micro-Batch Coalescer, RadixTree + Continuum TTL
 ;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi
         "types.ss")
 
 (export (struct-out coalesced-batch-report)
@@ -124,7 +125,7 @@
            (ev2 (c-kont-radix-evict-lru radix 700 2))
            (live-after (c-kont-arena-live-blocks arena))
            ;; Autellix PLAS vs FIFO: 16 long 256-tok monoliths + 24 short 12-tok agents, budget=8
-           (speedup-x100 (c-kont-plas-bench-vs-fifo-x100 16 24 8)))
+           (speedup-x100 (plas-bench-vs-fifo-x100 16 24 8)))
       (c-kont-radix-destroy radix)
       (c-kont-arena-destroy arena)
       (make-radix-plas-report

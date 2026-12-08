@@ -13,7 +13,8 @@
 ;;;   4. Scheme Compute DAG Bit 24 (`+dag-cuda-lineage-gqa+`) `Audit0ULP` Acceptance,
 ;;;      Scheme == C11 FNV-64 Digest Parity & Unknown-Bit-25 Fail-Closed Rejection (50 cases).
 
-(import :std/test
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
@@ -112,9 +113,9 @@
                             ((3) (+ +st-max-header-bytes+ 4096 del))
                             ((4) (+ 8 hdr-len -1))
                             (else (+ +st-max-header-bytes+ 1024))))
-                         (c-hdr (c-kont-container-check-st-header hdr-len file-size))
+                         (c-hdr (container-check-st-header hdr-len file-size))
                          (o-hdr (if (oracle-st-header-bounds-valid? hdr-len file-size) 1 0))
-                         (c-sh  (c-kont-container-check-st-shard-name sh))
+                         (c-sh  (container-check-st-shard-name sh))
                          (o-sh  (if (oracle-st-safe-shard-filename? sh) 1 0)))
                     (and (= c-hdr o-hdr)
                          (= c-sh o-sh))))
@@ -147,7 +148,7 @@
                                   ((= mode 2) (+ pos (modulo slack 31)))
                                   (else #xffffffffffffffff)))
                          (out   (make-u64vector 1 0))
-                         (c-ok  (c-kont-container-check-gguf-align pos align fsize out))
+                         (c-ok  (container-check-gguf-align pos align fsize out))
                          (o-val (oracle-gguf-align-data-offset pos align fsize))
                          (o-ok  (if (>= o-val 0) 1 0))
                          (cur-ok? (oracle-gguf-cursor-can-advance? pos fsize slack)))
@@ -206,7 +207,7 @@
                           (s32vector-set! pt (+ (* b max-blks) nfull) (+ 90000 b))
                           (u32vector-set! pos b (+ (* nfull tpb) (modulo (+ b sd) tpb))))
                         (lp (+ b 1))))
-                    (let ((c-act (c-kont-lineage-build-plan-flat pt pos B max-blks tpb c-rows c-sh meta)))
+                    (let ((c-act (lineage-build-plan-flat! pt pos B max-blks tpb c-rows c-sh meta)))
                       (let-values (((o-act o-tgr o-ng o-saved o-rows o-sh)
                                     (oracle-lineage-cluster-plan pt pos B max-blks tpb)))
                         (and (= c-act (if o-act 1 0))

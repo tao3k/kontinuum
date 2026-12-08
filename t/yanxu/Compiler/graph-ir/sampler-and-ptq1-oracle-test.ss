@@ -10,7 +10,7 @@
 ;;;   2. Persistent-Pool Gambit-SMP Parallel Batch Sampler (`W=1 == W=4`) &
 ;;;      CUDA Algebraic-Collapse `PTQ1_0` Compute DAG Flag Lowering (80 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
@@ -58,11 +58,11 @@
                          (top-n 5)
                          ;; Check exact 64-bit SplitMix64 uniform & choice-seed parity first.
                          (u-ok? (= (oracle-sampler-uniform sd step)
-                                   (sampler-uniform-pure sd step)))
+                                   (sampler-uniform sd step)))
                          (cs-ok? (and (= (oracle-sampler-choice-seed sd 0)
-                                         (sampler-choice-seed-pure sd 0))
+                                         (sampler-choice-seed sd 0))
                                       (= (oracle-sampler-choice-seed sd (+ 1 (modulo sd 7)))
-                                         (sampler-choice-seed-pure sd (+ 1 (modulo sd 7))))))
+                                         (sampler-choice-seed sd (+ 1 (modulo sd 7))))))
                          (logits (make-f32vector V 0.0))
                          (mask-u8 (if (= mmode 0) #f (make-u8vector V 0)))
                          (bs (if (= mmode 0) #f (c-kont-bitset-create V)))

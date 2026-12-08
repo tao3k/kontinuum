@@ -5,7 +5,8 @@
 ;;; Persistent-Pool Gambit-SMP Batch Tensor-Span Hashing, C4 DAG Linearization &
 ;;; Multi-Shard PLAS Scheduling (`server/smp-plane/smp-prep-batch.ss`, extracted from `server/smp-plane/smp-prep.ss`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/pure-dtype-cluster-sampler
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/server/smp-plane/smp-pool
@@ -49,7 +50,7 @@
                   (if (not (pair? sp))
                     (u64vector-set! out-hashes-u64 idx 0)
                     (u64vector-set! out-hashes-u64 idx
-                      (format-fnv64-span-u8-pure buf-u8 (car sp) (cdr sp))))))))
+                      (format-fnv64-span-u8 buf-u8 (car sp) (cdr sp))))))))
         (if (and (fx>= n 2) (>= total-bytes 65536) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-span-hash-waves* 1)
@@ -178,7 +179,7 @@
                 (let ((sh (vector-ref shards-vec idx)))
                   (if (not sh)
                     (s32vector-set! out-counts-s32 idx 0)
-                    (let ((cnt (c-kont-plas-step-arrays
+                    (let ((cnt (plas-step-arrays!
                                  (vector-ref sh 0)
                                  (vector-ref sh 1)
                                  (vector-ref sh 2)

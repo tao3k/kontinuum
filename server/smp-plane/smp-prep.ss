@@ -7,7 +7,8 @@
 ;;; BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries. Re-exports core
 ;;; parallel map, draft/bitset staging & host batch sampling from `server/smp-plane/smp-prep-core.ss`.
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-plane/smp-pool
@@ -88,7 +89,7 @@
                     (let* ((salt (if (fx< idx n-salts) (u64vector-ref salts idx) 0))
                            (max-hash-toks (fx* blk-stride tpb))
                            (eff-nt (if (fx> nt max-hash-toks) max-hash-toks nt))
-                           (nb (c-kont-prefix-block-hashes-s32-slice
+                           (nb (prefix-block-hashes-s32-slice!
                                  out-toks tok-off eff-nt tpb salt out-hashes (fx* idx blk-stride))))
                       (s32vector-set! out-blk-cnts idx (if (fx< nb 0) 0 nb)))
                     (s32vector-set! out-blk-cnts idx 0))))))))
@@ -240,7 +241,7 @@
                       (salt (vector-ref job 2))
                       (max-toks (fx* blk-stride tpb))
                       (eff-toks (if (fx> ntoks max-toks) max-toks ntoks))
-                      (nb (c-kont-prefix-block-hashes-s32
+                      (nb (prefix-block-hashes-s32!
                             toks eff-toks tpb salt out-hashes (fx* idx blk-stride))))
                  (s32vector-set! out-counts idx (if (fx< nb 0) 0 nb)))))
            (lp (fx+ idx 1))))))))
@@ -276,7 +277,7 @@
                      (salt (vector-ref job 2))
                      (max-toks (fx* blk-stride tpb))
                      (eff-toks (if (fx> ntoks max-toks) max-toks ntoks))
-                     (nb (c-kont-prefix-block-hashes-s32
+                     (nb (prefix-block-hashes-s32!
                            toks eff-toks tpb salt out-hashes-u64 (fx* i blk-stride))))
                 (s32vector-set! out-counts-s32 i (if (fx< nb 0) 0 nb)))))
           (lp (fx+ i 1))))

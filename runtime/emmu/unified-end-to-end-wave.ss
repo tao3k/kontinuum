@@ -13,7 +13,8 @@
 ;;;     via explicit higher-order `backbone-fn` injection!).
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
+(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/csrc/ffi-unified-end-to-end-wave)
 
 (export UnifiedE2EWavePolicy
         make-unified-e2e-wave-policy
@@ -60,7 +61,7 @@
   (UnifiedE2EWavePolicy? x))
 
 (def (unified-e2e-wave-caps)
-  (c-kont-e2e-caps))
+  (e2e-cap-mask))
 
 ;; Coalesce per-request legal candidate ID lists into one ascending deduplicated
 ;; u32vector union `U` (`|U| <= vocab-size`, fail-closed on empty union).
