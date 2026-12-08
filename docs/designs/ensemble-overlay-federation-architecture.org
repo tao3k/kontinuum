@@ -7,7 +7,7 @@
 
 Kontinuum's distributed transport fabric sits directly on Gerbil Scheme's =:std/ensemble/network= actor layer (mutual TLS, Ed25519 DID identity, UCAN capability leases, binary =:std/actor/serde= framing, and wait-free =ConcurrentTable= ETS-style local dispatch tables). Because Gerbil Scheme's author (=vyzo= / Dimitris Vyzovitis) also designed *libp2p GossipSub*, Gerbil Ensemble naturally inherits a battle-tested decentralized pubsub and actor-overlay philosophy: *no centralized coordinator, bounded-degree mesh dissemination, lazy anti-entropy metadata gossip, and resilient local state tables*.
 
-=REQ-IDWR-119= (Wave-14) elevates this lineage into a *first-class network-layer distributed architecture* directly inside top-level =Runtime.evolution= ([[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]]), formally modeled in SysML v2 ([[file:../../dev/sysml/compiler/structural-context/idwr-ensemble-overlay-federation.sysml][idwr-ensemble-overlay-federation.sysml]], 66th verified IDWR package) with *zero additional C FFI bindings* (=18 -> 18=, =new_ffi = 0=) and *zero server/HTTP coupling* in the core runtime module.
+Top-level =Runtime.evolution= ([[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] + [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]]) elevates this lineage into a *first-class network-layer distributed architecture* modeled cleanly in SysML v2 ([[file:../../dev/sysml/compiler/structural-context/ensemble-overlay-federation.sysml][ensemble-overlay-federation.sysml]] + [[file:../../dev/sysml/compiler/structural-context/ensemble-gossip-scoring.sysml][ensemble-gossip-scoring.sysml]]) as *100% pure Gerbil Scheme* with *zero C ABI headers*, *zero GPU/FFI coupling*, and *zero server/HTTP coupling* in the core runtime modules.
 
 The network layer guarantees four foundational properties:
 1. *Sub-Cluster Partitioning (Topic-Scoped Mesh Isolation)*: Heterogeneous inference nodes partition into hardware-, model-, or tenant-scoped sub-clusters (for example, =cluster-apple-m2-moe=, =cluster-hopper-fp8=, or isolated tenant rings). Unbridged cross-subcluster envelopes are rejected fail-closed at *Stage 0* with a *0-byte SRFI-226 abort* — preventing cross-architecture policy pollution.
@@ -49,13 +49,13 @@ The network layer guarantees four foundational properties:
 +======================================================================================+
 | Plane 1: Gerbil :std/ensemble/network Actor Links & ETS-Style Local Custody Tables   |
 |   Wait-Free ConcurrentTable Dispatch + Append-Only Persistent LineageRegistryManifest|
-|   18-Primitive Hardware Sidecar Bedrock (Metal 3 AMX + ARM64 NEON, <= 512 MiB RAM)   |
+|   Zero-FFI Pure-Scheme Distributed Control Plane (Decoupled from Local Accelerators) |
 +======================================================================================+
 #+end_example
 
 * 3. GossipSub-Inspired Dissemination Parameters (Domain 5 =EvolvableEnsembleOverlayPolicy.=)
 
-Rather than hard-coding network overlay heuristics, =REQ-IDWR-119= declares a *5th independent top-level =Evolvable.= POO + =json-proto= domain* inside [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]]:
+Rather than hard-coding network overlay heuristics, [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] declares a *5th independent top-level =Evolvable.= POO + =json-proto= domain* (and [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]] declares a *6th* for GossipSub v1.1 peer scoring):
 
 #+begin_src scheme
 (:: @ [EnsembleOverlayPolicy. Evolvable.])
@@ -104,9 +104,7 @@ Any agent or peer attempting to mutate a sealed slot (e.g., setting =allow_defed
 | Re-federated node catches up after prolonged partition | Stage 0-3 + =LineageRegistryManifest= | Verified champions atomically promoted as =origin: "ensemble-federated:<cluster>:<peer>"= |
 
 * 6. Formal Verification & Implementation Traceability
-- *SysML v2 Structural & Witness Model (66th IDWR Package)*: [[file:../../dev/sysml/compiler/structural-context/idwr-ensemble-overlay-federation.sysml][idwr-ensemble-overlay-federation.sysml]] (=sysml -validate -strict= =0= warnings, =KontinuumIdwrEnsembleOverlayFederation::Audit() = true=)
-- *Top-Level =Runtime.evolution= Overlay Controller*: [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] (ZERO HTTP/MESH/FFI imports; composes [[file:../../runtime/evolution/declarative-engine.ss][declarative-engine.ss]], [[file:../../runtime/evolution/lineage-registry.ss][lineage-registry.ss]], and [[file:../../runtime/evolution/federated-lineage.ss][federated-lineage.ss]])
-- *Thin MESH HTTP Domain Adapter*: [[file:../../server/idwr-mesh/plas-policy-evolution.ss][plas-policy-evolution.ss]] (=GET /v1/plas/policy/ensemble/status=, =POST /v1/plas/policy/ensemble/transition=, =POST /v1/plas/policy/ensemble/gossip=)
-- *ABI Codegen & CBMC Z3 Proofs (344/344 Mutants Killed)*: [[file:../../dev/codegen/idwr-scheme-abi-gen.ss][idwr-scheme-abi-gen.ss]], [[file:../../csrc/include/kont_idwr_scheme_abi_gen.h][kont_idwr_scheme_abi_gen.h]], [[file:../../csrc/include/kont_idwr_scheme_governance_contracts.h][kont_idwr_scheme_governance_contracts.h]], [[file:../../dev/proofs/cbmc/idwr-router-c11/harness-scheme-governance.c][harness-scheme-governance.c]]
-- *Live 32 GB Apple M2 Pro Dual-Model Qualification Harness*: [[file:../../t/yanxu/Server/idwr-ensemble-overlay-federation-test.ss][idwr-ensemble-overlay-federation-test.ss]]
-- *Parent ADR*: [[file:idwr-cegar-cbf-bitplane-adr.org][idwr-cegar-cbf-bitplane-adr.org]]
+- *SysML v2 Structural & Witness Models*: [[file:../../dev/sysml/compiler/structural-context/ensemble-overlay-federation.sysml][ensemble-overlay-federation.sysml]] (=KontinuumEnsembleOverlayFederation::Audit() = true=, =0= warnings) and [[file:../../dev/sysml/compiler/structural-context/ensemble-gossip-scoring.sysml][ensemble-gossip-scoring.sysml]] (=KontinuumEnsembleGossipScoring::Audit() = true=, =0= warnings)
+- *Top-Level =Runtime.evolution= Overlay & Scoring Modules*: [[file:../../runtime/evolution/ensemble-federation.ss][ensemble-federation.ss]] and [[file:../../runtime/evolution/gossip-scoring.ss][gossip-scoring.ss]] (ZERO HTTP/MESH/FFI/C-ABI imports; compose [[file:../../runtime/evolution/declarative-engine.ss][declarative-engine.ss]], [[file:../../runtime/evolution/lineage-registry.ss][lineage-registry.ss]], and [[file:../../runtime/evolution/federated-lineage.ss][federated-lineage.ss]])
+- *Self-Contained Pure-Scheme Verification Suite*: [[file:../../t/yanxu/Runtime/evolution-gossip-scoring-test.ss][evolution-gossip-scoring-test.ss]]
+- *Red-Team vs. Blue-Team Architectural Analysis*: [[file:distributed-inference-red-blue-architecture.org][distributed-inference-red-blue-architecture.org]]

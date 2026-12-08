@@ -4,7 +4,7 @@
 ;;;
 ;;; Top-Level Domain Module: `Runtime.evolution` — Generic Persistent Lineage
 ;;; Registry, SRFI-226 Verified Generation Rollback & Online Telemetry-Triggered
-;;; Auto-Evolution (`runtime/evolution/lineage-registry.ss`, `REQ-IDWR-117`, Wave-12).
+;;; Auto-Evolution (`runtime/evolution/lineage-registry.ss`).
 ;;;
 ;;; Architecture:
 ;;;   Standalone, domain-agnostic top-level `Runtime.evolution` component with
@@ -396,7 +396,6 @@
                  accept_pct: (min 100 (+ 82 (* (- 5 ws) 3)))
                  parity_pct: rpar drift_ppm: mdr
                  peak_phys_mb: (min mphy 256) peak_mtl_mb: 64 nan_inf: 0
-                 total_ffi_count: 18 new_ffi_count: 0
                  extra_ok: (and (= mdr 0) (<= mphy 512) (= rpar 100))
                  extra_reason: "ok")))))
     (run-evolution-engine!

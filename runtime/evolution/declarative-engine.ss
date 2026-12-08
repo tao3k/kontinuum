@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Generic Declarative POO + `json-proto` Live Evolution Engine
-;;; (`runtime/evolution/declarative-engine.ss`, `REQ-IDWR-116`, Wave-11).
+;;; (`runtime/evolution/declarative-engine.ss`).
 ;;;
 ;;; Architecture:
 ;;;   A 100% domain-agnostic Live Evolution Engine that ANY POO prototype or
@@ -93,8 +93,6 @@
     peak_phys_mb:    [Integer]
     peak_mtl_mb:     [Integer]
     nan_inf:         [Integer]
-    total_ffi_count: [Integer]
-    new_ffi_count:   [Integer]
     extra_ok:        [Bool]
     extra_reason:    [String]))
 
@@ -124,8 +122,6 @@
   (Record
     domain_name:            [String]
     engine_name:            [String]
-    total_ffi_count:        [Integer]
-    new_ffi_count:          [Integer]
     generations_run:        [Integer]
     candidates_evaluated:   [Integer]
     candidates_admitted:    [Integer]
@@ -457,8 +453,6 @@
          (phys-mb  (.@ fit peak_phys_mb))
          (mtl-mb   (.@ fit peak_mtl_mb))
          (nf       (.@ fit nan_inf))
-         (ffi-tot  (.@ fit total_ffi_count))
-         (ffi-new  (.@ fit new_ffi_count))
          (score    (.@ fit score_milli))
          (tag      (make-prompt-token 'evolution-fitness-safety-gate)))
     (let ((gate
@@ -474,8 +468,6 @@
                (when (or (> phys-mb (.@ eng-cfg max_phys_mb))
                          (> mtl-mb (.@ eng-cfg max_mtl_mb)))
                  (abort-to-control-prompt tag "memory-ceiling-exceeded"))
-               (when (or (> ffi-tot 18) (> ffi-new 0))
-                 (abort-to-control-prompt tag "ffi-surface-growth-violation"))
                (when (< spd-m (.@ eng-cfg min_speedup_milli))
                  (abort-to-control-prompt tag "speedup-below-floor"))
                (when (< acc-pct (.@ eng-cfg min_accept_pct))
@@ -503,7 +495,7 @@
                                 peak_phys_mb:       phys-mb
                                 peak_mtl_mb:        mtl-mb
                                 pareto_score_milli: (if ok? score 0)))))
-        (values rec ffi-tot nf)))))
+        (values rec nf)))))
 
 ;; Generic Multi-Generation Evolution Engine Entry Point:
 ;;   Accepts ANY POO prototype inheriting `(:: @ Evolvable.)`, a caller-owned
@@ -532,7 +524,6 @@
          (max-pp     0)
          (max-pm     0)
          (tot-nf     0)
-         (tot-ffi    18)
          (max-depth  base-depth)
          (best-rec   #f)
          (best-proto target-proto)
@@ -540,9 +531,8 @@
          (gen1-proto target-proto)
          (gen1-depth base-depth)
          (history    '()))
-    (def (record! rec proto ffi nf)
+    (def (record! rec proto nf)
       (set! ev-cnt (+ ev-cnt 1))
-      (set! tot-ffi ffi)
       (set! tot-nf (+ tot-nf nf))
       (set! history (cons rec history))
       (when (> (.@ rec peak_phys_mb) max-pp) (set! max-pp (.@ rec peak_phys_mb)))
@@ -566,11 +556,11 @@
       (let-values (((ok? child reason sealed?)
                     (evolution-derive-checked-child parent ov-hash)))
         (if ok?
-          (let-values (((rec ffi nf)
+          (let-values (((rec nf)
                         (%evaluate-candidate-fitness!
                           child cid gen (+ pdepth 1) (%proto-name parent)
                           mut-op fitness-oracle! eng-cfg)))
-            (record! rec child ffi nf)
+            (record! rec child nf)
             (values rec child (+ pdepth 1)))
           (let ((rec (validate EvolutionCandidateResult
                                (.o candidate_id:       cid
@@ -590,14 +580,14 @@
                                    peak_phys_mb:       0
                                    peak_mtl_mb:        0
                                    pareto_score_milli: 0))))
-            (record! rec parent tot-ffi 0)
+            (record! rec parent 0)
             (values rec #f (+ pdepth 1))))))
     ;; Generation 0: Baseline Immutable Prototype Evaluation
-    (let-values (((r0 ffi0 nf0)
+    (let-values (((r0 nf0)
                   (%evaluate-candidate-fitness!
                     target-proto (string-append tag-prefix "-g0-base") 0 base-depth
                     domain "baseline-incumbent" fitness-oracle! eng-cfg)))
-      (record! r0 target-proto ffi0 nf0)
+      (record! r0 target-proto nf0)
       (set! gen1-rec r0)
       (set! gen1-proto target-proto)
       (set! gen1-depth base-depth)
@@ -642,8 +632,6 @@
               (validate EvolutionEngineSummary
                         (.o domain_name:            domain
                             engine_name:            (.@ eng-cfg engine_name)
-                            total_ffi_count:        tot-ffi
-                            new_ffi_count:          0
                             generations_run:        gens
                             candidates_evaluated:   ev-cnt
                             candidates_admitted:    adm-cnt

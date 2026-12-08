@@ -4,7 +4,7 @@
 ;;;
 ;;; Top-Level Domain Module: `Runtime.evolution` — Federated Multi-Peer
 ;;; Champion Lineage Gossip & Three-Stage SRFI-226 Fail-Closed Import Gate
-;;; (`runtime/evolution/federated-lineage.ss`, `REQ-IDWR-118`, Wave-13).
+;;; (`runtime/evolution/federated-lineage.ss`).
 ;;;
 ;;; Architecture:
 ;;;   Standalone, domain-agnostic top-level `Runtime.evolution` component with
@@ -230,7 +230,6 @@
                  accept_pct: (min 100 (+ 84 (* fan 2)))
                  parity_pct: rpar drift_ppm: mdr
                  peak_phys_mb: (min mphy 256) peak_mtl_mb: 64 nan_inf: 0
-                 total_ffi_count: 18 new_ffi_count: 0
                  extra_ok: (and (= rpar 100) (= mdr 0) (<= mphy 512) (eq? seal #t))
                  extra_reason: "ok")))))
     (run-evolution-engine!
@@ -429,7 +428,6 @@
                        (phys  (.@ ev peak_phys_mb))
                        (mtl   (.@ ev peak_mtl_mb))
                        (nan   (.@ ev nan_inf))
-                       (nffi  (.@ ev new_ffi_count))
                        (xok   (.@ ev extra_ok))
                        (rpar  (.@ fed-pol require_parity_pct))
                        (mdr   (.@ fed-pol max_drift_ppm))
@@ -440,7 +438,6 @@
                                (<= phys mphy)
                                (<= mtl 512)
                                (= nan 0)
-                               (= nffi 0)
                                (eq? xok #t))
                     (abort-to-control-prompt
                       tag (list "local-oracle-qualify"

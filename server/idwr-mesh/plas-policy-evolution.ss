@@ -45,10 +45,6 @@
         plas-ensemble-status
         plas-ensemble-transition!
         plas-ensemble-receive-gossip!
-        plas-policy-evolution-admitted?
-        plas-policy-lineage-autoevolve-admitted?
-        plas-federated-lineage-gossip-admitted?
-        plas-ensemble-overlay-federation-admitted?
         plas-evolution-report->json
         plas-handle-policy-evolve-http!
         plas-handle-policy-active-http
@@ -135,8 +131,6 @@
   (Record
     model_id:               [String]
     engine_name:            [String]
-    total_ffi_count:        [Integer]
-    new_ffi_count:          [Integer]
     generations_run:        [Integer]
     candidates_evaluated:   [Integer]
     candidates_admitted:    [Integer]
@@ -227,8 +221,6 @@
                   peak_phys_mb:    phys-mb
                   peak_mtl_mb:     (.@ m peak_mtl_mb)
                   nan_inf:         (.@ m nan_inf)
-                  total_ffi_count: (.@ m total_ffi_count)
-                  new_ffi_count:   (.@ m new_ffi_count)
                   extra_ok:        #t
                   extra_reason:    "ok")))))
     (let-values (((sum champ _hist)
@@ -253,8 +245,6 @@
         (validate PlasEvolutionReport
                   (.o model_id:               model-id
                       engine_name:            (.@ sum engine_name)
-                      total_ffi_count:        (.@ sum total_ffi_count)
-                      new_ffi_count:          (.@ sum new_ffi_count)
                       generations_run:        (.@ sum generations_run)
                       candidates_evaluated:   (.@ sum candidates_evaluated)
                       candidates_admitted:    (.@ sum candidates_admitted)
@@ -295,8 +285,6 @@
                  peak_phys_mb:    (min cap 320)
                  peak_mtl_mb:     64
                  nan_inf:         0
-                 total_ffi_count: 18
-                 new_ffi_count:   0
                  extra_ok:        (<= cap 512)
                  extra_reason:    "ok")))))
     (run-evolution-engine!
@@ -357,8 +345,6 @@
               peak_phys_mb:    phys-mb
               peak_mtl_mb:     (.@ m peak_mtl_mb)
               nan_inf:         (.@ m nan_inf)
-              total_ffi_count: (.@ m total_ffi_count)
-              new_ffi_count:   (.@ m new_ffi_count)
               extra_ok:        #t
               extra_reason:    "ok"))))))
 
@@ -444,84 +430,6 @@
       force?: force?
       manifest-path: mpath
       fallback-phys-mb: (quotient (c-kont-idwr-phys-footprint-kb) 1024))))
-
-;; ============================================================================
-;; Formal Admission Predicates (REQ-IDWR-116 & REQ-IDWR-117)
-;; ============================================================================
-(def (plas-policy-evolution-admitted?
-       abi-check-ok total-ffi new-ffi generations candidates-eval
-       candidates-admitted candidates-rejected sealed-slot-rejects
-       srfi-rollbacks-proven rollback-bytes dual-models-evolved
-       generic-domains-proven min-champ-speedup-milli min-champ-accept-pct
-       champ-parity-pct champ-drift-ppm base-immut-ok lineage-depth
-       snap-rt-ok active-promoted reloads peak-phys-mb peak-mtl-mb nan-inf)
-  (and (= abi-check-ok 1)
-       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
-       (>= generations 2) (>= candidates-eval 4)
-       (>= candidates-admitted 2) (>= candidates-rejected 1)
-       (>= sealed-slot-rejects 1)
-       (>= srfi-rollbacks-proven 1) (= rollback-bytes 0)
-       (>= dual-models-evolved 2) (>= generic-domains-proven 2)
-       (>= min-champ-speedup-milli 1500) (>= min-champ-accept-pct 75)
-       (= champ-parity-pct 100) (= champ-drift-ppm 0)
-       (= base-immut-ok 1) (>= lineage-depth 2)
-       (= snap-rt-ok 1) (= active-promoted 1)
-       (= reloads 0)
-       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
-       (= nan-inf 0)))
-
-(def (plas-policy-lineage-autoevolve-admitted?
-       abi-check-ok total-ffi new-ffi generic-domains-proven guard-sealed-rejects
-       dual-models-persisted min-lineage-gens cold-hydration-ok
-       rollback-ok invalid-rollback-rejected srfi-rollback-bytes
-       online-breach-detected auto-evolve-triggered
-       post-evolve-speedup-milli post-evolve-accept-pct
-       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
-  (and (= abi-check-ok 1)
-       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
-       (>= generic-domains-proven 3) (>= guard-sealed-rejects 1)
-       (>= dual-models-persisted 2) (>= min-lineage-gens 2) (= cold-hydration-ok 1)
-       (= rollback-ok 1) (= invalid-rollback-rejected 1) (= srfi-rollback-bytes 0)
-       (= online-breach-detected 1) (= auto-evolve-triggered 1)
-       (>= post-evolve-speedup-milli 1500) (>= post-evolve-accept-pct 75)
-       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
-       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
-       (= nan-inf 0)))
-
-(def (plas-federated-lineage-gossip-admitted?
-       abi-check-ok total-ffi new-ffi generic-domains-proven fed-policy-sealed-rejects
-       envelopes-exported digest-tamper-rejected frozen-smuggle-rejected
-       srfi-rollback-bytes valid-envelopes-promoted local-hw-qualified
-       post-import-speedup-milli post-import-accept-pct
-       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
-  (and (= abi-check-ok 1)
-       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
-       (>= generic-domains-proven 4) (>= fed-policy-sealed-rejects 1)
-       (>= envelopes-exported 2)
-       (>= digest-tamper-rejected 1) (>= frozen-smuggle-rejected 1)
-       (= srfi-rollback-bytes 0)
-       (>= valid-envelopes-promoted 1) (= local-hw-qualified 1)
-       (>= post-import-speedup-milli 1500) (>= post-import-accept-pct 75)
-       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
-       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
-       (= nan-inf 0)))
-
-(def (plas-ensemble-overlay-federation-admitted?
-       abi-check-ok total-ffi new-ffi generic-domains-proven overlay-sealed-rejects
-       subcluster-partition-blocked defederated-inbound-blocked defederated-local-serve-ok
-       refederated-promoted srfi-rollback-bytes local-hw-qualified
-       post-refed-speedup-milli post-refed-accept-pct
-       parity-pct drift-ppm reloads peak-phys-mb peak-mtl-mb nan-inf)
-  (and (= abi-check-ok 1)
-       (>= total-ffi 1) (<= total-ffi 18) (= new-ffi 0)
-       (>= generic-domains-proven 5) (>= overlay-sealed-rejects 1)
-       (>= subcluster-partition-blocked 1) (>= defederated-inbound-blocked 1)
-       (= defederated-local-serve-ok 1)
-       (>= refederated-promoted 1) (= srfi-rollback-bytes 0) (= local-hw-qualified 1)
-       (>= post-refed-speedup-milli 1500) (>= post-refed-accept-pct 75)
-       (= parity-pct 100) (= drift-ppm 0) (= reloads 0)
-       (>= peak-phys-mb 1) (<= peak-phys-mb 512) (<= peak-mtl-mb 512)
-       (= nan-inf 0)))
 
 (def (plas-evolution-report->json rec)
   (call-with-output-string

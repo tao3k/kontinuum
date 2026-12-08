@@ -5,7 +5,7 @@
 ;;; Top-Level Domain Module: `Runtime.evolution` — Ensemble Network Overlay,
 ;;; Sub-Cluster Partitioning, Dynamic Federation / De-Federation / Re-Federation
 ;;; & GossipSub-Inspired Mesh Dissemination
-;;; (`runtime/evolution/ensemble-federation.ss`, `REQ-IDWR-119`, Wave-14).
+;;; (`runtime/evolution/ensemble-federation.ss`).
 ;;;
 ;;; Architecture:
 ;;;   Standalone, domain-agnostic top-level `Runtime.evolution` component with
@@ -202,8 +202,6 @@
                  peak_phys_mb: (min mphy 256)
                  peak_mtl_mb: 64
                  nan_inf: 0
-                 total_ffi_count: 18
-                 new_ffi_count: 0
                  extra_ok: ok
                  extra_reason: (if ok "ok" "invalid-gossipsub-degree-bounds"))))))
     (run-evolution-engine!
