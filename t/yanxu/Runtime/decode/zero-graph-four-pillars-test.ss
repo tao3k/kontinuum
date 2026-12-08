@@ -1,0 +1,118 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unit & Contract Verification Suite for Zero-Graph C/FFI Purification +
+;;; Four 0-ULP Single-Stream Breakthrough Pillars
+;;; (`t/yanxu/Runtime/decode/zero-graph-four-pillars-test.ss`).
+
+(import :std/test
+        (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/type element?)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
+        :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
+                 emit-exact-lmhead-pruning-tiles-ast)
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/decode/mid-layer-compactor
+        :tao3k/kontinuum/runtime/decode/l2-latent-propagator
+        :tao3k/kontinuum/runtime/emmu-kv/tree)
+
+(export zero-graph-four-pillars-test)
+
+(def zero-graph-four-pillars-test
+  (test-suite "Zero-Graph Blind Device/Tape & Four 0-ULP Single-Stream Pillars"
+    (test-case "1. POO AlgorithmContract compliance & canonical formal feature/implementation names"
+      (for-each
+        (lambda (pair)
+          (let ((eng (car pair)) (fname (cadr pair)) (iname (caddr pair)))
+            (check (element? AlgorithmContract eng) => #t)
+            (check (.@ eng feature-name) => fname)
+            (check (.@ eng implementation-name) => iname)
+            (check (.@ eng zero-ulp-exact?) => #t)))
+        (list
+          (list ExactBitplaneLmHeadPruner. 'exact-bitplane-gumbel-lmhead
+                'q6k-msb3-cauchy-schwarz-max-stable-gumbel-pruner)
+          (list MidLayerDeadBranchCompactor. 'mid-layer-dead-branch-compaction
+                'prefix-closed-mid-layer-activation-and-kv-compactor)
+          (list L2LatentMicroPropagator. 'l2-latent-micro-propagator
+                'embedding-free-l2-rls-propagator-with-srfi226-phase-overlap))))
+
+    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 exact-lmhead-pruning-tiles (10 forms)"
+      (for-each
+        (lambda (L)
+          (let ((forms (emit-exact-lmhead-pruning-tiles-ast L)))
+            (check (length forms) => 10)))
+        (all-tile-lowerings))
+      (check +q6k-msb3-sb-bytes+ => 128))
+
+    (test-case "3. Coupled Murmur3-32 Gumbel noise determinism & T=0 exact zero"
+      (check (murmur3-coupled-gumbel-f32 12345 0 2021 0.0) => 0.0)
+      (let ((g1 (murmur3-coupled-gumbel-f32 12345 0 2021 0.8))
+            (g2 (murmur3-coupled-gumbel-f32 12345 0 2021 0.8))
+            (g3 (murmur3-coupled-gumbel-f32 12345 0 2022 0.8)))
+        (check (= g1 g2) => #t)
+        (check (not (= g1 g3)) => #t)
+        (check (flfinite? g1) => #t)))
+
+    (test-case "4. L1-Broadcast Small-Batch Roofline Calibration (B=1..4 spec_m1/m2/m4, B>=8 camx/sx)"
+      (let ((p (active-accelerator-profile)))
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 4 4096 2560 #t #t))
+               => "mg_qmm_spec_q4_0_m4")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #t))
+               => "mg_qmm_camx_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 4 262144 2816 #t #t))
+               => "mg_lmhead_spec_q6_k_m4")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 8 262144 2816 #t #t))
+               => "mg_lmhead_camx_m8_q6_k")))
+
+    (test-case "5. Pillar 2 Mid-Layer Compaction Fail-Closed Survival Validation & Plan Remapping"
+      (let ((parents (s32vector -1 0 0 1 1 2 2 5)))
+        ;; Valid non-contiguous prefix-closed subtree on GQA/MoE (has-recurrent? = #f)
+        (check (validate-compaction-survival-set parents 8 (u32vector 0 2 5 7) #f) => #t)
+        (check (survival-set-contiguous-prefix? (u32vector 0 2 5 7)) => #f)
+        ;; MUST reject non-contiguous survival on hybrid recurrent GDN (has-recurrent? = #t)!
+        (check (validate-compaction-survival-set parents 8 (u32vector 0 2 5 7) #t) => #f)
+        ;; Contiguous prefix is valid on BOTH recurrent and non-recurrent!
+        (check (validate-compaction-survival-set parents 8 (u32vector 0 1 2 3) #t) => #t)
+        (check (survival-set-contiguous-prefix? (u32vector 0 1 2 3)) => #t)
+        ;; Adversarial mutants MUST fail closed:
+        (check (validate-compaction-survival-set parents 8 (u32vector 0 2 7) #f) => #f)    ;; orphan child 7 (parent 5 dropped)
+        (check (validate-compaction-survival-set parents 8 (u32vector 1 3) #f) => #f)      ;; root 0 dropped
+        (check (validate-compaction-survival-set parents 8 (u32vector 0 5 2) #f) => #f)    ;; non-monotonic
+        ;; Tree plan remapping produces valid 1120-byte EMMU-KV plan
+        (let* ((ttree (make-emmu-kv-tree 512))
+               (toks  (s32vector 10 20 30 40 50 60 70 80))
+               (plan  (build-compacted-tree-plan ttree toks parents 8 (u32vector 0 2 5 7) 16)))
+          (check (u8vector-length plan) => 1120))))
+
+    (test-case "6. Pillars 3 & 4 P-Core L2 Latent Propagator, RLS Learning & Async Overlap"
+      (let* ((st (make-l2-latent-propagator 32 512))
+             (h0 (make-f32vector 128 0.0))
+             (h1 (make-f32vector 128 0.0))
+             (h2 (make-f32vector 128 0.0)))
+        (check (< (l2-propagator-memory-bytes st) (* 4 1024 1024)) => #t)
+        (do ((i 0 (+ i 1))) ((= i 128))
+          (f32vector-set! h0 i (exact->inexact (sin (* 0.1 (+ i 1)))))
+          (f32vector-set! h1 i (exact->inexact (cos (* 0.1 (+ i 1)))))
+          (f32vector-set! h2 i (exact->inexact (sin (* 0.2 (+ i 1))))))
+        (l2-propagator-reset! st '(10 20 30 40 50 10 20))
+        (l2-propagator-observe-verified! st 10 h0 128)
+        (l2-propagator-observe-verified! st 20 h1 128)
+        (l2-propagator-observe-verified! st 30 h2 128)
+        ;; Suffix hit proposes '(30 40 50)
+        (let ((prop (l2-propagator-propose st 4 0.0 0)))
+          (check (pair? prop) => #t))
+        ;; Async overlap fiber completes cleanly with valid list
+        (let* ((hdl (l2-propagator-launch-overlap! st 4 0.0 0))
+               (res (l2-propagator-join-overlap! st hdl)))
+          (check (list? res) => #t))
+        ;; Anisotropy-immune cold-prose gate: low-margin single-count embeddings do NOT spam drafts!
+        (l2-propagator-reset! st '(901 902 903))
+        (do ((k 0 (+ k 1))) ((= k 20))
+          (l2-propagator-observe-verified! st (+ 1000 k) h0 128))
+        (check (l2-propagator-propose st 4 0.0 0) => '())))))

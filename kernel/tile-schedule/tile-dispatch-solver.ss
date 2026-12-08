@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call)
         :std/sync/spinlock
+        :tao3k/kontinuum/std/algorithms/smooth-roofline
         "./tile-engine-contract.ss")
 
 (export
@@ -279,18 +280,33 @@
          ;; DRAM weight transfer time (us)
          (w-bytes  (* w-mult pass-w nf kf bpw))
          (t-w      (/ (* w-bytes 1e-3) bw-gbps))
-         ;; Activation L2 transfer time (us), scaled inversely by operand-A reuse when B > 16
+         ;; Activation L2 transfer time (us): models L1/SLC broadcast caching when `B*K*4`
+         ;; fits near per-core SRAM, scaling smoothly to full `pass-x` L2 reads at wide `B`.
          (reuse        (max 1 (tile-kernel-descriptor-operand-a-reuse desc)))
          (target-reuse (fxmax 1 (fxquotient 4 (fxmax 1 (tile-kernel-descriptor-staged-weights desc)))))
          (reuse-k      (if (and mma? (fx> B 16) (fx< reuse target-reuse))
                          (/ (exact->inexact target-reuse) (exact->inexact reuse))
                          1.0))
-         (x-bytes  (* pass-x bf kf 4.0 reuse-k))
-         (t-x      (/ (* x-bytes 1e-3) l2-gbps))
-         ;; Cooperative SRAM staging & barrier amortization overhead for matrix-engine tiles
-         (waste-r  (/ pad-m bf))
-         (t-stage  (if mma? (* stage-us pass-w waste-r) 0.0))
-         (t-mem    (+ t-w t-x t-stage))
+         (act-bytes    (* bf kf 4.0))
+         (l1-window    (exact->inexact core-sr))
+         ;; Register-only tiles at `BM>=8` exceed scalar register budget and stream `X` per row (`2x` L1/L2 traffic).
+         (stream-x-k   (if (and (not mma?)
+                                (not (tile-kernel-descriptor-requires-half-staging? desc))
+                                (fx>= bm 8))
+                         2.0 1.0))
+         ;; When `act-bytes` fits near per-core L1/SRAM (`<= 1.5 * core-sram-bytes`, e.g. B=1..4),
+         ;; cores broadcast-cache `X` across threadgroups instead of `pass-x` independent L2 fetches.
+         (eff-pass-x   (if (and (= stream-x-k 1.0) (<= act-bytes (* 1.5 l1-window)))
+                         (min pass-x (max 1.0 (* 16.0 (/ act-bytes l1-window))))
+                         pass-x))
+         (x-bytes      (* eff-pass-x act-bytes reuse-k stream-x-k))
+         (t-x          (/ (* x-bytes 1e-3) l2-gbps))
+         ;; Cooperative SRAM staging & K-loop barrier amortization for matrix-engine tiles:
+         ;; linear in K-tile iteration count (`K / 2048`) and batch zero-padding ratio (`pad-m / B`).
+         (waste-r      (/ pad-m bf))
+         (k-scale      (max 0.25 (/ kf 2048.0)))
+         (t-stage      (if mma? (* stage-us pass-w waste-r k-scale) 0.0))
+         (t-mem        (+ t-w t-x t-stage))
          ;; Compute time (us): FLOPs / (effective_TFLOPS * 1e6)
          (eff-tf   (if mma?
                      (if (and fp16? fp16-2x?) (* 2.0 mma-tf) mma-tf)
@@ -310,25 +326,26 @@
 
 ;; -------------------------------------------------------------------------
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
+;;    Inherits `SmoothRooflineOptimizer.` & `SpinlockMemoizedMixin.` from `Std`.
 ;; -------------------------------------------------------------------------
 
 (def +tile-engine-lock+ (SpinLock))
-(def +tile-engine-cache+ (make-hash-table))
+(def +tile-engine-cache+ (.call SmoothRooflineOptimizer. make-memo-cache))
 (def +tile-engine-extra-descs+ '())
 
 (def (flush-tile-dispatch-cache!)
-  (with-spin-lock +tile-engine-lock+
-    (lambda () (hash-clear! +tile-engine-cache+))))
+  (.call SmoothRooflineOptimizer. memo-clear! +tile-engine-cache+))
 
 ;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys
 (def (%dim-bucket (d : :fixnum)) => :fixnum
   (let ((clamped (fxmax 64 d)))
     (fxarithmetic-shift-left 1 (fx- (integer-length clamped) 1))))
 
-(.def (UnifiedTileEngine. self)
+(.def (UnifiedTileEngine. self [SmoothRooflineOptimizer.])
   feature-name:        'roofline-tile-engine
   implementation-name: 'pareto-roofline-sram-occupancy-solver
   dag-algorithm:       'csr-tarjan-scc-critical-path
+  zero-ulp-exact?:     #t
   base-catalog:        +unified-tile-descriptors+
 
   .descriptors:
@@ -342,8 +359,8 @@
        (error "UnifiedTileEngine.register-descriptor!: expected tile-kernel-descriptor" desc))
      (with-spin-lock +tile-engine-lock+
        (lambda ()
-         (set! +tile-engine-extra-descs+ (cons desc +tile-engine-extra-descs+))
-         (hash-clear! +tile-engine-cache+)))
+         (set! +tile-engine-extra-descs+ (cons desc +tile-engine-extra-descs+))))
+     (.call self memo-clear! +tile-engine-cache+)
      desc)
 
   .admissible?:
@@ -364,33 +381,28 @@
    (lambda (profile op-kind dtype-or-id B N K (sxhalf? #t) (require-0ulp-body? #t))
      (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
             (key (list (.@ profile name) op-kind dtype B (%dim-bucket N) (%dim-bucket K) sxhalf? require-0ulp-body?))
-            (cached (with-spin-lock +tile-engine-lock+ (lambda () (hash-get +tile-engine-cache+ key)))))
-       (if cached
-         (if (eq? cached 'none) #f cached)
-         (let lp ((cs (.call self .descriptors)) (best #f) (best-us +inf.0))
-           (if (null? cs)
-             (let ((res (and best
-                             (make-tile-dispatch-plan
-                               (tile-kernel-descriptor-feature-name best)
-                               (tile-kernel-descriptor-implementation-name best)
-                               (tile-kernel-descriptor-pso-name best)
-                               (tile-kernel-descriptor-tile-n best)
-                               (%cdiv B (tile-kernel-descriptor-tile-m best))
-                               (tile-kernel-descriptor-tg-threads best)
-                               best-us
-                               (tile-kernel-descriptor-tile-m best)
-                               (tile-kernel-descriptor-sram-bytes best)
-                               (tile-kernel-descriptor-live-mma-accumulators best)))))
-               (with-spin-lock +tile-engine-lock+
-                 (lambda () (hash-put! +tile-engine-cache+ key (or res 'none))))
-               res)
-             (let ((c (car cs)))
-               (if (tile-descriptor-admissible? c profile op-kind dtype B sxhalf? require-0ulp-body?)
-                 (let ((us (tile-descriptor-predict-us c profile B N K)))
-                   (if (< us best-us)
-                     (lp (cdr cs) c us)
-                     (lp (cdr cs) best best-us)))
-                 (lp (cdr cs) best best-us)))))))))
+            (cached
+              (.call self memo-ref-or-compute +tile-engine-cache+ key
+                (lambda ()
+                  (let-values (((best best-us)
+                                (.call self select-pareto (.call self .descriptors)
+                                  (lambda (c)
+                                    (and (tile-descriptor-admissible? c profile op-kind dtype B sxhalf? require-0ulp-body?)
+                                         (tile-descriptor-predict-us c profile B N K))))))
+                    (if (not best)
+                      'none
+                      (make-tile-dispatch-plan
+                        (tile-kernel-descriptor-feature-name best)
+                        (tile-kernel-descriptor-implementation-name best)
+                        (tile-kernel-descriptor-pso-name best)
+                        (tile-kernel-descriptor-tile-n best)
+                        (%cdiv B (tile-kernel-descriptor-tile-m best))
+                        (tile-kernel-descriptor-tg-threads best)
+                        best-us
+                        (tile-kernel-descriptor-tile-m best)
+                        (tile-kernel-descriptor-sram-bytes best)
+                        (tile-kernel-descriptor-live-mma-accumulators best))))))))
+       (if (eq? cached 'none) #f cached))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Clean Functional Entrypoints Delegating to `UnifiedTileEngine.`

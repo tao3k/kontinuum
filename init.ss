@@ -8,6 +8,19 @@
 (import :tao3k/yuanxu/module-system/selection/init-syntax)
 
 (yuanxu!
+  ;; ── Foundational Yuanxu Standard Library (POO Prototypes, Contracts & Algorithms) ──
+  :load-modules "./std"
+    mode: explicit
+    mount: Std
+    export: StdSource
+    :test-dir "./t"
+    (contracts)
+    (algorithms
+      +smooth-roofline
+      +csr-graph
+      +spherical-cone-gumbel
+      +sherman-morrison-rls)
+
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
     mode: auto

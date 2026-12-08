@@ -36,6 +36,8 @@
   warp-mask:    31
   .gptr-ro:     (lambda (elem) `(global-const ,elem *))
   .gptr-rw:     (lambda (elem) `(global-mut ,elem *))
+  .atomic-u32-ptr: (lambda () '(global-atomic uint *))
+  .atomic-add-u32: (lambda (ptr val) `(call atomic_add_u32 ,ptr ,val))
   .lptr-ro:     (lambda (elem) `(local-const ,elem *))
   .lptr-rw:     (lambda (elem) `(local-mut ,elem *))
   .priv-ptr:    (lambda (elem) `(private ,elem *))
@@ -85,6 +87,8 @@
   warp-mask:    31
   .gptr-ro:     (lambda (elem) `(device const ,elem *))
   .gptr-rw:     (lambda (elem) `(device ,elem *))
+  .atomic-u32-ptr: (lambda () '(device atomic_uint *))
+  .atomic-add-u32: (lambda (ptr val) `(call atomic_fetch_add_explicit ,ptr ,val memory_order_relaxed))
   .lptr-ro:     (lambda (elem) `(threadgroup const ,elem *))
   .lptr-rw:     (lambda (elem) `(threadgroup ,elem *))
   .priv-ptr:    (lambda (elem) `(thread ,elem *))
@@ -148,6 +152,8 @@
   warp-mask:    31
   .gptr-ro:     (lambda (elem) `(const ,elem *))
   .gptr-rw:     (lambda (elem) `(,elem *))
+  .atomic-u32-ptr: (lambda () '(uint *))
+  .atomic-add-u32: (lambda (ptr val) `(call atomicAdd ,ptr ,val))
   .lptr-ro:     (lambda (elem) `(const ,elem *))
   .lptr-rw:     (lambda (elem) `(,elem *))
   .priv-ptr:    (lambda (elem) `(,elem *))
@@ -225,6 +231,8 @@
   warp-mask:    31
   .gptr-ro:     (lambda (elem) `(__gm__ const ,elem *))
   .gptr-rw:     (lambda (elem) `(__gm__ ,elem *))
+  .atomic-u32-ptr: (lambda () '(__gm__ uint *))
+  .atomic-add-u32: (lambda (ptr val) `(call kont_ascend_atomic_add ,ptr ,val))
   .lptr-ro:     (lambda (elem) `(__ubuf__ const ,elem *))
   .lptr-rw:     (lambda (elem) `(__ubuf__ ,elem *))
   .priv-ptr:    (lambda (elem) `(,elem *))
@@ -289,6 +297,8 @@
   warp-mask:    31
   .gptr-ro:     (lambda (elem) `(vk-ssbo-ro ,elem *))
   .gptr-rw:     (lambda (elem) `(vk-ssbo-rw ,elem *))
+  .atomic-u32-ptr: (lambda () '(vk-ssbo-rw uint *))
+  .atomic-add-u32: (lambda (ptr val) `(call atomicAdd ,ptr ,val))
   .lptr-ro:     (lambda (elem) `(vk-shared-ro ,elem *))
   .lptr-rw:     (lambda (elem) `(vk-shared-rw ,elem *))
   .priv-ptr:    (lambda (elem) `(,elem *))

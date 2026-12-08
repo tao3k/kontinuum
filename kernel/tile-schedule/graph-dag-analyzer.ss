@@ -15,6 +15,7 @@
 (import (only-in :clan/poo/object .def .@ .call)
         :std/algorithm/graph
         :std/algorithm/scc
+        :tao3k/kontinuum/std/algorithms/csr-graph
         "./tile-engine-contract.ss"
         "./tile-dispatch-solver.ss")
 
@@ -155,9 +156,10 @@
                (reach (compact-graph-reachable g '(0))))
           (and acyc (fx= (%seq-len reach) n-nodes)))))))
 
-(.def (CsrSccGraphAnalyzer. self)
+(.def (CsrSccGraphAnalyzer. self [CsrGraphAnalyzerBase.])
   feature-name:        'csr-dag-analyzer
   implementation-name: 'csr-tarjan-scc-critical-path-and-dirty-cone
+  zero-ulp-exact?:     #t
   .build-dag:          build-op-dependency-graph
   .critical-path:      analyze-profile-critical-path
   .dirty-cone:         compute-dirty-op-cone

@@ -110,24 +110,35 @@
                       "csrc/core/idwr_router.c"
                       "csrc/core/single_flight_and_transport.c"
                       "csrc/include/kont_single_flight.h"
-                      "csrc/core/merkle_kv_chain.c"))
-        (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
-        (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
+                      "csrc/core/merkle_kv_chain.c"
+                      ;; Zero-Graph C/FFI Purification: permanently forbid C-side Graph legacy!
                       "csrc/include/kont_mtl_graph.h"
+                      "csrc/include/kont_graph_capture.h"
                       "csrc/core/mtl_graph_stubs.c"
+                      "csrc/core/graph_capture_cache.c"
+                      "csrc/core/prim_graph_engine.c"
+                      "csrc/core/prim_graph_exec.c"
                       "csrc/backends/metal/metal_graph_internal.h"
                       "csrc/backends/metal/metal_graph_exec.m"
-                      "csrc/backends/metal/metal_graph_actuator.m"))
-        (forb-syms  '("kont_mtl_graph_verify_batch"
-                      "kont_mtl_graph_verify_tree"
-                      "kont_mtl_graph_verify_tree_emmu_kv"
-                      "kont_mtl_graph_forward_batch"
-                      "kont_mtl_graph_forward_plan"
+                      "csrc/backends/metal/metal_graph_actuator.m"
+                      "csrc/backends/metal/metal_graph_store.m"
+                      "csrc/backends/cuda/cuda_graph_capture.cuh"
+                      "csrc/ffi-mtl-graph.ss"))
+        (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
+        (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
+                      "csrc/include/kont_gpu_device.h"
+                      "csrc/include/kont_gpu_dispatch.h"
+                      "csrc/core/gpu_device_stubs.c"
+                      "csrc/backends/metal/metal_device_internal.h"
+                      "csrc/backends/metal/metal_device_actuator.m"
+                      "csrc/backends/metal/metal_gguf_store.m"
+                      "csrc/ffi-gpu-device.ss"))
+        (forb-syms  '("kont_mtl_graph_"
+                      "kont_mg_op_kind"
+                      "kont_graph_cache_"
+                      "kont_graph_capture_"
                       "kont_mg_forward_batch_ex"
                       "kont_mg_encode_batch_op"
-                      "kont_mtl_graph_submit_op_range"
-                      "kont_mtl_graph_self_draft"
-                      "kont_mtl_graph_set_emmu_kv_causal_experts"
                       "kont_emmu_kv_tree_stage"
                       "kont_emmu_kv_tree_commit_path"
                       "kont_emmu_kv_tree_set_causal_experts"
@@ -142,6 +153,18 @@
         (when (file-exists? (string-append srcdir "/" rel))
           (set! leaks (cons (string-append "FORBIDDEN_C_FILE: " rel) leaks))))
       forb-files)
+    ;; Zero-Graph C/FFI Hard Boundary: forbid ANY `*graph*` filename anywhere under `csrc/`.
+    (let scan-csrc ((dir (string-append srcdir "/csrc")) (rel "csrc"))
+      (when (file-exists? dir)
+        (for-each
+          (lambda (name)
+            (let* ((full (string-append dir "/" name))
+                   (r    (string-append rel "/" name)))
+              (cond
+                ((eq? (file-type full) 'directory) (scan-csrc full r))
+                ((%sub-contains? (string-downcase name) "graph")
+                 (set! leaks (cons (string-append "FORBIDDEN_C_GRAPH_FILENAME: " r) leaks))))))
+          (directory-files dir))))
     (for-each
       (lambda (rel)
         (let ((full (string-append srcdir "/" rel)))
@@ -230,7 +253,7 @@
                               (set! leaks (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp) leaks))))
                           '("compiler/abi/c-ast" "compiler/abi/gpu-dsl")))
                       (lp)))))))))
-      '("runtime/decode" "runtime/emmu-kv" "server/idwr-mesh"))
+      '("std" "runtime/decode" "runtime/emmu-kv" "server/idwr-mesh"))
     ;; Anti-C-Escape Rule 2: ZERO control-plane policy symbols inside GPU kernel AST modules (recursive).
     (let ((forb-ctrl '("rollback_wave" "accept_reject" "lfu_evict" "lru_evict"
                        "engram_lookup" "bpe_merge" "utf8_decode" "tree_stage"
@@ -281,6 +304,7 @@
           "kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"

@@ -15,7 +15,7 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/csrc/ffi-mtl-graph
+        :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
@@ -506,18 +506,16 @@
     (c-tree->string u)))
 
 (def (stage-graph-msl-libraries! graph (force? #f))
-  (when (or force? (not (hash-get +staged-graph-libs-ready+ 0)))
-    (let ((rc0 (c-kont-mtl-graph-load-msl-library graph 0 (compose-graph-base-msl-library))))
+  (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 0))))
+    (let ((rc0 (gpu-prog-load-library! graph 0 (compose-graph-base-msl-library))))
       (unless (= rc0 0)
         (error "stage-graph-msl-libraries!: slot 0 (base B=1) MSL compile failed" rc0))
-      (hash-put! +staged-graph-libs-ready+ 0 #t)))
-  (when (or force? (not (hash-get +staged-graph-libs-ready+ 1)))
-    (let ((rc1 (c-kont-mtl-graph-load-msl-library graph 1 (compose-graph-batch-msl-library))))
+      (hash-put! +staged-graph-libs-ready+ (cons graph 0) #t)))
+  (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 1))))
+    (let ((rc1 (gpu-prog-load-library! graph 1 (compose-graph-batch-msl-library))))
       (unless (= rc1 0)
         (error "stage-graph-msl-libraries!: slot 1 (batch/MoE/HC/GDN) MSL compile failed" rc1))
-      (hash-put! +staged-graph-libs-ready+ 1 #t)
-      ;; Re-stage zero-spill 2D-grid Scheme AMX overrides after fresh batch lib load.
-      (when force? (hash-clear! +staged-graph-amx-cache+))))
+      (hash-put! +staged-graph-libs-ready+ (cons graph 1) #t)))
   #t)
 
 (def (stage-graph-amx-suite! graph
@@ -534,10 +532,10 @@
               (let* ((slot (car entry))
                      (fn   (cadr entry))
                      (bm   (caddr entry))
-                     (key  (list slot tt tgt-id)))
+                     (key  (list graph slot tt tgt-id)))
                 (unless (hash-get +staged-graph-amx-cache+ key)
                   (let* ((k  (fn qsym bm tgt-id))
-                         (rc (c-kont-mtl-graph-register-amx-pso
+                         (rc (gpu-prog-register-amx-pso!
                                graph slot tt
                                (staged-msl-kernel-msl-source k)
                                (staged-msl-kernel-fn-name k))))

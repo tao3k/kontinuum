@@ -19,7 +19,6 @@
 #include "kont_abi.h"
 #include "kont_container_bounds.h"
 #include "kont_dfa.h"
-#include "kont_graph_capture.h"
 #include "kont_linear_backend.h"
 #include "kont_plan_bytecode.h"
 #include "kont_provider_plugin.h"
@@ -720,7 +719,6 @@ int main(void) {
     CHECK(kont_verify_mixed_precision_frontier_0ulp("cpu") == 1);
     CHECK(kont_verify_cpu_simd_frontier_0ulp() == 1);
     CHECK(kont_verify_frontier_metal_fusion_0ulp() == 1);
-    CHECK(kont_verify_graph_capture_cache_c11() == 1);
     CHECK(kont_verify_looped_ptq1_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());

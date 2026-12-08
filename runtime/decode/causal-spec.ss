@@ -16,7 +16,7 @@
 ;;;      - Calls `runtime/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`,
 ;;;        Lean 4 Theorem 16: `safe_evict ∩ (must_pin ∪ causal_active) = ∅`)
 ;;;      - Packs `causal_active ∪ must_pin` into a 512-bit `u64vector` (8 words) for
-;;;        EMMU-KV (`c-kont-mtl-graph-set-emmu-kv-causal-experts`).
+;;;        EMMU-KV GPU dispatch plans.
 
 (import :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/temporal-causality/expert-trigger)

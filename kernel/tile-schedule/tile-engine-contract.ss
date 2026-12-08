@@ -15,9 +15,11 @@
 ;;;     binary graph-header quant ids into canonical symbolic dtypes at entry.
 
 (import (only-in :clan/poo/object .cc .o .@ object?)
-        (only-in :clan/poo/type define-type Type. Symbol String Bool Or Exactly)
+        (only-in :clan/poo/type define-type Type. Object Symbol String Bool Or Exactly)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+        :clan/poo/types/object-contract
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   ;; Canonical symbolic domain types (ZERO C integer enum leaks!)
@@ -44,18 +46,9 @@
 
 ;; -------------------------------------------------------------------------
 ;; 1. Canonical Symbolic Domain Types
+;;    (`QuantDtypeSymbol`, `AccumulatorPrecisionSymbol`, wire-dtype codec,
+;;     and quant block physics inherited from `Std.Contracts`)
 ;; -------------------------------------------------------------------------
-
-(define-type QuantDtypeSymbol
-  (Or (Exactly 'q4_0)
-      (Exactly 'q8_0)
-      (Exactly 'q4_k)
-      (Exactly 'q5_k)
-      (Exactly 'q6_k)
-      (Exactly 'iq4_xs)
-      (Exactly 'bf16)
-      (Exactly 'ptq1_0)
-      (Exactly 'f32)))
 
 (define-type TileOperatorSymbol
   (Or (Exactly 'linear)
@@ -73,10 +66,6 @@
       (Exactly 'register-specialized-gemv)
       (Exactly 'ternary-lut-simd)))
 
-(define-type AccumulatorPrecisionSymbol
-  (Or (Exactly 'fp32-zero-ulp)
-      (Exactly 'fp16-high-throughput)))
-
 (define-type BatchCoverageModeSymbol
   (Or (Exactly 'exact-single-pass)
       (Exactly 'multi-pass-tiled)))
@@ -86,53 +75,8 @@
       (Exactly 'readonly-prefix-replay)))
 
 ;; -------------------------------------------------------------------------
-;; 2. Thin Binary Wire-Boundary Codec (GGML u32 <-> Canonical Dtype Symbol)
+;; 2. First-Principles Algebraic Tile SRAM/Register Physics
 ;; -------------------------------------------------------------------------
-
-(def +ggml-wire-dtype-table+
-  '((0   . f32)
-    (2   . q4_0)
-    (8   . q8_0)
-    (12  . q4_k)
-    (13  . q5_k)
-    (14  . q6_k)
-    (23  . iq4_xs)
-    (30  . bf16)
-    (143 . ptq1_0)))
-
-(def (ggml-wire-dtype->symbol wire-id)
-  (cond
-    ((symbol? wire-id) wire-id)
-    ((assv wire-id +ggml-wire-dtype-table+) => cdr)
-    (else 'f32)))
-
-(def (symbol->ggml-wire-dtype dtype-sym)
-  (let lp ((xs +ggml-wire-dtype-table+))
-    (cond
-      ((null? xs) 0)
-      ((eq? (cdar xs) dtype-sym) (caar xs))
-      (else (lp (cdr xs))))))
-
-;; -------------------------------------------------------------------------
-;; 3. First-Principles Algebraic Quant & Tile SRAM/Register Physics
-;; -------------------------------------------------------------------------
-
-;; Exact `(bytes-per-block . elems-per-block)` mathematical layout per quant format.
-(def (quant-dtype-block-spec (dtype : :symbol))
-  (case dtype
-    ((q4_0)   '(18  . 32))
-    ((q8_0)   '(34  . 32))
-    ((q4_k)   '(144 . 256))
-    ((q5_k)   '(176 . 256))
-    ((q6_k)   '(210 . 256))
-    ((iq4_xs) '(136 . 256))
-    ((bf16)   '(2   . 1))
-    ((ptq1_0) '(28  . 128))
-    (else     '(4   . 1))))
-
-(def (quant-dtype-bytes-per-weight (dtype : :symbol)) => :flonum
-  (let ((spec (quant-dtype-block-spec dtype)))
-    (/ (exact->inexact (car spec)) (exact->inexact (cdr spec)))))
 
 ;; Exact local shared-memory footprint (bytes/TG) derived algebraically from
 ;; tile dimensions, bank-conflict padding, staged weight operand count, and element width.
@@ -199,6 +143,7 @@
   (.cc ObjectContract.
        identity: 'kontinuum.kernel.tile-kernel-descriptor
        extra-fields: 'delegate
+       constraints: (list Object)
        responsibilities:
        (.o feature-name: Symbol
            implementation-name: Symbol
@@ -219,6 +164,7 @@
   (.cc ObjectContract.
        identity: 'kontinuum.kernel.unified-tile-engine
        extra-fields: 'delegate
+       constraints: (list Object)
        responsibilities:
        (.o feature-name: Symbol
            implementation-name: Symbol

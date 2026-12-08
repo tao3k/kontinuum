@@ -151,7 +151,6 @@ static void cuda_ctx_destroy(void *ctx) {
         }
         if (cc->slots[s].done_event)  (void)cudaEventDestroy(cc->slots[s].done_event);
         if (cc->slots[s].start_event) (void)cudaEventDestroy(cc->slots[s].start_event);
-        kont_graph_cache_clear(&cc->slots[s].graph_cache);
         if (cc->slots[s].stream)      (void)cudaStreamDestroy(cc->slots[s].stream);
         free(cc->slots[s].pinned_seqs);
         free(cc->slots[s].out_tokens);
@@ -230,7 +229,6 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         cc->slots[s].slot_logits        = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
         cc->slots[s].wake_ctx.wake_fd_ptr = &cc->wake_fd;
         cc->slots[s].wake_ctx.slot_tag    = (uint8_t)s;
-        kont_graph_cache_init(&cc->slots[s].graph_cache, kont_cuda_graph_handle_destroy);
         if (!cc->slots[s].pinned_seqs || !cc->slots[s].out_tokens || !cc->slots[s].sel_idx ||
             !cc->slots[s].slot_logits ||
             cudaMalloc((void **)&cc->slots[s].d_sel_idx, (size_t)B * sizeof(uint32_t)) != cudaSuccess ||

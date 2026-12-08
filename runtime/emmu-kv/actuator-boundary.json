@@ -35,51 +35,21 @@
     "pure-scheme-container-bounds-lineage-plas-fwht-crc32c-epoch-ledger"
   ],
   "c-actuator-allowed-prefixes": [
-    "kont_mtl_store_",
-    "kont_mtl_graph_create",
-    "kont_mtl_graph_close",
-    "kont_mtl_graph_reset",
-    "kont_mtl_graph_alloc_buf",
-    "kont_mtl_graph_bind_weight",
-    "kont_mtl_graph_bind_ple_table",
-    "kont_mtl_graph_append_op",
-    "kont_mtl_graph_set_output",
-    "kont_mtl_graph_step",
-    "kont_mtl_graph_prefill",
-    "kont_mtl_graph_compact_kv_plan",
-    "kont_mtl_graph_set_pos",
-    "kont_mtl_graph_pos",
-    "kont_mtl_graph_max_seq",
-    "kont_mtl_graph_has_recurrent",
-    "kont_mtl_graph_recur_snapshot",
-    "kont_mtl_graph_recur_restore",
-    "kont_mtl_graph_recur_replay",
-    "kont_mtl_graph_load_msl_library",
-    "kont_mtl_graph_register_amx_pso",
-    "kont_mtl_graph_copy_buf",
-    "kont_mtl_graph_op_kind",
-    "kont_mtl_graph_read_op",
-    "kont_mtl_graph_wave_state",
-    "kont_mtl_graph_resolve_pso",
-    "kont_mtl_graph_begin_wave",
-    "kont_mtl_graph_submit_tape",
-    "kont_mtl_graph_write_buf",
-    "kont_mtl_graph_read_buf",
-    "kont_mtl_graph_poll_ticket",
-    "kont_mtl_graph_wait_ticket",
-    "kont_mtl_graph_release_tickets",
-    "kont_mtl_graph_end_wave",
-    "kont_mtl_process_majflt",
+    "kont_gguf_store_",
+    "kont_gpu_dev_",
+    "kont_gpu_process_majflt",
     "kont_mtl_cap_",
     "kont_mg_tok_"
   ],
   "audited-c-files": [
     "csrc/include/kont_emmu_kv_tree.h",
-    "csrc/include/kont_mtl_graph.h",
-    "csrc/core/mtl_graph_stubs.c",
-    "csrc/backends/metal/metal_graph_internal.h",
-    "csrc/backends/metal/metal_graph_exec.m",
-    "csrc/backends/metal/metal_graph_actuator.m"
+    "csrc/include/kont_gpu_device.h",
+    "csrc/include/kont_gpu_dispatch.h",
+    "csrc/core/gpu_device_stubs.c",
+    "csrc/backends/metal/metal_device_internal.h",
+    "csrc/backends/metal/metal_device_actuator.m",
+    "csrc/backends/metal/metal_gguf_store.m",
+    "csrc/ffi-gpu-device.ss"
   ],
   "forbidden-metal-prefixes": [
     "metal_graph_msl_",
@@ -121,7 +91,19 @@
     "csrc/core/idwr_router.c",
     "csrc/core/single_flight_and_transport.c",
     "csrc/include/kont_single_flight.h",
-    "csrc/core/merkle_kv_chain.c"
+    "csrc/core/merkle_kv_chain.c",
+    "csrc/include/kont_mtl_graph.h",
+    "csrc/include/kont_graph_capture.h",
+    "csrc/core/mtl_graph_stubs.c",
+    "csrc/core/graph_capture_cache.c",
+    "csrc/core/prim_graph_engine.c",
+    "csrc/core/prim_graph_exec.c",
+    "csrc/backends/metal/metal_graph_internal.h",
+    "csrc/backends/metal/metal_graph_exec.m",
+    "csrc/backends/metal/metal_graph_actuator.m",
+    "csrc/backends/metal/metal_graph_store.m",
+    "csrc/backends/cuda/cuda_graph_capture.cuh",
+    "csrc/ffi-mtl-graph.ss"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",
@@ -145,6 +127,7 @@
     "\"llama\""
   ],
   "cpu-no-cast-dirs": [
+    "std",
     "runtime/decode",
     "runtime/emmu-kv",
     "server/idwr-mesh"
@@ -154,7 +137,8 @@
     "compiler/abi/gpu-dsl"
   ],
   "governed-portable-tile-files": [
-    "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
+    "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss",
+    "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
   ],
   "forbidden-vendor-gpu-tokens": [
     "device const",

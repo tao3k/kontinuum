@@ -52,7 +52,6 @@ typedef struct {
     cudaEvent_t           start_event;
     cudaEvent_t           done_event;
     kont_cuda_wake_ctx_t  wake_ctx;
-    kont_graph_cache_t    graph_cache;
 } kont_cuda_slot_t;
 
 typedef struct {
@@ -218,7 +217,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                     kont_kernel_dispatch_active_digest() ^
                                     ((uint64_t)(uintptr_t)kont_linear_get_external() << 3u) ^
                                     ((uint64_t)(uintptr_t)kont_attn_get_external() << 7u);
-    (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
+    (void)active_plan_id;
+    (void)active_digest;
     const uint8_t lstage = m->loop_adapter ? bc->looped_stage_mode : 0u;
     const kont_slice_plan_t sp = (lstage == 0u)
         ? kont_resolve_slice_plan(bc, mspec->n_layers)
@@ -238,65 +238,6 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     if (sp.is_sliced && !bc->X) {
         bc->X = (float *)calloc((size_t)bc->max_batch * H, sizeof(float));
         if (!bc->X) return 0;
-    }
-    const int can_graph = !sp.is_sliced && !cuda_looped_needs_ext(m) && (lstage == 0u) &&
-                          (eff_logits != 2) && !use_lineage_gqa && !use_lineage_mla &&
-                          kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
-    kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
-        active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
-    kont_cuda_graph_handle_t *ghit = can_graph
-        ? (kont_cuda_graph_handle_t *)kont_graph_cache_lookup(&slot->graph_cache, &gkey)
-        : NULL;
-    int capturing_now = 0;
-    if (ghit && ghit->exec) {
-        (void)cudaGraphLaunch(ghit->exec, stream);
-#if !defined(KONT_CUDA_CI_HOST_HARNESS)
-        (void)cudaEventRecord(slot->done_event, stream);
-        if (__atomic_load_n(&cc->wake_fd, __ATOMIC_ACQUIRE) >= 0) {
-            (void)cudaLaunchHostFunc(stream, cuda_wake_host_cb, &slot->wake_ctx);
-        }
-        return (int32_t)B;
-#endif
-    } else if (can_graph) {
-        /* Pre-warm any lazy 2D FP8 packs BEFORE `cudaStreamBeginCapture` (no cudaMalloc in capture). */
-        uint32_t dt_tmp = 0u; uint64_t off_tmp = 0ULL;
-        (void)cu_wt_ptr_and_meta_legacy(cc, &m->wt_tok_embed, m->tok_embed, m->tok_embed_f16, m->tok_embed_q4, m->vocab_size, H, &dt_tmp, &off_tmp);
-        if (compute_logits) (void)cu_wt_ptr_and_meta_legacy(cc, &m->wt_lm_head, m->lm_head, m->lm_head_f16, m->lm_head_q4, m->vocab_size, H, &dt_tmp, &off_tmp);
-        for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
-            const kont_layer_weights_t *lw = &m->layers[l];
-            if (is_mla) {
-                uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_q,   lw->mla_w_q,   m->n_heads * q_hd, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_dkv, lw->mla_w_dkv, m->mla_kv_lora_rank, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_kr,  lw->mla_w_kr,  m->mla_qk_rope_dim, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uk,  lw->mla_w_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uv,  lw->mla_w_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
-            } else {
-                const uint32_t qdim = kont_model_q_dim(m);
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, qdim, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, KV,   H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, KV,   H, &dt_tmp, &off_tmp);
-            }
-            (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, H, kont_model_q_dim(m), &dt_tmp, &off_tmp);
-            if (mspec->n_routed_experts > 0u) {
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_router, lw->moe_router, m->n_routed_experts, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_gate,   lw->moe_w_gate, m->n_routed_experts * m->moe_ffn_dim, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_up,     lw->moe_w_up,   m->n_routed_experts * m->moe_ffn_dim, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_down,   lw->moe_w_down, m->n_routed_experts * H, m->moe_ffn_dim, &dt_tmp, &off_tmp);
-                if (m->shared_ffn_dim > 0u) {
-                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_gate, lw->moe_sh_gate, m->shared_ffn_dim, H, &dt_tmp, &off_tmp);
-                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_up,   lw->moe_sh_up,   m->shared_ffn_dim, H, &dt_tmp, &off_tmp);
-                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_down, lw->moe_sh_down, H, m->shared_ffn_dim, &dt_tmp, &off_tmp);
-                }
-            } else {
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, F, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   F, H, &dt_tmp, &off_tmp);
-                (void)cu_wt_ptr_and_meta_legacy(cc, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, H, F, &dt_tmp, &off_tmp);
-            }
-        }
-        if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess) {
-            capturing_now = 1;
-        }
     }
 
     uint32_t n_ssm_chains = 0u;
@@ -456,24 +397,6 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             }
         } else {
             cu_launch_linear_dag(stream, &cc->active_dag, x_lm, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm, deterministic_gemm);
-        }
-    }
-    if (capturing_now) {
-        cudaGraph_t cap_graph = NULL;
-        if (cudaStreamEndCapture(stream, &cap_graph) == cudaSuccess && cap_graph) {
-            cudaGraphExec_t cap_exec = NULL;
-            if (cudaGraphInstantiate(&cap_exec, cap_graph, 0ULL) == cudaSuccess && cap_exec) {
-                kont_cuda_graph_handle_t *gh = (kont_cuda_graph_handle_t *)calloc(1u, sizeof(*gh));
-                if (gh) {
-                    gh->exec = cap_exec;
-                    if (kont_graph_cache_insert(&slot->graph_cache, &gkey, gh)) {
-                        (void)cudaGraphLaunch(cap_exec, stream);
-                    }
-                } else {
-                    (void)cudaGraphExecDestroy(cap_exec);
-                }
-            }
-            (void)cudaGraphDestroy(cap_graph);
         }
     }
     (void)cudaEventRecord(slot->done_event, stream);

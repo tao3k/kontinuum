@@ -565,9 +565,6 @@ int main(void) {
     /* 14. Warp-Parallel Core Kernels + Fused 256-Thread Binary-Tree Residual-Add+RMSNorm */
     CHECK(verify_cuda_parallel_core_and_fused_rmsnorm() == 0);
 
-    /* Shape-Bucketed Piecewise CUDA Graph Capture & Replay Lifecycle */
-    CHECK(verify_cuda_graph_capture_and_replay_0ulp() == 0);
-
     /* Heterogeneous 3-Way MLA Multi-Proj + Cross-Layer Fused MoE Reduce+RMSNorm */
     CHECK(verify_cuda_mla_moe_cross_layer_fusion_0ulp() == 0);
 

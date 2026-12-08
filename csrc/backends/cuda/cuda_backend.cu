@@ -337,7 +337,6 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 #include "cuda_q2t_fast.cuh"
 #include "cuda_tiled_gemm.cuh"
 #include "cuda_fused_frontier.cuh"
-#include "cuda_graph_capture.cuh"
 #include "cuda_hybrid_ssm.cuh"
 #include "cuda_flash_attn.cuh"
 #include "cuda_lineage_gqa.cuh"

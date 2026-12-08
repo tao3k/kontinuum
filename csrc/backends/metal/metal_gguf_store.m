@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Model-Agnostic Multi-Shard Zero-Copy GGUF Store (`metal_graph_store.m`):
+ * Model-Agnostic Multi-Shard Zero-Copy GGUF Store (`metal_gguf_store.m`):
  *   - Discovers and mmaps primary + sibling `-NNNNN-of-MMMMM.gguf` shards
  *   - Indexes ALL GGUF KV metadata (u32/i32, f32, strings, u64 arrays)
  *   - Indexes ALL tensors in an O(1) FNV-1a hash table
@@ -11,7 +11,7 @@
  */
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
-#import "metal_graph_internal.h"
+#import "metal_device_internal.h"
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -33,10 +33,10 @@ static char *mg_strdup(const char *s) {
     return p;
 }
 
-static void mg_meta_push(kont_mtl_store_t *st, const kont_mg_meta_kv_t *kv) {
+static void mg_meta_push(kont_gguf_store_t *st, const kont_gguf_meta_kv_t *kv) {
     if (st->n_metas >= st->cap_metas) {
         uint32_t nc = st->cap_metas ? (st->cap_metas * 2u) : 128u;
-        kont_mg_meta_kv_t *arr = (kont_mg_meta_kv_t *)realloc(st->metas, (size_t)nc * sizeof(*arr));
+        kont_gguf_meta_kv_t *arr = (kont_gguf_meta_kv_t *)realloc(st->metas, (size_t)nc * sizeof(*arr));
         if (!arr) return;
         st->metas = arr;
         st->cap_metas = nc;
@@ -44,10 +44,10 @@ static void mg_meta_push(kont_mtl_store_t *st, const kont_mg_meta_kv_t *kv) {
     st->metas[st->n_metas++] = *kv;
 }
 
-static void mg_tensor_push(kont_mtl_store_t *st, const kont_mg_tentry_t *te) {
+static void mg_tensor_push(kont_gguf_store_t *st, const kont_gguf_tentry_t *te) {
     if (st->n_tensors >= st->cap_tensors) {
         uint32_t nc = st->cap_tensors ? (st->cap_tensors * 2u) : 1024u;
-        kont_mg_tentry_t *arr = (kont_mg_tentry_t *)realloc(st->tensors, (size_t)nc * sizeof(*arr));
+        kont_gguf_tentry_t *arr = (kont_gguf_tentry_t *)realloc(st->tensors, (size_t)nc * sizeof(*arr));
         if (!arr) return;
         st->tensors = arr;
         st->cap_tensors = nc;
@@ -55,7 +55,7 @@ static void mg_tensor_push(kont_mtl_store_t *st, const kont_mg_tentry_t *te) {
     st->tensors[st->n_tensors++] = *te;
 }
 
-static int mg_rebuild_tensor_ht(kont_mtl_store_t *st) {
+static int mg_rebuild_tensor_ht(kont_gguf_store_t *st) {
     uint32_t sz = 2048u;
     while (sz < st->n_tensors * 2u + 16u) sz <<= 1u;
     uint32_t *ht = (uint32_t *)malloc((size_t)sz * sizeof(uint32_t));
@@ -73,10 +73,10 @@ static int mg_rebuild_tensor_ht(kont_mtl_store_t *st) {
     return 1;
 }
 
-static int mg_map_shard_gpu_chunks(kont_mtl_store_t *st, uint32_t si) {
-    kont_mg_shard_t *sh = &st->shards[si];
+static int mg_map_shard_gpu_chunks(kont_gguf_store_t *st, uint32_t si) {
+    kont_gguf_shard_t *sh = &st->shards[si];
     if (sh->n_chunks > 0u) return 1;
-    uint32_t rem = KONT_MG_MAX_CHUNKS - st->n_chunks;
+    uint32_t rem = KONT_DEV_MAX_CHUNKS - st->n_chunks;
     if (rem == 0u) return 0;
     uint32_t nc = 0u;
     uint64_t pref = 16ULL * 1024ULL * 1024ULL * 1024ULL;
@@ -93,8 +93,8 @@ static int mg_map_shard_gpu_chunks(kont_mtl_store_t *st, uint32_t si) {
     return 1;
 }
 
-static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta) {
-    kont_mg_shard_t *sh = &st->shards[si];
+static int mg_parse_gguf_shard(kont_gguf_store_t *st, uint32_t si, int parse_meta) {
+    kont_gguf_shard_t *sh = &st->shards[si];
     kont_mtl_cur_t c = { (const uint8_t *)sh->mmap_base, 0, sh->mmap_len, 0 };
     uint32_t magic = kont_cur_u32(&c), ver = kont_cur_u32(&c);
     uint64_t nt = kont_cur_u64(&c), nkv = kont_cur_u64(&c);
@@ -108,8 +108,8 @@ static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta
         if (strcmp(key, "general.alignment") == 0 && (vt == 4u || vt == 5u)) {
             alignment = kont_cur_u32(&c);
             if (!parse_meta) continue;
-            kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-            kv.key = mg_strdup(key); kv.kind = KONT_MG_META_U32; kv.u32_val = alignment;
+            kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+            kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_U32; kv.u32_val = alignment;
             if (kv.key) mg_meta_push(st, &kv);
             continue;
         }
@@ -124,23 +124,23 @@ static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta
         }
         if (vt == 4u || vt == 5u) {
             uint32_t v = kont_cur_u32(&c);
-            kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-            kv.key = mg_strdup(key); kv.kind = KONT_MG_META_U32; kv.u32_val = v;
+            kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+            kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_U32; kv.u32_val = v;
             if (kv.key) mg_meta_push(st, &kv);
         } else if (vt == 7u) {
             uint32_t v = kont_cur_u8(&c);
-            kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-            kv.key = mg_strdup(key); kv.kind = KONT_MG_META_U32; kv.u32_val = v;
+            kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+            kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_U32; kv.u32_val = v;
             if (kv.key) mg_meta_push(st, &kv);
         } else if (vt == 6u) {
             float v = kont_cur_f32(&c);
-            kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-            kv.key = mg_strdup(key); kv.kind = KONT_MG_META_F32; kv.f32_val = v;
+            kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+            kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_F32; kv.f32_val = v;
             if (kv.key) mg_meta_push(st, &kv);
         } else if (vt == 8u) {
             kont_cur_str(&c, sbuf, sizeof(sbuf));
-            kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-            kv.key = mg_strdup(key); kv.kind = KONT_MG_META_STR; kv.str_val = mg_strdup(sbuf);
+            kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+            kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_STR; kv.str_val = mg_strdup(sbuf);
             if (kv.key && kv.str_val) mg_meta_push(st, &kv);
             else { free(kv.key); free(kv.str_val); }
         } else if (vt == 9u) {
@@ -155,8 +155,8 @@ static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta
                     if (arr) arr[j] = v;
                 }
                 if (arr) {
-                    kont_mg_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
-                    kv.key = mg_strdup(key); kv.kind = KONT_MG_META_U64_ARR;
+                    kont_gguf_meta_kv_t kv; memset(&kv, 0, sizeof(kv));
+                    kv.key = mg_strdup(key); kv.kind = KONT_GGUF_META_U64_ARR;
                     kv.u64_arr = arr; kv.u64_len = (uint32_t)cnt;
                     if (kv.key) mg_meta_push(st, &kv);
                     else { free(arr); }
@@ -185,7 +185,7 @@ static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta
         }
         uint32_t tt = kont_cur_u32(&c);
         uint64_t off = kont_cur_u64(&c);
-        kont_mg_tentry_t te; memset(&te, 0, sizeof(te));
+        kont_gguf_tentry_t te; memset(&te, 0, sizeof(te));
         te.name = mg_strdup(key);
         te.shard = si;
         te.chunk = 0xFFFFFFFFu;
@@ -207,8 +207,8 @@ static int mg_parse_gguf_shard(kont_mtl_store_t *st, uint32_t si, int parse_meta
     return 1;
 }
 
-static int mg_open_shard_file(kont_mtl_store_t *st, const char *path, int parse_meta) {
-    if (st->n_shards >= KONT_MG_MAX_SHARDS) return 0;
+static int mg_open_shard_file(kont_gguf_store_t *st, const char *path, int parse_meta) {
+    if (st->n_shards >= KONT_DEV_MAX_SHARDS) return 0;
     int fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
     struct stat sb;
@@ -228,7 +228,7 @@ static int mg_open_shard_file(kont_mtl_store_t *st, const char *path, int parse_
         st->n_shards--;
         return 0;
     }
-    /* ADR-0160: Pure OS VM hint (zero model semantics) — suppress sequential
+    /* Pure OS VM hint (zero model semantics) — suppress sequential
      * kernel read-ahead on multi-GiB sparse shards & >=512 MiB lookup tables
      * so random sparse accesses (e.g. n-gram embeddings) stop amplifying SSD page faults. */
     if ((uint64_t)sb.st_size >= (8ULL << 30)) {
@@ -239,7 +239,7 @@ static int mg_open_shard_file(kont_mtl_store_t *st, const char *path, int parse_
         uint64_t pg = (pgl > 0) ? (uint64_t)pgl : 16384ULL;
         uint64_t pmask = pg - 1ULL;
         for (uint32_t ti = t0; ti < st->n_tensors; ++ti) {
-            const kont_mg_tentry_t *te = &st->tensors[ti];
+            const kont_gguf_tentry_t *te = &st->tensors[ti];
             if (te->shard == si && te->n_bytes >= (512ULL << 20)) {
                 uint64_t lo = te->abs_off & ~pmask;
                 uint64_t hi = (te->abs_off + te->n_bytes + pmask) & ~pmask;
@@ -251,25 +251,25 @@ static int mg_open_shard_file(kont_mtl_store_t *st, const char *path, int parse_
     return 1;
 }
 
-kont_mtl_store_t *kont_mtl_store_open(const char *primary_gguf_path) {
+kont_gguf_store_t *kont_gguf_store_open(const char *primary_gguf_path) {
     if (!primary_gguf_path) return NULL;
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (!dev) return NULL;
-        kont_mtl_store_t *st = (kont_mtl_store_t *)calloc(1u, sizeof(*st));
+        kont_gguf_store_t *st = (kont_gguf_store_t *)calloc(1u, sizeof(*st));
         if (!st) return NULL;
         st->dev = dev;
-        for (uint32_t i = 0; i < KONT_MG_MAX_SHARDS; ++i) st->shards[i].fd = -1;
+        for (uint32_t i = 0; i < KONT_DEV_MAX_SHARDS; ++i) st->shards[i].fd = -1;
 
         if (!mg_open_shard_file(st, primary_gguf_path, 1)) {
-            kont_mtl_store_close(st);
+            kont_gguf_store_close(st);
             return NULL;
         }
         /* Discover sibling shards if filename matches `-00001-of-NNNNN.gguf` */
         const char *tag = strstr(primary_gguf_path, "-00001-of-");
         if (tag) {
             unsigned int total = 0u;
-            if (sscanf(tag + 10, "%5u.gguf", &total) == 1 && total >= 2u && total <= KONT_MG_MAX_SHARDS) {
+            if (sscanf(tag + 10, "%5u.gguf", &total) == 1 && total >= 2u && total <= KONT_DEV_MAX_SHARDS) {
                 char spath[1024];
                 size_t pre = (size_t)(tag - primary_gguf_path);
                 if (pre + 32u < sizeof(spath)) {
@@ -281,17 +281,17 @@ kont_mtl_store_t *kont_mtl_store_open(const char *primary_gguf_path) {
                 }
             }
         }
-        if (!mg_rebuild_tensor_ht(st)) { kont_mtl_store_close(st); return NULL; }
+        if (!mg_rebuild_tensor_ht(st)) { kont_gguf_store_close(st); return NULL; }
         /* Map primary shard (shard 0) zero-copy into Metal immediately. */
-        if (!mg_map_shard_gpu_chunks(st, 0u)) { kont_mtl_store_close(st); return NULL; }
+        if (!mg_map_shard_gpu_chunks(st, 0u)) { kont_gguf_store_close(st); return NULL; }
         return st;
     }
 }
 
-void kont_mtl_store_close(kont_mtl_store_t *st) {
+void kont_gguf_store_close(kont_gguf_store_t *st) {
     if (!st) return;
     @autoreleasepool {
-        for (uint32_t i = 0; i < KONT_MG_MAX_CHUNKS; ++i) st->chunks[i] = nil;
+        for (uint32_t i = 0; i < KONT_DEV_MAX_CHUNKS; ++i) st->chunks[i] = nil;
         for (uint32_t i = 0; i < st->n_shards; ++i) {
             if (st->shards[i].mmap_base) munmap(st->shards[i].mmap_base, st->shards[i].mmap_len);
             if (st->shards[i].fd >= 0) close(st->shards[i].fd);
@@ -310,7 +310,7 @@ void kont_mtl_store_close(kont_mtl_store_t *st) {
     }
 }
 
-const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *st, const char *name) {
+const kont_gguf_tentry_t *kont_gguf_store_find_tensor(const kont_gguf_store_t *st, const char *name) {
     if (!st || !name || !st->ht_idx) return NULL;
     uint32_t mask = st->ht_mask;
     uint32_t idx = (uint32_t)mg_fnv1a_str(name) & mask;
@@ -323,12 +323,12 @@ const kont_mg_tentry_t *kont_mg_store_find_tensor(const kont_mtl_store_t *st, co
     return NULL;
 }
 
-int kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *st, const char *name, kont_mg_wref_t *out) {
-    const kont_mg_tentry_t *te = kont_mg_store_find_tensor(st, name);
+int kont_gguf_store_ensure_gpu_tensor(kont_gguf_store_t *st, const char *name, kont_gpu_wref_t *out) {
+    const kont_gguf_tentry_t *te = kont_gguf_store_find_tensor(st, name);
     if (!te || !out) return 0;
     uint32_t si = te->shard;
     if (st->shards[si].n_chunks == 0u && !mg_map_shard_gpu_chunks(st, si)) return 0;
-    kont_mg_shard_t *sh = &st->shards[si];
+    kont_gguf_shard_t *sh = &st->shards[si];
     uint32_t ci = 0u; uint64_t rel = 0ULL;
     if (!kont_mtl_find_chunk(sh->n_chunks,
                              &st->chunk_starts[sh->chunk_base],
@@ -339,12 +339,11 @@ int kont_mg_store_ensure_gpu_tensor(kont_mtl_store_t *st, const char *name, kont
     out->chunk = sh->chunk_base + ci;
     out->off = rel;
     out->ggml_type = te->ggml_type;
-    out->n_elems = te->n_elems;
-    memcpy(out->dims, te->dims, sizeof(out->dims));
+    out->n_bytes = te->n_bytes;
     return 1;
 }
 
-static const kont_mg_meta_kv_t *mg_find_meta(const kont_mtl_store_t *st, const char *key) {
+static const kont_gguf_meta_kv_t *mg_find_meta(const kont_gguf_store_t *st, const char *key) {
     if (!st || !key) return NULL;
     for (uint32_t i = 0; i < st->n_metas; ++i) {
         if (strcmp(st->metas[i].key, key) == 0) return &st->metas[i];
@@ -352,10 +351,10 @@ static const kont_mg_meta_kv_t *mg_find_meta(const kont_mtl_store_t *st, const c
     return NULL;
 }
 
-int32_t kont_mtl_store_meta_str(const kont_mtl_store_t *st, const char *key,
+int32_t kont_gguf_store_meta_str(const kont_gguf_store_t *st, const char *key,
                                 char *out_buf, uint32_t out_cap) {
-    const kont_mg_meta_kv_t *kv = mg_find_meta(st, key);
-    if (!kv || kv->kind != KONT_MG_META_STR || !kv->str_val) return -1;
+    const kont_gguf_meta_kv_t *kv = mg_find_meta(st, key);
+    if (!kv || kv->kind != KONT_GGUF_META_STR || !kv->str_val) return -1;
     size_t n = strlen(kv->str_val);
     if (out_buf && out_cap > 0u) {
         size_t cp = (n < (size_t)out_cap - 1u) ? n : ((size_t)out_cap - 1u);
@@ -365,36 +364,36 @@ int32_t kont_mtl_store_meta_str(const kont_mtl_store_t *st, const char *key,
     return (int32_t)n;
 }
 
-uint32_t kont_mtl_store_meta_u32(const kont_mtl_store_t *st, const char *key, uint32_t def) {
-    const kont_mg_meta_kv_t *kv = mg_find_meta(st, key);
-    if (!kv || kv->kind != KONT_MG_META_U32) return def;
+uint32_t kont_gguf_store_meta_u32(const kont_gguf_store_t *st, const char *key, uint32_t def) {
+    const kont_gguf_meta_kv_t *kv = mg_find_meta(st, key);
+    if (!kv || kv->kind != KONT_GGUF_META_U32) return def;
     return kv->u32_val;
 }
 
-float kont_mtl_store_meta_f32(const kont_mtl_store_t *st, const char *key, float def) {
-    const kont_mg_meta_kv_t *kv = mg_find_meta(st, key);
+float kont_gguf_store_meta_f32(const kont_gguf_store_t *st, const char *key, float def) {
+    const kont_gguf_meta_kv_t *kv = mg_find_meta(st, key);
     if (!kv) return def;
-    if (kv->kind == KONT_MG_META_F32) return kv->f32_val;
-    if (kv->kind == KONT_MG_META_U32) return (float)kv->u32_val;
+    if (kv->kind == KONT_GGUF_META_F32) return kv->f32_val;
+    if (kv->kind == KONT_GGUF_META_U32) return (float)kv->u32_val;
     return def;
 }
 
-int32_t kont_mtl_store_meta_u64_array(const kont_mtl_store_t *st, const char *key,
+int32_t kont_gguf_store_meta_u64_array(const kont_gguf_store_t *st, const char *key,
                                       uint64_t *out_vals, uint32_t max_vals) {
-    const kont_mg_meta_kv_t *kv = mg_find_meta(st, key);
-    if (!kv || kv->kind != KONT_MG_META_U64_ARR || !kv->u64_arr) return 0;
+    const kont_gguf_meta_kv_t *kv = mg_find_meta(st, key);
+    if (!kv || kv->kind != KONT_GGUF_META_U64_ARR || !kv->u64_arr) return 0;
     uint32_t n = (kv->u64_len < max_vals) ? kv->u64_len : max_vals;
     if (out_vals && n > 0u) memcpy(out_vals, kv->u64_arr, (size_t)n * sizeof(uint64_t));
     return (int32_t)n;
 }
 
-int32_t kont_mtl_store_has_tensor(const kont_mtl_store_t *st, const char *name) {
-    return kont_mg_store_find_tensor(st, name) != NULL ? 1 : 0;
+int32_t kont_gguf_store_has_tensor(const kont_gguf_store_t *st, const char *name) {
+    return kont_gguf_store_find_tensor(st, name) != NULL ? 1 : 0;
 }
 
-int32_t kont_mtl_store_tensor_info(const kont_mtl_store_t *st, const char *name,
+int32_t kont_gguf_store_tensor_info(const kont_gguf_store_t *st, const char *name,
                                    uint64_t out_info_5[5]) {
-    const kont_mg_tentry_t *te = kont_mg_store_find_tensor(st, name);
+    const kont_gguf_tentry_t *te = kont_gguf_store_find_tensor(st, name);
     if (!te) return 0;
     if (out_info_5) {
         out_info_5[0] = te->ggml_type;
@@ -406,57 +405,20 @@ int32_t kont_mtl_store_tensor_info(const kont_mtl_store_t *st, const char *name,
     return 1;
 }
 
-/* Generic host-side N-gram PLE dequant gather (IQ4_NL / BF16 / F16) */
-static const int8_t kMgHostIq4Nl[16] = {
-    -127, -104, -83, -65, -49, -35, -22, -10,
-       1,   13,  25,  38,  53,  69,  89, 113
-};
-
-static inline float mg_host_f16_to_f32(uint16_t h) {
-    __fp16 v; memcpy(&v, &h, 2); return (float)v;
-}
-
-void kont_mg_ple_gather_host(const kont_mg_ple_host_t *ple, int32_t tok, float *dst) {
-    if (!ple || !ple->active || !ple->base || !dst) return;
-    uint32_t H = ple->n_heads * ple->head_dim;
-    if (ple->vocab_rows == 0ULL) { memset(dst, 0, (size_t)H * sizeof(float)); return; }
-    int64_t s0 = (tok < 0) ? (int64_t)ple->eos_id : (int64_t)tok;
-    int64_t s1 = (ple->x_tm1 < 0 || ple->x_tm1 == ple->eos_id) ? (int64_t)ple->eos_id : ple->x_tm1;
-    int64_t s2 = (s1 == ple->eos_id || ple->x_tm2 < 0 || ple->x_tm2 == ple->eos_id) ? (int64_t)ple->eos_id : ple->x_tm2;
-    uint64_t mix2 = ((uint64_t)s0 * ple->multipliers[0]) ^ ((uint64_t)s1 * ple->multipliers[1]);
-    uint64_t mix3 = mix2 ^ ((uint64_t)s2 * ple->multipliers[2]);
-    uint32_t half_h = ple->n_heads >> 1u;
-    for (uint32_t h = 0u; h < ple->n_heads; ++h) {
-        uint64_t m = (h < half_h) ? mix2 : mix3;
-        uint64_t hsz = ple->head_vocab_sizes[h];
-        uint64_t r = (hsz > 0ULL) ? ((m % hsz) + ple->head_offsets[h]) : 0ULL;
-        if (r >= ple->vocab_rows) r %= ple->vocab_rows;
-        const uint8_t *rp = ple->base + r * ple->row_bytes;
-        float *out = dst + h * ple->head_dim;
-        if (ple->ggml_type == 20u) {
-            uint32_t nb = ple->head_dim >> 5u;
-            for (uint32_t b = 0u; b < nb; ++b) {
-                const uint8_t *bp = rp + b * 18u;
-                float d = mg_host_f16_to_f32((uint16_t)bp[0] | ((uint16_t)bp[1] << 8));
-                const uint8_t *qs = bp + 2;
-                float *ob = out + b * 32u;
-                for (uint32_t j = 0u; j < 16u; ++j) {
-                    uint8_t q = qs[j];
-                    ob[j]       = d * (float)kMgHostIq4Nl[q & 0xFu];
-                    ob[j + 16u] = d * (float)kMgHostIq4Nl[q >> 4u];
-                }
-            }
-        } else if (ple->ggml_type == 30u) {
-            for (uint32_t j = 0u; j < ple->head_dim; ++j) {
-                uint32_t u = ((uint32_t)rp[2u * j] | ((uint32_t)rp[2u * j + 1u] << 8)) << 16;
-                float fv; memcpy(&fv, &u, 4); out[j] = fv;
-            }
-        } else {
-            for (uint32_t j = 0u; j < ple->head_dim; ++j) {
-                out[j] = mg_host_f16_to_f32((uint16_t)rp[2u * j] | ((uint16_t)rp[2u * j + 1u] << 8));
-            }
-        }
-    }
+int32_t kont_gguf_store_read_tensor_bytes(const kont_gguf_store_t *st,
+                                          const char *name,
+                                          uint64_t byte_off,
+                                          void *dst,
+                                          uint64_t n_bytes) {
+    const kont_gguf_tentry_t *te = kont_gguf_store_find_tensor(st, name);
+    if (!te || !dst || n_bytes == 0ULL) return -1;
+    if (byte_off > te->n_bytes || n_bytes > te->n_bytes - byte_off) return -2;
+    const kont_gguf_shard_t *sh = &st->shards[te->shard];
+    if (!sh->mmap_base) return -3;
+    uint64_t off = te->abs_off + byte_off;
+    if (off + n_bytes > (uint64_t)sh->mmap_len) return -4;
+    memcpy(dst, (const uint8_t *)sh->mmap_base + off, (size_t)n_bytes);
+    return 0;
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
