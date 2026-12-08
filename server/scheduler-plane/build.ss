@@ -10,6 +10,7 @@
         "serve-types"
         "epistemic-frame-scheduler"
         "post-bandwidth-live-bridge"
+        "post-bandwidth-live-pipeline"
         "scheduler-admission"
         "scheduler-credit"
         "scheduler-core"

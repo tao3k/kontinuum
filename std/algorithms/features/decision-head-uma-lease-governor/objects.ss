@@ -12,7 +12,7 @@
 (.def decision-head-uma-lease-feature
   feature: 'decision-head-uma-lease-governor
   implementation: 'exclusive-metal-uma-lease-and-prefix-anchor-governor
-  DecisionHeadUmaLeaseEngine.: DecisionHeadUmaLeaseEngine.)
+  (DecisionHeadUmaLeaseEngine. := DecisionHeadUmaLeaseEngine.))
 
 (def (EnableDecisionHeadUmaLease (inherited :~ object?))
   (.mix (.o decision-head-uma-lease-governor: decision-head-uma-lease-feature)

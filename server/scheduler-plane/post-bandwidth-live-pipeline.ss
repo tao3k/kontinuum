@@ -1,0 +1,235 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
+;;; for `PostBandwidthLiveBridge` (`server/scheduler-plane/post-bandwidth-live-pipeline.ss`).
+;;;
+;;; Composes the Wave-13..15 Pillar-1 still-slab governors (`TurnQuiescentConfigEngine.`,
+;;; `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`) directly onto
+;;; ADR-0201's canonical top-level `Std` domains with strictly ZERO C/FFI:
+;;;   1. `Std.Types` (`StillSlabIface` + `:std/iter` `in-still-slab-slots`):
+;;;      uniform zero-allocation audit of all live bridge 128B-aligned still slabs.
+;;;   2. `Std.Contracts` (CLOS `contract-and`, `policy-append`, `ReactiveConfigLensMixin.`,
+;;;      `ProtocolBundleRegistry.`): fail-closed cross-governor admission, reactive
+;;;      semantic-vs-resource causal-cone dependency tracing, and idempotent bundle activation.
+;;;   3. `Std.Telemetry` (`make-still-telemetry-sink`, `ServingPlaneTelemetryMixin.`):
+;;;      128B cache-line-isolated immortal telemetry sink + CLOS `policy-append`
+;;;      `telemetry-collect` & `telemetry-prometheus-lines` integration.
+;;;   4. `Std.Pipelines` (`define-pipeline-stage`, `define-composed-pipeline`,
+;;;      SRFI-226 `with-epistemic-escape` + `with-telemetry-sink`):
+;;;      `LiveConfigCoherencyGuardStage.` -> `LiveGraduatedShortCircuitStage.`
+;;;      -> `LiveUmaAnchorAuditStage.` with `ColdNoveltyServingRegime.` zero-probe bypass.
+
+(import :std/interface
+        :std/iter
+        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/mop .defmethod .defmethod-bundle)
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/std/pipelines/objects
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
+        :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
+        "post-bandwidth-live-bridge.ss")
+
+(export
+  ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Live Governor Fleet Audit
+  live-bridge-still-slabs
+  live-bridge-still-slabs-audit
+  ;; 2. `Std.Contracts` Reactive Config Causal-Cone & Idempotent Bundle
+  LiveServingConfigProto.
+  live-config-semantic-cone-affected?
+  post-bandwidth-live-governors-bundle
+  activate-post-bandwidth-live-governors-bundle!
+  ;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
+  default-live-bridge-telemetry-sink
+  PostBandwidthLiveTelemetryCollector.
+  ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline & Runner
+  LiveConfigCoherencyGuardStage.
+  LiveGraduatedShortCircuitStage.
+  LiveUmaAnchorAuditStage.
+  PostBandwidthLiveServingPipeline.
+  run-post-bandwidth-live-pipeline!)
+
+;; ============================================================================
+;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Uniform Slab Audit
+;; ============================================================================
+
+(def (live-bridge-still-slabs (br : post-bandwidth-live-bridge) (uma-lease #f))
+  (let ((base (list (cons 'turn-config-fence (post-bandwidth-live-bridge-config-fence br))
+                    (cons 'coherent-serving-lease (post-bandwidth-live-bridge-lease-slab br)))))
+    (if (decision-head-uma-lease? uma-lease)
+      (append base (list (cons 'decision-head-uma-lease (uma-lease-cell uma-lease))))
+      base)))
+
+(def (live-bridge-still-slabs-audit (br : post-bandwidth-live-bridge) (uma-lease #f))
+  (for/collect ((entry (live-bridge-still-slabs br uma-lease)))
+    (let* ((name   (car entry))
+           (slab   (cdr entry))
+           (iface  (cast StillSlabIface slab))
+           (pad    (StillSlabIface-pad-words iface))
+           (stride (StillSlabIface-stride-words iface))
+           (slots  (StillSlabIface-slot-count iface))
+           (bytes  (StillSlabIface-byte-footprint iface))
+           (bases  (for/collect ((b (in-still-slab-slots slab))) b))
+           (aligned? (fx= (fxmodulo (slab-cell-aligned-byte-addr 8 pad 0 stride) 128) 0)))
+      (list (cons 'governor name)
+            (cons 'slot-count slots)
+            (cons 'stride-words stride)
+            (cons 'pad-words pad)
+            (cons 'byte-footprint bytes)
+            (cons 'iter-slot-bases bases)
+            (cons 'cacheline-aligned? aligned?)))))
+
+;; ============================================================================
+;; 2. `Std.Contracts` Reactive Config Causal-Cone & Protocol Bundle
+;; ============================================================================
+
+;; Reactive POO config prototype: semantic readers touch ONLY `(enable-thinking? proj-mode)`;
+;; resource-only `gdn-soft-limit` edits stay outside the semantic causal cone (0 wipes!).
+(.def (LiveServingConfigProto. self [ReactiveConfigLensMixin.])
+  enable-thinking?: #t
+  proj-mode:        +TQCE-PROJ-DFA+
+  gdn-soft-limit:   8
+  thermal-cap-mw:   22500
+  semantic-signature: (lambda ()
+                        (cons (.@ self enable-thinking?) (.@ self proj-mode))))
+
+(def (live-config-semantic-cone-affected? (mutated-keys : :list)) => :boolean
+  (let-values (((_sig deps)
+                (trace-slot-dependencies
+                  (lambda ()
+                    (cons (.@ LiveServingConfigProto. enable-thinking?)
+                          (.@ LiveServingConfigProto. proj-mode))))))
+    (causal-cone-affected? deps mutated-keys)))
+
+;; Protocol-guarded `.defmethod-bundle` extending `engine-extension-tags` across
+;; the Wave-13..15 migrated Pillar-1 governors idempotently.
+(.defmethod-bundle post-bandwidth-live-governors-bundle +std-contract-protocol+
+  (.defmethod (engine-extension-tags (e (prototype TurnQuiescentConfigEngine.)))
+    (qualifier policy-append)
+    '(turn-quiescent-fence shadow-pareto-cas))
+  (.defmethod (engine-extension-tags (e (prototype CoherentServingLeaseEngine.)))
+    (qualifier policy-append)
+    '(dual-mask-dirty-fence semantic-policy-epoch))
+  (.defmethod (engine-extension-tags (e (prototype DecisionHeadUmaLeaseEngine.)))
+    (qualifier policy-append)
+    '(srfi-atomic-uma-lease watermark-aba-anchor)))
+
+(def (activate-post-bandwidth-live-governors-bundle!) => :boolean
+  (activate-contract-bundle-once!
+    'post-bandwidth-live-governors-tags
+    engine-extension-tags$clos-generic
+    post-bandwidth-live-governors-bundle))
+
+;; ============================================================================
+;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
+;; ============================================================================
+
+;; Slots: 0=pipeline-runs, 1=config-guard-admits, 2=config-guard-rejects,
+;;        3=short-circuit-hits, 4=short-circuit-misses, 5=uma-anchor-audits
+(def default-live-bridge-telemetry-sink
+  (make-still-telemetry-sink
+    16
+    '(live-pipeline-runs
+      live-config-guard-admits
+      live-config-guard-rejects
+      live-short-circuit-hits
+      live-short-circuit-misses
+      live-uma-anchor-audits)))
+
+(.def (PostBandwidthLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'post-bandwidth-live-bridge-telemetry
+  implementation-name: 'still-slab-backed-live-bridge-governor-collector
+  zero-ulp-exact?:     #t
+  telemetry-sink:      default-live-bridge-telemetry-sink)
+
+;; ============================================================================
+;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline
+;; ============================================================================
+
+(def (%emit-slot! ctx slot-idx val)
+  (let ((cap (and (list? ctx) (let ((p (assq 'telemetry-cap ctx))) (and p (cdr p))))))
+    (if cap
+      (record-telemetry-slot! cap slot-idx val)
+      (telemetry-sink-record-slot! default-live-bridge-telemetry-sink slot-idx val))))
+
+(define-pipeline-stage LiveConfigCoherencyGuardStage. (GuardStageMixin.)
+  (feature: 'live-config-coherency-guard-stage)
+  (implementation: 'clos-contract-and-governor-guard-stage)
+  (stage-name: 'live-config-coherency-guard)
+  (guard: (ctx)
+    (and (engine-contract-admissible? TurnQuiescentConfigEngine. ctx)
+         (engine-contract-admissible? CoherentServingLeaseEngine. ctx)))
+  (step: (ctx _escape!)
+    (%emit-slot! ctx 1 1)
+    (cons (cons 'config-guard-passed? #t) (if (list? ctx) ctx '()))))
+
+(define-pipeline-stage LiveGraduatedShortCircuitStage. (ShortCircuitStageMixin.)
+  (feature: 'live-graduated-short-circuit-stage)
+  (implementation: 'srfi226-graduated-l0-zero-dram-short-circuit)
+  (stage-name: 'live-graduated-short-circuit)
+  (step: (ctx escape!)
+    (let* ((reg   (and (list? ctx) (let ((p (assq 'regime ctx))) (and p (cdr p)))))
+           (disp  (and reg (stage-dispatch LiveGraduatedShortCircuitStage. reg ctx)))
+           (br    (and (list? ctx) (let ((p (assq 'bridge ctx))) (and p (cdr p)))))
+           (ph    (or (and (list? ctx) (let ((p (assq 'prompt-hash ctx))) (and p (cdr p)))) 0))
+           (ch    (or (and (list? ctx) (let ((p (assq 'ctx-hash ctx))) (and p (cdr p)))) 0))
+           (rmask (or (and (list? ctx) (let ((p (assq 'req-cone-mask ctx))) (and p (cdr p)))) 0))
+           (spec? (let ((p (and (list? ctx) (let ((q (assq 'spec-complete? ctx))) q)))) (if p (cdr p) #t)))
+           (q     (or (and (list? ctx) (let ((p (assq 'query ctx))) (and p (cdr p)))) "")))
+      (if (and disp (lifecycle-result? disp)
+               (eq? (lifecycle-result-reason disp) 'cold-novelty-bypass))
+        (begin
+          (%emit-slot! ctx 4 1)
+          (cons (cons 'short-circuit-status 'cold-novelty-bypass) ctx))
+        (if (post-bandwidth-live-bridge? br)
+          (let-values (((st ans slot ep gen)
+                        (post-bandwidth-try-http-short-circuit-fast! br ph ch rmask spec? q)))
+            (if (eq? st 'l0-short-circuit)
+              (begin
+                (%emit-slot! ctx 3 1)
+                (escape! (list (cons 'mode 'l0-short-circuit)
+                               (cons 'answer ans)
+                               (cons 'slot slot)
+                               (cons 'epoch ep)
+                               (cons 'generation gen)
+                               (cons 'dram-bytes 0))))
+              (begin
+                (%emit-slot! ctx 4 1)
+                (cons (cons 'short-circuit-status st) ctx))))
+          ctx)))))
+
+(define-pipeline-stage LiveUmaAnchorAuditStage. (ObservabilityStageMixin.)
+  (feature: 'live-uma-anchor-audit-stage)
+  (implementation: 'still-slab-uma-anchor-health-stage)
+  (stage-name: 'live-uma-anchor-audit)
+  (step: (ctx _escape!)
+    (%emit-slot! ctx 5 1)
+    (let* ((ul  (and (list? ctx) (let ((p (assq 'uma-lease ctx))) (and p (cdr p)))))
+           (ok? (and (engine-contract-admissible? DecisionHeadUmaLeaseEngine. ctx)
+                     (or (not (decision-head-uma-lease? ul))
+                         (uma-lease-safe? ul)))))
+      (cons (cons 'uma-anchor-safe? ok?) (if (list? ctx) ctx '())))))
+
+(define-composed-pipeline PostBandwidthLiveServingPipeline.
+  (feature: 'post-bandwidth-live-serving-pipeline)
+  (implementation: 'config-guard-l0-shortcircuit-uma-audit-srfi226-pipeline)
+  (stages: LiveConfigCoherencyGuardStage.
+           LiveGraduatedShortCircuitStage.
+           LiveUmaAnchorAuditStage.))
+
+;; Execute the live pipeline under `Std.Telemetry`'s zero-capture SRFI-226 capability
+;; and `Std.Pipelines`'s 2-arg regime dispatch (honoring `ColdNoveltyServingRegime.`).
+(def (run-post-bandwidth-live-pipeline! (ctx : :list)
+                                        (regime PostBandwidthServingRegime.)
+                                        (sink default-live-bridge-telemetry-sink))
+  (with-telemetry-sink (tcap sink)
+    (record-telemetry-slot! tcap 0 1)
+    (.call PostBandwidthLiveServingPipeline. run
+           (cons (cons 'regime regime)
+                 (cons (cons 'telemetry-cap tcap) ctx))
+           regime: regime
+           telemetry-sink: sink)))

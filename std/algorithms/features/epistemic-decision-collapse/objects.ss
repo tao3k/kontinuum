@@ -10,7 +10,7 @@
 (.def epistemic-decision-collapse-feature
   feature: 'epistemic-decision-collapse
   implementation: 'bitemporal-cone-tagged-decision-collapse-slab
-  EpistemicDecisionCollapseEngine.: EpistemicDecisionCollapseEngine.)
+  (EpistemicDecisionCollapseEngine. := EpistemicDecisionCollapseEngine.))
 
 (def (EnableEpistemicDecisionCollapse (inherited :~ object?))
   (.mix (.o epistemic-decision-collapse: epistemic-decision-collapse-feature)

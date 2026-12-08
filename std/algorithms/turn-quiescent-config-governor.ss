@@ -3,24 +3,25 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXX (Cross-Plane Defect M22: M12 x M15 x M16 x M18 x M19 x M20 x M21):
-;;; Pillar-1 Single 128B Immortal `still` `u64vector` Turn-Quiescent Live Config
-;;; Governance, Watermark-Guarded GDN Pool Shrink & Shadow-Isolated Evolution Fence
+;;; `Std.Types` `define-still-slab-schema` + `Std.Contracts` CLOS-MOP &
+;;; `ReactiveConfigLensMixin.` Turn-Quiescent Live Config Governance,
+;;; Watermark-Guarded GDN Pool Shrink & Shadow-Isolated Evolution Fence
 ;;; (`std/algorithms/turn-quiescent-config-governor.ss`).
 ;;;
-;;; Formal anchors:
-;;;   - Lean 4: `dev/proofs/lean/TurnQuiescentConfigAndShadowEvolutionSafety.lean`
-;;;     (10 theorems, zero `sorry`, zero axioms, `-DwarningAsError=true`)
-;;;   - Quint:  `dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt`
-;;;     (6/6 adversarial tests + 100,000 trace steps, 0 violations)
-;;;   - SysML:  `dev/sysml/compiler/structural-context/turn-quiescent-config-and-shadow-evolution.sysml`
-;;;     (`REQ-TQCE-1..4`)
-;;;
-;;; Strictly ZERO C11 FFI imports, ZERO hot-path heap allocations, ZERO ASCII
-;;; digits in exported POO/Record/slot/symbol names (`exec_digits_raw = 0`).
+;;; Migrated onto ADR-0201 top-level `Std` domains:
+;;;   - `Std.Types` (`define-still-slab-schema`): Gambit 8B header-padded 128B
+;;;     cache-line-aligned immortal `still` slab, compile-time 60-bit unboxed
+;;;     fixnum field macros, automatic `StillSlabIface` + `:std/iter` `Iterable`.
+;;;   - `Std.Contracts` (`define-poo-engine` inheriting `ReactiveConfigLensMixin.`,
+;;;     CLOS `contract-and`, `policy-append`, 2-arg `engine-specialize`).
+;;; Strictly ZERO C11 FFI imports, ZERO manual integer word offsets.
 
 (declare (not safe) (block))
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import :std/interface
+        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/mop .defmethod)
+        "../types/objects.ss"
         "../contracts/objects.ss")
 
 (export
@@ -31,6 +32,8 @@
   +TQCE-PROJ-DFA+
   +TQCE-PROJ-DECISION-HEAD+
   +TQCE-PROJ-TOOL-BOUNDARY+
+  (struct-out turn-config-cell-slab)
+  TurnConfigCellSchema.
   turn-config-fence-create
   turn-config-fence?
   turn-config-fence-live-gen
@@ -70,46 +73,41 @@
 (def +TQCE-PROJ-DECISION-HEAD+ 2)
 (def +TQCE-PROJ-TOOL-BOUNDARY+ 3)
 
-;; Pillar-1 Single 128B (16 x u64) Immortal `still` `u64vector` Layout:
-;;   word  0: live-gen
-;;   word  1: pinned-turn-gen
-;;   word  2: pending-gen
-;;   word  3: phys-slot-cap (1..32)
-;;   word  4: soft-slot-limit (1..phys-slot-cap)
-;;   word  5: pending-gdn-target (1..phys-slot-cap)
-;;   word  6: pinned-gdn-mask (bitset over 0..31)
-;;   word  7: staged-tools-mask (bitset)
-;;   word  8: packed-flags:
-;;              bit 0: live-enable-thinking
-;;              bit 1: pinned-enable-thinking
-;;              bit 2: pending-enable-thinking
-;;              bit 3: turn-active
-;;              bit 4: think-open
-;;              bit 5: has-pending
-;;              bit 6: shadow-active
-;;              bit 7: shadow-verified
-;;              bit 8: shadow-pareto-gain
-;;              bits 12..15: live-proj-mode (0..3)
-;;              bits 16..19: pinned-proj-mode (0..3)
-;;              bits 20..23: pending-proj-mode (0..3)
-;;   word  9: shadow-base-gen
-;;   word 10: shadow-jitter-pct
-;;   word 11: reloads-applied (counter)
-;;   word 12: reloads-deferred (counter)
-;;   word 13: shadow-cas-conflicts (counter)
-;;   word 14: shadow-rejected-unsafe (counter)
-;;   word 15: violation-packed (MUST remain 0:
-;;              bits 0..11: orphaned-pinned-slots
-;;              bits 12..23: live-slot-overwrites
-;;              bits 24..35: mid-turn-policy-tears
-;;              bits 36..47: unverified-trial-leaks
-;;              bits 48..59: rollback-corruptions)
+;; Compile-time 128B cache-line-aligned immortal `still` slab (`Std.Types`):
+;; 16 x 60-bit unboxed Gambit fixnum fields, zero manual word indices `0..15`.
+(define-still-slab-schema turn-config-cell
+  (feature: 'turn-quiescent-config-governor)
+  (implementation: 'immortal-still-turn-quiescent-config-and-shadow-evolution-fence)
+  (cacheline-bytes: 128)
+  (fields:
+    (live-gen             60)
+    (pinned-turn-gen      60)
+    (pending-gen          60)
+    (phys-slot-cap        16)
+    (soft-slot-limit      16)
+    (pending-gdn-target   16)
+    (pinned-gdn-mask      32)
+    (staged-tools-mask    32)
+    (packed-flags         32)
+    (shadow-base-gen      60)
+    (shadow-jitter-pct    16)
+    (reloads-applied      60)
+    (reloads-deferred     60)
+    (shadow-cas-conflicts 60)
+    (shadow-rejected      60)
+    (violation-packed     60)))
 
-(defrules %tq-ref ()
-  ((_ v idx) (:- (##u64vector-ref v idx) :fixnum)))
+(defrules %tq-get ()
+  ((_ slab ref-mac)
+   (let ((v (turn-config-cell-slab-vec slab))
+         (b (turn-config-cell-slab-pad slab)))
+     (:- (ref-mac v b) :fixnum))))
 
-(defrules %tq-set! ()
-  ((_ v idx val) (##u64vector-set! v idx val)))
+(defrules %tq-put! ()
+  ((_ slab set-mac val)
+   (let ((v (turn-config-cell-slab-vec slab))
+         (b (turn-config-cell-slab-pad slab)))
+     (set-mac v b val))))
 
 (defrules %tq-bit? ()
   ((_ flags bit) (not (##fx= (##fxand flags (##fxarithmetic-shift-left 1 bit)) 0))))
@@ -142,59 +140,56 @@
 (def (turn-config-fence-create (phys-slot-cap : :fixnum := 8)
                                (enable-thinking? : :boolean := #t)
                                (proj-mode : :fixnum := +TQCE-PROJ-DFA+))
-  (let* ((cap (##fxmax 1 (%tq-clamp-cap phys-slot-cap)))
-         (v   (##still-copy (make-u64vector +TQCE-SLAB-WORDS+ 0)))
-         (pm  (##fxand proj-mode #x3))
-         (fl  0))
+  (let* ((cap  (##fxmax 1 (%tq-clamp-cap phys-slot-cap)))
+         (slab (make-turn-config-cell-slab 1))
+         (v    (turn-config-cell-slab-vec slab))
+         (b    (turn-config-cell-slab-pad slab))
+         (pm   (##fxand proj-mode #x3))
+         (fl   0))
     (set! fl (%tq-set-bit fl 0 enable-thinking?))
     (set! fl (%tq-set-bit fl 1 enable-thinking?))
     (set! fl (%tq-set-bit fl 2 enable-thinking?))
     (set! fl (%tq-set-nibble fl 12 pm))
     (set! fl (%tq-set-nibble fl 16 pm))
     (set! fl (%tq-set-nibble fl 20 pm))
-    (%tq-set! v 0 1)
-    (%tq-set! v 1 1)
-    (%tq-set! v 2 0)
-    (%tq-set! v 3 cap)
-    (%tq-set! v 4 cap)
-    (%tq-set! v 5 cap)
-    (%tq-set! v 8 fl)
-    v))
+    (turn-config-cell-live-gen-set! v b 1)
+    (turn-config-cell-pinned-turn-gen-set! v b 1)
+    (turn-config-cell-pending-gen-set! v b 0)
+    (turn-config-cell-phys-slot-cap-set! v b cap)
+    (turn-config-cell-soft-slot-limit-set! v b cap)
+    (turn-config-cell-pending-gdn-target-set! v b cap)
+    (turn-config-cell-packed-flags-set! v b fl)
+    slab))
 
 (def (turn-config-fence? x) => :boolean
-  (and (u64vector? x) (##fx= (##u64vector-length x) +TQCE-SLAB-WORDS+)))
+  (turn-config-cell-slab? x))
 
-(def (turn-config-fence-live-gen v) => :fixnum (%tq-ref v 0))
-(def (turn-config-fence-pinned-gen v) => :fixnum (%tq-ref v 1))
-(def (turn-config-fence-phys-cap v) => :fixnum (%tq-ref v 3))
-(def (turn-config-fence-soft-limit v) => :fixnum (%tq-ref v 4))
-(def (turn-config-fence-pinned-mask v) => :fixnum (%tq-ref v 6))
-(def (turn-config-fence-staged-tools v) => :fixnum (%tq-ref v 7))
+(def (turn-config-fence-live-gen s) => :fixnum (%tq-get s turn-config-cell-live-gen-ref))
+(def (turn-config-fence-pinned-gen s) => :fixnum (%tq-get s turn-config-cell-pinned-turn-gen-ref))
+(def (turn-config-fence-phys-cap s) => :fixnum (%tq-get s turn-config-cell-phys-slot-cap-ref))
+(def (turn-config-fence-soft-limit s) => :fixnum (%tq-get s turn-config-cell-soft-slot-limit-ref))
+(def (turn-config-fence-pinned-mask s) => :fixnum (%tq-get s turn-config-cell-pinned-gdn-mask-ref))
+(def (turn-config-fence-staged-tools s) => :fixnum (%tq-get s turn-config-cell-staged-tools-mask-ref))
 
-(def (turn-config-fence-live-thinking? v) => :boolean
-  (%tq-bit? (%tq-ref v 8) 0))
+(def (turn-config-fence-live-thinking? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 0))
+(def (turn-config-fence-pinned-thinking? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 1))
+(def (turn-config-fence-turn-active? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 3))
+(def (turn-config-fence-think-open? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 4))
+(def (turn-config-fence-pending? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 5))
+(def (turn-config-fence-live-proj-mode s) => :fixnum
+  (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 12))
+(def (turn-config-fence-pinned-proj-mode s) => :fixnum
+  (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 16))
 
-(def (turn-config-fence-pinned-thinking? v) => :boolean
-  (%tq-bit? (%tq-ref v 8) 1))
-
-(def (turn-config-fence-turn-active? v) => :boolean
-  (%tq-bit? (%tq-ref v 8) 3))
-
-(def (turn-config-fence-think-open? v) => :boolean
-  (%tq-bit? (%tq-ref v 8) 4))
-
-(def (turn-config-fence-pending? v) => :boolean
-  (%tq-bit? (%tq-ref v 8) 5))
-
-(def (turn-config-fence-live-proj-mode v) => :fixnum
-  (%tq-get-nibble (%tq-ref v 8) 12))
-
-(def (turn-config-fence-pinned-proj-mode v) => :fixnum
-  (%tq-get-nibble (%tq-ref v 8) 16))
-
-;; Open a turn, pinning the authoritative live config generation and policy.
-(def (turn-config-fence-open-turn! v) => :boolean
-  (let ((fl (%tq-ref v 8)))
+(def (turn-config-fence-open-turn! s) => :boolean
+  (let* ((v  (turn-config-cell-slab-vec s))
+         (b  (turn-config-cell-slab-pad s))
+         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
     (if (%tq-bit? fl 3)
       #f
       (let* ((live-th (%tq-bit? fl 0))
@@ -203,210 +198,227 @@
         (set! nfl (%tq-set-bit nfl 1 live-th))
         (set! nfl (%tq-set-bit nfl 4 live-th))
         (set! nfl (%tq-set-nibble nfl 16 live-pm))
-        (%tq-set! v 1 (%tq-ref v 0))
-        (%tq-set! v 7 0)
-        (%tq-set! v 8 nfl)
+        (turn-config-cell-pinned-turn-gen-set!
+          v b (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+        (turn-config-cell-staged-tools-mask-set! v b 0)
+        (turn-config-cell-packed-flags-set! v b nfl)
         #t))))
 
-;; Record a speculative external tool staged during an active turn (M10 x M18).
-(def (turn-config-fence-stage-tool! v (tool-bit : :fixnum)) => :boolean
-  (let ((fl (%tq-ref v 8)))
+(def (turn-config-fence-stage-tool! s (tool-bit : :fixnum)) => :boolean
+  (let* ((v  (turn-config-cell-slab-vec s))
+         (b  (turn-config-cell-slab-pad s))
+         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
     (if (not (%tq-bit? fl 3))
       #f
-      (let* ((b   (##fxand tool-bit 31))
-             (msk (##fxior (%tq-ref v 7) (##fxarithmetic-shift-left 1 b))))
-        (%tq-set! v 7 msk)
+      (let* ((bit (##fxand tool-bit 31))
+             (msk (##fxior (:- (turn-config-cell-staged-tools-mask-ref v b) :fixnum)
+                           (##fxarithmetic-shift-left 1 bit))))
+        (turn-config-cell-staged-tools-mask-set! v b msk)
         #t))))
 
-;; Close `<think>` with M19 post-close de-echo hygiene.
-(def (turn-config-fence-close-think! v) => :boolean
-  (let ((fl (%tq-ref v 8)))
+(def (turn-config-fence-close-think! s) => :boolean
+  (let* ((v  (turn-config-cell-slab-vec s))
+         (b  (turn-config-cell-slab-pad s))
+         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
     (if (not (%tq-bit? fl 3))
       #f
       (begin
-        (%tq-set! v 8 (%tq-set-bit fl 4 #f))
+        (turn-config-cell-packed-flags-set! v b (%tq-set-bit fl 4 #f))
         #t))))
 
-;; Close turn strictly at a quiescent boundary (`!think-open`), applying any
-;; staged pending config reload cleanly (`midTurnPolicyTears == 0`).
-(def (turn-config-fence-close-turn! v) => :boolean
-  (let ((fl (%tq-ref v 8)))
+(def (turn-config-fence-close-turn! s) => :boolean
+  (let* ((v  (turn-config-cell-slab-vec s))
+         (b  (turn-config-cell-slab-pad s))
+         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
     (if (or (not (%tq-bit? fl 3)) (%tq-bit? fl 4))
       #f
       (let ((nfl (%tq-set-bit fl 3 #f)))
-        (%tq-set! v 7 0)
+        (turn-config-cell-staged-tools-mask-set! v b 0)
         (if (%tq-bit? nfl 5)
-          (let* ((pgen (%tq-ref v 2))
+          (let* ((pgen (:- (turn-config-cell-pending-gen-ref v b) :fixnum))
                  (pth  (%tq-bit? nfl 2))
                  (ppm  (%tq-get-nibble nfl 20))
-                 (pcap (%tq-clamp-soft (%tq-ref v 5) (%tq-ref v 3))))
+                 (pcap (%tq-clamp-soft (:- (turn-config-cell-pending-gdn-target-ref v b) :fixnum)
+                                       (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))))
             (set! nfl (%tq-set-bit nfl 0 pth))
             (set! nfl (%tq-set-bit nfl 1 pth))
             (set! nfl (%tq-set-bit nfl 5 #f))
             (set! nfl (%tq-set-nibble nfl 12 ppm))
             (set! nfl (%tq-set-nibble nfl 16 ppm))
-            (%tq-set! v 0 pgen)
-            (%tq-set! v 1 pgen)
-            (%tq-set! v 4 pcap)
-            (%tq-set! v 8 nfl)
-            (%tq-set! v 11 (##fx+ (%tq-ref v 11) 1))
+            (turn-config-cell-live-gen-set! v b pgen)
+            (turn-config-cell-pinned-turn-gen-set! v b pgen)
+            (turn-config-cell-soft-slot-limit-set! v b pcap)
+            (turn-config-cell-packed-flags-set! v b nfl)
+            (turn-config-cell-reloads-applied-set!
+              v b (##fx+ (:- (turn-config-cell-reloads-applied-ref v b) :fixnum) 1))
             #t)
           (begin
-            (%tq-set! v 8 nfl)
+            (turn-config-cell-packed-flags-set! v b nfl)
             #t))))))
 
-;; Apply live operator config hot-reload (M12 x M15 x M16 x M18):
-;;   - Active turn -> stages into `pending` (`midTurnPolicyTears == 0`), returns `'deferred`.
-;;   - Quiescent   -> commits immediately with watermark-guarded `soft-slot-limit`, returns `'applied`.
-(def (turn-config-fence-apply-reload! v
+(def (turn-config-fence-apply-reload! s
                                       (enable-thinking? : :boolean)
                                       (proj-mode : :fixnum)
                                       (gdn-target : :fixnum))
-  (let* ((fl      (%tq-ref v 8))
-         (next-g  (##fx+ (%tq-ref v 0) 1))
+  (let* ((v       (turn-config-cell-slab-vec s))
+         (b       (turn-config-cell-slab-pad s))
+         (fl      (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
+         (next-g  (##fx+ (:- (turn-config-cell-live-gen-ref v b) :fixnum) 1))
          (pm      (##fxand proj-mode #x3))
-         (clamped (%tq-clamp-soft gdn-target (%tq-ref v 3))))
+         (clamped (%tq-clamp-soft gdn-target (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))))
     (if (%tq-bit? fl 3)
       (let ((nfl (%tq-set-bit fl 2 enable-thinking?)))
         (set! nfl (%tq-set-bit nfl 5 #t))
         (set! nfl (%tq-set-nibble nfl 20 pm))
-        (%tq-set! v 2 next-g)
-        (%tq-set! v 5 clamped)
-        (%tq-set! v 8 nfl)
-        (%tq-set! v 12 (##fx+ (%tq-ref v 12) 1))
+        (turn-config-cell-pending-gen-set! v b next-g)
+        (turn-config-cell-pending-gdn-target-set! v b clamped)
+        (turn-config-cell-packed-flags-set! v b nfl)
+        (turn-config-cell-reloads-deferred-set!
+          v b (##fx+ (:- (turn-config-cell-reloads-deferred-ref v b) :fixnum) 1))
         'deferred)
       (let ((nfl (%tq-set-bit fl 0 enable-thinking?)))
         (set! nfl (%tq-set-bit nfl 1 enable-thinking?))
         (set! nfl (%tq-set-bit nfl 5 #f))
         (set! nfl (%tq-set-nibble nfl 12 pm))
         (set! nfl (%tq-set-nibble nfl 16 pm))
-        (%tq-set! v 0 next-g)
-        (%tq-set! v 1 next-g)
-        (%tq-set! v 4 clamped)
-        (%tq-set! v 8 nfl)
-        (%tq-set! v 11 (##fx+ (%tq-ref v 11) 1))
+        (turn-config-cell-live-gen-set! v b next-g)
+        (turn-config-cell-pinned-turn-gen-set! v b next-g)
+        (turn-config-cell-soft-slot-limit-set! v b clamped)
+        (turn-config-cell-packed-flags-set! v b nfl)
+        (turn-config-cell-reloads-applied-set!
+          v b (##fx+ (:- (turn-config-cell-reloads-applied-ref v b) :fixnum) 1))
         'applied))))
 
-;; Begin an isolated shadow Pareto Evolution trial pinned to current `live-gen` (M22b).
-;; NEVER mutates live fields (`unverifiedTrialTrafficLeaks == 0`).
-(def (turn-config-fence-begin-shadow! v
+(def (turn-config-fence-begin-shadow! s
                                       (verified? : :boolean)
                                       (jitter-pct : :fixnum)
                                       (pareto-gain? : :boolean)) => :fixnum
-  (let* ((base-g (%tq-ref v 0))
-         (fl     (%tq-ref v 8))
+  (let* ((v      (turn-config-cell-slab-vec s))
+         (b      (turn-config-cell-slab-pad s))
+         (base-g (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+         (fl     (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
          (nfl    (%tq-set-bit fl 6 #t)))
     (set! nfl (%tq-set-bit nfl 7 verified?))
     (set! nfl (%tq-set-bit nfl 8 pareto-gain?))
-    (%tq-set! v 8 nfl)
-    (%tq-set! v 9 base-g)
-    (%tq-set! v 10 (##fxmax 0 jitter-pct))
+    (turn-config-cell-packed-flags-set! v b nfl)
+    (turn-config-cell-shadow-base-gen-set! v b base-g)
+    (turn-config-cell-shadow-jitter-pct-set! v b (##fxmax 0 jitter-pct))
     base-g))
 
-;; Finalize shadow Pareto trial via base-generation CAS promotion (M22b + M22c).
-;; Returns `'applied`, `'deferred`, `'stale-base-gen-conflict`, or `'rejected-unsafe`.
-(def (turn-config-fence-finalize-shadow! v
+(def (turn-config-fence-finalize-shadow! s
                                          (cand-thinking? : :boolean)
                                          (cand-proj-mode : :fixnum)
                                          (cand-gdn-target : :fixnum))
-  (let ((fl (%tq-ref v 8)))
+  (let* ((v  (turn-config-cell-slab-vec s))
+         (b  (turn-config-cell-slab-pad s))
+         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
     (if (not (%tq-bit? fl 6))
       'no-active-shadow
       (let* ((ver?    (%tq-bit? fl 7))
              (gain?   (%tq-bit? fl 8))
-             (jit     (%tq-ref v 10))
-             (base-g  (%tq-ref v 9))
-             (live-g  (%tq-ref v 0))
+             (jit     (:- (turn-config-cell-shadow-jitter-pct-ref v b) :fixnum))
+             (base-g  (:- (turn-config-cell-shadow-base-gen-ref v b) :fixnum))
+             (live-g  (:- (turn-config-cell-live-gen-ref v b) :fixnum))
              (cleared (%tq-set-bit fl 6 #f)))
-        (%tq-set! v 8 cleared)
+        (turn-config-cell-packed-flags-set! v b cleared)
         (cond
           ((not (##fx= base-g live-g))
-           (%tq-set! v 13 (##fx+ (%tq-ref v 13) 1))
+           (turn-config-cell-shadow-cas-conflicts-set!
+             v b (##fx+ (:- (turn-config-cell-shadow-cas-conflicts-ref v b) :fixnum) 1))
            'stale-base-gen-conflict)
           ((or (not ver?) (##fx> jit +TQCE-MAX-HOST-JITTER-PCT+) (not gain?))
-           (%tq-set! v 14 (##fx+ (%tq-ref v 14) 1))
+           (turn-config-cell-shadow-rejected-set!
+             v b (##fx+ (:- (turn-config-cell-shadow-rejected-ref v b) :fixnum) 1))
            'rejected-unsafe)
           (else
            (turn-config-fence-apply-reload!
-             v cand-thinking? cand-proj-mode cand-gdn-target)))))))
+             s cand-thinking? cand-proj-mode cand-gdn-target)))))))
 
-;; Allocate & pin a Metal GDN slot strictly within `[0, soft-slot-limit)` (M22a).
-;; Refuses fail-closed if `slot >= soft-slot-limit` or already pinned.
-(def (turn-config-fence-alloc-gdn-slot! v (slot : :fixnum)) => :boolean
-  (let ((soft (%tq-ref v 4))
-        (msk  (%tq-ref v 6)))
+(def (turn-config-fence-alloc-gdn-slot! s (slot : :fixnum)) => :boolean
+  (let* ((v    (turn-config-cell-slab-vec s))
+         (b    (turn-config-cell-slab-pad s))
+         (soft (:- (turn-config-cell-soft-slot-limit-ref v b) :fixnum))
+         (msk  (:- (turn-config-cell-pinned-gdn-mask-ref v b) :fixnum)))
     (if (or (##fx< slot 0) (##fx>= slot soft))
       #f
       (let ((bit (##fxarithmetic-shift-left 1 slot)))
         (if (not (##fx= (##fxand msk bit) 0))
           #f
           (begin
-            (%tq-set! v 6 (##fxior msk bit))
+            (turn-config-cell-pinned-gdn-mask-set! v b (##fxior msk bit))
             #t))))))
 
-;; Release a pinned Metal GDN slot (including draining slots `>= soft-slot-limit`).
-(def (turn-config-fence-release-gdn-slot! v (slot : :fixnum)) => :boolean
-  (let ((cap (%tq-ref v 3))
-        (msk (%tq-ref v 6)))
+(def (turn-config-fence-release-gdn-slot! s (slot : :fixnum)) => :boolean
+  (let* ((v   (turn-config-cell-slab-vec s))
+         (b   (turn-config-cell-slab-pad s))
+         (cap (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))
+         (msk (:- (turn-config-cell-pinned-gdn-mask-ref v b) :fixnum)))
     (if (or (##fx< slot 0) (##fx>= slot cap))
       #f
       (let ((bit (##fxarithmetic-shift-left 1 slot)))
         (if (##fx= (##fxand msk bit) 0)
           #f
           (begin
-            (%tq-set! v 6 (##fxand msk (##fxnot bit)))
+            (turn-config-cell-pinned-gdn-mask-set! v b (##fxand msk (##fxnot bit)))
             #t))))))
 
-;; Count currently pinned slots above `soft-slot-limit` (draining cleanly, never orphaned).
-(def (turn-config-fence-draining-pinned-count v) => :fixnum
-  (let ((soft (%tq-ref v 4))
-        (cap  (%tq-ref v 3))
-        (msk  (%tq-ref v 6)))
-    (let lp ((s soft :- :fixnum) (cnt 0 :- :fixnum)) => :fixnum
-      (if (##fx>= s cap)
+(def (turn-config-fence-draining-pinned-count s) => :fixnum
+  (let* ((v    (turn-config-cell-slab-vec s))
+         (b    (turn-config-cell-slab-pad s))
+         (soft (:- (turn-config-cell-soft-slot-limit-ref v b) :fixnum))
+         (cap  (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))
+         (msk  (:- (turn-config-cell-pinned-gdn-mask-ref v b) :fixnum)))
+    (let lp ((idx soft :- :fixnum) (cnt 0 :- :fixnum)) => :fixnum
+      (if (##fx>= idx cap)
         cnt
-        (lp (##fx+ s 1)
-            (if (##fx= (##fxand msk (##fxarithmetic-shift-left 1 s)) 0)
+        (lp (##fx+ idx 1)
+            (if (##fx= (##fxand msk (##fxarithmetic-shift-left 1 idx)) 0)
               cnt
               (##fx+ cnt 1)))))))
 
-;; Verify all Lean 4 / Quint invariants hold on the immortal 128B `still` slab.
-(def (turn-config-fence-safe? v) => :boolean
-  (and (turn-config-fence? v)
-       (##fx= (%tq-ref v 15) 0)
-       (let ((cap  (%tq-ref v 3))
-             (soft (%tq-ref v 4))
-             (msk  (%tq-ref v 6))
-             (fl   (%tq-ref v 8)))
-         (and (##fx>= cap 1)
+(def (turn-config-fence-safe? s) => :boolean
+  (and (turn-config-cell-slab? s)
+       (let* ((v    (turn-config-cell-slab-vec s))
+              (b    (turn-config-cell-slab-pad s))
+              (viol (:- (turn-config-cell-violation-packed-ref v b) :fixnum))
+              (cap  (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))
+              (soft (:- (turn-config-cell-soft-slot-limit-ref v b) :fixnum))
+              (msk  (:- (turn-config-cell-pinned-gdn-mask-ref v b) :fixnum))
+              (fl   (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
+              (st   (:- (turn-config-cell-staged-tools-mask-ref v b) :fixnum)))
+         (and (##fx= viol 0)
+              (##fx>= cap 1)
               (##fx<= cap +TQCE-MAX-GDN-SLOT-CAP+)
               (##fx>= soft 1)
               (##fx<= soft cap)
               (##fx= (##fxarithmetic-shift-right msk cap) 0)
               (or (%tq-bit? fl 3)
                   (and (not (%tq-bit? fl 4))
-                       (##fx= (%tq-ref v 7) 0)))))))
+                       (##fx= st 0)))))))
 
-(def (turn-config-fence-stats v)
-  (.o (live-gen             := (%tq-ref v 0))
-      (pinned-turn-gen      := (%tq-ref v 1))
-      (pending-gen          := (%tq-ref v 2))
-      (phys-slot-cap        := (%tq-ref v 3))
-      (soft-slot-limit      := (%tq-ref v 4))
-      (pinned-gdn-mask      := (%tq-ref v 6))
-      (draining-pinned      := (turn-config-fence-draining-pinned-count v))
-      (staged-tools-mask    := (%tq-ref v 7))
-      (turn-active?         := (turn-config-fence-turn-active? v))
-      (think-open?          := (turn-config-fence-think-open? v))
-      (has-pending?         := (turn-config-fence-pending? v))
-      (reloads-applied      := (%tq-ref v 11))
-      (reloads-deferred     := (%tq-ref v 12))
-      (shadow-cas-conflicts := (%tq-ref v 13))
-      (shadow-rejected      := (%tq-ref v 14))
-      (violations           := (%tq-ref v 15))
-      (safe?                := (turn-config-fence-safe? v))))
+(def (turn-config-fence-stats s)
+  (let ((v (turn-config-cell-slab-vec s))
+        (b (turn-config-cell-slab-pad s)))
+    (.o (live-gen             := (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+        (pinned-turn-gen      := (:- (turn-config-cell-pinned-turn-gen-ref v b) :fixnum))
+        (pending-gen          := (:- (turn-config-cell-pending-gen-ref v b) :fixnum))
+        (phys-slot-cap        := (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))
+        (soft-slot-limit      := (:- (turn-config-cell-soft-slot-limit-ref v b) :fixnum))
+        (pinned-gdn-mask      := (:- (turn-config-cell-pinned-gdn-mask-ref v b) :fixnum))
+        (draining-pinned      := (turn-config-fence-draining-pinned-count s))
+        (staged-tools-mask    := (:- (turn-config-cell-staged-tools-mask-ref v b) :fixnum))
+        (turn-active?         := (turn-config-fence-turn-active? s))
+        (think-open?          := (turn-config-fence-think-open? s))
+        (has-pending?         := (turn-config-fence-pending? s))
+        (reloads-applied      := (:- (turn-config-cell-reloads-applied-ref v b) :fixnum))
+        (reloads-deferred     := (:- (turn-config-cell-reloads-deferred-ref v b) :fixnum))
+        (shadow-cas-conflicts := (:- (turn-config-cell-shadow-cas-conflicts-ref v b) :fixnum))
+        (shadow-rejected      := (:- (turn-config-cell-shadow-rejected-ref v b) :fixnum))
+        (violations           := (:- (turn-config-cell-violation-packed-ref v b) :fixnum))
+        (safe?                := (turn-config-fence-safe? s)))))
 
 (.def (TurnQuiescentConfigFence. self)
+  schema:          TurnConfigCellSchema.
   create:          (lambda ((phys-cap 8) (think? #t) (proj +TQCE-PROJ-DFA+))
                      (turn-config-fence-create phys-cap think? proj))
   open-turn!:      (lambda (v) (turn-config-fence-open-turn! v))
@@ -421,26 +433,51 @@
   safe?:           (lambda (v) (turn-config-fence-safe? v))
   stats:           (lambda (v) (turn-config-fence-stats v)))
 
-(.def (TurnQuiescentConfigEngine. @ AlgorithmEngineBase.)
-  feature-name:        'turn-quiescent-config-governor
-  implementation-name: 'immortal-still-turn-quiescent-config-and-shadow-evolution-fence
-  zero-ulp-exact?:     #t
-  fence:               TurnQuiescentConfigFence.
-  run-self-check:      (lambda ()
-                         (let ((v (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
-                           (turn-config-fence-alloc-gdn-slot! v 5)
-                           (turn-config-fence-open-turn! v)
-                           (turn-config-fence-stage-tool! v 2)
-                           (turn-config-fence-apply-reload! v #f +TQCE-PROJ-DECISION-HEAD+ 4)
-                           (let ((mid-ok? (and (##fx= (turn-config-fence-pinned-gen v) 1)
-                                               (turn-config-fence-pending? v)
-                                               (turn-config-fence-safe? v))))
-                             (turn-config-fence-close-think! v)
-                             (turn-config-fence-close-turn! v)
-                             (and mid-ok?
-                                  (##fx= (turn-config-fence-live-gen v) 2)
-                                  (##fx= (turn-config-fence-soft-limit v) 4)
-                                  (##fx= (turn-config-fence-draining-pinned-count v) 1)
-                                  (turn-config-fence-release-gdn-slot! v 5)
-                                  (##fx= (turn-config-fence-draining-pinned-count v) 0)
-                                  (turn-config-fence-safe? v))))))
+(define-poo-engine TurnQuiescentConfigEngine. (AlgorithmEngineBase. ReactiveConfigLensMixin.)
+  (feature: 'turn-quiescent-config-governor)
+  (implementation: 'immortal-still-turn-quiescent-config-and-shadow-evolution-fence)
+  (capabilities: '(turn-quiescent-config-fence watermark-gdn-soft-limit
+                   shadow-isolated-pareto-cas reactive-config-lens-causal-cone
+                   still-slab-interface-backed))
+  (slots:
+    fence: TurnQuiescentConfigFence.
+    schema: TurnConfigCellSchema.
+    run-self-check:
+    (lambda ()
+      (let ((v (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
+        (turn-config-fence-alloc-gdn-slot! v 5)
+        (turn-config-fence-open-turn! v)
+        (turn-config-fence-stage-tool! v 2)
+        (turn-config-fence-apply-reload! v #f +TQCE-PROJ-DECISION-HEAD+ 4)
+        (let ((mid-ok? (and (fx= (StillSlabIface-stride-words (cast StillSlabIface v)) +TQCE-SLAB-WORDS+)
+                            (##fx= (turn-config-fence-pinned-gen v) 1)
+                            (turn-config-fence-pending? v)
+                            (turn-config-fence-safe? v))))
+          (turn-config-fence-close-think! v)
+          (turn-config-fence-close-turn! v)
+          (and mid-ok?
+               (##fx= (turn-config-fence-live-gen v) 2)
+               (##fx= (turn-config-fence-soft-limit v) 4)
+               (##fx= (turn-config-fence-draining-pinned-count v) 1)
+               (turn-config-fence-release-gdn-slot! v 5)
+               (##fx= (turn-config-fence-draining-pinned-count v) 0)
+               (turn-config-fence-safe? v)))))))
+
+;; Open CLOS-MOP fail-closed `contract-and` guard & 2-arg regime specialization
+(.defmethod (engine-contract-admissible? (e (prototype TurnQuiescentConfigEngine.)) ctx)
+  (qualifier (contract-and))
+  (if (not (list? ctx))
+    #t
+    (let ((jit  (let ((p (assq 'host-jitter-pct ctx))) (if p (cdr p) 0)))
+          (gdn  (let ((p (assq 'gdn-target ctx))) (if p (cdr p) 1)))
+          (pcap (let ((p (assq 'phys-slot-cap ctx))) (if p (cdr p) +TQCE-MAX-GDN-SLOT-CAP+))))
+      (and (fx>= jit 0)
+           (fx<= jit +TQCE-MAX-HOST-JITTER-PCT+)
+           (fx>= gdn 1)
+           (fx<= gdn pcap)))))
+
+(.defmethod (engine-specialize (e (prototype TurnQuiescentConfigEngine.))
+                               (r (prototype PostBandwidthServingRegime.)))
+  '((engine . turn-quiescent-config-governor)
+    (regime . post-bandwidth)
+    (strategy . quiescent-turn-boundary-and-watermark-gdn-shrink)))

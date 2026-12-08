@@ -14,4 +14,5 @@
     "runtime-profile"
     "cadence-evolution-bootstrap"
     "epistemic-frame-scheduler"
-    "post-bandwidth-live-bridge"))
+    "post-bandwidth-live-bridge"
+    "post-bandwidth-live-pipeline"))

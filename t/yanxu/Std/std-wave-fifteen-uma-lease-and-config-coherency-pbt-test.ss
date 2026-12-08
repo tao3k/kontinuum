@@ -7,8 +7,10 @@
 ;;; (`t/yanxu/Std/std-wave-fifteen-uma-lease-and-config-coherency-pbt-test.ss`).
 
 (import :std/test
+        :std/interface
         :std/sync/atomic
         (only-in :clan/poo/object .o)
+        :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -97,10 +99,16 @@
                 (uma-lease-record-prefix-seed! ul sid (fx+ i 1) 1 1)
                 (uma-lease-release! ul (fx+ i 1))))
             (lp (fx+ i 1))))
-        (and (fx= (u64vector-length (uma-lease-slab-words ul)) +DHUL-SLAB-WORDS+)
-             (fx= (uma-lease-acquisitions ul) cycles)
-             (fx= (uma-lease-owner ul) 0)
-             (uma-lease-safe? ul)))))
+        (let ((iface (cast StillSlabIface (uma-lease-cell ul))))
+          (and (fx= (StillSlabIface-stride-words iface) +DHUL-SLAB-WORDS+)
+               (fx= (fxmodulo (slab-cell-aligned-byte-addr
+                                8 (StillSlabIface-pad-words iface) 0
+                                (StillSlabIface-stride-words iface))
+                              128)
+                    0)
+               (fx= (uma-lease-acquisitions ul) cycles)
+               (fx= (uma-lease-owner ul) 0)
+               (uma-lease-safe? ul))))))
   (complexity
     (complexity-law "uma-lease-anchor-gate-const-time-across-history" (spec)
       (class: 'O-const)

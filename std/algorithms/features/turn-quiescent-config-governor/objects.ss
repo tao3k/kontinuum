@@ -10,7 +10,7 @@
 (.def turn-quiescent-config-feature
   feature: 'turn-quiescent-config-governor
   implementation: 'single-still-slab-turn-quiescent-config-fence
-  TurnQuiescentConfigEngine.: TurnQuiescentConfigEngine.)
+  (TurnQuiescentConfigEngine. := TurnQuiescentConfigEngine.))
 
 (def (EnableTurnQuiescentConfig (inherited :~ object?))
   (.mix (.o turn-quiescent-config-governor: turn-quiescent-config-feature)

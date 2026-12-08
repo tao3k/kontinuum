@@ -10,7 +10,7 @@
 (.def coherent-serving-lease-feature
   feature: 'coherent-serving-lease-governor
   implementation: 'single-still-slab-coherent-serving-lease-governor
-  CoherentServingLeaseEngine.: CoherentServingLeaseEngine.)
+  (CoherentServingLeaseEngine. := CoherentServingLeaseEngine.))
 
 (def (EnableCoherentServingLease (inherited :~ object?))
   (.mix (.o coherent-serving-lease-governor: coherent-serving-lease-feature)
