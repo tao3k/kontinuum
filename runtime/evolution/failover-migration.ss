@@ -63,6 +63,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/evolution/transport-interface
+        :tao3k/kontinuum/runtime/evolution/ascent-evolution-federation-oracle
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -488,25 +489,28 @@
 (def (failover-snapshot-descriptors coord exclude-did: (exclude-did #f))
   (let* ((ledger (%failover-coord-ledger coord))
          (wn     (%failover-coord-wire-node coord))
-         (states (do-with-lock (%failover-coord-mu coord)
-                   (hash-values (%failover-coord-peers-ht coord)))))
-    (let lp ((xs states) (acc '()))
+         (snap   (do-with-lock (%failover-coord-mu coord)
+                   (map (lambda (st)
+                          (cons st (and (hash-get (%failover-coord-fenced-ht coord) (.@ st node_did)) #t)))
+                        (hash-values (%failover-coord-peers-ht coord)))))
+         (facts  (map (lambda (pair)
+                        (let* ((st  (car pair))
+                               (did (.@ st node_did)))
+                          `((excluded?    . ,(and exclude-did (string=? did exclude-did)))
+                            (fenced?      . ,(or (cdr pair) (not (string=? (.@ st status) "healthy"))))
+                            (revoked?     . ,(and wn (ensemble-wire-did-revoked? wn did)))
+                            (quarantined? . ,(and ledger (not (gossip-peer-admitted? ledger did)))))))
+                      snap))
+         (ver    (ascent-verify-federation-peer-eligibility facts))
+         (eligs  (cdr (assq 'eligible-indices ver))))
+    (let lp ((xs snap) (idx 0) (acc '()))
       (if (null? xs)
         (reverse acc)
-        (let* ((st   (car xs))
-               (did  (.@ st node_did))
-               (fenced? (do-with-lock (%failover-coord-mu coord)
-                          (if (hash-get (%failover-coord-fenced-ht coord) did) #t #f)))
-               (rev? (and wn (ensemble-wire-did-revoked? wn did)))
-               (q?   (and ledger (not (gossip-peer-admitted? ledger did))))
-               (hlth (and (string=? (.@ st status) "healthy")
-                          (not fenced?)
-                          (not rev?)
-                          (not q?)
-                          (not (and exclude-did (string=? did exclude-did))))))
-          (lp (cdr xs)
+        (let* ((st   (caar xs))
+               (hlth (ascent-federation-index-member? idx eligs)))
+          (lp (cdr xs) (fx+ idx 1)
               (cons (validate DisaggNodeDescriptor
-                      (.o node_did:            did
+                      (.o node_did:            (.@ st node_did)
                           subcluster_id:       (.@ st subcluster_id)
                           role:                (.@ st role)
                           active_load:         (.@ st active_load)

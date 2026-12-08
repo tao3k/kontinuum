@@ -341,13 +341,29 @@
                (n   (and (string? raw) (string->number raw))))
           (if (and (integer? n) (> n 0)) n 0))))))
 
+(def %gdc-tmp-mu (make-mutex 'kont-gdc-epoch-tmp))
+(def %gdc-tmp-seq 0)
+
 (def (%write-committed-epoch! epoch-path epoch)
-  (let ((tmp (string-append epoch-path ".tmp")))
-    (call-with-output-file tmp
-      (lambda (p)
-        (display (number->string epoch) p)
-        (newline p)))
-    (rename-file tmp epoch-path)))
+  (let* ((seq (begin (mutex-lock! %gdc-tmp-mu)
+                     (let ((n (+ %gdc-tmp-seq 1)))
+                       (set! %gdc-tmp-seq n)
+                       (mutex-unlock! %gdc-tmp-mu)
+                       n)))
+         (tmp (string-append epoch-path ".gdc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (ok? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p)
+          (display (number->string epoch) p)
+          (newline p)
+          (force-output p)))
+      (rename-file tmp epoch-path)
+      (set! ok? #t)
+      (finally
+        (unless ok?
+          (with-catch (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (%seal-ticket-bytes (t : GracefulHandoffTicket))
   (graceful-drain-seal-ticket t))

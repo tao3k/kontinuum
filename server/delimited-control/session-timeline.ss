@@ -641,9 +641,30 @@
        (let ((ents (cdr (assq 'entries (cdr kv)))))
          (and (pair? ents) (andmap %valid-entry-alist? ents)))))
 
+(def %st-tmp-mu (make-mutex 'kont-session-timeline-tmp))
+(def %st-tmp-seq 0)
+
+(def (%st-write-atomic-rec! path rec)
+  (let* ((seq (begin (mutex-lock! %st-tmp-mu)
+                     (let ((n (+ %st-tmp-seq 1)))
+                       (set! %st-tmp-seq n)
+                       (mutex-unlock! %st-tmp-mu)
+                       n)))
+         (tmp (string-append path ".st." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (ok? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p) (write rec p) (newline p) (force-output p)))
+      (rename-file tmp path)
+      (set! ok? #t)
+      (finally
+        (unless ok?
+          (with-catch (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+
 (def (timeline-save-disk! store session-id path)
   ;; Atomically persists the entire multi-branch session DAG wrapped in a
-  ;; whole-DAG FNV-1a envelope seal (`.tmp` -> `rename-file`).
+  ;; whole-DAG FNV-1a envelope seal (PID + mutex seq `.tmp` -> `rename-file`).
   (let* ((mtx (.@ store mtx))
          (tbl (.@ store timelines-tbl))
          (dag (begin
@@ -663,11 +684,8 @@
           #f
           (let* ((payload (list 'kont-idwr-session-dag-v2 session-id act bs))
                  (eseal   (%timeline-envelope-seal payload))
-                 (tmp     (string-append path ".tmp"))
                  (rec     (list payload eseal)))
-            (call-with-output-file (list path: tmp truncate: #t)
-              (lambda (p) (write rec p) (newline p)))
-            (rename-file tmp path)
+            (%st-write-atomic-rec! path rec)
             `((session-id    . ,session-id)
               (path          . ,path)
               (active-branch . ,act)

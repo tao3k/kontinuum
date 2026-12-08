@@ -182,13 +182,27 @@
                   (unless (eof-object? ch) (write-char ch out) (lp))))
               (get-output-string out))))))))
 
+(def %dsc-tmp-mu (make-mutex 'kont-dsc-atomic-tmp))
+(def %dsc-tmp-seq 0)
+
 (def (dsc-write-atomic-string! dst raw-str)
-  (let ((tmp (string-append dst ".tmp")))
-    (call-with-output-file tmp (lambda (p) (display raw-str p)))
-    (when (file-exists? dst)
-      (with-exception-catcher (lambda (_) #f) (lambda () (delete-file dst))))
-    (rename-file tmp dst)
-    (string-length raw-str)))
+  (let* ((seq (begin (mutex-lock! %dsc-tmp-mu)
+                     (let ((n (+ %dsc-tmp-seq 1)))
+                       (set! %dsc-tmp-seq n)
+                       (mutex-unlock! %dsc-tmp-mu)
+                       n)))
+         (tmp (string-append dst ".dsc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (ok? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p) (display raw-str p) (force-output p)))
+      (rename-file tmp dst)
+      (set! ok? #t)
+      (string-length raw-str)
+      (finally
+        (unless ok?
+          (with-exception-catcher (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (dsc-decode-slot-status code)
   (case code
@@ -451,9 +465,27 @@
           ("verified_ms" (if (cdr (assq 'verified-ms? escape-alist)) #t #f))
           ("delta_ready" (if (cdr (assq 'delta-ready? escape-alist)) #t #f)))))
 
+(def %dsc-json-keys
+  '("format" "session_id" "tenant_domain" "session_key_hash" "epoch_gen"
+    "total_tokens" "committed_seq" "chunk_tokens" "slot_bytes" "created_ms"
+    "ttl_ms" "quarantine_latched" "audit_exact" "geometry_digest" "seal_sha256"
+    "n_layers" "n_experts" "hidden_dim" "shared_ffn" "expert_ffn" "vocab_size"
+    "top_k" "n_hot" "cand_count" "cand_elide" "cand_jf" "verified_ms" "delta_ready"))
+
+(def (%dsc-exact-keys? doc)
+  (and (hash-table? doc)
+       (fx= (hash-length doc) (length %dsc-json-keys))
+       (let lp ((ks (hash-keys doc)))
+         (cond ((null? ks) #t)
+               ((member (car ks) %dsc-json-keys) (lp (cdr ks)))
+               (else #f)))))
+
+(def (%dsc-u32? v)
+  (and (dsc-exact-nonneg-int? v) (<= v +dsc-u32-max+)))
+
 (def (%parse-u64-field v)
-  (cond ((dsc-exact-nonneg-int? v) v)
-        ((string? v) (let ((n (string->number v))) (and (dsc-exact-nonneg-int? n) n)))
+  (cond ((and (dsc-exact-nonneg-int? v) (<= v +dsc-u64-max+)) v)
+        ((string? v) (let ((n (string->number v))) (and (dsc-exact-nonneg-int? n) (<= n +dsc-u64-max+) n)))
         (else #f)))
 
 (def (dsc-parse-checkpoint-json raw)
@@ -464,7 +496,7 @@
       (let ((doc (with-exception-catcher
                    (lambda (_e) #f)
                    (lambda () (string->json raw %dsc-json-read-opts)))))
-        (if (not (hash-table? doc))
+        (if (not (%dsc-exact-keys? doc))
           (values #f zero-p zero-s #f #f #f)
           (let* ((fmt (hash-get doc "format"))
                  (sid (hash-get doc "session_id"))
@@ -491,15 +523,15 @@
                  (dr (hash-get doc "delta_ready")))
             (if (and (equal? fmt +dsc-format-tag+)
                      (string? sid) (> (string-length sid) 0)
-                     (dsc-exact-nonneg-int? ten) (<= ten +dsc-u32-max+)
+                     (%dsc-u32? ten)
                      skh epg tot cseq ctok sby cms tms gd
                      (boolean? ql) (boolean? ae) su8
-                     (dsc-exact-nonneg-int? nl) (dsc-exact-nonneg-int? ne)
-                     (dsc-exact-nonneg-int? hd) (dsc-exact-nonneg-int? shf)
-                     (dsc-exact-nonneg-int? exf) (dsc-exact-nonneg-int? vs)
-                     (dsc-exact-nonneg-int? tk) (dsc-exact-nonneg-int? nh)
-                     (dsc-exact-nonneg-int? cc) (dsc-exact-nonneg-int? ce)
-                     (dsc-exact-nonneg-int? cj) (boolean? vm) (boolean? dr))
+                     (%dsc-u32? nl) (%dsc-u32? ne)
+                     (%dsc-u32? hd) (%dsc-u32? shf)
+                     (%dsc-u32? exf) (%dsc-u32? vs)
+                     (%dsc-u32? tk) (%dsc-u32? nh)
+                     (%dsc-u32? cc) (%dsc-u32? ce)
+                     (%dsc-u32? cj) (boolean? vm) (boolean? dr))
               (let* ((rec (make-DurableCheckpointRecord
                             sid ten skh epg tot cseq ctok sby cms tms
                             ql ae gd shex))

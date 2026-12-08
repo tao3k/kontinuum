@@ -63,6 +63,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/evolution/transport-interface
+        :tao3k/kontinuum/runtime/evolution/ascent-evolution-federation-oracle
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -425,111 +426,95 @@
         (unless (%non-empty-str? tenant-id)
           (abort-to-control-prompt sel-tag
             (%make-pair-decision #f "" "" "" "" "" #f 0 #f 0 "empty-tenant-id")))
-        (mutex-lock! (%speculative-mesh-mtx mesh))
-        (let* ((pol    (%speculative-mesh-policy mesh))
-               (lsubc  (%speculative-mesh-local-subcluster mesh))
-               (st     (ensemble-overlay-status (%speculative-mesh-overlay mesh)))
-               (life   (.@ st lifecycle_state))
-               (defed? (string=? life "defederated-sovereign"))
-               (brs    (.@ st bridged_clusters))
-               (nodes  (hash-values (%speculative-mesh-nodes mesh)))
-               (max-rt (.@ pol max_verify_rtt_ms))
-               (xbonus (.@ pol cross_bridge_draft_bonus))
-               ;; 1. Choose authoritative Verify node (preferring local / pref-vdid)
-               (vnode
-                 (let lp ((ns nodes) (best #f) (best-sc -1000000))
-                   (if (null? ns)
-                     best
-                     (let* ((n     (car ns))
-                            (ndid  (%mesh-node-did n))
-                            (nsubc (%mesh-node-subcluster n))
-                            (same? (string=? nsubc lsubc)))
-                       (cond
-                        ((not (%node-has-role? n "verify")) (lp (cdr ns) best best-sc))
-                        ((not (%peer-admissible? mesh ndid)) (lp (cdr ns) best best-sc))
-                        ((not (%tenant-allowed? n tenant-id)) (lp (cdr ns) best best-sc))
-                        ((and (not same?) (or defed? (not (%list-has-str? brs nsubc))))
-                         (lp (cdr ns) best best-sc))
-                        (else
-                         (let* ((util (%util-pct (%mesh-node-load n) (%mesh-node-max-batch-cap n)))
-                                (sc   (+ (if (and pref-vdid (string=? ndid pref-vdid)) 500 0)
-                                         (if same? 100 0)
-                                         (%mesh-node-verify-speed-toks n)
-                                         (- 100 util)
-                                         (- (%mesh-node-rtt-ms n)))))
-                           (if (> sc best-sc)
-                             (lp (cdr ns) n sc)
-                             (lp (cdr ns) best best-sc)))))))))
-               (vdid  (if vnode (%mesh-node-did vnode) ""))
-               (vsubc (if vnode (%mesh-node-subcluster vnode) "")))
-          (when (not vnode)
-            (mutex-unlock! (%speculative-mesh-mtx mesh))
-            (abort-to-control-prompt sel-tag
-              (%make-pair-decision #f tenant-id "" "" "" "" #f 0 #f 0 "no-eligible-verify-node")))
-          ;; 2. Choose fastest admissible Draft node respecting tenant, RTT & sovereignty
-          (let lp ((ns nodes) (best #f) (best-sc -1000000) (best-br? #f)
-                   (saw-xtenant? #f) (saw-defed-remote? #f))
-            (if (null? ns)
-              (cond
-               (best
-                (let ((dep (%compute-adaptive-depth pol best)))
-                  (set! (%mesh-node-effective-depth best) dep)
-                  (mutex-unlock! (%speculative-mesh-mtx mesh))
-                  (%make-pair-decision
-                    #t tenant-id (%mesh-node-did best) (%mesh-node-subcluster best)
-                    vdid vsubc best-br? dep #f 0
-                    (if best-br? "speculative-pair-bridged" "speculative-pair-local"))))
-               (saw-defed-remote?
-                (set! (%speculative-mesh-defederated-fallbacks mesh)
-                      (+ (%speculative-mesh-defederated-fallbacks mesh) 1))
-                (mutex-unlock! (%speculative-mesh-mtx mesh))
-                (%make-pair-decision
-                  #t tenant-id vdid vsubc vdid vsubc #f 0 #t 0
-                  "defederated-sovereign-local-fallback"))
-               (saw-xtenant?
-                (set! (%speculative-mesh-cross-tenant-drops mesh)
-                      (+ (%speculative-mesh-cross-tenant-drops mesh) 1))
-                (mutex-unlock! (%speculative-mesh-mtx mesh))
-                (abort-to-control-prompt sel-tag
-                  (%make-pair-decision
-                    #f tenant-id "" "" vdid vsubc #f 0 #f 0
-                    "cross-tenant-draft-forbidden")))
-               (else
-                (mutex-unlock! (%speculative-mesh-mtx mesh))
-                (%make-pair-decision
-                  #t tenant-id vdid vsubc vdid vsubc #f 0 #t 0
-                  "sovereign-local-verify-only")))
-              (let* ((n     (car ns))
-                     (ndid  (%mesh-node-did n))
-                     (nsubc (%mesh-node-subcluster n))
-                     (same? (string=? nsubc lsubc)))
-                (cond
-                 ((not (%node-has-role? n "draft"))
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 ((and (not allow-local-draft?) same?)
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 ((string=? ndid vdid)
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 ((not (%peer-admissible? mesh ndid))
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 ((not (%tenant-allowed? n tenant-id))
-                  (lp (cdr ns) best best-sc best-br? #t saw-defed-remote?))
-                 ((> (%mesh-node-rtt-ms n) max-rt)
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 ((and (not same?) defed?)
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? #t))
-                 ((and (not same?) (not (%list-has-str? brs nsubc)))
-                  (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))
-                 (else
-                  (let* ((util (%util-pct (%mesh-node-load n) (%mesh-node-max-batch-cap n)))
-                         (sc   (+ (if same? 80 xbonus)
-                                  (%mesh-node-draft-speed-toks n)
-                                  (* (%mesh-node-accept-rate-pct n) 2)
-                                  (- 100 util)
-                                  (- (* (%mesh-node-rtt-ms n) 2)))))
-                    (if (> sc best-sc)
-                      (lp (cdr ns) n sc (not same?) saw-xtenant? saw-defed-remote?)
-                      (lp (cdr ns) best best-sc best-br? saw-xtenant? saw-defed-remote?))))))))))
+        (let ((res
+               (%with-mesh-lock mesh
+                 (lambda ()
+                   (let* ((pol    (%speculative-mesh-policy mesh))
+                          (lsubc  (%speculative-mesh-local-subcluster mesh))
+                          (st     (ensemble-overlay-status (%speculative-mesh-overlay mesh)))
+                          (defed? (string=? (.@ st lifecycle_state) "defederated-sovereign"))
+                          (brs    (.@ st bridged_clusters))
+                          (nodes  (hash-values (%speculative-mesh-nodes mesh)))
+                          (max-rt (.@ pol max_verify_rtt_ms))
+                          (xbonus (.@ pol cross_bridge_draft_bonus))
+                          ;; 1. Verify peer eligibility via Ascent stratified Datalog oracle
+                          (vfacts (map (lambda (n)
+                                         (let* ((ndid (%mesh-node-did n)) (nsubc (%mesh-node-subcluster n)))
+                                           `((role-ok?         . ,(%node-has-role? n "verify"))
+                                             (quarantined?     . ,(not (%peer-admissible? mesh ndid)))
+                                             (tenant-ok?       . ,(%tenant-allowed? n tenant-id))
+                                             (same-subcluster? . ,(string=? nsubc lsubc))
+                                             (bridged?         . ,(%list-has-str? brs nsubc)))))
+                                       nodes))
+                          (veligs (cdr (assq 'eligible-indices
+                                             (ascent-verify-federation-peer-eligibility vfacts defederated-sovereign?: defed?))))
+                          (vnode  (let lp ((ns nodes) (idx 0) (best #f) (best-sc -1000000))
+                                    (if (null? ns)
+                                      best
+                                      (if (not (ascent-federation-index-member? idx veligs))
+                                        (lp (cdr ns) (fx+ idx 1) best best-sc)
+                                        (let* ((n (car ns))
+                                               (ndid (%mesh-node-did n))
+                                               (same? (string=? (%mesh-node-subcluster n) lsubc))
+                                               (util (%util-pct (%mesh-node-load n) (%mesh-node-max-batch-cap n)))
+                                               (sc (+ (if (and pref-vdid (string=? ndid pref-vdid)) 500 0)
+                                                      (if same? 100 0) (%mesh-node-verify-speed-toks n)
+                                                      (- 100 util) (- (%mesh-node-rtt-ms n)))))
+                                          (if (> sc best-sc)
+                                            (lp (cdr ns) (fx+ idx 1) n sc)
+                                            (lp (cdr ns) (fx+ idx 1) best best-sc))))))))
+                     (if (not vnode)
+                       (cons 'abort (%make-pair-decision #f tenant-id "" "" "" "" #f 0 #f 0 "no-eligible-verify-node"))
+                       (let* ((vdid  (%mesh-node-did vnode))
+                              (vsubc (%mesh-node-subcluster vnode))
+                              ;; 2. Draft peer eligibility via Ascent stratified Datalog oracle
+                              (dfacts (map (lambda (n)
+                                             (let* ((ndid (%mesh-node-did n))
+                                                    (nsubc (%mesh-node-subcluster n))
+                                                    (same? (string=? nsubc lsubc)))
+                                               `((role-ok?         . ,(%node-has-role? n "draft"))
+                                                 (excluded?        . ,(or (string=? ndid vdid) (and (not allow-local-draft?) same?)))
+                                                 (quarantined?     . ,(not (%peer-admissible? mesh ndid)))
+                                                 (tenant-ok?       . ,(%tenant-allowed? n tenant-id))
+                                                 (over-limit?      . ,(> (%mesh-node-rtt-ms n) max-rt))
+                                                 (same-subcluster? . ,same?)
+                                                 (bridged?         . ,(%list-has-str? brs nsubc)))))
+                                           nodes))
+                              (dver   (ascent-verify-federation-peer-eligibility dfacts defederated-sovereign?: defed?))
+                              (deligs (cdr (assq 'eligible-indices dver)))
+                              (bdef?  (cdr (assq 'defederated-blocked? dver)))
+                              (bxt?   (cdr (assq 'cross-tenant-blocked? dver))))
+                         (let lp ((ns nodes) (idx 0) (best #f) (best-sc -1000000) (best-br? #f))
+                           (if (null? ns)
+                             (cond
+                              (best
+                               (let ((dep (%compute-adaptive-depth pol best)))
+                                 (set! (%mesh-node-effective-depth best) dep)
+                                 (cons 'ok (%make-pair-decision
+                                             #t tenant-id (%mesh-node-did best) (%mesh-node-subcluster best)
+                                             vdid vsubc best-br? dep #f 0
+                                             (if best-br? "speculative-pair-bridged" "speculative-pair-local")))))
+                              (bdef?
+                               (set! (%speculative-mesh-defederated-fallbacks mesh) (+ (%speculative-mesh-defederated-fallbacks mesh) 1))
+                               (cons 'ok (%make-pair-decision #t tenant-id vdid vsubc vdid vsubc #f 0 #t 0 "defederated-sovereign-local-fallback")))
+                              (bxt?
+                               (set! (%speculative-mesh-cross-tenant-drops mesh) (+ (%speculative-mesh-cross-tenant-drops mesh) 1))
+                               (cons 'abort (%make-pair-decision #f tenant-id "" "" vdid vsubc #f 0 #f 0 "cross-tenant-draft-forbidden")))
+                              (else
+                               (cons 'ok (%make-pair-decision #t tenant-id vdid vsubc vdid vsubc #f 0 #t 0 "sovereign-local-verify-only"))))
+                             (if (not (ascent-federation-index-member? idx deligs))
+                               (lp (cdr ns) (fx+ idx 1) best best-sc best-br?)
+                               (let* ((n (car ns))
+                                      (same? (string=? (%mesh-node-subcluster n) lsubc))
+                                      (util (%util-pct (%mesh-node-load n) (%mesh-node-max-batch-cap n)))
+                                      (sc (+ (if same? 80 xbonus) (%mesh-node-draft-speed-toks n)
+                                             (* (%mesh-node-accept-rate-pct n) 2) (- 100 util) (- (* (%mesh-node-rtt-ms n) 2)))))
+                                 (if (> sc best-sc)
+                                   (lp (cdr ns) (fx+ idx 1) n sc (not same?))
+                                   (lp (cdr ns) (fx+ idx 1) best best-sc best-br?)))))))))))))
+          (if (eq? (car res) 'abort)
+            (abort-to-control-prompt sel-tag (cdr res))
+            (cdr res))))
       (lambda (aborted) aborted))))
 
 ;; ============================================================================

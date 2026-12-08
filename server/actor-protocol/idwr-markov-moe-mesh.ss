@@ -172,6 +172,9 @@
          (cons (car kv) (hash->list (cdr kv))))
        (hash->list outer)))
 
+(def %mj-tmp-mu (make-mutex 'kont-markov-journal-tmp))
+(def %mj-tmp-seq 0)
+
 (def (markov-predictor-save-journal! pred domain-tag path)
   (let* ((payload `((version     . 1)
                     (domain      . ,domain-tag)
@@ -180,20 +183,36 @@
                     (transitions . ,(%table-of-tables->alist (.@ pred trans-tables)))))
          (seal (%fnv64-string (%sexp->string payload)))
          (doc `(markov-journal (seal . ,seal) (payload . ,payload)))
-         (tmp (string-append path ".tmp")))
-    (call-with-output-file tmp (lambda (p) (write doc p) (newline p)))
-    (rename-file tmp path)
-    `((seal . ,seal) (domain . ,domain-tag) (path . ,path))))
+         (seq (begin (mutex-lock! %mj-tmp-mu)
+                     (let ((n (+ %mj-tmp-seq 1)))
+                       (set! %mj-tmp-seq n)
+                       (mutex-unlock! %mj-tmp-mu)
+                       n)))
+         (tmp (string-append path ".mj." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (ok? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p) (write doc p) (newline p) (force-output p)))
+      (rename-file tmp path)
+      (set! ok? #t)
+      `((seal . ,seal) (domain . ,domain-tag) (path . ,path))
+      (finally
+        (unless ok?
+          (with-catch (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (markov-predictor-load-journal! pred expected-domain path)
   (if (not (file-exists? path))
     (values #f 'missing)
-    (let ((doc (call-with-input-file path read)))
-      (if (not (and (pair? doc) (eq? (car doc) 'markov-journal)))
+    (let ((doc (with-catch (lambda (_) #f)
+                 (lambda () (call-with-input-file path read)))))
+      (if (not (and (pair? doc) (eq? (car doc) 'markov-journal) (list? (cdr doc))))
         (values #f 'malformed)
         (let* ((seal-cell (assq 'seal (cdr doc)))
                (pay-cell  (assq 'payload (cdr doc))))
-          (if (not (and seal-cell pay-cell))
+          (if (not (and seal-cell pay-cell
+                        (exact-integer? (cdr seal-cell))
+                        (list? (cdr pay-cell))))
             (values #f 'malformed)
             (let* ((seal (cdr seal-cell))
                    (payload (cdr pay-cell))
@@ -202,7 +221,7 @@
               (cond
                ((not (= seal recomp))
                 (values #f 'seal-mismatch))
-               ((not (and dom-cell (= (cdr dom-cell) expected-domain)))
+               ((not (and dom-cell (exact-integer? (cdr dom-cell)) (= (cdr dom-cell) expected-domain)))
                 (values #f 'cross-tenant-rejected))
                (else
                 (let ((rt (.@ pred regime-tables))

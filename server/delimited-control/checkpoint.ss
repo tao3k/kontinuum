@@ -62,16 +62,31 @@
       h
       (lp (cdr xs) (%fnv1a-u32 h (car xs))))))
 
+(def %ck-tmp-mu (make-mutex 'kont-continuation-ckpt-tmp))
+(def %ck-tmp-seq 0)
+
 (def (continuation-checkpoint-save! path slot cursor-tok target-toks pre-toks
                                     pre-ple remaining-toks prompt-seed)
   (let* ((fields (list 1 slot cursor-tok target-toks pre-toks pre-ple remaining-toks prompt-seed))
          (seal (continuation-cut-fnv1a-seal fields))
-         (tmp (string-append path ".tmp"))
-         (rec (list 'kont-idwr-continuation-cut-v1 fields seal)))
-    (call-with-output-file (list path: tmp truncate: #t)
-      (lambda (p) (write rec p) (newline p)))
-    (rename-file tmp path)
-    seal))
+         (seq  (begin (mutex-lock! %ck-tmp-mu)
+                      (let ((n (+ %ck-tmp-seq 1)))
+                        (set! %ck-tmp-seq n)
+                        (mutex-unlock! %ck-tmp-mu)
+                        n)))
+         (tmp (string-append path ".ck." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (rec (list 'kont-idwr-continuation-cut-v1 fields seal))
+         (ok? #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (p) (write rec p) (newline p) (force-output p)))
+      (rename-file tmp path)
+      (set! ok? #t)
+      seal
+      (finally
+        (unless ok?
+          (with-catch (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (continuation-checkpoint-load path)
   ;; Fail-closed loader: returns parsed alist ONLY if magic, shape, and FNV-1a seal match; else #f.

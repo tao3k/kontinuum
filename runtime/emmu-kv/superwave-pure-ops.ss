@@ -58,13 +58,26 @@
 ;; 2. Whole-Layer Super-Wave Planners & Contracts (`ffi-superwave.ss`)
 ;; ============================================================================
 
+(def +u32-max+ #xFFFFFFFF)
+
+(def (%sw-u64? x) => :boolean
+  (and (exact-integer? x) (>= x 0) (<= x +u64-mask+)))
+
+(def (%sw-u32? x) => :boolean
+  (and (exact-integer? x) (>= x 0) (<= x +u32-max+)))
+
+(def (%sw-finite-fl? x) => :boolean
+  (and (flonum? x) (flfinite? x)))
+
 ;; Bit 0: merkle-compact-0ulp, Bit 1: attn3-head-role-split,
 ;; Bit 2: tdp-ecore-paced, Bit 3: metal-2bank-bridge (macOS/Apple Silicon)
 (def (superwave-unify-caps-pure) => :fixnum
   15)
 
 (def (tdp-live-ram-admit-pure model-bytes live-avail-bytes min-headroom-bytes os-pressure-level) => :fixnum
-  (if (or (>= os-pressure-level 2)
+  (if (or (not (%sw-u64? model-bytes)) (not (%sw-u64? live-avail-bytes))
+          (not (%sw-u64? min-headroom-bytes)) (not (%sw-u32? os-pressure-level))
+          (>= os-pressure-level 2)
           (<= model-bytes 0)
           (<= min-headroom-bytes 0)
           (>= min-headroom-bytes live-avail-bytes))
@@ -73,16 +86,19 @@
 
 (def (tdp-select-qos-tier-pure cpu-e-core-us gpu-ffn-us reserve-p-cores-for-os) => :fixnum
   (cond
+    ((not (and (%sw-u64? cpu-e-core-us) (%sw-u64? gpu-ffn-us) (exact-integer? reserve-p-cores-for-os))) 1)
     ((= gpu-ffn-us 0) 1)
     ((and (not (= reserve-p-cores-for-os 0)) (<= cpu-e-core-us gpu-ffn-us)) 0)
     ((<= cpu-e-core-us (+ gpu-ffn-us (arithmetic-shift gpu-ffn-us -1))) 1)
     (else 2)))
 
 (def (pow2-u32? v) => :boolean
-  (and (> v 0) (= (bitwise-and v (- v 1)) 0)))
+  (and (%sw-u32? v) (> v 0) (= (bitwise-and v (- v 1)) 0)))
 
 (def (superwave-plan-valid-pure batch-tokens n-experts top-k hidden-dim ffn-dim group-cap) => :fixnum
   (cond
+    ((not (and (%sw-u32? batch-tokens) (%sw-u32? n-experts) (%sw-u32? top-k)
+               (%sw-u32? hidden-dim) (%sw-u32? ffn-dim) (%sw-u32? group-cap))) 0)
     ((or (<= batch-tokens 0) (> batch-tokens 1024)) 0)
     ((or (<= n-experts 0) (> n-experts 512)) 0)
     ((or (<= top-k 0) (> top-k 16)) 0)
@@ -99,6 +115,7 @@
 
 (def (async-cb-overlap-valid-pure submit-epoch await-epoch n-slots) => :fixnum
   (cond
+    ((not (and (%sw-u64? submit-epoch) (%sw-u64? await-epoch) (%sw-u32? n-slots))) 0)
     ((or (< n-slots 2) (> n-slots 8) (not (pow2-u32? n-slots))) 0)
     ((< submit-epoch await-epoch) 0)
     ((>= (- submit-epoch await-epoch) n-slots) 0)
@@ -121,16 +138,18 @@
                                    (out-scatter : :u32vector)
                                    (out-hashes : :u64vector)
                                    (out-stats2 : :u32vector)) => :fixnum
-  (let ((b-log (fx* n-reqs seq-len)))
-    (if (or (fx<= n-reqs 0) (fx<= seq-len 0) (fx> b-log 1024)
-            (fx< (u32vector-length tok-ids) b-log)
-            (fx< (u32vector-length req-domains) n-reqs)
-            (fx< (u64vector-length policy-hashes64) n-reqs)
-            (fx< (u32vector-length out-gather) b-log)
-            (fx< (u32vector-length out-scatter) b-log)
-            (fx< (u64vector-length out-hashes) b-log)
-            (fx< (u32vector-length out-stats2) 2))
-      0
+  (if (or (fx<= n-reqs 0) (fx> n-reqs 1024) (fx<= seq-len 0) (fx> seq-len 1024))
+    0
+    (let ((b-log (fx* n-reqs seq-len)))
+      (if (or (fx> b-log 1024)
+              (fx< (u32vector-length tok-ids) b-log)
+              (fx< (u32vector-length req-domains) n-reqs)
+              (fx< (u64vector-length policy-hashes64) n-reqs)
+              (fx< (u32vector-length out-gather) b-log)
+              (fx< (u32vector-length out-scatter) b-log)
+              (fx< (u64vector-length out-hashes) b-log)
+              (fx< (u32vector-length out-stats2) 2))
+        0
       ;; Fail-closed check: zero domain or zero policy rejected
       (let check ((r 0 :- :fixnum))
         (cond
@@ -186,7 +205,7 @@
                              (u32vector-set! out-scatter lidx uniq)
                              (hash-put! buckets key (cons uniq cands))
                              (set! uniq (fx+ uniq 1))
-                             (plp (fx+ p 1) h1))))))))))))))))
+                             (plp (fx+ p 1) h1)))))))))))))))))
 
 (def (emmu-sw-gather-f32-pure! (x-logical : :f32vector)
                                (gather-idx : :u32vector)
@@ -368,11 +387,15 @@
                    (dlp (fx+ i 1) best-node best-depth)))))))))))
 
 (def (emmu-shadow-price-pure flops-k work-us bytes decay gamma) => :flonum
-  (let* ((denom (if (> bytes 0) (exact->inexact bytes) 1.0))
-         (d     (if (fl> decay 0.0) decay 0.0))
-         (g     (if (fl> gamma 0.0) gamma 0.0))
-         (num   (fl+ (exact->inexact flops-k) (fl* g (exact->inexact work-us)))))
-    (fl* (fl/ num denom) d)))
+  (if (not (and (%sw-u64? flops-k) (%sw-u64? work-us) (%sw-u64? bytes)
+                (%sw-finite-fl? decay) (%sw-finite-fl? gamma)))
+    0.0
+    (let* ((denom (if (> bytes 0) (exact->inexact bytes) 1.0))
+           (d     (if (fl> decay 0.0) decay 0.0))
+           (g     (if (fl> gamma 0.0) gamma 0.0))
+           (num   (fl+ (exact->inexact flops-k) (fl* g (exact->inexact work-us))))
+           (res   (fl* (fl/ num denom) d)))
+      (if (flfinite? res) res 0.0))))
 
 ;; ============================================================================
 ;; 5. Native `:std/crypto/digest` + `:std/vector/u8vector` Split-Merkle & GDN Strat
@@ -383,7 +406,8 @@
                               (body-u8 : :u8vector) (blen : :fixnum)
                               (ch-u8 : :u8vector) (nch : :fixnum)
                               (out-sp : :u8vector) (out-dr : :u8vector)) => :fixnum
-  (if (or (fx< slen 0) (fx> slen (u8vector-length sig-u8))
+  (if (or (not (%sw-u32? domain-tag))
+          (fx< slen 0) (fx> slen (u8vector-length sig-u8))
           (fx< blen 0) (fx> blen (u8vector-length body-u8))
           (fx< nch 0) (fx> (fx* nch 32) (u8vector-length ch-u8))
           (fx< (u8vector-length out-sp) 32)
@@ -436,7 +460,7 @@
 (def (emmu-plan-gdn-strat-pure! (rv : :u32vector) (dv : :u32vector)
                                 (nh : :fixnum) (cl : :fixnum) (pi : :fixnum)
                                 (ot : :u8vector) (os8 : :u64vector)) => :fixnum
-  (if (or (fx<= nh 0)
+  (if (or (fx<= nh 0) (fx< cl 0)
           (fx> nh (u32vector-length rv))
           (fx> nh (u32vector-length dv))
           (fx> nh (u8vector-length ot))

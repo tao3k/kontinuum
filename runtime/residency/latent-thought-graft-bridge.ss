@@ -392,16 +392,32 @@
                         (f32vector-set! out-f32 i (f32-bits->flonum bits))
                         (lp (fx+ i 1)))))))))))))))
 
-;; Atomic cross-PID binary capsule write via sibling temp file + rename (`path-expand`).
+(def %ltgb-tmp-mu (make-mutex 'kont-ltgb-capsule-tmp))
+(def %ltgb-tmp-seq 0)
+
+;; Atomic cross-PID & cross-thread binary capsule write via PID+seq temp + rename (`path-expand`).
 (def (save-latent-capsule-bin! (path : :string) (bv : :u8vector))
   (let* ((dest (path-expand path))
-         (tmp  (string-append dest ".tmp." (number->string (getpid))))
-         (len  (u8vector-length bv)))
-    (call-with-output-file tmp
-      (lambda (port)
-        (write-subu8vector bv 0 len port)))
-    (rename-file tmp dest)
-    (values #t 200 (hash ("path" dest) ("bytes_written" len) ("json_bytes_emitted" 0)))))
+         (seq  (begin (mutex-lock! %ltgb-tmp-mu)
+                      (let ((n (+ %ltgb-tmp-seq 1)))
+                        (set! %ltgb-tmp-seq n)
+                        (mutex-unlock! %ltgb-tmp-mu)
+                        n)))
+         (tmp  (string-append dest ".ltgb." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (len  (u8vector-length bv))
+         (ok?  #f))
+    (try
+      (call-with-output-file (list path: tmp truncate: #t)
+        (lambda (port)
+          (write-subu8vector bv 0 len port)
+          (force-output port)))
+      (rename-file tmp dest)
+      (set! ok? #t)
+      (values #t 200 (hash ("path" dest) ("bytes_written" len) ("json_bytes_emitted" 0)))
+      (finally
+        (unless ok?
+          (with-catch (lambda (_) #f)
+            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 ;; Cross-PID binary capsule read & double-seal verify (`404` if missing).
 (def (load-latent-capsule-bin! (path : :string) expected-domain expected-src-model

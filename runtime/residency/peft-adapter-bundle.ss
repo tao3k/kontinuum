@@ -685,6 +685,59 @@
     (hash-put! m "fnv64_seal" dig)
     m))
 
+(def %peft-manifest-top-keys
+  '("active_bank" "bundle_id" "deltas" "domain_tag" "epoch" "fnv64_seal" "schema" "total_norm_bps"))
+
+(def %peft-manifest-delta-keys
+  '("d_in" "d_out" "dtype" "id" "layer" "norm_bps" "rank" "role" "scale_bps" "target_module"))
+
+(def (%peft-exact-keys? h allowed)
+  (and (hash-table? h)
+       (fx= (hash-length h) (length allowed))
+       (let lp ((ks (hash-keys h)))
+         (cond ((null? ks) #t)
+               ((member (car ks) allowed) (lp (cdr ks)))
+               (else #f)))))
+
+(def (%peft-valid-delta-entry? e)
+  (and (%peft-exact-keys? e %peft-manifest-delta-keys)
+       (string? (hash-get e "id")) (string? (hash-get e "role"))
+       (string? (hash-get e "dtype")) (string? (hash-get e "target_module"))
+       (exact-integer? (hash-get e "layer")) (exact-integer? (hash-get e "rank"))
+       (exact-integer? (hash-get e "d_in")) (exact-integer? (hash-get e "d_out"))
+       (exact-integer? (hash-get e "scale_bps")) (exact-integer? (hash-get e "norm_bps"))))
+
+(def (%peft-canonical-delta-json e) => :string
+  (string-append
+    "{\"d_in\":" (number->string (hash-get e "d_in"))
+    ",\"d_out\":" (number->string (hash-get e "d_out"))
+    ",\"dtype\":" (json->string (hash-get e "dtype"))
+    ",\"id\":" (json->string (hash-get e "id"))
+    ",\"layer\":" (number->string (hash-get e "layer"))
+    ",\"norm_bps\":" (number->string (hash-get e "norm_bps"))
+    ",\"rank\":" (number->string (hash-get e "rank"))
+    ",\"role\":" (json->string (hash-get e "role"))
+    ",\"scale_bps\":" (number->string (hash-get e "scale_bps"))
+    ",\"target_module\":" (json->string (hash-get e "target_module")) "}"))
+
+(def (%peft-canonical-manifest-json m) => :string
+  (let* ((ds (hash-get m "deltas"))
+         (dstr (let lp ((xs ds) (first? #t) (acc '()))
+                 (if (null? xs)
+                   (apply string-append (reverse acc))
+                   (lp (cdr xs) #f
+                       (cons (string-append (if first? "" ",") (%peft-canonical-delta-json (car xs)))
+                             acc))))))
+    (string-append
+      "{\"active_bank\":" (number->string (hash-get m "active_bank"))
+      ",\"bundle_id\":" (json->string (hash-get m "bundle_id"))
+      ",\"deltas\":[" dstr "]"
+      ",\"domain_tag\":" (number->string (hash-get m "domain_tag"))
+      ",\"epoch\":" (number->string (hash-get m "epoch"))
+      ",\"fnv64_seal\":" (json->string (hash-get m "fnv64_seal"))
+      ",\"schema\":" (json->string (hash-get m "schema"))
+      ",\"total_norm_bps\":" (number->string (hash-get m "total_norm_bps")) "}")))
+
 (def (verify-peft-bundle-manifest m)
   (if (not (hash-table? m))
     (values #f 'invalid-manifest)
@@ -695,6 +748,16 @@
         (values #f 'invalid-schema))
        ((not (string? seal))
         (values #f 'missing-seal))
+       ((not (%peft-exact-keys? m %peft-manifest-top-keys))
+        (values #f 'unexpected-key))
+       ((not (and (string? (hash-get m "bundle_id"))
+                  (exact-integer? (hash-get m "domain_tag"))
+                  (exact-integer? (hash-get m "active_bank"))
+                  (exact-integer? (hash-get m "epoch"))
+                  (exact-integer? (hash-get m "total_norm_bps"))
+                  (list? (hash-get m "deltas"))
+                  (andmap %peft-valid-delta-entry? (hash-get m "deltas"))))
+        (values #f 'invalid-manifest))
        (else
         (let ((exp (with-catch (lambda (_) #f)
                      (lambda () (number->string (fnv64-string (%canonical-manifest-payload m)) 16)))))
@@ -703,13 +766,20 @@
             (values #f 'seal-mismatch))))))))
 
 (def (save-sealed-peft-manifest! (path : :string) bundle (epoch : :integer := 0))
-  (let ((m (seal-peft-bundle-manifest bundle epoch)))
-    (%peft-write-atomic! path (lambda (p) (write-json p m)))
+  (let* ((m   (seal-peft-bundle-manifest bundle epoch))
+         (raw (%peft-canonical-manifest-json m)))
+    (%peft-write-atomic! path (lambda (p) (display raw p)))
     m))
 
 (def (load-and-verify-sealed-peft-manifest (path : :string))
   (with-catch
     (lambda (_) (values #f 'io-or-parse-error))
     (lambda ()
-      (let ((m (call-with-input-file path (lambda (p) (read-json p %peft-json-read-opts)))))
-        (verify-peft-bundle-manifest m)))))
+      (let* ((raw (read-file-string path))
+             (m   (string->json raw %peft-json-read-opts)))
+        (let-values (((ok? res) (verify-peft-bundle-manifest m)))
+          (if (not ok?)
+            (values #f res)
+            (if (string=? raw (%peft-canonical-manifest-json m))
+              (values #t m)
+              (values #f 'seal-mismatch))))))))

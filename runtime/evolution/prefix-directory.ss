@@ -65,6 +65,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/evolution/transport-interface
+        :tao3k/kontinuum/runtime/evolution/ascent-evolution-federation-oracle
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -632,43 +633,45 @@
      (else (lp (cdr es))))))
 
 (def (%select-hotspot-replica-peer dir prefix-key tenant-id source-did)
-  (mutex-lock! (%prefix-directory-mtx dir))
-  (let* ((lsubc (%prefix-directory-local-subcluster dir))
-         (st    (ensemble-overlay-status (%prefix-directory-overlay dir)))
-         (life  (.@ st lifecycle_state))
-         (brs   (.@ st bridged_clusters))
-         (peers (hash-values (%prefix-directory-peers dir))))
-    (let lp ((ps peers) (best #f) (best-sc -1000000) (best-br? #f) (defed? #f))
+  (let* ((snap  (%with-dir-lock dir
+                  (lambda ()
+                    (let* ((lsubc (%prefix-directory-local-subcluster dir))
+                           (st    (ensemble-overlay-status (%prefix-directory-overlay dir)))
+                           (life  (.@ st lifecycle_state))
+                           (brs   (.@ st bridged_clusters))
+                           (peers (hash-values (%prefix-directory-peers dir)))
+                           (facts (map (lambda (p)
+                                         (let* ((pdid  (%dir-peer-did p))
+                                                (psubc (%dir-peer-subcluster p)))
+                                           `((excluded?        . ,(or (string=? pdid source-did)
+                                                                      (%owner-hosts-prefix? dir prefix-key tenant-id pdid)))
+                                             (role-ok?         . ,(string=? (%dir-peer-role p) "decode"))
+                                             (quarantined?     . ,(not (%peer-admissible? dir pdid)))
+                                             (same-subcluster? . ,(string=? psubc lsubc))
+                                             (bridged?         . ,(%list-has-str? brs psubc)))))
+                                       peers)))
+                      (list lsubc (string=? life "defederated-sovereign") peers facts)))))
+         (lsubc (list-ref snap 0))
+         (defed? (list-ref snap 1))
+         (peers (list-ref snap 2))
+         (ver   (ascent-verify-federation-peer-eligibility (list-ref snap 3) defederated-sovereign?: defed?))
+         (eligs (cdr (assq 'eligible-indices ver)))
+         (bdef? (cdr (assq 'defederated-blocked? ver))))
+    (let lp ((ps peers) (idx 0) (best #f) (best-sc -1000000) (best-br? #f))
       (if (null? ps)
-        (begin
-          (mutex-unlock! (%prefix-directory-mtx dir))
-          (cond
-           (best   (values best best-br? "replica-selected"))
-           (defed? (values #f #f "defederated-sovereign-stage-blocked"))
-           (else   (values #f #f "no-eligible-standby-replica"))))
-        (let* ((p     (car ps))
-               (pdid  (%dir-peer-did p))
-               (psubc (%dir-peer-subcluster p))
-               (same? (string=? psubc lsubc)))
-          (cond
-           ((string=? pdid source-did)
-            (lp (cdr ps) best best-sc best-br? defed?))
-           ((not (string=? (%dir-peer-role p) "decode"))
-            (lp (cdr ps) best best-sc best-br? defed?))
-           ((%owner-hosts-prefix? dir prefix-key tenant-id pdid)
-            (lp (cdr ps) best best-sc best-br? defed?))
-           ((not (%peer-admissible? dir pdid))
-            (lp (cdr ps) best best-sc best-br? defed?))
-           ((and (not same?) (string=? life "defederated-sovereign"))
-            (lp (cdr ps) best best-sc best-br? #t))
-           ((and (not same?) (not (%list-has-str? brs psubc)))
-            (lp (cdr ps) best best-sc best-br? defed?))
-           (else
-            (let* ((util (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)))
-                   (sc   (+ (if same? 50 0) (- 100 util) (- (%dir-peer-rtt-ms p)))))
-              (if (> sc best-sc)
-                (lp (cdr ps) p sc (not same?) defed?)
-                (lp (cdr ps) best best-sc best-br? defed?))))))))))
+        (cond
+         (best  (values best best-br? "replica-selected"))
+         (bdef? (values #f #f "defederated-sovereign-stage-blocked"))
+         (else  (values #f #f "no-eligible-standby-replica")))
+        (if (not (ascent-federation-index-member? idx eligs))
+          (lp (cdr ps) (fx+ idx 1) best best-sc best-br?)
+          (let* ((p     (car ps))
+                 (same? (string=? (%dir-peer-subcluster p) lsubc))
+                 (util  (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)))
+                 (sc    (+ (if same? 50 0) (- 100 util) (- (%dir-peer-rtt-ms p)))))
+            (if (> sc best-sc)
+              (lp (cdr ps) (fx+ idx 1) p sc (not same?))
+              (lp (cdr ps) (fx+ idx 1) best best-sc best-br?))))))))
 
 (def (prefix-directory-stage-hotspot! dir prefix-key tenant-id stream-id
                                       source-did prefix-slabs

@@ -32,6 +32,9 @@
         parse-transition-hint
         make-regime-champion-memory)
 
+(def %rcm-tmp-mu (make-mutex 'kont-rcm-atomic-tmp))
+(def %rcm-tmp-seq 0)
+
 (def %regime-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
@@ -461,11 +464,24 @@
                   (restore-impl h min-res min-cd))
               .save-json!:
                 (lambda ((path : :string))
-                  (let ((tmp  (string-append path ".tmp"))
-                        (data (export-impl)))
-                    (call-with-output-file tmp (lambda (p) (write-json p data)))
-                    (rename-file tmp path)
-                    #t))
+                  (let* ((data (export-impl))
+                         (seq  (begin (mutex-lock! %rcm-tmp-mu)
+                                      (let ((n (+ %rcm-tmp-seq 1)))
+                                        (set! %rcm-tmp-seq n)
+                                        (mutex-unlock! %rcm-tmp-mu)
+                                        n)))
+                         (tmp  (string-append path ".rcm." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+                         (ok?  #f))
+                    (try
+                      (call-with-output-file (list path: tmp truncate: #t)
+                        (lambda (p) (write-json p data) (force-output p)))
+                      (rename-file tmp path)
+                      (set! ok? #t)
+                      #t
+                      (finally
+                        (unless ok?
+                          (with-catch (lambda (_) #f)
+                            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
               .load-json!:
                 (lambda ((path : :string) (min-res : :integer := 0) (min-cd : :fixnum := 1))
                   (if (not (file-exists? path))
