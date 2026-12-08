@@ -26,8 +26,8 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
-        :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
-        :tao3k/kontinuum/runtime/evolution/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/reasoning/temporal-causality/objects)
 
@@ -133,7 +133,7 @@
        head sess req-id state-text question-text option-specs
        min-confidence est-remaining inject-cost answer-overhead encode-fn)
   (let ((mode (active-serve-fact-projection-mode 'dfa-constrained)))
-    (if (not (eq? mode 'decision-head-sidecar))
+    (if (not (eq? mode 'decision-head))
       (values 'policy-mode-disabled -1 0.0 #f 0.0 0.0)
       (decision-head-project-to-ascent!
         head sess req-id state-text question-text option-specs
@@ -231,7 +231,7 @@
                            " |p_fwd - p_rev|=" (fmt-num (* 10000.0 (cadddr _rev-vals))) "e-4")
                 (displayln "  M18 Reset Immunity (post gpu-prog-reset!): parity_ok?=" (aget par-after 'parity-ok?)
                            " metal_ms=" (fmt-num (aget par-after 'metal-ms)) " ms")))
-            ;; Verify M20 Policy-Gated Authority (`dfa-constrained` blocks head, `decision-head-sidecar` admits it with 0 reloads!)
+            ;; Verify M20 Policy-Gated Authority (`dfa-constrained` blocks head, `decision-head` admits it with 0 reloads!)
             (let ((evo-drv (make-config-evolution-driver cfg-rt)))
               (config-evo-adapt-case!
                 evo-drv 'serving 'c29-mode-switch
@@ -243,11 +243,11 @@
                               head sess "req-m20-blk" "s" "q" '(("a" . (x p y)) ("b" . (x p z)))
                               0.75 64 2 8 (lambda (s) (mg-tok-encode-list tok s)))))
                 (unless (eq? v-blk 'policy-mode-disabled)
-                  (error "M20 failed: head must be blocked when mode != decision-head-sidecar" v-blk))
+                  (error "M20 failed: head must be blocked when mode != decision-head" v-blk))
                 (config-evo-adapt-case!
                   evo-drv 'serving 'c29-mode-enable
                   (list (vector "mode-head"
-                                "{\"enable-thinking\": true, \"thinking-max-tokens\": 96, \"answer-max-tokens\": 48, \"fact-projection-mode\": \"decision-head-sidecar\", \"gdn-snapshot-slots\": 4}"
+                                "{\"enable-thinking\": true, \"thinking-max-tokens\": 96, \"answer-max-tokens\": 48, \"fact-projection-mode\": \"decision-head\", \"gdn-snapshot-slots\": 4}"
                                 #f))
                   (lambda (_g _p _d) (values #t 4 125000 8 0)))
                 (poll-serve-dynamic-config!)
@@ -432,7 +432,7 @@
                               "{\"thinking-max-tokens\": 24, \"bandwidth-cap-pct\": 85}"
                               #f)
                       (vector "pareto-smooth-openjev-85bw"
-                              "{\"slice-us\": 900, \"bandwidth-cap-pct\": 85, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64, \"fact-projection-mode\": \"decision-head-sidecar\"}"
+                              "{\"slice-us\": 900, \"bandwidth-cap-pct\": 85, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64, \"fact-projection-mode\": \"decision-head\"}"
                               #f)))
                    (seed-box (box 5000))
                    (ev-trace
@@ -462,7 +462,7 @@
                          " metal_head_mounted?=" (decision-head-metal-mounted? head))
               (unless (and (= (active-serve-thinking-max-tokens 0) 128)
                            (= (active-serve-answer-max-tokens 0) 64)
-                           (eq? (active-serve-fact-projection-mode 'dfa-constrained) 'decision-head-sidecar)
+                           (eq? (active-serve-fact-projection-mode 'dfa-constrained) 'decision-head)
                            (decision-head-metal-mounted? head))
                 (error "Expected smooth Pareto winner active with Metal decision head preserved"))))
           (begin

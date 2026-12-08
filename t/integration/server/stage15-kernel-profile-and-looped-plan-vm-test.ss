@@ -34,7 +34,7 @@
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/runtime/evolution/metal-eval-bridge
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/serve-types

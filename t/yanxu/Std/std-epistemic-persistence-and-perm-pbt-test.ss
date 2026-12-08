@@ -31,7 +31,7 @@
         :tao3k/kontinuum/dev/tools/perm-table-cartridge
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop)
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
 
 (export
   std-epistemic-persistence-pbt-test

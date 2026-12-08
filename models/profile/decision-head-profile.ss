@@ -25,7 +25,11 @@
   DecisionHeadProfileContract
   DecisionHeadProfileConfigType
   DecisionHeadProfile.
+  LinearProbeDecisionHeadProfile.
+  MlpVerifierDecisionHeadProfile.
   +default-option-set-tensor-bindings+
+  +default-linear-probe-tensor-bindings+
+  +default-mlp-verifier-tensor-bindings+
   derive-decision-head-profile
   decision-head-profile-binding
   resolve-decision-head-profile-from-dir)
@@ -77,6 +81,16 @@
     (ffn2-w      . "ffn.2.weight")
     (ffn2-b      . "ffn.2.bias")))
 
+(def +default-linear-probe-tensor-bindings+
+  '((probe-w . "probe.weight")
+    (probe-b . "probe.bias")))
+
+(def +default-mlp-verifier-tensor-bindings+
+  '((mlp0-w . "mlp.0.weight")
+    (mlp0-b . "mlp.0.bias")
+    (mlp2-w . "mlp.2.weight")
+    (mlp2-b . "mlp.2.bias")))
+
 (define-type (DecisionHeadGeometryConstraint @ Type.)
   .element?:
   (lambda (v)
@@ -127,6 +141,16 @@
   temperature:      1.0
   activation:       'gelu-exact
   tensor-bindings:  +default-option-set-tensor-bindings+)
+
+(.def (LinearProbeDecisionHeadProfile. @ DecisionHeadProfile.)
+  head-profile-id:  'default-linear-probe
+  head-kind:        'linear-probe
+  tensor-bindings:  +default-linear-probe-tensor-bindings+)
+
+(.def (MlpVerifierDecisionHeadProfile. @ DecisionHeadProfile.)
+  head-profile-id:  'default-mlp-verifier
+  head-kind:        'mlp-verifier
+  tensor-bindings:  +default-mlp-verifier-tensor-bindings+)
 
 (def (derive-decision-head-profile base-prof (patch-alist : :list))
   (unless (element? DecisionHeadProfileContract base-prof)
@@ -189,6 +213,21 @@
         (add-int! 'set-heads (hash-get head-obj "set_heads")))
       (when (and (not (.@ base-prof ffn-dim)) (hash-table? head-obj))
         (add-int! 'ffn-dim (hash-get head-obj "ffn_dim")))
+      (when (hash-table? head-obj)
+        (let ((ks (hash-get head-obj "kind"))
+              (as (hash-get head-obj "activation")))
+          (when (and (string? ks)
+                     (member ks '("option-set-interactor-bilinear" "linear-probe" "mlp-verifier")))
+            (let ((ksym (string->symbol ks)))
+              (set! patch (cons (cons 'head-kind ksym) patch))
+              (when (eq? base-prof DecisionHeadProfile.)
+                (cond
+                  ((eq? ksym 'linear-probe)
+                   (set! patch (cons (cons 'tensor-bindings +default-linear-probe-tensor-bindings+) patch)))
+                  ((eq? ksym 'mlp-verifier)
+                   (set! patch (cons (cons 'tensor-bindings +default-mlp-verifier-tensor-bindings+) patch)))))))
+          (when (and (string? as) (member as '("gelu-exact" "silu" "relu")))
+            (set! patch (cons (cons 'activation (string->symbol as)) patch)))))
       (when (hash-table? cal-obj)
         (let ((t (hash-get cal-obj "temperature")))
           (when (and (real? t) (> t 0.0))

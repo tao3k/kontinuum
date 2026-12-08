@@ -72,7 +72,6 @@
     (recurrent-state)
     (inference-engine)
     (config)
-    (evidence)
     (evolution)
     (substrate-bridge)
     (wave-pipeline)
@@ -128,7 +127,7 @@
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
-  ;; ── Neuro-Symbolic Reasoning, Bi-Temporal Causality & OpenJEV Decision Head ──
+  ;; ── Epistemic Reasoning Plane (Temporal Causality, Evidence, Lineage Abstraction & Evolution) ──
   :load-modules "./reasoning"
     mode: auto
     mount: Reasoning

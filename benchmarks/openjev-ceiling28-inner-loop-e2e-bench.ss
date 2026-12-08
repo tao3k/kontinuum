@@ -25,9 +25,9 @@
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
-        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle
-        :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
-        :tao3k/kontinuum/runtime/evolution/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/runtime/config/cli-bridge
@@ -199,7 +199,7 @@
                                'unconstrained-prose-regex 160 3 28 enc-clean))
                  (blk-neg    (ascent-think-observe-certified-fact!
                                rid '(service_alpha ci_green true)
-                               'decision-head-sidecar 12 3 28 enc-clean))
+                               'decision-head 12 3 28 enc-clean))
                  (_det0 (detach-req-ascent-think-stream! rid))
                  ;; Now run REAL `decision_head.safetensors` -> `:gerbil-ascent` projection on Approved case!
                  (_att2 (attach-req-ascent-think-stream! rid spec #f 3))

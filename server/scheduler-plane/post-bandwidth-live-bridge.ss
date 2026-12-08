@@ -36,7 +36,7 @@
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
-        :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff

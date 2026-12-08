@@ -58,7 +58,9 @@
           tao3k/kontinuum/runtime/recurrent-state/interface
           tao3k/kontinuum/runtime/inference-engine/interface
           tao3k/kontinuum/reasoning/temporal-causality/interface
-          tao3k/kontinuum/runtime/evidence/interface
+          tao3k/kontinuum/reasoning/evidence/interface
+          tao3k/kontinuum/reasoning/lineage/interface
+          tao3k/kontinuum/reasoning/evolution/interface
           tao3k/kontinuum/runtime/evolution/interface
           tao3k/kontinuum/compiler/contract-decoder/interface
           tao3k/kontinuum/compiler/ascent-scheduler/interface

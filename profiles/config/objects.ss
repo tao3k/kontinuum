@@ -62,7 +62,7 @@
 (def (%certified-fact-projection-mode? m)
   (and (symbol? m)
        (or (eq? m 'dfa-constrained)
-           (eq? m 'decision-head-sidecar)
+           (eq? m 'decision-head)
            (eq? m 'tool-boundary))))
 
 (def (validate-host-symbiotic-serving-proto! proto)
@@ -104,7 +104,7 @@
       (error "HostSymbioticServing: thinking-max-tokens violates [0, 8192] (M16)" tm))
     (unless (or (%certified-fact-projection-mode? fm)
                 (eq? fm 'disabled))
-      (error "HostSymbioticServing: fact-projection-mode must be certified (dfa-constrained|decision-head-sidecar|tool-boundary|disabled) (M13)" fm))
+      (error "HostSymbioticServing: fact-projection-mode must be certified (dfa-constrained|decision-head|tool-boundary|disabled) (M13)" fm))
     (unless (eq? rb #t)
       (error "HostSymbioticServing: rewind-role-boundary must be #t to prevent role-confusion hallucination (M14)" rb))
     (unless (and (fixnum? gs) (fx>= gs 1) (fx<= gs 32))

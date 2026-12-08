@@ -86,7 +86,7 @@ This design binds three top-level domain modules under strict Yuanxu separation
 :END:
 
 Live `<think>` short-circuiting MUST operate via a certified fact-projection mode
-(`dfa-constrained`, `decision-head-sidecar`, or `tool-boundary`) rather than
+(`dfa-constrained`, `decision-head`, or `tool-boundary`) rather than
 unconstrained free-prose regex, and MUST fire ONLY when estimated remaining think
 tokens strictly exceed injection plus answer overhead (`uncertifiedShortCircs == 0`,
 `netNegativeShortCircs == 0`).

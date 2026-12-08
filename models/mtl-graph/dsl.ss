@@ -98,6 +98,9 @@
   model-session-decode-token->utf8!
   model-session-hidden-size
   model-session-read-hidden-f32!
+  model-session-encode-chat-tokens
+  model-session-forward-hidden!
+  model-session-copy-hidden-to-buf!
   current-enable-thinking?
   model-session-begin-chat!
   model-session-begin-chat-ex!
@@ -492,8 +495,74 @@
     (if (or (< hbuf 0) (<= hdim 0) (< (f32vector-length out-f32) hdim))
       -1
       (let ((g (vector-ref sess 2)))
-        (gpu-prog-read-f32! g hbuf (* row-idx hdim) out-f32 hdim)
+        (gpu-prog-read-f32! g hbuf (* row-idx hdim 4) out-f32 hdim)
         hdim))))
+
+;; Encode a ChatML turns-wire string into the model's exact prompt token ID list
+;; without mutating GPU state (used by M23 prefix-anchor matching).
+(def (model-session-encode-chat-tokens sess turns-wire (enable-thinking? #f))
+  (parameterize ((current-enable-thinking? enable-thinking?))
+    (let* ((tok    (vector-ref sess 3))
+           (enc-fn (vector-ref sess 4))
+           (turns  (mg-parse-turns-wire turns-wire)))
+      (enc-fn tok turns))))
+
+;; M22: Pure backbone forward pass (`run-lmhead = 0`) over `tok-ids` (list or s32vector)
+;; starting at the current `gpu-prog-pos` WITHOUT running `+mg-op-lm-head-argmax+` and
+;; WITHOUT injecting any discarded sampled token. Leaves the exact post-RMSNorm hidden
+;; state of the final token in `b-h[last-row]` and returns `(values hbuf last-row hdim)`.
+(def (model-session-forward-hidden! sess tok-ids (chunk-sz 8))
+  (let* ((g     (vector-ref sess 2))
+         (tenc  (vector-ref sess 14))
+         (nops  (gpu-prog-op-count g))
+         (s32   (cond
+                  ((s32vector? tok-ids) tok-ids)
+                  ((list? tok-ids)
+                   (let* ((len (length tok-ids))
+                          (v   (make-s32vector len 0)))
+                     (let lp ((xs tok-ids) (i 0))
+                       (when (< i len)
+                         (s32vector-set! v i (car xs))
+                         (lp (cdr xs) (+ i 1))))
+                     v))
+                  (else (error "model-session-forward-hidden!: expected list or s32vector" tok-ids))))
+         (n     (s32vector-length s32)))
+    (if (<= n 0)
+      (values -1 0 0)
+      (let* ((chunk (max 1 (min 32 chunk-sz)))
+             (cin   (make-s32vector chunk 0))
+             (cout  (make-s32vector chunk -1))
+             (st4   (make-u32vector 4 0))
+             (last-cb 1))
+        (let lp ((c0 0))
+          (when (< c0 n)
+            (let ((cb   (min chunk (- n c0)))
+                  (pos0 (gpu-prog-pos g)))
+              (set! last-cb cb)
+              (do ((j 0 (+ j 1))) ((= j cb))
+                (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+              (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                     (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb pos0 0 0) -1))
+                     (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                     (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
+                (unless (= r2 0)
+                  (error "model-session-forward-hidden!: GPU wave failed" r0 tk r1 r2)))
+              (lp (+ c0 cb)))))
+        (vector-set! sess 8 #t)
+        (vector-set! sess 9 #f)
+        (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+          (values hbuf (- last-cb 1) hdim))))))
+
+;; M22: Zero-copy GPU-to-GPU UMA hidden-state handoff directly from backbone `b-h[row-idx]`
+;; into `dst-buf` at `dst-byte-off` on the same `MTLDevice` (0 host f32vector round-trips!).
+(def (model-session-copy-hidden-to-buf! sess row-idx dst-buf dst-byte-off)
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< dst-buf 0))
+      -1
+      (let* ((g      (vector-ref sess 2))
+             (nb     (* hdim 4))
+             (src-off (* row-idx nb)))
+        (gpu-prog-copy-buf! g hbuf src-off g dst-buf dst-byte-off nb)))))
 
 (def (model-session-begin-chat-ex! sess turns-wire (enable-thinking? #t))
   (parameterize ((current-enable-thinking? enable-thinking?))

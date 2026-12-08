@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
-        :tao3k/kontinuum/runtime/evidence/store)
+        :tao3k/kontinuum/reasoning/evidence/store)
 
 (export serve-causal-req!)
 

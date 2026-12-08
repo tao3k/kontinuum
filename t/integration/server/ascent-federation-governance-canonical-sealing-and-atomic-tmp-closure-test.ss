@@ -17,7 +17,7 @@
 (import :std/test
         :std/misc/ports
         :std/encoding/json
-        :tao3k/kontinuum/runtime/evolution/ascent-evolution-federation-oracle
+        :tao3k/kontinuum/reasoning/evolution/ascent-evolution-federation-oracle
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec

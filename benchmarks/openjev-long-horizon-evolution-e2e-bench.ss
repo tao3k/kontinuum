@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/evolution/long-horizon-resumable-coordinator)
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator)
 
 (export main run-openjev-long-horizon-evolution-e2e!)
 

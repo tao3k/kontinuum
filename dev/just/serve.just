@@ -135,3 +135,11 @@ bench-openjev-ceiling29 cfg_dir=config_dir:
       DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
       GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
       "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/benchmarks/openjev-ceiling29-metal-decision-head-evo-bench) (run-openjev-ceiling29-unified-bench! "{{ cfg_dir }}")'
+
+# Live Apple Metal OpenJEV-4B Ceiling XXX E2E: Zero-Copy GPU Hidden-State Handoff + Cross-Turn M15 Prefix-Anchor Cache + Multi-Kind DecisionHeadProfile.
+[group('serve')]
+bench-openjev-ceiling30 cfg_dir=config_dir:
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" \
+      DYLD_FALLBACK_LIBRARY_PATH="{{ native_runtime_dir }}:{{ smp_gerbil_home }}/lib" \
+      GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ justfile_directory() }}" \
+      "{{ smp_gerbil_bin }}/gxi" -e '(import :tao3k/kontinuum/benchmarks/openjev-ceiling30-zerocopy-prefix-multikind-bench) (run-openjev-ceiling30-bench! "{{ cfg_dir }}")'

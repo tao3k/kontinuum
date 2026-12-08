@@ -24,9 +24,9 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/runtime/evolution/overclock-pareto
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry

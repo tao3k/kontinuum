@@ -8,7 +8,7 @@
 ;;;   2. `CausalHandoffFirewallSpec.` (Std.Testing POO PBT + O-const complexity + bench)
 ;;;      — Ceiling XXVI (Defect M11) + Defect M16/M18a ghost/compensated/unclosed-think gate
 ;;;   3. 8-Plane Live Closed-Loop Integration:
-;;;      - `Runtime.evolution` `long-horizon-resumable-coordinator` (Ceilings XIX-XXVI + M6-M11 + M16 + M18)
+;;;      - `Reasoning.lineage` `long-horizon-resumable-coordinator` (Ceilings XIX-XXVI + M6-M11 + M16 + M18)
 ;;;      - `Reasoning.temporal-causality` `think-stream` x `ToolEffectLedger.` (M10 x M15 x M16 x M18)
 ;;;      - `Server.epistemic-plane` `short-circuit-serving` + zero-alloc `epistemic-serving-plane-handle-fast!`
 
@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
-        :tao3k/kontinuum/runtime/evolution/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving)

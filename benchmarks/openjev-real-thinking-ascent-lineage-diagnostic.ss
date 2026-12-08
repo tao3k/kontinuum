@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/runtime/config/cli-bridge

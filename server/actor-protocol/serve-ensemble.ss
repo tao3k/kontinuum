@@ -27,8 +27,8 @@
         :std/ensemble/ucan/context
         (only-in :clan/poo/object .o .@ .call .mix)
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/ensemble-host

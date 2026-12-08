@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)

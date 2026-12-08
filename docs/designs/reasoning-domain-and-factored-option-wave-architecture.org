@@ -1,0 +1,151 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXI — Reasoning Domain Unification (Evidence, Lineage Abstraction, Evolution) & Factored Option-Prefix Wave Acceleration
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXI: Reasoning Domain Unification & Factored Option-Prefix Adaptive Wave Acceleration :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-reasoning-domain-and-factored-option-wave
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-zerocopy-prefix-multikind-decision-head][Ceiling XXX: Zero-Copy GPU Hidden-State Handoff, Cross-Turn Prefix-Anchor Reuse & Universal Multi-Kind DecisionHeadProfile]]
+:SYSML_PACKAGE: ReasoningDomainAndFactoredOptionWave
+:END:
+
+** 1. Scope & Failure Modes (M26--M28)
+
+Following Ceiling XXX (`6.27x` 5-turn E2E speedup on Apple M2 Pro Metal), two
+high-leverage architectural and performance gaps remained:
+
+1. *Failure Mode M26 (Epistemic Ownership Inversion in `Runtime`)*:
+   Epistemic `Evidence`, the `Lineage` abstraction layer (registry, replay guard,
+   Ascent lineage oracle, federated lineage, long-horizon coordinators), and the
+   pure-Scheme `Evolution` reasoning engine lived under `runtime/`, mixing
+   cognitive reasoning with low-level Metal/EMMU/OS actuation and pulling C/FFI
+   (`csrc/ffi-platform`, `csrc/ffi-engine`) into `engine.ss`. Fixed by relocating
+   all three epistemic planes cleanly into `Reasoning` (`Reasoning.evidence`,
+   `Reasoning.lineage`, `Reasoning.evolution`) with strictly zero C/FFI, leaving
+   low-level Metal/EMMU implementations (`gdn-lineage-pool.ss`,
+   `container-lineage-ops.ss`) in `Runtime` and reducing `Runtime.evolution` to
+   a thin hardware-docking bridge.
+2. *Failure Mode M27 (Duplicate Option Prefix Prefill, Redundant `k=0` Restore & Small Chunking)*:
+   Every candidate option re-prefilled the shared `"\nOption: "` + common option
+   prefix, ran a redundant `gdn-pool-restore-slot!` on `k = 0` immediately after
+   snapshotting, and chunked `model-session-forward-hidden!` at `B = 8` (causing
+   2x full-model weight reads for 10--16 token options). Fixed by GPU-blitting
+   `q-hidden` first, factoring `opt-lcp` once before snapshotting `opt-fork-slot`,
+   skipping `k = 0` restore, and raising adaptive hidden-forward chunking to
+   `B <= 32`.
+
+** 2. Module Ownership & Interface Architecture
+
+- `reasoning/evidence/` (`Reasoning.evidence`): `types.ss`, `store.ss`,
+  `objects.ss`, `interface.ss` (relocated from `runtime/evidence/`, zero C/FFI).
+- `reasoning/lineage/` (`Reasoning.lineage`): `types.ss`, `objects.ss`,
+  `interface.ss`, `ascent-lineage-oracle.ss`, `lineage-registry.ss`,
+  `federated-lineage.ss`, `lineage-replay-guard.ss`,
+  `long-horizon-coordinator.ss`, `long-horizon-resumable-coordinator.ss`.
+- `reasoning/evolution/` (`Reasoning.evolution`): pure-Scheme self-evolution
+  reasoning engine (`engine.ss` with injectable hardware evaluator hook),
+  declarative engine, Pareto, Markov, champion memory, gossip, federation,
+  and quorum governance (zero C/FFI).
+- `runtime/evolution/` (`Runtime.evolution`): thin Metal/OS execution bridge
+  (`metal-eval-bridge.ss`, `objects.ss`, `types.ss`, `interface.ss`) docking
+  `Reasoning.evolution` onto isolated Apple Metal 0-ULP qualification.
+- `models/mtl-graph/dsl.ss` & `reasoning/temporal-causality/decision-head.ss`:
+  adaptive `B <= 32` LM-head-free waves, shared `opt-lcp` factoring, and
+  `k = 0` zero-redundant-restore fast path.
+
+** 3. Requirements & Verification Scenarios
+
+*** Requirement: Reasoning Ownership of Evidence and Lineage Abstraction
+:PROPERTIES:
+:SYSML_REQ: REQ-RDFW-1
+:REQ_MODALITY: MUST
+:END:
+
+Epistemic `Evidence` and the `Lineage` abstraction layer MUST reside under
+`Reasoning` (`Reasoning.evidence` and `Reasoning.lineage`) with zero direct
+C/FFI imports, while low-level hardware implementations (`gdn-lineage-pool.ss`,
+`container-lineage-ops.ss`) remain in `Runtime`.
+
+**** Scenario: Yuanxu Loader Mounts Evidence and Lineage under Reasoning
+- GIVEN the top-level `init.ss` Yuanxu root declaration
+- WHEN `Reasoning` and `Runtime` are loaded and validated
+- THEN `Reasoning.evidence` and `Reasoning.lineage` are published under `Reasoning`,
+  `runtime/evidence/` does not exist, and `reasoning/` has `0` `csrc/ffi-*` imports.
+
+*** Requirement: Reasoning Evolution Ownership & Thin Runtime Hardware Bridge
+:PROPERTIES:
+:SYSML_REQ: REQ-RDFW-2
+:REQ_MODALITY: MUST
+:END:
+
+Pure-Scheme `Evolution` reasoning MUST reside under `Reasoning.evolution` with
+zero C/FFI imports, and `Runtime.evolution` MUST dock from `Reasoning.evolution`
+to provide only concrete hardware/Metal evaluation actuation.
+
+**** Scenario: Runtime Evolution Bridge Docks Reasoning Evolution onto Metal
+- GIVEN `Reasoning.evolution` `make-live-evolution-engine` and `Runtime.evolution`
+  `make-runtime-evolution-engine`
+- WHEN a candidate envelope is evaluated on Apple Silicon
+- THEN `Reasoning.evolution` performs all epistemic calibration and admission
+  while `Runtime.evolution` supplies `run-isolated-metal-eval`.
+
+*** Requirement: Shared Option-Prefix Factoring & Zero-Redundant `k=0` Restore
+:PROPERTIES:
+:SYSML_REQ: REQ-RDFW-3
+:REQ_MODALITY: MUST
+:END:
+
+`decision-head-score-session!` MUST copy `q-hidden` to `act-buf` BEFORE
+forwarding any shared option prefix (`opt-lcp`), snapshot `opt-fork-slot` once
+after `opt-lcp`, skip redundant restore for option `k == 0`, and maintain
+`<= 1e-3` parity against unfactored CPU evaluation.
+
+**** Scenario: Factored Multi-Option Scoring Preserves Exact Parity
+- GIVEN 4 candidate options sharing `"\nOption: "` and common leading tokens
+- WHEN `decision-head-score-session!` scores them with `opt-lcp` factoring
+- THEN `max_logit_diff <= 1e-3`, `redundantK0Restores == 0`, and `slotLeaks == 0`.
+
+*** Requirement: Adaptive Wave Chunking (`B <= 32`) with Zero Host Round-Trips
+:PROPERTIES:
+:SYSML_REQ: REQ-RDFW-4
+:REQ_MODALITY: MUST
+:END:
+
+`model-session-forward-hidden!` MUST execute bounded adaptive waves (`1 <= cb <= 32`)
+with `run_lmhead = 0` and zero host hidden-state round-trips on mounted Metal
+decision heads.
+
+**** Scenario: Real Apple M2 Pro Metal Benchmark Improves Multi-Turn Latency
+- GIVEN `OpenJEV-4B Q4_0` with mounted Metal `decision_head.safetensors`
+- WHEN the 5-turn incident triage benchmark runs with `B <= 32` + `opt-lcp`
+- THEN `lmHeadCalls == 0`, `hostRoundTrips == 0`, and E2E speedup exceeds Ceiling XXX.
+
+** 4. Resource & Latency Budgets
+
+| Metric | Target Budget | Verification Gate |
+|---|---|---|
+| Direct C/FFI imports in `reasoning/` | 0 imports | Lean + strict hygiene audit |
+| Redundant `k=0` GDN restores per turn | 0 restores | Lean + Quint + live bench |
+| Factored Metal vs unfactored CPU parity | `<= 1e-3` max logit diff | Live Metal silicon bench |
+| 5-turn combined E2E speedup (`OpenJEV-4B Q4_0`) | `>= 6.5x` over flat baseline | `just bench-openjev-ceiling30` |
+
+** 5. Formal Proof & Verification Evidence
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`, 0 `axiom`):
+  [[file:../../dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean][ReasoningDomainAndFactoredOptionWaveSafety.lean]]
+- Quint Apalache (12 steps) + Rust simulator (`50,000 x 10 = 500k` steps):
+  [[file:../../dev/proofs/quint/reasoning_domain_and_factored_option_wave_spec.qnt][reasoning_domain_and_factored_option_wave_spec.qnt]]
+- Strict SysML v2:
+  [[file:../../dev/sysml/compiler/structural-context/reasoning-domain-and-factored-option-wave.sysml][reasoning-domain-and-factored-option-wave.sysml]]
+- Live Metal Silicon Benchmark:
+  [[file:../../benchmarks/openjev-ceiling30-zerocopy-prefix-multikind-bench.ss][openjev-ceiling30-zerocopy-prefix-multikind-bench.ss]]

@@ -107,7 +107,7 @@ while preserving pinned backbone and Metal decision-head handles across hot
 config patches (`unauthorizedHeadExec == 0`, `headWeightReloads == 0`).
 
 **** Scenario: Hot-Switching Projection Mode Gates Head Without Reloading Metal Weights
-- WHEN `.data/config/interface.ss` switches `fact-projection-mode` from `'dfa-constrained` to `'decision-head-sidecar`
+- WHEN `.data/config/interface.ss` switches `fact-projection-mode` from `'dfa-constrained` to `'decision-head`
 - THEN `LeanPoo.Proof.Patch.frame` guarantees `headWeightReloads == 0` while policy admission flips cleanly at `0.0 B/op`.
 
 *** Requirement: Compositional Multi-Turn Collapse & `.data/config` Pareto Safety (M21)

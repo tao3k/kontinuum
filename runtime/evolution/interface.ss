@@ -2,7 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Top-level Yuanxu module interface for `Modules.self-evolution`.
+;;; Top-level Yuanxu module interface for `Runtime.evolution`
+;;; (thin hardware-actuation bridge docked from `Reasoning.evolution`).
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
@@ -13,8 +14,7 @@
   identity: 'evolution
   tags: '(kontinuum
           kontinuum.layer.runtime
-          kontinuum.cap.self-evolution
-          kontinuum.cap.four-plane-live-evolution
+          kontinuum.cap.evolution-runtime-bridge
           kontinuum.cap.isolated-metal-eval)
   core:
   (.o admissions: (.o)

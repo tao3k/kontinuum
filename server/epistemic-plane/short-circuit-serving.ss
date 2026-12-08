@@ -30,8 +30,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
-        :tao3k/kontinuum/runtime/evidence/store
-        :tao3k/kontinuum/runtime/evolution/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/server/delimited-control/epistemic-boot-barrier)
 
 (export

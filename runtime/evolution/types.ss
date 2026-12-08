@@ -2,11 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Sealed Yuanxu POO scope contract for `Runtime.evolution` (zero `Any`).
+;;; Sealed Yuanxu POO scope contract for `Runtime.evolution` (Hardware Bridge
+;;; docking `Reasoning.evolution` onto live Apple Metal 0-ULP actuation).
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List)
         (only-in :clan/poo/number Integer)
-        (only-in "engine.ss" evolution-engine?))
+        (only-in "metal-eval-bridge.ss" evolution-engine?))
 
 (export EvolutionEngineType
         EvolutionHashType

@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXX — Zero-Copy GPU Hidden-State Handoff, Cross-Turn M15 Prefix-Anchor Reuse & Multi-Kind DecisionHeadProfile
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXX: Zero-Copy GPU Hidden-State Handoff, Cross-Turn Prefix-Anchor Reuse & Universal Multi-Kind DecisionHeadProfile :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-zerocopy-prefix-multikind-decision-head
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-metal-decision-head-closed-loop-evolution][Ceiling XXIX: Model-Profile-Driven Metal UMA Decision-Head, Post-Close De-Echo & Compositional Multi-Turn Collapse + Pareto Evolution]]
+:SYSML_PACKAGE: ZeroCopyPrefixMultiKindDecisionHead
+:END:
+
+** 1. Scope & Failure Modes (M22--M25)
+
+Ceiling XXIX reduced decision-head execution on real Apple M2 Pro Metal silicon
+from ~300 ms CPU to ~0.55 ms Metal (`138x--517x` speedup). Profiling the 5-turn
+closure exposed four remaining failure modes (**M22--M25**):
+
+1. *Failure Mode M22 (Wasted LM-Head Vocab Matvec & Host Hidden-State Round-Trip)*:
+   Calling `model-session-next-piece!` to materialize hidden states executes
+   `+mg-op-lm-head-argmax+` (`248,320 x 2,560`) and injects an unintended greedy
+   sampled token before option suffixes, while `model-session-read-hidden-f32!`
+   + `gpu-prog-write-f32!` copies hidden rows across host `f32vector` memory.
+   Prevented by `model-session-forward-hidden!` (`run_lmhead = 0`),
+   `model-session-copy-hidden-to-buf!` (`gpu-prog-copy-buf!`), and
+   `decision-head-eval-metal-resident!`.
+2. *Failure Mode M23 (Redundant Multi-Turn Prefix Prefill & Pool Slot Leaks)*:
+   Cold-prefilling the repeated system and cumulative state prefix on every turn
+   wastes backbone compute; reusing one M15 slot for both prefix anchor and
+   option fork would clobber state. Prevented by `make-decision-head-prefix-cache`
+   with disjoint `prefix_slot != q_slot` and `unwind-protect` release.
+3. *Failure Mode M24 (Partial Multi-Kind DecisionHeadProfile Support)*:
+   `Models.profile` declares `'option-set-interactor-bilinear`, `'linear-probe`,
+   and `'mlp-verifier` with `'gelu-exact | 'silu | 'relu` activations, but only
+   the first had live CPU + Metal evaluators. Prevented by total multi-kind
+   dispatch in `decision-head.ss` and `decision-head-metal.ss`.
+4. *Failure Mode M25 (Stale Mode Naming)*:
+   Retaining an out-of-process alias mode name obscures the in-process model-bundled
+   architecture. Replaced cleanly with canonical `'decision-head` across
+   `Profiles.Config` and `Reasoning.temporal-causality` with zero alias shims.
+
+** 2. Module Ownership & Interface Architecture
+
+- `models/profile/decision-head-profile.ss`: declarative POO
+  `DecisionHeadProfile.`, `LinearProbeDecisionHeadProfile.`,
+  `MlpVerifierDecisionHeadProfile.`, and profile-driven auto-inference.
+- `models/mtl-graph/dsl.ss`: `model-session-forward-hidden!` (`run_lmhead = 0`)
+  and `model-session-copy-hidden-to-buf!` (`gpu-prog-copy-buf!`).
+- `reasoning/temporal-causality/decision-head.ss`: multi-kind pure-Scheme CPU
+  evaluator, `make-decision-head-prefix-cache`, and zero-copy resident
+  `decision-head-score-session!`.
+- `reasoning/temporal-causality/decision-head-metal.ss`: multi-kind single-tape
+  Metal UMA engine and `decision-head-eval-metal-resident!`.
+- `profiles/config/objects.ss` & `reasoning/temporal-causality/think-deduction.ss`:
+  canonical `'decision-head` fact-projection-mode governance.
+
+** 3. Requirements & Verification Scenarios
+
+*** Requirement: Zero-Copy GPU Hidden-State Handoff & LM-Head-Free Forward
+:PROPERTIES:
+:SYSML_REQ: REQ-ZPMD-1
+:REQ_MODALITY: MUST
+:END:
+
+Query and option hidden-state extraction MUST execute backbone passes with
+`run_lmhead = 0` and copy final-token hidden rows directly from backbone `b-h`
+into mounted decision-head `act-buf` in Metal UMA without host `f32vector`
+round-trips, preserving `<= 1e-3` Metal-vs-CPU parity.
+
+**** Scenario: Zero-Copy Resident Metal Evaluation Matches CPU Reference
+- GIVEN a live `model-session` with mounted Metal `decision-head`
+- WHEN `decision-head-score-session!` forwards query and `K` options via
+  `model-session-forward-hidden!` and `model-session-copy-hidden-to-buf!`
+- THEN `lmHeadVocabCallsOnHead == 0`, `hostHiddenRoundTrips == 0`, and
+  `decision-head-eval-metal-resident!` matches `decision-head-eval-cpu` within
+  `1e-3` max logit error and identical argmax.
+
+*** Requirement: Cross-Turn M15 Prefix-Anchor Cache Safety
+:PROPERTIES:
+:SYSML_REQ: REQ-ZPMD-2
+:REQ_MODALITY: MUST
+:END:
+
+Multi-turn decision-head scoring MUST maintain an optional M15 GDN Pool
+prefix-anchor slot disjoint from per-turn query slots, restoring cached prefixes
+and forwarding only delta tokens on hit, resetting cleanly on mismatch, and
+releasing per-turn slots on exit.
+
+**** Scenario: Multi-Turn Incident Triage Reuses Shared Prefix Anchor
+- GIVEN a 4-turn decision-head loop with a `decision-head-prefix-cache`
+- WHEN Turn 1 seeds the shared prefix anchor and Turns 2--4 share that prefix
+- THEN Turns 2--4 hit the prefix anchor (`prefixCacheHits == 3`), forward only
+  delta tokens, preserve `prefix_slot != q_slot`, and leak `0` M15 pool slots.
+
+*** Requirement: Universal Multi-Kind DecisionHeadProfile Execution
+:PROPERTIES:
+:SYSML_REQ: REQ-ZPMD-3
+:REQ_MODALITY: MUST
+:END:
+
+`Models.profile` and `Reasoning.temporal-causality` MUST support all three
+`DecisionHeadKindSymbol` kinds (`'option-set-interactor-bilinear`,
+`'linear-probe`, `'mlp-verifier`) with `'gelu-exact`, `'silu`, and `'relu`
+activations in both pure-Scheme CPU and single-tape Metal UMA engines.
+
+**** Scenario: All Three Head Kinds Pass Metal-vs-CPU Parity on Real GPU
+- GIVEN valid safetensors weights for `'option-set-interactor-bilinear`,
+  `'linear-probe`, and `'mlp-verifier`
+- WHEN each head is loaded via its `DecisionHeadProfile` and mounted on Metal
+- THEN every head executes in a single Metal command tape, survives
+  `gpu-prog-reset!`, and matches CPU reference logits within `1e-3`.
+
+*** Requirement: Canonical Fact-Projection Mode Closure
+:PROPERTIES:
+:SYSML_REQ: REQ-ZPMD-4
+:REQ_MODALITY: MUST
+:END:
+
+`Profiles.Config` and `Reasoning.temporal-causality` MUST use the canonical
+symbol `'decision-head` as the certified decision-head fact-projection mode
+with zero compatibility alias shims and zero weight reloads on hot config switch.
+
+**** Scenario: Hot Policy Switch Uses Canonical Mode with Zero Reloads
+- GIVEN an active `.data/config/interface.ss` switching `fact-projection-mode`
+  from `'dfa-constrained` to `'decision-head`
+- THEN certified projection transitions from blocked to admitted with
+  `weightReloads == 0`.
+
+** 4. Resource & Latency Budgets
+
+| Metric | Target Budget | Verification Gate |
+|---|---|---|
+| LM-head vocab calls during decision-head scoring | 0 calls | Lean + Quint + live bench |
+| Host `f32vector` hidden-state round-trips (Metal) | 0 round-trips | Lean + live bench |
+| Metal vs CPU parity across all 3 head kinds | `<= 1e-3` max logit diff | Live Metal silicon bench |
+| M15 GDN Pool leaked slots across multi-turn loop | 0 slots | Lean + Quint + live bench |
+| 5-turn combined E2E speedup (`OpenJEV-4B Q4_0`) | `>= 5.0x` over flat baseline | `just bench-openjev-ceiling30` |
+
+** 5. Formal Proof & Verification Evidence
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`, 0 `axiom`):
+  [[file:../../dev/proofs/lean/ZeroCopyPrefixMultiKindDecisionHeadSafety.lean][ZeroCopyPrefixMultiKindDecisionHeadSafety.lean]]
+- Quint Apalache (12 steps) + Rust simulator (`50,000 x 10 = 500k` steps):
+  [[file:../../dev/proofs/quint/zerocopy_prefix_multikind_decision_head_spec.qnt][zerocopy_prefix_multikind_decision_head_spec.qnt]]
+- Strict SysML v2:
+  [[file:../../dev/sysml/compiler/structural-context/zerocopy-prefix-multikind-decision-head.sysml][zerocopy-prefix-multikind-decision-head.sysml]]
+- Live Metal Silicon Benchmark:
+  [[file:../../benchmarks/openjev-ceiling30-zerocopy-prefix-multikind-bench.ss][openjev-ceiling30-zerocopy-prefix-multikind-bench.ss]]

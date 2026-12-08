@@ -50,7 +50,7 @@ package ThinkingControlLineageRewind {
 
   requirement <'REQ-TCLR-1'> CertifiedFactProjectionAndNetGainShortCircuitReq {
     doc /* Live <think> short-circuiting MUST use a certified fact-projection
-           mode (dfa-constrained, decision-head-sidecar, or tool-boundary) rather
+           mode (dfa-constrained, decision-head, or tool-boundary) rather
            than unconstrained free-prose regex, and MUST trigger ONLY when
            estimated remaining thinking tokens strictly exceed injection plus
            answer overhead (uncertifiedShortCircs == 0, netNegativeShortCircs == 0). */

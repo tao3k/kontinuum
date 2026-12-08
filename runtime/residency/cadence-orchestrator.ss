@@ -24,10 +24,10 @@
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/evolution/wave-window-meter)
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
 
-(export (import: :tao3k/kontinuum/runtime/evolution/wave-window-meter)
+(export (import: :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
         CadenceStageProto.
         CadenceOrchestratorProto.
         make-cadence-orchestrator

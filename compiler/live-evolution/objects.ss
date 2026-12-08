@@ -46,7 +46,7 @@
                  make-marlin-execution-receipt
                  reconcile-marlin-execution-receipt)
         :tao3k/kontinuum/csrc/ffi
-        (only-in "../../runtime/evolution/atomic.ss"
+        (only-in "../../reasoning/evolution/atomic.ss"
                  make-fx-counter
                  fx-counter-ref
                  fx-counter-cas!

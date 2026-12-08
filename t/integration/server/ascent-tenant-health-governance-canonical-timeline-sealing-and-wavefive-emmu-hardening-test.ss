@@ -40,10 +40,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
-        :tao3k/kontinuum/runtime/evolution/transport-interface
-        :tao3k/kontinuum/runtime/evolution/declarative-engine
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/evolution/transport-interface
+        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export ascent-tenant-health-governance-canonical-timeline-sealing-and-wavefive-emmu-hardening-test)

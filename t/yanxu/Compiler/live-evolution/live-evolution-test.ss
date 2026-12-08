@@ -19,7 +19,7 @@
                  CanonicalClientRouteType
                  AdmittedServerRouteType
                  CanonicalOpenAIGenerateRequestType)
-        (only-in "../../../../runtime/evolution/atomic.ss"
+        (only-in "../../../../reasoning/evolution/atomic.ss"
                  make-oneshot-cell
                  oneshot-cell-state
                  oneshot-cell-promote!))

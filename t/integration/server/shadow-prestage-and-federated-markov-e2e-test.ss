@@ -23,10 +23,10 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/evolution/overclock-pareto
-        :tao3k/kontinuum/runtime/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/evolution/workload-feedback-mutator
-        :tao3k/kontinuum/runtime/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator
+        :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/server/actor-protocol/ensemble-host

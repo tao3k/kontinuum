@@ -31,12 +31,12 @@
         (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/evolution/ascent-lineage-oracle
-        :tao3k/kontinuum/runtime/evolution/declarative-engine
-        :tao3k/kontinuum/runtime/evolution/lineage-registry
-        :tao3k/kontinuum/runtime/evolution/federated-lineage
-        :tao3k/kontinuum/runtime/evolution/ensemble-federation
-        :tao3k/kontinuum/runtime/evolution/gossip-scoring
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/lineage-registry
+        :tao3k/kontinuum/reasoning/lineage/federated-lineage
+        :tao3k/kontinuum/reasoning/evolution/ensemble-federation
+        :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
@@ -541,7 +541,7 @@
           (finally (%cleanup-dir! dir)))))
 
     (test-case "REQ-JPROTO-95: Structural hygiene gate (rt_srv=0, pure Ascent, build.ss <= 60 LOC, <800L)"
-      (let* ((ao-lines   (%read-all-lines "runtime/evolution/ascent-lineage-oracle.ss"))
+      (let* ((ao-lines   (%read-all-lines "reasoning/lineage/ascent-lineage-oracle.ss"))
              (ao-has-srv (ormap (lambda (l) (%str-contains? l "/server/")) ao-lines))
              (ao-has-ffi (ormap (lambda (l) (%str-contains? l "/csrc/")) ao-lines))
              (build-loc  (length (%read-all-lines "build.ss")))

@@ -91,4 +91,19 @@
                           (cons 'decision-head-profile dhp)))))
         (check (.@ dhp head-profile-id) => 'custom-32b-head)
         (check (.@ dhp set-layers) => 4)
-        (check (.@ (.@ mp decision-head-profile) input-dim) => 5120)))))
+        (check (.@ (.@ mp decision-head-profile) input-dim) => 5120)))
+
+    (test-case "M24+M25 multi-kind DecisionHeadProfile prototypes and canonical decision-head mode"
+      (check (.@ LinearProbeDecisionHeadProfile. head-kind) => 'linear-probe)
+      (check (.@ MlpVerifierDecisionHeadProfile. head-kind) => 'mlp-verifier)
+      (let ((mlp (derive-decision-head-profile
+                   MlpVerifierDecisionHeadProfile.
+                   '((head-profile-id . verifier-silu)
+                     (input-dim . 2560)
+                     (ffn-dim . 512)
+                     (activation . silu)))))
+        (check (.@ mlp head-kind) => 'mlp-verifier)
+        (check (.@ mlp activation) => 'silu)
+        (check (.@ mlp ffn-dim) => 512))
+      (check (ascent-certified-projection-mode? 'decision-head) => #t)
+      (check (ascent-certified-projection-mode? 'decision-head-sidecar) => #f))))

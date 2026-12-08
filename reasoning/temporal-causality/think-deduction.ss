@@ -382,7 +382,7 @@
 (def (ascent-certified-projection-mode? m) => :boolean
   (and (symbol? m)
        (or (eq? m 'dfa-constrained)
-           (eq? m 'decision-head-sidecar)
+           (eq? m 'decision-head)
            (eq? m 'tool-boundary))))
 
 (def (ascent-short-circuit-net-gain? (est-remaining : :fixnum)
@@ -451,7 +451,7 @@
             (apply string-append (reverse (cons (substring text i n) chunks)))))))))
 
 ;; M13 + M14: Certified `<think>` deduction wrapper enforcing:
-;;   1. Certified fact-projection mode (`dfa-constrained | decision-head-sidecar | tool-boundary`),
+;;   1. Certified fact-projection mode (`dfa-constrained | decision-head | tool-boundary`),
 ;;   2. Strict net-gain short-circuit gating (`est-remaining > inject-cost + answer-overhead`),
 ;;   3. Clean `</think>\n\n` closure token without verbose `[Ascent verified: ...]` echo.
 (def (ascent-deduce-certified-think-state (spec : ascent-think-spec)

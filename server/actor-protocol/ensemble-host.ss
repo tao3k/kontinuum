@@ -32,7 +32,7 @@
         :std/time/timeout
         :std/ensemble/network
         :std/ensemble/ucan/interface
-        :tao3k/kontinuum/runtime/evolution/transport-interface
+        :tao3k/kontinuum/reasoning/evolution/transport-interface
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/wire-frame-codec
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
