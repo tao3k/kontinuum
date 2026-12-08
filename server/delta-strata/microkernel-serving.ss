@@ -31,6 +31,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -316,47 +317,89 @@
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (%srv-json #f 400 (hash ("error" "invalid-json-body")))
-        (let-values (((ok? code res)
-                      (plan-unified-serving-head-dispatch
-                        (hash-get j "tenant_domain")
-                        gpu-wave-us: (or (hash-get j "gpu_wave_us") 3910)
-                        est-lmhead-us: (or (hash-get j "est_lmhead_us") 150)
-                        spawn-overhead-us: (or (hash-get j "spawn_overhead_us") +serving-default-spawn-overhead-us+)
-                        n-reqs: (or (hash-get j "n_reqs") 32)
-                        dirty-count: (or (hash-get j "dirty_count") 0)
-                        ctx-tokens: (or (hash-get j "ctx_tokens") 4096)
-                        live-avail-mib: (or (hash-get j "live_avail_mib") 8192)
-                        retention-bps: (or (hash-get j "retention_bps") 9000)
-                        router-mass-bps: (or (hash-get j "router_mass_bps") 9000)
-                        os-pressure-level: (or (hash-get j "os_pressure_level") 0)
-                        audit-exact?: (if (hash-get j "audit_exact") #t #f))))
-          (when (fx= code 403)
-            (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
-          (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))
+        (let-values (((tok? tc tmsg) (validate-u32-tenant-domain (hash-get j "tenant_domain"))))
+          (if (not tok?)
+            (begin
+              (when (fx= tc 403)
+                (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+              (%srv-json #f tc (hash ("error" tmsg))))
+            (let ((gpu-us   (rc-opt-exact-int j "gpu_wave_us" 3910 (- +rc-max-ts-ms+) +rc-max-ts-ms+))
+                  (lmh-us   (rc-opt-exact-int j "est_lmhead_us" 150 (- +rc-max-ts-ms+) +rc-max-ts-ms+))
+                  (spawn-us (rc-opt-exact-int j "spawn_overhead_us" +serving-default-spawn-overhead-us+ (- +rc-max-ts-ms+) +rc-max-ts-ms+))
+                  (n-reqs   (rc-opt-exact-int j "n_reqs" 32 (- +rc-max-u32+) +rc-max-u32+))
+                  (dirty    (rc-opt-exact-int j "dirty_count" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (ctx-toks (rc-opt-exact-int j "ctx_tokens" 4096 (- +rc-max-u32+) +rc-max-u32+))
+                  (avail-mb (rc-opt-exact-int j "live_avail_mib" 8192 (- +rc-max-u32+) +rc-max-u32+))
+                  (ret-bps  (rc-opt-exact-int j "retention_bps" 9000 (- +rc-max-u32+) +rc-max-u32+))
+                  (mass-bps (rc-opt-exact-int j "router_mass_bps" 9000 (- +rc-max-u32+) +rc-max-u32+))
+                  (plvl     (rc-opt-exact-int j "os_pressure_level" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (audit?   (rc-opt-bool j "audit_exact" #f)))
+              (if (rc-any-invalid? (list gpu-us lmh-us spawn-us n-reqs dirty ctx-toks
+                                         avail-mb ret-bps mass-bps plvl audit?))
+                (%srv-json #f 400 (hash ("error" "invalid-head-plan-params")))
+                (let-values (((ok? code res)
+                              (plan-unified-serving-head-dispatch
+                                (hash-get j "tenant_domain")
+                                gpu-wave-us: gpu-us
+                                est-lmhead-us: lmh-us
+                                spawn-overhead-us: spawn-us
+                                n-reqs: n-reqs
+                                dirty-count: dirty
+                                ctx-tokens: ctx-toks
+                                live-avail-mib: avail-mb
+                                retention-bps: ret-bps
+                                router-mass-bps: mass-bps
+                                os-pressure-level: plvl
+                                audit-exact?: audit?)))
+                  (when (fx= code 403)
+                    (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+                  (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))))))
 
    ((and (string=? method "POST") (string=? path "/v1/serving/cache-gate"))
     (%bump! gw 'serving)
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (%srv-json #f 400 (hash ("error" "invalid-json-body")))
-        (let-values (((ok? code res)
-                      (evaluate-emmu-cache-feedback-gate
-                        (hash-get j "owner_tenant")
-                        (hash-get j "req_tenant")
-                        native-only?: (if (hash-key? j "native_only") (if (hash-get j "native_only") #t #f) #t)
-                        planes-disjoint?: (if (hash-key? j "planes_disjoint") (if (hash-get j "planes_disjoint") #t #f) #t)
-                        pack-restore-syscalls: (or (hash-get j "pack_restore_syscalls") 0)
-                        rollback-restore-syscalls: (or (hash-get j "rollback_restore_syscalls") 0)
-                        model-reload-count: (or (hash-get j "model_reload_count") 0)
-                        aux-router-ram-mb: (or (hash-get j "aux_router_ram_mb") 0)
-                        peak-phys-mb: (or (hash-get j "peak_phys_mb") 320)
-                        peak-mtl-mb: (or (hash-get j "peak_mtl_mb") 280)
-                        darwin-headroom-mb: (or (hash-get j "darwin_headroom_mb") 8192)
-                        pack-retracted-after: (or (hash-get j "pack_retracted_after") 0)
-                        total-nan-inf: (or (hash-get j "total_nan_inf") 0))))
-          (when (fx= code 403)
-            (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
-          (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))
+        (let-values (((aok? ac amsg) (authorize-u32-tenant-match
+                                       (hash-get j "owner_tenant")
+                                       (hash-get j "req_tenant"))))
+          (if (not aok?)
+            (begin
+              (when (fx= ac 403)
+                (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+              (%srv-json #f ac (hash ("error" amsg))))
+            (let ((native?  (rc-opt-bool j "native_only" #t))
+                  (disj?    (rc-opt-bool j "planes_disjoint" #t))
+                  (pack-sys (rc-opt-exact-int j "pack_restore_syscalls" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (rb-sys   (rc-opt-exact-int j "rollback_restore_syscalls" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (reloads  (rc-opt-exact-int j "model_reload_count" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (aux-mb   (rc-opt-exact-int j "aux_router_ram_mb" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (phys-mb  (rc-opt-exact-int j "peak_phys_mb" 320 (- +rc-max-u32+) +rc-max-u32+))
+                  (mtl-mb   (rc-opt-exact-int j "peak_mtl_mb" 280 (- +rc-max-u32+) +rc-max-u32+))
+                  (darw-mb  (rc-opt-exact-int j "darwin_headroom_mb" 8192 (- +rc-max-u32+) +rc-max-u32+))
+                  (retract  (rc-opt-exact-int j "pack_retracted_after" 0 (- +rc-max-u32+) +rc-max-u32+))
+                  (nan-inf  (rc-opt-exact-int j "total_nan_inf" 0 (- +rc-max-u32+) +rc-max-u32+)))
+              (if (rc-any-invalid? (list native? disj? pack-sys rb-sys reloads aux-mb
+                                         phys-mb mtl-mb darw-mb retract nan-inf))
+                (%srv-json #f 400 (hash ("error" "invalid-cache-gate-params")))
+                (let-values (((ok? code res)
+                              (evaluate-emmu-cache-feedback-gate
+                                (hash-get j "owner_tenant")
+                                (hash-get j "req_tenant")
+                                native-only?: native?
+                                planes-disjoint?: disj?
+                                pack-restore-syscalls: pack-sys
+                                rollback-restore-syscalls: rb-sys
+                                model-reload-count: reloads
+                                aux-router-ram-mb: aux-mb
+                                peak-phys-mb: phys-mb
+                                peak-mtl-mb: mtl-mb
+                                darwin-headroom-mb: darw-mb
+                                pack-retracted-after: retract
+                                total-nan-inf: nan-inf)))
+                  (when (fx= code 403)
+                    (%with-gw-lock gw (lambda () (set! gw.auth-403-blocked (fx+ gw.auth-403-blocked 1)))))
+                  (if ok? (%srv-json #t code res) (%srv-json #f code (hash ("error" res))))))))))))
 
    ;; --- Island 1a: `/v1/microkernel/async/*` STRICTLY BEFORE `/v1/microkernel/*` ---
    ((%has-prefix? "/v1/microkernel/async/" path)

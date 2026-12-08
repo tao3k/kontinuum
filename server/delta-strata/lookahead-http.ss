@@ -10,6 +10,7 @@
 
 (import :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export +emmu-effect-lookahead-predict+
@@ -57,28 +58,20 @@
     (let ((j (tl-parse-json body)))
       (if (not (hash-table? j))
         (%lookahead-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let ((pu  (or (hash-get j "probe_us") 1800))
-              (wu  (or (hash-get j "warmup_us") 14200))
-              (eu  (or (hash-get j "ep_issue_us") 600))
-              (gu  (or (hash-get j "gpu_wave_us") +lookahead-gpu-wave-us+))
-              (cu  (or (hash-get j "cpu_stage0_us") +lookahead-cpu-stage0-us+))
-              (nl  (or (hash-get j "n_layers") 40))
-              (dl  (or (hash-get j "horizon_delta") 2))
-              (lc  (or (hash-get j "layer_compute_us") 4459))
-              (xf  (or (hash-get j "ep_xfer_us") 6400))
-              (hd  (or (hash-get j "hidden_dim") 2048))
-              (ne  (or (hash-get j "num_experts") 256))
-              (rk  (or (hash-get j "rank") 16)))
-          (if (not (and (integer? pu) (>= pu 0)
-                        (integer? wu) (>= wu 0)
-                        (integer? eu) (>= eu 0)
-                        (integer? gu) (> gu 0)
-                        (integer? cu) (>= cu 0)
-                        (integer? nl) (> nl 1)
-                        (integer? dl) (>= dl 1) (<= dl +lookahead-max-horizon+) (< dl nl)
-                        (integer? hd) (> hd 0)
-                        (integer? ne) (> ne 0)
-                        (integer? rk) (> rk 0) (<= rk hd) (<= rk ne)))
+        (let ((pu  (rc-opt-exact-int j "probe_us" 1800 0 +rc-max-ts-ms+))
+              (wu  (rc-opt-exact-int j "warmup_us" 14200 0 +rc-max-ts-ms+))
+              (eu  (rc-opt-exact-int j "ep_issue_us" 600 0 +rc-max-ts-ms+))
+              (gu  (rc-opt-exact-int j "gpu_wave_us" +lookahead-gpu-wave-us+ 1 +rc-max-ts-ms+))
+              (cu  (rc-opt-exact-int j "cpu_stage0_us" +lookahead-cpu-stage0-us+ 0 +rc-max-ts-ms+))
+              (nl  (rc-opt-exact-int j "n_layers" 40 2 +rc-max-u32+))
+              (dl  (rc-opt-exact-int j "horizon_delta" 2 1 +lookahead-max-horizon+))
+              (lc  (rc-opt-exact-int j "layer_compute_us" 4459 0 +rc-max-ts-ms+))
+              (xf  (rc-opt-exact-int j "ep_xfer_us" 6400 0 +rc-max-ts-ms+))
+              (hd  (rc-opt-exact-int j "hidden_dim" 2048 1 +rc-max-u32+))
+              (ne  (rc-opt-exact-int j "num_experts" 256 1 +rc-max-u32+))
+              (rk  (rc-opt-exact-int j "rank" 16 1 +rc-max-u32+)))
+          (if (or (rc-any-invalid? (list pu wu eu gu cu nl dl lc xf hd ne rk))
+                  (>= dl nl) (> rk hd) (> rk ne))
             (%lookahead-json-resp #f 400 (hash ("error" "invalid-slack-plan-params")))
             (%lookahead-json-resp
               #t 200

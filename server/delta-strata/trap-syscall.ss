@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export +emmu-effect-trap-suspend+
@@ -649,28 +650,27 @@
    ((and (equal? method "GET") (equal? path "/v1/traps/telemetry"))
     (%trap-json-resp #t 200 (trap-table-telemetry tbl)))
    ((and (equal? method "POST") (equal? path "/v1/traps/reap"))
-    (let* ((j  (if (fx> (string-length body) 0) (tl-parse-json body) (hash)))
-           (nt (and (hash-table? j) (hash-get j "now_tick"))))
-      (if (not j)
+    (let ((j (if (fx> (string-length body) 0) (tl-parse-json body) (hash))))
+      (if (not (hash-table? j))
         (%trap-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (%trap-json-resp #t 200
-                         (trap-table-reap-expired!
-                           tbl now-tick: (and (fixnum? nt) nt))))))
+        (let ((nt (rc-opt-exact-int j "now_tick" #f 0 +rc-max-ts-ms+)))
+          (if (eq? nt 'invalid)
+            (%trap-json-resp #f 400 (hash ("error" "invalid-reap-params")))
+            (%trap-json-resp #t 200
+                             (trap-table-reap-expired! tbl now-tick: nt)))))))
    ((and (equal? method "POST") (equal? path "/v1/traps/tax-savings"))
     (let ((j (tl-parse-json body)))
-      (if (not j)
+      (if (not (hash-table? j))
         (%trap-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let ((nt (hash-get j "n_thoughts"))
-              (ds (hash-get j "d_src"))
-              (dd (hash-get j "d_dst"))
-              (r  (hash-get j "rank"))
-              (jb (or (hash-get j "baseline_json_bytes") 4096))
-              (rt (or (hash-get j "baseline_reprefill_tokens") 1024))
-              (nl (or (hash-get j "n_layers") 40)))
-          (if (not (and (fixnum? nt) (fx> nt 0)
-                        (fixnum? ds) (fx> ds 0)
-                        (fixnum? dd) (fx> dd 0)
-                        (fixnum? r)  (fx> r 0) (fx<= r ds) (fx<= r dd)))
+        (let ((nt (rc-opt-exact-int j "n_thoughts" 'invalid 1 +rc-max-u32+))
+              (ds (rc-opt-exact-int j "d_src" 'invalid 1 +rc-max-u32+))
+              (dd (rc-opt-exact-int j "d_dst" 'invalid 1 +rc-max-u32+))
+              (r  (rc-opt-exact-int j "rank" 'invalid 1 +rc-max-u32+))
+              (jb (rc-opt-exact-int j "baseline_json_bytes" 4096 0 +rc-max-u64+))
+              (rt (rc-opt-exact-int j "baseline_reprefill_tokens" 1024 0 +rc-max-u32+))
+              (nl (rc-opt-exact-int j "n_layers" 40 1 +rc-max-u32+)))
+          (if (or (rc-any-invalid? (list nt ds dd r jb rt nl))
+                  (> r ds) (> r dd))
             (%trap-json-resp #f 400 (hash ("error" "invalid-tax-savings-params")))
             (%trap-json-resp #t 200
                              (hash ("handoff_tax"

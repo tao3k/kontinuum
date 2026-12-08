@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
@@ -232,10 +233,6 @@
       (hash-get req "prompt"))
      (else fallback-body))))
 
-(def (%json-float obj key default-val)
-  (let ((v (and (hash-table? obj) (hash-get obj key))))
-    (if (number? v) (exact->inexact v) default-val)))
-
 (def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
   (let* ((plane  (.@ gw plane))
          (strm   (.@ gw streamer))
@@ -281,11 +278,15 @@
          (slot          (if is-gemma? 1 2))
          (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
          (max-toks      (max 1 (min 1024 (http-json-int req "max_tokens" 256))))
-         (temp          (%json-float req "temperature" 0.0))
+         (temp          (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
          (strategy      (http-json-string req "decode_strategy" "tree-spec"))
          (turns-wire    (%extract-chat-turns-wire req body))
          (stream-false? (eq? (hash-get req "stream") #f)))
-    (%with-serialized-big-admission! gw
+    (if (eq? temp 'invalid)
+      (http-send-json! conn "400 Bad Request"
+        (hash ("error" "invalid-temperature")
+              ("detail" "temperature must be a finite real in [0.0, 2.0]")))
+      (%with-serialized-big-admission! gw
       (lambda ()
         (%ensure-worker-alive! gw)
         (if stream-false?
@@ -335,7 +336,7 @@
                   (lambda ()
                     (let ((done (string->utf8 "data: [DONE]\n\n")))
                       (write-subu8vector done 0 (u8vector-length done) conn)
-                      (force-output conn))))))))))))
+                      (force-output conn)))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try

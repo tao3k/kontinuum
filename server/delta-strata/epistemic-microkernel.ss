@@ -32,6 +32,7 @@
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront
@@ -499,34 +500,50 @@
     (let ((j (if (fx> (string-length body) 0) (tl-parse-json body) (hash))))
       (if (not (hash-table? j))
         (%mk-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let-values (((ok? code res)
-                      (plan-microkernel-co-governance
-                        audit-exact?: (if (hash-get j "audit_exact") #t #f)
-                        pressure-level: (or (hash-get j "pressure_level") 0)
-                        req-ring-banks: (or (hash-get j "req_ring_banks") 2)
-                        cbf-headroom-mb: (or (hash-get j "cbf_headroom_mb") 4096)
-                        cbf-floor-mb: (or (hash-get j "cbf_floor_mb") +microkernel-default-cbf-floor-mb+)
-                        lyapunov-contracting?: (if (hash-key? j "lyapunov_contracting")
-                                                 (if (hash-get j "lyapunov_contracting") #t #f)
-                                                 #t)
-                        req-wavefront-width: (or (hash-get j "req_wavefront_width") 4)
-                        kbp-available?: (if (hash-key? j "kbp_available")
-                                          (if (hash-get j "kbp_available") #t #f)
-                                          #t)
-                        kbp-tensor-bytes: (or (hash-get j "kbp_tensor_bytes") 0)
-                        req-spec-us: (or (hash-get j "req_spec_us") 16600))))
-          (if ok? (%mk-json-resp #t code res) (%mk-json-resp #f code (hash ("error" res))))))))
+        (let ((audit?    (rc-opt-bool j "audit_exact" #f))
+              (plvl      (rc-opt-exact-int j "pressure_level" 0 0 3))
+              (banks     (rc-opt-exact-int j "req_ring_banks" 2 1 4))
+              (cbf-mb    (rc-opt-exact-int j "cbf_headroom_mb" 4096 0 +rc-max-u32+))
+              (cbf-floor (rc-opt-exact-int j "cbf_floor_mb" +microkernel-default-cbf-floor-mb+ 0 +rc-max-u32+))
+              (lyap?     (rc-opt-bool j "lyapunov_contracting" #t))
+              (width     (rc-opt-exact-int j "req_wavefront_width" 4 1 16))
+              (kbp?      (rc-opt-bool j "kbp_available" #t))
+              (kbp-bytes (rc-opt-exact-int j "kbp_tensor_bytes" 0 0 +rc-max-u64+))
+              (spec-us   (rc-opt-exact-int j "req_spec_us" 16600 0 +rc-max-ts-ms+)))
+          (if (rc-any-invalid? (list audit? plvl banks cbf-mb cbf-floor lyap?
+                                     width kbp? kbp-bytes spec-us))
+            (%mk-json-resp #f 400 (hash ("error" "invalid-governance-plan-params")))
+            (let-values (((ok? code res)
+                          (plan-microkernel-co-governance
+                            audit-exact?: audit?
+                            pressure-level: plvl
+                            req-ring-banks: banks
+                            cbf-headroom-mb: cbf-mb
+                            cbf-floor-mb: cbf-floor
+                            lyapunov-contracting?: lyap?
+                            req-wavefront-width: width
+                            kbp-available?: kbp?
+                            kbp-tensor-bytes: kbp-bytes
+                            req-spec-us: spec-us)))
+              (if ok? (%mk-json-resp #t code res) (%mk-json-resp #f code (hash ("error" res))))))))))
    ((and (equal? method "POST") (equal? path "/v1/microkernel/roi"))
     (let ((j (if (fx> (string-length body) 0) (tl-parse-json body) (hash))))
       (if (not (hash-table? j))
         (%mk-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (%mk-json-resp #t 200
-          (compute-microkernel-wave-roi
-            cart-tokens-avoided: (or (hash-get j "cart_tokens_avoided") 2048)
-            vocab-size: (or (hash-get j "vocab_size") 152064)
-            active-cands: (or (hash-get j "active_cands") 128)
-            hidden-dim: (or (hash-get j "hidden_dim") 2048)
-            horizon-delta: (or (hash-get j "horizon_delta") 2))))))
+        (let ((cart-t (rc-opt-exact-int j "cart_tokens_avoided" 2048 0 +rc-max-u32+))
+              (vsize  (rc-opt-exact-int j "vocab_size" 152064 1 +rc-max-u32+))
+              (acands (rc-opt-exact-int j "active_cands" 128 1 +rc-max-u32+))
+              (hdim   (rc-opt-exact-int j "hidden_dim" 2048 1 +rc-max-u32+))
+              (hdelta (rc-opt-exact-int j "horizon_delta" 2 1 +rc-max-u32+)))
+          (if (rc-any-invalid? (list cart-t vsize acands hdim hdelta))
+            (%mk-json-resp #f 400 (hash ("error" "invalid-roi-params")))
+            (%mk-json-resp #t 200
+              (compute-microkernel-wave-roi
+                cart-tokens-avoided: cart-t
+                vocab-size: vsize
+                active-cands: acands
+                hidden-dim: hdim
+                horizon-delta: hdelta)))))))
    ;; Delegate to ADR-0120..0123 routers with universal normalized 3-value JSON contract!
    ((%str-prefix? "/v1/cartridges/" path)
     (%norm-any-route

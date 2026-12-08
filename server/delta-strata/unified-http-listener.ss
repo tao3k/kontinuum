@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-primary-route?)
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank
@@ -74,12 +75,12 @@
            (j (if trimmed-empty? (hash) (tl-parse-json body))))
       (if (not (hash-table? j))
         (%lst-json #f 400 (hash ("error" "invalid-json-body")))
-        (let ((ttl (hash-get j "ttl_ms"))
-              (now (hash-get j "now_ms")))
+        (let ((ttl (rc-opt-exact-int j "ttl_ms" #f 0 +rc-max-ts-ms+))
+              (now (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+)))
           (cond
-           ((and ttl (or (not (integer? ttl)) (not (exact? ttl)) (< ttl 0)))
+           ((eq? ttl 'invalid)
             (%lst-json #f 400 (hash ("error" "invalid-ttl-ms"))))
-           ((and now (or (not (integer? now)) (not (exact? now)) (< now 0)))
+           ((eq? now 'invalid)
             (%lst-json #f 400 (hash ("error" "invalid-now-ms"))))
            (else
             (let ((n (i8mm-head-bank-reap-idle! bk ttl-ms: ttl now-ms: now)))
@@ -100,8 +101,8 @@
            (j (if trimmed-empty? (hash) (tl-parse-json body))))
       (if (not (hash-table? j))
         (%lst-json #f 400 (hash ("error" "invalid-json-body")))
-        (let ((tbytes (hash-get j "target_bytes")))
-          (if (and tbytes (or (not (integer? tbytes)) (not (exact? tbytes)) (< tbytes 0)))
+        (let ((tbytes (rc-opt-exact-int j "target_bytes" #f 0 +rc-max-u64+)))
+          (if (eq? tbytes 'invalid)
             (%lst-json #f 400 (hash ("error" "invalid-target-bytes")))
             (let-values (((closed-n freed-b eff-b)
                           (head-bank-governor-trim! gov target-bytes: tbytes)))

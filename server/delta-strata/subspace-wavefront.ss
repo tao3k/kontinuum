@@ -28,6 +28,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
@@ -378,14 +379,17 @@
   (cond
    ((and (equal? method "POST") (equal? path "/v1/wavefront/subspace-plan"))
     (let ((j (tl-parse-json body)))
-      (if (not j)
+      (if (not (hash-table? j))
         (%wf-json-resp #f 400 (hash ("error" "invalid-json-body")))
-        (let ((V  (hash-get j "vocab_size"))
-              (H  (hash-get j "hidden_dim"))
+        (let ((V  (rc-opt-exact-int j "vocab_size" 'invalid 1 +rc-max-u32+))
+              (H  (rc-opt-exact-int j "hidden_dim" 'invalid 256 +rc-max-u32+))
+              (has-bc? (hash-key? j "branch_cands"))
               (bc (hash-get j "branch_cands")))
-          (if (not (and (fixnum? V) (fx> V 0) (fixnum? H) (fx>= H 256) (fx= (fxand H 255) 0)))
+          (if (or (rc-any-invalid? (list V H))
+                  (not (fx= (fxand H 255) 0))
+                  (and has-bc? (not (list? bc))))
             (%wf-json-resp #f 400 (hash ("error" "invalid-vocab-or-hidden-dim")))
-            (if bc
+            (if has-bc?
               (let-values (((ok? code u-or-e _offs stats) (coalesce-wavefront-subspaces V bc)))
                 (if (not ok?)
                   (%wf-json-resp #f code u-or-e)
@@ -393,15 +397,19 @@
                     (hash-put! out "bandwidth"
                                (compute-subspace-bandwidth-savings V (hash-get stats "union_count") H))
                     (%wf-json-resp #t 200 out))))
-              (let ((syn (hash-get j "syntax_ids"))
-                    (scp (hash-get j "scope_ids"))
-                    (den (or (hash-get j "deny_ids") '())))
-                (let-values (((ok? code c-or-e rep)
-                              (narrow-active-vocab-subspace V syn scope-ids: scp deny-ids: den)))
-                  (if (not ok?)
-                    (%wf-json-resp #f code c-or-e)
-                    (let ((out (hash-copy rep)))
-                      (hash-put! out "bandwidth"
-                                 (compute-subspace-bandwidth-savings V (hash-get rep "active_count") H))
-                      (%wf-json-resp #t 200 out)))))))))))
+              (let ((syn     (hash-get j "syntax_ids"))
+                    (scp     (hash-get j "scope_ids"))
+                    (has-dn? (hash-key? j "deny_ids"))
+                    (den     (hash-get j "deny_ids")))
+                (if (and has-dn? (not (list? den)))
+                  (%wf-json-resp #f 400 (hash ("error" "invalid-deny-ids")))
+                  (let-values (((ok? code c-or-e rep)
+                                (narrow-active-vocab-subspace V syn scope-ids: scp
+                                                              deny-ids: (if has-dn? den '()))))
+                    (if (not ok?)
+                      (%wf-json-resp #f code c-or-e)
+                      (let ((out (hash-copy rep)))
+                        (hash-put! out "bandwidth"
+                                   (compute-subspace-bandwidth-savings V (hash-get rep "active_count") H))
+                        (%wf-json-resp #t 200 out))))))))))))
    (else #f)))

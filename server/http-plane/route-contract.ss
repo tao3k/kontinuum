@@ -20,6 +20,9 @@
         admitted-server-route?
         assert-admitted-server-route!
         rc-opt-exact-int
+        rc-opt-bool
+        rc-opt-finite-float
+        rc-opt-string
         rc-any-invalid?
         rc-query-exact-int
         rc-single-segment-tail
@@ -43,6 +46,37 @@
       (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
         v
         'invalid)))))
+
+;;; Fail-closed strict JSON boolean extractor (`ADR-0170`).
+;;; Rejects truthy strings (`"false"`, `"no"`) and numeric coercions (`0`/`1`).
+(def (rc-opt-bool obj (key : :string) default)
+  (cond
+   ((not (hash-table? obj)) 'invalid)
+   ((not (hash-key? obj key)) default)
+   (else
+    (let ((v (hash-get obj key)))
+      (if (boolean? v) v 'invalid)))))
+
+;;; Fail-closed finite real extractor (`ADR-0170`).
+;;; Rejects `+nan.0`, `-nan.0`, `+inf.0`, `-inf.0`, non-reals, and out-of-range values.
+(def (rc-opt-finite-float obj (key : :string) default min-v max-v)
+  (cond
+   ((not (hash-table? obj)) 'invalid)
+   ((not (hash-key? obj key)) default)
+   (else
+    (let ((v (hash-get obj key)))
+      (if (and (real? v) (finite? v) (>= v min-v) (<= v max-v))
+        (exact->inexact v)
+        'invalid)))))
+
+;;; Fail-closed optional JSON string extractor (`ADR-0170`).
+(def (rc-opt-string obj (key : :string) default)
+  (cond
+   ((not (hash-table? obj)) 'invalid)
+   ((not (hash-key? obj key)) default)
+   (else
+    (let ((v (hash-get obj key)))
+      (if (string? v) v 'invalid)))))
 
 (def (rc-any-invalid? xs)
   => :boolean

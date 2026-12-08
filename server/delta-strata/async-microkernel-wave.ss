@@ -33,6 +33,7 @@
         :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
@@ -522,21 +523,33 @@
     (let ((j (if (fx> (string-length body) 0) (tl-parse-json body) (hash))))
       (if (not (hash-table? j))
         (%amk-json #f 400 (hash ("error" "invalid-json-body")))
-        (let ((nt (hash-get j "now_tick")))
-          (%amk-json #t 200 (reap-expired-microkernel-waves! wt now-tick: (and (integer? nt) nt)))))))
+        (let ((nt (rc-opt-exact-int j "now_tick" #f 0 +rc-max-ts-ms+)))
+          (if (eq? nt 'invalid)
+            (%amk-json #f 400 (hash ("error" "invalid-reap-params")))
+            (%amk-json #t 200 (reap-expired-microkernel-waves! wt now-tick: nt)))))))
    ((and (equal? method "POST") (equal? path "/v1/microkernel/async/plan-8d"))
     (let ((j (if (fx> (string-length body) 0) (tl-parse-json body) (hash))))
       (if (not (hash-table? j))
         (%amk-json #f 400 (hash ("error" "invalid-json-body")))
-        (let-values (((ok? code res)
-                      (plan-8d-endogenous-microkernel
-                        audit-exact?: (if (hash-get j "audit_exact") #t #f)
-                        pressure-level: (or (hash-get j "pressure_level") 0)
-                        escape-milli: (or (hash-get j "escape_milli") 100)
-                        endo-conf-milli: (or (hash-get j "endo_conf_milli") 800)
-                        margin-milli: (or (hash-get j "margin_milli") 500)
-                        mincore-bps: (or (hash-get j "mincore_bps") 9500)
-                        req-k: (or (hash-get j "req_k") 4)
-                        nan-inf-count: (or (hash-get j "nan_inf_count") 0))))
-          (if ok? (%amk-json #t code res) (%amk-json #f code (hash ("error" res))))))))
+        (let ((audit? (rc-opt-bool j "audit_exact" #f))
+              (plvl   (rc-opt-exact-int j "pressure_level" 0 (- +rc-max-u32+) +rc-max-u32+))
+              (esc    (rc-opt-exact-int j "escape_milli" 100 (- +rc-max-u32+) +rc-max-u32+))
+              (conf   (rc-opt-exact-int j "endo_conf_milli" 800 (- +rc-max-u32+) +rc-max-u32+))
+              (marg   (rc-opt-exact-int j "margin_milli" 500 (- +rc-max-u32+) +rc-max-u32+))
+              (minc   (rc-opt-exact-int j "mincore_bps" 9500 (- +rc-max-u32+) +rc-max-u32+))
+              (reqk   (rc-opt-exact-int j "req_k" 4 (- +rc-max-u32+) +rc-max-u32+))
+              (naninf (rc-opt-exact-int j "nan_inf_count" 0 (- +rc-max-u32+) +rc-max-u32+)))
+          (if (rc-any-invalid? (list audit? plvl esc conf marg minc reqk naninf))
+            (%amk-json #f 400 (hash ("error" "invalid-plan-8d-params")))
+            (let-values (((ok? code res)
+                          (plan-8d-endogenous-microkernel
+                            audit-exact?: audit?
+                            pressure-level: plvl
+                            escape-milli: esc
+                            endo-conf-milli: conf
+                            margin-milli: marg
+                            mincore-bps: minc
+                            req-k: reqk
+                            nan-inf-count: naninf)))
+              (if ok? (%amk-json #t code res) (%amk-json #f code (hash ("error" res))))))))))
    (else #f)))

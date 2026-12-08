@@ -27,6 +27,7 @@
                  fnv64-string)
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
 (export +gdn-cartridge-disk-schema+
@@ -428,13 +429,13 @@
     (%cart-json-resp #t 200 (bank-telemetry-snapshot bank)))
    ((and (equal? method "POST") (equal? path "/v1/cartridges/compose"))
     (let ((j (tl-parse-json body)))
-      (if (not j)
+      (if (not (hash-table? j))
         (%cart-json-resp #f 400 (hash ("error" "invalid-json-body")))
         (let* ((mids (hash-get j "module_ids"))
                (dt   (hash-get j "domain_tag"))
                (ps   (hash-get j "policy_seal"))
-               (sraw (hash-get j "strategy"))
-               (strat (cond ((or (not sraw) (equal? sraw "tree")) 'tree)
+               (sraw (rc-opt-string j "strategy" "tree"))
+               (strat (cond ((equal? sraw "tree") 'tree)
                             ((equal? sraw "linear") 'linear)
                             (else 'invalid))))
           (let-values (((ok? code c-or-e meta)
