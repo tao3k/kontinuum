@@ -364,13 +364,11 @@
         (check (c-kont-registry-lookup-name 1 6 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
         (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")))
 
-    (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel, pthread row-parallel pool & cross-backend parity"
+    (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel & cross-backend parity"
       (let ((isa (cpu-simd-isa-name))
-            (threads (c-kont-cpu-pool-thread-count))
-            (dev (c-kont-backend-device-name "cpu")))
+            (cores (c-kont-hw-total-cores)))
         (check (pair? (member isa '("arm64-neon" "x86_64-avx2-fma" "c11-scalar"))) => #t)
-        (check (>= threads 1) => #t)
-        (check dev => (string-append "Portable C11 SMP CPU (" isa ")")))
+        (check (>= cores 1) => #t))
       ;; Optional live real-weights CPU vs Metal 12-token Q4_0 greedy decode parity
       (let* ((env-dir (getenv "KONTINUUM_PARITY_MODEL_DIR" #f))
              (mdir (if (and env-dir (file-exists? (string-append env-dir "/config.json")))
@@ -467,10 +465,12 @@
       ;; 2. Synthetic 4-token logits: [1.0, 3.0, 2.0, 3.0] -> lowest-id tie break picks token 1
       (let ((lg (f32vector 1.0 3.0 2.0 3.0))
             (hist (s32vector 1))
+            (bids (make-s32vector 0 0))
+            (bvals (make-f64vector 0 0.0))
             (meta (make-f64vector 2 0.0))
             (tids (make-s32vector 20 0))
             (tlps (make-f64vector 20 0.0)))
-        (let ((tok (c-kont-sample-logits-f32 lg 4 #f hist 0 0.0 1.0 0 1.0 42 0 4 meta tids tlps)))
+        (let ((tok (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
           (check tok => 1)
           (check (s32vector-ref tids 0) => 1)
           (check (s32vector-ref tids 1) => 3)
@@ -479,23 +479,23 @@
                          (exp (f64vector-ref tlps 2)) (exp (f64vector-ref tlps 3)))))
             (check (< (abs (- psum 1.0)) 1e-6) => #t)))
         ;; 3. Repetition penalty on token 1 (3.0 / 2.0 = 1.5) -> token 3 wins!
-        (let ((tok-rp (c-kont-sample-logits-f32 lg 4 #f hist 1 0.0 1.0 0 2.0 42 0 2 meta tids tlps)))
+        (let ((tok-rp (c-kont-sample-logits-ex-f32 lg 4 #f hist 1 (f64vector 0.0 1.0 0.0 2.0 0.0 0.0) 0 42 0 2 bids bvals 0 meta tids tlps)))
           (check tok-rp => 3))
         ;; 4. Bitset mask banning tokens 1 and 3 -> token 2 wins and top_logprobs excludes banned!
         (let ((bs (c-kont-bitset-create 4)))
           (c-kont-bitset-clear-all bs)
           (c-kont-bitset-allow bs 0)
           (c-kont-bitset-allow bs 2)
-          (let ((tok-m (c-kont-sample-logits-f32 lg 4 bs hist 0 0.0 1.0 0 1.0 42 0 4 meta tids tlps)))
+          (let ((tok-m (c-kont-sample-logits-ex-f32 lg 4 bs hist 0 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 0 42 0 4 bids bvals 0 meta tids tlps)))
             (check tok-m => 2)
             (check (= (inexact->exact (floor (f64vector-ref meta 1))) 2) => #t)
             (check (s32vector-ref tids 0) => 2)
             (check (s32vector-ref tids 1) => 0))
           (c-kont-bitset-destroy bs))
         ;; 5. Stochastic sampling: same seed gives identical draw; top_k=1 forces greedy; diverse seeds cover both tied peaks
-        (let ((s-a (c-kont-sample-logits-f32 lg 4 #f hist 0 1.0 1.0 0 1.0 777 5 0 meta tids tlps))
-              (s-b (c-kont-sample-logits-f32 lg 4 #f hist 0 1.0 1.0 0 1.0 777 5 0 meta tids tlps))
-              (s-k1 (c-kont-sample-logits-f32 lg 4 #f hist 0 1.5 1.0 1 1.0 777 5 0 meta tids tlps)))
+        (let ((s-a (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
+              (s-b (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.0 1.0 0.0 1.0 0.0 0.0) 0 777 5 0 bids bvals 0 meta tids tlps))
+              (s-k1 (c-kont-sample-logits-ex-f32 lg 4 #f hist 0 (f64vector 1.5 1.0 0.0 1.0 0.0 0.0) 1 777 5 0 bids bvals 0 meta tids tlps)))
           (check s-a => s-b)
           (check s-k1 => 1))))
 

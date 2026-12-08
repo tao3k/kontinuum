@@ -14,7 +14,7 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/smp-plane/smp-executor)
+        :tao3k/kontinuum/server/compute-plane/worker-executor)
 
 (export *kv-pf-chan*
         *kv-pf-hint-ch*

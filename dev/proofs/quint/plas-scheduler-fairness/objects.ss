@@ -24,7 +24,7 @@
     identity: 'plas-scheduler-fairness
     scope-paths: '("csrc/core/scheduler.c"
                    "models/oracles/spec-batch-oracles.ss"
-                   "server/smp-plane/smp-prep.ss")
+                   "server/compute-plane/batch-prep.ss")
     quint-spec: "dev/proofs/quint/plas-scheduler-fairness/plas_scheduler_fairness.qnt"
     quint-adversarial: "dev/proofs/quint/plas-scheduler-fairness/plas_scheduler_fairness_adversarial.qnt"
     quint-invariant: "invAll"

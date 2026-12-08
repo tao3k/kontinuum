@@ -25,10 +25,7 @@
     "static int32_t gd_write_f32_shim(kont_gpu_device_t *d, uint32_t bid, uint64_t off, ___SCMOBJ src_f32, uint32_t count) { if (!d || (size_t)count > (size_t)___F32VECTORSIZE(src_f32)) return -1; return kont_gpu_dev_write_buf(d, bid, off, ___CAST(const void*, ___BODY_AS(src_f32, ___tF32VECTOR)), (uint64_t)count * 4ULL); }"
     "static int32_t gd_read_u32_shim(kont_gpu_device_t *d, uint32_t bid, uint64_t off, ___SCMOBJ dst_u32, uint32_t count) { if (!d || (size_t)count > (size_t)___U32VECTORSIZE(dst_u32)) return -1; return kont_gpu_dev_read_buf(d, bid, off, ___CAST(void*, ___BODY_AS(dst_u32, ___tU32VECTOR)), (uint64_t)count * 4ULL); }"
     "static int32_t gd_read_f32_shim(kont_gpu_device_t *d, uint32_t bid, uint64_t off, ___SCMOBJ dst_f32, uint32_t count) { if (!d || (size_t)count > (size_t)___F32VECTORSIZE(dst_f32)) return -1; return kont_gpu_dev_read_buf(d, bid, off, ___CAST(void*, ___BODY_AS(dst_f32, ___tF32VECTOR)), (uint64_t)count * 4ULL); }"
-    "static int32_t gd_submit_tape_shim(kont_gpu_device_t *d, ___SCMOBJ tape_u8, uint32_t nd) { if (!d || (size_t)nd * KONT_GPU_DISP_BYTES > (size_t)___U8VECTORSIZE(tape_u8)) return -1; return kont_gpu_dev_submit_tape(d, ___CAST(const void*, ___BODY_AS(tape_u8, ___tU8VECTOR)), nd); }"
-    "static int32_t gd_tok_encode_shim(kont_tokenizer_t *tok, const char *txt, ___SCMOBJ out_s32, uint32_t cap) { if (!tok || !txt || (size_t)cap > (size_t)___S32VECTORSIZE(out_s32)) return -1; return kont_tok_encode(tok, txt, ___CAST(int32_t*, ___BODY_AS(out_s32, ___tS32VECTOR)), (int32_t)cap); }"
-    "static int32_t gd_tok_decode_raw_shim(kont_tokenizer_t *tok, int32_t tid, ___SCMOBJ out_u8) { if (!tok || (size_t)___U8VECTORSIZE(out_u8) < 2u) return 0; const char *s = kont_tok_decode_piece(tok, tid); if (!s || !s[0]) return 0; size_t n = strlen(s), cap = (size_t)___U8VECTORSIZE(out_u8); if (n > cap) n = cap; memcpy(___BODY_AS(out_u8, ___tU8VECTOR), s, n); return (int32_t)n; }"
-    "static int32_t gd_utf8_flush_shim(___SCMOBJ pend_u8, ___SCMOBJ plen_u32, ___SCMOBJ raw_u8, uint32_t rlen, int32_t is_eos, ___SCMOBJ out_u8) { if ((size_t)___U8VECTORSIZE(pend_u8) < 8u || (size_t)___U32VECTORSIZE(plen_u32) < 1u || (size_t)rlen > (size_t)___U8VECTORSIZE(raw_u8)) return 0; return (int32_t)kont_utf8_stream_flush(___CAST(uint8_t*, ___BODY_AS(pend_u8, ___tU8VECTOR)), ___CAST(uint32_t*, ___BODY_AS(plen_u32, ___tU32VECTOR)), ___CAST(const uint8_t*, ___BODY_AS(raw_u8, ___tU8VECTOR)), rlen, is_eos, ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR)), (uint32_t)___U8VECTORSIZE(out_u8)); }")
+    "static int32_t gd_submit_tape_shim(kont_gpu_device_t *d, ___SCMOBJ tape_u8, uint32_t nd) { if (!d || (size_t)nd * KONT_GPU_DISP_BYTES > (size_t)___U8VECTORSIZE(tape_u8)) return -1; return kont_gpu_dev_submit_tape(d, ___CAST(const void*, ___BODY_AS(tape_u8, ___tU8VECTOR)), nd); }")
   (fns
     ;; Zero-copy GGUF store
     (c-kont-gguf-store-open         (nonnull-UTF-8-string) kont_gguf_store_t* "kont_gguf_store_open")
@@ -58,10 +55,4 @@
     (c-kont-gpu-dev-poll-ticket     (kont_gpu_device_t* int32) int32 "kont_gpu_dev_poll_ticket")
     (c-kont-gpu-dev-wait-ticket     (kont_gpu_device_t* int32) int32 "kont_gpu_dev_wait_ticket")
     (c-kont-gpu-dev-release-tickets (kont_gpu_device_t*) void "kont_gpu_dev_release_tickets")
-    (c-kont-gpu-process-majflt      () int64 "kont_gpu_process_majflt")
-    ;; Tokenizer & UTF-8 stream flush
-    (c-kont-mg-tok-load             (nonnull-UTF-8-string) kont_tokenizer_t* "kont_tok_load")
-    (c-kont-mg-tok-destroy          (kont_tokenizer_t*) void "kont_tok_destroy")
-    (c-kont-mg-tok-encode           (kont_tokenizer_t* nonnull-UTF-8-string scheme-object unsigned-int32) int32 "gd_tok_encode_shim")
-    (c-kont-mg-tok-decode-raw       (kont_tokenizer_t* int32 scheme-object) int32 "gd_tok_decode_raw_shim")
-    (c-kont-mg-utf8-flush           (scheme-object scheme-object scheme-object unsigned-int32 int32 scheme-object) int32 "gd_utf8_flush_shim")))
+    (c-kont-gpu-process-majflt      () int64 "kont_gpu_process_majflt")))

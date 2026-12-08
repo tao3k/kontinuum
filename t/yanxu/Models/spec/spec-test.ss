@@ -14,9 +14,9 @@
         "../../../../models/spec/types.ss"
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/spec-batch-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-quant
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/quant-dispatch
         :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine)
@@ -803,8 +803,8 @@
                          (sub-src (make-f32vector 32 1.0e-45))
                          (sub-dst (make-u8vector 17 255))
                          (sub-deq (make-f32vector 32 0.0))
-                         (q-ok (= (c-kont-dtype-quant-mxfp4-rows-f32 sub-src sub-dst 0 1 32) 1))
-                         (d-ok (= (c-kont-dtype-dequant-rows-f32 10 sub-dst sub-deq 0 1 32) 1))
+                         (q-ok (= (quant-mxfp4-rows-f32! sub-src sub-dst 0 1 32) 1))
+                         (d-ok (= (dequant-rows-f32! 10 sub-dst sub-deq 0 1 32) 1))
                          (e-code (u8vector-ref sub-dst 0))
                          (e-oracle (oracle-mxfp4-shared-exp-safe 1.0e-45))
                          (deq-fin (finite? (f32vector-ref sub-deq (fxmodulo sd 32))))

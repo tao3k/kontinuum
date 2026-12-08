@@ -22,7 +22,7 @@
         "idwr-inline-router"
         "idwr-engine-mesh"
         "idwr-ascent-mesh"
-        "idwr-smp-amb"
+        "idwr-actor-amb"
         "idwr-mesh-actor"
         "idwr-formal-oracles"
         "idwr-triplane-tx"

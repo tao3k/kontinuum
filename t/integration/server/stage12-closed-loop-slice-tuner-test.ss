@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner

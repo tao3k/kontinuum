@@ -13,7 +13,6 @@
  */
 
 #include "kont_internal.h"
-#include "kont_spec_ngram_neon.h"
 #include "kont_abi_spec_frontier.h"
 #include "kont_spec_policy.h"
 #include "looped_depth.h"
@@ -335,60 +334,6 @@ int kont_spec_tree_extract_winning_path(const kont_spec_tree_t *t, const int32_t
     out->path_len = plen;
     out->n_accepted = n_tok;
     return 1;
-}
-
-/* =========================================================================
- * 4. N-Gram Suffix Proposers (Lineage DraftProvider Helpers)
- * ========================================================================= */
-
-int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
-                                uint32_t max_w, uint32_t min_ngram, int32_t *out_drafts) {
-    if (!history || !out_drafts || max_w == 0u || hist_len < 4u) return 0;
-    kont_spec_policy_t sp;
-    kont_spec_policy_active(&sp);
-    if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
-    uint32_t max_n = (hist_len > sp.max_ngram + 1u) ? sp.max_ngram : (hist_len - 2u);
-    if (max_n < min_ngram) return 0;
-    return kont_spec_propose_ngram_single_pass(history, hist_len, max_w,
-                                               min_ngram, max_n, out_drafts);
-}
-
-int32_t kont_spec_propose_tree_branches(const int32_t *history, uint32_t hist_len,
-                                        uint32_t max_w, uint32_t min_ngram, uint32_t max_branches,
-                                        int32_t *out_branch_tokens, uint32_t *out_branch_lens) {
-    if (!history || !out_branch_tokens || !out_branch_lens ||
-        max_w == 0u || max_branches == 0u || hist_len < 4u) return 0;
-    if (max_branches > 4u) max_branches = 4u;
-    kont_spec_policy_t sp;
-    kont_spec_policy_active(&sp);
-    if (min_ngram < sp.min_ngram) min_ngram = sp.min_ngram;
-    uint32_t max_n = (hist_len > sp.max_ngram + 1u) ? sp.max_ngram : (hist_len - 2u);
-    if (max_n < min_ngram) return 0;
-    uint32_t found = 0u;
-    int32_t seen[4];
-    for (uint32_t n = max_n; n >= min_ngram && found < max_branches; --n) {
-        const int32_t *pat = history + (hist_len - n);
-        uint32_t limit = hist_len - n;
-        for (int64_t pos = (int64_t)limit - 1; pos >= 0 && found < max_branches; --pos) {
-            if (history[pos] != pat[0] || history[pos + (int64_t)(n - 1u)] != pat[n - 1u]) continue;
-            if (memcmp(history + pos, pat, (size_t)n * sizeof(int32_t)) == 0) {
-                uint32_t start = (uint32_t)pos + n;
-                uint32_t avail = hist_len - start;
-                if (avail == 0u) continue;
-                int32_t lead = history[start];
-                int dup = 0;
-                for (uint32_t k = 0u; k < found; ++k) if (seen[k] == lead) { dup = 1; break; }
-                if (dup) continue;
-                uint32_t take = (avail < max_w) ? avail : max_w;
-                seen[found] = lead;
-                out_branch_lens[found] = take;
-                memcpy(out_branch_tokens + (size_t)found * max_w,
-                       history + start, (size_t)take * sizeof(int32_t));
-                found++;
-            }
-        }
-    }
-    return (int32_t)found;
 }
 
 /* =========================================================================

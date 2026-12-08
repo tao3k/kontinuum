@@ -14,9 +14,10 @@
 
 (import :std/sync/threads
         :std/time/time
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep)
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export main)
 
@@ -30,44 +31,41 @@
       (s32vector-set! v i (fx+ base i)))))
 
 (def (%bench-m12-lineage-seqlock)
-  (let ((pool (c-kont-lineage-pool-create 32 4096))
+  (let ((pool (lineage-pool-create 32 4096))
         (base-rate 0.0))
-    (dynamic-wind void
-      (lambda ()
-        (do ((k 1 (fx+ k 1))) ((fx> k 8))
-          (c-kont-lineage-pool-append-s32 pool k (%make-s32-seq (fx* k 1000) 256) 256 1))
-        (for-each
-          (lambda (nt)
-            (let* ((iters-per-t 100000)
-                   (total (* nt iters-per-t))
-                   (gc0 (%gc-count))
-                   (t0  (%now-ns))
-                   (ths '()))
-              (do ((tid 0 (fx+ tid 1))) ((fx= tid nt))
-                (let* ((key (fx+ 1 (fxmodulo tid 8)))
-                       (q   (s32vector (fx* key 1000) (fx+ (fx* key 1000) 1)
-                                       (fx+ (fx* key 1000) 2) (fx+ (fx* key 1000) 3)))
-                       (out (make-s32vector 8 0)))
-                  (set! ths
-                    (cons
-                      (spawn/name 'm12-probe
-                        (lambda ()
-                          (do ((i 0 (fx+ i 1))) ((fx= i iters-per-t))
-                            (c-kont-lineage-pool-propose-ngram-s32 pool key q 4 4 2 out))))
-                      ths))))
-              (for-each thread-join! ths)
-              (let* ((dt-ns (max 1 (- (%now-ns) t0)))
-                     (mops  (/ (* (exact->inexact total) 1e3) (exact->inexact dt-ns)))
-                     (gc    (- (%gc-count) gc0)))
-                (when (fx= nt 1) (set! base-rate mops))
-                (for-each display
-                  (list "BENCH_M12_LINEAGE_SEQLOCK threads=" nt
-                        " m_probes_s=" (%fmt2 mops)
-                        " scale_x=" (%fmt2 (/ mops (max 0.01 base-rate)))
-                        " gc=" gc "\n"))
-                (force-output))))
-          '(1 2 4 6 8)))
-      (lambda () (c-kont-lineage-pool-destroy pool)))))
+    (do ((k 1 (fx+ k 1))) ((fx> k 8))
+      (lineage-pool-append! pool k (%make-s32-seq (fx* k 1000) 256) 256 1))
+    (for-each
+      (lambda (nt)
+        (let* ((iters-per-t 100000)
+               (total (* nt iters-per-t))
+               (gc0 (%gc-count))
+               (t0  (%now-ns))
+               (ths '()))
+          (do ((tid 0 (fx+ tid 1))) ((fx= tid nt))
+            (let* ((key (fx+ 1 (fxmodulo tid 8)))
+                   (q   (s32vector (fx* key 1000) (fx+ (fx* key 1000) 1)
+                                   (fx+ (fx* key 1000) 2) (fx+ (fx* key 1000) 3)))
+                   (out (make-s32vector 8 0)))
+              (set! ths
+                (cons
+                  (spawn/name 'm12-probe
+                    (lambda ()
+                      (do ((i 0 (fx+ i 1))) ((fx= i iters-per-t))
+                        (lineage-pool-propose-ngram! pool key q 4 4 2 out))))
+                  ths))))
+          (for-each thread-join! ths)
+          (let* ((dt-ns (max 1 (- (%now-ns) t0)))
+                 (mops  (/ (* (exact->inexact total) 1e3) (exact->inexact dt-ns)))
+                 (gc    (- (%gc-count) gc0)))
+            (when (fx= nt 1) (set! base-rate mops))
+            (for-each display
+              (list "BENCH_M12_LINEAGE_POOL threads=" nt
+                    " m_probes_s=" (%fmt2 mops)
+                    " scale_x=" (%fmt2 (/ mops (max 0.01 base-rate)))
+                    " gc=" gc "\n"))
+            (force-output))))
+      '(1 2 4 6 8))))
 
 (def (%bench-m13-batch-sampler)
   (for-each

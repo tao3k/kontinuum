@@ -134,9 +134,7 @@
                (last-toks (make-vector n-branches 0)))
           (let flp ((i 0))
             (when (fx< i n-branches)
-              (let ((child (if eager?
-                             (c-kont-seq-clone-eager root)
-                             (c-kont-seq-fork root))))
+              (let ((child (c-kont-seq-fork root)))
                 (unless child
                   (error "KV_ARENA_CEILING_REACHED" i n-branches))
                 (track! child)
@@ -327,7 +325,7 @@
     (displayln "================================================================================")
     (displayln "Model: " model-dir " | Dtype: " dtype " | Backend: " backend " | DetGEMM: " det-gemm
                " | GenLen: " gen-len " | MaxBatch: " max-batch " | ArenaCapMB: " arena-mb
-               " | Device: " (c-kont-backend-device-name backend))
+               " | Backend: " backend)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load (string-append model-dir "/tokenizer.json")))
            (model (c-kont-model-load model-dir format-req dtype tpb))

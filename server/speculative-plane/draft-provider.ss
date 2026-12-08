@@ -25,6 +25,7 @@
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
@@ -229,7 +230,7 @@
          (blens (make-u32vector mb 0))
          (nb (let-values (((hbuf hlen) (get-req-history-s32! req)))
                (if (fx> hlen 1)
-                 (c-kont-lineage-pool-propose-tree-s32
+                 (lineage-pool-propose-tree!
                    (ensure-lineage-pool!) (req-lineage-key req)
                    hbuf hlen mw 2 mb btoks blens)
                  0)))

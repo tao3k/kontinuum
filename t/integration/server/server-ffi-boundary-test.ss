@@ -123,7 +123,7 @@
                                 (directory-files "csrc/include"))))
         (check (> (length srv-files) 40) => #t)
         (check offenders => '())
-        (check (%file-has-exact-import? "server/smp-plane/smp-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
+        (check (%file-has-exact-import? "server/compute-plane/worker-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
         ;; Domain FFI fanout budgets (preventing future umbrella re-coupling;
         ;; excludes `kontinuum-serve.ss` entrypoint moved from top-level `bin/`):
         (let ((srv-lib-files (filter (lambda (f) (not (string=? f "server/http-plane/kontinuum-serve.ss")))

@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export stage1a-wedge-a-compaction-and-hybrid-4in1-test)
 

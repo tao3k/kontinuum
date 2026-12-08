@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
+        :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export compute-coalesced-chunk-limit
         compute-adaptive-lineage-window

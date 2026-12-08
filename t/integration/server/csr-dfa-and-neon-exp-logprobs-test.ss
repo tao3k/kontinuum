@@ -12,7 +12,7 @@
 (import :std/test
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/smp-plane/smp-prep)
+        :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export csr-dfa-and-neon-exp-logprobs-test)
 

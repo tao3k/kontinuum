@@ -15,8 +15,8 @@
 
 (import :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 
@@ -48,9 +48,9 @@
     (c-kont-batch-push-unmasked bc s1 0 7)
     (let* ((d0 (c-kont-batch-spec-op-dispatches bc))
            (r1 (c-kont-engine-batch-exec eng bc 1 1))
-           (ops-fused (c-kont-batch-last-layer-op-count bc))
+           (ops-fused (c-kont-engine-active-plan-op-count eng))
            (disp-fused (- (c-kont-batch-spec-op-dispatches bc) d0))
-           (topo-fused (c-kont-batch-last-spec-topology-digest bc))
+           (topo-fused (c-kont-engine-active-plan-digest eng))
            (tok-fused (c-kont-batch-result-token bc 0))
            (h-fused (c-kont-engine-batch-logits-fnv64 eng 0)))
       ;; Run 2: Flip ONE Scheme override (`metal-fused-qkv?: #f`) -> split Q/K/V (`layer_op_count == 10`)
@@ -60,9 +60,9 @@
       (c-kont-batch-push-unmasked bc s2 0 7)
       (let* ((d1 (c-kont-batch-spec-op-dispatches bc))
              (r2 (c-kont-engine-batch-exec eng bc 1 1))
-             (ops-split (c-kont-batch-last-layer-op-count bc))
+             (ops-split (c-kont-engine-active-plan-op-count eng))
              (disp-split (- (c-kont-batch-spec-op-dispatches bc) d1))
-             (topo-split (c-kont-batch-last-spec-topology-digest bc))
+             (topo-split (c-kont-engine-active-plan-digest eng))
              (tok-split (c-kont-batch-result-token bc 0))
              (h-split (c-kont-engine-batch-logits-fnv64 eng 0))
              (ok? (and (fx= r1 1) (fx= r2 1)
@@ -134,8 +134,8 @@
          (wave (c-kont-spec-wave-create 4 4))
          (cfg-s32 (s32vector -1 -1 0 0 0 0 0 0))
          (fp-f64  (f64vector 0.0 1.0 1.0)))
-    (c-kont-spec-wave-push-coexec-s32
-      wave s1 0 1 dr 0 2 #f dfa tok cfg-s32 fp-f64 1 (make-s32vector 0 0))
+    (c-kont-spec-wave-push-coexec-ex-s32
+      wave s1 0 1 dr 0 2 #f dfa tok cfg-s32 (f64vector 0.0 1.0 0.0 1.0 0.0 0.0) 1 (make-s32vector 0 0) (make-s32vector 0 0) (make-f64vector 0 0.0) 0)
     (let ((rc-c11 (c-kont-spec-wave-exec-ex-s32
                     wave eng bc 1 0 out-t out-c out-w out-h out-lp out-tc out-ti out-tl)))
       (displayln "  [DUAL-PATH MASK-FAILED] c11_rc=" rc-c11 " smp_rc=" rc-smp

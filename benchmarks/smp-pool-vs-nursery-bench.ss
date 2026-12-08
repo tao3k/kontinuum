@@ -4,15 +4,16 @@
 ;;;
 ;;; ADR-0043 Direct Head-to-Head Benchmark on Synced M16 `gerbil-smp-kontinuum`:
 ;;;   Serial (`W=1`) vs Ephemeral `:std/sync/nursery` (`W=4`) vs Persistent
-;;;   Zero-Allocation Channel Pool (`server/smp-plane/smp-pool.ss`, `W=4`) across 20 waves
+;;;   Zero-Allocation Channel Pool (`server/compute-plane/worker-pool.ss`, `W=4`) across 20 waves
 ;;;   of 64 requests x 4,096-token suffix scans (`262,144` tokens/wave).
 ;;;
 ;;; Reports median AND max/p95 tail latency across 9 trials and asserts 100%
 ;;; bit-exact draft checksum parity (`serial == nursery == persistent_pool`).
 
 (import :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep)
+        :tao3k/kontinuum/std/algorithms/lineage-pool
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export main)
 
@@ -30,7 +31,7 @@
             (hlen (vector-ref job 1))
             (mw (vector-ref job 2))
             (buf (make-s32vector stride 0))
-            (nw (c-kont-spec-propose-ngram-s32 hist hlen mw 2 buf))
+            (nw (spec-propose-ngram! hist hlen mw 2 buf))
             (clamped (if (fx< nw 0) 0 (if (fx> nw stride) stride nw)))
             (base (fx* idx stride)))
        (let cp ((k 0))

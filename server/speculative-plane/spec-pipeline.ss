@@ -12,6 +12,7 @@
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -369,14 +370,14 @@
                           (fx< best-lcp r.plen)))))
              (start-pos (cond
                          (decoupled-ssm? (if decoupled-full-hit? best-lcp 0))
-                         ((fx> best-lcp 0) (c-kont-model-prefix-align-pos s.model best-lcp r.plen))
+                         ((fx> best-lcp 0) (model-prefix-align-pos s.model best-lcp r.plen))
                          (else 0)))
              (keep-blks (cond
                          (decoupled-ssm?
                           (if decoupled-full-hit?
                             (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
                             0))
-                         ((fx> start-pos 0) (c-kont-model-prefix-keep-blocks s.model start-pos))
+                         ((fx> start-pos 0) (model-prefix-keep-blocks s.model start-pos))
                          (else 0)))
              ;; Compute deepest aligned C4 spine/stratum target so Tier-3 Disk
              ;; KV-Cartridges can hydrate deeper persisted prefixes even when
@@ -586,9 +587,9 @@
                          (lkey (req-lineage-key req)))
                     (let-values (((hist hlen) (get-req-history-s32! req)))
                       (let* ((nb (if (> lkey 0)
-                                   (c-kont-lineage-pool-propose-tree-s32
+                                   (lineage-pool-propose-tree!
                                      (ensure-lineage-pool!) lkey hist hlen max-w min-ngram max-b btoks blens)
-                                   (c-kont-spec-propose-tree-s32
+                                   (spec-propose-tree!
                                      hist hlen max-w min-ngram max-b btoks blens)))
                              (prop-us (* (- (now-s) t-p0) 1000000.0)))
                         (set! r.spec-propose-us (+ r.spec-propose-us prop-us))

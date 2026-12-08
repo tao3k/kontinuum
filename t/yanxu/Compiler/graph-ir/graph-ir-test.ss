@@ -8,9 +8,10 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/std/algorithms/quant-codecs
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export graph-ir-test)
@@ -239,7 +240,7 @@
                     ;; 1. N-gram single-draft exact parity (Scheme oracle vs C11)
                     (let* ((sch (oracle-spec-propose-ngram hv max-w min-n))
                            (cbuf (make-s32vector (max 1 max-w) 0))
-                           (cn (c-kont-spec-propose-ngram-s32 hs32 hlen max-w min-n cbuf))
+                           (cn (spec-propose-ngram! hs32 hlen max-w min-n cbuf))
                            (ng-ok?
                             (and (= cn (vector-length sch))
                                  (let cmp ((k 0))
@@ -252,7 +253,7 @@
                            (cap (min 4 max-br))
                            (tbuf (make-s32vector (max 1 (* cap (max 1 max-w))) 0))
                            (tlens (make-u32vector (max 1 cap) 0))
-                           (cbr (c-kont-spec-propose-tree-s32 hs32 hlen max-w min-n max-br tbuf tlens))
+                           (cbr (spec-propose-tree! hs32 hlen max-w min-n max-br tbuf tlens))
                            (tree-ok?
                             (and (= cbr (length sch-brs))
                                  (let bcmp ((b 0) (rem sch-brs) (seen '()))

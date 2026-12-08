@@ -2,13 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+(import (only-in :clan/poo/object .def)
+        (only-in "./types.ss" UtfBpeNormalizerFeatureScopeType)
+        (only-in "./objects.ss" EnableUtfBpeNormalizer))
 
-(export UtfBpeNormalizerFeature)
+(export Feature)
 
-(.def UtfBpeNormalizerFeature
-  identity: 'utf-bpe-normalizer
-  scope-contract: UtfBpeNormalizerFeatureScopeType
-  exports: (.o utf-bpe-normalizer: utf-bpe-normalizer-feature))
+(.def Feature
+  requires: '()
+  implied-modules: '()
+  refine: EnableUtfBpeNormalizer
+  contract: UtfBpeNormalizerFeatureScopeType)

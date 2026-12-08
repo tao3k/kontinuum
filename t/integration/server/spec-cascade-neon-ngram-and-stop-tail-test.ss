@@ -17,6 +17,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
@@ -80,7 +81,7 @@
               (s32vector-set! hist (+ 3500 k) (s32vector-ref hist (+ (- hlen 3) k)))
               (cp3 (fx+ k 1))))
           (s32vector-set! hist 3503 77777))
-        (let* ((got-n (c-kont-spec-propose-ngram-s32 hist hlen 16 2 out))
+        (let* ((got-n (spec-propose-ngram! hist hlen 16 2 out))
                (ref (%ref-propose-ngram hist hlen 16 2 8))
                (got (let lp ((i 0) (acc '()))
                       (if (fx>= i got-n) (reverse acc)
@@ -99,13 +100,13 @@
              (s32vector-set! hist (+ base 8) mark))
            (list 500 2800)
            (list 44444 55555)))
-        (let* ((got-n (c-kont-spec-propose-ngram-s32 hist hlen 8 2 out))
+        (let* ((got-n (spec-propose-ngram! hist hlen 8 2 out))
                (ref (%ref-propose-ngram hist hlen 8 2 8)))
           (check got-n => (length ref))
           (check (s32vector-ref out 0) => 55555))
         ;; Case C: Cold history with unique tail -> 0 drafts.
         (s32vector-set! hist (- hlen 1) 999991)
-        (check (c-kont-spec-propose-ngram-s32 hist hlen 16 2 out) => 0)))
+        (check (spec-propose-ngram! hist hlen 16 2 out) => 0)))
 
     (test-case "live seqlock memo recording + cross-request grafting + DFA-forced wave chaining"
       (reset-live-spec-memo-index!)

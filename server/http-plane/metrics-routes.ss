@@ -42,11 +42,11 @@
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/smp-plane/kernel-staging
+        :tao3k/kontinuum/server/compute-plane/kernel-staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        (only-in :tao3k/kontinuum/server/smp-plane/smp-prep
+        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
 
@@ -122,12 +122,7 @@
 
 (def (loaded-provider-plugin-names)
   => :list
-  (let ((n (c-kont-provider-loaded-plugin-count)))
-    (let lp ((i 0 :- :fixnum) (acc '() :- :list))
-      => :list
-      (if (fx>= i n)
-        (reverse acc)
-        (lp (fx+ i 1) (cons (c-kont-provider-loaded-plugin-name i) acc))))))
+  '())
 
 (def (build-health-payload (st : server-state) (ep :~ hash-table?)
                            (sealed-ev-count : :fixnum) (causal-bypass-hits : :fixnum))
@@ -169,9 +164,10 @@
             ("has_mtp_head" (= (c-kont-model-has-mtp-head s.model) 1))
             ("self_spec" (self-spec-health-payload s.model))
             ("model_spec"
-             (hash ("summary" (c-kont-model-spec-model-summary s.model))
-                   ("layer_ops" (c-kont-model-spec-layer-op-count s.model))
-                   ("topology_digest" (c-kont-model-spec-model-digest s.model))))
+             (hash ("summary" (string-append (c-kont-model-arch-name s.model)
+                                             "@" (dtype-name (c-kont-model-weight-dtype s.model))))
+                   ("layer_ops" (c-kont-engine-active-plan-op-count s.engine))
+                   ("topology_digest" (c-kont-engine-active-plan-digest s.engine))))
             ("model" s.model-name)
             ("continuous_batching" #t)
             ("max_batch" s.max-batch)

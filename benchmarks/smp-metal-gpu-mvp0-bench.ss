@@ -148,8 +148,7 @@
       (error "Metal GPU backend is not available on this host"))
     (displayln "=== Kontinuum True-SMP + Apple Metal GPU MVP-0 Suite ===")
     (displayln "  CPU VM processors: " procs " | Active SMP workers: " workers
-               " | Metal GPU: " (c-kont-backend-device-name "metal")
-               " | Unified Memory: " (= (c-kont-backend-has-unified-memory "metal") 1)
+               " | Metal Available: " (= (c-kont-backend-available "metal") 1)
                " | GPU Working Set: " (c-kont-backend-working-set-mb "metal") " MB")
     (bench-metal-primitives)
     (bench-amx-vs-metal-sweep workers)

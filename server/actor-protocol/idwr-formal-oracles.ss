@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-decode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
 

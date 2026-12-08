@@ -5,7 +5,7 @@
 ;;; Integration & Concurrency Tests (ADR-0187 Wave-8 — 100% Native True-SMP Scheme):
 ;;;   - Dynamic active-worker sub-selection (`1 / 4 / 8`) on persistent
 ;;;     `std/algorithms/smp-parallel` Gambit-SMP worker pool
-;;;   - Live `server/smp-plane/smp-prep.ss` `smp-parallel-hash-prefix-packed!`
+;;;   - Live `server/compute-plane/batch-prep.ss` `smp-parallel-hash-prefix-packed!`
 ;;;     bit-exact (`equal?`) parity vs `smp-parallel-hash-prefix-batch!` across
 ;;;     `active-w = 1, 4, 8, 0 (auto)`
 ;;;   - Fused True-SMP parallel `H19` Boehm-seqlock + `H21` Byte-DFA wave compaction
@@ -14,8 +14,8 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)

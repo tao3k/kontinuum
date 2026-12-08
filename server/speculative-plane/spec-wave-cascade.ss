@@ -18,6 +18,7 @@
         :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/reasoning/ascent-think/objects)
@@ -175,7 +176,7 @@
                           (when (fx< i flen)
                             (s32vector-set! sb.vhist-s32 (fx+ h-keep i) (s32vector-ref out-drafts i))
                             (cp2 (fx+ i 1))))
-                        (let ((nn (c-kont-spec-propose-ngram-s32
+                        (let ((nn (spec-propose-ngram!
                                     sb.vhist-s32 vlen (fxmin rem-w +smt-max-draft+)
                                     2 sb.ngram-s32)))
                           (when (fx> nn 0)
@@ -235,7 +236,7 @@
               (if (fx> mtp-nw 0)
                 mtp-nw
                 (let ((lin-nw (if (and lineage-pool (> lkey 0))
-                                (c-kont-lineage-pool-propose-ngram-s32
+                                (lineage-pool-propose-ngram!
                                   lineage-pool lkey hist hlen max-w 2 out-drafts)
                                 0)))
                   (if (fx> lin-nw 0)
@@ -257,7 +258,7 @@
                                0)))
                         (if (fx> memo-nw 0)
                           memo-nw
-                          (c-kont-spec-propose-ngram-s32 hist hlen max-w 2 out-drafts))))))))))))))
+                          (spec-propose-ngram! hist hlen max-w 2 out-drafts))))))))))))))
 
 ;; Backward-compatible single-request entry point (uses worker slab 0).
 (def (spec-cascade-propose-drafts! req-id model tok (V : :fixnum)

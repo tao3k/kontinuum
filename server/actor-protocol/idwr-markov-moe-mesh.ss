@@ -13,6 +13,7 @@
 ;;;     LFU-Aging L1 pool before real Metal 3 AMX GPU waves execute on `bytesNoCopy` slots.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
@@ -153,14 +154,7 @@
 ;;; ----------------------------------------------------------------------------
 
 (def (%fnv64-string str)
-  (let* ((bs (string->bytes str))
-         (n (u8vector-length bs))
-         (mask (- (expt 2 64) 1)))
-    (let lp ((i 0) (h 14695981039346656037))
-      (if (= i n)
-        h
-        (lp (+ i 1)
-            (bitwise-and (* (bitwise-xor h (u8vector-ref bs i)) 1099511628211) mask))))))
+  (fnv64-u8vector (string->bytes str)))
 
 (def (%sexp->string obj)
   (let ((p (open-output-string)))

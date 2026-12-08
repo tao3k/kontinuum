@@ -3,20 +3,22 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Modular POO-lowered AOT Persistent-Pool True-SMP Multi-Row Quantization &
-;;; Dequantization Kernels (ADR-0050).
+;;; Dequantization Kernels (ADR-0050 / ADR-0188 Wave-9).
 ;;;
 ;;; Dispatches disjoint row slices `[lo, hi)` across the persistent zero-alloc
-;;; Gambit-SMP worker pool (`server/smp-plane/smp-pool.ss`) into stateless lock-free C11
-;;; kernels (`kont_dtype_quant_mxfp4_rows_f32` and `kont_dtype_dequant_rows_f32`),
-;;; ensuring 100% bit-exact parity across `W=1` and `W>=2` with zero heap churn.
+;;; Gambit-SMP worker pool (`server/compute-plane/worker-pool.ss`) directly into
+;;; zero-FFI `QuantCodecEngine.` (`std/algorithms/quant-codecs.ss`), ensuring
+;;; 100% bit-exact parity across `W=1` and `W>=2` with ZERO C FFI.
 ;;;
 ;;; Strictly Typed AOT module compiling identically
 ;;; into Yuanxu test suites AND AOT True-SMP `kontinuum-serve` (`gsc -O`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/server/smp-plane/smp-executor
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/server/compute-plane/worker-executor
+        (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
+                 quant-mxfp4-rows-f32!
+                 dequant-rows-f32!))
 
 (export smp-parallel-quant-mxfp4-rows!
         smp-parallel-dequant-rows-f32!
@@ -52,11 +54,11 @@
                            'quant rows
                            (lambda (_tid _sbuf lo hi)
                              (when (fx< lo hi)
-                               (when (fx= (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 lo hi cols) 0)
+                               (when (fx= (quant-mxfp4-rows-f32! src-f32 dst-u8 lo hi cols) 0)
                                  (fx-counter-set! ok-flag 0))))
                            8 eff-w)
                          (begin
-                           (when (fx= (c-kont-dtype-quant-mxfp4-rows-f32 src-f32 dst-u8 0 rows cols) 0)
+                           (when (fx= (quant-mxfp4-rows-f32! src-f32 dst-u8 0 rows cols) 0)
                              (fx-counter-set! ok-flag 0))
                            #f))))
           (when ran-p? (fx-counter-add! *smp-parallel-quant-waves* 1))
@@ -92,11 +94,11 @@
                            'quant rows
                            (lambda (_tid _sbuf lo hi)
                              (when (fx< lo hi)
-                               (when (fx= (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 lo hi cols) 0)
+                               (when (fx= (dequant-rows-f32! dtype-int src-u8 dst-f32 lo hi cols) 0)
                                  (fx-counter-set! ok-flag 0))))
                            8 eff-w)
                          (begin
-                           (when (fx= (c-kont-dtype-dequant-rows-f32 dtype-int src-u8 dst-f32 0 rows cols) 0)
+                           (when (fx= (dequant-rows-f32! dtype-int src-u8 dst-f32 0 rows cols) 0)
                              (fx-counter-set! ok-flag 0))
                            #f))))
           (when ran-p? (fx-counter-add! *smp-parallel-quant-waves* 1))

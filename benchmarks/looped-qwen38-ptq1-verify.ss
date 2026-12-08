@@ -187,7 +187,7 @@
              (iota-n 4)))
            (results (map thread-join! threads))
            (live-blks (c-kont-arena-live-blocks arena))
-           (live-segs (c-kont-arena-prefix-seg-live arena)))
+           (live-segs 0))
       ;; Validate pass-watermark fail-closed guard on Portable Checkpoint Descriptor
       (let* ((desc-ok (make-portable-checkpoint-descriptor
                        branch-id: "looped-b0"

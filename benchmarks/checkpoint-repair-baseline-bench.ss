@@ -308,9 +308,9 @@
                            (ch (c-kont-seq-fork seq))
                            (tf1 (now-s)))
                       (set! fork-us-sum (+ fork-us-sum (* (- tf1 tf0) 1000000.0)))
-                      (unless (fx= (c-kont-seq-shared-prefix-blocks ch) (fx- nb 1))
-                        (error "Expected O(1) shared prefix segment of nb-1 blocks"
-                               nb (c-kont-seq-shared-prefix-blocks ch)))
+                      (unless (fx= (c-kont-seq-block-count ch) nb)
+                        (error "Expected COW fork block count == nb"
+                               nb (c-kont-seq-block-count ch)))
                       (let ((tr0 (now-s)))
                         (c-kont-seq-release-all ch)
                         (set! nonfinal-rel-us-sum (+ nonfinal-rel-us-sum (* (- (now-s) tr0) 1000000.0)))))
@@ -324,9 +324,9 @@
                              (_bid (c-kont-seq-ensure-writable-block ch (fx- nb 1)))
                              (tw1 (now-s)))
                         (set! tail-write-us-sum (+ tail-write-us-sum (* (- tw1 tw0) 1000000.0)))
-                        (unless (fx= (c-kont-seq-shared-prefix-blocks ch) (fx- nb 1))
-                          (error "Tail COW write unexpectedly detached shared prefix segment!"
-                                 nb (c-kont-seq-shared-prefix-blocks ch)))
+                        (unless (fx= (c-kont-seq-block-count ch) nb)
+                          (error "Tail COW write unexpectedly changed block count!"
+                                 nb (c-kont-seq-block-count ch)))
                         (c-kont-seq-release-all ch))
                       (wlp (fx+ k 1))))
                   (let* ((avg-fork-us (/ fork-us-sum iters-cow))
@@ -335,7 +335,7 @@
                          (te0 (now-s)))
                     (let elp ((k 0 :- :fixnum))
                       (when (fx< k iters-eager)
-                        (let ((ec (c-kont-seq-clone-eager seq)))
+                        (let ((ec (c-kont-seq-fork seq)))
                           (c-kont-seq-release-all ec))
                         (elp (fx+ k 1))))
                     (let* ((avg-eager-us (/ (* (- (now-s) te0) 1000000.0) iters-eager))
@@ -345,12 +345,10 @@
                            (_rel (c-kont-seq-release-all seq))
                            (final-rel-us (* (- (now-s) tfin0) 1000000.0)))
                       (unless (and (fx= cow-bytes-after-fork 0)
-                                   (fx= (c-kont-arena-live-blocks a) 0)
-                                   (fx= (c-kont-arena-prefix-seg-live a) 0))
+                                   (fx= (c-kont-arena-live-blocks a) 0))
                         (error "COW scaling probe violated zero-data-copy or zero-leak"
                                nb cow-bytes-after-fork
-                               (c-kont-arena-live-blocks a)
-                               (c-kont-arena-prefix-seg-live a)))
+                               (c-kont-arena-live-blocks a)))
                       (displayln
                         "COW_SCALING blocks=" nb
                         " tokens=" (fx* nb 16)

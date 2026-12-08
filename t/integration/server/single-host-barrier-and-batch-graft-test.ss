@@ -11,7 +11,7 @@
 ;;;   - M4: Dual L2-cluster partition & local-first steal order, live back-to-back
 ;;;     `shm_batch_ops.c` Dekker zero-syscall adaptive spin-then-sleep waves
 ;;;     (verifying exact digests, 0 stuck pins, `zero-syscall-wakes + cond-wakes == dispatches`),
-;;;     and `server/smp-plane/smp-pool.ss` persistent hot-P-core worker QoS wiring.
+;;;     and `server/compute-plane/worker-pool.ss` persistent hot-P-core worker QoS wiring.
 ;;;   - M5a / M8: Native `16 KiB` `MTLBuffer(bytesNoCopy:)` alignment & triple-overlap.
 ;;;
 ;;; Grounded in `SingleHostBarrierAndBatchGraftSafety.lean` (10/10 -> 100/100)
@@ -22,7 +22,7 @@
         :std/sync/atomic
         :std/sync/threads
         :std/time/time
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)

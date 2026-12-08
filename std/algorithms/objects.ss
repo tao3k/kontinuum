@@ -22,7 +22,8 @@
         (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.)
         (only-in "epistemic-tlb-slab.ss" EpistemicTlbSlab.)
         (only-in "epistemic-governor.ss" EpistemicGovernor.)
-        (only-in "epistemic-frontier-kernels.ss" EpistemicFrontierKernels.))
+        (only-in "epistemic-frontier-kernels.ss" EpistemicFrontierKernels.)
+        "lineage-pool.ss")
 
 (export
   SmoothRooflineOptimizer.
@@ -45,4 +46,5 @@
   LosslessGemvCegarPlanner.
   EpistemicTlbSlab.
   EpistemicGovernor.
-  EpistemicFrontierKernels.)
+  EpistemicFrontierKernels.
+  LineagePoolDrafter.)

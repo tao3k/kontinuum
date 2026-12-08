@@ -10,8 +10,8 @@
 ;;; verifying 100% bit-exact pick-order checksum parity + PLAS vs FIFO p95 gain.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

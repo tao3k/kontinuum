@@ -15,7 +15,7 @@
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 

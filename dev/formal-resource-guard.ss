@@ -16,6 +16,7 @@
         (only-in :std/os/signal kill SIGKILL)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  strategy-admit-frontier)
+        (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb)
         :tao3k/kontinuum/csrc/ffi-platform)
 
 (export now-ms
@@ -51,8 +52,8 @@
 
 ;; Auto-derive safe host RAM budget from C11 kernel `hw.memsize`: 25% of RAM, clamped [2048, 8192] MiB.
 (def (default-host-formal-ram-budget-mb)
-  (let* ((bytes (with-catch (lambda (_) 0) (lambda () (c-kont-substrate-host-total-ram-bytes))))
-         (total-mb (if (> bytes 0) (quotient bytes (* 1024 1024)) 16384))
+  (let* ((mb (with-catch (lambda (_) 0) (lambda () (c-kont-hw-ram-mb))))
+         (total-mb (if (> mb 0) mb 16384))
          (quarter  (quotient total-mb 4)))
     (min 8192 (max 2048 quarter))))
 

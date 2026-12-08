@@ -10,5 +10,5 @@
   (.cc (Record name: [Symbol]
                runtime-plane: [Symbol]
                library-roots: [(List String)])
-       identity: 'server/smp-plane/scope
+       identity: 'server/compute-plane/scope
        sealed: #t))

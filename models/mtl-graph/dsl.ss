@@ -17,6 +17,11 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/csrc/ffi-gpu-device
+        (only-in :tao3k/kontinuum/csrc/ffi-engine
+                 c-kont-tok-load
+                 c-kont-tok-destroy
+                 c-kont-tok-encode-into-s32
+                 c-kont-tok-decode-piece-into-u8)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/device-program
@@ -144,12 +149,46 @@
 ;; -------------------------------------------------------------------------
 ;; Tokenizer & Wire Format Utilities (100% Scheme-owned)
 ;; -------------------------------------------------------------------------
+;; Pure-Scheme streaming UTF-8 multi-byte prefix buffer flush (ADR-0188 Wave-9). Buffers incomplete trailing 2..4 byte
+;; UTF-8 sequences in `pend`/`plen[0]` across BPE/SentencePiece CJK tokens.
+(def (%mg-utf8-flush! (pend : :u8vector) (plen : :u32vector)
+                      (raw : :u8vector) (rlen : :fixnum)
+                      (is-eos : :fixnum) (out : :u8vector)) => :fixnum
+  (let* ((pl   (fxmin 7 (u32vector-ref plen 0)))
+         (tot  (fx+ pl rlen))
+         (cap  (u8vector-length out))
+         (tmp  (make-u8vector tot 0)))
+    (let c1 ((i 0)) (when (fx< i pl) (u8vector-set! tmp i (u8vector-ref pend i)) (c1 (fx+ i 1))))
+    (let c2 ((i 0)) (when (fx< i rlen) (u8vector-set! tmp (fx+ pl i) (u8vector-ref raw i)) (c2 (fx+ i 1))))
+    (let* ((tail-incomplete
+             (if (or (not (fx= is-eos 0)) (fx= tot 0))
+               0
+               (let lp ((k 1))
+                 (if (or (fx> k 3) (fx> k tot))
+                   0
+                   (let ((b (u8vector-ref tmp (fx- tot k))))
+                     (cond
+                      ((fx< b #x80) 0)
+                      ((fx= (fxand b #xC0) #x80) (lp (fx+ k 1)))
+                      ((fx= (fxand b #xE0) #xC0) (if (fx< k 2) k 0))
+                      ((fx= (fxand b #xF0) #xE0) (if (fx< k 3) k 0))
+                      ((fx= (fxand b #xF8) #xF0) (if (fx< k 4) k 0))
+                      (else 0)))))))
+           (emit (fxmin cap (fx- tot tail-incomplete))))
+      (let ce ((i 0)) (when (fx< i emit) (u8vector-set! out i (u8vector-ref tmp i)) (ce (fx+ i 1))))
+      (let cp ((i 0))
+        (when (fx< i tail-incomplete)
+          (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail-incomplete) i)))
+          (cp (fx+ i 1))))
+      (u32vector-set! plen 0 tail-incomplete)
+      emit)))
+
 (def (mg-tok-encode-list tok text)
   (if (or (not (string? text)) (= (string-length text) 0))
     '()
     (let* ((cap (max 64 (+ (* 4 (string-length text)) 32)))
            (buf (make-s32vector cap 0))
-           (n   (c-kont-mg-tok-encode tok text buf cap)))
+           (n   (c-kont-tok-encode-into-s32 tok text buf cap)))
       (if (<= n 0)
         '()
         (let lp ((i 0) (acc '()))
@@ -250,7 +289,7 @@
 (def (%make-raw-piece-decoder tok clean-bytes-fn)
   (let ((raw-tmp (make-u8vector 256 0)))
     (lambda (tid out-u8)
-      (let ((rlen (c-kont-mg-tok-decode-raw tok tid raw-tmp)))
+      (let ((rlen (c-kont-tok-decode-piece-into-u8 tok tid raw-tmp)))
         (if (<= rlen 0)
           0
           (if clean-bytes-fn
@@ -270,10 +309,10 @@
       (unless builder
         (c-kont-gguf-store-close store)
         (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
-      (let ((tok (c-kont-mg-tok-load (or tok-gguf-path gguf-path)))
+      (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
             (g   (gpu-prog-create store max-seq-len)))
         (unless (and tok g)
-          (when tok (c-kont-mg-tok-destroy tok))
+          (when tok (c-kont-tok-destroy tok))
           (when g (gpu-prog-close! g))
           (c-kont-gguf-store-close store)
           (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
@@ -297,7 +336,7 @@
       (when mtp
         ((vector-ref mtp 3))
         (vector-set! sess 13 #f)))
-    (when (vector-ref sess 3) (c-kont-mg-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
+    (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2) (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
     (when (vector-ref sess 1) (c-kont-gguf-store-close (vector-ref sess 1)) (vector-set! sess 1 #f))))
 
@@ -343,11 +382,11 @@
         (pend  (vector-ref sess 10))
         (plen  (vector-ref sess 11)))
     (if is-eos?
-      (c-kont-mg-utf8-flush pend plen (make-u8vector 0) 0 1 out-u8)
+      (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
       (let* ((raw-buf (make-u8vector 256 0))
-             (raw-len (c-kont-mg-tok-decode-raw tok tok-id raw-buf)))
+             (raw-len (c-kont-tok-decode-piece-into-u8 tok tok-id raw-buf)))
         (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
-          (c-kont-mg-utf8-flush pend plen c-buf c-len 0 out-u8))))))
+          (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
 
 (def (model-session-begin-chat! sess turns-wire)
   (model-session-reset! sess)
@@ -448,8 +487,8 @@
           (u32vector-set! out-u32-4 2 nan-inf)
           (u32vector-set! out-u32-4 3 step-us)
           (if is-eos?
-            (c-kont-mg-utf8-flush pend plen (make-u8vector 0) 0 1 out-u8)
+            (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
             (let* ((raw-buf (make-u8vector 256 0))
-                   (raw-len (c-kont-mg-tok-decode-raw tok next-tok raw-buf)))
+                   (raw-len (c-kont-tok-decode-piece-into-u8 tok next-tok raw-buf)))
               (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
-                (c-kont-mg-utf8-flush pend plen c-buf c-len 0 out-u8))))))))))
+                (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))))))

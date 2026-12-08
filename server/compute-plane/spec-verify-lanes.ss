@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Per-Lane Zero-Allocation Scratch Pool, Pass-1 DFA/Bitset Pruning, and
-;;; Pass-3 Keyed Host Verification Helpers (`server/smp-plane/smp-spec-verify-lanes.ss`,
-;;; split from `server/smp-plane/smp-spec-verify.ss`).
+;;; Pass-3 Keyed Host Verification Helpers (`server/compute-plane/spec-verify-lanes.ss`,
+;;; split from `server/compute-plane/spec-verify.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi-arena

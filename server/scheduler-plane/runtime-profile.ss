@@ -23,7 +23,7 @@
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)

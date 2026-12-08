@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Profile-Driven Live GPU-DSL / MSL Staging, Isolated 0-ULP Qualification & PSO Promotion
-;;; (`server/smp-plane/kernel-staging.ss`):
+;;; (`server/compute-plane/kernel-staging.ss`):
 ;;;   Zero hardcoded model-size functions and zero `if/else` architecture branching.
 ;;;   Consumes any objectified `kernel-profile-desc` (`profiles/inference/kernel-profile.ss`,
 ;;;   lowered from POO `KernelProfile.` or resolved via `resolve-kernel-profile-for-model`),

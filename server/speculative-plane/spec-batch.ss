@@ -26,9 +26,9 @@
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
+        :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
@@ -297,7 +297,7 @@
            (n-items (length req-w-items))
            ;; ADR-0041: For R >= 4 live requests without external staged drafts,
            ;; pre-stage all N-gram / lineage-pool speculative proposals concurrently
-           ;; across Gambit-SMP OS threads (`server/smp-plane/smp-prep.ss`) into disjoint slices
+           ;; across Gambit-SMP OS threads (`server/compute-plane/batch-prep.ss`) into disjoint slices
            ;; of `*smp-wave-drafts*` (100% bit-exact parity with serial staging).
            (smp-pre?
             (and (not staged-drafts)
@@ -354,7 +354,7 @@
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme True-SMP
-      ;; cooperative speculative verification (`server/smp-plane/smp-spec-verify.ss`).
+      ;; cooperative speculative verification (`server/compute-plane/spec-verify.ss`).
       (let stage-lp ((xs req-w-items :- :list) (item-idx 0 :- :fixnum)
                      (entries-rev '() :- :list) (smp-items-rev '() :- :list)
                      (cur-active active :- :list)

@@ -31,7 +31,7 @@
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check (length ((.get ff node-specs))) => 4)
       (check ((.get ff matches-paths?) '("compiler/graph-ir/dag-lowerer.ss")) => #t)
-      (check ((.get ff matches-paths?) '("server/smp-plane/smp-spec-verify.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/compute-plane/spec-verify.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))
 
     (test-case "ADR-0051 PBT: Unified 4-state speculative mask contract fail-closed invariants (80 cases)"

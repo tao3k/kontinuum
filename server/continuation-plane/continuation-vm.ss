@@ -36,7 +36,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/epistemic-plane/program-verifiers
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec

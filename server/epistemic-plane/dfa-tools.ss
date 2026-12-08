@@ -14,7 +14,7 @@
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)

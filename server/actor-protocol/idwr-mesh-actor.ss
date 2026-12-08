@@ -27,7 +27,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb)
+        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb)
 
 (export spawn-idwr-mesh-actor!
         idwr-mesh-actor-call

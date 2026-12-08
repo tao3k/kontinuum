@@ -17,7 +17,8 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/std/algorithms/lineage-pool
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-u64 fnv64-mix-string)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
@@ -146,21 +147,21 @@
 
 (def (ensure-lineage-pool!)
   (unless *lineage-pool*
-    (set! *lineage-pool* (c-kont-lineage-pool-create 32 4096)))
+    (set! *lineage-pool* (lineage-pool-create 32 4096)))
   *lineage-pool*)
 
 (def (clear-lineage-pool!)
   => :void
   (set! *pool-pub-cursor-tbl* (make-hash-table))
   (when *lineage-pool*
-    (c-kont-lineage-pool-clear-all *lineage-pool*))
+    (lineage-pool-clear-all! *lineage-pool*))
   (void))
 
 (def (lineage-pool-metrics)
   (let ((p *lineage-pool*))
-    (hash ("hits" (if p (c-kont-lineage-pool-hits p) 0))
-          ("appends" (if p (c-kont-lineage-pool-appends p) 0))
-          ("active_lineages" (if p (c-kont-lineage-pool-active-lineages p) 0))
+    (hash ("hits" (if p (lineage-pool-hits p) 0))
+          ("appends" (if p (lineage-pool-appends p) 0))
+          ("active_lineages" (if p (lineage-pool-active-lineages p) 0))
           ("stream_chunks" (atomic-fxbox-ref *pool-stream-chunks* (memory-order acquire))))))
 
 (def (mark-disable-lineage-draft! (rid : :string))
@@ -185,17 +186,11 @@
   (void))
 
 ;; Phase K1 (Lean Thm 53 & Quint Spec #15): salt lineage key with `ProducerDigest`
-;; key so distinct producers / epochs never alias inside `lineage_pool.c`.
+;; key via `Std.Ops` `HashOps.` so distinct producers / epochs never alias.
 (def (salt-lineage-key-with-producer (base-key : :integer) (prod-key : :string))
   => :integer
-  (let ((n (string-length prod-key)))
-    (let lp ((i 0 :- :fixnum) (h (bitwise-and base-key #xffffffffffffffff)))
-      (if (fx>= i n)
-        (if (> h 0) h 1)
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor h (char->integer (string-ref prod-key i)))
-                            1099511628211)
-                         #xffffffffffffffff))))))
+  (let ((h (fnv64-mix-string (bitwise-and base-key #xffffffffffffffff) prod-key)))
+    (if (> h 0) h 1)))
 
 (def (req-lineage-key (req : gen-req))
   => :integer
@@ -234,7 +229,7 @@
                     (when (and (pair? xs) (fx>= idx 0))
                       (s32vector-set! buf idx (car xs))
                       (fill (cdr xs) (fx- idx 1))))
-                  (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1)
+                  (lineage-pool-append! (ensure-lineage-pool!) lkey buf n 1)
                   (hash-put! *pool-pub-cursor-tbl* r.id cur-step)
                   (atomic-fxbox-fetch-add! *pool-stream-chunks* 1 (memory-order relaxed)))))))))
     (void)))
@@ -278,7 +273,7 @@
                 (when (and (pair? xs) (fx< i n-gen))
                   (s32vector-set! buf (fx+ n-ptail i) (:- (car xs) :fixnum))
                   (fg (cdr xs) (fx+ i 1))))
-              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf span-n 1))))))
+              (lineage-pool-append! (ensure-lineage-pool!) lkey buf span-n 1))))))
     (void)))
 
 (def (publish-recent-verified-slice! (req : gen-req) (max-k : :fixnum))
@@ -299,7 +294,7 @@
                 (when (pair? xs)
                   (s32vector-set! buf i (car xs))
                   (fill (cdr xs) (fx+ i 1))))
-              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1))))))
+              (lineage-pool-append! (ensure-lineage-pool!) lkey buf n 1))))))
     (void)))
 
 ;; Stage XVII-1 (ADR-0068): Publish the prompt-tail -> verified-generation seam
@@ -325,7 +320,7 @@
                 (when (and (pair? xs) (fx< i n-gen))
                   (s32vector-set! buf (fx+ n-ptail i) (:- (car xs) :fixnum))
                   (fg (cdr xs) (fx+ i 1))))
-              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n-tot 1))))))
+              (lineage-pool-append! (ensure-lineage-pool!) lkey buf n-tot 1))))))
     (void)))
 
 (def (get-or-init-spec-ctrl! (rid : :string) (init-w : :fixnum))
@@ -380,7 +375,7 @@
 ;; Unsigned 64-bit FNV-1a chain mix across emitted per-token raw FP32 logit digests.
 (def (fnv64-chain (acc : :integer) (val : :integer))
   => :integer
-  (bitwise-and (* (bitwise-xor acc val) 1099511628211) #xffffffffffffffff))
+  (fnv64-mix-u64 acc val))
 
 ;; Extracts Step D / Phase G request options:
 ;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)

@@ -17,8 +17,8 @@
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/smp-plane/smp-executor
-        (only-in :tao3k/kontinuum/server/smp-plane/smp-prep smp-adaptive-worker-count))
+        :tao3k/kontinuum/server/compute-plane/worker-executor
+        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep smp-adaptive-worker-count))
 
 (export external-verifier-allowed?
         verify-single-candidate

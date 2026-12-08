@@ -3,12 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True Gambit-SMP Core Parallel Map, Draft/Bitset Staging & Host Batch Sampling
-;;; (`server/smp-plane/smp-prep-core.ss`, split from `server/smp-plane/smp-prep.ss`).
+;;; (`server/compute-plane/batch-prep-core.ss`, split from `server/compute-plane/batch-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/std/algorithms/lineage-pool
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine)
 
@@ -151,7 +152,7 @@
    histories-vec
    workers))
 
-;; Native C11 `c-kont-spec-propose-ngram-s32` concurrent proposal across `N`
+;; Pure zero-FFI `Std.Algorithms` `spec-propose-ngram!` concurrent proposal across `N`
 ;; request histories (each item in `s32-histories-vec` is an `s32vector`).
 (def (smp-parallel-propose-drafts-c11 (s32-histories-vec : :vector)
                                       (max-w : :fixnum)
@@ -162,7 +163,7 @@
    (lambda (_idx hist-s32)
      (let* ((hlen (s32vector-length hist-s32))
             (buf (make-s32vector (if (fx> max-w 0) max-w 1) 0))
-            (n (c-kont-spec-propose-ngram-s32 hist-s32 hlen max-w min-ngram buf))
+            (n (spec-propose-ngram! hist-s32 hlen max-w min-ngram buf))
             (out (make-vector (if (fx> n 0) n 0) 0)))
        (let lp ((k 0))
          (when (fx< k n)
@@ -178,7 +179,7 @@
 ;; Writes each request's proposed tokens into its disjoint slice
 ;; `out-drafts[i*stride .. i*stride + nw - 1]` and records `nw` in `out-lens[i]`.
 ;; When `W > 1`, dispatches through the persistent zero-allocation 4-P-core
-;; Gambit-SMP worker pool (`server/smp-plane/smp-pool.ss`) to eliminate per-wave nursery
+;; Gambit-SMP worker pool (`server/compute-plane/worker-pool.ss`) to eliminate per-wave nursery
 ;; creation and per-request scratch allocation.
 ;; Returns the adaptive worker count `W` actually used (`1` when below threshold).
 (def (smp-parallel-stage-spec-drafts! (jobs : :vector)
@@ -207,8 +208,8 @@
                   (if (fx<= mw 0)
                     (s32vector-set! out-lens idx 0)
                     (let* ((nw (if (and lpool (> lkey 0))
-                                 (c-kont-lineage-pool-propose-ngram-s32 lpool lkey hist hlen mw 2 local-buf)
-                                 (c-kont-spec-propose-ngram-s32 hist hlen mw 2 local-buf)))
+                                 (lineage-pool-propose-ngram! lpool lkey hist hlen mw 2 local-buf)
+                                 (spec-propose-ngram! hist hlen mw 2 local-buf)))
                            (clamped (cond ((fx< nw 0) 0) ((fx> nw cap) cap) (else nw)))
                            (base (fx* idx cap)))
                       (let cp ((k 0))
@@ -230,7 +231,7 @@
 ;; `out-pop[idx]`. Thread-safe via acquire-release `kont_dfa_get_state_mask` +
 ;; strictly disjoint `step-bs` buffers (`workers=1 == workers=4` bit-exact).
 ;; When `W > 1`, dispatches through the persistent zero-allocation Gambit-SMP
-;; worker pool (`server/smp-plane/smp-pool.ss`) to avoid ephemeral nursery wakeup overhead.
+;; worker pool (`server/compute-plane/worker-pool.ss`) to avoid ephemeral nursery wakeup overhead.
 (def (smp-parallel-stage-step-bitsets! (jobs : :vector)
                                        (out-bs : :vector)
                                        (out-pop : :s32vector)
@@ -360,7 +361,7 @@
             (cp (fx+ k 1))))))))
 
 ;; Live serving multi-request 152k-248k vocab batch sampling via persistent
-;; zero-allocation Gambit-SMP worker pool (`server/smp-plane/smp-pool.ss`).
+;; zero-allocation Gambit-SMP worker pool (`server/compute-plane/worker-pool.ss`).
 ;; Guarantees 100% bit-exact parity (`workers=1 == workers=4 == workers=8`)
 ;; because every row reads a disjoint engine logits slice and uses only its
 ;; own `(seed, step)` SplitMix64 stream plus its lane-private scratch slot.

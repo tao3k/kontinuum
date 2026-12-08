@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .o object?)
         "../../epistemic-tlb-slab.ss")
 
-(export epistemic-tlb-slab-feature)
+(export epistemic-tlb-slab-feature EnableEpistemicTlbSlab)
 
 (.def epistemic-tlb-slab-feature
   feature: 'epistemic-tlb-slab
@@ -21,3 +21,7 @@
   epistemic-tlb-record-counterexample!: epistemic-tlb-record-counterexample!
   epistemic-tlb-invalidate-cone!: epistemic-tlb-invalidate-cone!
   epistemic-tlb-subsumption-gc!: epistemic-tlb-subsumption-gc!)
+
+(def (EnableEpistemicTlbSlab (inherited :~ object?))
+  (.o (:: self inherited)
+      (epistemic-tlb-slab := epistemic-tlb-slab-feature)))

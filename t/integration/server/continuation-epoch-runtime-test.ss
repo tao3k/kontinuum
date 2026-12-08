@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)

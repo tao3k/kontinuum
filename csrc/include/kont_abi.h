@@ -196,8 +196,6 @@ uint64_t      kont_disk_store_evictions(const kont_disk_store_t *ds);
 uint64_t      kont_disk_store_corrupt_rejects(const kont_disk_store_t *ds);
 int32_t       kont_verify_tier3_disk_kv_0ulp(const char *backend_name);
 
-/* Note: coordinator epoch ledger C implementation (`epoch_ledger.c`) excised (zero runtime/FFI callers). */
-
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)
  * ========================================================================= */
@@ -451,10 +449,6 @@ uint32_t      kont_model_head_dim(const kont_model_t *model);
 uint32_t      kont_model_vocab_size(const kont_model_t *model);
 uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 uint32_t      kont_model_state_kind(const kont_model_t *model);
-/* ADR-0031 (Quint Spec #39 & Lean Thms 136--137): Canonical State-Aware Prefix-Boundary Contract */
-uint32_t      kont_model_prefix_align_pos(const kont_model_t *model, uint32_t best_lcp, uint32_t plen);
-uint32_t      kont_model_prefix_keep_blocks(const kont_model_t *model, uint32_t prefix_tokens);
-uint32_t      kont_model_prefix_publish_tokens(const kont_model_t *model, uint32_t raw_tok_len);
 const char   *kont_model_arch_name(const kont_model_t *model);
 const char   *kont_model_name(const kont_model_t *model);
 uint32_t      kont_model_has_qk_norm(const kont_model_t *model);

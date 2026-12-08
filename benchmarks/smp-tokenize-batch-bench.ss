@@ -12,8 +12,8 @@
 ;;;                       `smp-parallel-tokenize-batch!` (`W=4`)
 ;;; Verifies 100% bit-exact token-ID & length parity (`W=1 == W=4`).
 
-(import :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+(import :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

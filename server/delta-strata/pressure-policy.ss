@@ -23,8 +23,7 @@
                  c-kont-hw-available-ram-bytes
                  c-kont-hw-vm-pressure-level)
         (only-in :tao3k/kontinuum/csrc/ffi-platform
-                 c-kont-substrate-process-rss-bytes
-                 c-kont-substrate-host-total-ram-bytes)
+                 c-kont-substrate-process-rss-bytes)
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +emmu-effect-select-kv-tier+
@@ -179,7 +178,7 @@
                   (if (> pid 0) (c-kont-substrate-process-rss-bytes pid) 0)))
          (tot-b (if (integer? tot-in)
                   tot-in
-                  (c-kont-substrate-host-total-ram-bytes)))
+                  (* (c-kont-hw-ram-mb) +mib-bytes+)))
          (lim-b (if (> tot-b 0) (quotient (* tot-b pct) 100) 0))
          (head  (max 0 (- lim-b (max 0 rss-b))))
          (rpct  (if (and (> tot-b 0) (>= rss-b 0))

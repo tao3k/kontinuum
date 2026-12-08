@@ -20,7 +20,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/server/smp-plane/smp-executor)
+        :tao3k/kontinuum/server/compute-plane/worker-executor)
 
 (export micro-stream-and-ws-pool-test)
 

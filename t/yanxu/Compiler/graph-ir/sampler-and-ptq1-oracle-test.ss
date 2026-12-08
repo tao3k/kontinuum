@@ -17,8 +17,8 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export sampler-and-ptq1-oracle-test)

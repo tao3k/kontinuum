@@ -9,6 +9,9 @@
 ;;; `csrc/ffi-platform.ss` (8), `csrc/ffi-engine.ss` (7), and `csrc/ffi-emmu.ss` (1)
 ;;; using Gambit built-in `cond-expand` and `(system-type)`. Zero FFI imports.
 
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32))
+
 (export
   host-os-name
   host-arch-name
@@ -56,10 +59,6 @@
 ;; Dtype constants for KV/MLA slot geometry (`kont_tensor.h`)
 (def +dtype-f32+  0)
 (def +dtype-q8-0+ 6)
-
-(def +fnv64-offset+ 14695981039346656037)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
 
 (def (host-os-name) => :string
   (cond-expand
@@ -177,7 +176,7 @@
     (else "unknown")))
 
 (def (%fnv64-mix-u32 h v)
-  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv64-prime+) +u64-mask+))
+  (fnv64-mix-u32 h v))
 
 (def (dag-desc-compute-digest-fields
        flags cpu-gqa-min-ops cpu-mla-min-ops cpu-ssm-min-ops

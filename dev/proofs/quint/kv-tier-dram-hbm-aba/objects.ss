@@ -26,7 +26,7 @@
                    "csrc/verify/verify_kv_quant.c"
                    "server/http-plane/kontinuum-serve.ss"
                    "models/oracles/core-oracles.ss"
-                   "server/smp-plane/smp-pool.ss")
+                   "server/compute-plane/worker-pool.ss")
     quint-spec: "dev/proofs/quint/kv-tier-dram-hbm-aba/kv_tier_dram_hbm_aba.qnt"
     quint-adversarial: "dev/proofs/quint/kv-tier-dram-hbm-aba/kv_tier_dram_hbm_aba_adversarial.qnt"
     quint-invariant: "invAll"

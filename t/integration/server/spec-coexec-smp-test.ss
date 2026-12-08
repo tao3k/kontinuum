@@ -18,8 +18,8 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/models/oracles/spec-and-looped-oracles
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export spec-coexec-smp-test)
 

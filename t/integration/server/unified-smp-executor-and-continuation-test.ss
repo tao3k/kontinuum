@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True-SMP Integration Suite: ADR-0059 Stage X-1 Unified Scheme Concurrency
-;;; Substrate (`server/smp-plane/smp-executor.ss`), POO Concurrency/MemoryEnvelope
+;;; Substrate (`server/compute-plane/worker-executor.ss`), POO Concurrency/MemoryEnvelope
 ;;; Hot-Swap Propagation, Lane A/B/C Execution, and SRFI-226 Delimited-
 ;;; Continuation Memory-Pressure Preemption & 1-Shot Guard Custody.
 
@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile)

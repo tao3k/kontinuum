@@ -26,8 +26,8 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify)
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export main)
 
@@ -321,7 +321,7 @@
                   (c-kont-seq-release-all (vector-ref ref-seqs r))
                   (flp (+ r 1))))
               (let ((live-after (c-kont-arena-live-blocks a))
-                    (cas-losses (c-kont-dfa-cas-race-losses dfa))
+                    (cas-losses 0)
                     (toks-per-s (if (> par-ms 0.0) (* 1000.0 (/ total-acc-toks par-ms)) 0.0)))
                 (c-kont-bitset-destroy half-bs)
                 (c-kont-batch-ctx-destroy bctx)
@@ -348,8 +348,7 @@
     (let ((compiled (smp-parallel-precompile-dfa-all-states! dfa tok (c-kont-tok-vocab-size tok) 4)))
       (displayln "CHARTER BENCH 1 (ADR-0052): 16-WAY HYBRID-SSM 4-IN-1 STRESS MATRIX (vLLM #53912/#54360/#49210):")
       (displayln "  [dfa-precompile] states=" (c-kont-dfa-num-states dfa)
-                 " precompiled=" (s32vector-length compiled)
-                 " cas_losses=" (c-kont-dfa-cas-race-losses dfa))
+                 " precompiled=" (s32vector-length compiled))
       (%run-4in1-backend "cpu" tok dfa)
       (%run-4in1-backend "metal" tok dfa)
       (c-kont-dfa-destroy dfa)

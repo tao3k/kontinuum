@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/evolution/federated-lineage
         :tao3k/kontinuum/runtime/evolution/ensemble-federation
         :tao3k/kontinuum/runtime/evolution/gossip-scoring
-        :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
 

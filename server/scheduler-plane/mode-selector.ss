@@ -18,6 +18,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -264,7 +265,7 @@
                     (let ((t-p0 (now-s))
                           (lkey (req-lineage-key r)))
                       (let-values (((hist hlen) (get-req-history-s32! r)))
-                        (let* ((avail (c-kont-lineage-pool-propose-ex-s32
+                        (let* ((avail (lineage-pool-propose-ex!
                                         (ensure-lineage-pool!) lkey hist hlen rem-cap pol-min-n
                                         *staged-drafts-buf* (fx* i *stage-stride*) *stage-meta-buf*))
                                (ml (s32vector-ref *stage-meta-buf* 0))

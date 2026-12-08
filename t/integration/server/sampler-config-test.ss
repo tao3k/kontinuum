@@ -14,8 +14,8 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
 
 (export sampler-config-test)

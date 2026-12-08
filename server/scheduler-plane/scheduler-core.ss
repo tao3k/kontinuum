@@ -37,8 +37,8 @@
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/smp-plane/smp-executor
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/continuation-plane/rollback-engine

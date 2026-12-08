@@ -32,6 +32,7 @@
         fnv64-u8vector-range
         fnv64-u8vector
         fnv64-string
+        fnv64-mix-string
         fnv64-prefix-blocks-s32!
         +crc32c-table+
         crc32c-step-u8
@@ -98,12 +99,15 @@
 (def (fnv64-u8vector (bv : :u8vector) (seed +fnv64-offset+))
   (fnv64-u8vector-range bv 0 (u8vector-length bv) seed))
 
-(def (fnv64-string (s : :string) (seed +fnv64-offset+))
+(def (fnv64-mix-string seed (s : :string))
   (let ((n (string-length s)))
-    (let lp ((i 0) (h seed))
+    (let lp ((i 0) (h (bitwise-and seed +u64-mask+)))
       (if (fx>= i n)
         h
         (lp (fx+ i 1) (fnv64-mix-u8 h (char->integer (string-ref s i))))))))
+
+(def (fnv64-string (s : :string) (seed +fnv64-offset+))
+  (fnv64-mix-string seed s))
 
 ;; Chained FNV-1a 64-bit prefix-block Merkle hashing over `all-toks-s32[tok-off ..]`.
 ;; Writes `nb = min(quotient(tok-len, tpb), blk-stride)` hashes into `out-hashes[out-off ..]`.

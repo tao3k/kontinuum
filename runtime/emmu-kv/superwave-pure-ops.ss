@@ -10,7 +10,9 @@
 ;;; `csrc/ffi-platform.ss` (3), and `csrc/ffi-emmu.ss` (1). ZERO C FFI imports!
 
 (import :std/crypto/digest
-        :std/vector/u8vector)
+        :std/vector/u8vector
+        (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ fnv64-mix-u8))
 
 (export superwave-unify-caps-pure
         tdp-live-ram-admit-pure
@@ -31,16 +33,11 @@
 ;; 1. 64-Bit FNV-1a Exact Helpers (Bit-Identical to C11 `uint64_t`)
 ;; ============================================================================
 
-(def +fnv64-offset+ 14695981039346656037)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
-
 (def (fnv64-mix-u32-raw h v)
-  (let* ((h1 (bitwise-and (* (bitwise-xor h (bitwise-and v #xFF)) +fnv64-prime+) +u64-mask+))
-         (h2 (bitwise-and (* (bitwise-xor h1 (bitwise-and (arithmetic-shift v -8) #xFF)) +fnv64-prime+) +u64-mask+))
-         (h3 (bitwise-and (* (bitwise-xor h2 (bitwise-and (arithmetic-shift v -16) #xFF)) +fnv64-prime+) +u64-mask+))
-         (h4 (bitwise-and (* (bitwise-xor h3 (bitwise-and (arithmetic-shift v -24) #xFF)) +fnv64-prime+) +u64-mask+)))
-    h4))
+  (let* ((h1 (fnv64-mix-u8 h  (bitwise-and v #xFF)))
+         (h2 (fnv64-mix-u8 h1 (bitwise-and (arithmetic-shift v -8) #xFF)))
+         (h3 (fnv64-mix-u8 h2 (bitwise-and (arithmetic-shift v -16) #xFF))))
+    (fnv64-mix-u8 h3 (bitwise-and (arithmetic-shift v -24) #xFF))))
 
 (def (fnv64-mix-u32-nz h v)
   (let ((r (fnv64-mix-u32-raw h v)))

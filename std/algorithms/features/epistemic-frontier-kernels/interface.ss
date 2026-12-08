@@ -2,13 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+(import (only-in :clan/poo/object .def)
+        (only-in "./types.ss" EpistemicFrontierKernelsFeatureScopeType)
+        (only-in "./objects.ss" EnableEpistemicFrontierKernels))
 
-(export EpistemicFrontierKernelsFeature)
+(export Feature)
 
-(.def EpistemicFrontierKernelsFeature
-  identity: 'epistemic-frontier-kernels
-  scope-contract: EpistemicFrontierKernelsFeatureScopeType
-  exports: (.o epistemic-frontier-kernels: epistemic-frontier-kernels-feature))
+(.def Feature
+  requires: '()
+  implied-modules: '()
+  refine: EnableEpistemicFrontierKernels
+  contract: EpistemicFrontierKernelsFeatureScopeType)

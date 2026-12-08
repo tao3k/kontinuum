@@ -11,8 +11,8 @@
 ;;;           on the real 151,665-vocab Qwen2.5-3B-Instruct tokenizer (64 prompts x 4 waves),
 ;;;           verifying 100% bit-exact parity (`u8 == string` AND `W=1 == W=4`).
 
-(import :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep
+(import :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

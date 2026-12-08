@@ -32,7 +32,8 @@
           kontinuum.cap.lossless-gemv-cegar-planner
           kontinuum.cap.epistemic-tlb-slab
           kontinuum.cap.epistemic-governor
-          kontinuum.cap.epistemic-frontier-kernels)
+          kontinuum.cap.epistemic-frontier-kernels
+          kontinuum.cap.lineage-pool)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -55,7 +56,8 @@
                           lossless-gemv-cegar-planner: impl.LosslessGemvCegarPlanner.
                           epistemic-tlb-slab: impl.EpistemicTlbSlab.
                           epistemic-governor: impl.EpistemicGovernor.
-                          epistemic-frontier-kernels: impl.EpistemicFrontierKernels.)))
+                          epistemic-frontier-kernels: impl.EpistemicFrontierKernels.
+                          lineage-pool: impl.LineagePoolDrafter.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -74,4 +76,5 @@
               lossless-gemv-cegar-planner
               epistemic-tlb-slab
               epistemic-governor
-              epistemic-frontier-kernels))
+              epistemic-frontier-kernels
+              lineage-pool))

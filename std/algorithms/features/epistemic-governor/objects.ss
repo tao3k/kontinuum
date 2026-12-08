@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .o object?)
         "../../epistemic-governor.ss")
 
-(export epistemic-governor-feature)
+(export epistemic-governor-feature EnableEpistemicGovernor)
 
 (.def epistemic-governor-feature
   feature: 'epistemic-governor
@@ -21,3 +21,7 @@
   frame-bank-admit-fg!: frame-bank-admit-fg!
   frame-bank-admit-bg!: frame-bank-admit-bg!
   evolve-policy-safe: evolve-policy-safe)
+
+(def (EnableEpistemicGovernor (inherited :~ object?))
+  (.o (:: self inherited)
+      (epistemic-governor := epistemic-governor-feature)))

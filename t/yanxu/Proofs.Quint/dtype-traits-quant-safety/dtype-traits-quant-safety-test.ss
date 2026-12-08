@@ -26,5 +26,5 @@
       (check (eq? (.get ff effect-class) PureCAS.) => #t)
       (check (length ((.get ff node-specs))) => 4)
       (check ((.get ff matches-paths?) '("csrc/core/dtype_traits.c")) => #t)
-      (check ((.get ff matches-paths?) '("server/smp-plane/smp-quant.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/compute-plane/quant-dispatch.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

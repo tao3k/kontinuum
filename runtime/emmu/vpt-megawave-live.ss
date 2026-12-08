@@ -16,7 +16,6 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/csrc/ffi-vpt-megawave
-        :tao3k/kontinuum/runtime/emmu/superwave-unify
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
 (export +vpt-megawave-cap-merkle-4096+

@@ -202,7 +202,7 @@
         (let ((raw-lcp (fxmax lcp-sess lcp-glob)))
           (cond
            (decoupled-ssm? raw-lcp)
-           ((fx> raw-lcp 0) (c-kont-model-prefix-align-pos s.model raw-lcp r.plen))
+           ((fx> raw-lcp 0) (model-prefix-align-pos s.model raw-lcp r.plen))
            (else 0)))))))
 
 ;; Find the DEEPEST uncached stratum `(ph . tlen)` (> `cached-lcp`) that already has an

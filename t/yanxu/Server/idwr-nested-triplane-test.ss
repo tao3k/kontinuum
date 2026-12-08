@@ -17,7 +17,7 @@
 ;;;      parallel `clang + cbmc --z3 + sysml -strict` proves final co-evolved pair -> atomic commit!
 
 (import :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
         :tao3k/kontinuum/server/actor-protocol/idwr-nested-triplane)

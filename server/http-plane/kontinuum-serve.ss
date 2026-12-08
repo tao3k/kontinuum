@@ -44,7 +44,7 @@
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/smp-plane/kernel-staging
+        :tao3k/kontinuum/server/compute-plane/kernel-staging
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -53,8 +53,8 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/smp-plane/smp-executor
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/program-ir/core
@@ -563,20 +563,6 @@
                          (string=? active-backend "metal")
                          (or (fx= w-dtype 0) (fx= w-dtype 1)))
                 (c-kont-linear-mps-register-external)))
-           (_ (when (and (string=? linear-mode-canon "fast")
-                         (string=? active-backend "cuda"))
-                (let ((lt-so (getenv "KONTINUUM_CUDA_CUBLASLT_SO" #f)))
-                  (when (and (string? lt-so) (fx> (string-length lt-so) 0))
-                    (c-kont-linear-cuda-cublaslt-register-dynamic
-                      (if (string=? lt-so "auto") "" lt-so))))))
-           (_ (let ((plugs (getenv "KONTINUUM_PROVIDER_PLUGINS" #f)))
-                (when (and (string? plugs) (fx> (string-length plugs) 0))
-                  (when (fx< (c-kont-provider-load-plugin-list plugs 1) 0)
-                    (c-kont-engine-destroy engine)
-                    (c-kont-arena-destroy arena)
-                    (c-kont-model-destroy model)
-                    (c-kont-tok-destroy tok)
-                    (error "Fail-closed rejection loading KONTINUUM_PROVIDER_PLUGINS" plugs)))))
            (linear-provider (c-kont-linear-active-provider-name active-backend linear-mode-canon w-dtype))
            (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp active-backend linear-mode-canon w-dtype) 1))
            (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)
@@ -733,7 +719,6 @@
         (c-kont-arena-destroy arena)
         (c-kont-model-destroy model)
         (c-kont-tok-destroy tok)
-        (c-kont-provider-unload-all-plugins)
         (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0))
           (exit 2)))
       (void))))

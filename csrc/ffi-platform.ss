@@ -567,8 +567,6 @@
          Breq, nh, ilo, ihi, K, dk, dv, wdom, ___CAST(const uint32_t*, ___BODY_AS(rdom_u32, ___tU32VECTOR)), ___CAST(float*, ___BODY_AS(out_f32, ___tF32VECTOR)));
      }")
   (fns
-    ;; Portable CPU SIMD Q4_0 & Pthread Pool Introspection / Verifier
-    (c-kont-cpu-pool-thread-count     ()                     unsigned-int32      "kont_cpu_pool_thread_count")
     ;; C Substrate Mechanism Framework Read-Only Capability Manifest (ADR-0089)
     (c-kont-substrate-framework-caps-u64 (scheme-object)     int32               "kont_substrate_fw_caps_u64_shim")
     ;; Stateless ARM64 I8MM (SMMLA) / SDOT Microkernels & CSR MoE Bucket Ops (ADR-0090)
@@ -670,9 +668,8 @@
     (c-kont-substrate-emmu-gdn-q8-i8mm-batched-req-range
       (scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object)
       int32 "kont_substrate_emmu_batched_gdn_shim")
-    ;; Zero-fork C11 Kernel Process RSS & Host RAM Probe for FunFlow Watchdog
+    ;; Zero-fork C11 Kernel Process RSS Probe for FunFlow Watchdog
     (c-kont-substrate-process-rss-bytes    (int32) unsigned-int64 "kont_substrate_process_rss_bytes")
-    (c-kont-substrate-host-total-ram-bytes ()      unsigned-int64 "kont_substrate_host_total_ram_bytes")
     ;; Isolated Live-Evolution Metal PSO Qualification & Pure-AST JIT Compiler Check
     (c-kont-metal-eval-reset-worker      ()                  void                "kont_metal_eval_reset_worker")
     (c-kont-metal-eval-is-healthy        ()                  int32               "kont_metal_eval_is_healthy")

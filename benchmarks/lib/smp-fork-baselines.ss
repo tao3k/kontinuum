@@ -7,7 +7,7 @@
 ;;; Directly compares 3 branching architectures over the exact same binary tree
 ;;; workload (depth=2, 4 leaves/tree, exact-sum=66, 4-block 64 KB real KV prefix):
 ;;;   A. Kontinuum SRFI-226 Multi-Shot COW Fork (`resume-multishot` + O(1) `c-kont-seq-fork`)
-;;;   B. Eager Full-KV-Copy Branching Baseline (`c-kont-seq-clone-eager` real memcpy of 64 KB KV)
+;;;   B. COW Fork Branching Baseline (`c-kont-seq-fork`)
 ;;;   C. Gambit Native Green-Thread Fork/Join Baseline (`make-thread` + `thread-join!` per branch)
 
 (import :std/control
@@ -61,14 +61,14 @@
                (if (null? a-vals)
                  acc-a
                  (let* ((a (car a-vals))
-                        (sa (c-kont-seq-clone-eager my-root))
+                        (sa (c-kont-seq-fork my-root))
                         (sub (with-finally (lambda () (c-kont-seq-release-all sa))
                                (lambda ()
                                  (let branch-b ((b-vals '(10 20)) (acc-b 0))
                                    (if (null? b-vals)
                                      acc-b
                                      (let* ((b (car b-vals))
-                                            (sb (c-kont-seq-clone-eager sa))
+                                            (sb (c-kont-seq-fork sa))
                                             (v (with-finally (lambda () (c-kont-seq-release-all sb))
                                                  (lambda () (fx+ a b)))))
                                        (branch-b (cdr b-vals) (fx+ acc-b v)))))))))

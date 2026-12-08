@@ -13,7 +13,7 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export smp-dfa-cas-and-lineage-mla-test)
@@ -132,7 +132,7 @@
           (check (fx> (smp-dfa-precompile-waves-count) w0) => #t)
           (check (c-kont-dfa-cached-masks dfa-s) => nst)
           (check (c-kont-dfa-cached-masks dfa-p) => nst)
-          (check (c-kont-dfa-vocab-size dfa-p) => V)
+          (check (c-kont-dfa-num-states dfa-p) => nst)
           ;; Bit-exact W=1 == W=4 popcounts and full step_token <-> get_state_mask bijection!
           (let lp ((s 0))
             (when (fx< s nst)

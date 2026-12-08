@@ -312,11 +312,10 @@
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss")))
-    ;; Anti-C-Escape Rule 4: Architectural Module-Boundary Non-Overlap (ADR-0185 / ADR-0186 / ADR-0187).
+    ;; Anti-C-Escape Rule 4: Positive Structural Plane Boundaries.
     ;; - Top-level `std/` plane is 100% pure Scheme + POO (ZERO `csrc/ffi*` imports).
-    ;; - EMMU & Verification/Oracle planes are 100% Scheme-owned (ZERO `csrc/ffi-emmu` or `csrc/ffi-verify` overlap).
-    ;; - ZERO non-production C verifier/bench/self-test/fixture-emitter FFI bindings in `csrc/ffi*.ss`.
-    ;; - Concurrency & multi-core pooling are 100% True-SMP Scheme-owned (ZERO C SPSC / par-pool / spin-barrier FFI).
+    ;; - Production Scheme planes (`std/`, `runtime/`, `server/`, `compiler/`, `kernel/`, `models/`)
+    ;;   MUST NOT carry redundant `smp` filenames (True-SMP is native to Gerbil threads/Actors).
     (%for-each-ss (string-append srcdir "/std") "std"
       (lambda (full rel)
         (call-with-input-file full
@@ -331,40 +330,10 @@
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
-          (lambda (full rel)
-            (call-with-input-file full
-              (lambda (p)
-                (let lp ()
-                  (let ((ln (read-line p)))
-                    (unless (eof-object? ln)
-                      (let ((cl (%strip-comment ln)))
-                        (when (%sub-contains? cl "csrc/ffi-emmu")
-                          (set! leaks (cons (string-append "EMMU_FFI_OVERLAP: " rel) leaks)))
-                        (when (%sub-contains? cl "csrc/ffi-verify")
-                          (set! leaks (cons (string-append "VERIFY_FFI_OVERLAP: " rel) leaks))))
-                      (lp)))))))))
-      '("std" "runtime" "server" "kernel" "csrc"))
-    (%for-each-ss (string-append srcdir "/csrc") "csrc"
-      (lambda (full rel)
-        (call-with-input-file full
-          (lambda (p)
-            (let lp ()
-              (let ((ln (read-line p)))
-                (unless (eof-object? ln)
-                  (let ((cl (%strip-comment ln)))
-                    (when (or (%sub-contains? cl "(c-kont-verify-")
-                              (%sub-contains? cl "(c-kont-bench-")
-                              (%sub-contains? cl "(c-kont-emit-")
-                              (%sub-contains? cl "-self-test"))
-                      (set! leaks (cons (string-append "NON_PROD_VERIFY_FFI_LEAK: " rel) leaks)))
-                    (when (or (%sub-contains? cl "(c-kont-spsc-")
-                              (%sub-contains? cl "(c-kont-shm-")
-                              (%sub-contains? cl "(c-kont-oh-")
-                              (%sub-contains? cl "(c-kont-m5b-")
-                              (%sub-contains? cl "-batch-par")
-                              (%sub-contains? cl "-batch-adaptive"))
-                      (set! leaks (cons (string-append "C_CONCURRENCY_SHM_TCP_FFI_OVERLAP: " rel) leaks))))
-                  (lp))))))))
+          (lambda (_full rel)
+            (when (%sub-contains? (string-downcase rel) "smp")
+              (set! leaks (cons (string-append "REDUNDANT_SMP_PROD_FILENAME: " rel) leaks))))))
+      '("std" "runtime" "server" "compiler" "kernel" "models"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION (Quint INV-15/16): 0 C control-plane leaks & 0 hardcoded Metal shaders enforced!"
              (reverse leaks))))

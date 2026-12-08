@@ -9,7 +9,11 @@
 ;;;   Conservation, and All 8 Quantized GGUF v3 Weight Dtypes (CPU + Metal).
 
 (import :std/test
-        :tao3k/kontinuum/csrc/ffi)
+        :tao3k/kontinuum/csrc/ffi
+        (only-in :tao3k/kontinuum/server/scheduler-plane/serve-types
+                 model-prefix-align-pos
+                 model-prefix-keep-blocks
+                 model-prefix-publish-tokens))
 
 (export hybrid-ssm-test)
 
@@ -58,34 +62,34 @@
           ;; PAGED_KV & MLA_LATENT preserve exact slot-addressed reuse up to plen-1 and ceil blocks
           (for-each
             (lambda (m)
-              (check (c-kont-model-prefix-align-pos m 0 30)  => 0)
-              (check (c-kont-model-prefix-align-pos m 10 30) => 10)
-              (check (c-kont-model-prefix-align-pos m 24 30) => 24)
-              (check (c-kont-model-prefix-align-pos m 24 24) => 23)
-              (check (c-kont-model-prefix-align-pos m 32 32) => 31)
-              (check (c-kont-model-prefix-keep-blocks m 0)   => 0)
-              (check (c-kont-model-prefix-keep-blocks m 10)  => 1)
-              (check (c-kont-model-prefix-keep-blocks m 24)  => 2)
-              (check (c-kont-model-prefix-publish-tokens m 40) => 40))
+              (check (model-prefix-align-pos m 0 30)  => 0)
+              (check (model-prefix-align-pos m 10 30) => 10)
+              (check (model-prefix-align-pos m 24 30) => 24)
+              (check (model-prefix-align-pos m 24 24) => 23)
+              (check (model-prefix-align-pos m 32 32) => 31)
+              (check (model-prefix-keep-blocks m 0)   => 0)
+              (check (model-prefix-keep-blocks m 10)  => 1)
+              (check (model-prefix-keep-blocks m 24)  => 2)
+              (check (model-prefix-publish-tokens m 40) => 40))
             (list m-kv m-mla))
           ;; SSM_SNAPSHOT strictly aligns to immutable finalized full blocks (`floor(max_pos / tpb) * tpb`)
-          (check (c-kont-model-prefix-align-pos m-ssm 0 30)  => 0)
-          (check (c-kont-model-prefix-align-pos m-ssm 10 30) => 0)
-          (check (c-kont-model-prefix-align-pos m-ssm 15 30) => 0)
-          (check (c-kont-model-prefix-align-pos m-ssm 16 30) => 16)
-          (check (c-kont-model-prefix-align-pos m-ssm 24 30) => 16)
+          (check (model-prefix-align-pos m-ssm 0 30)  => 0)
+          (check (model-prefix-align-pos m-ssm 10 30) => 0)
+          (check (model-prefix-align-pos m-ssm 15 30) => 0)
+          (check (model-prefix-align-pos m-ssm 16 30) => 16)
+          (check (model-prefix-align-pos m-ssm 24 30) => 16)
           ;; Exact prompt repeat (`lcp == plen = 32`): MUST floor(31/16)*16 = 16 (NOT 31!)
-          (check (c-kont-model-prefix-align-pos m-ssm 32 32) => 16)
-          (check (c-kont-model-prefix-align-pos m-ssm 24 24) => 16)
-          (check (c-kont-model-prefix-align-pos m-ssm 32 40) => 32)
-          (check (c-kont-model-prefix-keep-blocks m-ssm 0)   => 0)
-          (check (c-kont-model-prefix-keep-blocks m-ssm 15)  => 0)
-          (check (c-kont-model-prefix-keep-blocks m-ssm 16)  => 1)
-          (check (c-kont-model-prefix-keep-blocks m-ssm 32)  => 2)
+          (check (model-prefix-align-pos m-ssm 32 32) => 16)
+          (check (model-prefix-align-pos m-ssm 24 24) => 16)
+          (check (model-prefix-align-pos m-ssm 32 40) => 32)
+          (check (model-prefix-keep-blocks m-ssm 0)   => 0)
+          (check (model-prefix-keep-blocks m-ssm 15)  => 0)
+          (check (model-prefix-keep-blocks m-ssm 16)  => 1)
+          (check (model-prefix-keep-blocks m-ssm 32)  => 2)
           ;; Non-block-aligned C4 strata floor to finalized block boundaries
-          (check (c-kont-model-prefix-publish-tokens m-ssm 10) => 0)
-          (check (c-kont-model-prefix-publish-tokens m-ssm 16) => 16)
-          (check (c-kont-model-prefix-publish-tokens m-ssm 40) => 32)
+          (check (model-prefix-publish-tokens m-ssm 10) => 0)
+          (check (model-prefix-publish-tokens m-ssm 16) => 16)
+          (check (model-prefix-publish-tokens m-ssm 40) => 32)
           (finally
             (when m-kv  (c-kont-model-destroy m-kv))
             (when m-mla (c-kont-model-destroy m-mla))

@@ -11,7 +11,9 @@
 ;;; so Scheme dynamically discovers hardware ISA mechanisms without C-side policy.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `server/` imports, ZERO `getenv()`.
 
-(import :tao3k/kontinuum/csrc/ffi-platform)
+(import :tao3k/kontinuum/csrc/ffi-platform
+        (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+ fnv64-mix-u8))
 
 (export +substrate-fw-magic+
         +substrate-fw-abi-version+
@@ -128,11 +130,6 @@
 (def +cap-emmu-spec-tree-i8mm-gdn+   (arithmetic-shift 1 30))
 (def +cap-emmu-metal-async-ffn+      (arithmetic-shift 1 31))
 
-(def +fnv64-offset+ 14695981039346656037)
-(def +fnv64-prime+  1099511628211)
-(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
-(def +u32-mask+     #xFFFFFFFF)
-
 (defstruct substrate-caps
   ((magic             : :integer)
    (abi-version       : :fixnum)
@@ -148,7 +145,7 @@
   final: #t)
 
 (def (%fnv64-byte (h : :integer) (b : :fixnum)) => :integer
-  (bitwise-and (* (bitwise-xor h b) +fnv64-prime+) +u64-mask+))
+  (fnv64-mix-u8 h b))
 
 (def (%fnv64-u32 (h : :integer) (v : :integer)) => :integer
   (let* ((h1 (%fnv64-byte h  (bitwise-and v #xFF)))

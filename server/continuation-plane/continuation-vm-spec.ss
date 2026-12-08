@@ -26,6 +26,7 @@
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
@@ -36,9 +37,9 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
-        :tao3k/kontinuum/server/smp-plane/smp-executor
-        :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
+        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export vm-run-quantum!
@@ -230,9 +231,9 @@
     (if (or (fx<= max-w 0) (fx< len 2))
       0
       (let ((nw (if (and use-lineage? (> lkey 0))
-                  (c-kont-lineage-pool-propose-ngram-s32
+                  (lineage-pool-propose-ngram!
                     (ensure-lineage-pool!) lkey buf len max-w 2 out-buf)
-                  (c-kont-spec-propose-ngram-s32 buf len max-w 2 out-buf))))
+                  (spec-propose-ngram! buf len max-w 2 out-buf))))
         (cond ((fx< nw 0) 0)
               ((fx> nw max-w) max-w)
               (else nw))))))
@@ -255,7 +256,7 @@
                 (when (fx< i n)
                   (s32vector-set! tmp i (s32vector-ref buf (fx+ start i)))
                   (cp (fx+ i 1))))
-              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey tmp n 1)
+              (lineage-pool-append! (ensure-lineage-pool!) lkey tmp n 1)
               (vector-set! h 2 len)
               (atomic-fxbox-fetch-add! %vm-spec-lineage-pubs 1 (memory-order relaxed))))))))
   (void))

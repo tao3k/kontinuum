@@ -37,7 +37,8 @@
       +lossless-gemv-cegar-planner
       +epistemic-tlb-slab
       +epistemic-governor
-      +epistemic-frontier-kernels)
+      +epistemic-frontier-kernels
+      +lineage-pool)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
@@ -79,7 +80,6 @@
       +spec-tree-verify
       +metal-async-ffn
       +batched-tree-emmu
-      +superwave-unify
       +vpt-megawave-live
       +tiered-pyramid-ring
       +convergence-zerospill-wave
@@ -202,7 +202,7 @@
     (kv-tiering-plane)
     (continuation-plane)
     (speculative-plane)
-    (smp-plane)
+    (compute-plane)
     (epistemic-plane)
     (http-plane)
 

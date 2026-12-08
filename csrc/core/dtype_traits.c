@@ -479,41 +479,6 @@ uint64_t kont_dtype_matrix_bytes_u64(int32_t dtype_int, uint32_t rows, uint32_t 
     return (uint64_t)kont_dtype_matrix_bytes((kont_dtype_t)dtype_int, rows, cols);
 }
 
-/* Lock-free stateless multi-row FP32 -> OCP MXFP4 quantizer over `[row_lo, row_hi)`
- * for zero-allocation persistent-pool True-SMP weight packing (ADR-0050). */
-int32_t kont_dtype_quant_mxfp4_rows_f32(const float *src_f32, uint8_t *dst_u8,
-                                        uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
-    if (!src_f32 || !dst_u8 || row_lo > row_hi || cols == 0u || (cols & 31u) != 0u) return 0;
-    const uint32_t nb = cols / 32u;
-    const size_t row_bytes = (size_t)nb * 17u;
-    for (uint32_t r = row_lo; r < row_hi; ++r) {
-        const float *xrow = src_f32 + (size_t)r * (size_t)cols;
-        uint8_t     *drow = dst_u8 + (size_t)r * row_bytes;
-        for (uint32_t b = 0u; b < nb; ++b) {
-            quantize_f32_to_mxfp4_block_inline(xrow + (size_t)b * 32u, drow + (size_t)b * 17u);
-        }
-    }
-    return 1;
-}
-
-/* Lock-free stateless multi-row universal dtype -> FP32 dequantizer over `[row_lo, row_hi)`
- * (ADR-0050): rejects unimplemented dtypes (`AWQ_INT4`) and `Q4_0` matrix-level split-SoA
- * fail-closed; safe for concurrent disjoint True-SMP row ranges. */
-int32_t kont_dtype_dequant_rows_f32(int32_t dtype_int, const uint8_t *src_u8, float *dst_f32,
-                                    uint32_t row_lo, uint32_t row_hi, uint32_t cols) {
-    if (!src_u8 || !dst_f32 || row_lo > row_hi || cols == 0u) return 0;
-    if (dtype_int < 0 || dtype_int >= (int32_t)KONT_DTYPE_COUNT) return 0;
-    kont_dtype_t dt = (kont_dtype_t)dtype_int;
-    if (dt == KONT_DTYPE_AWQ_INT4 || dt == KONT_DTYPE_Q4_0) return 0;
-    const kont_dtype_traits_t *tr = kont_dtype_traits(dt);
-    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u || (cols % tr->block_elems) != 0u) return 0;
-    const size_t row_bytes = (size_t)(cols / tr->block_elems) * (size_t)tr->block_bytes;
-    for (uint32_t r = row_lo; r < row_hi; ++r) {
-        tr->dequant_row_f32(src_u8 + (size_t)r * row_bytes, dst_f32 + (size_t)r * (size_t)cols, (size_t)cols);
-    }
-    return 1;
-}
-
 const kont_dtype_traits_t *kont_dtype_traits(kont_dtype_t dtype) {
     if ((uint32_t)dtype >= (uint32_t)KONT_DTYPE_COUNT) return NULL;
     return &g_dtype_traits[dtype];

@@ -11,8 +11,8 @@
 ;;; across 7 interleaved ABBA trials with 100% bit-exact checksum verification.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-quant
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/quant-dispatch
         :tao3k/kontinuum/csrc/ffi)
 (export main)
 

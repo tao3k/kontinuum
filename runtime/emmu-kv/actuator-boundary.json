@@ -27,7 +27,8 @@
     "streaming-silicon-fabric-pure-scheme-planner",
     "coalesced-uint-q6k-and-hoisted-iq4xs-cast",
     "offheap-lane-planners-and-native-stdlib-hkdf-sha256",
-    "superwave-merkle-compaction-and-spec-tree-verify",
+    "ascent-lineage-pool-and-spec-propose-zero-ffi",
+    "compute-plane-native-actor-threads",
     "universal-dtype-cluster-headroom-and-splitmix-sampler",
     "c4-lazy-expert-overclock-pure-scheme-state-machine",
     "native-stdlib-posix-signal-and-flock-lifecycle",
@@ -46,8 +47,7 @@
     "kont_gguf_store_",
     "kont_gpu_dev_",
     "kont_gpu_process_majflt",
-    "kont_mtl_cap_",
-    "kont_mg_tok_"
+    "kont_mtl_cap_"
   ],
   "audited-c-files": [
     "csrc/include/kont_emmu_kv_tree.h",
@@ -146,10 +146,6 @@
     "runtime/emmu-kv",
     "server/idwr-mesh"
   ],
-  "pure-scheme-module-boundaries": {
-    "std": { "forbidden-import-prefix": "csrc/ffi" },
-    "emmu": { "forbidden-import-prefix": "csrc/ffi-emmu" }
-  },
   "forbidden-cpu-cast-imports": [
     "compiler/abi/c-ast",
     "compiler/abi/gpu-dsl"

@@ -26,7 +26,7 @@
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor)
 
 (export +KONT-SLICE-ENTRY-EMBED+

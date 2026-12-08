@@ -41,7 +41,6 @@
             spec-tree-verify
             metal-async-ffn
             batched-tree-emmu
-            superwave-unify
             vpt-megawave-live
             tiered-pyramid-ring
             convergence-zerospill-wave

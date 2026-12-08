@@ -19,9 +19,10 @@
 
 (import :std/test
         :std/sync/threads
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/csrc/ffi-engine
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep)
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export seqlock-lineage-and-simd-sampler-test)
 
@@ -45,60 +46,66 @@
 (def seqlock-lineage-and-simd-sampler-test
   (test-suite "M12 Seqlock Lineage Pool & M13 0-ULP NEON SPSC Batch Sampler"
 
-    (test-case "M12 wait-free seqlock lineage pool: isolation, sharded hits & 8-thread RW stress"
-      (let ((pool (c-kont-lineage-pool-create 16 1024)))
-        (dynamic-wind void
-          (lambda ()
-            (let ((seqA (%make-s32-seq 100 64))
-                  (seqB (%make-s32-seq 500 64))
-                  (qA   (s32vector 100 101 102 103))
-                  (out  (make-s32vector 8 0)))
-              ;; Key 0 denied
-              (check (c-kont-lineage-pool-append-s32 pool 0 seqA 64 1) => 0)
-              (check (c-kont-lineage-pool-append-s32 pool 101 seqA 64 1) => 64)
-              (check (c-kont-lineage-pool-append-s32 pool 202 seqB 64 1) => 64)
-              (check (c-kont-lineage-pool-active-lineages pool) => 2)
-              ;; Cross-tenant denied
-              (check (c-kont-lineage-pool-propose-ngram-s32 pool 202 qA 4 4 2 out) => 0)
-              ;; Same-tenant exact hit
-              (check (c-kont-lineage-pool-propose-ngram-s32 pool 101 qA 4 4 2 out) => 4)
-              (check (s32vector-ref out 0) => 104)
-              (check (s32vector-ref out 3) => 107)
-              (check (c-kont-lineage-pool-hits pool) => 1)
+    (test-case "M12 zero-FFI Ascent-calibrated lineage pool: isolation, parent-edge, quarantine & 8-thread RW stress"
+      (let ((pool (lineage-pool-create 16 1024)))
+        (let ((seqA (%make-s32-seq 100 64))
+              (seqB (%make-s32-seq 500 64))
+              (qA   (s32vector 100 101 102 103))
+              (out  (make-s32vector 8 0)))
+          ;; Key 0 denied
+          (check (lineage-pool-append! pool 0 seqA 64 1) => 0)
+          (check (lineage-pool-append! pool 101 seqA 64 1) => 64)
+          (check (lineage-pool-append! pool 202 seqB 64 1) => 64)
+          (check (lineage-pool-active-lineages pool) => 2)
+          ;; Cross-tenant denied
+          (check (lineage-pool-propose-ngram! pool 202 qA 4 4 2 out) => 0)
+          ;; Same-tenant exact hit
+          (check (lineage-pool-propose-ngram! pool 101 qA 4 4 2 out) => 4)
+          (check (s32vector-ref out 0) => 104)
+          (check (s32vector-ref out 3) => 107)
+          (check (lineage-pool-hits pool) => 1)
+          ;; Ascent-calibrated lineage parent edge, cycle rejection & transitive quarantine!
+          (check (lineage-pool-link-parent! pool 404 101) => #t)
+          (check (lineage-pool-link-parent! pool 101 404) => #f) ;; cycle rejected fail-closed
+          (check (lineage-pool-propose-ngram! pool 404 qA 4 4 2 out) => 4)
+          (check (s32vector-ref out 0) => 104)
+          (lineage-pool-quarantine! pool 404)
+          (check (lineage-pool-quarantined? pool 404) => #t)
+          (check (lineage-pool-propose-ngram! pool 404 qA 4 4 2 out) => 0)
+          (check (pair? (assq 'parent_edge (lineage-pool-ascent-facts pool))) => #t)
 
-              ;; 6 concurrent reader threads + 2 concurrent writer threads!
-              (let ((hits-before (c-kont-lineage-pool-hits pool))
-                    (errs (make-vector 8 #f))
-                    (ths  '()))
-                (do ((tid 0 (fx+ tid 1))) ((fx= tid 8))
-                  (let ((id tid))
-                    (set! ths
-                      (cons
-                        (spawn/name 'm12-rw-stress
+          ;; 6 concurrent reader threads + 2 concurrent writer threads!
+          (let ((hits-before (lineage-pool-hits pool))
+                (errs (make-vector 8 #f))
+                (ths  '()))
+            (do ((tid 0 (fx+ tid 1))) ((fx= tid 8))
+              (let ((id tid))
+                (set! ths
+                  (cons
+                    (spawn/name 'm12-rw-stress
+                      (lambda ()
+                        (with-catch
+                          (lambda (e) (vector-set! errs id e))
                           (lambda ()
-                            (with-catch
-                              (lambda (e) (vector-set! errs id e))
-                              (lambda ()
-                                (let ((lo (make-s32vector 8 0)))
-                                  (if (fx< id 6)
-                                    (do ((k 0 (fx+ k 1))) ((fx= k 2000))
-                                      (let ((got (c-kont-lineage-pool-propose-ngram-s32
-                                                   pool 101 qA 4 4 2 lo)))
-                                        (when (fx> got 0)
-                                          (unless (and (fx= (s32vector-ref lo 0) 104)
-                                                       (fx= (s32vector-ref lo 1) 105))
-                                            (error "corrupt seqlock draft" (s32vector-ref lo 0))))))
-                                    ;; Writers append to disjoint tenant keys concurrently
-                                    (let ((wseq (%make-s32-seq (fx+ 2000 (fx* id 100)) 32)))
-                                      (do ((k 0 (fx+ k 1))) ((fx= k 100))
-                                        (c-kont-lineage-pool-append-s32
-                                          pool (fx+ 300 id) wseq 32 1)))))))))
-                        ths))))
-                (for-each thread-join! ths)
-                (do ((i 0 (fx+ i 1))) ((fx= i 8))
-                  (check (vector-ref errs i) => #f))
-                (check (> (c-kont-lineage-pool-hits pool) hits-before) => #t))))
-          (lambda () (c-kont-lineage-pool-destroy pool)))))
+                            (let ((lo (make-s32vector 8 0)))
+                              (if (fx< id 6)
+                                (do ((k 0 (fx+ k 1))) ((fx= k 2000))
+                                  (let ((got (lineage-pool-propose-ngram!
+                                               pool 101 qA 4 4 2 lo)))
+                                    (when (fx> got 0)
+                                      (unless (and (fx= (s32vector-ref lo 0) 104)
+                                                   (fx= (s32vector-ref lo 1) 105))
+                                        (error "corrupt lineage draft" (s32vector-ref lo 0))))))
+                                ;; Writers append to disjoint tenant keys concurrently
+                                (let ((wseq (%make-s32-seq (fx+ 2000 (fx* id 100)) 32)))
+                                  (do ((k 0 (fx+ k 1))) ((fx= k 100))
+                                    (lineage-pool-append!
+                                      pool (fx+ 300 id) wseq 32 1)))))))))
+                    ths))))
+            (for-each thread-join! ths)
+            (do ((i 0 (fx+ i 1))) ((fx= i 8))
+              (check (vector-ref errs i) => #f))
+            (check (> (lineage-pool-hits pool) hits-before) => #t)))))
 
     (test-case "M13 0-ULP NEON sampler edge cases: NaN, +/-Inf, -0.0, ties & non-16-aligned tail"
       (let* ((V 1029) ; 1029 % 16 == 5 -> stresses NEON + scalar tail!

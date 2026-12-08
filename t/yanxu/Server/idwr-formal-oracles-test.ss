@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-smp-amb
+        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles)
 

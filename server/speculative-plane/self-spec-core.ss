@@ -11,6 +11,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
@@ -19,7 +20,7 @@
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
 (export proto:/kontinuum-spec-actor
@@ -251,7 +252,7 @@
       (let-values (((hbuf hlen) (get-req-history-s32! req)))
         (let* ((lp   (ensure-lineage-pool!))
                (lkey (req-lineage-key req))
-               (n    (c-kont-lineage-pool-propose-ngram-s32
+               (n    (lineage-pool-propose-ngram!
                        lp lkey hbuf hlen max-w 2 c.pf-buf)))
           (if (fx> n 0) n 0))))))
 

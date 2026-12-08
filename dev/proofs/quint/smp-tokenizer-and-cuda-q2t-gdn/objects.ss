@@ -30,7 +30,7 @@
                    "csrc/backends/cuda/cuda_hybrid_ssm.cuh"
                    "csrc/include/kont_dag_desc.h"
                    "compiler/graph-ir/dag-lowerer.ss"
-                   "server/smp-plane/smp-prep.ss"
+                   "server/compute-plane/batch-prep.ss"
                    "models/oracles/tokenizer-and-ternary-oracles.ss")
     quint-spec: "dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/smp_tokenizer_and_cuda_q2t_gdn.qnt"
     quint-adversarial: "dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/smp_tokenizer_and_cuda_q2t_gdn_adversarial.qnt"

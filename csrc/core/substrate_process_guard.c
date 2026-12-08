@@ -47,23 +47,3 @@ uint64_t kont_substrate_process_rss_bytes(int32_t pid) {
     return 0ULL;
 #endif
 }
-
-uint64_t kont_substrate_host_total_ram_bytes(void) {
-#if defined(__APPLE__)
-    uint64_t mem = 0ULL;
-    size_t len = sizeof(mem);
-    if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) == 0) {
-        return mem;
-    }
-    return 0ULL;
-#elif defined(__linux__)
-    long pages = sysconf(_SC_PHYS_PAGES);
-    long psize = sysconf(_SC_PAGE_SIZE);
-    if (pages > 0 && psize > 0) {
-        return (uint64_t)pages * (uint64_t)psize;
-    }
-    return 0ULL;
-#else
-    return 0ULL;
-#endif
-}

@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 17: Gerbil True-SMP Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
 ;;; Continuations, `fast-rpc` `OP_IDWR_DECIDE` Wire Codec Bridge & Cross-Session
-;;; Persistent `EMMU-MemTree` Journal (`server/actor-protocol/idwr-smp-amb.ss`, `REQ-IDWR-14`):
+;;; Persistent `EMMU-MemTree` Journal (`server/actor-protocol/idwr-actor-amb.ss`, `REQ-IDWR-14`):
 ;;;
 ;;;   1. True-SMP Multi-Core Mesh (`make-smp-engine-mesh`): runs heterogeneous Proposer
 ;;;      & Verifier engines concurrently across Gambit True-SMP OS cores (`-:pN`) with

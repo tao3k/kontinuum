@@ -114,12 +114,6 @@
     (c-kont-engine-active-plan-unrolled-layers  (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_unrolled_layers")
     (c-kont-engine-active-plan-fused-saved-ops  (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_fused_saved_ops")
     (c-kont-attn-active-provider-name        (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) nonnull-char-string "___return((char *)kont_attn_active_provider_name(___arg1, ___arg2, ___arg3, ___arg4));")
-    ;; Stage III: Layer-4 Dynamic Shared-Library Provider Plugin ABI
-    (c-kont-provider-load-plugin-list        (nonnull-char-string int32) int32 "kont_provider_load_plugin_list")
-    (c-kont-provider-unload-all-plugins      () int32 "kont_provider_unload_all_plugins")
-    (c-kont-provider-loaded-plugin-count     () unsigned-int32 "kont_provider_loaded_plugin_count")
-    (c-kont-provider-loaded-plugin-name      (unsigned-int32) nonnull-char-string "___return((char *)kont_provider_loaded_plugin_name(___arg1));")
-    (c-kont-linear-cuda-cublaslt-register-dynamic (nonnull-char-string) int32 "kont_linear_cuda_cublaslt_register_dynamic")
     ;; Profile-Driven Model-Blind Kernel Dispatch Policy Table & SSM Ring Budget Guard
     (c-kont-kernel-dispatch-install-u32      (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_kernel_dispatch_install_u32_shim")
     (c-kont-kernel-dispatch-active-select    (unsigned-int16 unsigned-int16 unsigned-int8 unsigned-int32 unsigned-int32 unsigned-int8 unsigned-int32) unsigned-int32 "kont_kernel_dispatch_active_select")

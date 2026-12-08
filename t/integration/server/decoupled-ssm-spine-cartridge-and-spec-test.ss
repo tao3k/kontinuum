@@ -21,6 +21,7 @@
 ;;;      (`corrupt_rejects >= 1`, zero leaked KV slabs, zero leaked SSM slots).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -35,7 +36,7 @@
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify
+        :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
@@ -463,7 +464,7 @@
             ;; the CPU Lineage bigram pool across Tier-2 hard memory pressure, while `#t` clears it.
             (let ((lp-pool (ensure-lineage-pool!))
                   (toks    (s32vector 1 2 3 4 5)))
-              (c-kont-lineage-pool-append-s32 lp-pool 999001 toks 5 1)
+              (lineage-pool-append! lp-pool 999001 toks 5 1)
               (check (>= (hash-ref (lineage-pool-metrics) "active_lineages") 1) => #t)
               (sweep-expired-sessions! st #t #f)
               (check (>= (hash-ref (lineage-pool-metrics) "active_lineages") 1) => #t)
@@ -645,7 +646,7 @@
                               (if (> i 20) (reverse acc) (lp (+ i 1) (cons (+ 10 i) acc)))))
                    (lp-pool (ensure-lineage-pool!))
                    (lkey    (req-lineage-key r)))
-              (c-kont-lineage-pool-clear-all lp-pool)
+              (lineage-pool-clear-all! lp-pool)
               ;; Simulate fragmented 5-token wave stream-chunk publishes (`-1` separators!)
               (using (rq r :- gen-req)
                 (for-each
@@ -659,11 +660,11 @@
               ;; Query at prompt-tail + g0 (`[1,2,3,4,5,6,11]`) MUST propose all 15 contiguous drafts!
               (let* ((qbuf (s32vector 1 2 3 4 5 6 11))
                      (pbuf (make-s32vector 16 0))
-                     (got  (c-kont-lineage-pool-propose-ngram-s32 lp-pool lkey qbuf 7 15 2 pbuf)))
+                     (got  (lineage-pool-propose-ngram! lp-pool lkey qbuf 7 15 2 pbuf)))
                 (check got => 15)
                 (check (s32vector-ref pbuf 0) => 12)
                 (check (s32vector-ref pbuf 14) => 26))
-              (c-kont-lineage-pool-clear-all lp-pool)))
+              (lineage-pool-clear-all! lp-pool)))
           (finally (%destroy-env! tok m a eng bctx bctx-pf radix))))
       ;; 6c. Cold T=1->T=3 `kont_engine_looped_self_spec_step` with 0 FREE SSM SLOTS (`cap=1, live=1`)
       ;;     on an `SSAS` model (Coda layer 3 IS DeltaNet SSM!), bit-exact vs unborrowed `cap=4`!

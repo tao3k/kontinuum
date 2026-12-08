@@ -31,7 +31,7 @@
                    "csrc/backends/cuda/cuda_exec.cuh"
                    "csrc/include/kont_dag_desc.h"
                    "compiler/graph-ir/dag-lowerer.ss"
-                   "server/smp-plane/smp-prep.ss"
+                   "server/compute-plane/batch-prep.ss"
                    "models/oracles/container-and-lineage-oracles.ss")
     quint-spec: "dev/proofs/quint/container-safety-cuda-lineage-and-smp-c4/container_safety_cuda_lineage_and_smp_c4.qnt"
     quint-adversarial: "dev/proofs/quint/container-safety-cuda-lineage-and-smp-c4/container_safety_cuda_lineage_and_smp_c4_adversarial.qnt"

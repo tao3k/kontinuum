@@ -3,9 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Scheme-Owned Persistent-Pool True-SMP Coalesced Speculative Co-Execution
-;;; & Cooperative Async Verification Engine (`server/smp-plane/smp-spec-verify.ss`).
+;;; & Cooperative Async Verification Engine (`server/compute-plane/spec-verify.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
-;;; Re-exports Pass-1/Pass-3 lane helpers from `server/smp-plane/smp-spec-verify-lanes.ss`.
+;;; Re-exports Pass-1/Pass-3 lane helpers from `server/compute-plane/spec-verify-lanes.ss`.
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi-arena
@@ -13,10 +13,10 @@
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
-        :tao3k/kontinuum/server/smp-plane/smp-executor
+        :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-spec-verify-lanes
+        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/spec-verify-lanes
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 

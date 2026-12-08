@@ -5,16 +5,16 @@
 ;;; True Gambit-SMP Concurrent Host Preparation Pipeline (ADR-0040 &
 ;;; `REQ-TRUE-SMP-CONCURRENT-COMPUTE`). Typed AOT module compiling cleanly into
 ;;; BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries. Re-exports core
-;;; parallel map, draft/bitset staging & host batch sampling from `server/smp-plane/smp-prep-core.ss`.
+;;; parallel map, draft/bitset staging & host batch sampling from `server/compute-plane/batch-prep-core.ss`.
 
 (import :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/smp-plane/smp-pool
-        :tao3k/kontinuum/server/smp-plane/smp-prep-batch
-        :tao3k/kontinuum/server/smp-plane/smp-prep-core
+        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/server/compute-plane/batch-prep-lanes
+        :tao3k/kontinuum/server/compute-plane/batch-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/csrc/ffi-arena
         :tao3k/kontinuum/csrc/ffi-engine)

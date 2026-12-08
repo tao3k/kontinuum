@@ -21,7 +21,7 @@
 ;;; AOT True-SMP `build.ss --server`.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
 
 (export (struct-out smp-worker-pool)
@@ -256,8 +256,8 @@
                    (if (fx<= mw 0)
                      (s32vector-set! out-lens idx 0)
                      (let* ((nw (if (and lpool (> lkey 0))
-                                  (c-kont-lineage-pool-propose-ngram-s32 lpool lkey hist hlen mw 2 buf)
-                                  (c-kont-spec-propose-ngram-s32 hist hlen mw 2 buf)))
+                                  (lineage-pool-propose-ngram! lpool lkey hist hlen mw 2 buf)
+                                  (spec-propose-ngram! hist hlen mw 2 buf)))
                             (clamped (cond ((fx< nw 0) 0) ((fx> nw cap) cap) (else nw)))
                             (base (fx* idx cap)))
                        (let cp ((k 0))

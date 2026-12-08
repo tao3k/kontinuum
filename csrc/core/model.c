@@ -220,39 +220,6 @@ uint32_t kont_model_ssm_decoupled(const kont_model_t *model) {
     return model ? (uint32_t)model->ssm_decoupled_pool : 0u;
 }
 
-/* ADR-0030 (Quint Spec #38 & Lean Thms 136--137): Canonical state-aware prefix
- * boundary contract shared identically by C11 and Gerbil serving planes.
- * - PAGED_KV / MLA_LATENT (slot-addressed): exact token reuse up to plen-1, ceil blocks.
- * - SSM_SNAPSHOT (recurrent snapshot-per-slab): strictly finalized full blocks only
- *   (`floor(pos / tpb) * tpb`), preventing partial tail-slab state corruption. */
-uint32_t kont_model_prefix_align_pos(const kont_model_t *model, uint32_t best_lcp, uint32_t plen) {
-    if (!model || plen == 0u || best_lcp == 0u) return 0u;
-    uint32_t max_pos = (best_lcp >= plen) ? (plen - 1u) : best_lcp;
-    if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-        uint32_t tpb = (model->tokens_per_block > 0u) ? model->tokens_per_block : 1u;
-        return (max_pos / tpb) * tpb;
-    }
-    return max_pos;
-}
-
-uint32_t kont_model_prefix_keep_blocks(const kont_model_t *model, uint32_t prefix_tokens) {
-    if (!model || prefix_tokens == 0u) return 0u;
-    uint32_t tpb = (model->tokens_per_block > 0u) ? model->tokens_per_block : 1u;
-    if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-        return prefix_tokens / tpb;
-    }
-    return (prefix_tokens + tpb - 1u) / tpb;
-}
-
-uint32_t kont_model_prefix_publish_tokens(const kont_model_t *model, uint32_t raw_tok_len) {
-    if (!model || raw_tok_len == 0u) return 0u;
-    if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
-        uint32_t tpb = (model->tokens_per_block > 0u) ? model->tokens_per_block : 1u;
-        return (raw_tok_len / tpb) * tpb;
-    }
-    return raw_tok_len;
-}
-
 const char *kont_model_arch_name(const kont_model_t *model)     { return (model && model->arch_name[0]) ? model->arch_name : "transformer"; }
 const char *kont_model_name(const kont_model_t *model)          { return (model && model->model_name[0]) ? model->model_name : kont_model_arch_name(model); }
 uint32_t kont_model_has_qk_norm(const kont_model_t *model)      { return model ? model->has_qk_norm : 0u; }

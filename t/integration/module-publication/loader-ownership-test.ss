@@ -87,7 +87,7 @@
           tao3k/kontinuum/server/kv-tiering-plane/interface
           tao3k/kontinuum/server/continuation-plane/interface
           tao3k/kontinuum/server/speculative-plane/interface
-          tao3k/kontinuum/server/smp-plane/interface
+          tao3k/kontinuum/server/compute-plane/interface
           tao3k/kontinuum/server/epistemic-plane/interface
           tao3k/kontinuum/server/http-plane/interface
           tao3k/kontinuum/reasoning/ascent-think/interface

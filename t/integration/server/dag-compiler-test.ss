@@ -20,7 +20,7 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/smp-plane/smp-prep)
+        :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export dag-compiler-test)
 

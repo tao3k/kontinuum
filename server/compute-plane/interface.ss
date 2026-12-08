@@ -8,7 +8,7 @@
 (export SmpPlane)
 
 (.def SmpPlane
-  identity: 'smp-plane
+  identity: 'compute-plane
   tags: '(kontinuum kontinuum.layer.server kontinuum.cap.smp-runtime)
   core: (.o admissions: (.o)
             scope-contract: DomainScopeType

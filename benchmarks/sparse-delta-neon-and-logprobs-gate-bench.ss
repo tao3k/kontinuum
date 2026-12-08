@@ -10,8 +10,8 @@
 ;;;     3. `M14c` `smp-parallel-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — True-SMP!)
 ;;;   Verifies 100% bit-exact (`0-ULP`) parity and `gc=0` across 5 trials.
 
-(import :tao3k/kontinuum/server/smp-plane/smp-prep
-        :tao3k/kontinuum/server/smp-plane/smp-pool)
+(import :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/server/compute-plane/worker-pool)
 
 (export main)
 

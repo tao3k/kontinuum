@@ -114,7 +114,7 @@
            (keep-blks (cond
                        ((fx<= pub-toks 0) 0)
                        (decoupled-ssm? avail-blks)
-                       (else (c-kont-model-prefix-keep-blocks s.model pub-toks)))))
+                       (else (model-prefix-keep-blocks s.model pub-toks)))))
       (if (or (fx<= keep-blks 0) (fx> keep-blks avail-blks))
         0
         (let ((existing (hash-get s.spine-seqs phash)))
@@ -261,14 +261,14 @@
                                           (fx< best-lcp plen)))))
                              (hbm-start (cond
                                          (decoupled-ssm? (if decoupled-ok? best-lcp 0))
-                                         ((fx> best-lcp 0) (c-kont-model-prefix-align-pos s.model best-lcp plen))
+                                         ((fx> best-lcp 0) (model-prefix-align-pos s.model best-lcp plen))
                                          (else 0)))
                              (hbm-blks (cond
                                         (decoupled-ssm?
                                          (if decoupled-ok?
                                            (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
                                            0))
-                                        ((fx> hbm-start 0) (c-kont-model-prefix-keep-blocks s.model hbm-start))
+                                        ((fx> hbm-start 0) (model-prefix-keep-blocks s.model hbm-start))
                                         (else 0)))
                              (target-toks
                               (let lp ((xs strata :- :list) (mx 0 :- :fixnum))

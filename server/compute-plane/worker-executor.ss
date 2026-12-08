@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Three-Lane POO-lowered AOT Scheme Concurrency & Delimited-Continuation
-;;; Executor (`server/smp-plane/smp-executor.ss`, ADR-0059 Priority #1 Stage X-1):
+;;; Executor (`server/compute-plane/worker-executor.ss`, ADR-0059 Priority #1 Stage X-1):
 ;;;
 ;;;   Consolidates all Scheme concurrent execution behind ONE POO-governed facade
 ;;;   fed by compiled `concurrency-profile-desc` + `memory-envelope-desc`:
@@ -11,7 +11,7 @@
 ;;;   - Lane A (Persistent Zero-Alloc CPU Data-Parallel Pool):
 ;;;       Routes BPE tokenization, C4 Graph-KV compilation, cold/warm Byte-DFA
 ;;;       masking, 152k/248k parallel sampling, coalesced speculative verify,
-;;;       Tier-3 SHA-256 disk IO, and verifiers through `server/smp-plane/smp-pool.ss`
+;;;       Tier-3 SHA-256 disk IO, and verifiers through `server/compute-plane/worker-pool.ss`
 ;;;       using live POO-compiled cutoffs & worker counts (zero magic constants).
 ;;;   - Lane B (Unified Non-Blocking Async IO & Memory-Tiering Lane):
 ;;;       One structured `:std/sync/channel` + `:std/sync/completion` pool
@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/server/smp-plane/smp-pool
+        :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export (struct-out suspended-fiber)
@@ -168,7 +168,7 @@
 ;;; 2. Lane A: Persistent Zero-Alloc CPU Data-Parallel Pool
 ;;; =========================================================================
 
-;;; Dispatches `[0, n)` across persistent `server/smp-plane/smp-pool.ss` when `n` meets
+;;; Dispatches `[0, n)` across persistent `server/compute-plane/worker-pool.ss` when `n` meets
 ;;; the active POO cutoff for `kind` and `workers > 1`, or runs inline on lane 0
 ;;; with zero wakeup overhead when below cutoff.
 ;;; `worker-fn` signature: `(lambda (tid sbuf lo hi) ...)` (exact `smp-pool` ABI).

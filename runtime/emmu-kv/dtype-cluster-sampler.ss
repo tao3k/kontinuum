@@ -11,7 +11,10 @@
 ;;; `csrc/ffi-verify.ss` (3), `csrc/ffi-arena.ss` (1), and `csrc/ffi-looped.ss` (1).
 ;;; ZERO C FFI imports!
 
-(import :std/crypto/digest)
+(import :std/crypto/digest
+        (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 splitmix64-step
+                 fnv64-u8vector-range))
 
 (export dtype-name
         dtype-parse
@@ -177,10 +180,7 @@
 ;; ============================================================================
 
 (def (splitmix64-mix z0)
-  (let* ((z1 (bitwise-and (+ z0 #x9e3779b97f4a7c15) +u64-mask+))
-         (z2 (bitwise-and (* (bitwise-xor z1 (arithmetic-shift z1 -30)) #xbf58476d1ce4e5b9) +u64-mask+))
-         (z3 (bitwise-and (* (bitwise-xor z2 (arithmetic-shift z2 -27)) #x94d049bb133111eb) +u64-mask+)))
-    (bitwise-xor z3 (arithmetic-shift z3 -31))))
+  (let-values (((r _next) (splitmix64-step z0))) r))
 
 (def (sampler-uniform seed step) => :flonum
   (if (not (and (exact-integer? seed) (exact-integer? step)))
@@ -211,13 +211,8 @@
     (if (or (not (exact-integer? off)) (not (exact-integer? len))
             (< off 0) (< len 0) (> off blen) (> len (- blen off)))
       0
-      (let ((end (+ off len)))
-        (let lp ((i off :- :fixnum) (h 14695981039346656037))
-          (if (fx>= i end)
-            (if (= h 0) 1 h)
-            (lp (fx+ i 1)
-                (bitwise-and (* (bitwise-xor h (u8vector-ref buf i)) 1099511628211)
-                             +u64-mask+))))))))
+      (let ((h (fnv64-u8vector-range buf off (+ off len))))
+        (if (= h 0) 1 h)))))
 
 (def (bpe-decode-utf8-cp (buf : :u8vector) (len : :fixnum)) => :fixnum
   (let ((eff (min len (u8vector-length buf))))

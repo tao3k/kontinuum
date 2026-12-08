@@ -25,7 +25,7 @@
     scope-paths: '("csrc/core/spec_frontier_wave.c"
                    "csrc/core/spec_batch.c"
                    "models/oracles/spec-batch-oracles.ss"
-                   "server/smp-plane/smp-prep.ss")
+                   "server/compute-plane/batch-prep.ss")
     quint-spec: "dev/proofs/quint/spec-batch-coexec-packing/spec_batch_coexec_packing.qnt"
     quint-adversarial: "dev/proofs/quint/spec-batch-coexec-packing/spec_batch_coexec_packing_adversarial.qnt"
     quint-invariant: "invAll"

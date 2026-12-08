@@ -12,6 +12,7 @@
         :std/sync/completion
         :std/time/timeout
         :tao3k/kontinuum/csrc/ffi-arena
+        :tao3k/kontinuum/csrc/ffi-model-props
         :tao3k/kontinuum/csrc/ffi-engine
         :tao3k/kontinuum/csrc/ffi-looped
         :tao3k/kontinuum/server/http-plane/http-json
@@ -24,6 +25,9 @@
         await-pinned-offload!
         abort-pinned-offload!
         release-pinned-entry!
+        model-prefix-align-pos
+        model-prefix-keep-blocks
+        model-prefix-publish-tokens
         prefix-stratum-publish-tokens
         ensure-ssm-spine-headroom!
         pin-one-prefix-hash!
@@ -107,6 +111,37 @@
       (set! ps.offload #f))
     (void)))
 
+;; Pure-Scheme prefix boundary arithmetic (ADR-0188 Wave-9: replaces
+;; `c-kont-model-prefix-{align-pos,keep-blocks,publish-tokens}` C FFI).
+;; `KONT_STATE_SSM_SNAPSHOT == 2` requires exact `tokens_per_block` alignment.
+(def (model-prefix-align-pos (model : :foreign) (best-lcp : :fixnum) (plen : :fixnum))
+  => :fixnum
+  (if (or (fx<= plen 0) (fx<= best-lcp 0))
+    0
+    (let ((max-pos (if (fx>= best-lcp plen) (fx- plen 1) best-lcp)))
+      (if (fx= (c-kont-model-state-kind model) 2)
+        (let ((tpb (fxmax 1 (c-kont-model-tokens-per-block model))))
+          (fx* (fxquotient max-pos tpb) tpb))
+        max-pos))))
+
+(def (model-prefix-keep-blocks (model : :foreign) (prefix-tokens : :fixnum))
+  => :fixnum
+  (if (fx<= prefix-tokens 0)
+    0
+    (let ((tpb (fxmax 1 (c-kont-model-tokens-per-block model))))
+      (if (fx= (c-kont-model-state-kind model) 2)
+        (fxquotient prefix-tokens tpb)
+        (fxquotient (fx+ prefix-tokens tpb -1) tpb)))))
+
+(def (model-prefix-publish-tokens (model : :foreign) (raw-tok-len : :fixnum))
+  => :fixnum
+  (if (fx<= raw-tok-len 0)
+    0
+    (if (fx= (c-kont-model-state-kind model) 2)
+      (let ((tpb (fxmax 1 (c-kont-model-tokens-per-block model))))
+        (fx* (fxquotient raw-tok-len tpb) tpb))
+      raw-tok-len)))
+
 ;; Canonical stratum publication length shared across HBM Global Spine,
 ;; Single-Flight prefill coalescing, Tier-3 disk cartridges, and Continuation VM.
 ;; On decoupled SSM pools, `raw-tl >= tpb` aligns to exact KV-block boundaries
@@ -118,10 +153,10 @@
    ((fx<= raw-tl 0) 0)
    ((fx= (c-kont-model-ssm-decoupled model) 1)
     (if (fx>= raw-tl (fxmax 1 tpb))
-      (c-kont-model-prefix-publish-tokens model raw-tl)
+      (model-prefix-publish-tokens model raw-tl)
       raw-tl))
    (else
-    (c-kont-model-prefix-publish-tokens model raw-tl))))
+    (model-prefix-publish-tokens model raw-tl))))
 
 ;; Bound decoupled SSM pool residency for pinned HBM spines via LRU eviction so
 ;; cached C4 strata never starve active decoding streams on 24--32 GB hosts.
@@ -176,7 +211,7 @@
            (keep-blks (cond
                        (decoupled-ssm?
                         (if (and (fx> pub-toks 0) r.seq) (c-kont-seq-block-count r.seq) 0))
-                       ((fx> pub-toks 0) (c-kont-model-prefix-keep-blocks s.model pub-toks))
+                       ((fx> pub-toks 0) (model-prefix-keep-blocks s.model pub-toks))
                        (else 0))))
       (when (and (> phash 0) (fx> pub-toks 0) (fx> keep-blks 0) r.seq)
         (let* ((ttl (or r.tool-ttl-ms 600000))

@@ -29,6 +29,7 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/decode/engram-prior
         :tao3k/kontinuum/runtime/decode/l2-latent-propagator
         :tao3k/kontinuum/runtime/concurrency/nursery
@@ -83,6 +84,7 @@
       (check (element? AlgorithmContract SuffixTreeDrafter.) => #t)
       (check (element? AlgorithmContract OpenAddressedEngramPrior.) => #t)
       (check (element? AlgorithmContract LatentMicroPropagatorBase.) => #t)
+      (check (element? AlgorithmContract LineagePoolDrafter.) => #t)
       (check (element? AlgorithmContract EngramPriorTable.) => #t)
       (check (element? AlgorithmContract L2LatentMicroPropagator.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
@@ -468,4 +470,35 @@
         (check (parallel-for-each-range! rows 8
                  (lambda (_tid lo hi) (.call TensorOps. matvec-rows-f32! wm xv y8 cols lo hi)))
                => 8)
-        (check (equal? y1 y8) => #t)))))
+        (check (equal? y1 y8) => #t)))
+
+    (test-case "LineagePoolDrafter. zero-FFI Ascent-calibrated DAG, quarantine & QuantCodecEngine. multi-row"
+      (check (.@ LineagePoolDrafter. zero-ffi?) => #t)
+      (let* ((pool (.call LineagePoolDrafter. create 8 256))
+             (seqA (s32vector 10 20 30 40 50 60 70 80))
+             (qA   (s32vector 10 20 30))
+             (out  (make-s32vector 8 0)))
+        (check (.call LineagePoolDrafter. append! pool 0 seqA 8 1) => 0)
+        (check (.call LineagePoolDrafter. append! pool 101 seqA 8 1) => 8)
+        (check (.call LineagePoolDrafter. propose-ngram! pool 202 qA 3 4 2 out) => 0)
+        (check (.call LineagePoolDrafter. propose-ngram! pool 101 qA 3 4 2 out) => 4)
+        (check (s32vector-ref out 0) => 40)
+        ;; Ascent-calibrated parent_edge inheritance, cycle rejection & transitive quarantine
+        (check (.call LineagePoolDrafter. link-parent! pool 303 101) => #t)
+        (check (.call LineagePoolDrafter. link-parent! pool 101 303) => #f)
+        (check (.call LineagePoolDrafter. propose-ngram! pool 303 qA 3 4 2 out) => 4)
+        (.call LineagePoolDrafter. quarantine! pool 101)
+        (check (.call LineagePoolDrafter. quarantined? pool 303) => #t)
+        (check (.call LineagePoolDrafter. propose-ngram! pool 303 qA 3 4 2 out) => 0)
+        (let ((facts (.call LineagePoolDrafter. ascent-facts pool)))
+          (check (pair? (cdr (assq 'parent_edge facts))) => #t)
+          (check (pair? (cdr (assq 'invalidated facts))) => #t)))
+      ;; Multi-row QuantCodecEngine. MXFP4 round-trip & fail-closed Q4_0(2)/AWQ(9) rejection
+      (let ((src (make-f32vector 64 0.5))
+            (pkt (make-u8vector 34 0))
+            (deq (make-f32vector 64 0.0)))
+        (check (.call QuantCodecEngine. quant-mxfp4-rows! src pkt 0 2 32) => 1)
+        (check (.call QuantCodecEngine. dequant-rows! 10 pkt deq 0 2 32) => 1)
+        (check (< (abs (- (f32vector-ref deq 0) 0.5)) 1e-5) => #t)
+        (check (.call QuantCodecEngine. dequant-rows! 2 pkt deq 0 2 32) => 0)
+        (check (.call QuantCodecEngine. dequant-rows! 9 pkt deq 0 2 32) => 0)))))

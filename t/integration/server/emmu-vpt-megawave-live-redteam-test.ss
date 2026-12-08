@@ -21,7 +21,6 @@
         :clan/poo/object
         :tao3k/kontinuum/init
         :tao3k/kontinuum/runtime/emmu/vpt-megawave-live
-        :tao3k/kontinuum/runtime/emmu/superwave-unify
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
 (export emmu-vpt-megawave-live-redteam-test)

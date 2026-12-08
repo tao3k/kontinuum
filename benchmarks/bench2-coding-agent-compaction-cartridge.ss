@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/smp-plane/smp-pool)
+        :tao3k/kontinuum/server/compute-plane/worker-pool)
 
 (export main)
 
