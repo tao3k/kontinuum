@@ -149,7 +149,9 @@
   ],
   "governed-portable-tile-files": [
     "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss",
-    "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
+    "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles.ss"
   ],
   "forbidden-vendor-gpu-tokens": [
     "device const",

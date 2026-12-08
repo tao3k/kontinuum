@@ -96,6 +96,7 @@
         mem-compute-overlap-pct: [Integer default: 80]
         max-live-mma-tiles:      [Integer default: 8]
         core-sram-bytes:         [Integer default: 32768]
+        compute-units:           [Integer default: 19]
         warp-size:               [Integer default: 32]
         min-tgs-per-core:        [Integer default: 3]
         fp16-mma-2x?:            [Bool    default: #t]

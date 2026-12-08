@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; 100% Pure-Scheme 6-Backend-Agnostic GPU Dispatch-Tape Encoder (`ADR-0158`/`ADR-0163`).
+;;; 100% Pure-Scheme 6-Backend-Agnostic GPU Dispatch-Tape Encoder (`blind-device-tape-actuator`).
 ;;; ZERO Metal/CUDA/C-FFI imports: packs 256B `kont_gpu_dispatch_t` POD records driven
 ;;; by POO `DispatchPolicy.` (`graph-dispatch-spec.ss` specialized zero-spill M=1..8).
 
@@ -368,7 +368,7 @@
            (else
             (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1
                        bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
-      ;; 4: LINEAR — specialized FP32 M=1..4 (ADR-0163) / bank-free sX-half 256t B=5..16 (ADR-0165) / AMX.
+      ;; 4: LINEAR — unified roofline tile dispatch (zero-shift / narrow MMA / sX-half / compact MMA).
       ((4)
        (let* ((N u0) (K u1) (add-y u2) (eff-B (* B (if (> u3 0) u3 1)))
               (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 8 12 13 14)) 16 4))
@@ -384,6 +384,9 @@
             => (lambda (pid)
                  (%emit-tg! enc pid (%ceil-div N 4) (%ceil-div eff-B 4) 1 128 1 1
                             bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)))))
+           ((and (= tt 0) (= eff-B 1) (<= N 128) (%pso enc 1 "mg_gemv_f32_fast"))
+            => (lambda (pid)
+                 (%emit-tg! enc pid N 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y)))))
            ((= eff-B 1)
             (%emit-tg! enc (%pso enc 0 (spec-gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
            ((and (<= eff-B mv4-max) (%pso enc 1 "mg_qmm_sb"))
@@ -397,7 +400,7 @@
                    (pid (%pso enc 1 "mg_qmm_amx" (if bm16? 5 0) 1 tt 1 (if bm16? 1 0))))
               (%emit-tg! enc pid (%ceil-div N 64) (%ceil-div eff-B (if bm16? 16 32)) 1 128 1 1
                          bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y))))))))
-      ;; 5: GLU_LINEAR — specialized fused M=1..4 / bank-free sX-half 256t B=5..16 (ADR-0165) / AMX.
+      ;; 5: GLU_LINEAR — unified roofline fused SwiGLU/GeGLU dispatch.
       ((5)
        (let* ((N u0) (K u1) (act u2) (tt (if (%has-w? w0) t0 2))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1))))
@@ -510,10 +513,15 @@
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
               (eff-k (if (> lk 0) lk u2)) (tt (if (%has-w? w0) t0 2)) (max-q (if (= B 1) 1 2)))
          (if (and (= B 1) (= expert-budget 0) (memv tt '(2 12 13)))
-           (%emit-tg! enc (%pso enc 0 (case tt ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
-                      (%ceil-div H 16) 1 1 128 1 1
-                      `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
-                      `((5 ,H) (6 ,ff-e) (7 ,eff-k)))
+           (let ((fast-q4k (and (= tt 12) (%pso enc 1 "mg_moe_dn_b1_q4_k"))))
+             (if fast-q4k
+               (%emit-tg! enc fast-q4k (%ceil-div H 4) 1 1 64 1 1
+                          `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                          `((5 ,H) (6 ,ff-e) (7 ,eff-k)))
+               (%emit-tg! enc (%pso enc 0 (case tt ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
+                          (%ceil-div H 16) 1 1 128 1 1
+                          `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                          `((5 ,H) (6 ,ff-e) (7 ,eff-k)))))
            (let ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3)))
              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
                (let* ((fast-nm (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
@@ -552,7 +560,7 @@
        (%emit-tg! enc (%pso enc 1 "mg_hc_group_rmsnorm_b") u1 B 1 256 1 1
                   `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
                   `((3 ,u0) (4 ,u1) (5 ,f0))))
-      ;; 13: HC_DOWN_INJECT — B=1..4 NR=1 spec / B=5..16 sX-half 256t (ADR-0165).
+      ;; 13: HC_DOWN_INJECT — unified roofline dispatch (spec / bank-free sX-half / compact MMA).
       ((13)
        (let* ((N u0) (CH u1) (LR u2) (tt (if (%has-w? w0) t0 8))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))
@@ -571,7 +579,7 @@
            (else
             (%emit-tg! enc (%pso enc 1 "mg_hc_down_inject_b_q8_0") (%ceil-div N 16) (%ceil-div B 16) 1 128 1 1
                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)))))))
-      ;; 14: HC_UP_MIX — B=1..4 Q6_K spec / B=5..16 single-load sX-half 256t (ADR-0165).
+      ;; 14: HC_UP_MIX — unified roofline dispatch (spec / bank-free sX-half / compact MMA).
       ((14)
        (let* ((H u0) (LR u1) (ns u2) (tt (if (%has-w? w0) t0 14))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))

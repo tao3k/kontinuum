@@ -14,6 +14,7 @@
   "mem-compute-overlap-pct": 82,
   "max-live-mma-tiles": 16,
   "core-sram-bytes": 262144,
+  "compute-units": 32,
   "warp-size": 32,
   "min-tgs-per-core": 2,
   "fp16-mma-2x?": true,

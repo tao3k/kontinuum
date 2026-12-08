@@ -226,7 +226,7 @@
                          (do ((i 0 (+ i 1))) ((= i W) v) (u32vector-set! v i i)))))
            (m        (u32vector-length surv))
            (contig?  (survival-set-contiguous-prefix? surv))
-           (can-prn? (and pruner (<= m 4))))
+           (can-prn? (and pruner (<= m 64))))
       ;; Phase 2: Physical activation compaction (`mg_cegar_gather_dirty_b`) + tail KV plan remap
       (unless contig?
         (let* ((ibuf (mid-layer-compactor-surv-idx-buf comp))

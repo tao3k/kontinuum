@@ -32,7 +32,8 @@
         "suffix.ss"
         "causal-spec.ss"
         "continuation-batch.ss"
-        "c4-diamond-salvage.ss")
+        "c4-diamond-salvage.ss"
+        "l2-latent-propagator.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -57,6 +58,8 @@
   make-decode-engine
   decode-engine?
   decode-engine-strategy
+  decode-engine-attach-l2-propagator!
+  decode-engine-l2-propagator
   decode-engine-reset!
   decode-engine-run!)
 
@@ -196,7 +199,7 @@
   (and (hash-get +backend-recurrent-table+ bk) #t))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
-;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD; ADR-0154).
+;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
 (def (make-actuator-decode-backend actuator eos-ids
                                    (mtp-draft-fn #f)
                                    (kv-proto #f)
@@ -324,12 +327,18 @@
    toks-out
    (suffix-miss-streak : :fixnum)
    (suffix-hits        : :fixnum)
-   hot-suffix)
+   hot-suffix
+   l2-prop)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
 (def decode-engine? %decode-engine?)
 (def decode-engine-strategy %decode-engine-strategy)
+(def decode-engine-l2-propagator %decode-engine-l2-prop)
+
+(def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop)
+  (set! (%decode-engine-l2-prop eng) prop)
+  eng)
 
 (def (make-decode-engine strategy-or-name (backend : decode-backend))
   (let* ((strat (if (string? strategy-or-name)
@@ -349,14 +358,18 @@
                            (make-s32vector (max 1 mb) 0)
                            0
                            0
-                           (make-empty-hot-suffix 0)))))
+                           (make-empty-hot-suffix 0)
+                           #f))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
   (let ((strat (%decode-engine-strategy eng))
-        (sd    (%decode-engine-suffix eng)))
+        (sd    (%decode-engine-suffix eng))
+        (l2p   (%decode-engine-l2-prop eng)))
     (suffix-drafter-reset! sd)
     (when (pair? prompt-toks)
       (suffix-drafter-ingest-list! sd prompt-toks))
+    (when l2p
+      (l2-propagator-reset! l2p prompt-toks))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
     (set! (%decode-engine-suffix-miss-streak eng) 0)
@@ -367,7 +380,7 @@
 (def (%eos? tok eos-ids)
   (and (pair? eos-ids) (memv tok eos-ids) #t))
 
-;; Confidence-gated suffix minimum n-gram floor (ADR-0160): backs off 2->3->4
+;; Confidence-gated suffix minimum n-gram floor: backs off 2->3->4
 ;; on consecutive cold-turn misses so noisy CJK bigrams never trigger huge
 ;; wasted MoE batches, while resetting to `suffix-min-n` immediately on hit!
 (def (%effective-suffix-min-n (eng : %decode-engine))
@@ -424,7 +437,15 @@
                                   (plan-hot-suffix-graft hs pos mseq (min cap-gamma 4)
                                                          (.@ strat lossless?) #f))
                                 '())))
-                    (values sal #f)))))))))))
+                    (if (pair? sal)
+                      (values sal #f)
+                      ;; Tier-2D: Embedding-Free P-Core L2 Latent Micro-Propagator (`0.0 GB/s` DRAM)
+                      ;; Only consulted once hidden-state RLS sketches exist (never bypasses suffix backoff!).
+                      (let ((l2p (%decode-engine-l2-prop eng)))
+                        (values (if (and l2p (l2-propagator-state-has-prev-sketch? l2p))
+                                  (l2-propagator-propose l2p (min cap-gamma 4) 0.0 0)
+                                  '())
+                                #f)))))))))))))
 
 ;; Graft a linear token chain onto root `0` inside `(toks-in, pars-in)` deduplicating shared prefix.
 (def (%graft-tree-branch! toks-in pars-in cur-n cap xs)
@@ -523,7 +544,7 @@
                                               pos mseq))))
                  (eff-mn  (%effective-suffix-min-n eng))
                  (suf-cap (%effective-suffix-cap eng cap-g))
-                 ;; ADR-0168: Recurrent-hybrid models (GDN/PLE) project trees to a single deepest chain;
+                 ;; Recurrent-hybrid models (GDN/PLE) project trees to a single deepest chain;
                  ;; pass `max-branches = 1` so 100% of `suf-cap` builds the primary match chain!
                  (eff-br  (if (decode-backend-recurrent? bk) 1 (.@ strat tree-branch)))
                  (tree-n0 (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
@@ -572,7 +593,9 @@
                     (unless stop?
                       (when on-token-fn (on-token-fn nxt))
                       (when on-wave-end-fn (on-wave-end-fn))
-                      (suffix-drafter-ingest! sd nxt))
+                      (suffix-drafter-ingest! sd nxt)
+                      (let ((l2p (%decode-engine-l2-prop eng)))
+                        (when l2p (l2-propagator-observe-verified! l2p nxt #f 0))))
                     (if stop?
                       (let* ((dt (max 0.001 (- (%now-ms) t0)))
                              (w1 (+ waves 1))
@@ -607,7 +630,7 @@
                        (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
                        full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                     (begin
-                      ;; Update confidence-gated suffix backoff (ADR-0160)
+                      ;; Update confidence-gated suffix backoff
                       (when used-suffix?
                         (if (> n-acc 1)
                           (begin
@@ -616,7 +639,7 @@
                                   (+ (%decode-engine-suffix-hits eng) 1)))
                           (set! (%decode-engine-suffix-miss-streak eng)
                                 (min 4 (+ (%decode-engine-suffix-miss-streak eng) 1)))))
-                      ;; Capture Hot Suffix Salvage tail `[d_{n-acc}..d_W]` under ADR-0167 Zero-Thrash Gate
+                      ;; Capture Hot Suffix Salvage tail `[d_{n-acc}..d_W]` under Zero-Thrash Gate
                       ;; (Lean Thm `zero_thrash_rejects_cold_miss`: NEVER chain salvage on salvage miss,
                       ;;  NEVER salvage a cold unaligned suffix miss; allow 1-shot MTP synonym salvage!).
                       (let* ((draft-chain (if (pair? draft)
@@ -662,4 +685,6 @@
                               (begin
                                 (when on-token-fn (on-token-fn tk))
                                 (suffix-drafter-ingest! sd tk)
+                                (let ((l2p (%decode-engine-l2-prop eng)))
+                                  (when l2p (l2-propagator-observe-verified! l2p tk #f 0)))
                                 (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))))

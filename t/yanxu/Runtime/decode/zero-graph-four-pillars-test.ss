@@ -15,6 +15,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+                 emit-zero-shift-hoisted-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
+                 emit-coalesced-lmhead-mma-tiles-ast)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
@@ -42,13 +46,15 @@
           (list L2LatentMicroPropagator. 'l2-latent-micro-propagator
                 'embedding-free-l2-rls-propagator-with-srfi226-phase-overlap))))
 
-    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 exact-lmhead-pruning-tiles (10 forms)"
+    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (14), Zero-Shift (15) & Coalesced LM-Head (4)"
       (for-each
         (lambda (L)
-          (let ((forms (emit-exact-lmhead-pruning-tiles-ast L)))
-            (check (length forms) => 10)))
+          (check (length (emit-exact-lmhead-pruning-tiles-ast L)) => 14)
+          (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 15)
+          (check (length (emit-coalesced-lmhead-mma-tiles-ast L)) => 4))
         (all-tile-lowerings))
-      (check +q6k-msb3-sb-bytes+ => 128))
+      (check +q6k-msb3-sb-bytes+ => 128)
+      (check +exact-lmhead-max-batch+ => 64))
 
     (test-case "3. Coupled Murmur3-32 Gumbel noise determinism & T=0 exact zero"
       (check (murmur3-coupled-gumbel-f32 12345 0 2021 0.0) => 0.0)
@@ -59,16 +65,30 @@
         (check (not (= g1 g3)) => #t)
         (check (flfinite? g1) => #t)))
 
-    (test-case "4. L1-Broadcast Small-Batch Roofline Calibration (B=1..4 spec_m1/m2/m4, B>=8 camx/sx)"
+    (test-case "4. Roofline, Coalescing, Grid-Starvation & Non-Overlapping Batch-Range Calibration"
       (let ((p (active-accelerator-profile)))
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 1 2560 9216 #t #t))
+               => "mg_qmm_zshift_q4_0_m1")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 4 4096 2560 #t #t))
-               => "mg_qmm_spec_q4_0_m4")
+               => "mg_qmm_zshift_q4_0_m4")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #t))
-               => "mg_qmm_camx_m8_q4_0")
-        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 4 262144 2816 #t #t))
-               => "mg_lmhead_spec_q6_k_m4")
+               => "mg_qmm_cbn_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 16 8192 2560 #t #t))
+               => "mg_qmm_cbn_m16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q8_0 1 64 2048 #t #t))
+               => "mg_qmm_spec_q8_0_m1")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q5_k 4 4096 2048 #t #t))
+               => "mg_qmm_camx_m8_q5_k")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'hyperconnection-down 'q8_0 16 260 2048 #t #t))
+               => "mg_hc_dn_sx_q8_0_m8")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #t))
+               => "mg_glu_cbn_m16_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 8 262144 2816 #t #t))
-               => "mg_lmhead_camx_m8_q6_k")))
+               => "mg_lmhead_cbn_m8_q6_k")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 16 262144 2816 #t #t))
+               => "mg_lmhead_cbn_m16_q6_k")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 64 262144 2816 #t #t))
+               => "mg_lmhead_camx_m64_q6_k")))
 
     (test-case "5. Pillar 2 Mid-Layer Compaction Fail-Closed Survival Validation & Plan Remapping"
       (let ((parents (s32vector -1 0 0 1 1 2 2 5)))

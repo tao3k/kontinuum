@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme `0-ULP` Exact `Q6_K` MSB-3 Bit-Plane + Cauchy-Schwarz + Coupled
-;;; Max-Stable Gumbel-Max `LM-Head` Pruner (`runtime/decode/exact-lmhead-pruner.ss`).
+;;; Pure-Scheme `0-ULP` Exact Bit-Plane + Cauchy-Schwarz + Coupled Max-Stable
+;;; Gumbel-Max `LM-Head` Pruner (`B = 1..64`, `runtime/decode/exact-lmhead-pruner.ss`).
 ;;;
 ;;; Formal Feature Name:        `exact-bitplane-gumbel-lmhead`
 ;;; Formal Implementation Name: `q6k-msb3-cauchy-schwarz-max-stable-gumbel-pruner`
@@ -13,11 +13,11 @@
 ;;;   - ZERO C/FFI edits: allocates ordinary device buffers via `gpu-prog-alloc-raw-buf!`
 ;;;     and executes 5-backend portable kernels via blind `gpu-prog-submit-tape!`
 ;;;     including hardware `KONT_GPU_DISP_INDIRECT` for the exact survivor pass.
-;;;   - Packs `W_q6k` (`210 B / 256 w`) into `W_msb3` (`116 B / 256 w` = `55.24%` DRAM)
-;;;     + exact per-row residual L2 norm `res_norm[V]` on GPU ONCE per session (`< 4 ms`).
+;;;   - Supports arbitrary `B = 1..64` in ONE single submitted GPU command tape
+;;;     (1 chunk of `m1/m4/m8/m16` for `B <= 16`, `ceil(B/16)` chunks for `B = 17..64`).
 ;;;   - Strictly `0-ULP` exact for ALL `temp >= 0` (`temp = 0`: bit-identical to full
-;;;     `Q6_K` argmax; `temp > 0`: exact coupled Murmur3-32 Gumbel-Max A* sampling with
-;;;     fail-closed overflow fallback when `surv_cnt > max_surv`).
+;;;     `LM-Head` argmax; `temp > 0`: exact coupled Murmur3-32 Gumbel-Max A* sampling
+;;;     with fail-closed overflow fallback when `surv_cnt > max_surv`).
 
 (import (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/std/contracts/objects
@@ -27,30 +27,34 @@
   +q6k-msb3-sb-bytes+
   +exact-lmhead-max-surv+
   +exact-lmhead-seed-k+
+  +exact-lmhead-max-batch+
   (struct-out exact-lmhead-pruner)
   ExactBitplaneLmHeadPruner.
   exact-lmhead-pruner-create
   exact-lmhead-pruner-update-seeds!
+  exact-lmhead-pruner-submit!
   exact-lmhead-pruner-run!
   exact-lmhead-pruner-last-stats)
 
-(def +q6k-msb3-sb-bytes+    128)
+(def +q6k-msb3-sb-bytes+     128)
 (def +exact-lmhead-max-surv+ 65536)
 (def +exact-lmhead-seed-k+   64)
+(def +exact-lmhead-max-batch+ 64)
 (def +q6k-wire-dtype+        14)
 
 (defstruct exact-lmhead-pruner
   (prog
    lm-op-idx
-   w-q6k-id
+   w-dtype
+   w-id
    h-in-buf
    out-tok-buf
    out-val-buf
    vocab-size
    hidden-dim
    softcap-u32
-   w-msb3-buf
-   d-msb3-buf
+   w-plane-buf
+   d-plane-buf
    res-norm-buf
    seed-ids-buf
    gamma-buf
@@ -63,6 +67,8 @@
    blk-idx-buf
    max-blks
    seed-u32-scratch
+   hot-ring
+   hot-ring-pos
    tape-u8
    stats-u32)
   transparent: #t)
@@ -114,7 +120,7 @@
               (wlp (cdr r) (+ o 4))))
           (lp (cdr xs) (+ j 1) (+ io nb)))))))
 
-(def (%find-q6k-lmhead-op prog)
+(def (%find-supported-lmhead-op prog)
   (let ((nops (gpu-prog-op-count prog))
         (meta (make-u32vector 40 0)))
     (let lp ((i (- nops 1)))
@@ -122,26 +128,29 @@
         ((< i 0) #f)
         (else
          (gpu-prog-read-op prog i meta)
-         (if (and (= (u32vector-ref meta 0) +mg-op-lm-head-argmax+)
-                  (= (u32vector-ref meta 17) +q6k-wire-dtype+))
-           (values i
-                   (u32vector-ref meta 9)   ;; w0
-                   (u32vector-ref meta 1)   ;; b0 (h_in)
-                   (u32vector-ref meta 5)   ;; b4 (out_tok)
-                   (u32vector-ref meta 6)   ;; b5 (out_val)
-                   (u32vector-ref meta 25)  ;; V
-                   (u32vector-ref meta 26)  ;; H
-                   (u32vector-ref meta 33)) ;; softcap f0 u32 bits
-           (lp (- i 1))))))))
+         (let ((kind (u32vector-ref meta 0))
+               (dt   (u32vector-ref meta 17)))
+           (if (and (= kind +mg-op-lm-head-argmax+)
+                    (= dt +q6k-wire-dtype+))
+             (values i
+                     'q6_k
+                     (u32vector-ref meta 9)   ;; w0
+                     (u32vector-ref meta 1)   ;; b0 (h_in)
+                     (u32vector-ref meta 5)   ;; b4 (out_tok)
+                     (u32vector-ref meta 6)   ;; b5 (out_val)
+                     (u32vector-ref meta 25)  ;; V
+                     (u32vector-ref meta 26)  ;; H
+                     (u32vector-ref meta 33)) ;; softcap f0 u32 bits
+             (lp (- i 1)))))))))
 
-;; Initialize & pack MSB-3 bit-plane + exact per-row residual L2 norm on GPU ONCE (`< 4 ms`).
-;; Returns `#f` if the model's `LM-Head` is not `Q6_K` or shaders are not staged.
+;; Initialize & pack exact bit-plane + per-row residual L2 norm on GPU ONCE (`< 4 ms`).
+;; Returns `#f` if the model's `LM-Head` dtype is unsupported or shaders are not staged.
 (def (exact-lmhead-pruner-create prog)
-  (let-values (((idx w0 h-in out-tok out-val V H softcap-u32)
-                (call-with-values (lambda () (%find-q6k-lmhead-op prog))
-                  (lambda xs (if (= (length xs) 8)
+  (let-values (((idx dt-sym w0 h-in out-tok out-val V H softcap-u32)
+                (call-with-values (lambda () (%find-supported-lmhead-op prog))
+                  (lambda xs (if (= (length xs) 9)
                                (apply values xs)
-                               (values #f #f #f #f #f #f #f #f))))))
+                               (values #f #f #f #f #f #f #f #f #f))))))
     (and idx
          (let ((p-pack (%pso1 prog "mg_q6k_pack_msb3_plane")))
            (and (>= p-pack 0)
@@ -152,65 +161,83 @@
                        (b-dmsb3  (gpu-prog-alloc-raw-buf! prog (* V nb 2)))
                        (b-rnorm  (gpu-prog-alloc-raw-buf! prog (* V 4)))
                        (b-seeds  (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-seed-k+ 4)))
-                       (b-gamma  (gpu-prog-alloc-raw-buf! prog (* 64 4)))
-                       (b-btok   (gpu-prog-alloc-raw-buf! prog (* 64 4)))
-                       (b-hnorm  (gpu-prog-alloc-raw-buf! prog (* 64 4)))
+                       (b-gamma  (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-max-batch+ 4)))
+                       (b-btok   (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-max-batch+ 4)))
+                       (b-hnorm  (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-max-batch+ 4)))
                        (b-scnt   (gpu-prog-alloc-raw-buf! prog 16))
                        (b-sids   (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-max-surv+ 4)))
                        (b-indir  (gpu-prog-alloc-raw-buf! prog 32))
-                       (b-bval   (gpu-prog-alloc-raw-buf! prog (* 4 max-blks 4)))
-                       (b-bidx   (gpu-prog-alloc-raw-buf! prog (* 4 max-blks 4)))
-                       (tape     (make-u8vector (* 6 +dev-disp-bytes+) 0))
-                       (seeds    (make-u32vector +exact-lmhead-seed-k+ 0)))
-                  ;; Default seed anchors (0..63), overwritten per wave with hot/draft tokens!
+                       ;; 16 local chunk slots x max_blks (reused across chunks for B = 17..64!)
+                       (b-bval   (gpu-prog-alloc-raw-buf! prog (* 16 max-blks 4)))
+                       (b-bidx   (gpu-prog-alloc-raw-buf! prog (* 16 max-blks 4)))
+                       ;; Up to 4 chunks (B<=64) x 5 cmds = 20 dispatch records in ONE tape!
+                       (tape     (make-u8vector (* 24 +dev-disp-bytes+) 0))
+                       (seeds    (make-u32vector +exact-lmhead-seed-k+ 0))
+                       (hot      (make-u32vector +exact-lmhead-seed-k+ 0)))
                   (do ((i 0 (+ i 1))) ((= i +exact-lmhead-seed-k+))
-                    (u32vector-set! seeds i (modulo (* (+ i 1) 17) V)))
+                    (let ((tid (modulo (* (+ i 1) 17) V)))
+                      (u32vector-set! seeds i tid)
+                      (u32vector-set! hot i tid)))
                   (gpu-prog-write-u32! prog b-seeds 0 seeds +exact-lmhead-seed-k+)
-                  ;; Dispatch one-time GPU MSB-3 128B-coalesced packer (`ceil(V/4)` TGs x 128t)
                   (%write-cmd! tape 0 +dev-disp-tg+ p-pack (%cdiv V 4) 1 1 128 1 1
                                `((0 ,(%h-w w0)) (1 ,(%h-dev b-msb3)) (2 ,(%h-dev b-dmsb3)) (3 ,(%h-dev b-rnorm)))
                                `((4 ,V) (5 ,H)))
                   (let ((tk (gpu-prog-submit-tape! prog tape 1)))
                     (gpu-prog-wait-ticket! prog tk))
                   (make-exact-lmhead-pruner
-                    prog idx w0 h-in out-tok out-val V H softcap-u32
+                    prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
                     b-msb3 b-dmsb3 b-rnorm b-seeds b-gamma b-btok b-hnorm
                     b-scnt b-sids b-indir b-bval b-bidx max-blks
-                    seeds tape (make-u32vector 5 0))))))))
+                    seeds hot 0 tape (make-u32vector 5 0))))))))
 
+;; Update seed anchors (`tok-list` takes priority, merged with rolling hot-token ring, deduplicated!).
 (def (exact-lmhead-pruner-update-seeds! (pruner : exact-lmhead-pruner) tok-list)
   (let* ((V     (exact-lmhead-pruner-vocab-size pruner))
          (seeds (exact-lmhead-pruner-seed-u32-scratch pruner))
-         (kmax  +exact-lmhead-seed-k+))
-    (let lp ((xs tok-list) (i 0))
-      (when (and (pair? xs) (< i kmax))
+         (hot   (exact-lmhead-pruner-hot-ring pruner))
+         (kmax  +exact-lmhead-seed-k+)
+         (seen  (make-hash-table))
+         (n     0))
+    ;; 1. Insert caller's priority draft/seed tokens first AND record in hot ring
+    (let lp ((xs tok-list))
+      (when (and (pair? xs) (< n kmax))
         (let ((tid (car xs)))
-          (if (and (integer? tid) (>= tid 0) (< tid V))
-            (begin (u32vector-set! seeds i tid) (lp (cdr xs) (+ i 1)))
-            (lp (cdr xs) i)))))
+          (when (and (integer? tid) (>= tid 0) (< tid V) (not (hash-get seen tid)))
+            (hash-put! seen tid #t)
+            (u32vector-set! seeds n tid)
+            (set! n (+ n 1))
+            (let ((hp (exact-lmhead-pruner-hot-ring-pos pruner)))
+              (u32vector-set! hot hp tid)
+              (set! (exact-lmhead-pruner-hot-ring-pos pruner) (modulo (+ hp 1) kmax)))))
+        (lp (cdr xs))))
+    ;; 2. Backfill remaining seed slots from rolling hot-token ring
+    (do ((i 0 (+ i 1))) ((or (= i kmax) (>= n kmax)))
+      (let ((tid (u32vector-ref hot i)))
+        (when (and (< tid V) (not (hash-get seen tid)))
+          (hash-put! seen tid #t)
+          (u32vector-set! seeds n tid)
+          (set! n (+ n 1)))))
     (gpu-prog-write-u32! (exact-lmhead-pruner-prog pruner)
                          (exact-lmhead-pruner-seed-ids-buf pruner) 0 seeds kmax)))
 
-;; Execute exact `0-ULP` pruned `LM-Head` for `B in 1..4` and ANY `temp >= 0.0`!
-;; Writes exact `out_tok[0..B-1]` and `out_val[0..B-1]` into `prog`'s standard output buffers.
-(def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
-                               (temp 0.0) (g-seed 0))
+;; Submit exact `0-ULP` pruned `LM-Head` for ANY `B in 1..64` and ANY `temp >= 0.0`!
+;; Returns GPU ticket without blocking (call `gpu-prog-wait-ticket!` or `exact-lmhead-pruner-run!`).
+(def (exact-lmhead-pruner-submit! (pruner : exact-lmhead-pruner) (B : :fixnum)
+                                  (temp 0.0) (g-seed 0))
   (let* ((prog   (exact-lmhead-pruner-prog pruner))
          (V      (exact-lmhead-pruner-vocab-size pruner))
          (H      (exact-lmhead-pruner-hidden-dim pruner))
          (sc-u32 (exact-lmhead-pruner-softcap-u32 pruner))
          (t-u32  (f32->u32-bits (exact->inexact temp)))
          (gs-u32 (bitwise-and g-seed #xFFFFFFFF))
-         (m1?    (= B 1))
+         (eff-B  (max 1 (min +exact-lmhead-max-batch+ B)))
          (p-seed (%pso1 prog "mg_lmhead_q6k_seed_gamma_b"))
-         (p-prun (%pso1 prog (if m1? "mg_lmhead_q6k_msb3_prune_m1" "mg_lmhead_q6k_msb3_prune_m4")))
          (p-indr (%pso1 prog "mg_lmhead_q6k_build_indir"))
-         (p-vrfy (%pso1 prog (if m1? "mg_lmhead_q6k_exact_verify_m1" "mg_lmhead_q6k_exact_verify_m4")))
          (p-red  (%pso1 prog "mg_lmhead_q6k_final_reduce_b"))
          (tape   (exact-lmhead-pruner-tape-u8 pruner))
-         (hw     (%h-w   (exact-lmhead-pruner-w-q6k-id pruner)))
-         (hmsb   (%h-dev (exact-lmhead-pruner-w-msb3-buf pruner)))
-         (hdmsb  (%h-dev (exact-lmhead-pruner-d-msb3-buf pruner)))
+         (hw     (%h-w   (exact-lmhead-pruner-w-id pruner)))
+         (hmsb   (%h-dev (exact-lmhead-pruner-w-plane-buf pruner)))
+         (hdmsb  (%h-dev (exact-lmhead-pruner-d-plane-buf pruner)))
          (hrn    (%h-dev (exact-lmhead-pruner-res-norm-buf pruner)))
          (hx     (%h-dev (exact-lmhead-pruner-h-in-buf pruner)))
          (hseed  (%h-dev (exact-lmhead-pruner-seed-ids-buf pruner)))
@@ -225,30 +252,42 @@
          (hotok  (%h-dev (exact-lmhead-pruner-out-tok-buf pruner)))
          (hoval  (%h-dev (exact-lmhead-pruner-out-val-buf pruner)))
          (mblks  (exact-lmhead-pruner-max-blks pruner)))
-    ;; 0. Seed gamma[b] + ||h_b||_2 + reset surv_cnt = 0
-    (%write-cmd! tape 0 +dev-disp-tg+ p-seed B 1 1 128 1 1
-                 `((0 ,hw) (1 ,hx) (2 ,hseed) (3 ,hgam) (4 ,hbtok) (5 ,hhn) (6 ,hscnt))
-                 `((7 ,V) (8 ,H) (9 ,+exact-lmhead-seed-k+) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32)))
-    ;; 1. 128B-coalesced MSB-3 Cauchy-Schwarz + Coupled Gumbel Prune
-    (%write-cmd! tape 1 +dev-disp-tg+ p-prun (%cdiv V 16) 1 1 128 1 1
-                 `((0 ,hmsb) (1 ,hdmsb) (2 ,hrn) (3 ,hx) (4 ,hgam) (5 ,hhn) (6 ,hscnt) (7 ,hsids))
-                 `((8 ,V) (9 ,H) (10 ,B) (11 ,+exact-lmhead-max-surv+) (12 ,sc-u32) (13 ,gs-u32) (14 ,t-u32)))
-    ;; 2. Build indirect dispatch + fail-closed overflow guard
-    (%write-cmd! tape 2 +dev-disp-tg+ p-indr 1 1 1 32 1 1
-                 `((0 ,hscnt) (1 ,hindr))
-                 `((2 ,V) (3 ,+exact-lmhead-max-surv+)))
-    ;; 3. Indirect exact Q6_K verify on ONLY surviving tokens!
-    (%write-cmd! tape 3 +dev-disp-indirect+ p-vrfy 0 0 0 128 1 1
-                 `((0 ,hw) (1 ,hx) (2 ,hsids) (3 ,hindr) (4 ,hbval) (5 ,hbidx))
-                 `((6 ,V) (7 ,H) (8 ,B) (9 ,mblks) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32))
-                 hindr 0)
-    ;; 4. Final argmax merge (survivors U seed winner) -> out_tok / out_val
-    (%write-cmd! tape 4 +dev-disp-tg+ p-red B 1 1 128 1 1
-                 `((0 ,hbval) (1 ,hbidx) (2 ,hindr) (3 ,hgam) (4 ,hbtok) (5 ,hotok) (6 ,hoval))
-                 `((7 ,mblks)))
-    (let ((tk (gpu-prog-submit-tape! prog tape 5)))
-      (gpu-prog-wait-ticket! prog tk)
-      tk)))
+    (let lp ((b0 0) (ci 0))
+      (if (>= b0 eff-B)
+        (gpu-prog-submit-tape! prog tape ci)
+        (let* ((bm     (min 16 (- eff-B b0)))
+               (m-tag  (cond ((= bm 1) "m1") ((<= bm 4) "m4") ((<= bm 8) "m8") (else "m16")))
+               (rpt-pr (if (> bm 4) 8 16))
+               (p-prun (%pso1 prog (string-append "mg_lmhead_q6k_msb3_prune_" m-tag)))
+               (p-vrfy (%pso1 prog (string-append "mg_lmhead_q6k_exact_verify_" m-tag))))
+          ;; 0. Seed gamma[b0..b0+bm-1] + ||h_b||_2 + reset surv_cnt = 0
+          (%write-cmd! tape ci +dev-disp-tg+ p-seed bm 1 1 128 1 1
+                       `((0 ,hw) (1 ,hx) (2 ,hseed) (3 ,hgam) (4 ,hbtok) (5 ,hhn) (6 ,hscnt))
+                       `((7 ,V) (8 ,H) (9 ,+exact-lmhead-seed-k+) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32) (13 ,b0)))
+          ;; 1. 128B-coalesced MSB-3 Cauchy-Schwarz + Coupled Gumbel Prune
+          (%write-cmd! tape (+ ci 1) +dev-disp-tg+ p-prun (%cdiv V rpt-pr) 1 1 128 1 1
+                       `((0 ,hmsb) (1 ,hdmsb) (2 ,hrn) (3 ,hx) (4 ,hgam) (5 ,hhn) (6 ,hscnt) (7 ,hsids))
+                       `((8 ,V) (9 ,H) (10 ,eff-B) (11 ,+exact-lmhead-max-surv+) (12 ,sc-u32) (13 ,gs-u32) (14 ,t-u32) (15 ,b0)))
+          ;; 2. Build indirect dispatch + fail-closed overflow guard
+          (%write-cmd! tape (+ ci 2) +dev-disp-tg+ p-indr 1 1 1 32 1 1
+                       `((0 ,hscnt) (1 ,hindr))
+                       `((2 ,V) (3 ,+exact-lmhead-max-surv+)))
+          ;; 3. Indirect exact Q6_K verify on ONLY surviving tokens (single W read across bm!)
+          (%write-cmd! tape (+ ci 3) +dev-disp-indirect+ p-vrfy 0 0 0 128 1 1
+                       `((0 ,hw) (1 ,hx) (2 ,hsids) (3 ,hindr) (4 ,hbval) (5 ,hbidx))
+                       `((6 ,V) (7 ,H) (8 ,eff-B) (9 ,mblks) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32) (13 ,b0))
+                       hindr 0)
+          ;; 4. Final argmax merge (survivors U seed winner) -> out_tok[b0..b0+bm-1]
+          (%write-cmd! tape (+ ci 4) +dev-disp-tg+ p-red bm 1 1 128 1 1
+                       `((0 ,hbval) (1 ,hbidx) (2 ,hindr) (3 ,hgam) (4 ,hbtok) (5 ,hotok) (6 ,hoval))
+                       `((7 ,mblks) (8 ,b0)))
+          (lp (+ b0 bm) (+ ci 5)))))))
+
+(def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
+                               (temp 0.0) (g-seed 0))
+  (let ((tk (exact-lmhead-pruner-submit! pruner B temp g-seed)))
+    (gpu-prog-wait-ticket! (exact-lmhead-pruner-prog pruner) tk)
+    tk))
 
 (def (exact-lmhead-pruner-last-stats (pruner : exact-lmhead-pruner))
   (let ((st (exact-lmhead-pruner-stats-u32 pruner)))
@@ -266,5 +305,6 @@
   zero-ulp-exact?:     #t
   .create:             (lambda (prog) (exact-lmhead-pruner-create prog))
   .update-seeds!:      (lambda (pruner toks) (exact-lmhead-pruner-update-seeds! pruner toks))
+  .submit!:            (lambda (pruner B (temp 0.0) (seed 0)) (exact-lmhead-pruner-submit! pruner B temp seed))
   .run!:               (lambda (pruner B (temp 0.0) (seed 0)) (exact-lmhead-pruner-run! pruner B temp seed))
   .last-stats:         (lambda (pruner) (exact-lmhead-pruner-last-stats pruner)))

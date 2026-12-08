@@ -6,7 +6,8 @@
 ;;; Protocol (`runtime/decode/metal-wave-actuator.ss`).
 ;;;
 ;;; Drives `gpu-program` (100% pure Scheme IR & wave state) over the minimal
-;;; blind GPU device/buffer/PSO/tape FFI (`csrc/ffi-gpu-device.ss`).
+;;; blind GPU device/buffer/PSO/tape FFI (`csrc/ffi-gpu-device.ss`), with
+;;; optional adaptive `0-ULP` Pillar 1 (`ExactBitplaneLmHeadPruner.`) dispatch.
 
 (import (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/csrc/ffi-gpu-device
@@ -15,7 +16,8 @@
         "device-program.ss"
         "platform-profile.ss"
         "continuation-batch.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "exact-lmhead-pruner.ss")
 
 (export
   make-metal-tape-encoder
@@ -41,58 +43,114 @@
 
 (register-process-majflt-probe! metal-process-major-page-faults)
 
-;; Pure-Scheme single-token step (`temp = 0.0`: 0-ULP greedy via blind tape;
-;; `temp > 0.0`: exact Gumbel-Max over logits read from UMA buffer).
-(def (gpu-prog-run-step! prog tenc tok temp seed meta4)
+(def (%s32->list vec n)
+  (let lp ((i 0) (acc '()))
+    (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref vec i) acc)))))
+
+;; Pure-Scheme single-token step (`temp = 0.0`: 0-ULP greedy via blind tape or
+;; optional adaptive Pillar 1 `ExactBitplaneLmHeadPruner.`; `temp > 0.0`: exact
+;; Gumbel-Max over logits read from UMA buffer).
+(def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f))
   (let* ((nops (gpu-prog-op-count prog))
          (p0   (gpu-prog-pos prog))
          (tok1 (make-s32vector 1 tok))
          (out1 (make-s32vector 1 -1))
          (st4  (make-u32vector 4 0))
+         (t-fl (exact->inexact temp))
+         (use-p? (and pruner (fl<= t-fl 0.0)
+                      (< (graph-tape-encoder-shortlist-buf-id tenc) 0)))
          (rc0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
-         (tkt  (if (= rc0 0) (graph-tape-submit-range! tenc 0 nops 1 p0 1 0) -1))
+         (tkt  (if (= rc0 0)
+                 (if use-p?
+                   (begin
+                     (graph-tape-submit-range! tenc 0 (- nops 1) 1 p0 0 0)
+                     (exact-lmhead-pruner-submit! pruner 1 0.0 0))
+                   (graph-tape-submit-range! tenc 0 nops 1 p0 1 0))
+                 -1))
          (rc1  (if (>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
          (rc2  (if (= rc1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
     (if (not (= rc2 0))
       -1
-      (let* ((t-fl (exact->inexact temp))
-             (chosen
-               (if (fl<= t-fl 0.0)
-                 (s32vector-ref out1 0)
-                 ;; Exact pure-Scheme Gumbel-Max fallback when T > 0
-                 (let* ((V (gpu-prog-vocab-size prog))
-                        (lb (gpu-program-out-logits-buf prog)))
-                   (if (or (<= V 0) (< lb 0))
-                     (s32vector-ref out1 0)
-                     (let ((logits (make-f32vector V 0.0)))
-                       (gpu-prog-read-f32! prog lb 0 logits V)
-                       (let lp ((v 0) (st seed) (bv 0) (bs -inf.0))
-                         (if (>= v V) bv
-                           (let-values (((u ns) (splitmix64-uniform-open01 st)))
-                             (let ((sc (fl+ (f32vector-ref logits v) (gumbel-sample-max 1 t-fl u))))
-                               (if (fl> sc bs) (lp (+ v 1) ns v sc) (lp (+ v 1) ns bv bs))))))))))))
+      (let ((chosen
+              (if (fl<= t-fl 0.0)
+                (s32vector-ref out1 0)
+                ;; Exact pure-Scheme Gumbel-Max fallback when T > 0
+                (let* ((V (gpu-prog-vocab-size prog))
+                       (lb (gpu-program-out-logits-buf prog)))
+                  (if (or (<= V 0) (< lb 0))
+                    (s32vector-ref out1 0)
+                    (let ((logits (make-f32vector V 0.0)))
+                      (gpu-prog-read-f32! prog lb 0 logits V)
+                      (let lp ((v 0) (st seed) (bv 0) (bs -inf.0))
+                        (if (>= v V) bv
+                          (let-values (((u ns) (splitmix64-uniform-open01 st)))
+                            (let ((sc (fl+ (f32vector-ref logits v) (gumbel-sample-max 1 t-fl u))))
+                              (if (fl> sc bs) (lp (+ v 1) ns v sc) (lp (+ v 1) ns bv bs))))))))))))
         (u32vector-set! meta4 0 chosen)
         (u32vector-set! meta4 1 (u32vector-ref st4 0))
         (u32vector-set! meta4 2 (u32vector-ref st4 1))
         (u32vector-set! meta4 3 (u32vector-ref st4 2))
         0))))
 
+;; Online adaptive survivor-rate monitor: disables Pillar 1 automatically if an
+;; anisotropic model exceeds 16% vocab survivors for 2 consecutive waves.
+(def (%check-pruner-health! prn enabled-box streak-box)
+  (let* ((st   (exact-lmhead-pruner-last-stats prn))
+         (ovf  (cdr (assq 'overflow-full st)))
+         (surv (cdr (assq 'survivors st)))
+         (V    (max 1 (cdr (assq 'vocab-size st)))))
+    (if (or ovf (> (* surv 100) (* V 16)))
+      (let ((ns (+ (unbox streak-box) 1)))
+        (set-box! streak-box ns)
+        (when (>= ns 2)
+          (set-box! enabled-box #f)))
+      (set-box! streak-box 0))))
+
 (def (make-metal-wave-actuator prog (profile UnifiedAmxProfile.) (policy DispatchPolicy.))
-  (let ((bid  (.@ profile backend-id))
-        (tenc (make-metal-tape-encoder prog policy)))
+  (let ((bid        (.@ profile backend-id))
+        (tenc       (make-metal-tape-encoder prog policy))
+        (nops       (gpu-prog-op-count prog))
+        (prn-box    (box #f))
+        (prn-on?    (box #f))
+        (prn-streak (box 0))
+        (prn-ran?   (box #f)))
     (make-custom-wave-actuator
       profile
       (.o
         tape-encoder:      tenc
+        .enable-exact-lmhead-pruner!:
+          (lambda ()
+            (let ((p (or (unbox prn-box) (exact-lmhead-pruner-create prog))))
+              (if p
+                (begin
+                  (set-box! prn-box p)
+                  (set-box! prn-on? #t)
+                  (set-box! prn-streak 0)
+                  #t)
+                #f)))
+        .disable-exact-lmhead-pruner!:
+          (lambda () (set-box! prn-on? #f))
+        .update-lmhead-seeds!:
+          (lambda (tok-list)
+            (let ((p (unbox prn-box)))
+              (when p (exact-lmhead-pruner-update-seeds! p tok-list))))
+        .pruner-stats:
+          (lambda ()
+            (let ((p (unbox prn-box)))
+              (and p (cons (cons 'active? (unbox prn-on?))
+                           (exact-lmhead-pruner-last-stats p)))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
-        .op-count:         (lambda () (gpu-prog-op-count prog))
+        .op-count:         (lambda () nops)
         .op-kind:          (lambda (idx) (gpu-prog-op-kind prog idx))
         .pos:              (lambda () (gpu-prog-pos prog))
         .set-pos!:         (lambda (np) (gpu-prog-set-pos! prog np))
         .max-seq:          (lambda () (gpu-prog-max-seq prog))
         .has-recurrent?:   (lambda () (gpu-prog-has-recurrent? prog))
         .begin-wave!:      (lambda (toks n save-rec plan-u8 _epoch)
+                             (let ((p (and (unbox prn-on?) (unbox prn-box))))
+                               (when (and p (>= n 2) (<= n 4))
+                                 (exact-lmhead-pruner-update-seeds! p (%s32->list toks n))))
                              (gpu-prog-begin-wave! prog toks n save-rec plan-u8))
         .stage-h2d!:       (lambda (_toks _n _plan-u8 epoch)
                              (make-wave-ticket bid 0 epoch))
@@ -102,8 +160,18 @@
                              (let ((v (ticket-matches-actuator? dma-tk bid expected-epoch)))
                                (if (= v +ticket-completed+) 0 v)))
         .submit-op-range!: (lambda (lo hi bn bp lm akb epoch)
-                             (let ((raw (graph-tape-submit-range! tenc lo hi bn bp lm akb)))
-                               (make-wave-ticket bid raw epoch)))
+                             (let ((p (and (unbox prn-on?) (unbox prn-box))))
+                               (if (and p (= lm 1) (= hi nops) (>= bn 2) (<= bn 4)
+                                        (< (graph-tape-encoder-shortlist-buf-id tenc) 0))
+                                 (begin
+                                   (when (< lo (- nops 1))
+                                     (graph-tape-submit-range! tenc lo (- nops 1) bn bp 0 akb))
+                                   (let ((raw (exact-lmhead-pruner-submit! p bn 0.0 0)))
+                                     (set-box! prn-ran? #t)
+                                     (make-wave-ticket bid raw epoch)))
+                                 (let ((raw (graph-tape-submit-range! tenc lo hi bn bp lm akb)))
+                                   (set-box! prn-ran? #f)
+                                   (make-wave-ticket bid raw epoch)))))
         .poll-ticket:      (lambda (tk expected-epoch)
                              (let ((v (ticket-matches-actuator? tk bid expected-epoch)))
                                (if (= v +ticket-completed+)
@@ -116,13 +184,25 @@
                                  v)))
         .release-tickets!: (lambda () (gpu-prog-release-tickets! prog))
         .end-wave!:        (lambda (bn lm adv out-preds meta4)
-                             (gpu-prog-end-wave! prog bn lm adv out-preds meta4))
+                             (let ((rc (gpu-prog-end-wave! prog bn lm adv out-preds meta4)))
+                               (when (unbox prn-ran?)
+                                 (set-box! prn-ran? #f)
+                                 (let ((p (unbox prn-box)))
+                                   (when p
+                                     (%check-pruner-health! p prn-on? prn-streak)
+                                     (when (and (= rc 0) (> bn 0))
+                                       (exact-lmhead-pruner-update-seeds! p (%s32->list out-preds bn))))))
+                               rc))
         .compact-kv-plan!: (lambda (plan-u8) (gpu-prog-compact-kv-plan! prog plan-u8))
         .recur-snapshot!:  (lambda () (gpu-prog-recur-snapshot! prog))
         .recur-restore!:   (lambda () (gpu-prog-recur-restore! prog))
         .recur-replay!:    (lambda (na) (gpu-prog-recur-replay! prog na))
         .step!:            (lambda (tok temp seed meta4)
-                             (gpu-prog-run-step! prog tenc tok temp seed meta4))))))
+                             (let ((rc (gpu-prog-run-step! prog tenc tok temp seed meta4 #f)))
+                               (let ((p (and (unbox prn-on?) (unbox prn-box))))
+                                 (when (and p (= rc 0))
+                                   (exact-lmhead-pruner-update-seeds! p (list (u32vector-ref meta4 0)))))
+                               rc))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist.

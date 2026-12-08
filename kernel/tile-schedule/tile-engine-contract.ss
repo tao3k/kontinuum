@@ -62,7 +62,9 @@
 
 (define-type TileFamilySymbol
   (Or (Exactly 'compact-sram-mma)
+      (Exactly 'coalesced-narrow-mma)
       (Exactly 'bank-free-half-staging-simd)
+      (Exactly 'zero-shift-hoisted-gemv)
       (Exactly 'register-specialized-gemv)
       (Exactly 'ternary-lut-simd)))
 
@@ -91,7 +93,7 @@
   => :fixnum
   (let ((stride (fx+ tile-k bank-pad)))
     (case family
-      ((compact-sram-mma)
+      ((compact-sram-mma coalesced-narrow-mma)
        ;; sA[tile-m][stride] + staged-weights * sB[tile-n][stride]
        ;; Note: dual-stripe MoE GU reuses one sB[32][stride] pair sequentially -> stripe_n = tile-n
        (fx* (fx+ tile-m (fx* staged-weights tile-n)) (fx* stride elem-bytes)))
@@ -118,7 +120,7 @@
                                     (mma-n : :fixnum := 8)
                                     (acc-prec : :symbol := 'fp32-zero-ulp))
   => :fixnum
-  (if (eq? family 'compact-sram-mma)
+  (if (memq family '(compact-sram-mma coalesced-narrow-mma))
     (let* ((m-tiles (fxmax 1 (fxquotient (fx+ tile-m (fx- mma-m 1)) mma-m)))
            (n-tiles (fxmax 1 (fxquotient (fx+ tile-n (fx- mma-n 1)) mma-n)))
            (tot-tiles (fx* m-tiles n-tiles))

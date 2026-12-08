@@ -27,6 +27,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles)
 
 (export emmu-shortlist-c4-test)
@@ -417,7 +418,8 @@
     (test-case "17. ADR-0163 5-backend specialized zero-spill quant-tiles & PSO cross-check"
       ;; Verify ALL 5 GPU backends lower all 49 zero-spill kernels cleanly!
       (let* ((metal-ast (emit-spec-quant-tiles-ast MetalTileLowering.))
-             (metal-names (map (lambda (k) (symbol->string (cadr k))) metal-ast)))
+             (metal-names (map (lambda (k) (symbol->string (cadr k)))
+                               (append metal-ast (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)))))
         (check (length metal-ast) => 49)
         (for-each
           (lambda (L)
@@ -463,12 +465,12 @@
         ;; Q4_0/Q8_0/Q5_K -> 128t compact-AMX (`BM=8/16/32/64`) for B >= 4!
         (for-each
           (lambda (tt)
-            (let ((p8 (spec-qmm-plan tt 8 #t))
-                  (p16 (spec-qmm-plan tt 16 #t)))
+            (let ((p8 (spec-qmm-plan tt 8 #t 4096 2048))
+                  (p16 (spec-qmm-plan tt 16 #t 4096 2048)))
               (if (memv tt '(2 8 13))
                 (begin
-                  (check (and p8 (= (plan-tg p8) 128) (= (plan-gy p8) 1)) => #t)
-                  (check (and p16 (= (plan-tg p16) 128) (= (plan-gy p16) 1)) => #t))
+                  (check (and p8 (memv (plan-tg p8) '(128 256)) (= (plan-gy p8) 1) #t) => #t)
+                  (check (and p16 (memv (plan-tg p16) '(128 256)) (= (plan-gy p16) 1) #t) => #t))
                 (begin
                   (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
                   (check p16 => #f)))))
