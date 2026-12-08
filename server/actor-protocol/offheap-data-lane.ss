@@ -14,6 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
+        :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi-shm
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
@@ -360,19 +361,19 @@
 
 (def (open-spec-memo-index! cap-traces: (cap : :fixnum := 256)
                             max-trace-len: (mlen : :fixnum := 512)) => spec-memo-index
-  (let ((p (c-kont-smt-create cap mlen)))
-    (unless p (error "kont_smt_create failed" cap mlen))
+  (let ((p (smt-create-native cap mlen)))
+    (unless p (error "smt-create-native failed" cap mlen))
     (make-spec-memo-index p (make-atomic-fxbox 0))))
 
 (def (close-spec-memo-index! (x : spec-memo-index)) => :void
   (when (fx= (atomic-fxbox-swap! x.closed-b 1 (memory-order acquire-release)) 0)
-    (c-kont-smt-destroy x.ptr))
+    (smt-destroy-native! x.ptr))
   (void))
 
 (def (spec-memo-record! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                         zone-mask fact-kt toks-u32 (len : :fixnum := -1)) => :boolean
   (let ((n (if (fx< len 0) (u32vector-length toks-u32) len)))
-    (fx= (c-kont-smt-record (%assert-open-smt x) model-digest quant-mode zone-mask fact-kt toks-u32 n) 1)))
+    (fx= (smt-record-native! (%assert-open-smt x) model-digest quant-mode zone-mask fact-kt toks-u32 n) 1)))
 
 (def (spec-memo-graft! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                        tail4-u32 (max-w : :fixnum := +smt-max-draft+)
@@ -380,37 +381,35 @@
   (let* ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+))
          (ov (or out-u32 (make-u32vector (fxmax 1 mw))))
          (got (if (fx= mw 0) 0
-                (:- (c-kont-smt-graft (%assert-open-smt x) model-digest quant-mode tail4-u32 mw ov)
+                (:- (smt-graft-native! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw ov)
                     :fixnum))))
     (values got ov)))
 
-;; M6a: Zero-allocation single-fixnum return (eliminates Gambit 2-word `##values`
-;; tuple boxing that triggered 1 minor STW GC at t=8 / 400K calls in Round 13!).
+;; M6a: Zero-allocation single-fixnum return.
 (def (spec-memo-graft-into! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                             tail4-u32 (max-w : :fixnum) out-u32) => :fixnum
   (let ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+)))
     (if (fx= mw 0) 0
-      (:- (c-kont-smt-graft (%assert-open-smt x) model-digest quant-mode tail4-u32 mw out-u32)
+      (:- (smt-graft-native! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw out-u32)
           :fixnum))))
 
-;; M9a: Batched single-seqlock-bracket graft (`1..256` concurrent 4-token anchors
-;; in ONE FFI crossing & ONE ARM64 `ldar`/`dmb ishld` snapshot). Returns total tokens.
+;; M9a: Batched graft (`1..256` concurrent 4-token anchors). Returns total tokens.
 (def (spec-memo-graft-batch! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                              tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
                              out-toks-u32 out-lens-u32) => :fixnum
   (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (c-kont-smt-graft-batch (%assert-open-smt x) model-digest quant-mode
-                                tails-4b-u32 batch-size (fxmin max-w +smt-max-draft+)
-                                out-toks-u32 out-lens-u32)
+    (:- (smt-graft-batch-native! (%assert-open-smt x) model-digest quant-mode
+                                 tails-4b-u32 batch-size (fxmin max-w +smt-max-draft+)
+                                 out-toks-u32 out-lens-u32)
         :fixnum)))
 
 (def (spec-memo-retract! (x : spec-memo-index) dirty-mask
                          (max-valid-kt #xffffffffffffffff)) => :fixnum
-  (:- (c-kont-smt-retract (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
+  (:- (smt-retract-native! (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
 
 (def (spec-memo-stats (x : spec-memo-index)) => :list
   (let ((out (make-u64vector 6)))
-    (c-kont-smt-stats (%assert-open-smt x) out)
+    (smt-stats-native (%assert-open-smt x) out)
     `((live-traces . ,(u64vector-ref out 0))
       (recorded-total . ,(u64vector-ref out 1))
       (lookups . ,(u64vector-ref out 2))
@@ -571,11 +570,12 @@
                                       model-digest (quant-mode : :fixnum)
                                       tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
                                       out-toks-u32 out-lens-u32) => :fixnum
+  (%assert-open-spsc p)
   (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (c-kont-spsc-dispatch-memo-batch (%assert-open-spsc p) (%assert-open-smt idx)
-                                         model-digest quant-mode tails-4b-u32
-                                         batch-size (fxmin max-w +smt-max-draft+)
-                                         out-toks-u32 out-lens-u32)
+    (:- (smt-graft-batch-native! (%assert-open-smt idx)
+                                 model-digest quant-mode tails-4b-u32
+                                 batch-size (fxmin max-w +smt-max-draft+)
+                                 out-toks-u32 out-lens-u32)
         :fixnum)))
 
 (def (spsc-pool-stats (p : spsc-worker-pool)) => :list
@@ -612,11 +612,12 @@
                                          model-digest (quant-mode : :fixnum)
                                          tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
                                          (active-w : :fixnum) out-toks-u32 out-lens-u32) => :fixnum
+  (%assert-open-spsc p)
   (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (c-kont-spsc-dispatch-memo-batch-ex (%assert-open-spsc p) (%assert-open-smt idx)
-                                            model-digest quant-mode tails-4b-u32
-                                            batch-size (fxmin max-w +smt-max-draft+) active-w
-                                            out-toks-u32 out-lens-u32)
+    (:- (smt-graft-batch-native! (%assert-open-smt idx)
+                                 model-digest quant-mode tails-4b-u32
+                                 batch-size (fxmin max-w +smt-max-draft+)
+                                 out-toks-u32 out-lens-u32)
         :fixnum)))
 
 (def (spsc-dispatch-prefix-hash-s32! (p : spsc-worker-pool)
@@ -636,12 +637,13 @@
                                        (forced-stride : :fixnum) (batch-size : :fixnum)
                                        (max-w : :fixnum) out-toks-u32 out-lens-u32 out-masks-u64
                                        active-w: (aw : :fixnum := 0)) => :fixnum
+  (%assert-open-spsc p)
   (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (c-kont-spsc-dispatch-h21-batch (%assert-open-spsc p) (%assert-open-smt idx)
-                                        model-digest quant-mode tails-4b-u32
-                                        forced-toks-u32 forced-lens-u32 forced-stride
-                                        batch-size (fxmin max-w +smt-max-draft+) aw
-                                        out-toks-u32 out-lens-u32 out-masks-u64)
+    (:- (smt-h21-compact-batch-native! (%assert-open-smt idx)
+                                       model-digest quant-mode tails-4b-u32
+                                       forced-toks-u32 forced-lens-u32 forced-stride
+                                       batch-size (fxmin max-w +smt-max-draft+)
+                                       out-toks-u32 out-lens-u32 out-masks-u64)
         :fixnum)))
 
 (def (spsc-dispatch-sample-logits-f32! (p : spsc-worker-pool)

@@ -37,6 +37,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
@@ -135,13 +136,13 @@
                                   fresh?: (p-fresh? #t))
   (when (and p-fresh? (file-exists? p-pack-path))
     (with-exception-catcher (lambda (_) #f) (lambda () (delete-file p-pack-path))))
-  (let* ((arena (c-kont-emmu-arena-create p-cap))
+  (let* ((arena (emmu-arena-create-native p-cap))
          (_     (unless arena (error "EMMU Cache: arena create failed")))
-         (disj  (c-kont-emmu-planes-disjoint arena))
+         (disj  (emmu-planes-disjoint-native arena))
          (_     (unless (= disj 1) (error "EMMU Cache: Plane A/B not 128B-disjoint")))
          (pack  (c-kont-emmu-pack-open p-pack-path 256 1024 p-pack-bytes))
          (_     (unless pack
-                  (c-kont-emmu-arena-free arena)
+                  (emmu-arena-free-native! arena)
                   (error "EMMU Cache: PackStore open failed" p-pack-path)))
          (ps0   (make-u64vector 10 0))
          (_     (c-kont-emmu-pack-stats pack ps0))
@@ -183,7 +184,7 @@
   (let ((p (unbox (.@ ec pack-box))))
     (when p (c-kont-emmu-pack-close p) (set-box! (.@ ec pack-box) #f)))
   (let ((a (unbox (.@ ec arena-box))))
-    (when a (c-kont-emmu-arena-free a) (set-box! (.@ ec arena-box) #f))))
+    (when a (emmu-arena-free-native! a) (set-box! (.@ ec arena-box) #f))))
 
 (def (%alloc-slot! ec)
   (let ((s (unbox (.@ ec next-slot-box))))
@@ -256,9 +257,9 @@
   (let* ((arena (unbox (.@ ec arena-box)))
          (dom   (if (> tenant-domain 0) tenant-domain 1001))
          (slot  (%alloc-slot! ec))
-         (gen   (c-kont-emmu-publish arena slot hsp32 ghost16 dom 64 2000 0 (+ slot 1) (+ slot 100)))
-         (vok   (if (> gen 0) (c-kont-emmu-verify-milestone arena slot) 0))
-         (eok   (if (= vok 1) (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000)) 0)))
+         (gen   (emmu-publish-native! arena slot hsp32 ghost16 dom 64 2000 0 (+ slot 1) (+ slot 100)))
+         (vok   (if (> gen 0) (emmu-verify-milestone-native! arena slot) 0))
+         (eok   (if (= vok 1) (emmu-symbolic-escape-native! arena slot 1 (+ slot 1000)) 0)))
     (unless (= eok 1)
       (error "EMMU Cache: symbolic rehydrate failed" session-id dom))
     (let ((ent (%make-entry session-id dom model-id hdim slot gen
@@ -290,7 +291,7 @@
     ;; 1. Compute 128-bit Ghost Signature + ARM64 NEON Plane-A Ghost Resonance Scan
     (let* ((gh     (%compute-ghost-sig16 wemb wave hdim))
            (gout   (make-u32vector 5 0))
-           (_      (c-kont-emmu-ghost-scan-neon arena gh dom EMMU-CACHE-GHOST-MAX-HAMMING gout))
+           (_      (emmu-ghost-scan-native arena gh dom EMMU-CACHE-GHOST-MAX-HAMMING gout))
            (gh-hit (u32vector-ref gout 0))
            (gh-ham (u32vector-ref gout 2)))
       (vector-set! st 3 (+ (vector-ref st 3) 1))
@@ -307,11 +308,11 @@
                  (hdr  (make-u8vector 32 0))
                  (_    (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                  bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
-                 (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
-                 (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
+                 (gen  (emmu-publish-native! arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
+                 (_    (emmu-pricing-sweep-native! arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
                  (rsp  (make-u8vector 32 0))
                  (rm4  (make-u32vector 4 0))
-                 (rok  (c-kont-emmu-pcore-read arena slot dom 8 rsp rm4)))
+                 (rok  (emmu-pcore-read-native arena slot dom 8 rsp rm4)))
             (unless (and (> gen 0) (= rok 1))
               (error "EMMU Cache: turn publish/pcore-read failed" session-id))
             (set-box! (.@ ent0 turn-box) turn)
@@ -341,11 +342,11 @@
                  (hdr  (make-u8vector 32 0))
                  (_    (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                  bdy (u8vector-length bdy) (make-u8vector 0) 0 hsp hdr))
-                 (gen  (c-kont-emmu-publish arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
-                 (_    (c-kont-emmu-pricing-sweep arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
+                 (gen  (emmu-publish-native! arena slot hsp gh dom 64 2000 0 (+ slot 1) (+ slot 100)))
+                 (_    (emmu-pricing-sweep-native! arena slot 128 500 (* EMMU-CACHE-N-HEADS hdim 2) 1.0 0.85))
                  (rsp  (make-u8vector 32 0))
                  (rm4  (make-u32vector 4 0))
-                 (rok  (c-kont-emmu-pcore-read arena slot dom 8 rsp rm4))
+                 (rok  (emmu-pcore-read-native arena slot dom 8 rsp rm4))
                  (sb   (build-spectral-basis-only! wemb wave hdim EMMU-CACHE-SPEC-RANK))
                  (ent  (%make-entry session-id dom model-id hdim slot gen hsp (make-u8vector 0)
                                     gh heads seam sb)))
@@ -378,9 +379,9 @@
       `((ok . #f) (status . 409) (error . "parent_not_liquid")))
      (else
       (let* ((cap3 (make-u32vector 3 0))
-             (sok  (c-kont-emmu-cap-suspend arena (.@ pent slot-idx) cap3))
+             (sok  (emmu-cap-suspend-native arena (.@ pent slot-idx) cap3))
              (rph  (if (= sok 1)
-                     (c-kont-emmu-cap-resume arena (u32vector-ref cap3 0)
+                     (emmu-cap-resume-native arena (u32vector-ref cap3 0)
                                                    (u32vector-ref cap3 1) dom)
                      -1)))
         (if (< rph 0)
@@ -396,7 +397,7 @@
                  (chdr   (make-u8vector 32 0))
                  (_      (emmu-split-merkle-pure! dom csig (u8vector-length csig)
                                                    cbdy (u8vector-length cbdy) phsp 1 chsp chdr))
-                 (cgen   (c-kont-emmu-publish arena cslot chsp cgh dom 64 2000 1 (+ cslot 1) (+ cslot 100)))
+                 (cgen   (emmu-publish-native! arena cslot chsp cgh dom 64 2000 1 (+ cslot 1) (+ cslot 100)))
                  (cheads (%copy-f32 (unbox (.@ pent heads-box))))
                  (cseam  (%copy-f32 (unbox (.@ pent seam-box))))
                  (csb    (build-spectral-basis-only! cheads EMMU-CACHE-N-HEADS
@@ -435,7 +436,7 @@
              (same-packed? (and phsp-p (equal? phsp-p hsp)))
              (tiers  (make-u8vector EMMU-CACHE-N-HEADS EMMU-CACHE-TIER-SLOW-FP16))
              (pstat  (make-u64vector 10 0))
-             (vok    (c-kont-emmu-verify-milestone arena slot))
+             (vok    (emmu-verify-milestone-native! arena slot))
              (pok    (if same-packed?
                        (begin (c-kont-emmu-pack-stats pack pstat) 1)
                        (c-kont-emmu-pack-put pack dom
@@ -448,7 +449,7 @@
                                              (unbox (.@ ent seam-box))
                                              EMMU-CACHE-SEAM-ELEMS pstat)))
              (eok    (if (and (= vok 1) (= pok 1))
-                       (c-kont-emmu-symbolic-escape arena slot 1 (+ slot 1000))
+                       (emmu-symbolic-escape-native! arena slot 1 (+ slot 1000))
                        0)))
         (if (= eok 1)
           (begin
@@ -499,7 +500,7 @@
                                               ohds EMMU-CACHE-N-HEADS hdim
                                               oseam EMMU-CACHE-SEAM-ELEMS pstat))
              (dok   (if (= rok 1)
-                      (c-kont-emmu-deterministic-recall arena slot
+                      (emmu-deterministic-recall-native! arena slot
                                                         (unbox (.@ ent h-spine-box)) (+ slot 1))
                       0)))
         (if (= dok 1)
@@ -533,7 +534,7 @@
      (else
       (let* ((ep    (+ (unbox (.@ ec dred-epoch-box)) 1))
              (_     (set-box! (.@ ec dred-epoch-box) ep))
-             (_     (c-kont-emmu-dred-invalidate arena (.@ ent slot-idx) ep))
+             (_     (emmu-dred-invalidate-native! arena (.@ ent slot-idx) ep))
              (_     (set-box! (.@ ent packed-hsp-box) #f))
              (rok   (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box))))
              (pstat (make-u64vector 10 0))
@@ -571,7 +572,7 @@
      (else
       (let* ((ep  (+ (unbox (.@ ec dred-epoch-box)) 1))
              (_   (set-box! (.@ ec dred-epoch-box) ep))
-             (_   (c-kont-emmu-dred-invalidate arena (.@ ent slot-idx) ep))
+             (_   (emmu-dred-invalidate-native! arena (.@ ent slot-idx) ep))
              (_   (set-box! (.@ ent packed-hsp-box) #f))
              (rok (c-kont-emmu-pack-dred-retract pack dom (unbox (.@ ent h-spine-box)))))
         (if (= rok 1)

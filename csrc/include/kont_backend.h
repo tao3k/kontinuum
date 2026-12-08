@@ -200,8 +200,6 @@ int32_t                    kont_backend_has_unified_memory(const char *backend_n
 uint32_t                   kont_backend_working_set_mb(const char *backend_name);
 int32_t                    kont_backend_verify_0ulp(const char *backend_name, int32_t op_kind,
                                                     int32_t w_dtype, uint32_t dim, uint32_t batch_size);
-uint64_t                   kont_backend_bench_bitset_152k(const char *backend_name,
-                                                          uint32_t batch_size, uint32_t iters);
 
 int32_t                    kont_registry_register_kernel(const kont_kernel_entry_t *entry);
 const kont_kernel_entry_t *kont_registry_select_kernel(const kont_kernel_key_t *key, uint32_t batch_size);

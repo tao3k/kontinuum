@@ -108,7 +108,7 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 175 ADRs (=adr-0002= through =adr-0175=, including deduplicated
+All 179 ADRs (=adr-0002= through =adr-0179=, including deduplicated
 [[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.

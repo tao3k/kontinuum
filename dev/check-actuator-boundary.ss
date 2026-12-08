@@ -123,7 +123,16 @@
                       "csrc/backends/metal/metal_graph_actuator.m"
                       "csrc/backends/metal/metal_graph_store.m"
                       "csrc/backends/cuda/cuda_graph_capture.cuh"
-                      "csrc/ffi-mtl-graph.ss"))
+                      "csrc/ffi-mtl-graph.ss"
+                      ;; Wave-5 (ADR-0179) Zero-Legacy EMMU/SMT/ProfileBundle locks:
+                      "csrc/core/emmu.c"
+                      "csrc/core/emmu_escape.c"
+                      "csrc/core/spec_memo_tree.c"
+                      "csrc/core/profile_bundle.c"
+                      "csrc/include/kont_emmu.h"
+                      "csrc/include/kont_emmu_escape.h"
+                      "csrc/include/kont_spec_memo_tree.h"
+                      "csrc/include/kont_profile_bundle.h"))
         (forb-pfxs  '("metal_graph_msl_" "metal_vpt_msl_"))
         (aud-files  '("csrc/include/kont_emmu_kv_tree.h"
                       "csrc/include/kont_gpu_device.h"

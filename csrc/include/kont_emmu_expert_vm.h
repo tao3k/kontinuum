@@ -16,7 +16,8 @@
 #ifndef KONTINUUM_EMMU_EXPERT_VM_H
 #define KONTINUUM_EMMU_EXPERT_VM_H
 
-#include "kont_emmu.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -151,19 +152,6 @@ int32_t kont_emmu_vm_register_slot(kont_emmu_expert_vm_t *vm,
                                    uint32_t layer_id,
                                    uint32_t expert_id,
                                    uint32_t is_pinned_backbone);
-
-/* Update EMMU Plane-B `moe_routing_sketch` for CST scope slot. */
-int32_t kont_emmu_vm_record_routing_hit(kont_emmu_arena_t *arena,
-                                        uint32_t emmu_slot_idx,
-                                        uint32_t expert_id);
-
-/* Prefetch hot experts predicted by EMMU Plane-B `moe_routing_sketch` via F_RDADVISE + MADV_WILLNEED. */
-int32_t kont_emmu_vm_prefetch_by_sketch(kont_emmu_expert_vm_t *vm,
-                                        const kont_emmu_arena_t *arena,
-                                        uint32_t emmu_slot_idx,
-                                        uint32_t target_layer,
-                                        uint64_t cpu_safe_epoch,
-                                        uint64_t gpu_fence_epoch);
 
 /* Admit a specific expert slot (prefetch/touch if cold, QSBR-evicting coldest victims to obey RSS cap). */
 int32_t kont_emmu_vm_admit_slot(kont_emmu_expert_vm_t *vm,

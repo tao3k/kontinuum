@@ -87,7 +87,7 @@
     v))
 
 (def (current-proc-slot max-p)
-  (fxmodulo (c-kont-os-thread-bucket) max-p))
+  (fxmodulo (eq?-hash (current-thread)) max-p))
 
 (def (proc-hist-count-active hist-vec)
   (let ((n (vector-length hist-vec)))

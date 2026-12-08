@@ -15,6 +15,7 @@
 ;;;     inward-aligned `MADV_DONTNEED` eviction, and kernel `mincore()` auditing.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         (only-in :clan/poo/object .o .@ .call .has?)
         (only-in :tao3k/kontinuum/csrc/ffi-arena c-kont-hw-ram-mb)
         :tao3k/kontinuum/csrc/ffi-emmu
@@ -124,7 +125,10 @@
 ;; --- Typed True-SMP Expert VM Governor Wrappers (`REQ-EMMU-17`) ---
 
 (defstruct emmu-expert-vm
-  ((ptr : :t))
+  ((ptr           : :t)
+   (slots         : :t)      ; vector of (vector layer-id expert-id pinned?)
+   (n-slots       : :fixnum)
+   (prefetch-hits : :fixnum))
   transparent: #t
   final: #t)
 
@@ -149,7 +153,7 @@
 (def (emmu-vm-create (max-slots : :fixnum) (max-expert-budget-bytes : :fixnum))
   (let ((p (c-kont-emmu-vm-create max-slots max-expert-budget-bytes)))
     (unless p (error "emmu-vm-create failed" max-slots max-expert-budget-bytes))
-    (make-emmu-expert-vm p)))
+    (make-emmu-expert-vm p (make-vector (max 1 max-slots) #f) 0 0)))
 
 (def (emmu-vm-close! (vm : emmu-expert-vm))
   (when (emmu-expert-vm-ptr vm)
@@ -169,16 +173,37 @@
               (emmu-expert-vm-ptr vm) shard-idx file-off byte-len
               layer-id expert-id (if pinned? 1 0))))
     (when (< idx 0) (error "emmu-vm-register-slot! failed" shard-idx file-off byte-len))
+    (when (fx< idx (vector-length (emmu-expert-vm-slots vm)))
+      (vector-set! (emmu-expert-vm-slots vm) idx (vector layer-id expert-id pinned?))
+      (when (fx>= idx (emmu-expert-vm-n-slots vm))
+        (emmu-expert-vm-n-slots-set! vm (fx+ idx 1))))
     idx))
 
 (def (emmu-vm-record-routing-hit! (arena : emmu-arena) (emmu-slot : :fixnum) (expert-id : :fixnum))
-  (= 1 (c-kont-emmu-vm-record-hit (emmu-arena-ptr arena) emmu-slot expert-id)))
+  (= 1 (emmu-vm-record-hit-native! (emmu-arena-ptr arena) emmu-slot expert-id)))
 
 (def (emmu-vm-prefetch-by-sketch! (vm : emmu-expert-vm) (arena : emmu-arena)
                                   (emmu-slot : :fixnum) (target-layer : :fixnum)
                                   (cpu-epoch : :fixnum) (gpu-epoch : :fixnum))
-  (c-kont-emmu-vm-prefetch-sketch (emmu-expert-vm-ptr vm) (emmu-arena-ptr arena)
-                                  emmu-slot target-layer cpu-epoch gpu-epoch))
+  (let ((sketch (emmu-arena-routing-sketch (emmu-arena-ptr arena) emmu-slot)))
+    (if (= sketch 0)
+      0
+      (let ((slots (emmu-expert-vm-slots vm))
+            (n     (emmu-expert-vm-n-slots vm))
+            (ptr   (emmu-expert-vm-ptr vm)))
+        (let loop ((i 0) (prefetched 0))
+          (if (fx>= i n)
+            (begin
+              (emmu-expert-vm-prefetch-hits-set! vm (fx+ (emmu-expert-vm-prefetch-hits vm) prefetched))
+              prefetched)
+            (let ((meta (vector-ref slots i)))
+              (if (and meta
+                       (not (vector-ref meta 2))
+                       (fx= (vector-ref meta 0) target-layer)
+                       (not (= (bitwise-and sketch (arithmetic-shift 1 (bitwise-and (vector-ref meta 1) 63))) 0))
+                       (= 1 (c-kont-emmu-vm-admit-slot ptr i cpu-epoch gpu-epoch 0)))
+                (loop (fx+ i 1) (fx+ prefetched 1))
+                (loop (fx+ i 1) prefetched)))))))))
 
 (def (emmu-vm-admit-slot! (vm : emmu-expert-vm) (vm-slot : :fixnum)
                           (cpu-epoch : :fixnum) (gpu-epoch : :fixnum)
@@ -202,4 +227,4 @@
      (u64vector-ref v 3) (u64vector-ref v 4) (u64vector-ref v 5)
      (u64vector-ref v 6) (u64vector-ref v 7) (u64vector-ref v 8)
      (u64vector-ref v 9) (u64vector-ref v 10) (u64vector-ref v 11)
-     (u64vector-ref v 12) (u64vector-ref v 13))))
+     (+ (u64vector-ref v 12) (emmu-expert-vm-prefetch-hits vm)) (u64vector-ref v 13))))

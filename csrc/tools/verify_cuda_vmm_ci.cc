@@ -19,7 +19,6 @@
 #define KONT_CUDA_CI_HOST_HARNESS 1
 
 #include "../backends/cuda/cuda_backend.cu"
-#include "kont_profile_bundle.h"
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -615,7 +614,6 @@ int main(void) {
     /* POO Kernel Dispatch Table (KDT) CUDA 1:1 Convergence + Audit0ULP Custody + Unified Profile Bundle */
     {
         kont_kernel_dispatch_reset();
-        kont_profile_bundle_reset();
         kont_kernel_dispatch_table_t kdt;
         std::memset(&kdt, 0, sizeof(kdt));
         kdt.magic          = KONT_KDT_MAGIC;

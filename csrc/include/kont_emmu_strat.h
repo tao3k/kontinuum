@@ -13,7 +13,8 @@
 #ifndef KONTINUUM_EMMU_STRAT_H
 #define KONTINUUM_EMMU_STRAT_H
 
-#include "kont_emmu.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -157,19 +158,6 @@ size_t kont_emmu_gdn_pack_head_f32(const float *head_f32, uint32_t n_elems,
 int32_t kont_emmu_gdn_unpack_head_f32(const uint8_t *in_buf, size_t in_len,
                                       uint32_t tier, const float *parent_head_f32,
                                       float *out_f32, uint32_t n_elems);
-
-/* 128-bit Ghost-Resonance Scanner over Plane A (0 Plane B touches!).
- * Uses ARM64 NEON (`veorq_u8 + vcntq_u8 + vaddvq_u8`) on Apple Silicon. */
-int32_t kont_emmu_ghost_scan_top1_neon(const kont_emmu_arena_t *a,
-                                       const uint8_t query_sig[16],
-                                       uint32_t req_weaver_domain,
-                                       uint32_t max_hamming,
-                                       kont_emmu_ghost_hit_t *out_hit);
-int32_t kont_emmu_ghost_scan_top1_scalar(const kont_emmu_arena_t *a,
-                                         const uint8_t query_sig[16],
-                                         uint32_t req_weaver_domain,
-                                         uint32_t max_hamming,
-                                         kont_emmu_ghost_hit_t *out_hit);
 
 #ifdef __cplusplus
 }

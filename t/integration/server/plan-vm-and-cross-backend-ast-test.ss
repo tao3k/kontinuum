@@ -15,6 +15,7 @@
 ;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :std/test
         :std/os/pid
         :std/misc/ports
@@ -346,10 +347,10 @@
                    (sw1  (compiled-runtime-profile-spec-window cp1))
                    (sw2  (if (= sw1 6) 5 6))
                    (sw3  (if (= sw1 5) 7 5))
-                   (dig1 (c-kont-profile-bundle-active-digest))
+                   (dig1 (profile-bundle-active-digest))
                    (kdt1 (c-kont-kernel-dispatch-active-digest)))
               (check (compiled-runtime-profile-generation cp1) => 1)
-              (check (c-kont-profile-bundle-active-generation) => 1)
+              (check (profile-bundle-active-generation) => 1)
               (check (> dig1 0) => #t)
               (check (> kdt1 0) => #t)
               ;; Hotswap to Gen 2 — succeeds & bumps bundle digest!
@@ -357,26 +358,26 @@
                 (check ok2 => #t)
                 (check (compiled-runtime-profile-generation cp2) => 2)
                 (check (compiled-runtime-profile-spec-window cp2) => sw2)
-                (check (c-kont-profile-bundle-active-generation) => 2)
-                (check (not (= (c-kont-profile-bundle-active-digest) dig1)) => #t)
+                (check (profile-bundle-active-generation) => 2)
+                (check (not (= (profile-bundle-active-digest) dig1)) => #t)
                 ;; Pin a ticket on Gen 2, trigger O(1) rollback on simulated latency regression (>20%)
-                (let ((tk (c-kont-profile-bundle-acquire-ticket)))
+                (let ((tk (profile-bundle-acquire-ticket!)))
                   (check (>= tk 0) => #t)
                   (check (online-profile-tuner-rollback-if-regressed! 150 100 500 500) => #t)
-                  (check (c-kont-profile-bundle-active-generation) => 1)
-                  (check (c-kont-profile-bundle-active-digest) => dig1)
+                  (check (profile-bundle-active-generation) => 1)
+                  (check (profile-bundle-active-digest) => dig1)
                   (check (c-kont-kernel-dispatch-active-digest) => kdt1)
                   (check (compiled-runtime-profile-spec-window (active-runtime-profile)) => sw1)
-                  (check (c-kont-profile-bundle-rollback-count) => 1)
+                  (check (profile-bundle-rollback-count) => 1)
                   ;; While Gen 2 slot still holds an active ticket, Gen 3 install fails closed!
                   (let-values (((ok-pin _r) (hotswap-server-runtime-profile! `((spec-window . ,sw3)))))
                     (check ok-pin => #f))
                   ;; Releasing ticket immediately unblocks Gen 3 atomic hotswap!
-                  (c-kont-profile-bundle-release-ticket tk)
+                  (profile-bundle-release-ticket! tk)
                   (let-values (((ok3 cp3) (hotswap-server-runtime-profile! `((spec-window . ,sw3)))))
                     (check ok3 => #t)
                     (check (compiled-runtime-profile-spec-window cp3) => sw3)
-                    (check (c-kont-profile-bundle-active-generation) => 2))))))
+                    (check (profile-bundle-active-generation) => 2))))))
           (lambda ()
             (reset-online-profile-tuner!)
             (reset-server-runtime-profile!)

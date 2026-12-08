@@ -37,12 +37,6 @@ int kont_backend_kind(void) {
     return (int)KONT_BACKEND_CPU;
 }
 
-uint32_t kont_os_thread_bucket(void) {
-    uintptr_t tid = (uintptr_t)pthread_self();
-    uint64_t h = (uint64_t)tid * 11400714819323198485ULL;
-    return (uint32_t)((h >> 58) & 63u);
-}
-
 #if defined(__APPLE__)
 static int sysctl_read_u64(const char *name, uint64_t *out) {
     uint64_t v64 = 0;

@@ -40,6 +40,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
@@ -220,7 +221,7 @@
          (gh    (unbox (.@ ent ghost-box)))
          (hds   (unbox (.@ ent heads-box)))
          (seam  (unbox (.@ ent seam-box)))
-         (vok   (c-kont-emmu-verify-milestone arena slot))
+         (vok   (emmu-verify-milestone-native! arena slot))
          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
          (pstat (make-u64vector 10 0))
          (pok   (if (= vok 1)
@@ -250,11 +251,11 @@
          (_      (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                            bdy (u8vector-length bdy)
                                            (unbox (.@ ent h-spine-box)) 1 hsp hdr))
-         (gen    (c-kont-emmu-publish arena slot hsp (unbox (.@ ent ghost-box))
+         (gen    (emmu-publish-native! arena slot hsp (unbox (.@ ent ghost-box))
                                       dom 64 2500 (if commit-verified? 1 0) (+ slot 1) (+ slot 100)))
-         (_      (c-kont-emmu-pricing-sweep arena slot 128 600 (* CM-BASIS-RANK hdim 2) 1.0 0.85))
+         (_      (emmu-pricing-sweep-native! arena slot 128 600 (* CM-BASIS-RANK hdim 2) 1.0 0.85))
          (pok    (if commit-verified?
-                   (let ((vok   (c-kont-emmu-verify-milestone arena slot))
+                   (let ((vok   (emmu-verify-milestone-native! arena slot))
                          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
                          (pstat (make-u64vector 10 0)))
                      (if (= vok 1)
@@ -391,7 +392,7 @@
                                                  (roodb (.@ eg-rb n-dirty-flagged))
                                                  (rooda (.@ eg-ra n-dirty-flagged))
                                                  ;; Keep gateway firewall clean after controlled rollback drill
-                                                 (_rst  (c-kont-emmu-firewall-reset (unbox (.@ ec arena-box))))
+                                                 (_rst  (emmu-firewall-reset-native! (unbox (.@ ec arena-box))))
                                                  (rb-ok (if (and (%alist-ref rr 'ok)
                                                                  (string=? rhsp phsp-a)
                                                                  (= rsys 0)

@@ -13,6 +13,7 @@
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :tao3k/kontinuum/csrc/ffi-arena
  :tao3k/kontinuum/csrc/ffi-engine
  :tao3k/kontinuum/csrc/ffi-looped
@@ -115,7 +116,7 @@
   (fx-counter-ref *runtime-profile-rollbacks*))
 
 (def (reset-server-runtime-profile!) => :void
-  (c-kont-profile-bundle-reset)
+  (profile-bundle-reset!)
   (c-kont-kernel-dispatch-reset)
   (c-kont-spec-policy-reset)
   (set! *active-runtime-profile* #f)
@@ -250,7 +251,7 @@
                (wbt-dig   (c-kont-weight-binding-active-digest))
                (bun-dig   (unified-profile-bundle-digest-fnv64
                             wbt-dig plan-digest kdt-dig pol-dig c.require-audit-0ulp?))
-               (rc        (c-kont-profile-bundle-install-atomic-u32
+               (rc        (profile-bundle-install-atomic-u32!
                             kdt-words n c.max-sram-bytes
                             pol-words 14
                             (if c.require-audit-0ulp? 1 0)
@@ -258,7 +259,7 @@
                             wbt-dig plan-digest kdt-dig pol-dig bun-dig)))
           (and (fx= rc 1)
                (= (c-kont-kernel-dispatch-active-digest) kdt-dig)
-               (= (c-kont-profile-bundle-active-digest) bun-dig)))))))
+               (= (profile-bundle-active-digest) bun-dig)))))))
 
 ;;; Compile and atomically install the unified Runtime Profile for `st` at startup.
 ;;; Reads `KONTINUUM_*` operator env overrides ONCE before enforcing Band-5 governance floor.
@@ -304,7 +305,7 @@
            (chk       (validate-compiled-runtime-profile cp)))
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
-      (c-kont-profile-bundle-reset)
+      (profile-bundle-reset!)
       (c-kont-spec-policy-reset)
       (unless (install-c11-kernel-dispatch-table! cp plan-dig)
         (error "Fail-closed C11 rejection installing unified profile bundle"))
@@ -398,7 +399,7 @@
     (if (or (not (compiled-runtime-profile? cur))
             (not (compiled-runtime-profile? prev)))
       (values #f '(invalid no-previous-bundle "No prior profile bundle generation available for rollback"))
-      (if (not (fx= (c-kont-profile-bundle-rollback) 1))
+      (if (not (fx= (profile-bundle-rollback!) 1))
         (values #f '(invalid c11-bundle-rollback-rejected "C11 bundle rollback refused fail-closed"))
         (let ((prev-srv  *prev-serving-desc*)
               (prev-conc *prev-concurrency-desc*)
@@ -477,10 +478,10 @@
               ("kernel_rules_count" (length c.dispatch-rules))
               ("c11_dispatch_rules" (c-kont-kernel-dispatch-active-rule-count))
               ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
-              ("c11_bundle_digest" (number->string (c-kont-profile-bundle-active-digest) 16))
-              ("c11_bundle_policy_digest" (number->string (c-kont-profile-bundle-active-policy-digest) 16))
-              ("c11_bundle_generation" (c-kont-profile-bundle-active-generation))
-              ("c11_bundle_rollbacks" (c-kont-profile-bundle-rollback-count))
+              ("c11_bundle_digest" (number->string (profile-bundle-active-digest) 16))
+              ("c11_bundle_policy_digest" (number->string (profile-bundle-active-policy-digest) 16))
+              ("c11_bundle_generation" (profile-bundle-active-generation))
+              ("c11_bundle_rollbacks" (profile-bundle-rollback-count))
               ("rollbacks" (server-runtime-profile-rollback-count))
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))

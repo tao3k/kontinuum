@@ -18,6 +18,7 @@
         mesh-emmu-escape-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
@@ -74,7 +75,7 @@
          (gh16  (unbox (.@ ent ghost-box)))
          (qvec  (%populate-s32-for-escape! slab heads hdim dom))
          ;; Ensure slot milestone is verified on Plane B before Escape Velocity attempt
-         (_     (c-kont-emmu-verify-milestone arena slot))
+         (_     (emmu-verify-milestone-native! arena slot))
          (p-u32 (u32vector
                   dom               ;; 0: req_weaver_domain
                   slot              ;; 1: target_slot_idx
@@ -100,7 +101,7 @@
          (kept  (make-u32vector E75-S32-N-BLOCKS 0))
          (ou14  (make-u32vector 14 0))
          (of3   (make-f64vector 3 0.0))
-         (ok    (c-kont-emmu-escape-execute arena slab gh16 qvec p-u32 p-f64 kept ou14 of3)))
+         (ok    (emmu-escape-execute-native! arena slab gh16 qvec p-u32 p-f64 kept ou14 of3)))
     (if (= ok 1)
       `((ok . #t)
         (admitted           . ,(u32vector-ref ou14 0))
@@ -194,17 +195,17 @@
      (else
       ;; Trip firewall quarantine by recording consecutive coupled rollbacks (max 8 attempts)
       (let trip ((k 0))
-        (when (and (< k 8) (= (c-kont-emmu-firewall-quarantined arena) 0))
-          (c-kont-emmu-firewall-rollback arena)
+        (when (and (< k 8) (= (emmu-firewall-quarantined-native arena) 0))
+          (emmu-firewall-rollback-native! arena)
           (trip (+ k 1))))
-      (let* ((q-tripped (c-kont-emmu-firewall-quarantined arena))
+      (let* ((q-tripped (emmu-firewall-quarantined-native arena))
              ;; Execute escape under quarantine -> MUST fail closed (eff_fast=0, plane_b=0)!
              (rq        (%run-escape-raw arena slab ent dom))
              (q-fast    (if (%alist-ref rq 'ok) (%alist-ref rq 'effective-fast) 1))
              (q-pb      (if (%alist-ref rq 'ok) (%alist-ref rq 'plane-b-used) 1))
              ;; Authorized operator quarantine reset -> verify restored Escape Velocity!
-             (rst-ok    (c-kont-emmu-firewall-reset arena))
-             (q-after   (c-kont-emmu-firewall-quarantined arena))
+             (rst-ok    (emmu-firewall-reset-native! arena))
+             (q-after   (emmu-firewall-quarantined-native arena))
              (rr        (%run-escape-raw arena slab ent dom))
              (rec-fast  (if (%alist-ref rr 'ok) (%alist-ref rr 'effective-fast) 0))
              (rec-esc   (if (%alist-ref rr 'ok) (%alist-ref rr 'escape-met) 0))

@@ -32,7 +32,10 @@
     "c4-lazy-expert-overclock-pure-scheme-state-machine",
     "native-stdlib-posix-signal-and-flock-lifecycle",
     "pure-scheme-branch-steal-lease-table",
-    "pure-scheme-container-bounds-lineage-plas-fwht-crc32c-epoch-ledger"
+    "pure-scheme-container-bounds-lineage-plas-fwht-crc32c-epoch-ledger",
+    "native-scheme-emmu-arena-escape-ghost-scan",
+    "native-scheme-spec-memo-index-h21-compactor",
+    "native-scheme-profile-bundle-atomic-registry"
   ],
   "c-actuator-allowed-prefixes": [
     "kont_gguf_store_",
@@ -103,7 +106,15 @@
     "csrc/backends/metal/metal_graph_actuator.m",
     "csrc/backends/metal/metal_graph_store.m",
     "csrc/backends/cuda/cuda_graph_capture.cuh",
-    "csrc/ffi-mtl-graph.ss"
+    "csrc/ffi-mtl-graph.ss",
+    "csrc/core/emmu.c",
+    "csrc/core/emmu_escape.c",
+    "csrc/core/spec_memo_tree.c",
+    "csrc/core/profile_bundle.c",
+    "csrc/include/kont_emmu.h",
+    "csrc/include/kont_emmu_escape.h",
+    "csrc/include/kont_spec_memo_tree.h",
+    "csrc/include/kont_profile_bundle.h"
   ],
   "forbidden-c-symbols": [
     "kont_mtl_graph_verify_batch",

@@ -166,16 +166,6 @@ int32_t kont_emmu_vm_register_slot(kont_emmu_expert_vm_t *vm,
     return (int32_t)idx;
 }
 
-int32_t kont_emmu_vm_record_routing_hit(kont_emmu_arena_t *arena,
-                                        uint32_t emmu_slot_idx,
-                                        uint32_t expert_id) {
-    if (!arena || emmu_slot_idx >= arena->capacity) return 0;
-    uint64_t bit = kont_emmu_vm_sketch_bit(expert_id);
-    atomic_fetch_or_explicit((_Atomic uint64_t *)&arena->plane_b[emmu_slot_idx].moe_routing_sketch,
-                             bit, memory_order_relaxed);
-    return 1;
-}
-
 static void vm_issue_prefetch(kont_emmu_expert_vm_t *vm, const kont_emmu_vm_slot_t *s) {
     const vm_shard_t *sh = &vm->shards[s->shard_idx];
     uint64_t ps = vm->os_page_bytes;
@@ -317,31 +307,6 @@ int32_t kont_emmu_vm_admit_slot(kont_emmu_expert_vm_t *vm,
     vm->resident_expert_bytes += s->byte_len;
     vm->n_resident_experts++;
     return 1;
-}
-
-int32_t kont_emmu_vm_prefetch_by_sketch(kont_emmu_expert_vm_t *vm,
-                                        const kont_emmu_arena_t *arena,
-                                        uint32_t emmu_slot_idx,
-                                        uint32_t target_layer,
-                                        uint64_t cpu_safe_epoch,
-                                        uint64_t gpu_fence_epoch) {
-    if (!vm || !arena || emmu_slot_idx >= arena->capacity) return 0;
-    uint64_t sketch = atomic_load_explicit(
-        (_Atomic const uint64_t *)&arena->plane_b[emmu_slot_idx].moe_routing_sketch,
-        memory_order_relaxed);
-    if (sketch == 0u) return 0;
-
-    int32_t prefetched = 0;
-    for (uint32_t i = 0u; i < vm->n_slots; ++i) {
-        kont_emmu_vm_slot_t *s = &vm->slots[i];
-        if (s->is_pinned_backbone || s->layer_id != target_layer) continue;
-        if ((sketch & kont_emmu_vm_sketch_bit(s->expert_id)) == 0u) continue;
-        if (kont_emmu_vm_admit_slot(vm, i, cpu_safe_epoch, gpu_fence_epoch, 0u)) {
-            vm->prefetch_hits++;
-            prefetched++;
-        }
-    }
-    return prefetched;
 }
 
 uint64_t kont_emmu_vm_slot_mincore_bytes(const kont_emmu_expert_vm_t *vm,

@@ -16,7 +16,8 @@
 #ifndef KONTINUUM_EMMU_SUPER32_H
 #define KONTINUUM_EMMU_SUPER32_H
 
-#include "kont_emmu.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

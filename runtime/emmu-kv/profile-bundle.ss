@@ -1,0 +1,252 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; ADR-0179: Native Scheme Atomic Profile Bundle Validator, Ticket-Pinned
+;;; Double-Buffer Registry & O(1) Rollback.
+;;; Replaces `csrc/core/profile_bundle.c` (333L) & `kont_profile_bundle.h` (114L)
+;;; (-9 FFI in `csrc/ffi-looped.ss`). Pushes ONLY the underlying hardware kernel
+;;; dispatch table (`c-kont-kernel-dispatch-install-u32`) across FFI when committing
+;;; or rolling back.
+
+(import (only-in :tao3k/kontinuum/csrc/ffi-looped c-kont-kernel-dispatch-install-u32))
+
+(export profile-bundle-install-atomic-u32!
+        profile-bundle-rollback!
+        profile-bundle-acquire-ticket!
+        profile-bundle-release-ticket!
+        profile-bundle-active-digest
+        profile-bundle-active-policy-digest
+        profile-bundle-active-generation
+        profile-bundle-rollback-count
+        profile-bundle-reset!)
+
+(def +pb-magic+                #x4B50424E) ; "KPBN"
+(def +pb-version+              1)
+(def +rp-magic+                #x4B52504C) ; "KRPL"
+(def +rp-version+              1)
+(def +rp-wire-words+           14)
+(def +rp-flag-require-poo+     4)          ; (1 << 2)
+(def +rp-flag-require-0ulp+    8)          ; (1 << 3)
+(def +kdt-max-rules+           64)
+(def +kdt-words-per-rule+      8)
+
+(def +fnv64-offset+ 14695981039346656037)
+(def +fnv64-prime+  1099511628211)
+(def +u64-mask+     #xFFFFFFFFFFFFFFFF)
+
+(def (%fnv64-mix-u32 h v)
+  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv64-prime+) +u64-mask+))
+
+(def (%fnv64-mix-u64 h v)
+  (let* ((lo (bitwise-and v #xFFFFFFFF))
+         (hi (bitwise-and (arithmetic-shift v -32) #xFFFFFFFF)))
+    (%fnv64-mix-u32 (%fnv64-mix-u32 h lo) hi)))
+
+(def (%runtime-policy-digest-fnv64 pol-u32)
+  (let* ((h (%fnv64-mix-u32 (%fnv64-mix-u32 +fnv64-offset+ +rp-magic+) +rp-version+)))
+    (let loop ((i 0) (acc h))
+      (if (fx>= i +rp-wire-words+)
+        (if (= acc 0) 1 acc)
+        (loop (fx+ i 1) (%fnv64-mix-u32 acc (u32vector-ref pol-u32 i)))))))
+
+(def (%runtime-policy-valid? pol-u32 expected-digest req-0ulp?)
+  (let ((spec-win   (u32vector-ref pol-u32 4))
+        (prefill-ch (u32vector-ref pol-u32 5))
+        (soft-pct   (u32vector-ref pol-u32 7))
+        (hard-pct   (u32vector-ref pol-u32 8))
+        (crit-pct   (u32vector-ref pol-u32 9))
+        (flags      (u32vector-ref pol-u32 11))
+        (workers    (u32vector-ref pol-u32 12)))
+    (and (fx<= spec-win 16)
+         (fx>= prefill-ch 32) (fx<= prefill-ch 16384)
+         (fx>= soft-pct 50) (fx< soft-pct hard-pct)
+         (fx< hard-pct crit-pct) (fx<= crit-pct 100)
+         (fx>= workers 1) (fx<= workers 64)
+         (not (= (bitwise-and flags +rp-flag-require-poo+) 0))
+         (or (not req-0ulp?) (not (= (bitwise-and flags +rp-flag-require-0ulp+) 0)))
+         (not (= expected-digest 0))
+         (= expected-digest (%runtime-policy-digest-fnv64 pol-u32)))))
+
+(def (%bundle-digest-fnv64 wbt-d plan-d kdt-d pol-d req-0ulp?)
+  (let* ((h (%fnv64-mix-u32 (%fnv64-mix-u32 +fnv64-offset+ +pb-magic+) +pb-version+))
+         (h (%fnv64-mix-u64 h wbt-d))
+         (h (%fnv64-mix-u64 h plan-d))
+         (h (%fnv64-mix-u64 h kdt-d))
+         (h (%fnv64-mix-u64 h pol-d))
+         (h (%fnv64-mix-u32 h (if req-0ulp? 1 0))))
+    (if (= h 0) 1 h)))
+
+(defstruct pb-slot
+  (generation
+   require-0ulp?
+   wbt-digest
+   plan-digest
+   kdt-digest
+   policy-digest
+   bundle-digest
+   kdt-words       ; cloned u32vector snapshot for O(1) rollback reinstall
+   kdt-rule-count
+   max-sram-bytes
+   policy-words)   ; cloned u32vector snapshot
+  final: #t)
+
+(def %pb-mu         (make-mutex 'profile-bundle-registry))
+(def %pb-slots      (vector #f #f))
+(def %pb-tickets    (u32vector 0 0))
+(def %pb-active-idx -1)
+(def %pb-rollbacks  0)
+
+(defrule (%with-pb-lock thunk)
+  (begin
+    (mutex-lock! %pb-mu)
+    (try
+      (thunk)
+      (finally (mutex-unlock! %pb-mu)))))
+
+(def (%clone-u32 (v : :u32vector) (n : :fixnum))
+  (let ((out (make-u32vector n 0)))
+    (let loop ((i 0))
+      (when (fx< i n)
+        (u32vector-set! out i (u32vector-ref v i))
+        (loop (fx+ i 1))))
+    out))
+
+(def (%bundle-slot-valid? (sl : pb-slot) floor-0ulp?)
+  (let ((req0 (pb-slot-require-0ulp? sl)))
+    (and (fx> (pb-slot-generation sl) 0)
+         (or (not floor-0ulp?) req0)
+         (%runtime-policy-valid? (pb-slot-policy-words sl)
+                                 (pb-slot-policy-digest sl)
+                                 req0)
+         (not (= (pb-slot-bundle-digest sl) 0))
+         (= (pb-slot-bundle-digest sl)
+            (%bundle-digest-fnv64 (pb-slot-wbt-digest sl)
+                                  (pb-slot-plan-digest sl)
+                                  (pb-slot-kdt-digest sl)
+                                  (pb-slot-policy-digest sl)
+                                  req0)))))
+
+(def (profile-bundle-install-atomic-u32! kdt-u32 (kdt-rule-count : :fixnum)
+                                         (max-sram-bytes : :fixnum)
+                                         pol-u32 (pol-word-count : :fixnum)
+                                         (require-0ulp : :fixnum)
+                                         (generation : :fixnum)
+                                         wbt-digest plan-digest
+                                         kdt-digest pol-digest bun-digest)
+  (if (or (not (u32vector? kdt-u32))
+          (fx<= kdt-rule-count 0) (fx> kdt-rule-count +kdt-max-rules+)
+          (fx< (u32vector-length kdt-u32) (fx* kdt-rule-count +kdt-words-per-rule+))
+          (fx<= max-sram-bytes 0)
+          (not (u32vector? pol-u32))
+          (not (fx= pol-word-count +rp-wire-words+))
+          (fx< (u32vector-length pol-u32) +rp-wire-words+))
+    0
+    (let* ((req0? (not (fx= require-0ulp 0)))
+           (kdt-copy (%clone-u32 kdt-u32 (fx* kdt-rule-count +kdt-words-per-rule+)))
+           (pol-copy (%clone-u32 pol-u32 +rp-wire-words+))
+           (cand (make-pb-slot generation req0?
+                               wbt-digest plan-digest kdt-digest pol-digest bun-digest
+                               kdt-copy kdt-rule-count max-sram-bytes pol-copy)))
+      (%with-pb-lock
+        (lambda ()
+          (let* ((cur %pb-active-idx)
+                 (cur-sl (and (fx>= cur 0) (fx<= cur 1) (vector-ref %pb-slots cur)))
+                 (floor0? (and cur-sl (pb-slot-require-0ulp? cur-sl)))
+                 (nxt (if (fx= cur 0) 1 0)))
+            (cond
+             ((not (%bundle-slot-valid? cand floor0?)) 0)
+             ;; Refuse overwriting inactive slot if a straggler wave still pins a ticket on it.
+             ((not (fx= (u32vector-ref %pb-tickets nxt) 0)) 0)
+             ((not (fx= (c-kont-kernel-dispatch-install-u32
+                         kdt-copy kdt-rule-count max-sram-bytes
+                         (if req0? 1 0) generation kdt-digest)
+                        1))
+              0)
+             (else
+              (vector-set! %pb-slots nxt cand)
+              (set! %pb-active-idx nxt)
+              1))))))))
+
+(def (profile-bundle-rollback!)
+  (%with-pb-lock
+    (lambda ()
+      (let ((cur %pb-active-idx))
+        (if (or (fx< cur 0) (fx> cur 1))
+          0
+          (let* ((cur-sl (vector-ref %pb-slots cur))
+                 (prev   (if (fx= cur 0) 1 0))
+                 (prev-sl (vector-ref %pb-slots prev)))
+            (cond
+             ((not (and cur-sl prev-sl)) 0)
+             ((not (%bundle-slot-valid? prev-sl (pb-slot-require-0ulp? cur-sl))) 0)
+             ((not (fx= (c-kont-kernel-dispatch-install-u32
+                         (pb-slot-kdt-words prev-sl)
+                         (pb-slot-kdt-rule-count prev-sl)
+                         (pb-slot-max-sram-bytes prev-sl)
+                         (if (pb-slot-require-0ulp? prev-sl) 1 0)
+                         (pb-slot-generation prev-sl)
+                         (pb-slot-kdt-digest prev-sl))
+                        1))
+              0)
+             (else
+              (set! %pb-active-idx prev)
+              (set! %pb-rollbacks (fx+ %pb-rollbacks 1))
+              1))))))))
+
+(def (profile-bundle-acquire-ticket!)
+  (%with-pb-lock
+    (lambda ()
+      (let ((idx %pb-active-idx))
+        (if (or (fx< idx 0) (fx> idx 1))
+          -1
+          (begin
+            (u32vector-set! %pb-tickets idx (fx+ (u32vector-ref %pb-tickets idx) 1))
+            idx))))))
+
+(def (profile-bundle-release-ticket! (slot-idx : :fixnum))
+  (when (and (fx>= slot-idx 0) (fx<= slot-idx 1))
+    (%with-pb-lock
+      (lambda ()
+        (let ((cur (u32vector-ref %pb-tickets slot-idx)))
+          (when (fx> cur 0)
+            (u32vector-set! %pb-tickets slot-idx (fx- cur 1)))))))
+  (void))
+
+(def (profile-bundle-active-digest)
+  (%with-pb-lock
+    (lambda ()
+      (let ((idx %pb-active-idx))
+        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
+          (pb-slot-bundle-digest (vector-ref %pb-slots idx))
+          0)))))
+
+(def (profile-bundle-active-policy-digest)
+  (%with-pb-lock
+    (lambda ()
+      (let ((idx %pb-active-idx))
+        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
+          (pb-slot-policy-digest (vector-ref %pb-slots idx))
+          0)))))
+
+(def (profile-bundle-active-generation)
+  (%with-pb-lock
+    (lambda ()
+      (let ((idx %pb-active-idx))
+        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
+          (pb-slot-generation (vector-ref %pb-slots idx))
+          0)))))
+
+(def (profile-bundle-rollback-count)
+  (%with-pb-lock (lambda () %pb-rollbacks)))
+
+(def (profile-bundle-reset!)
+  (%with-pb-lock
+    (lambda ()
+      (set! %pb-active-idx -1)
+      (vector-set! %pb-slots 0 #f)
+      (vector-set! %pb-slots 1 #f)
+      (u32vector-set! %pb-tickets 0 0)
+      (u32vector-set! %pb-tickets 1 0)
+      (set! %pb-rollbacks 0)))
+  (void))

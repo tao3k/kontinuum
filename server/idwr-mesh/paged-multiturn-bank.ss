@@ -39,6 +39,7 @@
         paged-multiturn-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
@@ -190,7 +191,7 @@
          (ent (emmu-cache-get-session ec csid))
          (arena (unbox (.@ ec arena-box))))
     (when (and ent arena)
-      (c-kont-emmu-pricing-sweep arena (.@ ent slot-idx) 128 500
+      (emmu-pricing-sweep-native! arena (.@ ent slot-idx) 128 500
                                  (* PM-CLUSTER-RANK (.@ ent hidden-dim) 2) 1.0 0.85))
     (let ((pres (emmu-cache-park-session! ec csid dom)))
       (unless (%alist-ref pres 'ok)
@@ -436,7 +437,7 @@
          ;; Exercise real ARM64 NEON Plane-A Ghost Resonance scan on EMMU arena
          (arena (unbox (.@ ec arena-box)))
          (gout  (make-u32vector 5 0))
-         (_     (when arena (c-kont-emmu-ghost-scan-neon arena in-gh dom 32 gout)))
+         (_     (when arena (emmu-ghost-scan-native arena in-gh dom 32 gout)))
          (gh-hw (u32vector-ref gout 0))
          (st    (.@ pb stats))
          (hot0  (unbox (.@ sbk hot-box)))

@@ -31,6 +31,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
@@ -209,10 +210,10 @@
                  (_     (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                   bdy (u8vector-length bdy)
                                                   (unbox (.@ ent h-spine-box)) 1 hsp hdr))
-                 (gen   (c-kont-emmu-publish arena slot hsp (unbox (.@ ent ghost-box))
+                 (gen   (emmu-publish-native! arena slot hsp (unbox (.@ ent ghost-box))
                                              dom 64 2500 1 (+ slot 1) (+ slot 100)))
-                 (_     (c-kont-emmu-pricing-sweep arena slot 128 600 (* EFB-N-HEADS hdim 2) 1.0 0.85))
-                 (vok   (c-kont-emmu-verify-milestone arena slot))
+                 (_     (emmu-pricing-sweep-native! arena slot 128 600 (* EFB-N-HEADS hdim 2) 1.0 0.85))
+                 (vok   (emmu-verify-milestone-native! arena slot))
                  (tiers (make-u8vector EFB-N-HEADS EFB-TIER-SLOW-FP16))
                  (pstat (make-u64vector 10 0))
                  (pok   (if (= vok 1)
@@ -266,8 +267,8 @@
              (hdim  (.@ ent hidden-dim))
              (vhsp  (unbox (.@ ent verified-hsp-box)))
              (ep    (emmu-cache-next-dred-epoch! ec))
-             (dok   (c-kont-emmu-dred-invalidate arena slot ep))
-             (fwq   (c-kont-emmu-firewall-rollback arena))
+             (dok   (emmu-dred-invalidate-native! arena slot ep))
+             (fwq   (emmu-firewall-rollback-native! arena))
              (tkey  (%slice-unit-128 (unbox (.@ ent heads-box)) 0 hdim 1.0))
              ;; Mark speculative Super32 block #11 DRed-invalidated (`seq_ver = 1`)!
              (_     (c-kont-emmu-super32-build-block slab 11 tkey 1 dom 1))
@@ -279,7 +280,7 @@
                                               ohds EFB-N-HEADS hdim
                                               oseam EFB-SEAM-ELEMS pstat))
              (gen   (if (= rok 1)
-                      (c-kont-emmu-publish arena slot vhsp (unbox (.@ ent ghost-box))
+                      (emmu-publish-native! arena slot vhsp (unbox (.@ ent ghost-box))
                                            dom 64 2500 1 (+ slot 1) (+ slot 100))
                       0)))
         (if (and (= dok 1) (= rok 1) (> gen 0))

@@ -20,7 +20,6 @@
 #define KONT_SPSC_WORKER_RING_H
 
 #include "platform/platform.h"
-#include "kont_spec_memo_tree.h"
 #include "kont_dfa.h"
 
 #ifdef __cplusplus
@@ -250,15 +249,6 @@ int32_t  kont_spsc_dispatch_noop(kont_spsc_pool_t *pool);
 int32_t  kont_spsc_dispatch_hash_u32(kont_spsc_pool_t *pool, const uint32_t *in_u32,
                                      uint32_t count, uint32_t block_u32, uint64_t *out_u64);
 
-/* Parallel M9a Boehm-seqlock batch grafting across `n_workers` P-cores in 1 FFI call!
- * Returns total tokens grafted summed across all `batch_size` anchors. */
-uint32_t kont_spsc_dispatch_memo_graft_batch(kont_spsc_pool_t *pool,
-                                             kont_smt_index_t *idx,
-                                             uint64_t model_digest, uint32_t quant_mode,
-                                             const uint32_t *tails_4b, uint32_t batch_size,
-                                             uint32_t max_w, uint32_t *out_toks,
-                                             uint32_t *out_lens);
-
 /* out4 = [waves_dispatched, zero_syscall_wakes, cond_wakes, total_worker_acks]. */
 int32_t  kont_spsc_pool_stats(const kont_spsc_pool_t *pool, uint64_t out4[4]);
 
@@ -267,14 +257,6 @@ int32_t  kont_spsc_pool_stats_ex(const kont_spsc_pool_t *pool, uint64_t out6[6])
 
 /* M10: Sub-wake NOOP dispatch using explicit `active_w` (`1..n_workers`, `0` -> all). */
 int32_t  kont_spsc_dispatch_noop_subwake(kont_spsc_pool_t *pool, uint32_t active_w);
-
-/* M10: Sub-wake parallel M9a Boehm-seqlock batch graft (`active_w == 0` -> auto M10!). */
-uint32_t kont_spsc_dispatch_memo_graft_batch_ex(kont_spsc_pool_t *pool,
-                                                kont_smt_index_t *idx,
-                                                uint64_t model_digest, uint32_t quant_mode,
-                                                const uint32_t *tails_4b, uint32_t batch_size,
-                                                uint32_t max_w, uint32_t active_w,
-                                                uint32_t *out_toks, uint32_t *out_lens);
 
 /* M7b: Parallel canonical chained FNV-64 prefix-block hashing across `n_reqs`
  * packed requests (`0 B` GC, bit-exact with `kont_prefix_block_hashes_s32`).
@@ -287,22 +269,6 @@ int32_t  kont_spsc_dispatch_prefix_hash_s32(kont_spsc_pool_t *pool,
                                             uint32_t n_reqs, uint32_t tpb,
                                             uint32_t blk_stride, uint32_t active_w,
                                             uint64_t *out_hashes, int32_t *out_counts);
-
-/* M7b: Fused parallel `H19` Boehm-seqlock + `H21` Byte-DFA singleton wave compaction
- * across `batch_size <= 256` requests in ONE wait-free SPSC FFI call (`0 B` GC)!
- * `forced_toks[B * forced_stride]`, `forced_lens[B]`, outputs `out_toks[B * cap_w]`,
- * `out_lens[B]`, `out_forced_masks[B]`. Returns total compacted tokens summed over B. */
-uint32_t kont_spsc_dispatch_h21_compact_batch(kont_spsc_pool_t *pool,
-                                              kont_smt_index_t *idx,
-                                              uint64_t model_digest, uint32_t quant_mode,
-                                              const uint32_t *tails_4b,
-                                              const uint32_t *forced_toks,
-                                              const uint32_t *forced_lens,
-                                              uint32_t forced_stride,
-                                              uint32_t batch_size, uint32_t max_w,
-                                              uint32_t active_w,
-                                              uint32_t *out_toks, uint32_t *out_lens,
-                                              uint64_t *out_forced_masks);
 
 /* M13: Parallel 0-ULP NEON-accelerated batch logits sampling over packed
  * `[n_reqs x vocab_size]` FP32 slab in ONE wait-free SPSC FFI call (`0 B` GC). */

@@ -26,7 +26,6 @@
   (fns
     ;; Host Topology & Process Memory Telemetry
     (c-kont-backend-kind           () int "kont_backend_kind")
-    (c-kont-os-thread-bucket       () unsigned-int32 "kont_os_thread_bucket")
     (c-kont-hw-pcore-count         () unsigned-int32 "kont_hw_pcore_count")
     (c-kont-hw-ecore-count         () unsigned-int32 "kont_hw_ecore_count")
     (c-kont-hw-total-cores         () unsigned-int32 "kont_hw_total_cores")

@@ -12,6 +12,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/csrc/ffi-emmu
         (only-in :tao3k/kontinuum/csrc/ffi-shm c-kont-shm-digest64-u8))
 
@@ -76,19 +77,19 @@
 (defstruct emmu-read-snap (h-spine epoch-gen domain-tag token-len max-rho-q16) transparent: #t final: #t)
 
 (def (emmu-arena-create (capacity : :fixnum))
-  (let ((p (c-kont-emmu-arena-create capacity)))
+  (let ((p (emmu-arena-create-native capacity)))
     (unless p (error "emmu-arena-create failed" capacity))
     (make-emmu-arena p capacity)))
 
 (def (emmu-arena-close! (a : emmu-arena))
   (let ((p (emmu-arena-ptr a)))
     (when p
-      (c-kont-emmu-arena-free p)
+      (emmu-arena-free-native! p)
       (emmu-arena-ptr-set! a #f))))
 
 (def (emmu-arena-planes-disjoint? (a : emmu-arena)) => :boolean
   (let ((p (emmu-arena-ptr a)))
-    (and p (= 1 (c-kont-emmu-planes-disjoint p)))))
+    (and p (= 1 (emmu-planes-disjoint-native p)))))
 
 ;; External Weaver HTTP wire boundary (`kv_scope` per ADR-0015) maps cleanly to
 ;; a non-zero internal 32-bit `emmu_domain_tag` without leaking `kv` internally.
@@ -130,16 +131,16 @@
                     (max-rho-q16 : :fixnum) (segment-role : :fixnum)
                     (phys-slab-id : :fixnum) (scope-gdn-ckpt-id : :fixnum)) => :fixnum
   (let ((gh (or ghost-sig (make-u8vector 16 0))))
-    (c-kont-emmu-publish (emmu-arena-ptr a) slot-idx h-spine gh
-                         domain-tag token-len max-rho-q16 segment-role
-                         phys-slab-id scope-gdn-ckpt-id)))
+    (emmu-publish-native! (emmu-arena-ptr a) slot-idx h-spine gh
+                          domain-tag token-len max-rho-q16 segment-role
+                          phys-slab-id scope-gdn-ckpt-id)))
 
 ;; P-core wait-free Seqlock read (100% Plane A; ZERO Plane B cache-line touches).
 (def (emmu-pcore-read (a : emmu-arena) (slot-idx : :fixnum)
                       (req-domain-tag : :fixnum) (max-retries : :fixnum := 8))
   (let ((out-sp (make-u8vector 32 0))
         (out-m4 (make-u32vector 4 0)))
-    (if (= 1 (c-kont-emmu-pcore-read (emmu-arena-ptr a) slot-idx req-domain-tag
+    (if (= 1 (emmu-pcore-read-native (emmu-arena-ptr a) slot-idx req-domain-tag
                                      max-retries out-sp out-m4))
       (emmu-read-snap out-sp
                       (u32vector-ref out-m4 0)
@@ -157,29 +158,29 @@
                           (prefill-flops-k : :fixnum) (verified-work-us : :fixnum)
                           (bytes : :fixnum) (graph-decay-sum : :flonum)
                           (gamma : :flonum := 10.0)) => :boolean
-  (= 1 (c-kont-emmu-pricing-sweep (emmu-arena-ptr a) slot-idx prefill-flops-k
-                                  verified-work-us bytes graph-decay-sum gamma)))
+  (= 1 (emmu-pricing-sweep-native! (emmu-arena-ptr a) slot-idx prefill-flops-k
+                                   verified-work-us bytes graph-decay-sum gamma)))
 
 (def (emmu-dred-invalidate! (a : emmu-arena) (slot-idx : :fixnum) (dred-epoch : :fixnum)) => :boolean
-  (= 1 (c-kont-emmu-dred-invalidate (emmu-arena-ptr a) slot-idx dred-epoch)))
+  (= 1 (emmu-dred-invalidate-native! (emmu-arena-ptr a) slot-idx dred-epoch)))
 
 (def (emmu-verify-milestone! (a : emmu-arena) (slot-idx : :fixnum)) => :boolean
-  (= 1 (c-kont-emmu-verify-milestone (emmu-arena-ptr a) slot-idx)))
+  (= 1 (emmu-verify-milestone-native! (emmu-arena-ptr a) slot-idx)))
 
 (def (emmu-symbolic-escape! (a : emmu-arena) (slot-idx : :fixnum)
                             (idwr-halt-confirmed? : :boolean)
                             (nvme-block-id : :fixnum)) => :boolean
-  (= 1 (c-kont-emmu-symbolic-escape (emmu-arena-ptr a) slot-idx
-                                    (if idwr-halt-confirmed? 1 0) nvme-block-id)))
+  (= 1 (emmu-symbolic-escape-native! (emmu-arena-ptr a) slot-idx
+                                     (if idwr-halt-confirmed? 1 0) nvme-block-id)))
 
 (def (emmu-deterministic-recall! (a : emmu-arena) (slot-idx : :fixnum)
                                  expected-h-spine (restored-slab-id : :fixnum)) => :boolean
-  (= 1 (c-kont-emmu-deterministic-recall (emmu-arena-ptr a) slot-idx
-                                         expected-h-spine restored-slab-id)))
+  (= 1 (emmu-deterministic-recall-native! (emmu-arena-ptr a) slot-idx
+                                          expected-h-spine restored-slab-id)))
 
 (def (emmu-cap-suspend (a : emmu-arena) (slot-idx : :fixnum))
   (let ((out3 (make-u32vector 3 0)))
-    (if (= 1 (c-kont-emmu-cap-suspend (emmu-arena-ptr a) slot-idx out3))
+    (if (= 1 (emmu-cap-suspend-native (emmu-arena-ptr a) slot-idx out3))
       (emmu-virt-cap (u32vector-ref out3 0)
                      (u32vector-ref out3 1)
                      (u32vector-ref out3 2))
@@ -187,20 +188,20 @@
 
 ;; Returns current phase fixnum (>= 0) on valid ABA/tenant match, or #f fail-closed.
 (def (emmu-cap-resume (a : emmu-arena) (cap : emmu-virt-cap))
-  (let ((ph (c-kont-emmu-cap-resume (emmu-arena-ptr a)
+  (let ((ph (emmu-cap-resume-native (emmu-arena-ptr a)
                                     (emmu-virt-cap-slot-idx cap)
                                     (emmu-virt-cap-epoch-gen cap)
                                     (emmu-virt-cap-domain-tag cap))))
     (if (>= ph 0) ph #f)))
 
 (def (emmu-record-coupled-rollback! (a : emmu-arena)) => :boolean
-  (= 1 (c-kont-emmu-firewall-rollback (emmu-arena-ptr a))))
+  (= 1 (emmu-firewall-rollback-native! (emmu-arena-ptr a))))
 
 (def (emmu-quarantined? (a : emmu-arena)) => :boolean
-  (= 1 (c-kont-emmu-firewall-quarantined (emmu-arena-ptr a))))
+  (= 1 (emmu-firewall-quarantined-native (emmu-arena-ptr a))))
 
 (def (emmu-reset-quarantine! (a : emmu-arena)) => :boolean
-  (= 1 (c-kont-emmu-firewall-reset (emmu-arena-ptr a))))
+  (= 1 (emmu-firewall-reset-native! (emmu-arena-ptr a))))
 
 ;; --- Closed-Loop IDWR <-> EMMU Governor (REQ-EMMU-5 & REQ-TRAP-1) ---
 ;; Strictly unilaterally degradable: when `idwr-halt-fired?` is #f (IDWR off),
@@ -296,16 +297,16 @@
 (def (emmu-ghost-scan-neon (a : emmu-arena) (query-sig : :u8vector)
                            (req-domain-tag : :fixnum) (max-hamming : :fixnum := 32))
   (let ((out5 (make-u32vector 5 0)))
-    (unless (= 1 (c-kont-emmu-ghost-scan-neon (emmu-arena-ptr a) query-sig
-                                              req-domain-tag max-hamming out5))
+    (unless (= 1 (emmu-ghost-scan-native (emmu-arena-ptr a) query-sig
+                                         req-domain-tag max-hamming out5))
       (error "emmu-ghost-scan-neon failed" req-domain-tag max-hamming))
     (%decode-ghost-hit out5)))
 
 (def (emmu-ghost-scan-scalar (a : emmu-arena) (query-sig : :u8vector)
                              (req-domain-tag : :fixnum) (max-hamming : :fixnum := 32))
   (let ((out5 (make-u32vector 5 0)))
-    (unless (= 1 (c-kont-emmu-ghost-scan-scalar (emmu-arena-ptr a) query-sig
-                                                req-domain-tag max-hamming out5))
+    (unless (= 1 (emmu-ghost-scan-native (emmu-arena-ptr a) query-sig
+                                         req-domain-tag max-hamming out5))
       (error "emmu-ghost-scan-scalar failed" req-domain-tag max-hamming))
     (%decode-ghost-hit out5)))
 

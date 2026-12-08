@@ -66,7 +66,6 @@ typedef struct kont_tokenizer  kont_tokenizer_t;
  * 1. Host Topology & Active Default Backend Telemetry
  * ========================================================================= */
 int      kont_backend_kind(void);
-uint32_t kont_os_thread_bucket(void);
 uint32_t kont_hw_pcore_count(void);
 uint32_t kont_hw_ecore_count(void);
 uint32_t kont_hw_total_cores(void);

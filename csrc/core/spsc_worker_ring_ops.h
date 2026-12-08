@@ -22,20 +22,6 @@ typedef struct {
 } spsc_prefix_hash_desc_t;
 
 typedef struct {
-    kont_smt_index_t *idx;
-    uint64_t          model_digest;
-    uint32_t          quant_mode;
-    const uint32_t   *tails_4b;
-    const uint32_t   *forced_toks;
-    const uint32_t   *forced_lens;
-    uint32_t          forced_stride;
-    uint32_t          cap_w;
-    uint32_t         *out_toks;
-    uint32_t         *out_lens;
-    uint64_t         *out_forced_masks;
-} spsc_h21_desc_t;
-
-typedef struct {
     const float    *all_logits;
     uint32_t        vocab_size;
     const double   *temps;

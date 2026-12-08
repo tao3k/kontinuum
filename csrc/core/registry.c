@@ -266,12 +266,6 @@ int32_t kont_backend_verify_0ulp(const char *backend_name, int32_t op_kind,
     return ops->verify_0ulp((kont_op_kind_t)op_kind, (kont_dtype_t)w_dtype, dim, batch_size);
 }
 
-uint64_t kont_backend_bench_bitset_152k(const char *backend_name, uint32_t batch_size, uint32_t iters) {
-    const kont_backend_ops_t *ops = kont_registry_resolve_backend_ops(backend_name, NULL);
-    if (!ops || !ops->bench_bitset_152k) return 0ULL;
-    return ops->bench_bitset_152k(batch_size, iters);
-}
-
 /* =========================================================================
  * 4. Deterministic 6-Tuple Kernel Registry (Lean Thm 15 & Quint Spec #5)
  * ========================================================================= */

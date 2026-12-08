@@ -68,7 +68,6 @@
   (fns
     ;; Backend & Format Conformance Verifiers
     (c-kont-backend-verify-0ulp             (nonnull-char-string int32 int32 unsigned-int32 unsigned-int32) int32 "kont_backend_verify_0ulp")
-    (c-kont-backend-bench-bitset-152k       (nonnull-char-string unsigned-int32 unsigned-int32) unsigned-int64 "kont_backend_bench_bitset_152k")
     (c-kont-verify-safetensors-roundtrip    (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip")
     (c-kont-verify-gguf-roundtrip           (nonnull-char-string int32) int32 "kont_verify_gguf_roundtrip")
     (c-kont-verify-qwen3-qk-norm-parity     (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity")
