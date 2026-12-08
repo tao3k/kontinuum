@@ -12,7 +12,10 @@
         "interval-pruner.ss"
         "content-packstore.ss"
         "residency-vm.ss"
-        "quant-codecs.ss")
+        "quant-codecs.ss"
+        "suffix-automaton.ss"
+        "ngram-engram.ss"
+        "latent-micro-propagator.ss")
 
 (export
   SmoothRooflineOptimizer.
@@ -23,4 +26,7 @@
   IntervalBoundPruner.
   ContentAddressedPackStore.
   DemandPagedResidencyGovernor.
-  QuantCodecEngine.)
+  QuantCodecEngine.
+  SuffixTreeDrafter.
+  OpenAddressedEngramPrior.
+  LatentMicroPropagatorBase.)

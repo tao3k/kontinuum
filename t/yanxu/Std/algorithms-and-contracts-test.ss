@@ -22,6 +22,11 @@
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/std/algorithms/quant-codecs
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/std/algorithms/ngram-engram
+        :tao3k/kontinuum/std/algorithms/latent-micro-propagator
+        :tao3k/kontinuum/runtime/decode/engram-prior
+        :tao3k/kontinuum/runtime/decode/l2-latent-propagator
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer)
 
@@ -70,6 +75,11 @@
       (check (element? AlgorithmContract IntervalBoundPruner.) => #t)
       (check (element? AlgorithmContract ContentAddressedPackStore.) => #t)
       (check (element? AlgorithmContract DemandPagedResidencyGovernor.) => #t)
+      (check (element? AlgorithmContract SuffixTreeDrafter.) => #t)
+      (check (element? AlgorithmContract OpenAddressedEngramPrior.) => #t)
+      (check (element? AlgorithmContract LatentMicroPropagatorBase.) => #t)
+      (check (element? AlgorithmContract EngramPriorTable.) => #t)
+      (check (element? AlgorithmContract L2LatentMicroPropagator.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
       (check (element? AlgorithmContract CsrSccGraphAnalyzer.) => #t)
       (check (.@ UnifiedTileEngine. feature-name) => 'roofline-tile-engine)
@@ -303,4 +313,99 @@
         (let ((sm (fl+ (fl+ (f32vector-ref out 0) (f32vector-ref out 1))
                        (fl+ (f32vector-ref out 2) (f32vector-ref out 3)))))
           (check (< (flabs (fl- sm 1.0)) 1e-5) => #t))
-        (check (.call QuantCodecEngine. looped-cd-hidden-eval! a b out 1 4 0.5 1) => 1)))))
+        (check (.call QuantCodecEngine. looped-cd-hidden-eval! a b out 1 4 0.5 1) => 1)))
+
+    (test-case "SuffixTreeDrafter unboxed s32vector zero-alloc propose & deduplicated trie tree"
+      (let ((sd (.call SuffixTreeDrafter. create 2 8 512))
+            (out (make-s32vector 8 0))
+            (toks (make-s32vector 16 0))
+            (pars (make-s32vector 16 0)))
+        (.call SuffixTreeDrafter. ingest-list! sd '(11 22 33 44 55 99 11 22 33 66 77 11 22 33))
+        (let ((k (.call SuffixTreeDrafter. propose-into! sd 4 out 0 2)))
+          (check (>= k 2) => #t)
+          (check (s32vector-ref out 0) => 66)
+          (check (s32vector-ref out 1) => 77))
+        (let ((n (.call SuffixTreeDrafter. propose-tree sd 33 12 3 toks pars 2)))
+          (check (> n 3) => #t)
+          (check (s32vector-ref toks 0) => 33)
+          (check (s32vector-ref pars 0) => -1)
+          (do ((i 1 (+ i 1))) ((>= i n))
+            (check (< (s32vector-ref pars i) i) => #t)
+            (check (>= (s32vector-ref pars i) 0) => #t)))
+        (.call SuffixTreeDrafter. reset! sd)
+        (check (.call SuffixTreeDrafter. size sd) => 0)))
+
+    (test-case "OpenAddressedEngramPrior raw zero-alloc query & reset"
+      (let* ((tbl (.call OpenAddressedEngramPrior. create 1024 4 2 #f))
+             (seq (s32vector 10 20 30 40 50 10 20 30))
+             (ot  (make-u32vector 2 0))
+             (os  (make-u16vector 2 0)))
+        (check (> (.call OpenAddressedEngramPrior. seed-sequence! tbl seq 800) 0) => #t)
+        (let ((k (.call OpenAddressedEngramPrior. query-into! tbl (s32vector 10 20 30) 3 ot os 2)))
+          (check (>= k 1) => #t)
+          (check (u32vector-ref ot 0) => 40))
+        (.call OpenAddressedEngramPrior. reset! tbl)
+        (check (.call OpenAddressedEngramPrior. query-into! tbl (s32vector 10 20 30) 3 ot os 2) => 0)))
+
+    (test-case "LatentMicroPropagatorBase zero-copy slice, L2 bigram boost & persistent Actor overlap"
+      (let* ((st (.call LatentMicroPropagatorBase. create 32 256 #f))
+             (H  128)
+             (W  6)
+             (flat (make-f32vector (* W H) 0.0))
+             (row2 (make-f32vector H 0.0))
+             (sk-a (make-f64vector 32 0.0))
+             (sk-b (make-f64vector 32 0.0))
+             (out-s (make-s32vector 8 0)))
+        (check (< (.call LatentMicroPropagatorBase. memory-bytes st) (* 4 1024 1024)) => #t)
+        ;; Verify zero-copy slice sketch bit-matches isolated row sketch
+        (do ((r 0 (+ r 1))) ((>= r W))
+          (do ((c 0 (+ c 1))) ((>= c H))
+            (let ((v (fl* 0.01 (exact->inexact (+ (* r 17) c 1)))))
+              (f32vector-set! flat (+ (* r H) c) v)
+              (when (= r 2) (f32vector-set! row2 c v)))))
+        (latent-sketch-hidden-slice-into! flat (* 2 H) H sk-a 32)
+        (latent-sketch-hidden-into! row2 H sk-b 32)
+        (do ((j 0 (+ j 1))) ((>= j 32))
+          (check (fl= (f64vector-ref sk-a j) (f64vector-ref sk-b j)) => #t))
+        ;; Verify L2 Bigram transition prior lifts recurring pair without spamming unseen tokens
+        (latent-propagator-reset! st '(701 702))
+        (latent-propagator-observe-verified! st 703 row2 H)
+        (latent-propagator-observe-verified! st 801 row2 H)
+        (latent-propagator-observe-verified! st 701 row2 H)
+        (latent-propagator-observe-verified! st 702 row2 H)
+        (latent-propagator-observe-verified! st 703 row2 H)
+        (latent-propagator-observe-verified! st 802 row2 H)
+        (latent-propagator-observe-verified! st 701 row2 H)
+        (latent-propagator-observe-verified! st 702 row2 H)
+        ;; Suppress suffix hit via new tail before 701 702: suffix len=2 matches 701 702 -> 703;
+        ;; verify zero-alloc propose-into! succeeds and returns 703
+        (let ((n (latent-propagator-propose-into! st 4 out-s 0.0 0)))
+          (check (>= n 1) => #t)
+          (check (s32vector-ref out-s 0) => 703))
+        ;; Reset suffix & engram while preserving L2 bigram table -> proves Tier-2.5 bigram hit!
+        (suffix-drafter-reset! (latent-propagator-state-suffix st))
+        (engram-reset! (latent-propagator-state-engram st))
+        (let ((n2 (latent-propagator-propose-into! st 4 out-s 0.0 0)))
+          (check (>= n2 1) => #t)
+          (check (s32vector-ref out-s 0) => 703)
+          (check (>= (latent-propagator-state-bigram-hits st) 1) => #t))
+        ;; Verify zero-copy mid-layer prefix-closed spine selector
+        (let* ((toks (s32vector 701 702 703 801 802 803))
+               (pars (s32vector -1 0 1 0 3 4))
+               (spine (latent-propagator-select-prefix-spine st flat H toks pars W 4 #f)))
+          (check (u32vector-length spine) => 4)
+          (check (u32vector-ref spine 0) => 0)
+          (do ((i 1 (+ i 1))) ((>= i 4))
+            (check (< (u32vector-ref spine (- i 1)) (u32vector-ref spine i)) => #t)))
+        ;; Verify persistent reusable overlap Actor: 100 waves with ONLY 1 Actor spawn!
+        (let ((t0 (* 1000.0 (time->seconds (current-time)))))
+          (do ((w 0 (+ w 1))) ((>= w 100))
+            (let* ((hdl (latent-propagator-launch-overlap! st 4 0.0 0))
+                   (res (latent-propagator-join-overlap! st hdl)))
+              (check (pair? res) => #t)))
+          (let ((us-per-wave (/ (* (- (* 1000.0 (time->seconds (current-time))) t0) 1000.0) 100.0)))
+            (check (latent-propagator-state-ov-spawns st) => 1)
+            (displayln "[STD-SINGLE-STREAM-OVERLAP] OK | waves=100 | actor_spawns="
+                       (latent-propagator-state-ov-spawns st)
+                       " | us_per_wave=" us-per-wave)))
+        (latent-propagator-close-overlap! st)))))

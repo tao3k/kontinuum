@@ -24,7 +24,10 @@
       +interval-pruner
       +content-packstore
       +residency-vm
-      +quant-codecs)
+      +quant-codecs
+      +suffix-automaton
+      +ngram-engram
+      +latent-micro-propagator)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

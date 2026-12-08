@@ -22,7 +22,10 @@
           kontinuum.cap.interval-pruner
           kontinuum.cap.content-packstore
           kontinuum.cap.residency-vm
-          kontinuum.cap.quant-codecs)
+          kontinuum.cap.quant-codecs
+          kontinuum.cap.suffix-automaton
+          kontinuum.cap.ngram-engram
+          kontinuum.cap.latent-micro-propagator)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -35,7 +38,10 @@
                           interval-pruner: impl.IntervalBoundPruner.
                           content-packstore: impl.ContentAddressedPackStore.
                           residency-vm: impl.DemandPagedResidencyGovernor.
-                          quant-codecs: impl.QuantCodecEngine.)))
+                          quant-codecs: impl.QuantCodecEngine.
+                          suffix-automaton: impl.SuffixTreeDrafter.
+                          ngram-engram: impl.OpenAddressedEngramPrior.
+                          latent-micro-propagator: impl.LatentMicroPropagatorBase.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -44,4 +50,7 @@
               interval-pruner
               content-packstore
               residency-vm
-              quant-codecs))
+              quant-codecs
+              suffix-automaton
+              ngram-engram
+              latent-micro-propagator))
