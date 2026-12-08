@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Reversible Epistemic Continuation & Zero-Recompute Time-Travel
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Reversible Epistemic Continuation & Zero-Recompute Time-Travel :design:sdd:
+:PROPERTIES:
+:ID: kont-design-reversible-epistemic-continuation
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: ReversibleEpistemicContinuation
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ReversibleEpistemicContinuationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/reversible_epistemic_continuation_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum eliminates forward-only irreversible execution and full-prefix rollback recomputation by unifying SRFI-226 multi-shot delimited continuations (=Runtime.continuation=, =Server.delimited-control=) with algebraically invertible causal deltas (=Runtime.temporal-causality=). Any mid-trace assumption edit rewinds strictly the affected causal cone via exact group-action inverse deltas (`applyTrace (reverseTrace t) (applyTrace t s) = s`) while keeping disjoint cones bit-identical (`0` full-prefix recomputations) and strictly advancing the monotonic 44-bit causal audit epoch inside the 60-bit slab header.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.continuation= & =Server.delimited-control= | Multi-shot delimited continuation capture, branch isolation, and effect-fenced checkpointing | Disjoint branch scopes never contaminate each other; `leakedEffects == 0`; `fullRecomputes == 0` | [[file:../../runtime/continuation/objects.ss][objects.ss]], [[file:../../server/delimited-control/checkpoint.ss][checkpoint.ss]], [[file:../../server/delimited-control/session-timeline.ss][session-timeline.ss]] |
+| =Runtime.temporal-causality= & =Runtime.emmu= | Invertible causal delta log, surgical causal-cone rewind, and monotonic 44-bit audit epoch advancement | `applyTrace (reverseTrace t) (applyTrace t s) = s` for arbitrary `k`-step traces; `epochAfter > epochBefore` prevents ABA slab replay | [[file:../../runtime/temporal-causality/store.ss][store.ss]], [[file:../../runtime/temporal-causality/objects.ss][objects.ss]], [[file:../../std/algorithms/epistemic-tlb-slab.ss][epistemic-tlb-slab.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Invertible Causal Delta Group Law
+:PROPERTIES:
+:ID: kont-design-reec-req-1
+:SYSML_REQ: REQ-REEC-1
+:REQ_MODALITY: MUST
+:END:
+
+Every state mutation inside a reversible epistemic continuation MUST be recorded as an invertible causal delta satisfying exact left and right inverse laws (`applyDelta (invertDelta d) (applyDelta d s) = s`); irreversible clobber transitions without an inverse witness MUST be rejected.
+
+**** Scenario: Irreversible Clobber Rejected Without Corrupting Delta Log
+- WHEN an irreversible overwrite attempt arrives after reversible cone delta `+3`
+- THEN `rejectedIrreversible` increments, `valA` remains `13`, `leakedEffects == 0`, and exact inverse consistency holds.
+
+*** Requirement: Surgical Causal-Cone Frame Independence
+:PROPERTIES:
+:ID: kont-design-reec-req-2
+:SYSML_REQ: REQ-REEC-2
+:REQ_MODALITY: MUST
+:END:
+
+Rewinding an assumption MUST invert strictly the deltas inside its affected causal cone so that every location outside the cone remains bit-identical with `0` full-prefix recomputations (`coneSize * stepUs < fullTraceLen * stepUs`).
+
+**** Scenario: Rewinding Cone A Leaves Disjoint Cone B Bit-Identical
+- WHEN deltas `+7` and `-3` execute in Cone A interleaved with `+9` in Cone B, followed by `surgicalRewindConeA`
+- THEN `valA` returns identically to `10`, `valB` remains `29`, and `fullRecomputes == 0`.
+
+*** Requirement: Multi-Shot Continuation Isolation
+:PROPERTIES:
+:ID: kont-design-reec-req-3
+:SYSML_REQ: REQ-REEC-3
+:REQ_MODALITY: MUST
+:END:
+
+Divergent SRFI-226 multi-shot continuations forked from a shared checkpoint MUST isolate their mutable causal scopes with `0` cross-branch effect leakage.
+
+**** Scenario: Rewinding and Re-Executing Cone A Preserves Parallel Cone B Progress
+- WHEN Cone B advances by `+11` while Cone A executes `+2`, rewinds to `10`, and re-executes `+8`
+- THEN `valA == 18`, `valB == 31`, `leakedEffects == 0`, and `fullRecomputes == 0`.
+
+*** Requirement: Monotonic 44-Bit Causal Audit Epoch
+:PROPERTIES:
+:ID: kont-design-reec-req-4
+:SYSML_REQ: REQ-REEC-4
+:REQ_MODALITY: MUST
+:END:
+
+Rewinding semantic state MUST strictly increment the monotonic 44-bit causal audit epoch (`epochAfter > epochBefore`) inside the 60-bit slab header so stale concurrent readers cannot suffer ABA replay hazards.
+
+**** Scenario: Semantic State Returns to Initial Value With Strictly Higher Audit Epoch
+- WHEN Cone A starts at `10` (`causalEpoch == 1`), applies `+1` (`causalEpoch == 2`), and rewinds back to `10`
+- THEN `valA == 10` while `causalEpoch == 3` (`> 1`), defeating ABA header replay.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/ReversibleEpistemicContinuationSafety.lean][ReversibleEpistemicContinuationSafety.lean]] (9/9 universal no-go, left/right inverse laws, arbitrary `k`-step trace induction, frame independence, multi-shot isolation, epoch monotonicity, and cost dominance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/reversible_epistemic_continuation_spec.qnt][reversible_epistemic_continuation_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/reversible-epistemic-continuation.sysml][reversible-epistemic-continuation.sysml]] (`REQ-REEC-1..4`, `Audit() = true`).

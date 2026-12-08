@@ -36,7 +36,8 @@
       +utf-bpe-normalizer
       +lossless-gemv-cegar-planner
       +epistemic-tlb-slab
-      +epistemic-governor)
+      +epistemic-governor
+      +epistemic-frontier-kernels)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

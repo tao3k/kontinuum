@@ -21,7 +21,8 @@
         (only-in "utf-bpe-normalizer.ss" UtfBpeNormalizer.)
         (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.)
         (only-in "epistemic-tlb-slab.ss" EpistemicTlbSlab.)
-        (only-in "epistemic-governor.ss" EpistemicGovernor.))
+        (only-in "epistemic-governor.ss" EpistemicGovernor.)
+        (only-in "epistemic-frontier-kernels.ss" EpistemicFrontierKernels.))
 
 (export
   SmoothRooflineOptimizer.
@@ -43,4 +44,5 @@
   UtfBpeNormalizer.
   LosslessGemvCegarPlanner.
   EpistemicTlbSlab.
-  EpistemicGovernor.)
+  EpistemicGovernor.
+  EpistemicFrontierKernels.)
