@@ -40,6 +40,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -229,7 +230,45 @@
 
 (def (%ro-probe-healthy? r pr)
   (and pr (router-aref pr 'healthy #f) (not (router-aref pr 'sleeping #f))
-       (not (cluster-router-backend-quarantined? r (router-aref pr 'idx -1)))))
+       (not (cluster-router-backend-quarantined? r (router-aref pr 'idx -1)))
+       (not (cluster-router-backend-draining? r (router-aref pr 'idx -1)))
+       (not (cluster-router-backend-drained? r (router-aref pr 'idx -1)))))
+
+(def (%ro-ascent-eval r probes rollout-pair concurrent?)
+  (let* ((locked (.call ClusterRolloutOrchestrator. with-lock r
+                   (lambda ()
+                     (list (hash-keys (.@ r draining-map))
+                           (hash-keys (.@ r drained-map))
+                           (with-exception-catcher
+                             (lambda (_e) '())
+                             (lambda ()
+                               (let ((hr (.@ r health-rebalance-state)))
+                                 (if hr (hash-keys (.@ hr quarantined-map)) '()))))))))
+         (draining-idxs (car locked))
+         (drained-idxs  (cadr locked))
+         (quar-idxs     (caddr locked))
+         (all-idxs      '())
+         (healthy-idxs  '())
+         (sleeping-idxs '()))
+    (for-each
+      (lambda (p)
+        (let ((idx (router-aref p 'idx -1)))
+          (when (and (exact-integer? idx) (>= idx 0))
+            (set! all-idxs (cons idx all-idxs))
+            (when (router-aref p 'healthy #f)
+              (set! healthy-idxs (cons idx healthy-idxs)))
+            (when (router-aref p 'sleeping #f)
+              (set! sleeping-idxs (cons idx sleeping-idxs))))))
+      probes)
+    (ascent-verify-cluster-rollout-drain
+      backends:            all-idxs
+      healthy:             healthy-idxs
+      draining:            draining-idxs
+      drained:             drained-idxs
+      quarantined:         quar-idxs
+      sleeping:            sleeping-idxs
+      rollout-pair:        rollout-pair
+      concurrent-rollout?: concurrent?)))
 
 (def (cluster-rollout-orchestrator-status-json r)
   (let ((st (.@ r rollout-state)))
@@ -285,14 +324,20 @@
                          (_      (update-snap-fn r probes))
                          (b-pr   (%ro-find-probe probes b-url b-nid))
                          (c-pr   (%ro-find-probe probes c-url c-nid)))
-                    (cond
-                     ((not b-pr) '((ok . #f) (status . 404) (error . "baseline_node_not_found")))
-                     ((not c-pr) '((ok . #f) (status . 404) (error . "candidate_node_not_found")))
-                     ((= (router-aref b-pr 'idx -1) (router-aref c-pr 'idx -2))
-                      '((ok . #f) (status . 400) (error . "baseline_and_candidate_must_differ")))
-                     ((not (%ro-probe-healthy? r c-pr))
-                      '((ok . #f) (status . 409) (error . "candidate_not_healthy_at_start")))
-                     (else
+                    (let* ((b-idx      (and b-pr (router-aref b-pr 'idx -1)))
+                           (c-idx      (and c-pr (router-aref c-pr 'idx -2)))
+                           (ascent-ro  (if (and b-pr c-pr)
+                                         (%ro-ascent-eval r probes (cons b-idx c-idx) busy?)
+                                         '((rollout-admitted . #f)))))
+                      (cond
+                       ((not b-pr) '((ok . #f) (status . 404) (error . "baseline_node_not_found")))
+                       ((not c-pr) '((ok . #f) (status . 404) (error . "candidate_node_not_found")))
+                       ((or (= b-idx c-idx) (router-aref ascent-ro 'same-node-rollout #f))
+                        '((ok . #f) (status . 400) (error . "baseline_and_candidate_must_differ")))
+                       ((or (not (%ro-probe-healthy? r c-pr))
+                            (not (router-aref ascent-ro 'rollout-admitted #f)))
+                        '((ok . #f) (status . 409) (error . "candidate_not_healthy_at_start")))
+                       (else
                       (let* ((res-b-url (router-aref (router-aref b-pr 'backend #f) 'url b-url))
                              (res-b-nid (router-aref b-pr 'node-id b-nid))
                              (res-b-idx (router-aref b-pr 'idx 0))
@@ -324,11 +369,11 @@
                                            (set-box! (.@ st baseline-deregistered-box) #f)
                                            (set-box! (.@ st last-reason-box) "started")
                                            (set-box! (.@ st rollouts-started-box) (+ (unbox (.@ st rollouts-started-box)) 1))
-                                           id)))))
-                            `((ok . #t) (status . 200) (action . "started")
-                              (rollout-id . ,rid) (auto-registered . ,need-reg?)
-                              (step-index . 0) (weight-percent . ,w0)
-                              (status-json . ,(cluster-rollout-orchestrator-status-json r))))))))))))))))))
+                                            id)))))
+                              `((ok . #t) (status . 200) (action . "started")
+                                (rollout-id . ,rid) (auto-registered . ,need-reg?)
+                                (step-index . 0) (weight-percent . ,w0)
+                                (status-json . ,(cluster-rollout-orchestrator-status-json r)))))))))))))))))))
 
 (def (%ro-commit-rollback! r st cand-url cand-nid reason)
   (%ro-set-canary-weight! r cand-url cand-nid 0)
@@ -362,7 +407,15 @@
                    (steps (router-aref snap 'steps '(50 100))) (step-idx (router-aref snap 'step-idx 0))
                    (probes (probe-fn r (unbox (.@ r policy-box)) "qwen4-35b-a3b" "" "" (.@ r admin-token)))
                    (_      (update-snap-fn r probes))
-                   (healthy? (%ro-probe-healthy? r (%ro-find-probe probes c-url c-nid))))
+                   (b-pr   (%ro-find-probe probes b-url b-nid))
+                   (c-pr   (%ro-find-probe probes c-url c-nid))
+                   (ascent-step (if (and b-pr c-pr)
+                                  (%ro-ascent-eval r probes
+                                    (cons (router-aref b-pr 'idx -1) (router-aref c-pr 'idx -2))
+                                    #f)
+                                  '((rollout-admitted . #f))))
+                   (healthy? (and (%ro-probe-healthy? r c-pr)
+                                  (router-aref ascent-step 'rollout-admitted #f))))
               (cond
                ((or force? (not healthy?))
                 (%ro-commit-rollback! r st c-url c-nid (if force? "forced_rollback" "candidate_unhealthy")))

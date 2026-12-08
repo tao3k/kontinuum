@@ -16,6 +16,7 @@
 (export
   radix-cache
   radix-cache?
+  radix-cache-destroyed?
   radix-create
   radix-destroy!
   radix-insert!
@@ -29,12 +30,15 @@
 
 (def +u64-max+ #xFFFFFFFFFFFFFFFF)
 
+(def (%valid-u64? x) => :boolean
+  (and (exact-integer? x) (>= x 0) (<= x +u64-max+)))
+
 (defstruct radix-entry
   (block-id last-access-ms ttl-expire-ms)
   final: #t)
 
 (defstruct radix-cache
-  (arena capacity mu entries)
+  (arena capacity mu entries closed?)
   final: #t)
 
 (def (%with-radix-lock (r : radix-cache) thunk)
@@ -50,163 +54,198 @@
       arena
       capacity
       (make-mutex 'kont-radix-cache)
-      (make-hash-table))))
+      (make-hash-table)
+      #f)))
+
+(def (radix-cache-destroyed? r) => :boolean
+  (if (not (radix-cache? r))
+    #t
+    (if (%with-radix-lock r (lambda () (radix-cache-closed? r))) #t #f)))
 
 (def (radix-destroy! r) => :void
   (when (radix-cache? r)
     (%with-radix-lock r
       (lambda ()
-        (let ((arena (radix-cache-arena r))
-              (tbl   (radix-cache-entries r)))
-          (hash-for-each
-            (lambda (_k e)
-              (c-kont-slab-release arena (radix-entry-block-id e)))
-            tbl)
-          (hash-clear! tbl))))
+        (unless (radix-cache-closed? r)
+          (let ((arena (radix-cache-arena r))
+                (tbl   (radix-cache-entries r)))
+            (hash-for-each
+              (lambda (_k e)
+                (c-kont-slab-release arena (radix-entry-block-id e)))
+              tbl)
+            (hash-clear! tbl)
+            (radix-cache-closed?-set! r #t)))))
     (void)))
 
 (def (radix-insert! r prefix-hash (block-id : :fixnum) now-ms)
-  (if (or (not (radix-cache? r)) (fx< block-id 0))
+  (if (or (not (radix-cache? r))
+          (fx< block-id 0)
+          (not (%valid-u64? prefix-hash))
+          (not (%valid-u64? now-ms)))
     0
     (%with-radix-lock r
       (lambda ()
-        (let* ((tbl (radix-cache-entries r))
-               (existing (hash-get tbl prefix-hash)))
-          (cond
-           (existing
-            (radix-entry-last-access-ms-set! existing now-ms)
-            1)
-           ((fx>= (hash-length tbl) (radix-cache-capacity r))
-            0)
-           (else
-            (if (fx< (c-kont-slab-retain (radix-cache-arena r) block-id) 0)
-              0
-              (begin
-                (hash-put! tbl prefix-hash (make-radix-entry block-id now-ms 0))
-                1)))))))))
+        (if (radix-cache-closed? r)
+          0
+          (let* ((tbl (radix-cache-entries r))
+                 (existing (hash-get tbl prefix-hash)))
+            (cond
+             (existing
+              (radix-entry-last-access-ms-set! existing now-ms)
+              1)
+             ((fx>= (hash-length tbl) (radix-cache-capacity r))
+              0)
+             (else
+              (if (fx< (c-kont-slab-retain (radix-cache-arena r) block-id) 0)
+                0
+                (begin
+                  (hash-put! tbl prefix-hash (make-radix-entry block-id now-ms 0))
+                  1))))))))))
 
 (def (radix-lookup r prefix-hash now-ms)
-  (if (not (radix-cache? r))
+  (if (or (not (radix-cache? r))
+          (not (%valid-u64? prefix-hash))
+          (not (%valid-u64? now-ms)))
     -1
     (%with-radix-lock r
       (lambda ()
-        (let ((e (hash-get (radix-cache-entries r) prefix-hash)))
-          (if e
-            (begin
-              (radix-entry-last-access-ms-set! e now-ms)
-              (radix-entry-block-id e))
-            -1))))))
+        (if (radix-cache-closed? r)
+          -1
+          (let ((e (hash-get (radix-cache-entries r) prefix-hash)))
+            (if e
+              (begin
+                (radix-entry-last-access-ms-set! e now-ms)
+                (radix-entry-block-id e))
+              -1)))))))
 
 (def (radix-pin-ttl! r prefix-hash now-ms ttl-ms)
-  (if (not (radix-cache? r))
+  (if (or (not (radix-cache? r))
+          (not (%valid-u64? prefix-hash))
+          (not (%valid-u64? now-ms))
+          (not (%valid-u64? ttl-ms)))
     0
     (%with-radix-lock r
       (lambda ()
-        (let ((e (hash-get (radix-cache-entries r) prefix-hash)))
-          (if (not e)
-            0
-            (let* ((sum (+ now-ms ttl-ms))
-                   (exp (if (> sum +u64-max+) +u64-max+ sum)))
-              (when (> exp (radix-entry-ttl-expire-ms e))
-                (radix-entry-ttl-expire-ms-set! e exp))
-              (radix-entry-last-access-ms-set! e now-ms)
-              1)))))))
+        (if (radix-cache-closed? r)
+          0
+          (let ((e (hash-get (radix-cache-entries r) prefix-hash)))
+            (if (not e)
+              0
+              (let* ((sum (+ now-ms ttl-ms))
+                     (exp (if (> sum +u64-max+) +u64-max+ sum)))
+                (when (> exp (radix-entry-ttl-expire-ms e))
+                  (radix-entry-ttl-expire-ms-set! e exp))
+                (radix-entry-last-access-ms-set! e now-ms)
+                1))))))))
 
 (def (radix-release! r prefix-hash)
-  (if (not (radix-cache? r))
+  (if (or (not (radix-cache? r))
+          (not (%valid-u64? prefix-hash)))
     0
     (%with-radix-lock r
       (lambda ()
-        (let* ((tbl (radix-cache-entries r))
-               (e   (hash-get tbl prefix-hash)))
-          (if (not e)
-            0
-            (begin
-              (c-kont-slab-release (radix-cache-arena r) (radix-entry-block-id e))
-              (hash-remove! tbl prefix-hash)
-              1)))))))
+        (if (radix-cache-closed? r)
+          0
+          (let* ((tbl (radix-cache-entries r))
+                 (e   (hash-get tbl prefix-hash)))
+            (if (not e)
+              0
+              (begin
+                (c-kont-slab-release (radix-cache-arena r) (radix-entry-block-id e))
+                (hash-remove! tbl prefix-hash)
+                1))))))))
 
 (def (radix-evict-lru! r now-ms (max-evict : :fixnum))
-  (if (or (not (radix-cache? r)) (fx<= max-evict 0))
+  (if (or (not (radix-cache? r))
+          (fx<= max-evict 0)
+          (not (%valid-u64? now-ms)))
     0
     (%with-radix-lock r
       (lambda ()
-        (let ((tbl   (radix-cache-entries r))
-              (arena (radix-cache-arena r)))
-          (let lp ((evicted 0))
-            (if (fx>= evicted max-evict)
-              evicted
-              (let ((victim-key #f)
-                    (victim-entry #f)
-                    (oldest +u64-max+))
-                (hash-for-each
-                  (lambda (k e)
-                    (when (>= now-ms (radix-entry-ttl-expire-ms e))
-                      (let ((la (radix-entry-last-access-ms e)))
-                        (when (or (not victim-entry) (< la oldest))
-                          (set! oldest la)
-                          (set! victim-key k)
-                          (set! victim-entry e)))))
-                  tbl)
-                (if (not victim-entry)
-                  evicted
-                  (begin
-                    (c-kont-slab-release arena (radix-entry-block-id victim-entry))
-                    (hash-remove! tbl victim-key)
-                    (lp (fx+ evicted 1))))))))))))
+        (if (radix-cache-closed? r)
+          0
+          (let ((tbl   (radix-cache-entries r))
+                (arena (radix-cache-arena r)))
+            (let lp ((evicted 0))
+              (if (fx>= evicted max-evict)
+                evicted
+                (let ((victim-key #f)
+                      (victim-entry #f)
+                      (oldest +u64-max+))
+                  (hash-for-each
+                    (lambda (k e)
+                      (when (>= now-ms (radix-entry-ttl-expire-ms e))
+                        (let ((la (radix-entry-last-access-ms e)))
+                          (when (or (not victim-entry) (< la oldest))
+                            (set! oldest la)
+                            (set! victim-key k)
+                            (set! victim-entry e)))))
+                    tbl)
+                  (if (not victim-entry)
+                    evicted
+                    (begin
+                      (c-kont-slab-release arena (radix-entry-block-id victim-entry))
+                      (hash-remove! tbl victim-key)
+                      (lp (fx+ evicted 1)))))))))))))
 
 (def (radix-live-entries r)
   (if (not (radix-cache? r))
     0
     (%with-radix-lock r
       (lambda ()
-        (hash-length (radix-cache-entries r))))))
+        (if (radix-cache-closed? r)
+          0
+          (hash-length (radix-cache-entries r)))))))
 
 ;; Direct Scheme microbench loops replacing `c-kont-arena-bench-cow-ops` and
 ;; `c-kont-bitset-bench-152k` over the real native slab-arena & bitset primitives.
 (def (arena-bench-cow-ops (ops : :fixnum))
-  (let ((a (c-kont-arena-create 256 4096)))
-    (if (not a)
-      0
-      (let ((root (c-kont-slab-alloc a)))
-        (let lp ((i 0) (acc 0))
-          (if (fx>= i ops)
-            (begin
-              (c-kont-slab-release a root)
-              (let ((live (c-kont-arena-live-blocks a)))
-                (c-kont-arena-destroy a)
-                (if (fx= live 0) acc 0)))
-            (let* ((r1 (c-kont-slab-retain a root))
-                   (r2 (c-kont-slab-release a root)))
-              (lp (fx+ i 1) (+ acc r1 r2)))))))))
+  (if (fx<= ops 0)
+    0
+    (let ((a (c-kont-arena-create 256 4096)))
+      (if (not a)
+        0
+        (let ((root (c-kont-slab-alloc a)))
+          (let lp ((i 0) (acc 0))
+            (if (fx>= i ops)
+              (begin
+                (c-kont-slab-release a root)
+                (let ((live (c-kont-arena-live-blocks a)))
+                  (c-kont-arena-destroy a)
+                  (if (fx= live 0) acc 0)))
+              (let* ((r1 (c-kont-slab-retain a root))
+                     (r2 (c-kont-slab-release a root)))
+                (lp (fx+ i 1) (+ acc r1 r2))))))))))
 
 (def (bitset-bench-152k (iters : :fixnum))
-  (let* ((v 151936)
-         (ci-cache (c-kont-bitset-create v))
-         (cd-mask  (c-kont-bitset-create v))
-         (merged   (c-kont-bitset-create v))
-         (logits   (make-f32vector v 0.0)))
-    (if (or (not ci-cache) (not cd-mask) (not merged))
-      (begin
-        (when ci-cache (c-kont-bitset-destroy ci-cache))
-        (when cd-mask  (c-kont-bitset-destroy cd-mask))
-        (when merged   (c-kont-bitset-destroy merged))
-        0)
-      (begin
-        (let init ((i 0))
-          (when (fx< i v)
-            (f32vector-set! logits i (flsin (fl* (exact->inexact (fx+ i 1)) 0.013)))
-            (when (fx= (fxmodulo i 73) 0) (c-kont-bitset-allow ci-cache i))
-            (when (not (fx= (fxmodulo i 3) 0)) (c-kont-bitset-allow cd-mask i))
-            (init (fx+ i 1))))
-        (let lp ((it 0) (acc 0))
-          (if (fx>= it iters)
-            (begin
-              (c-kont-bitset-destroy ci-cache)
-              (c-kont-bitset-destroy cd-mask)
-              (c-kont-bitset-destroy merged)
-              acc)
-            (begin
-              (c-kont-bitset-intersect merged ci-cache cd-mask)
-              (let ((tok (c-kont-bitset-apply-and-argmax-f32 merged logits v)))
-                (lp (fx+ it 1) (+ acc (if (fx>= tok 0) tok 0)))))))))))
+  (if (fx<= iters 0)
+    0
+    (let* ((v 151936)
+           (ci-cache (c-kont-bitset-create v))
+           (cd-mask  (c-kont-bitset-create v))
+           (merged   (c-kont-bitset-create v))
+           (logits   (make-f32vector v 0.0)))
+      (if (or (not ci-cache) (not cd-mask) (not merged))
+        (begin
+          (when ci-cache (c-kont-bitset-destroy ci-cache))
+          (when cd-mask  (c-kont-bitset-destroy cd-mask))
+          (when merged   (c-kont-bitset-destroy merged))
+          0)
+        (begin
+          (let init ((i 0))
+            (when (fx< i v)
+              (f32vector-set! logits i (flsin (fl* (exact->inexact (fx+ i 1)) 0.013)))
+              (when (fx= (fxmodulo i 73) 0) (c-kont-bitset-allow ci-cache i))
+              (when (not (fx= (fxmodulo i 3) 0)) (c-kont-bitset-allow cd-mask i))
+              (init (fx+ i 1))))
+          (let lp ((it 0) (acc 0))
+            (if (fx>= it iters)
+              (begin
+                (c-kont-bitset-destroy ci-cache)
+                (c-kont-bitset-destroy cd-mask)
+                (c-kont-bitset-destroy merged)
+                acc)
+              (begin
+                (c-kont-bitset-intersect merged ci-cache cd-mask)
+                (let ((tok (c-kont-bitset-apply-and-argmax-f32 merged logits v)))
+                  (lp (fx+ it 1) (+ acc (if (fx>= tok 0) tok 0))))))))))))

@@ -30,6 +30,8 @@
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile
+        write-cas-msl-artifact!
+        write-cas-receipt!
         stage-and-promote-kernel-profile!
         stage-and-promote-model-kernels!
         stage-and-promote-27b-q2t-kernels!
@@ -148,17 +150,40 @@
       (unless (file-exists? dir) (create-directory* dir))
       #t)))
 
+(def %ks-tmp-mtx (make-mutex 'kont-kernel-staging-tmp))
+(def %ks-tmp-seq (box 0))
+
+(def (%ks-next-tmp-path path)
+  (let ((seq (dynamic-wind
+               (lambda () (mutex-lock! %ks-tmp-mtx))
+               (lambda ()
+                 (let ((n (fx+ (unbox %ks-tmp-seq) 1)))
+                   (set-box! %ks-tmp-seq n)
+                   n))
+               (lambda () (mutex-unlock! %ks-tmp-mtx))))
+        (pid (with-catch (lambda (_e) 0) (lambda () (##os-getpid)))))
+    (string-append path ".ks." (number->string pid) "." (number->string seq) ".tmp")))
+
+(def (%ks-cleanup-tmp! tmp)
+  (with-catch (lambda (_e) (void))
+    (lambda ()
+      (when (file-exists? tmp)
+        (delete-file tmp)))))
+
 (def (write-cas-msl-artifact! (cache-dir : :string) (k : staged-msl-kernel)) => :boolean
   (using (sk k :- staged-msl-kernel)
     (let* ((msl-path (string-append cache-dir "/" sk.cache-key ".msl"))
            (hit?     (file-exists? msl-path)))
       (unless hit?
         (when (ensure-staging-cache-dir! cache-dir)
-          (let ((tmp (string-append msl-path ".tmp")))
+          (let ((tmp (%ks-next-tmp-path msl-path)))
             (with-catch (lambda (_e) (void))
               (lambda ()
-                (call-with-output-file tmp (lambda (p) (display sk.msl-source p)))
-                (rename-file tmp msl-path))))))
+                (try
+                  (begin
+                    (call-with-output-file tmp (lambda (p) (display sk.msl-source p) (force-output p)))
+                    (rename-file tmp msl-path))
+                  (finally (%ks-cleanup-tmp! tmp))))))))
       hit?)))
 
 (def (write-cas-receipt! (cache-dir : :string) (k : staged-msl-kernel)
@@ -166,18 +191,22 @@
   (using (sk k :- staged-msl-kernel)
     (when (ensure-staging-cache-dir! cache-dir)
       (let* ((rcpt-path (string-append cache-dir "/" sk.cache-key ".receipt"))
-             (tmp       (string-append rcpt-path ".tmp")))
+             (tmp       (%ks-next-tmp-path rcpt-path)))
         (with-catch (lambda (_e) (void))
           (lambda ()
-            (call-with-output-file tmp
-              (lambda (p)
-                (display "op=" p) (display sk.op p) (newline p)
-                (display "fn=" p) (display sk.fn-name p) (newline p)
-                (display "digest=" p) (display sk.digest-hex p) (newline p)
-                (display "status=" p) (display status p) (newline p)
-                (display "baseline_us=" p) (display base-us p) (newline p)
-                (display "candidate_us=" p) (display cand-us p) (newline p)))
-            (rename-file tmp rcpt-path)))))))
+            (try
+              (begin
+                (call-with-output-file tmp
+                  (lambda (p)
+                    (display "op=" p) (display sk.op p) (newline p)
+                    (display "fn=" p) (display sk.fn-name p) (newline p)
+                    (display "digest=" p) (display sk.digest-hex p) (newline p)
+                    (display "status=" p) (display status p) (newline p)
+                    (display "baseline_us=" p) (display base-us p) (newline p)
+                    (display "candidate_us=" p) (display cand-us p) (newline p)
+                    (force-output p)))
+                (rename-file tmp rcpt-path))
+              (finally (%ks-cleanup-tmp! tmp)))))))))
 
 ;;; =========================================================================
 ;;; 3. Universal Profile-Driven Staging & Subprocess 0-ULP Promotion Engine

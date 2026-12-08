@@ -30,6 +30,7 @@
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/packstore-integrity-guard
         :tao3k/kontinuum/server/idwr-mesh/packstore-ab-rotation)
 
@@ -82,13 +83,7 @@
         (get-output-string out)))))
 
 (def (%write-atomic-json! path ht)
-  (let* ((tmp  (string-append path ".tmp"))
-         (json (http-json-encode ht)))
-    (call-with-output-file tmp (lambda (p) (display json p)))
-    (when (file-exists? path)
-      (with-exception-catcher (lambda (_) #f) (lambda () (delete-file path))))
-    (rename-file tmp path)
-    (string-length json)))
+  (cluster-write-atomic-file! path (http-json-encode ht) "ps"))
 
 (def (%default-manifest-path gw)
   (string-append (.@ (.@ gw emmu-cache) pack-path) ".manifest.json"))
@@ -374,63 +369,76 @@
    ((http-rl-match? rl "POST" "/v1/mesh/emmu/paged-bank/checkpoint")
     (let* ((obj   (http-json-parse body))
            (mp    (let ((s (http-json-extract-str obj "manifest_path" "")))
-                    (if (> (string-length s) 0) s #f)))
-           (mtx   (.@ gw gpu-mutex))
-           (res   (dynamic-wind
-                    (lambda () (mutex-lock! mtx))
-                    (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: mp))
-                    (lambda () (mutex-unlock! mtx)))))
-      (cons "200 OK"
-            (http-json-encode
-              (list->hash-table
-                `(("ok"                    . #t)
-                  ("cache_engine"          . "emmu-cache")
-                  ("manifest_path"         . ,(%alist-ref res 'manifest-path))
-                  ("manifest_sha256_hex"   . ,(%alist-ref res 'manifest-sha256-hex))
-                  ("rotated_prev"          . ,(if (%alist-ref res 'rotated-prev) 1 0))
-                  ("prev_manifest_path"    . ,(%alist-ref res 'prev-manifest-path))
-                  ("prev_seal_hex"         . ,(%alist-ref res 'prev-seal-hex))
-                  ("checkpointed_sessions" . ,(%alist-ref res 'checkpointed-sessions))
-                  ("checkpointed_clusters" . ,(%alist-ref res 'checkpointed-clusters))
-                  ("parked_on_checkpoint"  . ,(%alist-ref res 'parked-on-checkpoint))
-                  ("pack_generation"       . ,(%alist-ref res 'pack-generation))
-                  ("live_entries"          . ,(%alist-ref res 'live-entries))
-                  ("retracted_entries"     . ,(%alist-ref res 'retracted-entries))))))))
+                    (if (> (string-length s) 0) s #f))))
+      (if (and mp (not (cluster-safe-fs-path? mp)))
+        (cons "400 Bad Request"
+              (http-json-encode
+                (list->hash-table
+                  '(("ok"    . #f)
+                    ("error" . "manifest_path_traversal_rejected")))))
+        (let* ((mtx   (.@ gw gpu-mutex))
+               (res   (dynamic-wind
+                        (lambda () (mutex-lock! mtx))
+                        (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: mp))
+                        (lambda () (mutex-unlock! mtx)))))
+          (cons "200 OK"
+                (http-json-encode
+                  (list->hash-table
+                    `(("ok"                    . #t)
+                      ("cache_engine"          . "emmu-cache")
+                      ("manifest_path"         . ,(%alist-ref res 'manifest-path))
+                      ("manifest_sha256_hex"   . ,(%alist-ref res 'manifest-sha256-hex))
+                      ("rotated_prev"          . ,(if (%alist-ref res 'rotated-prev) 1 0))
+                      ("prev_manifest_path"    . ,(%alist-ref res 'prev-manifest-path))
+                      ("prev_seal_hex"         . ,(%alist-ref res 'prev-seal-hex))
+                      ("checkpointed_sessions" . ,(%alist-ref res 'checkpointed-sessions))
+                      ("checkpointed_clusters" . ,(%alist-ref res 'checkpointed-clusters))
+                      ("parked_on_checkpoint"  . ,(%alist-ref res 'parked-on-checkpoint))
+                      ("pack_generation"       . ,(%alist-ref res 'pack-generation))
+                      ("live_entries"          . ,(%alist-ref res 'live-entries))
+                      ("retracted_entries"     . ,(%alist-ref res 'retracted-entries))))))))))
    ((http-rl-match? rl "POST" "/v1/mesh/emmu/paged-bank/rehydrate")
     (let* ((obj   (http-json-parse body))
            (mp    (let ((s (http-json-extract-str obj "manifest_path" "")))
                     (if (> (string-length s) 0) s #f)))
            (af?   (let ((v (and (hash-table? obj) (hash-get obj "allow_fallback"))))
-                    (or (eq? v #t) (equal? v 1))))
-           (mtx   (.@ gw gpu-mutex))
-           (res   (dynamic-wind
-                    (lambda () (mutex-lock! mtx))
-                    (lambda () (packstore-rehydrate-paged-bank! gw manifest-path: mp allow-fallback?: af?))
-                    (lambda () (mutex-unlock! mtx)))))
-      (if (%alist-ref res 'ok)
-        (cons "200 OK"
+                    (or (eq? v #t) (equal? v 1)))))
+      (if (and mp (not (cluster-safe-fs-path? mp)))
+        (cons "400 Bad Request"
               (http-json-encode
                 (list->hash-table
-                  `(("ok"                         . #t)
-                    ("cache_engine"               . "emmu-cache")
-                    ("manifest_path"              . ,(%alist-ref res 'manifest-path))
-                    ("slot_used"                  . ,(%alist-ref res 'slot-used))
-                    ("fallback_used"              . ,(%alist-ref res 'fallback-used))
-                    ("primary_self_healed"        . ,(%alist-ref res 'primary-self-healed))
-                    ("manifest_sha256_hex"        . ,(%alist-ref res 'manifest-sha256-hex))
-                    ("rehydrated_sessions"        . ,(%alist-ref res 'rehydrated-sessions))
-                    ("rehydrated_clusters"        . ,(%alist-ref res 'rehydrated-clusters))
-                    ("active_ram_after_rehydrate" . ,(%alist-ref res 'active-ram-after-rehydrate))
-                    ("pack_generation"            . ,(%alist-ref res 'pack-generation))
-                    ("live_entries"               . ,(%alist-ref res 'live-entries))
-                    ("retracted_entries"          . ,(%alist-ref res 'retracted-entries))))))
-        (let ((st (%alist-ref res 'status)))
-          (cons (if (= st 409) "409 Conflict" "404 Not Found")
-                (http-json-encode
-                  (list->hash-table
-                    `(("ok"                  . #f)
-                      ("error"               . ,(%alist-ref res 'error))
-                      ("rehydrated_clusters" . 0)))))))))
+                  '(("ok"                  . #f)
+                    ("error"               . "manifest_path_traversal_rejected")
+                    ("rehydrated_clusters" . 0)))))
+        (let* ((mtx   (.@ gw gpu-mutex))
+               (res   (dynamic-wind
+                        (lambda () (mutex-lock! mtx))
+                        (lambda () (packstore-rehydrate-paged-bank! gw manifest-path: mp allow-fallback?: af?))
+                        (lambda () (mutex-unlock! mtx)))))
+          (if (%alist-ref res 'ok)
+            (cons "200 OK"
+                  (http-json-encode
+                    (list->hash-table
+                      `(("ok"                         . #t)
+                        ("cache_engine"               . "emmu-cache")
+                        ("manifest_path"              . ,(%alist-ref res 'manifest-path))
+                        ("slot_used"                  . ,(%alist-ref res 'slot-used))
+                        ("fallback_used"              . ,(%alist-ref res 'fallback-used))
+                        ("primary_self_healed"        . ,(%alist-ref res 'primary-self-healed))
+                        ("manifest_sha256_hex"        . ,(%alist-ref res 'manifest-sha256-hex))
+                        ("rehydrated_sessions"        . ,(%alist-ref res 'rehydrated-sessions))
+                        ("rehydrated_clusters"        . ,(%alist-ref res 'rehydrated-clusters))
+                        ("active_ram_after_rehydrate" . ,(%alist-ref res 'active-ram-after-rehydrate))
+                        ("pack_generation"            . ,(%alist-ref res 'pack-generation))
+                        ("live_entries"               . ,(%alist-ref res 'live-entries))
+                        ("retracted_entries"          . ,(%alist-ref res 'retracted-entries))))))
+            (let ((st (%alist-ref res 'status)))
+              (cons (if (= st 409) "409 Conflict" "404 Not Found")
+                    (http-json-encode
+                      (list->hash-table
+                        `(("ok"                  . #f)
+                          ("error"               . ,(%alist-ref res 'error))
+                          ("rehydrated_clusters" . 0)))))))))))
    (else #f)))
 
 ;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-84` — 239-Mutant / 31st SysML v2!)

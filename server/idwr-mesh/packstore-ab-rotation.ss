@@ -28,6 +28,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
+        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/packstore-integrity-guard)
 
 (def (%alist-ref a k)
@@ -58,12 +59,7 @@
               (get-output-string out))))))))
 
 (def (packstore-ab-write-atomic-bytes! dst-path raw-str)
-  (let ((tmp (string-append dst-path ".tmp")))
-    (call-with-output-file tmp (lambda (p) (display raw-str p)))
-    (when (file-exists? dst-path)
-      (with-exception-catcher (lambda (_) #f) (lambda () (delete-file dst-path))))
-    (rename-file tmp dst-path)
-    (string-length raw-str)))
+  (cluster-write-atomic-file! dst-path raw-str "ab"))
 
 ;; Atomically rotate a cryptographically verified `primary` manifest to
 ;; `<mpath>.prev` BEFORE overwriting `primary`. Never promotes an unverified,

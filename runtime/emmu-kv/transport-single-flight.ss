@@ -59,10 +59,22 @@
          (okm (hmac-sha256 prk +hkdf-a1-info+)))
     (equal? okm +hkdf-a1-okm32+)))
 
+(def +u64-max+ #xFFFFFFFFFFFFFFFF)
+(def +u32-max+ #xFFFFFFFF)
+
+(def (%valid-u64? x) => :boolean
+  (and (exact-integer? x) (>= x 0) (<= x +u64-max+)))
+
+(def (%valid-u32? x) => :boolean
+  (and (exact-integer? x) (>= x 0) (<= x +u32-max+)))
+
 (def (mkv-compute-chain! model-digest (quant-mode : :fixnum) (count : :fixnum)
                          (zones-u32 : :u32vector) (digs-u64 : :u64vector)
                          (out-u8 : :u8vector))
   (cond
+   ((or (not (%valid-u64? model-digest))
+        (not (%valid-u32? quant-mode)))
+    0)
    ((fx= count 0) 1)
    ((or (fx< count 0)
         (fx> count +mkv-max-blocks+)
@@ -91,7 +103,13 @@
                       (quant-mode : :fixnum) (decode-flags : :fixnum)
                       seed fact-kt (out-key32 : :u8vector))
   (if (or (fx< (u8vector-length zone-root32) 32)
-          (fx< (u8vector-length out-key32) 32))
+          (fx< (u8vector-length out-key32) 32)
+          (not (%valid-u64? edb-digest))
+          (not (%valid-u64? model-digest))
+          (not (%valid-u32? quant-mode))
+          (not (%valid-u32? decode-flags))
+          (not (%valid-u64? seed))
+          (not (%valid-u64? fact-kt)))
     0
     (let ((buf (make-u8vector 82 0)))
       (subu8vector-move! +sf-dom-bytes+ 0 10 buf 0)
@@ -133,7 +151,11 @@
                        (caps12 : :s32vector) (mtls-eligible : :fixnum)
                        payload-bytes (slab-count : :fixnum))
   (cond
-   ((fx< (s32vector-length caps12) 12) +tp-reject-no-aead+)
+   ((or (fx< (s32vector-length caps12) 12)
+        (not (exact-integer? payload-bytes))
+        (< payload-bytes 0)
+        (fx< slab-count 0))
+    +tp-reject-no-aead+)
    ((not (fx= shm-eligible 0))         +tp-shm-batch+)
    ((%tp-bypass-admissible? caps12 0 require-aead payload-bytes) +tp-rdma-tb5+)
    ((%tp-bypass-admissible? caps12 4 require-aead payload-bytes) +tp-io-uring-ktls+)

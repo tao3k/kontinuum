@@ -38,6 +38,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/csrc/ffi-idwr-emmu
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -269,6 +270,47 @@
                    (cons item ys))
                   (else (cons (car ys) (ins item (cdr ys))))))))))
 
+(def (%router-quarantined-idxs r)
+  (with-exception-catcher
+    (lambda (_e) '())
+    (lambda ()
+      (let ((hr (.@ r health-rebalance-state)))
+        (if hr
+          (%with-router-lock r
+            (lambda ()
+              (hash-keys (.@ hr quarantined-map))))
+          '())))))
+
+(def (%router-drain-ascent-eval r probes src-idx)
+  (let* ((st-pair (%with-router-lock r
+                    (lambda ()
+                      (cons (hash-keys (.@ r draining-map))
+                            (hash-keys (.@ r drained-map))))))
+         (draining-idxs (car st-pair))
+         (drained-idxs  (cdr st-pair))
+         (quar-idxs     (%router-quarantined-idxs r))
+         (all-idxs      '())
+         (healthy-idxs  '())
+         (sleeping-idxs '()))
+    (for-each
+      (lambda (p)
+        (let ((idx (router-aref p 'idx -1)))
+          (when (and (exact-integer? idx) (>= idx 0))
+            (set! all-idxs (cons idx all-idxs))
+            (when (router-aref p 'healthy #f)
+              (set! healthy-idxs (cons idx healthy-idxs)))
+            (when (router-aref p 'sleeping #f)
+              (set! sleeping-idxs (cons idx sleeping-idxs))))))
+      probes)
+    (ascent-verify-cluster-rollout-drain
+      backends:     all-idxs
+      healthy:      healthy-idxs
+      draining:     draining-idxs
+      drained:      drained-idxs
+      quarantined:  quar-idxs
+      sleeping:     sleeping-idxs
+      drain-target: src-idx)))
+
 (def (cluster-router-drain-node! r target-url target-nid probe-fn update-snap-fn)
   (let* ((policy  (unbox (.@ r policy-box)))
          (hproto  (unbox (.@ r handoff-proto-box)))
@@ -279,29 +321,40 @@
     (update-snap-fn r probes)
     (if (not src-pr)
       '((ok . #f) (status . 404) (error . "target_node_not_found"))
-      (let* ((src-b   (router-aref src-pr 'backend #f))
-             (src-idx (router-aref src-pr 'idx 0))
-             (src-url (router-aref src-b 'url ""))
-             (src-nid (router-aref src-pr 'node-id ""))
-             (peers   (%sort-peers-least-inflight
-                        (let lp ((xs probes) (out '()))
-                          (if (null? xs) (reverse out)
-                            (let ((p (car xs)))
-                              (lp (cdr xs)
-                                  (if (and (not (= (router-aref p 'idx -1) src-idx))
-                                           (router-aref p 'healthy #f))
-                                    (cons p out) out))))))))
-        (if (and (.ref mproto 'forbid-drain-last-healthy) (null? peers))
+      (let* ((src-b       (router-aref src-pr 'backend #f))
+             (src-idx     (router-aref src-pr 'idx 0))
+             (src-url     (router-aref src-b 'url ""))
+             (src-nid     (router-aref src-pr 'node-id ""))
+             (ascent-res  (%router-drain-ascent-eval r probes src-idx))
+             (elig-idxs   (router-aref ascent-res 'eligible-nodes '()))
+             (drain-ok?   (router-aref ascent-res 'drain-admitted #f))
+             (peers       (%sort-peers-least-inflight
+                            (let lp ((xs probes) (out '()))
+                              (if (null? xs) (reverse out)
+                                (let* ((p   (car xs))
+                                       (idx (router-aref p 'idx -1)))
+                                  (lp (cdr xs)
+                                      (if (and (not (= idx src-idx))
+                                               (member idx elig-idxs))
+                                        (cons p out) out))))))))
+        (if (and (.ref mproto 'forbid-drain-last-healthy)
+                 (or (not drain-ok?) (null? peers)))
           '((ok . #f) (status . 409) (error . "cannot_drain_last_healthy_node"))
-          (begin
-            (%with-router-lock r (lambda () (hash-put! (.@ r draining-map) src-idx #t)))
+          (let ((was-draining? (%with-router-lock r
+                                 (lambda ()
+                                   (let ((prev (and (hash-get (.@ r draining-map) src-idx) #t)))
+                                     (hash-put! (.@ r draining-map) src-idx #t)
+                                     prev)))))
             (let* ((inv-ep  (.ref mproto 'inventory-endpoint))
                    (exp-ep  (.ref hproto 'export-endpoint))
                    (imp-ep  (.ref hproto 'import-endpoint))
                    (max-ev  (.ref mproto 'max-evacuate-per-drain))
                    (inv-res (router-backend-http-request src-b "GET" inv-ep "" adm-tok)))
               (if (not (and (router-aref inv-res 'ok #f) (= (router-aref inv-res 'status 502) 200)))
-                '((ok . #f) (status . 502) (error . "inventory_fetch_failed"))
+                (begin
+                  (unless was-draining?
+                    (%with-router-lock r (lambda () (hash-remove! (.@ r draining-map) src-idx))))
+                  '((ok . #f) (status . 502) (error . "inventory_fetch_failed")))
                 (let* ((inv-obj  (http-json-parse (router-aref inv-res 'body "")))
                        (raw-itms (hash-get inv-obj "items"))
                        (items    (if (list? raw-itms) raw-itms '()))
