@@ -39,7 +39,8 @@
       +epistemic-governor
       +epistemic-frontier-kernels
       +lineage-pool
-      +single-node-lowmem-energy-engine)
+      +single-node-lowmem-energy-engine
+      +long-horizon-lineage-ascent-evolution)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Lineage-Attributed Credit Assignment & Pareto-Dominant Long-Horizon Evolution
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Lineage-Attributed Credit Assignment & Pareto-Dominant Long-Horizon Evolution :design:sdd:
+:PROPERTIES:
+:ID: kont-design-lineage-attributed-long-horizon-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: LineageAttributedLongHorizonEvolution
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/LineageAttributedLongHorizonEvolutionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/lineage_attributed_long_horizon_evolution_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Long-horizon policy adaptation breaks standard RL and blind evolutionary search on two structural fronts: (1) delayed scalar reward across hundreds of steps misattributes credit to innocent genes, and (2) Cross-Plane Red-Team Defect *M7* demonstrates that a candidate gaming an unsealed local proxy metric can pass a naive fitness gate while destroying previously solved milestones (`regressedMilestones > 0`). Coupling =Runtime.evolution= with Lineage causal-cone provenance and Ascent formal verification resolves both walls: Lineage restricts blame strictly to causal-cone genes (`blamedInCone == true`), while promotion requires a dual-sealed firewall (`sealEpoch == currentEpoch`, `ascentVerified == true`, `regressedMilestones == 0`, `geneDelta <= 16`, and Pareto dominance on `(milestones, -energyMicroJ, -ramKib)`). Rejected candidates roll back atomically, yielding monotonic long-horizon capability preservation across arbitrary generations `G`.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.evolution= & =Runtime.temporal-causality= | Causal-cone credit attribution, dual-sealed milestone ledger validation, and atomic rollback on Defect M7 rejection | `goodhartAccepted == 0`, `outOfConeMutationAllowed == 0`, `promotions + rollbacks == generations` | [[file:../../runtime/evolution/self-evolution-loop.ss][self-evolution-loop.ss]], [[file:../../runtime/evolution/overclock-pareto.ss][overclock-pareto.ss]] |
+| =Reasoning.ascent-think= & =Std.algorithms= | Ascent regression firewall, bounded trust-region step clamp (`<= 16`), and Tri-Plane `(Lineage + Ascent + Evolution)` dominance | Monotonic non-decreasing `championMilestones`, non-increasing `championRamKib <= 4096` | [[file:../../runtime/evolution/ascent-lineage-oracle.ss][ascent-lineage-oracle.ss]], [[file:../../std/algorithms/epistemic-governor.ss][epistemic-governor.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Lineage Causal-Cone Credit Attribution
+:PROPERTIES:
+:ID: kont-design-lale-req-1
+:SYSML_REQ: REQ-LALE-1
+:REQ_MODALITY: MUST
+:END:
+
+Policy mutation blame MUST be restricted strictly to genes inside the Lineage causal cone of the evaluated milestone segment (`blamedInCone == true`), preventing credit misattribution to innocent genes.
+
+**** Scenario: Out-Of-Cone Mutation Is Atomically Rolled Back
+- WHEN a candidate with `blamedInCone == false` proposes `8` milestones at `3072 KiB`
+- THEN admission rejects the mutation and increments `rollbacks == 1` with champion unchanged.
+
+*** Requirement: Defect M7 Dual-Sealed Regression Firewall
+:PROPERTIES:
+:ID: kont-design-lale-req-2
+:SYSML_REQ: REQ-LALE-2
+:REQ_MODALITY: MUST
+:END:
+
+Candidate promotion MUST enforce `sealEpoch == currentEpoch`, `ascentVerified == true`, `regressedMilestones == 0`, and bounded trust-region `geneDelta <= 16` so Goodhart regressions accepted stay strictly `0`.
+
+**** Scenario: Unsealed Goodhart Candidate Is Rejected With Zero Champion Regression
+- WHEN an unverified candidate from stale epoch `0` with `regressedMilestones == 2` and low energy `400 uJ` arrives
+- THEN admission rolls back atomically (`championMilestones == 4`, `goodhartAccepted == 0`, `rollbacks == 1`).
+
+*** Requirement: Monotonic Pareto Capability & Hardware Ceiling
+:PROPERTIES:
+:ID: kont-design-lale-req-3
+:SYSML_REQ: REQ-LALE-3
+:REQ_MODALITY: MUST
+:END:
+
+Across arbitrary generations, promoted policies MUST monotonically preserve or advance `championMilestones` while keeping `championRamKib <= 4096 KiB` and strictly improving energy or RAM on equal-milestone ties.
+
+**** Scenario: Dual-Sealed Equal-Milestone Energy Reduction Promotes Cleanly
+- WHEN a dual-sealed Ascent-verified candidate preserves `4` milestones while dropping energy from `1000` to `750 uJ` and RAM to `3584 KiB`
+- THEN promotion succeeds (`championEnergyMicroJ == 750`, `championRamKib == 3584`, `promotions == 1`).
+
+*** Requirement: Tri-Plane Long-Horizon Solvability Dominance
+:PROPERTIES:
+:ID: kont-design-lale-req-4
+:SYSML_REQ: REQ-LALE-4
+:REQ_MODALITY: MUST
+:END:
+
+Coupling Lineage bounded drift, Ascent zero-phantom fixpoint closure, and Evolution Pareto non-regression MUST strictly dominate unverified flat long-horizon loops across drift, soundness, milestone retention, and resource ceilings.
+
+**** Scenario: Epoch Advance Invalidates Stale Uncoupled Candidates
+- WHEN `currentEpoch` advances from `1` to `2` and an epoch-`1` candidate arrives
+- THEN the stale candidate is rolled back atomically (`rollbacks == 1`, `championMilestones == 4`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/LineageAttributedLongHorizonEvolutionSafety.lean][LineageAttributedLongHorizonEvolutionSafety.lean]] (8/8 Defect M7 Goodhart counterexample & rejection, arbitrary-generation monotonic induction, causal-cone precision, and tri-plane solvability dominance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/lineage_attributed_long_horizon_evolution_spec.qnt][lineage_attributed_long_horizon_evolution_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations, `seed=0x51286d4ee9c8698c`).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/lineage-attributed-long-horizon-evolution.sysml][lineage-attributed-long-horizon-evolution.sysml]] (`LineageAttributedLongHorizonEvolution`, `REQ-LALE-1..4`, `Audit() = true`).

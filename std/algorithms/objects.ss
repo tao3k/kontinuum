@@ -24,7 +24,8 @@
         (only-in "epistemic-governor.ss" EpistemicGovernor.)
         (only-in "epistemic-frontier-kernels.ss" EpistemicFrontierKernels.)
         "lineage-pool.ss"
-        (only-in "single-node-lowmem-energy-engine.ss" SingleNodeLowmemEnergyEngine.))
+        (only-in "single-node-lowmem-energy-engine.ss" SingleNodeLowmemEnergyEngine.)
+        (only-in "long-horizon-lineage-ascent-evolution.ss" LongHorizonLineageAscentEvolution.))
 
 (export
   SmoothRooflineOptimizer.
@@ -49,4 +50,5 @@
   EpistemicGovernor.
   EpistemicFrontierKernels.
   LineagePoolDrafter.
-  SingleNodeLowmemEnergyEngine.)
+  SingleNodeLowmemEnergyEngine.
+  LongHorizonLineageAscentEvolution.)

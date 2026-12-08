@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Eighteen Fundamental Ceilings Broken & Verified Gain Boundaries
+#+TITLE: Architecture Audit: Red-Blue Adversarial Reflection, Twenty-One Fundamental Ceilings Broken & Verified Gain Boundaries
 #+PROPERTY: ARTIFACT_CLASS architecture
 #+OPTIONS: toc:2
 
-* Architecture Audit: Red-Blue Adversarial Reflection, Eighteen Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
+* Architecture Audit: Red-Blue Adversarial Reflection, Twenty-One Fundamental Ceilings Broken & Verified Gain Boundaries :architecture:audit:sdd:
 :PROPERTIES:
 :ID: kont-arch-red-blue-ceiling-break-audit
 :ARTIFACT_KIND: architecture
@@ -21,9 +21,9 @@
 :QUINT_SPEC: dev/proofs/quint/red_blue_adversarial_stress_spec.qnt
 :END:
 
-** 1. Eighteen Fundamental Ceilings Broken (Beyond Bandwidth, Transformer Attention History & Single-Vendor Silicon)
+** 1. Twenty-One Fundamental Ceilings Broken (Beyond Bandwidth, Single-Node Silicon & Long-Horizon Agent Collapse)
 
-Kontinuum does not merely optimize local inference throughput; it dismantles eighteen structural ceilings hard-wired into mainstream Transformer engines, single-vendor accelerators, static compilers, and forward-only runtimes:
+Kontinuum does not merely optimize local inference throughput; it dismantles twenty-one structural ceilings hard-wired into mainstream Transformer engines, single-vendor accelerators, stateless long-horizon agents, static compilers, and forward-only runtimes:
 
 | # | Fundamental Ceiling Broken | Root Structural Cause in Mainstream Systems | Kontinuum Architectural Breakthrough | Fundamental Problem Solved |
 |---|---|---|---|---|
@@ -45,6 +45,9 @@ Kontinuum does not merely optimize local inference throughput; it dismantles eig
 | *16* | *Growing `O(N)` Transformer Attention-History & FP16/Q4 Low-RAM Wall* | Retaining linear per-token attention keys across long chat sessions and FP16/Q4 weights provably OOMs cheap single machines and degrades ITL linearly with turn count | *Keyless Constant-Memory State Folding* (`O(1)` folded recurrent state + `<= 32` bounded sparse exact-recall anchors + margin-safe `<= 2`-bit LUT weights `>= 8x` smaller than FP16) | Constant `O(1)` working RAM (`<= 2048 MiB`) and constant interactive chat ITL (`<= 8000 us`) with `0` argmax flips across arbitrary turns ([[file:../designs/keyless-constant-memory-state-folding-architecture.org][spec]]) |
 | *17* | *Peak-TFLOPS Vanity & CUDA-Only Silicon Homogeneity* | Waking high-power Matrix/Cube arrays for narrow-batch chat wastes Joules, trips thermal throttling, and locks engines to one vendor while unfenced UB writes corrupt tensors | *Energy-Optimal Asymmetric Silicon Lowering* (`J/VCA` break-even router across Ascend DaVinci Cube/Vector/UB, Apple Metal/AMX, and Commodity CPU + Defect M4 ping-pong UB fence + `<= 35000 mW` TDP cap) | Strictly lower Joules/answer and latency on low-cost & Huawei Ascend hardware with `0` UB bank races and `0` multi-backend drift ([[file:../designs/asymmetric-silicon-energy-optimal-lowering-architecture.org][spec]]) |
 | *18* | *Fit-Full-Model-in-RAM-or-Swap-Collapse Wall* | Relying on OS `mmap`/swap demand-paging on low-RAM single machines stalls interactive chat on every synchronous page fault, while unfenced prefetch rings clobber active layers | *Zero-Swap Overlapped Ping-Pong Weight Streaming & Fused Register/UB Dequant* (`2`-slot generation-fenced ring + `prefetchUs <= computeUs` + `0` FP16 DRAM spills + Defect M5 guard) | Depth-independent working RAM (`<= 512 MiB`) with `0` swap faults, `0` active-slot clobbers, and full I/O latency hiding ([[file:../designs/zero-swap-streaming-chat-latency-architecture.org][spec]]) |
+| *19* | *Long-Horizon Compounding Drift `(1 - eps)^H -> 0` & Dead-Branch Transcript Pollution* | Unverified flat autoregressive/ReAct chains accumulate unbounded drift across `H` steps and retain failed backtracking branches in linear context until memory and signal collapse | *Lineage Bi-Temporal Causal-Provenance DAG* (verifier-fenced sub-horizon cap `K_max = 8`, exact `0` drift reset on verified milestone seal, pre-read Dusa `bot` excision with `0` dead reads, constant `<= 4096 B` active frontier) | Breaks exponential long-horizon drift collapse and transcript bloat across arbitrary horizon `H` ([[file:../designs/long-horizon-lineage-causal-collapse-architecture.org][spec]]) |
+| *20* | *Cyclic Non-Monotonic Planning Oscillation, `O(H^2)` Subgoal Re-Derivation & Defect M6 Phantom Leakage* | Unstratified symbolic-neural loops oscillate forever on negated cycles, re-derive known subgoals from scratch, and leak retracted stale-epoch facts across backtracking boundaries | *Ascent Stratified Semi-Naive Monotonic Fixpoint* (finite Herbrand Lyapunov bound `<= D` productive steps, `0` redundant derivations, bitwise-OR SMP confluence, Defect M6 `factEpoch == lineageEpoch and branchAlive` fence) | Exact finite confluent long-horizon subgoal closure with `0` phantom derivations under arbitrary retractions ([[file:../designs/ascent-monotonic-long-horizon-fixpoint-architecture.org][spec]]) |
+| *21* | *Delayed Long-Horizon Credit Assignment Collapse & Defect M7 Goodhart Policy Regression* | Blind global-reward mutation over long horizons misattributes credit across `H` steps and accepts unsealed proxy-gaming policies that silently destroy earlier solved milestones | *Lineage-Attributed Credit Assignment & Dual-Sealed Pareto Evolution* (causal-cone gene blame, Ascent regression firewall `regressed == 0`, bounded trust region `<= 16`, dual-sealed Pareto promotion with atomic rollback) | Monotonic non-regressing long-horizon policy self-improvement across arbitrary generations with `0` Goodhart regressions ([[file:../designs/lineage-attributed-long-horizon-evolution-architecture.org][spec]]) |
 
 ** 2. Red-Team vs. Blue-Team Adversarial Stress-Test Matrix
 
