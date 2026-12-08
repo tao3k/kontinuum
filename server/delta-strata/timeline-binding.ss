@@ -34,6 +34,30 @@
         make-policy-bound-timeline
         dispatch-policy-timeline-route)
 
+(def %tl-atomic-seq-mu (make-mutex 'timeline-atomic-write-seq))
+(def %tl-atomic-seq 0)
+
+(def (%tl-write-atomic-string! (out-path : :string) (payload : :string))
+  (let* ((seq (begin
+                (mutex-lock! %tl-atomic-seq-mu)
+                (try
+                  (set! %tl-atomic-seq (fx+ %tl-atomic-seq 1))
+                  %tl-atomic-seq
+                  (finally (mutex-unlock! %tl-atomic-seq-mu)))))
+         (tmp (string-append out-path ".tl." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (display payload p)
+          (force-output p)))
+      (rename-file tmp out-path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+
 (def (%copy-cut-hash e)
   (let ((cp-h (make-hash-table)))
     (for-each (lambda (k) (hash-put! cp-h k (hash-get e k))) (hash-keys e))
@@ -393,7 +417,7 @@
                     (set-box! prunes-b (append (unbox prunes-b) (list edge)))
                     (values #t 200 edge))))))
         .save-disk!:
-          ;; Double-sealed atomic persistence (`.tmp` + `rename-file`, REQ-IDWR-42..45 style).
+          ;; Whole-document canonical-JSON double-sealed PID+seq atomic persistence (ADR-0181, REQ-JPROTO-103).
           (lambda ((out-path : :string))
             (with-lock
               (lambda ()
@@ -415,21 +439,22 @@
                                      ("merge_nodes"      merges)
                                      ("prune_edges"      prunes)
                                      ("outer_fnv64_seal" outer)))
-                       (tmp    (string-append out-path ".tmp")))
-                  (call-with-output-file tmp
-                    (lambda (p) (display (tl-to-json doc) p)))
-                  (rename-file tmp out-path)
+                       (fseal  (compute-full-snapshot-seal doc)))
+                  (hash-put! doc "full_doc_fnv64_seal" fseal)
+                  (%tl-write-atomic-string! out-path (tl-canonical-json doc))
                   (values #t 200
-                          (hash ("path"             out-path)
-                                ("session_count"    (hash-length sessions-ht))
-                                ("branch_edges"     (length edges))
-                                ("fork_edges"       (length forks))
-                                ("merge_nodes"      (length merges))
-                                ("prune_edges"      (length prunes))
-                                ("outer_fnv64_seal" outer)))))))
+                          (hash ("path"                out-path)
+                                ("session_count"       (hash-length sessions-ht))
+                                ("branch_edges"        (length edges))
+                                ("fork_edges"          (length forks))
+                                ("merge_nodes"         (length merges))
+                                ("prune_edges"         (length prunes))
+                                ("outer_fnv64_seal"    outer)
+                                ("full_doc_fnv64_seal" fseal)))))))
         .load-disk!:
-          ;; Fail-closed reload: verifies schema, every per-turn FNV-64 chain, every
-          ;; branch/fork/merge/prune seal, and outer FNV-64 seal BEFORE swapping live memory!
+          ;; Fail-closed reload: enforces exact top-level key set, canonical raw-byte parity,
+          ;; whole-document `full_doc_fnv64_seal`, per-turn FNV-64 chain, every branch/fork/
+          ;; merge/prune seal, and `outer_fnv64_seal` BEFORE swapping live memory!
           (lambda ((in-path : :string))
             (if (not (file-exists? in-path))
               (values #f 404 'snapshot-not-found)
@@ -437,67 +462,76 @@
                      (doc (and (string? raw) (tl-parse-json raw))))
                 (if (not doc)
                   (values #f 422 'corrupt-timeline-json)
-                  (let ((sch    (hash-get doc "schema"))
-                        (smap   (hash-get doc "sessions"))
-                        (edges  (hash-get doc "branch_edges"))
-                        (forks  (or (hash-get doc "fork_edges") '()))
-                        (merges (or (hash-get doc "merge_nodes") '()))
-                        (prunes (or (hash-get doc "prune_edges") '()))
-                        (outer  (hash-get doc "outer_fnv64_seal")))
-                    (if (not (and (equal? sch +policy-timeline-schema+)
-                                  (hash-table? smap)
-                                  (list? edges)
-                                  (list? forks)
-                                  (list? merges)
-                                  (list? prunes)
-                                  (string? outer)))
-                      (values #f 422 'invalid-timeline-schema)
-                      (let* ((chains-ok?
-                               (let lp ((ks (hash-keys smap)))
-                                 (if (null? ks) #t
-                                   (let ((cs (hash-get smap (car ks))))
-                                     (and (list? cs)
-                                          (verify-chain-oldest-first cs)
-                                          (lp (cdr ks)))))))
-                             (edges-ok?
-                               (let lp ((es edges))
-                                 (if (null? es) #t
-                                   (and (verify-edge (car es)) (lp (cdr es))))))
-                             (forks-ok?
-                               (let lp ((fs forks))
-                                 (if (null? fs) #t
-                                   (and (verify-fork-edge (car fs)) (lp (cdr fs))))))
-                             (merges-ok?
-                               (let lp ((ms merges))
-                                 (if (null? ms) #t
-                                   (and (verify-merge-node (car ms)) (lp (cdr ms))))))
-                             (prunes-ok?
-                               (let lp ((ps prunes))
-                                 (if (null? ps) #t
-                                   (and (verify-prune-edge (car ps)) (lp (cdr ps))))))
-                             (calc (tl-hex64 (fnv64-string
-                                             (canonical-snapshot-payload
-                                               smap edges forks merges prunes)))))
-                        (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? prunes-ok?
-                                      (equal? outer calc)))
-                          (values #f 422 'tampered-timeline-snapshot)
-                          (with-lock
-                            (lambda ()
-                              (set! sessions-ht (make-hash-table))
-                              (for-each (lambda (k) (hash-put! sessions-ht k (hash-get smap k)))
-                                        (hash-keys smap))
-                              (set-box! edges-b edges)
-                              (set-box! forks-b forks)
-                              (set-box! merges-b merges)
-                              (set-box! prunes-b prunes)
-                              (values #t 200
-                                      (hash ("path"             in-path)
-                                            ("session_count"    (hash-length sessions-ht))
-                                            ("branch_edges"     (length edges))
-                                            ("fork_edges"       (length forks))
-                                            ("merge_nodes"      (length merges))
-                                            ("prune_edges"      (length prunes))
-                                            ("outer_fnv64_seal" outer)))))))))))))
+                  (if (not (verify-snapshot-top-keys doc))
+                    (values #f 422 'invalid-timeline-schema)
+                    (let ((sch    (hash-get doc "schema"))
+                          (smap   (hash-get doc "sessions"))
+                          (edges  (hash-get doc "branch_edges"))
+                          (forks  (hash-get doc "fork_edges"))
+                          (merges (hash-get doc "merge_nodes"))
+                          (prunes (hash-get doc "prune_edges"))
+                          (outer  (hash-get doc "outer_fnv64_seal"))
+                          (fseal  (hash-get doc "full_doc_fnv64_seal")))
+                      (if (not (and (equal? sch +policy-timeline-schema+)
+                                    (hash-table? smap)
+                                    (list? edges)
+                                    (list? forks)
+                                    (list? merges)
+                                    (list? prunes)
+                                    (string? outer)
+                                    (string? fseal)))
+                        (values #f 422 'invalid-timeline-schema)
+                        (let* ((chains-ok?
+                                 (let lp ((ks (hash-keys smap)))
+                                   (if (null? ks) #t
+                                     (let ((cs (hash-get smap (car ks))))
+                                       (and (list? cs)
+                                            (verify-chain-oldest-first cs)
+                                            (lp (cdr ks)))))))
+                               (edges-ok?
+                                 (let lp ((es edges))
+                                   (if (null? es) #t
+                                     (and (verify-edge (car es)) (lp (cdr es))))))
+                               (forks-ok?
+                                 (let lp ((fs forks))
+                                   (if (null? fs) #t
+                                     (and (verify-fork-edge (car fs)) (lp (cdr fs))))))
+                               (merges-ok?
+                                 (let lp ((ms merges))
+                                   (if (null? ms) #t
+                                     (and (verify-merge-node (car ms)) (lp (cdr ms))))))
+                               (prunes-ok?
+                                 (let lp ((ps prunes))
+                                   (if (null? ps) #t
+                                     (and (verify-prune-edge (car ps)) (lp (cdr ps))))))
+                               (calc  (tl-hex64 (fnv64-string
+                                                (canonical-snapshot-payload
+                                                  smap edges forks merges prunes))))
+                               (fcalc (compute-full-snapshot-seal doc))
+                               (raw-ok? (string=? raw (tl-canonical-json doc))))
+                          (if (not (and chains-ok? edges-ok? forks-ok? merges-ok? prunes-ok?
+                                        (equal? outer calc)
+                                        (equal? fseal fcalc)
+                                        raw-ok?))
+                            (values #f 422 'tampered-timeline-snapshot)
+                            (with-lock
+                              (lambda ()
+                                (set! sessions-ht (make-hash-table))
+                                (for-each (lambda (k) (hash-put! sessions-ht k (hash-get smap k)))
+                                          (hash-keys smap))
+                                (set-box! edges-b edges)
+                                (set-box! forks-b forks)
+                                (set-box! merges-b merges)
+                                (set-box! prunes-b prunes)
+                                (values #t 200
+                                        (hash ("path"                in-path)
+                                              ("session_count"       (hash-length sessions-ht))
+                                              ("branch_edges"        (length edges))
+                                              ("fork_edges"          (length forks))
+                                              ("merge_nodes"         (length merges))
+                                              ("prune_edges"         (length prunes))
+                                              ("outer_fnv64_seal"    outer)
+                                              ("full_doc_fnv64_seal" fseal))))))))))))))
         .summary:
           (lambda ()
             (with-lock

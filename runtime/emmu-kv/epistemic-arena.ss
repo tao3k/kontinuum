@@ -23,6 +23,7 @@
         +emmu-native-flag-verified+
         emmu-arena-create-native
         emmu-arena-free-native!
+        emmu-arena-closed-native?
         emmu-planes-disjoint-native
         emmu-publish-native!
         emmu-pcore-read-native
@@ -121,13 +122,19 @@
     (fx+ (bit-count (bitwise-xor a0 b0))
          (bit-count (bitwise-xor a1 b1)))))
 
+(def (%emmu-u32-exact? x)
+  (and (integer? x) (exact? x) (>= x 0) (<= x #xFFFFFFFF)))
+
+(def (%emmu-finite-fl? x)
+  (and (flonum? x) (not (flnan? x)) (not (flinfinite? x))))
+
 (def (%shadow-price-f32 (prefill-flops-k : :fixnum) (verified-work-us : :fixnum)
                         (bytes : :fixnum) (decay : :flonum) (gamma : :flonum)) => :flonum
   (let* ((denom (if (fx> bytes 0) (exact->inexact bytes) 1.0))
-         (d     (if (fl> decay 0.0) decay 0.0))
-         (g     (if (fl> gamma 0.0) gamma 0.0))
-         (num   (fl+ (exact->inexact prefill-flops-k)
-                     (fl* g (exact->inexact verified-work-us)))))
+         (d     (if (and (%emmu-finite-fl? decay) (fl> decay 0.0)) decay 0.0))
+         (g     (if (and (%emmu-finite-fl? gamma) (fl> gamma 0.0)) gamma 0.0))
+         (num   (fl+ (exact->inexact (fxmax 0 prefill-flops-k))
+                     (fl* g (exact->inexact (fxmax 0 verified-work-us))))))
     (fl* (fl/ num denom) d)))
 
 (def (emmu-arena-create-native (capacity : :fixnum))
@@ -162,8 +169,14 @@
   (when (emmu-native-arena? a)
     (%with-arena-lock a
       (lambda ()
-        (emmu-native-arena-closed?-set! a #t))))
+        (emmu-native-arena-closed?-set! a #t)
+        (emmu-native-arena-quarantined-set! a 1))))
   (void))
+
+(def (emmu-arena-closed-native? a) => :boolean
+  (if (not (emmu-native-arena? a))
+    #t
+    (if (%with-arena-lock a (lambda () (emmu-native-arena-closed? a))) #t #f)))
 
 ;; Plane A and Plane B are separate Gambit vector objects (strictly disjoint).
 (def (emmu-planes-disjoint-native a) => :fixnum
@@ -183,7 +196,13 @@
           (fx>= slot (emmu-native-arena-capacity a))
           (not (u8vector? h-spine))
           (fx< (u8vector-length h-spine) 32)
-          (fx<= domain-tag 0))
+          (fx<= domain-tag 0)
+          (not (%emmu-u32-exact? domain-tag))
+          (fx< token-len 0)
+          (fx< max-rho-q16 0)
+          (fx< segment-role 0)
+          (not (%emmu-u32-exact? phys-slab-id))
+          (not (%emmu-u32-exact? scope-ckpt-id)))
     0
     (%with-arena-lock a
       (lambda ()
@@ -261,11 +280,17 @@
   (if (or (not (emmu-native-arena? a))
           (emmu-native-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-native-arena-capacity a))
+          (fx< flops-k 0)
+          (not (%emmu-u32-exact? work-us))
+          (fx< bytes 0)
+          (not (%emmu-finite-fl? decay))
+          (not (%emmu-finite-fl? gamma)))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (fx= (u8vector-ref (emmu-native-arena-thermo-phase a) slot) +emmu-native-phase-free+)
+        (if (or (emmu-native-arena-closed? a)
+                (fx= (u8vector-ref (emmu-native-arena-thermo-phase a) slot) +emmu-native-phase-free+))
           0
           (begin
             (u32vector-set! (emmu-native-arena-verified-us a) slot work-us)
@@ -277,7 +302,8 @@
   (if (or (not (emmu-native-arena? a))
           (emmu-native-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-native-arena-capacity a))
+          (not (%emmu-u32-exact? dred-epoch)))
     0
     (%with-arena-lock a
       (lambda ()
@@ -319,7 +345,8 @@
   (if (or (not (emmu-native-arena? a))
           (emmu-native-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-native-arena-capacity a))
+          (not (%emmu-u32-exact? nvme-block-id)))
     0
     (%with-arena-lock a
       (lambda ()
@@ -348,7 +375,8 @@
           (fx< slot 0)
           (fx>= slot (emmu-native-arena-capacity a))
           (not (u8vector? expected-h-spine))
-          (fx< (u8vector-length expected-h-spine) 32))
+          (fx< (u8vector-length expected-h-spine) 32)
+          (not (%emmu-u32-exact? restored-slab-id)))
     0
     (%with-arena-lock a
       (lambda ()
@@ -418,25 +446,34 @@
     0
     (%with-arena-lock a
       (lambda ()
-        (let ((r (fx+ (emmu-native-arena-consecutive-rollbacks a) 1)))
-          (emmu-native-arena-consecutive-rollbacks-set! a r)
-          (when (fx>= r 2)
-            (emmu-native-arena-quarantined-set! a 1))
-          (emmu-native-arena-quarantined a))))))
+        (if (emmu-native-arena-closed? a)
+          1
+          (let ((r (fx+ (emmu-native-arena-consecutive-rollbacks a) 1)))
+            (emmu-native-arena-consecutive-rollbacks-set! a r)
+            (when (fx>= r 2)
+              (emmu-native-arena-quarantined-set! a 1))
+            (emmu-native-arena-quarantined a)))))))
 
 (def (emmu-firewall-quarantined-native a)
   (if (not (emmu-native-arena? a))
     1
-    (%with-arena-lock a (lambda () (emmu-native-arena-quarantined a)))))
+    (%with-arena-lock a
+      (lambda ()
+        (if (emmu-native-arena-closed? a)
+          1
+          (emmu-native-arena-quarantined a))))))
 
 (def (emmu-firewall-reset-native! a)
   (if (not (emmu-native-arena? a))
     0
     (%with-arena-lock a
       (lambda ()
-        (emmu-native-arena-quarantined-set! a 0)
-        (emmu-native-arena-consecutive-rollbacks-set! a 0)
-        1))))
+        (if (emmu-native-arena-closed? a)
+          0
+          (begin
+            (emmu-native-arena-quarantined-set! a 0)
+            (emmu-native-arena-consecutive-rollbacks-set! a 0)
+            1))))))
 
 (def (emmu-ghost-scan-native a query-sig (req-domain : :fixnum)
                              (max-hamming : :fixnum) out5)
@@ -536,7 +573,12 @@
            (s32-thresh   (f64vector-ref p-f64 0))
            (cal-raw-tps  (f64vector-ref p-f64 1))
            (tgt-eff-tps  (f64vector-ref p-f64 2)))
-      (if (or (fx<= req-dom 0) (fx<= total-toks 0) (fl<= cal-raw-tps 0.0))
+      (if (or (fx<= req-dom 0) (fx<= total-toks 0)
+              (not (%emmu-finite-fl? s32-thresh))
+              (not (%emmu-finite-fl? cal-raw-tps))
+              (not (%emmu-finite-fl? tgt-eff-tps))
+              (fl<= cal-raw-tps 0.0)
+              (fl< tgt-eff-tps 0.0))
         0
         (let* ((t0 (time->seconds (current-time)))
                ;; 1. Anti-Trap quarantine check & fail-closed demotion

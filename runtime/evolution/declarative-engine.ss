@@ -277,12 +277,34 @@
   (%json-hash-equal? (proto->json-hash contract a)
                      (proto->json-hash contract b)))
 
+(def %evo-decl-atomic-mu (make-mutex 'evo-decl-atomic-seq))
+(def %evo-decl-atomic-seq 0)
+
 (def (evolution-save-snapshot! contract path proto)
-  (let* ((vproto (validate contract proto))
-         (js     (call-with-output-string
-                   (lambda (p) (write-json p (proto->json-hash contract vproto))))))
-    (call-with-output-file path (lambda (p) (display js p) (newline p)))
-    path))
+  (let* ((vproto   (validate contract proto))
+         (js       (call-with-output-string
+                     (lambda (p) (write-json p (proto->json-hash contract vproto)))))
+         (seq      (begin
+                     (mutex-lock! %evo-decl-atomic-mu)
+                     (try
+                       (set! %evo-decl-atomic-seq (fx+ %evo-decl-atomic-seq 1))
+                       %evo-decl-atomic-seq
+                       (finally (mutex-unlock! %evo-decl-atomic-mu)))))
+         (tmp      (string-append path ".evo." (number->string (##os-getpid)) "."
+                                  (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (display js p)
+          (newline p)
+          (force-output p)))
+      (rename-file tmp path)
+      (set! renamed? #t)
+      path
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (evolution-load-snapshot contract path base-proto)
   (validate contract (json-proto-decode contract path base: base-proto file?: #t)))

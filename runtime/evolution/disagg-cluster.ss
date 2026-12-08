@@ -77,7 +77,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/evolution/transport-interface
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/ensemble-federation
@@ -437,7 +437,7 @@
 
 (def (disagg-slab-worker? x) (%disagg-worker? x))
 (def (disagg-worker-did (w : %disagg-worker))
-  (ensemble-host-did (%disagg-worker-host w)))
+  (EnsembleWireTransport-did (%disagg-worker-host w)))
 (def (disagg-worker-data-addrs (w : %disagg-worker))
   (%disagg-worker-data-addrs w))
 (def (disagg-worker-policy (w : %disagg-worker))
@@ -463,11 +463,12 @@
                               ledger: (ledger #f)
                               policy: (policy EvolvableDisaggClusterPolicy.)
                               bind-addr: (bind-addr (InetAddress localhost4 0)))
-  (let* ((pol     (or policy EvolvableDisaggClusterPolicy.))
+  (let* ((tx      (EnsembleWireTransport host))
+         (pol     (or policy EvolvableDisaggClusterPolicy.))
          (stripes (max 1 (.@ pol data_lane_stripes)))
-         (daddrs  (ensemble-host-listen-data! host bind-addr stripes)))
+         (daddrs  (EnsembleWireTransport-listen-data! tx bind-addr stripes)))
     (make-%disagg-worker
-      host wire-node ledger pol daddrs
+      tx wire-node ledger pol daddrs
       (make-hash-table) '() (make-mutex 'disagg-slab-worker)
       #f 0 0 0 0 0 0 #f)))
 
@@ -529,9 +530,9 @@
          (wn        (%disagg-worker-wire-node w))
          (ledger    (%disagg-worker-ledger w))
          (pol       (%disagg-worker-policy w))
-         (src-did   (raw-slab-peer-did msg))
-         (tag       (raw-slab-tag msg))
-         (raw-bytes (raw-slab-bytes msg))
+         (src-did   (evolution-raw-slab-peer-did msg))
+         (tag       (evolution-raw-slab-tag msg))
+         (raw-bytes (evolution-raw-slab-bytes msg))
          (blen      (u8vector-length raw-bytes))
          (max-sb    (.@ pol max_slab_bytes))
          (ucan?     (.@ pol require_ucan_admission))
@@ -544,7 +545,7 @@
       (do-with-lock (%disagg-worker-mu w)
         (set! (%disagg-worker-slab-rejects w)
           (fx+ (%disagg-worker-slab-rejects w) 1)))
-      (ensemble-host-recycle-rx-slab! host raw-bytes))
+      (EnsembleWireTransport-recycle-rx-slab! host raw-bytes))
      (else
       (let-values (((pkey expected-dig) (%string-split-pipe tag)))
         (let ((actual-dig (if dig? (disagg-u8vector-digest raw-bytes) "")))
@@ -553,9 +554,9 @@
               (do-with-lock (%disagg-worker-mu w)
                 (set! (%disagg-worker-digest-rejects w)
                   (fx+ (%disagg-worker-digest-rejects w) 1)))
-              (ensemble-host-recycle-rx-slab! host raw-bytes))
+              (EnsembleWireTransport-recycle-rx-slab! host raw-bytes))
             (let ((copy (%copy-u8vector raw-bytes)))
-              (ensemble-host-recycle-rx-slab! host raw-bytes)
+              (EnsembleWireTransport-recycle-rx-slab! host raw-bytes)
               (do-with-lock (%disagg-worker-mu w)
                 (hash-put! (%disagg-worker-prefix-store w) pkey copy)
                 (set! (%disagg-worker-rx-slabs w)
@@ -570,7 +571,7 @@
            (spawn/name (list 'disagg-slab-worker (disagg-worker-did w))
              (lambda ()
                (ActorHost-register!
-                 (ensemble-host-actor-host (%disagg-worker-host w))
+                 (EnsembleWireTransport-actor-host (%disagg-worker-host w))
                  +disagg-slab-actor-name+)
                (do-with-lock (%disagg-worker-mu w)
                  (set! (%disagg-worker-running? w) #t))
@@ -583,7 +584,7 @@
                        (set! (%disagg-worker-running? w) #f))
                      (when (cdr msg)
                        (completion-post! (cdr msg) #t)))
-                    ((raw-slab-message? msg)
+                    ((evolution-raw-slab-message? msg)
                      (with-catch void (lambda () (%handle-inbound-raw-slab! w msg)))
                      (loop))
                     (else (loop)))))))))
@@ -603,7 +604,7 @@
         (with-catch void (lambda () (completion-wait! done)))))))
 
 (def (disagg-worker-connect-data! (w : %disagg-worker) (peer-did : :string) (lane-addrs : :list))
-  (ensemble-host-connect-data! (%disagg-worker-host w) peer-did lane-addrs))
+  (EnsembleWireTransport-connect-data! (%disagg-worker-host w) peer-did lane-addrs))
 
 (def (%make-handoff-report ok? tdid sid ssent bsent sskip bsave dskip? rsn)
   (validate DisaggSlabHandoffReport
@@ -674,7 +675,7 @@
                 (let ((tag (if dig?
                              (string-append pkey "|" (disagg-u8vector-digest bytes))
                              pkey)))
-                  (ensemble-host-send-raw-slab!
+                  (EnsembleWireTransport-send-raw-slab!
                     host target-did +disagg-slab-actor-name+ tag stream-id idx bytes)
                   (lp (cdr xs) (fx+ idx 1) (fx+ sent 1) (fx+ bsent blen) skipped bsaved)))))))
       (lambda (v) v))))

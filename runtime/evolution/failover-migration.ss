@@ -62,7 +62,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/evolution/transport-interface
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -436,7 +436,7 @@
   #t)
 
 (def (failover-coordinator-attach-hooks! coord)
-  (ensemble-host-set-disconnect-hook!
+  (EnsembleWireTransport-set-disconnect-hook!
     (%failover-coord-host coord)
     (lambda (peer-did)
       (do-with-lock (%failover-coord-mu coord)

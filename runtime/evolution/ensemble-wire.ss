@@ -83,7 +83,7 @@
         :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/evolution/transport-interface
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -339,9 +339,10 @@
        federation-policy: (fpol EvolvableFederationPolicy.)
        trusted-issuers: (issuers '())
        manifest-path: (mpath #f))
-  (make-%wire-node
-    host
-    (ensemble-host-did host)
+  (let ((tx (EnsembleWireTransport host)))
+    (make-%wire-node
+      tx
+      (EnsembleWireTransport-did tx)
     overlay
     ledger
     local-eval-fn!
@@ -358,7 +359,7 @@
     (make-mutex 'evolution-wire-node)
     0
     0
-    0))
+    0)))
 
 (def (ensemble-wire-did node) (%wire-node-did node))
 (def (ensemble-wire-listen-addr node) (%wire-node-listen-addr node))
@@ -592,8 +593,8 @@
 ;; ============================================================================
 (def (ensemble-wire-start! node listen-addr: (addr (InetAddress localhost4 0)))
   (let* ((host  (%wire-node-host node))
-         (ahost (ensemble-host-actor-host host))
-         (bound (ensemble-host-listen! host addr))
+         (ahost (EnsembleWireTransport-actor-host host))
+         (bound (EnsembleWireTransport-listen! host addr))
          (ready (make-completion 'evo-wire-ready)))
     (set! (%wire-node-listen-addr node) bound)
     (set! (%wire-node-running? node) #t)
@@ -624,13 +625,13 @@
                                         (let ((r (%handle-inbound-push! node src-did lease-json bundle-json)))
                                           (if (string? r) (values r #f) r))))
                             (--> rep-json)
-                            ;; Physically sever live mTLS TCP link AFTER flushing the reply!
+                            ;; Physically sever live mTLS TCP link AFTER the TX coalescer flushes the reply!
                             (when disc?
                               (spawn/name (list 'evo-wire-disc src-did)
                                 (lambda ()
                                   (thread-sleep! 0.025)
                                   (with-catch void
-                                    (lambda () (ensemble-host-disconnect-peer! host src-did))))))))
+                                    (lambda () (EnsembleWireTransport-disconnect-peer! host src-did))))))))
                         (loop))
                        ('wire-stop
                         (--> 'stopped)))))))))
@@ -641,7 +642,7 @@
 (def (ensemble-wire-stop! node)
   (when (%wire-node-running? node)
     (set! (%wire-node-running? node) #f)
-    (let ((ahost (ensemble-host-actor-host (%wire-node-host node)))
+    (let ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node)))
           (th    (%wire-node-actor-thread node)))
       (with-catch void
         (lambda ()
@@ -662,19 +663,19 @@
             (loop (+ attempts 1)))
           (raise e)))
       (lambda ()
-        (ensemble-host-connect! (%wire-node-host node) remote-did remote-addrs)))))
+        (EnsembleWireTransport-connect! (%wire-node-host node) remote-did remote-addrs)))))
 
 ;; ============================================================================
 ;; Client-Side Binary mTLS RPCs (`push-bundle!` & 2-Phase Lazy `sync-peer!`)
 ;; ============================================================================
 (def (%wire-rpc-call node remote-did msg)
-  (let* ((ahost (ensemble-host-actor-host (%wire-node-host node)))
+  (let* ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node)))
          (tmo-s (/ (exact->inexact (.@ (%wire-node-wire-pol node) rpc_timeout_ms)) 1000.0))
          (dest  (Handle remote-did +evolution-gossip-actor-name+)))
     (parameterize ((current-actor-host ahost))
       (let ((res (actor-call dest msg proto:/kontinuum-evolution-gossip timeout: tmo-s)))
-        (if (peer-disconnected-reply? res)
-          (error "remote evolution wire peer disconnected" (peer-disconnected-did res))
+        (if (evolution-peer-disconnected-reply? res)
+          (error "remote evolution wire peer disconnected" (evolution-peer-disconnected-did res))
           res)))))
 
 (def (ensemble-wire-push-bundle! node remote-did bundle-or-json lease: (lease-arg #f))

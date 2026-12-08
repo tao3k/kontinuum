@@ -14,6 +14,7 @@
 
 (export +policy-timeline-schema+
         tl-to-json
+        tl-canonical-json
         tl-parse-json
         tl-sort-strings
         tl-hex64
@@ -33,7 +34,9 @@
         compute-prune-seal
         verify-prune-edge
         expected-merged-policy-seal
-        canonical-snapshot-payload)
+        canonical-snapshot-payload
+        compute-full-snapshot-seal
+        verify-snapshot-top-keys)
 
 (def +policy-timeline-schema+ "kontinuum.policy-bound-timeline.v1")
 
@@ -43,6 +46,47 @@
 (def (tl-to-json obj) => :string
   (let ((sp (open-output-string)))
     (write-json sp obj)
+    (get-output-string sp)))
+
+;; Recursive deterministic sorted-key canonical JSON serializer (ADR-0181, REQ-JPROTO-103).
+;; Eliminates hash-iteration-order nondeterminism and guarantees every byte of an
+;; on-disk timeline snapshot is covered by `full_doc_fnv64_seal`.
+(def (%write-canonical-json sp obj)
+  (cond
+   ((hash-table? obj)
+    (display "{" sp)
+    (let lp ((ks (tl-sort-strings (hash-keys obj))) (first? #t))
+      (unless (null? ks)
+        (unless first? (display "," sp))
+        (let ((k (car ks)))
+          (write-json sp k)
+          (display ":" sp)
+          (%write-canonical-json sp (hash-get obj k)))
+        (lp (cdr ks) #f)))
+    (display "}" sp))
+   ((list? obj)
+    (display "[" sp)
+    (let lp ((xs obj) (first? #t))
+      (unless (null? xs)
+        (unless first? (display "," sp))
+        (%write-canonical-json sp (car xs))
+        (lp (cdr xs) #f)))
+    (display "]" sp))
+   ((vector? obj)
+    (display "[" sp)
+    (let ((n (vector-length obj)))
+      (let lp ((i 0))
+        (when (fx< i n)
+          (when (fx> i 0) (display "," sp))
+          (%write-canonical-json sp (vector-ref obj i))
+          (lp (fx+ i 1)))))
+    (display "]" sp))
+   (else
+    (write-json sp obj))))
+
+(def (tl-canonical-json obj) => :string
+  (let ((sp (open-output-string)))
+    (%write-canonical-json sp obj)
     (get-output-string sp)))
 
 (def (tl-parse-json (s : :string))
@@ -313,3 +357,32 @@
                         prunes)))))
     (apply string-append
            (append (list +policy-timeline-schema+ "|") sparts (list "|") eparts fparts mparts pparts))))
+
+(def %snapshot-required-keys
+  '("schema" "sessions" "branch_edges" "fork_edges" "merge_nodes"
+    "prune_edges" "outer_fnv64_seal" "full_doc_fnv64_seal"))
+
+;; Reject any missing or unknown top-level key in a persisted timeline snapshot
+;; (prevents key-rename tampering such as `"merge_nodes"` -> `"merge_nodas"`).
+(def (verify-snapshot-top-keys doc) => :boolean
+  (if (and (hash-table? doc)
+           (let ((ks (hash-keys doc)))
+             (and (fx= (length ks) (length %snapshot-required-keys))
+                  (let lp ((req %snapshot-required-keys))
+                    (cond ((null? req) #t)
+                          ((hash-key? doc (car req)) (lp (cdr req)))
+                          (else #f))))))
+    #t
+    #f))
+
+;; Whole-document canonical JSON FNV-64 seal covering every nested field
+;; (including `bundle_seals`, `registry_epoch`, `active_bank`, `from_kv_tier`,
+;; `to_kv_tier`, and all top-level keys except `"full_doc_fnv64_seal"`).
+(def (compute-full-snapshot-seal doc) => :string
+  (let ((clean (make-hash-table)))
+    (for-each
+      (lambda (k)
+        (unless (equal? k "full_doc_fnv64_seal")
+          (hash-put! clean k (hash-get doc k))))
+      (hash-keys doc))
+    (tl-hex64 (fnv64-string (string-append "snap-full-v1|" (tl-canonical-json clean))))))

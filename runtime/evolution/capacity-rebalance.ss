@@ -64,7 +64,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/evolution/transport-interface
         :tao3k/kontinuum/runtime/evolution/declarative-engine
         :tao3k/kontinuum/runtime/evolution/lineage-registry
         :tao3k/kontinuum/runtime/evolution/federated-lineage
@@ -735,7 +735,7 @@
         drift-ppm:     0
         origin:        "capacity-rebalance-telemetry-evolve")
       ;; Propagate newly evolved Domain 10 champion over live mTLS wire sync
-      (let* ((src-did  (ensemble-host-did (%capacity-coordinator-host coord)))
+      (let* ((src-did  (EnsembleWireTransport-did (%capacity-coordinator-host coord)))
              (src-subc (%capacity-coordinator-local-subcluster coord))
              (prom-sum
                (let lp ((peers sync-nodes) (tot 0))

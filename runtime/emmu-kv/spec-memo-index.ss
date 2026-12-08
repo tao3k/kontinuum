@@ -16,6 +16,7 @@
         smt-choose-draft-len
         smt-create-native
         smt-destroy-native!
+        smt-closed-native?
         smt-record-native!
         smt-graft-native!
         smt-graft-batch-native!
@@ -64,6 +65,9 @@
       (thunk)
       (finally (mutex-unlock! __mu)))))
 
+(def (%smt-u64-exact? x)
+  (and (integer? x) (exact? x) (>= x 0) (<= x +u64-max+)))
+
 (def (%trace-valid? tr-model tr-quant tr-zmask tr-kt
                     want-model want-quant dirty-mask max-valid-kt)
   (and (= tr-model want-model)
@@ -75,15 +79,19 @@
 (def (smt-choose-draft-len (req-w : :fixnum) (avail : :fixnum) (is-moe : :fixnum)
                            b-shared b-expert
                            (uniq-exp : :fixnum) (k-exp : :fixnum) (exp-accept : :fixnum)) => :fixnum
-  (let* ((base0 (fxmin (fxmax 0 req-w) (fxmax 0 avail)))
-         (base  (fxmin base0 +smt-native-max-draft+)))
-    (if (or (fx= base 0) (fx= is-moe 0))
-      base
-      (let ((draft-cost  (+ b-shared (* uniq-exp b-expert)))
-            (serial-cost (* exp-accept (+ b-shared (* k-exp b-expert)))))
-        (if (and (>= draft-cost serial-cost) (fx> base 4))
-          4
-          base)))))
+  (if (or (not (and (integer? b-shared) (exact? b-shared) (>= b-shared 0)))
+          (not (and (integer? b-expert) (exact? b-expert) (>= b-expert 0)))
+          (fx< uniq-exp 0) (fx< k-exp 0) (fx< exp-accept 0))
+    0
+    (let* ((base0 (fxmin (fxmax 0 req-w) (fxmax 0 avail)))
+           (base  (fxmin base0 +smt-native-max-draft+)))
+      (if (or (fx= base 0) (fx= is-moe 0))
+        base
+        (let ((draft-cost  (+ b-shared (* uniq-exp b-expert)))
+              (serial-cost (* exp-accept (+ b-shared (* k-exp b-expert)))))
+          (if (and (>= draft-cost serial-cost) (fx> base 4))
+            4
+            base))))))
 
 (def (smt-create-native (cap-traces : :fixnum) (max-trace-len : :fixnum))
   (if (or (fx<= cap-traces 0)
@@ -117,6 +125,11 @@
         (hash-clear! (smt-native-index-anchor-ht idx)))))
   (void))
 
+(def (smt-closed-native? idx) => :boolean
+  (if (not (smt-native-index? idx))
+    #t
+    (if (%with-smt-lock idx (lambda () (smt-native-index-closed? idx))) #t #f)))
+
 (def (%insert-anchor! ht key ref)
   ;; Fresher trace sharing the exact 4-token anchor replaces the older anchor immediately (O(1), 0 list alloc).
   (hash-put! ht key ref))
@@ -124,6 +137,10 @@
 (def (smt-record-native! idx model-digest (quant-mode : :fixnum)
                          zone-mask fact-kt toks-u32 (len : :fixnum))
   (if (or (not (smt-native-index? idx))
+          (not (%smt-u64-exact? model-digest))
+          (fx< quant-mode 0)
+          (not (%smt-u64-exact? zone-mask))
+          (not (%smt-u64-exact? fact-kt))
           (not (u32vector? toks-u32))
           (fx<= len +smt-native-anchor-k+)
           (fx> len (u32vector-length toks-u32)))
@@ -206,6 +223,8 @@
 (def (smt-graft-native! idx model-digest (quant-mode : :fixnum)
                         tail4-u32 (max-w : :fixnum) out-toks)
   (if (or (not (smt-native-index? idx))
+          (not (%smt-u64-exact? model-digest))
+          (fx< quant-mode 0)
           (not (u32vector? tail4-u32)) (fx< (u32vector-length tail4-u32) 4)
           (not (u32vector? out-toks))
           (fx<= max-w 0))
@@ -233,6 +252,8 @@
                               tails-4b (batch-size : :fixnum) (max-w : :fixnum)
                               out-toks out-lens)
   (if (or (not (smt-native-index? idx))
+          (not (%smt-u64-exact? model-digest))
+          (fx< quant-mode 0)
           (not (u32vector? tails-4b))
           (not (u32vector? out-toks))
           (not (u32vector? out-lens))
@@ -275,6 +296,8 @@
                                     (batch-size : :fixnum) (max-w : :fixnum)
                                     out-toks out-lens out-masks)
   (if (or (not (smt-native-index? idx))
+          (not (%smt-u64-exact? model-digest))
+          (fx< quant-mode 0)
           (not (u32vector? tails-4b))
           (not (u32vector? out-toks))
           (not (u32vector? out-lens))
@@ -344,7 +367,9 @@
                             (fx+ tot-memo m-len)))))))))))))
 
 (def (smt-retract-native! idx dirty-mask max-valid-kt)
-  (if (not (smt-native-index? idx))
+  (if (or (not (smt-native-index? idx))
+          (not (%smt-u64-exact? dirty-mask))
+          (not (%smt-u64-exact? max-valid-kt)))
     0
     (%with-smt-lock idx
       (lambda ()
@@ -384,10 +409,13 @@
     0
     (%with-smt-lock idx
       (lambda ()
-        (u64vector-set! out6 0 (smt-native-index-live-traces idx))
-        (u64vector-set! out6 1 (smt-native-index-recorded-total idx))
-        (u64vector-set! out6 2 (smt-native-index-lookups idx))
-        (u64vector-set! out6 3 (smt-native-index-hits idx))
-        (u64vector-set! out6 4 (smt-native-index-tokens-grafted idx))
-        (u64vector-set! out6 5 (smt-native-index-retracted-traces idx))
-        1))))
+        (if (smt-native-index-closed? idx)
+          0
+          (begin
+            (u64vector-set! out6 0 (smt-native-index-live-traces idx))
+            (u64vector-set! out6 1 (smt-native-index-recorded-total idx))
+            (u64vector-set! out6 2 (smt-native-index-lookups idx))
+            (u64vector-set! out6 3 (smt-native-index-hits idx))
+            (u64vector-set! out6 4 (smt-native-index-tokens-grafted idx))
+            (u64vector-set! out6 5 (smt-native-index-retracted-traces idx))
+            1))))))

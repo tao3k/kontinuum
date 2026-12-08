@@ -120,15 +120,37 @@
                               ("content_seal"     cseal)
                               ("a_f32_hex"        ahex)
                               ("b_f32_hex"        bhex)
-                              ("outer_fnv64_seal" outer)))
-                 (tmp   (string-append out-path ".tmp." (number->string (##os-getpid)))))
-            (call-with-output-file tmp (lambda (p) (display (tl-to-json doc) p)))
-            (rename-file tmp out-path)
+                              ("outer_fnv64_seal" outer))))
+            (%cart-write-atomic-string! out-path (tl-canonical-json doc))
             (values #t 200 (hash ("path"             out-path)
                                  ("cartridge_id"     cid)
                                  ("content_seal"     cseal)
                                  ("outer_fnv64_seal" outer)
                                  ("f32_bytes"        (gdn-cartridge-f32-bytes nh dk dv))))))))))
+
+(def %cart-atomic-seq-mu (make-mutex 'cartridge-atomic-write-seq))
+(def %cart-atomic-seq 0)
+
+(def (%cart-write-atomic-string! (out-path : :string) (payload : :string))
+  (let* ((seq (begin
+                (mutex-lock! %cart-atomic-seq-mu)
+                (try
+                  (set! %cart-atomic-seq (fx+ %cart-atomic-seq 1))
+                  %cart-atomic-seq
+                  (finally (mutex-unlock! %cart-atomic-seq-mu)))))
+         (tmp (string-append out-path ".cart." (number->string (##os-getpid)) "."
+                             (number->string seq) ".tmp"))
+         (renamed? #f))
+    (try
+      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+        (lambda (p)
+          (display payload p)
+          (force-output p)))
+      (rename-file tmp out-path)
+      (set! renamed? #t)
+      (finally
+        (unless renamed?
+          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 ;; Fail-closed cross-PID reload (`404` missing, `422` corrupt/tampered, `403` tenant/policy).
 (def (load-gdn-cartridge-disk! (in-path : :string) expected-domain expected-policy-seal)

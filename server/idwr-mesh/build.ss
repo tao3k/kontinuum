@@ -41,6 +41,7 @@
         "mesh-predictive-stress"
         "mesh-http-router"
         "ascent-cluster-governance"
+        "ascent-tenant-health-governance"
         "universal-spectral-basis"
         "cross-model-emmu-transfer"
         "spectral-cluster-router"

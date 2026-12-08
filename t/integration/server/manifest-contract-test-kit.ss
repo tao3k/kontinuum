@@ -504,11 +504,12 @@
             (lp (cdr ents) (cons p acc)))
            (else (lp (cdr ents) acc))))))))
 
-;; Exact upstream standard-encoding filename allowlist (ADR-0154 `cabc3137` added UTF-8).
+;; Exact upstream standard-encoding/math filename allowlist (ADR-0154 `cabc3137`, ADR-0178 `afe08b19`).
 ;; Keeps `exec_digits` fail-closed (`0`) against any new phase/version digit in executable `.ss` paths.
 (def +upstream-encoding-ss-allowlist+
   '("runtime/decode/utf8-bpe-normalizer.ss"
-    "runtime/decode/c4-diamond-salvage.ss"))
+    "runtime/decode/c4-diamond-salvage.ss"
+    "runtime/decode/l2-latent-propagator.ss"))
 
 ;; Pure in-process modularity, layering & zero-digit hygiene audit (zero `/bin/sh` forks,
 ;; comment-invariant S-exp AST import & `build.ss` `(exe: ...)` checks).

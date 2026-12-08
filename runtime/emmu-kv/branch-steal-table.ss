@@ -20,6 +20,7 @@
   bs-table?
   bs-table-create
   bs-table-destroy!
+  bs-table-destroyed?
   bs-table-n-slots
   bs-slot-word
   bs-slot-park!
@@ -74,9 +75,16 @@
 (def (%bs-holds-local-qsbr-pin? w)
   (= (bs-word-state w) +bs-state-parked+))
 
+(def (%bs-u64-exact? x)
+  (and (integer? x) (exact? x) (>= x 0) (<= x +bs-u64-max+)))
+
+(def (%bs-u32-exact? x)
+  (and (integer? x) (exact? x) (>= x 0) (<= x #xFFFFFFFF)))
+
 (defstruct bs-table
   (n-slots
    mu
+   closed?
    words          ;; u64vector [n-slots]
    branch-ids     ;; u64vector [n-slots]
    park-kts       ;; u64vector [n-slots]
@@ -101,6 +109,7 @@
     (make-bs-table
       n-slots
       (make-mutex 'kont-bs-table)
+      #f
       (make-u64vector n-slots 0)
       (make-u64vector n-slots 0)
       (make-u64vector n-slots 0)
@@ -113,7 +122,22 @@
       (make-u64vector 6 0))))
 
 (def (bs-table-destroy! (t : bs-table)) => :void
+  (when (bs-table? t)
+    (%with-bs-lock t
+      (lambda ()
+        (bs-table-closed?-set! t #t)
+        (let ((words (bs-table-words t))
+              (n     (bs-table-n-slots t)))
+          (let lp ((i 0))
+            (when (fx< i n)
+              (u64vector-set! words i 0)
+              (lp (fx+ i 1))))))))
   (void))
+
+(def (bs-table-destroyed? t) => :boolean
+  (if (not (bs-table? t))
+    #t
+    (if (%with-bs-lock t (lambda () (bs-table-closed? t))) #t #f)))
 
 (def (%bs-stat-inc! stats idx delta)
   (u64vector-set! stats idx (+ (u64vector-ref stats idx) delta)))
@@ -126,92 +150,83 @@
 (def (bs-slot-word (t : bs-table) (slot : :fixnum))
   (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
     0
-    (%with-bs-lock t (lambda () (u64vector-ref (bs-table-words t) slot)))))
+    (%with-bs-lock t
+      (lambda ()
+        (if (bs-table-closed? t)
+          0
+          (u64vector-ref (bs-table-words t) slot))))))
 
 (def (bs-slot-park! (t : bs-table) (slot : :fixnum) branch-id race-epoch
                          park-kt (min-cut-pos : :fixnum) (block-count : :fixnum)
                          (root32 : :u8vector))
   (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t))
+          (not (%bs-u64-exact? branch-id))
+          (not (%bs-u64-exact? race-epoch))
+          (not (%bs-u64-exact? park-kt))
+          (not (%bs-u32-exact? min-cut-pos))
+          (not (%bs-u32-exact? block-count))
           (not (u8vector? root32)) (fx< (u8vector-length root32) 32))
     (values +bs-st-not-found+ 0)
     (%with-bs-lock t
       (lambda ()
-        (let* ((words (bs-table-words t))
-               (cur   (u64vector-ref words slot))
-               (st    (bs-word-state cur)))
-          (cond
-           ((and (not (= st +bs-state-free+))
-                 (not (= st +bs-state-completed+))
-                 (not (= st +bs-state-aborted+)))
-            (values +bs-st-already-claimed+ 0))
-           (else
-            (let* ((gen0 (bs-word-gen cur))
-                   (gen  (if (= st +bs-state-free+) gen0 (+ gen0 1))))
-              (if (and (not (= st +bs-state-free+)) (>= gen0 +bs-max-gen+))
-                (values +bs-st-gen-exhausted+ 0)
-                (let ((nxt (bs-pack-word +bs-state-parked+ 0 gen race-epoch))
-                      (st6 (bs-table-stat-vec t)))
-                  (u64vector-set! (bs-table-branch-ids t) slot (bitwise-and branch-id +bs-u64-max+))
-                  (u64vector-set! (bs-table-park-kts t) slot (bitwise-and park-kt +bs-u64-max+))
-                  (u64vector-set! (bs-table-deadlines t) slot +bs-u64-max+)
-                  (u32vector-set! (bs-table-min-cuts t) slot (bitwise-and min-cut-pos #xFFFFFFFF))
-                  (u32vector-set! (bs-table-block-counts t) slot (bitwise-and block-count #xFFFFFFFF))
-                  (u32vector-set! (bs-table-result-vals t) slot 0)
-                  (u64vector-set! (bs-table-result-digests t) slot 0)
-                  (subu8vector-move! root32 0 32 (bs-table-roots t) (fx* slot 32))
-                  (u64vector-set! words slot nxt)
-                  (%bs-stat-inc! st6 0 1)
-                  (%bs-stat-inc! st6 1 1)
-                  (values +bs-st-ok+ nxt)))))))))))
+        (if (bs-table-closed? t)
+          (values +bs-st-not-found+ 0)
+          (let* ((words (bs-table-words t))
+                 (cur   (u64vector-ref words slot))
+                 (st    (bs-word-state cur)))
+            (cond
+             ((and (not (= st +bs-state-free+))
+                   (not (= st +bs-state-completed+))
+                   (not (= st +bs-state-aborted+)))
+              (values +bs-st-already-claimed+ 0))
+             (else
+              (let* ((gen0 (bs-word-gen cur))
+                     (gen  (if (= st +bs-state-free+) gen0 (+ gen0 1))))
+                (if (and (not (= st +bs-state-free+)) (>= gen0 +bs-max-gen+))
+                  (values +bs-st-gen-exhausted+ 0)
+                  (let ((nxt (bs-pack-word +bs-state-parked+ 0 gen race-epoch))
+                        (st6 (bs-table-stat-vec t)))
+                    (u64vector-set! (bs-table-branch-ids t) slot (bitwise-and branch-id +bs-u64-max+))
+                    (u64vector-set! (bs-table-park-kts t) slot (bitwise-and park-kt +bs-u64-max+))
+                    (u64vector-set! (bs-table-deadlines t) slot +bs-u64-max+)
+                    (u32vector-set! (bs-table-min-cuts t) slot (bitwise-and min-cut-pos #xFFFFFFFF))
+                    (u32vector-set! (bs-table-block-counts t) slot (bitwise-and block-count #xFFFFFFFF))
+                    (u32vector-set! (bs-table-result-vals t) slot 0)
+                    (u64vector-set! (bs-table-result-digests t) slot 0)
+                    (subu8vector-move! root32 0 32 (bs-table-roots t) (fx* slot 32))
+                    (u64vector-set! words slot nxt)
+                    (%bs-stat-inc! st6 0 1)
+                    (%bs-stat-inc! st6 1 1)
+                    (values +bs-st-ok+ nxt))))))))))))
 
 (def (bs-slot-mark-dirty! (t : bs-table) (slot : :fixnum))
   (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
     +bs-st-not-found+
     (%with-bs-lock t
       (lambda ()
-        (let* ((words (bs-table-words t))
-               (cur   (u64vector-ref words slot))
-               (st    (bs-word-state cur)))
-          (cond
-           ((or (= st +bs-state-free+) (= st +bs-state-completed+) (= st +bs-state-aborted+))
-            +bs-st-already-claimed+)
-           ((not (= (bs-word-dirty cur) 0))
-            +bs-st-ok+)
-           (else
-            (u64vector-set! words slot (bitwise-ior cur +bs-dirty-bit+))
-            +bs-st-ok+)))))))
+        (if (bs-table-closed? t)
+          +bs-st-not-found+
+          (let* ((words (bs-table-words t))
+                 (cur   (u64vector-ref words slot))
+                 (st    (bs-word-state cur)))
+            (cond
+             ((or (= st +bs-state-free+) (= st +bs-state-completed+) (= st +bs-state-aborted+))
+              +bs-st-already-claimed+)
+             ((not (= (bs-word-dirty cur) 0))
+              +bs-st-ok+)
+             (else
+              (u64vector-set! words slot (bitwise-ior cur +bs-dirty-bit+))
+              +bs-st-ok+))))))))
 
 (def (bs-slot-try-local-resume! (t : bs-table) (slot : :fixnum) cur-race-epoch)
-  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
+  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t))
+          (not (%bs-u64-exact? cur-race-epoch)))
     (values +bs-st-not-found+ 0)
     (%with-bs-lock t
       (lambda ()
-        (let* ((words (bs-table-words t))
-               (cur   (u64vector-ref words slot))
-               (st    (bs-word-state cur))
-               (gen   (bs-word-gen cur))
-               (dirty (bs-word-dirty cur))
-               (ep    (bs-word-epoch cur))
-               (cep   (bitwise-and cur-race-epoch +bs-epoch-mask+)))
-          (cond
-           ((not (= st +bs-state-parked+)) (values +bs-st-already-claimed+ 0))
-           ((not (= dirty 0))              (values +bs-st-dirty+ 0))
-           ((< ep cep)                     (values +bs-st-stale-epoch+ 0))
-           ((>= gen +bs-max-gen+)          (values +bs-st-gen-exhausted+ 0))
-           (else
-            (let ((nxt (bs-pack-word +bs-state-running-local+ 0 (+ gen 1) ep)))
-              (u64vector-set! words slot nxt)
-              (%bs-stat-dec! (bs-table-stat-vec t) 0)
-              (values +bs-st-ok+ nxt)))))))))
-
-(def (bs-slot-try-steal! (t : bs-table) (slot : :fixnum) cur-race-epoch deadline-ns)
-  (let ((r32 (make-u8vector 32 0)))
-    (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
-      (values +bs-st-not-found+ 0 0 0 0 0 r32)
-      (%with-bs-lock t
-        (lambda ()
+        (if (bs-table-closed? t)
+          (values +bs-st-not-found+ 0)
           (let* ((words (bs-table-words t))
-                 (st6   (bs-table-stat-vec t))
                  (cur   (u64vector-ref words slot))
                  (st    (bs-word-state cur))
                  (gen   (bs-word-gen cur))
@@ -219,116 +234,155 @@
                  (ep    (bs-word-epoch cur))
                  (cep   (bitwise-and cur-race-epoch +bs-epoch-mask+)))
             (cond
-             ((not (= st +bs-state-parked+))
-              (%bs-stat-inc! st6 3 1)
-              (values (if (= st +bs-state-aborted+) +bs-st-lease-expired+ +bs-st-already-claimed+)
-                      0 0 0 0 0 r32))
-             ((not (= dirty 0))
-              (%bs-stat-inc! st6 3 1)
-              (values +bs-st-dirty+ 0 0 0 0 0 r32))
-             ((< ep cep)
-              (%bs-stat-inc! st6 3 1)
-              (values +bs-st-stale-epoch+ 0 0 0 0 0 r32))
-             ((>= gen +bs-max-gen+)
-              (%bs-stat-inc! st6 3 1)
-              (values +bs-st-gen-exhausted+ 0 0 0 0 0 r32))
+             ((not (= st +bs-state-parked+)) (values +bs-st-already-claimed+ 0))
+             ((not (= dirty 0))              (values +bs-st-dirty+ 0))
+             ((< ep cep)                     (values +bs-st-stale-epoch+ 0))
+             ((>= gen +bs-max-gen+)          (values +bs-st-gen-exhausted+ 0))
              (else
-              (let ((nxt (bs-pack-word +bs-state-stolen-remote+ dirty (+ gen 1) ep))
-                    (off (fx* slot 32)))
+              (let ((nxt (bs-pack-word +bs-state-running-local+ 0 (+ gen 1) ep)))
                 (u64vector-set! words slot nxt)
-                (u64vector-set! (bs-table-deadlines t) slot (bitwise-and deadline-ns +bs-u64-max+))
-                (%bs-stat-dec! st6 0)
-                (%bs-stat-inc! st6 2 1)
-                (subu8vector-move! (bs-table-roots t) off (fx+ off 32) r32 0)
-                (values +bs-st-ok+
-                        nxt
-                        (u64vector-ref (bs-table-branch-ids t) slot)
-                        (u64vector-ref (bs-table-park-kts t) slot)
-                        (u32vector-ref (bs-table-min-cuts t) slot)
-                        (u32vector-ref (bs-table-block-counts t) slot)
-                        r32))))))))))
+                (%bs-stat-dec! (bs-table-stat-vec t) 0)
+                (values +bs-st-ok+ nxt))))))))))
+
+(def (bs-slot-try-steal! (t : bs-table) (slot : :fixnum) cur-race-epoch deadline-ns)
+  (let ((r32 (make-u8vector 32 0)))
+    (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t))
+            (not (%bs-u64-exact? cur-race-epoch))
+            (not (%bs-u64-exact? deadline-ns)))
+      (values +bs-st-not-found+ 0 0 0 0 0 r32)
+      (%with-bs-lock t
+        (lambda ()
+          (if (bs-table-closed? t)
+            (values +bs-st-not-found+ 0 0 0 0 0 r32)
+            (let* ((words (bs-table-words t))
+                   (st6   (bs-table-stat-vec t))
+                   (cur   (u64vector-ref words slot))
+                   (st    (bs-word-state cur))
+                   (gen   (bs-word-gen cur))
+                   (dirty (bs-word-dirty cur))
+                   (ep    (bs-word-epoch cur))
+                   (cep   (bitwise-and cur-race-epoch +bs-epoch-mask+)))
+              (cond
+               ((not (= st +bs-state-parked+))
+                (%bs-stat-inc! st6 3 1)
+                (values (if (= st +bs-state-aborted+) +bs-st-lease-expired+ +bs-st-already-claimed+)
+                        0 0 0 0 0 r32))
+               ((not (= dirty 0))
+                (%bs-stat-inc! st6 3 1)
+                (values +bs-st-dirty+ 0 0 0 0 0 r32))
+               ((< ep cep)
+                (%bs-stat-inc! st6 3 1)
+                (values +bs-st-stale-epoch+ 0 0 0 0 0 r32))
+               ((>= gen +bs-max-gen+)
+                (%bs-stat-inc! st6 3 1)
+                (values +bs-st-gen-exhausted+ 0 0 0 0 0 r32))
+               (else
+                (let ((nxt (bs-pack-word +bs-state-stolen-remote+ dirty (+ gen 1) ep))
+                      (off (fx* slot 32)))
+                  (u64vector-set! words slot nxt)
+                  (u64vector-set! (bs-table-deadlines t) slot (bitwise-and deadline-ns +bs-u64-max+))
+                  (%bs-stat-dec! st6 0)
+                  (%bs-stat-inc! st6 2 1)
+                  (subu8vector-move! (bs-table-roots t) off (fx+ off 32) r32 0)
+                  (values +bs-st-ok+
+                          nxt
+                          (u64vector-ref (bs-table-branch-ids t) slot)
+                          (u64vector-ref (bs-table-park-kts t) slot)
+                          (u32vector-ref (bs-table-min-cuts t) slot)
+                          (u32vector-ref (bs-table-block-counts t) slot)
+                          r32)))))))))))
 
 (def (bs-slot-accept-result! (t : bs-table) (slot : :fixnum) (claim-gen : :fixnum)
                                   claim-epoch cur-race-epoch
                                   (result-val : :fixnum) result-digest64)
-  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
+  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t))
+          (not (%bs-u64-exact? claim-epoch))
+          (not (%bs-u64-exact? cur-race-epoch))
+          (not (%bs-u64-exact? result-digest64)))
     (values +bs-st-not-found+ 0)
     (%with-bs-lock t
       (lambda ()
-        (let* ((words (bs-table-words t))
-               (cur   (u64vector-ref words slot))
-               (st    (bs-word-state cur))
-               (gen   (bs-word-gen cur))
-               (dirty (bs-word-dirty cur))
-               (ep    (bs-word-epoch cur))
-               (clep  (bitwise-and claim-epoch +bs-epoch-mask+))
-               (cep   (bitwise-and cur-race-epoch +bs-epoch-mask+)))
-          (cond
-           ((= st +bs-state-aborted+)        (values +bs-st-lease-expired+ 0))
-           ((not (= st +bs-state-stolen-remote+)) (values +bs-st-already-claimed+ 0))
-           ((not (= gen claim-gen))          (values +bs-st-already-claimed+ 0))
-           ((not (= dirty 0))                (values +bs-st-dirty+ 0))
-           ((or (not (= ep clep)) (< ep cep)) (values +bs-st-stale-epoch+ 0))
-           ((>= gen +bs-max-gen+)            (values +bs-st-gen-exhausted+ 0))
-           (else
-            (let ((nxt (bs-pack-word +bs-state-completed+ 0 (+ gen 1) ep)))
-              (u64vector-set! words slot nxt)
-              (u32vector-set! (bs-table-result-vals t) slot (bitwise-and result-val #xFFFFFFFF))
-              (u64vector-set! (bs-table-result-digests t) slot (bitwise-and result-digest64 +bs-u64-max+))
-              (%bs-stat-inc! (bs-table-stat-vec t) 4 1)
-              (values +bs-st-ok+ nxt)))))))))
+        (if (bs-table-closed? t)
+          (values +bs-st-not-found+ 0)
+          (let* ((words (bs-table-words t))
+                 (cur   (u64vector-ref words slot))
+                 (st    (bs-word-state cur))
+                 (gen   (bs-word-gen cur))
+                 (dirty (bs-word-dirty cur))
+                 (ep    (bs-word-epoch cur))
+                 (clep  (bitwise-and claim-epoch +bs-epoch-mask+))
+                 (cep   (bitwise-and cur-race-epoch +bs-epoch-mask+)))
+            (cond
+             ((= st +bs-state-aborted+)        (values +bs-st-lease-expired+ 0))
+             ((not (= st +bs-state-stolen-remote+)) (values +bs-st-already-claimed+ 0))
+             ((not (= gen claim-gen))          (values +bs-st-already-claimed+ 0))
+             ((not (= dirty 0))                (values +bs-st-dirty+ 0))
+             ((or (not (= ep clep)) (< ep cep)) (values +bs-st-stale-epoch+ 0))
+             ((>= gen +bs-max-gen+)            (values +bs-st-gen-exhausted+ 0))
+             (else
+              (let ((nxt (bs-pack-word +bs-state-completed+ 0 (+ gen 1) ep)))
+                (u64vector-set! words slot nxt)
+                (u32vector-set! (bs-table-result-vals t) slot (bitwise-and result-val #xFFFFFFFF))
+                (u64vector-set! (bs-table-result-digests t) slot (bitwise-and result-digest64 +bs-u64-max+))
+                (%bs-stat-inc! (bs-table-stat-vec t) 4 1)
+                (values +bs-st-ok+ nxt))))))))))
 
 (def (bs-slot-cancel-race! (t : bs-table) (slot : :fixnum) fence-epoch)
-  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t)))
+  (if (or (not (bs-table? t)) (fx< slot 0) (fx>= slot (bs-table-n-slots t))
+          (not (%bs-u64-exact? fence-epoch)))
     +bs-st-not-found+
     (%with-bs-lock t
       (lambda ()
-        (let* ((words (bs-table-words t))
-               (cur   (u64vector-ref words slot))
-               (st    (bs-word-state cur))
-               (gen   (bs-word-gen cur))
-               (ep    (bs-word-epoch cur))
-               (fep   (bitwise-and fence-epoch +bs-epoch-mask+)))
-          (cond
-           ((and (not (= st +bs-state-parked+))
-                 (not (= st +bs-state-stolen-remote+))
-                 (not (= st +bs-state-running-local+)))
-            +bs-st-already-claimed+)
-           ((>= ep fep)           +bs-st-stale-epoch+)
-           ((>= gen +bs-max-gen+) +bs-st-gen-exhausted+)
-           (else
-            (let ((was-pinned (%bs-holds-local-qsbr-pin? cur))
-                  (nxt (bs-pack-word +bs-state-aborted+ (bs-word-dirty cur) (+ gen 1) ep)))
-              (u64vector-set! words slot nxt)
-              (when was-pinned
-                (%bs-stat-dec! (bs-table-stat-vec t) 0))
-              +bs-st-ok+))))))))
+        (if (bs-table-closed? t)
+          +bs-st-not-found+
+          (let* ((words (bs-table-words t))
+                 (cur   (u64vector-ref words slot))
+                 (st    (bs-word-state cur))
+                 (gen   (bs-word-gen cur))
+                 (ep    (bs-word-epoch cur))
+                 (fep   (bitwise-and fence-epoch +bs-epoch-mask+)))
+            (cond
+             ((and (not (= st +bs-state-parked+))
+                   (not (= st +bs-state-stolen-remote+))
+                   (not (= st +bs-state-running-local+)))
+              +bs-st-already-claimed+)
+             ((>= ep fep)           +bs-st-stale-epoch+)
+             ((>= gen +bs-max-gen+) +bs-st-gen-exhausted+)
+             (else
+              (let ((was-pinned (%bs-holds-local-qsbr-pin? cur))
+                    (nxt (bs-pack-word +bs-state-aborted+ (bs-word-dirty cur) (+ gen 1) ep)))
+                (u64vector-set! words slot nxt)
+                (when was-pinned
+                  (%bs-stat-dec! (bs-table-stat-vec t) 0))
+                +bs-st-ok+)))))))))
 
 (def (bs-table-reclaim-expired! (t : bs-table) now-ns)
-  (if (not (bs-table? t))
+  (if (or (not (bs-table? t)) (not (%bs-u64-exact? now-ns)))
     0
     (%with-bs-lock t
       (lambda ()
-        (let ((words (bs-table-words t))
-              (dls   (bs-table-deadlines t))
-              (n     (bs-table-n-slots t)))
-          (let lp ((i 0) (cnt 0))
-            (if (fx>= i n)
-              (begin
-                (when (fx> cnt 0)
-                  (%bs-stat-inc! (bs-table-stat-vec t) 5 cnt))
-                cnt)
-              (let* ((cur (u64vector-ref words i))
-                     (st  (bs-word-state cur)))
-                (if (and (= st +bs-state-stolen-remote+)
-                         (>= now-ns (u64vector-ref dls i))
-                         (< (bs-word-gen cur) +bs-max-gen+))
-                  (begin
-                    (u64vector-set! words i
-                      (bs-pack-word +bs-state-aborted+ (bs-word-dirty cur)
-                                    (+ (bs-word-gen cur) 1) (bs-word-epoch cur)))
-                    (lp (fx+ i 1) (fx+ cnt 1)))
-                  (lp (fx+ i 1) cnt))))))))))
+        (if (bs-table-closed? t)
+          0
+          (let ((words (bs-table-words t))
+                (dls   (bs-table-deadlines t))
+                (n     (bs-table-n-slots t)))
+            (let lp ((i 0) (cnt 0))
+              (if (fx>= i n)
+                (begin
+                  (when (fx> cnt 0)
+                    (%bs-stat-inc! (bs-table-stat-vec t) 5 cnt))
+                  cnt)
+                (let* ((cur (u64vector-ref words i))
+                       (st  (bs-word-state cur)))
+                  (if (and (= st +bs-state-stolen-remote+)
+                           (>= now-ns (u64vector-ref dls i))
+                           (< (bs-word-gen cur) +bs-max-gen+))
+                    (begin
+                      (u64vector-set! words i
+                        (bs-pack-word +bs-state-aborted+ (bs-word-dirty cur)
+                                      (+ (bs-word-gen cur) 1) (bs-word-epoch cur)))
+                      (lp (fx+ i 1) (fx+ cnt 1)))
+                    (lp (fx+ i 1) cnt)))))))))))
 
 (def (bs-table-stats (t : bs-table))
   (if (not (bs-table? t))
