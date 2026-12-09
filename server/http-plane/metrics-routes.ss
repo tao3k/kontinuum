@@ -12,10 +12,13 @@
         :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
+        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -145,7 +148,10 @@
           (telemetry-prometheus-lines SpanKernelTelemetryCollector.)
           (telemetry-prometheus-lines MConeHoleMopTelemetryCollector.)
           (telemetry-prometheus-lines HoleDagEffectsTelemetryCollector.)
-          (telemetry-prometheus-lines MConeHoleActorTelemetryCollector.)))
+          (telemetry-prometheus-lines MConeHoleActorTelemetryCollector.)
+          (telemetry-prometheus-lines BitPlaneFastWeightMopCollector.)
+          (telemetry-prometheus-lines BitPlaneFastWeightEffectsCollector.)
+          (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string

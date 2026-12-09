@@ -15,6 +15,8 @@
         "epistemic-execution-backbone"
         "serving-regime-mop"
         "mcone-hole-mop"
+        "bitplane-fastweight-mop"
+        "symbolic-fastweight-store"
         "multi-choice"
         "plan-repair"
         "vsync-wave-guard"

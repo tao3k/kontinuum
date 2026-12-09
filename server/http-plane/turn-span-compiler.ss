@@ -23,10 +23,14 @@
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
+        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         "http-json.ss"
         "epistemic-wire-codec.ss"
@@ -55,7 +59,13 @@
   default-http-mcone-hole-supervisor
   reset-default-http-mcone-hole-supervisor!
   compile-mcone-hole-dag-from-openai
-  serve-openai-mcone-turn-actor!)
+  serve-openai-mcone-turn-actor!
+
+  ;; 5. Supervised HTTP Progressive Bit-Plane & Symbolic Fast-Weights Entrypoint
+  default-http-wave-f-supervisor
+  reset-default-http-wave-f-supervisor!
+  serve-openai-wave-f-turn-actor!
+  try-match-openai-symbolic-fastweight)
 
 ;; ============================================================================
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
@@ -461,7 +471,39 @@
                         br req-id model-name is-chat? prompt-str contract-dig
                         temperature n-choices contaminated? obj)))
           (if (not hit?)
-            (values #f plan summary)
+            ;; Fallback 2: Zero-lock Lane-A certified homoiconic symbolic fast-weights
+            (let ((fw-hit (try-match-openai-symbolic-fastweight prompt-str)))
+              (if (and (fastweight-match-result? fw-hit)
+                       (fx= (fastweight-match-result-residual-holes fw-hit) 0))
+                (let ((ans (fastweight-match-result-instantiated-text
+                             (:- fw-hit fastweight-match-result))))
+                  (if stream?
+                    (let ((writer (begin-sse-stream! resp)))
+                      (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
+                        (using (e em-iface :- SpanEmitterIface)
+                          (when (fx> (string-length ans) 0)
+                            (e.emit-delta! req-id model-name is-chat? ans))
+                          (e.emit-final! req-id model-name is-chat? "stop" #f #f)
+                          (e.emit-done!))
+                        (values #t plan summary)))
+                    (let ((out-payload
+                           (if is-chat?
+                             (hash ("id" req-id)
+                                   ("object" "chat.completion")
+                                   ("model" model-name)
+                                   ("choices" (list (hash ("index" 0)
+                                                          ("message" (hash ("role" "assistant")
+                                                                           ("content" ans)))
+                                                          ("finish_reason" "stop")))))
+                             (hash ("id" req-id)
+                                   ("object" "text_completion")
+                                   ("model" model-name)
+                                   ("choices" (list (hash ("index" 0)
+                                                          ("text" ans)
+                                                          ("finish_reason" "stop"))))))))
+                      (write-json-response! resp OK out-payload)
+                      (values #t plan summary))))
+                (values #f plan summary)))
             (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
                    (c0      (and (pair? choices) (car choices)))
                    (msg     (and (hash-table? c0) (json-get c0 "message")))
@@ -546,3 +588,52 @@
                                      (treq : mcone-turn-request))
   => mcone-turn-receipt
   (serve-mcone-turn-via-actor! sup treq))
+
+;; ============================================================================
+;; 6. Supervised HTTP Progressive Bit-Plane & Online Symbolic Fast-Weights
+;; ============================================================================
+
+(def %http-wave-f-sup-mu (make-mutex 'http-wave-f-supervisor))
+(def %http-wave-f-sup    (box #f))
+
+(def (default-http-wave-f-supervisor) => wave-f-kernel-supervisor
+  (let ((cur (unbox %http-wave-f-sup)))
+    (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
+      (:- cur wave-f-kernel-supervisor)
+      (begin
+        (mutex-lock! %http-wave-f-sup-mu)
+        (:- (unwind-protect
+              (let ((again (unbox %http-wave-f-sup)))
+                (if (and (wave-f-kernel-supervisor? again)
+                         (not (wave-f-kernel-supervisor-closed? again)))
+                  again
+                  (let ((fresh (start-wave-f-kernel-supervisor!)))
+                    (set-box! %http-wave-f-sup fresh)
+                    fresh)))
+              (mutex-unlock! %http-wave-f-sup-mu))
+            wave-f-kernel-supervisor)))))
+
+(def (reset-default-http-wave-f-supervisor!) => :void
+  (mutex-lock! %http-wave-f-sup-mu)
+  (let ((old (unwind-protect
+               (let ((cur (unbox %http-wave-f-sup)))
+                 (set-box! %http-wave-f-sup #f)
+                 cur)
+               (mutex-unlock! %http-wave-f-sup-mu))))
+    (when (wave-f-kernel-supervisor? old)
+      (stop-wave-f-kernel-supervisor! old)))
+  (void))
+
+;; Zero-overhead Lane-A probe: only checks if the HTTP Wave F supervisor is already
+;; initialized, guaranteeing zero thread/actor overhead on cold requests.
+(def (try-match-openai-symbolic-fastweight (prompt-str : :string)
+                                           (regime-sym : :symbol := 'any))
+  (let ((cur (unbox %http-wave-f-sup)))
+    (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
+      (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)
+      #f)))
+
+(def (serve-openai-wave-f-turn-actor! (sup : wave-f-kernel-supervisor)
+                                      (treq : wave-f-turn-request))
+  => wave-f-turn-receipt
+  (serve-wave-f-turn-via-actor! sup treq))

@@ -10,6 +10,7 @@
         "effect-handlers"
         "serving-effects"
         "hole-dag-effects"
+        "bitplane-fastweight-effects"
         "oopp-effect-handlers"
         "oopp-hybrid-wave-effects"
         "continuation-demand-ascent"

@@ -38,4 +38,5 @@
         "expert-raw-slab-lane"
         "residency-mesh-bridge"
         "span-serving-actor"
-        "mcone-hole-actor")))
+        "mcone-hole-actor"
+        "bitplane-fastweight-actor")))

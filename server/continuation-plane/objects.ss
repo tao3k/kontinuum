@@ -6,4 +6,4 @@
 
 (def module-name 'continuation-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("continuation-vm" "effect-handlers" "serving-effects" "hole-dag-effects" "oopp-effect-handlers" "oopp-hybrid-wave-effects" "layer-stream-coherency" "rollback-engine"))
+(def library-roots '("continuation-vm" "effect-handlers" "serving-effects" "hole-dag-effects" "bitplane-fastweight-effects" "oopp-effect-handlers" "oopp-hybrid-wave-effects" "layer-stream-coherency" "rollback-engine"))
