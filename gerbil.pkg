@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Single modular dependency root: agentic-ai-lab (PR #34, unified REV cohort:
-;;; core/yuanxu@fd864bb1 (static S-exp source-closure) -> gerbil-poo@bec01433,
-;;; gerbil-ascent@1cb39808, orgize@e23f5afc -> gerbil-parser@e29a7a85).
+;;; core/yuanxu@5044c490 -> gerbil-poo@bec01433,
+;;; gerbil-ascent@e624893f, orgize@abd255e2 -> gerbil-parser@7c0fa496).
 (package: tao3k/kontinuum
- depend: ("github.com/tao3k/agentic-ai-lab@c4409f81966c291c740f527ece98e0c98d2c4188"))
+ depend: ("github.com/tao3k/agentic-ai-lab@927e2cf7d38a5e1d416b40e05de96520d9d2a96c"))
