@@ -2,15 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Scheduler Admission Ordering, Idle Coalescing, Pressure Preemption, and
-;;; Post-Decode Token/Clause Application Helpers (`server/scheduler-plane/scheduler-admission.ss`,
-;;; split from `server/scheduler-plane/scheduler-core.ss`).
+;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
+;;; Feature:   Scheduler admission ordering, bounded idle coalescing, pressure
+;;;            preemption, decode step bounds firewall, unified 120Hz VSync
+;;;            micro-quantum wave admission across plain and general decode
+;;;            lanes, and post-decode token/clause application helpers.
 ;;; Strictly ZERO `Any` / `:t` types.
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime        :tao3k/kontinuum/server/http-plane/http-json
+(import :std/sync/atomic
+        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
@@ -32,11 +37,83 @@
 
 (export compute-idle-coalesce-target
         compute-idle-coalesce-wait-s
+        scheduler-decode-step-bounds-valid?
+        scheduler-estimate-wave-slice-us
+        scheduler-vsync-admit-wave!
+        scheduler-record-bounds-rejection!
+        scheduler-wave-vsync-metrics
         scheduler-governor-and-preemption-tick!
         scheduler-order-pending-requests
         scheduler-sweep-dropped-active!
         scheduler-exec-plain-decode-wave!
         scheduler-apply-decode-result!)
+
+;; Lock-free VSync micro-quantum and decode bounds telemetry shared by both
+;; the plain-decode fast lane and the general continuous-batching lane.
+(def %sched-last-wave-slice-us  (make-atomic-fxbox 0))
+(def %sched-plain-vsync-admits  (make-atomic-fxbox 0))
+(def %sched-general-vsync-admits (make-atomic-fxbox 0))
+(def %sched-vsync-deferrals     (make-atomic-fxbox 0))
+(def %sched-bounds-rejections   (make-atomic-fxbox 0))
+
+;; Strict bounds guard validated before any prompt vector read or GPU batch push.
+(def (scheduler-decode-step-bounds-valid? (plen : :fixnum)
+                                          (pvec-len : :fixnum)
+                                          (pos : :fixnum)
+                                          (max-seq-len : :fixnum)
+                                          (in-tok : :fixnum)
+                                          (vocab-size : :fixnum))
+  => :boolean
+  (and (fx> plen 0)
+       (fx<= plen pvec-len)
+       (fx>= pos 0)
+       (fx< pos max-seq-len)
+       (fx>= in-tok 0)
+       (fx< in-tok vocab-size)))
+
+;; Pure Post-Bandwidth Pareto wave slice estimator clamped into `[800, 1500] us`.
+(def (scheduler-estimate-wave-slice-us (wlen : :fixnum)
+                                       (need-dense? : :boolean)
+                                       (overlapped-pf? : :boolean))
+  => :fixnum
+  (let* ((safe-w (fxmax 0 wlen))
+         (raw    (fx+ 650
+                      (fx* safe-w 45)
+                      (if need-dense? 220 0)
+                      (if overlapped-pf? 150 0))))
+    (clamp-vsync-slice-us raw)))
+
+;; Unified 120Hz VSync pre-wave micro-quantum admission across both plain and
+;; general decode lanes. Feeds real `last-wave-slice-us` for >15% jitter yield
+;; strictly outside any lock. Returns `(values admitted? granted-us yielded? no-alloc?)`.
+(def (scheduler-vsync-admit-wave! (wlen : :fixnum)
+                                  (need-dense? : :boolean)
+                                  (overlapped-pf? : :boolean)
+                                  (plain-fast-path? : :boolean)
+                                  (guard : vsync-pre-wave-guard := (default-vsync-pre-wave-guard)))
+  (let* ((est-us  (scheduler-estimate-wave-slice-us wlen need-dense? overlapped-pf?))
+         (last-us (atomic-fxbox-ref %sched-last-wave-slice-us (memory-order acquire))))
+    (let-values (((ok? granted-us yielded? no-alloc?)
+                  (vsync-pre-wave-admit! guard est-us last-us #t)))
+      (if ok?
+        (begin
+          (atomic-fxbox-set! %sched-last-wave-slice-us granted-us (memory-order release))
+          (atomic-fxbox-fetch-add!
+            (if plain-fast-path? %sched-plain-vsync-admits %sched-general-vsync-admits)
+            1 (memory-order relaxed)))
+        (atomic-fxbox-fetch-add! %sched-vsync-deferrals 1 (memory-order relaxed)))
+      (values ok? granted-us yielded? no-alloc?))))
+
+(def (scheduler-record-bounds-rejection!) => :void
+  (atomic-fxbox-fetch-add! %sched-bounds-rejections 1 (memory-order relaxed))
+  (void))
+
+(def (scheduler-wave-vsync-metrics) => :list
+  (list (cons 'last-wave-slice-us (atomic-fxbox-ref %sched-last-wave-slice-us (memory-order acquire)))
+        (cons 'plain-vsync-admits (atomic-fxbox-ref %sched-plain-vsync-admits (memory-order acquire)))
+        (cons 'general-vsync-admits (atomic-fxbox-ref %sched-general-vsync-admits (memory-order acquire)))
+        (cons 'vsync-deferrals (atomic-fxbox-ref %sched-vsync-deferrals (memory-order acquire)))
+        (cons 'bounds-rejections (atomic-fxbox-ref %sched-bounds-rejections (memory-order acquire)))))
 
 ;;; Stage XX: Target burst size for bounded idle-wakeup micro-coalescing.
 ;;; Tight decoupled-SSM envelopes (`<= 4700 MiB`, e.g. 4.5 GB) match the `R=2`
@@ -316,6 +393,7 @@
         (using (r (car xs) :- gen-req)
           (c-kont-batch-push-unmasked s.bctx r.seq (fx+ r.plen r.decode-step -1) r.last-tok))
         (push-lp (cdr xs))))
+    (scheduler-vsync-admit-wave! wlen #f #f #t)
     (dual-slot-live-begin! ds-pipe 1)
     (dual-slot-live-exec! ds-pipe 1 #f)
     (with-catch

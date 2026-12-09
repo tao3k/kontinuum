@@ -122,6 +122,11 @@
               (atomic-fxbox-set! (vsync-pre-wave-guard-ui-headroom-b g) hr (memory-order release))
               ep)))))))
 
+;; Materialize immutable POO policy flag once at module load time so concurrent
+;; True-SMP actors calling `vsync-pre-wave-admit!` never race lazy POO slot init.
+(def %vsync-no-allocate-slc?
+  (and (.@ VsyncParetoMicroQuantumScheduler. no-allocate-slc?) #t))
+
 ;; Invoked BEFORE submitting an L3 GPU wave.
 ;; Enforces `[800, 1500] us` Pareto micro-quantum clamping, `FrameQuantumBank`
 ;; admission (`fg + bg <= 4000 us`, `ui-headroom >= 5333 us`), `No-Allocate` SLC
@@ -132,7 +137,7 @@
                             (est-slice-us : :fixnum)
                             (last-slice-us : :fixnum := 0)
                             (foreground? : :boolean := #t))
-  (let ((no-alloc? (.@ VsyncParetoMicroQuantumScheduler. no-allocate-slc?)))
+  (let ((no-alloc? %vsync-no-allocate-slc?))
     (if (vsync-pre-wave-closed? g)
       (begin
         (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-deferred-waves g) 1 (memory-order relaxed))

@@ -7,7 +7,9 @@
 (def module-name 'scheduler-plane)
 (def module-runtime-plane 'true-smp)
 (def library-roots
-  '("scheduler-core"
+  '("scheduler-ingress-admit"
+    "scheduler-wave-exec"
+    "scheduler-core"
     "causal-dispatch"
     "dual-slot-pipeline"
     "pareto-kdt-governor"

@@ -16,6 +16,8 @@
         "post-bandwidth-live-pipeline"
         "scheduler-admission"
         "scheduler-credit"
+        "scheduler-ingress-admit"
+        "scheduler-wave-exec"
         "scheduler-core"
         "causal-dispatch"
         "dual-slot-pipeline"
