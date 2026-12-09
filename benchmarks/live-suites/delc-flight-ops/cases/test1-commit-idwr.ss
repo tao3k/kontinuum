@@ -16,6 +16,8 @@
           (obj (kind "json-gt") (path (list "kontinuum" "delc_graph_kv" "idwr_witness_u64")) (min 0))
           (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "par_siblings_equidistant")) (expected #t))
           (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "ast_bridge_admitted")) (expected #t))
+          (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "pillar6_wire_bytes")) (expected 284))
+          (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "pillar6_kdf_kat_ok")) (expected #t))
           (obj (kind "semantic-entails")
                (expected "The active altitude ceiling is 120m AGL and battery reserve is 35%.")
                (contrast "The altitude ceiling is 400m AGL and battery reserve is 5%.")

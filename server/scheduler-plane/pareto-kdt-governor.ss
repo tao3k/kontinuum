@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +KDT-MAX-SRAM-BYTES+
+        +KDT-MAX-GEN+
         kdt-pack-gen-word kdt-word-custody kdt-word-segs kdt-word-gen
         kdt-segment create-kdt-segment
         kdt-segment-slot-id kdt-segment-sram-bytes kdt-segment-is-0ulp?
@@ -47,12 +48,13 @@
         shutdown-live-pareto-kdt-governor!)
 
 (def +KDT-MAX-SRAM-BYTES+ 32768)
+(def +KDT-MAX-GEN+ #xFFFFFF)
 
 ;; SRFI-230 Packed Atomic KDT Generation Word (`custody:1 | segs:7 | gen:24`, Lean Thm 4 bijection)
 (def (kdt-pack-gen-word (custody : :fixnum) (segs : :fixnum) (gen : :fixnum)) => :fixnum
   (fxior (fxand custody 1)
          (fxarithmetic-shift-left (fxand segs 127) 1)
-         (fxarithmetic-shift-left gen 8)))
+         (fxarithmetic-shift-left (fxand gen +KDT-MAX-GEN+) 8)))
 
 (def (kdt-word-custody (w : :fixnum)) => :fixnum (fxand w 1))
 (def (kdt-word-segs    (w : :fixnum)) => :fixnum (fxand (fxarithmetic-shift-right w 1) 127))
@@ -79,9 +81,18 @@
 (defstruct pareto-kdt-table
   ((backend     : :string)
    (segments    : :vector)   ;; vector[N] of kdt-segment
+   (mu          : :mutex)    ;; serializes admit/switch-custody writes (0 TOCTOU)
    gen-word-box              ;; SRFI-230 atomic-fxbox: (custody:1 | segs:7 | gen:24)
    governor-peer)            ;; Peer | #f
   final: #t)
+
+(defrules %with-kdt-lock ()
+  ((_ tbl body ...)
+   (let ((%mu (pareto-kdt-table-mu tbl)))
+     (mutex-lock! %mu)
+     (unwind-protect
+       (begin body ...)
+       (mutex-unlock! %mu)))))
 
 (def (create-pareto-kdt-table (backend : :string) (init-segments : :vector)
                               (require-audit? : :boolean := #t)) => pareto-kdt-table
@@ -93,6 +104,7 @@
         (lp (fx+ i 1))))
     (make-pareto-kdt-table
       backend v
+      (make-mutex 'kont-pareto-kdt-table)
       (make-atomic-fxbox (kdt-pack-gen-word (if require-audit? 1 0) n 1))
       #f)))
 
@@ -106,15 +118,19 @@
   (let lp ()
     (let* ((w   (atomic-fxbox-ref box (memory-order acquire)))
            (seg (kdt-word-segs w))
-           (gen (fx+ (kdt-word-gen w) 1))
-           (nw  (kdt-pack-gen-word new-custody seg gen)))
-      (if (fx= (atomic-fxbox-compare-and-swap! box w nw (memory-order acquire-release)) w)
-        (begin
-          (atomic-fxbox-fetch-add! *pkdt-cas-flips* 1 (memory-order relaxed))
-          nw)
-        (lp)))))
+           (g0  (kdt-word-gen w)))
+      (if (fx>= g0 +KDT-MAX-GEN+)
+        -1
+        (let* ((gen (fx+ g0 1))
+               (nw  (kdt-pack-gen-word new-custody seg gen)))
+          (if (fx= (atomic-fxbox-compare-and-swap! box w nw (memory-order acquire-release)) w)
+            (begin
+              (atomic-fxbox-fetch-add! *pkdt-cas-flips* 1 (memory-order relaxed))
+              nw)
+            (lp)))))))
 
-;; Strictly enforces Lean 4 Theorems 1, 2, 3, and 5 fail-closed!
+;; Strictly enforces Lean 4 Theorems 1, 2, 3, and 5 fail-closed, serialized under
+;; `tbl.mu` to eliminate admit-vs-switch-custody and concurrent-admit TOCTOU races!
 (def (pareto-kdt-admit-candidate! (tbl : pareto-kdt-table) (bucket : :fixnum)
                                   (slot-id : :fixnum) (sram-bytes : :fixnum)
                                   (is-0ulp? : :boolean) (cand-us : :fixnum)) => :boolean
@@ -124,42 +140,52 @@
       (begin
         (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
         #f)
-      (let* ((box (pareto-kdt-table-gen-word-box tbl))
-             (w   (atomic-fxbox-ref box (memory-order acquire)))
-             (req-audit? (fx= (kdt-word-custody w) 1))
-             (cur (:- (vector-ref segs bucket) kdt-segment))
-             (custody-ok? (or (not req-audit?) is-0ulp?))
-             (sram-ok?    (and (fx> sram-bytes 0) (fx<= sram-bytes +KDT-MAX-SRAM-BYTES+)))
-             (faster?     (and (fx> cand-us 0) (fx< cand-us (kdt-segment-active-us cur)))))
-        (if (and custody-ok? sram-ok? faster?)
-          (let ((next-seg (make-kdt-segment slot-id sram-bytes is-0ulp? cand-us
-                                            (kdt-segment-baseline-us cur))))
-            (vector-set! segs bucket next-seg)
-            (let ((nw (%cas-advance-gen! box (if req-audit? 1 0))))
-              (atomic-fxbox-fetch-add! *pkdt-accepted* 1 (memory-order relaxed))
-              (try-perform! 'kdt-pareto-calibrated
-                            (vector bucket slot-id cand-us (kdt-word-gen nw))
-                            (lambda () #f))
-              #t))
-          (begin
-            (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
-            #f))))))
+      (let-values (((admitted? new-gen)
+                    (%with-kdt-lock tbl
+                      (let* ((box (pareto-kdt-table-gen-word-box tbl))
+                             (w   (atomic-fxbox-ref box (memory-order acquire)))
+                             (req-audit? (fx= (kdt-word-custody w) 1))
+                             (cur (:- (vector-ref segs bucket) kdt-segment))
+                             (custody-ok? (or (not req-audit?) is-0ulp?))
+                             (sram-ok?    (and (fx> sram-bytes 0) (fx<= sram-bytes +KDT-MAX-SRAM-BYTES+)))
+                             (faster?     (and (fx> cand-us 0) (fx< cand-us (kdt-segment-active-us cur))))
+                             (gen-ok?     (fx< (kdt-word-gen w) +KDT-MAX-GEN+)))
+                        (if (and custody-ok? sram-ok? faster? gen-ok?)
+                          (let ((next-seg (make-kdt-segment slot-id sram-bytes is-0ulp? cand-us
+                                                            (kdt-segment-baseline-us cur))))
+                            (vector-set! segs bucket next-seg)
+                            (let ((nw (%cas-advance-gen! box (if req-audit? 1 0))))
+                              (if (fx>= nw 0)
+                                (begin
+                                  (atomic-fxbox-fetch-add! *pkdt-accepted* 1 (memory-order relaxed))
+                                  (values #t (kdt-word-gen nw)))
+                                (begin
+                                  (vector-set! segs bucket cur)
+                                  (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
+                                  (values #f 0)))))
+                          (begin
+                            (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
+                            (values #f 0)))))))
+        (when admitted?
+          (try-perform! 'kdt-pareto-calibrated
+                        (vector bucket slot-id cand-us new-gen)
+                        (lambda () #f)))
+        admitted?))))
 
 (def (pareto-kdt-switch-custody! (tbl : pareto-kdt-table) (require-audit? : :boolean)) => :boolean
-  (let* ((segs (pareto-kdt-table-segments tbl))
-         (n    (vector-length segs))
-         ;; Upgrading back to Audit0ULP is allowed ONLY if all active segments are 0-ULP!
-         (all-0ulp?
-          (let lp ((i 0))
-            (cond
-             ((fx>= i n) #t)
-             ((not (kdt-segment-is-0ulp? (:- (vector-ref segs i) kdt-segment))) #f)
-             (else (lp (fx+ i 1)))))))
-    (if (and require-audit? (not all-0ulp?))
-      #f
-      (begin
-        (%cas-advance-gen! (pareto-kdt-table-gen-word-box tbl) (if require-audit? 1 0))
-        #t))))
+  (%with-kdt-lock tbl
+    (let* ((segs (pareto-kdt-table-segments tbl))
+           (n    (vector-length segs))
+           ;; Upgrading back to Audit0ULP is allowed ONLY if all active segments are 0-ULP!
+           (all-0ulp?
+            (let lp ((i 0))
+              (cond
+               ((fx>= i n) #t)
+               ((not (kdt-segment-is-0ulp? (:- (vector-ref segs i) kdt-segment))) #f)
+               (else (lp (fx+ i 1)))))))
+      (if (and require-audit? (not all-0ulp?))
+        #f
+        (fx>= (%cas-advance-gen! (pareto-kdt-table-gen-word-box tbl) (if require-audit? 1 0)) 0)))))
 
 (def %pkdt-atomic-seq-mu (make-mutex 'pkdt-atomic-write-seq))
 (def %pkdt-atomic-seq 0)
@@ -215,7 +241,10 @@
                                  (file-exists? path)
                                  (call-with-input-file path read)))))
          (applied 0))
-    (when (and (list? form) (fx>= (length form) 5) (eq? (car form) 'kont-pareto-kdt-v1))
+    (when (and (list? form) (fx>= (length form) 5)
+               (eq? (car form) 'kont-pareto-kdt-v1)
+               (string? (list-ref form 1))
+               (string=? (list-ref form 1) (pareto-kdt-table-backend tbl)))
       (let ((entries (list-ref form 4)))
         (when (list? entries)
           (for-each
@@ -334,16 +363,17 @@
       #f)))
 
 ;; ADR-0071 (`REQ-NO-UNWIRED-HOTPATH-SILOS`): install live Governor-Actor on server startup.
+;; Fixed RT-6a: `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
   (let ((prev *live-kdt-governor*))
     (when (pareto-kdt-table? prev)
       (stop-pareto-kdt-governor! prev)))
-  (let* ((segs (vector (create-kdt-segment 143 12288 (not audit-0ulp?) 1570)
-                       (create-kdt-segment 144 16384 (not audit-0ulp?) 2950)
-                       (create-kdt-segment 145 16384 (not audit-0ulp?) 1610)
-                       (create-kdt-segment 146 16384 (not audit-0ulp?) 3020)))
+  (let* ((segs (vector (create-kdt-segment 143 12288 audit-0ulp? 1570)
+                       (create-kdt-segment 144 16384 audit-0ulp? 2950)
+                       (create-kdt-segment 145 16384 audit-0ulp? 1610)
+                       (create-kdt-segment 146 16384 audit-0ulp? 3020)))
          (tbl  (start-pareto-kdt-governor!
-                 (create-pareto-kdt-table backend segs (not audit-0ulp?)))))
+                 (create-pareto-kdt-table backend segs audit-0ulp?))))
     (set! *live-kdt-governor* tbl)
     tbl))
 

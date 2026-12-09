@@ -169,26 +169,29 @@
                 (rule-id 0) (guard-ir-digest 0))
     (let* ((rs   (.@ self rt-state))
            (slab (short-circuit-emmu-state-slab rs))
-           (key  (%eva-key eva)))
-      ;; Fused atomic cell + tombstone-free directory install (`REQ-ESDH-2`).
-      (gambit-emmu-slab-install-with-dir!
-       slab slot key
-       (.@ eva split-merkle-spine) (.@ eva invariant-mask)
-       (.@ eva intent-schema) (.@ eva fwht-lanes) handler
-       trust-radius: (fxmin trust-radius (.@ L0MorphismTlbLevel. max-trust-radius))
-       rule-id: rule-id
-       guard-ir-digest: guard-ir-digest
-       choice-context: (.@ eva choice-context))
-      (%sync-active-bytes! rs)
-      (with-lock (short-circuit-emmu-state-mu rs)
-        (lambda ()
-          (let ((wr (short-circuit-emmu-state-warm-residuals rs))
-                (ne (short-circuit-emmu-state-nvme-evicted rs)))
-            (if warm-res
-              (hash-put! wr slot warm-res)
-              (hash-remove! wr slot))
-            (hash-remove! ne slot))))
-      slot))
+           (cap  (gambit-emmu-slab-capacity slab)))
+      (if (or (not (fixnum? slot)) (fx< slot 0) (fx>= slot cap))
+        -1
+        (let ((key (%eva-key eva)))
+          ;; Fused atomic cell + tombstone-free directory install (`REQ-ESDH-2`).
+          (gambit-emmu-slab-install-with-dir!
+           slab slot key
+           (.@ eva split-merkle-spine) (.@ eva invariant-mask)
+           (.@ eva intent-schema) (.@ eva fwht-lanes) handler
+           trust-radius: (fxmin trust-radius (.@ L0MorphismTlbLevel. max-trust-radius))
+           rule-id: rule-id
+           guard-ir-digest: guard-ir-digest
+           choice-context: (.@ eva choice-context))
+          (%sync-active-bytes! rs)
+          (with-lock (short-circuit-emmu-state-mu rs)
+            (lambda ()
+              (let ((wr (short-circuit-emmu-state-warm-residuals rs))
+                    (ne (short-circuit-emmu-state-nvme-evicted rs)))
+                (if warm-res
+                  (hash-put! wr slot warm-res)
+                  (hash-remove! wr slot))
+                (hash-remove! ne slot))))
+          slot))))
 
   ;; Exact-once graduation (`REQ-ESDH-4 / M38d`): ONLY the single linearized Actor that
   ;; flipped `graduated` `0 -> 1` increments `graduations` and evicts `warm-residuals`.
@@ -221,15 +224,19 @@
   ;; Tombstone-free backward-shift revocation (`REQ-ESDH-2`) + exact active-bytes sync (`REQ-ESDH-5`).
   subsumption-gc!:
   (lambda (subsumed-slots)
-    (let ((rs (.@ self rt-state)) (reclaimed 0))
+    (let* ((rs   (.@ self rt-state))
+           (slab (short-circuit-emmu-state-slab rs))
+           (cap  (gambit-emmu-slab-capacity slab))
+           (reclaimed 0))
       (for-each
        (lambda (slot)
-         (gambit-emmu-slab-revoke-with-dir! (short-circuit-emmu-state-slab rs) slot)
-         (with-lock (short-circuit-emmu-state-mu rs)
-           (lambda ()
-             (hash-remove! (short-circuit-emmu-state-warm-residuals rs) slot)
-             (hash-remove! (short-circuit-emmu-state-nvme-evicted rs) slot)
-             (set! reclaimed (fx+ reclaimed 1)))))
+         (when (and (fixnum? slot) (fx>= slot 0) (fx< slot cap))
+           (gambit-emmu-slab-revoke-with-dir! slab slot)
+           (with-lock (short-circuit-emmu-state-mu rs)
+             (lambda ()
+               (hash-remove! (short-circuit-emmu-state-warm-residuals rs) slot)
+               (hash-remove! (short-circuit-emmu-state-nvme-evicted rs) slot)
+               (set! reclaimed (fx+ reclaimed 1))))))
        subsumed-slots)
       (%sync-active-bytes! rs)
       (when (fx> reclaimed 0)
@@ -255,6 +262,8 @@
   interval-attn-certified?:
   (lambda (logit1 logit2 max-perturb (audit-zero-ulp? #f))
     (and (not audit-zero-ulp?)
+         (flonum? logit1) (flonum? logit2) (flonum? max-perturb)
+         (finite? logit1) (finite? logit2) (finite? max-perturb)
          (fl>= max-perturb 0.0)
          (fl> (fl- logit1 logit2) (fl* 2.0 max-perturb)))))
 

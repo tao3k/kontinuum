@@ -31,6 +31,7 @@
   probationary-distiller-auto-seal-every
   probationary-distiller-set-auto-seal-every!
   probationary-distiller-note-promotion-and-check-seal!
+  probationary-distiller-purge-epoch
   probationary-distiller-observe!
   probationary-distiller-purge-cone!
   probationary-distiller-purge-all!
@@ -43,7 +44,7 @@
 (def +distiller-default-k+ 3)
 (def +distiller-default-auto-seal-every+ 8)
 
-;; Candidate record: #(cone-mask answer-text count seq)
+;; Candidate record: #(cone-mask answer-text count seq promoted?)
 (defstruct probationary-distiller
   ((mu                    : :t)
    (max-entries           : :fixnum)
@@ -51,13 +52,15 @@
    (auto-seal-every-box   : :t) ;; atomic-fxbox in [0, 1024] (0 = disabled)
    (promotions-since-seal : :t) ;; atomic-fxbox
    (auto-seals            : :t) ;; atomic-fxbox
-   (table                 : :t) ;; bounded hash: composite-key -> #(cone answer count seq)
+   (table                 : :t) ;; bounded hash: composite-key -> #(cone answer count seq promoted?)
    (seq-box               : :t) ;; monotonic sequence for bounded oldest-eviction
+   (purge-epoch-box       : :t) ;; monotonic invalidation epoch fenced across purge vs observe!
    (observations          : :t)
    (promotions            : :t)
    (drift-resets          : :t)
    (cone-purges           : :t)
-   (evictions             : :t))
+   (evictions             : :t)
+   (stale-rejects         : :t))
   final: #t)
 
 (def (probationary-distiller-create (max-entries : :fixnum := +distiller-default-max-entries+)
@@ -76,11 +79,16 @@
       (make-atomic-fxbox 0)
       (make-hash-table)
       (make-atomic-fxbox 0)
+      (make-atomic-fxbox 1)
+      (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0))))
+
+(def (probationary-distiller-purge-epoch (d : probationary-distiller)) => :fixnum
+  (atomic-fxbox-ref d.purge-epoch-box (memory-order acquire)))
 
 (def (probationary-distiller-k-threshold (d : probationary-distiller)) => :fixnum
   (atomic-fxbox-ref d.k-box (memory-order acquire)))
@@ -136,15 +144,18 @@
       #f)))
 
 ;; Record a verified deterministic L2 completion.
+;; Optional `expected-purge-epoch` (> 0) closes purge-vs-observe TOCTOU races fail-closed!
 ;; Returns `(values verdict count)` where `verdict` is one of:
-;;   - `'promote`    : reached `k` consecutive identical completions; caller installs into L0
-;;   - `'probation`  : accumulated clean consecutive match (`1 <= count < k`)
-;;   - `'drift-reset`: answer differed from prior observation; reset to `count = 1`
+;;   - `'promote`             : reached `k` consecutive identical completions; caller installs into L0
+;;   - `'probation`           : accumulated clean consecutive match (`1 <= count < k`)
+;;   - `'drift-reset`         : answer differed from prior observation; reset to `count = 1`
+;;   - `'stale-epoch-rejected`: concurrent purge advanced epoch before observation locked
 (def (probationary-distiller-observe! (d : probationary-distiller)
                                       (prompt-hash : :fixnum)
                                       (contract-hash : :fixnum)
                                       (cone-mask : :fixnum)
-                                      (answer-text : :string))
+                                      (answer-text : :string)
+                                      (expected-purge-epoch : :fixnum := 0))
   (let* ((k-req (atomic-fxbox-ref d.k-box (memory-order acquire)))
          (key   (%distiller-key prompt-hash contract-hash cone-mask))
          (seq   (fx+ (atomic-fxbox-fetch-add! d.seq-box 1 (memory-order relaxed)) 1))
@@ -153,41 +164,55 @@
     (atomic-fxbox-fetch-add! d.observations 1 (memory-order relaxed))
     (mutex-lock! mu)
     (unwind-protect
-      (let ((existing (hash-get tbl key)))
-        (cond
-          ((not existing)
-           (when (fx>= (hash-length tbl) d.max-entries)
-             (when (%evict-oldest-locked! tbl)
-               (atomic-fxbox-fetch-add! d.evictions 1 (memory-order relaxed))))
-           (if (fx<= k-req 1)
-             (begin
-               (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
-               (values 'promote 1))
-             (begin
-               (hash-put! tbl key (vector cone-mask answer-text 1 seq))
-               (values 'probation 1))))
-          ((string=? (vector-ref existing 1) answer-text)
-           (let ((nxt (fx+ (vector-ref existing 2) 1)))
-             (if (fx>= nxt k-req)
-               (begin
-                 (hash-remove! tbl key)
-                 (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
-                 (values 'promote nxt))
-               (begin
-                 (vector-set! existing 2 nxt)
-                 (vector-set! existing 3 seq)
-                 (values 'probation nxt)))))
-          (else
-           ;; Non-deterministic drift: reset probation counter to 1 with newest sample.
-           (vector-set! existing 1 answer-text)
-           (vector-set! existing 2 1)
-           (vector-set! existing 3 seq)
-           (atomic-fxbox-fetch-add! d.drift-resets 1 (memory-order relaxed))
-           (values 'drift-reset 1))))
+      (let ((cur-pe (atomic-fxbox-ref d.purge-epoch-box (memory-order acquire))))
+        (if (and (fx> expected-purge-epoch 0) (not (fx= expected-purge-epoch cur-pe)))
+          (begin
+            (atomic-fxbox-fetch-add! d.stale-rejects 1 (memory-order relaxed))
+            (values 'stale-epoch-rejected 0))
+          (let ((existing (hash-get tbl key)))
+            (cond
+              ((not existing)
+               (when (fx>= (hash-length tbl) d.max-entries)
+                 (when (%evict-oldest-locked! tbl)
+                   (atomic-fxbox-fetch-add! d.evictions 1 (memory-order relaxed))))
+               (if (fx<= k-req 1)
+                 (begin
+                   ;; Record promoted witness even at k=1 so a contradicting answer triggers drift-reset!
+                   (hash-put! tbl key (vector cone-mask answer-text 1 seq #t))
+                   (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
+                   (values 'promote 1))
+                 (begin
+                   (hash-put! tbl key (vector cone-mask answer-text 1 seq #f))
+                   (values 'probation 1))))
+              ((string=? (vector-ref existing 1) answer-text)
+               (let ((nxt (fx+ (vector-ref existing 2) 1)))
+                 (if (fx>= nxt k-req)
+                   (begin
+                     (if (fx<= k-req 1)
+                       (begin
+                         (vector-set! existing 2 nxt)
+                         (vector-set! existing 3 seq)
+                         (vector-set! existing 4 #t))
+                       (hash-remove! tbl key))
+                     (atomic-fxbox-fetch-add! d.promotions 1 (memory-order relaxed))
+                     (values 'promote nxt))
+                   (begin
+                     (vector-set! existing 2 nxt)
+                     (vector-set! existing 3 seq)
+                     (values 'probation nxt)))))
+              (else
+               ;; Non-deterministic drift: reset probation counter to 1 with newest sample.
+               (vector-set! existing 1 answer-text)
+               (vector-set! existing 2 1)
+               (vector-set! existing 3 seq)
+               (vector-set! existing 4 #f)
+               (atomic-fxbox-fetch-add! d.drift-resets 1 (memory-order relaxed))
+               (values 'drift-reset 1))))))
       (mutex-unlock! mu))))
 
 ;; Single Coherent Invalidation Fence hook: purge every probationary candidate
-;; whose fact cone intersects `dirty-cone-mask` (`0` stale-fact upward promotions).
+;; whose fact cone intersects `dirty-cone-mask` (`0` stale-fact upward promotions)
+;; and advance `purge-epoch-box` under `d.mu` to fence in-flight stale L2 completions.
 (def (probationary-distiller-purge-cone! (d : probationary-distiller)
                                          (dirty-cone-mask : :fixnum)) => :fixnum
   (if (fx= dirty-cone-mask 0)
@@ -198,6 +223,7 @@
       (mutex-lock! mu)
       (unwind-protect
         (begin
+          (atomic-fxbox-fetch-add! d.purge-epoch-box 1 (memory-order release))
           (hash-for-each
             (lambda (k rec)
               (let ((cm (vector-ref rec 0)))
@@ -217,9 +243,11 @@
         (tbl d.table))
     (mutex-lock! mu)
     (let ((n (unwind-protect
-               (let ((cnt (hash-length tbl)))
-                 (when (fx> cnt 0) (hash-clear! tbl))
-                 cnt)
+               (begin
+                 (atomic-fxbox-fetch-add! d.purge-epoch-box 1 (memory-order release))
+                 (let ((cnt (hash-length tbl)))
+                   (when (fx> cnt 0) (hash-clear! tbl))
+                   cnt))
                (mutex-unlock! mu))))
       (when (fx> n 0)
         (atomic-fxbox-fetch-add! d.cone-purges n (memory-order relaxed)))
@@ -241,7 +269,9 @@
     (promotions            . ,(atomic-fxbox-ref d.promotions (memory-order acquire)))
     (drift-resets          . ,(atomic-fxbox-ref d.drift-resets (memory-order acquire)))
     (cone-purges           . ,(atomic-fxbox-ref d.cone-purges (memory-order acquire)))
-    (evictions             . ,(atomic-fxbox-ref d.evictions (memory-order acquire)))))
+    (evictions             . ,(atomic-fxbox-ref d.evictions (memory-order acquire)))
+    (purge-epoch           . ,(atomic-fxbox-ref d.purge-epoch-box (memory-order acquire)))
+    (stale-rejects         . ,(atomic-fxbox-ref d.stale-rejects (memory-order acquire)))))
 
 ;; Pure declarative translation from a `Profiles.Config` `ServingConfigDomain.` POO
 ;; prototype into live `PostBandwidthLiveBridge` control parameters (`0` FFI):

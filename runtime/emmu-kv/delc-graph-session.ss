@@ -87,33 +87,20 @@
                  semantic-route-decision-margin-bp
                  semantic-route-decision-failed-closed?)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
-                 delc-jtms-store
-                 delc-jtms-store-preserved-total
-                 delc-jtms-store-invalidated-total
-                 delc-jtms-store-conflict-total
-                 delc-jtms-store-drift-repairs
-                 delc-idwr-wave-verdict
-                 delc-idwr-wave-verdict-best-action
-                 delc-idwr-wave-verdict-profile-slot
-                 delc-idwr-wave-verdict-witness-u64
-                 delc-idwr-wave-verdict-early-exit-mode
-                 delc-idwr-wave-verdict-prefetch-admitted?
-                 delc-idwr-wave-verdict-risk-milli
-                 delc-idwr-wave-verdict-halt-admitted?
-                 delc-pillar2-turn-metrics
-                 delc-pillar2-turn-metrics-par-siblings-equidistant?
-                 delc-pillar2-turn-metrics-par-virtual-rope-start
-                 delc-pillar2-turn-metrics-ast-bridge-bps
-                 delc-pillar2-turn-metrics-ast-bridge-admitted?
-                 delc-jtms-store-create
-                 delc-jtms-assert-just!
-                 delc-jtms-has-conflict?
-                 delc-jtms-clear-ephemeral-branches!
-                 delc-compute-pillar2-turn-metrics
-                 delc-format-ledger-frontier-block
-                 jtms-propagate-invalidation!
-                 idwr-govern-wavefront!
-                 DelcJtmsSuperpositionEngine.))
+                 delc-jtms-store delc-jtms-store-preserved-total delc-jtms-store-invalidated-total
+                 delc-jtms-store-conflict-total delc-jtms-store-drift-repairs
+                 delc-idwr-wave-verdict delc-idwr-wave-verdict-best-action
+                 delc-idwr-wave-verdict-profile-slot delc-idwr-wave-verdict-witness-u64
+                 delc-idwr-wave-verdict-early-exit-mode delc-idwr-wave-verdict-prefetch-admitted?
+                 delc-idwr-wave-verdict-risk-milli delc-idwr-wave-verdict-halt-admitted?
+                 delc-pillar2-turn-metrics delc-pillar2-turn-metrics-par-siblings-equidistant?
+                 delc-pillar2-turn-metrics-par-virtual-rope-start delc-pillar2-turn-metrics-ast-bridge-bps
+                 delc-pillar2-turn-metrics-ast-bridge-admitted? delc-jtms-store-create
+                 delc-jtms-assert-just! delc-jtms-has-conflict? delc-jtms-clear-ephemeral-branches!
+                 delc-compute-pillar2-turn-metrics delc-format-ledger-frontier-block
+                 jtms-propagate-invalidation! idwr-govern-wavefront! DelcJtmsSuperpositionEngine.)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
+                 delc-compute-pillar6-turn-metrics))
 
 (export
   (struct-out delc-graph-node)
@@ -751,7 +738,9 @@
 (def (delc-projection-telemetry-hash (p : delc-turn-projection))
   (using ((pr p :- delc-turn-projection)
           (s pr.session :- delc-graph-session))
-    (hash ("uses_1d_radix_prefix" #f)
+    (let ((p6 (delc-compute-pillar6-turn-metrics
+                s.domain-tag s.total-steps (fxmax 1 (hash-length s.nodes)) #t #t)))
+      (hash ("uses_1d_radix_prefix" #f)
           ("arena_planes_disjoint" (fx= (emmu-planes-disjoint-native s.arena) 1))
           ("domain_tag" s.domain-tag)
           ("graph_nodes_total" (hash-length s.nodes))
@@ -795,5 +784,8 @@
           ("par_virtual_rope_start" (delc-pillar2-turn-metrics-par-virtual-rope-start pr.pillar2-metrics))
           ("ast_bridge_bps" (delc-pillar2-turn-metrics-ast-bridge-bps pr.pillar2-metrics))
           ("ast_bridge_admitted" (delc-pillar2-turn-metrics-ast-bridge-admitted? pr.pillar2-metrics))
+          ("pillar6_wire_bytes" (cdr (assq 'pillar6_wire_bytes p6)))
+          ("pillar6_kdf_kat_ok" (cdr (assq 'pillar6_kdf_kat_ok p6)))
+          ("pillar6_sink_tail_ratio" (cdr (assq 'pillar6_sink_tail_ratio p6)))
           ("nsr_silent_steps" s.silent-steps)
-          ("total_steps" s.total-steps))))
+          ("total_steps" s.total-steps)))))

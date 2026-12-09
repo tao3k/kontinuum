@@ -266,6 +266,49 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((not superpositionConflict) or (idwrProfileSlot == 3));
     }
 
+    requirement <'REQ-DELC-10'> ServerRedTeamAndPillar6ZeroTrustEnsemble {
+        doc /* Server-plane Red-Team Hardening (RT-6..RT-9) and DELC-GraphKV Pillar 6:
+             * (1) Pareto-KDT live install MUST match audit-0ulp? custody polarity, serialize
+             *     admit/switch-custody under mutex with 24-bit gen cap, and reject cross-backend profiles;
+             * (2) Probationary Distiller MUST fence purge-vs-observe via monotonic purge-epoch
+             *     and track k=1 promoted answers so conflicting answers trigger drift-reset;
+             * (3) Short-Circuit MMU MUST require finite flonum operands on interval-attn-certified?
+             *     and enforce slot bounds on install-l0!/subsumption-gc!;
+             * (4) Transport selection MUST reject mTLS downgrade when require-aead=1 lacks host AEAD,
+             *     and Epoch Ring MUST saturate u64 epoch and scrub dequeued/stale slots;
+             * (5) Pillar 6 Zero-Trust Distributed Ensemble MUST derive tenant keys via Weaver RFC-5869
+             *     HKDF-SHA256, enforce sliding burn-lease conservation & tenant isolation, frame L1
+             *     mTLS speculative tree grafts at exact 284 bytes with acyclic DAG parents + HMAC-SHA256,
+             *     and preserve mandatory Attention Sink + Recency Tail at >= 3.95x H20a compression. */
+    }
+
+    calc def ServerRedTeamAndPillar6Safe {
+        in kdtAuditCustodyAligned : Boolean;
+        in kdtForeignProfileBlocked : Boolean;
+        in distillerStaleAndK1Safe : Boolean;
+        in mmuFiniteAndSlotSafe : Boolean;
+        in transportAeadSafe : Boolean;
+        in graftWireBytes : Integer;
+        in graftMacAndDagVerified : Boolean;
+        in leaseBurnSpent : Integer;
+        in leaseBurnLimit : Integer;
+        in sinkTailTotalPages : Integer;
+        in sinkTailRetainedPages : Integer;
+        return ok : Boolean =
+            kdtAuditCustodyAligned and
+            kdtForeignProfileBlocked and
+            distillerStaleAndK1Safe and
+            mmuFiniteAndSlotSafe and
+            transportAeadSafe and
+            (graftWireBytes == 284) and
+            graftMacAndDagVerified and
+            (leaseBurnSpent >= 0) and
+            (leaseBurnSpent <= leaseBurnLimit) and
+            (sinkTailRetainedPages >= 1) and
+            (sinkTailRetainedPages <= sinkTailTotalPages) and
+            ((sinkTailTotalPages * 100) >= (sinkTailRetainedPages * 395));
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -294,6 +337,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ZeroKeywordSemanticGateSafe(false, true, 400, true, false);
         attribute p9CoreRedTeamAndPillar35 : Boolean =
             CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 3);
+        attribute p10ServerRedTeamAndPillar6 : Boolean =
+            ServerRedTeamAndPillar6Safe(true, true, true, true, true, 284, true, 4, 20, 128, 32);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -326,18 +371,23 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, false, false, 2);
         attribute n15RejectConflictWithoutBase35bEscape : Boolean =
             not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 1);
+        attribute n16RejectInvertedKdtOrForeignProfile : Boolean =
+            not ServerRedTeamAndPillar6Safe(false, false, true, true, true, 284, true, 4, 20, 128, 32);
+        attribute n17RejectNon284bOrOverburnedGraft : Boolean =
+            not ServerRedTeamAndPillar6Safe(true, true, true, true, true, 280, true, 25, 20, 128, 32);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
-            p9CoreRedTeamAndPillar35 and
+            p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
             n8RejectMultiGenAncestorLeak and n9RejectSpineWraparoundClobber and
             n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation and
             n12RejectSketchLeakOrQuarantineRecall and n13RejectGdnAbaOrIntentOpenBypass and
-            n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape;
+            n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape and
+            n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft;
     }
 }

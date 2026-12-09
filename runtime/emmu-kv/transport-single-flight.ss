@@ -165,7 +165,11 @@
          (or (fx= require-aead 0) (not (fx= (s32vector-ref caps12 11) 0)))
          (or (>= payload-bytes +oh-min-bulk-bytes+) (fx>= slab-count 2)))
     +tp-posix-tcp-aead+)
-   ((not (fx= mtls-eligible 0))        +tp-mtls-bit31+)
+   ((and (not (fx= mtls-eligible 0))
+         (or (fx= require-aead 0)
+             (and (not (fx= (s32vector-ref caps12 10) 0))
+                  (not (fx= (s32vector-ref caps12 11) 0)))))
+    +tp-mtls-bit31+)
    (else                               +tp-reject-no-aead+)))
 
 (def (tp-driver-name (driver-id : :fixnum)) => :string

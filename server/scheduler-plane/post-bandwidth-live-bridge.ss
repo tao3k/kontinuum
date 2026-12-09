@@ -387,6 +387,8 @@
                                             (motif-id : :fixnum := 0))
   (let* ((fg    (post-bandwidth-live-bridge-frontier br))
          (ss    (post-bandwidth-live-bridge-slot-slab br))
+         (dist  (post-bandwidth-live-bridge-distiller br))
+         (pe0   (probationary-distiller-purge-epoch dist))
          (im    (fxand cone-mask (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
          (dmask (atomic-fxbox-ref (post-bandwidth-live-bridge-dirty-mask-box br) (memory-order acquire)))
          (cur-w (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire)))
@@ -418,8 +420,7 @@
       (else
        (let-values (((verdict cnt)
                      (probationary-distiller-observe!
-                       (post-bandwidth-live-bridge-distiller br)
-                       prompt-hash contract-hash im answer-text)))
+                       dist prompt-hash contract-hash im answer-text pe0)))
          (if (not (eq? verdict 'promote))
            (values verdict cnt -1)
            (let* ((captured answer-text)

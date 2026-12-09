@@ -121,6 +121,10 @@
                                (u64vector-ref slots (fx+ base 1))
                                (u64vector-ref slots (fx+ base 2))
                                (u64vector-ref slots (fx+ base 3)))))
+                (u64vector-set! slots base 0)
+                (u64vector-set! slots (fx+ base 1) 0)
+                (u64vector-set! slots (fx+ base 2) 0)
+                (u64vector-set! slots (fx+ base 3) 0)
                 (epoch-ring-tail-set! r (+ tail 1))
                 sum))))))))
 
@@ -145,6 +149,10 @@
                      (ep    (u64vector-ref slots (fx+ base 1)))
                      (cid   (u64vector-ref slots (fx+ base 2)))
                      (bid   (u64vector-ref slots (fx+ base 3))))
+                (u64vector-set! slots base 0)
+                (u64vector-set! slots (fx+ base 1) 0)
+                (u64vector-set! slots (fx+ base 2) 0)
+                (u64vector-set! slots (fx+ base 3) 0)
                 (epoch-ring-tail-set! r (+ tail 1))
                 (if (< ep (epoch-ring-epoch r))
                   -2
@@ -155,7 +163,8 @@
     0
     (%with-ring-lock r
       (lambda ()
-        (if (epoch-ring-closed? r)
+        (if (or (epoch-ring-closed? r)
+                (>= (epoch-ring-epoch r) +u64-max+))
           0
           (let ((next (+ (epoch-ring-epoch r) 1)))
             (epoch-ring-epoch-set! r next)
