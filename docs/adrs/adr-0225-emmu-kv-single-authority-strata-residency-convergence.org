@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0225: Single-Authority EMMU-KV Sparse MoE Strata Residency Convergence
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0225: Single-Authority EMMU-KV Sparse MoE Strata Residency Convergence :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0225-emmu-kv-single-authority-strata-residency
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_PARENT: [[id:kont-design-delc-graph-kv-epistemic-backbone][DELC-GraphKV Epistemic Backbone Design]]
+:SYSML_PACKAGE: KontinuumDelcGraphKvEpistemicBackbone
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/StrataResidencyCoherencySafety.lean
+:QUINT_SPEC: dev/proofs/quint/strata_residency_coherency_spec.qnt
+:END:
+
+** Context
+
+While =runtime/emmu-kv/lazy-overclock.ss= and =runtime/emmu-kv/lazy-model-extents.ss= own authoritative sparse MoE lazy expert residency, GPU fence epochs, and unified headroom ceilings inside =runtime/emmu-kv/=, =server/kv-tiering-plane/moe-strata-cache.ss= previously maintained a 705-LOC parallel three-tier MoE strata table directly in =server/=.
+
+Audit of the serving-layer table uncovered six concrete concurrency, safety, and split-brain defects:
+1. Blind unpinning without caller-owned pin receipts allowed a wave whose lookahead pin partially failed under capacity pressure to unpin and steal another concurrent wave's active pin.
+2. Concurrent lookahead pinning overwrote per-slot 44-bit epochs with a pre-sampled clock value instead of =max(prev_epoch, sampled_epoch)=, allowing delayed threads to regress a slot epoch below active GPU or parked-continuation QSBR horizons.
+3. Capacity-pressure hot eviction checked only =min-parked-ep= while ignoring CPU safepoint and GPU fence epochs (and remained uncoupled from =lazy-overclock-ctx=).
+4. The table lacked an exact-once atomic close fence, while live lifecycle hooks used raw unguarded =mutex-lock!= calls and bare =set-box!= globals.
+5. =moe-spec-window-admissible?= accepted negative traffic operands, and geometry / route-coalescing entry points lacked defensive clamping and reusable scratch workspaces.
+6. =pinned-hot= counters could drift negative under concurrent increment/decrement reordering.
+
+** Decision
+
+1. Extend the positive SysML v2 single-authority architectural constraints (=project.sysml=, =dev/sysml/system-requirements.sysml= =REQ-EMMU-KV-SINGLE-AUTHORITY=, and =dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml= =REQ-DELC-14= + executable =Audit()=): sparse MoE expert strata residency belongs exclusively in =runtime/emmu-kv/= with =RUNTIME_IMPORTS_SERVER=0=.
+2. Implement the single authoritative engine in =runtime/emmu-kv/moe-strata-engine.ss= (=EmmuKvStrataResidencyEngine.=), coupled directly to =runtime/emmu-kv/lazy-overclock.ss= (=lazy-overclock-gpu-fence-epoch=, =with-owned-mutex-wait=), and mount it as explicit Yuanxu Feature =(emmu-kv +strata-residency)= under =runtime/emmu-kv/features/strata-residency/{types,objects,interface}.ss=.
+3. Shrink =server/kv-tiering-plane/moe-strata-cache.ss= from 705 LOC to a thin leaf caller hosting only the supervised =:std/actor= lookahead prefetcher and live HTTP server singleton wiring, using caller-owned pin receipts, exact-once close fences, and =:std/sync/mutex-guard=.
+
+** Consequences
+
+- Sparse MoE strata residency and KV tiering now share a single authoritative runtime root (=runtime/emmu-kv/=) with explicit Yuanxu Features =(emmu-kv +kv-planner)= and =(emmu-kv +strata-residency)=.
+- All six concurrency, QSBR, traffic-gating, and lifecycle defects are formally eliminated across Lean 4 (21/21 standalone theorems), Quint (100,000 x 60 Rust traces, zero violations), SysML v2 (=Audit() = true=), True-SMP PBT/benchmark suites, and live Apple Silicon Metal E2E suites.

@@ -90,7 +90,8 @@
     (batch-coalescer)
     (decode)
     (emmu-kv
-      +kv-planner)
+      +kv-planner
+      +strata-residency)
     (recurrent-state)
     (inference-engine)
     (config)

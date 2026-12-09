@@ -9,11 +9,14 @@
 ;;; with a thread-safe, exact 64-bit packed-word Gerbil-Scheme state-machine.
 ;;; ZERO C FFI imports!
 
+(import :std/sync/mutex-guard)
+
 (export lazy-overclock-ctx
         lazy-overclock-ctx?
         lazy-overclock-create
         lazy-overclock-destroy!
         lazy-overclock-with-lock
+        lazy-overclock-gpu-fence-epoch
         lazy-overclock-ctx-n-layers
         lazy-overclock-ctx-n-experts
         lazy-overclock-ctx-expert-bytes
@@ -138,10 +141,18 @@
 
 (def (with-ctx-lock (ctx : lazy-overclock-ctx) thunk)
   (let ((m (lazy-overclock-ctx-mtx ctx)))
-    (mutex-lock! m)
-    (try
-      (thunk)
-      (finally (mutex-unlock! m)))))
+    (with-owned-mutex-wait m
+      (thunk))))
+
+(def (lazy-overclock-gpu-fence-epoch ctx) => :fixnum
+  (if (not (lazy-overclock-ctx? ctx))
+    -1
+    (let ((ep (with-ctx-lock (:- ctx lazy-overclock-ctx)
+                (lambda ()
+                  (lazy-overclock-ctx-gpu-fence-epoch (:- ctx lazy-overclock-ctx))))))
+      (if (and (fixnum? ep) (fx>= (:- ep :fixnum) 0))
+        (:- ep :fixnum)
+        0))))
 
 (def (%total-oc-bytes (ctx : lazy-overclock-ctx))
   (let ((n (min (lazy-overclock-ctx-active-oc-lanes ctx) +oc-max-lanes+))

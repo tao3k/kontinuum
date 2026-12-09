@@ -447,6 +447,72 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((not defUseSelectiveAdmitted) or ((invalidatedNodes * 100) < (totalNodes * 8)));
     }
 
+    requirement def <'REQ-DELC-14'> SingleAuthorityStrataResidencyRequirement {
+        doc /* Single-Authority EMMU-KV Sparse MoE Strata Residency Architectural Constraint:
+             * (1) `runtime/emmu-kv/moe-strata-engine.ss` coupled with `runtime/emmu-kv/lazy-overclock.ss`
+             *     and mounted via Yuanxu Feature `(emmu-kv +strata-residency)` under
+             *     `runtime/emmu-kv/features/strata-residency/` (`EmmuKvStrataResidencyFeatureContract`,
+             *     `EmmuKvStrataResidencyEngine.`) is the sole authoritative sparse MoE expert
+             *     strata residency engine (`externalStrataEngines == 0`, `runtimeImportsServer == 0`).
+             * (2) Lookahead pinning MUST return exact caller-owned pin receipts so failed pins
+             *     never unpin or steal another concurrent wave's pin, and MUST advance per-slot
+             *     44-bit epochs monotonically (`nextEpoch >= prevEpoch`).
+             * (3) Both capacity-pressure hot eviction and idle reclamation MUST enforce full
+             *     Tri-Domain QSBR (`cpuSafeEpoch > slotEpoch`, `gpuFenceEpoch > slotEpoch`,
+             *     and `minParkedEpoch > slotEpoch` whenever bound), coupling directly to
+             *     `lazy-overclock-ctx` GPU fences when attached.
+             * (4) Speculative expert window break-even admission MUST reject negative traffic
+             *     operands and enforce `bShared + uUniq * bExpert + bDraft < accepted * (bShared + kActive * bExpert)`.
+             * (5) Lifecycle teardown MUST enforce an exact-once atomic close fence failing closed
+             *     on post-close pins/evictions while allowing safe drain of held receipts, and
+             *     serving adapters (`server/kv-tiering-plane/moe-strata-cache.ss`) MUST stay thin
+             *     leaf callers with zero raw unguarded mutexes. */
+    }
+
+    requirement <'REQ-DELC-14'> reqDelc14 : SingleAuthorityStrataResidencyRequirement;
+
+    calc def SingleAuthorityStrataResidencySafe {
+        in externalStrataEngines : Integer;
+        in runtimeImportsServer : Integer;
+        in boundToStrataFeatureContract : Boolean;
+        in callerOwnedPinReceipts : Boolean;
+        in monotonicSlotEpoch : Boolean;
+        in triDomainQsbrHotEvictSafe : Boolean;
+        in exactOnceCloseFenceSafe : Boolean;
+        in unguardedAdapterLocks : Integer;
+        in hotCount : Integer;
+        in hotCap : Integer;
+        in warmCount : Integer;
+        in warmCap : Integer;
+        in pinnedHot : Integer;
+        in uUniq : Integer;
+        in accepted : Integer;
+        in kActive : Integer;
+        in bShared : Integer;
+        in bExpert : Integer;
+        in bDraft : Integer;
+        in windowAdmitted : Boolean;
+        return ok : Boolean =
+            (externalStrataEngines == 0) and
+            (runtimeImportsServer == 0) and
+            boundToStrataFeatureContract and
+            callerOwnedPinReceipts and
+            monotonicSlotEpoch and
+            triDomainQsbrHotEvictSafe and
+            exactOnceCloseFenceSafe and
+            (unguardedAdapterLocks == 0) and
+            (hotCount >= 0) and
+            (hotCount <= hotCap) and
+            (warmCount >= 0) and
+            (warmCount <= warmCap) and
+            (pinnedHot >= 0) and
+            (pinnedHot <= hotCount) and
+            ((not windowAdmitted) or
+             ((uUniq >= 0) and (accepted > 0) and (kActive >= 0) and
+              (bShared >= 0) and (bExpert >= 0) and (bDraft >= 0) and
+              ((bShared + (uUniq * bExpert) + bDraft) < (accepted * (bShared + (kActive * bExpert))))));
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -483,6 +549,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             Wave3RedTeamClosureSafe(true, true, true, true, true, true, true);
         attribute p13SingleAuthorityEmmuKv : Boolean =
             SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 0, 0, true, false, true, 256, 32, true, 100, 5, true);
+        attribute p14SingleAuthorityStrataResidency : Boolean =
+            SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -533,6 +601,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityEmmuKvConvergenceSafe(0, false, true, true, 0, 0, true, false, false, 256, 32, true, 100, 5, true);
         attribute n24RejectConcurrentSliceClobberOrRawMutex : Boolean =
             not SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 1, 0, true, true, true, 256, 32, true, 100, 5, true);
+        attribute n25RejectParallelServerStrataEngine : Boolean =
+            not SingleAuthorityStrataResidencySafe(1, 0, true, true, true, true, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
+        attribute n26RejectStolenPinOrGpuFenceBypass : Boolean =
+            not SingleAuthorityStrataResidencySafe(0, 0, true, false, false, false, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
+        attribute n27RejectNegativeTrafficWindowOrPinnedDrift : Boolean =
+            not SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, -1, -5, 1, 8, 1024, 512, 256, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -540,6 +614,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
+            p14SingleAuthorityStrataResidency and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -551,6 +626,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n18RejectHeadroomSpoofOrHotPoolDoubleCommit and n19RejectPinningDeadlockOrFloorOverflow and
             n20RejectBorrowHibernateOrSplitBrain and n21RejectJtmsWipeOrGraftReplay and
             n22RejectParallelServerKvWheel and n23RejectUnwiredServerPlannerBypass and
-            n24RejectConcurrentSliceClobberOrRawMutex;
+            n24RejectConcurrentSliceClobberOrRawMutex and n25RejectParallelServerStrataEngine and
+            n26RejectStolenPinOrGpuFenceBypass and n27RejectNegativeTrafficWindowOrPinnedDrift;
     }
 }
