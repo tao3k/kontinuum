@@ -19,6 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/regime-champion-memory)
@@ -68,8 +69,7 @@
       (let ((raw (raw-fn)))
         (if (not (hash-table? raw))
           raw
-          (begin
-            (mutex-lock! mu)
+          (with-owned-mutex-wait mu
             (let ((out (make-hash-table)))
               (for-each
                 (lambda (k)
@@ -83,7 +83,6 @@
                         (hash-put! out k d))
                       (hash-put! out k v))))
                 (hash-keys raw))
-              (mutex-unlock! mu)
               out)))))))
 
 ;; Integer fixed-point EMA smoother (`FederatedEvolutionShadowSafety.lean` Thm 13):
@@ -107,8 +106,7 @@
       (let ((raw (src-fn)))
         (if (not (hash-table? raw))
           raw
-          (begin
-            (mutex-lock! mu)
+          (with-owned-mutex-wait mu
             (let ((out (make-hash-table)))
               (for-each
                 (lambda (k)
@@ -122,7 +120,6 @@
                         (hash-put! out k nxt))
                       (hash-put! out k v))))
                 (hash-keys raw))
-              (mutex-unlock! mu)
               out)))))))
 
 ;; Fold ANY list of matching `WorkloadRuleProto.` rules sequentially through

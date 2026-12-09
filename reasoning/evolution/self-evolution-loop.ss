@@ -24,8 +24,11 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/encoding/json
+        :std/error
         :std/sync/atomic
+        :std/sync/channel
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-governor
                  evolve-policy-safe
@@ -232,17 +235,15 @@
     (and content-addressed? #t)))
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
-  (mutex-lock! (self-evolution-controller-mu ctrl))
-  (set-box! (self-evolution-controller-mutators-b ctrl)
-            (append (unbox (self-evolution-controller-mutators-b ctrl)) (list mutator)))
-  (mutex-unlock! (self-evolution-controller-mu ctrl))
+  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+    (set-box! (self-evolution-controller-mutators-b ctrl)
+              (append (unbox (self-evolution-controller-mutators-b ctrl)) (list mutator))))
   (void))
 
 (def (self-evolution-register-guard! (ctrl : self-evolution-controller) guard) => :void
-  (mutex-lock! (self-evolution-controller-mu ctrl))
-  (set-box! (self-evolution-controller-guards-b ctrl)
-            (append (unbox (self-evolution-controller-guards-b ctrl)) (list guard)))
-  (mutex-unlock! (self-evolution-controller-mu ctrl))
+  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+    (set-box! (self-evolution-controller-guards-b ctrl)
+              (append (unbox (self-evolution-controller-guards-b ctrl)) (list guard))))
   (void))
 
 (def (%lane-get (lw : :list) (k : :symbol) (defv : :fixnum)) => :fixnum
@@ -418,173 +419,172 @@
                            (apply-fn! #f)
                            (extra-metrics #f))
   => self-evolution-step-result
-  (mutex-lock! (self-evolution-controller-mu ctrl))
-  (with-catch
-    (lambda (e)
-      (mutex-unlock! (self-evolution-controller-mu ctrl))
-      (raise e))
-    (lambda ()
-      (let* ((inc      (unbox (self-evolution-controller-incumbent-b ctrl)))
-             (prev     (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
-             (pending? (unbox (self-evolution-controller-pending-verify-b ctrl)))
-             (base-tok (:- (unbox (self-evolution-controller-baseline-tok-s-b ctrl)) :integer))
-             (muts     (unbox (self-evolution-controller-mutators-b ctrl)))
-             (guards   (unbox (self-evolution-controller-guards-b ctrl)))
-             (obs-tok  (overclock-telemetry-window-tok-s win))
-             (obs-pr   (overclock-telemetry-window-host-pressure-level win))
-             (obs-ulp? (overclock-telemetry-window-ulp0-clean? win))
-             (taboo    (self-evolution-controller-taboo-tbl ctrl))
-             (utbl     (self-evolution-controller-utility-tbl ctrl))
-             (cutbl    (self-evolution-controller-content-utility-tbl ctrl))
-             (caddr?   (self-evolution-controller-content-addressed? ctrl))
-             (cur-gen  (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
-             (min-res  (self-evolution-controller-min-host-reserve ctrl))
-             (min-cd   (self-evolution-controller-min-cooldown ctrl))
-             (guards-ok? (%all-guards-pass? guards win base-tok extra-metrics))
-             (res
-              (cond
-               ;; Phase A1: Core or custom guard breach -> fail-closed rollback + content-addressed backoff taboo
-               ((and pending? (or (not obs-ulp?) (fx>= obs-pr 2) (< obs-tok base-tok) (not guards-ok?)))
-                (let* ((failed-name (:- (.@ inc name) :symbol))
-                       (failed-lw   (strategy-lane-weights inc))
-                       (gen (fx+ 1 (atomic-fxbox-fetch-add!
-                                     (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                  (%record-taboo-strike! ctrl failed-name gen failed-lw)
-                  (%record-empirical-utility! ctrl failed-name obs-tok base-tok failed-lw)
-                  (set-box! (self-evolution-controller-incumbent-b ctrl) prev)
-                  (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
-                  (atomic-fxbox-fetch-add! (self-evolution-controller-rollbacks-b ctrl) 1 (memory-order relaxed))
-                  (when (procedure? apply-fn!) (apply-fn! prev))
-                  (%append-lineage! ctrl gen 'regression-rollback prev win)
-                  (make-self-evolution-step-result
-                    gen 'regression-rollback (:- (.@ prev name) :symbol) prev #f #t 0 0
-                    (length (%active-taboo-names taboo gen)))))
-
-               ;; Phase A2: Post-promotion window healthy across core + all guards -> confirm baseline & credit utility!
-               (pending?
-                (let* ((inc-name (:- (.@ inc name) :symbol))
-                       (inc-lw   (strategy-lane-weights inc))
-                       (gen (fx+ 1 (atomic-fxbox-fetch-add!
-                                     (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                  (%record-empirical-utility! ctrl inc-name obs-tok base-tok inc-lw)
-                  (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
-                  (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
-                  (%append-lineage! ctrl gen 'promotion-confirmed inc win)
-                  (make-self-evolution-step-result
-                    gen 'promotion-confirmed inc-name inc #f #f 0 0
-                    (length (%active-taboo-names taboo gen)))))
-
-               ;; Phase B: Synthesize via pluggable mutators + content-addressed calibration + N-lane Pareto select
-               (else
-                (let* ((synth  (synthesize-evolution-candidates inc win min-res min-cd taboo muts extra-metrics cur-gen))
-                       (all    (append synth extra-candidates))
-                       (elig   '())
-                       (rej    0))
-                  (for-each
-                    (lambda (c)
-                      (let ((nm (:- (.@ c name) :symbol))
-                            (clw (strategy-lane-weights c)))
-                        (cond
-                         ((%taboo-active? taboo nm cur-gen clw) (void))
-                         ((%strategy-valid? c min-res min-cd)
-                          (let* ((u  (if caddr?
-                                       (or (hash-get cutbl (%content-key nm clw))
-                                           (and (not (hash-key? taboo nm)) (hash-get utbl nm)))
-                                       (hash-get utbl nm)))
-                                 (cc (if (and (integer? u) (not (= u 100)))
-                                       (.mix (.o predicted-tok-s:
-                                                 (calibrate-predicted-tok-s
-                                                   (:- (.@ c predicted-tok-s) :integer)
-                                                   (:- u :integer)))
-                                             c)
-                                       c)))
-                            (set! elig (cons cc elig))))
-                         (else (set! rej (fx+ rej 1))))))
-                    all)
-                  (when (fx> rej 0)
-                    (atomic-fxbox-fetch-add! (self-evolution-controller-rejected-unsafe-b ctrl)
-                                             rej (memory-order relaxed)))
-                  (let* ((eval-inc (.mix (.o predicted-tok-s: obs-tok
-                                             predicted-host-avail-bytes:
-                                             (overclock-telemetry-window-host-avail-bytes win))
-                                         inc))
-                         (dec      (evolve-overclock-strategy eval-inc (reverse elig) min-res))
-                         (gen      (fx+ 1 (atomic-fxbox-fetch-add!
-                                            (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
-                    (if (evolution-pareto-decision-promoted? dec)
-                      (let ((winner (evolution-pareto-decision-selected-strategy dec)))
-                        (set-box! (self-evolution-controller-prev-incumbent-b ctrl) inc)
-                        (set-box! (self-evolution-controller-incumbent-b ctrl) winner)
+  ;; Hoist user apply-fn! strictly outside ctrl.mu (flat depth-one locking).
+  (let-values (((res apply-target)
+                (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+                  (let* ((inc      (unbox (self-evolution-controller-incumbent-b ctrl)))
+                         (prev     (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
+                         (pending? (unbox (self-evolution-controller-pending-verify-b ctrl)))
+                         (base-tok (:- (unbox (self-evolution-controller-baseline-tok-s-b ctrl)) :integer))
+                         (muts     (unbox (self-evolution-controller-mutators-b ctrl)))
+                         (guards   (unbox (self-evolution-controller-guards-b ctrl)))
+                         (obs-tok  (overclock-telemetry-window-tok-s win))
+                         (obs-pr   (overclock-telemetry-window-host-pressure-level win))
+                         (obs-ulp? (overclock-telemetry-window-ulp0-clean? win))
+                         (taboo    (self-evolution-controller-taboo-tbl ctrl))
+                         (utbl     (self-evolution-controller-utility-tbl ctrl))
+                         (cutbl    (self-evolution-controller-content-utility-tbl ctrl))
+                         (caddr?   (self-evolution-controller-content-addressed? ctrl))
+                         (cur-gen  (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
+                         (min-res  (self-evolution-controller-min-host-reserve ctrl))
+                         (min-cd   (self-evolution-controller-min-cooldown ctrl))
+                         (guards-ok? (%all-guards-pass? guards win base-tok extra-metrics)))
+                    (cond
+                     ;; Post-promotion guard breach -> fail-closed rollback + content-addressed taboo
+                     ((and pending? (or (not obs-ulp?) (fx>= obs-pr 2) (< obs-tok base-tok) (not guards-ok?)))
+                      (let* ((failed-name (:- (.@ inc name) :symbol))
+                             (failed-lw   (strategy-lane-weights inc))
+                             (gen (fx+ 1 (atomic-fxbox-fetch-add!
+                                           (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
+                        (%record-taboo-strike! ctrl failed-name gen failed-lw)
+                        (%record-empirical-utility! ctrl failed-name obs-tok base-tok failed-lw)
+                        (set-box! (self-evolution-controller-incumbent-b ctrl) prev)
+                        (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                        (atomic-fxbox-fetch-add! (self-evolution-controller-rollbacks-b ctrl) 1 (memory-order relaxed))
+                        (%append-lineage! ctrl gen 'regression-rollback prev win)
+                        (values
+                          (make-self-evolution-step-result
+                            gen 'regression-rollback (:- (.@ prev name) :symbol) prev #f #t 0 0
+                            (length (%active-taboo-names taboo gen)))
+                          prev)))
+                     ;; Post-promotion window healthy -> confirm baseline & credit utility
+                     (pending?
+                      (let* ((inc-name (:- (.@ inc name) :symbol))
+                             (inc-lw   (strategy-lane-weights inc))
+                             (gen (fx+ 1 (atomic-fxbox-fetch-add!
+                                           (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
+                        (%record-empirical-utility! ctrl inc-name obs-tok base-tok inc-lw)
                         (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
-                        (set-box! (self-evolution-controller-pending-verify-b ctrl) #t)
-                        (atomic-fxbox-fetch-add! (self-evolution-controller-promotions-b ctrl) 1 (memory-order relaxed))
-                        (when (procedure? apply-fn!) (apply-fn! winner))
-                        (%append-lineage! ctrl gen 'pareto-promoted winner win)
-                        (make-self-evolution-step-result
-                          gen 'pareto-promoted (:- (.@ winner name) :symbol) winner #t #f
-                          rej (length synth) (length (%active-taboo-names taboo gen))))
-                      (let ((act (evolution-pareto-decision-reason dec)))
-                        (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
-                        (%append-lineage! ctrl gen act inc win)
-                        (make-self-evolution-step-result
-                          gen act (:- (.@ inc name) :symbol) inc #f #f
-                          rej (length synth) (length (%active-taboo-names taboo gen)))))))))))
-        (mutex-unlock! (self-evolution-controller-mu ctrl))
-        res))))
+                        (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                        (%append-lineage! ctrl gen 'promotion-confirmed inc win)
+                        (values
+                          (make-self-evolution-step-result
+                            gen 'promotion-confirmed inc-name inc #f #f 0 0
+                            (length (%active-taboo-names taboo gen)))
+                          #f)))
+                     ;; Synthesize via pluggable mutators + calibrated N-lane Pareto select
+                     (else
+                      (let* ((synth  (synthesize-evolution-candidates inc win min-res min-cd taboo muts extra-metrics cur-gen))
+                             (all    (append synth extra-candidates))
+                             (elig   '())
+                             (rej    0))
+                        (for-each
+                          (lambda (c)
+                            (let ((nm (:- (.@ c name) :symbol))
+                                  (clw (strategy-lane-weights c)))
+                              (cond
+                               ((%taboo-active? taboo nm cur-gen clw) (void))
+                               ((%strategy-valid? c min-res min-cd)
+                                (let* ((u  (if caddr?
+                                             (or (hash-get cutbl (%content-key nm clw))
+                                                 (and (not (hash-key? taboo nm)) (hash-get utbl nm)))
+                                             (hash-get utbl nm)))
+                                       (cc (if (and (integer? u) (not (= u 100)))
+                                             (.mix (.o predicted-tok-s:
+                                                       (calibrate-predicted-tok-s
+                                                         (:- (.@ c predicted-tok-s) :integer)
+                                                         (:- u :integer)))
+                                                   c)
+                                             c)))
+                                  (set! elig (cons cc elig))))
+                               (else (set! rej (fx+ rej 1))))))
+                          all)
+                        (when (fx> rej 0)
+                          (atomic-fxbox-fetch-add! (self-evolution-controller-rejected-unsafe-b ctrl)
+                                                   rej (memory-order relaxed)))
+                        (let* ((eval-inc (.mix (.o predicted-tok-s: obs-tok
+                                                   predicted-host-avail-bytes:
+                                                   (overclock-telemetry-window-host-avail-bytes win))
+                                               inc))
+                               (dec      (evolve-overclock-strategy eval-inc (reverse elig) min-res))
+                               (gen      (fx+ 1 (atomic-fxbox-fetch-add!
+                                                  (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
+                          (if (evolution-pareto-decision-promoted? dec)
+                            (let ((winner (evolution-pareto-decision-selected-strategy dec)))
+                              (set-box! (self-evolution-controller-prev-incumbent-b ctrl) inc)
+                              (set-box! (self-evolution-controller-incumbent-b ctrl) winner)
+                              (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
+                              (set-box! (self-evolution-controller-pending-verify-b ctrl) #t)
+                              (atomic-fxbox-fetch-add! (self-evolution-controller-promotions-b ctrl) 1 (memory-order relaxed))
+                              (%append-lineage! ctrl gen 'pareto-promoted winner win)
+                              (values
+                                (make-self-evolution-step-result
+                                  gen 'pareto-promoted (:- (.@ winner name) :symbol) winner #t #f
+                                  rej (length synth) (length (%active-taboo-names taboo gen)))
+                                winner))
+                            (let ((act (evolution-pareto-decision-reason dec)))
+                              (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
+                              (%append-lineage! ctrl gen act inc win)
+                              (values
+                                (make-self-evolution-step-result
+                                  gen act (:- (.@ inc name) :symbol) inc #f #f
+                                  rej (length synth) (length (%active-taboo-names taboo gen)))
+                                #f)))))))))))
+    (when (and apply-target (procedure? apply-fn!))
+      (apply-fn! apply-target))
+    res))
 
-(def %evo-loop-atomic-mu (make-mutex 'evo-loop-atomic-seq))
-(def %evo-loop-atomic-seq 0)
+(def +evo-lineage-max-file-bytes+ 16777216) ;; 16 MiB fail-closed read ceiling
+(def %evo-loop-atomic-seq (make-atomic-fxbox 0))
+
+(def (%evo-lstat-info (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
 
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
-  (let ((mu (self-evolution-controller-mu ctrl)))
-    (mutex-lock! mu)
-    (try
-      (let* ((gen   (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
-             (inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
-             (prev  (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
-             (act-t (%active-taboo-names (self-evolution-controller-taboo-tbl ctrl) gen))
-             (taboo (map symbol->string act-t))
-             (utbl  (self-evolution-controller-utility-tbl ctrl))
-             (etbl  (self-evolution-controller-evidence-tbl ctrl))
-             (uhash (let ((h (make-hash-table)))
-                      (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get utbl k)))
-                                (hash-keys utbl))
-                      h))
-             (ehash (let ((h (make-hash-table)))
-                      (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get etbl k)))
-                                (hash-keys etbl))
-                      h))
-             (muts  (map (lambda (m) (symbol->string (:- (.@ m name) :symbol)))
-                         (unbox (self-evolution-controller-mutators-b ctrl))))
-             (grds  (map (lambda (g) (symbol->string (:- (.@ g name) :symbol)))
-                         (unbox (self-evolution-controller-guards-b ctrl))))
-             (lin   (reverse (unbox (self-evolution-controller-lineage-b ctrl)))))
-        (hash ("generation"               gen)
-              ("promotions"               (atomic-fxbox-ref (self-evolution-controller-promotions-b ctrl) (memory-order acquire)))
-              ("rollbacks"                (atomic-fxbox-ref (self-evolution-controller-rollbacks-b ctrl) (memory-order acquire)))
-              ("rejected_unsafe"          (atomic-fxbox-ref (self-evolution-controller-rejected-unsafe-b ctrl) (memory-order acquire)))
-              ("pending_verify"           (unbox (self-evolution-controller-pending-verify-b ctrl)))
-              ("baseline_tok_s"           (unbox (self-evolution-controller-baseline-tok-s-b ctrl)))
-              ("active_strategy"          (strategy->json-hash inc))
-              ("previous_name"            (symbol->string (:- (.@ prev name) :symbol)))
-              ("taboo_strategies"         taboo)
-              ("active_taboo_count"       (length act-t))
-              ("empirical_utility"        uhash)
-              ("evidence_counts"          ehash)
-              ("learned_strategies_count" (hash-length utbl))
-              ("mutators"                 muts)
-              ("guards"                   grds)
-              ("lineage"                  lin)))
-      (finally (mutex-unlock! mu)))))
+  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+    (let* ((gen   (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
+           (inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
+           (prev  (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
+           (act-t (%active-taboo-names (self-evolution-controller-taboo-tbl ctrl) gen))
+           (taboo (map symbol->string act-t))
+           (utbl  (self-evolution-controller-utility-tbl ctrl))
+           (etbl  (self-evolution-controller-evidence-tbl ctrl))
+           (uhash (let ((h (make-hash-table)))
+                    (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get utbl k)))
+                              (hash-keys utbl))
+                    h))
+           (ehash (let ((h (make-hash-table)))
+                    (for-each (lambda (k) (hash-put! h (symbol->string k) (hash-get etbl k)))
+                              (hash-keys etbl))
+                    h))
+           (muts  (map (lambda (m) (symbol->string (:- (.@ m name) :symbol)))
+                       (unbox (self-evolution-controller-mutators-b ctrl))))
+           (grds  (map (lambda (g) (symbol->string (:- (.@ g name) :symbol)))
+                       (unbox (self-evolution-controller-guards-b ctrl))))
+           (lin   (reverse (unbox (self-evolution-controller-lineage-b ctrl)))))
+      (hash ("generation"               gen)
+            ("promotions"               (atomic-fxbox-ref (self-evolution-controller-promotions-b ctrl) (memory-order acquire)))
+            ("rollbacks"                (atomic-fxbox-ref (self-evolution-controller-rollbacks-b ctrl) (memory-order acquire)))
+            ("rejected_unsafe"          (atomic-fxbox-ref (self-evolution-controller-rejected-unsafe-b ctrl) (memory-order acquire)))
+            ("pending_verify"           (unbox (self-evolution-controller-pending-verify-b ctrl)))
+            ("baseline_tok_s"           (unbox (self-evolution-controller-baseline-tok-s-b ctrl)))
+            ("active_strategy"          (strategy->json-hash inc))
+            ("previous_name"            (symbol->string (:- (.@ prev name) :symbol)))
+            ("taboo_strategies"         taboo)
+            ("active_taboo_count"       (length act-t))
+            ("empirical_utility"        uhash)
+            ("evidence_counts"          ehash)
+            ("learned_strategies_count" (hash-length utbl))
+            ("mutators"                 muts)
+            ("guards"                   grds)
+            ("lineage"                  lin)))))
 
 (def (self-evolution-save-lineage! (ctrl : self-evolution-controller) (path : :string)) => :void
+  (let ((existing (%evo-lstat-info path)))
+    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+      (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
   (let* ((snap     (self-evolution-controller-snapshot ctrl))
-         (seq      (begin
-                     (mutex-lock! %evo-loop-atomic-mu)
-                     (try
-                       (set! %evo-loop-atomic-seq (fx+ %evo-loop-atomic-seq 1))
-                       %evo-loop-atomic-seq
-                       (finally (mutex-unlock! %evo-loop-atomic-mu)))))
+         (seq      (fx+ 1 (atomic-fxbox+/fetch! %evo-loop-atomic-seq 1 (memory-order acquire-release))))
          (tmp      (string-append path ".lin." (number->string (##os-getpid)) "."
                                   (number->string seq) ".tmp"))
          (renamed? #f))
@@ -594,6 +594,9 @@
           (write-json op snap)
           (newline op)
           (force-output op)))
+      (let ((cur (%evo-lstat-info path)))
+        (when (and cur (not (eq? (file-info-type cur) 'regular)))
+          (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
       (rename-file tmp path)
       (set! renamed? #t)
       (void)
@@ -602,8 +605,14 @@
           (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (self-evolution-load-lineage (path : :string))
-  (call-with-input-file path
-    (lambda (ip) (read-json ip %evo-json-read-opts))))
+  (let ((info (%evo-lstat-info path)))
+    (unless (and info
+                 (eq? (file-info-type info) 'regular)
+                 (>= (file-info-size info) 0)
+                 (<= (file-info-size info) +evo-lineage-max-file-bytes+))
+      (error "self-evolution-load-lineage: refusing non-regular or oversize lineage file" path))
+    (call-with-input-file path
+      (lambda (ip) (read-json ip %evo-json-read-opts)))))
 
 ;; Cross-restart fail-closed warm-start recovery for arbitrary N-lane lineages (Lean Thms 28 & 29).
 (def (self-evolution-restore-lineage! (ctrl : self-evolution-controller)
@@ -645,81 +654,90 @@
                                            predicted-host-avail-bytes: (max res min-r)
                                            ulp0-clean?: #t)
                                        OverclockStrategyCandidate.)))
-                  (mutex-lock! (self-evolution-controller-mu ctrl))
-                  (set-box! (self-evolution-controller-incumbent-b ctrl) restored)
-                  (set-box! (self-evolution-controller-prev-incumbent-b ctrl) restored)
-                  (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
-                  (set-box! (self-evolution-controller-baseline-tok-s-b ctrl)
-                            (if (integer? btok) btok 100))
-                  (when (list? taboo)
-                    (let* ((cur-g (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
-                           (bttl  (self-evolution-controller-taboo-base-ttl ctrl))
-                           (exp   (if (fx<= bttl 0) 0 (fx+ cur-g bttl))))
-                      (for-each
-                        (lambda (ts)
-                          (when (string? ts)
-                            (hash-put! (self-evolution-controller-taboo-tbl ctrl)
-                                       (string->symbol ts) (cons exp 1))))
-                        taboo)))
-                  (let ((u-map (hash-get loaded "empirical_utility"))
-                        (e-map (hash-get loaded "evidence_counts")))
-                    (when (hash-table? u-map)
-                      (for-each
-                        (lambda (k)
-                          (let ((v (hash-get u-map k)))
-                            (when (and (string? k) (integer? v))
-                              (hash-put! (self-evolution-controller-utility-tbl ctrl)
-                                         (string->symbol k)
-                                         (max 50 (min 200 (:- v :integer)))))))
-                        (hash-keys u-map)))
-                    (when (hash-table? e-map)
-                      (for-each
-                        (lambda (k)
-                          (let ((v (hash-get e-map k)))
-                            (when (and (string? k) (integer? v) (>= v 0))
-                              (hash-put! (self-evolution-controller-evidence-tbl ctrl)
-                                         (string->symbol k)
-                                         (:- v :integer)))))
-                        (hash-keys e-map))))
-                  (mutex-unlock! (self-evolution-controller-mu ctrl))
+                  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+                    (set-box! (self-evolution-controller-incumbent-b ctrl) restored)
+                    (set-box! (self-evolution-controller-prev-incumbent-b ctrl) restored)
+                    (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                    (set-box! (self-evolution-controller-baseline-tok-s-b ctrl)
+                              (if (integer? btok) btok 100))
+                    (when (list? taboo)
+                      (let* ((cur-g (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
+                             (bttl  (self-evolution-controller-taboo-base-ttl ctrl))
+                             (exp   (if (fx<= bttl 0) 0 (fx+ cur-g bttl))))
+                        (for-each
+                          (lambda (ts)
+                            (when (string? ts)
+                              (hash-put! (self-evolution-controller-taboo-tbl ctrl)
+                                         (string->symbol ts) (cons exp 1))))
+                          taboo)))
+                    (let ((u-map (hash-get loaded "empirical_utility"))
+                          (e-map (hash-get loaded "evidence_counts")))
+                      (when (hash-table? u-map)
+                        (for-each
+                          (lambda (k)
+                            (let ((v (hash-get u-map k)))
+                              (when (and (string? k) (integer? v))
+                                (hash-put! (self-evolution-controller-utility-tbl ctrl)
+                                           (string->symbol k)
+                                           (max 50 (min 200 (:- v :integer)))))))
+                          (hash-keys u-map)))
+                      (when (hash-table? e-map)
+                        (for-each
+                          (lambda (k)
+                            (let ((v (hash-get e-map k)))
+                              (when (and (string? k) (integer? v) (>= v 0))
+                                (hash-put! (self-evolution-controller-evidence-tbl ctrl)
+                                           (string->symbol k)
+                                           (:- v :integer)))))
+                          (hash-keys e-map)))))
                   (when (procedure? apply-fn!) (apply-fn! restored))
                   #t)))))))))
 
 ;;; =========================================================================
-;;; Background Async Self-Evolution Actor Daemon
+;;; Background Async Self-Evolution Actor Daemon (Channel-Drained Once-Stopped)
 ;;; =========================================================================
 
 (defstruct self-evolution-daemon
-  ((ctrl   : self-evolution-controller)
-   (thread : :t)
-   (stop-b : :t))
+  ((ctrl : self-evolution-controller)
+   (mu   : :mutex)
+   req-ch
+   thread
+   stop-b)
   final: #t)
 
 (def (start-self-evolution-daemon! (ctrl : self-evolution-controller) (apply-fn! #f))
   => self-evolution-daemon
-  (let* ((stop-b (make-atomic-fxbox 0))
-         (th     (spawn/name 'kont-self-evo-daemon
-                   (lambda ()
-                     (let lp ()
-                       (when (fx= (atomic-fxbox-ref stop-b (memory-order acquire)) 0)
-                         (let ((msg (thread-receive 0.05 #f)))
-                           (cond
-                            ((and (vector? msg) (eq? (vector-ref msg 0) 'tick))
-                             (let* ((win   (:- (vector-ref msg 1) overclock-telemetry-window))
-                                    (extra (:- (vector-ref msg 2) :list))
-                                    (mets  (vector-ref msg 3))
-                                    (comp  (vector-ref msg 4)))
-                               (with-catch
-                                 (lambda (e)
-                                   (when comp (completion-try-post! comp (cons 'evo-error e))))
-                                 (lambda ()
-                                   (let ((res (self-evolution-step! ctrl win extra apply-fn! mets)))
-                                     (when comp (completion-try-post! comp res)))))
-                               (lp)))
-                            ((and (vector? msg) (eq? (vector-ref msg 0) 'stop))
-                             (atomic-fxbox-set! stop-b 1 (memory-order release)))
-                            (else (lp))))))))))
-    (make-self-evolution-daemon ctrl th stop-b)))
+  (let* ((mu     (make-mutex 'kont-self-evo-daemon-mu))
+         (ch     (make-channel))
+         (stop-b (make-atomic-fxbox 0))
+         (th     (thread-start!
+                   (make-thread
+                     (lambda ()
+                       (let lp ()
+                         (let ((msg (channel-get ch)))
+                           (unless (eof-object? msg)
+                             (let* ((win   (:- (vector-ref msg 0) overclock-telemetry-window))
+                                    (extra (:- (vector-ref msg 1) :list))
+                                    (mets  (vector-ref msg 2))
+                                    (comp  (vector-ref msg 3))
+                                    (done? #f))
+                               (unwind-protect
+                                 (with-catch
+                                   (lambda (e)
+                                     (set! done? #t)
+                                     (when comp (completion-try-post! comp (cons 'evo-error e))))
+                                   (lambda ()
+                                     (let ((res (self-evolution-step! ctrl win extra apply-fn! mets)))
+                                       (set! done? #t)
+                                       (when comp (completion-try-post! comp res)))))
+                                 (unless done?
+                                   (when comp
+                                     (completion-try-post!
+                                       comp (cons 'evo-error (Error "self-evolution-tick-aborted")))))))
+                             (lp)))))
+                     'kont-self-evo-daemon
+                     (make-detached-thread-group 'kont-self-evo-daemon)))))
+    (make-self-evolution-daemon ctrl mu ch th stop-b)))
 
 (def (trigger-self-evolution-tick! (d : self-evolution-daemon)
                                    (win : overclock-telemetry-window)
@@ -727,16 +745,28 @@
                                    (extra-metrics #f))
   => self-evolution-step-result
   (let ((comp (make-completion 'evo-tick-reply)))
-    (thread-send (self-evolution-daemon-thread d) (vector 'tick win extra-candidates extra-metrics comp))
+    (with-owned-mutex-wait (self-evolution-daemon-mu d)
+      (let ((ch (self-evolution-daemon-req-ch d)))
+        (when (or (fx= (atomic-fxbox-ref (self-evolution-daemon-stop-b d) (memory-order acquire)) 1)
+                  (not ch))
+          (error "trigger-self-evolution-tick!: daemon stopped"))
+        (channel-put ch (vector win extra-candidates extra-metrics comp))))
     (let ((out (completion-wait! comp)))
       (if (and (pair? out) (eq? (car out) 'evo-error))
         (raise (cdr out))
         (:- out self-evolution-step-result)))))
 
 (def (stop-self-evolution-daemon! (d : self-evolution-daemon)) => :void
-  (atomic-fxbox-set! (self-evolution-daemon-stop-b d) 1 (memory-order release))
-  (with-catch void (lambda () (thread-send (self-evolution-daemon-thread d) (vector 'stop))))
-  (with-catch void (lambda () (thread-join! (self-evolution-daemon-thread d))))
+  (let ((th (with-owned-mutex-wait (self-evolution-daemon-mu d)
+              (let ((ch (self-evolution-daemon-req-ch d))
+                    (t  (self-evolution-daemon-thread d)))
+                (atomic-fxbox-set! (self-evolution-daemon-stop-b d) 1 (memory-order release))
+                (set! (self-evolution-daemon-req-ch d) #f)
+                (set! (self-evolution-daemon-thread d) #f)
+                (when ch (channel-close ch))
+                t))))
+    (when th
+      (with-catch void (lambda () (thread-join! th)))))
   (void))
 
 ;; Sealed local post-bandwidth epistemic policy evolution (`+epistemic-governor`).

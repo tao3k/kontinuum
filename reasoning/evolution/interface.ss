@@ -14,7 +14,8 @@
   tags: '(kontinuum
           kontinuum.layer.reasoning
           kontinuum.cap.self-evolution
-          kontinuum.cap.four-plane-live-evolution)
+          kontinuum.cap.four-plane-live-evolution
+          kontinuum.cap.reasoning-sync-governor)
   core:
   (.o admissions: (.o)
       scope-contract: ReasoningEvolutionScopeType
@@ -25,4 +26,4 @@
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
         evolution-engine-admit!))
-  features: (.o))
+  features: '(reasoning-sync-governor))

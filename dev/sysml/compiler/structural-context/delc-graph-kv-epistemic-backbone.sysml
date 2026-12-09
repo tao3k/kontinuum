@@ -20,6 +20,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcHybridOffloadBitplaneSubbit::*;
     private import KontinuumDelcStdEpistemicSync::*;
     private import KontinuumDelcLiveHotpathLowMemoryClosure::*;
+    private import KontinuumDelcReasoningEpistemicSync::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -44,6 +45,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcStdEpistemicSync::Audit();
         attribute liveHotpathLowMemoryClosureOk : Boolean =
             KontinuumDelcLiveHotpathLowMemoryClosure::Audit();
+        attribute reasoningEpistemicSyncOk : Boolean =
+            KontinuumDelcReasoningEpistemicSync::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -56,6 +59,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             emmuFederatedFabricOk and
             hybridOffloadBitplaneSubbitOk and
             stdEpistemicSyncOk and
-            liveHotpathLowMemoryClosureOk;
+            liveHotpathLowMemoryClosureOk and
+            reasoningEpistemicSyncOk;
     }
 }

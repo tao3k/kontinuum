@@ -59,6 +59,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/string/utf8
+        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -321,8 +322,7 @@
 (def (speculative-mesh? x) (%speculative-mesh? x))
 
 (def (%with-mesh-lock mesh thunk)
-  (mutex-lock! (%speculative-mesh-mtx mesh))
-  (try (thunk) (finally (mutex-unlock! (%speculative-mesh-mtx mesh)))))
+  (with-owned-mutex-wait (%speculative-mesh-mtx mesh) (thunk)))
 
 (def (%bump-mesh-counter! mesh setter getter)
   (%with-mesh-lock mesh (lambda () (setter mesh (+ (getter mesh) 1)))))
@@ -570,103 +570,83 @@
                 #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
                 0 0 0 #t #t (ensemble-wire-did-revoked? (%speculative-mesh-wire-node mesh) draft-did)
                 #f 0 "drafter-quarantined-or-revoked"))))
-        (mutex-lock! (%speculative-mesh-mtx mesh))
-        (let* ((pol    (%speculative-mesh-policy mesh))
-               (dnode  (hash-get (%speculative-mesh-nodes mesh) draft-did))
-               (lsubc  (%speculative-mesh-local-subcluster mesh))
-               (st     (ensemble-overlay-status (%speculative-mesh-overlay mesh)))
-               (life   (.@ st lifecycle_state))
-               (brs    (.@ st bridged_clusters)))
-          (when (not dnode)
-            (mutex-unlock! (%speculative-mesh-mtx mesh))
-            (abort-to-control-prompt ver-tag
-              (%record-verify-report! mesh
-                (%make-verify-report
-                  #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
-                  0 0 0 #t #f #f #f 0 "unknown-draft-node"))))
-          (let* ((dsubc (%mesh-node-subcluster dnode))
-                 (same? (string=? dsubc lsubc)))
-            ;; 1. Strict per-tenant isolation check
-            (when (not (%tenant-allowed? dnode tenant-id))
-              (set! (%speculative-mesh-cross-tenant-drops mesh)
-                    (+ (%speculative-mesh-cross-tenant-drops mesh) 1))
-              (mutex-unlock! (%speculative-mesh-mtx mesh))
-              (abort-to-control-prompt ver-tag
-                (%record-verify-report! mesh
-                  (%make-verify-report
-                    #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
-                    0 0 0 #t #f #f #f 0 "cross-tenant-draft-forbidden"))))
-            ;; 2. Sovereignty / bridge gate
-            (when (and (not same?) (string=? life "defederated-sovereign"))
-              (set! (%speculative-mesh-defederated-fallbacks mesh)
-                    (+ (%speculative-mesh-defederated-fallbacks mesh) 1))
-              (mutex-unlock! (%speculative-mesh-mtx mesh))
-              (abort-to-control-prompt ver-tag
-                (%record-verify-report! mesh
-                  (%make-verify-report
-                    #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
-                    0 0 0 #t #f #f #f 0 "defederated-remote-draft-forbidden"))))
-            (when (and (not same?) (not (%list-has-str? brs dsubc)))
-              (mutex-unlock! (%speculative-mesh-mtx mesh))
-              (abort-to-control-prompt ver-tag
-                (%record-verify-report! mesh
-                  (%make-verify-report
-                    #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
-                    0 0 0 #t #f #f #f 0 "unbridged-remote-draft-forbidden"))))
-            ;; 3. Cryptographic Draft batch digest gate (immediate Byzantine containment on tamper)
-            (let* ((expected-dig (speculative-batch-digest batch-id tenant-id draft-did proposed-tokens))
-                   (dig-ok?      (and (%non-empty-str? batch-digest)
-                                      (string=? batch-digest expected-dig))))
-              (when (and (.@ pol require_draft_digest) (not dig-ok?))
-                (set! (%mesh-node-reject-streak dnode) (+ (%mesh-node-reject-streak dnode) 1))
-                (mutex-unlock! (%speculative-mesh-mtx mesh))
-                (let-values (((q? r? d?)
-                              (%quarantine-byzantine-drafter!
-                                mesh draft-did dsubc "forged-draft-batch-digest")))
-                  (abort-to-control-prompt ver-tag
-                    (%record-verify-report! mesh
-                      (%make-verify-report
-                        #f tenant-id batch-id draft-did verify-did (length proposed-tokens)
-                        0 0 0 #t q? r? d? 0 "forged-draft-digest-byzantine-quarantined")))))
-              ;; 4. Authoritative lossless longest-prefix verification (`zero_token_divergence = #t`)
-              (let* ((prop-n  (length proposed-tokens))
-                     (acc-n   (%longest-matching-prefix proposed-tokens target-tokens))
-                     (rate    (if (= prop-n 0) 100 (quotient (* acc-n 100) prop-n)))
-                     (min-ac  (.@ pol min_accept_rate_pct))
-                     (streak-lim (.@ pol byzantine_reject_streak))
-                     (prev-ema (%mesh-node-accept-rate-pct dnode))
-                     (new-ema  (quotient (+ prev-ema rate) 2)))
-                (set! (%mesh-node-accept-rate-pct dnode) new-ema)
-                (cond
-                 ((< rate min-ac)
-                  (let* ((new-streak (+ (%mesh-node-reject-streak dnode) 1))
-                         (trip?      (>= new-streak streak-lim)))
-                    (set! (%mesh-node-reject-streak dnode) new-streak)
-                    (set! (%mesh-node-effective-depth dnode) 1)
-                    (mutex-unlock! (%speculative-mesh-mtx mesh))
-                    (if trip?
-                      (let-values (((q? r? d?)
-                                    (%quarantine-byzantine-drafter!
-                                      mesh draft-did dsubc "byzantine-draft-poisoning-streak")))
-                        (%record-verify-report! mesh
-                          (%make-verify-report
-                            #f tenant-id batch-id draft-did verify-did prop-n
-                            0 rate 0 #t q? r? d? 0 "byzantine-draft-streak-quarantined")))
-                      (%record-verify-report! mesh
-                        (%make-verify-report
-                          #t tenant-id batch-id draft-did verify-did prop-n
-                          acc-n rate 1 #t #f #f #f 0 "low-accept-rate-warning")))))
-                 (else
-                  (set! (%mesh-node-reject-streak dnode) 0)
-                  (let ((next-d (%compute-adaptive-depth pol dnode)))
-                    (set! (%mesh-node-effective-depth dnode) next-d)
-                    (set! (%speculative-mesh-accepted-tokens mesh)
-                          (+ (%speculative-mesh-accepted-tokens mesh) acc-n))
-                    (mutex-unlock! (%speculative-mesh-mtx mesh))
-                    (%record-verify-report! mesh
-                      (%make-verify-report
-                        #t tenant-id batch-id draft-did verify-did prop-n
-                        acc-n rate next-d #t #f #f #f 0 "verified-lossless-prefix"))))))))))
+        (let-values (((kind dsubc prop-n acc-n rate next-d msg)
+                      (with-owned-mutex-wait (%speculative-mesh-mtx mesh)
+                        (let* ((pol    (%speculative-mesh-policy mesh))
+                               (dnode  (hash-get (%speculative-mesh-nodes mesh) draft-did))
+                               (lsubc  (%speculative-mesh-local-subcluster mesh))
+                               (st     (ensemble-overlay-status (%speculative-mesh-overlay mesh)))
+                               (life   (.@ st lifecycle_state))
+                               (brs    (.@ st bridged_clusters))
+                               (pn     (length proposed-tokens)))
+                          (if (not dnode)
+                            (values 'abort "" pn 0 0 0 "unknown-draft-node")
+                            (let* ((dsc   (%mesh-node-subcluster dnode))
+                                   (same? (string=? dsc lsubc)))
+                              (cond
+                               ((not (%tenant-allowed? dnode tenant-id))
+                                (set! (%speculative-mesh-cross-tenant-drops mesh)
+                                      (+ (%speculative-mesh-cross-tenant-drops mesh) 1))
+                                (values 'abort dsc pn 0 0 0 "cross-tenant-draft-forbidden"))
+                               ((and (not same?) (string=? life "defederated-sovereign"))
+                                (set! (%speculative-mesh-defederated-fallbacks mesh)
+                                      (+ (%speculative-mesh-defederated-fallbacks mesh) 1))
+                                (values 'abort dsc pn 0 0 0 "defederated-remote-draft-forbidden"))
+                               ((and (not same?) (not (%list-has-str? brs dsc)))
+                                (values 'abort dsc pn 0 0 0 "unbridged-remote-draft-forbidden"))
+                               (else
+                                (let* ((expected-dig (speculative-batch-digest batch-id tenant-id draft-did proposed-tokens))
+                                       (dig-ok?      (and (%non-empty-str? batch-digest)
+                                                          (string=? batch-digest expected-dig))))
+                                  (if (and (.@ pol require_draft_digest) (not dig-ok?))
+                                    (begin
+                                      (set! (%mesh-node-reject-streak dnode) (+ (%mesh-node-reject-streak dnode) 1))
+                                      (values 'forged-digest dsc pn 0 0 0 "forged-draft-digest-byzantine-quarantined"))
+                                    (let* ((an         (%longest-matching-prefix proposed-tokens target-tokens))
+                                           (rt         (if (= pn 0) 100 (quotient (* an 100) pn)))
+                                           (min-ac     (.@ pol min_accept_rate_pct))
+                                           (streak-lim (.@ pol byzantine_reject_streak))
+                                           (prev-ema   (%mesh-node-accept-rate-pct dnode))
+                                           (new-ema    (quotient (+ prev-ema rt) 2)))
+                                      (set! (%mesh-node-accept-rate-pct dnode) new-ema)
+                                      (if (< rt min-ac)
+                                        (let* ((new-streak (+ (%mesh-node-reject-streak dnode) 1))
+                                               (trip?      (>= new-streak streak-lim)))
+                                          (set! (%mesh-node-reject-streak dnode) new-streak)
+                                          (set! (%mesh-node-effective-depth dnode) 1)
+                                          (if trip?
+                                            (values 'streak-quarantine dsc pn 0 rt 0 "byzantine-draft-streak-quarantined")
+                                            (values 'low-accept-warn dsc pn an rt 1 "low-accept-rate-warning")))
+                                        (begin
+                                          (set! (%mesh-node-reject-streak dnode) 0)
+                                          (let ((nd (%compute-adaptive-depth pol dnode)))
+                                            (set! (%mesh-node-effective-depth dnode) nd)
+                                            (set! (%speculative-mesh-accepted-tokens mesh)
+                                                  (+ (%speculative-mesh-accepted-tokens mesh) an))
+                                            (values 'verified dsc pn an rt nd "verified-lossless-prefix")))))))))))))))
+          (case kind
+            ((abort)
+             (abort-to-control-prompt ver-tag
+               (%record-verify-report! mesh
+                 (%make-verify-report #f tenant-id batch-id draft-did verify-did prop-n
+                                      0 0 0 #t #f #f #f 0 msg))))
+            ((forged-digest)
+             (let-values (((q? r? d?)
+                           (%quarantine-byzantine-drafter! mesh draft-did dsubc "forged-draft-batch-digest")))
+               (abort-to-control-prompt ver-tag
+                 (%record-verify-report! mesh
+                   (%make-verify-report #f tenant-id batch-id draft-did verify-did prop-n
+                                        0 0 0 #t q? r? d? 0 msg)))))
+            ((streak-quarantine)
+             (let-values (((q? r? d?)
+                           (%quarantine-byzantine-drafter! mesh draft-did dsubc "byzantine-draft-poisoning-streak")))
+               (%record-verify-report! mesh
+                 (%make-verify-report #f tenant-id batch-id draft-did verify-did prop-n
+                                      0 rate 0 #t q? r? d? 0 msg))))
+            (else
+             (%record-verify-report! mesh
+               (%make-verify-report #t tenant-id batch-id draft-did verify-did prop-n
+                                    acc-n rate next-d #t #f #f #f 0 msg))))))
       (lambda (aborted) aborted))))
 
 ;; ============================================================================

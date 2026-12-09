@@ -56,6 +56,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
@@ -277,19 +278,20 @@
   (%json-hash-equal? (proto->json-hash contract a)
                      (proto->json-hash contract b)))
 
-(def %evo-decl-atomic-mu (make-mutex 'evo-decl-atomic-seq))
-(def %evo-decl-atomic-seq 0)
+(def +evo-decl-max-snapshot-bytes+ 16777216) ;; 16 MiB fail-closed read ceiling
+(def %evo-decl-atomic-seq (make-atomic-fxbox 0))
+
+(def (%evo-decl-lstat (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
 
 (def (evolution-save-snapshot! contract path proto)
+  (let ((existing (%evo-decl-lstat path)))
+    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+      (error "evolution-save-snapshot!: refusing non-regular target path" path)))
   (let* ((vproto   (validate contract proto))
          (js       (call-with-output-string
                      (lambda (p) (write-json p (proto->json-hash contract vproto)))))
-         (seq      (begin
-                     (mutex-lock! %evo-decl-atomic-mu)
-                     (try
-                       (set! %evo-decl-atomic-seq (fx+ %evo-decl-atomic-seq 1))
-                       %evo-decl-atomic-seq
-                       (finally (mutex-unlock! %evo-decl-atomic-mu)))))
+         (seq      (fx+ 1 (atomic-fxbox+/fetch! %evo-decl-atomic-seq 1 (memory-order acquire-release))))
          (tmp      (string-append path ".evo." (number->string (##os-getpid)) "."
                                   (number->string seq) ".tmp"))
          (renamed? #f))
@@ -299,6 +301,9 @@
           (display js p)
           (newline p)
           (force-output p)))
+      (let ((cur (%evo-decl-lstat path)))
+        (when (and cur (not (eq? (file-info-type cur) 'regular)))
+          (error "evolution-save-snapshot!: refusing non-regular target path" path)))
       (rename-file tmp path)
       (set! renamed? #t)
       path
@@ -307,7 +312,13 @@
           (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (evolution-load-snapshot contract path base-proto)
-  (validate contract (json-proto-decode contract path base: base-proto file?: #t)))
+  (let ((info (%evo-decl-lstat path)))
+    (unless (and info
+                 (eq? (file-info-type info) 'regular)
+                 (>= (file-info-size info) 0)
+                 (<= (file-info-size info) +evo-decl-max-snapshot-bytes+))
+      (error "evolution-load-snapshot: refusing non-regular or oversize snapshot file" path))
+    (validate contract (json-proto-decode contract path base: base-proto file?: #t))))
 
 (def (%make-hash pairs)
   (let ((h (make-hash-table)))

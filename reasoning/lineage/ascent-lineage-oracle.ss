@@ -29,7 +29,9 @@
 ;;;        envelope `source_peer_id` (`inner_quarantine_blocked`), neutralizing
 ;;;        quarantined-peer identity-spoofing smuggling before JSON/digest/oracle work.
 
-(import (only-in :clan/poo/object .ref .slot?)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :clan/poo/object .ref .slot?)
         :gerbil-ascent/program/api)
 
 (export ascent-verify-lineage-dag
@@ -212,33 +214,25 @@
 ;; Mutex-Guarded Lazy Program Compilation Caches
 ;; ============================================================================
 (def %lin-dag-mu (make-mutex 'kont-ascent-lineage-dag))
-(def %lin-dag-prog #f)
+(def %lin-dag-prog-box (make-atomic-box #f))
 (def %ens-gov-mu (make-mutex 'kont-ascent-ensemble-gov))
-(def %ens-gov-prog #f)
+(def %ens-gov-prog-box (make-atomic-box #f))
 
 (def (%get-lineage-dag-program)
-  (or %lin-dag-prog
-      (begin
-        (mutex-lock! %lin-dag-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %lin-dag-prog
-              (set! %lin-dag-prog (%make-lineage-dag-program)))
-            %lin-dag-prog)
-          (lambda () (mutex-unlock! %lin-dag-mu))))))
+  (or (atomic-box-ref %lin-dag-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %lin-dag-mu
+        (or (atomic-box-ref %lin-dag-prog-box (memory-order acquire))
+            (let ((p (%make-lineage-dag-program)))
+              (atomic-box-set! %lin-dag-prog-box p (memory-order release))
+              p)))))
 
 (def (%get-ensemble-governance-program)
-  (or %ens-gov-prog
-      (begin
-        (mutex-lock! %ens-gov-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %ens-gov-prog
-              (set! %ens-gov-prog (%make-ensemble-governance-program)))
-            %ens-gov-prog)
-          (lambda () (mutex-unlock! %ens-gov-mu))))))
+  (or (atomic-box-ref %ens-gov-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %ens-gov-mu
+        (or (atomic-box-ref %ens-gov-prog-box (memory-order acquire))
+            (let ((p (%make-ensemble-governance-program)))
+              (atomic-box-set! %ens-gov-prog-box p (memory-order release))
+              p)))))
 
 ;; ============================================================================
 ;; Helpers: Polymorphic Entry Extraction & Deterministic Interning

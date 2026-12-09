@@ -1,0 +1,107 @@
+#+TITLE: ADR-0235: Single-Authority Reasoning Epistemic Sync Governor & Total Zero-Raw-Mutex Reasoning Closure
+#+DATE: 2026-12-10
+#+STATUS: Accepted
+
+:PROPERTIES:
+:ADR_ID: ADR-0235
+:SYSML_REQ: REQ-DELC-37, REQ-REASONING-EPISTEMIC-SYNC-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (evolution +reasoning-sync-governor)
+:LEAN_PROOF: dev/proofs/lean/ReasoningEpistemicSyncSafety.lean
+:QUINT_SPEC: dev/proofs/quint/reasoning_epistemic_sync_spec.qnt
+:END:
+
+* Context
+
+After completing zero-raw-mutex convergence across `profiles/`, `runtime/`, and
+`std/` (`RAW_MUTEX_PROFILES = 0`, `RAW_MUTEX_RUNTIME = 0`, `RAW_MUTEX_STD = 0`),
+the `reasoning/` domain tree still contained 33 raw unguarded mutex acquisitions
+spread across 15 modules (`reasoning/evolution/`, `reasoning/lineage/`, and
+`reasoning/temporal-causality/`), along with six concrete concurrency, memory-ordering,
+lifecycle, and filesystem defects:
+
+1. **Unwind-Unsafe Evolution Engine Publish & Dead Counter Fallback (`atomic.ss`, `engine.ss`)**:
+   `reasoning/evolution/atomic.ss` kept a dead raw-mutex `%PortableFxCounter`
+   fallback branch, while `evolution-engine-reset-worker!` and
+   `evolution-engine-admit!` acquired `s.publish-mutex` without exception or
+   continuation unwind protection, allowing any hardware-actuator or calibration
+   fault to wedge the live evolution engine permanently.
+2. **Self-Evolution Daemon Stop/Tick Deadlock, On-Lock Apply Inversion & Unchecked Persistence (`self-evolution-loop.ss`, `declarative-engine.ss`)**:
+   `start-self-evolution-daemon!` polled raw thread mailboxes (`thread-receive`),
+   allowing `trigger-self-evolution-tick!` racing with or following
+   `stop-self-evolution-daemon!` to hang forever on `completion-wait!`;
+   `self-evolution-step!` invoked user callback `apply-fn!` while still holding
+   `ctrl.mu` (lock-inversion deadlock on snapshot reentrancy); and lineage/snapshot
+   I/O lacked `lstat` no-follow regular-file checks and bounded read ceilings.
+3. **Continuation-Abort-Unsafe Federation Control-Plane Locks (`prefix-directory.ss`, `speculative-mesh.ss`, `federation-meta-governance.ss`)**:
+   `%with-dir-lock`, `prefix-directory-lookup!`, `prefix-directory-stage-hotspot!`,
+   and `speculative-mesh-verify-batch!` locked directory/mesh mutexes without
+   continuation/exception unwind guards across SRFI-226 `abort-to-control-prompt`
+   boundaries and manual unlock branches.
+4. **Unguarded Telemetry Samplers & Wave Meter (`workload-feedback-mutator.ss`, `wave-window-meter.ss`)**:
+   `make-delta-metrics-sampler` and `make-ema-metrics-filter` acquired mutexes
+   without unwind protection, and `wave-meter-harvest-window!` used continuation-unsafe
+   `with-catch` and accepted negative `host-avail-bytes`.
+5. **Unfenced Double-Checked Locking Across 4 Ascent Datalog Oracles & Contended Effect Dispatch (`ascent-evolution-federation-oracle.ss`, `ascent-lineage-oracle.ss`, `think-deduction.ss`, `expert-trigger.ss`)**:
+   All six lazy-once compiled Ascent Datalog program caches used plain unsynchronized
+   double-checked locking without acquire/release fences, and `think-deduction.ss`
+   serialized every effect dispatch behind a global raw mutex.
+6. **Raw Mutex Device-Mount Lease & Causal-World Clone (`decision-head-backend.ss`, `causal-abduction-loop.ss`)**:
+   `with-decision-head-device-lease!` lacked an in-lock residency re-check and
+   used raw locking alongside `causal-world-clone`.
+
+* Decision
+
+1. **Single-Authority Coordinator & Yuanxu Feature `(evolution +reasoning-sync-governor)`**:
+   Add pure-Scheme `reasoning/evolution/reasoning-sync-governor.ss` defining
+   `ReasoningSyncGovernorCoordinator.` (sealed `ReasoningEpistemicSyncContract`,
+   specializing `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`,
+   zero `Any`, zero C/FFI) mounted via
+   `reasoning/evolution/features/reasoning-sync-governor/{types,objects,interface}.ss`
+   and wired into `reasoning/evolution/{types,objects,interface}.ss` and `init.ss`.
+2. **Modular SysML v2 Backbone Package (`REQ-DELC-37`)**:
+   Author standalone domain package `KontinuumDelcReasoningEpistemicSync`
+   (`dev/sysml/compiler/structural-context/delc-backbone/reasoning-epistemic-sync.sysml`,
+   `<= 110 LOC`, `p37SingleAuthorityReasoningEpistemicSync`, `n78..n80`) imported
+   by the thin `delc-graph-kv-epistemic-backbone.sysml` umbrella, alongside
+   positive `REQ-REASONING-EPISTEMIC-SYNC-SINGLE-AUTHORITY` in `project.sysml`
+   and `dev/sysml/system-requirements.sysml`.
+3. **Complete Zero-Raw-Mutex Closure Across ALL 15 `reasoning/` Files (`33 -> 0`)**:
+   Converge every remaining raw mutex across `reasoning/` directly onto native
+   Gerbil Actor and `:std/sync` (`atomic`, `channel`, `completion`, `mutex-guard`,
+   `threads`) while closing all six Red-Team defects above:
+   - Unconditional `:std/sync/atomic` counters/one-shot cells (`atomic.ss`) and
+     `with-owned-mutex-wait` publish/reset (`engine.ss`).
+   - Channel-backed self-evolution actor daemon with FIFO stop drain, monotonic
+     once-stopped latch rejecting post-stop ticks fail-closed, hoisted off-lock
+     `apply-fn!` callbacks (flat depth-1 lock discipline), wait-free
+     `atomic-fxbox+/fetch!` temp nonces, and `lstat` no-follow `16 MiB` bounded
+     lineage/snapshot I/O (`self-evolution-loop.ss`, `declarative-engine.ss`).
+   - Escape-safe `with-owned-mutex-wait` across `prefix-directory.ss`,
+     `speculative-mesh.ss`, and `federation-meta-governance.ss`, releasing locks
+     strictly before prompt aborts and external quarantine/report dispatch.
+   - `with-owned-mutex-wait` across `workload-feedback-mutator.ss` and
+     `wave-window-meter.ss` (clamping negative `host-avail-bytes` to `0`).
+   - Wait-free acquire/release `atomic-box` lazy-once publication for all six
+     Ascent Datalog program caches and wait-free `atomic-box` think-effect
+     dispatch with procedure validation.
+   - `with-owned-mutex-wait` + in-lock residency gate in
+     `decision-head-backend.ss` and `with-owned-mutex-wait` in
+     `causal-abduction-loop.ss`.
+
+* Verification
+
+- **SysML v2**: `/opt/homebrew/bin/sysml -strict -no-record-cache -validate`
+  certifies `KontinuumDelcGraphKvEpistemicBackbone::Audit() = true` and
+  `KontinuumDelcReasoningEpistemicSync::Audit() = true`.
+- **Lean 4**: `dev/proofs/lean/ReasoningEpistemicSyncSafety.lean` proves 60/60
+  standalone theorems under `lean -DwarningAsError=true` with zero `sorry`,
+  `axiom`, `admit`, `private`, or numeric public identifiers.
+- **Quint**: `dev/proofs/quint/reasoning_epistemic_sync_spec.qnt` passes 3/3
+  `quint test` traces and 100,000 x 60 Rust simulation traces (`invAll`).
+- **Runtime & Live Metal E2E**: Layered AOT compilation, `Std.Testing` PBT +
+  `O-const` + microbenchmark + 5x consecutive uncached multi-actor stress runs
+  (`reasoning-sync-single-authority-convergence-pbt-test.ss`), full `reasoning/`
+  isolated CAS regression, triple Apple Silicon Metal (`OpenJEV-4B Q4_0`) live
+  E2E suites, `RAW_MUTEX_REASONING = 0`, `RAW_MUTEX_STD = 0`,
+  `RAW_MUTEX_RUNTIME = 0`, `RAW_MUTEX_PROFILES = 0`, and pure-Scheme boundary
+  assertions.

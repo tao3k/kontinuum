@@ -13,7 +13,9 @@
 ;;;   - Uses stratified negation (`not`) to guarantee Lean 4 Theorem 16:
 ;;;     `safe_evict` is strictly disjoint from `must_pin ∪ causal_active`.
 
-(import :gerbil-ascent/program/api
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api
         (only-in :tao3k/kontinuum/runtime/decode/causal-spec register-causal-expert-analyzer!))
 
 (export (struct-out causal-expert-trigger-report)
@@ -92,20 +94,15 @@
    (limits 2048 16384 65536)))
 
 (def %causal-ascent-mu (make-mutex 'kont-causal-expert-ascent))
-(def %causal-ascent-prog #f)
+(def %causal-ascent-prog-box (make-atomic-box #f))
 
 (def (%get-causal-expert-program)
-  (or %causal-ascent-prog
-      (begin
-        (mutex-lock! %causal-ascent-mu)
-        (let ((res (with-catch
-                     (lambda (e) (mutex-unlock! %causal-ascent-mu) (raise e))
-                     (lambda ()
-                       (unless %causal-ascent-prog
-                         (set! %causal-ascent-prog (%make-causal-expert-trigger-program)))
-                       %causal-ascent-prog))))
-          (mutex-unlock! %causal-ascent-mu)
-          res))))
+  (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %causal-ascent-mu
+        (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
+            (let ((p (%make-causal-expert-trigger-program)))
+              (atomic-box-set! %causal-ascent-prog-box p (memory-order release))
+              p)))))
 
 (def (%dedup-symbols (xs : :list)) => :list
   (let ((seen (make-hash-table-eq)))

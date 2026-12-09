@@ -62,6 +62,7 @@
         meta-governor-co-evolve!)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -324,9 +325,7 @@
     (make-mutex 'federation-meta-governor)))
 
 (def (%with-gov-lock gov thunk)
-  (mutex-lock! (%meta-governor-mtx gov))
-  (try (thunk)
-       (finally (mutex-unlock! (%meta-governor-mtx gov)))))
+  (with-owned-mutex-wait (%meta-governor-mtx gov) (thunk)))
 
 (def (meta-governor-policy gov)
   (%with-gov-lock gov (lambda () (%meta-governor-policy gov))))

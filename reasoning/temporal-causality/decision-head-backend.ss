@@ -20,7 +20,8 @@
 ;;;     device kernel source is attached.
 ;;;   - Strictly ZERO direct C/FFI imports (uses only `runtime/decode/device-program.ss`).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/mutex-guard
+        (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head.ss"
@@ -120,21 +121,21 @@
 (def (%dh-actor-id)
   (fxmax 1 (fxand (##object->serial-number (current-thread)) #x3FFFFFFF)))
 
-;; Exclusive True-SMP device mount lease spanning zero-copy blits + tape eval.
+;; Exclusive actor device mount lease spanning zero-copy blits + tape eval.
 (def (with-decision-head-device-lease! mnt thunk)
   (let ((mu  (decision-head-device-mount-mount-mu mnt))
         (ul  (decision-head-device-mount-uma-lease mnt))
         (aid (%dh-actor-id)))
     (when (fx> (uma-lease-owner ul) 0)
       (uma-lease-record-wait-contention! ul))
-    (mutex-lock! mu)
-    (unwind-protect
+    (with-owned-mutex-wait mu
+      (unless (decision-head-device-mount-resident? mnt)
+        (error "with-decision-head-device-lease!: device mount is not resident" aid))
       (let-values (((ok? lgen) (uma-lease-try-acquire! ul aid)))
         (unless ok?
           (error "with-decision-head-device-lease!: exclusive device lease violation" aid))
         (unwind-protect (thunk aid lgen)
-          (uma-lease-release! ul aid)))
-      (mutex-unlock! mu))))
+          (uma-lease-release! ul aid))))))
 
 (def (decision-head-device-mount-lease-telemetry mnt)
   (uma-lease-telemetry (decision-head-device-mount-uma-lease mnt)))

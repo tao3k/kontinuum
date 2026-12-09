@@ -14,6 +14,7 @@
 ;;;     `overclock-telemetry-window` (Lean 4 Theorem 27).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
 
 (export wave-window-meter
@@ -88,25 +89,22 @@
                                  (host-pressure-level : :fixnum)
                                  (ulp0-clean? : :boolean))
   => overclock-telemetry-window
-  (mutex-lock! m.mu)
-  (with-catch
-    (lambda (e) (mutex-unlock! m.mu) (raise e))
-    (lambda ()
-      (let* ((_waves  (atomic-fxbox-swap! m.window-waves-b 0 (memory-order acquire-release)))
-             (tokens  (atomic-fxbox-swap! m.window-tokens-b 0 (memory-order acquire-release)))
-             (el-us   (atomic-fxbox-swap! m.window-us-b 0 (memory-order acquire-release)))
-             (tok-s   (compute-measured-tok-s tokens el-us))
-             (d-hits  (%delta-update! m.prev-hits-b (%hget-int c11-telemetry "hot_pool_dispatch_hits")))
-             (d-evict (%delta-update! m.prev-evictions-b (%hget-int c11-telemetry "hot_pool_evictions")))
-             (d-loads (%delta-update! m.prev-lazy-loads-b (%hget-int c11-telemetry "lazy_loads")))
-             (d-hyst  (%delta-update! m.prev-hyst-skips-b (%hget-int c11-telemetry "hysteresis_skips")))
-             (d-shed  (%delta-update! m.prev-shed-events-b (%hget-int c11-telemetry "oc_shed_events"))))
-        (atomic-fxbox-set! m.last-tok-s-b (if (fixnum? tok-s) tok-s 0) (memory-order release))
-        (atomic-fxbox-fetch-add! m.total-harvests-b 1 (memory-order relaxed))
-        (mutex-unlock! m.mu)
-        (make-overclock-telemetry-window
-          tok-s d-hits d-evict d-loads d-hyst d-shed
-          host-avail-bytes host-pressure-level ulp0-clean?)))))
+  (with-owned-mutex-wait m.mu
+    (let* ((_waves  (atomic-fxbox-swap! m.window-waves-b 0 (memory-order acquire-release)))
+           (tokens  (atomic-fxbox-swap! m.window-tokens-b 0 (memory-order acquire-release)))
+           (el-us   (atomic-fxbox-swap! m.window-us-b 0 (memory-order acquire-release)))
+           (tok-s   (compute-measured-tok-s tokens el-us))
+           (d-hits  (%delta-update! m.prev-hits-b (%hget-int c11-telemetry "hot_pool_dispatch_hits")))
+           (d-evict (%delta-update! m.prev-evictions-b (%hget-int c11-telemetry "hot_pool_evictions")))
+           (d-loads (%delta-update! m.prev-lazy-loads-b (%hget-int c11-telemetry "lazy_loads")))
+           (d-hyst  (%delta-update! m.prev-hyst-skips-b (%hget-int c11-telemetry "hysteresis_skips")))
+           (d-shed  (%delta-update! m.prev-shed-events-b (%hget-int c11-telemetry "oc_shed_events"))))
+      (atomic-fxbox-set! m.last-tok-s-b (if (fixnum? tok-s) tok-s 0) (memory-order release))
+      (atomic-fxbox-fetch-add! m.total-harvests-b 1 (memory-order relaxed))
+      (make-overclock-telemetry-window
+        tok-s d-hits d-evict d-loads d-hyst d-shed
+        (if (< host-avail-bytes 0) 0 host-avail-bytes)
+        host-pressure-level ulp0-clean?))))
 
 (def (wave-meter-stats (m : wave-window-meter))
   (hash ("window_waves"     (atomic-fxbox-ref m.window-waves-b (memory-order acquire)))

@@ -10,7 +10,9 @@
 ;;; Strictly ZERO dependency on `server/` — algebraic effects are injected via
 ;;; dependency inversion (`set-ascent-think-effect-dispatcher!`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :gerbil-ascent/program/api)
 
 (export (struct-out ascent-think-spec)
@@ -80,20 +82,17 @@
 (def *at-net-negative-blocks*     (make-fx-counter 0))
 (def *at-echo-tags-suppressed*    (make-fx-counter 0))
 
-;; Dependency-inverted SRFI-226 effect dispatcher: `(fn tag payload default-thunk)`.
-(def *at-effect-mu*         (make-mutex 'kont-ascent-think-effect))
-(def *at-effect-dispatcher* #f)
+;; Dependency-inverted wait-free atomic effect dispatcher: `(fn tag payload default-thunk)`.
+(def *at-effect-dispatcher-box* (make-atomic-box #f))
 
 (def (set-ascent-think-effect-dispatcher! fn) => :void
-  (mutex-lock! *at-effect-mu*)
-  (set! *at-effect-dispatcher* fn)
-  (mutex-unlock! *at-effect-mu*)
+  (unless (or (not fn) (procedure? fn))
+    (error "set-ascent-think-effect-dispatcher!: expected #f or procedure" fn))
+  (atomic-box-set! *at-effect-dispatcher-box* fn (memory-order release))
   (void))
 
 (def (ascent-think-dispatch-effect! (tag : :symbol) payload (default-thunk : :procedure))
-  (mutex-lock! *at-effect-mu*)
-  (let ((fn *at-effect-dispatcher*))
-    (mutex-unlock! *at-effect-mu*)
+  (let ((fn (atomic-box-ref *at-effect-dispatcher-box* (memory-order acquire))))
     (if (procedure? fn)
       (fn tag payload default-thunk)
       (default-thunk))))
@@ -154,21 +153,17 @@
 
    (limits 2048 16384 65536)))
 
-;; Lazily compile the semi-naive Datalog program ONCE per process.
+;; Lazily compile the semi-naive Datalog program ONCE per process (acquire/release).
 (def %think-datalog-mu (make-mutex 'kont-ascent-think-prog))
-(def %think-datalog-prog #f)
+(def %think-datalog-prog-box (make-atomic-box #f))
 
 (def (%get-cached-think-datalog-program)
-  (or %think-datalog-prog
-      (begin
-        (mutex-lock! %think-datalog-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %think-datalog-prog
-              (set! %think-datalog-prog (%make-think-datalog-program)))
-            %think-datalog-prog)
-          (lambda () (mutex-unlock! %think-datalog-mu))))))
+  (or (atomic-box-ref %think-datalog-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %think-datalog-mu
+        (or (atomic-box-ref %think-datalog-prog-box (memory-order acquire))
+            (let ((p (%make-think-datalog-program)))
+              (atomic-box-set! %think-datalog-prog-box p (memory-order release))
+              p)))))
 
 (def (%val->str x) => :string
   (cond

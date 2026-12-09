@@ -160,11 +160,16 @@
 
   ;; ── Epistemic Reasoning Plane (Temporal Causality, Evidence, Lineage Abstraction & Evolution) ──
   :load-modules "./reasoning"
-    mode: auto
+    mode: explicit
     mount: Reasoning
     export: ReasoningSource
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (evidence)
+    (lineage)
+    (temporal-causality)
+    (evolution
+      +reasoning-sync-governor)
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"

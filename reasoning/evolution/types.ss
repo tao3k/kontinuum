@@ -4,7 +4,7 @@
 
 ;;; Sealed Yuanxu POO scope contract for `Reasoning.evolution` (zero C/FFI).
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List Object)
         (only-in :clan/poo/number Integer)
         (only-in "engine.ss" evolution-engine?))
 
@@ -28,6 +28,7 @@
                evolution-engine-reset-worker!:
                [(.cc Function. inputs: [ReasoningEvolutionEngineType] outputs: [ReasoningEvolutionHashType])]
                evolution-engine-admit!:
-               [(.cc Function. inputs: [ReasoningEvolutionEngineType ReasoningEvolutionHashType] outputs: [ReasoningEvolutionHashType])])
+               [(.cc Function. inputs: [ReasoningEvolutionEngineType ReasoningEvolutionHashType] outputs: [ReasoningEvolutionHashType])]
+               reasoning-sync-governor: [Object optional: #t])
        identity: 'reasoning-evolution/scope
        sealed: #t))

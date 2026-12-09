@@ -24,7 +24,9 @@
 ;;;        revocation, subject DID parity, subcluster/sovereign scope, and
 ;;;        burst/slab-byte backpressure quotas in strict priority order.
 
-(import :gerbil-ascent/program/api)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api)
 
 (export ascent-verify-federation-peer-eligibility
         ascent-verify-tenant-quota-admission
@@ -160,31 +162,25 @@
     (limits 4096 32768 131072)))
 
 (def %fed-peer-mu (make-mutex 'ascent-federation-peer-oracle))
-(def %fed-peer-box (box #f))
+(def %fed-peer-box (make-atomic-box #f))
 (def %fed-quota-mu (make-mutex 'ascent-federation-quota-oracle))
-(def %fed-quota-box (box #f))
+(def %fed-quota-box (make-atomic-box #f))
 
 (def (%get-fed-peer-prog!)
-  (or (unbox %fed-peer-box)
-      (begin
-        (mutex-lock! %fed-peer-mu)
-        (try
-          (or (unbox %fed-peer-box)
-              (let ((p (%make-federation-peer-program)))
-                (set-box! %fed-peer-box p)
-                p))
-          (finally (mutex-unlock! %fed-peer-mu))))))
+  (or (atomic-box-ref %fed-peer-box (memory-order acquire))
+      (with-owned-mutex-wait %fed-peer-mu
+        (or (atomic-box-ref %fed-peer-box (memory-order acquire))
+            (let ((p (%make-federation-peer-program)))
+              (atomic-box-set! %fed-peer-box p (memory-order release))
+              p)))))
 
 (def (%get-fed-quota-prog!)
-  (or (unbox %fed-quota-box)
-      (begin
-        (mutex-lock! %fed-quota-mu)
-        (try
-          (or (unbox %fed-quota-box)
-              (let ((p (%make-tenant-quota-program)))
-                (set-box! %fed-quota-box p)
-                p))
-          (finally (mutex-unlock! %fed-quota-mu))))))
+  (or (atomic-box-ref %fed-quota-box (memory-order acquire))
+      (with-owned-mutex-wait %fed-quota-mu
+        (or (atomic-box-ref %fed-quota-box (memory-order acquire))
+            (let ((p (%make-tenant-quota-program)))
+              (atomic-box-set! %fed-quota-box p (memory-order release))
+              p)))))
 
 (def (%insert-int-sorted x acc)
   (cond

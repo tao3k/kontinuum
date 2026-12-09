@@ -61,6 +61,7 @@
         prefix-directory-evolve-from-telemetry!)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -346,10 +347,7 @@
       0 0 0 0 0)))
 
 (def (%with-dir-lock dir thunk)
-  (mutex-lock! (%prefix-directory-mtx dir))
-  (let ((v (thunk)))
-    (mutex-unlock! (%prefix-directory-mtx dir))
-    v))
+  (with-owned-mutex-wait (%prefix-directory-mtx dir) (thunk)))
 
 (def (prefix-directory-policy dir)
   (%with-dir-lock dir (lambda () (%prefix-directory-dir-pol dir))))
@@ -523,90 +521,86 @@
   (let ((lkp-tag (make-prompt-token 'prefix-directory-lookup)))
     (call-with-control-prompt lkp-tag
       (lambda ()
-        (mutex-lock! (%prefix-directory-mtx dir))
-        (let* ((pol       (%prefix-directory-dir-pol dir))
-               (fanout    (.@ pol directory_fanout_limit))
-               (ttl       (.@ pol prefix_ttl_ms))
-               (hot-th    (.@ pol hotspot_replica_threshold))
-               (spec-bon  (.@ pol speculative_route_bonus))
-               (lsubc     (%prefix-directory-local-subcluster dir))
-               (st        (ensemble-overlay-status (%prefix-directory-overlay dir)))
-               (life      (.@ st lifecycle_state))
-               (brs       (.@ st bridged_clusters))
-               (loc       (or (hash-get (%prefix-directory-local-index dir) prefix-key) '()))
-               (br        (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '()))
-               (all       (append loc br)))
-          (let lp ((es all) (best #f) (best-sc -1000000) (best-br? #f)
-                   (probed 0) (cands 0) (xt? #f) (defed? #f) (quar? #f) (stale? #f))
-            (if (or (null? es) (>= probed fanout))
-              (cond
-               (best
-                (set! (%dir-entry-hit-count best)
-                      (+ (%dir-entry-hit-count best) 1))
-                (set! (%prefix-directory-lookup-hits dir)
-                      (+ (%prefix-directory-lookup-hits dir) 1))
-                (let* ((hc   (%dir-entry-hit-count best))
-                       (hot? (>= hc hot-th))
-                       (res  (%make-lookup-result
-                               #t prefix-key tenant-id
-                               (%dir-entry-owner-did best)
-                               (%dir-entry-subcluster-id best)
-                               best-br? cands probed hot? 0
-                               (if hot? "prefix-hit-hotspot" "prefix-hit"))))
-                  (mutex-unlock! (%prefix-directory-mtx dir))
-                  res))
-               (xt?
-                (set! (%prefix-directory-cross-tenant-drops dir)
-                      (+ (%prefix-directory-cross-tenant-drops dir) 1))
-                (mutex-unlock! (%prefix-directory-mtx dir))
-                (abort-to-control-prompt lkp-tag
-                  (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                       0 probed #f 0 "cross-tenant-prefix-forbidden")))
-               (defed?
-                (set! (%prefix-directory-defederated-drops dir)
-                      (+ (%prefix-directory-defederated-drops dir) 1))
-                (mutex-unlock! (%prefix-directory-mtx dir))
-                (abort-to-control-prompt lkp-tag
-                  (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                       0 probed #f 0 "defederated-sovereign-lookup-blocked")))
-               (quar?
-                (set! (%prefix-directory-quarantine-drops dir)
-                      (+ (%prefix-directory-quarantine-drops dir) 1))
-                (mutex-unlock! (%prefix-directory-mtx dir))
-                (abort-to-control-prompt lkp-tag
-                  (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                       0 probed #f 0 "prefix-owners-quarantined")))
-               (else
-                (mutex-unlock! (%prefix-directory-mtx dir))
-                (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                     0 probed #f 0
-                                     (if stale? "prefix-entries-stale" "prefix-miss"))))
-              (let* ((e     (car es))
-                     (etid  (%dir-entry-tenant-id e))
-                     (odid  (%dir-entry-owner-did e))
-                     (osubc (%dir-entry-subcluster-id e))
-                     (same? (string=? osubc lsubc)))
-                (cond
-                 ((not (string=? etid tenant-id))
-                  (lp (cdr es) best best-sc best-br? probed cands #t defed? quar? stale?))
-                 ((> (- now-ms (%dir-entry-updated-ms e)) ttl)
-                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? #t))
-                 ((not (%peer-admissible? dir odid))
-                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? #t stale?))
-                 ((and (not same?) (string=? life "defederated-sovereign"))
-                  (lp (cdr es) best best-sc best-br? probed cands xt? #t quar? stale?))
-                 ((and (not same?) (not (%list-has-str? brs osubc)))
-                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? stale?))
-                 (else
-                  (let* ((p     (hash-get (%prefix-directory-peers dir) odid))
-                         (util  (if p (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)) 20))
-                         (rtt   (if p (%dir-peer-rtt-ms p) 5))
-                         (sc    (+ (if same? 50 0) spec-bon (- 100 util) (- rtt)))
-                         (prb+  (+ probed 1))
-                         (cnd+  (+ cands 1)))
-                    (if (> sc best-sc)
-                      (lp (cdr es) e sc (not same?) prb+ cnd+ xt? defed? quar? stale?)
-                      (lp (cdr es) best best-sc best-br? prb+ cnd+ xt? defed? quar? stale?))))))))))
+        (let-values (((abort? out)
+                      (with-owned-mutex-wait (%prefix-directory-mtx dir)
+                        (let* ((pol       (%prefix-directory-dir-pol dir))
+                               (fanout    (.@ pol directory_fanout_limit))
+                               (ttl       (.@ pol prefix_ttl_ms))
+                               (hot-th    (.@ pol hotspot_replica_threshold))
+                               (spec-bon  (.@ pol speculative_route_bonus))
+                               (lsubc     (%prefix-directory-local-subcluster dir))
+                               (st        (ensemble-overlay-status (%prefix-directory-overlay dir)))
+                               (life      (.@ st lifecycle_state))
+                               (brs       (.@ st bridged_clusters))
+                               (loc       (or (hash-get (%prefix-directory-local-index dir) prefix-key) '()))
+                               (br        (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '()))
+                               (all       (append loc br)))
+                          (let lp ((es all) (best #f) (best-sc -1000000) (best-br? #f)
+                                   (probed 0) (cands 0) (xt? #f) (defed? #f) (quar? #f) (stale? #f))
+                            (if (or (null? es) (>= probed fanout))
+                              (cond
+                               (best
+                                (set! (%dir-entry-hit-count best)
+                                      (+ (%dir-entry-hit-count best) 1))
+                                (set! (%prefix-directory-lookup-hits dir)
+                                      (+ (%prefix-directory-lookup-hits dir) 1))
+                                (let* ((hc   (%dir-entry-hit-count best))
+                                       (hot? (>= hc hot-th)))
+                                  (values #f
+                                          (%make-lookup-result
+                                            #t prefix-key tenant-id
+                                            (%dir-entry-owner-did best)
+                                            (%dir-entry-subcluster-id best)
+                                            best-br? cands probed hot? 0
+                                            (if hot? "prefix-hit-hotspot" "prefix-hit")))))
+                               (xt?
+                                (set! (%prefix-directory-cross-tenant-drops dir)
+                                      (+ (%prefix-directory-cross-tenant-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
+                                                                0 probed #f 0 "cross-tenant-prefix-forbidden")))
+                               (defed?
+                                (set! (%prefix-directory-defederated-drops dir)
+                                      (+ (%prefix-directory-defederated-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
+                                                                0 probed #f 0 "defederated-sovereign-lookup-blocked")))
+                               (quar?
+                                (set! (%prefix-directory-quarantine-drops dir)
+                                      (+ (%prefix-directory-quarantine-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
+                                                                0 probed #f 0 "prefix-owners-quarantined")))
+                               (else
+                                (values #f (%make-lookup-result #f prefix-key tenant-id "" "" #f
+                                                                0 probed #f 0
+                                                                (if stale? "prefix-entries-stale" "prefix-miss")))))
+                              (let* ((e     (car es))
+                                     (etid  (%dir-entry-tenant-id e))
+                                     (odid  (%dir-entry-owner-did e))
+                                     (osubc (%dir-entry-subcluster-id e))
+                                     (same? (string=? osubc lsubc)))
+                                (cond
+                                 ((not (string=? etid tenant-id))
+                                  (lp (cdr es) best best-sc best-br? probed cands #t defed? quar? stale?))
+                                 ((> (- now-ms (%dir-entry-updated-ms e)) ttl)
+                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? #t))
+                                 ((not (%peer-admissible? dir odid))
+                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? #t stale?))
+                                 ((and (not same?) (string=? life "defederated-sovereign"))
+                                  (lp (cdr es) best best-sc best-br? probed cands xt? #t quar? stale?))
+                                 ((and (not same?) (not (%list-has-str? brs osubc)))
+                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? stale?))
+                                 (else
+                                  (let* ((p     (hash-get (%prefix-directory-peers dir) odid))
+                                         (util  (if p (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)) 20))
+                                         (rtt   (if p (%dir-peer-rtt-ms p) 5))
+                                         (sc    (+ (if same? 50 0) spec-bon (- 100 util) (- rtt)))
+                                         (prb+  (+ probed 1))
+                                         (cnd+  (+ cands 1)))
+                                    (if (> sc best-sc)
+                                      (lp (cdr es) e sc (not same?) prb+ cnd+ xt? defed? quar? stale?)
+                                      (lp (cdr es) best best-sc best-br? prb+ cnd+ xt? defed? quar? stale?))))))))))))
+          (if abort?
+            (abort-to-control-prompt lkp-tag out)
+            out)))
       (lambda (aborted) aborted))))
 
 ;; ============================================================================
@@ -685,13 +679,14 @@
           (abort-to-control-prompt stg-tag
             (%make-stage-report #f prefix-key tenant-id source-did "" "" #f
                                 0 0 0 0 #t 0 "source-quarantined-or-revoked")))
-        (mutex-lock! (%prefix-directory-mtx dir))
-        (let ((owned? (%owner-hosts-prefix? dir prefix-key tenant-id source-did))
-              (other? (%prefix-owned-by-other-tenant? dir prefix-key tenant-id)))
-          (when (and (not owned?) other?)
-            (set! (%prefix-directory-cross-tenant-drops dir)
-                  (+ (%prefix-directory-cross-tenant-drops dir) 1)))
-          (mutex-unlock! (%prefix-directory-mtx dir))
+        (let-values (((owned? other?)
+                      (with-owned-mutex-wait (%prefix-directory-mtx dir)
+                        (let ((own? (%owner-hosts-prefix? dir prefix-key tenant-id source-did))
+                              (oth? (%prefix-owned-by-other-tenant? dir prefix-key tenant-id)))
+                          (when (and (not own?) oth?)
+                            (set! (%prefix-directory-cross-tenant-drops dir)
+                                  (+ (%prefix-directory-cross-tenant-drops dir) 1)))
+                          (values own? oth?)))))
           (when (not owned?)
             (abort-to-control-prompt stg-tag
               (%make-stage-report #f prefix-key tenant-id source-did "" "" #f

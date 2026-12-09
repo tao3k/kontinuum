@@ -24,6 +24,7 @@
 ;;;          creative multi-wave breakthrough plans with bounded termination.
 
 (import :std/format
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
@@ -95,8 +96,7 @@
 
 (def (causal-world-clone (w : causal-world))
   (using (cw w :- causal-world)
-    (mutex-lock! cw.mu)
-    (unwind-protect
+    (with-owned-mutex-wait cw.mu
       (let ((nw (create-causal-world (causal-world-safety-floor w))))
         (using (dst nw :- causal-world)
           (set! dst.epoch cw.epoch)
@@ -112,8 +112,7 @@
           (set! dst.diff-constraints (map (lambda (c) c) cw.diff-constraints))
           (set! dst.lattice-status cw.lattice-status)
           (set! dst.distilled-rules (map (lambda (r) r) cw.distilled-rules)))
-        nw)
-      (mutex-unlock! cw.mu))))
+        nw))))
 
 ;; ============================================================================
 ;; 2. Minimal Unsat Core Extractor (High-SNR Structural Feedback for Abduction)
