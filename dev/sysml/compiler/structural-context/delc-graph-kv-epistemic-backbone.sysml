@@ -873,6 +873,49 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             closedPoolRejectsDispatch;
     }
 
+    requirement def BitemporalEvidenceLineageAuditMeshQuotaRequirement {
+        doc /* Bi-Temporal Causality, Evidence Quarantine, Lineage Persistence, Audit Chain,
+             * Distributed Handoff Mesh & Tenant Silicon Quota Hardening (RT-46..RT-51):
+             * (1) RT-46: `reasoning/temporal-causality/store.ss` dispatches invalidation callbacks
+             *     strictly outside `s.mu` (`:std/sync/mutex-guard`), fails closed on non-finite
+             *     `price`/`max-budget`, clears `req-deps`/`rev-deps` and advances `mutation-count`
+             *     epoch on `fact-store-reset!`.
+             * (2) RT-47: `reasoning/evidence/store.ss` enforces Slice 51 `proposer != endorser`
+             *     against authoritative `cand.proposer` (blocking proposer-spoofing self-endorsement),
+             *     serializes reject/promote transitions under `es.mx` (zero rejected resurrection),
+             *     blocks auto-seal when facts mutate mid-decode, and adds exact-once close fence.
+             * (3) RT-48: `reasoning/lineage/lineage-registry.ss` enforces disk-first atomic persistence
+             *     with rollback on I/O failure, dispatches `on-activate` off-lock, gates auto-evolution
+             *     champions against guard parity/drift/NaN/RAM invariants, and eliminates all raw mutexes.
+             * (4) RT-49: `runtime/emmu/audit-chain-policy-reload.ss` fails closed on missing rotated
+             *     archive `.1` and forged tail hash (constant-time SHA-256), moves SIGHUP latch to
+             *     lock-free SRFI-230 atomic-fxbox, and executes SIGHUP reload atomically in one lock.
+             * (5) RT-50: `runtime/emmu/distributed-handoff-mesh.ss` enforces cross-tenant session
+             *     isolation on `accept!` and `register-owned!`, monotonic fencing epochs, and monotonic
+             *     hop-count overrides (`max rec-hops override`).
+             * (6) RT-51: `runtime/emmu/observability-quota-drain.ss` fails closed (`400 'reject-invalid`)
+             *     on negative/non-exact `req-bytes`/`req-tokens`, moves OS signal latch to lock-free
+             *     SRFI-230 atomic-fxbox, and re-checks drain/signal state inside `ctrl.mu`. */
+    }
+
+    requirement <'REQ-DELC-22'> reqDelc22 : BitemporalEvidenceLineageAuditMeshQuotaRequirement;
+
+    calc def BitemporalEvidenceLineageAuditMeshQuotaSafe {
+        in bitemporalOffLockFiniteResetSafe : Boolean;
+        in evidenceAntiSpoofNoResurrectSafe : Boolean;
+        in lineageDiskFirstInvariantGateSafe : Boolean;
+        in auditTailRotVerifyAtomicSighupSafe : Boolean;
+        in meshTenantIsoMonotonicEpochHopSafe : Boolean;
+        in quotaRejectNegAtomicSignalSafe : Boolean;
+        return ok : Boolean =
+            bitemporalOffLockFiniteResetSafe and
+            evidenceAntiSpoofNoResurrectSafe and
+            lineageDiskFirstInvariantGateSafe and
+            auditTailRotVerifyAtomicSighupSafe and
+            meshTenantIsoMonotonicEpochHopSafe and
+            quotaRejectNegAtomicSignalSafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -925,6 +968,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             GracefulDrainQuorumRollbackAndEpistemicGuardSafe(true, true, true, true, true, true);
         attribute p21SingleAuthorityThreadScheduler : Boolean =
             SingleAuthorityThreadSchedulerSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 4, 16, true);
+        attribute p22BitemporalEvidenceLineageAuditMeshQuota : Boolean =
+            BitemporalEvidenceLineageAuditMeshQuotaSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1015,6 +1060,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityThreadSchedulerSafe(0, 0, true, false, false, false, true, true, true, 1, 2, 1, 0, 0, 4, 16, true);
         attribute n44RejectPrematureIoReturnOrPostCloseFiberResume : Boolean =
             not SingleAuthorityThreadSchedulerSafe(0, 0, true, true, true, true, false, false, false, 0, 0, 0, 1, 1, 4, 16, true);
+        attribute n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp : Boolean =
+            not BitemporalEvidenceLineageAuditMeshQuotaSafe(false, false, false, true, true, true);
+        attribute n46RejectAuditTailForgeMeshHijackOrNegQuota : Boolean =
+            not BitemporalEvidenceLineageAuditMeshQuotaSafe(true, true, true, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1026,7 +1075,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p16SingleAuthorityLineagePool and p17MconeContinuationAndStrataAdmission and
             p18LazyOverclockGovernanceServing and p19SingleAuthorityDecodeSpeculative and
             p20GracefulDrainQuorumRollbackGuard and
-            p21SingleAuthorityThreadScheduler and
+            p21SingleAuthorityThreadScheduler and p22BitemporalEvidenceLineageAuditMeshQuota and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1049,6 +1098,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n39RejectStalePrefixRollbackOrUnboundedWindow and
             n40RejectTakeoverWipeOrCrossTenantHijack and n41RejectRollbackBypassOrUnsoundMconeVerifier and
             n42RejectParallelServerPoolOrRawMutex and n43RejectPoolUafResizeOrOrphanSpawnLeak and
-            n44RejectPrematureIoReturnOrPostCloseFiberResume;
+            n44RejectPrematureIoReturnOrPostCloseFiberResume and
+            n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp and n46RejectAuditTailForgeMeshHijackOrNegQuota;
     }
 }

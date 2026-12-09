@@ -24,6 +24,8 @@
 (import (only-in :clan/poo/object .ref)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :std/sync/atomic
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate
@@ -46,6 +48,8 @@
         producer-digest->string
         hash->producer-digest
         make-live-evidence-store
+        evidence-store-close!
+        evidence-store-closed?
         evidence-store-count
         evidence-store-get
         evidence-store-seal!
@@ -200,8 +204,9 @@
   final: #t)
 
 (defstruct evidence-store
-  ((entries : :t)   ; hash-table: (cons query-digest contract-digest) -> evidence-entry
-   (mx      : :t))
+  ((entries  :~ hash-table?)   ; (cons query-digest contract-digest) -> evidence-entry
+   (mx       :- :mutex)
+   (closed-b :- AtomicFxBox))
   final: #t)
 
 (def (%evidence-key (qdig : :fixnum) (cdig : :string))
@@ -209,22 +214,36 @@
 
 (def (make-live-evidence-store)
   => evidence-store
-  (make-evidence-store (make-hash-table) (make-mutex 'kont-evidence-store)))
+  (make-evidence-store (make-hash-table) (make-mutex 'kont-evidence-store) (make-atomic-fxbox 0)))
+
+(def (evidence-store-closed? (es : evidence-store))
+  => :boolean
+  (using (s es :- evidence-store)
+    (not (fx= (atomic-fxbox-ref s.closed-b) 0))))
+
+(def (evidence-store-close! (es : evidence-store))
+  => :boolean
+  (using (s es :- evidence-store)
+    (with-owned-mutex-wait s.mx
+      
+        (let ((first? (fx= (atomic-fxbox-compare-and-swap! s.closed-b 0 1) 0)))
+          (when first?
+            (hash-clear! s.entries))
+          first?))))
 
 (def (evidence-store-count (es : evidence-store))
   => :fixnum
   (using (s es :- evidence-store)
-    (mutex-lock! s.mx)
-    (let ((n (hash-length s.entries)))
-      (mutex-unlock! s.mx)
-      n)))
+    (with-owned-mutex-wait s.mx
+      (hash-length s.entries))))
 
 (def (evidence-store-get (es : evidence-store) (qdig : :fixnum) (cdig : :string := ""))
   (using (s es :- evidence-store)
-    (mutex-lock! s.mx)
-    (let ((e (hash-get s.entries (%evidence-key qdig cdig))))
-      (mutex-unlock! s.mx)
-      e)))
+    (with-owned-mutex-wait s.mx
+      
+        (if (evidence-store-closed? s)
+          #f
+          (hash-get s.entries (%evidence-key qdig cdig))))))
 
 (def (%make-upstream-memory-candidate (qdig : :fixnum)
                                       (origin : :symbol)
@@ -259,17 +278,48 @@
            (end-dig  (let ((d (and (hash-table? endorsement) (%hget endorsement "content_digest"))))
                        (if (%nonempty-str? d) d pdig))))
       (cond
-       ;; Upstream EndorsementReceipt constructor itself rejects self-endorsement;
-       ;; surface exact upstream reason cleanly without raising an unhandled error.
+       ;; Fail closed if candidate was already rejected (prevent resurrection)
+       ((eq? (.ref cand 'memory-tier) 'rejected)
+        (values cand
+                (hash ("kind" "agentic-ai-lab.ai-agentic-context.memory-promotion-decision.v1")
+                      ("promoted" #f)
+                      ("reason" "candidate-already-rejected")
+                      ("memory_tier" "rejected")
+                      ("origin_trust" (symbol->string (.ref cand 'origin-trust)))
+                      ("proposer" prop)
+                      ("endorser" (or e.endorser ""))
+                      ("bound_cut" live-cut)
+                      ("payload_digest" pdig)
+                      ("open_defeaters" defs)
+                      ("action_authorized" #f))))
+       ;; Enforce strict Slice 51 `proposer != endorser` against BOTH endorsement.proposer
+       ;; AND the candidate's authoritative `cand.proposer` (blocks proposer-spoofing self-endorsement!).
        ((and (not reject?)
              (hash-table? endorsement)
-             (%nonempty-str? end-prop)
              (%nonempty-str? end-end)
-             (string=? end-prop end-end))
+             (or (and (%nonempty-str? end-prop) (string=? end-prop end-end))
+                 (string=? end-end prop)))
         (values cand
                 (hash ("kind" "agentic-ai-lab.ai-agentic-context.memory-promotion-decision.v1")
                       ("promoted" #f)
                       ("reason" "self-endorsement-forbidden")
+                      ("memory_tier" (symbol->string (.ref cand 'memory-tier)))
+                      ("origin_trust" (symbol->string (.ref cand 'origin-trust)))
+                      ("proposer" prop)
+                      ("endorser" (or e.endorser ""))
+                      ("bound_cut" live-cut)
+                      ("payload_digest" pdig)
+                      ("open_defeaters" defs)
+                      ("action_authorized" #f))))
+       ;; Reject forged endorsement whose `proposer` does not match candidate's authoritative `proposer`
+       ((and (not reject?)
+             (hash-table? endorsement)
+             (%nonempty-str? end-prop)
+             (not (string=? end-prop prop)))
+        (values cand
+                (hash ("kind" "agentic-ai-lab.ai-agentic-context.memory-promotion-decision.v1")
+                      ("promoted" #f)
+                      ("reason" "proposer-mismatch-forbidden")
                       ("memory_tier" (symbol->string (.ref cand 'memory-tier)))
                       ("origin_trust" (symbol->string (.ref cand 'origin-trust)))
                       ("proposer" prop)
@@ -284,9 +334,10 @@
                          (%nonempty-str? end-prop)
                          (%nonempty-str? end-end)
                          (%nonempty-str? end-cut)
-                         (not (string=? end-prop end-end)))
+                         (string=? end-prop prop)
+                         (not (string=? end-end prop)))
                   (agentic-ai-lab-ai-agentic-context-endorsement-receipt
-                    end-dig end-cut end-prop end-end 'observed-fact)
+                    end-dig end-cut prop end-end 'observed-fact)
                   #f))
                (dec (agentic-ai-lab-ai-agentic-context-admit-memory-promotion
                       cand live-cut up-end reject?))
@@ -375,7 +426,8 @@
                            (calibration-digest : :string := "")
                            (self-claimed-success? : :boolean := #f))
   (using (s es :- evidence-store)
-    (if (and from-0ulp? taint-clean? policy-auth? (eq? sealed-modality 'observed))
+    (if (and (not (evidence-store-closed? s))
+             from-0ulp? taint-clean? policy-auth? (eq? sealed-modality 'observed))
       (let* ((norm-origin (%normalize-origin-trust origin-trust))
              (defs (%string-list open-defeaters))
              (pdig (%payload-digest qdig contract-digest payload))
@@ -386,25 +438,35 @@
                       qdig contract-digest prod sealed-vt sealed-kt
                       sealed-vt-domain sealed-kt-domain sealed-modality
                       dep-keys taint-clean? from-0ulp? tokens-count payload
-                      cand #f calibration-digest)))
-        (mutex-lock! s.mx)
-        (hash-put! s.entries (%evidence-key qdig contract-digest) entry)
-        (mutex-unlock! s.mx)
-        (hash ("sealed" #t)
-              ("query_digest" qdig)
-              ("contract_digest" contract-digest)
-              ("memory_tier" (symbol->string tier))
-              ("payload_digest" pdig)
-              ("candidate_digest" (.ref cand 'semantic-digest))
-              ("sealed_cut" (hash ("valid_time" sealed-vt)
-                                  ("knowledge_time" sealed-kt)
-                                  ("valid_time_domain" sealed-vt-domain)
-                                  ("knowledge_time_domain" sealed-kt-domain)
-                                  ("modality" (symbol->string sealed-modality))))))
+                      cand #f calibration-digest))
+             (stored?
+              (with-owned-mutex-wait s.mx
+                
+                  (if (evidence-store-closed? s)
+                    #f
+                    (begin
+                      (hash-put! s.entries (%evidence-key qdig contract-digest) entry)
+                      #t)))))
+        (if stored?
+          (hash ("sealed" #t)
+                ("query_digest" qdig)
+                ("contract_digest" contract-digest)
+                ("memory_tier" (symbol->string tier))
+                ("payload_digest" pdig)
+                ("candidate_digest" (.ref cand 'semantic-digest))
+                ("sealed_cut" (hash ("valid_time" sealed-vt)
+                                    ("knowledge_time" sealed-kt)
+                                    ("valid_time_domain" sealed-vt-domain)
+                                    ("knowledge_time_domain" sealed-kt-domain)
+                                    ("modality" (symbol->string sealed-modality)))))
+          (hash ("sealed" #f)
+                ("reason" "evidence-store-closed")
+                ("query_digest" qdig))))
       (hash ("sealed" #f)
-            ("reason" (if (not (eq? sealed-modality 'observed))
-                        "unobserved-temporal-modality-forbidden"
-                        "promotion-requires-0ulp-untainted-authorized"))
+            ("reason" (cond
+                       ((evidence-store-closed? s) "evidence-store-closed")
+                       ((not (eq? sealed-modality 'observed)) "unobserved-temporal-modality-forbidden")
+                       (else "promotion-requires-0ulp-untainted-authorized")))
             ("query_digest" qdig)))))
 
 ;;; Closed ASCENT Dusa admissible tier set directly invoking upstream
@@ -485,9 +547,28 @@
            (cal-raw   (%hget cc-obj "calibration"))
            (has-cal?  (or (hash-table? cal-raw)
                           (and (hash-table? cc-obj) (hash-key? cc-obj "llm_claimed_pass")))))
-      (mutex-lock! es.mx)
-      (let ((entry (hash-get es.entries ekey)))
-        (mutex-unlock! es.mx)
+      ;; Atomically fetch entry and execute any Slice 51 quarantine promotion/rejection
+      ;; under `es.mx` so concurrent reject vs promote cannot resurrect a rejected entry.
+      (let-values (((entry quar-decision recallable? cand-tier)
+                    (with-owned-mutex-wait es.mx
+                      
+                        (let ((ent (if (evidence-store-closed? es) #f (hash-get es.entries ekey))))
+                          (if (and ent (evidence-entry? ent)
+                                   (string=? (evidence-entry-contract-digest ent) cdig))
+                            (using (e ent :- evidence-entry)
+                              (let ((cur-tier (.ref e.memory-candidate 'memory-tier)))
+                                (if (not (eq? cur-tier 'recallable))
+                                  (let-values (((updated-cand dec)
+                                                (evidence-admit-quarantine-promotion
+                                                  ent live-cut endorsement reject-q?)))
+                                    (when (or (eq? (hash-get dec "promoted") #t) reject-q?)
+                                      (set! e.memory-candidate updated-cand)
+                                      (when (eq? (hash-get dec "promoted") #t)
+                                        (set! e.endorser (hash-get dec "endorser"))))
+                                    (let ((new-tier (.ref e.memory-candidate 'memory-tier)))
+                                      (values ent dec (eq? new-tier 'recallable) new-tier)))
+                                  (values ent #f #t 'recallable))))
+                            (values #f #f #f #f))))))
         (let* ((has-entry? (and entry (evidence-entry? entry)
                                 (string=? (evidence-entry-contract-digest entry) cdig)))
                (s-axes     (if has-entry?
@@ -512,25 +593,6 @@
                (p-match?   (if has-entry?
                              (producer-digest-equal? (evidence-entry-producer entry) req-prod)
                              #f))
-               ;; Slice 51 Quarantine-Before-Recall via real upstream `admit-memory-promotion`
-               (quar-decision
-                (if (and has-entry?
-                         (not (eq? (.ref (evidence-entry-memory-candidate entry) 'memory-tier) 'recallable)))
-                  (let-values (((updated-cand dec)
-                                (evidence-admit-quarantine-promotion
-                                  entry live-cut endorsement reject-q?)))
-                    (when (or (eq? (hash-get dec "promoted") #t) reject-q?)
-                      (using (e entry :- evidence-entry)
-                        (mutex-lock! es.mx)
-                        (set! e.memory-candidate updated-cand)
-                        (when (eq? (hash-get dec "promoted") #t)
-                          (set! e.endorser (hash-get dec "endorser")))
-                        (mutex-unlock! es.mx)))
-                    dec)
-                  #f))
-               (recallable? (if has-entry?
-                              (eq? (.ref (evidence-entry-memory-candidate entry) 'memory-tier) 'recallable)
-                              #f))
                ;; Live ASCENT Dusa Anti-Hallucination Calibration
                (cal-rcpt
                 (if has-cal?
@@ -595,68 +657,99 @@
                          ("tokens_saved" e.tokens-count)
                          ("wall_ms" (* (- (%now-s) t0) 1000.0))
                          ("text" (if (string? e.payload) e.payload ""))
-                         ("memory_tier" (symbol->string (.ref e.memory-candidate 'memory-tier)))
+                         ("memory_tier" (symbol->string (or cand-tier 'recallable)))
                          ("sealed_cut" (hash ("valid_time" e.sealed-vt)
                                              ("knowledge_time" e.sealed-kt)
                                              ("valid_time_domain" e.sealed-vt-domain)
                                              ("knowledge_time_domain" e.sealed-kt-domain)
                                              ("modality" (symbol->string e.sealed-modality))))))))
               (else
-               (call-with-values
-                 (lambda () (run-live-decode! prompt max-toks))
-                 (lambda vals
-                   (let* ((gen-text (if (and (pair? vals) (string? (car vals))) (car vals) ""))
-                          (n-gen    (if (and (pair? vals) (pair? (cdr vals)) (fixnum? (cadr vals))) (cadr vals) 0))
-                          (elig?    (if (and (pair? vals) (pair? (cdr vals)) (pair? (cddr vals)))
-                                      (eq? (caddr vals) #t)
-                                      #t))
-                          (can-seal? (and auth? taint-ok? elig? (fx> n-gen 0)
-                                          (eq? q-mod 'observed)
-                                          (not cal-rejected?)))
-                          (seal-origin (if req-quar? 'untrusted-ingest origin))
-                          (pdig (%payload-digest qdig cdig gen-text))
-                          (cal-dig (if cal-rcpt (hash-get cal-rcpt "semantic_digest") ""))
-                          (cand (and can-seal?
-                                     (%make-upstream-memory-candidate
-                                       qdig seal-origin pdig proposer req-defs self-ok?)))
-                          (seal-tier (and cand (.ref cand 'memory-tier))))
-                     (when can-seal?
-                       (mutex-lock! es.mx)
-                       (hash-put! es.entries ekey
-                                  (make-evidence-entry
-                                    qdig cdig req-prod qv qk q-vt-dom q-kt-dom q-mod
-                                    deps #t #t n-gen gen-text cand #f cal-dig))
-                       (mutex-unlock! es.mx))
-                     (let ((out (hash ("selected_tier" (symbol->string best))
-                                      ("admissible_tiers" (map symbol->string tiers))
-                                      ("gpu_executed" #t)
-                                      ("cone_dirty" dirty?)
-                                      ("thinking_tokens" n-gen)
-                                      ("tokens_saved" 0)
-                                      ("wall_ms" (* (- (%now-s) t0) 1000.0))
-                                      ("text" gen-text)
-                                      ("auto_sealed" can-seal?))))
-                       (when can-seal?
-                         (hash-put! out "memory_tier" (symbol->string seal-tier))
-                         (hash-put! out "payload_digest" pdig)
-                         (when (and (not quar-decision) (eq? seal-tier 'quarantined))
-                           (let ((probe (agentic-ai-lab-ai-agentic-context-admit-memory-promotion
-                                          cand live-cut #f)))
-                             (hash-put! out "quarantine"
-                                        (hash ("kind" (symbol->string (.ref probe 'kind)))
-                                              ("promoted" (.ref probe 'promoted?))
-                                              ("reason" (symbol->string (.ref probe 'reason)))
-                                              ("memory_tier" (symbol->string (.ref probe 'memory-tier)))
-                                              ("origin_trust" (symbol->string (.ref cand 'origin-trust)))
-                                              ("proposer" (.ref cand 'proposer))
-                                              ("bound_cut" live-cut)
-                                              ("payload_digest" pdig)
-                                              ("open_defeaters" (.ref cand 'open-defeaters))
-                                              ("action_authorized" (.ref probe 'action-authorized?)))))))
-                       (unless can-seal?
-                         (hash-put! out "seal_blocked_reason"
-                                    (cond
-                                     ((not (eq? q-mod 'observed)) "unobserved-temporal-modality-forbidden")
-                                     (cal-rejected? "evidence-calibration-rejected")
-                                     (else "decode-unverified-or-rejected"))))
-                       (attach-receipts! out)))))))))))))
+               (let ((pre-decode-epoch (fact-store-epoch facts))
+                     (pre-log-len (length (fact-store-temporal-log-snapshot facts))))
+                 (call-with-values
+                   (lambda () (run-live-decode! prompt max-toks))
+                   (lambda vals
+                     (let* ((gen-text (if (and (pair? vals) (string? (car vals))) (car vals) ""))
+                            (n-gen    (if (and (pair? vals) (pair? (cdr vals)) (fixnum? (cadr vals))) (cadr vals) 0))
+                            (elig?    (if (and (pair? vals) (pair? (cdr vals)) (pair? (cddr vals)))
+                                        (eq? (caddr vals) #t)
+                                        #t))
+                            (post-decode-epoch (fact-store-epoch facts))
+                            (mid-flight-mutated?
+                             (and (not (fx= post-decode-epoch pre-decode-epoch))
+                                  (pair? deps)
+                                  (let* ((dep-ks (map canon-dep-key deps))
+                                         (cur-log (fact-store-temporal-log-snapshot facts))
+                                         (new-n (fxmax 0 (fx- (length cur-log) pre-log-len))))
+                                    (or (let lp ((xs cur-log) (k new-n))
+                                          (and (fx> k 0) (pair? xs)
+                                               (let ((ev (car xs)))
+                                                 (or (and (vector? ev)
+                                                          (fx>= (vector-length ev) 1)
+                                                          (member (canon-dep-key (vector-ref ev 0)) dep-ks)
+                                                          #t)
+                                                     (lp (cdr xs) (fx- k 1))))))
+                                        (let lp2 ((ks dep-ks))
+                                          (and (pair? ks)
+                                               (let ((fe (fact-store-get facts (car ks))))
+                                                 (or (and fe (not (fact-entry-valid? fe)))
+                                                     (lp2 (cdr ks))))))))))
+                            (can-seal? (and (not (evidence-store-closed? es))
+                                            (not mid-flight-mutated?)
+                                            auth? taint-ok? elig? (fx> n-gen 0)
+                                            (eq? q-mod 'observed)
+                                            (not cal-rejected?)))
+                            (seal-origin (if req-quar? 'untrusted-ingest origin))
+                            (pdig (%payload-digest qdig cdig gen-text))
+                            (cal-dig (if cal-rcpt (hash-get cal-rcpt "semantic_digest") ""))
+                            (cand (and can-seal?
+                                       (%make-upstream-memory-candidate
+                                         qdig seal-origin pdig proposer req-defs self-ok?)))
+                            (seal-tier (and cand (.ref cand 'memory-tier)))
+                            (did-seal?
+                             (and can-seal?
+                                  (with-owned-mutex-wait es.mx
+                                    
+                                      (if (evidence-store-closed? es)
+                                        #f
+                                        (begin
+                                          (hash-put! es.entries ekey
+                                                     (make-evidence-entry
+                                                       qdig cdig req-prod qv qk q-vt-dom q-kt-dom q-mod
+                                                       deps #t #t n-gen gen-text cand #f cal-dig))
+                                          #t))))))
+                       (let ((out (hash ("selected_tier" (symbol->string best))
+                                        ("admissible_tiers" (map symbol->string tiers))
+                                        ("gpu_executed" #t)
+                                        ("cone_dirty" (or dirty? mid-flight-mutated?))
+                                        ("thinking_tokens" n-gen)
+                                        ("tokens_saved" 0)
+                                        ("wall_ms" (* (- (%now-s) t0) 1000.0))
+                                        ("text" gen-text)
+                                        ("auto_sealed" (and did-seal? #t)))))
+                         (when did-seal?
+                           (hash-put! out "memory_tier" (symbol->string seal-tier))
+                           (hash-put! out "payload_digest" pdig)
+                           (when (and (not quar-decision) (eq? seal-tier 'quarantined))
+                             (let ((probe (agentic-ai-lab-ai-agentic-context-admit-memory-promotion
+                                            cand live-cut #f)))
+                               (hash-put! out "quarantine"
+                                          (hash ("kind" (symbol->string (.ref probe 'kind)))
+                                                ("promoted" (.ref probe 'promoted?))
+                                                ("reason" (symbol->string (.ref probe 'reason)))
+                                                ("memory_tier" (symbol->string (.ref probe 'memory-tier)))
+                                                ("origin_trust" (symbol->string (.ref cand 'origin-trust)))
+                                                ("proposer" (.ref cand 'proposer))
+                                                ("bound_cut" live-cut)
+                                                ("payload_digest" pdig)
+                                                ("open_defeaters" (.ref cand 'open-defeaters))
+                                                ("action_authorized" (.ref probe 'action-authorized?)))))))
+                         (unless did-seal?
+                           (hash-put! out "seal_blocked_reason"
+                                      (cond
+                                       ((evidence-store-closed? es) "evidence-store-closed")
+                                       (mid-flight-mutated? "bitemporal-cone-mutated-during-decode")
+                                       ((not (eq? q-mod 'observed)) "unobserved-temporal-modality-forbidden")
+                                       (cal-rejected? "evidence-calibration-rejected")
+                                       (else "decode-unverified-or-rejected"))))
+                         (attach-receipts! out))))))))))))))

@@ -43,4 +43,11 @@
       (lean-proof "dev/proofs/lean/GracefulDrainQuorumRollbackAndEpistemicGuardSafety.lean")
       (quint-spec "dev/proofs/quint/graceful_drain_quorum_rollback_and_epistemic_guard_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard.ss")
-      (suite-export graceful-drain-quorum-rollback-epistemic-guard-test))))
+      (suite-export graceful-drain-quorum-rollback-epistemic-guard-test))
+    (fixture "bitemporal-evidence-lineage-audit-mesh-quota"
+      (requirement "REQ-DELC-22")
+      (domain "temporal-causality/store, evidence/store, lineage/lineage-registry, audit-chain-policy-reload, distributed-handoff-mesh, observability-quota-drain")
+      (lean-proof "dev/proofs/lean/BitemporalEvidenceLineageAuditMeshQuotaSafety.lean")
+      (quint-spec "dev/proofs/quint/bitemporal_evidence_lineage_audit_mesh_quota_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota.ss")
+      (suite-export bitemporal-evidence-lineage-audit-mesh-quota-test))))

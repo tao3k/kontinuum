@@ -55,6 +55,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -269,10 +271,12 @@
       reg)))
 
 (def (lineage-registry-manifest-path reg)
-  (unbox (hash-get reg 'manifest-path)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (unbox (hash-get reg 'manifest-path))))
 
 (def (lineage-registry-promotions-total reg)
-  (unbox (hash-get reg 'promotions-total)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (unbox (hash-get reg 'promotions-total))))
 
 (def (%target-box-locked reg tid)
   (let* ((tbl (unbox (hash-get reg 'targets)))
@@ -301,17 +305,10 @@
                                          (%build-target-state-locked (hash-get tbl tid)))
                                        (hash-get reg 'order))))))
 
-(def %manifest-tmp-mtx (make-mutex 'kont-lineage-manifest-tmp))
-(def %manifest-tmp-seq 0)
+(def %manifest-tmp-seq-b (make-atomic-fxbox 0))
 
 (def (%next-manifest-tmp-path path)
-  (mutex-lock! %manifest-tmp-mtx)
-  (let ((seq (dynamic-wind
-               (lambda () (void))
-               (lambda ()
-                 (set! %manifest-tmp-seq (+ %manifest-tmp-seq 1))
-                 %manifest-tmp-seq)
-               (lambda () (mutex-unlock! %manifest-tmp-mtx)))))
+  (let ((seq (fx+ (atomic-fxbox-fetch-add! %manifest-tmp-seq-b 1) 1)))
     (string-append path ".lin."
                    (number->string (##os-getpid)) "."
                    (number->string seq) ".tmp")))
@@ -339,68 +336,66 @@
   (let ((mtx (hash-get reg 'mtx))
         (contract (hash-get reg 'contract))
         (seeds (hash-get reg 'seeds)))
-    (mutex-lock! mtx)
-    (when (and (string? mpath) (> (string-length mpath) 0))
-      (set-box! (hash-get reg 'manifest-path) mpath))
-    (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
-    (set-box! (hash-get reg 'promotions-total) 0)
-    (let ((tbl (make-hash-table)))
-      (for-each
-        (lambda (pair)
-          (let ((st (%make-seed-target-box contract (car pair) (cdr pair))))
-            (hash-put! tbl (car pair) st)
-            (%notify-activate reg (car pair) (hash-get st 'active-proto))))
-        seeds)
-      (set-box! (hash-get reg 'targets) tbl))
-    (mutex-unlock! mtx)
-    #t))
+    (let ((pending-acts
+           (with-owned-mutex-wait mtx
+             
+               (when (and (string? mpath) (> (string-length mpath) 0))
+                 (set-box! (hash-get reg 'manifest-path) mpath))
+               (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
+               (set-box! (hash-get reg 'promotions-total) 0)
+               (let ((tbl (make-hash-table))
+                     (acts '()))
+                 (for-each
+                   (lambda (pair)
+                     (let ((st (%make-seed-target-box contract (car pair) (cdr pair))))
+                       (hash-put! tbl (car pair) st)
+                       (set! acts (cons (cons (car pair) (hash-get st 'active-proto)) acts))))
+                   seeds)
+                 (set-box! (hash-get reg 'targets) tbl)
+                 (reverse acts)))))
+      ;; Invoke `on-activate` callbacks strictly OUTSIDE `mtx` (zero reentrant deadlock).
+      (for-each (lambda (p) (%notify-activate reg (car p) (cdr p))) pending-acts)
+      #t)))
 
 (def (lineage-registry-active-proto reg tid)
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (let ((p (hash-get (%target-box-locked reg tid) 'active-proto)))
-      (mutex-unlock! mtx)
-      p)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (hash-get (%target-box-locked reg tid) 'active-proto)))
 
 (def (lineage-registry-active-generation reg tid)
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (let ((g (hash-get (%target-box-locked reg tid) 'active-gen)))
-      (mutex-unlock! mtx)
-      g)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (hash-get (%target-box-locked reg tid) 'active-gen)))
 
 (def (lineage-registry-active-guard reg)
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (let ((g (unbox (hash-get reg 'guard))))
-      (mutex-unlock! mtx)
-      g)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (unbox (hash-get reg 'guard))))
 
 (def (lineage-registry-set-guard! reg guard)
-  (let ((vguard (validate TelemetryGuardSpec guard))
-        (mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (set-box! (hash-get reg 'guard) vguard)
-    (mutex-unlock! mtx)
-    vguard))
+  (let ((vguard (validate TelemetryGuardSpec guard)))
+    (with-owned-mutex-wait (hash-get reg 'mtx)
+      
+        (set-box! (hash-get reg 'guard) vguard)
+        vguard)))
 
 (def (lineage-registry-manifest-snapshot reg)
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (let ((m (%build-manifest-locked reg)))
-      (mutex-unlock! mtx)
-      m)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (%build-manifest-locked reg)))
 
 (def (lineage-registry-save-manifest! reg path: (mpath #f))
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (when (and (string? mpath) (> (string-length mpath) 0))
-      (set-box! (hash-get reg 'manifest-path) mpath))
-    (let* ((p (unbox (hash-get reg 'manifest-path)))
-           (m (%build-manifest-locked reg)))
-      (%write-manifest-file! m p)
-      (mutex-unlock! mtx)
-      m)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    
+      (let* ((target-p (if (and (string? mpath) (> (string-length mpath) 0))
+                         mpath
+                         (unbox (hash-get reg 'manifest-path))))
+             (prev-p (unbox (hash-get reg 'manifest-path))))
+        (set-box! (hash-get reg 'manifest-path) target-p)
+        (let ((m (%build-manifest-locked reg)))
+          (with-catch
+            (lambda (e)
+              (set-box! (hash-get reg 'manifest-path) prev-p)
+              (raise e))
+            (lambda ()
+              (%write-manifest-file! m target-p)
+              m))))))
 
 ;; ============================================================================
 ;; Domain 3 Driver: Evolve `EvolvableTelemetryGuard.` via `run-evolution-engine!`
@@ -441,41 +436,63 @@
        manifest-path: (mpath #f))
   (let ((mtx (hash-get reg 'mtx))
         (contract (hash-get reg 'contract)))
-    (mutex-lock! mtx)
-    (when (and (string? mpath) (> (string-length mpath) 0))
-      (set-box! (hash-get reg 'manifest-path) mpath))
-    (let* ((st      (%target-box-locked reg tid))
-           (base    (hash-get st 'base-proto))
-           (epol    (%rebind-proto contract base champ-proto))
-           (ents    (hash-get st 'entries))
-           (prev-id (hash-get st 'active-gen))
-           (prev-e  (let lp ((xs ents))
-                      (cond ((null? xs) (car ents))
-                            ((= (.@ (car xs) generation) prev-id) (car xs))
-                            (else (lp (cdr xs))))))
-           (next-g  (length ents))
-           (entry   (validate LineageGenerationEntry
-                              (.o generation: next-g target_id: tid
-                                  policy_name: (%proto-name epol)
-                                  parent_policy_name: (.@ prev-e policy_name)
-                                  origin: orig-tag speedup_milli: spd-m
-                                  accept_pct: acc parity_pct: par drift_ppm: drift
-                                  snapshot_path: snap
-                                  policy_json: (%proto->json-str contract epol)))))
-      (hash-put! st 'entries (append ents (list entry)))
-      (hash-put! st 'active-gen next-g)
-      (hash-put! st 'active-proto epol)
-      (hash-put! st 'promotions (+ (hash-get st 'promotions) 1))
-      (set-box! (hash-get reg 'promotions-total)
-                (+ (unbox (hash-get reg 'promotions-total)) 1))
-      (when (string=? orig-tag "auto-evolve")
-        (hash-put! st 'auto-triggers (+ (hash-get st 'auto-triggers) 1))
-        (hash-put! st 'telemetry '()))
-      (let ((manifest (%build-manifest-locked reg)))
-        (%write-manifest-file! manifest (unbox (hash-get reg 'manifest-path)))
-        (%notify-activate reg tid epol)
-        (mutex-unlock! mtx)
-        entry))))
+    (let-values (((entry epol)
+                  (with-owned-mutex-wait mtx
+                    
+                      (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
+                             (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
+                                           mpath prev-mpath))
+                             (st         (%target-box-locked reg tid))
+                             (base       (hash-get st 'base-proto))
+                             (epol       (%rebind-proto contract base champ-proto))
+                             (ents       (hash-get st 'entries))
+                             (prev-id    (hash-get st 'active-gen))
+                             (prev-proto (hash-get st 'active-proto))
+                             (prev-prom  (hash-get st 'promotions))
+                             (prev-tot   (unbox (hash-get reg 'promotions-total)))
+                             (prev-auto  (hash-get st 'auto-triggers))
+                             (prev-tel   (hash-get st 'telemetry))
+                             (prev-e     (let lp ((xs ents))
+                                           (cond ((null? xs) (car ents))
+                                                 ((= (.@ (car xs) generation) prev-id) (car xs))
+                                                 (else (lp (cdr xs))))))
+                             (next-g     (length ents))
+                             (entry      (validate LineageGenerationEntry
+                                                   (.o generation: next-g target_id: tid
+                                                       policy_name: (%proto-name epol)
+                                                       parent_policy_name: (.@ prev-e policy_name)
+                                                       origin: orig-tag speedup_milli: spd-m
+                                                       accept_pct: acc parity_pct: par drift_ppm: drift
+                                                       snapshot_path: snap
+                                                       policy_json: (%proto->json-str contract epol)))))
+                        ;; Stage update, persist manifest atomically, and roll back live state on I/O error!
+                        (set-box! (hash-get reg 'manifest-path) eff-mpath)
+                        (hash-put! st 'entries (append ents (list entry)))
+                        (hash-put! st 'active-gen next-g)
+                        (hash-put! st 'active-proto epol)
+                        (hash-put! st 'promotions (+ prev-prom 1))
+                        (set-box! (hash-get reg 'promotions-total) (+ prev-tot 1))
+                        (when (string=? orig-tag "auto-evolve")
+                          (hash-put! st 'auto-triggers (+ prev-auto 1))
+                          (hash-put! st 'telemetry '()))
+                        (with-catch
+                          (lambda (e)
+                            (set-box! (hash-get reg 'manifest-path) prev-mpath)
+                            (hash-put! st 'entries ents)
+                            (hash-put! st 'active-gen prev-id)
+                            (hash-put! st 'active-proto prev-proto)
+                            (hash-put! st 'promotions prev-prom)
+                            (set-box! (hash-get reg 'promotions-total) prev-tot)
+                            (hash-put! st 'auto-triggers prev-auto)
+                            (hash-put! st 'telemetry prev-tel)
+                            (raise e))
+                          (lambda ()
+                            (let ((manifest (%build-manifest-locked reg)))
+                              (%write-manifest-file! manifest eff-mpath)
+                              (values entry epol))))))))
+      ;; Notify activation callback strictly OUTSIDE `mtx` (zero reentrant deadlock).
+      (%notify-activate reg tid epol)
+      entry)))
 
 (def (lineage-registry-hydrate! reg path)
   ;; Fail-closed cold-restart hydration (`ADR-0177`, `REQ-JPROTO-92`):
@@ -538,25 +555,24 @@
               (hash-put! tbl tid st)
               (set! activated (cons (cons tid act-pol) activated)))))
         tstates)
-      ;; All validations & Ascent proofs succeeded -> atomic swap under lock!
-      (mutex-lock! mtx)
-      (dynamic-wind
-        (lambda () (void))
-        (lambda ()
-          (set-box! (hash-get reg 'manifest-path) path)
-          (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
-          (set-box! (hash-get reg 'targets) tbl)
-          (set-box! (hash-get reg 'promotions-total) tot-prom)
-          (for-each (lambda (p) (%notify-activate reg (car p) (cdr p)))
-                    (reverse activated))
-          (validate LineageHydrationReport
-                    (.o registry_id:          (.@ manifest registry_id)
-                        manifest_path:        path
-                        targets_hydrated:     (length tstates)
-                        generations_restored: total-gens
-                        hydrated_ok:          (and (>= (length tstates) 1)
-                                                   (>= total-gens (length tstates))))))
-        (lambda () (mutex-unlock! mtx))))))
+      ;; All validations & Ascent proofs succeeded -> atomic swap under lock, notify off-lock!
+      (let ((rep
+             (with-owned-mutex-wait mtx
+               
+                 (set-box! (hash-get reg 'manifest-path) path)
+                 (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
+                 (set-box! (hash-get reg 'targets) tbl)
+                 (set-box! (hash-get reg 'promotions-total) tot-prom)
+                 (validate LineageHydrationReport
+                           (.o registry_id:          (.@ manifest registry_id)
+                               manifest_path:        path
+                               targets_hydrated:     (length tstates)
+                               generations_restored: total-gens
+                               hydrated_ok:          (and (>= (length tstates) 1)
+                                                          (>= total-gens (length tstates))))))))
+        (for-each (lambda (p) (%notify-activate reg (car p) (cdr p)))
+                  (reverse activated))
+        rep))))
 
 ;; ============================================================================
 ;; One-Click SRFI-226 Verified Generation Rollback (`0`-Byte Abort on Invalid)
@@ -564,56 +580,74 @@
 (def (lineage-registry-rollback! reg tid target-gen manifest-path: (mpath #f))
   (let ((mtx (hash-get reg 'mtx))
         (contract (hash-get reg 'contract)))
-    (mutex-lock! mtx)
-    (when (and (string? mpath) (> (string-length mpath) 0))
-      (set-box! (hash-get reg 'manifest-path) mpath))
-    (let* ((st     (%target-box-locked reg tid))
-           (base   (hash-get st 'base-proto))
-           (ents   (hash-get st 'entries))
-           (prev-g (hash-get st 'active-gen))
-           (cur-p  (hash-get st 'active-proto))
-           (res
-            (call-with-control-prompt
-              +rollback-prompt-tag+
-              (lambda ()
-                (unless (and (integer? target-gen) (>= target-gen 0))
-                  (abort-to-control-prompt +rollback-prompt-tag+ "invalid-negative-generation"))
-                (let ((found (let lp ((xs ents))
-                               (cond ((null? xs) #f)
-                                     ((= (.@ (car xs) generation) target-gen) (car xs))
-                                     (else (lp (cdr xs)))))))
-                  (unless found
-                    (abort-to-control-prompt +rollback-prompt-tag+ "generation-not-found"))
-                  (unless (and (= (.@ found parity_pct) 100) (= (.@ found drift_ppm) 0))
-                    (abort-to-control-prompt +rollback-prompt-tag+ "generation-failed-parity-invariant"))
-                  ;; Ascent Stratified Datalog rollback eligibility cross-oracle (`ADR-0177`, `REQ-JPROTO-92`)
-                  (let ((aver (ascent-verify-lineage-dag ents prev-g rollback-target: target-gen)))
-                    (unless (cdr (assq 'valid? aver))
-                      (abort-to-control-prompt +rollback-prompt-tag+ (cdr (assq 'reason aver)))))
-                  (let ((epol (%hydrate-proto contract base (.@ found policy_json))))
-                    (hash-put! st 'active-gen target-gen)
-                    (hash-put! st 'active-proto epol)
-                    (hash-put! st 'rollbacks (+ (hash-get st 'rollbacks) 1))
-                    (hash-put! st 'telemetry '())
-                    (let ((manifest (%build-manifest-locked reg)))
-                      (%write-manifest-file! manifest (unbox (hash-get reg 'manifest-path)))
-                      (%notify-activate reg tid epol)
-                      (validate LineageRollbackReport
-                                (.o target_id: tid status: "rolled-back"
-                                    previous_generation: prev-g restored_generation: target-gen
-                                    restored_policy_name: (%proto-name epol)
-                                    srfi_rollback_bytes: 0 rollback_ok: #t
-                                    manifest_path: (unbox (hash-get reg 'manifest-path))
-                                    restored_policy_json: (.@ found policy_json)))))))
-              (lambda (reason)
-                (validate LineageRollbackReport
-                          (.o target_id: tid status: (string-append "srfi-rejected:" reason)
-                              previous_generation: prev-g restored_generation: prev-g
-                              restored_policy_name: (%proto-name cur-p)
-                              srfi_rollback_bytes: 0 rollback_ok: #f
-                              manifest_path: (unbox (hash-get reg 'manifest-path))
-                              restored_policy_json: (%proto->json-str contract cur-p)))))))
-      (mutex-unlock! mtx)
+    (let-values (((res act-proto)
+                  (with-owned-mutex-wait mtx
+                    
+                      (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
+                             (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
+                                           mpath prev-mpath))
+                             (st         (%target-box-locked reg tid))
+                             (base       (hash-get st 'base-proto))
+                             (ents       (hash-get st 'entries))
+                             (prev-g     (hash-get st 'active-gen))
+                             (cur-p      (hash-get st 'active-proto))
+                             (prev-rbs   (hash-get st 'rollbacks))
+                             (prev-tel   (hash-get st 'telemetry)))
+                        (call-with-control-prompt
+                          +rollback-prompt-tag+
+                          (lambda ()
+                            (unless (and (integer? target-gen) (>= target-gen 0))
+                              (abort-to-control-prompt +rollback-prompt-tag+ "invalid-negative-generation"))
+                            (let ((found (let lp ((xs ents))
+                                           (cond ((null? xs) #f)
+                                                 ((= (.@ (car xs) generation) target-gen) (car xs))
+                                                 (else (lp (cdr xs)))))))
+                              (unless found
+                                (abort-to-control-prompt +rollback-prompt-tag+ "generation-not-found"))
+                              (unless (and (= (.@ found parity_pct) 100) (= (.@ found drift_ppm) 0))
+                                (abort-to-control-prompt +rollback-prompt-tag+ "generation-failed-parity-invariant"))
+                              ;; Ascent Stratified Datalog rollback eligibility cross-oracle (`ADR-0177`, `REQ-JPROTO-92`)
+                              (let ((aver (ascent-verify-lineage-dag ents prev-g rollback-target: target-gen)))
+                                (unless (cdr (assq 'valid? aver))
+                                  (abort-to-control-prompt +rollback-prompt-tag+ (cdr (assq 'reason aver)))))
+                              (let ((epol (%hydrate-proto contract base (.@ found policy_json))))
+                                (set-box! (hash-get reg 'manifest-path) eff-mpath)
+                                (hash-put! st 'active-gen target-gen)
+                                (hash-put! st 'active-proto epol)
+                                (hash-put! st 'rollbacks (+ prev-rbs 1))
+                                (hash-put! st 'telemetry '())
+                                (with-catch
+                                  (lambda (e)
+                                    (set-box! (hash-get reg 'manifest-path) prev-mpath)
+                                    (hash-put! st 'active-gen prev-g)
+                                    (hash-put! st 'active-proto cur-p)
+                                    (hash-put! st 'rollbacks prev-rbs)
+                                    (hash-put! st 'telemetry prev-tel)
+                                    (raise e))
+                                  (lambda ()
+                                    (let ((manifest (%build-manifest-locked reg)))
+                                      (%write-manifest-file! manifest eff-mpath)
+                                      (values
+                                        (validate LineageRollbackReport
+                                                  (.o target_id: tid status: "rolled-back"
+                                                      previous_generation: prev-g restored_generation: target-gen
+                                                      restored_policy_name: (%proto-name epol)
+                                                      srfi_rollback_bytes: 0 rollback_ok: #t
+                                                      manifest_path: eff-mpath
+                                                      restored_policy_json: (.@ found policy_json)))
+                                        epol)))))))
+                          (lambda (reason)
+                            (values
+                              (validate LineageRollbackReport
+                                        (.o target_id: tid status: (string-append "srfi-rejected:" reason)
+                                            previous_generation: prev-g restored_generation: prev-g
+                                            restored_policy_name: (%proto-name cur-p)
+                                            srfi_rollback_bytes: 0 rollback_ok: #f
+                                            manifest_path: prev-mpath
+                                            restored_policy_json: (%proto->json-str contract cur-p)))
+                              #f)))))))
+      (when act-proto
+        (%notify-activate reg tid act-proto))
       res)))
 
 ;; ============================================================================
@@ -655,28 +689,23 @@
 
 (def (lineage-registry-observe-telemetry!
        reg tid policy-name speedup-milli accept-pct parity-pct drift-ppm peak-phys-mb)
-  (let ((mtx (hash-get reg 'mtx))
-        (obs (validate TelemetryObservation
+  (let ((obs (validate TelemetryObservation
                        (.o target_id: tid policy_name: policy-name
                            speedup_milli: speedup-milli accept_pct: accept-pct
                            parity_pct: parity-pct drift_ppm: drift-ppm
                            peak_phys_mb: peak-phys-mb))))
-    (mutex-lock! mtx)
-    (let* ((st    (%target-box-locked reg tid))
-           (guard (unbox (hash-get reg 'guard)))
-           (wcap  (max 1 (.@ guard window_size)))
-           (nxt   (%take-first-n (cons obs (hash-get st 'telemetry)) wcap)))
-      (hash-put! st 'telemetry nxt)
-      (let ((status (%evaluate-telemetry-status-locked reg tid)))
-        (mutex-unlock! mtx)
-        status))))
+    (with-owned-mutex-wait (hash-get reg 'mtx)
+      
+        (let* ((st    (%target-box-locked reg tid))
+               (guard (unbox (hash-get reg 'guard)))
+               (wcap  (max 1 (.@ guard window_size)))
+               (nxt   (%take-first-n (cons obs (hash-get st 'telemetry)) wcap)))
+          (hash-put! st 'telemetry nxt)
+          (%evaluate-telemetry-status-locked reg tid)))))
 
 (def (lineage-registry-telemetry-status reg tid)
-  (let ((mtx (hash-get reg 'mtx)))
-    (mutex-lock! mtx)
-    (let ((status (%evaluate-telemetry-status-locked reg tid)))
-      (mutex-unlock! mtx)
-      status)))
+  (with-owned-mutex-wait (hash-get reg 'mtx)
+    (%evaluate-telemetry-status-locked reg tid)))
 
 ;; Closed-Loop Auto-Evolution Driver:
 ;;   `evolve-fn` is a caller-supplied 0-arg thunk returning a POO object with:
@@ -708,28 +737,51 @@
                       champion_policy_name: (%proto-name cur-p)
                       manifest_path: (or mpath (lineage-registry-manifest-path reg))
                       peak_phys_mb: fb-phys peak_mtl_mb: 0 nan_inf: 0)))
-      (let* ((ev-rep (evolve-fn))
-             (entry  (lineage-registry-record-promotion!
-                       reg tid (.@ ev-rep champion_policy)
-                       speedup-milli: (.@ ev-rep champion_speedup_milli)
-                       accept-pct:    (.@ ev-rep champion_accept_pct)
-                       parity-pct:    (.@ ev-rep champion_parity_pct)
-                       drift-ppm:     (.@ ev-rep champion_drift_ppm)
-                       origin:        "auto-evolve"
-                       snapshot-path: (.@ ev-rep snapshot_path)
-                       manifest-path: mpath)))
-        (validate OnlineAutoEvolveReport
-                  (.o target_id: tid guard_name: (.@ guard guard_name)
-                      triggered: #t trigger_reason: reason
-                      before_generation: st-bef after_generation: (.@ entry generation)
-                      before_mean_speedup_milli: (.@ status mean_speedup_milli)
-                      before_mean_accept_pct: (.@ status mean_accept_pct)
-                      champion_speedup_milli: (.@ ev-rep champion_speedup_milli)
-                      champion_accept_pct: (.@ ev-rep champion_accept_pct)
-                      champion_parity_pct: (.@ ev-rep champion_parity_pct)
-                      champion_drift_ppm: (.@ ev-rep champion_drift_ppm)
-                      champion_policy_name: (.@ entry policy_name)
-                      manifest_path: (lineage-registry-manifest-path reg)
-                      peak_phys_mb: (.@ ev-rep peak_phys_mb)
-                      peak_mtl_mb: (.@ ev-rep peak_mtl_mb)
-                      nan_inf: (.@ ev-rep nan_inf)))))))
+      (let* ((ev-rep  (evolve-fn))
+             (c-par   (.@ ev-rep champion_parity_pct))
+             (c-drift (.@ ev-rep champion_drift_ppm))
+             (c-nan   (.@ ev-rep nan_inf))
+             (c-phys  (.@ ev-rep peak_phys_mb))
+             (inv-ok? (and (>= c-par (.@ guard require_parity_pct))
+                           (<= c-drift (.@ guard max_drift_ppm))
+                           (= c-nan 0)
+                           (<= c-phys (.@ guard max_phys_mb)))))
+        (if (not inv-ok?)
+          (let ((cur-p (lineage-registry-active-proto reg tid)))
+            (validate OnlineAutoEvolveReport
+                      (.o target_id: tid guard_name: (.@ guard guard_name)
+                          triggered: #f trigger_reason: "champion-invariant-rejected"
+                          before_generation: st-bef after_generation: st-bef
+                          before_mean_speedup_milli: (.@ status mean_speedup_milli)
+                          before_mean_accept_pct: (.@ status mean_accept_pct)
+                          champion_speedup_milli: (.@ ev-rep champion_speedup_milli)
+                          champion_accept_pct: (.@ ev-rep champion_accept_pct)
+                          champion_parity_pct: c-par
+                          champion_drift_ppm: c-drift
+                          champion_policy_name: (%proto-name cur-p)
+                          manifest_path: (or mpath (lineage-registry-manifest-path reg))
+                          peak_phys_mb: c-phys peak_mtl_mb: (.@ ev-rep peak_mtl_mb) nan_inf: c-nan)))
+          (let ((entry (lineage-registry-record-promotion!
+                         reg tid (.@ ev-rep champion_policy)
+                         speedup-milli: (.@ ev-rep champion_speedup_milli)
+                         accept-pct:    (.@ ev-rep champion_accept_pct)
+                         parity-pct:    c-par
+                         drift-ppm:     c-drift
+                         origin:        "auto-evolve"
+                         snapshot-path: (.@ ev-rep snapshot_path)
+                         manifest-path: mpath)))
+            (validate OnlineAutoEvolveReport
+                      (.o target_id: tid guard_name: (.@ guard guard_name)
+                          triggered: #t trigger_reason: reason
+                          before_generation: st-bef after_generation: (.@ entry generation)
+                          before_mean_speedup_milli: (.@ status mean_speedup_milli)
+                          before_mean_accept_pct: (.@ status mean_accept_pct)
+                          champion_speedup_milli: (.@ ev-rep champion_speedup_milli)
+                          champion_accept_pct: (.@ ev-rep champion_accept_pct)
+                          champion_parity_pct: c-par
+                          champion_drift_ppm: c-drift
+                          champion_policy_name: (.@ entry policy_name)
+                          manifest_path: (lineage-registry-manifest-path reg)
+                          peak_phys_mb: c-phys
+                          peak_mtl_mb: (.@ ev-rep peak_mtl_mb)
+                          nan_inf: c-nan))))))))

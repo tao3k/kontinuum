@@ -14,7 +14,8 @@
         ./fixtures/adversarial-closure/cases/tenant-revocation-packstore-lineage-pool
         ./fixtures/adversarial-closure/cases/mcone-coalescing-continuation-strata-admission
         ./fixtures/adversarial-closure/cases/lazy-overclock-governance-short-circuit
-        ./fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard)
+        ./fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard
+        ./fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota)
 
 (export adversarial-closure-suite-test)
 
@@ -32,7 +33,9 @@
     (cons 'lazy-overclock-governance-short-circuit-test
           lazy-overclock-governance-short-circuit-test)
     (cons 'graceful-drain-quorum-rollback-epistemic-guard-test
-          graceful-drain-quorum-rollback-epistemic-guard-test)))
+          graceful-drain-quorum-rollback-epistemic-guard-test)
+    (cons 'bitemporal-evidence-lineage-audit-mesh-quota-test
+          bitemporal-evidence-lineage-audit-mesh-quota-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

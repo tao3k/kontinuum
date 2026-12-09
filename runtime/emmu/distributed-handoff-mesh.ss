@@ -19,6 +19,7 @@
 ;;;     fencing ledger and cluster handoff counters.
 
 (import (only-in :std/crypto/digest sha256)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-be u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
@@ -256,31 +257,35 @@
        hop-count: (hop-count 0)
        checkpoint-count: (checkpoint-count 1)
        model-id: (model-id "emmu-runtime-model"))
-  (let ((mu (DistributedHandoffMesh-mu mesh)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let* ((ep  (max 1 (%clamp-u32 epoch)))
-               (hc  (%clamp-u32 hop-count))
-               (cc  (%clamp-u32 checkpoint-count))
-               (rec (make-%DhmSessionRecord (%clamp-u32 tenant-domain) ep hc #t cc model-id)))
-          (hash-put! (DistributedHandoffMesh-sessions-tbl mesh) session-id rec)
-          (mutex-unlock! mu)
-          ep)))))
+  (let ((td (%clamp-u32 tenant-domain)))
+    (when (= td 0)
+      (error "distributed-handoff-mesh-register-owned!: invalid zero tenant-domain" session-id))
+    (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+      
+        (let* ((tbl (DistributedHandoffMesh-sessions-tbl mesh))
+               (existing (hash-get tbl session-id)))
+          (when (and (%DhmSessionRecord? existing)
+                     (not (= (%DhmSessionRecord-tenant-domain existing) td)))
+            (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
+                  (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
+            (error "distributed-handoff-mesh-register-owned!: cross-tenant session hijack rejected"
+                   session-id td (%DhmSessionRecord-tenant-domain existing)))
+          ;; Enforce monotonic fencing epoch (never allow backward epoch downgrade).
+          (let* ((prev-ep (if (%DhmSessionRecord? existing) (%DhmSessionRecord-epoch existing) 0))
+                 (ep  (max 1 prev-ep (%clamp-u32 epoch)))
+                 (hc  (%clamp-u32 hop-count))
+                 (cc  (%clamp-u32 checkpoint-count))
+                 (rec (make-%DhmSessionRecord td ep hc #t cc model-id)))
+            (hash-put! tbl session-id rec)
+            ep)))))
 
 (def (distributed-handoff-mesh-session-epoch
        (mesh : DistributedHandoffMesh)
        (session-id : :string))
-  (let ((mu (DistributedHandoffMesh-mu mesh)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let* ((rec (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id))
-               (ep  (if rec (%DhmSessionRecord-epoch rec) 0)))
-          (mutex-unlock! mu)
-          ep)))))
+  (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+    
+      (let ((rec (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id)))
+        (if rec (%DhmSessionRecord-epoch rec) 0))))
 
 (def (%drain-coord-draining? drain-coord)
   (if (GracefulDrainCoordinator? drain-coord)
@@ -299,76 +304,69 @@
        drain-coord: (drain-coord #f)
        audit-ctrl: (audit-ctrl #f)
        override-hop-count: (override-hop-count #f))
-  (let ((mu (DistributedHandoffMesh-mu mesh)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let* ((src-id   (DistributedHandoffMesh-node-id mesh))
-               (src-h    (DistributedHandoffMesh-node-hash mesh))
-               (dst-h    (distributed-handoff-mesh-node-hash target-node-id))
-               (max-h    (DistributedHandoffMesh-max-handoff-hops mesh))
-               (rec      (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id))
-               (owned?   (and (%DhmSessionRecord? rec)
-                              (%DhmSessionRecord-owned? rec)
-                              (= (%DhmSessionRecord-tenant-domain rec) tenant-domain)))
-               (src-ep   (if owned? (%DhmSessionRecord-epoch rec) 0))
-               (hops     (cond
-                          ((and (integer? override-hop-count) (>= override-hop-count 0))
-                           (%clamp-u32 override-hop-count))
-                          (owned? (%DhmSessionRecord-hop-count rec))
-                          (else 0)))
-               (ckpts    (if owned? (%DhmSessionRecord-checkpoint-count rec) 0))
-               (mid      (if owned? (%DhmSessionRecord-model-id rec) "emmu-runtime-model"))
-               (draining (%drain-coord-draining? drain-coord)))
-          (let-values (((admitted? status reason during-drain? next-hop target-ep)
-                        (%dhm-plan-export-pure
-                          (%clamp-u32 tenant-domain)
-                          src-h dst-h src-ep hops max-h owned? draining)))
-            (if (not admitted?)
-              (begin
-                (when (eq? reason 'hop-loop-detected)
-                  (set! (DistributedHandoffMesh-loop-rejects-total mesh)
-                        (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
-                (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
-                      (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
-                (mutex-unlock! mu)
-                (when (AuditChainPolicyController? audit-ctrl)
-                  (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
-                    'operator-note status
-                    (string-append "handoff-export-rejected sid=" session-id
-                                   " reason=" (symbol->string reason))))
-                (values #f status reason #f))
-              (let* ((tkt-hex (if (%valid-hex-digest? ticket-digest-hex)
-                                ticket-digest-hex
-                                ;; Derive deterministic 64-hex fallback digest bound to drain epoch
-                                (%compute-seal-hex tenant-domain src-h dst-h
-                                                   src-ep target-ep next-hop ckpts
-                                                   (string-append "ticket:" session-id)
-                                                   "0000000000000000")))
-                     (seal    (%compute-seal-hex tenant-domain src-h dst-h
-                                                 src-ep target-ep next-hop ckpts
-                                                 session-id tkt-hex))
-                     (env     (make-DistributedHandoffEnvelope
-                                session-id tenant-domain src-id target-node-id
-                                src-ep target-ep next-hop ckpts mid tkt-hex seal during-drain?)))
-                ;; Relinquish local ownership on Node-A and fence local epoch to target-ep!
-                (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
-                           session-id
-                           (make-%DhmSessionRecord tenant-domain target-ep next-hop #f ckpts mid))
-                (set! (DistributedHandoffMesh-exports-total mesh)
-                      (+ (DistributedHandoffMesh-exports-total mesh) 1))
-                (mutex-unlock! mu)
-                (when (AuditChainPolicyController? audit-ctrl)
-                  (append-emmu-audit-entry! audit-ctrl tenant-domain
-                    'drain-seal 200
-                    (string-append "handoff-exported sid=" session-id " dst=" target-node-id
-                                   " epoch=" (number->string target-ep))))
-                (values #t 200 'ok env)))))))))
+  (let-values (((admitted? status reason env audit-kind audit-msg)
+                (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+                  
+                    (let* ((src-id   (DistributedHandoffMesh-node-id mesh))
+                           (src-h    (DistributedHandoffMesh-node-hash mesh))
+                           (dst-h    (distributed-handoff-mesh-node-hash target-node-id))
+                           (max-h    (DistributedHandoffMesh-max-handoff-hops mesh))
+                           (rec      (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id))
+                           (owned?   (and (%DhmSessionRecord? rec)
+                                          (%DhmSessionRecord-owned? rec)
+                                          (= (%DhmSessionRecord-tenant-domain rec) tenant-domain)))
+                           (src-ep   (if owned? (%DhmSessionRecord-epoch rec) 0))
+                           (rec-hops (if owned? (%DhmSessionRecord-hop-count rec) 0))
+                           ;; Monotonic hop-count guard: override may only raise hops, never reset below rec-hops!
+                           (hops     (if (and (integer? override-hop-count) (>= override-hop-count 0))
+                                       (max rec-hops (%clamp-u32 override-hop-count))
+                                       rec-hops))
+                           (ckpts    (if owned? (%DhmSessionRecord-checkpoint-count rec) 0))
+                           (mid      (if owned? (%DhmSessionRecord-model-id rec) "emmu-runtime-model"))
+                           (draining (%drain-coord-draining? drain-coord)))
+                      (let-values (((adm? st rsn during-drain? next-hop target-ep)
+                                    (%dhm-plan-export-pure
+                                      (%clamp-u32 tenant-domain)
+                                      src-h dst-h src-ep hops max-h owned? draining)))
+                        (if (not adm?)
+                          (begin
+                            (when (eq? rsn 'hop-loop-detected)
+                              (set! (DistributedHandoffMesh-loop-rejects-total mesh)
+                                    (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
+                            (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
+                                  (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
+                            (values #f st rsn #f 'operator-note
+                                    (string-append "handoff-export-rejected sid=" session-id
+                                                   " reason=" (symbol->string rsn))))
+                          (let* ((tkt-hex (if (%valid-hex-digest? ticket-digest-hex)
+                                            ticket-digest-hex
+                                            (%compute-seal-hex tenant-domain src-h dst-h
+                                                               src-ep target-ep next-hop ckpts
+                                                               (string-append "ticket:" session-id)
+                                                               "0000000000000000")))
+                                 (seal    (%compute-seal-hex tenant-domain src-h dst-h
+                                                             src-ep target-ep next-hop ckpts
+                                                             session-id tkt-hex))
+                                 (e       (make-DistributedHandoffEnvelope
+                                            session-id tenant-domain src-id target-node-id
+                                            src-ep target-ep next-hop ckpts mid tkt-hex seal during-drain?)))
+                            ;; Relinquish local ownership on Node-A and fence local epoch to target-ep!
+                            (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
+                                       session-id
+                                       (make-%DhmSessionRecord tenant-domain target-ep next-hop #f ckpts mid))
+                            (set! (DistributedHandoffMesh-exports-total mesh)
+                                  (+ (DistributedHandoffMesh-exports-total mesh) 1))
+                            (values #t 200 'ok e 'drain-seal
+                                    (string-append "handoff-exported sid=" session-id " dst=" target-node-id
+                                                   " epoch=" (number->string target-ep))))))))))
+    (when (AuditChainPolicyController? audit-ctrl)
+      (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
+        audit-kind status audit-msg))
+    (values admitted? status reason env)))
 
 ;; Accept a sealed multi-node handoff envelope on Node-B with strict anti-split-brain
-;; epoch fencing, constant-time FIPS 180-4 SHA-256 verification, hop-loop `508`
-;; guard, target readiness, and ADR-0134 tenant quota verification.
+;; epoch fencing, cross-tenant isolation, constant-time FIPS 180-4 SHA-256 verification,
+;; hop-loop `508` guard, target readiness, and ADR-0134 tenant quota verification.
 ;; Returns: `(values admitted? http-status reason-sym new-epoch)`
 (def (distributed-handoff-mesh-accept!
        (mesh : DistributedHandoffMesh)
@@ -387,84 +385,83 @@
        protocol-bridge: (protocol-bridge #f)
        audit-ctrl: (audit-ctrl #f)
        ticket-seal-valid?: (ticket-seal-valid? #t))
-  (let ((mu (DistributedHandoffMesh-mu mesh)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let* ((dst-id   (DistributedHandoffMesh-node-id mesh))
-               (dst-h    (DistributedHandoffMesh-node-hash mesh))
-               (src-h    (distributed-handoff-mesh-node-hash source-node-id))
-               (max-h    (DistributedHandoffMesh-max-handoff-hops mesh))
-               (rec      (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id))
-               (local-ep (if (%DhmSessionRecord? rec) (%DhmSessionRecord-epoch rec) 0))
-               (seal-ok? (%verify-seal-hex tenant-domain src-h dst-h
-                                           source-epoch incoming-epoch
-                                           hop-count checkpoint-count
-                                           session-id ticket-digest-hex envelope-seal-hex))
-               (tkt-ok?  (and ticket-seal-valid? (%valid-hex-digest? ticket-digest-hex)))
-               (draining (%drain-coord-draining? drain-coord))
-               (ready?   (not draining)))
-          ;; Pre-check all cryptographic, node, hop-loop & epoch-fencing gates BEFORE
-          ;; charging target tenant quota (prevents DoS quota-exhaustion via tampered/replayed envelopes!).
-          (let-values (((pre-ok? pre-status pre-reason pre-tx? pre-ep)
-                        (%dhm-validate-accept-pure
-                          (%clamp-u32 tenant-domain)
-                          src-h dst-h
-                          (%clamp-u32 source-epoch)
-                          (%clamp-u32 incoming-epoch)
-                          (%clamp-u32 local-ep)
-                          (%clamp-u32 hop-count)
-                          max-h
-                          seal-ok? tkt-ok? ready? draining #t)))
-            (let ((quota-ok? (if (and pre-ok? (ObservabilityQuotaController? quota-ctrl))
-                               (let-values (((qok _qcode _qinfo)
-                                             (admit-tenant-silicon-quota!
-                                               quota-ctrl drain-coord
-                                               (max 1 (%clamp-u32 tenant-domain))
-                                               1 4096 64)))
-                                 qok)
-                               #t)))
-              (let-values (((admitted? status reason _tx? new-ep)
-                            (if (and pre-ok? (not quota-ok?))
-                              (values #f 429 'quota-exceeded #f (%clamp-u32 local-ep))
-                              (values pre-ok? pre-status pre-reason pre-tx? pre-ep))))
-                (if (not admitted?)
-                  (begin
-                    (when (or (eq? reason 'envelope-seal-tampered) (eq? reason 'ticket-seal-invalid))
-                      (set! (DistributedHandoffMesh-tamper-rejects-total mesh)
-                            (+ (DistributedHandoffMesh-tamper-rejects-total mesh) 1)))
-                    (when (eq? reason 'hop-loop-detected)
-                      (set! (DistributedHandoffMesh-loop-rejects-total mesh)
-                            (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
-                    (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
-                          (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
-                    (mutex-unlock! mu)
-                    (when (AuditChainPolicyController? audit-ctrl)
-                      (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
-                        'operator-note status
-                        (string-append "handoff-accept-rejected sid=" session-id
-                                       " reason=" (symbol->string reason))))
-                    (values #f status reason local-ep))
-                  (begin
-                    (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
-                               session-id
-                               (make-%DhmSessionRecord tenant-domain new-ep (%clamp-u32 hop-count)
-                                                       #t (%clamp-u32 checkpoint-count) model-id))
-                    (set! (DistributedHandoffMesh-accepts-total mesh)
-                          (+ (DistributedHandoffMesh-accepts-total mesh) 1))
-                    (mutex-unlock! mu)
-                    ;; Promote transferred session to hot EMMU resident on Node-B's protocol bridge!
-                    (when (DistributedProtocolBridge? protocol-bridge)
-                      (distributed-protocol-bridge-register-session!
-                        protocol-bridge session-id tenant-domain model-id
-                        checkpoint-epoch: new-ep))
-                    (when (AuditChainPolicyController? audit-ctrl)
-                      (append-emmu-audit-entry! audit-ctrl tenant-domain
-                        'drain-seal 200
-                        (string-append "handoff-accepted sid=" session-id " src=" source-node-id
-                                       " epoch=" (number->string new-ep))))
-                    (values #t 200 'ok new-ep)))))))))))
+  (let-values (((admitted? status reason out-ep audit-kind audit-msg)
+                (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+                  
+                    (let* ((dst-h    (DistributedHandoffMesh-node-hash mesh))
+                           (src-h    (distributed-handoff-mesh-node-hash source-node-id))
+                           (max-h    (DistributedHandoffMesh-max-handoff-hops mesh))
+                           (td-u32   (%clamp-u32 tenant-domain))
+                           (rec      (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id))
+                           (local-ep (if (%DhmSessionRecord? rec) (%DhmSessionRecord-epoch rec) 0))
+                           (tenant-conflict?
+                            (and (%DhmSessionRecord? rec)
+                                 (not (= (%DhmSessionRecord-tenant-domain rec) td-u32)))))
+                      (if tenant-conflict?
+                        (begin
+                          (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
+                                (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
+                          (values #f 403 'tenant-mismatch local-ep 'operator-note
+                                  (string-append "handoff-accept-rejected sid=" session-id
+                                                 " reason=tenant-mismatch")))
+                        (let* ((seal-ok? (%verify-seal-hex tenant-domain src-h dst-h
+                                                           source-epoch incoming-epoch
+                                                           hop-count checkpoint-count
+                                                           session-id ticket-digest-hex envelope-seal-hex))
+                               (tkt-ok?  (and ticket-seal-valid? (%valid-hex-digest? ticket-digest-hex)))
+                               (draining (%drain-coord-draining? drain-coord))
+                               (ready?   (not draining)))
+                          (let-values (((pre-ok? pre-status pre-reason pre-tx? pre-ep)
+                                        (%dhm-validate-accept-pure
+                                          td-u32 src-h dst-h
+                                          (%clamp-u32 source-epoch)
+                                          (%clamp-u32 incoming-epoch)
+                                          (%clamp-u32 local-ep)
+                                          (%clamp-u32 hop-count)
+                                          max-h seal-ok? tkt-ok? ready? draining #t)))
+                            (let ((quota-ok? (if (and pre-ok? (ObservabilityQuotaController? quota-ctrl))
+                                               (let-values (((qok _qcode _qinfo)
+                                                             (admit-tenant-silicon-quota!
+                                                               quota-ctrl drain-coord
+                                                               (max 1 td-u32) 1 4096 64)))
+                                                 qok)
+                                               #t)))
+                              (let-values (((adm? st rsn _tx? new-ep)
+                                            (if (and pre-ok? (not quota-ok?))
+                                              (values #f 429 'quota-exceeded #f (%clamp-u32 local-ep))
+                                              (values pre-ok? pre-status pre-reason pre-tx? pre-ep))))
+                                (if (not adm?)
+                                  (begin
+                                    (when (or (eq? rsn 'envelope-seal-tampered) (eq? rsn 'ticket-seal-invalid))
+                                      (set! (DistributedHandoffMesh-tamper-rejects-total mesh)
+                                            (+ (DistributedHandoffMesh-tamper-rejects-total mesh) 1)))
+                                    (when (eq? rsn 'hop-loop-detected)
+                                      (set! (DistributedHandoffMesh-loop-rejects-total mesh)
+                                            (+ (DistributedHandoffMesh-loop-rejects-total mesh) 1)))
+                                    (set! (DistributedHandoffMesh-fenced-rejects-total mesh)
+                                          (+ (DistributedHandoffMesh-fenced-rejects-total mesh) 1))
+                                    (values #f st rsn local-ep 'operator-note
+                                            (string-append "handoff-accept-rejected sid=" session-id
+                                                           " reason=" (symbol->string rsn))))
+                                  (begin
+                                    (hash-put! (DistributedHandoffMesh-sessions-tbl mesh)
+                                               session-id
+                                               (make-%DhmSessionRecord td-u32 new-ep (%clamp-u32 hop-count)
+                                                                       #t (%clamp-u32 checkpoint-count) model-id))
+                                    (set! (DistributedHandoffMesh-accepts-total mesh)
+                                          (+ (DistributedHandoffMesh-accepts-total mesh) 1))
+                                    (values #t 200 'ok new-ep 'drain-seal
+                                            (string-append "handoff-accepted sid=" session-id
+                                                           " src=" source-node-id
+                                                           " epoch=" (number->string new-ep))))))))))))))
+    (when (and admitted? (DistributedProtocolBridge? protocol-bridge))
+      (distributed-protocol-bridge-register-session!
+        protocol-bridge session-id tenant-domain model-id
+        checkpoint-epoch: out-ep))
+    (when (AuditChainPolicyController? audit-ctrl)
+      (append-emmu-audit-entry! audit-ctrl (max 1 (%clamp-u32 tenant-domain))
+        audit-kind status audit-msg))
+    (values admitted? status reason out-ep)))
 
 ;; Deterministic failover target peer selection delegating scoring to Plane-1 C11.
 ;; Each candidate is a hash-table with:
@@ -488,10 +485,10 @@
                  (eligible 0))
           (if (null? rest)
             (begin
-              (mutex-lock! mu)
-              (set! (DistributedHandoffMesh-selections-total mesh)
-                    (+ (DistributedHandoffMesh-selections-total mesh) 1))
-              (mutex-unlock! mu)
+              (with-owned-mutex-wait mu
+                
+                  (set! (DistributedHandoffMesh-selections-total mesh)
+                        (+ (DistributedHandoffMesh-selections-total mesh) 1)))
               (if best
                 (values #t 200 'ok best eligible)
                 (values #f 503 'no-healthy-peer #f 0)))
@@ -531,31 +528,26 @@
                     (lp (cdr rest) (+ idx 1) best best-score best-hash (+ eligible 1))))))))))))
 
 (def (distributed-handoff-mesh-telemetry (mesh : DistributedHandoffMesh))
-  (let ((mu (DistributedHandoffMesh-mu mesh)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let* ((tbl   (DistributedHandoffMesh-sessions-tbl mesh))
-               (owned 0)
-               (total 0))
-          (hash-for-each
-            (lambda (_k v)
-              (set! total (+ total 1))
-              (when (%DhmSessionRecord-owned? v)
-                (set! owned (+ owned 1))))
-            tbl)
-          (let ((out (list (cons 'node-id              (DistributedHandoffMesh-node-id mesh))
-                           (cons 'node-hash            (DistributedHandoffMesh-node-hash mesh))
-                           (cons 'hardware-dhm-caps    (distributed-handoff-mesh-caps))
-                           (cons 'max-handoff-hops     (DistributedHandoffMesh-max-handoff-hops mesh))
-                           (cons 'tracked-sessions     total)
-                           (cons 'owned-sessions       owned)
-                           (cons 'exports-total        (DistributedHandoffMesh-exports-total mesh))
-                           (cons 'accepts-total        (DistributedHandoffMesh-accepts-total mesh))
-                           (cons 'fenced-rejects-total (DistributedHandoffMesh-fenced-rejects-total mesh))
-                           (cons 'tamper-rejects-total (DistributedHandoffMesh-tamper-rejects-total mesh))
-                           (cons 'loop-rejects-total   (DistributedHandoffMesh-loop-rejects-total mesh))
-                           (cons 'selections-total     (DistributedHandoffMesh-selections-total mesh)))))
-            (mutex-unlock! mu)
-            out))))))
+  (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+    
+      (let* ((tbl   (DistributedHandoffMesh-sessions-tbl mesh))
+             (owned 0)
+             (total 0))
+        (hash-for-each
+          (lambda (_k v)
+            (set! total (+ total 1))
+            (when (%DhmSessionRecord-owned? v)
+              (set! owned (+ owned 1))))
+          tbl)
+        (list (cons 'node-id              (DistributedHandoffMesh-node-id mesh))
+              (cons 'node-hash            (DistributedHandoffMesh-node-hash mesh))
+              (cons 'hardware-dhm-caps    (distributed-handoff-mesh-caps))
+              (cons 'max-handoff-hops     (DistributedHandoffMesh-max-handoff-hops mesh))
+              (cons 'tracked-sessions     total)
+              (cons 'owned-sessions       owned)
+              (cons 'exports-total        (DistributedHandoffMesh-exports-total mesh))
+              (cons 'accepts-total        (DistributedHandoffMesh-accepts-total mesh))
+              (cons 'fenced-rejects-total (DistributedHandoffMesh-fenced-rejects-total mesh))
+              (cons 'tamper-rejects-total (DistributedHandoffMesh-tamper-rejects-total mesh))
+              (cons 'loop-rejects-total   (DistributedHandoffMesh-loop-rejects-total mesh))
+              (cons 'selections-total     (DistributedHandoffMesh-selections-total mesh))))))
