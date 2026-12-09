@@ -6,4 +6,4 @@
 
 (def module-name 'kv-tiering-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("kv-tiering" "kv-disk-store" "memory-governor" "checkpoint-protocol" "moe-strata-cache" "prompt-prefix-cache" "lazy-expert-loader"))
+(def library-roots '("kv-tiering" "kv-disk-store" "memory-governor-policy" "memory-governor" "checkpoint-protocol" "moe-strata-cache" "prompt-prefix-cache" "lazy-expert-loader"))

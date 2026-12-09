@@ -12,6 +12,7 @@
         "kv-offload"
         "kv-slice-worker"
         "graph-kv-serve"
+        "memory-governor-policy"
         "memory-governor"
         "checkpoint-protocol"
         "moe-strata-cache"

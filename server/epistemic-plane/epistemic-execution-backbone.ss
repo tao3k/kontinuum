@@ -166,6 +166,7 @@
 (def (epistemic-backbone-closed? (bb : epistemic-execution-backbone)) => :boolean
   (or (fx= (atomic-fxbox-ref (epistemic-execution-backbone-closed-b bb) (memory-order acquire)) 1)
       (frontier-governance-closed? (epistemic-execution-backbone-frontier bb))
+      (lowmem-closed? (epistemic-execution-backbone-lowmem bb))
       (esa-closed? (epistemic-execution-backbone-esa bb))
       (efg-closed? (epistemic-execution-backbone-efg bb))))
 
@@ -174,6 +175,7 @@
                        (epistemic-execution-backbone-closed-b bb) 1 (memory-order acquire-release))
                      0)))
     (frontier-governance-close! (epistemic-execution-backbone-frontier bb))
+    (lowmem-close! (epistemic-execution-backbone-lowmem bb))
     (esa-close! (epistemic-execution-backbone-esa bb))
     (efg-close! (epistemic-execution-backbone-efg bb))
     first?))

@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Layer Stream Coherency & Unified Memory Policy Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Layer Stream Coherency & Unified Memory Policy Closure :design:sdd:
+:PROPERTIES:
+:ID: kont-design-layer-stream-coherency
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: LayerStreamCoherency
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/LayerStreamCoherencySafety.lean
+:QUINT_SPEC: dev/proofs/quint/layer_stream_coherency_spec.qnt
+:END:
+
+** 1. Architectural Grounding & Closed Adversarial Gaps
+
+This specification connects the formally verified constant-memory state folding ([[file:keyless-constant-memory-state-folding-architecture.org][keyless-constant-memory-state-folding-architecture.org]]), asymmetric silicon energy-optimal lowering ([[file:asymmetric-silicon-energy-optimal-lowering-architecture.org][asymmetric-silicon-energy-optimal-lowering-architecture.org]]), and zero-swap ping-pong layer streaming ([[file:zero-swap-streaming-chat-latency-architecture.org][zero-swap-streaming-chat-latency-architecture.org]]) models directly into the live unified memory governor (=Server.kv-tiering-plane=) and delimited-continuation layer-slice execution plane (=Server.continuation-plane=).
+
+Audit of the live execution paths uncovered six concrete concurrency and memory-traffic hazards that this architecture closes unconditionally:
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= | Exception-safe acquire-release seqlock and spinlock protection, consistent snapshot probes, and exact-once atomic close in `lowmem-energy-store` | `seqlockVersion % 2 == 0` across normal exit and unwind; `closed => no-op`; `0` torn reads under True-SMP | [[file:../../std/algorithms/lowmem-energy-store.ss][lowmem-energy-store.ss]] |
+| =Server.kv-tiering-plane= | Immutable atomic policy snapshot publication, lock-free CAS monotonic-max credit tracking, zero unlocked global boxes, and antitone pressure-to-thermal TDP coupling | `50 <= softPct < hardPct < critPct <= 100`; `0` torn policy reads; `0` lost monotonic-max credits; `pressure >= 2 => thermalCapMw <= 18000 < 32000` | [[file:../../server/kv-tiering-plane/memory-governor-policy.ss][memory-governor-policy.ss]], [[file:../../server/kv-tiering-plane/memory-governor.ss][memory-governor.ss]] |
+| =Server.continuation-plane= | Generation-fenced ping-pong slice gate, disjoint lookahead prefetch & pinned-core eviction protection, synchronized backend registry, and exact-once replaced scheduler close | `readSlot != writeSlot`, `writeGen > readGen`, `prefetchOverlaps == 0`, `coreClobbers == 0`, `replacedSchedulersClosed == schedulerSwaps` | [[file:../../server/continuation-plane/layer-stream-coherency.ss][layer-stream-coherency.ss]], [[file:../../server/continuation-plane/layer-slice-continuation.ss][layer-slice-continuation.ss]] |
+| =Server.epistemic-plane= | Complete twelve-engine shutdown freeze coupling `epistemic-backbone-close!` directly to `lowmem-close!` | All twelve verified still-slab engines freeze atomically on backbone close | [[file:../../server/epistemic-plane/epistemic-execution-backbone.ss][epistemic-execution-backbone.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Atomic Immutable Memory Policy Snapshot Ordering
+:PROPERTIES:
+:ID: kont-design-lsc-req-1
+:SYSML_REQ: REQ-LSC-1
+:REQ_MODALITY: MUST
+:END:
+
+=Server.kv-tiering-plane= MUST publish unified memory envelope updates (`budgetMb`, `softPct`, `hardPct`, `critPct`, `probeIntervalMs`, `preemptOnHard`, `rollingColdLayers`) through a single immutable `memory-envelope-snapshot` via `:std/sync/atomic` `atomic-box`, enforcing `50 <= softPct < hardPct < critPct <= 100` with zero torn hybrid reads.
+
+**** Scenario: Concurrent Policy Hot-Swap Preserves Monotonic Watermark Ordering
+- WHEN four True-SMP threads concurrently publish distinct memory envelopes while readers sample `memory-governor-policy-snapshot`
+- THEN every observed snapshot satisfies `50 <= softPct < hardPct < critPct <= 100` (`tornPolicyReads == 0`).
+
+*** Requirement: Lock-Free CAS Monotonic-Max Cold Credit Conservation
+:PROPERTIES:
+:ID: kont-design-lsc-req-2
+:SYSML_REQ: REQ-LSC-2
+:REQ_MODALITY: MUST
+:END:
+
+Reclaimable cold-layer credits (`reclaimColdMb`), resident mmap peaks (`mmapPeakMb`), probe timestamps, and cumulative advised-weight counters MUST use lock-free `:std/sync/atomic` CAS and fetch-add primitives rather than unlocked boxes or non-atomic read-modify-write sequences.
+
+**** Scenario: Concurrent Reclaimable Credit Updates Preserve Global Maximum
+- WHEN parallel workers report overlapping reclaimed cold byte spans under True-SMP
+- THEN the recorded credit converges strictly to the exact maximum without lost updates.
+
+*** Requirement: Disjoint Lookahead Prefetch & Pinned-Core Eviction Protection
+:PROPERTIES:
+:ID: kont-design-lsc-req-3
+:SYSML_REQ: REQ-LSC-3
+:REQ_MODALITY: MUST
+:END:
+
+Before submitting non-blocking lookahead cold-layer prefetch or post-retirement eviction on Lane B, =Server.continuation-plane= MUST validate that `[prefetchStart, prefetchEnd)` is disjoint from the active slice `[activeStart, activeEnd)` and that `[evictStart, evictEnd)` never overlaps any pinned recurrent core `[coreStart, coreEnd)`.
+
+**** Scenario: Overlapping Prefetch and Pinned-Core Eviction Probes Rejected Fail-Closed
+- WHEN an adversarial segment attempts to prefetch `[8, 20)` while executing `[0, 12)` or evict `[16, 24)` over pinned core `[8, 32)`
+- THEN the coherency coordinator blocks submission (`prefetchOverlaps == 0`, `coreClobbers == 0`).
+
+*** Requirement: Generation-Fenced Ping-Pong Zero-Swap Streaming
+:PROPERTIES:
+:ID: kont-design-lsc-req-4
+:SYSML_REQ: REQ-LSC-4
+:REQ_MODALITY: MUST
+:END:
+
+Every live cold-layer transition MUST pass through the generation-fenced two-slot ping-pong gate backed by `lowmem-energy-store`, enforcing `targetSlot != readSlot`, `targetGen > readGen`, `layerKiB <= 98304`, `workingSetKiB <= 524288`, and `prefetchUs <= computeUs`.
+
+**** Scenario: Active-Slot Overwrite and Oversized Layer Slab Rejected Before Allocation
+- WHEN a prefetch targets `readSlot` with stale generation or requests `131072 KiB`
+- THEN admission rejects the slice cleanly (`activeSlotClobbers == 0`, `wallUs == computeUs`).
+
+*** Requirement: Antitone Pressure-Coupled Thermal Power Throttling
+:PROPERTIES:
+:ID: kont-design-lsc-req-5
+:SYSML_REQ: REQ-LSC-5
+:REQ_MODALITY: MUST
+:END:
+
+Unified memory pressure escalation (`normal -> soft -> hard -> critical`) MUST monotonically tighten the coupled `lowmem-energy-store` thermal power ceiling (`35000 -> 28000 -> 18000 -> 12000 mW`) so `hard` and `critical` pressure unconditionally block `32000 mW` Matrix Cube wakeups while preserving `Vector/SIMD` (`12000 mW`) and `Host CPU` (`4000 mW`) liveness.
+
+**** Scenario: Hard Pressure Escalation Steers Heavy Kernels Off Matrix Cube
+- WHEN memory pressure transitions to `hard` (`2`) or `critical` (`3`)
+- THEN `lowmem-thermal-cap-fast` tightens to `<= 18000 mW` and `lowmem-route-island-fast` routes `kOps = 512` to `Vector/SIMD` (`cubeWakeupsUnderDistress == 0`).
+
+*** Requirement: Unwind-Safe Seqlock Parity & Exact-Once Lifecycle Closure
+:PROPERTIES:
+:ID: kont-design-lsc-req-6
+:SYSML_REQ: REQ-LSC-6
+:REQ_MODALITY: MUST
+:END:
+
+All critical sections in `lowmem-energy-store` MUST protect `SpinLock` release and even seqlock parity restoration inside `unwind-protect` with explicit ARM64 `acquire`/`release` ordering; replacing the live continuation scheduler MUST deterministically close the replaced instance; and exact-once atomic shutdown MUST freeze all store, governor, and backbone mutations.
+
+**** Scenario: Fault Unwind Preserves Even Seqlock and Close Freezes All Admissions
+- WHEN a store or coordinator is closed via exact-once CAS
+- THEN subsequent admissions, thermal recalibrations, and policy updates fail closed without modifying state (`seqlockVersion % 2 == 0`, `replacedSchedulersClosed == schedulerSwaps`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/LayerStreamCoherencySafety.lean][LayerStreamCoherencySafety.lean]] (21 standalone zero-import theorems: 6 Red-Team counterexamples + 15 Blue-Team safety/coherency/dominance proofs, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/layer_stream_coherency_spec.qnt][layer_stream_coherency_spec.qnt]] (3/3 scenario tests + `100,000 x 60` Rust simulation `0` `invAll` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/layer-stream-coherency.sysml][layer-stream-coherency.sysml]] (`REQ-LSC-1..6`, strict validation `0` errors).

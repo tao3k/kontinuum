@@ -24,7 +24,9 @@
   +LOWMEM-DIGEST-MASK+
   +LOWMEM-STATUS-ADMIT+ +LOWMEM-STATUS-REJECT-RAM+ +LOWMEM-STATUS-REJECT-LUT+
   +LOWMEM-STATUS-REJECT-M4-BANK+ +LOWMEM-STATUS-REJECT-TDP+ +LOWMEM-STATUS-REJECT-UB+
-  +LOWMEM-STATUS-REJECT-M5-CLOBBER+ +LOWMEM-STATUS-REJECT-M5-SWAP+ +LOWMEM-STATUS-REJECT-M5-IO+
+  +LOWMEM-STATUS-REJECT-M5-CLOBBER+ +LOWMEM-STATUS-REJECT-SLOT-CLOBBER+
+  +LOWMEM-STATUS-REJECT-M5-SWAP+ +LOWMEM-STATUS-REJECT-M5-IO+
+  +LOWMEM-STATUS-CLOSED+
   +LOWMEM-FLAG-M4-SAFE+ +LOWMEM-FLAG-M5-SAFE+ +LOWMEM-FLAG-LUT-SAFE+
   (struct-out lowmem-audit-cell-slab) make-lowmem-audit-cell-slab lowmem-audit-cell-slot-base
   lowmem-audit-cell-epoch-ref lowmem-audit-cell-turns-folded-ref
@@ -33,7 +35,8 @@
   lowmem-audit-cell-stream-wall-us-ref lowmem-audit-cell-stream-compute-us-ref
   lowmem-audit-cell-last-island-ref lowmem-audit-cell-last-ram-kib-ref
   lowmem-audit-cell-last-ws-kib-ref lowmem-audit-cell-m4-m5-blocks-ref
-  (struct-out lowmem-energy-store) lowmem-store-create lowmem-seqlock-version
+  (struct-out lowmem-energy-store) lowmem-store-create lowmem-closed? lowmem-close!
+  lowmem-seqlock-version
   lowmem-thermal-cap-fast lowmem-active-anchors-fast lowmem-stream-layer-fast
   lowmem-stream-read-slot-fast lowmem-stream-write-slot-fast
   lowmem-stream-read-gen-fast lowmem-stream-write-gen-fast
@@ -55,8 +58,10 @@
 (def +LOWMEM-STATUS-REJECT-TDP+       -4)
 (def +LOWMEM-STATUS-REJECT-UB+        -5)
 (def +LOWMEM-STATUS-REJECT-M5-CLOBBER+ -6)
+(def +LOWMEM-STATUS-REJECT-SLOT-CLOBBER+ -6)
 (def +LOWMEM-STATUS-REJECT-M5-SWAP+   -7)
 (def +LOWMEM-STATUS-REJECT-M5-IO+     -8)
+(def +LOWMEM-STATUS-CLOSED+           -9)
 
 (def +LOWMEM-FLAG-M4-SAFE+   1)
 (def +LOWMEM-FLAG-M5-SAFE+   2)
@@ -79,10 +84,11 @@
            (av (lowmem-energy-store-audit-vec st))
            (ab (lowmem-energy-store-audit-base st)))
        (let loop ((spins 0))
-         (let ((s1 (atomic-fxbox-ref sb)))
+         (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
            (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
              (begin (thread-yield!) (loop (##fx+ spins 1)))
-             (let* ((v (cell-ref av ab)) (s2 (atomic-fxbox-ref sb)))
+             (let* ((v (cell-ref av ab))
+                    (s2 (atomic-fxbox-ref sb (memory-order acquire))))
                (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
                  v (begin (thread-yield!) (loop (##fx+ spins 1))))))))))))
 
@@ -102,7 +108,7 @@
    (chat-state : keyless-chat-state) (stream-state : pingpong-stream)
    (island-slab : :t) (hash-scratch : :t)
    (audit-slab : :t) (audit-vec : :t) (audit-base : :fixnum)
-   (write-lock : :t) (seq-box : :t) (thermal-box : :t) (digest-box : :t)
+   (write-lock : :t) (closed-b : :t) (seq-box : :t) (thermal-box : :t) (digest-box : :t)
    (admitted-box : :t) (m4-rej-box : :t) (m5-rej-box : :t)
    (tdp-rej-box : :t) (lut-rej-box : :t) (ram-rej-box : :t)
    (route-cpu-box : :t) (route-vec-box : :t) (route-cube-box : :t))
@@ -120,10 +126,11 @@
     (%lowmem-write-u64-le! buf 24 (keyless-chat-folded-digest cs))
     (%lowmem-write-u64-le! buf 32 (pingpong-stream-layer-idx ss))
     (%lowmem-write-u64-le! buf 40 (pingpong-stream-write-gen ss))
-    (%lowmem-write-u64-le! buf 48 (atomic-fxbox-ref (lowmem-energy-store-thermal-box st)))
+    (%lowmem-write-u64-le! buf 48 (atomic-fxbox-ref (lowmem-energy-store-thermal-box st) (memory-order acquire)))
     (%lowmem-write-u64-le! buf 56 (lowmem-audit-cell-total-energy-uj-ref av ab))
     (atomic-fxbox-set! (lowmem-energy-store-digest-box st)
-                       (##fxand (fnv64-u8vector-range buf 0 64) +LOWMEM-DIGEST-MASK+))))
+                       (##fxand (fnv64-u8vector-range buf 0 64) +LOWMEM-DIGEST-MASK+)
+                       (memory-order release))))
 
 (def (lowmem-store-create
        (ram-cap-kib : :fixnum := +KEYLESS-RAM-CAP-KIB+)
@@ -148,7 +155,7 @@
     (let ((st (make-lowmem-energy-store
                 ram-cap-kib eff-anc ram-floor-kib max-layer-kib
                 cs ss isl (##still-copy (make-u8vector 64 0)) aslab avec abase
-                (SpinLock) (make-atomic-fxbox 0) (make-atomic-fxbox eff-tdp)
+                (SpinLock) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox eff-tdp)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -156,8 +163,16 @@
       (%lowmem-recompute-digest-locked! st)
       st)))
 
-(def (lowmem-seqlock-version (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-seq-box st)))
-(def (lowmem-thermal-cap-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-thermal-box st)))
+(def (lowmem-closed? (st : lowmem-energy-store)) => :boolean
+  (##fx= (atomic-fxbox-ref (lowmem-energy-store-closed-b st) (memory-order acquire)) 1))
+
+(def (lowmem-close! (st : lowmem-energy-store)) => :boolean
+  (##fx= (atomic-fxbox-swap! (lowmem-energy-store-closed-b st) 1 (memory-order acquire-release)) 0))
+
+(def (lowmem-seqlock-version (st : lowmem-energy-store)) => :fixnum
+  (atomic-fxbox-ref (lowmem-energy-store-seq-box st) (memory-order acquire)))
+(def (lowmem-thermal-cap-fast (st : lowmem-energy-store)) => :fixnum
+  (atomic-fxbox-ref (lowmem-energy-store-thermal-box st) (memory-order acquire)))
 (def (lowmem-active-anchors-fast (st : lowmem-energy-store)) => :fixnum (keyless-chat-active-anchors (lowmem-energy-store-chat-state st)))
 (def (lowmem-stream-layer-fast (st : lowmem-energy-store)) => :fixnum (pingpong-stream-layer-idx (lowmem-energy-store-stream-state st)))
 (def (lowmem-stream-read-slot-fast (st : lowmem-energy-store)) => :fixnum (pingpong-stream-read-slot (lowmem-energy-store-stream-state st)))
@@ -167,14 +182,14 @@
 (def (lowmem-anchor-present-fast? (st : lowmem-energy-store) (anchor-hash : :fixnum)) => :boolean
   (keyless-chat-anchor-present? (lowmem-energy-store-chat-state st) anchor-hash))
 
-;; Wait-free O(1) Joules-per-VCA break-even router (`0.00 B/op`, `dGC=0`, `0` atomic writes!)
+;; Wait-free O(1) Joules-per-answer break-even router
 (def (lowmem-route-island-fast (st : lowmem-energy-store) (k-ops : :fixnum)
                                (thermal-override-mw : :fixnum := +SILICON-TDP-CAP-MW+)) => :fixnum
-  (let* ((st-tdp  (atomic-fxbox-ref (lowmem-energy-store-thermal-box st)))
+  (let* ((st-tdp  (atomic-fxbox-ref (lowmem-energy-store-thermal-box st) (memory-order acquire)))
          (eff-cap (if (##fx< thermal-override-mw st-tdp) thermal-override-mw st-tdp)))
     (silicon-island-route-slab (lowmem-energy-store-island-slab st) k-ops eff-cap)))
 
-;; Wait-free O(1) unified M4 + M5 + LUT firewall (`0.00 B/op`, `dGC=0`, `0` atomic writes!)
+;; Seqlock-consistent wait-free O(1) streaming & asymmetric-silicon firewall
 (def (lowmem-probe-m4-m5-fast (st : lowmem-energy-store)
                               (top1-margin : :fixnum) (quant-err : :fixnum) (lut-bits : :fixnum)
                               (cube-rb : :fixnum) (vec-wb : :fixnum)
@@ -182,24 +197,38 @@
                               (target-slot : :fixnum) (target-gen : :fixnum)
                               (layer-kib : :fixnum) (prefetch-us : :fixnum)
                               (compute-us : :fixnum)) => :fixnum
-  (let* ((ss      (lowmem-energy-store-stream-state st))
-         (sv      (pingpong-stream-vec ss))
-         (eff-tdp (atomic-fxbox-ref (lowmem-energy-store-thermal-box st)))
-         (ws      (pingpong-stream-working-set-kib ss layer-kib)))
-    (cond
-      ((not (lut-quant-margin-safe? top1-margin quant-err lut-bits)) +LOWMEM-STATUS-REJECT-LUT+)
-      ((##fx= cube-rb vec-wb) +LOWMEM-STATUS-REJECT-M4-BANK+)
-      ((or (##fx> power-mw eff-tdp) (##fx> power-mw +SILICON-TDP-CAP-MW+)) +LOWMEM-STATUS-REJECT-TDP+)
-      ((##fx> ub-kib +SILICON-UB-CAP-KIB+) +LOWMEM-STATUS-REJECT-UB+)
-      ((or (##fx= target-slot (s64vector-ref sv 1)) (##fx<= target-gen (s64vector-ref sv 3)))
-       +LOWMEM-STATUS-REJECT-M5-CLOBBER+)
-      ((or (##fx> layer-kib (lowmem-energy-store-max-layer-kib st))
-           (##fx> ws (lowmem-energy-store-ram-floor-kib st)))
-       +LOWMEM-STATUS-REJECT-M5-SWAP+)
-      ((##fx> prefetch-us compute-us) +LOWMEM-STATUS-REJECT-M5-IO+)
-      (else +LOWMEM-STATUS-ADMIT+))))
+  (if (lowmem-closed? st)
+    +LOWMEM-STATUS-CLOSED+
+    (let* ((ss      (lowmem-energy-store-stream-state st))
+           (sv      (pingpong-stream-vec ss))
+           (sb      (lowmem-energy-store-seq-box st))
+           (eff-tdp (atomic-fxbox-ref (lowmem-energy-store-thermal-box st) (memory-order acquire)))
+           (ws      (pingpong-stream-working-set-kib ss layer-kib)))
+      (let-values (((rslot rgen)
+                    (let loop ((spins 0))
+                      (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
+                        (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
+                          (begin (thread-yield!) (loop (##fx+ spins 1)))
+                          (let* ((rs (s64vector-ref sv 1))
+                                 (rg (s64vector-ref sv 3))
+                                 (s2 (atomic-fxbox-ref sb (memory-order acquire))))
+                            (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
+                              (values rs rg)
+                              (begin (thread-yield!) (loop (##fx+ spins 1))))))))))
+        (cond
+          ((not (lut-quant-margin-safe? top1-margin quant-err lut-bits)) +LOWMEM-STATUS-REJECT-LUT+)
+          ((##fx= cube-rb vec-wb) +LOWMEM-STATUS-REJECT-M4-BANK+)
+          ((or (##fx> power-mw eff-tdp) (##fx> power-mw +SILICON-TDP-CAP-MW+)) +LOWMEM-STATUS-REJECT-TDP+)
+          ((##fx> ub-kib +SILICON-UB-CAP-KIB+) +LOWMEM-STATUS-REJECT-UB+)
+          ((or (##fx= target-slot rslot) (##fx<= target-gen rgen))
+           +LOWMEM-STATUS-REJECT-M5-CLOBBER+)
+          ((or (##fx> layer-kib (lowmem-energy-store-max-layer-kib st))
+               (##fx> ws (lowmem-energy-store-ram-floor-kib st)))
+           +LOWMEM-STATUS-REJECT-M5-SWAP+)
+          ((##fx> prefetch-us compute-us) +LOWMEM-STATUS-REJECT-M5-IO+)
+          (else +LOWMEM-STATUS-ADMIT+))))))
 
-;; Lock-free rejection + Zero-closure SpinLock Seqlock commit across Ceilings XVI-XVIII
+;; Lock-free rejection + unwind-protected SpinLock/Seqlock commit
 (def (lowmem-admit-step-fast! (st : lowmem-energy-store)
                               (tokens-added : :fixnum) (promote? : :boolean)
                               (pin? : :boolean) (anchor-hash : :fixnum)
@@ -208,107 +237,127 @@
                               (ub-kib : :fixnum) (target-slot : :fixnum) (target-gen : :fixnum)
                               (layer-kib : :fixnum) (prefetch-us : :fixnum)
                               (compute-us : :fixnum)) => :fixnum
-  (let* ((isl     (lowmem-energy-store-island-slab st))
-         (island  (lowmem-route-island-fast st k-ops))
-         (pwr-mw  (silicon-island-power-mw isl island))
-         (probe   (lowmem-probe-m4-m5-fast st top1-margin quant-err lut-bits
-                                           cube-rb vec-wb pwr-mw ub-kib
-                                           target-slot target-gen layer-kib
-                                           prefetch-us compute-us)))
-    (cond
-      ((##fx= probe +LOWMEM-STATUS-REJECT-LUT+)
-       (atomic-fxbox-fetch-add! (lowmem-energy-store-lut-rej-box st) 1) probe)
-      ((or (##fx= probe +LOWMEM-STATUS-REJECT-M4-BANK+) (##fx= probe +LOWMEM-STATUS-REJECT-UB+))
-       (atomic-fxbox-fetch-add! (lowmem-energy-store-m4-rej-box st) 1) probe)
-      ((##fx= probe +LOWMEM-STATUS-REJECT-TDP+)
-       (atomic-fxbox-fetch-add! (lowmem-energy-store-tdp-rej-box st) 1) probe)
-      ((##fx< probe 0)
-       (atomic-fxbox-fetch-add! (lowmem-energy-store-m5-rej-box st) 1) probe)
-      (else
-       (let* ((lk (lowmem-energy-store-write-lock st))
-              (sb (lowmem-energy-store-seq-box st))
-              (av (lowmem-energy-store-audit-vec st))
-              (ab (lowmem-energy-store-audit-base st))
-              (cs (lowmem-energy-store-chat-state st))
-              (ss (lowmem-energy-store-stream-state st))
-              (e-vec (silicon-island-energy-slab-uj isl 1 k-ops))
-              (e-sel (silicon-island-energy-slab-uj isl island k-ops))
-              (res +LOWMEM-STATUS-ADMIT+))
-         (spin-lock! lk)
-         (if (not (pingpong-stream-admit-write? ss target-slot target-gen))
-           (begin
-             (set! res +LOWMEM-STATUS-REJECT-M5-CLOBBER+)
-             (lowmem-audit-cell-m4-m5-blocks-set! av ab (##fx+ (lowmem-audit-cell-m4-m5-blocks-ref av ab) 1)))
-           (let ((s (atomic-fxbox-ref sb)))
-             (atomic-fxbox-set! sb (##fx+ s 1))
-             (if (not (keyless-chat-fold-turn! cs tokens-added promote? pin? anchor-hash))
-               (begin (set! res +LOWMEM-STATUS-REJECT-RAM+) (atomic-fxbox-set! sb (##fx+ s 2)))
-               (if (not (pingpong-stream-advance! ss layer-kib prefetch-us compute-us))
-                 (begin
-                   (set! res +LOWMEM-STATUS-REJECT-M5-SWAP+)
-                   (lowmem-audit-cell-m4-m5-blocks-set! av ab (##fx+ (lowmem-audit-cell-m4-m5-blocks-ref av ab) 1))
-                   (atomic-fxbox-set! sb (##fx+ s 2)))
-                 (begin
-                   (lowmem-audit-cell-turns-folded-set! av ab (keyless-chat-turns cs))
-                   (lowmem-audit-cell-active-anchors-set! av ab (keyless-chat-active-anchors cs))
-                   (lowmem-audit-cell-stream-layer-idx-set! av ab (pingpong-stream-layer-idx ss))
-                   (lowmem-audit-cell-total-energy-uj-set! av ab (##fx+ (lowmem-audit-cell-total-energy-uj-ref av ab) e-sel))
-                   (lowmem-audit-cell-vec-baseline-uj-set! av ab (##fx+ (lowmem-audit-cell-vec-baseline-uj-ref av ab) e-vec))
-                   (lowmem-audit-cell-stream-wall-us-set! av ab (pingpong-stream-wall-us ss))
-                   (lowmem-audit-cell-stream-compute-us-set! av ab (pingpong-stream-compute-us ss))
-                   (lowmem-audit-cell-last-island-set! av ab island)
-                   (lowmem-audit-cell-last-ram-kib-set! av ab (keyless-chat-total-ram-kib cs))
-                   (lowmem-audit-cell-last-ws-kib-set! av ab (pingpong-stream-working-set-kib ss layer-kib))
-                   (%lowmem-recompute-digest-locked! st)
-                   (atomic-fxbox-set! sb (##fx+ s 2)))))))
-         (spin-unlock! lk)
-         (cond
-           ((##fx= res +LOWMEM-STATUS-ADMIT+)
-            (atomic-fxbox-fetch-add! (lowmem-energy-store-admitted-box st) 1)
-            (cond ((##fx= island 0) (atomic-fxbox-fetch-add! (lowmem-energy-store-route-cpu-box st) 1))
-                  ((##fx= island 2) (atomic-fxbox-fetch-add! (lowmem-energy-store-route-cube-box st) 1))
-                  (else             (atomic-fxbox-fetch-add! (lowmem-energy-store-route-vec-box st) 1)))
-            island)
-           ((##fx= res +LOWMEM-STATUS-REJECT-RAM+)
-            (atomic-fxbox-fetch-add! (lowmem-energy-store-ram-rej-box st) 1) res)
-           (else
-            (atomic-fxbox-fetch-add! (lowmem-energy-store-m5-rej-box st) 1) res)))))))
+  (if (lowmem-closed? st)
+    +LOWMEM-STATUS-CLOSED+
+    (let* ((isl     (lowmem-energy-store-island-slab st))
+           (island  (lowmem-route-island-fast st k-ops))
+           (pwr-mw  (silicon-island-power-mw isl island))
+           (probe   (lowmem-probe-m4-m5-fast st top1-margin quant-err lut-bits
+                                             cube-rb vec-wb pwr-mw ub-kib
+                                             target-slot target-gen layer-kib
+                                             prefetch-us compute-us)))
+      (cond
+        ((##fx= probe +LOWMEM-STATUS-CLOSED+) probe)
+        ((##fx= probe +LOWMEM-STATUS-REJECT-LUT+)
+         (atomic-fxbox-fetch-add! (lowmem-energy-store-lut-rej-box st) 1 (memory-order relaxed)) probe)
+        ((or (##fx= probe +LOWMEM-STATUS-REJECT-M4-BANK+) (##fx= probe +LOWMEM-STATUS-REJECT-UB+))
+         (atomic-fxbox-fetch-add! (lowmem-energy-store-m4-rej-box st) 1 (memory-order relaxed)) probe)
+        ((##fx= probe +LOWMEM-STATUS-REJECT-TDP+)
+         (atomic-fxbox-fetch-add! (lowmem-energy-store-tdp-rej-box st) 1 (memory-order relaxed)) probe)
+        ((##fx< probe 0)
+         (atomic-fxbox-fetch-add! (lowmem-energy-store-m5-rej-box st) 1 (memory-order relaxed)) probe)
+        (else
+         (let* ((lk (lowmem-energy-store-write-lock st))
+                (sb (lowmem-energy-store-seq-box st))
+                (av (lowmem-energy-store-audit-vec st))
+                (ab (lowmem-energy-store-audit-base st))
+                (cs (lowmem-energy-store-chat-state st))
+                (ss (lowmem-energy-store-stream-state st))
+                (e-vec (silicon-island-energy-slab-uj isl 1 k-ops))
+                (e-sel (silicon-island-energy-slab-uj isl island k-ops))
+                (res +LOWMEM-STATUS-ADMIT+))
+           (spin-lock! lk)
+           (unwind-protect
+             (cond
+               ((lowmem-closed? st)
+                (set! res +LOWMEM-STATUS-CLOSED+))
+               ((not (pingpong-stream-admit-write? ss target-slot target-gen))
+                (set! res +LOWMEM-STATUS-REJECT-M5-CLOBBER+)
+                (lowmem-audit-cell-m4-m5-blocks-set! av ab (##fx+ (lowmem-audit-cell-m4-m5-blocks-ref av ab) 1)))
+               (else
+                (let ((s (atomic-fxbox-ref sb (memory-order acquire))))
+                  (atomic-fxbox-set! sb (##fx+ s 1) (memory-order release))
+                  (unwind-protect
+                    (if (not (keyless-chat-fold-turn! cs tokens-added promote? pin? anchor-hash))
+                      (set! res +LOWMEM-STATUS-REJECT-RAM+)
+                      (if (not (pingpong-stream-advance! ss layer-kib prefetch-us compute-us))
+                        (begin
+                          (set! res +LOWMEM-STATUS-REJECT-M5-SWAP+)
+                          (lowmem-audit-cell-m4-m5-blocks-set! av ab (##fx+ (lowmem-audit-cell-m4-m5-blocks-ref av ab) 1)))
+                        (begin
+                          (lowmem-audit-cell-turns-folded-set! av ab (keyless-chat-turns cs))
+                          (lowmem-audit-cell-active-anchors-set! av ab (keyless-chat-active-anchors cs))
+                          (lowmem-audit-cell-stream-layer-idx-set! av ab (pingpong-stream-layer-idx ss))
+                          (lowmem-audit-cell-total-energy-uj-set! av ab (##fx+ (lowmem-audit-cell-total-energy-uj-ref av ab) e-sel))
+                          (lowmem-audit-cell-vec-baseline-uj-set! av ab (##fx+ (lowmem-audit-cell-vec-baseline-uj-ref av ab) e-vec))
+                          (lowmem-audit-cell-stream-wall-us-set! av ab (pingpong-stream-wall-us ss))
+                          (lowmem-audit-cell-stream-compute-us-set! av ab (pingpong-stream-compute-us ss))
+                          (lowmem-audit-cell-last-island-set! av ab island)
+                          (lowmem-audit-cell-last-ram-kib-set! av ab (keyless-chat-total-ram-kib cs))
+                          (lowmem-audit-cell-last-ws-kib-set! av ab (pingpong-stream-working-set-kib ss layer-kib))
+                          (%lowmem-recompute-digest-locked! st))))
+                    (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release))))))
+             (spin-unlock! lk))
+           (cond
+             ((##fx= res +LOWMEM-STATUS-ADMIT+)
+              (atomic-fxbox-fetch-add! (lowmem-energy-store-admitted-box st) 1 (memory-order relaxed))
+              (cond ((##fx= island 0) (atomic-fxbox-fetch-add! (lowmem-energy-store-route-cpu-box st) 1 (memory-order relaxed)))
+                    ((##fx= island 2) (atomic-fxbox-fetch-add! (lowmem-energy-store-route-cube-box st) 1 (memory-order relaxed)))
+                    (else             (atomic-fxbox-fetch-add! (lowmem-energy-store-route-vec-box st) 1 (memory-order relaxed))))
+              island)
+             ((##fx= res +LOWMEM-STATUS-CLOSED+) res)
+             ((##fx= res +LOWMEM-STATUS-REJECT-RAM+)
+              (atomic-fxbox-fetch-add! (lowmem-energy-store-ram-rej-box st) 1 (memory-order relaxed)) res)
+             (else
+              (atomic-fxbox-fetch-add! (lowmem-energy-store-m5-rej-box st) 1 (memory-order relaxed)) res))))))))
 
 (def (lowmem-recalibrate-thermal! (st : lowmem-energy-store) (new-tdp-mw : :fixnum))
-  (if (or (fx< new-tdp-mw 4000) (fx> new-tdp-mw +SILICON-TDP-CAP-MW+))
-    (begin (atomic-fxbox-fetch-add! (lowmem-energy-store-tdp-rej-box st) 1)
-           (values #f 'rejected-thermal-bounds 0))
-    (let ((lk (lowmem-energy-store-write-lock st))
-          (sb (lowmem-energy-store-seq-box st))
-          (av (lowmem-energy-store-audit-vec st))
-          (ab (lowmem-energy-store-audit-base st))
-          (new-ep 0))
-      (spin-lock! lk)
-      (let ((s (atomic-fxbox-ref sb)))
-        (atomic-fxbox-set! sb (##fx+ s 1))
-        (atomic-fxbox-set! (lowmem-energy-store-thermal-box st) new-tdp-mw)
-        (set! new-ep (##fx+ (lowmem-audit-cell-epoch-ref av ab) 1))
-        (lowmem-audit-cell-epoch-set! av ab new-ep)
-        (%lowmem-recompute-digest-locked! st)
-        (atomic-fxbox-set! sb (##fx+ s 2)))
-      (spin-unlock! lk)
-      (values #t 'thermal-recalibrated new-ep))))
+  (cond
+    ((lowmem-closed? st)
+     (values #f 'store-closed 0))
+    ((or (fx< new-tdp-mw 4000) (fx> new-tdp-mw +SILICON-TDP-CAP-MW+))
+     (atomic-fxbox-fetch-add! (lowmem-energy-store-tdp-rej-box st) 1 (memory-order relaxed))
+     (values #f 'rejected-thermal-bounds 0))
+    (else
+     (let ((lk (lowmem-energy-store-write-lock st))
+           (sb (lowmem-energy-store-seq-box st))
+           (av (lowmem-energy-store-audit-vec st))
+           (ab (lowmem-energy-store-audit-base st))
+           (ok? #f)
+           (new-ep 0))
+       (spin-lock! lk)
+       (unwind-protect
+         (unless (lowmem-closed? st)
+           (let ((s (atomic-fxbox-ref sb (memory-order acquire))))
+             (atomic-fxbox-set! sb (##fx+ s 1) (memory-order release))
+             (unwind-protect
+               (begin
+                 (atomic-fxbox-set! (lowmem-energy-store-thermal-box st) new-tdp-mw (memory-order release))
+                 (set! new-ep (##fx+ (lowmem-audit-cell-epoch-ref av ab) 1))
+                 (lowmem-audit-cell-epoch-set! av ab new-ep)
+                 (%lowmem-recompute-digest-locked! st)
+                 (set! ok? #t))
+               (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release)))))
+         (spin-unlock! lk))
+       (if ok?
+         (values #t 'thermal-recalibrated new-ep)
+         (values #f 'store-closed 0))))))
 
-(def (lowmem-steps-admitted-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-admitted-box st)))
-(def (lowmem-m4-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-m4-rej-box st)))
-(def (lowmem-m5-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-m5-rej-box st)))
-(def (lowmem-tdp-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-tdp-rej-box st)))
-(def (lowmem-lut-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-lut-rej-box st)))
-(def (lowmem-ram-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-ram-rej-box st)))
-(def (lowmem-route-cpu-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-cpu-box st)))
-(def (lowmem-route-vec-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-vec-box st)))
-(def (lowmem-route-cube-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-cube-box st)))
+(def (lowmem-steps-admitted-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-admitted-box st) (memory-order acquire)))
+(def (lowmem-m4-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-m4-rej-box st) (memory-order acquire)))
+(def (lowmem-m5-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-m5-rej-box st) (memory-order acquire)))
+(def (lowmem-tdp-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-tdp-rej-box st) (memory-order acquire)))
+(def (lowmem-lut-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-lut-rej-box st) (memory-order acquire)))
+(def (lowmem-ram-blocks-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-ram-rej-box st) (memory-order acquire)))
+(def (lowmem-route-cpu-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-cpu-box st) (memory-order acquire)))
+(def (lowmem-route-vec-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-vec-box st) (memory-order acquire)))
+(def (lowmem-route-cube-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-route-cube-box st) (memory-order acquire)))
 (def (lowmem-rejected-total-fast (st : lowmem-energy-store)) => :fixnum
   (##fx+ (lowmem-m4-blocks-fast st)
          (##fx+ (lowmem-m5-blocks-fast st)
                 (##fx+ (lowmem-tdp-blocks-fast st)
                        (##fx+ (lowmem-lut-blocks-fast st) (lowmem-ram-blocks-fast st))))))
-(def (lowmem-digest-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-digest-box st)))
+(def (lowmem-digest-fast (st : lowmem-energy-store)) => :fixnum (atomic-fxbox-ref (lowmem-energy-store-digest-box st) (memory-order acquire)))
 (def (lowmem-digest-hex (st : lowmem-energy-store)) => :string
   (let* ((d (lowmem-digest-fast st)) (raw (number->string d 16)) (pad (fx- 14 (string-length raw))))
     (if (fx> pad 0) (string-append (make-string pad #\0) raw) raw)))
@@ -322,16 +371,29 @@
 (%def-lowmem-audit-reader %lowmem-last-ram-fast lowmem-audit-cell-last-ram-kib-ref)
 (%def-lowmem-audit-reader %lowmem-last-ws-fast lowmem-audit-cell-last-ws-kib-ref)
 
+;; Seqlock-consistent atomic invariant verification across all state components.
 (def (lowmem-safe? (st : lowmem-energy-store)) => :boolean
-  (let ((cs (lowmem-energy-store-chat-state st))
-        (ss (lowmem-energy-store-stream-state st)))
-    (and (fx<= (keyless-chat-active-anchors cs) +KEYLESS-MAX-ANCHORS+)
-         (fx<= (keyless-chat-total-ram-kib cs) (lowmem-energy-store-ram-cap-kib st))
-         (fx<= (lowmem-thermal-cap-fast st) +SILICON-TDP-CAP-MW+)
-         (not (fx= (pingpong-stream-read-slot ss) (pingpong-stream-write-slot ss)))
-         (fx> (pingpong-stream-write-gen ss) (pingpong-stream-read-gen ss))
-         (fx= (pingpong-stream-wall-us ss) (pingpong-stream-compute-us ss))
-         (fx<= (lowmem-total-energy-uj-fast st) (%lowmem-vec-uj-fast st)))))
+  (let ((sb (lowmem-energy-store-seq-box st))
+        (cs (lowmem-energy-store-chat-state st))
+        (ss (lowmem-energy-store-stream-state st))
+        (av (lowmem-energy-store-audit-vec st))
+        (ab (lowmem-energy-store-audit-base st)))
+    (let loop ((spins 0))
+      (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
+        (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
+          (begin (thread-yield!) (loop (##fx+ spins 1)))
+          (let* ((ok? (and (fx<= (keyless-chat-active-anchors cs) +KEYLESS-MAX-ANCHORS+)
+                           (fx<= (keyless-chat-total-ram-kib cs) (lowmem-energy-store-ram-cap-kib st))
+                           (fx<= (lowmem-thermal-cap-fast st) +SILICON-TDP-CAP-MW+)
+                           (not (fx= (pingpong-stream-read-slot ss) (pingpong-stream-write-slot ss)))
+                           (fx> (pingpong-stream-write-gen ss) (pingpong-stream-read-gen ss))
+                           (fx= (pingpong-stream-wall-us ss) (pingpong-stream-compute-us ss))
+                           (fx<= (lowmem-audit-cell-total-energy-uj-ref av ab)
+                                 (lowmem-audit-cell-vec-baseline-uj-ref av ab))))
+                 (s2 (atomic-fxbox-ref sb (memory-order acquire))))
+            (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
+              ok?
+              (begin (thread-yield!) (loop (##fx+ spins 1))))))))))
 
 (def (lowmem-telemetry (st : lowmem-energy-store))
   `((epoch . ,(%lowmem-epoch-fast st))
@@ -357,4 +419,5 @@
     (route-cube . ,(lowmem-route-cube-fast st))
     (digest . ,(lowmem-digest-hex st))
     (seqlock-version . ,(lowmem-seqlock-version st))
+    (closed? . ,(lowmem-closed? st))
     (safe? . ,(lowmem-safe? st))))

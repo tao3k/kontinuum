@@ -21,11 +21,13 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/completion
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge)
@@ -57,7 +59,16 @@
         layer-slice-certify-early-exit?
         layer-slice-certify-mcde-early-exit!
         reset-layer-slice-continuation-metrics!
-        layer-slice-continuation-metrics)
+        layer-slice-continuation-metrics
+        ;; Coherency coordinator & CLOS-MOP/pipeline re-exports
+        layer-spans-disjoint?
+        layer-slice-prefetch-disjoint?
+        layer-slice-evict-core-safe?
+        layer-stream-default-coord
+        layer-stream-admit-slice-transition!
+        LayerStreamCoherencyEngine.
+        LayerStreamCoherencyStage.
+        LayerStreamCoherencyPipeline.)
 
 ;;; =========================================================================
 ;;; 1. Declarative C11/Metal Slice Action Flags (1-to-1 with `kont_abi.h`)
@@ -86,12 +97,9 @@
 (def %slice-gpu-resident-skips  (make-fx-counter 0))
 (def %slice-aborted-cleanups    (make-fx-counter 0))
 
-;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
-;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
-(def %live-slice-fiber-sched    (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
-
+;; Dedicated Lane C SRFI-226 scheduler managed via atomic handoff with deterministic close.
 (def (live-slice-fiber-min-parked-epoch)
-  (smp-exec-fiber-min-parked-epoch %live-slice-fiber-sched))
+  (smp-exec-fiber-min-parked-epoch (layer-stream-active-scheduler)))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
   (fx-counter-set! %slice-segments-executed 0)
@@ -109,35 +117,46 @@
   (fx-counter-set! %slice-lookahead-overlaps 0)
   (fx-counter-set! %slice-gpu-resident-skips 0)
   (fx-counter-set! %slice-aborted-cleanups 0)
-  (set! %live-slice-fiber-sched (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
+  (layer-stream-swap-scheduler! 'kont-live-layer-slice-prompt)
+  (layer-stream-reset-default-coord!)
   (void))
 
 (def (layer-slice-continuation-metrics)
-  (hash ("slice_segments_executed"   (fx-counter-ref %slice-segments-executed))
-        ("slice_yields_total"        (fx-counter-ref %slice-yields-total))
-        ("slice_prefetch_submitted"  (fx-counter-ref %slice-prefetch-submitted))
-        ("slice_prefetch_bytes"      (fx-counter-ref %slice-prefetch-bytes))
-        ("slice_evict_submitted"     (fx-counter-ref %slice-evict-submitted))
-        ("slice_evict_bytes"         (fx-counter-ref %slice-evict-bytes))
-        ("slice_preempt_resumes"     (fx-counter-ref %slice-preempt-resumes))
-        ("slice_lookahead_overlaps"  (fx-counter-ref %slice-lookahead-overlaps))
-        ("slice_gpu_resident_skips"  (fx-counter-ref %slice-gpu-resident-skips))
-        ("slice_aborted_cleanups"    (fx-counter-ref %slice-aborted-cleanups))
-        ("live_sliced_waves"         (fx-counter-ref %slice-live-waves))
-        ("live_sliced_prefill_waves" (fx-counter-ref %slice-live-prefill-waves))
-        ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
-        ("live_sliced_spec_waves"    (fx-counter-ref %slice-live-spec-waves))
-        ("live_sliced_spec_rows"     (fx-counter-ref %slice-live-spec-rows))
-        ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))
-        ("stratum_early_exit_probes" (cdr (assq 'probes (stratum-early-exit-telemetry))))
-        ("stratum_early_exits"       (cdr (assq 'certified-exits (stratum-early-exit-telemetry))))
-        ("stratum_recurrent_blocks"  (cdr (assq 'recurrent-barrier-blocks (stratum-early-exit-telemetry))))
-        ("stratum_saved_layers"      (cdr (assq 'saved-layers (stratum-early-exit-telemetry))))
-        ("mcde_early_exits"          (cdr (assq 'mcde-early-exits (stratum-early-exit-telemetry))))
-        ("mcde_saved_layers"         (cdr (assq 'mcde-saved-layers (stratum-early-exit-telemetry))))
-        ("mcde_saved_bytes"          (cdr (assq 'mcde-saved-bytes (stratum-early-exit-telemetry))))
-        ("mcde_saved_us"             (cdr (assq 'mcde-saved-us (stratum-early-exit-telemetry))))
-        ("mcde_safe"                 (cdr (assq 'mcde-safe? (stratum-early-exit-telemetry))))))
+  (let* ((see (stratum-early-exit-telemetry))
+         (lsc (layer-stream-coord-telemetry (layer-stream-default-coord))))
+    (hash ("slice_segments_executed"        (fx-counter-ref %slice-segments-executed))
+          ("slice_yields_total"             (fx-counter-ref %slice-yields-total))
+          ("slice_prefetch_submitted"       (fx-counter-ref %slice-prefetch-submitted))
+          ("slice_prefetch_bytes"           (fx-counter-ref %slice-prefetch-bytes))
+          ("slice_evict_submitted"          (fx-counter-ref %slice-evict-submitted))
+          ("slice_evict_bytes"              (fx-counter-ref %slice-evict-bytes))
+          ("slice_preempt_resumes"          (fx-counter-ref %slice-preempt-resumes))
+          ("slice_lookahead_overlaps"       (fx-counter-ref %slice-lookahead-overlaps))
+          ("slice_gpu_resident_skips"       (fx-counter-ref %slice-gpu-resident-skips))
+          ("slice_aborted_cleanups"         (fx-counter-ref %slice-aborted-cleanups))
+          ("live_sliced_waves"              (fx-counter-ref %slice-live-waves))
+          ("live_sliced_prefill_waves"      (fx-counter-ref %slice-live-prefill-waves))
+          ("live_sliced_decode_waves"       (fx-counter-ref %slice-live-decode-waves))
+          ("live_sliced_spec_waves"         (fx-counter-ref %slice-live-spec-waves))
+          ("live_sliced_spec_rows"          (fx-counter-ref %slice-live-spec-rows))
+          ("rolling_cold_layers_live"       (memory-governor-rolling-cold-layers))
+          ("stratum_early_exit_probes"      (cdr (assq 'probes see)))
+          ("stratum_early_exits"            (cdr (assq 'certified-exits see)))
+          ("stratum_recurrent_blocks"       (cdr (assq 'recurrent-barrier-blocks see)))
+          ("stratum_saved_layers"           (cdr (assq 'saved-layers see)))
+          ("mcde_early_exits"               (cdr (assq 'mcde-early-exits see)))
+          ("mcde_saved_layers"              (cdr (assq 'mcde-saved-layers see)))
+          ("mcde_saved_bytes"               (cdr (assq 'mcde-saved-bytes see)))
+          ("mcde_saved_us"                  (cdr (assq 'mcde-saved-us see)))
+          ("mcde_safe"                      (cdr (assq 'mcde-safe? see)))
+          ("lsc_slices_admitted"            (cdr (assq 'slices-admitted lsc)))
+          ("lsc_prefetch_overlap_blocks"    (cdr (assq 'prefetch-overlap-blocks lsc)))
+          ("lsc_core_clobber_blocks"        (cdr (assq 'core-clobber-blocks lsc)))
+          ("lsc_pingpong_fence_blocks"      (cdr (assq 'pingpong-fence-blocks lsc)))
+          ("lsc_thermal_cap_mw"             (cdr (assq 'thermal-cap-mw lsc)))
+          ("lsc_scheduler_swaps"            (layer-stream-scheduler-swaps))
+          ("lsc_replaced_schedulers_closed" (layer-stream-replaced-schedulers-closed))
+          ("lsc_safe"                       (cdr (assq 'safe? lsc))))))
 
 ;; Margin-certified depth-adaptive stratum early-exit gate (`margin > 2 * remBound`,
 ;; recurrent sync barrier, `0 <= check-overhead-us <= 40`, `0 < slice-us <= 1500`,
@@ -331,23 +350,14 @@
       (else
        (list c1)))))
 
-;;; Declarative Plan-VM slice-capable backend registry (zero hardcoded `or string=?` chain).
-(def %layer-slice-capable-backends
-  (let ((ht (make-hash-table)))
-    (hash-put! ht "metal" #t)
-    (hash-put! ht "cpu"   #t)
-    (hash-put! ht "cuda"  #t)
-    ht))
-
+;;; Synchronized declarative Plan-VM slice-capable backend registry.
 (def (register-layer-slice-backend! (backend-name : :string)) => :void
-  (hash-put! %layer-slice-capable-backends backend-name #t)
+  (layer-stream-register-backend! backend-name)
   (void))
 
-;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice
-;;; execution across all registered Plan-VM unified backends (including Stage XV-3
-;;; Looped T=3 semantic 3-stage slicing on Metal/CPU/CUDA).
+;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice execution.
 (def (engine-supports-layer-slice? model eng) => :boolean
-  (and (hash-get %layer-slice-capable-backends (c-kont-engine-backend-name eng))
+  (and (layer-stream-backend-supported? (c-kont-engine-backend-name eng))
        (fx>= (c-kont-model-n-layers model) 2)
        #t))
 
@@ -482,11 +492,20 @@
                                   priority)))
                       (when (eq? gate 'pressure-cleared)
                         (fx-counter-add! %slice-preempt-resumes 1)))
-                    ;; 2. Stage XV-1 Lookahead Prefetch (strictly disjoint next cold segment!):
+                    ;; 2. Disjoint lookahead prefetch & generation-fenced ping-pong admission:
                     (let* ((has-pf? (pair? s.prefetch-next))
                            (pls     (if has-pf? (:- (car s.prefetch-next) :fixnum) 0))
                            (ple     (if has-pf? (:- (cadr s.prefetch-next) :fixnum) 0))
-                           (pf-comp (if has-pf?
+                           (ev-ls   (if (pair? s.evict-after) (:- (car s.evict-after) :fixnum) 0))
+                           (ev-le   (if (pair? s.evict-after) (:- (cadr s.evict-after) :fixnum) 0))
+                           (pf-ok?  (and has-pf?
+                                         (let-values (((adm? _r _c)
+                                                       (layer-stream-admit-slice-transition!
+                                                         (layer-stream-default-coord)
+                                                         s.layer-start s.layer-end
+                                                         pls ple ev-ls ev-le 0 0)))
+                                           adm?)))
+                           (pf-comp (if pf-ok?
                                       (begin
                                         (fx-counter-add! %slice-lookahead-overlaps 1)
                                         (submit-cold-layer-prefetch! eng pls ple))
@@ -583,7 +602,7 @@
                       (abort-to-control-prompt err-tok -1))
                     (lambda ()
                       (run-sliced-fiber-step!
-                        %live-slice-fiber-sched eng bctx n-layers cuts
+                        (layer-stream-active-scheduler) eng bctx n-layers cuts
                         1 det-gemm want-logits (lambda () 0) void #t))))
                 (lambda (v) v))
               :fixnum)))
