@@ -21,7 +21,9 @@
 ;;;      -> Lock-Step Lineage/Ascent/Evolution Milestone Seal & A/B Slab Commit.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .o .@ .call)
+        :std/sync/completion
+        :std/sync/mutex-guard
+        (only-in :clan/poo/object .o .@ .call .ref)
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
         :tao3k/kontinuum/std/algorithms/still-ring-slab
@@ -37,9 +39,12 @@
 (export
   (struct-out epistemic-serving-plane)
   epistemic-serving-plane-create
+  epistemic-serving-plane-perm-dfa
   epistemic-serving-plane-mount-perm-dfa!
   epistemic-serving-plane-boot!
   epistemic-serving-plane-online?
+  epistemic-serving-plane-close!
+  epistemic-serving-plane-closed?
   epistemic-serving-plane-reset-vsync-frame!
   epistemic-serving-plane-ingest-port!
   epistemic-serving-plane-flush-port!
@@ -83,6 +88,16 @@
         (lp (fx+ i 1))))
     v))
 
+;; RT-36a: Per-item completion envelope preventing cross-tenant elevator hijack,
+;; wrong-slot L0 poisoning, and lost completions under concurrent slow-path calls.
+(defstruct %sp-pending-item
+  ((payload     : :t)
+   (resolve-fn  : :t)
+   (target-slot : :fixnum)
+   (drained-b   : :t)
+   (done-comp   : :t))
+  final: #t)
+
 (defstruct epistemic-serving-plane
   ((module-id         : :string)
    (model-id          : :string)
@@ -92,15 +107,16 @@
    (emmu              : :t)       ;; `ShortCircuitEmmu.` POO instance
    (slab              : :t)       ;; cached `gambit-emmu-slab` (0 POO overhead on fast path)
    (tx-ring           : :t)       ;; cached immortal `still` tx ring
-   (online-flag       : :t)       ;; atomic-fxbox (1 once boot barrier open)
+   (online-flag       : :t)       ;; atomic-fxbox (1 once boot barrier open & not closed)
+   (closed-flag       : :t)       ;; atomic-fxbox (0=open, 1=closed; exact-once freeze)
    (coord             : :t)       ;; `long-horizon-coordinator`
    (frame-bank        : frame-quantum-bank)
    (effect-ledger     : :t)       ;; immortal 128B `still` ToolEffectLedger
    (handoff-firewall  : :t)       ;; immortal 128B `still` CausalHandoffFirewall
    (config-fence      : :t)       ;; immortal 128B `still` TurnQuiescentConfigFence
-   (perm-dfa          : :t)       ;; optional mounted `perm-byte-dfa`
-   (perm-dfa-ver-box  : :t)       ;; SRFI-230 release-acquire fence for `perm-dfa` mount
-   (elevator-mu       : :t)       ;; protects `flush-elevator!` drain/admit/re-enqueue
+   (perm-dfa-box      : :t)       ;; SRFI-230 atomic-box holding optional `perm-byte-dfa`
+   (perm-dfa-ver-box  : :t)       ;; SRFI-230 monotonic version counter for `perm-dfa` mounts
+   (elevator-mu       : :t)       ;; protects elevator enqueue/drain + `frame-bank` transitions
    (telemetry-u64     : :vector)  ;; 10 SRFI-230 `atomic-fxbox` counters (0 lost SMP RMW)
    (fast-hit-stripes  : :vector)  ;; 16-way 128B-separated Per-CPU fast L0 hit counters
    (fast-hit-pads     : :vector)  ;; retained 128B `still` spacers
@@ -120,15 +136,27 @@
          (tx-ring (hash-ref st 'tx-ring))
          (fh-pair (make-padded-cpu-stripes))
          (fe-pair (make-padded-cpu-stripes)))
+    ;; RT-36a: Eagerly materialize immutable POO method slots at single-threaded creation
+    ;; so concurrent True-SMP callers never race `:clan/poo` lazy slot realization.
+    (for-each (lambda (sym) (.ref emmu sym))
+              '(route-symbolic-first translate confirm-hit! install-l0!
+                elevator-enqueue! elevator-should-dispatch? elevator-drain!
+                enqueue-tx-frame! recv-port-into-ring! send-ring-to-port!
+                with-fault-prompt tail-cascade stats))
+    (for-each (lambda (lvl)
+                (.ref lvl 'admit?)
+                (.ref lvl 'level-name))
+              (list L0MorphismTlbLevel. L1SlcMicroCoreLevel. L2EpistemicFaultLevel.))
+    (.ref L0MorphismTlbLevel. 'max-trust-radius)
     (make-epistemic-serving-plane
       module-id model-id grammar-id abi-id store-dir
-      emmu slab tx-ring (make-atomic-fxbox 0)
+      emmu slab tx-ring (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-long-horizon-coordinator)
       (frame-quantum-bank-create)
       (tool-effect-ledger-create)
       (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ #b1111)
       (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)
-      #f
+      (make-atomic-box #f)
       (make-atomic-fxbox 0)
       (make-mutex 'epistemic-serving-elevator)
       (%make-sp-telemetry-boxes)
@@ -137,19 +165,44 @@
       (car fe-pair)
       (cdr fe-pair))))
 
+(def (epistemic-serving-plane-closed? (sp : epistemic-serving-plane)) => :boolean
+  (fx= (atomic-fxbox-ref (epistemic-serving-plane-closed-flag sp) (memory-order acquire)) 1))
+
+;; RT-36c: Exact-once atomic shutdown fence; freezes online flag and fails closed any queued items.
+(def (epistemic-serving-plane-close! (sp : epistemic-serving-plane)) => :boolean
+  (if (fx= (atomic-fxbox-swap! (epistemic-serving-plane-closed-flag sp) 1 (memory-order acquire-release)) 0)
+    (begin
+      (atomic-fxbox-set! (epistemic-serving-plane-online-flag sp) 0 (memory-order release))
+      (let ((stranded
+              (with-owned-mutex-wait (epistemic-serving-plane-elevator-mu sp)
+                (.call (epistemic-serving-plane-emmu sp) elevator-drain!))))
+        (for-each
+          (lambda (it)
+            (let ((p (.@ it payload)))
+              (when (%sp-pending-item? p)
+                (atomic-fxbox-set! (%sp-pending-item-drained-b p) 1 (memory-order release))
+                (completion-try-post! (%sp-pending-item-done-comp p) (cons #f 'plane-closed)))))
+          stranded))
+      #t)
+    #f))
+
 (def (epistemic-serving-plane-mount-perm-dfa! (sp : epistemic-serving-plane)
                                               (dfa : perm-byte-dfa)) => :void
-  (set! sp.perm-dfa dfa)
-  (atomic-fence (memory-order release))
-  (atomic-fxbox-fetch-add! sp.perm-dfa-ver-box 1 (memory-order release))
+  (unless (epistemic-serving-plane-closed? sp)
+    (atomic-box-set! (epistemic-serving-plane-perm-dfa-box sp) dfa (memory-order release))
+    (atomic-fxbox-fetch-add! (epistemic-serving-plane-perm-dfa-ver-box sp) 1 (memory-order release)))
   (void))
 
 (def (%sp-load-perm-dfa (sp : epistemic-serving-plane))
-  (atomic-fxbox-ref (epistemic-serving-plane-perm-dfa-ver-box sp) (memory-order acquire))
-  (epistemic-serving-plane-perm-dfa sp))
+  (atomic-box-ref (epistemic-serving-plane-perm-dfa-box sp) (memory-order acquire)))
+
+;; Backward-compatible wait-free acquire reader for mounted `perm-byte-dfa`.
+(def (epistemic-serving-plane-perm-dfa (sp : epistemic-serving-plane))
+  (%sp-load-perm-dfa sp))
 
 (def (epistemic-serving-plane-online? (sp : epistemic-serving-plane)) => :boolean
-  (and (fx= (atomic-fxbox-ref sp.online-flag (memory-order acquire)) 1)
+  (and (not (epistemic-serving-plane-closed? sp))
+       (fx= (atomic-fxbox-ref sp.online-flag (memory-order acquire)) 1)
        (epistemic-boot-barrier-ready? sp.emmu)))
 
 ;; REQ-EZPR-5 Boot Barrier: derives 4-tuple provenance seal via `Runtime.evidence`,
@@ -157,22 +210,29 @@
 (def (epistemic-serving-plane-boot! (sp : epistemic-serving-plane)
                                     (policy-epoch : :fixnum)
                                     (resolve-morphism #f))
-  (let* ((seal (evidence-store-build-provenance-seal
-                 sp.model-id sp.grammar-id sp.abi-id policy-epoch))
-         (res  (epistemic-boot-barrier-hydrate-and-open!
-                 sp.emmu sp.store-dir seal resolve-morphism)))
-    (when (epistemic-boot-barrier-ready? sp.emmu)
-      (atomic-fxbox-set! sp.online-flag 1 (memory-order release)))
-    res))
+  (if (epistemic-serving-plane-closed? sp)
+    (.o (ready? := #f) (status := 'plane-closed))
+    (let* ((seal (evidence-store-build-provenance-seal
+                   sp.model-id sp.grammar-id sp.abi-id policy-epoch))
+           (res  (epistemic-boot-barrier-hydrate-and-open!
+                   sp.emmu sp.store-dir seal resolve-morphism)))
+      (when (and (not (epistemic-serving-plane-closed? sp))
+                 (epistemic-boot-barrier-ready? sp.emmu))
+        (atomic-fxbox-set! sp.online-flag 1 (memory-order release)))
+      res)))
 
+;; RT-36b: Serialize `frame-bank` tick reset under `elevator-mu` (`:std/sync/mutex-guard`).
 (def (epistemic-serving-plane-reset-vsync-frame! (sp : epistemic-serving-plane)
                                                  (frame-epoch : :fixnum)
                                                  (fg-waiting : :fixnum := 0)
                                                  (host-pressure : :fixnum := 0))
   => :void
-  (frame-bank-reset-tick! sp.frame-bank fg-waiting host-pressure)
-  (when (fx>= frame-epoch 0)
-    (frame-quantum-bank-frame-epoch-set! sp.frame-bank frame-epoch))
+  (unless (epistemic-serving-plane-closed? sp)
+    (with-owned-mutex-wait sp.elevator-mu
+      (unless (epistemic-serving-plane-closed? sp)
+        (frame-bank-reset-tick! sp.frame-bank fg-waiting host-pressure)
+        (when (fx>= frame-epoch 0)
+          (frame-quantum-bank-frame-epoch-set! sp.frame-bank frame-epoch)))))
   (void))
 
 ;; Zero-GC direct port ingest into pre-allocated immortal `still` `u8vector` `rx-ring`.
@@ -185,17 +245,44 @@
 (def (epistemic-serving-plane-flush-port! (sp : epistemic-serving-plane) port)
   (.call sp.emmu send-ring-to-port! port))
 
+;; Resolve one drained item using its own `%sp-pending-item` envelope when present
+;; (eliminating cross-tenant hijack & wrong-slot L0 install), or the caller's
+;; `l2-batch-resolve-fn` for raw direct elevator callers.
+(def (%sp-resolve-pending-item! (sp : epistemic-serving-plane) it (p : %sp-pending-item))
+  (let* ((rfn   (%sp-pending-item-resolve-fn p))
+         (tslot (%sp-pending-item-target-slot p))
+         (pay   (%sp-pending-item-payload p))
+         (comp  (%sp-pending-item-done-comp p)))
+    (with-catch
+      (lambda (e)
+        (completion-try-post! comp (cons #f e))
+        #f)
+      (lambda ()
+        (let ((val
+               (if (procedure? rfn)
+                 (let-values (((v new-proc rid gid) (rfn (.@ it eva) pay)))
+                   (when (and (fx>= tslot 0) (procedure? new-proc)
+                              (not (epistemic-serving-plane-closed? sp)))
+                     (with-owned-mutex-wait (epistemic-serving-plane-elevator-mu sp)
+                       (unless (epistemic-serving-plane-closed? sp)
+                         (.call sp.emmu install-l0! tslot (.@ it eva)
+                                new-proc #f +emmu-default-trust-radius+ rid gid))))
+                   v)
+                 pay)))
+          (completion-try-post! comp (cons #t val))
+          val)))))
+
 ;; Drain the 3-Trigger Fault Elevator through the 120Hz Global FrameQuantumBank
-;; under `elevator-mu` + `unwind-protect` (race-free SMP drain/re-enqueue).
+;; under `:std/sync/mutex-guard` (`with-owned-mutex-wait`, race-free SMP drain/re-enqueue).
 (def (epistemic-serving-plane-flush-elevator! (sp : epistemic-serving-plane)
                                               (runnable-symbolic : :fixnum)
                                               (now-us : :fixnum)
                                               (slice-us : :fixnum)
                                               (l2-batch-resolve-fn #f))
-  (let ((mu sp.elevator-mu))
-    (mutex-lock! mu)
-    (let-values (((dispatched? trigger items)
-                  (unwind-protect
+  (let-values (((dispatched? trigger items)
+                (with-owned-mutex-wait sp.elevator-mu
+                  (if (epistemic-serving-plane-closed? sp)
+                    (values #f 'plane-closed '())
                     (let ((trig (.call sp.emmu elevator-should-dispatch? runnable-symbolic now-us)))
                       (if (not trig)
                         (values #f #f '())
@@ -219,18 +306,40 @@
                                 drained)
                               (values #f 'vsync-frame-bank-denied drained))
                             (begin
+                              (for-each
+                                (lambda (it)
+                                  (let ((p (.@ it payload)))
+                                    (when (%sp-pending-item? p)
+                                      (atomic-fxbox-set! (%sp-pending-item-drained-b p) 1 (memory-order release)))))
+                                drained)
                               (%sp-tel-inc! sp.telemetry-u64 3)
                               (%sp-tel-inc! sp.telemetry-u64 2)
-                              (values #t trig drained))))))
-                    (mutex-unlock! mu))))
-      (cond
-        ((not dispatched?)
-         (.o (dispatched? := #f) (trigger := trigger)
-             (batch-size := (length items)) (results := '())))
-        (else
-         (let ((out (if (procedure? l2-batch-resolve-fn)
-                      (l2-batch-resolve-fn items)
-                      (map (lambda (it) (.@ it payload)) items))))
+                              (values #t trig drained))))))))))
+    (cond
+      ((not dispatched?)
+       (.o (dispatched? := #f) (trigger := trigger)
+           (batch-size := (length items)) (results := '())))
+      (else
+       (let ((has-envelopes?
+              (let lp ((xs items))
+                (cond ((null? xs) #f)
+                      ((%sp-pending-item? (.@ (car xs) payload)) #t)
+                      (else (lp (cdr xs)))))))
+         (let ((out
+                (if has-envelopes?
+                  (map
+                    (lambda (it)
+                      (let ((p (.@ it payload)))
+                        (if (%sp-pending-item? p)
+                          (%sp-resolve-pending-item! sp it p)
+                          (if (procedure? l2-batch-resolve-fn)
+                            (let ((r (l2-batch-resolve-fn (list it))))
+                              (if (pair? r) (car r) p))
+                            p))))
+                    items)
+                  (if (procedure? l2-batch-resolve-fn)
+                    (l2-batch-resolve-fn items)
+                    (map (lambda (it) (.@ it payload)) items)))))
            (.o (dispatched? := #t)
                (trigger     := trigger)
                (batch-size  := (length items))
@@ -253,8 +362,10 @@
                                       (l2-resolve-fn #f)
                                       (tx-frame-u8 #f)
                                       (entropy-centibits : :fixnum := 100))
-  (if (not (epistemic-boot-barrier-ready? sp.emmu))
-    (.o (status := 'boot-barrier-not-ready) (admitted? := #f) (value := #f))
+  (if (or (epistemic-serving-plane-closed? sp)
+          (not (epistemic-boot-barrier-ready? sp.emmu)))
+    (.o (status := (if (epistemic-serving-plane-closed? sp) 'plane-closed 'boot-barrier-not-ready))
+        (admitted? := #f) (value := #f))
     (begin
       (%sp-tel-inc! sp.telemetry-u64 0)
       ;; Stage 1: Zero-copy `___PERM` CSR Grammar DFA gate (0 B/op, 0 GC).
@@ -309,45 +420,62 @@
                        (gpu-invoked? := #f)
                        (value        := ctx)))
                   ;; Slow Path: 3-Trigger Fault Elevator + 120Hz FrameQuantumBank + L0 Promotion
+                  ;; RT-36a: Synchronized enqueue + per-item completion envelope guarantees
+                  ;; zero cross-tenant result hijack, zero wrong-slot L0 poisoning, zero lost wakeup.
                   (else
-                   (.call sp.emmu elevator-enqueue! actor-id eva foreground? now-us ctx)
-                   (let ((ev (epistemic-serving-plane-flush-elevator!
-                               sp runnable-symbolic now-us slice-us
-                               (lambda (items)
-                                 (map
-                                   (lambda (it)
-                                     (if (procedure? l2-resolve-fn)
-                                       (let-values (((val new-proc rid gid)
-                                                     (l2-resolve-fn (.@ it eva) (.@ it payload))))
-                                         (when (and (fx>= target-slot 0) (procedure? new-proc))
-                                           (.call sp.emmu install-l0! target-slot (.@ it eva)
-                                                  new-proc #f +emmu-default-trust-radius+ rid gid))
-                                         val)
-                                       (.@ it payload)))
-                                   items)))))
-                     (if (not (.@ ev dispatched?))
-                       (.o (status       := (if (eq? (.@ ev trigger) 'vsync-frame-bank-denied)
-                                              'vsync-deferred
-                                              'elevator-queued))
-                           (admitted?    := #f)
-                           (route        := route)
-                           (slot         := target-slot)
-                           (graduated?   := #f)
-                           (gpu-invoked? := #f)
-                           (value        := #f))
-                       (let ((val (if (pair? (.@ ev results)) (car (.@ ev results)) ctx)))
-                         (%sp-tel-inc! sp.telemetry-u64 8)
-                         (%sp-tel-add! sp.telemetry-u64 9 entropy-centibits)
-                         (when (u8vector? tx-frame-u8)
-                           (.call sp.emmu enqueue-tx-frame! tx-frame-u8 0 (##u8vector-length tx-frame-u8) 3))
-                         (.o (status       := 'l2-elevator-resolved)
-                             (admitted?    := #t)
-                             (route        := route)
-                             (slot         := target-slot)
-                             (graduated?   := #f)
-                             (gpu-invoked? := #t)
-                             (batch-size   := (.@ ev batch-size))
-                             (value        := val)))))))))))))))
+                   (let* ((pending (make-%sp-pending-item
+                                     ctx l2-resolve-fn target-slot
+                                     (make-atomic-fxbox 0)
+                                     (make-completion 'sp-l2-item)))
+                          (enq-ok? (with-owned-mutex-wait sp.elevator-mu
+                                     (if (epistemic-serving-plane-closed? sp)
+                                       #f
+                                       (begin
+                                         (.call sp.emmu elevator-enqueue!
+                                                actor-id eva foreground? now-us pending)
+                                         #t)))))
+                     (if (not enq-ok?)
+                       (.o (status := 'plane-closed) (admitted? := #f) (route := route)
+                           (slot := target-slot) (graduated? := #f) (gpu-invoked? := #f) (value := #f))
+                       (let* ((ev (epistemic-serving-plane-flush-elevator!
+                                    sp runnable-symbolic now-us slice-us #f))
+                              (drained? (fx= (atomic-fxbox-ref (%sp-pending-item-drained-b pending)
+                                                               (memory-order acquire))
+                                             1)))
+                         (if (not drained?)
+                           (.o (status       := (if (eq? (.@ ev trigger) 'vsync-frame-bank-denied)
+                                                  'vsync-deferred
+                                                  'elevator-queued))
+                               (admitted?    := #f)
+                               (route        := route)
+                               (slot         := target-slot)
+                               (graduated?   := #f)
+                               (gpu-invoked? := #f)
+                               (value        := #f))
+                           (let ((res-pair (completion-wait! (%sp-pending-item-done-comp pending))))
+                             (if (not (and (pair? res-pair) (car res-pair)))
+                               (.o (status       := (if (and (pair? res-pair) (eq? (cdr res-pair) 'plane-closed))
+                                                      'plane-closed
+                                                      'l2-resolve-failed))
+                                   (admitted?    := #f)
+                                   (route        := route)
+                                   (slot         := target-slot)
+                                   (graduated?   := #f)
+                                   (gpu-invoked? := #t)
+                                   (value        := #f))
+                               (let ((val (cdr res-pair)))
+                                 (%sp-tel-inc! sp.telemetry-u64 8)
+                                 (%sp-tel-add! sp.telemetry-u64 9 entropy-centibits)
+                                 (when (u8vector? tx-frame-u8)
+                                   (.call sp.emmu enqueue-tx-frame! tx-frame-u8 0 (##u8vector-length tx-frame-u8) 3))
+                                 (.o (status       := 'l2-elevator-resolved)
+                                     (admitted?    := #t)
+                                     (route        := route)
+                                     (slot         := target-slot)
+                                     (graduated?   := #f)
+                                     (gpu-invoked? := #t)
+                                     (batch-size   := (fxmax 1 (.@ ev batch-size)))
+                                     (value        := val)))))))))))))))))))
 
 ;; Fixed-arity zero-allocation Pillar-1 core for L0 Short-Circuit Serving (`0 B/op`, `0 GC`,
 ;; `0` cross-core contention via 128B-separated Per-CPU striped counters).
@@ -520,8 +648,9 @@
                                        (foreground? : :boolean := #t)
                                        (slice-us : :fixnum := 1000)
                                        (fault-resolve-fn #f))
-  (if (not (epistemic-boot-barrier-ready? sp.emmu))
-    (values 'boot-barrier-not-ready #f)
+  (if (or (epistemic-serving-plane-closed? sp)
+          (not (epistemic-boot-barrier-ready? sp.emmu)))
+    (values (if (epistemic-serving-plane-closed? sp) 'plane-closed 'boot-barrier-not-ready) #f)
     (let ((res
            (.call sp.emmu with-fault-prompt
              (lambda () (.call sp.emmu tail-cascade slots init-ctx))
@@ -530,10 +659,15 @@
                      (acc  (caddr ev))
                      (rk   (cadddr ev)))
                  (%sp-tel-inc! sp.telemetry-u64 4)
-                 (let ((admitted? (fx> (if foreground?
-                                         (frame-bank-admit-fg! sp.frame-bank slice-us)
-                                         (frame-bank-admit-bg! sp.frame-bank slice-us))
-                                       0)))
+                 ;; RT-36b: Serialize `frame-bank` admission under `elevator-mu`.
+                 (let ((admitted?
+                        (with-owned-mutex-wait sp.elevator-mu
+                          (if (epistemic-serving-plane-closed? sp)
+                            #f
+                            (fx> (if foreground?
+                                   (frame-bank-admit-fg! sp.frame-bank slice-us)
+                                   (frame-bank-admit-bg! sp.frame-bank slice-us))
+                                 0)))))
                    (if (not admitted?)
                      (begin
                        (%sp-tel-inc! sp.telemetry-u64 7)
@@ -553,9 +687,11 @@
                                                (folded-bytes : :fixnum := 2048)
                                                (subsumed-slots : :list := '())
                                                (simulate-crash-stage 'none))
-  (lh-coord-epistemic-seal-and-commit!
-    sp.coord sp.emmu verified? folded-bytes subsumed-slots
-    sp.store-dir sp.model-id sp.grammar-id sp.abi-id simulate-crash-stage))
+  (if (epistemic-serving-plane-closed? sp)
+    (.o (ok? := #f) (status := 'plane-closed))
+    (lh-coord-epistemic-seal-and-commit!
+      sp.coord sp.emmu verified? folded-bytes subsumed-slots
+      sp.store-dir sp.model-id sp.grammar-id sp.abi-id simulate-crash-stage)))
 
 ;; Live Post-Bandwidth Epistemic Telemetry (`VCV`, `NSR`, Boot Barrier, VSync, Ring, M10/M11/M22).
 (def (epistemic-serving-plane-metrics (sp : epistemic-serving-plane) (elapsed-sec : :flonum := 1.0))

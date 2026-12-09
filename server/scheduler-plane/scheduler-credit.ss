@@ -12,7 +12,9 @@
 ;;;   - `dev/proofs/lean/CreditBackpressurePdSafety.lean` (4/4 theorems).
 ;;;   - `REQ-ANIP-1`, `REQ-ANIP-6`, `REQ-ANIP-7`.
 
-(import :std/sync/concurrent
+(import :std/sync/atomic
+        :std/sync/concurrent
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .o .mix .ref .slot?)
         (only-in :clan/poo/mop .defmethod)
         (only-in :tao3k/kontinuum/std/contracts/protocols policy-append)
@@ -84,6 +86,8 @@
 (defstruct %server-credit-state
   ((ledger           : credit-ledger)
    (frame-bank       : frame-quantum-bank)
+   (admit-mu         : :mutex)    ;; RT-37a: serializes deduplicated lease table insert/delete
+   (vsync-mu         : :mutex)    ;; RT-37b: serializes frame-quantum-bank mutations & reads
    (req-leases-ct    : :object)   ;; ConcurrentTable[req-id -> credit-lease]
    (parked-leases-ct : :object)   ;; ConcurrentTable[cont-id -> credit-lease]
    (stat-slab        : :object))  ;; Compiled 128B `still` `lease-stat-slot` (`Std.Lease`)
@@ -114,6 +118,8 @@
             (make-%server-credit-state
               lg
               (frame-quantum-bank-create)
+              (make-mutex 'server-credit-admit)
+              (make-mutex 'server-credit-vsync)
               (make-concurrent-table 128 equal? equal?-hash)
               (new-eq-concurrent-table 128)
               (make-lease-stat-slot)))))
@@ -141,7 +147,7 @@
            (dev-mb (fxmax 1 (inexact->exact (quotient (+ (* pages bpb) 1048575) 1048576)))))
       (make-stock-4d 1 dev-mb 1 pages))))
 
-;; Atomically debit 4D `Stock` for `req` (idempotent if `req.id` already holds a lease).
+;; Atomically debit 4D `Stock` for `req` (strictly idempotent under SMP contention: RT-37a).
 ;; Under overload, offloads minimal lower-priority `WARM-PINNED` parked continuations
 ;; to `COLD-HIBERNATED` (detaching QSBR epoch pins outside `sl.mu`, keeping watches live).
 ;; Returns `(values admitted? hibernated-ticket-ids)`.
@@ -150,24 +156,25 @@
   (using (r req :- gen-req)
     (let ((cs (%get-credit-state st)))
       (using (c cs :- %server-credit-state)
-        (if (concurrent-table-ref c.req-leases-ct r.id #f)
-          (values #t '())
-          (let* ((need (server-req-credit-need st req))
-                 (prio (fx+ 10 (fxmax 0 r.priority-boost))))
-            (let-values (((ls hibs)
-                          (credit-lease-acquire!
-                            c.ledger +LOCAL-CREDIT-NODE+ r.id need
-                            priority: prio hibernatable?: #f auto-hibernate?: auto-hib?)))
-              (if ls
-                (begin
-                  (concurrent-table-update! c.req-leases-ct r.id (lambda (_f _o) ls))
-                  (lease-stat-slot-admitted-add! c.stat-slab 1)
-                  (when (pair? hibs)
-                    (lease-stat-slot-hibernated-add! c.stat-slab (length hibs)))
-                  (values #t hibs))
-                (begin
-                  (lease-stat-slot-deferred-add! c.stat-slab 1)
-                  (values #f '()))))))))))
+        (with-owned-mutex-wait c.admit-mu
+          (if (concurrent-table-ref c.req-leases-ct r.id #f)
+            (values #t '())
+            (let* ((need (server-req-credit-need st req))
+                   (prio (fx+ 10 (fxmax 0 r.priority-boost))))
+              (let-values (((ls hibs)
+                            (credit-lease-acquire!
+                              c.ledger +LOCAL-CREDIT-NODE+ r.id need
+                              priority: prio hibernatable?: #f auto-hibernate?: auto-hib?)))
+                (if ls
+                  (begin
+                    (concurrent-table-update! c.req-leases-ct r.id (lambda (_f _o) ls))
+                    (lease-stat-slot-admitted-add! c.stat-slab 1)
+                    (when (pair? hibs)
+                      (lease-stat-slot-hibernated-add! c.stat-slab (length hibs)))
+                    (values #t hibs))
+                  (begin
+                    (lease-stat-slot-deferred-add! c.stat-slab 1)
+                    (values #f '())))))))))))
 
 ;; Idempotent single-release CAS invoked on every `finish-req!` exit path.
 (def (server-credit-release-req! (st : server-state) (req-id : :string)) => :boolean
@@ -175,17 +182,21 @@
     (if (not (%server-credit-state? raw))
       #f
       (using (c (:- raw %server-credit-state) :- %server-credit-state)
-        (let ((ls (concurrent-table-ref c.req-leases-ct req-id #f)))
+        (let ((ls (with-owned-mutex-wait c.admit-mu
+                    (let ((cur (concurrent-table-ref c.req-leases-ct req-id #f)))
+                      (when (credit-lease? cur)
+                        (concurrent-table-delete! c.req-leases-ct req-id))
+                      cur))))
           (if (not (credit-lease? ls))
             #f
-            (begin
-              (concurrent-table-delete! c.req-leases-ct req-id)
-              (let ((ok? (credit-lease-release! c.ledger (:- ls credit-lease))))
-                (when ok? (lease-stat-slot-released-add! c.stat-slab 1))
-                ok?))))))))
+            (let ((ok? (credit-lease-release! c.ledger (:- ls credit-lease))))
+              (when ok? (lease-stat-slot-released-add! c.stat-slab 1))
+              ok?)))))))
 
 ;; Bind a parked `WARM-PINNED` continuation (in `continuation-registry`) to a hibernatable
 ;; 4D `Stock` lease so scheduler admission can offload it to `COLD-HIBERNATED` under pressure.
+;; RT-37a: Deduplicated under `c.admit-mu` so concurrent registration for the same `cont-id`
+;; never overwrites and leaks an active 4D `credit-lease`.
 (def (server-credit-register-parked! (st : server-state) (req-id : :string) need
                                      priority: (priority : :fixnum := 1)
                                      cont-id: (cont-id : :fixnum := -1)
@@ -193,26 +204,33 @@
                                      descriptor: (desc #f))
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (let-values (((ls _h)
-                    (credit-lease-acquire!
-                      c.ledger +LOCAL-CREDIT-NODE+ req-id (alist->stock-4d need)
-                      priority: priority hibernatable?: #t auto-hibernate?: #f
-                      cont-id: cont-id reg: reg descriptor: desc)))
-        (when (and ls (fx>= cont-id 0))
-          (concurrent-table-update! c.parked-leases-ct cont-id (lambda (_f _o) ls)))
-        ls))))
+      (with-owned-mutex-wait c.admit-mu
+        (let ((existing (and (fx>= cont-id 0)
+                             (concurrent-table-ref c.parked-leases-ct cont-id #f))))
+          (if (credit-lease? existing)
+            existing
+            (let-values (((ls _h)
+                          (credit-lease-acquire!
+                            c.ledger +LOCAL-CREDIT-NODE+ req-id (alist->stock-4d need)
+                            priority: priority hibernatable?: #t auto-hibernate?: #f
+                            cont-id: cont-id reg: reg descriptor: desc)))
+              (when (and ls (fx>= cont-id 0))
+                (concurrent-table-update! c.parked-leases-ct cont-id (lambda (_f _o) ls)))
+              ls)))))))
 
 (def (server-credit-release-parked! (st : server-state) (cont-id : :fixnum)) => :boolean
   (let ((raw (eq-ct-ref %server-credit-ct st)))
     (if (not (%server-credit-state? raw))
       #f
       (using (c (:- raw %server-credit-state) :- %server-credit-state)
-        (let ((ls (concurrent-table-ref c.parked-leases-ct cont-id #f)))
+        (let ((ls (with-owned-mutex-wait c.admit-mu
+                    (let ((cur (concurrent-table-ref c.parked-leases-ct cont-id #f)))
+                      (when (credit-lease? cur)
+                        (concurrent-table-delete! c.parked-leases-ct cont-id))
+                      cur))))
           (if (not (credit-lease? ls))
             #f
-            (begin
-              (concurrent-table-delete! c.parked-leases-ct cont-id)
-              (credit-lease-release! c.ledger (:- ls credit-lease)))))))))
+            (credit-lease-release! c.ledger (:- ls credit-lease))))))))
 
 (def (server-credit-rehydrate-parked! (st : server-state) (cont-id : :fixnum) (new-epoch : :fixnum))
   => :boolean
@@ -289,7 +307,7 @@
 (def (%make-sched-fp-sink)
   (make-still-telemetry-sink 16 %sched-fp-tags))
 
-(def %sched-fp-sink-box (box (%make-sched-fp-sink)))
+(def %sched-fp-sink-box (make-atomic-box (%make-sched-fp-sink)))
 (def %slot-q-skipped    0)
 (def %slot-q-taken      1)
 (def %slot-sweep-skip   2)
@@ -304,56 +322,59 @@
 (def %slot-dag-skip     11)
 (def %slot-tuner-skip   12)
 
+(def (%sched-fp-sink)
+  (atomic-box-ref %sched-fp-sink-box (memory-order acquire)))
+
 (def (%sched-fp-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %sched-fp-sink-box) slot)))
+                (telemetry-sink-read-slot (%sched-fp-sink) slot)))
     (fxmax 0 sum)))
 
 (def (scheduler-fastpath-record-mutex! (skipped? : :boolean)) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box)
+  (telemetry-sink-record-slot! (%sched-fp-sink)
                                (if skipped? %slot-q-skipped %slot-q-taken) 1)
   (void))
 
 (def (scheduler-fastpath-record-sweep! (skipped? : :boolean)) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box)
+  (telemetry-sink-record-slot! (%sched-fp-sink)
                                (if skipped? %slot-sweep-skip %slot-sweep-run) 1)
   (void))
 
 (def (scheduler-fastpath-record-shadow-drain! (n : :fixnum)) => :void
   (when (fx> n 0)
-    (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-shadow-drain n))
+    (telemetry-sink-record-slot! (%sched-fp-sink) %slot-shadow-drain n))
   (void))
 
 (def (scheduler-fastpath-record-cold-dfa-ws!) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-cold-dfa-ws 1)
+  (telemetry-sink-record-slot! (%sched-fp-sink) %slot-cold-dfa-ws 1)
   (void))
 
 (def (scheduler-fastpath-record-host-us! (us : :fixnum)) => :void
-  (let ((sk (unbox %sched-fp-sink-box)))
+  (let ((sk (%sched-fp-sink)))
     (telemetry-sink-record-slot! sk %slot-host-us (fxmax 0 us))
     (telemetry-sink-record-slot! sk %slot-host-steps 1))
   (void))
 
 (def (scheduler-fastpath-record-decode-host-us! (us : :fixnum)) => :void
-  (let ((sk (unbox %sched-fp-sink-box)))
+  (let ((sk (%sched-fp-sink)))
     (telemetry-sink-record-slot! sk %slot-dec-us (fxmax 0 us))
     (telemetry-sink-record-slot! sk %slot-dec-steps 1))
   (void))
 
 (def (scheduler-fastpath-record-plain-fast!) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-plain-fast 1)
+  (telemetry-sink-record-slot! (%sched-fp-sink) %slot-plain-fast 1)
   (void))
 
 (def (scheduler-fastpath-record-dag-skip!) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-dag-skip 1)
+  (telemetry-sink-record-slot! (%sched-fp-sink) %slot-dag-skip 1)
   (void))
 
 (def (scheduler-fastpath-record-tuner-skip!) => :void
-  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-tuner-skip 1)
+  (telemetry-sink-record-slot! (%sched-fp-sink) %slot-tuner-skip 1)
   (void))
 
 (def (scheduler-fastpath-reset!) => :void
-  (set-box! %sched-fp-sink-box (%make-sched-fp-sink))
+  (atomic-box-set! %sched-fp-sink-box (%make-sched-fp-sink) (memory-order release))
   (void))
 
 (def (scheduler-fastpath-metrics)
@@ -414,7 +435,7 @@
 
 (.defmethod (telemetry-collect (_c (prototype SchedulerFastpathTelemetryCollector.)))
   (qualifier policy-append)
-  (let ((sk (unbox %sched-fp-sink-box)))
+  (let ((sk (%sched-fp-sink)))
     (if (still-telemetry-sink? sk)
       (telemetry-sink-snapshot sk)
       '())))
@@ -422,41 +443,53 @@
 ;; ============================================================================
 ;; Post-Bandwidth 120Hz Global FrameQuantumBank (`+epistemic-governor`)
 ;; Attached to `%server-credit-state` sidecar (preserves `make-server-state` ABI).
+;; RT-37b: Serialized under `c.vsync-mu` (`with-owned-mutex-wait`).
 ;; ============================================================================
 
 (def (server-vsync-frame-bank (st : server-state)) => frame-quantum-bank
   (%server-credit-state-frame-bank (%get-credit-state st)))
 
 (def (server-vsync-admit-fg! (st : server-state) (requested-us : :fixnum)) => :fixnum
-  (frame-bank-admit-fg! (server-vsync-frame-bank st) requested-us))
+  (let ((cs (%get-credit-state st)))
+    (using (c cs :- %server-credit-state)
+      (with-owned-mutex-wait c.vsync-mu
+        (frame-bank-admit-fg! c.frame-bank requested-us)))))
 
 (def (server-vsync-admit-bg! (st : server-state)
                              (requested-us : :fixnum)
                              (fg-waiting : :fixnum)
                              (host-pressure : :fixnum)) => :fixnum
-  (let ((fb (server-vsync-frame-bank st)))
-    (frame-quantum-bank-fg-waiting-set! fb (fxmax 0 fg-waiting))
-    (frame-quantum-bank-host-pressure-set! fb (fxmax 0 host-pressure))
-    (frame-bank-admit-bg! fb requested-us)))
+  (let ((cs (%get-credit-state st)))
+    (using (c cs :- %server-credit-state)
+      (with-owned-mutex-wait c.vsync-mu
+        (frame-quantum-bank-fg-waiting-set! c.frame-bank (fxmax 0 fg-waiting))
+        (frame-quantum-bank-host-pressure-set! c.frame-bank (fxmax 0 host-pressure))
+        (frame-bank-admit-bg! c.frame-bank requested-us)))))
 
 (def (server-vsync-reset-frame! (st : server-state)
                                 (fg-waiting 0)
                                 (host-pressure 0)) => :void
-  (frame-bank-reset-tick! (server-vsync-frame-bank st) fg-waiting host-pressure)
+  (let ((cs (%get-credit-state st)))
+    (using (c cs :- %server-credit-state)
+      (with-owned-mutex-wait c.vsync-mu
+        (frame-bank-reset-tick! c.frame-bank fg-waiting host-pressure))))
   (void))
 
 (def (server-vsync-metrics (st : server-state))
-  (let* ((fb (server-vsync-frame-bank st))
-         (fg (frame-quantum-bank-fg-used-us fb))
-         (bg (frame-quantum-bank-bg-used-us fb))
-         (hd (frame-bank-ui-headroom-us fb)))
-    (hash ("frame_budget_us" +vsync-frame-us+)
-          ("frame_epoch" (frame-quantum-bank-frame-epoch fb))
-          ("fg_used_us" fg)
-          ("bg_used_us" bg)
-          ("remaining_us" (frame-bank-remaining-us fb))
-          ("ui_headroom_us" hd)
-          ("fg_deferred" (frame-quantum-bank-fg-deferred fb))
-          ("bg_denials" (frame-quantum-bank-bg-denied-cnt fb))
-          ("invariants_ok" (and (fx<= (fx+ fg bg) +vsync-frame-bank-cap-us+)
-                                (fx>= hd (fx+ +vsync-ui-reserve-us+ +vsync-slc-guard-us+)))))))
+  (let ((cs (%get-credit-state st)))
+    (using (c cs :- %server-credit-state)
+      (with-owned-mutex-wait c.vsync-mu
+        (let* ((fb c.frame-bank)
+               (fg (frame-quantum-bank-fg-used-us fb))
+               (bg (frame-quantum-bank-bg-used-us fb))
+               (hd (frame-bank-ui-headroom-us fb)))
+          (hash ("frame_budget_us" +vsync-frame-us+)
+                ("frame_epoch" (frame-quantum-bank-frame-epoch fb))
+                ("fg_used_us" fg)
+                ("bg_used_us" bg)
+                ("remaining_us" (frame-bank-remaining-us fb))
+                ("ui_headroom_us" hd)
+                ("fg_deferred" (frame-quantum-bank-fg-deferred fb))
+                ("bg_denials" (frame-quantum-bank-bg-denied-cnt fb))
+                ("invariants_ok" (and (fx<= (fx+ fg bg) +vsync-frame-bank-cap-us+)
+                                      (fx>= hd (fx+ +vsync-ui-reserve-us+ +vsync-slc-guard-us+))))))))))

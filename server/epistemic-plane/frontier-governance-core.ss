@@ -11,6 +11,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism
         :tao3k/kontinuum/std/algorithms/reversible-epistemic-continuation
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation
@@ -43,7 +44,9 @@
   frontier-mcde-profile-epoch
   frontier-governance-epochs
   frontier-governance-all-engines-safe?
-  %frontier-lookup-motif-slot)
+  %frontier-lookup-motif-slot
+  %frontier-reserve-motif-slot
+  %frontier-publish-motif-slot!)
 
 (def +frontier-direct-motif-cap+  2048)
 (def +frontier-total-motif-cap+   4096)
@@ -58,11 +61,8 @@
 
 (defrules with-frontier-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu
+     body ...)))
 
 (defstruct frontier-governance-coord
   ((mu                    : :t)
@@ -94,8 +94,8 @@
    (esjs-engine           : esjs-store)
    (srt-engine            : srt-store)
    (mcde-engine           : mcde-store)
-   ;; Zero-GC still open-addressed exact-key overflow table for motif-key outside [0, 2047]
-   (unsat-overflow-keys   : :s64vector)
+   ;; Lock-free SRFI-230 atomic-fxbox open-addressed overflow table for motif-key outside [0, 2047]
+   (unsat-overflow-keys   : :vector)
    (unsat-count-b         : :t)
    (cartridge-key-seq-b   : :t)
    (lineage-pool          : :t)
@@ -145,7 +145,12 @@
          (esjs       (esjs-store-create 64))
          (srt        (srt-store-create 64 64))
          (mcde       (mcde-store-create))
-         (ovf-keys   (##still-copy (make-s64vector +frontier-direct-motif-cap+ 0))))
+         (ovf-keys   (let ((v (make-vector +frontier-direct-motif-cap+ #f)))
+                       (let lp ((i 0 :- :fixnum))
+                         (when (fx< i +frontier-direct-motif-cap+)
+                           (vector-set! v i (make-atomic-fxbox 0))
+                           (lp (fx+ i 1))))
+                       v)))
     (sev-seed-root-word! sev 0 safe-root)
     (when (fx= init-fast 1)
       (sev-seed-base-fast-state! sev 0))
@@ -229,9 +234,11 @@
          (srt-safe? (frontier-governance-coord-srt-engine coord))
          (mcde-safe? (frontier-governance-coord-mcde-engine coord)))))
 
-;; Resolve motif-key into a collision-free slot in `cccr-store`.
-;; Keys in [0, 2047] direct-map 1-to-1; out-of-range keys probe still `unsat-overflow-keys`
-;; (sentinel `0` is impossible for out-of-range keys) and map to slots [2048, 4095].
+;; RT-35c: Overflow-safe motif slot lookup / two-phase atomic reserve+publish.
+;; Keys in [0, 2047] direct-map 1-to-1; out-of-range keys probe atomic-fxbox
+;; `unsat-overflow-keys` (sentinel `0` is impossible for out-of-range keys) and
+;; map to slots [2048, 4095]. Uses `(fxand motif-key mask)` to avoid `fxabs`
+;; overflow on `most-negative-fixnum`.
 (def (%frontier-lookup-motif-slot (coord : frontier-governance-coord)
                                   (motif-key : :fixnum)
                                   (for-insert? : :boolean)) => :fixnum
@@ -239,19 +246,47 @@
     motif-key
     (let* ((ovf  (frontier-governance-coord-unsat-overflow-keys coord))
            (mask (fx- +frontier-direct-motif-cap+ 1))
-           (h0   (fxand (fxabs motif-key) mask)))
+           (h0   (fxand motif-key mask)))
       (let lp ((step 0))
         (if (fx>= step +frontier-direct-motif-cap+)
           -1
           (let* ((idx (fxand (fx+ h0 step) mask))
-                 (cur (s64vector-ref ovf idx)))
+                 (box (vector-ref ovf idx))
+                 (cur (atomic-fxbox-ref box (memory-order acquire))))
             (cond
               ((fx= cur motif-key)
                (fx+ +frontier-direct-motif-cap+ idx))
               ((fx= cur 0)
                (if for-insert?
                  (begin
-                   (s64vector-set! ovf idx motif-key)
+                   (atomic-fxbox-set! box motif-key (memory-order release))
                    (fx+ +frontier-direct-motif-cap+ idx))
                  -1))
               (else (lp (fx+ step 1))))))))))
+
+;; Reserve an existing or free slot under `coord.mu` WITHOUT publishing the key yet,
+;; so `cccr-admit-peer-clause!` becomes visible BEFORE wait-free readers observe the key.
+(def (%frontier-reserve-motif-slot (coord : frontier-governance-coord)
+                                   (motif-key : :fixnum)) => :fixnum
+  (if (and (fx>= motif-key 0) (fx< motif-key +frontier-direct-motif-cap+))
+    motif-key
+    (let* ((ovf  (frontier-governance-coord-unsat-overflow-keys coord))
+           (mask (fx- +frontier-direct-motif-cap+ 1))
+           (h0   (fxand motif-key mask)))
+      (let lp ((step 0))
+        (if (fx>= step +frontier-direct-motif-cap+)
+          -1
+          (let* ((idx (fxand (fx+ h0 step) mask))
+                 (cur (atomic-fxbox-ref (vector-ref ovf idx) (memory-order acquire))))
+            (if (or (fx= cur motif-key) (fx= cur 0))
+              (fx+ +frontier-direct-motif-cap+ idx)
+              (lp (fx+ step 1)))))))))
+
+(def (%frontier-publish-motif-slot! (coord : frontier-governance-coord)
+                                    (slot : :fixnum)
+                                    (motif-key : :fixnum)) => :void
+  (when (fx>= slot +frontier-direct-motif-cap+)
+    (let* ((ovf (frontier-governance-coord-unsat-overflow-keys coord))
+           (idx (fx- slot +frontier-direct-motif-cap+)))
+      (atomic-fxbox-set! (vector-ref ovf idx) motif-key (memory-order release))))
+  (void))

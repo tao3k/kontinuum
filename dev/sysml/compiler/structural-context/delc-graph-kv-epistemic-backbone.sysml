@@ -654,6 +654,50 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             moeStrataPostCloseFrozen;
     }
 
+    requirement def <'REQ-DELC-18'> Wave6RedTeamOverclockFrontierShortCircuitCreditDualSlotAndSchedulerClosureRequirement {
+        doc /* Wave-6 Red-Team Hardening across Lazy Overclock, Frontier Governance, Short-Circuit Serving,
+             * Scheduler Credit, Dual-Slot Pipeline, and Epistemic Frame Scheduler (RT-34..RT-39):
+             * (1) RT-34: `lazy-overclock.ss` preserves pinned GPU-active hot-pool slab bytes as an
+             *     eviction/shed floor on lane 0, releases Tier-1 hot-pool slabs on BOTH cold unload
+             *     and warm export, and enforces an exact-once atomic `lazy-overclock-destroy!` freeze.
+             * (2) RT-35: `frontier-governance*.ss` enforces the cumulative <= 500 us E-core anti-DoS
+             *     frame ceiling without auto-reset bypass (explicit `frontier-begin-antidos-frame!`),
+             *     serializes residual predictor/admission/packing epoch checks under `coord.mu` via
+             *     `:std/sync/mutex-guard`, and uses atomic two-phase overflow motif publish with
+             *     honest `'reject-overflow-full` reporting.
+             * (3) RT-36: `short-circuit-serving.ss` isolates concurrent L2 slow-path callers with
+             *     per-item completion envelopes (zero cross-tenant hijack, zero wrong-slot L0 poison),
+             *     serializes `frame-bank` transitions under `elevator-mu`, uses atomic `perm-dfa-box`,
+             *     and enforces an exact-once `epistemic-serving-plane-close!` freeze.
+             * (4) RT-37: `scheduler-credit.ss` deduplicates concurrent 4D Stock request & parked lease
+             *     admissions under `admit-mu` (zero lease leak), serializes `server-vsync-*` under
+             *     `vsync-mu`, and stores `%sched-fp-sink-box` in an atomic-box.
+             * (5) RT-38: `dual-slot-pipeline.ss` enforces linearizable single-GPU ownership via CAS
+             *     (`gpu-exec-owner -1 -> s`) on both live and actor paths (Lean Theorem 3 mutual
+             *     exclusion), bumps epoch monotonically on forced reset, and adds a close fence.
+             * (6) RT-39: `epistemic-frame-scheduler.ss` migrates all 7 mutexes to `:std/sync/mutex-guard`,
+             *     sanitizes non-finite `delta-entropy-bits`, serializes TLB quota checks inside `mu`,
+             *     mirrors UI headroom atomically, and enforces an exact-once close freeze. */
+    }
+
+    requirement <'REQ-DELC-18'> reqDelc18 : Wave6RedTeamOverclockFrontierShortCircuitCreditDualSlotAndSchedulerClosureRequirement;
+
+    calc def Wave6RedTeamClosureSafe {
+        in lazyOverclockPinnedWarmDestroySafe : Boolean;
+        in frontierAntiDosResidualOverflowSafe : Boolean;
+        in shortCircuitPerItemEnvelopeCloseSafe : Boolean;
+        in creditDedupAndVsyncSerialized : Boolean;
+        in dualSlotAtomicGpuOwnerSafe : Boolean;
+        in frameSchedGuardQuotaFiniteCloseSafe : Boolean;
+        return ok : Boolean =
+            lazyOverclockPinnedWarmDestroySafe and
+            frontierAntiDosResidualOverflowSafe and
+            shortCircuitPerItemEnvelopeCloseSafe and
+            creditDedupAndVsyncSerialized and
+            dualSlotAtomicGpuOwnerSafe and
+            frameSchedGuardQuotaFiniteCloseSafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -698,6 +742,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityLineagePoolSafe(0, 0, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
         attribute p17Wave5RedTeamClosure : Boolean =
             Wave5RedTeamClosureSafe(true, true, true, true, true, true);
+        attribute p18Wave6RedTeamClosure : Boolean =
+            Wave6RedTeamClosureSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -768,6 +814,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not Wave5RedTeamClosureSafe(false, false, true, true, true, true);
         attribute n34RejectRingWrapClobberOrBackboneToctou : Boolean =
             not Wave5RedTeamClosureSafe(true, true, false, false, false, false);
+        attribute n35RejectPinnedSlabYankOrAntiDosReset : Boolean =
+            not Wave6RedTeamClosureSafe(false, false, true, true, true, true);
+        attribute n36RejectElevatorHijackOrDoubleGpuExec : Boolean =
+            not Wave6RedTeamClosureSafe(true, true, false, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -776,7 +826,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
             p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
-            p16SingleAuthorityLineagePool and p17Wave5RedTeamClosure and
+            p16SingleAuthorityLineagePool and p17Wave5RedTeamClosure and p18Wave6RedTeamClosure and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -793,6 +843,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n28RejectFabricRevokeResurrectOrPackUaf and n29RejectUnleasedForkOrStaleMconeMerge and
             n30RejectParallelServerLineageOrRawMutex and n31RejectSeqlockQuarantineLeakOrOddParity and
             n32RejectCursorRegressionOrTruncatedCycleCheck and
-            n33RejectCoalescerAbortEscapeOrWatchCloneUaf and n34RejectRingWrapClobberOrBackboneToctou;
+            n33RejectCoalescerAbortEscapeOrWatchCloneUaf and n34RejectRingWrapClobberOrBackboneToctou and
+            n35RejectPinnedSlabYankOrAntiDosReset and n36RejectElevatorHijackOrDoubleGpuExec;
     }
 }

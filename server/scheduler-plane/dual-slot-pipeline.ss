@@ -15,6 +15,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/actor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -24,6 +25,9 @@
         create-dual-slot-pipeline
         dual-slot-pipeline-slot-state
         dual-slot-pipeline-epoch
+        dual-slot-pipeline-gpu-owner
+        dual-slot-pipeline-closed?
+        dual-slot-pipeline-close!
         dual-slot-pipeline-telemetry
         proto:/kontinuum-dual-slot
         start-dual-slot-actors!
@@ -63,24 +67,49 @@
 (def *ds-default-timeout-s* 120.0)
 (def *ds-default-pipe-mu*   (make-mutex 'dual-slot-default-pipe))
 
-;; Disjoint Double-Buffered Slot Pipeline (ZERO mutexes — 100% SRFI-230 atomics!)
+;; Disjoint Double-Buffered Slot Pipeline (ZERO hot-path mutexes — 100% SRFI-230 atomics!)
 (defstruct dual-slot-pipeline
-  ((slot-words   : :vector)   ;; vector[2] of SRFI-230 atomic-fxbox (packed state|slot|epoch)
-   (slot-payload : :vector)   ;; vector[2] of disjoint wave payloads (slot 0 vs slot 1)
-   gpu-slot                   ;; atomic-fxbox (0 or 1)
+  ((slot-words     : :vector) ;; vector[2] of SRFI-230 atomic-fxbox (packed state|slot|epoch)
+   (slot-payload   : :vector) ;; vector[2] of disjoint wave payloads (slot 0 vs slot 1)
+   gpu-slot                   ;; atomic-fxbox (last executed GPU slot: 0 or 1)
+   gpu-exec-owner             ;; RT-38a: atomic-fxbox (-1=free, 0/1=active GPU_EXEC owner)
    epoch-clock                ;; atomic-fxbox (monotonic)
+   closed-b                   ;; RT-38b: atomic-fxbox (0=open, 1=closed)
    lane-a-peer                ;; Peer | #f (Lane-A GPU execution actor)
    lane-b-peer)               ;; Peer | #f (Lane-B CPU prep/lookahead/retire actor)
   final: #t)
 
 (def *ds-default-pipe*      #f)
 
+(def (%pipe-try-claim-gpu-owner! (p : dual-slot-pipeline) (s : :fixnum)) => :boolean
+  (fx= (atomic-fxbox-compare-and-swap!
+         (dual-slot-pipeline-gpu-exec-owner p) -1 s (memory-order acquire-release))
+       -1))
+
+(def (%pipe-release-gpu-owner! (p : dual-slot-pipeline) (s : :fixnum)) => :void
+  (atomic-fxbox-compare-and-swap!
+    (dual-slot-pipeline-gpu-exec-owner p) s -1 (memory-order acquire-release))
+  (void))
+
+(def (dual-slot-pipeline-gpu-owner (p : dual-slot-pipeline)) => :fixnum
+  (atomic-fxbox-ref (dual-slot-pipeline-gpu-exec-owner p) (memory-order acquire)))
+
+(def (dual-slot-pipeline-closed? (p : dual-slot-pipeline)) => :boolean
+  (fx= (atomic-fxbox-ref (dual-slot-pipeline-closed-b p) (memory-order acquire)) 1))
+
+(def (dual-slot-pipeline-close! (p : dual-slot-pipeline)) => :boolean
+  (fx= (atomic-fxbox-swap! (dual-slot-pipeline-closed-b p) 1 (memory-order acquire-release)) 0))
+
+;; RT-38b: ABA-safe monotonic epoch bump + GPU ownership release on forced reset.
 (def (pipe-force-reset-slot! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
   (let* ((s (fxand slot 1))
          (box (vector-ref (dual-slot-pipeline-slot-words p) s))
-         (ep (pipe-word-epoch (atomic-fxbox-ref box (memory-order acquire)))))
+         (next-ep (fx+ (atomic-fxbox-fetch-add!
+                         (dual-slot-pipeline-epoch-clock p) 1 (memory-order acquire-release))
+                       1)))
     (vector-set! (dual-slot-pipeline-slot-payload p) s #f)
-    (atomic-fxbox-set! box (pipe-pack-word +SLOT-IDLE+ s ep) (memory-order release))
+    (atomic-fxbox-set! box (pipe-pack-word +SLOT-IDLE+ s next-ep) (memory-order release))
+    (%pipe-release-gpu-owner! p s)
     (atomic-fxbox-fetch-add! *ds-aborted-unwinds* 1 (memory-order relaxed))
     (void)))
 
@@ -90,6 +119,8 @@
         (sp (vector #f #f)))
     (make-dual-slot-pipeline
       sw sp
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox -1)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       #f #f)))
@@ -149,12 +180,14 @@
                        (lambda (e) (--> (ds-err-reply e)))
                        (lambda ()
                          (let* ((s (fxand (:- slot :fixnum) 1))
-                                (peer-st (dual-slot-pipeline-slot-state p (fx- 1 s)))
                                 (done? #f))
-                           ;; Strictly enforce Lean Theorem 3: peer slot MUST NOT be in GPU_EXEC!
-                           (when (fx= peer-st +SLOT-GPU-EXEC+)
+                           ;; RT-38a: Atomic single-GPU ownership CAS enforces Lean Theorem 3 under SMP!
+                           (when (dual-slot-pipeline-closed? p)
+                             (error "dual-slot pipeline closed" s))
+                           (unless (%pipe-try-claim-gpu-owner! p s)
                              (error "dual-slot double-gpu-exec invariant violation" s))
                            (unless (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)
+                             (%pipe-release-gpu-owner! p s)
                              (error "dual-slot lane-a expected READY slot" s))
                            ;; BUG D fix (ADR-0071 Step 1): dynamic-wind resets slot to IDLE on throw.
                            (dynamic-wind
@@ -167,6 +200,7 @@
                                  (vector-set! (dual-slot-pipeline-slot-payload p) s out)
                                  (unless (pipe-slot-transition! p s +SLOT-GPU-EXEC+ +SLOT-RETIRE+ #t)
                                    (error "dual-slot lane-a failed GPU_EXEC->RETIRE transition" s))
+                                 (%pipe-release-gpu-owner! p s)
                                  (set! done? #t)
                                  (--> out)))
                              (lambda ()
@@ -291,20 +325,20 @@
 ;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (ADR-0071 Step 1) ──
 
 (def (ensure-default-dual-slot-pipeline!) => dual-slot-pipeline
-  (mutex-lock! *ds-default-pipe-mu*)
-  (let ((p (or *ds-default-pipe*
-               (let ((np (create-dual-slot-pipeline)))
-                 (set! *ds-default-pipe* np)
-                 np))))
-    (mutex-unlock! *ds-default-pipe-mu*)
-    p))
+  (:- (with-owned-mutex-wait *ds-default-pipe-mu*
+        (or *ds-default-pipe*
+            (let ((np (create-dual-slot-pipeline)))
+              (set! *ds-default-pipe* np)
+              np)))
+      dual-slot-pipeline))
 
 (def (shutdown-default-dual-slot-pipeline!) => :void
-  (mutex-lock! *ds-default-pipe-mu*)
-  (let ((p *ds-default-pipe*))
-    (set! *ds-default-pipe* #f)
-    (mutex-unlock! *ds-default-pipe-mu*)
+  (let ((p (with-owned-mutex-wait *ds-default-pipe-mu*
+             (let ((cur *ds-default-pipe*))
+               (set! *ds-default-pipe* #f)
+               cur))))
     (when p
+      (dual-slot-pipeline-close! p)
       (stop-dual-slot-actors! p)
       (when (not (fx= (dual-slot-pipeline-slot-state p 0) +SLOT-IDLE+))
         (pipe-force-reset-slot! p 0))
@@ -313,19 +347,38 @@
   (void))
 
 (def (dual-slot-live-begin! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
-  (let ((s (fxand slot 1)))
-    (and (pipe-slot-transition! p s +SLOT-IDLE+ +SLOT-PREP+ #f)
-         (pipe-slot-transition! p s +SLOT-PREP+ +SLOT-READY+ #t))))
+  (if (dual-slot-pipeline-closed? p)
+    #f
+    (let ((s (fxand slot 1)))
+      (and (pipe-slot-transition! p s +SLOT-IDLE+ +SLOT-PREP+ #f)
+           (pipe-slot-transition! p s +SLOT-PREP+ +SLOT-READY+ #t)))))
 
+;; RT-38a: Enforce atomic single-GPU mutual exclusion (Lean Theorem 3) for exclusive
+;; (`overlapped? = #f`) waves via `gpu-exec-owner` CAS `-1 -> s`, while allowing
+;; explicitly pipelined dual-buffer overlap (`overlapped? = #t`) ONLY on the disjoint
+;; peer slot (`gpu-owner != s`, never double-executing the same slot).
 (def (dual-slot-live-exec! (p : dual-slot-pipeline) (slot : :fixnum) (overlapped? : :boolean)) => :boolean
-  (let* ((s (fxand slot 1))
-         (ok? (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)))
-    (when ok?
-      (atomic-fxbox-set! (dual-slot-pipeline-gpu-slot p) s (memory-order release))
-      (atomic-fxbox-fetch-add! *ds-slot-flips* 1 (memory-order relaxed))
-      (when overlapped?
-        (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed))))
-    ok?))
+  (if (dual-slot-pipeline-closed? p)
+    #f
+    (let* ((s (fxand slot 1))
+           (claimed? (%pipe-try-claim-gpu-owner! p s))
+           (allowed? (or claimed?
+                         (and overlapped?
+                              (not (fx= (dual-slot-pipeline-gpu-owner p) s))))))
+      (if (not allowed?)
+        #f
+        (let ((ok? (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)))
+          (if ok?
+            (begin
+              (atomic-fxbox-set! (dual-slot-pipeline-gpu-slot p) s (memory-order release))
+              (atomic-fxbox-fetch-add! *ds-slot-flips* 1 (memory-order relaxed))
+              (when overlapped?
+                (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed)))
+              #t)
+            (begin
+              (when claimed?
+                (%pipe-release-gpu-owner! p s))
+              #f)))))))
 
 (def (dual-slot-live-retire! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
   (let ((s (fxand slot 1)))
@@ -333,6 +386,7 @@
              (pipe-slot-transition! p s +SLOT-RETIRE+ +SLOT-IDLE+ #f))
       (begin
         (vector-set! (dual-slot-pipeline-slot-payload p) s #f)
+        (%pipe-release-gpu-owner! p s)
         (atomic-fxbox-fetch-add! *ds-waves-completed* 1 (memory-order relaxed))
         #t)
       (begin

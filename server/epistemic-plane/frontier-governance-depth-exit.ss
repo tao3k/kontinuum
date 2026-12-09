@@ -165,24 +165,30 @@
     ((or (fx< check-us 0) (fx<= slice-us 0) (fx> slice-us +frontier-max-vsync-us+))
      (atomic-fxbox-fetch-add! (frontier-governance-coord-depth-exit-blocks coord) 1)
      (values #f 'reject-invalid-budget -1 0))
-    ((not (and (fx= req-graph-ep (frontier-graph-epoch coord))
-               (fx= req-rewind-ep (frontier-rewind-epoch coord))))
-     (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
-     (values #f 'reject-stale-residual-epoch -1 0))
     (else
-     (let-values (((ok? status exit-l saved-b)
-                   (mcde-exit-and-pack-residual!
-                     (frontier-governance-coord-mcde-engine coord)
-                     (frontier-governance-coord-srt-engine coord)
-                     logits-pairs start-layer check-us slice-us
-                     raw-in res-in proof-bits lane-res-bits raw-bits energy-pj)))
-       (if ok?
-         (begin
-           (atomic-fxbox-fetch-add! (frontier-governance-coord-residuals-admitted coord) 1)
-           (when (eq? status 'early-exit-residual-packed)
-             (atomic-fxbox-fetch-add! (frontier-governance-coord-depth-exits-cert coord) 1)))
-         (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1))
-       (values ok? status exit-l saved-b)))))
+     (with-frontier-lock (frontier-governance-coord-mu coord)
+       (cond
+         ((frontier-governance-closed? coord)
+          (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
+          (values #f 'reject-closed -1 0))
+         ((not (and (fx= req-graph-ep (frontier-graph-epoch coord))
+                    (fx= req-rewind-ep (frontier-rewind-epoch coord))))
+          (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
+          (values #f 'reject-stale-residual-epoch -1 0))
+         (else
+          (let-values (((ok? status exit-l saved-b)
+                        (mcde-exit-and-pack-residual!
+                          (frontier-governance-coord-mcde-engine coord)
+                          (frontier-governance-coord-srt-engine coord)
+                          logits-pairs start-layer check-us slice-us
+                          raw-in res-in proof-bits lane-res-bits raw-bits energy-pj)))
+            (if ok?
+              (begin
+                (atomic-fxbox-fetch-add! (frontier-governance-coord-residuals-admitted coord) 1)
+                (when (eq? status 'early-exit-residual-packed)
+                  (atomic-fxbox-fetch-add! (frontier-governance-coord-depth-exits-cert coord) 1)))
+              (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1))
+            (values ok? status exit-l saved-b))))))))
 
 ;; Closed-fenced online Lipschitz profile calibration (`mcde-calibrate-profile!`)
 ;; with monotonic `mcde-profile-epoch-b` advance.

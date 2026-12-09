@@ -59,6 +59,7 @@
   frontier-motif-refuted?
   frontier-admit-portable-cartridge!
   frontier-revoke-foreign-namespace!
+  frontier-begin-antidos-frame!
   frontier-ingest-byzantine-pcm!
   frontier-evolve-verifier-tactic!
   frontier-advance-godelian-epoch!
@@ -207,29 +208,38 @@
         (cond
           ((eq? decision 'refute-pre-execution)
            (if (unsat-core-clause-admissible? witness-verified? clause-non-empty?)
-             (let ((should-quarantine? #f))
+             (let ((outcome 'cached))
                (with-frontier-lock (frontier-governance-coord-mu coord)
-                 (unless (frontier-governance-closed? coord)
-                   (let* ((cccr (frontier-governance-coord-cccr-engine coord))
-                          (slot (%frontier-lookup-motif-slot coord motif-key #t)))
-                     (when (fx>= slot 0)
-                       (unless (cccr-forbidden-fast? cccr slot)
-                         (let ((cone-bit (fxarithmetic-shift-left 1 (fxand (fxabs motif-key) 31)))
-                               (w-dig    (fxior (fxabs motif-key) 1)))
-                           (cccr-admit-peer-clause! cccr slot cone-bit w-dig (lambda (_m _c) #f))
-                           (atomic-fxbox-fetch-add! (frontier-governance-coord-unsat-count-b coord) 1)
-                           (set! should-quarantine? #t)))))))
-               (if should-quarantine?
-                 (let ((lp (frontier-governance-coord-lineage-pool coord)))
-                   (when (lineage-pool? lp)
-                     (lineage-pool-quarantine! lp motif-key))
-                   (atomic-fxbox-fetch-add! (frontier-governance-coord-motifs-refuted coord) 1)
-                   'refute-pre-execution)
                  (if (frontier-governance-closed? coord)
-                   'reject-closed
-                   (begin
-                     (atomic-fxbox-fetch-add! (frontier-governance-coord-unsat-cache-blocks coord) 1)
-                     'refute-cached-unsat-core))))
+                   (set! outcome 'closed)
+                   (let* ((cccr (frontier-governance-coord-cccr-engine coord))
+                          (slot (%frontier-reserve-motif-slot coord motif-key)))
+                     (cond
+                       ((fx< slot 0)
+                        (set! outcome 'overflow-full))
+                       ((cccr-forbidden-fast? cccr slot)
+                        (set! outcome 'cached))
+                       (else
+                        (let ((cone-bit (fxarithmetic-shift-left 1 (fxand motif-key 31)))
+                              (w-dig    (fxior (fxand motif-key #x3FFFFFFF) 1)))
+                          (cccr-admit-peer-clause! cccr slot cone-bit w-dig (lambda (_m _c) #f))
+                          (%frontier-publish-motif-slot! coord slot motif-key)
+                          (atomic-fxbox-fetch-add! (frontier-governance-coord-unsat-count-b coord) 1)
+                          (set! outcome 'refuted)))))))
+               (cond
+                 ((eq? outcome 'refuted)
+                  (let ((lp (frontier-governance-coord-lineage-pool coord)))
+                    (when (lineage-pool? lp)
+                      (lineage-pool-quarantine! lp motif-key))
+                    (atomic-fxbox-fetch-add! (frontier-governance-coord-motifs-refuted coord) 1)
+                    'refute-pre-execution))
+                 ((eq? outcome 'closed)
+                  'reject-closed)
+                 ((eq? outcome 'overflow-full)
+                  'reject-overflow-full)
+                 (else
+                  (atomic-fxbox-fetch-add! (frontier-governance-coord-unsat-cache-blocks coord) 1)
+                  'refute-cached-unsat-core)))
              (begin
                (atomic-fxbox-fetch-add! (frontier-governance-coord-censorship-blocked coord) 1)
                'reject-unverified-censorship)))
@@ -301,7 +311,19 @@
                              next (memory-order release))
           next)))))
 
-;; 5. Super-Byzantine Proof-Carrying CRDT Mesh Ingestion (<= 500 us E-core anti-DoS cap)
+;; Explicit frame boundary reset for the 500 us E-core anti-DoS budget (RT-35a).
+(def (frontier-begin-antidos-frame! (coord : frontier-governance-coord)
+                                    (now-us : :fixnum := 0)) => :boolean
+  (if (frontier-governance-closed? coord)
+    #f
+    (with-frontier-lock (frontier-governance-coord-mu coord)
+      (if (frontier-governance-closed? coord)
+        #f
+        (begin
+          (byzantine-mesh-begin-frame! (frontier-governance-coord-mesh-engine coord) (fxmax 0 now-us))
+          #t)))))
+
+;; 5. Super-Byzantine Proof-Carrying CRDT Mesh Ingestion (strict cumulative <= 500 us E-core anti-DoS cap)
 (def (frontier-ingest-byzantine-pcm! (coord : frontier-governance-coord)
                                      (pcm-mask : :fixnum)
                                      (local-proof-ok? : :boolean)
@@ -319,20 +341,21 @@
           (begin
             (atomic-fxbox-fetch-add! (frontier-governance-coord-byzantine-rejected coord) 1)
             (values 'reject-closed cur-mask))
-          (let* ((host-cap (frontier-governance-coord-host-cap-ceiling coord))
-                 (min-rev  (atomic-fxbox-ref (frontier-governance-coord-foreign-rev-epoch-b coord) (memory-order acquire)))
-                 (mesh     (frontier-governance-coord-mesh-engine coord))
-                 (verdict  (if (fx< pcm-rev-epoch min-rev)
-                             'reject-stale-revocation-epoch
-                             (byzantine-packet-admit-decision local-proof-ok? req-cap host-cap ecore-verify-us))))
+          (let* ((host-cap  (frontier-governance-coord-host-cap-ceiling coord))
+                 (min-rev   (atomic-fxbox-ref (frontier-governance-coord-foreign-rev-epoch-b coord) (memory-order acquire)))
+                 (mesh      (frontier-governance-coord-mesh-engine coord))
+                 (cost-us   (fxmax 1 ecore-verify-us))
+                 (used-us   (byzantine-mesh-frame-verify-us mesh))
+                 ;; RT-35a: Enforce cumulative frame anti-DoS cap strictly without auto-reset!
+                 (verdict   (cond
+                              ((fx< pcm-rev-epoch min-rev) 'reject-stale-revocation-epoch)
+                              ((fx> (fx+ used-us cost-us) +frontier-max-antidos-us+) 'drop-antidos-budget)
+                              (else (byzantine-packet-admit-decision local-proof-ok? req-cap host-cap ecore-verify-us)))))
             (if (eq? verdict 'merge-crdt-verified)
               (let ((merged (crdt-semilattice-merge-mask cur-mask pcm-mask)))
-                (when (fx> (fx+ (byzantine-mesh-frame-verify-us mesh) (fxmax 1 ecore-verify-us))
-                           +frontier-max-antidos-us+)
-                  (byzantine-mesh-begin-frame! mesh 0))
                 (byzantine-mesh-admit-pcm!
-                  mesh (fxior (fxabs pcm-mask) 1) req-cap pcm-rev-epoch 1
-                  (fxmax 1 ecore-verify-us) (lambda (_d _c _r) local-proof-ok?))
+                  mesh (fxior (fxand pcm-mask #x3FFFFFFF) 1) req-cap pcm-rev-epoch 1
+                  cost-us (lambda (_d _c _r) local-proof-ok?))
                 (atomic-fxbox-set! (frontier-governance-coord-crdt-verified-mask-b coord)
                                    merged (memory-order release))
                 (atomic-fxbox-fetch-add! (frontier-governance-coord-byzantine-merged coord) 1)
@@ -488,13 +511,16 @@
             (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-silicon-blk coord) 1)
             (values #f 'reject-stale-silicon-epoch 0)))))))
 
-;; 9. Bijective Semantic Residual Transport Predictor & Epoch-Fenced Admission
+;; 9. Bijective Semantic Residual Transport Predictor & Serialized Dual-Epoch Admission (RT-35b)
 (def (frontier-set-residual-predictor! (coord : frontier-governance-coord)
                                        (lane : :fixnum)
                                        (sym-pred : :fixnum)) => :boolean
   (if (frontier-governance-closed? coord)
     #f
-    (srt-set-sym-pred! (frontier-governance-coord-srt-engine coord) lane sym-pred)))
+    (with-frontier-lock (frontier-governance-coord-mu coord)
+      (if (frontier-governance-closed? coord)
+        #f
+        (srt-set-sym-pred! (frontier-governance-coord-srt-engine coord) lane sym-pred)))))
 
 (def (frontier-admit-semantic-residual! (coord : frontier-governance-coord)
                                         (lane : :fixnum)
@@ -509,20 +535,25 @@
     (begin
       (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
       'reject-closed)
-    (let ((gep (atomic-fxbox-ref (frontier-governance-coord-graph-epoch-b coord) (memory-order acquire)))
-          (rep (atomic-fxbox-ref (frontier-governance-coord-rewind-epoch-b coord) (memory-order acquire))))
-      (if (and (fx= req-graph-ep gep) (fx= req-rewind-ep rep))
-        (let ((verdict (srt-admit-scalar-frame!
-                         (frontier-governance-coord-srt-engine coord)
-                         lane raw-val sent-res proof-bits res-bit-width raw-bits)))
-          (if (or (eq? verdict 'admitted-entailed-zero-bit)
-                  (eq? verdict 'admitted-bijective-residual))
-            (atomic-fxbox-fetch-add! (frontier-governance-coord-residuals-admitted coord) 1)
-            (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1))
-          verdict)
+    (with-frontier-lock (frontier-governance-coord-mu coord)
+      (if (frontier-governance-closed? coord)
         (begin
           (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
-          'reject-stale-residual-epoch)))))
+          'reject-closed)
+        (let ((gep (atomic-fxbox-ref (frontier-governance-coord-graph-epoch-b coord) (memory-order acquire)))
+              (rep (atomic-fxbox-ref (frontier-governance-coord-rewind-epoch-b coord) (memory-order acquire))))
+          (if (and (fx= req-graph-ep gep) (fx= req-rewind-ep rep))
+            (let ((verdict (srt-admit-scalar-frame!
+                             (frontier-governance-coord-srt-engine coord)
+                             lane raw-val sent-res proof-bits res-bit-width raw-bits)))
+              (if (or (eq? verdict 'admitted-entailed-zero-bit)
+                      (eq? verdict 'admitted-bijective-residual))
+                (atomic-fxbox-fetch-add! (frontier-governance-coord-residuals-admitted coord) 1)
+                (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1))
+              verdict)
+            (begin
+              (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
+              'reject-stale-residual-epoch)))))))
 
 ;; 10. Wait-Free Telemetry Snapshot across all nine unified frontier engines
 (def (frontier-governance-telemetry (coord : frontier-governance-coord)) => :list
