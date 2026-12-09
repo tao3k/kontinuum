@@ -54,7 +54,8 @@
                reversible-epistemic-continuation: [AlgorithmContract]
                byzantine-epistemic-mesh: [AlgorithmContract]
                graph-diff-morphism: [AlgorithmContract]
-               counterfactual-causal-refutation: [AlgorithmContract])
+               counterfactual-causal-refutation: [AlgorithmContract]
+               self-evolving-verifier: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

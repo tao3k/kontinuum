@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0212: Wave-22 Still-Bitset Self-Evolving Verifier & Sovereign Godelian Boundary
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0212: Wave-22 Dual L1D Still-Bitset Self-Evolving Verifier & Sovereign Godelian Escape Boundary :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0212
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: SelfEvolvingVerifierStillBitset
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SelfEvolvingVerifierStillBitsetSafety.lean
+:END:
+
+** 1. Context & Problem Statement
+
+Ceiling XII ([[file:../designs/self-evolving-oracle-godel-boundary-architecture.org][self-evolving-oracle-godel-boundary-architecture.org]], =REQ-SEOG-1..4=) previously existed only as three stateless predicates inside =std/algorithms/epistemic-frontier-kernels.ss=, lacking an L1-resident immortal =still= bitset substrate, lock-free True-SMP seqlock fast path, anti-self-endorsement firewall (=REQ-LECQC-4=), sovereign Godelian root-epoch ledger, and live cross-engine bridges into Wave-21 =CounterfactualCausalRefutationEngine.= (#37), Wave-19 =ByzantineEpistemicMeshEngine.= (#35), and Ceiling XXXIX's independent PCC verifier (=causal-cert-verifier.ss=).
+
+** 2. Decision
+
+Promote Ceiling XII to the 38th =Std.Algorithms= engine (=+self-evolving-verifier=, =SelfEvolvingVerifierEngine.=) inside [[file:../../std/algorithms/self-evolving-verifier.ss][self-evolving-verifier.ss]] with zero new FFI, zero raw JSON strings, zero =Any= contracts, and <= 800 lines:
+
+1. *Dual L1D Immortal `still` Bitsets & 128B Cache-Line Audit Slab*:
+   - =root-bits= and =fast-bits= are immortal =##still-copy= =u32vector= bitsets (512B each for 4,096 states = 4 Apple M2 128B L1D cache lines), paired with immortal =tactic-gen-slab=, =root-epoch-slab=, 24B =hash-scratch=, and a compiled 128B cache-line-isolated =define-still-slab-schema sev-audit-cell= slab.
+2. *Hygienic Zero-Closure Seqlock & SpinLock Discipline*:
+   - Hygienic =(defrules %seqlock-read ...)= expands into wait-free/lock-free SRFI-230 =atomic-fxbox= readers (=0.00 B/op=, =dGC=0=) paired with zero-closure =SpinLock= writers.
+3. *Machine-Verified `REQ-SEOG-1..4` & `REQ-LECQC-4` Gates*:
+   - Every autonomous tactic composition verifies =proposer != endorser=, =proof-verified? = #t=, and bitwise =(tactic & ~root) == 0= before monotonic OR-union into =fast-bits=, guaranteeing =unsoundAdmissions == 0=, zero-regression coverage, and exact conservation =uncoveredValid + fastCovered == rootValid=.
+   - Unauthenticated or wrongly signed Godelian axiom expansions halt at ='halted-escape-boundary= with immutable =rootEpoch=; only =humanSigned = #t= with matching positive sovereign signature advances =rootEpoch -> rootEpoch + 1= while conservatively extending =root-bits= so =fast <= root= remains invariant.
+   - Order-invariant 56-bit XOR-folded =Std.Ops= =fnv64-u8vector-range= chain proof digests seal admitted =(root-epoch, state-id)= pairs.
+4. *Three Live Cross-Engine Bridges*:
+   - =sev-gate-with-cccr!= / =sev-joint-decide-fast= enforce joint orthogonality (=fast &&& forbidden == 0=) with Wave-21 =CounterfactualCausalRefutationEngine.= (#37).
+   - =sev-publish-tactic-to-mesh!= publishes locally refined tactics to Wave-19 =ByzantineEpistemicMeshEngine.= (#35) at the live revocation epoch.
+   - =sev-certify-pcc-tactic!= promotes Ceiling XXXIX independent PCC verdicts (=causal-cert-verifier.ss=) into the L1 fast oracle under anti-self-endorsement and zero-false-prune guards.
+5. *Deep `Std.*` / POO / CLOS-MOP Convergence*:
+   - =Std.Codec= 8-slot =defstaged-json-codec sev-evolution-wire= + sealed =SevEvolutionPacketContract=, =Std.Protocols= CLOS-MOP =sev-regime-policy= + =clos-gen-cache-call-fast!=, native =:std/interface= =EpistemicStage= (=sev-verifier-stage=), =Std.Telemetry= =(qualifier policy-append)= =SevTelemetryCollector.=, and sealed =SevEngineContract=.
+
+** 3. Formal & Empirical Verification
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SelfEvolvingVerifierStillBitsetSafety.lean][SelfEvolvingVerifierStillBitsetSafety.lean]] (zero imports, =-DwarningAsError=true=, =0 sorry=, =0 axioms=, =34/34= theorems).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/self-evolving-verifier-still-bitset.sysml][self-evolving-verifier-still-bitset.sysml]] (=sysml -validate -strict=, =0 errors=, 5 verification witnesses =reqSevSlab1..5=).
+- *True-SMP Silicon Gate*: [[file:../../t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss][std-wave-twentytwo-self-evolving-verifier-test.ss]] (=Std.Testing= PBT, O(1) =complexity-law=, all 3 live bridges incl. real =causal-verify-proof-certificate=, 8-worker True-SMP seqlock stress, and calibrated GCC-16 =-O= =.o1= Apple M2 Pro benchmarks).

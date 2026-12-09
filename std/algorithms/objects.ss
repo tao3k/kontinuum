@@ -40,7 +40,8 @@
         (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.)
         (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.)
         (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.)
-        (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.))
+        (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.)
+        (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -81,4 +82,5 @@
   ReversibleContinuationEngine.
   ByzantineEpistemicMeshEngine.
   GraphDiffMorphismEngine.
-  CounterfactualCausalRefutationEngine.)
+  CounterfactualCausalRefutationEngine.
+  SelfEvolvingVerifierEngine.)

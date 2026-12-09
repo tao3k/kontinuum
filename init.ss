@@ -60,7 +60,8 @@
       +reversible-epistemic-continuation
       +byzantine-epistemic-mesh
       +graph-diff-morphism
-      +counterfactual-causal-refutation)
+      +counterfactual-causal-refutation
+      +self-evolving-verifier)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

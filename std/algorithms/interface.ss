@@ -90,7 +90,8 @@
                           reversible-epistemic-continuation: impl.ReversibleContinuationEngine.
                           byzantine-epistemic-mesh: impl.ByzantineEpistemicMeshEngine.
                           graph-diff-morphism: impl.GraphDiffMorphismEngine.
-                          counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.)))
+                          counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.
+                          self-evolving-verifier: impl.SelfEvolvingVerifierEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -127,4 +128,5 @@
               reversible-epistemic-continuation
               byzantine-epistemic-mesh
               graph-diff-morphism
-              counterfactual-causal-refutation))
+              counterfactual-causal-refutation
+              self-evolving-verifier))
