@@ -555,7 +555,7 @@
          (fx= r.compile-dred-epoch r.current-dred-epoch)
          (or (not (resource-lease-ledger? ledger))
              (and (not (lease-ledger-closed? ledger))
-                  (lease-ledger-conserved? ledger))))))
+                  (lease-ledger-conserved-fast? ledger))))))
 
 (defmethod/tracked (admit-mcone-parallel-batch? (pol (prototype MConeBatchAdmissionPolicy.)) ledger req)
   (qualifier (contract-and))

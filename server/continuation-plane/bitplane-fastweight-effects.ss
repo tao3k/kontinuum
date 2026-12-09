@@ -22,6 +22,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -471,8 +472,7 @@
          (dc      (make-completion 'lsb-parked-slot))
          (sl      (make-lsb-parked-slot lreq ek dc))
          (to-flush #f))
-    (mutex-lock! (lsb-plane-coalescer-mu c))
-    (unwind-protect
+    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
       (if (fx= (atomic-fxbox-ref (lsb-plane-coalescer-closed-box c) (memory-order acquire)) 1)
         (begin
           (invalidate-effect-k! ek)
@@ -483,8 +483,7 @@
           (when (fx>= (length cur) exp)
             (set-box! (lsb-plane-coalescer-parked-box c) '())
             (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-            (set! to-flush cur))))
-      (mutex-unlock! (lsb-plane-coalescer-mu c)))
+            (set! to-flush cur)))))
     (when to-flush
       (%lsb-flush-parked-slots! c to-flush))
     (:- (completion-wait! dc) lsb-upgrade-result)))
@@ -493,8 +492,7 @@
 ;; barrier quorum so parked ambiguous siblings flush immediately without deadlock.
 (def (lsb-coalescer-retire-slot! (c : lsb-plane-coalescer)) => :void
   (let ((to-flush #f))
-    (mutex-lock! (lsb-plane-coalescer-mu c))
-    (unwind-protect
+    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
       (when (fx= (atomic-fxbox-ref (lsb-plane-coalescer-closed-box c) (memory-order acquire)) 0)
         (let* ((prev (atomic-fxbox-fetch-add! (lsb-plane-coalescer-expected-box c) -1
                                               (memory-order acquire-release)))
@@ -503,8 +501,7 @@
           (when (and (pair? cur) (fx>= (length cur) rem))
             (set-box! (lsb-plane-coalescer-parked-box c) '())
             (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-            (set! to-flush cur))))
-      (mutex-unlock! (lsb-plane-coalescer-mu c)))
+            (set! to-flush cur)))))
     (when to-flush
       (%lsb-flush-parked-slots! c to-flush)))
   (void))
@@ -514,17 +511,14 @@
 ;; and flushes them as aborted with ZERO LSB DRAM reads!
 (def (lsb-coalescer-abort-all! (c : lsb-plane-coalescer)) => :fixnum
   (let ((to-abort '()))
-    (mutex-lock! (lsb-plane-coalescer-mu c))
-    (unwind-protect
-      (begin
-        (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-        (set! to-abort (unbox (lsb-plane-coalescer-parked-box c)))
-        (set-box! (lsb-plane-coalescer-parked-box c) '())
-        (for-each
-          (lambda (sl)
-            (invalidate-effect-k! (:- (lsb-parked-slot-k (:- sl lsb-parked-slot)) effect-continuation)))
-          to-abort))
-      (mutex-unlock! (lsb-plane-coalescer-mu c)))
+    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
+      (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
+      (set! to-abort (unbox (lsb-plane-coalescer-parked-box c)))
+      (set-box! (lsb-plane-coalescer-parked-box c) '())
+      (for-each
+        (lambda (sl)
+          (invalidate-effect-k! (:- (lsb-parked-slot-k (:- sl lsb-parked-slot)) effect-continuation)))
+        to-abort))
     (unless (null? to-abort)
       (%lsb-flush-parked-slots! c to-abort))
     (length to-abort)))

@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
 
@@ -94,6 +95,7 @@
             #t))
         (floor-governor-install-process-default! fg)
         (memory-governor-attach-floor-governor! fg)
+        (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
           fg sw #f #f #f #f host-tot host-avail host-pres ok?
@@ -222,6 +224,7 @@
         (set! (single-machine-residency-binding-lazy-handle binding) #f))
       (decision-head-runtime-attach-floor-governor! #f)
       (delc-session-attach-floor-governor! #f)
+      (residency-wave-guard-attach-floor-governor! #f)
       (memory-governor-attach-floor-governor! #f)
       (floor-governor-install-process-default! #f)
       (when (memory-floor-gov? fg)

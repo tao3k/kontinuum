@@ -388,7 +388,10 @@
            (on-wave
              (lambda ((gw :- gpu-wave-effect) _ek)
                (let ((lh gw.lease-handle))
-                 (unwind-protect
+                 (with-cleanup-fast
+                   (when (lease-handle? lh)
+                     (using (lg lease-if :- LeaseLedgerIface)
+                       (lg.release! lh)))
                    (let* ((wvec (using (act actuator :- WaveActuatorIface)
                                   (act.exec-coalesced-wave!
                                     gw.sync-s32 gw.sync-n gw.draft-s32 gw.draft-n gw.mcde-certified?)))
@@ -402,10 +405,7 @@
                      (when dex? (set! mcde-exits (fx+ mcde-exits 1)))
                      (when (fx> acc 0)
                        (set! dram-saved (+ dram-saved (* acc rq.base-wave-bytes))))
-                     (make-gpu-wave-result acc ntok ecb dex? dby #f))
-                   (when (lease-handle? lh)
-                     (using (lg lease-if :- LeaseLedgerIface)
-                       (lg.release! lh)))))))
+                     (make-gpu-wave-result acc ntok ecb dex? dby #f))))))
            (on-fork
              (lambda ((fr :- actor-fork-effect) k dup)
                ;; Multi-shot COW continuation fork: validate clone succeeded, run
@@ -431,7 +431,10 @@
       (atomic-fxbox-fetch-add! sp.active-turns-b 1 (memory-order acquire-release))
       (when cold?
         (telemetry-sink-record-slot! default-span-kernel-telemetry-sink 11 1))
-      (unwind-protect
+      (with-cleanup-fast
+        (begin
+          (emit-done-once! reason)
+          (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release)))
         (with-actor-context
           actor-ctx
           (lambda ()
@@ -608,10 +611,7 @@
                                                 em-p 1 'r3-neural necb))
                                             (if sidx
                                               (begin (set! reason 'stop) (emit-done-once! 'stop))
-                                              (lp ntok necb #f)))))))))))))))))))))))
-        (begin
-          (emit-done-once! reason)
-          (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release))))
+                                              (lp ntok necb #f))))))))))))))))))))))))
       ;; Record 128B still-slab telemetry & build honest post-bandwidth receipt
       (let* ((full-text (if (null? out-rev) "" (apply string-append (reverse out-rev))))
              (skip-toks (fx+ r0-toks r1-toks r2-acc))
@@ -621,7 +621,7 @@
              (stride    (if (fx> gpu-waves 0)
                           (fl/ (fixnum->flonum tot-toks) (fixnum->flonum gpu-waves))
                           (fixnum->flonum (fxmax 1 tot-toks))))
-             (conserved? (lease-ledger-conserved? sp.lease-ledger))
+             (conserved? (lease-ledger-conserved-fast? sp.lease-ledger))
              (children   (atomic-fxbox-ref sp.active-children-b (memory-order acquire)))
              (done-cnt   (atomic-fxbox-ref done-b (memory-order acquire))))
         (cond

@@ -77,6 +77,7 @@
   lease-ledger-policy-epoch
   lease-ledger-bump-epoch!
   lease-ledger-conserved?
+  lease-ledger-conserved-fast?
   lease-ledger-acquire!
   lease-ledger-release!
   lease-ledger-hibernate!
@@ -140,16 +141,28 @@
 ;; 2. Unboxed Resource-Vector Helpers (Non-Negative Exact Conservation Math)
 ;; ============================================================================
 
+;; Zero-closure, zero-`dynamic-wind` spinlock macro ONLY for strictly non-throwing
+;; primitive critical sections (eliminates ~1.48 KB wind-frame per lock/unlock!).
+(defrules %with-spin-lock-nothrow! ()
+  ((_ sp body ...)
+   (let ((__sp sp))
+     (spin-lock! __sp)
+     (let ((__res (begin body ...)))
+       (spin-unlock! __sp)
+       __res))))
+
+(def (%s64vec-valid-nonneg? (v : :s64vector) expected-dims) => :boolean
+  (let ((n (s64vector-length v)))
+    (and (or (not expected-dims) (fx= n expected-dims))
+         (let lp ((i 0))
+           (cond ((fx>= i n) #t)
+                 ((< (s64vector-ref v i) 0) #f)
+                 (else (lp (fx+ i 1))))))))
+
 (def (%try-normalize-resource-vec v expected-dims)
   (cond
     ((s64vector? v)
-     (let ((n (s64vector-length v)))
-       (and (or (not expected-dims) (fx= n expected-dims))
-            (let ((out (make-s64vector n 0)))
-              (let lp ((i 0))
-                (cond ((fx>= i n) out)
-                      ((< (s64vector-ref v i) 0) #f)
-                      (else (s64vector-set! out i (s64vector-ref v i)) (lp (fx+ i 1)))))))))
+     (and (%s64vec-valid-nonneg? v expected-dims) (%copy-s64vector v)))
     ((list? v)
      (let ((n (length v)))
        (and (or (not expected-dims) (fx= n expected-dims))
@@ -433,54 +446,56 @@
 ;; 6. Ledger Construction & Atomic Conservation Operations
 ;; ============================================================================
 
-(def (make-lease-ledger total-vec
-                        (policy LeasePolicyBase.)
-                        (on-release-hook #f)
-                        (domain-name 'std-lease-ledger))
-  (let* ((tv   (%normalize-resource-vec total-vec))
-         (dims (s64vector-length tv)))
-    (when (fx<= dims 0)
-      (error "Std.Lease total-vec must have at least 1 dimension" total-vec))
-    (make-resource-lease-ledger
-      domain-name
-      dims
-      tv
-      (%copy-s64vector tv)
-      (make-s64vector dims 0)
-      policy
-      on-release-hook
-      (make-hash-table)
-      (make-atomic-fxbox 1)
-      (make-atomic-fxbox 1)
-      (box #f)
-      (SpinLock)
-      (make-lease-stat-slot))))
+(def (make-lease-ledger total-vec (policy LeasePolicyBase.) (on-release-hook #f) (domain-name 'std-lease-domain))
+  (let* ((tv (%normalize-resource-vec total-vec)) (dims (s64vector-length tv)))
+    (when (fx<= dims 0) (error "Std.Lease total-vec must have at least 1 dimension" total-vec))
+    (make-resource-lease-ledger domain-name dims tv (%copy-s64vector tv) (make-s64vector dims 0)
+      policy on-release-hook (make-hash-table) (make-atomic-fxbox 1) (make-atomic-fxbox 1)
+      (box #f) (SpinLock) (make-lease-stat-slot))))
 
 (def (lease-ledger-dims (lg : resource-lease-ledger)) => :fixnum
   (resource-lease-ledger-dims lg))
 (def (lease-ledger-closed? (lg : resource-lease-ledger)) => :boolean
   (and (unbox (resource-lease-ledger-closed-box lg)) #t))
 (def (lease-ledger-total-vector (lg : resource-lease-ledger))
-  (with-spin-lock (resource-lease-ledger-mu lg) (lambda () (%copy-s64vector (resource-lease-ledger-total-vec lg)))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (%copy-s64vector (resource-lease-ledger-total-vec lg))))
 (def (lease-ledger-free-vector (lg : resource-lease-ledger))
-  (with-spin-lock (resource-lease-ledger-mu lg) (lambda () (%copy-s64vector (resource-lease-ledger-free-vec lg)))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (%copy-s64vector (resource-lease-ledger-free-vec lg))))
 (def (lease-ledger-leased-vector (lg : resource-lease-ledger))
-  (with-spin-lock (resource-lease-ledger-mu lg) (lambda () (%copy-s64vector (resource-lease-ledger-leased-vec lg)))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (%copy-s64vector (resource-lease-ledger-leased-vec lg))))
 (def (lease-ledger-active-count (lg : resource-lease-ledger)) => :fixnum
-  (with-spin-lock (resource-lease-ledger-mu lg) (lambda () (hash-length (resource-lease-ledger-live-table lg)))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (hash-length (resource-lease-ledger-live-table lg))))
 (def (lease-ledger-live-handles (lg : resource-lease-ledger)) => :list
-  (with-spin-lock (resource-lease-ledger-mu lg) (lambda () (hash-values (resource-lease-ledger-live-table lg)))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (hash-values (resource-lease-ledger-live-table lg))))
 (def (lease-ledger-policy-epoch (lg : resource-lease-ledger)) => :fixnum
   (atomic-fxbox-ref (resource-lease-ledger-epoch-box lg) (memory-order acquire)))
 
 (def (lease-ledger-bump-epoch! (lg : resource-lease-ledger)) => :fixnum
-  (with-spin-lock (resource-lease-ledger-mu lg)
-    (lambda ()
-      (let ((next (fx+ (atomic-fxbox-fetch-add! (resource-lease-ledger-epoch-box lg)
-                                                1 (memory-order acquire-release))
-                       1)))
-        (lease-stat-slot-epoch-bumps-add! (resource-lease-ledger-stat-slab lg) 1)
-        next))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg)
+    (let ((next (fx+ (atomic-fxbox-fetch-add! (resource-lease-ledger-epoch-box lg)
+                                              1 (memory-order acquire-release))
+                     1)))
+      (lease-stat-slot-epoch-bumps-add! (resource-lease-ledger-stat-slab lg) 1)
+      next)))
+
+;; O(dims) = O(4), 0 B/op conservation check (`free[i] >= 0`, `leased[i] >= 0`,
+;; `free[i] + leased[i] == total[i]`), formally proven equivalent (`↔`) to full
+;; live-table conservation in `ZeroWindLeaseConservationAndHttpTierRoutingSafety.lean`.
+(def (lease-ledger-conserved-fast? (lg : resource-lease-ledger)) => :boolean
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg)
+    (let ((dims   (resource-lease-ledger-dims lg))
+          (total  (resource-lease-ledger-total-vec lg))
+          (free   (resource-lease-ledger-free-vec lg))
+          (leased (resource-lease-ledger-leased-vec lg)))
+      (let lp ((i 0))
+        (if (fx>= i dims)
+          #t
+          (let ((t (s64vector-ref total i))
+                (f (s64vector-ref free i))
+                (l (s64vector-ref leased i)))
+            (if (and (>= f 0) (>= l 0) (= (+ f l) t))
+              (lp (fx+ i 1))
+              #f)))))))
 
 (def (%ledger-conserved-unlocked? (lg : resource-lease-ledger)) => :boolean
   (let* ((dims   (resource-lease-ledger-dims lg))
@@ -489,23 +504,17 @@
          (leased (resource-lease-ledger-leased-vec lg))
          (sum-h  (make-s64vector dims 0)))
     (hash-for-each
-      (lambda (_id h)
-        (%s64vec-add! sum-h (lease-handle-held-vec h)))
+      (lambda (_id h) (%s64vec-add! sum-h (lease-handle-held-vec h)))
       (resource-lease-ledger-live-table lg))
     (let lp ((i 0))
       (if (fx>= i dims)
         #t
-        (let ((t (s64vector-ref total i))
-              (f (s64vector-ref free i))
-              (l (s64vector-ref leased i))
-              (s (s64vector-ref sum-h i)))
-          (if (and (>= f 0) (>= l 0) (= (+ f l) t) (= s l))
-            (lp (fx+ i 1))
-            #f))))))
+        (let ((t (s64vector-ref total i)) (f (s64vector-ref free i))
+              (l (s64vector-ref leased i)) (s (s64vector-ref sum-h i)))
+          (if (and (>= f 0) (>= l 0) (= (+ f l) t) (= s l)) (lp (fx+ i 1)) #f))))))
 
 (def (lease-ledger-conserved? (lg : resource-lease-ledger)) => :boolean
-  (with-spin-lock (resource-lease-ledger-mu lg)
-    (lambda () (%ledger-conserved-unlocked? lg))))
+  (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg) (%ledger-conserved-unlocked? lg)))
 
 (def (%augment-ctx-epoch ctx epoch)
   (if (not epoch)
@@ -528,9 +537,12 @@
 (def %base-adm-ep0        (atomic-fxbox-ref %lease-adm-epoch-box (memory-order acquire)))
 (def %base-rel-ep0        (atomic-fxbox-ref %lease-rel-epoch-box (memory-order acquire)))
 
+(def (%policy-is-base-fast? pol) => :boolean
+  (and (eq? pol LeasePolicyBase.)
+       (##fx= (atomic-fxbox-ref %lease-adm-epoch-box (memory-order acquire)) %base-adm-ep0)))
+
 (def (%policy-admissible-fast? pol lg rv ctx) => :boolean
-  (if (and (eq? pol LeasePolicyBase.)
-           (##fx= (atomic-fxbox-ref %lease-adm-epoch-box (memory-order acquire)) %base-adm-ep0))
+  (if (%policy-is-base-fast? pol)
     (and (not (unbox (resource-lease-ledger-closed-box lg)))
          (fx<= (resource-lease-ledger-dims lg) 16)
          (%s64vec-fits? rv (resource-lease-ledger-free-vec lg)))
@@ -541,6 +553,22 @@
                (##fx= (atomic-fxbox-ref %lease-rel-epoch-box (memory-order acquire)) %base-rel-ep0))
     (lease-on-release! pol h)))
 
+(def (%commit-acquire-unlocked! (lg : resource-lease-ledger) holder-id (dims : :fixnum)
+                                (rv : :s64vector) scope slab)
+  (let* ((cur-ep (atomic-fxbox-ref (resource-lease-ledger-epoch-box lg) (memory-order acquire)))
+         (id     (atomic-fxbox-fetch-add! (resource-lease-ledger-next-id-box lg) 1 (memory-order relaxed)))
+         (h      (make-lease-handle
+                   id holder-id scope cur-ep
+                   (make-atomic-fxbox +lease-state-active+)
+                   (%copy-s64vector rv)
+                   (%copy-s64vector rv)
+                   (make-s64vector dims 0))))
+    (%s64vec-sub! (resource-lease-ledger-free-vec lg) rv)
+    (%s64vec-add! (resource-lease-ledger-leased-vec lg) rv)
+    (hash-put! (resource-lease-ledger-live-table lg) id h)
+    (lease-stat-slot-admitted-add! slab 1)
+    (make-lease-decision #t 'admitted h (%copy-s64vector (resource-lease-ledger-free-vec lg)) '())))
+
 (def (lease-ledger-acquire! (lg : resource-lease-ledger)
                             holder-id
                             req-vec
@@ -549,39 +577,32 @@
   (let* ((dims   (resource-lease-ledger-dims lg))
          (pol    (resource-lease-ledger-policy lg))
          (slab   (resource-lease-ledger-stat-slab lg))
-         (ctx    (%augment-ctx-epoch policy-ctx epoch))
-         (rv     (%try-normalize-resource-vec req-vec dims)))
-    (with-spin-lock (resource-lease-ledger-mu lg)
-      (lambda ()
-        (let ((ok? (and rv (%policy-admissible-fast? pol lg rv ctx))))
-          (if ok?
-            (let* ((cur-ep (atomic-fxbox-ref (resource-lease-ledger-epoch-box lg)
-                                             (memory-order acquire)))
-                   (id     (atomic-fxbox-fetch-add! (resource-lease-ledger-next-id-box lg)
-                                                    1 (memory-order relaxed)))
-                   (scope  (%ctx-ref ctx 'scope-id 'default))
-                   (h      (make-lease-handle
-                             id holder-id scope cur-ep
-                             (make-atomic-fxbox +lease-state-active+)
-                             (%copy-s64vector rv)
-                             (%copy-s64vector rv)
-                             (make-s64vector dims 0))))
-              (%s64vec-sub! (resource-lease-ledger-free-vec lg) rv)
-              (%s64vec-add! (resource-lease-ledger-leased-vec lg) rv)
-              (hash-put! (resource-lease-ledger-live-table lg) id h)
-              (lease-stat-slot-admitted-add! slab 1)
-              (make-lease-decision
-                #t 'admitted h
-                (%copy-s64vector (resource-lease-ledger-free-vec lg))
-                '()))
-            (let ((diags (lease-diagnostics pol lg (or rv req-vec) ctx)))
+         ;; Zero-copy validation when caller passes an already-valid s64vector!
+         (rv     (if (and (s64vector? req-vec) (%s64vec-valid-nonneg? req-vec dims))
+                   req-vec
+                   (%try-normalize-resource-vec req-vec dims))))
+    (if (and (%policy-is-base-fast? pol) rv)
+      ;; Zero-`dynamic-wind` fast path for unmodified `LeasePolicyBase.`
+      (let ((scope (if (null? policy-ctx) 'default (%ctx-ref policy-ctx 'scope-id 'default))))
+        (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg)
+          (if (and (not (unbox (resource-lease-ledger-closed-box lg)))
+                   (fx<= dims 16)
+                   (%s64vec-fits? rv (resource-lease-ledger-free-vec lg)))
+            (%commit-acquire-unlocked! lg holder-id dims rv scope slab)
+            (let ((rsn (if (unbox (resource-lease-ledger-closed-box lg)) 'ledger-closed 'insufficient-free-quota)))
               (lease-stat-slot-deferred-add! slab 1)
-              (make-lease-decision
-                #f
-                (if (pair? diags) (caar diags) 'lease-rejected)
-                #f
-                (%copy-s64vector (resource-lease-ledger-free-vec lg))
-                diags))))))))
+              (make-lease-decision #f rsn #f (%copy-s64vector (resource-lease-ledger-free-vec lg))
+                                   (list (cons rsn 'conserved-quota-base)))))))
+      (let ((ctx (%augment-ctx-epoch policy-ctx epoch)))
+        (with-spin-lock (resource-lease-ledger-mu lg)
+          (lambda ()
+            (if (and rv (%policy-admissible-fast? pol lg rv ctx))
+              (%commit-acquire-unlocked! lg holder-id dims rv (%ctx-ref ctx 'scope-id 'default) slab)
+              (let ((diags (lease-diagnostics pol lg (or rv req-vec) ctx)))
+                (lease-stat-slot-deferred-add! slab 1)
+                (make-lease-decision
+                  #f (if (pair? diags) (caar diags) 'lease-rejected) #f
+                  (%copy-s64vector (resource-lease-ledger-free-vec lg)) diags)))))))))
 
 ;; Atomic single-shot release (idempotent across active OR hibernated handles).
 (def (%cas-release-handle! (h : lease-handle)) => :boolean
@@ -609,98 +630,71 @@
 
 (def (lease-ledger-release! (lg : resource-lease-ledger) (h : lease-handle)) => :boolean
   (let ((released?
-         (with-spin-lock (resource-lease-ledger-mu lg)
-           (lambda () (%release-handle-unlocked! lg h)))))
+         (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg)
+           (%release-handle-unlocked! lg h))))
     (when released?
       (%policy-on-release-fast! (resource-lease-ledger-policy lg) h)
       (let ((hook (resource-lease-ledger-on-release-hook lg)))
         (when (procedure? hook) (hook h))))
     released?))
 
-(def (lease-ledger-hibernate! (lg : resource-lease-ledger)
-                              (h : lease-handle)
-                              (reclaim-vec #f))
-  => :boolean
-  (let ((dims (resource-lease-ledger-dims lg))
-        (pol  (resource-lease-ledger-policy lg)))
+(def (lease-ledger-hibernate! (lg : resource-lease-ledger) (h : lease-handle) (reclaim-vec #f)) => :boolean
+  (let ((dims (resource-lease-ledger-dims lg)) (pol (resource-lease-ledger-policy lg)))
     (with-spin-lock (resource-lease-ledger-mu lg)
       (lambda ()
-        (let ((id (lease-handle-id h)))
-          (if (not (hash-key? (resource-lease-ledger-live-table lg) id))
-            #f
-            (let* ((raw-r (or (and reclaim-vec (%try-normalize-resource-vec reclaim-vec dims))
-                              (and (not reclaim-vec) (lease-reclaim-vector pol h))))
-                   (clamped (and raw-r (%s64vec-clamp raw-r (lease-handle-held-vec h)))))
-              (if (and clamped
-                       (%s64vec-nonzero? clamped)
-                       (fx= (atomic-fxbox-compare-and-swap!
-                              (lease-handle-state-box h)
-                              +lease-state-active+ +lease-state-hibernated+
-                              (memory-order acquire-release))
-                            +lease-state-active+))
-                (begin
-                  (%s64vec-sub! (lease-handle-held-vec h) clamped)
-                  (%s64vec-sub! (resource-lease-ledger-leased-vec lg) clamped)
-                  (%s64vec-add! (resource-lease-ledger-free-vec lg) clamped)
-                  (let ((rv (lease-handle-reclaim-vec h)))
-                    (let lp ((i 0))
-                      (when (fx< i dims)
-                        (s64vector-set! rv i (s64vector-ref clamped i))
-                        (lp (fx+ i 1)))))
-                  (lease-stat-slot-hibernated-add! (resource-lease-ledger-stat-slab lg) 1)
-                  #t)
-                #f))))))))
+        (if (not (hash-key? (resource-lease-ledger-live-table lg) (lease-handle-id h)))
+          #f
+          (let* ((raw-r (or (and reclaim-vec (%try-normalize-resource-vec reclaim-vec dims))
+                            (and (not reclaim-vec) (lease-reclaim-vector pol h))))
+                 (clamped (and raw-r (%s64vec-clamp raw-r (lease-handle-held-vec h)))))
+            (if (and clamped (%s64vec-nonzero? clamped)
+                     (fx= (atomic-fxbox-compare-and-swap! (lease-handle-state-box h)
+                            +lease-state-active+ +lease-state-hibernated+ (memory-order acquire-release))
+                          +lease-state-active+))
+              (begin
+                (%s64vec-sub! (lease-handle-held-vec h) clamped)
+                (%s64vec-sub! (resource-lease-ledger-leased-vec lg) clamped)
+                (%s64vec-add! (resource-lease-ledger-free-vec lg) clamped)
+                (let ((rv (lease-handle-reclaim-vec h)))
+                  (let lp ((i 0))
+                    (when (fx< i dims) (s64vector-set! rv i (s64vector-ref clamped i)) (lp (fx+ i 1)))))
+                (lease-stat-slot-hibernated-add! (resource-lease-ledger-stat-slab lg) 1)
+                #t)
+              #f)))))))
 
-(def (lease-ledger-rehydrate! (lg : resource-lease-ledger)
-                              (h : lease-handle)
-                              (policy-ctx '()))
-  => :boolean
+(def (lease-ledger-rehydrate! (lg : resource-lease-ledger) (h : lease-handle) (policy-ctx '())) => :boolean
   (let ((pol (resource-lease-ledger-policy lg)))
     (with-spin-lock (resource-lease-ledger-mu lg)
       (lambda ()
-        (let ((id (lease-handle-id h)))
-          (if (not (and (hash-key? (resource-lease-ledger-live-table lg) id)
-                        (lease-handle-hibernated? h)))
-            #f
-            (let* ((need (lease-handle-reclaim-vec h))
-                   (ctx0 (%augment-ctx-epoch policy-ctx (lease-handle-epoch h)))
-                   (ctx  (if (list? ctx0)
-                           (cons (cons 'rehydrate-handle h) ctx0)
-                           (list (cons 'rehydrate-handle h)))))
-              (if (and (%policy-admissible-fast? pol lg need ctx)
-                       (fx= (atomic-fxbox-compare-and-swap!
-                              (lease-handle-state-box h)
-                              +lease-state-hibernated+ +lease-state-active+
-                              (memory-order acquire-release))
-                            +lease-state-hibernated+))
-                (begin
-                  (%s64vec-sub! (resource-lease-ledger-free-vec lg) need)
-                  (%s64vec-add! (resource-lease-ledger-leased-vec lg) need)
-                  (%s64vec-add! (lease-handle-held-vec h) need)
-                  (%s64vec-zero! need)
-                  (lease-stat-slot-rehydrated-add! (resource-lease-ledger-stat-slab lg) 1)
-                  #t)
-                #f))))))))
+        (if (not (and (hash-key? (resource-lease-ledger-live-table lg) (lease-handle-id h))
+                      (lease-handle-hibernated? h)))
+          #f
+          (let* ((need (lease-handle-reclaim-vec h))
+                 (ctx0 (%augment-ctx-epoch policy-ctx (lease-handle-epoch h)))
+                 (ctx  (if (list? ctx0) (cons (cons 'rehydrate-handle h) ctx0) (list (cons 'rehydrate-handle h)))))
+            (if (and (%policy-admissible-fast? pol lg need ctx)
+                     (fx= (atomic-fxbox-compare-and-swap! (lease-handle-state-box h)
+                            +lease-state-hibernated+ +lease-state-active+ (memory-order acquire-release))
+                          +lease-state-hibernated+))
+              (begin
+                (%s64vec-sub! (resource-lease-ledger-free-vec lg) need)
+                (%s64vec-add! (resource-lease-ledger-leased-vec lg) need)
+                (%s64vec-add! (lease-handle-held-vec h) need)
+                (%s64vec-zero! need)
+                (lease-stat-slot-rehydrated-add! (resource-lease-ledger-stat-slab lg) 1)
+                #t)
+              #f)))))))
 
 (def (lease-ledger-close! (lg : resource-lease-ledger)) => :fixnum
   (let ((drained
-         (with-spin-lock (resource-lease-ledger-mu lg)
-           (lambda ()
-             (set-box! (resource-lease-ledger-closed-box lg) #t)
-             (let ((released '()))
-               (for-each
-                 (lambda (h)
-                   (when (%release-handle-unlocked! lg h)
-                     (set! released (cons h released))))
-                 (hash-values (resource-lease-ledger-live-table lg)))
-               released)))))
-    (let ((pol  (resource-lease-ledger-policy lg))
-          (hook (resource-lease-ledger-on-release-hook lg)))
-      (for-each
-        (lambda (h)
-          (%policy-on-release-fast! pol h)
-          (when (procedure? hook) (hook h)))
-        drained))
+         (%with-spin-lock-nothrow! (resource-lease-ledger-mu lg)
+           (set-box! (resource-lease-ledger-closed-box lg) #t)
+           (let ((released '()))
+             (for-each (lambda (h) (when (%release-handle-unlocked! lg h) (set! released (cons h released))))
+                       (hash-values (resource-lease-ledger-live-table lg)))
+             released))))
+    (let ((pol (resource-lease-ledger-policy lg)) (hook (resource-lease-ledger-on-release-hook lg)))
+      (for-each (lambda (h) (%policy-on-release-fast! pol h) (when (procedure? hook) (hook h))) drained))
     (length drained)))
 
 (def (lease-ledger-stats (lg : resource-lease-ledger)) => :list

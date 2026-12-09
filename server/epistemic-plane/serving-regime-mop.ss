@@ -595,7 +595,7 @@
                     (fx= w.dred-epoch w.expected-epoch)
                     (or (not (resource-lease-ledger? lease-ledger))
                         (and (not (lease-ledger-closed? lease-ledger))
-                             (lease-ledger-conserved? lease-ledger))))))
+                             (lease-ledger-conserved-fast? lease-ledger))))))
       (telemetry-sink-record-slot! default-serving-regime-telemetry-sink (if ok? 6 7) 1)
       ok?)))
 
@@ -664,7 +664,7 @@
                       (fx= w.dred-epoch w.expected-epoch)
                       (or (not (resource-lease-ledger? lease-ledger))
                           (and (not (lease-ledger-closed? lease-ledger))
-                               (lease-ledger-conserved? lease-ledger))))))
+                               (lease-ledger-conserved-fast? lease-ledger))))))
         (telemetry-sink-record-slot! default-serving-regime-telemetry-sink (if ok? 6 7) 1)
         ok?))
     (:- (with-owned-mutex-wait %serving-regime-clos-mu

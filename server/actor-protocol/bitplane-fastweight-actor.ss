@@ -381,7 +381,7 @@
               (%finalize-wave-f-receipt!
                 trace-rec total-l min-rec 'aborted tr.req-id 'aborted-error
                 (ef-abort-wave-f-req-reason req) "" 0 0 0 0 0 total-l 0 0
-                #f "" #f 0 #f (lease-ledger-conserved? sp.lease-ledger-raw))))
+                #f "" #f 0 #f (lease-ledger-conserved-fast? sp.lease-ledger-raw))))
            (on-spec-distill
             (lambda ((req : ef-distill-spec-req) (k : effect-continuation) (k-clone : effect-continuation))
               ;; COW multi-shot `clone-effect-k!` probationary distillation race inside
@@ -444,7 +444,7 @@
                      (%finalize-wave-f-receipt!
                        trace-rec total-l min-rec 'done tr.req-id 'ok-fastweight 'none
                        txt ntok 0 0 0 0 total-l 0 0 #t rid #f 0 #t
-                       (lease-ledger-conserved? sp.lease-ledger-raw))))
+                       (lease-ledger-conserved-fast? sp.lease-ledger-raw))))
 
                   ;; 1B. Partial symbolic fast-weight hit (residual holes -> Wave E M-Cone!)
                   ((and (fastweight-match-result? fw-hit)
@@ -477,7 +477,7 @@
                        (:- (mcone-turn-receipt-dram-bytes-saved mrec) :fixnum)
                        #t rid #f 0
                        (fx= (mcone-turn-receipt-done-emitted-count mrec) 1)
-                       (lease-ledger-conserved? sp.lease-ledger-raw))))
+                       (lease-ledger-conserved-fast? sp.lease-ledger-raw))))
 
                   ;; 2. Cold-Novelty Progressive Multi-Plane + MoE Pruning + Local Depth-Exit
                   (else
@@ -581,7 +581,7 @@
                                 (moe-pr     (:- (vector-ref pv 5) :fixnum)) (exit-l    (:- (vector-ref pv 6) :fixnum))
                                 (d-read     (:- (vector-ref pv 7) :fixnum)) (d-saved   (:- (vector-ref pv 8) :fixnum))
                                 (slot-outs  (:- (vector-ref pv 9) :vector))
-                                (lc?        (lease-ledger-conserved? sp.lease-ledger-raw)))
+                                (lc?        (lease-ledger-conserved-fast? sp.lease-ledger-raw)))
                            (if aborted?
                              (begin
                                (telemetry-sink-record-slot! default-wave-f-actor-telemetry-sink 4 1)

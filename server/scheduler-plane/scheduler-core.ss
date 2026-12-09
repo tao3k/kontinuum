@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
@@ -196,37 +197,43 @@
                         (drive-async-prefetches! s active)
                         (atomic-fxbox-set! s.active-reqs n-act (memory-order release))
                         (if (and all-plain-dec? (fx> n-act 0))
-                          ;; Zero-alloc plain-decode lane (with unified 120Hz VSync admission).
-                          (begin
-                            (if (and (eq? prev-regime 'decode) (fx>= regime-stable 3))
-                              (scheduler-fastpath-record-dag-skip!)
-                              (begin
-                                (sync-server-dag-regime! s 'decode)
-                                (if (eq? prev-regime 'decode)
-                                  (set! regime-stable (fx+ regime-stable 1))
-                                  (begin (set! prev-regime 'decode) (set! regime-stable 1)))))
-                            (let-values (((next-act dc-ms)
-                                          (scheduler-exec-plain-decode-wave! s ds-pipe active n-act eos)))
-                              (set! active next-act)
-                              (set! step-gpu-ms dc-ms)
-                              (set! pure-dec-wave? #t)))
-                          ;; General continuous-batching lane (prefill, fanout, DFA/contract, spec, MoE, sliced).
-                          (let ((just-fanned (if (and has-fanout? (not (server-shutting-down?)))
-                                               (fanout-check-leaders! s active finish-req!)
-                                               '())))
-                            (when has-sf-wait? (resolve-single-flight-waiters! s active))
-                            (let ((pf-slot-active? #f)
-                                  (dec-slot-active? #f)
-                                  (dec-slot-exec? #f)
-                                  (stage-decode-called? #f)
-                                  (moe-pinned-ev (if (and moe-tbl (pair? active))
-                                                   (begin
-                                                     (set! moe-tick (fx+ moe-tick 1))
-                                                     (moe-strata-live-begin-wave!
-                                                       (:- moe-tbl moe-strata-table) moe-tick))
-                                                   #f))
-                                  (moe-completed? #f))
-                              (dynamic-wind
+                          ;; Zero-alloc plain-decode lane guarded by single-machine RAII
+                          ;; `'primary-gen` wave borrow + VSync desktop smoothness pacer.
+                          (residency-wave-guard-execute!
+                            (lambda ()
+                              (if (and (eq? prev-regime 'decode) (fx>= regime-stable 3))
+                                (scheduler-fastpath-record-dag-skip!)
+                                (begin
+                                  (sync-server-dag-regime! s 'decode)
+                                  (if (eq? prev-regime 'decode)
+                                    (set! regime-stable (fx+ regime-stable 1))
+                                    (begin (set! prev-regime 'decode) (set! regime-stable 1)))))
+                              (let-values (((next-act dc-ms)
+                                            (scheduler-exec-plain-decode-wave! s ds-pipe active n-act eos)))
+                                (set! active next-act)
+                                (set! step-gpu-ms dc-ms)
+                                (set! pure-dec-wave? #t)))
+                            (lambda (_deny-reason) (thread-yield!)))
+                          ;; General continuous-batching lane (prefill, fanout, DFA/contract, spec, MoE, sliced)
+                          ;; guarded by RAII `'primary-gen` wave borrow whenever active GPU work exists.
+                          (let ((run-general-wave!
+                                 (lambda ()
+                                   (let ((just-fanned (if (and has-fanout? (not (server-shutting-down?)))
+                                                        (fanout-check-leaders! s active finish-req!)
+                                                        '())))
+                                     (when has-sf-wait? (resolve-single-flight-waiters! s active))
+                                     (let ((pf-slot-active? #f)
+                                           (dec-slot-active? #f)
+                                           (dec-slot-exec? #f)
+                                           (stage-decode-called? #f)
+                                           (moe-pinned-ev (if (and moe-tbl (pair? active))
+                                                            (begin
+                                                              (set! moe-tick (fx+ moe-tick 1))
+                                                              (moe-strata-live-begin-wave!
+                                                                (:- moe-tbl moe-strata-table) moe-tick))
+                                                            #f))
+                                           (moe-completed? #f))
+                                       (dynamic-wind
                                 void
                                 (lambda ()
                                   (with-continuation-epoch
@@ -388,7 +395,12 @@
                                   (when dec-slot-active?
                                     (dual-slot-live-abort! ds-pipe 1)
                                     (set! dec-slot-active? #f)
-                                    (set! dec-slot-exec? #f)))))))
+                                    (set! dec-slot-exec? #f)))))))))
+                            (if (fx> n-act 0)
+                              (residency-wave-guard-execute!
+                                run-general-wave!
+                                (lambda (_deny-reason) (thread-yield!)))
+                              (run-general-wave!))))
                       (when (and (or (pair? active) pure-dec-wave?) (> step-gpu-ms 0.0))
                         (let* ((tot-ms (* (- (now-s) step-t0-s) 1000.0))
                                (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms step-pf-ms)) 1000.0)))))

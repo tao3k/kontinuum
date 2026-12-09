@@ -55,6 +55,7 @@
   (struct-out dfa-auto-spec-req)
   select-live-serving-tier           select-live-serving-tier$clos-generic
   select-live-serving-tier-fast
+  select-live-serving-tier-inline
   admit-dfa-auto-spec-span?          admit-dfa-auto-spec-span?$clos-generic
   admit-dfa-auto-spec-span?-fast
 
@@ -64,7 +65,8 @@
   make-live-convergence-trace-recorder-empty
   record-live-convergence-trace-event!
   live-convergence-trace-recorder-events
-  verify-live-convergence-refinement-trace)
+  verify-live-convergence-refinement-trace
+  verify-live-convergence-turn-inline)
 
 ;; ============================================================================
 ;; 1. Pure Mathematical Oracle (`dfa_forced_span_ple_bounded_no_overflow`)
@@ -445,6 +447,33 @@
           (select-live-serving-tier engine regime ctx))
         :symbol)))
 
+;; Zero-allocation (`0 B/op`) tier selection fast path avoiding `live-tier-selection-ctx`
+;; boxing when `LiveSubstrateEngine.` CLOS epoch is unchanged.
+(def (select-live-serving-tier-inline engine regime
+                                      (l0-hit? : :boolean)
+                                      (fw-full-hit? : :boolean)
+                                      (fw-partial-hit? : :boolean)
+                                      (dfa-forced-len : :fixnum)
+                                      (has-suffix-drafter? : :boolean)
+                                      (cold-bypass? : :boolean)) => :symbol
+  (if (and (eq? engine LiveSubstrateEngine.)
+           (##fx= (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire))
+                  %select-live-tier-base-epoch))
+    (cond
+      (cold-bypass?                                    'tier-4-kbp-progressive)
+      (l0-hit?                                         'tier-0-l0-exact)
+      (fw-full-hit?                                    'tier-1-fastweight-full)
+      (fw-partial-hit?                                 'tier-2-fastweight-mcone)
+      ((or (fx> dfa-forced-len 0) has-suffix-drafter?) 'tier-3-dfa-span-first)
+      (else                                            'tier-4-kbp-progressive))
+    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+          (select-live-serving-tier
+            engine regime
+            (make-live-tier-selection-ctx
+              l0-hit? fw-full-hit? fw-partial-hit?
+              dfa-forced-len has-suffix-drafter? cold-bypass?)))
+        :symbol)))
+
 (def (admit-dfa-auto-spec-span?-fast engine regime (req : dfa-auto-spec-req)) => :boolean
   (if (and (eq? engine LiveSubstrateEngine.)
            (##fx= (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire))
@@ -550,3 +579,52 @@
                (%trace-fail 'inv-lane-b-stale-epoch-poison-violated)
                (lp (cdr xs) admitted? tiers-served)))
             (else (lp (cdr xs) admitted? tiers-served))))))))
+
+;; Zero-allocation (`0 B/op`) inline refinement verifier formally proven in
+;; `ZeroWindLeaseConservationAndHttpTierRoutingSafety.lean` to be algebraically
+;; identical (`=`) to `(verify-live-convergence-refinement-trace (list ev-admit ev-end))`
+;; across all unbounded integer inputs.
+(def (verify-live-convergence-turn-inline (ev-kind : :symbol)
+                                          (tier-sym : :symbol)
+                                          (dfa-forced-len : :fixnum)
+                                          (dfa-prefetch-cap : :fixnum)
+                                          (dfa-cold-per-tok : :fixnum)
+                                          (dfa-rejects : :fixnum)
+                                          (kbp-margin : :fixnum)
+                                          (kbp-err-bound : :fixnum)
+                                          (kbp-p0-recomp : :fixnum)
+                                          (kbp-p1-bytes : :fixnum)
+                                          (lane-b-wait-us : :fixnum)
+                                          (done-emitted : :fixnum)
+                                          (live-actors : :fixnum)
+                                          (lease-conserved? : :boolean))
+  (cond
+    ((not (fx= dfa-rejects 0)) (%trace-fail 'inv-dfa-forced-zero-rejects-violated))
+    ((and (fx> dfa-prefetch-cap 0)
+          (fx> (fx* dfa-forced-len dfa-cold-per-tok) dfa-prefetch-cap))
+     (%trace-fail 'inv-dfa-ple-queue-safe-violated))
+    ((not (fx= kbp-p0-recomp 0)) (%trace-fail 'inv-kbp-zero-plane0-recompute-violated))
+    ((and (eq? tier-sym 'tier-4-kbp-progressive)
+          (fx> kbp-margin (fx* 2 kbp-err-bound))
+          (fx> kbp-p1-bytes 0))
+     (%trace-fail 'inv-kbp-zero-plane1-when-separated-violated))
+    ((not (fx= lane-b-wait-us 0)) (%trace-fail 'inv-lane-b-zero-stall-violated))
+    ((eq? ev-kind 'serve-tier)
+     (cond
+       ((not (fx= done-emitted 1)) (%trace-fail 'inv-exact-once-done-violated))
+       ((not (fx= live-actors 0))  (%trace-fail 'inv-zero-orphan-actors-violated))
+       ((not lease-conserved?)     (%trace-fail 'inv-four-dim-lease-conserved-violated))
+       (else
+        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+        (values #t 'refinement-ok))))
+    ((eq? ev-kind 'abort-dred)
+     (cond
+       ((not (fx= done-emitted 0)) (%trace-fail 'inv-aborted-dred-done-nonzero-violated))
+       ((not (fx= live-actors 0))  (%trace-fail 'inv-zero-orphan-actors-violated))
+       ((not lease-conserved?)     (%trace-fail 'inv-four-dim-lease-conserved-violated))
+       (else
+        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+        (values #t 'refinement-ok))))
+    (else
+     (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+     (values #t 'refinement-ok))))

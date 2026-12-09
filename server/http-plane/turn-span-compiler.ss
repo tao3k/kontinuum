@@ -38,7 +38,8 @@
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         "http-json.ss"
         "epistemic-wire-codec.ss"
-        "epistemic-short-circuit-adapter.ss")
+        "epistemic-short-circuit-adapter.ss"
+        "http-five-tier-router.ss")
 
 (export
   ;; 1. Zero-Alloc Live SSE `SpanEmitterIface` Wrapper
@@ -59,6 +60,7 @@
   reset-default-http-span-kernel-supervisor!
   serve-openai-span-turn-actor!
   try-serve-openai-span-fast-path!
+  try-serve-openai-zero-gpu-under-pressure!
 
   ;; 4. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
   default-http-mcone-hole-supervisor
@@ -76,7 +78,8 @@
   ensure-http-live-convergence-armed!
   default-http-live-convergence-supervisor
   reset-default-http-live-convergence-supervisor!
-  serve-openai-live-convergence-turn!)
+  serve-openai-live-convergence-turn!
+  (import: "http-five-tier-router.ss"))
 
 ;; ============================================================================
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
@@ -107,7 +110,8 @@
                 (let* ((ring em.wire-ring)
                        (nb   (let-values (((idx sbuf) (still-wire-ring-try-borrow-slot! ring)))
                                (if (fx>= idx 0)
-                                 (unwind-protect
+                                 (with-cleanup-fast
+                                   (still-wire-ring-release-slot! ring idx)
                                    (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
                                      (if (fx>= n 0)
                                        (begin
@@ -118,8 +122,7 @@
                                               (un (u8vector-length u8)))
                                          (BufferedWriter-write em.writer u8 0 un)
                                          (BufferedWriter-flush em.writer)
-                                         un)))
-                                   (still-wire-ring-release-slot! ring idx))
+                                         un))))
                                  (let* ((u8 (:- (fallback-fn) :u8vector))
                                         (un (u8vector-length u8)))
                                    (BufferedWriter-write em.writer u8 0 un)
@@ -483,11 +486,14 @@
   => span-turn-receipt
   (serve-span-turn-via-actor! sup treq))
 
-;; Unified zero-config HTTP Span-First fast-path entrypoint for `/v1/chat/completions`
+;; Unified zero-config HTTP 5-Tier fast-path entrypoint for `/v1/chat/completions`
 ;; and `/v1/completions`: compiles the request's 52-bit causal cones & CLOS-MOP
-;; regime, bypasses in `<1 us` on `ColdNoveltyRegime.`, probes R0 via the
-;; supervised `SpanTurnActor` + `LiveSseSpanEmitter` (`0 B/op`) on eligible turns,
-;; and returns `(values served? compiled-plan signal-summary)`.
+;; regime, bypasses in `<1 us` on `ColdNoveltyRegime.`, serves Tier 0 (L0 Exact)
+;; and Tier 1 (Complete Symbolic Fast-Weight) with ZERO actor hops via
+;; commit-barrier-protected `LiveSseSpanEmitter`, escalates Tier 2 (Partial
+;; Fast-Weight / explicit `hole_template` -> M-Cone hole fill), Tier 3 (Byte-DFA
+;; forced-span + suffix drafter), and Tier 4 (progressive `.kbp` bit-plane) when
+;; mounted, and returns `(values served? compiled-plan signal-summary)`.
 (def (try-serve-openai-span-fast-path! (resp : ResponseHandler)
                                        (is-chat? : :boolean)
                                        (stream? : :boolean)
@@ -503,7 +509,11 @@
                                        (recurrent? : :boolean := #f)
                                        (dfa-opt #f)
                                        (tok-opt #f)
-                                       (vocab-size-opt : :fixnum := 0))
+                                       (vocab-size-opt : :fixnum := 0)
+                                       (batched-actuator-opt #f)
+                                       (wave-actuator-opt #f)
+                                       (kbp-decoder-opt #f)
+                                       (decode-piece-fn-opt #f))
   (let* ((dfa-oracle (if (and dfa-opt tok-opt (fx> vocab-size-opt 0))
                        (let-values (((o _r) (make-live-dfa-substrate-oracle-iface
                                               dfa-opt tok-opt vocab-size-opt 0 -1 16 4)))
@@ -520,50 +530,21 @@
       (if (or (turn-span-plan-cold-bypass? plan)
               (not (fx= n-choices 1))
               contaminated?
-              ;; RT-57b: Require finite exact zero temperature (reject NaN, -Inf, negative!)
               (not (and (flfinite? temperature) (fl= temperature 0.0))))
-        (values #f plan summary)
+        (begin
+          (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
+          (values #f plan summary))
         (let* ((_armed (ensure-http-live-convergence-armed!))
-               (br     (default-post-bandwidth-live-bridge)))
-          (let-values (((hit? _status payload meta)
+               (br     (default-post-bandwidth-live-bridge))
+               (csup   (default-http-live-convergence-supervisor))
+               (reg    (turn-span-plan-regime-name plan))
+               (cmask  (turn-span-plan-cone-mask plan)))
+          (let-values (((hit? _status payload _meta)
                         (evaluate-epistemic-http-short-circuit
                           br req-id model-name is-chat? prompt-str contract-dig
                           temperature n-choices contaminated? obj)))
-            (if (not hit?)
-              ;; Tier 1: Zero-lock Lane-A certified homoiconic symbolic fast-weights
-              (let ((fw-hit (try-match-openai-symbolic-fastweight prompt-str)))
-                (if (and (fastweight-match-result? fw-hit)
-                         (fx= (fastweight-match-result-residual-holes fw-hit) 0))
-                  (let ((ans (fastweight-match-result-instantiated-text
-                               (:- fw-hit fastweight-match-result))))
-                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)
-                    (if stream?
-                      (let ((writer (begin-sse-stream! resp)))
-                        (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
-                          (using (e em-iface :- SpanEmitterIface)
-                            (when (fx> (string-length ans) 0)
-                              (e.emit-delta! req-id model-name is-chat? ans))
-                            (e.emit-final! req-id model-name is-chat? "stop" #f #f)
-                            (e.emit-done!))
-                          (values #t plan summary)))
-                      (let ((out-payload
-                             (if is-chat?
-                               (hash ("id" req-id)
-                                     ("object" "chat.completion")
-                                     ("model" model-name)
-                                     ("choices" (list (hash ("index" 0)
-                                                            ("message" (hash ("role" "assistant")
-                                                                             ("content" ans)))
-                                                            ("finish_reason" "stop")))))
-                               (hash ("id" req-id)
-                                     ("object" "text_completion")
-                                     ("model" model-name)
-                                     ("choices" (list (hash ("index" 0)
-                                                            ("text" ans)
-                                                            ("finish_reason" "stop"))))))))
-                        (write-json-response! resp OK out-payload)
-                        (values #t plan summary))))
-                  (values #f plan summary)))
+            (if hit?
+              ;; Tier 0: Exact L0 Epistemic Short-Circuit (zero actor hop!)
               (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
                      (c0      (and (pair? choices) (car choices)))
                      (msg     (and (hash-table? c0) (json-get c0 "message")))
@@ -571,23 +552,66 @@
                                   (and (hash-table? c0) (json-get c0 "text"))
                                   "")))
                 (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 0 1)
-                (if stream?
-                  (let* ((sup    (default-http-span-kernel-supervisor))
-                         (writer (begin-sse-stream! resp)))
-                    (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
-                      (let* ((noop-act (make-closure-wave-actuator-iface
-                                         (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
-                             (treq     (make-span-turn-request
-                                         req-id model-name is-chat? 4096 1 0 plan
-                                         em-iface noop-act
-                                         (lambda (_tid) "")
-                                         (lambda (_pl _dep) (values #t ans (fxmax 1 (fxquotient (string-length ans) 4))))
-                                         #f #f '(-1) '() 20000000 0 1 0 0.0 0.0 1.0)))
-                        (serve-span-turn-via-actor! sup treq)
-                        (values #t plan summary))))
-                  (begin
-                    (write-json-response! resp OK payload)
-                    (values #t plan summary)))))))))))
+                (let-values (((toks wm)
+                              (emit-openai-direct-response!
+                                resp is-chat? stream? req-id model-name ans
+                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                payload)))
+                  (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f)
+                  (values #t plan summary)))
+              ;; Tier 1: Complete Symbolic Fast-Weight (`residual-holes == 0`, zero actor hop!)
+              (let* ((fw-hit  (try-match-openai-symbolic-fastweight prompt-str))
+                     (fw-ok?  (fastweight-match-result? fw-hit))
+                     (fw-rem  (if fw-ok?
+                                (fastweight-match-result-residual-holes (:- fw-hit fastweight-match-result))
+                                -1)))
+                (cond
+                 ((and fw-ok? (fx= fw-rem 0))
+                  (let ((ans (fastweight-match-result-instantiated-text (:- fw-hit fastweight-match-result))))
+                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)
+                    (let-values (((toks wm)
+                                  (emit-openai-direct-response!
+                                    resp is-chat? stream? req-id model-name ans
+                                    make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark)))
+                      (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
+                      (values #t plan summary))))
+                 ;; Tier 2: Partial Symbolic Fast-Weight (`residual-holes > 0`) or explicit `hole_template`
+                 ((or (and fw-ok? (fx> fw-rem 0))
+                      (and (hash-table? obj) (string? (json-get obj "hole_template"))
+                           (fx> (string-length (:- (json-get obj "hole_template") :string)) 0)))
+                  (let* ((tpl (if (and fw-ok? (fx> fw-rem 0))
+                                (fastweight-match-result-instantiated-text (:- fw-hit fastweight-match-result))
+                                (:- (json-get obj "hole_template") :string)))
+                         (ok? (try-serve-openai-tier2-mcone!
+                                resp is-chat? stream? req-id model-name prompt-str
+                                reg cmask tpl (default-http-mcone-hole-supervisor) csup
+                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                batched-actuator-opt decode-piece-fn-opt)))
+                    (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
+                    (values ok? plan summary)))
+                 ;; Tier 3: Live Byte-DFA Forced-Span + Workspace Suffix Drafter
+                 ((and wave-actuator-opt
+                       (or dfa-oracle (turn-span-plan-r2-draft-enabled? plan)))
+                  (let ((ok? (try-serve-openai-tier3-dfa-span!
+                               resp is-chat? stream? req-id model-name prompt-str
+                               plan (default-http-span-kernel-supervisor) csup
+                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               wave-actuator-opt decode-piece-fn-opt)))
+                    (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
+                    (values ok? plan summary)))
+                 ;; Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding
+                 ((and kbp-decoder-opt batched-actuator-opt)
+                  (let ((rcpt (serve-openai-five-tier-http-direct!
+                                csup resp is-chat? stream? req-id model-name prompt-str
+                                reg cmask 64 #f
+                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                dfa-oracle (turn-span-plan-span-drafter plan)
+                                wave-actuator-opt batched-actuator-opt
+                                kbp-decoder-opt decode-piece-fn-opt)))
+                    (values (eq? (live-convergence-turn-receipt-status rcpt) 'ok) plan summary)))
+                 (else
+                  (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
+                  (values #f plan summary)))))))))))
 
 ;; ============================================================================
 ;; 5. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
@@ -749,3 +773,13 @@
                                           (treq : live-convergence-turn-request))
   => live-convergence-turn-receipt
   (serve-live-convergence-turn! sup treq))
+
+(def (try-serve-openai-zero-gpu-under-pressure! (req : Request)
+                                                (resp : ResponseHandler)
+                                                (is-chat? : :boolean)
+                                                (model-name : :string)) => :boolean
+  (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
+    (and (hash-table? obj)
+         (serve-openai-zero-gpu-under-pressure-core!
+           obj resp is-chat? model-name try-match-openai-symbolic-fastweight
+           make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark))))

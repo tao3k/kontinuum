@@ -1,0 +1,545 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/server/http-plane/http-five-tier-router
+;;; Feature:   Unified HTTP 5-Tier Post-Bandwidth OpenAI Router & 128B `still`
+;;;            Amplification Telemetry:
+;;;              - Tier 0: Exact L0 Epistemic Short-Circuit (zero actor hop!)
+;;;              - Tier 1: Complete Symbolic Fast-Weight (0 GPU waves, 0 DRAM)
+;;;              - Tier 2: Partial Symbolic Fast-Weight / `hole_template` ->
+;;;                        Supervised Space-Like M-Cone Hole Fill
+;;;              - Tier 3: Live Byte-DFA Forced-Span + Workspace Suffix Drafter
+;;;              - Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`, ZERO raw
+;;; `mutex-lock!`.
+
+(import :std/io
+        :std/interface
+        :std/net/http/server
+        :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/server/continuation-plane/serving-effects
+        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
+        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        "http-json.ss"
+        "epistemic-wire-codec.ss"
+        "epistemic-short-circuit-adapter.ss")
+
+(export
+  ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
+  default-http-five-tier-telemetry-sink
+  HttpFiveTierRouterCollector.
+  reset-http-five-tier-telemetry!
+  http-five-tier-telemetry-snapshot
+  http-five-tier-telemetry-hash
+  record-http-five-tier-metrics!
+
+  ;; 2. Direct OpenAI JSON & Zero-Hop SSE Response Helpers
+  make-openai-completion-json-payload
+  emit-openai-direct-response!
+
+  ;; 3. Live HTTP Tier 2 (M-Cone), Tier 3 (Byte-DFA + Suffix), & Unified 5-Tier Router
+  try-serve-openai-tier2-mcone!
+  try-serve-openai-tier3-dfa-span!
+  serve-openai-five-tier-http-direct!
+  serve-openai-zero-gpu-under-pressure-core!)
+
+;; ============================================================================
+;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
+;; ============================================================================
+
+;; Slots:
+;;   0=tier0-hits  1=tier1-hits  2=tier2-hits  3=tier3-hits  4=tier4-hits
+;;   5=tokens-emitted  6=gpu-waves  7=dram-bytes-read  8=dram-bytes-saved
+;;   9=sse-watermark-sum  10=dred-aborts  11=fallback-misses
+(def default-http-five-tier-telemetry-sink
+  (make-still-telemetry-sink
+    16
+    '(http-tier0-l0-exact-hits
+      http-tier1-fastweight-full-hits
+      http-tier2-mcone-hole-hits
+      http-tier3-dfa-span-hits
+      http-tier4-kbp-progressive-hits
+      http-total-tokens-emitted
+      http-total-gpu-waves
+      http-total-dram-bytes-read
+      http-total-dram-bytes-saved
+      http-sse-flushed-watermark-sum
+      http-dred-aborts
+      http-fallback-misses)))
+
+(.def (HttpFiveTierRouterCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'http-five-tier-router-telemetry
+  implementation-name: 'still-slab-backed-http-five-tier-amplification-collector
+  zero-ulp-exact?:     #t
+  telemetry-sink:      default-http-five-tier-telemetry-sink)
+
+(def (reset-http-five-tier-telemetry!) => :void
+  (telemetry-sink-reset! default-http-five-tier-telemetry-sink)
+  (void))
+
+(def (%read-slot (idx : :fixnum)) => :fixnum
+  (let-values (((_c s _mx _lv)
+                (telemetry-sink-read-slot default-http-five-tier-telemetry-sink idx)))
+    s))
+
+(def (record-http-five-tier-metrics! (tier-slot : :fixnum)
+                                     (tokens : :fixnum)
+                                     (gpu-waves : :fixnum)
+                                     (dram-read : :fixnum)
+                                     (dram-saved : :fixnum)
+                                     (sse-watermark : :fixnum := 0)
+                                     (dred-abort? : :boolean := #f)) => :void
+  (when (and (fx>= tier-slot 0) (fx<= tier-slot 4))
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink tier-slot 1))
+  (when (fx> tokens 0)
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 5 tokens))
+  (when (fx> gpu-waves 0)
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 6 gpu-waves))
+  (when (fx> dram-read 0)
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 7 dram-read))
+  (when (fx> dram-saved 0)
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 8 dram-saved))
+  (when (fx> sse-watermark 0)
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 9 sse-watermark))
+  (when dred-abort?
+    (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 10 1))
+  (void))
+
+(def (http-five-tier-telemetry-snapshot) => :list
+  (let* ((t0   (%read-slot 0))
+         (t1   (%read-slot 1))
+         (t2   (%read-slot 2))
+         (t3   (%read-slot 3))
+         (t4   (%read-slot 4))
+         (toks (%read-slot 5))
+         (wavs (%read-slot 6))
+         (dr   (%read-slot 7))
+         (ds   (%read-slot 8))
+         (wm   (%read-slot 9))
+         (ab   (%read-slot 10))
+         (miss (%read-slot 11))
+         (amp-x100 (fxquotient (fx* toks 100) (fxmax 1 wavs))))
+    `((tier0-hits            . ,t0)
+      (tier1-hits            . ,t1)
+      (tier2-hits            . ,t2)
+      (tier3-hits            . ,t3)
+      (tier4-hits            . ,t4)
+      (total-served          . ,(fx+ t0 (fx+ t1 (fx+ t2 (fx+ t3 t4)))))
+      (tokens-emitted        . ,toks)
+      (gpu-waves             . ,wavs)
+      (amplification-x100    . ,amp-x100)
+      (dram-bytes-read       . ,dr)
+      (dram-bytes-saved      . ,ds)
+      (sse-watermark-sum     . ,wm)
+      (dred-aborts           . ,ab)
+      (fallback-misses       . ,miss))))
+
+(def (http-five-tier-telemetry-hash)
+  (let ((s (http-five-tier-telemetry-snapshot)))
+    (hash ("tier0_hits"          (cdr (assq 'tier0-hits s)))
+          ("tier1_hits"          (cdr (assq 'tier1-hits s)))
+          ("tier2_hits"          (cdr (assq 'tier2-hits s)))
+          ("tier3_hits"          (cdr (assq 'tier3-hits s)))
+          ("tier4_hits"          (cdr (assq 'tier4-hits s)))
+          ("total_served"        (cdr (assq 'total-served s)))
+          ("tokens_emitted"      (cdr (assq 'tokens-emitted s)))
+          ("gpu_waves"           (cdr (assq 'gpu-waves s)))
+          ("amplification_x100"  (cdr (assq 'amplification-x100 s)))
+          ("dram_bytes_read"     (cdr (assq 'dram-bytes-read s)))
+          ("dram_bytes_saved"    (cdr (assq 'dram-bytes-saved s)))
+          ("sse_watermark_sum"   (cdr (assq 'sse-watermark-sum s)))
+          ("dred_aborts"         (cdr (assq 'dred-aborts s)))
+          ("fallback_misses"     (cdr (assq 'fallback-misses s))))))
+
+;; ============================================================================
+;; 2. Direct OpenAI JSON & Zero-Hop SSE Response Helpers
+;; ============================================================================
+
+(def (%make-sync-emitter-iface)
+  (let-values (((em _raw) (make-sync-buffer-span-emitter-iface)))
+    em))
+
+(def (make-openai-completion-json-payload (req-id : :string)
+                                          (model-name : :string)
+                                          (is-chat? : :boolean)
+                                          (text : :string)
+                                          (finish-reason : :string := "stop"))
+  (if is-chat?
+    (hash ("id" req-id)
+          ("object" "chat.completion")
+          ("model" model-name)
+          ("choices" (list (hash ("index" 0)
+                                 ("message" (hash ("role" "assistant")
+                                                  ("content" text)))
+                                 ("finish_reason" finish-reason)))))
+    (hash ("id" req-id)
+          ("object" "text_completion")
+          ("model" model-name)
+          ("choices" (list (hash ("index" 0)
+                                 ("text" text)
+                                 ("finish_reason" finish-reason)))))))
+
+(def (%estimate-tokens (text : :string)) => :fixnum
+  (let ((n (string-length text)))
+    (if (fx<= n 0) 0 (fxmax 1 (fxquotient (fx+ n 3) 4)))))
+
+;; Zero-hop direct OpenAI emission for Tier 0 (L0 Exact) and Tier 1 (Complete
+;; Symbolic Fast-Weight): writes directly through the commit-barrier-protected
+;; `SpanEmitterIface` when `stream? = #t` (no actor mailbox hop!) or sends one
+;; clean JSON payload when `stream? = #f`.
+(def (emit-openai-direct-response! resp
+                                   (is-chat? : :boolean)
+                                   (stream? : :boolean)
+                                   (req-id : :string)
+                                   (model-name : :string)
+                                   (text : :string)
+                                   (make-sse-emitter-fn : :procedure)
+                                   (watermark-fn : :procedure)
+                                   (json-override #f)
+                                   (begin-sse-fn : :procedure := begin-sse-stream!)
+                                   (write-json-fn : :procedure := write-json-response!))
+  (let ((est-toks (%estimate-tokens text)))
+    (if stream?
+      (let ((writer (begin-sse-fn resp)))
+        (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
+          (using (e em-iface :- SpanEmitterIface)
+            (when (fx> (string-length text) 0)
+              (e.emit-delta! req-id model-name is-chat? text))
+            (e.emit-final! req-id model-name is-chat? "stop" #f #f)
+            (e.emit-done!))
+          (values est-toks (:- (watermark-fn raw-em) :fixnum))))
+      (begin
+        (write-json-fn
+          resp OK
+          (or json-override
+              (make-openai-completion-json-payload req-id model-name is-chat? text "stop")))
+        (values est-toks 0)))))
+
+;; ============================================================================
+;; 3. Tier 2 (M-Cone), Tier 3 (Byte-DFA + Suffix), & Unified 5-Tier HTTP Router
+;; ============================================================================
+
+;; Tier 2 HTTP handler: serves partial symbolic fast-weights (`residual-holes > 0`)
+;; or explicit `hole_template` requests through the supervised space-like M-Cone
+;; hole-filling actor. Pure 0-hole skeletons require ZERO GPU waves (works even
+;; when `batched-actuator` is `#f`); multi-hole DAGs execute when `batched-actuator`
+;; is supplied and fail-closed (`#f`) otherwise.
+(def (try-serve-openai-tier2-mcone! resp
+                                    (is-chat? : :boolean)
+                                    (stream? : :boolean)
+                                    (req-id : :string)
+                                    (model-name : :string)
+                                    (prompt-str : :string)
+                                    (regime-sym : :symbol)
+                                    (cone-mask : :fixnum)
+                                    (template-str : :string)
+                                    (mcone-sup : mcone-hole-supervisor)
+                                    (conv-sup : live-convergence-supervisor)
+                                    (make-sse-emitter-fn : :procedure)
+                                    (watermark-fn : :procedure)
+                                    (batched-actuator #f)
+                                    (decode-piece-fn #f)
+                                    (begin-sse-fn : :procedure := begin-sse-stream!)
+                                    (write-json-fn : :procedure := write-json-response!)) => :boolean
+  (if (fx<= (string-length template-str) 0)
+    #f
+    (let* ((dred-ep (epistemic-backbone-dred-epoch (mcone-hole-supervisor-backbone mcone-sup)))
+           (dag     (parse-template-into-hole-dag template-str regime-sym dred-ep 8))
+           (n-holes (vector-length (mcone-hole-dag-holes dag)))
+           (rbudget (residency-wave-guard-snapshot-budget)))
+      (if (or (and (fx> n-holes 0) (not batched-actuator))
+              (and (fx> n-holes 0) (not (residency-wave-budget-admit-gpu-wave? rbudget))))
+        #f
+        (let-values (((start-wep start-pep start-rep)
+                      (post-bandwidth-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+          (let* ((mreg  (if (eq? regime-sym 'tool-call) MConeToolCallRegime. MConeCodingEditRegime.))
+                 (dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
+                 (act   (or batched-actuator
+                            (make-closure-batched-wave-actuator-iface
+                              (lambda (_h _s _sl _d _dl _cm n _mf)
+                                (vector (make-vector n (vector 0 -1 0 #f 0)) 0)))))
+                 (lvec  (s64vector 4 200 100 1)))
+            (if stream?
+              (let ((writer (begin-sse-fn resp)))
+                (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
+                  (let* ((mreq (make-mcone-turn-request
+                                 req-id model-name is-chat? dag mreg em-iface act
+                                 (make-msb-bitplane-interval-oracle-iface)
+                                 dec-f '(-1) lvec 4096 #f #f #f))
+                         (mrec (execute-mcone-turn-actor! mcone-sup mreq))
+                         (st   (mcone-turn-receipt-status mrec))
+                         (ok?  (or (eq? st 'ok) (eq? st 'pure-skeleton)))
+                         (txt  (mcone-turn-receipt-output-text mrec))
+                         (wm   (:- (watermark-fn raw-em) :fixnum)))
+                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)
+                    (record-http-five-tier-metrics!
+                      2 (fxmax (mcone-turn-receipt-total-tokens mrec) (%estimate-tokens txt))
+                      (mcone-turn-receipt-gpu-waves mrec)
+                      (:- (mcone-turn-receipt-dram-bytes-read mrec) :fixnum)
+                      (:- (mcone-turn-receipt-dram-bytes-saved mrec) :fixnum)
+                      wm (eq? st 'dred-invalidated))
+                    (when (and ok? (fx> (string-length txt) 0))
+                      (live-convergence-observe-completion-async!
+                        conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
+                    #t)))
+              (let* ((mreq (make-mcone-turn-request
+                             req-id model-name is-chat? dag mreg (%make-sync-emitter-iface) act
+                             (make-msb-bitplane-interval-oracle-iface)
+                             dec-f '(-1) lvec 4096 #f #f #f))
+                     (mrec (execute-mcone-turn-actor! mcone-sup mreq))
+                     (st   (mcone-turn-receipt-status mrec))
+                     (ok?  (or (eq? st 'ok) (eq? st 'pure-skeleton)))
+                     (txt  (mcone-turn-receipt-output-text mrec)))
+                (if (not ok?)
+                  #f
+                  (begin
+                    (write-json-fn
+                      resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop"))
+                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)
+                    (record-http-five-tier-metrics!
+                      2 (fxmax (mcone-turn-receipt-total-tokens mrec) (%estimate-tokens txt))
+                      (mcone-turn-receipt-gpu-waves mrec)
+                      (:- (mcone-turn-receipt-dram-bytes-read mrec) :fixnum)
+                      (:- (mcone-turn-receipt-dram-bytes-saved mrec) :fixnum)
+                      0 #f)
+                    (when (fx> (string-length txt) 0)
+                      (live-convergence-observe-completion-async!
+                        conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
+                    #t))))))))))
+
+;; Tier 3 HTTP handler: executes live Byte-DFA forced-span + workspace suffix
+;; drafter through `execute-span-turn-actor!` when a live `WaveActuatorIface`
+;; is mounted on the request path.
+(def (try-serve-openai-tier3-dfa-span! resp
+                                       (is-chat? : :boolean)
+                                       (stream? : :boolean)
+                                       (req-id : :string)
+                                       (model-name : :string)
+                                       (prompt-str : :string)
+                                       (plan : turn-span-plan)
+                                       (span-sup : span-kernel-supervisor)
+                                       (conv-sup : live-convergence-supervisor)
+                                       (make-sse-emitter-fn : :procedure)
+                                       (watermark-fn : :procedure)
+                                       (wave-actuator #f)
+                                       (decode-piece-fn #f)
+                                       (max-tokens : :fixnum := 64)
+                                       (dense-turn-bytes : :fixnum := 20000000)
+                                       (begin-sse-fn : :procedure := begin-sse-stream!)
+                                       (write-json-fn : :procedure := write-json-response!)) => :boolean
+  (if (or (not wave-actuator)
+          (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
+    #f
+    (let-values (((start-wep start-pep start-rep)
+                  (post-bandwidth-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+      (let* ((reg-sym (turn-span-plan-regime-name plan))
+             (cmask   (turn-span-plan-cone-mask plan))
+             (dec-f   (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) ""))))
+        (if stream?
+          (let ((writer (begin-sse-fn resp)))
+            (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
+              (let* ((sreq  (make-span-turn-request
+                              req-id model-name is-chat? (fxmax 1 max-tokens) 1 0 plan
+                              em-iface wave-actuator dec-f #f #f #f '(-1) '()
+                              dense-turn-bytes 0 32 16 10.0 2.0 0.5))
+                     (srcpt (execute-span-turn-actor! span-sup sreq))
+                     (txt   (span-turn-receipt-output-text srcpt))
+                     (wm    (:- (watermark-fn raw-em) :fixnum)))
+                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)
+                (record-http-five-tier-metrics!
+                  3 (fxmax (span-turn-receipt-total-tokens srcpt) (%estimate-tokens txt))
+                  (span-turn-receipt-gpu-waves srcpt)
+                  (:- (span-turn-receipt-dram-bytes-read srcpt) :fixnum)
+                  (:- (span-turn-receipt-dram-bytes-saved srcpt) :fixnum)
+                  wm #f)
+                (when (and (fx= (span-turn-receipt-done-emitted-count srcpt) 1)
+                           (fx> (string-length txt) 0))
+                  (live-convergence-observe-completion-async!
+                    conv-sup reg-sym prompt-str txt cmask start-wep start-pep start-rep))
+                #t)))
+          (let* ((sreq  (make-span-turn-request
+                          req-id model-name is-chat? (fxmax 1 max-tokens) 1 0 plan
+                          (%make-sync-emitter-iface) wave-actuator dec-f #f #f #f '(-1) '()
+                          dense-turn-bytes 0 32 16 10.0 2.0 0.5))
+                 (srcpt (execute-span-turn-actor! span-sup sreq))
+                 (txt   (span-turn-receipt-output-text srcpt)))
+            (if (not (fx= (span-turn-receipt-done-emitted-count srcpt) 1))
+              #f
+              (begin
+                (write-json-fn
+                  resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop"))
+                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)
+                (record-http-five-tier-metrics!
+                  3 (fxmax (span-turn-receipt-total-tokens srcpt) (%estimate-tokens txt))
+                  (span-turn-receipt-gpu-waves srcpt)
+                  (:- (span-turn-receipt-dram-bytes-read srcpt) :fixnum)
+                  (:- (span-turn-receipt-dram-bytes-saved srcpt) :fixnum)
+                  0 #f)
+                (when (fx> (string-length txt) 0)
+                  (live-convergence-observe-completion-async!
+                    conv-sup reg-sym prompt-str txt cmask start-wep start-pep start-rep))
+                #t))))))))
+
+;; Unified direct 5-tier (`0 -> 1 -> 2 -> 3 -> 4`) HTTP OpenAI entrypoint:
+;; executes zero-hop `execute-live-convergence-turn-direct!` over the supervised
+;; `live-convergence-supervisor` with commit-barrier-protected SSE streaming or
+;; non-streaming JSON and full 128B `still`-slab amplification telemetry.
+(def (serve-openai-five-tier-http-direct! (conv-sup : live-convergence-supervisor)
+                                          resp
+                                          (is-chat? : :boolean)
+                                          (stream? : :boolean)
+                                          (req-id : :string)
+                                          (model-name : :string)
+                                          (prompt-str : :string)
+                                          (regime-sym : :symbol)
+                                          (cone-mask : :fixnum)
+                                          (max-tokens : :fixnum)
+                                          (cold-bypass? : :boolean)
+                                          (make-sse-emitter-fn : :procedure)
+                                          (watermark-fn : :procedure)
+                                          (dfa-oracle #f)
+                                          (suffix-drafter #f)
+                                          (wave-actuator #f)
+                                          (batched-actuator #f)
+                                          (kbp-decoder #f)
+                                          (decode-piece-fn #f)
+                                          (dense-turn-bytes : :fixnum := 20000000)
+                                          (begin-sse-fn : :procedure := begin-sse-stream!)
+                                          (write-json-fn : :procedure := write-json-response!))
+  => live-convergence-turn-receipt
+  (let* ((dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
+         (lvec  (s64vector 4 200 100 1))
+         (tier->slot
+          (lambda (t)
+            (case t
+              ((tier-0-l0-exact)        0)
+              ((tier-1-fastweight-full) 1)
+              ((tier-2-fastweight-mcone) 2)
+              ((tier-3-dfa-span-first)  3)
+              (else                     4)))))
+    (if stream?
+      (let ((writer (begin-sse-fn resp)))
+        (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
+          (let* ((treq (make-live-convergence-turn-request
+                         req-id model-name is-chat? prompt-str regime-sym cone-mask
+                         #t cold-bypass? (fxmax 1 max-tokens) em-iface
+                         dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
+                         dec-f '(-1) lvec dense-turn-bytes #t))
+                 (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
+                 (txt  (live-convergence-turn-receipt-output-text rcpt))
+                 (wm   (:- (watermark-fn raw-em) :fixnum)))
+            (record-http-five-tier-metrics!
+              (tier->slot (live-convergence-turn-receipt-tier-served rcpt))
+              (fxmax (live-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
+              (live-convergence-turn-receipt-gpu-waves rcpt)
+              (live-convergence-turn-receipt-dram-bytes-read rcpt)
+              (live-convergence-turn-receipt-dram-bytes-saved rcpt)
+              wm
+              (eq? (live-convergence-turn-receipt-status rcpt) 'aborted-dred))
+            rcpt)))
+      (let* ((treq (make-live-convergence-turn-request
+                     req-id model-name is-chat? prompt-str regime-sym cone-mask
+                     #t cold-bypass? (fxmax 1 max-tokens) (%make-sync-emitter-iface)
+                     dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
+                     dec-f '(-1) lvec dense-turn-bytes #t))
+             (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
+             (txt  (live-convergence-turn-receipt-output-text rcpt)))
+        (when (eq? (live-convergence-turn-receipt-status rcpt) 'ok)
+          (write-json-fn
+            resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop")))
+        (record-http-five-tier-metrics!
+          (tier->slot (live-convergence-turn-receipt-tier-served rcpt))
+          (fxmax (live-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
+          (live-convergence-turn-receipt-gpu-waves rcpt)
+          (live-convergence-turn-receipt-dram-bytes-read rcpt)
+          (live-convergence-turn-receipt-dram-bytes-saved rcpt)
+          0
+          (eq? (live-convergence-turn-receipt-status rcpt) 'aborted-dred))
+        rcpt))))
+
+(def (%extract-zero-gpu-prompt obj (is-chat? : :boolean))
+  (cond
+    ((not (hash-table? obj)) #f)
+    ((or (json-get obj "fact_updates") (json-get obj "causal_context")
+         (json-get obj "decision_request") (json-get obj "inference_program")
+         (json-get obj "rlvr_rollout") (json-get obj "context_graph")) #f)
+    (is-chat?
+     (let ((msgs (json-get obj "messages")))
+       (and (list? msgs) (pair? msgs)
+            (let lp ((xs msgs) (last-s #f))
+              (if (null? xs) last-s
+                (let* ((m (car xs))
+                       (c (and (hash-table? m) (json-get m "content"))))
+                  (lp (cdr xs) (if (string? c) c last-s))))))))
+    (else
+     (let ((p (json-get obj "prompt")))
+       (and (string? p) (fx> (string-length p) 0) p)))))
+
+;; Strictly 0-GPU / 0-DRAM deterministic Tier 0/1 rescue path when single-machine
+;; UMA memory is critically saturated (`(not (memory-governor-admit-allowed?))`):
+;; serves pre-certified L0 Exact or complete Symbolic Fast-Weight hits in ~10 us
+;; without touching Metal/GPU or mmap weights, and returns `#f` for anything
+;; requiring GPU so the caller fails closed with HTTP 503.
+(def (serve-openai-zero-gpu-under-pressure-core! obj
+                                                 resp
+                                                 (is-chat? : :boolean)
+                                                 (model-name : :string)
+                                                 (match-fw-fn : :procedure)
+                                                 (make-sse-emitter-fn : :procedure)
+                                                 (watermark-fn : :procedure)
+                                                 (begin-sse-fn : :procedure := begin-sse-stream!)
+                                                 (write-json-fn : :procedure := write-json-response!))
+  => :boolean
+  (let* ((temp-raw (and (hash-table? obj) (json-get obj "temperature")))
+         (temp     (if (real? temp-raw) (exact->inexact temp-raw) 0.0))
+         (n-raw    (and (hash-table? obj) (json-get obj "n")))
+         (n-ch     (if (and (integer? n-raw) (exact? n-raw)) n-raw 1))
+         (stream?  (and (hash-table? obj) (eq? (json-get obj "stream") #t)))
+         (pstr     (%extract-zero-gpu-prompt obj is-chat?)))
+    (if (or (not (string? pstr))
+            (not (fx= n-ch 1))
+            (not (and (flfinite? temp) (fl= temp 0.0))))
+      #f
+      (let* ((rid (string-append "kont-0gpu-" (number->string (now-ms))))
+             (br  (default-post-bandwidth-live-bridge)))
+        (let-values (((hit? _st payload _meta)
+                      (evaluate-epistemic-http-short-circuit
+                        br rid model-name is-chat? pstr "" temp 1 #f obj)))
+          (if hit?
+            (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
+                   (c0      (and (pair? choices) (car choices)))
+                   (msg     (and (hash-table? c0) (json-get c0 "message")))
+                   (ans     (or (and (hash-table? msg) (json-get msg "content"))
+                                (and (hash-table? c0) (json-get c0 "text")) "")))
+              (let-values (((toks wm)
+                            (emit-openai-direct-response!
+                              resp is-chat? stream? rid model-name ans
+                              make-sse-emitter-fn watermark-fn payload begin-sse-fn write-json-fn)))
+                (residency-wave-guard-record-zero-gpu-save!)
+                (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f)
+                #t))
+            (let ((fw (match-fw-fn pstr)))
+              (if (and (fastweight-match-result? fw)
+                       (fx= (fastweight-match-result-residual-holes (:- fw fastweight-match-result)) 0))
+                (let ((ans (fastweight-match-result-instantiated-text (:- fw fastweight-match-result))))
+                  (let-values (((toks wm)
+                                (emit-openai-direct-response!
+                                  resp is-chat? stream? rid model-name ans
+                                  make-sse-emitter-fn watermark-fn #f begin-sse-fn write-json-fn)))
+                    (residency-wave-guard-record-zero-gpu-save!)
+                    (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
+                    #t))
+                #f))))))))

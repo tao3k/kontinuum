@@ -72,8 +72,9 @@
 
 (def (session-open-worker! sess (gxi-bin (car (command-line))) (port-override #f))
   (let* ((port (or port-override (.@ sess tcp-port)))
+         (p-opt (string-append "-:p" (number->string (fxmax 1 (##current-vm-processor-count)))))
          (proc (open-process (list path: gxi-bin
-                                   arguments: (list "-:p4" (.@ sess worker-script) (number->string port))
+                                   arguments: (list p-opt (.@ sess worker-script) (number->string port))
                                    stdin-redirection: #f
                                    stdout-redirection: #t
                                    stderr-redirection: #f))))

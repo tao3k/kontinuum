@@ -173,14 +173,13 @@
             "server_error"
             "server_shutting_down"))
          ((not (memory-governor-admit-allowed?))
-          (memory-governor-record-reject!)
-          (write-openai-error! resp Service-Unavailable
-            "Unified memory budget critically saturated; failing closed to prevent OOM/Jetsam"
-            "server_error"
-            "memory_budget_exceeded"
-            #f
-            `(("budget_mb" . ,(memory-governor-budget-mb))
-              ("pressure_level" . ,(memory-governor-pressure-level)))))
+          (unless (try-serve-openai-zero-gpu-under-pressure! req resp is-chat? s.model-name)
+            (memory-governor-record-reject!)
+            (write-openai-error! resp Service-Unavailable
+              "Unified memory budget critically saturated; failing closed to prevent OOM/Jetsam"
+              "server_error" "memory_budget_exceeded" #f
+              `(("budget_mb" . ,(memory-governor-budget-mb))
+                ("pressure_level" . ,(memory-governor-pressure-level))))))
          (else
           (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
                  (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))

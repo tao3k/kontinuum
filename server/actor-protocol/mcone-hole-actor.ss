@@ -269,7 +269,8 @@
                    (set! out-parts-rev (cons txt out-parts-rev)))))))
       (atomic-fxbox-fetch-add! sp.active-turns-b 1 (memory-order acquire-release))
       (record-mcone-trace-event! trace-r 'start-turn n-holes dred-ep0 ni?)
-      (unwind-protect
+      (with-cleanup-fast
+        (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release))
         (with-actor-context
           actor-ctx
           (lambda ()
@@ -329,7 +330,10 @@
                                (if (not (lease-decision-admitted? dec))
                                  (%mcone-abort-results-vec slots-vec bn 'pressure-abort)
                                  (let ((lh (lease-decision-handle dec)))
-                                   (unwind-protect
+                                   (with-cleanup-fast
+                                     (when (lease-handle? lh)
+                                       (using (lg lease-if :- LeaseLedgerIface)
+                                         (lg.release! lh)))
                                      (let ((hids   (make-s32vector bn 0))
                                            (svecs  (make-vector bn #f))
                                            (slens  (make-s32vector bn 0))
@@ -386,10 +390,7 @@
                                                    (vector-set! out-rv i
                                                      (make-mcone-wave-hole-result hid 'ok acc ntok ecb dex? bp?)))))
                                              (unpack (fx+ i 1))))
-                                         out-rv))
-                                     (when (lease-handle? lh)
-                                       (using (lg lease-if :- LeaseLedgerIface)
-                                         (lg.release! lh)))))))))))
+                                         out-rv))))))))))
                      (pre-hook (and (procedure? rq.pre-fire-hook)
                                     (lambda (svec) (rq.pre-fire-hook sup svec trace-r))))
                      (coalescer (make-mcone-wave-coalescer-barrier
@@ -661,8 +662,7 @@
                        (max-b   (cdr (assq 'max-batch-size cstats)))
                        (c-stale (cdr (assq 'stale-rejected cstats))))
                   (set! stale-rej (fxmax stale-rej c-stale))
-                  (set-box! coalescer-info-b (vector g-waves c-batch max-b))))))))
-        (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release)))
+                  (set-box! coalescer-info-b (vector g-waves c-batch max-b)))))))))
       ;; Build final receipt + run Live Executable Quint Trace-Refinement Check!
       (let* ((cinfo   (let ((v (unbox coalescer-info-b))) (if (vector? v) v (vector 0 0 0))))
              (g-waves (:- (vector-ref cinfo 0) :fixnum))
@@ -671,7 +671,7 @@
              (tot-tok (fx+ skel-toks hole-toks-sum))
              (evts    (mcone-trace-recorder-events trace-r))
              (act-ch  (atomic-fxbox-ref sp.active-holes-b (memory-order acquire)))
-             (l-cons? (lease-ledger-conserved? sp.lease-ledger))
+             (l-cons? (lease-ledger-conserved-fast? sp.lease-ledger))
              (speedup (if (fx> g-waves 0)
                         (fl/ (exact->inexact tot-tok) (exact->inexact g-waves))
                         (exact->inexact (fxmax 1 tot-tok)))))

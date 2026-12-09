@@ -11,6 +11,7 @@
 
 (export control-runtime-kind
         with-cleanup
+        with-cleanup-fast
         make-prompt-token
         call-with-control-prompt
         abort-to-control-prompt
@@ -242,11 +243,47 @@
 ;; Unbypassable commit barrier (`C5` Thm 4): blocks BOTH raw `:std/control`
 ;; `shift`/`call-with-composable-continuation` AND exception-based
 ;; `abort-effect-handler` escapes targeting any prompt outside this frame.
+;; Zero-`dynamic-wind`, suspension-transparent exact-once cleanup macro:
+;; executes `cleanup-expr` exact-once on normal return or exception unwind
+;; (never on delimited `shift` suspension) without wind-frame allocation.
+(defrules with-cleanup-fast ()
+  ((_ cleanup-expr body ...)
+   (let ((__prev  (current-exception-handler))
+         (__done? #f))
+     (let ((__res (with-exception-handler
+                    (lambda (__e)
+                      (unless __done?
+                        (set! __done? #t)
+                        (with-exception-handler __prev (lambda () cleanup-expr)))
+                      (__prev __e))
+                    (lambda () body ...))))
+       (unless __done?
+         (set! __done? #t)
+         cleanup-expr)
+       __res))))
+
+(def %cb-mark-sse-wire-flush   (cons 'commit-barrier 'sse-wire-flush))
+(def %cb-mark-vm-linear-effect (cons 'commit-barrier 'vm-linear-effect))
+(def %cb-mark-vm-buffered-tool (cons 'commit-barrier 'vm-buffered-tool))
+
+(def (%commit-barrier-mark-for (reason : :symbol))
+  (case reason
+    ((sse-wire-flush)   %cb-mark-sse-wire-flush)
+    ((vm-linear-effect) %cb-mark-vm-linear-effect)
+    ((vm-buffered-tool) %cb-mark-vm-buffered-tool)
+    (else (cons 'commit-barrier reason))))
+
 (def (with-commit-barrier (reason : :symbol) (thunk : :procedure))
-  (parameterize ((%commit-barrier-depth (fx+ (current-commit-barrier-depth) 1)))
-    (call-with-control-barrier
-      (lambda ()
-        (with-control-mark-frame %commit-barrier-mark-key (cons 'commit-barrier reason) thunk)))))
+  (let ((mark (%commit-barrier-mark-for reason)))
+    (parameterize ((%commit-barrier-depth (fx+ (current-commit-barrier-depth) 1)))
+      (call-with-control-barrier
+        (lambda ()
+          (with-control-mark
+            %commit-barrier-mark-key
+            mark
+            (lambda ()
+              (let ((res (thunk)))
+                (if (eq? res %non-tail-guard) #f res)))))))))
 
 ;; Returns the innermost crossed commit-barrier reason symbol if ANY
 ;; `with-commit-barrier` frame sits strictly between the current call site and

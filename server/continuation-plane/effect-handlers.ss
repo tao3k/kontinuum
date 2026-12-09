@@ -78,6 +78,7 @@
         ;; Re-export unified atomic/barrier/resource/demand/registry/compiler core:
         (import: :tao3k/kontinuum/runtime/concurrency/atomic)
         (struct-out commit-barrier-error)
+        with-cleanup-fast
         with-commit-barrier
         current-commit-barrier-depth
         (import: :tao3k/kontinuum/runtime/concurrency/continuation-core)

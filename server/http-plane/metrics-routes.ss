@@ -20,7 +20,9 @@
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
+        :tao3k/kontinuum/server/http-plane/http-five-tier-router
         (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -157,7 +159,9 @@
           (telemetry-prometheus-lines BitPlaneFastWeightEffectsCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)
           (telemetry-prometheus-lines LiveSubstrateActuatorCollector.)
-          (telemetry-prometheus-lines LiveConvergenceActorCollector.)))
+          (telemetry-prometheus-lines LiveConvergenceActorCollector.)
+          (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
+          (telemetry-prometheus-lines HttpFiveTierRouterCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
@@ -421,6 +425,8 @@
             ("adr74_overclock" (current-overclock-telemetry-payload))
             ("post_bandwidth_convergence"
              (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))
+            ("residency_wave_guard" (residency-wave-guard-metrics-hash))
+            ("http_five_tier" (http-five-tier-telemetry-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 

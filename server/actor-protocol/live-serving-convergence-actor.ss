@@ -31,6 +31,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
+        (only-in :tao3k/kontinuum/runtime/concurrency/control with-cleanup-fast)
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
@@ -40,6 +41,7 @@
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-kbp-bilinear-decoder
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
@@ -279,9 +281,7 @@
         (let* ((ldec (using (lg lg-if :- LeaseLedgerIface)
                        (lg.acquire! lkey lvec #f '())))
                (lh   (and (lease-decision-admitted? ldec)
-                          (lease-decision-handle ldec)))
-               (ev-admit (make-live-convergence-trace-event
-                           'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)))
+                          (lease-decision-handle ldec))))
           ;; Tier Probes: 0 -> 1 -> 2 -> 3 -> 4 (strictly exclusive: <= 1 tier serves!)
           (let* ((phash   (%conv-str-hash req.prompt-str))
                  (l0-ans  (if (or req.cold-bypass? (not req.spec-complete?))
@@ -304,11 +304,11 @@
                  ;; Probe whether DFA forced-span or suffix drafter is mounted
                  (has-dfa? (and req.dfa-oracle #t))
                  (has-suf? (and req.suffix-drafter #t))
-                 (sel-ctx  (make-live-tier-selection-ctx
+                 (tier     (select-live-serving-tier-inline
+                             LiveSubstrateEngine. LiveKbpBitPlaneRegime.
                              l0-hit? fw-full? fw-part?
                              (if has-dfa? 1 0) has-suf? req.cold-bypass?))
-                 (tier     (select-live-serving-tier-fast
-                             LiveSubstrateEngine. LiveKbpBitPlaneRegime. sel-ctx))
+                 (rbudget  (residency-wave-guard-snapshot-budget 8 8 12000))
                  (out-txt  "")
                  (g-waves  0)
                  (d-read   0)
@@ -321,9 +321,12 @@
                  (kbp-e    0)
                  (done-cnt 1)
                  (t-status 'ok))
-            (unwind-protect
+            (with-cleanup-fast
+              (when lh
+                (using (lg lg-if :- LeaseLedgerIface)
+                  (lg.release! lh)))
               (cond
-                ;; TIER 0: Exact L0 Short-Circuit (0 GPU waves, 0 DRAM bytes)
+                ;; TIER 0: Exact L0 Short-Circuit (0 GPU waves, 0 DRAM — immune to pressure!)
                 ((eq? tier 'tier-0-l0-exact)
                  (let ((ans (:- l0-ans :string)))
                    (set! out-txt ans)
@@ -331,9 +334,11 @@
                    (set! d-read 0)
                    (set! d-saved req.dense-turn-bytes)
                    (%emit-single-span-done! req.emitter req.req-id req.model-name req.is-chat? ans)
+                   (unless (eq? (residency-wave-budget-pressure rbudget) 'nominal)
+                     (residency-wave-guard-record-zero-gpu-save!))
                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 0 1)))
 
-                ;; TIER 1: Wave F Complete Symbolic Fast-Weight (0 GPU waves, 0 DRAM bytes)
+                ;; TIER 1: Complete Symbolic Fast-Weight (0 GPU waves, 0 DRAM — immune to pressure!)
                 ((eq? tier 'tier-1-fastweight-full)
                  (let ((ans (fastweight-match-result-instantiated-text
                               (:- fw-hit fastweight-match-result))))
@@ -342,99 +347,114 @@
                    (set! d-read 0)
                    (set! d-saved req.dense-turn-bytes)
                    (%emit-single-span-done! req.emitter req.req-id req.model-name req.is-chat? ans)
+                   (unless (eq? (residency-wave-budget-pressure rbudget) 'nominal)
+                     (residency-wave-guard-record-zero-gpu-save!))
                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)))
 
-                ;; TIER 2: Wave F Partial Fast-Weight -> Wave E Space-Like M-Cone Hole Fill
-                ((eq? tier 'tier-2-fastweight-mcone)
-                 (let* ((tpl  (fastweight-match-result-instantiated-text
-                                (:- fw-hit fastweight-match-result)))
-                        (wf-r (make-wave-f-turn-request
-                                req.req-id req.model-name req.is-chat? req.prompt-str
-                                req.regime-sym 1 8 2 10 16 10
-                                req.emitter req.kbp-decoder req.batched-actuator
-                                req.decode-piece-fn req.lease-vec-4d #f #f))
-                        (rcpt (execute-wave-f-turn-actor! sp.wave-f-sup wf-r))
-                        (wfst (wave-f-turn-receipt-status rcpt)))
-                   (set! out-txt (if (fx> (string-length (wave-f-turn-receipt-output-text rcpt)) 0)
-                                   (wave-f-turn-receipt-output-text rcpt)
-                                   (if (eq? wfst 'ok) tpl "")))
-                   (set! g-waves (wave-f-turn-receipt-gpu-waves-executed rcpt))
-                   (set! d-read  (wave-f-turn-receipt-dram-bytes-read rcpt))
-                   (set! d-saved (fxmax 0 (fx- req.dense-turn-bytes d-read)))
-                   (set! done-cnt (if (wave-f-turn-receipt-done-emitted? rcpt) 1 0))
-                   (set! t-status (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
-                   (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)))
-
-                ;; TIER 3: Wave B+C Byte-DFA Forced-Span + Workspace Suffix Span-First
-                ((eq? tier 'tier-3-dfa-span-first)
-                 (let* ((reg   (if (eq? req.regime-sym 'tool-call) ToolCallRegime. CodingEditRegime.))
-                        (ora   (or req.dfa-oracle (make-noop-span-oracle-iface)))
-                        (drf   (or req.suffix-drafter (make-bypass-span-drafter-iface)))
-                        (plan  (make-turn-span-plan
-                                 req.regime-sym reg req.cone-mask 1 1 1 1
-                                 #f #f #t #t #t #f 16 8 req.lease-vec-4d ora drf))
-                        (sreq  (make-span-turn-request
-                                 req.req-id req.model-name req.is-chat?
-                                 (fxmax 1 req.max-tokens) 1 0 plan
-                                 req.emitter req.wave-actuator
-                                 req.decode-piece-fn #f #f #f req.eos-ids '()
-                                 req.dense-turn-bytes 0 32 16 10.0 2.0 0.5))
-                        (srcpt (execute-span-turn-actor! sp.span-sup sreq)))
-                   (set! out-txt  (span-turn-receipt-output-text srcpt))
-                   (set! g-waves  (span-turn-receipt-gpu-waves srcpt))
-                   (set! d-read   (span-turn-receipt-dram-bytes-read srcpt))
-                   (set! d-saved  (span-turn-receipt-dram-bytes-saved srcpt))
-                   (set! dfa-toks (span-turn-receipt-r1-forced-tokens srcpt))
-                   (set! dfa-max-chunk
-                         (let ((unw (and req.dfa-oracle (interface-instance-object req.dfa-oracle))))
-                           (if (live-dfa-substrate-oracle? unw)
-                             (live-dfa-oracle-max-chunk (:- unw live-dfa-substrate-oracle))
-                             (if (fx> g-waves 0)
-                               (fxquotient (fx+ dfa-toks (fx- g-waves 1)) g-waves)
-                               dfa-toks))))
-                   (set! done-cnt (span-turn-receipt-done-emitted-count srcpt))
-                   (set! t-status (if (fx= done-cnt 1) 'ok 'aborted-error))
-                   (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)))
-
-                ;; TIER 4: Wave F Live KBP Bilinear Progressive Bit-Plane + MoE + Local Exit
+                ;; TIER 2..4 GPU-touching tiers: strictly guarded by single-machine RAII
+                ;; `residency-wave-guard-execute!` (borrow-fenced & desktop anti-stutter)!
                 (else
-                 (let* ((wfreq (make-wave-f-turn-request
-                                 req.req-id req.model-name req.is-chat? req.prompt-str
-                                 'cold-novelty (fxmax 1 (fxmin 4 req.max-tokens))
-                                 8 2 10 16 10
-                                 req.emitter req.kbp-decoder req.batched-actuator
-                                 req.decode-piece-fn req.lease-vec-4d #f #f))
-                        (wrcpt (execute-wave-f-turn-actor! sp.wave-f-sup wfreq))
-                        (wfst  (wave-f-turn-receipt-status wrcpt)))
-                   (set! out-txt   (wave-f-turn-receipt-output-text wrcpt))
-                   (set! g-waves   (wave-f-turn-receipt-gpu-waves-executed wrcpt))
-                   (set! d-read    (wave-f-turn-receipt-dram-bytes-read wrcpt))
-                   (set! d-saved   (wave-f-turn-receipt-dram-bytes-saved wrcpt))
-                   (set! p1-skip?  (and (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
-                                        (fx= (wave-f-turn-receipt-lsb-upgrades wrcpt) 0)))
-                   (let ((unw-dec (and req.kbp-decoder (interface-instance-object req.kbp-decoder))))
-                     (if (live-kbp-progressive-bitplane-decoder? unw-dec)
-                       (let ((raw-dec (:- unw-dec live-kbp-progressive-bitplane-decoder)))
-                         (when (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
-                           (live-kbp-decoder-record-plane1-skip!
-                             raw-dec (wave-f-turn-receipt-msb-skips wrcpt)))
-                         (set! p0-recomp
-                               (atomic-fxbox-ref
-                                 (live-kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
-                                 (memory-order acquire))))
-                       (set! p0-recomp 0)))
-                   (set! kbp-m     (if p1-skip? 30 5))
-                   (set! kbp-e     10)
-                   (set! done-cnt  (if (wave-f-turn-receipt-done-emitted? wrcpt) 1 0))
-                   (set! t-status  (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
-                   (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 4 1))))
-              ;; Release 4D lease strictly in unwind-protect
-              (when lh
-                (using (lg lg-if :- LeaseLedgerIface)
-                  (lg.release! lh))))
-            ;; Non-blocking async Lane-B distillation cast (`0 us` stall, skipped on aborted turns!)
+                 (residency-wave-guard-execute!
+                   (lambda ()
+                     (cond
+                       ;; TIER 2: Partial Fast-Weight -> Space-Like M-Cone Hole Fill
+                       ((eq? tier 'tier-2-fastweight-mcone)
+                        (let* ((tpl  (fastweight-match-result-instantiated-text
+                                       (:- fw-hit fastweight-match-result)))
+                               (wf-r (make-wave-f-turn-request
+                                       req.req-id req.model-name req.is-chat? req.prompt-str
+                                       req.regime-sym 1 (fxmax 1 (residency-wave-budget-max-holes rbudget))
+                                       2 10 16 10
+                                       req.emitter req.kbp-decoder req.batched-actuator
+                                       req.decode-piece-fn req.lease-vec-4d #f #f))
+                               (rcpt (execute-wave-f-turn-actor! sp.wave-f-sup wf-r))
+                               (wfst (wave-f-turn-receipt-status rcpt)))
+                          (set! out-txt (if (fx> (string-length (wave-f-turn-receipt-output-text rcpt)) 0)
+                                          (wave-f-turn-receipt-output-text rcpt)
+                                          (if (eq? wfst 'ok) tpl "")))
+                          (set! g-waves (wave-f-turn-receipt-gpu-waves-executed rcpt))
+                          (set! d-read  (wave-f-turn-receipt-dram-bytes-read rcpt))
+                          (set! d-saved (fxmax 0 (fx- req.dense-turn-bytes d-read)))
+                          (set! done-cnt (if (wave-f-turn-receipt-done-emitted? rcpt) 1 0))
+                          (set! t-status (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
+                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)))
+
+                       ;; TIER 3: Byte-DFA Forced-Span + Workspace Suffix Span-First
+                       ((eq? tier 'tier-3-dfa-span-first)
+                        (let* ((reg   (if (eq? req.regime-sym 'tool-call) ToolCallRegime. CodingEditRegime.))
+                               (ora   (or req.dfa-oracle (make-noop-span-oracle-iface)))
+                               (drf   (or req.suffix-drafter (make-bypass-span-drafter-iface)))
+                               (eff-g (fxmax 1 (residency-wave-budget-max-gamma rbudget)))
+                               (plan  (make-turn-span-plan
+                                        req.regime-sym reg req.cone-mask 1 1 1 1
+                                        #f #f #t #t #t #f 16 eff-g req.lease-vec-4d ora drf))
+                               (sreq  (make-span-turn-request
+                                        req.req-id req.model-name req.is-chat?
+                                        (fxmax 1 req.max-tokens) 1 0 plan
+                                        req.emitter req.wave-actuator
+                                        req.decode-piece-fn #f #f #f req.eos-ids '()
+                                        req.dense-turn-bytes 0 32 16 10.0 2.0 0.5))
+                               (srcpt (execute-span-turn-actor! sp.span-sup sreq)))
+                          (set! out-txt  (span-turn-receipt-output-text srcpt))
+                          (set! g-waves  (span-turn-receipt-gpu-waves srcpt))
+                          (set! d-read   (span-turn-receipt-dram-bytes-read srcpt))
+                          (set! d-saved  (span-turn-receipt-dram-bytes-saved srcpt))
+                          (set! dfa-toks (span-turn-receipt-r1-forced-tokens srcpt))
+                          (set! dfa-max-chunk
+                                (let ((unw (and req.dfa-oracle (interface-instance-object req.dfa-oracle))))
+                                  (if (live-dfa-substrate-oracle? unw)
+                                    (live-dfa-oracle-max-chunk (:- unw live-dfa-substrate-oracle))
+                                    (if (fx> g-waves 0)
+                                      (fxquotient (fx+ dfa-toks (fx- g-waves 1)) g-waves)
+                                      dfa-toks))))
+                          (set! done-cnt (span-turn-receipt-done-emitted-count srcpt))
+                          (set! t-status (if (fx= done-cnt 1) 'ok 'aborted-error))
+                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)))
+
+                       ;; TIER 4: Live KBP Bilinear Progressive Bit-Plane + MoE + Local Exit
+                       (else
+                        (let* ((wfreq (make-wave-f-turn-request
+                                        req.req-id req.model-name req.is-chat? req.prompt-str
+                                        'cold-novelty (fxmax 1 (fxmin 4 req.max-tokens))
+                                        (fxmax 1 (residency-wave-budget-max-holes rbudget))
+                                        2 10 16 10
+                                        req.emitter req.kbp-decoder req.batched-actuator
+                                        req.decode-piece-fn req.lease-vec-4d #f #f))
+                               (wrcpt (execute-wave-f-turn-actor! sp.wave-f-sup wfreq))
+                               (wfst  (wave-f-turn-receipt-status wrcpt)))
+                          (set! out-txt   (wave-f-turn-receipt-output-text wrcpt))
+                          (set! g-waves   (wave-f-turn-receipt-gpu-waves-executed wrcpt))
+                          (set! d-read    (wave-f-turn-receipt-dram-bytes-read wrcpt))
+                          (set! d-saved   (wave-f-turn-receipt-dram-bytes-saved wrcpt))
+                          (set! p1-skip?  (and (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
+                                               (fx= (wave-f-turn-receipt-lsb-upgrades wrcpt) 0)))
+                          (let ((unw-dec (and req.kbp-decoder (interface-instance-object req.kbp-decoder))))
+                            (if (live-kbp-progressive-bitplane-decoder? unw-dec)
+                              (let ((raw-dec (:- unw-dec live-kbp-progressive-bitplane-decoder)))
+                                (when (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
+                                  (live-kbp-decoder-record-plane1-skip!
+                                    raw-dec (wave-f-turn-receipt-msb-skips wrcpt)))
+                                (set! p0-recomp
+                                      (atomic-fxbox-ref
+                                        (live-kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
+                                        (memory-order acquire))))
+                              (set! p0-recomp 0)))
+                          (set! kbp-m     (if p1-skip? 30 5))
+                          (set! kbp-e     10)
+                          (set! done-cnt  (if (wave-f-turn-receipt-done-emitted? wrcpt) 1 0))
+                          (set! t-status  (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
+                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 4 1)))))
+                   (lambda (_deny-reason)
+                     (set! out-txt "")
+                     (set! g-waves 0)
+                     (set! d-read 0)
+                     (set! d-saved 0)
+                     (set! done-cnt 0)
+                     (set! t-status 'aborted-residency-pressure))))))
+            ;; Non-blocking async Lane-B distillation cast (`0 us` stall, paused under `'warn`/`'critical`!)
             (let* ((enq? (and (eq? t-status 'ok)
                               req.auto-distill?
+                              (residency-wave-budget-allow-lane-b? rbudget)
                               (not req.cold-bypass?)
                               (not l0-hit?)
                               (not fw-full?)
@@ -442,26 +462,26 @@
                               (live-convergence-observe-completion-async!
                                 sup req.regime-sym req.prompt-str out-txt req.cone-mask
                                 start-wep start-pep start-rep)))
-                   (lcons? (lease-ledger-conserved? sp.lease-ledger-raw))
-                   (ev-kind (if (eq? t-status 'aborted-dred) 'abort-dred 'serve-tier)))
+                   (lcons?  (lease-ledger-conserved-fast? sp.lease-ledger-raw))
+                   (ev-kind (if (or (eq? t-status 'aborted-dred)
+                                    (eq? t-status 'aborted-residency-pressure))
+                              'abort-dred 'serve-tier))
+                   (p1-chk  (if (or (eq? ev-kind 'abort-dred)
+                                    (and (eq? tier 'tier-4-kbp-progressive) p1-skip?))
+                              0 d-read)))
               (when (eq? t-status 'aborted-dred)
                 (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 12 1))
-              (let ((ev-end (make-live-convergence-trace-event
+              (let-values (((ref-ok? ref-rsn)
+                            (verify-live-convergence-turn-inline
                               ev-kind tier dfa-max-chunk 16 4 0
-                              kbp-m kbp-e p0-recomp
-                              (if (or (eq? ev-kind 'abort-dred)
-                                      (and (eq? tier 'tier-4-kbp-progressive) p1-skip?))
-                                0 d-read)
-                              0 #t done-cnt 0 lcons?)))
-                (let-values (((ref-ok? ref-rsn)
-                              (verify-live-convergence-refinement-trace (list ev-admit ev-end))))
-                  (telemetry-sink-record-slot!
-                    default-live-convergence-telemetry-sink
-                    (if ref-ok? 10 11) 1)
-                  (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
-                  (make-live-convergence-turn-receipt
-                    req.req-id t-status tier out-txt g-waves d-read d-saved dfa-toks
-                    p1-skip? p0-recomp done-cnt 0 lcons? enq? ref-ok? ref-rsn))))))))))
+                              kbp-m kbp-e p0-recomp p1-chk 0 done-cnt 0 lcons?)))
+                (telemetry-sink-record-slot!
+                  default-live-convergence-telemetry-sink
+                  (if ref-ok? 10 11) 1)
+                (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
+                (make-live-convergence-turn-receipt
+                  req.req-id t-status tier out-txt g-waves d-read d-saved dfa-toks
+                  p1-skip? p0-recomp done-cnt 0 lcons? enq? ref-ok? ref-rsn)))))))))
 
 ;; ============================================================================
 ;; 5. Native `:std/actor` Supervisor + Non-Blocking Lane-B Distillation Worker

@@ -134,12 +134,14 @@
          #t)))))
 
 (def (%rss-mib-safe) => :fixnum
-  (with-catch (lambda (_e) 0)
-    (lambda () (:- (quotient (max 0 (host-os-process-rss-bytes (##os-getpid))) 1048576) :fixnum))))
+  (:- (with-catch (lambda (_e) 0)
+        (lambda () (quotient (max 0 (host-os-process-rss-bytes (##os-getpid))) 1048576)))
+      :fixnum))
 
 (def (%run-cb-bool fn) => :boolean
-  (with-catch (lambda (_e) #f)
-    (lambda () (if (fn) #t #f))))
+  (and (with-catch (lambda (_e) #f)
+         (lambda () (if (fn) #t #f)))
+       #t))
 
 (def (%run-lazy-evict! fn) => :void
   (when (procedure? fn)

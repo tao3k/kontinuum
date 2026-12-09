@@ -19,6 +19,7 @@
         "post-bandwidth-live-bridge"
         "post-bandwidth-live-pipeline"
         "live-kbp-bilinear-decoder"
+        "residency-wave-guard"
         "live-substrate-wave-actuator"
         "scheduler-admission"
         "scheduler-credit"
