@@ -3,16 +3,18 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline
-;;; Feature: Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
-;;;          composing live Post-Bandwidth still-slab governors (`TurnQuiescentConfigEngine.`,
-;;;          `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`) and the unified
-;;;          eight-engine Epistemic Frontier Governance plane (`FrontierGovernanceEngine.`)
-;;;          into SRFI-226 short-circuit serving with `Std.Telemetry` 128B sinks.
+;;; Feature:   Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
+;;;            composing live Post-Bandwidth still-slab governors (`TurnQuiescentConfigEngine.`,
+;;;            `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`), the tracked
+;;;            `PostBandwidthLiveBridgeEngine.`, and the unified eight-engine Epistemic
+;;;            Frontier Governance plane (`FrontierGovernanceEngine.`) into SRFI-226
+;;;            short-circuit serving with `Std.Telemetry` 128B sinks.
 
 (import :std/interface
         :std/iter
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defmethod .defmethod-bundle)
+        :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/telemetry/objects
@@ -27,14 +29,16 @@
   ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Live Governor Fleet Audit
   live-bridge-still-slabs
   live-bridge-still-slabs-audit
-  ;; 2. `Std.Contracts` Reactive Config Causal-Cone & Idempotent Bundle
+  ;; 2. `Std.Contracts` Reactive Config Causal-Cone, Tracked Bridge Engine & Bundle
   LiveServingConfigProto.
+  PostBandwidthLiveBridgeEngine.
   live-config-semantic-cone-affected?
   post-bandwidth-live-governors-bundle
   activate-post-bandwidth-live-governors-bundle!
   ;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
   default-live-bridge-telemetry-sink
   PostBandwidthLiveTelemetryCollector.
+  live-pipeline-telemetry-snapshot
   ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline & Runner
   LiveConfigCoherencyGuardStage.
   LiveFrontierGovernanceStage.
@@ -74,7 +78,7 @@
             (cons 'cacheline-aligned? aligned?)))))
 
 ;; ============================================================================
-;; 2. `Std.Contracts` Reactive Config Causal-Cone & Protocol Bundle
+;; 2. `Std.Contracts` Reactive Config Causal-Cone, Tracked Bridge Engine & Bundle
 ;; ============================================================================
 
 ;; Reactive POO config prototype: semantic readers touch ONLY `(enable-thinking? proj-mode)`;
@@ -95,8 +99,54 @@
                           (.@ LiveServingConfigProto. proj-mode))))))
     (causal-cone-affected? deps mutated-keys)))
 
+;; Tracked CLOS-MOP engine prototype for the unified live serving spine bridge.
+(.def (PostBandwidthLiveBridgeEngine. self [AlgorithmEngineBase.])
+  feature-name:        'unified-live-post-bandwidth-serving-bridge
+  implementation-name: 'shared-slab-triple-epoch-frontier-coupled-bridge
+  zero-ulp-exact?:     #t
+  create:              post-bandwidth-live-bridge-create
+  close!:              post-bandwidth-bridge-close!
+  closed?:             post-bandwidth-bridge-closed?
+  epochs:              post-bandwidth-bridge-epochs
+  unified-slabs?:      post-bandwidth-bridge-unified-slabs?
+  short-circuit-fast!: post-bandwidth-try-http-short-circuit-fast!
+  observe-l2!:         post-bandwidth-observe-l2-completion!
+  guarded-rewind!:     post-bandwidth-guarded-rewind!
+  hot-reload!:         post-bandwidth-hot-reload-config!)
+
+(defmethod/tracked (engine-capabilities (e (prototype PostBandwidthLiveBridgeEngine.)))
+  (qualifier policy-append)
+  '(shared-still-slab-ownership
+    coupled-guarded-rewind
+    epoch-captured-distillation
+    wait-free-triple-epoch-short-circuit
+    atomic-frontier-coupled-shutdown))
+
+(defmethod/tracked (engine-contract-admissible? (e (prototype PostBandwidthLiveBridgeEngine.)) ctx)
+  (qualifier (contract-and))
+  (if (not (list? ctx))
+    #t
+    (let ((bp (assq 'bridge ctx)))
+      (if (and bp (post-bandwidth-live-bridge? (cdr bp)))
+        (let ((br (cdr bp)))
+          (and (not (post-bandwidth-bridge-closed? br))
+               (post-bandwidth-bridge-unified-slabs? br)))
+        #t))))
+
+(defmethod/tracked (engine-specialize (e (prototype PostBandwidthLiveBridgeEngine.))
+                                      (r (prototype PostBandwidthServingRegime.)))
+  '((engine . unified-live-post-bandwidth-serving-bridge)
+    (regime . post-bandwidth)
+    (strategy . zero-split-brain-frontier-fenced-l0-short-circuit)))
+
+(defmethod/tracked (engine-specialize (e (prototype PostBandwidthLiveBridgeEngine.))
+                                      (r (prototype ColdNoveltyServingRegime.)))
+  '((engine . unified-live-post-bandwidth-serving-bridge)
+    (regime . cold-novelty)
+    (strategy . direct-l3-bypass-zero-cascade-tax)))
+
 ;; Protocol-guarded `.defmethod-bundle` extending `engine-extension-tags` across
-;; the live still-slab governors and unified frontier governance plane idempotently.
+;; the live still-slab governors, unified bridge, and frontier governance plane.
 (.defmethod-bundle post-bandwidth-live-governors-bundle +std-contract-protocol+
   (.defmethod (engine-extension-tags (e (prototype TurnQuiescentConfigEngine.)))
     (qualifier policy-append)
@@ -109,7 +159,10 @@
     '(srfi-atomic-uma-lease watermark-aba-anchor))
   (.defmethod (engine-extension-tags (e (prototype FrontierGovernanceEngine.)))
     (qualifier policy-append)
-    '(eight-engine-still-slab-frontier triple-epoch-silicon-fence)))
+    '(eight-engine-still-slab-frontier triple-epoch-silicon-fence))
+  (.defmethod (engine-extension-tags (e (prototype PostBandwidthLiveBridgeEngine.)))
+    (qualifier policy-append)
+    '(shared-slab-bridge-plane epoch-captured-distiller)))
 
 (def (activate-post-bandwidth-live-governors-bundle!) => :boolean
   (and (activate-contract-bundle-once!
@@ -143,6 +196,20 @@
   zero-ulp-exact?:     #t
   telemetry-sink:      default-live-bridge-telemetry-sink)
 
+(def (%sink-slot-count-val (sink : still-telemetry-sink) (idx : :fixnum)) => :fixnum
+  (let-values (((c _s _mx _lv) (telemetry-sink-read-slot sink idx)))
+    c))
+
+(def (live-pipeline-telemetry-snapshot (sink default-live-bridge-telemetry-sink))
+  (list (cons 'live-pipeline-runs          (%sink-slot-count-val sink 0))
+        (cons 'live-config-guard-admits    (%sink-slot-count-val sink 1))
+        (cons 'live-config-guard-rejects   (%sink-slot-count-val sink 2))
+        (cons 'live-short-circuit-hits     (%sink-slot-count-val sink 3))
+        (cons 'live-short-circuit-misses   (%sink-slot-count-val sink 4))
+        (cons 'live-uma-anchor-audits      (%sink-slot-count-val sink 5))
+        (cons 'live-frontier-guard-admits  (%sink-slot-count-val sink 6))
+        (cons 'live-frontier-guard-rejects (%sink-slot-count-val sink 7))))
+
 ;; ============================================================================
 ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline
 ;; ============================================================================
@@ -158,8 +225,11 @@
   (implementation: 'clos-contract-and-governor-guard-stage)
   (stage-name: 'live-config-coherency-guard)
   (guard: (ctx)
-    (and (engine-contract-admissible? TurnQuiescentConfigEngine. ctx)
-         (engine-contract-admissible? CoherentServingLeaseEngine. ctx)))
+    (let ((ok? (and (engine-contract-admissible? TurnQuiescentConfigEngine. ctx)
+                    (engine-contract-admissible? CoherentServingLeaseEngine. ctx))))
+      (unless ok?
+        (%emit-slot! ctx 2 1))
+      ok?))
   (step: (ctx _escape!)
     (%emit-slot! ctx 1 1)
     (cons (cons 'config-guard-passed? #t) (if (list? ctx) ctx '()))))
@@ -182,7 +252,8 @@
            (enriched (if (and fg (not (assq 'frontier ctx)))
                        (cons (cons 'frontier fg) ctx)
                        ctx))
-           (ok? (engine-contract-admissible? FrontierGovernanceEngine. enriched)))
+           (ok? (and (engine-contract-admissible? PostBandwidthLiveBridgeEngine. enriched)
+                     (engine-contract-admissible? FrontierGovernanceEngine. enriched))))
       (unless ok?
         (%emit-slot! ctx 7 1))
       ok?))
@@ -201,8 +272,10 @@
            (ph    (or (and (list? ctx) (let ((p (assq 'prompt-hash ctx))) (and p (cdr p)))) 0))
            (ch    (or (and (list? ctx) (let ((p (assq 'ctx-hash ctx))) (and p (cdr p)))) 0))
            (rmask (or (and (list? ctx) (let ((p (assq 'req-cone-mask ctx))) (and p (cdr p)))) 0))
-           (spec? (let ((p (and (list? ctx) (let ((q (assq 'spec-complete? ctx))) q)))) (if p (cdr p) #t)))
-           (q     (or (and (list? ctx) (let ((p (assq 'query ctx))) (and p (cdr p)))) "")))
+           (spec? (let ((p (and (list? ctx) (assq 'spec-complete? ctx)))) (if p (cdr p) #t)))
+           (q     (or (and (list? ctx) (let ((p (assq 'query ctx))) (and p (cdr p)))) ""))
+           (sep   (or (and (list? ctx) (let ((p (assq 'seal-world-epoch ctx))) (and p (cdr p)))) 0))
+           (mid   (or (and (list? ctx) (let ((p (assq 'motif-id ctx))) (and p (cdr p)))) 0)))
       (if (and disp (lifecycle-result? disp)
                (eq? (lifecycle-result-reason disp) 'cold-novelty-bypass))
         (begin
@@ -210,7 +283,7 @@
           (cons (cons 'short-circuit-status 'cold-novelty-bypass) ctx))
         (if (post-bandwidth-live-bridge? br)
           (let-values (((st ans slot ep gen)
-                        (post-bandwidth-try-http-short-circuit-fast! br ph ch rmask spec? q)))
+                        (post-bandwidth-try-http-short-circuit-fast! br ph ch rmask spec? q sep #f mid)))
             (if (eq? st 'l0-short-circuit)
               (begin
                 (%emit-slot! ctx 3 1)
@@ -222,7 +295,9 @@
                                (cons 'dram-bytes 0))))
               (begin
                 (%emit-slot! ctx 4 1)
-                (cons (cons 'short-circuit-status st) ctx))))
+                (cons (cons 'short-circuit-status st)
+                      (cons (cons 'world-epoch ep)
+                            (cons (cons 'generation gen) ctx))))))
           ctx)))))
 
 (define-pipeline-stage LiveUmaAnchorAuditStage. (ObservabilityStageMixin.)

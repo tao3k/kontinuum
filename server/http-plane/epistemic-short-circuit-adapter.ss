@@ -2,33 +2,36 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Sealed 5-Route OpenAI Post-Bandwidth Epistemic Short-Circuit Adapter
-;;; (`server/http-plane/epistemic-short-circuit-adapter.ss`, ADR-0195 Wave-12).
-;;;
-;;; Preserves the closed 5-route HTTP contract (`route-contract.ss`: `/health`,
-;;; `/v1/models`, `/metrics`, `/v1/chat/completions`, `/v1/completions`) while
-;;; transparently short-circuiting verified `SpecComplete` deterministic requests
-;;; directly from the unified `PostBandwidthLiveBridge` (`still` L0 Morphism TLB
-;;; + `EpistemicSlabPackStore` warm hydration + Defect M9 dirty-cone fence)
-;;; BEFORE waking the GPU or allocating KV cache pages (`0 B` DRAM, `0` GPU!).
+;;; Namespace: :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+;;; Feature:   Sealed 5-Route OpenAI Post-Bandwidth Epistemic Short-Circuit Adapter
+;;;            connecting live HTTP `/v1/chat/completions` and `/v1/completions`
+;;;            requests to `PostBandwidthLiveServingPipeline.`, `FrontierGovernance`,
+;;;            `ColdNoveltyServingRegime.` fast-bypass, zero-alloc wire framing,
+;;;            and triple-epoch-captured L2-to-L0 probationary distillation.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/net/http/server
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline)
 
 (export
   epistemic-string-hash-unboxed
   epistemic-extract-cone-mask
+  epistemic-extract-motif-id
+  epistemic-extract-serving-regime
   epistemic-request-spec-complete?
   build-epistemic-short-circuit-openai-payload
+  evaluate-epistemic-http-short-circuit-pipeline
   evaluate-epistemic-http-short-circuit
   evaluate-epistemic-http-short-circuit-u8
   evaluate-epistemic-http-short-circuit-into!
@@ -63,7 +66,26 @@
                     (fxior acc (fact-id->cone-mask fid))
                     acc)))))))))
 
-;; Strict 0-ULP Determinism / SpecComplete + Output-Constraint Firewall (M23c):
+;; Extract optional frontier causal motif ID (`motif_id > 0`) from request JSON.
+(def (epistemic-extract-motif-id obj) => :fixnum
+  (if (not (hash-table? obj))
+    0
+    (let ((raw (json-get obj "motif_id")))
+      (if (and (fixnum? raw) (fx> raw 0)) (:- raw :fixnum) 0))))
+
+;; Detect explicit cold-novelty regime (`"epistemic_regime": "cold_novelty"`).
+(def (%epistemic-cold-novelty-request? obj) => :boolean
+  (and (hash-table? obj)
+       (let ((reg (json-get obj "epistemic_regime")))
+         (and (string? reg) (string=? reg "cold_novelty")))))
+
+;; Select live `Std.Pipelines` serving regime prototype for 2-arg CLOS dispatch.
+(def (epistemic-extract-serving-regime obj)
+  (if (%epistemic-cold-novelty-request? obj)
+    ColdNoveltyServingRegime.
+    PostBandwidthServingRegime.))
+
+;; Strict 0-ULP Determinism / SpecComplete + Output-Constraint Firewall:
 ;;   - `temperature <= 0.0` (greedy deterministic; never short-circuits stochastic sampling)
 ;;   - `n-choices == 1`
 ;;   - `not contaminated?`
@@ -133,20 +155,21 @@
                          ("total_tokens" 0)))
           ("kontinuum" kont))))
 
-;; Pure socket-free evaluator for unit/integration tests and live HTTP handler.
-;; Uses Wave-13 lock-free `post-bandwidth-try-http-short-circuit-fast!` (0 POO `.o`,
-;; 0 `make-eva`, 0 seqlock writes on graduated slots, 128B Per-CPU striped hits).
-;; Returns `(values hit? status payload-or-#f meta-alist)`.
-(def (evaluate-epistemic-http-short-circuit (br : post-bandwidth-live-bridge)
-                                            (req-id : :string)
-                                            (model-name : :string)
-                                            (is-chat? : :boolean)
-                                            (prompt-str : :string)
-                                            contract-dig
-                                            (temperature : :flonum)
-                                            (n-choices : :fixnum)
-                                            (contaminated? : :boolean)
-                                            (obj #f))
+;; Live HTTP short-circuit evaluator routed directly through `PostBandwidthLiveServingPipeline.`
+;; (`LiveConfigCoherencyGuardStage. -> LiveFrontierGovernanceStage. ->
+;;   LiveGraduatedShortCircuitStage. -> LiveUmaAnchorAuditStage.`), honoring
+;; `ColdNoveltyServingRegime.`, frontier motif refutation, and atomic shutdown.
+;; Returns `(values hit? status payload-or-#f meta-alist outcome)`.
+(def (evaluate-epistemic-http-short-circuit-pipeline (br : post-bandwidth-live-bridge)
+                                                     (req-id : :string)
+                                                     (model-name : :string)
+                                                     (is-chat? : :boolean)
+                                                     (prompt-str : :string)
+                                                     contract-dig
+                                                     (temperature : :flonum)
+                                                     (n-choices : :fixnum)
+                                                     (contaminated? : :boolean)
+                                                     (obj #f))
   (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
          (act-th?  (coherent-lease-active-thinking? lease))
          (base-ok? (epistemic-request-spec-complete?
@@ -160,27 +183,78 @@
                      (epistemic-string-hash-unboxed contract-dig)
                      0))
          (cmask    (epistemic-extract-cone-mask obj))
+         (motif-id (epistemic-extract-motif-id obj))
+         (regime   (epistemic-extract-serving-regime obj))
          (seal-ep  (if (hash-table? obj)
                      (let ((v (json-get obj "seal_world_epoch")))
                        (if (and (fixnum? v) (fx> v 0)) v 0))
-                     0)))
-    (let-values (((status ans slot wep gen)
-                  (post-bandwidth-try-http-short-circuit-fast!
-                    br phash chash cmask spec-ok? prompt-str seal-ep #f)))
-      (if (and (eq? status 'l0-short-circuit) (string? ans))
-        (let ((meta `((slot . ,slot)
-                      (graduated . #t)
-                      (dram-bytes-avoided . 20000000)
-                      (world-epoch . ,wep)
-                      (slab-generation . ,gen))))
-          (values #t status
-                  (build-epistemic-short-circuit-openai-payload
-                    req-id model-name is-chat? ans meta)
-                  meta))
-        (values #f status #f `((status . ,status) (world-epoch . ,wep)))))))
+                     0))
+         (ctx      (list (cons 'bridge br)
+                         (cons 'prompt-hash phash)
+                         (cons 'ctx-hash chash)
+                         (cons 'req-cone-mask cmask)
+                         (cons 'spec-complete? spec-ok?)
+                         (cons 'query prompt-str)
+                         (cons 'seal-world-epoch seal-ep)
+                         (cons 'motif-id motif-id)))
+         (outcome  (run-post-bandwidth-live-pipeline! ctx regime))
+         (ostatus  (pipeline-outcome-status outcome))
+         (ostage   (pipeline-outcome-terminal-stage outcome))
+         (oval     (pipeline-outcome-value outcome))
+         (cur-wep  (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire))))
+    (cond
+      ((and (eq? ostatus 'short-circuited) (list? oval))
+       (let* ((al   (lambda (k d) (let ((p (assq k oval))) (if p (cdr p) d))))
+              (ans  (al 'answer #f))
+              (slot (al 'slot -1))
+              (wep  (al 'epoch cur-wep))
+              (gen  (al 'generation 0)))
+         (if (string? ans)
+           (let ((meta `((slot . ,slot)
+                         (graduated . #t)
+                         (dram-bytes-avoided . 20000000)
+                         (world-epoch . ,wep)
+                         (slab-generation . ,gen)
+                         (pipeline-stage . ,ostage))))
+             (values #t 'l0-short-circuit
+                     (build-epistemic-short-circuit-openai-payload
+                       req-id model-name is-chat? ans meta)
+                     meta outcome))
+           (values #f 'l2-gpu-fallback #f `((status . l2-gpu-fallback) (world-epoch . ,wep)) outcome))))
+      ((eq? ostatus 'rejected)
+       (let ((st (cond
+                   ((post-bandwidth-bridge-closed? br) 'bridge-closed)
+                   ((eq? ostage 'live-frontier-governance-guard) 'frontier-refuted-blocked)
+                   (else 'config-guard-rejected))))
+         (values #f st #f `((status . ,st) (world-epoch . ,cur-wep) (pipeline-stage . ,ostage)) outcome)))
+      (else
+       (let* ((st  (or (and (list? oval) (let ((p (assq 'short-circuit-status oval))) (and p (cdr p))))
+                       'l2-gpu-fallback))
+              (wep (or (and (list? oval) (let ((p (assq 'world-epoch oval))) (and p (cdr p))))
+                       cur-wep)))
+         (values #f st #f `((status . ,st) (world-epoch . ,wep) (pipeline-stage . ,ostage)) outcome))))))
 
-;; Wave-14 Pillar A: Zero-Hash-Alloc Direct OpenAI JSON/SSE Wire Evaluator.
-;; Bypasses 6-hash-table + `json->u8vector` allocation completely on L0 hits.
+;; Pure socket-free evaluator for unit/integration tests and live HTTP handler.
+;; Executes through `PostBandwidthLiveServingPipeline.` and returns
+;; `(values hit? status payload-or-#f meta-alist)`.
+(def (evaluate-epistemic-http-short-circuit (br : post-bandwidth-live-bridge)
+                                            (req-id : :string)
+                                            (model-name : :string)
+                                            (is-chat? : :boolean)
+                                            (prompt-str : :string)
+                                            contract-dig
+                                            (temperature : :flonum)
+                                            (n-choices : :fixnum)
+                                            (contaminated? : :boolean)
+                                            (obj #f))
+  (let-values (((hit? status payload meta _outcome)
+                (evaluate-epistemic-http-short-circuit-pipeline
+                  br req-id model-name is-chat? prompt-str contract-dig
+                  temperature n-choices contaminated? obj)))
+    (values hit? status payload meta)))
+
+;; Zero-Hash-Alloc Direct OpenAI JSON/SSE Wire Evaluator.
+;; Honors `ColdNoveltyServingRegime.` bypass, `motif_id` refutation, and atomic close.
 ;; Returns `(values hit? status wire-u8-or-#f slot world-epoch slab-gen)`.
 (def (evaluate-epistemic-http-short-circuit-u8 (br : post-bandwidth-live-bridge)
                                                (req-id : :string)
@@ -194,39 +268,44 @@
                                                (contaminated? : :boolean)
                                                (obj #f)
                                                (created-s-opt #f))
-  (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
-         (act-th?  (coherent-lease-active-thinking? lease))
-         (base-ok? (epistemic-request-spec-complete?
-                     prompt-str temperature n-choices contaminated? #f))
-         (spec-ok? (epistemic-request-spec-complete?
-                     prompt-str temperature n-choices contaminated? obj act-th?))
-         (_rec-cb  (when (and base-ok? (not spec-ok?))
-                     (coherent-lease-record-constraint-block! lease)))
-         (phash    (epistemic-string-hash-unboxed prompt-str))
-         (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
-                     (epistemic-string-hash-unboxed contract-dig)
-                     0))
-         (cmask    (epistemic-extract-cone-mask obj))
-         (seal-ep  (if (hash-table? obj)
-                     (let ((v (json-get obj "seal_world_epoch")))
-                       (if (and (fixnum? v) (fx> v 0)) v 0))
-                     0)))
-    (let-values (((status ans slot wep gen)
-                  (post-bandwidth-try-http-short-circuit-fast!
-                    br phash chash cmask spec-ok? prompt-str seal-ep #f)))
-      (if (and (eq? status 'l0-short-circuit) (string? ans))
-        (let* ((cr (if (fixnum? created-s-opt) created-s-opt (now-epoch-s)))
-               (wire-u8 (if stream?
-                          (encode-epistemic-short-circuit-sse-u8
-                            req-id model-name is-chat? ans cr 20000000 slot #t wep gen)
-                          (encode-epistemic-short-circuit-json-u8
-                            req-id model-name is-chat? ans cr 20000000 slot #t wep gen))))
-          (values #t status wire-u8 slot wep gen))
-        (values #f status #f -1 wep gen)))))
+  (if (%epistemic-cold-novelty-request? obj)
+    (values #f 'cold-novelty-bypass #f -1
+            (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire))
+            (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire)))
+    (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
+           (act-th?  (coherent-lease-active-thinking? lease))
+           (base-ok? (epistemic-request-spec-complete?
+                       prompt-str temperature n-choices contaminated? #f))
+           (spec-ok? (epistemic-request-spec-complete?
+                       prompt-str temperature n-choices contaminated? obj act-th?))
+           (_rec-cb  (when (and base-ok? (not spec-ok?))
+                       (coherent-lease-record-constraint-block! lease)))
+           (phash    (epistemic-string-hash-unboxed prompt-str))
+           (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
+                       (epistemic-string-hash-unboxed contract-dig)
+                       0))
+           (cmask    (epistemic-extract-cone-mask obj))
+           (motif-id (epistemic-extract-motif-id obj))
+           (seal-ep  (if (hash-table? obj)
+                       (let ((v (json-get obj "seal_world_epoch")))
+                         (if (and (fixnum? v) (fx> v 0)) v 0))
+                       0)))
+      (let-values (((status ans slot wep gen)
+                    (post-bandwidth-try-http-short-circuit-fast!
+                      br phash chash cmask spec-ok? prompt-str seal-ep #f motif-id)))
+        (if (and (eq? status 'l0-short-circuit) (string? ans))
+          (let* ((cr (if (fixnum? created-s-opt) created-s-opt (now-epoch-s)))
+                 (wire-u8 (if stream?
+                            (encode-epistemic-short-circuit-sse-u8
+                              req-id model-name is-chat? ans cr 20000000 slot #t wep gen)
+                            (encode-epistemic-short-circuit-json-u8
+                              req-id model-name is-chat? ans cr 20000000 slot #t wep gen))))
+            (values #t status wire-u8 slot wep gen))
+          (values #f status #f -1 wep gen))))))
 
-;; Wave-14 Pillar A: Zero-Allocation Single-Return Wire Evaluator into caller `still`
-;; scratch `dst-u8` (`0` hash-tables, `0` alists, `0` `values`-tuples, `0` strings).
-;; Optionally enqueues the framed bytes straight into `sp.tx-ring` when `enqueue-tx?` is `#t`.
+;; Zero-Allocation Single-Return Wire Evaluator into caller `still` scratch `dst-u8`
+;; (`0` hash-tables, `0` alists, `0` `values`-tuples, `0` strings).
+;; Honors `ColdNoveltyServingRegime.` bypass, `motif_id` refutation, and atomic close.
 ;; Returns exact byte count written (`> 0`) on L0 hit, `0` on miss, `-1` if `dst-u8` too small.
 (def (evaluate-epistemic-http-short-circuit-into! (br : post-bandwidth-live-bridge)
                                                   (dst-u8 : :u8vector)
@@ -242,42 +321,46 @@
                                                   (created-s : :fixnum)
                                                   (obj #f)
                                                   (enqueue-tx? : :boolean := #f)) => :fixnum
-  (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
-         (act-th?  (coherent-lease-active-thinking? lease))
-         (base-ok? (epistemic-request-spec-complete?
-                     prompt-str temperature n-choices contaminated? #f))
-         (spec-ok? (epistemic-request-spec-complete?
-                     prompt-str temperature n-choices contaminated? obj act-th?))
-         (_rec-cb  (when (and base-ok? (not spec-ok?))
-                     (coherent-lease-record-constraint-block! lease)))
-         (phash    (epistemic-string-hash-unboxed prompt-str))
-         (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
-                     (epistemic-string-hash-unboxed contract-dig)
-                     0))
-         (cmask    (epistemic-extract-cone-mask obj))
-         (seal-ep  (if (hash-table? obj)
-                     (let ((v (json-get obj "seal_world_epoch")))
-                       (if (and (fixnum? v) (fx> v 0)) v 0))
-                     0))
-         (ans      (post-bandwidth-try-http-short-circuit-val!
-                     br phash chash cmask spec-ok? prompt-str seal-ep #f)))
-    (if (not (string? ans))
-      0
-      (let* ((wep (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire)))
-             (gen (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire)))
-             (n   (if stream?
-                    (encode-epistemic-short-circuit-sse-into!
-                      dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen)
-                    (encode-epistemic-short-circuit-json-into!
-                      dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen))))
-        (when (and enqueue-tx? (##fx> n 0))
-          (still-byte-ring-try-enqueue-slice!
-            (epistemic-serving-plane-tx-ring (post-bandwidth-live-bridge-serving-plane br))
-            dst-u8 0 n (if stream? 2 1)))
-        n))))
+  (if (%epistemic-cold-novelty-request? obj)
+    0
+    (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
+           (act-th?  (coherent-lease-active-thinking? lease))
+           (base-ok? (epistemic-request-spec-complete?
+                       prompt-str temperature n-choices contaminated? #f))
+           (spec-ok? (epistemic-request-spec-complete?
+                       prompt-str temperature n-choices contaminated? obj act-th?))
+           (_rec-cb  (when (and base-ok? (not spec-ok?))
+                       (coherent-lease-record-constraint-block! lease)))
+           (phash    (epistemic-string-hash-unboxed prompt-str))
+           (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
+                       (epistemic-string-hash-unboxed contract-dig)
+                       0))
+           (cmask    (epistemic-extract-cone-mask obj))
+           (motif-id (epistemic-extract-motif-id obj))
+           (seal-ep  (if (hash-table? obj)
+                       (let ((v (json-get obj "seal_world_epoch")))
+                         (if (and (fixnum? v) (fx> v 0)) v 0))
+                       0))
+           (ans      (post-bandwidth-try-http-short-circuit-val!
+                       br phash chash cmask spec-ok? prompt-str seal-ep #f motif-id)))
+      (if (not (string? ans))
+        0
+        (let* ((wep (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire)))
+               (gen (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire)))
+               (n   (if stream?
+                      (encode-epistemic-short-circuit-sse-into!
+                        dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen)
+                      (encode-epistemic-short-circuit-json-into!
+                        dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen))))
+          (when (and enqueue-tx? (##fx> n 0))
+            (still-byte-ring-try-enqueue-slice!
+              (epistemic-serving-plane-tx-ring (post-bandwidth-live-bridge-serving-plane br))
+              dst-u8 0 n (if stream? 2 1)))
+          n)))))
 
-;; Wave-13/14 Pillar B: Feed a verified deterministic L2 completion back into the live
-;; probationary distiller (`k >= 3` -> automatic L0 `still` slab promotion + PackStore auto-seal).
+;; Feed a verified deterministic L2 completion back into the live probationary distiller
+;; with optional captured start triple-epoch `(start-world-epoch, start-policy-epoch,
+;; start-rewind-epoch)` preventing TOCTOU cache poisoning across concurrent mutations.
 (def (observe-epistemic-l2-completion! (br : post-bandwidth-live-bridge)
                                        (prompt-str : :string)
                                        contract-dig
@@ -285,7 +368,10 @@
                                        (n-choices : :fixnum)
                                        (contaminated? : :boolean)
                                        (answer-text : :string)
-                                       (obj #f))
+                                       (obj #f)
+                                       (start-world-epoch : :fixnum := 0)
+                                       (start-policy-epoch : :fixnum := 0)
+                                       (start-rewind-epoch : :fixnum := 0))
   (let* ((lease    (post-bandwidth-live-bridge-lease-slab br))
          (act-th?  (coherent-lease-active-thinking? lease))
          (spec-ok? (epistemic-request-spec-complete?
@@ -294,12 +380,15 @@
          (chash    (if (and (string? contract-dig) (fx> (string-length contract-dig) 0))
                      (epistemic-string-hash-unboxed contract-dig)
                      0))
-         (cmask    (epistemic-extract-cone-mask obj)))
+         (cmask    (epistemic-extract-cone-mask obj))
+         (motif-id (epistemic-extract-motif-id obj)))
     (post-bandwidth-observe-l2-completion!
-      br phash chash cmask answer-text spec-ok?)))
+      br phash chash cmask answer-text spec-ok? 9001 9001
+      start-world-epoch start-policy-epoch start-rewind-epoch motif-id)))
 
-;; Wave-14 Pillar B: Build a lightweight production L2 completion callback for
-;; `serve-sync-req!` / `serve-sse-req!` (returns `#f` immediately if not `SpecComplete`).
+;; Build a production L2 completion callback capturing `(start-world-epoch,
+;; start-policy-epoch, start-rewind-epoch)` at request dispatch so mid-flight
+;; fact mutations, semantic config reloads, or causal rewinds cannot poison L0.
 (def (make-epistemic-l2-distill-callback (prompt-str : :string)
                                          contract-dig
                                          (temperature : :flonum)
@@ -311,19 +400,23 @@
                     br-opt
                     (default-post-bandwidth-live-bridge)))
          (act-th? (coherent-lease-active-thinking? (post-bandwidth-live-bridge-lease-slab br))))
-    (if (not (epistemic-request-spec-complete? prompt-str temperature n-choices contaminated? obj act-th?))
+    (if (or (post-bandwidth-bridge-closed? br)
+            (%epistemic-cold-novelty-request? obj)
+            (not (epistemic-request-spec-complete? prompt-str temperature n-choices contaminated? obj act-th?)))
       #f
-      (lambda (reason final-text (tool-calls #f))
-        (when (and (eq? reason 'stop)
-                   (not (pair? tool-calls))
-                   (string? final-text)
-                   (fx> (string-length final-text) 0))
-          (observe-epistemic-l2-completion!
-            br prompt-str contract-dig temperature n-choices contaminated? final-text obj))
-        (void)))))
+      (let-values (((start-wep start-pep start-rep) (post-bandwidth-bridge-epochs br)))
+        (lambda (reason final-text (tool-calls #f))
+          (when (and (eq? reason 'stop)
+                     (not (pair? tool-calls))
+                     (string? final-text)
+                     (fx> (string-length final-text) 0))
+            (observe-epistemic-l2-completion!
+              br prompt-str contract-dig temperature n-choices contaminated? final-text obj
+              start-wep start-pep start-rep))
+          (void))))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` BEFORE `submit-and-serve!`.
-;; Uses Wave-14 zero-hash-alloc wire codec (`ResponseHandler-write!` 1-shot `u8vector`).
+;; Uses zero-hash-alloc wire codec (`ResponseHandler-write!` 1-shot `u8vector`).
 (def (try-serve-epistemic-short-circuit! (resp : ResponseHandler)
                                          (is-chat? : :boolean)
                                          (stream? : :boolean)

@@ -1,0 +1,84 @@
+#+TITLE: Unified Live Post-Bandwidth Serving Spine Coherency Architecture
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:nil num:t
+
+* 1. Namespace and Feature Overview
+
+- *Namespaces*:
+  - ~:tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge~
+  - ~:tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline~
+  - ~:tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter~
+- *Feature*: End-to-end live coherency closure connecting the HTTP short-circuit
+  adapter, the ~PostBandwidthLiveServingPipeline.~ SRFI-226 pipeline, the
+  unified eight-engine ~FrontierGovernanceEngine.~, and the live serving bridge
+  with zero split-brain state, epoch-fenced L2-to-L0 distillation, coupled
+  causal-rewind invalidation, exception-safe zero-closure locking, and exact-once
+  atomic shutdown.
+
+* 2. Formally Exposed Live Serving Spine Defects
+
+1. *Bridge vs. Serving-Plane Split-Brain State*:
+   ~post-bandwidth-live-bridge-create~ previously allocated separate orphan
+   ~effect-ledger~, ~handoff-firewall~, and ~config-fence~ slabs from the copies
+   held inside ~epistemic-serving-plane~. Live tool staging/commits mutated the
+   serving plane while metrics read the bridge's untouched slabs; live config
+   hot-reloads mutated the bridge fence while leaving the serving-plane fence
+   permanently frozen at generation ~0~.
+2. *Uncoupled Guarded Rewind & Stale L0 Serving*:
+   ~post-bandwidth-guarded-rewind!~ previously invoked only the serving-plane
+   tool-effect ledger without advancing ~FrontierGovernance~ causal rewind
+   epochs, invalidating overlapping L0/scheduler/distiller state, or gating
+   subsequent HTTP short-circuit probes on ~slot-rewind-epochs~.
+3. *HTTP Short-Circuit Bypassing Frontier & Pipeline*:
+   Live HTTP requests bypassed ~PostBandwidthLiveServingPipeline.~, never
+   checked ~frontier-governance-closed?~ or ~frontier-motif-refuted?~, never
+   honored ~ColdNoveltyServingRegime.~ fast-bypass, and allocated
+   ~slot-world-epochs~ without ever checking it on lookup.
+4. *L2-to-L0 Probationary Distillation TOCTOU Poisoning*:
+   ~make-epistemic-l2-distill-callback~ checked ~spec-complete?~ at dispatch
+   without capturing ~(world-epoch, policy-epoch, rewind-epoch)~, and
+   ~post-bandwidth-observe-l2-completion!~ passed ~compile-world-epoch = 0~ into
+   ~post-bandwidth-install-short-circuit!~, allowing stale pre-mutation or
+   pre-reload GPU answers to graduate directly into L0 and auto-seal to disk.
+5. *Exception-Unsafe Raw Mutexes & Unfenced Shutdown*:
+   Sixteen raw ~(mutex-lock! mu)~ sites lacked ~unwind-protect~ recovery, and
+   the bridge lacked an exact-once atomic ~closed-b~ fence propagating shutdown
+   into ~frontier-governance-close!~.
+
+* 3. Verified Design & Coherency Invariants
+
+- *Single Shared Still-Slab Ownership*:
+  ~post-bandwidth-live-bridge~ aliases its ~effect-ledger~, ~handoff-firewall~,
+  and ~config-fence~ directly to ~epistemic-serving-plane~'s immortal ~still~
+  slabs, ensuring exact identity (~eq?~) and zero split-brain drift.
+- *Coupled Guarded Rewind*:
+  When ~epistemic-serving-plane-guarded-rewind!~ succeeds, the bridge rewinds
+  matching causal cones in ~frontier-governance~, syncs ~rewind-epoch-box~,
+  invalidates overlapping ~frame-sched~ / ~probationary-distiller~ / L0 slots,
+  and advances ~world-drift~ when ~rewind-mask > 0~.
+- *Wait-Free Triple-Epoch & Frontier-Fenced HTTP Short-Circuit*:
+  All HTTP short-circuit paths check atomic ~closed-b~, frontier closed/refuted
+  motif, ~ColdNoveltyServingRegime.~ fast-bypass, ~slot-world-epochs~ vs
+  ~seal-world-epoch~, ~slot-policy-epochs~ vs current policy epoch, and
+  ~slot-rewind-epochs~ vs current rewind epoch.
+  ~evaluate-epistemic-http-short-circuit~ and
+  ~evaluate-epistemic-http-short-circuit-pipeline~ execute directly through
+  ~PostBandwidthLiveServingPipeline.~ (~run-post-bandwidth-live-pipeline!~).
+- *Epoch-Captured L2-to-L0 Promotion Firewall*:
+  ~make-epistemic-l2-distill-callback~ captures ~(start-world-epoch,
+  start-policy-epoch, start-rewind-epoch, motif-id)~ at request start and
+  ~post-bandwidth-observe-l2-completion!~ rejects promotion fail-closed on any
+  epoch drift, motif refutation, or shutdown while forwarding the verified
+  compile world epoch into ~post-bandwidth-install-short-circuit!~.
+- *Zero-Closure Exception-Safe Locking & Tracked CLOS-MOP*:
+  All mutex critical sections use zero-closure ~unwind-protect~
+  (~with-bridge-lock~); ~post-bandwidth-bridge-close!~ uses exact-once
+  acquire-release atomic swap coupled to ~frontier-governance-close!~;
+  ~PostBandwidthLiveBridgeEngine.~ registers tracked CLOS-MOP capabilities,
+  fail-closed ~contract-and~ guards, and regime specialization.
+
+* 4. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/LiveServingSpineClosureSafety.lean][LiveServingSpineClosureSafety.lean]]
+- *Quint*: [[file:../../dev/proofs/quint/live_serving_spine_closure_spec.qnt][live_serving_spine_closure_spec.qnt]]
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/live-serving-spine-closure.sysml][live-serving-spine-closure.sysml]]

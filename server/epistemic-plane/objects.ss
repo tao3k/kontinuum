@@ -6,4 +6,4 @@
 
 (def module-name 'epistemic-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("dag-compiler" "dfa-tools" "fact-store" "frontier-governance" "plan-repair" "post-bandwidth-decode-bridge" "probationary-distiller" "program-verifiers" "sampler-config" "short-circuit-serving"))
+(def library-roots '("dag-compiler" "dfa-tools" "fact-store" "frontier-governance-core" "frontier-governance" "plan-repair" "post-bandwidth-decode-bridge" "probationary-distiller" "program-verifiers" "sampler-config" "short-circuit-serving"))
