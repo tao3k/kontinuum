@@ -12,8 +12,8 @@
 ;;;     ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256 sealing
 ;;;   - Thread-safe mutex-protected state for Gambit-SMP multi-core serving
 
-(import :std/sync/mutex-guard
-        (only-in :std/crypto/digest sha256)
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
@@ -95,7 +95,8 @@
    ((or (<= total-n 0) (> total-n +fqr-max-peers+)
         (<= max-pp 0) (> max-pp +fqr-max-per-peer+))
     (values #f 400 'rejected 0 0 0))
-   ((or (> healthy-n total-n) (> draining-n total-n) (> open-n total-n)
+   ((or (< healthy-n 0) (< draining-n 0) (< open-n 0)
+        (> healthy-n total-n) (> draining-n total-n) (> open-n total-n)
         (> (+ healthy-n draining-n open-n) total-n))
     (values #f 400 'rejected 0 0 0))
    ((= healthy-n 0)
@@ -115,7 +116,8 @@
   (cond
    ((<= td 0)
     (values #f 403 'rejected #f 0 0))
-   ((or (> pa 3) (> pb 3) (and (= ta 0) (= tb 0)))
+   ((or (< ta 0) (< ea 0) (< pa 0) (< tb 0) (< eb 0) (< pb 0)
+        (> pa 3) (> pb 3) (and (= ta 0) (= tb 0)))
     (values #f 400 'rejected #f 0 0))
    ((> ta tb) (values #t 200 'select-a #f ta ea))
    ((> tb ta) (values #t 200 'select-b #f tb eb))
@@ -151,13 +153,14 @@
        token-term cur-term token-epoch cur-epoch
        client-ack min-ret head-seq)
   (cond
-   ((or (= td 0) (= expected-td 0) (not (= td expected-td)))
+   ((or (<= td 0) (<= expected-td 0) (not (= td expected-td)))
     (values #f 403 'rejected 0 0))
    ((not seal-ok?)
     (values #f 422 'bad-seal 0 0))
    (quarantined?
     (values #f 409 'quarantined 0 0))
-   ((or (= token-term 0) (= cur-term 0)
+   ((or (<= token-term 0) (<= cur-term 0) (< token-epoch 0) (< cur-epoch 0)
+        (< client-ack 0) (< min-ret 0) (< head-seq 0)
         (> head-seq +fqr-max-chunk-seq+) (> min-ret head-seq))
     (values #f 400 'rejected 0 0))
    ((or (not (= token-term cur-term)) (not (= token-epoch cur-epoch)))
@@ -229,7 +232,20 @@
    0 0 0 0 0 0 0))
 
 (def (%fqr-with-lock rec thunk)
-  (with-owned-mutex-wait (FederatedQuorumReconciler-mtx rec) (thunk)))
+  (with-owned-mutex-wait (FederatedQuorumReconciler-mtx rec)
+    (thunk)))
+
+(def (%fqr-dedup-peer-ids xs)
+  (let ((seen (make-hash-table)))
+    (let loop ((rem xs) (acc '()))
+      (if (null? rem)
+        (reverse acc)
+        (let ((p (car rem)))
+          (if (and (string? p) (> (string-length p) 0) (not (hash-get seen p)))
+            (begin
+              (hash-put! seen p #t)
+              (loop (cdr rem) (cons p acc)))
+            (loop (cdr rem) acc)))))))
 
 (def (%fqr-u8-ascii->string u8 n)
   (let ((s (make-string n)))
@@ -333,7 +349,7 @@
        source-draining?: (source-draining? #t))
   (let* ((td (%fqr-safe-u32 tenant-domain))
          (req-count (if (list? session-ids) (length session-ids) 0))
-         (healthy-list (if (list? healthy-peer-ids) healthy-peer-ids '()))
+         (healthy-list (if (list? healthy-peer-ids) (%fqr-dedup-peer-ids healthy-peer-ids) '()))
          (healthy-n (length healthy-list))
          (draining-n (%fqr-safe-u32 draining-peers))
          (open-n (%fqr-safe-u32 open-circuit-peers))
@@ -372,14 +388,14 @@
                          (make-EvacuationPlanRecord
                           batch-id td evac-status
                           (length assignments) (length deferred-list)
-                          assignments deferred-list)))
-            (%fqr-audit! rec td
-                         (if admitted? 'drain-seal 'quota-reject)
-                         http-status
-                         (string-append "fqr-evac:" (if (string? batch-id) batch-id "anon")
-                                        ":" (symbol->string evac-status)
-                                        ":assigned=" (number->string (length assignments))
-                                        ":deferred=" (number->string deferred-n)))))
+                          assignments deferred-list)))))
+        (%fqr-audit! rec td
+                     (if admitted? 'drain-seal 'quota-reject)
+                     http-status
+                     (string-append "fqr-evac:" (if (string? batch-id) batch-id "anon")
+                                    ":" (symbol->string evac-status)
+                                    ":assigned=" (number->string (length assignments))
+                                    ":deferred=" (number->string deferred-n)))
         (values admitted? http-status evac-status assignments deferred-list per-peer-ceil)))))
 
 ;; -------------------------------------------------------------------------
@@ -427,12 +443,12 @@
               (hash-put! (FederatedQuorumReconciler-resolutions rec)
                          session-id
                          (make-SplitBrainResolutionRecord
-                          session-id td outcome winner-node winner-term winner-epoch quarantine?)))
-            (%fqr-audit! rec td
-                         (if quarantine? 'quota-reject 'operator-note)
-                         http-status
-                         (string-append "fqr-reconcile:" (if (string? session-id) session-id "anon")
-                                        ":" (symbol->string outcome)))))
+                          session-id td outcome winner-node winner-term winner-epoch quarantine?)))))
+        (%fqr-audit! rec td
+                     (if quarantine? 'quota-reject 'operator-note)
+                     http-status
+                     (string-append "fqr-reconcile:" (if (string? session-id) session-id "anon")
+                                    ":" (symbol->string outcome)))
         (values admitted? http-status outcome winner-node winner-term winner-epoch)))))
 
 (def (federated-reconciler-session-quarantined? rec session-id)
@@ -492,31 +508,49 @@
        fencing-epoch
        min-retained-seq: (min-retained-seq 0)
        initial-chunks: (initial-chunks '()))
-  (%fqr-with-lock rec
-    (lambda ()
-      (let* ((head-seq (+ min-retained-seq (length initial-chunks)))
-             (indexed
-              (let loop ((cs initial-chunks) (s (+ min-retained-seq 1)) (acc '()))
-                (if (null? cs)
-                  (reverse acc)
-                  (loop (cdr cs) (+ s 1) (cons (cons s (car cs)) acc)))))
-             (cp (make-StreamReattachCheckpoint
-                  session-id
-                  (%fqr-safe-u32 tenant-domain)
-                  (FederatedQuorumReconciler-node-id rec)
-                  (%fqr-safe-u32 quorum-term)
-                  (%fqr-safe-u32 fencing-epoch)
-                  (%fqr-safe-u32 min-retained-seq)
-                  head-seq
-                  indexed)))
-        (hash-put! (FederatedQuorumReconciler-streams rec) session-id cp)
-        cp))))
+  (let* ((td (%fqr-safe-u32 tenant-domain))
+         (qt (%fqr-safe-u32 quorum-term))
+         (fe (%fqr-safe-u32 fencing-epoch))
+         (mret (%fqr-safe-u32 min-retained-seq))
+         (chunks (if (list? initial-chunks) initial-chunks '()))
+         (head-seq (+ mret (length chunks))))
+    (if (or (not (string? session-id)) (= (string-length session-id) 0)
+            (= td 0) (= qt 0) (> head-seq +fqr-max-chunk-seq+))
+      #f
+      (%fqr-with-lock rec
+        (lambda ()
+          (let* ((tbl (FederatedQuorumReconciler-streams rec))
+                 (prev (hash-get tbl session-id)))
+            (if (and prev
+                     (or (not (= (StreamReattachCheckpoint-tenant-domain prev) td))
+                         (< qt (StreamReattachCheckpoint-quorum-term prev))
+                         (and (= qt (StreamReattachCheckpoint-quorum-term prev))
+                              (< fe (StreamReattachCheckpoint-fencing-epoch prev)))))
+              #f
+              (let* ((indexed
+                      (let loop ((cs chunks) (s (+ mret 1)) (acc '()))
+                        (if (null? cs)
+                          (reverse acc)
+                          (loop (cdr cs) (+ s 1) (cons (cons s (car cs)) acc)))))
+                     (cp (make-StreamReattachCheckpoint
+                          session-id
+                          td
+                          (FederatedQuorumReconciler-node-id rec)
+                          qt
+                          fe
+                          mret
+                          head-seq
+                          indexed)))
+                (hash-put! tbl session-id cp)
+                cp))))))))
 
 (def (federated-reconciler-append-stream-chunk! rec session-id chunk-text)
   (%fqr-with-lock rec
     (lambda ()
       (let ((cp (hash-get (FederatedQuorumReconciler-streams rec) session-id)))
-        (if (not cp)
+        (if (or (not cp)
+                (hash-get (FederatedQuorumReconciler-quarantined-sessions rec) session-id)
+                (>= (StreamReattachCheckpoint-head-seq cp) +fqr-max-chunk-seq+))
           #f
           (let* ((next-seq (+ (StreamReattachCheckpoint-head-seq cp) 1))
                  (updated (append (StreamReattachCheckpoint-chunks cp)
@@ -544,46 +578,49 @@
        token-epoch
        client-last-acked-seq
        presented-seal-hex)
-  (%fqr-with-lock rec
-    (lambda ()
-      (let ((cp (hash-get (FederatedQuorumReconciler-streams rec) session-id))
-            (td (%fqr-safe-u32 tenant-domain)))
-        (if (not cp)
-          (begin
-            (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
-                  (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1))
-            (values #f 404 'rejected 0 0 '()))
-          (let* ((expected-td (StreamReattachCheckpoint-tenant-domain cp))
-                 (node-id (StreamReattachCheckpoint-node-id cp))
-                 (cur-term (StreamReattachCheckpoint-quorum-term cp))
-                 (cur-epoch (StreamReattachCheckpoint-fencing-epoch cp))
-                 (min-ret (StreamReattachCheckpoint-min-retained-seq cp))
-                 (head-seq (StreamReattachCheckpoint-head-seq cp))
-                 (quarantined? (and (hash-get (FederatedQuorumReconciler-quarantined-sessions rec) session-id) #t))
-                 (seal-ok? (federated-reconciler-verify-reattach-seal
-                            td session-id node-id token-term token-epoch client-last-acked-seq
-                            presented-seal-hex)))
-            (let-values (((admitted? http-status status next-seq replay-count)
-                          (federated-reconciler-validate-stream-reattach-pure
-                            td expected-td seal-ok? quarantined?
-                            (%fqr-safe-u32 token-term) cur-term
-                            (%fqr-safe-u32 token-epoch) cur-epoch
-                            (%fqr-safe-u32 client-last-acked-seq)
-                            min-ret head-seq)))
-              (let ((replay-chunks (if admitted?
-                                     (%fqr-collect-replay-chunks
-                                      (StreamReattachCheckpoint-chunks cp) next-seq)
-                                     '())))
-                (if admitted?
-                  (set! (FederatedQuorumReconciler-reattach-granted-total rec)
-                        (+ (FederatedQuorumReconciler-reattach-granted-total rec) 1))
-                  (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
-                        (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1)))
-                (%fqr-audit! rec expected-td
-                             (if admitted? 'quota-admit 'quota-reject)
-                             http-status
-                             (string-append "fqr-reattach:" session-id ":" (symbol->string status)))
-                (values admitted? http-status status next-seq replay-count replay-chunks)))))))))
+  (let-values (((admitted? http-status status next-seq replay-count replay-chunks audit-td)
+                (%fqr-with-lock rec
+                  (lambda ()
+                    (let ((cp (hash-get (FederatedQuorumReconciler-streams rec) session-id))
+                          (td (%fqr-safe-u32 tenant-domain)))
+                      (if (not cp)
+                        (begin
+                          (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
+                                (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1))
+                          (values #f 404 'rejected 0 0 '() 0))
+                        (let* ((expected-td (StreamReattachCheckpoint-tenant-domain cp))
+                               (node-id (StreamReattachCheckpoint-node-id cp))
+                               (cur-term (StreamReattachCheckpoint-quorum-term cp))
+                               (cur-epoch (StreamReattachCheckpoint-fencing-epoch cp))
+                               (min-ret (StreamReattachCheckpoint-min-retained-seq cp))
+                               (head-seq (StreamReattachCheckpoint-head-seq cp))
+                               (quarantined? (and (hash-get (FederatedQuorumReconciler-quarantined-sessions rec) session-id) #t))
+                               (seal-ok? (federated-reconciler-verify-reattach-seal
+                                          td session-id node-id token-term token-epoch client-last-acked-seq
+                                          presented-seal-hex)))
+                          (let-values (((admitted? http-status status next-seq replay-count)
+                                        (federated-reconciler-validate-stream-reattach-pure
+                                          td expected-td seal-ok? quarantined?
+                                          (%fqr-safe-u32 token-term) cur-term
+                                          (%fqr-safe-u32 token-epoch) cur-epoch
+                                          (%fqr-safe-u32 client-last-acked-seq)
+                                          min-ret head-seq)))
+                            (let ((replay-chunks (if admitted?
+                                                   (%fqr-collect-replay-chunks
+                                                    (StreamReattachCheckpoint-chunks cp) next-seq)
+                                                   '())))
+                              (if admitted?
+                                (set! (FederatedQuorumReconciler-reattach-granted-total rec)
+                                      (+ (FederatedQuorumReconciler-reattach-granted-total rec) 1))
+                                (set! (FederatedQuorumReconciler-reattach-rejected-total rec)
+                                      (+ (FederatedQuorumReconciler-reattach-rejected-total rec) 1)))
+                              (values admitted? http-status status next-seq replay-count replay-chunks expected-td))))))))))
+    (when (> audit-td 0)
+      (%fqr-audit! rec audit-td
+                   (if admitted? 'quota-admit 'quota-reject)
+                   http-status
+                   (string-append "fqr-reattach:" session-id ":" (symbol->string status))))
+    (values admitted? http-status status next-seq replay-count replay-chunks)))
 
 (def (federated-reconciler-telemetry rec)
   (%fqr-with-lock rec

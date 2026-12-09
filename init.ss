@@ -140,7 +140,8 @@
       +epistemic-tlb
       +upward-compiler
       +residual-state
-      +fault-elevator)
+      +fault-elevator
+      +federated-fabric)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu

@@ -60,4 +60,5 @@
               epistemic-tlb
               upward-compiler
               residual-state
-              fault-elevator))
+              fault-elevator
+              federated-fabric))

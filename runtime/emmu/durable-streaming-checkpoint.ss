@@ -10,7 +10,7 @@
 ;;; static imports outside `runtime/emmu/*`, ZERO server imports, ZERO hardcoded
 ;;; model names, ZERO env-var reads, ZERO OpenSSL linkage on `kontinuum`.
 
-(import :std/sync/mutex-guard
+(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric)
@@ -39,7 +39,23 @@
   final: #t)
 
 (def (%with-dsc-lock (store : DurableCheckpointStore) thunk)
-  (with-owned-mutex-wait (DurableCheckpointStore-mu store) (thunk)))
+  (with-owned-mutex-wait (DurableCheckpointStore-mu store)
+    (thunk)))
+
+(def (%dsc-put-live-session-monotonic! (store : DurableCheckpointStore)
+                                       sid
+                                       (rec : DurableCheckpointRecord)
+                                       geom esc)
+  (let* ((tbl (DurableCheckpointStore-live-sessions store))
+         (prev (hash-get tbl sid)))
+    (if (not prev)
+      (hash-put! tbl sid (list rec geom esc))
+      (let ((prev-rec (car prev)))
+        (when (and (= (DurableCheckpointRecord-tenant-domain prev-rec)
+                      (DurableCheckpointRecord-tenant-domain rec))
+                   (>= (DurableCheckpointRecord-epoch-gen rec)
+                       (DurableCheckpointRecord-epoch-gen prev-rec)))
+          (hash-put! tbl sid (list rec geom esc)))))))
 
 (def (make-durable-checkpoint-store store-dir)
   (dsc-ensure-dir! store-dir)
@@ -349,11 +365,12 @@
                 (begin
                   (%with-dsc-lock store
                     (lambda ()
-                      (hash-put! (DurableCheckpointStore-live-sessions store) sid
-                                 (list (make-DurableCheckpointRecord
-                                         sid tenant skh 1 tot emit-e ctok slotb now ttl
-                                         eff-q? eff-a? gdig shex)
-                                       geom esc))))
+                      (%dsc-put-live-session-monotonic!
+                        store sid
+                        (make-DurableCheckpointRecord
+                          sid tenant skh 1 tot emit-e ctok slotb now ttl
+                          eff-q? eff-a? gdig shex)
+                        geom esc)))
                   (values #t 200
                           (append
                             `((session-id . ,sid) (tenant-domain . ,tenant)
@@ -422,11 +439,12 @@
                     (begin
                       (%with-dsc-lock store
                         (lambda ()
-                          (hash-put! (DurableCheckpointStore-live-sessions store) sid
-                                     (list (make-DurableCheckpointRecord
-                                             sid tenant skh nxt-ep tot emit-e ctok slotb cms tms
-                                             eff-q? eff-a? gdig shex)
-                                           geom esc))))
+                          (%dsc-put-live-session-monotonic!
+                            store sid
+                            (make-DurableCheckpointRecord
+                              sid tenant skh nxt-ep tot emit-e ctok slotb cms tms
+                              eff-q? eff-a? gdig shex)
+                            geom esc)))
                       (values #t 200
                               (append
                                 `((session-id . ,sid) (tenant-domain . ,tenant)

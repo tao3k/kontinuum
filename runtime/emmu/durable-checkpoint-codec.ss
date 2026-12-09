@@ -126,23 +126,38 @@
   (unless (file-exists? dir)
     (with-exception-catcher (lambda (_e) #f) (lambda () (create-directory* dir)))))
 
+(def +dsc-max-file-bytes+ 1048576)
+
+(def (%dsc-lstat-info path)
+  (with-exception-catcher
+    (lambda (_e) #f)
+    (lambda () (file-info path #f))))
+
 (def (dsc-read-file-string path)
-  (if (not (file-exists? path))
-    #f
-    (with-exception-catcher
-      (lambda (_e) #f)
-      (lambda ()
-        (call-with-input-file path
-          (lambda (p)
-            (let ((out (open-output-string)))
-              (let lp ()
-                (let ((ch (read-char p)))
-                  (unless (eof-object? ch) (write-char ch out) (lp))))
-              (get-output-string out))))))))
+  (let ((info (%dsc-lstat-info path)))
+    (if (not (and info
+                  (eq? (file-info-type info) 'regular)
+                  (<= (file-info-size info) +dsc-max-file-bytes+)))
+      #f
+      (with-exception-catcher
+        (lambda (_e) #f)
+        (lambda ()
+          (call-with-input-file path
+            (lambda (p)
+              (let ((out (open-output-string)))
+                (let lp ((count 0))
+                  (let ((ch (read-char p)))
+                    (cond
+                     ((eof-object? ch) (get-output-string out))
+                     ((>= count +dsc-max-file-bytes+) #f)
+                     (else (write-char ch out) (lp (fx+ count 1))))))))))))))
 
 (def %dsc-tmp-seq (make-atomic-fxbox 0))
 
 (def (dsc-write-atomic-string! dst raw-str)
+  (let ((existing (%dsc-lstat-info dst)))
+    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+      (error "Refusing atomic checkpoint write onto non-regular or symlink target" dst)))
   (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %dsc-tmp-seq 1 (memory-order acquire-release))))
          (tmp (string-append dst ".dsc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))

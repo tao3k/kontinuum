@@ -168,16 +168,18 @@
           (ep    (rc-opt-exact-int j "checkpoint_epoch" 1 0 +rc-max-ts-ms+)))
       (if (eq? ep 'invalid)
         (hash ("registered" #f) ("http_status" 400) ("error" "invalid-session-register-params"))
-        (let* ((rec (distributed-protocol-bridge-register-session!
-                      br sid tenant model prompt-cache-key: ck checkpoint-epoch: ep))
-               (fp  (distributed-protocol-bridge-compute-fingerprint
-                      tenant ep (AuditChainPolicyController-policy-epoch audit-ctrl) sid)))
-          (hash ("registered" #t)
-                ("session_id" (DistributedSessionAffinity-session-id rec))
-                ("model_family" (DistributedSessionAffinity-model-family rec))
-                ("prompt_cache_key" (DistributedSessionAffinity-prompt-cache-key rec))
-                ("checkpoint_epoch" (DistributedSessionAffinity-checkpoint-epoch rec))
-                ("cluster_fingerprint" fp))))))
+        (let ((rec (distributed-protocol-bridge-register-session!
+                     br sid tenant model prompt-cache-key: ck checkpoint-epoch: ep)))
+          (if (not rec)
+            (hash ("registered" #f) ("http_status" 409) ("error" "session-register-conflict"))
+            (let ((fp (distributed-protocol-bridge-compute-fingerprint
+                        tenant ep (AuditChainPolicyController-policy-epoch audit-ctrl) sid)))
+              (hash ("registered" #t)
+                    ("session_id" (DistributedSessionAffinity-session-id rec))
+                    ("model_family" (DistributedSessionAffinity-model-family rec))
+                    ("prompt_cache_key" (DistributedSessionAffinity-prompt-cache-key rec))
+                    ("checkpoint_epoch" (DistributedSessionAffinity-checkpoint-epoch rec))
+                    ("cluster_fingerprint" fp))))))))
    (else (hash ("error" "unsupported_operation")))))
 
 (def (dispatch-emmu-distributed-protocol-route

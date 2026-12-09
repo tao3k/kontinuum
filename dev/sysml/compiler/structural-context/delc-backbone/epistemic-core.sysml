@@ -1,0 +1,368 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+// Core DELC-GraphKV Epistemic Pillars and Zero-Trust Enforcement
+
+package KontinuumDelcEpistemicCore {
+    private import ScalarValues::*;
+
+    requirement def <'REQ-DELC-1'> ProhibitPassive1DRadixPrefixBufferReq {
+        doc /* Pillar 1 (Split-Merkle Topology & Sibling-Decoupled Graph Blocks):
+             * Live multi-turn and structured serving MUST NOT rely on 1D flat
+             * token-array prefix caches (RadixAttention / PagedAttention) as
+             * primary cognitive state. Every node MUST be addressed by orthogonal
+             * Split-Merkle digests (H_spine for immutable contract addressing,
+             * H_dirty for O(depth) dirty-path descent), sibling-decoupled block
+             * masks, segmented equidistant virtual RoPE, and Epoch_Lease-bound
+             * ephemeral TEMP_CAUSES overlays (0-byte evaporation on rollback). */
+    }
+
+    requirement def <'REQ-DELC-2'> HeterogeneousRightAffineAndAstBridgeReq {
+        doc /* Pillar 2 (Heterogeneous State Algebra & AST Precision Bridging):
+             * Hybrid 75% GDN + 25% GQA/MLA state MUST combine Pre-RoPE / VMM
+             * zero-block-table global attention frames with associative GDN
+             * right-affine transfer operators (M_C, delta_S_C) and AST Def-Use
+             * bridge tokens (< 8% selective refresh), eliminating 1D prefix
+             * cascade invalidation and blind fixed-2K boundary recomputation. */
+    }
+
+    requirement def <'REQ-DELC-3'> AscentDusaSuperpositionAndJtmsWitnessReq {
+        doc /* Pillar 3 (Ascent x Dusa Multi-World Superposition & PosBool JTMS):
+             * Concurrent finite choices MUST co-reside in O(k) via 2-bit hardware
+             * conditional labels (00/01/10/11) instead of O(2^k) radix tree forks,
+             * refute contradictions monotonically via noneOf nogoods + non-chronological
+             * SRFI-226 prompt-tag jumps, and preserve live continuations via PosBool
+             * JTMS witness polynomials with bounded epsilon-drift repair (delta_acc <= tau_safe). */
+    }
+
+    requirement def <'REQ-DELC-4'> FourPhaseThermodynamicCondensationAndSymbolicEscapeReq {
+        doc /* Pillar 4 (Flat-MMAP Micro-GraphAr & Four-Phase Thermodynamic Condensation):
+             * Memory management MUST run P-core read-only Seqlock Plane-A disjoint from
+             * E-core control Plane-B, condensing verified knowledge through four phases:
+             * Plasma -> Liquid -> Crystalline -> Phase-4 Symbolic Escape (0 GPU FLOPs
+             * Ascent/Dusa tuple + 128-bit ghost-sig resonance recall), governed by
+             * Graph-Decay x Verification-Work shadow pricing rather than blind LRU. */
+    }
+
+    requirement def <'REQ-DELC-5'> PostBandwidthFloorInversionAndInlineIdwrReq {
+        doc /* Pillar 5 (5GB Floor Axis Inversion & Inline IDWR Wavefront Routing):
+             * Under the Post-Bandwidth coordinate system (VCV, NSR >= 85%, EAS),
+             * DRAM weight reads are penalized as L3 Epistemic Cache Misses (L3-ECM).
+             * Execution MUST prioritize Phase-4 symbolic / |O(C)| <= 1 0-GPU closure,
+             * algebraic-effect stratum sweeping under the 5GB floor, and inline IDWR
+             * (Q_halt, Q_route, Q_risk) wavefront decisions. */
+    }
+
+    requirement def <'REQ-DELC-6'> EnsembleDualSpeedZeroTrustClosureReq {
+        doc /* Pillar 6 (Ensemble Dual-Speed Fabric & Three-Repo Zero-Trust Closure):
+             * Distributed state transfer MUST route replayable paths over L1 284B
+             * mTLS speculative tree grafting and mandatory long-context migrations
+             * over L2 H20a 3.95x Sink-Tail paging, with Weaver HMAC/KDF(Domain_Key,
+             * H_spine) tenant key isolation and 8B inline witness frames. */
+    }
+
+    requirement def <'REQ-DELC-7'> RedTeamHardenedExcisionEvictionAndGhostIsolationReq {
+        doc /* Red-Team Hardening Contract:
+             * (a) Multi-generation supersessions (v1 <- v2 <- v3) MUST chain every
+             *     ancestor via transitive supersedes edges so Ascent marks 100% of
+             *     older generations dead_override with zero pic_eligible leaks.
+             * (b) Arena slot allocation MUST use Shadow-Price victim eviction (free ->
+             *     DRed-dead -> lowest-price stratum >= 4 noise) and NEVER wrap-around
+             *     clobber pinned stratum <= 1 Spine/Scope or alive stratum 3 facts.
+             * (c) Session tables MUST be keyed by composite (runtime, domain_tag) so
+             *     distinct tenants NEVER alias arenas.
+             * (d) Ghost-scan MUST filter strictly to alive Phase-4 symbolic fact slots
+             *     before publishing noise tails (zero self-hit masking) and explicitly
+             *     log quarantine-blocked re-escapes. */
+    }
+
+    requirement def <'REQ-DELC-8'> ZeroKeywordSemanticDecouplingReq {
+        doc /* Zero-Keyword Neural-Symbolic Semantic Decoupling:
+             * Production inference and live benchmark classification MUST NOT rely on
+             * hardcoded natural-language keyword tables or fixed business-field schemas.
+             * Speech-act routing MUST delegate to non-autoregressive DecisionHead
+             * prototypes with fail-closed margin_bp >= 1500 & proposer != endorser
+             * endorsement, storing arbitrary open-row facts in Proto-Slot-Slab. */
+    }
+
+    requirement def <'REQ-DELC-9'> CoreEngineRedTeamAndPillar35HardeningReq {
+        doc /* Core Engine Red-Team Hardening & Pillar 3/5 Closure:
+             * (a) Ascent Datalog MUST evaluate transitive supersedes_trans for dead_override
+             *     and full causal_reach (parent_edge + dep_edge + supersedes_edge) for cycle_node.
+             * (b) Epistemic Arena MUST zero routing-sketch on slot recycle, block recall while
+             *     quarantined or closed, clear verified & phys-pinned flags on DRed invalidation,
+             *     and snapshot quarantine/Plane-A state atomically under one lock.
+             * (c) GDN Lineage Pool MUST hold its mutex via try/finally across atomic soft-limit
+             *     allocation, drain pending async blit tickets on slot release, and reject ABA
+             *     epoch mismatches with -4.
+             * (d) Post-Bandwidth orchestrator MUST gate Tier-0 forced spans on IntentOpen and
+             *     report zero-ulp-verified = false whenever nanf > 0.
+             * (e) IDWR wavefront router MUST validate replay profile slots in {1,2,3}, block
+             *     early-exit when argmax == 0, and escalate to BASE_35B on 2-bit superposition
+             *     conflict (11), while PosBool JTMS preserves diamond-justified nodes at 0-recompute. */
+    }
+
+    requirement <'REQ-DELC-1'> reqDelc1 : ProhibitPassive1DRadixPrefixBufferReq;
+
+    requirement <'REQ-DELC-2'> reqDelc2 : HeterogeneousRightAffineAndAstBridgeReq;
+
+    requirement <'REQ-DELC-3'> reqDelc3 : AscentDusaSuperpositionAndJtmsWitnessReq;
+
+    requirement <'REQ-DELC-4'> reqDelc4 : FourPhaseThermodynamicCondensationAndSymbolicEscapeReq;
+
+    requirement <'REQ-DELC-5'> reqDelc5 : PostBandwidthFloorInversionAndInlineIdwrReq;
+
+    requirement <'REQ-DELC-6'> reqDelc6 : EnsembleDualSpeedZeroTrustClosureReq;
+
+    requirement <'REQ-DELC-7'> reqDelc7 : RedTeamHardenedExcisionEvictionAndGhostIsolationReq;
+
+    requirement <'REQ-DELC-8'> reqDelc8 : ZeroKeywordSemanticDecouplingReq;
+
+    requirement <'REQ-DELC-9'> reqDelc9 : CoreEngineRedTeamAndPillar35HardeningReq;
+
+    calc def GraphAddressableWithout1DRadix {
+        in uses1DRadixSessionPrefix : Boolean;
+        in usesSplitMerkleHSpine : Boolean;
+        in usesAscentGraphDRed : Boolean;
+        in invalidatedNodes : Integer;
+        in totalGraphNodes : Integer;
+        return admissible : Boolean =
+            (not uses1DRadixSessionPrefix) and
+            usesSplitMerkleHSpine and
+            usesAscentGraphDRed and
+            totalGraphNodes > 0 and
+            invalidatedNodes >= 0 and
+            invalidatedNodes < totalGraphNodes;
+    }
+
+    calc def RightAffineAstBridgeEfficient {
+        in totalTokens : Integer;
+        in bridgeTokens : Integer;
+        in naiveRecomputeTokens : Integer;
+        return ok : Boolean =
+            totalTokens > 0 and
+            bridgeTokens >= 0 and
+            (bridgeTokens * 100) < (totalTokens * 8) and
+            bridgeTokens < naiveRecomputeTokens;
+    }
+
+    calc def SuperpositionAndDriftSafe {
+        in choiceCount : Integer;
+        in superpositionFrames : Integer;
+        in radixForkFrames : Integer;
+        in witnessSatisfied : Boolean;
+        in driftAccBp : Integer;
+        in tauSafeBp : Integer;
+        in demandRepairTriggered : Boolean;
+        return ok : Boolean =
+            choiceCount > 0 and
+            superpositionFrames <= (2 * choiceCount) and
+            superpositionFrames < radixForkFrames and
+            witnessSatisfied and
+            ((driftAccBp <= tauSafeBp) or demandRepairTriggered);
+    }
+
+    calc def SymbolicEscapeAndShadowPriceSafe {
+        in phaseCode : Integer;            // 4 == Phase-4 Symbolic Escape
+        in gpuFlopsOnSymbolicHit : Integer;
+        in ghostSigBytes : Integer;
+        in verifiedWorkPrice : Integer;
+        in rawNoisePrice : Integer;
+        return ok : Boolean =
+            (phaseCode == 4) and
+            (gpuFlopsOnSymbolicHit == 0) and
+            (ghostSigBytes == 16 or ghostSigBytes == 32) and
+            (verifiedWorkPrice > rawNoisePrice);
+    }
+
+    calc def PostBandwidthVcvAdmissible {
+        in silentSymbolicSteps : Integer;
+        in totalSteps : Integer;
+        in deltaEntropyBits : Integer;
+        in l3DramMisses : Integer;
+        return ok : Boolean =
+            totalSteps > 0 and
+            deltaEntropyBits > 0 and
+            (silentSymbolicSteps * 100 >= totalSteps * 85) and
+            (l3DramMisses <= totalSteps);
+    }
+
+    calc def EnsembleZeroTrustCapsuleSafe {
+        in l1CapsuleBytes : Integer;
+        in rawKvBytes : Integer;
+        in domainKeyA : Integer;
+        in domainKeyB : Integer;
+        in saltedKeyA : Integer;
+        in saltedKeyB : Integer;
+        return ok : Boolean =
+            l1CapsuleBytes > 0 and
+            l1CapsuleBytes < rawKvBytes and
+            ((domainKeyA == domainKeyB) or (saltedKeyA != saltedKeyB));
+    }
+
+    calc def RedTeamHardeningSafe {
+        in leakedAncestors : Integer;
+        in spineOrActiveClobbered : Boolean;
+        in crossTenantAliased : Boolean;
+        in ghostMaskedByNoise : Boolean;
+        in silentQuarantineDrops : Integer;
+        return ok : Boolean =
+            (leakedAncestors == 0) and
+            (not spineOrActiveClobbered) and
+            (not crossTenantAliased) and
+            (not ghostMaskedByNoise) and
+            (silentQuarantineDrops == 0);
+    }
+
+    calc def ZeroKeywordSemanticGateSafe {
+        in usesHardcodedKeywordTable : Boolean;
+        in proposedMutation : Boolean;
+        in marginBp : Integer;
+        in endorsedByStructuredDelta : Boolean;
+        in mutatedActive : Boolean;
+        return ok : Boolean =
+            (not usesHardcodedKeywordTable) and
+            ((not mutatedActive) or
+             (proposedMutation and (marginBp >= 1500) and endorsedByStructuredDelta));
+    }
+
+    calc def CoreEngineRedTeamAndPillar35Safe {
+        in routingSketchLeaked : Boolean;
+        in quarantinedRecalled : Boolean;
+        in gdnAbaRestored : Boolean;
+        in intentOpenBypassed : Boolean;
+        in nanClaimedZeroUlp : Boolean;
+        in idwrForgedProfile : Boolean;
+        in idwrOpt0EarlyExited : Boolean;
+        in backupWitnessAlive : Boolean;
+        in diamondConclusionAlive : Boolean;
+        in superpositionConflict : Boolean;
+        in idwrProfileSlot : Integer;
+        return ok : Boolean =
+            (not routingSketchLeaked) and
+            (not quarantinedRecalled) and
+            (not gdnAbaRestored) and
+            (not intentOpenBypassed) and
+            (not nanClaimedZeroUlp) and
+            (not idwrForgedProfile) and
+            (not idwrOpt0EarlyExited) and
+            ((not backupWitnessAlive) or diamondConclusionAlive) and
+            ((not superpositionConflict) or (idwrProfileSlot == 3));
+    }
+
+    requirement <'REQ-DELC-10'> ServerRedTeamAndPillar6ZeroTrustEnsemble {
+        doc /* Server-plane Red-Team Hardening (RT-6..RT-9) and DELC-GraphKV Pillar 6:
+             * (1) Pareto-KDT live install MUST match audit-0ulp? custody polarity, serialize
+             *     admit/switch-custody under mutex with 24-bit gen cap, and reject cross-backend profiles;
+             * (2) Probationary Distiller MUST fence purge-vs-observe via monotonic purge-epoch
+             *     and track k=1 promoted answers so conflicting answers trigger drift-reset;
+             * (3) Short-Circuit MMU MUST require finite flonum operands on interval-attn-certified?
+             *     and enforce slot bounds on install-l0!/subsumption-gc!;
+             * (4) Transport selection MUST reject mTLS downgrade when require-aead=1 lacks host AEAD,
+             *     and Epoch Ring MUST saturate u64 epoch and scrub dequeued/stale slots;
+             * (5) Pillar 6 Zero-Trust Distributed Ensemble MUST derive tenant keys via Weaver RFC-5869
+             *     HKDF-SHA256, enforce sliding burn-lease conservation & tenant isolation, frame L1
+             *     mTLS speculative tree grafts at exact 284 bytes with acyclic DAG parents + HMAC-SHA256,
+             *     and preserve mandatory Attention Sink + Recency Tail at >= 3.95x H20a compression. */
+    }
+
+    calc def ServerRedTeamAndPillar6Safe {
+        in kdtAuditCustodyAligned : Boolean;
+        in kdtForeignProfileBlocked : Boolean;
+        in distillerStaleAndK1Safe : Boolean;
+        in mmuFiniteAndSlotSafe : Boolean;
+        in transportAeadSafe : Boolean;
+        in graftWireBytes : Integer;
+        in graftMacAndDagVerified : Boolean;
+        in leaseBurnSpent : Integer;
+        in leaseBurnLimit : Integer;
+        in sinkTailTotalPages : Integer;
+        in sinkTailRetainedPages : Integer;
+        return ok : Boolean =
+            kdtAuditCustodyAligned and
+            kdtForeignProfileBlocked and
+            distillerStaleAndK1Safe and
+            mmuFiniteAndSlotSafe and
+            transportAeadSafe and
+            (graftWireBytes == 284) and
+            graftMacAndDagVerified and
+            (leaseBurnSpent >= 0) and
+            (leaseBurnSpent <= leaseBurnLimit) and
+            (sinkTailRetainedPages >= 1) and
+            (sinkTailRetainedPages <= sinkTailTotalPages) and
+            ((sinkTailTotalPages * 100) >= (sinkTailRetainedPages * 395));
+    }
+
+    calc def Audit {
+        attribute p1GraphNoRadix : Boolean =
+            GraphAddressableWithout1DRadix(false, true, true, 3, 18);
+        attribute p2AstBridge : Boolean =
+            RightAffineAstBridgeEfficient(16384, 960, 12000);
+        attribute p3Superposition : Boolean =
+            SuperpositionAndDriftSafe(6, 12, 64, true, 120, 500, false);
+        attribute p3DriftRepair : Boolean =
+            SuperpositionAndDriftSafe(6, 12, 64, true, 620, 500, true);
+        attribute p4SymbolicEscape : Boolean =
+            SymbolicEscapeAndShadowPriceSafe(4, 0, 16, 48000, 120);
+        attribute p5PostBandwidth : Boolean =
+            PostBandwidthVcvAdmissible(18, 20, 42, 2);
+        attribute p6ZeroTrustCapsule : Boolean =
+            EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 99101, 99202);
+        attribute p7RedTeamHardened : Boolean =
+            RedTeamHardeningSafe(0, false, false, false, 0);
+        attribute p8ZeroKeywordEndorsed : Boolean =
+            ZeroKeywordSemanticGateSafe(false, true, 3200, true, true);
+        attribute p8ZeroKeywordLowMarginBlocked : Boolean =
+            ZeroKeywordSemanticGateSafe(false, true, 400, true, false);
+        attribute p9CoreRedTeamAndPillar35 : Boolean =
+            CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 3);
+        attribute p10ServerRedTeamAndPillar6 : Boolean =
+            ServerRedTeamAndPillar6Safe(true, true, true, true, true, 284, true, 4, 20, 128, 32);
+
+        attribute n1Reject1DRadix : Boolean =
+            not GraphAddressableWithout1DRadix(true, true, true, 3, 18);
+        attribute n2RejectFullCascadeFlush : Boolean =
+            not GraphAddressableWithout1DRadix(false, true, true, 18, 18);
+        attribute n3RejectExcessBridge : Boolean =
+            not RightAffineAstBridgeEfficient(1000, 120, 500);
+        attribute n4RejectUnrepairedDrift : Boolean =
+            not SuperpositionAndDriftSafe(6, 12, 64, true, 620, 500, false);
+        attribute n5RejectNonZeroSymbolicFlops : Boolean =
+            not SymbolicEscapeAndShadowPriceSafe(4, 1024, 16, 48000, 120);
+        attribute n6RejectTokenExhaustZeroEntropy : Boolean =
+            not PostBandwidthVcvAdmissible(18, 20, 0, 2);
+        attribute n7RejectCrossTenantAlias : Boolean =
+            not EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 77777, 77777);
+        attribute n8RejectMultiGenAncestorLeak : Boolean =
+            not RedTeamHardeningSafe(1, false, false, false, 0);
+        attribute n9RejectSpineWraparoundClobber : Boolean =
+            not RedTeamHardeningSafe(0, true, false, false, 0);
+        attribute n10RejectHardcodedKeywords : Boolean =
+            not ZeroKeywordSemanticGateSafe(true, false, 0, false, false);
+        attribute n11RejectLowMarginSpoofMutation : Boolean =
+            not ZeroKeywordSemanticGateSafe(false, true, 400, true, true);
+        attribute n12RejectSketchLeakOrQuarantineRecall : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(true, false, false, false, false, false, false, true, true, false, 2);
+        attribute n13RejectGdnAbaOrIntentOpenBypass : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, true, true, false, false, false, true, true, false, 2);
+        attribute n14RejectDiamondOverInvalidation : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, false, false, 2);
+        attribute n15RejectConflictWithoutBase35bEscape : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 1);
+        attribute n16RejectInvertedKdtOrForeignProfile : Boolean =
+            not ServerRedTeamAndPillar6Safe(false, false, true, true, true, 284, true, 4, 20, 128, 32);
+        attribute n17RejectNon284bOrOverburnedGraft : Boolean =
+            not ServerRedTeamAndPillar6Safe(true, true, true, true, true, 280, true, 25, 20, 128, 32);
+
+        return passed : Boolean =
+            p1GraphNoRadix and p2AstBridge and p3Superposition and
+            p3DriftRepair and p4SymbolicEscape and p5PostBandwidth and
+            p6ZeroTrustCapsule and p7RedTeamHardened and p8ZeroKeywordEndorsed and
+            p8ZeroKeywordLowMarginBlocked and p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and
+            n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
+            n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and n6RejectTokenExhaustZeroEntropy and
+            n7RejectCrossTenantAlias and n8RejectMultiGenAncestorLeak and n9RejectSpineWraparoundClobber and
+            n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation and n12RejectSketchLeakOrQuarantineRecall and
+            n13RejectGdnAbaOrIntentOpenBypass and n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape and
+            n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft;
+    }
+}

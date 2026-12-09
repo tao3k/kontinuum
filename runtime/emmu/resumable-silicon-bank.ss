@@ -9,7 +9,8 @@
 ;;; Pure-Scheme planner (`runtime/emmu-kv/silicon-bank-planner.ss`, ADR-0159)
 ;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
-(import :std/sync/mutex-guard
+(import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox-compare-and-swap! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
@@ -323,7 +324,7 @@
                                     (DualSiliconSlot-max-logical s) top-k vocab-size
                                     (DualSiliconSlot-max-reqs s) (DualSiliconSlot-max-cands s)
                                     (DualSiliconSlot-ring-handle s) (DualSiliconSlot-head-handle s)
-                                    #t (box #f))))
+                                    #t (make-atomic-fxbox 0))))
                           (let ((emp-idx (let lp ((i 0))
                                            (cond ((fx>= i n) #f)
                                                  ((eq? (DualSiliconSlot-state (vector-ref bk.slots i)) 'empty) i)
@@ -378,7 +379,9 @@
                           (lambda ()
                             (let ((s (vector-ref bk.slots sid)))
                               (if bk.draining?
-                                  (begin (%reset-dual-slot! s)
+                                  (begin (when (and (eq? (DualSiliconSlot-state s) 'opening)
+                                                    (= (DualSiliconSlot-gen s) gen))
+                                           (%reset-dual-slot! s))
                                          (set! bk.opened (fx+ bk.opened 1))
                                          (set! bk.closed (fx+ bk.closed 1))
                                          (set! bk.reject-capacity (fx+ bk.reject-capacity 1))
@@ -406,35 +409,33 @@
                                           (make-DualSiliconLease
                                             sid gen tenant n-layers n-experts hdim sffn shffn
                                             req-logical top-k vocab-size req-n-reqs req-cands
-                                            new-r new-h #f (box #f))))))))))
+                                            new-r new-h #f (make-atomic-fxbox 0))))))))))
                    (if (eq? (car post) 'ok)
                        (values #t 200 (cadr post))
                        (begin (with-catch void (lambda () (cfn new-r new-h)))
                               (values #f 503 "silicon-bank-draining")))))))))))))
 
 (def (dual-silicon-bank-release! (bk : DualSiliconBank) (lease : DualSiliconLease))
-  (let* ((now ((DualSiliconBank-clock-fn bk)))
-         (close-pair
-          (%with-mutex bk.mu
-            (lambda ()
-              (if (unbox lease.released-box) #f
-                  (begin
-                    (set-box! lease.released-box #t)
-                    (let ((s (vector-ref bk.slots lease.slot-id)))
-                      (if (and (eq? (DualSiliconSlot-state s) 'active)
-                               (= (DualSiliconSlot-gen s) lease.gen))
-                          (if bk.draining?
-                              (let ((rh (DualSiliconSlot-ring-handle s))
-                                    (hh (DualSiliconSlot-head-handle s)))
-                                (%reset-dual-slot! s)
-                                (set! bk.closed (fx+ bk.closed 1))
-                                (cons rh hh))
-                              (begin (DualSiliconSlot-state-set! s 'idle)
-                                     (DualSiliconSlot-last-used-ms-set! s now) #f))
-                          #f))))))))
-    (when close-pair
-      (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) (car close-pair) (cdr close-pair)))))
-    #t))
+  (if (not (fx= (atomic-fxbox-compare-and-swap! lease.released-box 0 1 (memory-order acquire-release)) 0))
+    #t
+    (let* ((now ((DualSiliconBank-clock-fn bk)))
+           (close-pair
+            (%with-mutex bk.mu
+              (lambda ()
+                (let ((s (vector-ref bk.slots lease.slot-id)))
+                  (if (and (eq? (DualSiliconSlot-state s) 'active)
+                           (= (DualSiliconSlot-gen s) lease.gen))
+                    (if bk.draining?
+                      (let ((rh (DualSiliconSlot-ring-handle s)) (hh (DualSiliconSlot-head-handle s)))
+                        (%reset-dual-slot! s)
+                        (set! bk.closed (fx+ bk.closed 1))
+                        (cons rh hh))
+                      (begin (DualSiliconSlot-state-set! s 'idle)
+                             (DualSiliconSlot-last-used-ms-set! s now) #f))
+                    #f))))))
+      (when close-pair
+        (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) (car close-pair) (cdr close-pair)))))
+      #t)))
 
 (def (dual-silicon-bank-evict-under-pressure! (bk : DualSiliconBank) target-count)
   (let ((to-close
@@ -726,6 +727,14 @@
                             (wave-action . ,wact) (evicted-idle-slots . ,ev-now)) res)))
               (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))
 
+(def (%rsb-rollback-resume! (reg : ResumableWaveRegistry) checkpoint-id)
+  (%with-mutex reg.mu
+    (lambda ()
+      (let ((cp (hash-get reg.checkpoints checkpoint-id)))
+        (when (and cp (eq? (ResumableWaveCheckpoint-state cp) 'resumed))
+          (ResumableWaveCheckpoint-state-set! cp 'parked)
+          (when (fx> reg.resumed-total 0) (set! reg.resumed-total (fx- reg.resumed-total 1))))))))
+
 (def (resume-parked-silicon-wave! (bk : DualSiliconBank) (reg : ResumableWaveRegistry)
                                   checkpoint-id caller-tenant
                                   live-firewall-quarantined?: (fw-q? #f)
@@ -759,25 +768,30 @@
                          (* n-reqs seq-len) (cdr (assq 'top-k pay)) (cdr (assq 'vocab-size pay))
                          n-reqs (u32vector-length cand-ids))))
            (if (not aok?)
-               `((ok? . #f) (http-code . ,acode) (error . ,lease-or-err)
-                 (resume-decision . ,dec) (evicted-idle-slots . ,ev-now))
-               (dynamic-wind
-                 void
-                 (lambda ()
-                   (let ((res (%run-live-dual-silicon-pair!
-                                lease-or-err (cdr (assq 'x-logical pay)) (cdr (assq 'tokens pay))
-                                (cdr (assq 'req-domains pay)) (cdr (assq 'req-seals pay))
-                                (cdr (assq 'spine-bits pay)) (cdr (assq 'surprise pay))
-                                cand-ids n-reqs seq-len (cdr (assq 'n-waves pay))
-                                (cdr (assq 'ctx-tokens-len pay)) (cdr (assq 'n-experts pay))
-                                (cdr (assq 'audit-exact? pay)) fw-q?
-                                (cdr (assq 'auto-tier-requested? pay)) ov-uma? ov-avail ov-press
-                                (cdr (assq 'total-task-tokens pay)) (cdr (assq 'cand-think-elide pay))
-                                (cdr (assq 'cand-jump-fwd pay)) (cdr (assq 'allow-plane-b? pay))
-                                (cdr (assq 'allow-plane-a? pay)) (cdr (assq 'verified-milestone? pay))
-                                (cdr (assq 'dred-clean? pay)) (cdr (assq 'draft-window pay))
-                                (cdr (assq 'k-top pay)))))
-                     (append `((http-code . ,(if (cdr (assq 'ok? res)) 200 500))
-                               (resume-decision . ,dec) (checkpoint-id . ,checkpoint-id)
-                               (evicted-idle-slots . ,ev-now)) res)))
-                 (lambda () (dual-silicon-bank-release! bk lease-or-err))))))))))
+               (begin (%rsb-rollback-resume! reg checkpoint-id)
+                      `((ok? . #f) (http-code . ,acode) (error . ,lease-or-err)
+                        (resume-decision . ,dec) (evicted-idle-slots . ,ev-now)))
+               (let ((done? (box #f)))
+                 (dynamic-wind
+                   void
+                   (lambda ()
+                     (let ((res (%run-live-dual-silicon-pair!
+                                  lease-or-err (cdr (assq 'x-logical pay)) (cdr (assq 'tokens pay))
+                                  (cdr (assq 'req-domains pay)) (cdr (assq 'req-seals pay))
+                                  (cdr (assq 'spine-bits pay)) (cdr (assq 'surprise pay))
+                                  cand-ids n-reqs seq-len (cdr (assq 'n-waves pay))
+                                  (cdr (assq 'ctx-tokens-len pay)) (cdr (assq 'n-experts pay))
+                                  (cdr (assq 'audit-exact? pay)) fw-q?
+                                  (cdr (assq 'auto-tier-requested? pay)) ov-uma? ov-avail ov-press
+                                  (cdr (assq 'total-task-tokens pay)) (cdr (assq 'cand-think-elide pay))
+                                  (cdr (assq 'cand-jump-fwd pay)) (cdr (assq 'allow-plane-b? pay))
+                                  (cdr (assq 'allow-plane-a? pay)) (cdr (assq 'verified-milestone? pay))
+                                  (cdr (assq 'dred-clean? pay)) (cdr (assq 'draft-window pay))
+                                  (cdr (assq 'k-top pay)))))
+                       (set-box! done? #t)
+                       (append `((http-code . ,(if (cdr (assq 'ok? res)) 200 500))
+                                 (resume-decision . ,dec) (checkpoint-id . ,checkpoint-id)
+                                 (evicted-idle-slots . ,ev-now)) res)))
+                   (lambda ()
+                     (unless (unbox done?) (%rsb-rollback-resume! reg checkpoint-id))
+                     (dual-silicon-bank-release! bk lease-or-err)))))))))))

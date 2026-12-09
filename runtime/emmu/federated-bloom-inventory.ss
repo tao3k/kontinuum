@@ -15,8 +15,8 @@
 ;;;     (`runtime/emmu/scheme-pure-crypto`, ZERO OpenSSL, ZERO FFI).
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
-(import :std/sync/mutex-guard
-        (only-in :std/crypto/digest sha256)
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
@@ -310,7 +310,7 @@
             (cons 'admitted #f) (cons 'overlap-bits 0) (cons 'union-bits 0)
             (cons 'new-bits 0) (cons 'next-epoch lep)
             (cons 'merged-bloom-hex local-bloom-hex) (cons 'policy-bits 0)))
-     ((and (> nms sms) (> (- nms sms) ttl))
+     ((or (< nms sms) (> (- nms sms) ttl))
       (list (cons 'http-status 410) (cons 'status-code 5) (cons 'status 'expired-ttl)
             (cons 'admitted #f) (cons 'overlap-bits 0) (cons 'union-bits 0)
             (cons 'new-bits 0) (cons 'next-epoch lep)
@@ -416,6 +416,7 @@
    local-bloom-hex
    local-prefix-count
    local-prefixes          ;; table: key-str -> hit-count
+   tenant-blooms           ;; table: tenant-domain -> (vector bloom-vec prefix-table)
    peers                   ;; table: peer-key (node-id:tenant) -> peer-bloom-record
    gossip-accepted-count
    gossip-rejected-count
@@ -444,6 +445,7 @@
     0
     (make-table test: equal?)
     (make-table test: equal?)
+    (make-table test: equal?)
     0 0 0 0 0 0 0))
 
 (def (federated-bloom-mesh-node-id mesh)
@@ -453,7 +455,8 @@
   (FederatedBloomInventoryMesh-cluster-id mesh))
 
 (def (%with-fbi-lock mesh thunk)
-  (with-owned-mutex-wait (FederatedBloomInventoryMesh-mtx mesh) (thunk)))
+  (with-owned-mutex-wait (FederatedBloomInventoryMesh-mtx mesh)
+    (thunk)))
 
 (def (%fbi-audit! mesh tenant-domain event-kind http-status payload-str)
   (let ((ac (FederatedBloomInventoryMesh-audit-controller mesh)))
@@ -471,32 +474,54 @@
 (def (%peer-key node-id tenant-domain)
   (string-append node-id ":" (number->string tenant-domain)))
 
+(def (%tenant-bloom-slot mesh td create?)
+  (let* ((btbl (FederatedBloomInventoryMesh-tenant-blooms mesh))
+         (slot (table-ref btbl td #f)))
+    (if (or slot (not create?))
+      slot
+      (let ((fresh (vector (emmu-bloom-make-empty) (make-table test: equal?))))
+        (table-set! btbl td fresh)
+        fresh))))
+
 (def (federated-bloom-mesh-register-local-prefix!
        mesh tenant-domain hash-hi hash-lo hit-delta: (hit-delta 1))
   (%with-fbi-lock mesh
     (lambda ()
-      (let* ((td (%clamp-u32 tenant-domain))
-             (hi (%clamp-u32 hash-hi))
-             (lo (%clamp-u32 hash-lo))
-             (pk (%prefix-key td hi lo))
-             (tbl (FederatedBloomInventoryMesh-local-prefixes mesh))
-             (prev (table-ref tbl pk 0))
-             (next (+ prev (if (and (integer? hit-delta) (> hit-delta 0)) hit-delta 1)))
-             (bvec (FederatedBloomInventoryMesh-local-bloom-vec mesh))
-             (_ (emmu-bloom-insert-u32v! bvec hi lo))
-             (new-bloom (emmu-bloom-u32v->hex bvec))
-             (new-epoch (+ (FederatedBloomInventoryMesh-local-epoch mesh) 1)))
-        (table-set! tbl pk next)
-        (set! (FederatedBloomInventoryMesh-local-bloom-hex mesh) new-bloom)
-        (set! (FederatedBloomInventoryMesh-local-epoch mesh) new-epoch)
-        (set! (FederatedBloomInventoryMesh-local-prefix-count mesh) (table-length tbl))
-        (list (cons 'node-id (FederatedBloomInventoryMesh-node-id mesh))
-              (cons 'tenant-domain td)
-              (cons 'inventory-epoch new-epoch)
-              (cons 'prefix-count (table-length tbl))
-              (cons 'hit-count next)
-              (cons 'bloom-bits (emmu-bloom-popcount-u32v bvec))
-              (cons 'bloom-hex new-bloom))))))
+      (let ((td (%clamp-u32 tenant-domain)))
+        (if (= td 0)
+          (list (cons 'admitted #f) (cons 'http-status 403)
+                (cons 'node-id (FederatedBloomInventoryMesh-node-id mesh))
+                (cons 'tenant-domain 0)
+                (cons 'inventory-epoch (FederatedBloomInventoryMesh-local-epoch mesh))
+                (cons 'prefix-count 0) (cons 'hit-count 0)
+                (cons 'bloom-bits 0) (cons 'bloom-hex +fbi-empty-bloom-hex+))
+          (let* ((hi (%clamp-u32 hash-hi))
+                 (lo (%clamp-u32 hash-lo))
+                 (pk (%prefix-key td hi lo))
+                 (tbl (FederatedBloomInventoryMesh-local-prefixes mesh))
+                 (prev (table-ref tbl pk 0))
+                 (next (+ prev (if (and (integer? hit-delta) (> hit-delta 0)) hit-delta 1)))
+                 (bvec (FederatedBloomInventoryMesh-local-bloom-vec mesh))
+                 (tslot (%tenant-bloom-slot mesh td #t))
+                 (tvec (vector-ref tslot 0))
+                 (ttbl (vector-ref tslot 1))
+                 (_ (emmu-bloom-insert-u32v! bvec hi lo))
+                 (_ (emmu-bloom-insert-u32v! tvec hi lo))
+                 (new-bloom (emmu-bloom-u32v->hex bvec))
+                 (t-bloom (emmu-bloom-u32v->hex tvec))
+                 (new-epoch (+ (FederatedBloomInventoryMesh-local-epoch mesh) 1)))
+            (table-set! tbl pk next)
+            (table-set! ttbl pk next)
+            (set! (FederatedBloomInventoryMesh-local-bloom-hex mesh) new-bloom)
+            (set! (FederatedBloomInventoryMesh-local-epoch mesh) new-epoch)
+            (set! (FederatedBloomInventoryMesh-local-prefix-count mesh) (table-length tbl))
+            (list (cons 'node-id (FederatedBloomInventoryMesh-node-id mesh))
+                  (cons 'tenant-domain td)
+                  (cons 'inventory-epoch new-epoch)
+                  (cons 'prefix-count (table-length ttbl))
+                  (cons 'hit-count next)
+                  (cons 'bloom-bits (emmu-bloom-popcount-u32v tvec))
+                  (cons 'bloom-hex t-bloom))))))))
 
 (def (federated-bloom-mesh-local-digest
        mesh tenant-domain ttl-ms: (ttl-ms 30000) sent-ms: (sent-ms 1000))
@@ -504,9 +529,10 @@
     (lambda ()
       (let* ((td (%clamp-u32 tenant-domain))
              (ep (max 1 (FederatedBloomInventoryMesh-local-epoch mesh)))
-             (pc (FederatedBloomInventoryMesh-local-prefix-count mesh))
-             (bvec (FederatedBloomInventoryMesh-local-bloom-vec mesh))
-             (bhex (FederatedBloomInventoryMesh-local-bloom-hex mesh))
+             (tslot (and (> td 0) (%tenant-bloom-slot mesh td #f)))
+             (pc (if tslot (table-length (vector-ref tslot 1)) 0))
+             (bvec (if tslot (vector-ref tslot 0) (emmu-bloom-make-empty)))
+             (bhex (if tslot (emmu-bloom-u32v->hex bvec) +fbi-empty-bloom-hex+))
              (cid (FederatedBloomInventoryMesh-cluster-id mesh))
              (nid (FederatedBloomInventoryMesh-node-id mesh))
              (seal (compute-emmu-gossip-seal cid nid td ep pc ttl-ms sent-ms bhex)))

@@ -9,8 +9,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
-(import :std/sync/mutex-guard
-        (only-in :std/encoding/json json->string)
+(import (only-in :std/encoding/json json->string)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
@@ -453,23 +453,28 @@
       (let ((sid
              (%with-ssf-lock reg
                (lambda ()
-                 (let* ((seq (StreamingSiliconFabricRegistry-next-seq reg))
-                        (id (string-append "ssf-" (number->string tenant-domain) "-" (number->string seq)))
-                        (sess (make-StreamingSiliconSession
-                                id tenant-domain 'parked now ttl-ms 0 total-tokens chunk-tokens
-                                audit-exact? auto-tier? geom esc-in fw-q?)))
-                   (StreamingSiliconFabricRegistry-next-seq-set! reg (+ seq 1))
-                   (hash-put! (StreamingSiliconFabricRegistry-sessions reg) id sess)
-                   (StreamingSiliconFabricRegistry-streams-started-set!
-                     reg (+ (StreamingSiliconFabricRegistry-streams-started reg) 1))
-                   (StreamingSiliconFabricRegistry-streams-parked-set!
-                     reg (+ (StreamingSiliconFabricRegistry-streams-parked reg) 1))
-                   id)))))
-        (values #t 200 "text/event-stream"
-                (%format-pressure-park-sse sid tenant-domain 0 total-tokens ev-now slot-bytes plan)
-                (append (list (cons 'checkpoint-id sid) (cons 'evicted-idle-slots ev-now)
-                              (cons 'pinned-leases 0) (cons 'slot-bytes slot-bytes))
-                        plan))))
+                 (if (>= (%count-parked-sessions reg)
+                         (StreamingSiliconFabricRegistry-max-sessions reg))
+                   #f
+                   (let* ((seq (StreamingSiliconFabricRegistry-next-seq reg))
+                          (id (string-append "ssf-" (number->string tenant-domain) "-" (number->string seq)))
+                          (sess (make-StreamingSiliconSession
+                                  id tenant-domain 'parked now ttl-ms 0 total-tokens chunk-tokens
+                                  audit-exact? auto-tier? geom esc-in fw-q?)))
+                     (StreamingSiliconFabricRegistry-next-seq-set! reg (+ seq 1))
+                     (hash-put! (StreamingSiliconFabricRegistry-sessions reg) id sess)
+                     (StreamingSiliconFabricRegistry-streams-started-set!
+                       reg (+ (StreamingSiliconFabricRegistry-streams-started reg) 1))
+                     (StreamingSiliconFabricRegistry-streams-parked-set!
+                       reg (+ (StreamingSiliconFabricRegistry-streams-parked reg) 1))
+                     id))))))
+        (if (not sid)
+          (values #f 503 "application/json" "streaming-fabric-registry-full" plan)
+          (values #t 200 "text/event-stream"
+                  (%format-pressure-park-sse sid tenant-domain 0 total-tokens ev-now slot-bytes plan)
+                  (append (list (cons 'checkpoint-id sid) (cons 'evicted-idle-slots ev-now)
+                                (cons 'pinned-leases 0) (cons 'slot-bytes slot-bytes))
+                          plan)))))
      (else
       (let-values (((aok? acode lease-or-err)
                     (dual-silicon-bank-acquire!
@@ -664,7 +669,10 @@
                          (cdr (assq 'n-reqs geom)) (cdr (assq 'cand-count geom)))))
            (if (not aok?)
                (begin
-                 (%with-ssf-lock reg (lambda () (StreamingSiliconSession-state-set! sess 'parked)))
+                 (%with-ssf-lock reg
+                   (lambda ()
+                     (when (eq? (StreamingSiliconSession-state sess) 'active)
+                       (StreamingSiliconSession-state-set! sess 'parked))))
                  (values #f acode "application/json" lease-or-err plan))
                (dynamic-wind
                  void
@@ -714,7 +722,10 @@
                                      plan))))
                  (lambda ()
                    (unless (unbox committed?)
-                     (%with-ssf-lock reg (lambda () (StreamingSiliconSession-state-set! sess 'parked))))
+                     (%with-ssf-lock reg
+                       (lambda ()
+                         (when (eq? (StreamingSiliconSession-state sess) 'active)
+                           (StreamingSiliconSession-state-set! sess 'parked)))))
                    (dual-silicon-bank-release! bank lease-or-err))))))))))
 
 (def (reap-streaming-silicon-sessions! (reg : StreamingSiliconFabricRegistry)

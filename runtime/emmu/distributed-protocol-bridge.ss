@@ -10,8 +10,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
-(import :std/sync/mutex-guard
-        (only-in :std/crypto/digest sha256)
+(import (only-in :std/crypto/digest sha256)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
@@ -224,7 +224,8 @@
           (loop (+ i 1)))))))
 
 (def (%with-bridge-lock br thunk)
-  (with-owned-mutex-wait (DistributedProtocolBridge-mu br) (thunk)))
+  (with-owned-mutex-wait (DistributedProtocolBridge-mu br)
+    (thunk)))
 
 (defstruct DistributedSessionAffinity
   (session-id tenant-domain model-family prompt-cache-key checkpoint-epoch)
@@ -296,23 +297,42 @@
        (model-id : :string)
        prompt-cache-key: (prompt-cache-key "")
        checkpoint-epoch: (checkpoint-epoch 1))
-  (let* ((fam (if (string? model-id) (%extract-model-family model-id) "generic"))
-         (ck  (if (string? prompt-cache-key) prompt-cache-key ""))
-         (rec (make-DistributedSessionAffinity
-                session-id
-                tenant-domain
-                fam
-                ck
-                (if (and (integer? checkpoint-epoch) (>= checkpoint-epoch 0))
-                  checkpoint-epoch 1))))
-    (%with-bridge-lock br
-      (lambda ()
-        (hash-put! (DistributedProtocolBridge-sessions-by-id br) session-id rec)
-        (when (> (string-length ck) 0)
-          (hash-put! (DistributedProtocolBridge-sessions-by-cache-key br)
-                     (%tenant-cache-lookup-key tenant-domain ck)
-                     rec))
-        rec))))
+  (let* ((sid-len (if (string? session-id) (string-length session-id) 0))
+         (eff-ep  (if (and (integer? checkpoint-epoch) (>= checkpoint-epoch 0))
+                    checkpoint-epoch 1)))
+    (if (or (<= tenant-domain 0) (= sid-len 0) (> sid-len +dpb-max-session-id-len+))
+      #f
+      (let* ((fam (if (string? model-id) (%extract-model-family model-id) "generic"))
+             (ck  (if (string? prompt-cache-key) prompt-cache-key ""))
+             (rec (make-DistributedSessionAffinity
+                    session-id
+                    tenant-domain
+                    fam
+                    ck
+                    eff-ep)))
+        (%with-bridge-lock br
+          (lambda ()
+            (let* ((by-id (DistributedProtocolBridge-sessions-by-id br))
+                   (by-ck (DistributedProtocolBridge-sessions-by-cache-key br))
+                   (prev  (hash-get by-id session-id)))
+              (if (and prev
+                       (or (not (= (DistributedSessionAffinity-tenant-domain prev) tenant-domain))
+                           (< eff-ep (DistributedSessionAffinity-checkpoint-epoch prev))))
+                #f
+                (begin
+                  (when (and prev
+                             (> (string-length (DistributedSessionAffinity-prompt-cache-key prev)) 0)
+                             (not (string=? (DistributedSessionAffinity-prompt-cache-key prev) ck)))
+                    (hash-remove! by-ck
+                      (%tenant-cache-lookup-key
+                        tenant-domain
+                        (DistributedSessionAffinity-prompt-cache-key prev))))
+                  (hash-put! by-id session-id rec)
+                  (when (> (string-length ck) 0)
+                    (hash-put! by-ck
+                               (%tenant-cache-lookup-key tenant-domain ck)
+                               rec))
+                  rec)))))))))
 
 (def (%find-session-locked br tenant-domain session-id cache-key)
   (let ((by-id (DistributedProtocolBridge-sessions-by-id br))

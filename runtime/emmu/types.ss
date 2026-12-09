@@ -5,7 +5,7 @@
 ;;; Native `:clan/poo/type` `Record` Scope Contract for `Runtime.emmu`.
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Record Exactly))
+        (only-in :clan/poo/type define-type Type. Record Exactly Object))
 
 (export EmmuScopeType)
 
@@ -18,5 +18,6 @@
                substrate-has-emmu-super32-attn?: [EmmuProcedureType]
                substrate-has-emmu-strat-gdn-wy?: [EmmuProcedureType]
                substrate-has-emmu-batched-super32?: [EmmuProcedureType]
-               substrate-has-emmu-fused-pipeline?: [EmmuProcedureType])
+               substrate-has-emmu-fused-pipeline?: [EmmuProcedureType]
+               federated-fabric: [Object optional: #t])
        identity: 'emmu/scope))
