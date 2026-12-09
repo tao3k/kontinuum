@@ -21,7 +21,12 @@
 ;;;   - Persistent reusable async P-Core Overlap Actor replaces per-wave thread spawn.
 ;;;   - Strictly `0-ULP` lossless: drafting NEVER alters target logits or acceptance.
 
-(import (only-in :clan/poo/object .def)
+(import :std/error
+        :std/sync/channel
+        :std/sync/completion
+        :std/sync/mutex-guard
+        :std/sync/threads
+        (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         "sherman-morrison-rls.ss"
         "spherical-cone-gumbel.ss"
@@ -87,16 +92,12 @@
    bg-keys              ;; u64vector[4096] (0 = empty)
    bg-next              ;; s32vector[4096]
    bg-counts            ;; u32vector[4096]
-   ;; Persistent reusable async P-Core Overlap Actor (zero per-wave thread spawn)
-   ov-mu                ;; mutex
-   ov-req-cv            ;; condition-variable
-   ov-done-cv           ;; condition-variable
+   ;; Persistent reusable async P-Core Overlap Actor (`:std/sync/channel` + `:std/sync/completion`)
+   ov-mu                ;; lifecycle mutex guarded solely by `with-owned-mutex-wait`
+   ov-req-ch            ;; native lock-free FIFO `:std/sync/channel` (or #f when closed)
    ov-actor             ;; #f or live background Actor thread
    ov-req-seq           ;; monotonic request epoch
    ov-done-seq          ;; monotonic completion epoch
-   ov-max-k             ;; pending request arg: max-k
-   ov-temp              ;; pending request arg: temp
-   ov-seed              ;; pending request arg: seed
    ov-result            ;; latest result list
    ov-closed?           ;; shutdown flag
    ov-spawns            ;; diagnostic counter (stays <= 1 across entire session!)
@@ -107,7 +108,7 @@
   transparent: #t)
 
 (defstruct latent-overlap-handle
-  (seq t0-ms)
+  (seq t0-ms comp)
   transparent: #t)
 
 (def (%now-ms) (* 1000.0 (time->seconds (current-time))))
@@ -213,13 +214,11 @@
       (make-u64vector +latent-bigram-slots+ 0)
       (make-s32vector +latent-bigram-slots+ -1)
       (make-u32vector +latent-bigram-slots+ 0)
-      ;; Persistent overlap Actor synchronization
+      ;; Persistent overlap Actor synchronization (`:std/sync/channel` + `:std/sync/completion`)
       (make-mutex 'latent-overlap-mu)
-      (make-condition-variable 'latent-overlap-req-cv)
-      (make-condition-variable 'latent-overlap-done-cv)
+      #f
       #f
       0 0
-      0 0.0 0
       '()
       #f
       0
@@ -564,91 +563,87 @@
                 (lp (fx+ i 1) j))))
           out)))))
 
-;; Lazy persistent reusable P-Core Overlap Actor (spawned at most ONCE per session!).
+;; Lazy persistent reusable P-Core Overlap Actor (spawned at most ONCE per open session!).
+;; Caller MUST hold `(latent-propagator-state-ov-mu st)` via `with-owned-mutex-wait`.
+;; Uses native `:std/sync/channel` FIFO queue + per-handle one-shot `:std/sync/completion`
+;; so proposal exceptions or continuation escapes wake joiners cleanly instead of deadlocking,
+;; pipelined launches never clobber arguments or alias results, and `close-overlap!` drains
+;; all queued handles before EOF exit.
 (def (%ensure-overlap-actor! (st : latent-propagator-state))
-  (let ((mu (latent-propagator-state-ov-mu st))
-        (rcv (latent-propagator-state-ov-req-cv st))
-        (dcv (latent-propagator-state-ov-done-cv st)))
-    (unless (latent-propagator-state-ov-actor st)
+  (unless (latent-propagator-state-ov-actor st)
+    (let ((ch (make-channel)))
+      (set! (latent-propagator-state-ov-req-ch st) ch)
       (set! (latent-propagator-state-ov-closed? st) #f)
       (set! (latent-propagator-state-ov-spawns st)
             (fx+ (latent-propagator-state-ov-spawns st) 1))
       (set! (latent-propagator-state-ov-actor st)
-            (spawn
-              (lambda ()
-                (let lp ()
-                  (mutex-lock! mu)
-                  (let wait-lp ()
-                    (when (and (not (latent-propagator-state-ov-closed? st))
-                               (fx= (latent-propagator-state-ov-done-seq st)
-                                    (latent-propagator-state-ov-req-seq st)))
-                      (mutex-unlock! mu rcv)
-                      (mutex-lock! mu)
-                      (wait-lp)))
-                  (if (latent-propagator-state-ov-closed? st)
-                    (mutex-unlock! mu)
-                    (let ((req-seq (latent-propagator-state-ov-req-seq st))
-                          (mk      (latent-propagator-state-ov-max-k st))
-                          (tp      (latent-propagator-state-ov-temp st))
-                          (sd      (latent-propagator-state-ov-seed st)))
-                      (mutex-unlock! mu)
-                      (let ((xs (latent-propagator-propose st mk tp sd)))
-                        (mutex-lock! mu)
-                        (set! (latent-propagator-state-ov-result st) xs)
-                        (set! (latent-propagator-state-ov-done-seq st) req-seq)
-                        (condition-variable-broadcast! dcv)
-                        (mutex-unlock! mu)
-                        (lp)))))))))))
+            (thread-start!
+              (make-thread
+                (lambda ()
+                  (let lp ()
+                    (let ((req (channel-get ch)))
+                      (unless (eof-object? req)
+                        (let ((req-seq (vector-ref req 0))
+                              (mk      (vector-ref req 1))
+                              (tp      (vector-ref req 2))
+                              (sd      (vector-ref req 3))
+                              (comp    (vector-ref req 4))
+                              (settled? #f))
+                          (unwind-protect
+                            (with-catch
+                              (lambda (e)
+                                (set! settled? #t)
+                                (completion-try-error! comp e))
+                              (lambda ()
+                                (let ((xs (latent-propagator-propose st mk tp sd)))
+                                  (set! (latent-propagator-state-ov-result st) xs)
+                                  (set! (latent-propagator-state-ov-done-seq st) req-seq)
+                                  (set! settled? #t)
+                                  (completion-try-post! comp xs))))
+                            (unless settled?
+                              (completion-try-error!
+                                comp (Error "latent-overlap-proposal-aborted")))))
+                        (lp)))))
+                'latent-overlap-actor
+                (make-detached-thread-group 'latent-overlap-actor)))))))
 
-;; Dispatch async P-Core draft proposal on persistent Actor (ZERO per-wave thread spawn!).
+;; Dispatch async P-Core draft proposal on persistent Actor via lock-free `:std/sync/channel`
+;; and per-handle one-shot `:std/sync/completion`.
 (def (latent-propagator-launch-overlap! (st : latent-propagator-state) (max-k : :fixnum)
                                         (temp 0.0) (seed 0))
-  (let ((mu  (latent-propagator-state-ov-mu st))
-        (rcv (latent-propagator-state-ov-req-cv st))
-        (t0  (%now-ms)))
-    (mutex-lock! mu)
-    (%ensure-overlap-actor! st)
-    (let ((seq (fx+ (latent-propagator-state-ov-req-seq st) 1)))
-      (set! (latent-propagator-state-ov-max-k st) max-k)
-      (set! (latent-propagator-state-ov-temp st) temp)
-      (set! (latent-propagator-state-ov-seed st) seed)
-      (set! (latent-propagator-state-ov-req-seq st) seq)
-      (condition-variable-signal! rcv)
-      (mutex-unlock! mu)
-      (make-latent-overlap-handle seq t0))))
+  (let ((mu (latent-propagator-state-ov-mu st))
+        (t0 (%now-ms)))
+    (with-owned-mutex-wait mu
+      (%ensure-overlap-actor! st)
+      (let* ((seq  (fx+ (latent-propagator-state-ov-req-seq st) 1))
+             (comp (make-completion 'latent-overlap))
+             (ch   (latent-propagator-state-ov-req-ch st)))
+        (set! (latent-propagator-state-ov-req-seq st) seq)
+        (channel-put ch (vector seq max-k temp seed comp))
+        (make-latent-overlap-handle seq t0 comp)))))
 
-;; Join persistent async P-Core draft proposal once GPU tail finishes.
+;; Join persistent async P-Core draft proposal on its dedicated one-shot `:std/sync/completion`.
 (def (latent-propagator-join-overlap! (st : latent-propagator-state) (hdl : latent-overlap-handle))
-  (let ((mu  (latent-propagator-state-ov-mu st))
-        (dcv (latent-propagator-state-ov-done-cv st))
-        (seq (latent-overlap-handle-seq hdl)))
-    (mutex-lock! mu)
-    (let wait-lp ()
-      (when (and (not (latent-propagator-state-ov-closed? st))
-                 (fx< (latent-propagator-state-ov-done-seq st) seq))
-        (mutex-unlock! mu dcv)
-        (mutex-lock! mu)
-        (wait-lp)))
-    (let ((res (latent-propagator-state-ov-result st)))
-      (mutex-unlock! mu)
-      (let ((dt (max 0.0 (- (%now-ms) (latent-overlap-handle-t0-ms hdl)))))
-        (set! (latent-propagator-state-total-overlap-ms st)
-              (+ (latent-propagator-state-total-overlap-ms st) dt)))
-      res)))
+  (let* ((res (completion-wait! (latent-overlap-handle-comp hdl)))
+         (dt  (max 0.0 (- (%now-ms) (latent-overlap-handle-t0-ms hdl)))))
+    (set! (latent-propagator-state-total-overlap-ms st)
+          (+ (latent-propagator-state-total-overlap-ms st) dt))
+    res))
 
-;; Cleanly shut down the persistent overlap Actor when a decode session closes.
+;; Cleanly shut down the persistent overlap Actor: closes `:std/sync/channel` under
+;; `with-owned-mutex-wait` so all queued handles drain in FIFO order before worker EOF exit.
 (def (latent-propagator-close-overlap! (st : latent-propagator-state))
-  (let ((mu  (latent-propagator-state-ov-mu st))
-        (rcv (latent-propagator-state-ov-req-cv st))
-        (dcv (latent-propagator-state-ov-done-cv st)))
-    (mutex-lock! mu)
-    (let ((act (latent-propagator-state-ov-actor st)))
-      (set! (latent-propagator-state-ov-closed? st) #t)
-      (set! (latent-propagator-state-ov-actor st) #f)
-      (condition-variable-broadcast! rcv)
-      (condition-variable-broadcast! dcv)
-      (mutex-unlock! mu)
-      (when act (thread-join! act))))
+  (let ((act (with-owned-mutex-wait (latent-propagator-state-ov-mu st)
+               (let ((a  (latent-propagator-state-ov-actor st))
+                     (ch (latent-propagator-state-ov-req-ch st)))
+                 (set! (latent-propagator-state-ov-closed? st) #t)
+                 (set! (latent-propagator-state-ov-actor st) #f)
+                 (set! (latent-propagator-state-ov-req-ch st) #f)
+                 (when ch (channel-close ch))
+                 a))))
+    (when act
+      (with-catch (lambda (_) (void))
+        (lambda () (thread-join! act)))))
   st)
 
 ;; Post-Bandwidth Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).

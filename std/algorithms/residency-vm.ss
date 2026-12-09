@@ -16,7 +16,8 @@
 ;;;   - Tri-domain QSBR fence guard (`cpu_safe > retire_epoch && gpu_fence > retire_epoch`)
 ;;;   - Zero C FFI; optional host telemetry thunks injected via POO / constructor.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/mutex-guard
+        (only-in :clan/poo/object .def)
         "../contracts/objects.ss")
 
 (export
@@ -111,10 +112,8 @@
   final: #t)
 
 (defrule (%with-vm-lock vm body ...)
-  (let ((m (residency-vm-mtx vm)))
-    (mutex-lock! m)
-    (try (begin body ...)
-         (finally (mutex-unlock! m)))))
+  (with-owned-mutex-wait (residency-vm-mtx vm)
+    body ...))
 
 (def (%fault-in-slot! (vm : residency-vm) (s : vm-slot-rec))
   (unless (u8vector? (vm-slot-rec-buf s))

@@ -26,36 +26,15 @@
 ;;;   - Zero Bignum boxing on all hot probe words (`< 2^60` unboxed Gambit fixnum).
 ;;;   - Strictly `0.00 B/op` on compiled L0 probe & 5-lane FWHT Hamming distance.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
         "../contracts/objects.ss")
 
-(cond-expand
- (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/sync/atomic) #t))
-  (import :std/sync/atomic)
-  (def (%make-seq-cell init) (make-atomic-fxbox init))
-  (def (%seq-load-acq cell) (atomic-fxbox-ref cell (memory-order acquire)))
-  (def (%seq-store-rel! cell v) (atomic-fxbox-set! cell v (memory-order release)))
-  (def (%seq-cas! cell exp des)
-    (atomic-fxbox-compare-and-swap! cell exp des (memory-order acquire-release))))
- (else
-  (defstruct %FallbackSeqCell ((val :- :fixnum) (mx :- :mutex)) final: #t)
-  (def (%make-seq-cell init) (make-%FallbackSeqCell init (make-mutex 'seqlock)))
-  (def (%seq-load-acq cell)
-    (mutex-lock! (%FallbackSeqCell-mx cell))
-    (let ((v (%FallbackSeqCell-val cell)))
-      (mutex-unlock! (%FallbackSeqCell-mx cell))
-      v))
-  (def (%seq-store-rel! cell v)
-    (mutex-lock! (%FallbackSeqCell-mx cell))
-    (set! (%FallbackSeqCell-val cell) v)
-    (mutex-unlock! (%FallbackSeqCell-mx cell)))
-  (def (%seq-cas! cell exp des)
-    (mutex-lock! (%FallbackSeqCell-mx cell))
-    (let ((cur (%FallbackSeqCell-val cell)))
-      (when (fx= cur exp)
-        (set! (%FallbackSeqCell-val cell) des))
-      (mutex-unlock! (%FallbackSeqCell-mx cell))
-      cur))))
+(def (%make-seq-cell init) (make-atomic-fxbox init))
+(def (%seq-load-acq cell) (atomic-fxbox-ref cell (memory-order acquire)))
+(def (%seq-store-rel! cell v) (atomic-fxbox-set! cell v (memory-order release)))
+(def (%seq-cas! cell exp des)
+  (atomic-fxbox-compare-and-swap! cell exp des (memory-order acquire-release)))
 
 (export
   +gambit-fixnum-limit+

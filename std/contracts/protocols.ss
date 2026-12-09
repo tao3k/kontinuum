@@ -26,7 +26,9 @@
 ;;;     + immutable functional prototype updates (`slot-lens`).
 ;;;   - Hygienic `define-poo-engine` & `define-yuanxu-feature-spec` macros.
 
-(import (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop
@@ -304,31 +306,27 @@
       derive-with-slots: %slots
       causal-cone-affected?: %cone?)))
 
-(def %activated-bundle-table (make-hash-table-eq))
+(def %activated-bundle-snapshot-box (make-atomic-box '()))
 (def %bundle-registry-mu (make-mutex 'std-contract-bundle-registry))
 
 (def (activate-contract-bundle-once! (bundle-id : :symbol) generic-binding bundle) => :boolean
-  (mutex-lock! %bundle-registry-mu)
-  (with-catch
-    (lambda (e)
-      (mutex-unlock! %bundle-registry-mu)
-      (raise e))
-    (lambda ()
-      (if (hash-get %activated-bundle-table bundle-id)
-        (begin
-          (mutex-unlock! %bundle-registry-mu)
-          #f)
-        (begin
-          (clos-compose-method-bundle (clos-generic-binding-current generic-binding) bundle)
-          (hash-put! %activated-bundle-table bundle-id #t)
-          (mutex-unlock! %bundle-registry-mu)
-          #t)))))
+  (if (memq bundle-id (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))
+    #f
+    (with-owned-mutex-wait %bundle-registry-mu
+      (let ((cur (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire))))
+        (if (memq bundle-id cur)
+          #f
+          (begin
+            (clos-compose-method-bundle (clos-generic-binding-current generic-binding) bundle)
+            (atomic-box-set! %activated-bundle-snapshot-box
+                             (cons bundle-id cur)
+                             (memory-order release))
+            #t))))))
 
 (def (contract-bundle-activated? (bundle-id : :symbol)) => :boolean
-  (mutex-lock! %bundle-registry-mu)
-  (let ((ok? (if (hash-get %activated-bundle-table bundle-id) #t #f)))
-    (mutex-unlock! %bundle-registry-mu)
-    ok?))
+  (if (memq bundle-id (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))
+    #t
+    #f))
 
 (.def (ProtocolBundleRegistry. self [ContractProtocolMixin.])
   feature-name: 'protocol-guarded-method-bundle-registry

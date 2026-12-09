@@ -15,6 +15,8 @@
 ;;; and crash-atomic generational compaction.
 
 (import :std/os/pid
+        :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def)
         (only-in "../ops/hash-ops.ss" crc32c-subu8vector crc32c-u8vector)
         "../contracts/objects.ss"
@@ -90,14 +92,10 @@
             (let ((n (read-subu8vector buf 0 sz p)))
               (and (fx= n sz) buf))))))))
 
-(def *tmp-seq* (box 0))
-(def *tmp-mtx* (make-mutex 'packstore-tmp))
+(def *tmp-seq* (make-atomic-fxbox 0))
 
 (def (%next-tmp-path (base : :string) (tag : :string)) => :string
-  (mutex-lock! *tmp-mtx*)
-  (let ((n (fx+ (unbox *tmp-seq*) 1)))
-    (set-box! *tmp-seq* n)
-    (mutex-unlock! *tmp-mtx*)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! *tmp-seq* 1 (memory-order acquire-release)))))
     (string-append base "." tag "." (number->string (getpid)) "." (number->string n) ".tmp")))
 
 (def (%write-atomic-u8s! (path : :string) (tag : :string) (chunks : :list)) => :boolean
@@ -328,10 +326,8 @@
   final: #t)
 
 (defrule (%with-ps-lock ps body ...)
-  (let ((m (content-packstore-mtx ps)))
-    (mutex-lock! m)
-    (try (begin body ...)
-         (finally (mutex-unlock! m)))))
+  (with-owned-mutex-wait (content-packstore-mtx ps)
+    body ...))
 
 (def (%align8 (n : :fixnum)) => :fixnum
   (fxand (fx+ n 7) (fxnot 7)))

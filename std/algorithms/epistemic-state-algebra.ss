@@ -19,6 +19,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/interface
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -99,11 +100,8 @@
 
 (defrules %with-esa-lock ()
   ((_ lk body ...)
-   (let ((__lk lk))
-     (mutex-lock! __lk)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __lk)))))
+   (with-owned-mutex-wait lk
+     body ...)))
 
 ;; ============================================================================
 ;; 1. Pure Exact Algebraic & Lattice Predicates (Zero-ULP Exact)

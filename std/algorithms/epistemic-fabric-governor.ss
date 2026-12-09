@@ -9,6 +9,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/crypto/hmac
         :std/vector/u8vector
         :std/interface
@@ -92,11 +93,8 @@
 
 (defrules %with-efg-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu
+     body ...)))
 
 (defrules %with-efg-seqlock-write ()
   ((_ seq-b body ...)

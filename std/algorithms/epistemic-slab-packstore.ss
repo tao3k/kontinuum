@@ -37,6 +37,7 @@
 ;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports, ZERO upward runtime imports.
 
 (import :std/os/pid
+        :std/sync/atomic
         (only-in :clan/poo/object .def)
         (only-in "../ops/hash-ops.ss" crc32c-subu8vector crc32c-u8vector)
         "../contracts/objects.ss"
@@ -199,14 +200,10 @@
                  (let ((n (read-subu8vector buf 0 sz p)))
                    (and (fx= n sz) buf)))))))))
 
-(def *slab-tmp-seq* (box 0))
-(def *slab-tmp-mtx* (make-mutex 'epistemic-slab-packstore-tmp))
+(def *slab-tmp-seq* (make-atomic-fxbox 0))
 
 (def (%next-tmp-path (base : :string) (tag : :string)) => :string
-  (mutex-lock! *slab-tmp-mtx*)
-  (let ((n (fx+ (unbox *slab-tmp-seq*) 1)))
-    (set-box! *slab-tmp-seq* n)
-    (mutex-unlock! *slab-tmp-mtx*)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! *slab-tmp-seq* 1 (memory-order acquire-release)))))
     (string-append base "." tag "." (number->string (getpid)) "." (number->string n) ".tmp")))
 
 (def (%write-tmp-u8s! (tmp-path : :string) (chunks : :list)) => :boolean

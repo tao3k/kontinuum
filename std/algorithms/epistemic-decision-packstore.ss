@@ -29,6 +29,7 @@
 
 (import :std/os/pid
         :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/mop .defmethod)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
@@ -101,18 +102,15 @@
 
 (def (%store-dir-mutex (store-dir : :string))
   (let ((key (with-catch (lambda (_) store-dir) (lambda () (path-normalize store-dir)))))
-    (mutex-lock! *packstore-dir-locks-mu*)
-    (unwind-protect
+    (with-owned-mutex-wait *packstore-dir-locks-mu*
       (or (hash-get *packstore-dir-locks* key)
           (let ((m (make-mutex 'decision-packstore-store)))
             (hash-put! *packstore-dir-locks* key m)
-            m))
-      (mutex-unlock! *packstore-dir-locks-mu*))))
+            m)))))
 
 (def (%with-store-dir-lock (store-dir : :string) thunk)
-  (let ((m (%store-dir-mutex store-dir)))
-    (mutex-lock! m)
-    (unwind-protect (thunk) (mutex-unlock! m))))
+  (with-owned-mutex-wait (%store-dir-mutex store-dir)
+    (thunk)))
 
 (def (%next-paired-disk-gen (store-dir : :string)) => :fixnum
   (let lp ((g (epistemic-slab-store-next-disk-gen store-dir)))
