@@ -20,7 +20,8 @@
         ./fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip
         ./fixtures/adversarial-closure/cases/single-machine-dual-track-residency
         ./fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch
-        ./fixtures/adversarial-closure/cases/residency-low-memory-substrate)
+        ./fixtures/adversarial-closure/cases/residency-low-memory-substrate
+        ./fixtures/adversarial-closure/cases/mixed-precision-moe-and-cross-plane-arbitrage)
 
 (export adversarial-closure-suite-test)
 
@@ -50,7 +51,9 @@
     (cons 'lazy-expert-hot-reload-and-single-active-switch-test
           lazy-expert-hot-reload-and-single-active-switch-test)
     (cons 'residency-low-memory-substrate-test
-          residency-low-memory-substrate-test)))
+          residency-low-memory-substrate-test)
+    (cons 'mixed-precision-moe-and-cross-plane-arbitrage-test
+          mixed-precision-moe-and-cross-plane-arbitrage-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

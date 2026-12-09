@@ -85,4 +85,11 @@
       (lean-proof "dev/proofs/lean/ResidencyLowMemorySubstrateSafety.lean")
       (quint-spec "dev/proofs/quint/residency_low_memory_substrate_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/residency-low-memory-substrate.ss")
-      (suite-export residency-low-memory-substrate-test))))
+      (suite-export residency-low-memory-substrate-test))
+    (fixture "mixed-precision-moe-and-cross-plane-arbitrage"
+      (requirement "REQ-DELC-31")
+      (domain "residency/mixed-precision-expert-pool, residency/cross-plane-memory-arbitrage, residency/moe-exfold-tripath, residency/pressure-adaptive-strata, residency/lookahead-moe-routing-probe, residency/lowbit-emmu-slab-codec, residency/expert-mixin")
+      (lean-proof "dev/proofs/lean/MixedPrecisionArbitrageSafety.lean")
+      (quint-spec "dev/proofs/quint/mixed_precision_arbitrage_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/mixed-precision-moe-and-cross-plane-arbitrage.ss")
+      (suite-export mixed-precision-moe-and-cross-plane-arbitrage-test))))

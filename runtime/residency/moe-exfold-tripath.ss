@@ -16,7 +16,8 @@
 ;;;       * `tau-fold-bps == 0` degenerates strictly to zero-fold `Audit0ULP` mode.
 ;;;       * 100% disjoint route conservation across Paths 1, 2, and 3.
 
-(import :clan/poo/object)
+(import :clan/poo/object
+        :std/sync/mutex-guard)
 
 (export ProtectedSpineMaskProto.
         make-protected-spine-mask
@@ -30,55 +31,88 @@
 ;; Open Protected Spine `N` bitset/set prototype (shared by OOPP-1 & OOPP-3).
 (def ProtectedSpineMaskProto.
   (.o (:: @ [])
+      mu: (make-mutex 'protected-spine-mask)
       protected-ht: (make-hash-table-eq)
       .protected?:
         (lambda (tok-idx)
-          (and (hash-key? protected-ht tok-idx) #t))
+          (with-owned-mutex-wait mu
+            (and (hash-key? protected-ht tok-idx) #t)))
       .count:
         (lambda ()
-          (hash-length protected-ht))))
+          (with-owned-mutex-wait mu
+            (hash-length protected-ht)))))
 
 (def (make-protected-spine-mask (token-indices : :list := '()))
   (let ((ht (make-hash-table-eq)))
-    (for-each (lambda (idx) (hash-put! ht idx #t)) token-indices)
-    (.mix (.o protected-ht: ht) ProtectedSpineMaskProto.)))
+    (for-each (lambda (idx)
+                (when (and (integer? idx) (>= idx 0))
+                  (hash-put! ht idx #t)))
+              token-indices)
+    (.mix (.o mu: (make-mutex 'protected-spine-mask-inst)
+              protected-ht: ht)
+          ProtectedSpineMaskProto.)))
 
 ;; Open training-free `ExFold` calibration micro-table prototype:
 ;; maps `(layer . src-expert)` -> list of candidate `(target-expert scale-bps loss-bps)`
 ;; sorted by ascending `loss-bps` so lowest-loss hot resident target is chosen first.
+;; RT-83: rejects negative loss/layer/expert, non-positive scale, and self-fold (`src == dst`)
+;; fail-closed instead of silently clamping negative corrupt loss to 0!
 (def ExFoldTableProto.
   (.o (:: @ [])
+      mu: (make-mutex 'exfold-table)
       entries-ht: (make-hash-table)
       .register-pair!:
         (lambda (layer src-exp dst-exp scale-bps loss-bps)
-          (let* ((k    (cons layer src-exp))
-                 (cur  (or (hash-get entries-ht k) '()))
-                 (item (list dst-exp (max 0 scale-bps) (max 0 loss-bps)))
-                 (ins  (let lp ((xs cur) (acc '()))
-                         (cond
-                          ((null? xs) (reverse (cons item acc)))
-                          ((<= (caddr item) (caddr (car xs)))
-                           (append (reverse acc) (cons item xs)))
-                          (else (lp (cdr xs) (cons (car xs) acc)))))))
-            (hash-put! entries-ht k ins)
-            (void)))
+          (if (not (and (integer? layer) (>= layer 0)
+                        (integer? src-exp) (>= src-exp 0)
+                        (integer? dst-exp) (>= dst-exp 0)
+                        (not (= src-exp dst-exp))
+                        (integer? scale-bps) (> scale-bps 0) (<= scale-bps 20000)
+                        (integer? loss-bps) (>= loss-bps 0) (<= loss-bps 10000)))
+            #f
+            (with-owned-mutex-wait mu
+              (let* ((k    (cons layer src-exp))
+                     (cur  (or (hash-get entries-ht k) '()))
+                     (item (list dst-exp scale-bps loss-bps))
+                     (ins  (let lp ((xs cur) (acc '()))
+                             (cond
+                              ((null? xs) (reverse (cons item acc)))
+                              ((<= (caddr item) (caddr (car xs)))
+                               (append (reverse acc) (cons item xs)))
+                              (else (lp (cdr xs) (cons (car xs) acc)))))))
+                (hash-put! entries-ht k ins)
+                #t))))
       .lookup-candidates:
         (lambda (layer src-exp)
-          (or (hash-get entries-ht (cons layer src-exp)) '()))
+          (with-owned-mutex-wait mu
+            (or (hash-get entries-ht (cons layer src-exp)) '())))
       .size:
         (lambda ()
-          (hash-length entries-ht))))
+          (with-owned-mutex-wait mu
+            (hash-length entries-ht)))))
 
 (def (make-exfold-table (triples : :list := '()))
   ;; Optional initial list of `(layer src-exp dst-exp scale-bps loss-bps)`.
-  (let ((tbl (.mix (.o entries-ht: (make-hash-table)) ExFoldTableProto.)))
+  (let ((tbl (.mix (.o mu: (make-mutex 'exfold-table-inst)
+                       entries-ht: (make-hash-table))
+                   ExFoldTableProto.)))
     (for-each
       (lambda (t)
-        (.call tbl .register-pair!
-               (list-ref t 0) (list-ref t 1) (list-ref t 2)
-               (list-ref t 3) (list-ref t 4)))
+        (when (and (list? t) (>= (length t) 5))
+          (.call tbl .register-pair!
+                 (list-ref t 0) (list-ref t 1) (list-ref t 2)
+                 (list-ref t 3) (list-ref t 4))))
       triples)
     tbl))
+
+(def (%hot-ht-has? hot-ht layer eid)
+  (or (hash-key? hot-ht (cons layer eid))
+      (hash-key? hot-ht eid)))
+
+(def (%fanin-ht-get fanin-ht layer dst)
+  (or (hash-get fanin-ht (cons layer dst))
+      (hash-get fanin-ht dst)
+      0))
 
 ;; Pure single-route classifier (`OoppAndEpistemicAttentionSafety.lean` Thm 3).
 ;; Returns `(values path dst-exp eff-weight-bps loss-bps)` where `path` is:
@@ -88,29 +122,35 @@
 (def (classify-single-moe-route layer tok-idx src-exp weight-bps
                                 protected? hot-ht exfold-tbl fanin-ht
                                 tau-fold-bps max-fold-fanin)
-  (cond
-   ((hash-key? hot-ht src-exp)
-    (values 'gpu-hot src-exp weight-bps 0))
-   ((or protected? (<= tau-fold-bps 0) (<= max-fold-fanin 0) (not exfold-tbl))
-    (values 'cold-offload src-exp weight-bps 10000))
-   (else
-    (let lp ((cands (.call exfold-tbl .lookup-candidates layer src-exp)))
-      (if (null? cands)
-        (values 'cold-offload src-exp weight-bps 10000)
-        (let* ((c      (car cands))
-               (dst    (car c))
-               (sc-bps (cadr c))
-               (ls-bps (caddr c))
-               (fi     (or (hash-get fanin-ht dst) 0)))
-          (if (and (hash-key? hot-ht dst)
-                   (< ls-bps tau-fold-bps)
-                   (< fi max-fold-fanin))
-            (let ((eff-w (quotient (* (max 0 weight-bps) sc-bps) 10000)))
-              (values 'exfold-merged dst eff-w ls-bps))
-            (lp (cdr cands)))))))))
+  (let ((wb (if (and (integer? weight-bps) (> weight-bps 0)) weight-bps 0)))
+    (cond
+     ((%hot-ht-has? hot-ht layer src-exp)
+      (values 'gpu-hot src-exp wb 0))
+     ((or protected? (<= tau-fold-bps 0) (<= max-fold-fanin 0) (not exfold-tbl))
+      (values 'cold-offload src-exp wb 10000))
+     (else
+      (let lp ((cands (.call exfold-tbl .lookup-candidates layer src-exp)))
+        (if (null? cands)
+          (values 'cold-offload src-exp wb 10000)
+          (let* ((c      (car cands))
+                 (dst    (car c))
+                 (sc-bps (cadr c))
+                 (ls-bps (caddr c))
+                 (fi     (%fanin-ht-get fanin-ht layer dst)))
+            (if (and (%hot-ht-has? hot-ht layer dst)
+                     (>= ls-bps 0)
+                     (> sc-bps 0)
+                     (< ls-bps tau-fold-bps)
+                     (< fi max-fold-fanin))
+              (let ((eff-w (quotient (* wb sc-bps) 10000)))
+                (values 'exfold-merged dst eff-w ls-bps))
+              (lp (cdr cands))))))))))
 
 ;; Route a full batch of MoE prefill assignments into 3 strictly disjoint paths.
 ;; Each route entry is `(list layer tok-idx src-exp weight-bps)`.
+;; RT-83: `hot-expert-ids` accepts `(layer . eid)` pairs for multi-layer batches OR
+;; plain fixnums `eid` scoped strictly to the first route's layer (zero cross-layer
+;; aliasing!); `fanin-ht` is ALWAYS keyed per `(layer . dst)`.
 ;; Splits Path 3 (`cold-offload`) by cold-expert multiplicity:
 ;;   - count >= `pdscope-min-tokens` -> `'pdscope-prefetch` (2-layer lookahead DMA)
 ;;   - isolated long-tail count < `pdscope-min-tokens` & `cpu-i8mm-avail?` -> `'dops-i8mm-cpu`
@@ -119,15 +159,22 @@
                                 max-fold-fanin: (max-fi 4)
                                 pdscope-min-tokens: (pd-min 4)
                                 cpu-i8mm-avail?: (i8mm-ok? #t))
-  (let ((hot-ht    (make-hash-table-eq))
-        (fanin-ht  (make-hash-table-eq))
+  (let ((hot-ht    (make-hash-table))
+        (fanin-ht  (make-hash-table))
+        (default-l (if (pair? routes) (list-ref (car routes) 0) 0))
         (hot-out   '())
         (fold-out  '())
         (cold-raw  '())
         (cold-cnts (make-hash-table))
         (prot-kept 0)
         (fi-blocks 0))
-    (for-each (lambda (eid) (hash-put! hot-ht eid #t)) hot-expert-ids)
+    (for-each (lambda (entry)
+                (cond
+                 ((pair? entry)
+                  (hash-put! hot-ht (cons (car entry) (cdr entry)) #t))
+                 ((integer? entry)
+                  (hash-put! hot-ht (cons default-l entry) #t))))
+              hot-expert-ids)
     (for-each
       (lambda (r)
         (let* ((layer  (list-ref r 0))
@@ -143,7 +190,8 @@
              ((eq? path 'gpu-hot)
               (set! hot-out (cons (list layer tok dst eff-w 'direct) hot-out)))
              ((eq? path 'exfold-merged)
-              (hash-put! fanin-ht dst (+ (or (hash-get fanin-ht dst) 0) 1))
+              (let ((fk (cons layer dst)))
+                (hash-put! fanin-ht fk (+ (or (hash-get fanin-ht fk) 0) 1)))
               (set! fold-out (cons (list layer tok src dst eff-w loss-bps) fold-out))
               (set! hot-out  (cons (list layer tok dst eff-w 'folded) hot-out)))
              (else
@@ -153,8 +201,8 @@
                 (let lp ((cs (.call exfold-tbl .lookup-candidates layer src)))
                   (when (pair? cs)
                     (let ((d (car (car cs))) (l (caddr (car cs))))
-                      (if (and (hash-key? hot-ht d) (< l tau-bps)
-                               (>= (or (hash-get fanin-ht d) 0) max-fi))
+                      (if (and (%hot-ht-has? hot-ht layer d) (>= l 0) (< l tau-bps)
+                               (>= (%fanin-ht-get fanin-ht layer d) max-fi))
                         (set! fi-blocks (+ fi-blocks 1))
                         (lp (cdr cs)))))))
               (let ((ck (cons layer src)))

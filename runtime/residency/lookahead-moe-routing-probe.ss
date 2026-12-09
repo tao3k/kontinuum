@@ -468,6 +468,9 @@
 ;; `gossip-dir`: optional `cluster-capacity-directory` from `cluster-capacity-gossip.ss`.
 ;; Any remote peer missing from `cluster-capacity-fresh-peers`, having `safe-headroom-bytes <= 0`,
 ;; or having `vm-pressure-level > 0` is fail-closed placed in `stale_peer_skipped`!
+;; RT-85: Deduplicates `expert_id` across `candidates` (preventing duplicate warmup
+;; or remote-EP amplification) and tracks remaining cumulative headroom per remote peer
+;; against `expert-bytes` so remote peers can NEVER be overcommitted past safe headroom.
 (def (partition-lookahead-candidates (candidates : :list)
                                      (local-node-id : :string)
                                      hot-ids: (hot-ids '())
@@ -475,9 +478,13 @@
                                      gossip-dir: (gossip-dir #f)
                                      now-epoch: (now-epoch 0)
                                      max-stale-epochs: (max-stale 5)
-                                     min-peer-headroom-bytes: (min-hr 0))
+                                     min-peer-headroom-bytes: (min-hr 0)
+                                     expert-bytes: (expert-bytes 0))
   (let ((hot-ht   (make-hash-table-eq))
-        (fresh-ht (make-hash-table)))
+        (seen-ht  (make-hash-table-eq))
+        (fresh-ht (make-hash-table))
+        (eff-min  (max 0 min-hr))
+        (eff-eb   (max 0 expert-bytes)))
     (for-each (lambda (eid) (hash-put! hot-ht eid #t)) hot-ids)
     (when (and gossip-dir (cluster-capacity-directory? gossip-dir))
       (for-each
@@ -485,36 +492,53 @@
           (let ((nid (cluster-peer-capacity-node-id pc))
                 (hr  (cluster-peer-capacity-safe-headroom-bytes pc))
                 (pr  (cluster-peer-capacity-vm-pressure-level pc)))
-            (when (and (fx= pr 0) (> hr min-hr))
-              (hash-put! fresh-ht nid hr))))
+            (when (and (fx= pr 0) (> hr eff-min))
+              ;; Fail-closed duplicate peer guard: retain minimum reported headroom.
+              (let ((prev (hash-get fresh-ht nid)))
+                (hash-put! fresh-ht nid (if prev (min prev hr) hr))))))
         (cluster-capacity-fresh-peers gossip-dir now-epoch max-stale exclude-node: local-node-id)))
-    (let lp ((xs candidates) (hot '()) (cold '()) (rem '()) (stale '()))
+    (let lp ((xs candidates) (hot '()) (cold '()) (rem '()) (stale '()) (dups 0))
       (if (null? xs)
         (hash ("local_hot_hit" (reverse hot))
               ("local_cold_warmup" (reverse cold))
               ("remote_ep_prefetch" (reverse rem))
-              ("stale_peer_skipped" (reverse stale)))
+              ("stale_peer_skipped" (reverse stale))
+              ("duplicate_candidates_dropped" dups))
         (let* ((c   (car xs))
-               (eid (if (hash-table? c) (hash-get c "expert_id") c))
-               (own (and (procedure? owner-fn) (owner-fn eid))))
-          (cond
-           ((or (not own) (equal? own local-node-id))
-            (if (hash-key? hot-ht eid)
-              (lp (cdr xs) (cons c hot) cold rem stale)
-              (lp (cdr xs) hot (cons c cold) rem stale)))
-           ((not gossip-dir)
-            ;; No gossip directory provided -> fail-closed: cannot prove remote peer is fresh.
-            (lp (cdr xs) hot cold rem
-                (cons (hash ("expert_id" eid) ("peer" own) ("reason" "no-gossip-directory")) stale)))
-           ((hash-key? fresh-ht own)
-            (lp (cdr xs) hot cold
-                (cons (hash ("expert_id" eid)
-                            ("peer" own)
-                            ("prob_bps" (if (hash-table? c) (hash-get c "prob_bps") 10000))
-                            ("peer_safe_headroom_bytes" (hash-get fresh-ht own)))
-                      rem)
-                stale))
-           (else
-            (lp (cdr xs) hot cold rem
-                (cons (hash ("expert_id" eid) ("peer" own) ("reason" "stale-or-pressured-peer"))
-                      stale)))))))))
+               (eid (if (hash-table? c) (hash-get c "expert_id") c)))
+          (if (or (not (integer? eid)) (< eid 0) (hash-key? seen-ht eid))
+            (lp (cdr xs) hot cold rem stale (+ dups 1))
+            (begin
+              (hash-put! seen-ht eid #t)
+              (let ((own (and (procedure? owner-fn) (owner-fn eid))))
+                (cond
+                 ((or (not own) (equal? own local-node-id))
+                  (if (hash-key? hot-ht eid)
+                    (lp (cdr xs) (cons c hot) cold rem stale dups)
+                    (lp (cdr xs) hot (cons c cold) rem stale dups)))
+                 ((not gossip-dir)
+                  ;; No gossip directory provided -> fail-closed: cannot prove remote peer is fresh.
+                  (lp (cdr xs) hot cold rem
+                      (cons (hash ("expert_id" eid) ("peer" own) ("reason" "no-gossip-directory")) stale)
+                      dups))
+                 ((hash-key? fresh-ht own)
+                  (let ((rem-hr (hash-get fresh-ht own)))
+                    (if (and (> rem-hr eff-min) (>= rem-hr eff-eb))
+                      (begin
+                        (when (> eff-eb 0)
+                          (hash-put! fresh-ht own (- rem-hr eff-eb)))
+                        (lp (cdr xs) hot cold
+                            (cons (hash ("expert_id" eid)
+                                        ("peer" own)
+                                        ("prob_bps" (if (hash-table? c) (hash-get c "prob_bps") 10000))
+                                        ("peer_safe_headroom_bytes" rem-hr))
+                                  rem)
+                            stale dups))
+                      (lp (cdr xs) hot cold rem
+                          (cons (hash ("expert_id" eid) ("peer" own) ("reason" "peer-headroom-exhausted")) stale)
+                          dups))))
+                 (else
+                  (lp (cdr xs) hot cold rem
+                      (cons (hash ("expert_id" eid) ("peer" own) ("reason" "stale-or-pressured-peer"))
+                            stale)
+                      dups)))))))))))

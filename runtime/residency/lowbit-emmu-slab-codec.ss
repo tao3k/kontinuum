@@ -173,18 +173,31 @@
                     exp-model  (q2-0-emmu-slab-model-id slab))))
       (if (not auth-ok?)
         (values #f 403 auth-reason)
-        (let* ((nb  (q2-0-emmu-slab-n-blocks slab))
-               (buf (q2-0-emmu-slab-bytes-u8 slab)))
-          (if (not (fx= (u8vector-length buf) (fx* nb +emmu-q2-0-block-bytes+)))
-            (values #f 422 "q2-slab-length-tampered")
-            (if (equal? (%compute-q2-slab-seal
-                          (q2-0-emmu-slab-layer slab) (q2-0-emmu-slab-expert-id slab)
-                          (q2-0-emmu-slab-rows slab) (q2-0-emmu-slab-cols slab) nb
-                          (q2-0-emmu-slab-domain-tag slab) (q2-0-emmu-slab-policy-seal slab)
-                          (q2-0-emmu-slab-model-id slab) buf)
-                        (q2-0-emmu-slab-seal-hex slab))
-              (values #t 200 "ok")
-              (values #f 422 "q2-slab-fnv64-seal-mismatch"))))))))
+        (let* ((rows (q2-0-emmu-slab-rows slab))
+               (cols (q2-0-emmu-slab-cols slab))
+               (nb   (q2-0-emmu-slab-n-blocks slab))
+               (dc   (q2-0-emmu-slab-dtype-code slab))
+               (buf  (q2-0-emmu-slab-bytes-u8 slab)))
+          (cond
+           ((not (and (fixnum? dc) (fx= dc +emmu-dtype-q2-0-emmu+)))
+            (values #f 422 "q2-slab-dtype-tampered"))
+           ((not (and (fixnum? rows) (fx> rows 0)
+                      (fixnum? cols) (fx> cols 0)
+                      (fixnum? nb) (fx> nb 0)
+                      (= (* rows cols) (* nb +emmu-block-weights+))))
+            (values #f 422 "q2-slab-dims-tampered"))
+           ((not (and (u8vector? buf)
+                      (fx= (u8vector-length buf) (fx* nb +emmu-q2-0-block-bytes+))))
+            (values #f 422 "q2-slab-length-tampered"))
+           ((equal? (%compute-q2-slab-seal
+                      (q2-0-emmu-slab-layer slab) (q2-0-emmu-slab-expert-id slab)
+                      rows cols nb
+                      (q2-0-emmu-slab-domain-tag slab) (q2-0-emmu-slab-policy-seal slab)
+                      (q2-0-emmu-slab-model-id slab) buf)
+                    (q2-0-emmu-slab-seal-hex slab))
+            (values #t 200 "ok"))
+           (else
+            (values #f 422 "q2-slab-fnv64-seal-mismatch"))))))))
 
 (def (warmup-dequant-q2-0-emmu->f32! slab (out-f32 : :f32vector)
                                      exp-domain exp-policy exp-model)

@@ -166,29 +166,69 @@
 
 ;; Dynamically `.mix` an expert mixin onto the C4 head (deduplicating any prior entry
 ;; for `id` so re-mixing promotes it cleanly to C4 head, NEVER altering floor anchors).
+;; RT-86: Validates non-negative `(layer, expert)` and `ctx` bounds fail-closed.
 (def (expert-mixin-chain-mix! (ch : expert-mixin-chain)
                               (id : :symbol)
                               (layer : :fixnum)
                               (expert : :fixnum)
                               (digest : :string := "dynamic")
                               (ctx #f))
-  (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
-    (values 'closed (expert-mixin-chain-proto ch))
-    (with-owned-mutex-wait (expert-mixin-chain-mu ch)
-      (cond
-        ((hash-key? (expert-mixin-chain-floor-ids ch) id)
-         (values 'floor-protected (expert-mixin-chain-composed-proto ch)))
-        ((fx>= (length (expert-mixin-chain-entries ch)) 255)
-         (values 'rank-cap-reached (expert-mixin-chain-composed-proto ch)))
-        (else
-         (let* ((kept  (filter (lambda (e) (not (eq? (car e) id)))
-                               (expert-mixin-chain-entries ch)))
-                (mixin (make-dynamic-expert-mixin id layer expert digest)))
-           (set! (expert-mixin-chain-entries ch)
-             (cons (list id layer expert mixin) kept))
-           (let ((p (%recompute-composed! ch)))
-             (%sync-c4-ranks-to-ctx! p ctx)
-             (values 'mixed p))))))))
+  (cond
+    ((and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
+     (values 'closed (expert-mixin-chain-proto ch)))
+    ((or (fx< layer 0) (fx< expert 0)
+         (and (lazy-overclock-ctx? ctx)
+              (or (fx>= layer (lazy-overclock-ctx-n-layers ctx))
+                  (fx>= expert (lazy-overclock-ctx-n-experts ctx)))))
+     (values 'out-of-bounds (expert-mixin-chain-proto ch)))
+    (else
+     (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+       (cond
+         ((hash-key? (expert-mixin-chain-floor-ids ch) id)
+          (values 'floor-protected (expert-mixin-chain-composed-proto ch)))
+         ((and (not (let lp ((xs (expert-mixin-chain-entries ch)))
+                      (and (pair? xs) (or (eq? (caar xs) id) (lp (cdr xs))))))
+               (fx>= (length (expert-mixin-chain-entries ch)) 255))
+          (values 'rank-cap-reached (expert-mixin-chain-composed-proto ch)))
+         (else
+          (let* ((kept  (filter (lambda (e) (not (eq? (car e) id)))
+                                (expert-mixin-chain-entries ch)))
+                 (mixin (make-dynamic-expert-mixin id layer expert digest)))
+            (set! (expert-mixin-chain-entries ch)
+              (cons (list id layer expert mixin) kept))
+            (let ((p (%recompute-composed! ch)))
+              (%sync-c4-ranks-to-ctx! p ctx)
+              (values 'mixed p)))))))))
+
+;; Internal single-lock remove helper (caller holds `expert-mixin-chain-mu`).
+(def (%remove-mix-locked! (ch : expert-mixin-chain) (id : :symbol) ctx)
+  (cond
+    ((hash-key? (expert-mixin-chain-floor-ids ch) id)
+     (values 'floor-protected #f (expert-mixin-chain-composed-proto ch)))
+    (else
+     (let ((found (let lp ((xs (expert-mixin-chain-entries ch)))
+                    (cond ((null? xs) #f)
+                          ((eq? (caar xs) id) (car xs))
+                          (else (lp (cdr xs)))))))
+       (if (not found)
+         (values 'not-found #f (expert-mixin-chain-composed-proto ch))
+         (let* ((l (cadr found))
+                (e (caddr found))
+                (pinned? (and (lazy-overclock-ctx? ctx)
+                              (let ((w (lazy-slot-word ctx l e)))
+                                (or (fx= (lazy-unpack-state w) 3)
+                                    (fx> (lazy-unpack-pins w) 0))))))
+           (if pinned?
+             (values 'pinned-active #f (expert-mixin-chain-composed-proto ch))
+             (begin
+               (set! (expert-mixin-chain-entries ch)
+                 (filter (lambda (x) (not (eq? (car x) id)))
+                         (expert-mixin-chain-entries ch)))
+               (let ((p (%recompute-composed! ch)))
+                 (when (lazy-overclock-ctx? ctx)
+                   (lazy-set-c4-rank! ctx l e 255))
+                 (%sync-c4-ranks-to-ctx! p ctx)
+                 (values 'removed (list id l e) p))))))))))
 
 ;; Dynamically `remove-mix` an expert mixin from the live prototype chain,
 ;; strictly protecting floor anchors (`'floor-protected`) and GPU-pinned experts
@@ -199,41 +239,16 @@
   (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
     (values 'closed #f (expert-mixin-chain-proto ch))
     (with-owned-mutex-wait (expert-mixin-chain-mu ch)
-      (cond
-        ((hash-key? (expert-mixin-chain-floor-ids ch) id)
-         (values 'floor-protected #f (expert-mixin-chain-composed-proto ch)))
-        (else
-         (let ((found (let lp ((xs (expert-mixin-chain-entries ch)))
-                        (cond ((null? xs) #f)
-                              ((eq? (caar xs) id) (car xs))
-                              (else (lp (cdr xs)))))))
-           (if (not found)
-             (values 'not-found #f (expert-mixin-chain-composed-proto ch))
-             (let* ((l (cadr found))
-                    (e (caddr found))
-                    (pinned? (and (lazy-overclock-ctx? ctx)
-                                  (let ((w (lazy-slot-word ctx l e)))
-                                    (or (fx= (lazy-unpack-state w) 3)
-                                        (fx> (lazy-unpack-pins w) 0))))))
-               (if pinned?
-                 (values 'pinned-active #f (expert-mixin-chain-composed-proto ch))
-                 (begin
-                   (set! (expert-mixin-chain-entries ch)
-                     (filter (lambda (x) (not (eq? (car x) id)))
-                             (expert-mixin-chain-entries ch)))
-                   (let ((p (%recompute-composed! ch)))
-                     (when (lazy-overclock-ctx? ctx)
-                       (lazy-set-c4-rank! ctx l e 255))
-                     (%sync-c4-ranks-to-ctx! p ctx)
-                     (values 'removed (list id l e) p))))))))))))
+      (%remove-mix-locked! ch id ctx))))
 
 ;; Pop & `remove-mix` the C4-head weakest unpinned dynamic leaf expert from the chain
-;; (strictly skipping any GPU-pinned experts and NEVER touching floor anchors).
+;; atomically under ONE lock acquisition (RT-86: eliminates scan-to-remove TOCTOU!),
+;; strictly skipping any GPU-pinned experts and NEVER touching floor anchors.
 (def (expert-mixin-chain-pop-weakest-unpinned! (ch : expert-mixin-chain) (ctx #f))
   (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
     (values 'closed #f (expert-mixin-chain-proto ch))
-    (let ((cand (with-owned-mutex-wait (expert-mixin-chain-mu ch)
-                  (let lp ((xs (expert-mixin-chain-entries ch)))
+    (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+      (let ((cand (let lp ((xs (expert-mixin-chain-entries ch)))
                     (if (null? xs)
                       #f
                       (let* ((ent (car xs))
@@ -244,10 +259,10 @@
                                            (let ((w (lazy-slot-word ctx l e)))
                                              (or (fx= (lazy-unpack-state w) 3)
                                                  (fx> (lazy-unpack-pins w) 0))))))
-                        (if pinned? (lp (cdr xs)) id)))))))
-      (if cand
-        (expert-mixin-chain-remove-mix! ch cand ctx)
-        (values 'none-eligible #f (expert-mixin-chain-proto ch))))))
+                        (if pinned? (lp (cdr xs)) id))))))
+        (if cand
+          (%remove-mix-locked! ch cand ctx)
+          (values 'none-eligible #f (expert-mixin-chain-composed-proto ch)))))))
 
 ;; Weak-keyed handle -> `expert-mixin-chain` registry keeping `c4-lazy-handle` ABI intact.
 (def *expert-chain-reg-mu*  (make-mutex 'expert-mixin-chain-registry))
