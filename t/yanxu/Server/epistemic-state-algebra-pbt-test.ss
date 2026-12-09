@@ -282,7 +282,7 @@
              (bb   (epistemic-backbone-for-runtime rt))
              (es   (epistemic-execution-backbone-esa bb))
              (th0  (epistemic-backbone-telemetry-hash bb)))
-        (check (hash-ref th0 "backed_engines") => 11)
+        (check (hash-ref th0 "backed_engines") => 12)
         (check (hash-ref th0 "hmac_domain_isolated") => #t)
         (check (epistemic-backbone-all-engines-safe? bb) => #t)
         ;; Register right-affine operators and compose with sub-8% Def-Use bridge under current epochs

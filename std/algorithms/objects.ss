@@ -45,7 +45,8 @@
         (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.)
         (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.)
         (only-in "margin-certified-depth-exit.ss" MarginCertifiedDepthExitEngine.)
-        (only-in "epistemic-state-algebra.ss" EpistemicStateAlgebraEngine.))
+        (only-in "epistemic-state-algebra.ss" EpistemicStateAlgebraEngine.)
+        (only-in "epistemic-fabric-governor.ss" EpistemicFabricGovernorEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -91,4 +92,5 @@
   SemanticResidualTransportEngine.
   EpistemicSiliconSynthesisEngine.
   MarginCertifiedDepthExitEngine.
-  EpistemicStateAlgebraEngine.)
+  EpistemicStateAlgebraEngine.
+  EpistemicFabricGovernorEngine.)

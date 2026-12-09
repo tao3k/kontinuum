@@ -16,6 +16,7 @@
         :std/sync/concurrent
         :std/sync/threads
         :std/ensemble/network
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/server/actor-protocol/wire-frame-codec)
 
 (export +tx-coalesce-max-frames+
@@ -35,6 +36,8 @@
         peer-channel-tx-done
         peer-channel-abort-b
         peer-channel-closed-b
+        peer-channel-tx-inflight
+        peer-channel-closed?
         peer-channel-waiter-q
         peer-channel-waiter-live
         peer-channel-waiter-enq
@@ -44,6 +47,7 @@
         drain-and-recycle-tx-q!
         spawn-channel-tx-actor!
         enqueue-tx-item!
+        enqueue-epistemic-graft-capsule!
         close-data-channel!
         peer-disconnected-reply?
         peer-disconnected-did
@@ -62,6 +66,14 @@
 (def +tx-coalesce-max-bytes+  262144)  ;; 256 KiB coalesced TLS write burst cap
 (def +tx-scratch-cap-bytes+   524288)  ;; 512 KiB actor-private reusable TX scratch
 
+(defrules %with-tx-mu ()
+  ((_ mu body ...)
+   (let ((__mu mu))
+     (mutex-lock! __mu)
+     (unwind-protect
+       (begin body ...)
+       (mutex-unlock! __mu)))))
+
 (defstruct peer-channel
   ((peer-did      : :string)
    (stream        : Stream)
@@ -74,6 +86,7 @@
    (tx-done       : Completion)
    (abort-b       : :t)       ;; atomic-fxbox: 0=graceful drain, 1=abort immediately
    (closed-b      : :t)       ;; atomic-fxbox: 0=open, 1=closed/draining
+   (tx-inflight   : :t)       ;; atomic-fxbox: concurrent enqueue-tx-item! count
    (waiter-q      : LFQueue)  ;; ephemeral reply names (string) & fast-rpc seqnos (fixnum)
    (waiter-live   : :t)       ;; atomic-fxbox: live unclaimed waiters
    (waiter-enq    : :t)       ;; atomic-fxbox: enqueued waiter keys since trim
@@ -88,19 +101,25 @@
                      (make-condition-variable (list 'kont-wire-tx-cv peer-did))
                      (make-completion (list 'kont-wire-tx-done peer-did))
                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                     (make-atomic-fxbox 0)
                      (make-lf-queue) (make-atomic-fxbox 0)
                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
 
-(def (signal-channel-tx! (c : peer-channel)) => :void
-  (mutex-lock! c.tx-mu)
-  (condition-variable-broadcast! c.tx-cv)
-  (mutex-unlock! c.tx-mu))
+(def (peer-channel-closed? (c : peer-channel)) => :boolean
+  (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)))
 
-(def (drain-and-recycle-tx-q! (c : peer-channel)) => :void
-  (let lp ()
-    (let-values (((ok? it) (lf-queue-try-dequeue! c.tx-q)))
-      (when ok? (recycle-tx-item! it) (lp))))
+(def (signal-channel-tx! (c : peer-channel)) => :void
+  (%with-tx-mu c.tx-mu
+    (condition-variable-broadcast! c.tx-cv))
   (void))
+
+;; Drains queued TX items atomically and returns count recycled.
+(def (drain-and-recycle-tx-q! (c : peer-channel)) => :fixnum
+  (let lp ((n 0))
+    (let-values (((ok? it) (lf-queue-try-dequeue! c.tx-q)))
+      (if ok?
+        (begin (recycle-tx-item! it) (lp (fx+ n 1)))
+        n))))
 
 ;; `counters` layout: `#(frames-sent bytes-sent tx-batches tx-flushed tx-coalesced
 ;;                       tx-wake-sig tx-wake-skip tx-scratch-reuses tx-direct-writes)`
@@ -152,12 +171,16 @@
                                 (begin (%flush-tx-batch! counters c tx-scratch acc cnt tot) (loop))))))
                         (when (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
                           (mutex-lock! c.tx-mu)
-                          (atomic-fxbox-set! c.tx-sleeping 1 (memory-order sequentially-consistent))
-                          (if (and (lf-queue-empty? c.tx-q)
-                                   (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
-                                   (fx= (atomic-fxbox-ref c.abort-b (memory-order sequentially-consistent)) 0))
-                            (mutex-unlock! c.tx-mu c.tx-cv)
-                            (mutex-unlock! c.tx-mu))
+                          (let ((unlocked? #f))
+                            (unwind-protect
+                              (begin
+                                (atomic-fxbox-set! c.tx-sleeping 1 (memory-order sequentially-consistent))
+                                (if (and (lf-queue-empty? c.tx-q)
+                                         (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
+                                         (fx= (atomic-fxbox-ref c.abort-b (memory-order sequentially-consistent)) 0))
+                                  (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu c.tx-cv))
+                                  (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu))))
+                              (unless unlocked? (mutex-unlock! c.tx-mu))))
                           (atomic-fxbox-set! c.tx-sleeping 0 (memory-order sequentially-consistent))
                           (loop)))))))))
           (lambda ()
@@ -165,27 +188,67 @@
             (completion-try-post! c.tx-done #t))))))
   (void))
 
+;; Atomic inflight reservation + post-enqueue closed recheck eliminates the
+;; close-vs-enqueue TX slab orphan race without double-recycling caller slabs.
 (def (enqueue-tx-item! (counters : :vector) (c : peer-channel) item (fbytes : :fixnum)) => :void
-  (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1)
-    (error "peer channel closed" c.peer-did))
-  (lf-queue-enqueue! c.tx-q item)
-  (atomic-fxbox-fetch-add! (vector-ref counters 0) 1 (memory-order sequentially-consistent))
-  (atomic-fxbox-fetch-add! (vector-ref counters 1) fbytes (memory-order relaxed))
-  (if (fx= (atomic-fxbox-ref c.tx-sleeping (memory-order sequentially-consistent)) 1)
+  (atomic-fxbox-fetch-add! c.tx-inflight 1 (memory-order acquire-release))
+  (unwind-protect
     (begin
-      (atomic-fxbox-fetch-add! (vector-ref counters 5) 1 (memory-order relaxed))
-      (mutex-lock! c.tx-mu)
-      (condition-variable-signal! c.tx-cv)
-      (mutex-unlock! c.tx-mu))
-    (atomic-fxbox-fetch-add! (vector-ref counters 6) 1 (memory-order relaxed))))
+      (when (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 1)
+        (error "peer channel closed" c.peer-did))
+      (lf-queue-enqueue! c.tx-q item)
+      (if (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 1)
+        (begin
+          (drain-and-recycle-tx-q! c)
+          (void))
+        (begin
+          (atomic-fxbox-fetch-add! (vector-ref counters 0) 1 (memory-order sequentially-consistent))
+          (atomic-fxbox-fetch-add! (vector-ref counters 1) fbytes (memory-order relaxed))
+          (if (fx= (atomic-fxbox-ref c.tx-sleeping (memory-order sequentially-consistent)) 1)
+            (begin
+              (atomic-fxbox-fetch-add! (vector-ref counters 5) 1 (memory-order relaxed))
+              (%with-tx-mu c.tx-mu
+                (condition-variable-signal! c.tx-cv)))
+            (atomic-fxbox-fetch-add! (vector-ref counters 6) 1 (memory-order relaxed)))
+          (void))))
+    (atomic-fxbox-fetch-add! c.tx-inflight -1 (memory-order release))))
 
-(def (close-data-channel! (c : peer-channel) (abort? : :boolean)) => :void
+;; Authenticated compact 284-byte graft TX enqueue coupled to optional `efg-store`.
+(def (enqueue-epistemic-graft-capsule! (counters : :vector) (c : peer-channel)
+                                       (capsule-u8 : :u8vector)
+                                       (fabric-opt #f)
+                                       (raw-kv-bytes : :fixnum := 65536)) => :boolean
+  (cond
+    ((not (fx= (u8vector-length capsule-u8) +efg-compact-graft-bytes+)) #f)
+    ((peer-channel-closed? c) #f)
+    ((and (efg-store? fabric-opt) (efg-closed? fabric-opt)) #f)
+    (else
+     (with-catch
+       (lambda (_e) #f)
+       (lambda ()
+         (enqueue-tx-item! counters c capsule-u8 (fx+ 4 +efg-compact-graft-bytes+))
+         (when (efg-store? fabric-opt)
+           (efg-record-channel-tx!
+             fabric-opt (fxmax 0 (fx- raw-kv-bytes +efg-compact-graft-bytes+))))
+         #t)))))
+
+;; Exact-once atomic channel teardown draining inflight enqueuers & queued slabs.
+(def (close-data-channel! (c : peer-channel) (abort? : :boolean) (fabric-opt #f)) => :void
   (when abort? (atomic-fxbox-set! c.abort-b 1 (memory-order sequentially-consistent)))
-  (atomic-fxbox-set! c.closed-b 1 (memory-order sequentially-consistent))
-  (signal-channel-tx! c)
-  (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
-  (with-catch void (lambda () (Writer-close c.writer)))
-  (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))
+  (let ((first? (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order sequentially-consistent)) 0)))
+    (signal-channel-tx! c)
+    (let wait-inflight ((tries 0))
+      (when (and (fx> (atomic-fxbox-ref c.tx-inflight (memory-order acquire)) 0)
+                 (fx< tries 256))
+        (thread-yield!)
+        (wait-inflight (fx+ tries 1))))
+    (when first?
+      (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
+      (with-catch void (lambda () (Writer-close c.writer)))
+      (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream))))))
+    (let ((recycled (drain-and-recycle-tx-q! c)))
+      (when (and (efg-store? fabric-opt) (fx> recycled 0))
+        (efg-record-channel-close-drain! fabric-opt recycled))))
   (void))
 
 ;;; Pure message predicates & lock-free per-channel disconnect-waiter reclamation

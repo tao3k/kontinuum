@@ -15,7 +15,8 @@
 ;;;       5. Tier-3 Pack-Store zero-syscall restore & deduplicated checkpoint (`REQ-EMMU-12`)
 ;;;       6. Columnar `Super32` NEON exact attention pruning (`REQ-EMMU-10`)
 
-(import :tao3k/kontinuum/std/algorithms/content-packstore
+(import :std/sync/atomic
+        :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame)
@@ -24,6 +25,7 @@
         (struct-out emmu-pack-stats)
         emmu-pack-open
         emmu-pack-close!
+        emmu-pack-closed?
         emmu-pack-put!
         emmu-pack-restore!
         emmu-pack-dred-retract!
@@ -34,14 +36,16 @@
         emmu-coordinator-create
         emmu-coordinator-create-for-profile
         emmu-coordinator-close!
+        emmu-coordinator-closed?
         emmu-coordinator-admit-and-checkpoint!
         emmu-coordinator-restore-and-prune)
 
 ;; --- Tier-3 Unified Single-mmap Pack-Store (`REQ-EMMU-12`) ---
 
 (defstruct emmu-packstore
-  ((ptr  : :t)
-   (path : :string))
+  ((ptr      : :t)
+   (path     : :string)
+   (closed-b : :t)) ;; atomic-fxbox: 0=open, 1=closed exact-once
   transparent: #t
   final: #t)
 
@@ -70,57 +74,74 @@
                      (blob-cap : :fixnum) (arena-cap-bytes : :fixnum))
   (let ((p (packstore-open path dir-cap blob-cap arena-cap-bytes)))
     (unless p (error "emmu-pack-open failed" path dir-cap blob-cap arena-cap-bytes))
-    (make-emmu-packstore p path)))
+    (make-emmu-packstore p path (make-atomic-fxbox 0))))
 
-(def (emmu-pack-close! (ps : emmu-packstore))
-  (when (emmu-packstore-ptr ps)
-    (packstore-close! (emmu-packstore-ptr ps))
-    (emmu-packstore-ptr-set! ps #f)))
+(def (emmu-pack-closed? (ps : emmu-packstore)) => :boolean
+  (or (not (fx= (atomic-fxbox-ref (emmu-packstore-closed-b ps) (memory-order acquire)) 0))
+      (not (emmu-packstore-ptr ps))))
+
+(def (emmu-pack-close! (ps : emmu-packstore)) => :boolean
+  (if (fx= (atomic-fxbox-swap! (emmu-packstore-closed-b ps) 1 (memory-order acquire-release)) 0)
+    (begin
+      (when (emmu-packstore-ptr ps)
+        (packstore-close! (emmu-packstore-ptr ps))
+        (emmu-packstore-ptr-set! ps #f))
+      #t)
+    #f))
 
 (def (emmu-pack-put! (ps : emmu-packstore) (domain : :fixnum)
                      (h-spine : :u8vector) (parent-h-spine : :t)
                      (ghost-sig : :u8vector) (head-tiers : :u8vector)
                      (heads-f32 : :f32vector) (n-heads : :fixnum)
                      (head-elems : :fixnum) (conv1d-seam : :f32vector))
-  (let ((out10 (make-u64vector 10 0))
-        (psp   (if (u8vector? parent-h-spine) parent-h-spine (make-u8vector 0))))
-    (if (= 1 (packstore-put!
-              (emmu-packstore-ptr ps) domain h-spine psp ghost-sig
-              head-tiers heads-f32 n-heads head-elems
-              conv1d-seam (f32vector-length conv1d-seam) out10))
-      (%decode-pack-stats out10)
-      #f)))
+  (if (emmu-pack-closed? ps)
+    #f
+    (let ((out10 (make-u64vector 10 0))
+          (psp   (if (u8vector? parent-h-spine) parent-h-spine (make-u8vector 0))))
+      (if (= 1 (packstore-put!
+                (emmu-packstore-ptr ps) domain h-spine psp ghost-sig
+                head-tiers heads-f32 n-heads head-elems
+                conv1d-seam (f32vector-length conv1d-seam) out10))
+        (%decode-pack-stats out10)
+        #f))))
 
 (def (emmu-pack-restore! (ps : emmu-packstore) (req-domain : :fixnum)
                          (req-h-spine : :u8vector) (req-parent-h-spine : :t)
                          (parent-heads-f32 : :t) (out-heads-f32 : :f32vector)
                          (n-heads : :fixnum) (head-elems : :fixnum)
                          (out-seam-f32 : :f32vector))
-  (let ((out10 (make-u64vector 10 0))
-        (psp   (if (u8vector? req-parent-h-spine) req-parent-h-spine (make-u8vector 0)))
-        (ph    (if (f32vector? parent-heads-f32) parent-heads-f32 (make-f32vector 0))))
-    (if (= 1 (packstore-restore!
-              (emmu-packstore-ptr ps) req-domain req-h-spine psp ph
-              out-heads-f32 n-heads head-elems
-              out-seam-f32 (f32vector-length out-seam-f32) out10))
-      (%decode-pack-stats out10)
-      #f)))
+  (if (emmu-pack-closed? ps)
+    #f
+    (let ((out10 (make-u64vector 10 0))
+          (psp   (if (u8vector? req-parent-h-spine) req-parent-h-spine (make-u8vector 0)))
+          (ph    (if (f32vector? parent-heads-f32) parent-heads-f32 (make-f32vector 0))))
+      (if (= 1 (packstore-restore!
+                (emmu-packstore-ptr ps) req-domain req-h-spine psp ph
+                out-heads-f32 n-heads head-elems
+                out-seam-f32 (f32vector-length out-seam-f32) out10))
+        (%decode-pack-stats out10)
+        #f))))
 
 (def (emmu-pack-dred-retract! (ps : emmu-packstore) (req-domain : :fixnum)
                               (h-spine : :u8vector))
-  (= 1 (packstore-dred-retract! (emmu-packstore-ptr ps) req-domain h-spine)))
+  (and (not (emmu-pack-closed? ps))
+       (= 1 (packstore-dred-retract! (emmu-packstore-ptr ps) req-domain h-spine))))
 
 (def (emmu-pack-compact! (ps : emmu-packstore))
-  (let ((out10 (make-u64vector 10 0)))
-    (if (= 1 (packstore-compact! (emmu-packstore-ptr ps) out10))
-      (%decode-pack-stats out10)
-      #f)))
+  (if (emmu-pack-closed? ps)
+    #f
+    (let ((out10 (make-u64vector 10 0)))
+      (if (= 1 (packstore-compact! (emmu-packstore-ptr ps) out10))
+        (%decode-pack-stats out10)
+        #f))))
 
 (def (emmu-pack-get-stats (ps : emmu-packstore))
-  (let ((out10 (make-u64vector 10 0)))
-    (if (= 1 (packstore-stats! (emmu-packstore-ptr ps) out10))
-      (%decode-pack-stats out10)
-      #f)))
+  (if (emmu-pack-closed? ps)
+    #f
+    (let ((out10 (make-u64vector 10 0)))
+      (if (= 1 (packstore-stats! (emmu-packstore-ptr ps) out10))
+        (%decode-pack-stats out10)
+        #f))))
 
 ;; --- Unified EMMU Session Coordinator (`REQ-EMMU-13`) ---
 
@@ -128,7 +149,8 @@
   ((arena     : :t)                 ; Tier-1 Dual-Plane 64 B SoA arena
    (packstore : emmu-packstore)     ; Tier-3 single-mmap content-addressed Pack-Store
    (super32   : emmu-super32-slab)  ; Columnar Super32 exact attention pruner
-   (policy    : emmu-model-policy)) ; Universal POO model policy
+   (policy    : emmu-model-policy)  ; Universal POO model policy
+   (closed-b  : :t))                ; atomic-fxbox: 0=open, 1=closed exact-once
   transparent: #t
   final: #t)
 
@@ -156,7 +178,7 @@
          (arena (emmu-arena-create arena-slots))
          (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
          (s32   (emmu-super32-create s32-blocks s32-head-dim)))
-    (make-emmu-coordinator arena ps s32 pol)))
+    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0))))
 
 ;; Pure POO profile-driven constructor: derives Super32 head-dim (256 for Qwen4,
 ;; 512 for Gemma-4 Global Attention) and retention policy automatically from
@@ -174,12 +196,19 @@
          (arena (emmu-arena-create arena-slots))
          (ps    (emmu-pack-open pack-path pack-dir-cap pack-blob-cap pack-arena-bytes))
          (s32   (emmu-super32-create s32-blocks dim)))
-    (make-emmu-coordinator arena ps s32 pol)))
+    (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0))))
 
-(def (emmu-coordinator-close! (coord : emmu-coordinator))
-  (emmu-super32-close! (emmu-coordinator-super32 coord))
-  (emmu-pack-close! (emmu-coordinator-packstore coord))
-  (emmu-arena-close! (emmu-coordinator-arena coord)))
+(def (emmu-coordinator-closed? (coord : emmu-coordinator)) => :boolean
+  (not (fx= (atomic-fxbox-ref (emmu-coordinator-closed-b coord) (memory-order acquire)) 0)))
+
+(def (emmu-coordinator-close! (coord : emmu-coordinator)) => :boolean
+  (if (fx= (atomic-fxbox-swap! (emmu-coordinator-closed-b coord) 1 (memory-order acquire-release)) 0)
+    (begin
+      (emmu-super32-close! (emmu-coordinator-super32 coord))
+      (emmu-pack-close! (emmu-coordinator-packstore coord))
+      (emmu-arena-close! (emmu-coordinator-arena coord))
+      #t)
+    #f))
 
 (def (%reject-receipt (reason : :symbol))
   (make-emmu-coord-receipt #f reason -1 0 #f #f #f 0))
@@ -198,6 +227,8 @@
       (token-len : :fixnum)
       (max-rho-q16 : :fixnum))
   (cond
+   ((emmu-coordinator-closed? coord)
+    (%reject-receipt 'coordinator-closed))
    ((not (emmu-frame-valid? frame))
     (%reject-receipt 'invalid-frame))
    ((emmu-quarantined? (emmu-coordinator-arena coord))
@@ -237,6 +268,8 @@
       (n-local : :fixnum)
       (prune-threshold : :flonum))
   (cond
+   ((emmu-coordinator-closed? coord)
+    (%reject-receipt 'coordinator-closed))
    ((not (emmu-frame-valid? frame))
     (%reject-receipt 'invalid-frame))
    ((emmu-quarantined? (emmu-coordinator-arena coord))

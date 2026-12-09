@@ -95,7 +95,8 @@
                           semantic-residual-transport: impl.SemanticResidualTransportEngine.
                           epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.
                           margin-certified-depth-exit: impl.MarginCertifiedDepthExitEngine.
-                          epistemic-state-algebra: impl.EpistemicStateAlgebraEngine.)))
+                          epistemic-state-algebra: impl.EpistemicStateAlgebraEngine.
+                          epistemic-fabric-governor: impl.EpistemicFabricGovernorEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -137,4 +138,5 @@
               semantic-residual-transport
               epistemic-silicon-synthesis
               margin-certified-depth-exit
-              epistemic-state-algebra))
+              epistemic-state-algebra
+              epistemic-fabric-governor))

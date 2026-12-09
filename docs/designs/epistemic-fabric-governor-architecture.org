@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Epistemic Fabric Governor & Ensemble Channel Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Epistemic Fabric Governor & Ensemble Channel Closure :design:sdd:
+:PROPERTIES:
+:ID: kont-design-epistemic-fabric-governor
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicFabricGovernor
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicFabricGovernorSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_fabric_governor_spec.qnt
+:END:
+
+** 1. Architectural Mandate
+
+To eliminate dense multi-megabyte KV transfers across peer actors while preserving True-SMP linearizability and cryptographic tenant isolation, Kontinuum introduces =EpistemicFabricGovernor.= (=std/algorithms/epistemic-fabric-governor.ss=, feature =+epistemic-fabric-governor=) as the twelfth verified Still-Slab engine of the unified epistemic execution backbone.
+
+** 2. Verified Still-Slab Mechanisms (=REQ-EFG-1..6=)
+
+1. *Atomic Conserved Burn-Lease Escrow (=REQ-EFG-1=)*:
+   Fixed-capacity 128-byte cache-line-aligned =##still-copy= =u64vector= ledger holding per-tenant `(domain-tag, lease-epoch, expiry-epoch, burn-limit, burn-spent, revoked, rewind-floor)` with ARM64 acquire-release seqlock readers and serialized single-critical-section atomic debits preserving =0 <= burn_spent <= burn_limit= under True-SMP contention.
+2. *Rewind-Epoch & Anti-Replay Firewall (=REQ-EFG-2=)*:
+   Binds every incoming 284-byte authenticated speculative tree graft frame's wire =frame-epoch= to both the active =lease-epoch= and the backbone's monotonic =rewind-floor=, and checks a bounded wait-free open-addressed 64-bit digest replay ring before debiting burn quota.
+3. *Compact Graft Wire Dominance & Exact Integer Sink-Tail Paging (=REQ-EFG-3..4=)*:
+   Couples live 284-byte mTLS graft transfer admission (=delc-zero-trust-ensemble.ss=) with exact integer Sink-Tail paging certification (`total_pages * 100 >= retained_pages * 395`), preserving mandatory attention sinks and recency tails while accounting exact avoided wire bytes wait-free.
+4. *Zero-Orphan Ensemble Channel Teardown & Atomic Coordinator Fence (=REQ-EFG-5..6=)*:
+   Hardens =server/actor-protocol/ensemble-peer-tx.ss= with zero-closure =unwind-protect= condvar locking, atomic =inflight-tx= + post-enqueue =closed-b= recheck + immediate TX slab drainage, exact-once CAS close, and direct authenticated 284-byte graft TX enqueue; adds exact-once atomic =closed-b= UAF fencing to =server/actor-protocol/epistemic-mmu-coordinator.ss=; and embeds =efg-store= into =server/epistemic-plane/epistemic-execution-backbone.ss= coupled to DRed supersessions and ESA drift repairs.

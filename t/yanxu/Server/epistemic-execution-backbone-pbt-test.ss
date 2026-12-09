@@ -286,9 +286,9 @@
              (proj2  (delc-session-execute-turn! rt-key msgs2))
              (proj3  (delc-session-execute-turn! rt-key msgs3)))
         ;; CLOS-MOP registration & scientific regime specializations
-        (check (fx= (.@ EpistemicExecutionBackboneEngine. backed-engines) 11) => #t)
+        (check (fx= (.@ EpistemicExecutionBackboneEngine. backed-engines) 12) => #t)
         (check (engine-contract-admissible? EpistemicExecutionBackboneEngine. (list (cons 'backbone bb))) => #t)
-        (check (not (not (member 'eleven-engine-still-slab-closure
+        (check (not (not (member 'twelve-engine-still-slab-closure
                                  (engine-capabilities EpistemicExecutionBackboneEngine.)))) => #t)
         (check (cdr (assq 'mode (engine-specialize EpistemicExecutionBackboneEngine. ColdNoveltyServingRegime.)))
                => 'cold-novelty-depth-exit-and-lowmem-stream)
@@ -318,7 +318,7 @@
             (check (fx> (epistemic-backbone-dred-epoch bb) d0) => #t)))
         ;; Telemetry hash exposes all 10 engines live
         (let ((th (epistemic-backbone-telemetry-hash bb)))
-          (check (hash-ref th "backed_engines") => 11)
+          (check (hash-ref th "backed_engines") => 12)
           (check (hash-ref th "all_ten_engines_safe") => #t)
           (check (fx>= (hash-ref th "zero_gpu_closures") 1) => #t)
           (check (fx>= (hash-ref th "depth_exits_admitted") 1) => #t)

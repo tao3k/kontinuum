@@ -59,7 +59,8 @@
                semantic-residual-transport: [AlgorithmContract]
                epistemic-silicon-synthesis: [AlgorithmContract]
                margin-certified-depth-exit: [AlgorithmContract]
-               epistemic-state-algebra: [AlgorithmContract])
+               epistemic-state-algebra: [AlgorithmContract]
+               epistemic-fabric-governor: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 
@@ -106,6 +107,7 @@
                semantic-residual-transport: [Object optional: #t]
                epistemic-silicon-synthesis: [Object optional: #t]
                margin-certified-depth-exit: [Object optional: #t]
-               epistemic-state-algebra: [Object optional: #t])
+               epistemic-state-algebra: [Object optional: #t]
+               epistemic-fabric-governor: [Object optional: #t])
        identity: 'std/algorithms-scope
        sealed: #t))

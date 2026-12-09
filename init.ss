@@ -66,7 +66,8 @@
       +semantic-residual-transport
       +epistemic-silicon-synthesis
       +margin-certified-depth-exit
-      +epistemic-state-algebra)
+      +epistemic-state-algebra
+      +epistemic-fabric-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
