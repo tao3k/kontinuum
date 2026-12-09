@@ -12,6 +12,7 @@
 
 (import :std/sync/spinlock
         (only-in :clan/poo/object .def .o .@ .cc .call .ref .slot? object?)
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         (only-in :clan/poo/type element?)
         "../types/objects.ss"
@@ -59,8 +60,10 @@
 
 ;; Open CLOS-MOP descriptor generic over any `AlgorithmEngineBase.` prototype.
 (.defgeneric engine-describe (engine))
-(.defmethod (engine-describe (engine (prototype AlgorithmEngineBase.)))
-  (.call engine describe))
+(without-observation
+  (lambda ()
+    (.defmethod (engine-describe (engine (prototype AlgorithmEngineBase.)))
+      (.call engine describe))))
 
 (.def (SpinlockMemoizedMixin. self [AlgorithmEngineBase.])
   make-memo-cache: (lambda ()

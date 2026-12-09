@@ -27,6 +27,7 @@
         :std/encoding/json
         :std/list/walist
         (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object?)
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop
           .defgeneric .defmethod .new/checked prototype-instance?
@@ -194,6 +195,8 @@
 ;; Multi-argument CLOS generic for extensible Plane-2 -> Plane-3 lowering targets
 (.defgeneric lower-protocol (target proto))
 
+(without-observation
+  (lambda ()
 (.defmethod (lower-protocol (target (eql 'snapshot))
                             (proto (prototype ProtocolComponentBase.)))
   (.call proto .lower))
@@ -207,6 +210,7 @@
                             (proto (prototype ProtocolComponentBase.)))
   (.call proto .validate)
   (json->u8vector (.call proto .to-walist)))
+))
 
 ;; Multi-argument CLOS generic with `before` / `around` / `after` qualifiers!
 (def %audit-before-count (make-atomic-fxbox 0))
@@ -227,6 +231,8 @@
 (.defgeneric execute-stage-for-regime (regime stage ctx))
 
 ;; Primary methods by regime:
+(without-observation
+  (lambda ()
 (.defmethod (execute-stage-for-regime (regime (eql 'spec-complete))
                                       (stage (prototype PipelineStageBase.))
                                       ctx)
@@ -265,6 +271,7 @@
                                       ctx)
   (qualifier after)
   (atomic-fxbox-fetch-add! %audit-after-count 1 (memory-order relaxed)))
+))
 
 ;; -------------------------------------------------------------------------
 ;; 5. Generation-Checked O(1) CLOS Dispatch Cache (`poo-mop-coding-style.org §5`)

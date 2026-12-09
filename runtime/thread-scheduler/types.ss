@@ -7,7 +7,7 @@
 ;;; Transformer decode batches (delegating primitives to `Runtime.concurrency`).
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly)
+        (only-in :clan/poo/type define-type Type. Function. Record Object Bool Or Exactly)
         (only-in :clan/poo/number Integer))
 (export (struct-out thread-nursery-report)
         (struct-out thread-decode-batch-report)
@@ -99,6 +99,7 @@
                thread-parallel-report-completed: [(.cc Function. inputs: [ThreadParallelReportType] outputs: [Integer])]
                thread-parallel-report-sum-check: [(.cc Function. inputs: [ThreadParallelReportType] outputs: [Integer])]
                thread-parallel-report-live-blocks-after: [(.cc Function. inputs: [ThreadParallelReportType] outputs: [Integer])]
-               thread-parallel-report-zero-leak?: [(.cc Function. inputs: [ThreadParallelReportType] outputs: [Bool])])
+               thread-parallel-report-zero-leak?: [(.cc Function. inputs: [ThreadParallelReportType] outputs: [Bool])]
+               actor-worker-pool: [Object optional: #t])
        identity: 'thread-scheduler/scope
        sealed: #t))

@@ -38,7 +38,8 @@
         epoch-tracker-distinct-count-locked
         make-mailbox-wake-fn)
 
-(import :std/sync/concurrent)
+(import :std/sync/concurrent
+        :std/sync/mutex-guard)
 
 (def (%make-ct (buckets : :fixnum))
   (make-concurrent-table buckets equal? equal?-hash))
@@ -103,56 +104,52 @@
         (done? #f))
     (when (watch-bucket? raw)
       (using (bk (:- raw watch-bucket) :- watch-bucket)
-        (mutex-lock! bk.mu)
-        (unless bk.closed?
-          (hash-put! bk.tbl id entry)
-          (set! done? #t))
-        (mutex-unlock! bk.mu)))
+        (with-owned-mutex-wait bk.mu
+          (unless bk.closed?
+            (hash-put! bk.tbl id entry)
+            (set! done? #t)))))
     (unless done?
-      ;; Slow path: lock ordering is strictly `stripe-mu -> bk.mu`.
+      ;; Slow path: strict unwind-safe lock ordering `stripe-mu -> bk.mu`.
       (let ((smu (%watch-stripe-mu stripes key)))
-        (mutex-lock! smu)
-        (let ((cur (%ct-ref ct key)))
-          (if (watch-bucket? cur)
-            (using (bk (:- cur watch-bucket) :- watch-bucket)
-              (mutex-lock! bk.mu)
-              (if bk.closed?
-                (begin
-                  (mutex-unlock! bk.mu)
-                  (let ((fresh (%new-watch-bucket)))
-                    (hash-put! (watch-bucket-tbl fresh) id entry)
-                    (%ct-set! ct key fresh)))
-                (begin
-                  (hash-put! bk.tbl id entry)
-                  (mutex-unlock! bk.mu))))
-            (let ((fresh (%new-watch-bucket)))
-              (hash-put! (watch-bucket-tbl fresh) id entry)
-              (%ct-set! ct key fresh))))
-        (mutex-unlock! smu))))
+        (with-owned-mutex-wait smu
+          (let ((cur (%ct-ref ct key)))
+            (if (watch-bucket? cur)
+              (using (bk (:- cur watch-bucket) :- watch-bucket)
+                (let ((was-closed?
+                       (with-owned-mutex-wait bk.mu
+                         (if bk.closed?
+                           #t
+                           (begin
+                             (hash-put! bk.tbl id entry)
+                             #f)))))
+                  (when was-closed?
+                    (let ((fresh (%new-watch-bucket)))
+                      (hash-put! (watch-bucket-tbl fresh) id entry)
+                      (%ct-set! ct key fresh)))))
+              (let ((fresh (%new-watch-bucket)))
+                (hash-put! (watch-bucket-tbl fresh) id entry)
+                (%ct-set! ct key fresh))))))))
   (void))
 
 (def (%watch-key-remove! ct (stripes : :vector) key (id : :fixnum)) => :void
   (let ((raw (%ct-ref ct key)))
     (when (watch-bucket? raw)
-      (let ((maybe-empty? #f))
-        (using (bk (:- raw watch-bucket) :- watch-bucket)
-          (mutex-lock! bk.mu)
-          (hash-remove! bk.tbl id)
-          (set! maybe-empty? (and (not bk.closed?) (fx= (hash-length bk.tbl) 0)))
-          (mutex-unlock! bk.mu))
+      (let ((maybe-empty?
+             (using (bk (:- raw watch-bucket) :- watch-bucket)
+               (with-owned-mutex-wait bk.mu
+                 (hash-remove! bk.tbl id)
+                 (and (not bk.closed?) (fx= (hash-length bk.tbl) 0))))))
         (when maybe-empty?
-          ;; Re-verify emptiness under strict lock order `stripe-mu -> bk.mu`
+          ;; Re-verify emptiness under strict unwind-safe lock order `stripe-mu -> bk.mu`
           ;; before logically closing AND physically deleting `raw`.
           (let ((smu (%watch-stripe-mu stripes key)))
-            (mutex-lock! smu)
-            (when (eq? (%ct-ref ct key) raw)
-              (using (bk (:- raw watch-bucket) :- watch-bucket)
-                (mutex-lock! bk.mu)
-                (when (and (not bk.closed?) (fx= (hash-length bk.tbl) 0))
-                  (set! bk.closed? #t)
-                  (%ct-delete! ct key))
-                (mutex-unlock! bk.mu)))
-            (mutex-unlock! smu))))))
+            (with-owned-mutex-wait smu
+              (when (eq? (%ct-ref ct key) raw)
+                (using (bk (:- raw watch-bucket) :- watch-bucket)
+                  (with-owned-mutex-wait bk.mu
+                    (when (and (not bk.closed?) (fx= (hash-length bk.tbl) 0))
+                      (set! bk.closed? #t)
+                      (%ct-delete! ct key)))))))))))
   (void))
 
 (def (watch-index-add! (idx : fact-watch-index)
@@ -163,12 +160,10 @@
   => :void
   (using (ix idx :- fact-watch-index)
     (if opaque?
-      (begin
-        (mutex-lock! ix.opaque-mu)
+      (with-owned-mutex-wait ix.opaque-mu
         (unless (hash-key? ix.opaque-tbl id)
           (hash-put! ix.opaque-tbl id entry)
-          (fx-counter-add! ix.opaque-count 1))
-        (mutex-unlock! ix.opaque-mu))
+          (fx-counter-add! ix.opaque-count 1)))
       (for-each
         (lambda (k) (%watch-key-add! ix.key-ct ix.key-mus k id entry))
         keys)))
@@ -181,12 +176,10 @@
   => :void
   (using (ix idx :- fact-watch-index)
     (if opaque?
-      (begin
-        (mutex-lock! ix.opaque-mu)
+      (with-owned-mutex-wait ix.opaque-mu
         (when (hash-key? ix.opaque-tbl id)
           (hash-remove! ix.opaque-tbl id)
-          (fx-counter-add! ix.opaque-count -1))
-        (mutex-unlock! ix.opaque-mu))
+          (fx-counter-add! ix.opaque-count -1)))
       (for-each
         (lambda (k) (%watch-key-remove! ix.key-ct ix.key-mus k id))
         keys)))
@@ -203,25 +196,23 @@
           (let ((raw (%ct-ref ix.key-ct k)))
             (when (watch-bucket? raw)
               (using (bk (:- raw watch-bucket) :- watch-bucket)
-                (mutex-lock! bk.mu)
-                (hash-for-each
-                  (lambda (id e)
-                    (unless (hash-key? seen id)
-                      (hash-put! seen id #t)
-                      (set! out (cons e out))))
-                  bk.tbl)
-                (mutex-unlock! bk.mu)))))
+                (with-owned-mutex-wait bk.mu
+                  (hash-for-each
+                    (lambda (id e)
+                      (unless (hash-key? seen id)
+                        (hash-put! seen id #t)
+                        (set! out (cons e out))))
+                    bk.tbl))))))
         lost-keys)
       ;; Single atomic acquire check skips `opaque-mu` completely when no opaque actors exist!
       (when (fx> (fx-counter-ref ix.opaque-count) 0)
-        (mutex-lock! ix.opaque-mu)
-        (hash-for-each
-          (lambda (id e)
-            (unless (hash-key? seen id)
-              (hash-put! seen id #t)
-              (set! out (cons e out))))
-          ix.opaque-tbl)
-        (mutex-unlock! ix.opaque-mu))
+        (with-owned-mutex-wait ix.opaque-mu
+          (hash-for-each
+            (lambda (id e)
+              (unless (hash-key? seen id)
+                (hash-put! seen id #t)
+                (set! out (cons e out))))
+            ix.opaque-tbl)))
       out)))
 
 ;; Wait-free topic subscription probe (foundation for Wave D3 partitioned remote routing).

@@ -17,6 +17,7 @@
 ;;; Strictly ZERO C/FFI imports.
 
 (import :std/list/walist
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defmethod)
         "types.ss")
 
@@ -147,6 +148,7 @@
 (defsyntax (defmethod/tracked stx)
   (syntax-case stx ()
     ((_ (gf-name arg ...) body ...)
-     #'(begin
-         (.defmethod (gf-name arg ...) body ...)
-         (clos-bump-epoch! 'gf-name)))))
+     #'(without-observation
+         (lambda ()
+           (.defmethod (gf-name arg ...) body ...)
+           (clos-bump-epoch! 'gf-name))))))

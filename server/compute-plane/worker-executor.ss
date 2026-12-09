@@ -233,7 +233,7 @@
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
           (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
-          (ws-pool-for-each-range! (ensure-default-ws-pool! eff-w) n worker-fn chunk-size)
+          (default-ws-pool-for-each-range! eff-w n worker-fn chunk-size)
           #t)
         (begin
           (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-inline 1)
@@ -247,7 +247,7 @@
   => ws-async-handle
   (let ((eff-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers))))
     (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
-    (ws-pool-submit-async! (ensure-default-ws-pool! (fxmax 1 eff-w)) n worker-fn chunk-size)))
+    (default-ws-pool-submit-async! (fxmax 1 eff-w) n worker-fn chunk-size)))
 
 (def (smp-exec-await-overlap! (h : ws-async-handle)) => :fixnum
   (ws-pool-await-async! h))

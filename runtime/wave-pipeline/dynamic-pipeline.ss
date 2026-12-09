@@ -221,9 +221,9 @@
               (item-fn 0 slab0 i)
               (lp (fx+ i 1))))
           n-reqs)
-        (let ((pool (ensure-default-ws-pool! workers)))
-          (ws-pool-for-each-range!
-            pool n-reqs
+        (begin
+          (default-ws-pool-for-each-range!
+            workers n-reqs
             (lambda (wid _sbuf lo hi)
               (let ((slab (worker-slab-pool-ref slab-pool
                             (if (fx< wid (worker-slab-pool-cap slab-pool))
@@ -269,12 +269,11 @@
                                   (chunk-size : :fixnum := 1)) => ws-async-handle
   (let* ((max-slabs (fxmax 1 (fx- (worker-slab-pool-cap slab-pool) 1)))
          (workers   (fxmax 1 (dynamic-select-smp-workers n-reqs desired-workers max-slabs)))
-         (csize     (fxmax 1 chunk-size))
-         (pool      (ensure-default-ws-pool! workers)))
+         (csize     (fxmax 1 chunk-size)))
     (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
     (atomic-fxbox-fetch-add! *df-items-processed* n-reqs (memory-order relaxed))
-    (ws-pool-submit-async!
-      pool n-reqs
+    (default-ws-pool-submit-async!
+      workers n-reqs
       (lambda (wid _sbuf lo hi)
         (let ((slab (worker-slab-pool-ref slab-pool
                       (if (fx< wid (worker-slab-pool-cap slab-pool))

@@ -1014,6 +1014,73 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             strategyQueueCapMedianResealSafe;
     }
 
+    requirement def <'REQ-DELC-25'> SingleAuthorityConcurrencyCoordinationRequirement {
+        doc /* Single-Authority Runtime Concurrency Actor-Coordination Plane & Zero-Raw-Mutex Convergence:
+             * (1) `runtime/concurrency/actor-coordination.ss` mounted via Yuanxu Feature
+             *     `(concurrency +actor-coordination)` (`ActorConcurrencyCoordinator.`,
+             *     `ConcurrencyActorCoordinationFeatureContract`) is the sole authoritative
+             *     Gerbil actor coordination plane built natively on `:std/sync` with strict
+             *     `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes across all modules in
+             *     `runtime/concurrency/`;
+             * (2) Default work-stealing actor pool resize and shutdown MUST drain every active
+             *     synchronous and asynchronous wave borrow to `inflight == 0` via completion barrier
+             *     before exact-once closing any superseded pool, roll back partially spawned worker
+             *     actors on startup faults, unwind-drain all woken workers on dispatch exceptions,
+             *     and reset broker sleep state on wait unwind;
+             * (3) Streaming race arbitration MUST validate non-negative shard indices and publish
+             *     winner payloads via two-phase atomic publication strictly BEFORE exposing a
+             *     non-negative winner index (zero torn-payload reads, zero duplicate winners),
+             *     while cancellation fanout MUST isolate dead-actor send failures;
+             * (4) Four-dimensional credit stock MUST preserve exact `free + leased == total`
+             *     conservation, compensate late QSBR epoch reattach if a lease released or
+             *     re-hibernated concurrently (zero orphan epoch pins), and unlink prior home-node
+             *     flight buckets on overwrite;
+             * (5) Topic directory membership mutations MUST obey strict lock ordering
+             *     (`meta -> stripe -> bucket`) keeping `node-keys` and `key-ct` consistent with
+             *     acquire/release atomic wait-free reader snapshots, while affinity directories MUST
+             *     scrub node indices on delete/move and reject epoch regression. */
+    }
+
+    requirement <'REQ-DELC-25'> reqDelc25 : SingleAuthorityConcurrencyCoordinationRequirement;
+
+    calc def SingleAuthorityConcurrencyCoordinationSafe {
+        in parallelServerConcurrencyEngines : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in concurrencyFeatureMounted : Boolean;
+        in borrowDrainedWsPoolClose : Boolean;
+        in twoPhaseWinnerPayloadSafe : Boolean;
+        in rehydratePinCompensatedSafe : Boolean;
+        in topicMembershipLockOrdered : Boolean;
+        in affinityLeakAndEpochSafe : Boolean;
+        in wsPoolUafCloseCount : Integer;
+        in tornWinnerPayloadCount : Integer;
+        in orphanEpochPinCount : Integer;
+        in ghostFlightCount : Integer;
+        in topicMembershipDriftCount : Integer;
+        in affinityEpochRegressCount : Integer;
+        in creditTotal : Integer;
+        in creditFree : Integer;
+        in creditLeased : Integer;
+        return ok : Boolean =
+            (parallelServerConcurrencyEngines == 0) and
+            (rawUnguardedMutexCount == 0) and
+            concurrencyFeatureMounted and
+            borrowDrainedWsPoolClose and
+            twoPhaseWinnerPayloadSafe and
+            rehydratePinCompensatedSafe and
+            topicMembershipLockOrdered and
+            affinityLeakAndEpochSafe and
+            (wsPoolUafCloseCount == 0) and
+            (tornWinnerPayloadCount == 0) and
+            (orphanEpochPinCount == 0) and
+            (ghostFlightCount == 0) and
+            (topicMembershipDriftCount == 0) and
+            (affinityEpochRegressCount == 0) and
+            (creditFree >= 0) and
+            (creditLeased >= 0) and
+            ((creditFree + creditLeased) == creditTotal);
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1072,6 +1139,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             CausalIrThinkMconeProofServingSpanSafe(true, true, true, true, true, true);
         attribute p24FederatedEvolutionCapacityChampionWireGossip : Boolean =
             FederatedEvolutionCapacityChampionWireGossipSafe(true, true, true, true, true, true);
+        attribute p25SingleAuthorityConcurrencyCoordination : Boolean =
+            SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 1024, 640, 384);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1174,6 +1243,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not FederatedEvolutionCapacityChampionWireGossipSafe(false, false, false, true, true, true);
         attribute n50RejectPullSpoofUnquarantineOrOutlierQueueDos : Boolean =
             not FederatedEvolutionCapacityChampionWireGossipSafe(true, true, true, false, false, false);
+        attribute n51RejectRawConcurrencyMutexOrParallelEngine : Boolean =
+            not SingleAuthorityConcurrencyCoordinationSafe(1, 88, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 1024, 640, 384);
+        attribute n52RejectWsPoolUafOrTornRacePayload : Boolean =
+            not SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, false, false, true, true, true, 1, 1, 0, 0, 0, 0, 1024, 640, 384);
+        attribute n53RejectOrphanPinOrTopicDriftOrCreditLeak : Boolean =
+            not SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, true, true, false, false, false, 0, 0, 1, 1, 1, 1, 1024, 600, 384);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1188,6 +1263,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p21SingleAuthorityThreadScheduler and p22BitemporalEvidenceLineageAuditMeshQuota and
             p23CausalIrThinkMconeProofServingSpan and
             p24FederatedEvolutionCapacityChampionWireGossip and
+            p25SingleAuthorityConcurrencyCoordination and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1213,6 +1289,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n44RejectPrematureIoReturnOrPostCloseFiberResume and
             n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp and n46RejectAuditTailForgeMeshHijackOrNegQuota and
             n47RejectTombstoneOverrideWedgeOrPartialMconeClose and n48RejectForgedProofBypassFirewallOrZeroKeyLeak and
-            n49RejectStreamHijackSuppressedResurrectOrSovereignEscape and n50RejectPullSpoofUnquarantineOrOutlierQueueDos;
+            n49RejectStreamHijackSuppressedResurrectOrSovereignEscape and n50RejectPullSpoofUnquarantineOrOutlierQueueDos and
+            n51RejectRawConcurrencyMutexOrParallelEngine and n52RejectWsPoolUafOrTornRacePayload and
+            n53RejectOrphanPinOrTopicDriftOrCreditLeak;
     }
 }

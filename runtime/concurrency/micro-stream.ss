@@ -13,7 +13,13 @@
 ;;;   - `dev/proofs/lean/MicroStreamReceiptSafety.lean` (4/4 pure Lean 4 bridge thms).
 ;;;   - Zero `thread-sleep!`, zero `Any`/`:t`, zero `server/` or `csrc/` FFI (Lever E).
 
-(import "./atomic.ss")
+(import :std/sync/atomic
+        :std/sync/channel
+        :std/sync/completion
+        :std/sync/concurrent
+        :std/sync/mutex-guard
+        :std/sync/threads
+        "./atomic.ss")
 
 (export ;; Low-level lock-free LFQueue & eq? ConcurrentTable facade
         new-lf-queue
@@ -43,7 +49,7 @@
         micro-stream-publish-receipts!
         micro-stream-wake!
         micro-stream-stats
-        ;; Persistent Chase-Lev WSDeque CPU overlap pool
+        ;; Persistent Chase-Lev WSDeque actor overlap pool
         (struct-out ws-steal-pool)
         (struct-out ws-async-handle)
         create-ws-steal-pool
@@ -53,9 +59,12 @@
         ws-pool-await-async!
         ws-steal-pool-stats
         ensure-default-ws-pool!
+        with-default-ws-pool
+        default-ws-pool-for-each-range!
+        default-ws-pool-submit-async!
+        default-ws-pool-active-workers
+        default-ws-pool-inflight
         shutdown-default-ws-pool!)
-
-(import :std/sync/concurrent)
 
 (def (new-lf-queue) (make-lf-queue))
 (def (lfq-enqueue! q val) (lf-queue-enqueue! q val))
@@ -237,9 +246,8 @@
 
 (def (micro-stream-wake! (brk : micro-stream-broker)) => :void
   (using (b brk :- micro-stream-broker)
-    (mutex-lock! b.wake-mu)
-    (condition-variable-signal! b.wake-cv)
-    (mutex-unlock! b.wake-mu)
+    (with-owned-mutex-wait b.wake-mu
+      (%cv-signal! b.wake-cv))
     (fx-counter-add! b.stat-wake-signals 1))
   (void))
 
@@ -263,7 +271,7 @@
           (fx-counter-add! b.stat-batches 1)
           (values rows ep))))))
 
-;; Zero-sleep condvar wait when empty (Dekker-safe re-check under `wake-mu`).
+;; Zero-sleep condvar wait when empty (Dekker-safe re-check under scoped mutex guard).
 (def (micro-stream-wait-or-drain! (brk : micro-stream-broker)
                                   (max-batch : :fixnum := 64)
                                   (timeout-s #f))
@@ -271,17 +279,14 @@
     (if (pair? rows)
       (values rows ep)
       (using (b brk :- micro-stream-broker)
-        (mutex-lock! b.wake-mu)
-        (fx-counter-set-sc! b.sleeping? 1)
-        (fx-counter-ref-sc b.seq-fence)
-        (let ((has-work? (not (two-queue-empty? b.merger))))
-          (unless has-work?
-            (if timeout-s
-              (mutex-unlock! b.wake-mu b.wake-cv timeout-s)
-              (mutex-unlock! b.wake-mu b.wake-cv))
-            (mutex-lock! b.wake-mu))
-          (fx-counter-set-sc! b.sleeping? 0)
-          (mutex-unlock! b.wake-mu))
+        (with-owned-mutex-wait b.wake-mu
+          (unwind-protect
+            (begin
+              (fx-counter-set-sc! b.sleeping? 1)
+              (fx-counter-ref-sc b.seq-fence)
+              (unless (not (two-queue-empty? b.merger))
+                (%cv-wait-relock-timeout! b.wake-mu b.wake-cv timeout-s)))
+            (fx-counter-set-sc! b.sleeping? 0)))
         (micro-stream-drain-batch! brk max-batch)))))
 
 ;; Batch-deliver receipts verifying exact 1-to-1 `wait-key` alignment (`receipt_batch_waitkey_bijection`).
@@ -339,15 +344,14 @@
    (scratch-bufs : :vector)
    (dispatch-mu  : :mutex)
    (err-mu       : :mutex)
-   (done-mu      : :mutex)
-   (done-cv      : :condvar)
-   (active-fn    : :box)
-   (active-err   : :box)
+   (done-ch      : :object)     ;; native `:std/sync/channel` completion barrier
+   (active-fn    : :object)     ;; atomic-box holding current wave procedure
+   (active-err   : :object)     ;; atomic-box holding first wave error
    active-rem
-   active-done
    active-bg
    (epoch        :- :fixnum)
    (closed?      :- :boolean)
+   (closed-b     : :object)
    stat-waves
    stat-chunks
    stat-steals
@@ -357,10 +361,9 @@
 
 (def (%ws-record-err! (p : ws-steal-pool) err) => :void
   (using (pl p :- ws-steal-pool)
-    (mutex-lock! pl.err-mu)
-    (unless (unbox pl.active-err)
-      (set-box! pl.active-err err))
-    (mutex-unlock! pl.err-mu))
+    (with-owned-mutex-wait pl.err-mu
+      (unless (atomic-box-ref pl.active-err (memory-order acquire))
+        (atomic-box-set! pl.active-err err (memory-order release)))))
   (void))
 
 (def (%ws-try-grab-chunk (pl : ws-steal-pool) (tid : :fixnum) (eff-w : :fixnum))
@@ -402,6 +405,21 @@
                 (lp (fx+ misses 1)))))))))
   (void))
 
+(def (%ws-rollback-threads! (ths : :vector) (started : :fixnum)) => :void
+  (let slp ((k 0 :- :fixnum))
+    (when (fx< k started)
+      (let ((th (vector-ref ths k)))
+        (when (thread? th)
+          (with-catch void (lambda () (thread-send (:- th :thread) 'shutdown)))))
+      (slp (fx+ k 1))))
+  (let jlp ((k 0 :- :fixnum))
+    (when (fx< k started)
+      (let ((th (vector-ref ths k)))
+        (when (thread? th)
+          (with-catch void (lambda () (thread-join! (:- th :thread))))))
+      (jlp (fx+ k 1))))
+  (void))
+
 (def (create-ws-steal-pool (workers : :fixnum)
                            (deque-cap : :fixnum := 256)
                            (scratch-cap : :fixnum := 16))
@@ -413,13 +431,14 @@
          (dqs  (make-vector w #f))
          (sbs  (make-vector w #f))
          (ths  (make-vector bg #f))
+         (dch  (make-channel (fxmax 1 bg)))
          (pool (make-ws-steal-pool
                  w dqs (new-lf-queue) ths sbs
                  (make-mutex 'kont-ws-dispatch) (make-mutex 'kont-ws-err)
-                 (make-mutex 'kont-ws-done) (make-condition-variable 'kont-ws-done-cv)
-                 (box #f) (box #f)
-                 (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
-                 0 #f
+                 dch
+                 (make-atomic-box #f) (make-atomic-box #f)
+                 (make-fx-counter 0) (make-fx-counter 0)
+                 0 #f (make-fx-counter 0)
                  (make-fx-counter 0) (make-fx-counter 0)
                  (make-fx-counter 0) (make-fx-counter 0))))
     (let ilp ((i 0 :- :fixnum))
@@ -427,124 +446,121 @@
         (vector-set! dqs i (%new-ws-deque cap))
         (vector-set! sbs i (make-s32vector scap 0))
         (ilp (fx+ i 1))))
-    (let blp ((k 0 :- :fixnum))
-      (when (fx< k bg)
-        (let* ((tid (fx+ k 1))
-               (th  (make-thread
-                      (lambda ()
-                        (let wlp ()
-                          (let ((msg (thread-receive)))
-                            (when (pair? msg)
-                              (let ((ep    (:- (car msg) :fixnum))
-                                    (eff-w (:- (cdr msg) :fixnum))
-                                    (fn    (:- (unbox (ws-steal-pool-active-fn pool)) :procedure)))
-                                (%ws-drain-wave! pool tid eff-w fn)
-                                (let ((done (fx+ (fx-counter-add! (ws-steal-pool-active-done pool) 1) 1)))
-                                  (when (fx= done (fx-counter-ref (ws-steal-pool-active-bg pool)))
-                                    (let ((dmu (ws-steal-pool-done-mu pool)))
-                                      (mutex-lock! dmu)
-                                      (condition-variable-signal! (ws-steal-pool-done-cv pool))
-                                      (mutex-unlock! dmu)))))
-                              (wlp)))))
-                      'kont-ws-worker)))
-          (vector-set! ths k th)
-          (thread-start! th)
-          (blp (fx+ k 1)))))
+    (let ((started 0))
+      (with-catch
+        (lambda (e)
+          (%ws-rollback-threads! ths started)
+          (raise e))
+        (lambda ()
+          (let blp ((k 0 :- :fixnum))
+            (when (fx< k bg)
+              (let* ((tid (fx+ k 1))
+                     (th  (spawn/name 'kont-ws-worker
+                            (lambda ()
+                              (let wlp ()
+                                (let ((msg (thread-receive)))
+                                  (when (pair? msg)
+                                    (let ((ep    (:- (car msg) :fixnum))
+                                          (eff-w (:- (cdr msg) :fixnum))
+                                          (fn    (atomic-box-ref (ws-steal-pool-active-fn pool)
+                                                                 (memory-order acquire))))
+                                      (unwind-protect
+                                        (when (procedure? fn)
+                                          (%ws-drain-wave! pool tid eff-w (:- fn :procedure)))
+                                        (channel-put dch ep)))
+                                    (wlp))))))))
+                (vector-set! ths k th)
+                (set! started (fx+ k 1))
+                (blp (fx+ k 1))))))))
     pool))
 
 (def (ws-steal-pool-close! (pool : ws-steal-pool)) => :void
   (using (p pool :- ws-steal-pool)
-    (mutex-lock! p.dispatch-mu)
-    (unless p.closed?
-      (set! p.closed? #t)
-      (let ((bg (vector-length p.threads)))
-        (let slp ((k 0 :- :fixnum))
-          (when (fx< k bg)
-            (thread-send (vector-ref p.threads k) 'shutdown)
-            (slp (fx+ k 1))))
-        (let jlp ((k 0 :- :fixnum))
-          (when (fx< k bg)
-            (with-catch void (lambda () (thread-join! (vector-ref p.threads k))))
-            (jlp (fx+ k 1))))))
-    (mutex-unlock! p.dispatch-mu))
+    (with-owned-mutex-wait p.dispatch-mu
+      (when (fx= (fx-counter-cas! p.closed-b 0 1) 0)
+        (set! p.closed? #t)
+        (let ((bg (vector-length p.threads)))
+          (let slp ((k 0 :- :fixnum))
+            (when (fx< k bg)
+              (with-catch void (lambda () (thread-send (vector-ref p.threads k) 'shutdown)))
+              (slp (fx+ k 1))))
+          (let jlp ((k 0 :- :fixnum))
+            (when (fx< k bg)
+              (with-catch void (lambda () (thread-join! (vector-ref p.threads k))))
+              (jlp (fx+ k 1))))))))
   (void))
 
 ;; Dynamically load-balanced `[0, n)` execution across Chase-Lev `WSDeque`s.
-;; Strictly seeds owner deques while all background workers are parked in `thread-receive`
-;; (happens-before handoff) and falls back to `overflow-q` if a deque ring is full.
+;; Unwind-drains every woken worker from `done-ch` before releasing `dispatch-mu`.
 (def (ws-pool-for-each-range! (pool : ws-steal-pool)
                               (n : :fixnum)
                               (worker-fn : :procedure)
                               (chunk-size : :fixnum := 0))
   => :fixnum
   (using (p pool :- ws-steal-pool)
-    (mutex-lock! p.dispatch-mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! p.dispatch-mu) (raise e))
-      (lambda ()
-        (when p.closed? (error "ws-steal-pool is closed"))
-        (let ((lanes
-               (if (fx<= n 0)
-                 0
-                 (let* ((eff-w (fxmin p.workers n)))
-                   (fx-counter-add! p.stat-waves 1)
-                   (if (fx<= eff-w 1)
-                     (begin
-                       (set! p.epoch (fx+ p.epoch 1))
-                       (fx-counter-add! p.stat-chunks 1)
-                       (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 n)
-                       1)
-                     (let* ((ep    (fx+ p.epoch 1))
-                            (csize (if (fx> chunk-size 0)
-                                     chunk-size
-                                     (fxmax 1 (fxquotient n (fx* eff-w 4)))))
-                            (bg    (fx- eff-w 1))
-                            (nchk  0))
-                       (set! p.epoch ep)
-                       (set-box! p.active-fn worker-fn)
-                       (set-box! p.active-err #f)
-                       ;; Seed fine-grained unboxed `(lo, hi)` chunks round-robin before wake!
-                       (let slp ((lo 0 :- :fixnum) (ci 0 :- :fixnum))
-                         (when (fx< lo n)
-                           (let* ((hi  (fxmin n (fx+ lo csize)))
-                                  (pk  (%pack-chunk lo hi))
-                                  (dst (fxremainder ci eff-w)))
-                             (unless (%wsd-push! (vector-ref p.deques dst) pk)
-                               (lfq-enqueue! p.overflow-q pk)
-                               (fx-counter-add! p.stat-overflows 1))
-                             (set! nchk (fx+ nchk 1))
-                             (slp hi (fx+ ci 1)))))
-                       (fx-counter-add! p.stat-chunks nchk)
-                       (fx-counter-set! p.active-done 0)
-                       (fx-counter-set! p.active-bg bg)
-                       (fx-counter-set! p.active-rem nchk)
-                       ;; Release wake signal via zero-hop native Gambit mailboxes.
-                       (let ((wake-msg (cons ep eff-w)))
-                         (let wlp ((k 0 :- :fixnum))
-                           (when (fx< k bg)
-                             (thread-send (vector-ref p.threads k) wake-msg)
-                             (wlp (fx+ k 1)))))
-                       ;; Lane 0 executes inline & steals alongside background P-cores.
-                       (%ws-drain-wave! p 0 eff-w worker-fn)
-                       ;; Zero-sleep, mailbox-clean barrier wait (zero ARM64 SB lost-wake hazard:
-                       ;; last worker unconditionally signals under `done-mu` after incrementing `active-done`).
-                       (when (fx< (fx-counter-ref p.active-done) bg)
-                         (mutex-lock! p.done-mu)
-                         (let blp ()
-                           (when (fx< (fx-counter-ref p.active-done) bg)
-                             (mutex-unlock! p.done-mu p.done-cv)
-                             (mutex-lock! p.done-mu)
-                             (blp)))
-                         (mutex-unlock! p.done-mu))
-                       (let ((err (unbox p.active-err)))
-                         (set-box! p.active-fn #f)
-                         (set-box! p.active-err #f)
-                         (when err (raise err)))
-                       eff-w))))))
-          (mutex-unlock! p.dispatch-mu)
-          lanes)))))
+    (:-
+      (with-owned-mutex-wait p.dispatch-mu
+        (when (or p.closed? (fx= (fx-counter-ref p.closed-b) 1))
+          (error "ws-steal-pool is closed"))
+        (if (fx<= n 0)
+          0
+          (let* ((eff-w (fxmin p.workers n)))
+            (fx-counter-add! p.stat-waves 1)
+            (if (fx<= eff-w 1)
+              (begin
+                (set! p.epoch (fx+ p.epoch 1))
+                (fx-counter-add! p.stat-chunks 1)
+                (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 n)
+                1)
+              (let* ((ep    (fx+ p.epoch 1))
+                     (csize (if (fx> chunk-size 0)
+                              chunk-size
+                              (fxmax 1 (fxquotient n (fx* eff-w 4)))))
+                     (bg    (fx- eff-w 1))
+                     (nchk  0)
+                     (woken 0))
+                (set! p.epoch ep)
+                (atomic-box-set! p.active-fn worker-fn (memory-order release))
+                (atomic-box-set! p.active-err #f (memory-order release))
+                ;; Seed fine-grained unboxed `(lo, hi)` chunks round-robin before wake.
+                (let slp ((lo 0 :- :fixnum) (ci 0 :- :fixnum))
+                  (when (fx< lo n)
+                    (let* ((hi  (fxmin n (fx+ lo csize)))
+                           (pk  (%pack-chunk lo hi))
+                           (dst (fxremainder ci eff-w)))
+                      (unless (%wsd-push! (vector-ref p.deques dst) pk)
+                        (lfq-enqueue! p.overflow-q pk)
+                        (fx-counter-add! p.stat-overflows 1))
+                      (set! nchk (fx+ nchk 1))
+                      (slp hi (fx+ ci 1)))))
+                (fx-counter-add! p.stat-chunks nchk)
+                (fx-counter-set! p.active-bg bg)
+                (fx-counter-set! p.active-rem nchk)
+                (unwind-protect
+                  (begin
+                    ;; Release wake signal via zero-hop native actor mailboxes.
+                    (let ((wake-msg (cons ep eff-w)))
+                      (let wlp ((k 0 :- :fixnum))
+                        (when (fx< k bg)
+                          (thread-send (vector-ref p.threads k) wake-msg)
+                          (set! woken (fx+ woken 1))
+                          (wlp (fx+ k 1)))))
+                    ;; Lane 0 executes inline and steals alongside background actors.
+                    (%ws-drain-wave! p 0 eff-w worker-fn))
+                  ;; Always drain every woken background actor before clearing wave state.
+                  (begin
+                    (let dlp ((d 0 :- :fixnum))
+                      (when (fx< d woken)
+                        (channel-get p.done-ch)
+                        (dlp (fx+ d 1))))
+                    (atomic-box-set! p.active-fn #f (memory-order release))))
+                (let ((err (atomic-box-ref p.active-err (memory-order acquire))))
+                  (atomic-box-set! p.active-err #f (memory-order release))
+                  (when err (raise err)))
+                eff-w)))))
+      :fixnum)))
 
-;; Non-blocking async CPU overlap handle (runs `ws-pool-for-each-range!` concurrently
+;; Non-blocking async overlap handle (runs `ws-pool-for-each-range!` concurrently
 ;; with an active GPU async ticket on Slot 0 / Slot 1).
 (defstruct ws-async-handle
   ((thread : :thread))
@@ -556,10 +572,8 @@
                             (worker-fn : :procedure)
                             (chunk-size : :fixnum := 0))
   => ws-async-handle
-  (let ((th (make-thread
-              (lambda () (ws-pool-for-each-range! pool n worker-fn chunk-size))
-              'kont-ws-overlap)))
-    (thread-start! th)
+  (let ((th (spawn/name 'kont-ws-overlap
+              (lambda () (ws-pool-for-each-range! pool n worker-fn chunk-size)))))
     (make-ws-async-handle th)))
 
 (def (ws-pool-await-async! (h : ws-async-handle)) => :fixnum
@@ -574,24 +588,128 @@
       (steals_total . ,(fx-counter-ref p.stat-steals))
       (overflow_chunks_total . ,(fx-counter-ref p.stat-overflows)))))
 
+;; Borrow-fenced default work-stealing actor pool slot:
+;; drains every inflight sync and async wave to `inflight == 0` via `:std/sync/completion`
+;; before closing any superseded pool (zero resize/shutdown UAF, zero double-close).
+(defstruct %ws-lease-entry
+  ((pool       : ws-steal-pool)
+   (workers    : :fixnum)
+   (closing-b  : :object)
+   (inflight-b : :object)
+   (drain-comp : :object)
+   (closed-b   : :object))
+  final: #t)
+
+(def (%make-ws-lease-entry (workers : :fixnum)) => %ws-lease-entry
+  (let ((w (fxmax 1 workers)))
+    (make-%ws-lease-entry
+      (create-ws-steal-pool w 256 16)
+      w
+      (make-fx-counter 0)
+      (make-fx-counter 0)
+      (make-completion 'ws-lease-drain)
+      (make-fx-counter 0))))
+
+(def (%ws-lease-release! (ent : %ws-lease-entry)) => :void
+  (using (e ent :- %ws-lease-entry)
+    (let ((prev (fx-counter-add! e.inflight-b -1)))
+      (when (and (fx= prev 1) (fx= (fx-counter-ref e.closing-b) 1))
+        (completion-try-post! e.drain-comp #t))))
+  (void))
+
+(def (%ws-lease-drain-and-close! (ent : %ws-lease-entry)) => :void
+  (using (e ent :- %ws-lease-entry)
+    (fx-counter-set! e.closing-b 1)
+    (when (fx= (fx-counter-ref e.inflight-b) 0)
+      (completion-try-post! e.drain-comp #t))
+    (completion-wait! e.drain-comp)
+    (when (fx= (fx-counter-cas! e.closed-b 0 1) 0)
+      (ws-steal-pool-close! e.pool)))
+  (void))
+
 (def %default-ws-pool-mu (make-mutex 'kont-default-ws-pool))
-(def %default-ws-pool #f)
+(def %default-ws-entry-box (make-atomic-box #f))
+
+(def (%acquire-default-ws-entry! (workers : :fixnum) (borrow? : :boolean))
+  (let ((w (fxmax 1 workers))
+        (retired #f))
+    (let ((entry
+           (with-owned-mutex-wait %default-ws-pool-mu
+             (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
+               (if (and (%ws-lease-entry? cur)
+                        (fx= (fx-counter-ref (%ws-lease-entry-closing-b (:- cur %ws-lease-entry))) 0)
+                        (not (ws-steal-pool-closed? (%ws-lease-entry-pool (:- cur %ws-lease-entry))))
+                        (fx>= (%ws-lease-entry-workers (:- cur %ws-lease-entry)) w))
+                 (let ((e (:- cur %ws-lease-entry)))
+                   (when borrow? (fx-counter-add! (%ws-lease-entry-inflight-b e) 1))
+                   e)
+                 (let ((fresh (%make-ws-lease-entry w)))
+                   (when (%ws-lease-entry? cur)
+                     (set! retired (:- cur %ws-lease-entry))
+                     (fx-counter-set! (%ws-lease-entry-closing-b (:- cur %ws-lease-entry)) 1))
+                   (when borrow? (fx-counter-add! (%ws-lease-entry-inflight-b fresh) 1))
+                   (atomic-box-set! %default-ws-entry-box fresh (memory-order release))
+                   fresh))))))
+      (when (%ws-lease-entry? retired)
+        (%ws-lease-drain-and-close! (:- retired %ws-lease-entry)))
+      (:- entry %ws-lease-entry))))
 
 (def (ensure-default-ws-pool! (workers : :fixnum := 4)) => ws-steal-pool
-  (mutex-lock! %default-ws-pool-mu)
-  (let ((cur %default-ws-pool))
-    (if (and (ws-steal-pool? cur) (not (ws-steal-pool-closed? (:- cur ws-steal-pool))))
-      (begin (mutex-unlock! %default-ws-pool-mu) (:- cur ws-steal-pool))
-      (let ((np (create-ws-steal-pool workers 256 16)))
-        (set! %default-ws-pool np)
-        (mutex-unlock! %default-ws-pool-mu)
-        np))))
+  (:- (%ws-lease-entry-pool (%acquire-default-ws-entry! workers #f)) ws-steal-pool))
+
+(def (with-default-ws-pool (workers : :fixnum) (proc : :procedure))
+  (let ((ent (%acquire-default-ws-entry! workers #t)))
+    (unwind-protect
+      (proc (%ws-lease-entry-pool ent))
+      (%ws-lease-release! ent))))
+
+(def (default-ws-pool-for-each-range! (workers : :fixnum)
+                                      (n : :fixnum)
+                                      (worker-fn : :procedure)
+                                      (chunk-size : :fixnum := 0))
+  => :fixnum
+  (:- (with-default-ws-pool workers
+        (lambda (pool) (ws-pool-for-each-range! pool n worker-fn chunk-size)))
+      :fixnum))
+
+(def (default-ws-pool-submit-async! (workers : :fixnum)
+                                    (n : :fixnum)
+                                    (worker-fn : :procedure)
+                                    (chunk-size : :fixnum := 0))
+  => ws-async-handle
+  (let ((ent (%acquire-default-ws-entry! workers #t)))
+    (with-catch
+      (lambda (e)
+        (%ws-lease-release! ent)
+        (raise e))
+      (lambda ()
+        (let ((th (spawn/name 'kont-ws-overlap
+                    (lambda ()
+                      (unwind-protect
+                        (ws-pool-for-each-range! (%ws-lease-entry-pool ent) n worker-fn chunk-size)
+                        (%ws-lease-release! ent))))))
+          (make-ws-async-handle th))))))
+
+(def (default-ws-pool-active-workers) => :fixnum
+  (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
+    (if (%ws-lease-entry? cur)
+      (:- (%ws-lease-entry-workers (:- cur %ws-lease-entry)) :fixnum)
+      0)))
+
+(def (default-ws-pool-inflight) => :fixnum
+  (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
+    (if (%ws-lease-entry? cur)
+      (fxmax 0 (fx-counter-ref (%ws-lease-entry-inflight-b (:- cur %ws-lease-entry))))
+      0)))
 
 (def (shutdown-default-ws-pool!) => :void
-  (mutex-lock! %default-ws-pool-mu)
-  (let ((cur %default-ws-pool))
-    (set! %default-ws-pool #f)
-    (mutex-unlock! %default-ws-pool-mu)
-    (when (ws-steal-pool? cur)
-      (ws-steal-pool-close! (:- cur ws-steal-pool))))
+  (let ((retired
+         (with-owned-mutex-wait %default-ws-pool-mu
+           (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
+             (atomic-box-set! %default-ws-entry-box #f (memory-order release))
+             (when (%ws-lease-entry? cur)
+               (fx-counter-set! (%ws-lease-entry-closing-b (:- cur %ws-lease-entry)) 1))
+             cur))))
+    (when (%ws-lease-entry? retired)
+      (%ws-lease-drain-and-close! (:- retired %ws-lease-entry))))
   (void))

@@ -9,7 +9,7 @@
 ;;; and C11 `kont_emmu_kv_tree_plan_t` (`csrc/include/kont_emmu_kv_tree.h`).
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Record Function. String List Bool)
+        (only-in :clan/poo/type define-type Type. Record Object Function. String List Bool)
         (only-in :clan/poo/number Integer))
 
 (export
@@ -91,6 +91,8 @@
   (.cc (Record
         audit-c-scheme-boundary:   [(.cc Function. inputs: [] optional: [String] outputs: [(List String)])]
         assert-c-scheme-boundary!: [(.cc Function. inputs: [] optional: [String] outputs: [Bool])]
-        make-emmu-kv-tree:         [(.cc Function. inputs: [Integer] outputs: [EmmuKvTreeStateType])])
+        make-emmu-kv-tree:         [(.cc Function. inputs: [Integer] outputs: [EmmuKvTreeStateType])]
+        kv-planner:                [Object optional: #t]
+        strata-residency:          [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

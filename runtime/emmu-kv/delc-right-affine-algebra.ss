@@ -24,6 +24,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype))
 
 (export
@@ -477,6 +478,8 @@
   implementation-name: 'gdn-right-affine-semigroup-ast-micro-bridge-equidistant-rope
   bridge-max-bps:      +delc-ast-bridge-max-bps+)
 
+(without-observation
+  (lambda ()
 (.defmethod (compose-affine-blocks (engine (prototype DelcRightAffineEngine.)) op1 op2)
   (delc-affine-compose op1 op2))
 
@@ -489,3 +492,4 @@
 (.defmethod (assign-equidistant-rope-layout (engine (prototype DelcRightAffineEngine.))
                                             spine-len scope-len par-blocks frontier-len)
   (delc-assign-equidistant-rope-layout spine-len scope-len par-blocks frontier-len))
+))

@@ -84,7 +84,8 @@
     :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
     (continuation)
-    (concurrency)
+    (concurrency
+      +actor-coordination)
     (thread-scheduler
       +actor-worker-pool)
     (fiber-scheduler)

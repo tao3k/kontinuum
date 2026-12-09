@@ -39,4 +39,4 @@
         oneshot-cell-claim!
         oneshot-cell-promote!
         call-with-control-barrier))
-  features: (.o))
+  features: '(actor-coordination))

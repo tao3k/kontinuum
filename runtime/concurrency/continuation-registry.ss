@@ -13,7 +13,8 @@
 ;;;   - `BiTemporalIncrementalLatticeAscent.lean` (DRed cycle-safe `lfp`)
 ;;;   - `ArchitecturalGainBounds.lean` (Thm 5 `2*|A| + c < |E|` DRed crossover)
 
-(import "./atomic.ss"
+(import :std/sync/mutex-guard
+        "./atomic.ss"
         "./continuation-core.ss"
         "./continuation-watch-index.ss")
 
@@ -143,21 +144,22 @@
 ;; and concurrent out-of-order early-stop races (`ContinuationEpochHeaderSafety.lean` Thm 9).
 (def (%publish-retract-log! (r : continuation-registry) (keys : :list)) => :fixnum
   (using (rg r :- continuation-registry)
-    (mutex-lock! rg.log-mu)
-    (let* ((next-kt (fx+ (fx-counter-ref rg.kt-clock) 1))
-           (cur     (:- (unbox rg.retract-log-box) :list))
-           (upd     (cons (cons next-kt keys) cur)))
-      (set-box! rg.retract-log-box
-        (if (fx> (length upd) +RETRACT-LOG-CAP+)
-          (let take-lp ((xs upd :- :list) (n +RETRACT-LOG-CAP+ :- :fixnum) (acc '() :- :list))
-            => :list
-            (if (or (null? xs) (fx<= n 0))
-              (reverse acc)
-              (take-lp (cdr xs) (fx- n 1) (cons (car xs) acc))))
-          upd))
-      (fx-counter-set! rg.kt-clock next-kt)
-      (mutex-unlock! rg.log-mu)
-      next-kt)))
+    (:-
+      (with-owned-mutex-wait rg.log-mu
+        (let* ((next-kt (fx+ (fx-counter-ref rg.kt-clock) 1))
+               (cur     (:- (unbox rg.retract-log-box) :list))
+               (upd     (cons (cons next-kt keys) cur)))
+          (set-box! rg.retract-log-box
+            (if (fx> (length upd) +RETRACT-LOG-CAP+)
+              (let take-lp ((xs upd :- :list) (n +RETRACT-LOG-CAP+ :- :fixnum) (acc '() :- :list))
+                => :list
+                (if (or (null? xs) (fx<= n 0))
+                  (reverse acc)
+                  (take-lp (cdr xs) (fx- n 1) (cons (car xs) acc))))
+              upd))
+          (fx-counter-set! rg.kt-clock next-kt)
+          next-kt))
+      :fixnum)))
 
 (def (%dedup-fact-keys (xs : :list)) => :list
   (let lp ((rest xs :- :list) (acc '() :- :list))
@@ -177,24 +179,23 @@
     (let ((fast-kt (fx-counter-ref rg.kt-clock)))
       (if (fx<= fast-kt since-kt)
         (values fast-kt '() #f)
-        (begin
-          (mutex-lock! rg.log-mu)
-          (let* ((cur-kt (fx-counter-ref rg.kt-clock))
-                 (log    (:- (unbox rg.retract-log-box) :list)))
-            (mutex-unlock! rg.log-mu)
-            (let* ((log-len    (length log))
-                   (overflowed? (fx> (fx- cur-kt since-kt) log-len))
-                   (raw-keys
-                    (let lp ((xs log :- :list) (acc '() :- :list))
-                      => :list
-                      (if (null? xs)
-                        acc
-                        (let* ((ev  (car xs))
-                               (ekt (:- (car ev) :fixnum)))
-                          (if (fx<= ekt since-kt)
-                            acc
-                            (lp (cdr xs) (append (:- (cdr ev) :list) acc))))))))
-              (values cur-kt (%dedup-fact-keys raw-keys) overflowed?))))))))
+        (let-values (((cur-kt log)
+                      (with-owned-mutex-wait rg.log-mu
+                        (values (fx-counter-ref rg.kt-clock)
+                                (:- (unbox rg.retract-log-box) :list)))))
+          (let* ((log-len    (length log))
+                 (overflowed? (fx> (fx- cur-kt since-kt) log-len))
+                 (raw-keys
+                  (let lp ((xs log :- :list) (acc '() :- :list))
+                    => :list
+                    (if (null? xs)
+                      acc
+                      (let* ((ev  (car xs))
+                             (ekt (:- (car ev) :fixnum)))
+                        (if (fx<= ekt since-kt)
+                          acc
+                          (lp (cdr xs) (append (:- (cdr ev) :list) acc))))))))
+            (values cur-kt (%dedup-fact-keys raw-keys) overflowed?)))))))
 
 (def (%demand-watch-keys (d : frame-demand-descriptor)) => :list
   (using (dm d :- frame-demand-descriptor)
@@ -276,15 +277,14 @@
                         (%demand-watch-keys demand)
                         (frame-demand-descriptor-opaque-top? demand))
       ;; 2. Publish in shard table + O(1) epoch bucket tracker.
-      (mutex-lock! mu)
-      (hash-put! tbl id entry)
-      (if pin-epoch?
-        (begin
-          (epoch-tracker-add-locked! ep-tr ep-mask)
-          (fx-counter-add! r.stat-pinned 1))
-        (fx-counter-add! r.stat-watch-only 1))
-      (fx-counter-add! r.stat-live 1)
-      (mutex-unlock! mu)
+      (with-owned-mutex-wait mu
+        (hash-put! tbl id entry)
+        (if pin-epoch?
+          (begin
+            (epoch-tracker-add-locked! ep-tr ep-mask)
+            (fx-counter-add! r.stat-pinned 1))
+          (fx-counter-add! r.stat-watch-only 1))
+        (fx-counter-add! r.stat-live 1))
       (fx-counter-add! r.stat-registered 1)
       ;; 3. Catch up if a retraction committed after `eff-kt` and before indexing
       ;;    (fail-closed if bounded ring log overflowed past `+RETRACT-LOG-CAP+`!).
@@ -315,19 +315,21 @@
            (mu    (:- (vector-ref r.shard-mus si) :mutex))
            (tbl   (vector-ref r.shard-tbls si))
            (ep-tr (:- (vector-ref r.shard-epochs si) shard-epoch-tracker)))
-      (mutex-lock! mu)
-      (let ((raw (hash-get tbl id)))
-        (if (parked-cont-entry? raw)
-          (let ((pe (:- raw parked-cont-entry)))
-            (hash-remove! tbl id)
-            (%release-entry-locked! r ep-tr pe)
-            (mutex-unlock! mu)
-            (fx-counter-add! r.stat-unregistered 1)
-            (%remove-entry-watch! r pe)
-            #t)
+      (let ((removed
+             (with-owned-mutex-wait mu
+               (let ((raw (hash-get tbl id)))
+                 (if (parked-cont-entry? raw)
+                   (let ((pe (:- raw parked-cont-entry)))
+                     (hash-remove! tbl id)
+                     (%release-entry-locked! r ep-tr pe)
+                     pe)
+                   #f)))))
+        (if (parked-cont-entry? removed)
           (begin
-            (mutex-unlock! mu)
-            #f))))))
+            (fx-counter-add! r.stat-unregistered 1)
+            (%remove-entry-watch! r (:- removed parked-cont-entry))
+            #t)
+          #f)))))
 
 (def (%classify-action (pm : :fixnum) (fl : :fixnum) (used : :fixnum) (mx : :fixnum)) => :symbol
   (cond
@@ -351,27 +353,27 @@
            (tbl   (vector-ref rg.shard-tbls si))
            (ep-tr (:- (vector-ref rg.shard-epochs si) shard-epoch-tracker))
            (want  (if want-pin? 0 1)))
-      (mutex-lock! mu)
-      (let ((raw (hash-get tbl id)))
-        (if (and (parked-cont-entry? raw)
-                 (fx= (fx-counter-ref (parked-cont-entry-pin-state-box (:- raw parked-cont-entry))) want))
-          (let ((pe (:- raw parked-cont-entry)))
-            (if want-pin?
-              (let ((ep (fxand (fxmax 0 new-epoch) +CONT-EPOCH-MASK+)))
-                (fx-counter-set! (parked-cont-entry-pinned-epoch-box pe) ep)
-                (fx-counter-set! (parked-cont-entry-pin-state-box pe) 1)
-                (epoch-tracker-add-locked! ep-tr ep)
-                (fx-counter-add! rg.stat-watch-only -1)
-                (fx-counter-add! rg.stat-pinned 1))
-              (begin
-                (fx-counter-set! (parked-cont-entry-pin-state-box pe) 0)
-                (epoch-tracker-remove-locked! ep-tr (fx-counter-ref (parked-cont-entry-pinned-epoch-box pe)))
-                (fx-counter-add! rg.stat-pinned -1)
-                (fx-counter-add! rg.stat-watch-only 1)
-                (fx-counter-add! rg.stat-epoch-detaches 1)))
-            (mutex-unlock! mu)
-            #t)
-          (begin (mutex-unlock! mu) #f))))))
+      (if (with-owned-mutex-wait mu
+            (let ((raw (hash-get tbl id)))
+              (if (and (parked-cont-entry? raw)
+                       (fx= (fx-counter-ref (parked-cont-entry-pin-state-box (:- raw parked-cont-entry))) want))
+                (let ((pe (:- raw parked-cont-entry)))
+                  (if want-pin?
+                    (let ((ep (fxand (fxmax 0 new-epoch) +CONT-EPOCH-MASK+)))
+                      (fx-counter-set! (parked-cont-entry-pinned-epoch-box pe) ep)
+                      (fx-counter-set! (parked-cont-entry-pin-state-box pe) 1)
+                      (epoch-tracker-add-locked! ep-tr ep)
+                      (fx-counter-add! rg.stat-watch-only -1)
+                      (fx-counter-add! rg.stat-pinned 1))
+                    (begin
+                      (fx-counter-set! (parked-cont-entry-pin-state-box pe) 0)
+                      (epoch-tracker-remove-locked! ep-tr (fx-counter-ref (parked-cont-entry-pinned-epoch-box pe)))
+                      (fx-counter-add! rg.stat-pinned -1)
+                      (fx-counter-add! rg.stat-watch-only 1)
+                      (fx-counter-add! rg.stat-epoch-detaches 1)))
+                  #t)
+                #f)))
+        #t #f))))
 
 ;;; Tri-State QSBR Lease (`REQ-ANIP-7`, `InvertedWatchIndexSafety.lean` Thm 3):
 ;;; Detach (`PINNED -> WATCH-ONLY`) releases slab reclamation while keeping watch active.
@@ -389,15 +391,14 @@
     (let* ((si  (%shard-idx id))
            (mu  (:- (vector-ref rg.shard-mus si) :mutex))
            (tbl (vector-ref rg.shard-tbls si)))
-      (mutex-lock! mu)
-      (let ((raw (hash-get tbl id)))
-        (if (parked-cont-entry? raw)
-          (let* ((pe (:- raw parked-cont-entry))
-                 (p? (fx= (fx-counter-ref (parked-cont-entry-pin-state-box pe)) 1))
-                 (ep (fx-counter-ref (parked-cont-entry-pinned-epoch-box pe))))
-            (mutex-unlock! mu)
-            (values p? ep))
-          (begin (mutex-unlock! mu) (values #f -1)))))))
+      (with-owned-mutex-wait mu
+        (let ((raw (hash-get tbl id)))
+          (if (parked-cont-entry? raw)
+            (let* ((pe (:- raw parked-cont-entry))
+                   (p? (fx= (fx-counter-ref (parked-cont-entry-pin-state-box pe)) 1))
+                   (ep (fx-counter-ref (parked-cont-entry-pinned-epoch-box pe))))
+              (values p? ep))
+            (values #f -1)))))))
 
 ;;; Wait-free subscription probe (`ConcurrentTable` single-acquire load).
 (def (registry-watches-fact? (reg : continuation-registry) key) => :boolean
@@ -415,20 +416,19 @@
               (tbl   (vector-ref r.shard-tbls i))
               (ep-tr (:- (vector-ref r.shard-epochs i) shard-epoch-tracker))
               (dead  '()))
-          (mutex-lock! mu)
-          (hash-for-each
-            (lambda (_id e)
-              (let ((pe (:- e parked-cont-entry)))
-                (unless (%entry-live? pe)
-                  (set! dead (cons pe dead)))))
-            tbl)
-          (for-each
-            (lambda (item)
-              (let ((pe (:- item parked-cont-entry)))
-                (hash-remove! tbl (parked-cont-entry-id pe))
-                (%release-entry-locked! r ep-tr pe)))
-            dead)
-          (mutex-unlock! mu)
+          (with-owned-mutex-wait mu
+            (hash-for-each
+              (lambda (_id e)
+                (let ((pe (:- e parked-cont-entry)))
+                  (unless (%entry-live? pe)
+                    (set! dead (cons pe dead)))))
+              tbl)
+            (for-each
+              (lambda (item)
+                (let ((pe (:- item parked-cont-entry)))
+                  (hash-remove! tbl (parked-cont-entry-id pe))
+                  (%release-entry-locked! r ep-tr pe)))
+              dead))
           (for-each (lambda (item) (%remove-entry-watch! r (:- item parked-cont-entry))) dead)
           (let ((nd (length dead)))
             (when (fx> nd 0) (fx-counter-add! r.stat-unregistered nd))
@@ -443,14 +443,13 @@
         (let ((mu  (:- (vector-ref r.shard-mus i) :mutex))
               (tbl (vector-ref r.shard-tbls i))
               (local '()))
-          (mutex-lock! mu)
-          (hash-for-each
-            (lambda (_id e)
-              (let ((pe (:- e parked-cont-entry)))
-                (when (%entry-live? pe)
-                  (set! local (cons pe local)))))
-            tbl)
-          (mutex-unlock! mu)
+          (with-owned-mutex-wait mu
+            (hash-for-each
+              (lambda (_id e)
+                (let ((pe (:- e parked-cont-entry)))
+                  (when (%entry-live? pe)
+                    (set! local (cons pe local)))))
+              tbl))
           (lp (fx+ i 1) (append local acc)))))))
 
 (def (registry-live-count (reg : continuation-registry)) => :fixnum

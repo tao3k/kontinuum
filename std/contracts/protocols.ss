@@ -27,6 +27,7 @@
 ;;;   - Hygienic `define-poo-engine` & `define-yuanxu-feature-spec` macros.
 
 (import (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop
                  .defgeneric .defmethod .define-method-combination
@@ -203,6 +204,8 @@
   (protocol +std-contract-protocol+)
   (method-combination policy-append))
 
+(without-observation
+  (lambda ()
 (.defmethod (engine-contract-admissible? (engine (prototype ContractProtocolMixin.)) _ctx)
   (qualifier (contract-and))
   (element? EngineProtocolContract engine))
@@ -252,6 +255,7 @@
 (.defmethod (engine-extension-tags (engine (prototype ContractProtocolMixin.)))
   (qualifier policy-append)
   '(contract-protocol-verified))
+))
 
 ;; ============================================================================
 ;; 4. Reactive Slot-Read Causal-Cone Lenses & Idempotent Bundle Registry
