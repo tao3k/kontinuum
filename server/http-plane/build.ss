@@ -50,6 +50,8 @@
         "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
         "decision-collapse-coordinator"
+        "decision-head-runtime"
+        "decision-head-eval"
         "decision-head-adapter"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"
