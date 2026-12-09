@@ -2,8 +2,8 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Formal Machine-Checked Safety Proofs for Wave-4 Red-Team Closure
-  (`RT-22 .. RT-27`, `REQ-DELC-15`):
+  Formal Machine-Checked Safety Proofs for Tenant Revocation, Packstore Borrow Fence,
+  and Lineage Pool Concurrency (`RT-22 .. RT-27`, `REQ-DELC-15`):
     - RT-22a: Monotonic tenant revocation & no same-epoch burn-spent reset
     - RT-22b: Replay ring canonicalization (`0 -> 1`) & wraparound epoch fence
     - RT-23a: Atomic inflight borrow fence prevents Packstore/Coordinator UAF
@@ -16,7 +16,7 @@
   Strictly ZERO `sorry`, ZERO `axiom`.
 -/
 
-namespace Kontinuum.Wave4RedTeamClosureSafety
+namespace Kontinuum.TenantRevocationPackstoreBorrowAndLineagePoolSafety
 
 /-! ### RT-22: Epistemic Fabric Governor Monotonic Revocation & Replay Ring Wrap Fence -/
 
@@ -220,4 +220,4 @@ theorem rt27b_mcone_merge_blocks_stale_dred_or_closed_sup
   simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hEmit
   exact ⟨hEmit.1.1.1, hEmit.1.1.2, hEmit.1.2, hEmit.2⟩
 
-end Kontinuum.Wave4RedTeamClosureSafety
+end Kontinuum.TenantRevocationPackstoreBorrowAndLineagePoolSafety

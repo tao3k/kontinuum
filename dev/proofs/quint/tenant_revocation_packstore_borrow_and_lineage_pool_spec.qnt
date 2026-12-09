@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint + Apalache BMC Formal Spec for Wave-4 Red-Team Closure (RT-22 .. RT-27, REQ-DELC-15)
+// Quint + Apalache BMC Formal Spec for Tenant Revocation, Packstore Borrow & Lineage Pool (RT-22 .. RT-27, REQ-DELC-15)
 
-module wave4_redteam_closure_spec {
+module tenant_revocation_packstore_borrow_and_lineage_pool_spec {
   // RT-22: Epistemic Fabric Governor (monotonic revocation + replay wraparound epoch fence)
   var efg_revoked: bool
   var efg_ever_revoked: bool
@@ -387,7 +387,7 @@ module wave4_redteam_closure_spec {
   val inv_rt26_tx_graceful_safe = not(tx_stolen) and not(tx_closed_with_inflight)
   val inv_rt27_leased_fork_and_fresh_merge = (fork_unleased_gpu == 0) and not(mcone_emitted_stale)
 
-  val inv_all_wave4_safe =
+  val inv_all_revocation_lineage_safe =
     inv_rt22a_monotonic_revocation and
     inv_rt22b_no_wraparound_replay and
     inv_rt22_burn_conserved and
@@ -398,7 +398,7 @@ module wave4_redteam_closure_spec {
     inv_rt26_tx_graceful_safe and
     inv_rt27_leased_fork_and_fresh_merge
 
-  run test_wave4_closure =
+  run test_revocation_packstore_lineage_closure =
     init
       .then(efgAdmitFrame(true))
       .then(efgAdmitFrame(false))
@@ -416,5 +416,5 @@ module wave4_redteam_closure_spec {
       .expect(pack_freed == false)
       .then(packBorrowEnd)
       .then(packCloseAndFree)      // Inflight=0 -> safe free!
-      .expect(pack_freed == true and inv_all_wave4_safe)
+      .expect(pack_freed == true and inv_all_revocation_lineage_safe)
 }

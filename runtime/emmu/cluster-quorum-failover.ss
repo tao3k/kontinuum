@@ -12,6 +12,8 @@
 ;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-SMP.
 
 (import (only-in :std/crypto/digest sha256)
+        :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  +fnv32-offset+ +fnv32-prime+ hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
@@ -64,6 +66,8 @@
   cluster-quorum-verify-tx-seal
   cluster-quorum-step-tx!
   cluster-quorum-tx-record
+  cluster-quorum-close!
+  cluster-quorum-closed?
   cluster-quorum-telemetry
   cluster-quorum-evaluate-lease-pure
   cluster-quorum-step-circuit-pure
@@ -305,6 +309,7 @@
    default-failure-threshold
    default-cooldown-ms
    mu
+   closed-b
    leases
    circuits
    txs
@@ -340,17 +345,27 @@
       ft
       cd
       (make-mutex 'cluster-quorum-failover)
+      (make-atomic-fxbox 0)
       (make-hash-table)
       (make-hash-table)
       (make-hash-table)
       0 0 0 0 0 0 0 0 0)))
 
 (def (%with-cqf-lock coord thunk)
-  (let ((mu (ClusterQuorumFailoverCoordinator-mu coord)))
-    (mutex-lock! mu)
-    (unwind-protect
-      (thunk)
-      (mutex-unlock! mu))))
+  (with-owned-mutex-wait (ClusterQuorumFailoverCoordinator-mu coord)
+    (thunk)))
+
+(def (cluster-quorum-closed? coord)
+  (fx= (atomic-fxbox-ref (ClusterQuorumFailoverCoordinator-closed-b coord) (memory-order acquire)) 1))
+
+;; Exact-once quiescent shutdown fence (RT-41c): synchronizes with `mu` so no
+;; in-flight lease/circuit/tx transition mutates state after close returns.
+(def (cluster-quorum-close! coord)
+  (%with-cqf-lock coord
+    (lambda ()
+      (fx= (atomic-fxbox-swap!
+             (ClusterQuorumFailoverCoordinator-closed-b coord) 1 (memory-order acquire-release))
+           0))))
 
 (def (%audit-cqf-event! audit-ctrl event-kind tenant-domain http-status detail)
   (when (and audit-ctrl (AuditChainPolicyController? audit-ctrl) (> tenant-domain 0))
@@ -381,27 +396,38 @@
     (%with-cqf-lock
       coord
       (lambda ()
-        (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
-               (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0)))
-          (let-values (((admitted http-status lease-status reason quorum-needed)
-                        (cluster-quorum-evaluate-lease-pure
-                          td cs vg cv conflicting-higher-term? cur-term pterm cand-hash ttl)))
-            (if admitted
-              (let* ((exp-ms (+ ts ttl))
-                     (rec (make-QuorumLeaseRecord
-                            session-id td candidate-node-id pterm vg cs exp-ms)))
-                (hash-put! (ClusterQuorumFailoverCoordinator-leases coord) session-id rec)
-                (set! (ClusterQuorumFailoverCoordinator-leases-granted coord)
-                  (+ (ClusterQuorumFailoverCoordinator-leases-granted coord) 1))
-                (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
-                                   (string-append "cqf-lease-granted:" session-id))
-                (values #t http-status lease-status reason rec quorum-needed))
+        (if (cluster-quorum-closed? coord)
+          (values #f 503 'fenced 'coordinator-closed #f 0)
+          (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
+                 (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0)))
+            ;; RT-41b: Strict cross-tenant lease isolation — a different tenant
+            ;; can NEVER steal an existing session's lease record.
+            (if (and existing (not (= (QuorumLeaseRecord-tenant-domain existing) td)))
               (begin
                 (set! (ClusterQuorumFailoverCoordinator-leases-rejected coord)
                   (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
-                (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
-                                   (string-append "cqf-lease-rejected:" (symbol->string reason)))
-                (values #f http-status lease-status reason existing quorum-needed)))))))))
+                (%audit-cqf-event! audit-ctrl 'quota-reject td 403
+                                   (string-append "cqf-lease-tenant-mismatch:" session-id))
+                (values #f 403 'forbidden 'tenant-mismatch existing (+ (quotient cs 2) 1)))
+              (let-values (((admitted http-status lease-status reason quorum-needed)
+                            (cluster-quorum-evaluate-lease-pure
+                              td cs vg cv conflicting-higher-term? cur-term pterm cand-hash ttl)))
+                (if admitted
+                  (let* ((exp-ms (+ ts ttl))
+                         (rec (make-QuorumLeaseRecord
+                                session-id td candidate-node-id pterm vg cs exp-ms)))
+                    (hash-put! (ClusterQuorumFailoverCoordinator-leases coord) session-id rec)
+                    (set! (ClusterQuorumFailoverCoordinator-leases-granted coord)
+                      (+ (ClusterQuorumFailoverCoordinator-leases-granted coord) 1))
+                    (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
+                                       (string-append "cqf-lease-granted:" session-id))
+                    (values #t http-status lease-status reason rec quorum-needed))
+                  (begin
+                    (set! (ClusterQuorumFailoverCoordinator-leases-rejected coord)
+                      (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
+                    (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
+                                       (string-append "cqf-lease-rejected:" (symbol->string reason)))
+                    (values #f http-status lease-status reason existing quorum-needed)))))))))))
 
 (def (cluster-quorum-active-lease coord session-id)
   (%with-cqf-lock
@@ -433,33 +459,36 @@
     (%with-cqf-lock
       coord
       (lambda ()
-        (let* ((cb (%get-or-init-circuit! coord peer-id))
-               (prev-state (PeerCircuitBreaker-state cb))
-               (ft (or failure-threshold (PeerCircuitBreaker-failure-threshold cb)))
-               (cd (or cooldown-ms (PeerCircuitBreaker-cooldown-ms cb))))
-          (let-values (((allow? http-status next-state reason next-failures next-probe?)
-                        (cluster-quorum-step-circuit-pure
-                          prev-state
-                          (PeerCircuitBreaker-failures cb)
-                          ft
-                          (PeerCircuitBreaker-opened-at-ms cb)
-                          cd
-                          ts
-                          (PeerCircuitBreaker-probe-inflight? cb)
-                          event)))
-            (let* ((next-opened (if (and (eq? next-state 'open) (not (eq? prev-state 'open)))
-                                  ts
-                                  (PeerCircuitBreaker-opened-at-ms cb)))
-                   (updated (make-PeerCircuitBreaker
-                              peer-id next-state next-failures ft next-opened cd next-probe?)))
-              (when (and (not (eq? prev-state 'open)) (eq? next-state 'open))
-                (set! (ClusterQuorumFailoverCoordinator-circuit-trips coord)
-                  (+ (ClusterQuorumFailoverCoordinator-circuit-trips coord) 1)))
-              (when (and (eq? prev-state 'half-open) (eq? next-state 'closed))
-                (set! (ClusterQuorumFailoverCoordinator-circuit-recoveries coord)
-                  (+ (ClusterQuorumFailoverCoordinator-circuit-recoveries coord) 1)))
-              (hash-put! (ClusterQuorumFailoverCoordinator-circuits coord) peer-id updated)
-              (values allow? http-status next-state reason updated))))))))
+        (if (cluster-quorum-closed? coord)
+          (values #f 503 'open 'coordinator-closed
+                  (make-PeerCircuitBreaker peer-id 'open 0 1 0 1 #f))
+          (let* ((cb (%get-or-init-circuit! coord peer-id))
+                 (prev-state (PeerCircuitBreaker-state cb))
+                 (ft (or failure-threshold (PeerCircuitBreaker-failure-threshold cb)))
+                 (cd (or cooldown-ms (PeerCircuitBreaker-cooldown-ms cb))))
+            (let-values (((allow? http-status next-state reason next-failures next-probe?)
+                          (cluster-quorum-step-circuit-pure
+                            prev-state
+                            (PeerCircuitBreaker-failures cb)
+                            ft
+                            (PeerCircuitBreaker-opened-at-ms cb)
+                            cd
+                            ts
+                            (PeerCircuitBreaker-probe-inflight? cb)
+                            event)))
+              (let* ((next-opened (if (and (eq? next-state 'open) (not (eq? prev-state 'open)))
+                                    ts
+                                    (PeerCircuitBreaker-opened-at-ms cb)))
+                     (updated (make-PeerCircuitBreaker
+                                peer-id next-state next-failures ft next-opened cd next-probe?)))
+                (when (and (not (eq? prev-state 'open)) (eq? next-state 'open))
+                  (set! (ClusterQuorumFailoverCoordinator-circuit-trips coord)
+                    (+ (ClusterQuorumFailoverCoordinator-circuit-trips coord) 1)))
+                (when (and (eq? prev-state 'half-open) (eq? next-state 'closed))
+                  (set! (ClusterQuorumFailoverCoordinator-circuit-recoveries coord)
+                    (+ (ClusterQuorumFailoverCoordinator-circuit-recoveries coord) 1)))
+                (hash-put! (ClusterQuorumFailoverCoordinator-circuits coord) peer-id updated)
+                (values allow? http-status next-state reason updated)))))))))
 
 (def (cluster-quorum-peer-circuit-state coord peer-id)
   (%with-cqf-lock
@@ -546,48 +575,67 @@
     (%with-cqf-lock
       coord
       (lambda ()
-        (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-txs coord) tx-id))
-               (cur-phase (if existing (HandoffTxRecord-phase existing) 'idle))
-               (stored-hi (if existing (HandoffTxRecord-digest-hi existing) dhi))
-               (stored-lo (if existing (HandoffTxRecord-digest-lo existing) dlo))
-               (lease (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
-               (quorum-term (if lease (QuorumLeaseRecord-quorum-term lease) 0))
-               (lease-valid?
-                (and lease
-                     (= (QuorumLeaseRecord-tenant-domain lease) td)
-                     (string=? (QuorumLeaseRecord-owner-node-id lease) target-node-id)
-                     (<= ts (QuorumLeaseRecord-expires-at-ms lease)))))
-          (let-values (((admitted http-status next-phase idempotent? reason)
-                        (cluster-quorum-step-tx-phase-pure
-                          td cur-phase action lease-valid? seal-ok?
-                          stored-hi stored-lo dhi dlo quorum-term rt)))
-            (if admitted
-              (let ((rec (make-HandoffTxRecord
-                           tx-id session-id td source-node-id target-node-id
-                           rt next-phase dhi dlo seal-hex)))
-                (hash-put! (ClusterQuorumFailoverCoordinator-txs coord) tx-id rec)
-                (if idempotent?
-                  (set! (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord)
-                    (+ (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord) 1))
-                  (case next-phase
-                    ((prepared)
-                     (set! (ClusterQuorumFailoverCoordinator-tx-prepares coord)
-                       (+ (ClusterQuorumFailoverCoordinator-tx-prepares coord) 1)))
-                    ((committed)
-                     (set! (ClusterQuorumFailoverCoordinator-tx-commits coord)
-                       (+ (ClusterQuorumFailoverCoordinator-tx-commits coord) 1)))
-                    ((aborted)
-                     (set! (ClusterQuorumFailoverCoordinator-tx-aborts coord)
-                       (+ (ClusterQuorumFailoverCoordinator-tx-aborts coord) 1)))))
-                (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
-                                   (string-append "cqf-tx-" (symbol->string next-phase) ":" tx-id))
-                (values #t http-status next-phase idempotent? reason rec))
+        (if (cluster-quorum-closed? coord)
+          (values #f 503 'aborted #f 'coordinator-closed #f)
+          (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-txs coord) tx-id))
+                 (cur-phase (if existing (HandoffTxRecord-phase existing) 'idle))
+                 (identity-ok?
+                  (or (not existing)
+                      (and (= (HandoffTxRecord-tenant-domain existing) td)
+                           (string=? (HandoffTxRecord-session-id existing) session-id)
+                           (string=? (HandoffTxRecord-source-node-id existing) source-node-id)
+                           (string=? (HandoffTxRecord-target-node-id existing) target-node-id)))))
+            ;; RT-41b: Reject cross-tenant / cross-session / cross-node tx_id hijack fail-closed!
+            (if (not identity-ok?)
               (begin
                 (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)
                   (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
-                (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
-                                   (string-append "cqf-tx-rejected:" (symbol->string reason)))
-                (values #f http-status cur-phase #f reason existing)))))))))
+                (%audit-cqf-event! audit-ctrl 'quota-reject td 403
+                                   (string-append "cqf-tx-identity-mismatch:" tx-id))
+                (values #f 403 cur-phase #f 'tx-identity-mismatch existing))
+              (let* ((stored-hi (if existing (HandoffTxRecord-digest-hi existing) dhi))
+                     (stored-lo (if existing (HandoffTxRecord-digest-lo existing) dlo))
+                     (lease (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
+                     (quorum-term (if lease (QuorumLeaseRecord-quorum-term lease) 0))
+                     (lease-valid?
+                      (and lease
+                           (= (QuorumLeaseRecord-tenant-domain lease) td)
+                           (string=? (QuorumLeaseRecord-owner-node-id lease) target-node-id)
+                           (<= ts (QuorumLeaseRecord-expires-at-ms lease)))))
+                (let-values (((admitted http-status next-phase idempotent? reason)
+                              (cluster-quorum-step-tx-phase-pure
+                                td cur-phase action lease-valid? seal-ok?
+                                stored-hi stored-lo dhi dlo quorum-term rt)))
+                  (if admitted
+                    (let ((rec (if (and idempotent? existing)
+                                 existing
+                                 (make-HandoffTxRecord
+                                   tx-id session-id td source-node-id target-node-id
+                                   rt next-phase dhi dlo seal-hex))))
+                      (unless (and idempotent? existing)
+                        (hash-put! (ClusterQuorumFailoverCoordinator-txs coord) tx-id rec))
+                      (if idempotent?
+                        (set! (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord)
+                          (+ (ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord) 1))
+                        (case next-phase
+                          ((prepared)
+                           (set! (ClusterQuorumFailoverCoordinator-tx-prepares coord)
+                             (+ (ClusterQuorumFailoverCoordinator-tx-prepares coord) 1)))
+                          ((committed)
+                           (set! (ClusterQuorumFailoverCoordinator-tx-commits coord)
+                             (+ (ClusterQuorumFailoverCoordinator-tx-commits coord) 1)))
+                          ((aborted)
+                           (set! (ClusterQuorumFailoverCoordinator-tx-aborts coord)
+                             (+ (ClusterQuorumFailoverCoordinator-tx-aborts coord) 1)))))
+                      (%audit-cqf-event! audit-ctrl 'quota-admit td http-status
+                                         (string-append "cqf-tx-" (symbol->string next-phase) ":" tx-id))
+                      (values #t http-status next-phase idempotent? reason rec))
+                    (begin
+                      (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)
+                        (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
+                      (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
+                                         (string-append "cqf-tx-rejected:" (symbol->string reason)))
+                      (values #f http-status cur-phase #f reason existing))))))))))))
 
 (def (cluster-quorum-tx-record coord tx-id)
   (%with-cqf-lock

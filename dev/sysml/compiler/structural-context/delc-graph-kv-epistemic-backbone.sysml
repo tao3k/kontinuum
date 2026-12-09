@@ -355,8 +355,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             (activeAux >= 0 and activeAux <= 1);
     }
 
-    requirement def <'REQ-DELC-12'> Wave3RedTeamServingAndDelcClosureRequirement {
-        doc /* Wave-3 Red-Team Hardening & Unified Serving-Plane Residency Closure (RT-15..RT-21):
+    requirement def <'REQ-DELC-12'> ResidencyBorrowHeadroomAndEpochLeaseRequirement {
+        doc /* Serving-Plane Residency Borrow, Headroom Conservation & DELC-GraphKV Epoch/Lease Hardening (RT-15..RT-21):
              * (1) RT-15: RAII execution wave-borrow pinning prevents Use-After-Hibernate,
              *     Use-After-Condense, and premature release while `in_flight_borrows > 0`.
              * (2) RT-16: Conserved `live_avail_mib` headroom debit/credit prevents OS-reserve
@@ -373,7 +373,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              *     plus operator finiteness/contraction validation enforces `< 8%` (`< 800 bps`). */
     }
 
-    calc def Wave3RedTeamClosureSafe {
+    calc def ResidencyBorrowHeadroomAndEpochLeaseSafe {
         in borrowPinnedAgainstReclaim : Boolean;
         in liveAvailConservedDebit : Boolean;
         in auxRehydrateNominalOnly : Boolean;
@@ -513,8 +513,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
               ((bShared + (uUniq * bExpert) + bDraft) < (accepted * (bShared + (kActive * bExpert))))));
     }
 
-    requirement def <'REQ-DELC-15'> Wave4RedTeamFabricActorAndLineageClosureRequirement {
-        doc /* Wave-4 Red-Team Hardening across Fabric, Actor Protocol, Lineage, and DELC Session (RT-22..RT-27):
+    requirement def <'REQ-DELC-15'> TenantRevocationPackstoreBorrowAndLineagePoolRequirement {
+        doc /* Fabric Tenant Revocation, Packstore Borrow Fence, Lineage Pool & DELC Session Concurrency (RT-22..RT-27):
              * (1) RT-22: Epistemic Fabric Governor enforces monotonic tenant revocation (no re-register
              *     resurrection or same-epoch burn-spent reset), non-zero canonical replay digests, and
              *     automatic global rewind-epoch advancement on 256-slot replay-ring wraparound.
@@ -532,9 +532,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              *     waves/DRAM; `mcone-hole-actor` re-verifies live DRed epoch & supervisor health at merge. */
     }
 
-    requirement <'REQ-DELC-15'> reqDelc15 : Wave4RedTeamFabricActorAndLineageClosureRequirement;
+    requirement <'REQ-DELC-15'> reqDelc15 : TenantRevocationPackstoreBorrowAndLineagePoolRequirement;
 
-    calc def Wave4RedTeamClosureSafe {
+    calc def TenantRevocationPackstoreBorrowAndLineagePoolSafe {
         in fabricMonotonicRevokeAndWrapFence : Boolean;
         in packAndCoordInflightAndAtomicTier : Boolean;
         in lineagePoolSerializedAndAbortClean : Boolean;
@@ -616,8 +616,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             closedPoolRejectsOps;
     }
 
-    requirement def <'REQ-DELC-17'> Wave5RedTeamContinuationWireRingBackboneAndServingClosureRequirement {
-        doc /* Wave-5 Red-Team Hardening across Continuation, Wire-Ring, Backbone, Serving, and MoE Strata (RT-28..RT-33):
+    requirement def <'REQ-DELC-17'> MconeCoalescingContinuationAndStrataAdmissionRequirement {
+        doc /* Continuation Coalescing, QSBR Parking, Wire-Ring Borrow, Backbone, Serving & MoE Strata Hardening (RT-28..RT-33):
              * (1) RT-28: `mcone-wave-coalescer` re-checks `aborted?` under `:std/sync/mutex-guard`
              *     before launching `exec-batch-fn` (zero ghost GPU waves after abort) and fails closed
              *     all waiters on pre-fire/epoch exception (zero waiter deadlock).
@@ -636,9 +636,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              *     after `moe-strata-close!` with open-rechecked slot CAS and accurate skip telemetry. */
     }
 
-    requirement <'REQ-DELC-17'> reqDelc17 : Wave5RedTeamContinuationWireRingBackboneAndServingClosureRequirement;
+    requirement <'REQ-DELC-17'> reqDelc17 : MconeCoalescingContinuationAndStrataAdmissionRequirement;
 
-    calc def Wave5RedTeamClosureSafe {
+    calc def MconeCoalescingContinuationAndStrataAdmissionSafe {
         in coalescerAbortAndCatchSafe : Boolean;
         in contSwapDetachAndWatchCloneSafe : Boolean;
         in wireRingExclusiveBorrowSafe : Boolean;
@@ -654,8 +654,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             moeStrataPostCloseFrozen;
     }
 
-    requirement def <'REQ-DELC-18'> Wave6RedTeamOverclockFrontierShortCircuitCreditDualSlotAndSchedulerClosureRequirement {
-        doc /* Wave-6 Red-Team Hardening across Lazy Overclock, Frontier Governance, Short-Circuit Serving,
+    requirement def <'REQ-DELC-18'> LazyOverclockGovernanceAndShortCircuitServingRequirement {
+        doc /* Lazy Overclock, Frontier Governance, Short-Circuit Serving, Scheduler Credit, Dual-Slot & Frame Scheduler Hardening (RT-34..RT-39):
              * Scheduler Credit, Dual-Slot Pipeline, and Epistemic Frame Scheduler (RT-34..RT-39):
              * (1) RT-34: `lazy-overclock.ss` preserves pinned GPU-active hot-pool slab bytes as an
              *     eviction/shed floor on lane 0, releases Tier-1 hot-pool slabs on BOTH cold unload
@@ -680,9 +680,40 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              *     mirrors UI headroom atomically, and enforces an exact-once close freeze. */
     }
 
-    requirement <'REQ-DELC-18'> reqDelc18 : Wave6RedTeamOverclockFrontierShortCircuitCreditDualSlotAndSchedulerClosureRequirement;
+    requirement <'REQ-DELC-18'> reqDelc18 : LazyOverclockGovernanceAndShortCircuitServingRequirement;
 
-    calc def Wave6RedTeamClosureSafe {
+    requirement def GracefulDrainQuorumRollbackAndEpistemicGuardRequirement {
+        doc /* Graceful Drain, Quorum 2PC Failover, Rollback Engine, Distiller, M-Cone Verifier, VSync & Cut-Policy Hardening (RT-40..RT-45):
+             * continuation rollback engine, probationary distiller, M-Cone refinement verifier,
+             * VSync wave guard, and online cut policy (RT-40..RT-45):
+             * (1) RT-40: `emmu-graceful-drain-serving.ss` & `graceful-drain-checkpoint.ss` verify
+             *     ticket SHA-256 seal prior to acquiring flock or mutating live bank/store, stage
+             *     standby takeovers atomically, and verify recomputed sessions Merkle root &
+             *     quarantine counts on rehydration with zero raw mutexes.
+             * (2) RT-41: `emmu-cluster-quorum-serving.ss` & `cluster-quorum-failover.ss` issue
+             *     compensating 2PC abort on target-accept failure (zero orphan prepared tx), enforce
+             *     strict cross-tenant lease & tx identity isolation, preserve existing record on
+             *     idempotent replay, and enforce an exact-once quiescent close fence.
+             * (3) RT-42: `rollback-engine.ss` fails closed when `capture-unified-checkpoint!` fails
+             *     (never setting `ckpt-saved? = #t` or bypassing `restore-unified-checkpoint!`),
+             *     and binds live `fact-store-epoch` as `fact-revision` on save and restore.
+             * (4) RT-43: `probationary-distiller.ss` returns `'already-promoted` for repeated
+             *     identical `k=1` observations (zero duplicate promotion/auto-seal storms), purges
+             *     unscoped `cone-mask == 0` entries on any dirty cone, migrates all 5 locks to
+             *     `:std/sync/mutex-guard`, and adds an exact-once close fence.
+             * (5) RT-44: `mcone-hole-mop.ss` eliminates 32-hole modulo write-cone aliasing, fails
+             *     closed on malformed unterminated `{{HOLE:` templates, makes `verify-mcone-refinement-trace`
+             *     sound (checking non-interference, wave epoch, and resumed hole count <= clean parked),
+             *     bounds trace recorder, and migrates all 4 locks to `:std/sync/mutex-guard`.
+             * (6) RT-45: `vsync-wave-guard.ss` synchronizes `close!` under `mu` via `:std/sync/mutex-guard`
+             *     (quiescent drain-before-return) and reads eagerly materialized POO flags;
+             *     `online-cut-policy.ss` moves `%last-exec-plan` to lock-free `atomic-box` and bounds
+             *     replay length against `max-seq-len`. */
+    }
+
+    requirement <'REQ-DELC-20'> reqDelc20 : GracefulDrainQuorumRollbackAndEpistemicGuardRequirement;
+
+    calc def LazyOverclockGovernanceAndShortCircuitServingSafe {
         in lazyOverclockPinnedWarmDestroySafe : Boolean;
         in frontierAntiDosResidualOverflowSafe : Boolean;
         in shortCircuitPerItemEnvelopeCloseSafe : Boolean;
@@ -763,6 +794,22 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             closedCoordinatorRejectsOps;
     }
 
+    calc def GracefulDrainQuorumRollbackAndEpistemicGuardSafe {
+        in drainStagedTakeoverAndMerkleSafe : Boolean;
+        in quorum2pcAbortAndTenantIsolatedSafe : Boolean;
+        in rollbackUnifiedGateAndFactRevSafe : Boolean;
+        in distillerK1DedupZeroConeCloseSafe : Boolean;
+        in mconeNoAliasAndSoundVerifierSafe : Boolean;
+        in vsyncQuiescentAndAtomicCutSafe : Boolean;
+        return ok : Boolean =
+            drainStagedTakeoverAndMerkleSafe and
+            quorum2pcAbortAndTenantIsolatedSafe and
+            rollbackUnifiedGateAndFactRevSafe and
+            distillerK1DedupZeroConeCloseSafe and
+            mconeNoAliasAndSoundVerifierSafe and
+            vsyncQuiescentAndAtomicCutSafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -795,22 +842,24 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ServerRedTeamAndPillar6Safe(true, true, true, true, true, 284, true, 4, 20, 128, 32);
         attribute p11MemoryFloorResidency : Boolean =
             SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
-        attribute p12Wave3RedTeamClosure : Boolean =
-            Wave3RedTeamClosureSafe(true, true, true, true, true, true, true);
+        attribute p12ResidencyBorrowAndEpochLease : Boolean =
+            ResidencyBorrowHeadroomAndEpochLeaseSafe(true, true, true, true, true, true, true);
         attribute p13SingleAuthorityEmmuKv : Boolean =
             SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 0, 0, true, false, true, 256, 32, true, 100, 5, true);
         attribute p14SingleAuthorityStrataResidency : Boolean =
             SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
-        attribute p15Wave4RedTeamClosure : Boolean =
-            Wave4RedTeamClosureSafe(true, true, true, true, true, true);
+        attribute p15TenantRevocationAndLineagePool : Boolean =
+            TenantRevocationPackstoreBorrowAndLineagePoolSafe(true, true, true, true, true, true);
         attribute p16SingleAuthorityLineagePool : Boolean =
             SingleAuthorityLineagePoolSafe(0, 0, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
-        attribute p17Wave5RedTeamClosure : Boolean =
-            Wave5RedTeamClosureSafe(true, true, true, true, true, true);
-        attribute p18Wave6RedTeamClosure : Boolean =
-            Wave6RedTeamClosureSafe(true, true, true, true, true, true);
+        attribute p17MconeContinuationAndStrataAdmission : Boolean =
+            MconeCoalescingContinuationAndStrataAdmissionSafe(true, true, true, true, true, true);
+        attribute p18LazyOverclockGovernanceServing : Boolean =
+            LazyOverclockGovernanceAndShortCircuitServingSafe(true, true, true, true, true, true);
         attribute p19SingleAuthorityDecodeSpeculative : Boolean =
             SingleAuthorityDecodeSpeculativeSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 2, 8, 4, 8, 0, 4, true);
+        attribute p20GracefulDrainQuorumRollbackGuard : Boolean =
+            GracefulDrainQuorumRollbackAndEpistemicGuardSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -852,9 +901,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
         attribute n19RejectPinningDeadlockOrFloorOverflow : Boolean =
             not SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 5400, 5120, 4950, 256, 9000, 10159, 1, 1);
         attribute n20RejectBorrowHibernateOrSplitBrain : Boolean =
-            not Wave3RedTeamClosureSafe(false, true, true, false, true, true, true);
+            not ResidencyBorrowHeadroomAndEpochLeaseSafe(false, true, true, false, true, true, true);
         attribute n21RejectJtmsWipeOrGraftReplay : Boolean =
-            not Wave3RedTeamClosureSafe(true, true, true, true, false, false, true);
+            not ResidencyBorrowHeadroomAndEpochLeaseSafe(true, true, true, true, false, false, true);
         attribute n22RejectParallelServerKvWheel : Boolean =
             not SingleAuthorityEmmuKvConvergenceSafe(1, true, true, true, 0, 0, true, false, false, 256, 32, true, 100, 5, true);
         attribute n23RejectUnwiredServerPlannerBypass : Boolean =
@@ -868,9 +917,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
         attribute n27RejectNegativeTrafficWindowOrPinnedDrift : Boolean =
             not SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, -1, -5, 1, 8, 1024, 512, 256, true);
         attribute n28RejectFabricRevokeResurrectOrPackUaf : Boolean =
-            not Wave4RedTeamClosureSafe(false, false, true, true, true, true);
+            not TenantRevocationPackstoreBorrowAndLineagePoolSafe(false, false, true, true, true, true);
         attribute n29RejectUnleasedForkOrStaleMconeMerge : Boolean =
-            not Wave4RedTeamClosureSafe(true, true, true, true, true, false);
+            not TenantRevocationPackstoreBorrowAndLineagePoolSafe(true, true, true, true, true, false);
         attribute n30RejectParallelServerLineageOrRawMutex : Boolean =
             not SingleAuthorityLineagePoolSafe(1, 8, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
         attribute n31RejectSeqlockQuarantineLeakOrOddParity : Boolean =
@@ -878,29 +927,34 @@ package KontinuumDelcGraphKvEpistemicBackbone {
         attribute n32RejectCursorRegressionOrTruncatedCycleCheck : Boolean =
             not SingleAuthorityLineagePoolSafe(0, 0, true, true, false, true, true, 0, 4, 5, 12, 8, 6, 4, 0, 16, 32, true);
         attribute n33RejectCoalescerAbortEscapeOrWatchCloneUaf : Boolean =
-            not Wave5RedTeamClosureSafe(false, false, true, true, true, true);
+            not MconeCoalescingContinuationAndStrataAdmissionSafe(false, false, true, true, true, true);
         attribute n34RejectRingWrapClobberOrBackboneToctou : Boolean =
-            not Wave5RedTeamClosureSafe(true, true, false, false, false, false);
+            not MconeCoalescingContinuationAndStrataAdmissionSafe(true, true, false, false, false, false);
         attribute n35RejectPinnedSlabYankOrAntiDosReset : Boolean =
-            not Wave6RedTeamClosureSafe(false, false, true, true, true, true);
+            not LazyOverclockGovernanceAndShortCircuitServingSafe(false, false, true, true, true, true);
         attribute n36RejectElevatorHijackOrDoubleGpuExec : Boolean =
-            not Wave6RedTeamClosureSafe(true, true, false, false, false, false);
+            not LazyOverclockGovernanceAndShortCircuitServingSafe(true, true, false, false, false, false);
         attribute n37RejectParallelServerDraftOrRawMutex : Boolean =
             not SingleAuthorityDecodeSpeculativeSafe(1, 19, true, true, true, true, true, true, 0, 0, 0, 2, 8, 4, 8, 0, 4, true);
         attribute n38RejectUafDestroyWhileBorrowedOrSwapLeak : Boolean =
             not SingleAuthorityDecodeSpeculativeSafe(0, 0, true, false, true, true, true, true, 1, 1, 2, 2, 8, 4, 8, 0, 4, true);
         attribute n39RejectStalePrefixRollbackOrUnboundedWindow : Boolean =
             not SingleAuthorityDecodeSpeculativeSafe(0, 0, true, true, false, false, false, true, 0, 0, 0, 2, 8, 12, 8, 5, 4, true);
+        attribute n40RejectTakeoverWipeOrCrossTenantHijack : Boolean =
+            not GracefulDrainQuorumRollbackAndEpistemicGuardSafe(false, false, true, true, true, true);
+        attribute n41RejectRollbackBypassOrUnsoundMconeVerifier : Boolean =
+            not GracefulDrainQuorumRollbackAndEpistemicGuardSafe(true, true, false, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
-            p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
-            p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
-            p16SingleAuthorityLineagePool and p17Wave5RedTeamClosure and p18Wave6RedTeamClosure and
-            p19SingleAuthorityDecodeSpeculative and
+            p12ResidencyBorrowAndEpochLease and p13SingleAuthorityEmmuKv and
+            p14SingleAuthorityStrataResidency and p15TenantRevocationAndLineagePool and
+            p16SingleAuthorityLineagePool and p17MconeContinuationAndStrataAdmission and
+            p18LazyOverclockGovernanceServing and p19SingleAuthorityDecodeSpeculative and
+            p20GracefulDrainQuorumRollbackGuard and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -920,6 +974,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n33RejectCoalescerAbortEscapeOrWatchCloneUaf and n34RejectRingWrapClobberOrBackboneToctou and
             n35RejectPinnedSlabYankOrAntiDosReset and n36RejectElevatorHijackOrDoubleGpuExec and
             n37RejectParallelServerDraftOrRawMutex and n38RejectUafDestroyWhileBorrowedOrSwapLeak and
-            n39RejectStalePrefixRollbackOrUnboundedWindow;
+            n39RejectStalePrefixRollbackOrUnboundedWindow and
+            n40RejectTakeoverWipeOrCrossTenantHijack and n41RejectRollbackBypassOrUnsoundMconeVerifier;
     }
 }

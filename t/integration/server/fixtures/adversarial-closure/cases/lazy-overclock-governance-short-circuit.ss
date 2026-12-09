@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-6 Red-Team Closure E2E & True-SMP Concurrency Verification Suite
-;;; (`t/integration/server/wave6-redteam-closure-e2e-test.ss`, `REQ-DELC-18`).
+;;; Adversarial Closure Fixture: Lazy Overclock, Governance & Short-Circuit Serving
+;;; (`REQ-DELC-18`, `RT-34..RT-39`).
 ;;;
-;;; Directly verifies all 6 proven Wave-6 Blue-Team closures:
+;;; Directly verifies all 6 domain closures:
 ;;;   - RT-34: `lazy-overclock.ss` pinned-active hot-pool slab eviction/shed floor,
 ;;;            warm-export slab cleanup, and exact-once atomic destroy freeze.
 ;;;   - RT-35: `frontier-governance*.ss` cumulative <= 500 us anti-DoS cap without
@@ -38,13 +38,13 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
-(export wave6-redteam-closure-e2e-test)
+(export lazy-overclock-governance-short-circuit-test)
 
 (def (%w6-make-req ebits)
   (make-epistemic-request-desc 9999 0 1 0 0 0 0 0 0 1 #t #t 1400 2000000 ebits))
 
-(def wave6-redteam-closure-e2e-test
-  (test-suite "Wave-6 Red-Team Closure E2E & True-SMP Verification (RT-34..RT-39)"
+(def lazy-overclock-governance-short-circuit-test
+  (test-suite "Adversarial Fixture: Lazy Overclock, Governance & Short-Circuit Serving (REQ-DELC-18)"
 
     (test-case "RT-34: Lazy Overclock pinned-slab shed floor, warm-export slab release & destroy freeze"
       (let* ((eb (* 4 1024 1024))
@@ -123,7 +123,7 @@
                  => 'reject-closed))))
 
     (test-case "RT-36: Short-Circuit Serving concurrent per-item L2 isolation & exact-once close"
-      (let* ((dir  (string-append "/tmp/kont-w6-sc-" (number->string (random-integer 1000000))))
+      (let* ((dir  (string-append "/tmp/kont-fx-sc-" (number->string (random-integer 1000000))))
              (sp   (epistemic-serving-plane-create "w6-sc" dir "m" "g" "a" 64))
              (fwht (u64vector 1 2 3 4 5)))
         (create-directory* dir)

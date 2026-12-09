@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Hardened Blue-Team Formal Specification for Wave-3 Red-Team Closures
+// Hardened Blue-Team Formal Specification for Residency Borrow, Headroom & Epoch/Lease Safety
 // (`REQ-DELC-12`, `RT-15 .. RT-21`):
 //   1. RT-15: RAII / Lease-Pinned Execution Wave Borrows prevent Use-After-Hibernate
 //             and Use-After-Condense across all 4 MemoryFloorGovernor reclaim stages.
@@ -17,7 +17,7 @@
 //   7. RT-21: Per-(src, dst, sym) AST Def-Use bridge accounting over validated blocks
 //             strictly enforces `< 8%` (`< 800 bps`) ceiling.
 
-module wave3_redteam_closure_spec {
+module residency_borrow_headroom_and_epoch_lease_spec {
   // ---- Constants ----
   pure val TOTAL_RAM: int = 32768
   pure val OS_RESERVE: int = 8192
@@ -457,7 +457,7 @@ module wave3_redteam_closure_spec {
   val inv_rt21_ast_bridge_strict_8pct =
     bridge_admitted implies (bridge_valid_blocks and ((bridge_true_tokens * 10000) / BRIDGE_TOTAL_TOKS < 800))
 
-  val inv_all_wave3_safe =
+  val inv_all_residency_epoch_safe =
     inv_rt15_borrow_safety and
     inv_rt16_headroom_conserved and
     inv_rt17_no_aux_under_non_nominal and
@@ -470,26 +470,26 @@ module wave3_redteam_closure_spec {
   run test_rt15_to_rt21_hardened_e2e = {
     init
       .then(acquire_aux_borrow)
-      .expect(inv_all_wave3_safe)
+      .expect(inv_all_residency_epoch_safe)
       .then(release_aux_borrow)
       .then(stage4_hibernate_aux)
-      .expect(aux_hibernated and inv_all_wave3_safe)
+      .expect(aux_hibernated and inv_all_residency_epoch_safe)
       .then(shift_pressure(2))
       .then(server_check_admit(0))
-      .expect(not(split_brain_admitted) and inv_all_wave3_safe)
+      .expect(not(split_brain_admitted) and inv_all_residency_epoch_safe)
       .then(shift_pressure(0))
       .then(rehydrate_aux_nominal_only)
-      .expect(not(aux_hibernated) and inv_all_wave3_safe)
+      .expect(not(aux_hibernated) and inv_all_residency_epoch_safe)
       .then(jtms_perm_refute)
       .then(jtms_ephemeral_assert_just)
       .expect(sup_join(jtms_perm, jtms_ephem) == 3)
       .then(jtms_clear_ephemeral)
-      .expect(sup_join(jtms_perm, jtms_ephem) == 2 and inv_all_wave3_safe)
+      .expect(sup_join(jtms_perm, jtms_ephem) == 2 and inv_all_residency_epoch_safe)
       .then(unpack_graft(1, LEASE_EPOCH))
       .then(unpack_graft(1, LEASE_EPOCH)) // replay rejected!
       .then(unpack_graft(2, 99))          // epoch mismatch rejected!
-      .expect(burn_spent == 1 and inv_all_wave3_safe)
+      .expect(burn_spent == 1 and inv_all_residency_epoch_safe)
       .then(plan_ast_bridge(12, true))
-      .expect(not(bridge_admitted) and inv_all_wave3_safe)
+      .expect(not(bridge_admitted) and inv_all_residency_epoch_safe)
   }
 }

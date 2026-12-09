@@ -2,8 +2,8 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Formal Machine-Checked Safety Proofs for Wave-3 Red-Team Closures
-  (`REQ-DELC-12`, `RT-15 .. RT-21`):
+  Formal Machine-Checked Safety Proofs for Residency Borrow, Headroom Conservation,
+  and Epoch/Lease Hardening (`REQ-DELC-12`, `RT-15 .. RT-21`):
     - RT-15: RAII / Lease-Pinned Execution Wave Borrows prevent Use-After-Hibernate,
              Use-After-Condense, and premature release while in-flight borrows > 0.
     - RT-16: Conserved `live_avail_mib` headroom debit/credit prevents back-to-back
@@ -24,7 +24,7 @@
   Zero `sorry`, zero custom `axiom`, compiled with `-DwarningAsError=true`.
 -/
 
-namespace Kontinuum.Wave3RedTeamClosureSafety
+namespace Kontinuum.ResidencyBorrowHeadroomAndEpochLeaseSafety
 
 -- ============================================================================
 -- 1. RT-15: RAII Wave-Borrow Pinning Against Reclamation / Release
@@ -357,4 +357,4 @@ theorem ast_bridge_admitted_implies_strict_8pct_and_valid
   simp [Bool.and_eq_true] at hAdmit
   exact ⟨hAdmit.1.1, hAdmit.1.2, hAdmit.2⟩
 
-end Kontinuum.Wave3RedTeamClosureSafety
+end Kontinuum.ResidencyBorrowHeadroomAndEpochLeaseSafety

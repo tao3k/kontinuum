@@ -13,6 +13,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :clan/poo/object .def .o .mix .@ .call object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -342,14 +343,24 @@
                   regime-name (:- prefix :string) tot-skel hvec ni? dred-epoch 1 u-w))))
           (let* ((mend (%str-find-sub template "}}" (fx+ mstart 7))))
             (if (not mend)
-              (let ((tail (substring template pos tlen)))
+              ;; RT-44b: Malformed unterminated `{{HOLE:` marker MUST fail closed
+              ;; (`non-interfering? = #f`) and preserve actual `union-write-cone`!
+              (let* ((tail (substring template pos tlen))
+                     (hvec (list->vector (reverse holes-rev)))
+                     (u-w  (let uloop ((k 0) (acc 0))
+                             (if (fx>= k (vector-length hvec))
+                               acc
+                               (uloop (fx+ k 1)
+                                      (fxior acc (typed-hole-spec-write-cone
+                                                   (:- (vector-ref hvec k) typed-hole-spec))))))))
                 (telemetry-sink-record-slot! default-mcone-mop-telemetry-sink 0 1)
+                (telemetry-sink-record-slot! default-mcone-mop-telemetry-sink 2 1)
                 (make-mcone-hole-dag
                   regime-name
                   (if prefix (:- prefix :string) tail)
                   (fx+ skel-toks (%estimate-skel-tokens tail))
-                  (list->vector (reverse holes-rev))
-                  #t dred-epoch 1 0))
+                  hvec
+                  #f dred-epoch 1 u-w))
               (let* ((seg   (substring template pos mstart))
                      (stoks (fx+ skel-toks (%estimate-skel-tokens seg)))
                      (inner (substring template (fx+ mstart 7) mend))
@@ -359,8 +370,11 @@
                               (%parse-contract-kind
                                 (substring inner (fx+ (:- colon :fixnum) 1) (string-length inner)))
                               'non-empty))
-                     ;; Disjoint 52-bit write cone bit (bits 12..43), shared read cone bit 0.
-                     (wbit  (fxarithmetic-shift-left 1 (fx+ 12 (fxmodulo hidx 32))))
+                     ;; RT-44a: Disjoint 52-bit write cone bit (bits 12..43). When `hidx >= 32`,
+                     ;; emit `0` instead of modulo aliasing so `certify-mcone-non-interference?` rejects!
+                     (wbit  (if (fx< hidx 32)
+                              (fxarithmetic-shift-left 1 (fx+ 12 hidx))
+                              0))
                      (nhole (make-typed-hole-spec
                               hidx hname ckind 1 wbit 1 max-hole-toks
                               (make-noop-span-oracle-iface)
@@ -567,10 +581,8 @@
            (or (eq? regime MConeToolCallRegime.) (eq? regime ToolCallRegime.)))
       (%verify-hole-contract-tool hspec txt))
      (else
-      (mutex-lock! %mcone-clos-fallback-mu)
-      (and (unwind-protect
-             (verify-hole-type-contract regime hspec txt)
-             (mutex-unlock! %mcone-clos-fallback-mu))
+      (and (with-owned-mutex-wait %mcone-clos-fallback-mu
+             (verify-hole-type-contract regime hspec txt))
            #t)))))
 
 (def (admit-mcone-parallel-batch?-fast policy ledger (req : mcone-batch-admission-req)) => :boolean
@@ -578,12 +590,9 @@
     (if (and (fx= cur-ep %admit-mcone-base-epoch)
              (eq? policy MConeBatchAdmissionPolicy.))
       (%admit-mcone-batch-core %mcone-default-max-vsync-us ledger req)
-      (begin
-        (mutex-lock! %mcone-clos-fallback-mu)
-        (and (unwind-protect
-               (admit-mcone-parallel-batch? policy ledger req)
-               (mutex-unlock! %mcone-clos-fallback-mu))
-             #t)))))
+      (and (with-owned-mutex-wait %mcone-clos-fallback-mu
+             (admit-mcone-parallel-batch? policy ledger req))
+           #t))))
 
 ;; ============================================================================
 ;; 6. Executable Quint Trace-Refinement Checker (Zero Model-Code Drift)
@@ -600,13 +609,16 @@
   transparent: #t
   final: #t)
 
+(def +mcone-trace-max-events+ 4096)
+
 (defstruct mcone-trace-recorder
-  ((mu         : :t)
-   (events-rev : :list))
+  ((mu          : :mutex)
+   (event-count : :fixnum)
+   (events-rev  : :list))
   final: #t)
 
 (def (make-mcone-trace-recorder-empty) => mcone-trace-recorder
-  (make-mcone-trace-recorder (make-mutex 'mcone-trace-rec) '()))
+  (make-mcone-trace-recorder (make-mutex 'mcone-trace-rec) 0 '()))
 
 (def (record-mcone-trace-event! (rec : mcone-trace-recorder)
                                 (kind : :symbol)
@@ -614,17 +626,18 @@
                                 (arg-b : :fixnum := 0)
                                 (flag-ok? : :boolean := #t)) => :void
   (using (r rec :- mcone-trace-recorder)
-    (mutex-lock! r.mu)
-    (unwind-protect
-      (set! r.events-rev
-            (cons (make-mcone-trace-event kind arg-a arg-b flag-ok?) r.events-rev))
-      (mutex-unlock! r.mu)))
+    (with-owned-mutex-wait r.mu
+      (when (fx< r.event-count +mcone-trace-max-events+)
+        (set! r.events-rev
+              (cons (make-mcone-trace-event kind arg-a arg-b flag-ok?) r.events-rev))
+        (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
 (def (mcone-trace-recorder-events (rec : mcone-trace-recorder)) => :list
   (using (r rec :- mcone-trace-recorder)
-    (mutex-lock! r.mu)
-    (:- (unwind-protect (reverse r.events-rev) (mutex-unlock! r.mu)) :list)))
+    (:- (with-owned-mutex-wait r.mu
+          (reverse r.events-rev))
+        :list)))
 
 ;; Replays a live Scheme kernel trace against EVERY Quint state-machine invariant
 ;; (`invFourDimLeaseConserved`, `invZeroOrphanOnTerminal`, `invExactOnceDone`,
@@ -670,17 +683,22 @@
                  (set! cont-dirty  (make-vector a #f))
                  (set! cont-epoch  (make-vector a dred-ep)))))
             ((resolve-det)
-             (when (and (eq? phase 'active) (fx>= a 0) (fx< a num-holes))
-               (if (not ok)
-                 (set! ill-typed (fx+ ill-typed 1))
-                 (begin
-                   (vector-set! hole-status a 'committed)
-                   (set! active-actors (fxmax 0 (fx- active-actors 1)))))))
+             (if (not (eq? phase 'active))
+               (set! fail-reason 'action-outside-active)
+               (when (and (fx>= a 0) (fx< a num-holes))
+                 (if (not ok)
+                   (set! ill-typed (fx+ ill-typed 1))
+                   (begin
+                     (vector-set! hole-status a 'committed)
+                     (set! active-actors (fxmax 0 (fx- active-actors 1))))))))
             ((park-hole)
-             (when (and (eq? phase 'active) (fx>= a 0) (fx< a num-holes))
-               (vector-set! hole-status a 'parked)
-               (vector-set! cont-dirty a #f)
-               (vector-set! cont-epoch a dred-ep)))
+             (if (not (eq? phase 'active))
+               (set! fail-reason 'action-outside-active)
+               (when (and (fx>= a 0) (fx< a num-holes))
+                 (let ((park-ep (if (fx> b 0) b dred-ep)))
+                   (vector-set! hole-status a 'parked)
+                   (vector-set! cont-dirty a (not (fx= park-ep dred-ep)))
+                   (vector-set! cont-epoch a park-ep)))))
             ((dred-invalidate)
              (set! dred-ep (fx+ dred-ep 1))
              (let dloop ((i 0))
@@ -689,8 +707,22 @@
                    (vector-set! cont-dirty i #t))
                  (dloop (fx+ i 1)))))
             ((fire-coalesced-wave)
-             (if (fx= num-holes 0)
-               (set! fail-reason 'gpu-wave-on-pure-skeleton)
+             ;; RT-44c: Sound refinement verification — reject GPU wave when not active,
+             ;; on pure skeleton (`num-holes == 0`), when non-interference is false, when
+             ;; wave epoch disagrees with live `dred-ep`, or when claimed resumed holes `a`
+             ;; exceeds clean non-stale parked holes `clean-n`!
+             (cond
+              ((not (eq? phase 'active))
+               (set! fail-reason 'action-outside-active))
+              ((fx= num-holes 0)
+               (set! fail-reason 'gpu-wave-on-pure-skeleton))
+              ((not non-interf?)
+               (set! fail-reason 'non-interfering-wave))
+              ((not ok)
+               (set! ill-typed (fx+ ill-typed 1)))
+              (else
+               (when (and (fx> b 0) (not (fx= b dred-ep)))
+                 (set! stale-resumes (fx+ stale-resumes 1)))
                (let ((clean-n 0))
                  (let wloop ((i 0))
                    (when (fx< i num-holes)
@@ -704,8 +736,10 @@
                            (set! clean-n (fx+ clean-n 1))
                            (vector-set! hole-status i 'running))))
                      (wloop (fx+ i 1))))
+                 (when (fx> a clean-n)
+                   (set! stale-resumes (fx+ stale-resumes (fx- a clean-n))))
                  (when (fx> clean-n 0)
-                   (set! gpu-waves (fx+ gpu-waves 1))))))
+                   (set! gpu-waves (fx+ gpu-waves 1)))))))
             ((contract-fail)
              (set! phase 'closed)
              (set! active-actors 0)

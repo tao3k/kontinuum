@@ -14,7 +14,8 @@
 ;;;   - `POST /v1/protocols/quorum/tx/step`
 ;;;   - `POST /v1/protocols/quorum/failover-orchestrate`
 
-(import :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
+(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -52,18 +53,15 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%cqf-ensure-global-coord!)
-  (mutex-lock! *cqf-serving-mu*)
-  (unwind-protect
-    (begin
-      (unless (ClusterQuorumFailoverCoordinator? *cqf-serving-coord*)
-        (let ((br (current-emmu-distributed-protocol-bridge)))
-          (set! *cqf-serving-coord*
-                (make-cluster-quorum-failover-coordinator
-                  (if (DistributedProtocolBridge? br)
-                    (DistributedProtocolBridge-node-id br)
-                    "kontinuum-emmu-node")))))
-      *cqf-serving-coord*)
-    (mutex-unlock! *cqf-serving-mu*)))
+  (with-owned-mutex-wait *cqf-serving-mu*
+    (unless (ClusterQuorumFailoverCoordinator? *cqf-serving-coord*)
+      (let ((br (current-emmu-distributed-protocol-bridge)))
+        (set! *cqf-serving-coord*
+              (make-cluster-quorum-failover-coordinator
+                (if (DistributedProtocolBridge? br)
+                  (DistributedProtocolBridge-node-id br)
+                  "kontinuum-emmu-node")))))
+    *cqf-serving-coord*))
 
 (def (current-emmu-cluster-quorum-coordinator)
   (%cqf-ensure-global-coord!))
@@ -74,8 +72,7 @@
        lease-ttl-ms: (lease-ttl-ms 15000)
        failure-threshold: (failure-threshold 2)
        cooldown-ms: (cooldown-ms 5000))
-  (mutex-lock! *cqf-serving-mu*)
-  (unwind-protect
+  (with-owned-mutex-wait *cqf-serving-mu*
     (let ((c (make-cluster-quorum-failover-coordinator
                node-id
                cluster-size: cluster-size
@@ -83,8 +80,7 @@
                failure-threshold: failure-threshold
                cooldown-ms: cooldown-ms)))
       (set! *cqf-serving-coord* c)
-      c)
-    (mutex-unlock! *cqf-serving-mu*)))
+      c)))
 
 (def (make-emmu-cluster-quorum-node-bundle
        (node-id : :string)
@@ -268,6 +264,8 @@
                       td sid src-id dst-id pterm dhi dlo 'prepare))
          (commit-seal (cluster-quorum-compute-tx-seal
                         td sid src-id dst-id pterm dhi dlo 'commit))
+         (abort-seal (cluster-quorum-compute-tx-seal
+                       td sid src-id dst-id pterm dhi dlo 'abort))
          (prep-payload
           (hash ("tenant_domain" td)
                 ("tx_id" txid)
@@ -291,6 +289,18 @@
                 ("digest_hi" dhi)
                 ("digest_lo" dlo)
                 ("seal_hex" commit-seal)
+                ("now_ms" now-ms)))
+         (abort-payload
+          (hash ("tenant_domain" td)
+                ("tx_id" txid)
+                ("session_id" sid)
+                ("source_node_id" src-id)
+                ("target_node_id" dst-id)
+                ("action" "abort")
+                ("quorum_term" pterm)
+                ("digest_hi" dhi)
+                ("digest_lo" dlo)
+                ("seal_hex" abort-seal)
                 ("now_ms" now-ms))))
     (let-values (((pok? pcode _pj)
                   (%peer-http-post dst-host dst-port "/v1/protocols/quorum/tx/step" prep-payload)))
@@ -303,9 +313,21 @@
           (let-values (((acok? accode acj)
                         (%peer-http-post dst-host dst-port "/v1/protocols/handoff/accept" accept-body)))
             (if (not (and acok? (= accode 200)))
-              (begin
+              ;; RT-41a: Compensating 2PC abort on target & coordinator when
+              ;; target-accept fails after tx-prepare (zero orphan prepared tx!).
+              (let-values (((abok? abcode _abj)
+                            (%peer-http-post dst-host dst-port "/v1/protocols/quorum/tx/step" abort-payload)))
+                (cluster-quorum-step-tx!
+                  coord txid sid td src-id dst-id 'prepare pterm dhi dlo prep-seal
+                  now-ms: now-ms audit-ctrl: audit-ctrl)
+                (cluster-quorum-step-tx!
+                  coord txid sid td src-id dst-id 'abort pterm dhi dlo abort-seal
+                  now-ms: now-ms audit-ctrl: audit-ctrl)
                 (cluster-quorum-step-circuit! coord dst-id 'failure now-ms: now-ms)
-                (%cqf-json #f accode (hash ("stage" "target-accept") ("target_status" accode))))
+                (%cqf-json #f accode
+                  (hash ("stage" "target-accept")
+                        ("target_status" accode)
+                        ("compensated_abort" (and abok? (= abcode 200))))))
               (let-values (((cok? ccode _cj)
                             (%peer-http-post dst-host dst-port "/v1/protocols/quorum/tx/step" commit-payload)))
                 (if (not (and cok? (= ccode 200)))

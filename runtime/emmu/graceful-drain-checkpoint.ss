@@ -12,6 +12,8 @@
 ;;; `:std/crypto/digest` & `:std/encoding/hex`.
 
 (import (only-in :std/crypto/digest sha256)
+        :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le)
         (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
@@ -26,6 +28,7 @@
         emmu-has-graceful-drain-checkpoint?
         graceful-drain-directory-digest
         graceful-drain-seal-ticket
+        graceful-drain-verify-ticket-seal-pure
         graceful-drain-verify-ticket-pure
         GracefulHandoffTicket
         GracefulHandoffTicket?
@@ -120,9 +123,34 @@
 (def (graceful-drain-seal-ticket (t : GracefulHandoffTicket))
   (hex-encode (%gdc-ticket-hash-u8 t)))
 
+;; Pure pre-lock structural + cryptographic SHA-256 seal verification (RT-40a):
+;; Must pass BEFORE standby takeover touches live serving state or OS flock.
+(def (graceful-drain-verify-ticket-seal-pure (t : GracefulHandoffTicket))
+  (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
+        (src-ep  (GracefulHandoffTicket-source-fence-epoch t))
+        (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
+        (sealed  (GracefulHandoffTicket-sealed-sessions-count t))
+        (quar    (GracefulHandoffTicket-quarantined-sessions-count t)))
+    (cond
+     ((not claimed) (values #f 'seal-mismatch 422))
+     ((not (eq? (GracefulHandoffTicket-source-drain-state t) 'sealed))
+      (values #f 'state-not-sealed 409))
+     ((or (not (= (GracefulHandoffTicket-remaining-active-slots t) 0))
+          (not (= (GracefulHandoffTicket-remaining-open-handles t) 0))
+          (not (= (GracefulHandoffTicket-remaining-inflight-waves t) 0)))
+      (values #f 'leaked-handles 409))
+     ((> quar sealed) (values #f 'invalid 422))
+     ((or (= src-ep 0) (<= tmin-ep src-ep))
+      (values #f 'stale-epoch 409))
+     ((not (dsc-ct-eq-u8? claimed (%gdc-ticket-hash-u8 t)))
+      (values #f 'seal-mismatch 422))
+     (else (values #t 'ok 200)))))
+
 (def (graceful-drain-verify-ticket-pure (t : GracefulHandoffTicket)
                                         target-lock-held? target-fence-epoch
-                                        expected-dir-digest rehydrated-count)
+                                        expected-dir-digest rehydrated-count
+                                        actual-merkle-root: (actual-mroot #f)
+                                        actual-quarantined-count: (actual-quar #f))
   (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
         (src-ep  (GracefulHandoffTicket-source-fence-epoch t))
         (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
@@ -147,6 +175,11 @@
       (values #f 'seal-mismatch 422))
      ((< rehydrated-count sealed)
       (values #f 'unsealed-sessions 409))
+     ((and actual-mroot
+           (not (= (GracefulHandoffTicket-sessions-merkle-root t) actual-mroot)))
+      (values #f 'merkle-mismatch 409))
+     ((and actual-quar (< actual-quar quar))
+      (values #f 'quarantine-mismatch 409))
      (else (values #t 'ok 200)))))
 
 (def (%gdc-admit-request-pure state-sym lock-held? writer-ep is-new-start? req-ep)
@@ -316,11 +349,8 @@
   (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd c)))
 
 (def (%with-gdc-lock (c : GracefulDrainCoordinator) thunk)
-  (let ((mu (GracefulDrainCoordinator-mu c)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait (GracefulDrainCoordinator-mu c)
+    (thunk)))
 
 (def (%read-committed-epoch epoch-path)
   (if (not (file-exists? epoch-path))
@@ -332,15 +362,10 @@
                (n   (and (string? raw) (string->number raw))))
           (if (and (integer? n) (> n 0)) n 0))))))
 
-(def %gdc-tmp-mu (make-mutex 'kont-gdc-epoch-tmp))
-(def %gdc-tmp-seq 0)
+(def %gdc-tmp-seq (make-atomic-fxbox 0))
 
 (def (%write-committed-epoch! epoch-path epoch)
-  (let* ((seq (begin (mutex-lock! %gdc-tmp-mu)
-                     (let ((n (+ %gdc-tmp-seq 1)))
-                       (set! %gdc-tmp-seq n)
-                       (mutex-unlock! %gdc-tmp-mu)
-                       n)))
+  (let* ((seq (fx+ (atomic-fxbox-fetch-add! %gdc-tmp-seq 1 (memory-order relaxed)) 1))
          (tmp (string-append epoch-path ".gdc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
@@ -625,7 +650,9 @@
                     (with-catch (lambda (_) '()) (lambda () (directory-files dir)))
                     '()))
          (seen    (make-hash-table))
-         (verified 0))
+         (verified 0)
+         (quar-cnt 0)
+         (rehyd-pairs '()))
     (for-each
       (lambda (fname)
         (let ((n (string-length fname)))
@@ -652,18 +679,26 @@
                                 (DurableCheckpointRecord-geometry-digest probe)
                                 (DurableCheckpointRecord-committed-seq probe))))
                   (when ok?
-                    (set! verified (+ verified 1)))))))))
+                    (set! verified (+ verified 1))
+                    (let* ((entry (hash-get (DurableCheckpointStore-live-sessions target-store) sid))
+                           (lrec  (if (and (pair? entry) (DurableCheckpointRecord? (car entry)))
+                                    (car entry)
+                                    probe)))
+                      (when (DurableCheckpointRecord-quarantine-latched? lrec)
+                        (set! quar-cnt (+ quar-cnt 1)))
+                      (set! rehyd-pairs (cons (list sid lrec) rehyd-pairs))))))))))
       (hash-keys seen))
-    verified))
+    (values verified (%compute-sessions-merkle-root rehyd-pairs) quar-cnt)))
 
 ;; Standby Daemon Handoff Acceptance:
 ;;   Requires target-coord holds the OS flock with target_fence_epoch > ticket.source_fence_epoch.
-;;   Rehydrates Dual-Slot A/B directory across all tenants and verifies the signed ticket via Plane-1 FIPS 180-4 SHA-256.
+;;   Rehydrates Dual-Slot A/B directory across all tenants and verifies the signed ticket,
+;;   recomputed sessions Merkle root, and quarantine count via Plane-1 FIPS 180-4 SHA-256 (RT-40b).
 (def (accept-graceful-handoff!
        (target-coord : GracefulDrainCoordinator)
        (target-store : DurableCheckpointStore)
        (ticket       : GracefulHandoffTicket))
-  (let ((rehyd-n (%verify-and-rehydrate-all-tenants! target-store)))
+  (let-values (((rehyd-n rehyd-mroot rehyd-quar) (%verify-and-rehydrate-all-tenants! target-store)))
     (%with-gdc-lock target-coord
       (lambda ()
         (let* ((held? (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd target-coord)))
@@ -671,7 +706,9 @@
                (t-dig (GracefulDrainCoordinator-directory-digest target-coord)))
           (let-values (((ok? st http)
                         (graceful-drain-verify-ticket-pure
-                          ticket held? t-ep t-dig rehyd-n)))
+                          ticket held? t-ep t-dig rehyd-n
+                          actual-merkle-root: rehyd-mroot
+                          actual-quarantined-count: rehyd-quar)))
             (if ok?
               (begin
                 (set! (GracefulDrainCoordinator-handoffs-completed target-coord)

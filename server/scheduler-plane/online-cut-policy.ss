@@ -23,8 +23,8 @@
         online-solver-health-plan
         online-solver-metrics)
 
-(def %cut-mode-mu (make-mutex 'kont-online-solver))
-(def %last-exec-plan #f)
+;; Lock-free SRFI-230 atomic snapshot box for last solved plan (RT-45: zero mutexes).
+(def %last-exec-plan-box (make-atomic-box #f))
 (def %solver-solves (make-atomic-fxbox 0))
 (def %solver-keep-cnt (make-atomic-fxbox 0))
 (def %solver-replay-cnt (make-atomic-fxbox 0))
@@ -62,9 +62,7 @@
     (let* ((backend (c-kont-engine-backend-name s.engine))
            (plan (synthesize-device-exec-plan
                    backend s.arena-blocks s.max-batch s.prefill-chunk s.tokens-per-block)))
-      (mutex-lock! %cut-mode-mu)
-      (set! %last-exec-plan plan)
-      (mutex-unlock! %cut-mode-mu)
+      (atomic-box-set! %last-exec-plan-box plan (memory-order release))
       plan)))
 
 (def (%req-cut-mode (req : gen-req))
@@ -116,9 +114,7 @@
           (atomic-fxbox-fetch-add! %solver-wait-cnt 1 (memory-order relaxed)))
         (when (and (fixnum? p.estimated-saved-us) (fx> p.estimated-saved-us 0))
           (atomic-fxbox-fetch-add! %solver-saved-us p.estimated-saved-us (memory-order relaxed))))
-      (mutex-lock! %cut-mode-mu)
-      (set! %last-exec-plan plan)
-      (mutex-unlock! %cut-mode-mu)
+      (atomic-box-set! %last-exec-plan-box plan (memory-order release))
       plan)))
 
 ;;; Exact 0-ULP KV prefix replay when `solve-online-cut-plan` selected `'replay`
@@ -133,72 +129,75 @@
            (kept-len (length kept))
            (tpb (fxmax 1 s.tokens-per-block))
            (need-blks (fx+ (fxquotient (fx+ r.plen kept-len (fx- tpb 1)) tpb) 2)))
-      ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
-      ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
-      (offload-cold-kv-for-headroom! s need-blks)
-      (let ((new-seq (emmu-seq-create s.arena s.max-seq-len)))
-        (if (not new-seq)
+      (let* ((total-len (fx+ r.plen kept-len)))
+        ;; RT-45: Fail closed before allocating replay sequence if prefix exceeds `max-seq-len`.
+        (if (fx> total-len s.max-seq-len)
           (begin
             (set! r.seq #f)
             #f)
-          (let ((replay-end (if (fx= r.ckpt-step 0)
-                              0
-                              (fxmax 0 (fx- (fx+ r.plen kept-len) 1)))))
-            (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
-            (if (fx<= replay-end 0)
-              (begin
-                (set! r.seq new-seq)
-                (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
-                #t)
-              (let ((full (make-vector (fx+ r.plen kept-len) 0)))
-                (let copy-p ((i 0 :- :fixnum))
-                  (when (fx< i r.plen)
-                    (vector-set! full i (vector-ref r.pvec i))
-                    (copy-p (fx+ i 1))))
-                (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
-                  (when (pair? xs)
-                    (vector-set! full i (car xs))
-                    (copy-k (fx+ i 1) (cdr xs))))
-                (let ((chunk (fxmax 1 s.prefill-chunk)))
-                  (let step-lp ((pos 0 :- :fixnum))
-                    => :boolean
-                    (if (fx>= pos replay-end)
-                      (begin
-                        (set! r.seq new-seq)
-                        (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
-                        #t)
-                      (let ((take (fxmin chunk (fx- replay-end pos))))
-                        (c-kont-batch-reset s.bctx-pf)
-                        (let push-lp ((j 0 :- :fixnum))
-                          (when (fx< j take)
-                            (c-kont-batch-push-unmasked
-                              s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
-                            (push-lp (fx+ j 1))))
-                        ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
-                        (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
-                          (if (not ticket)
+          (begin
+            ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
+            ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
+            (offload-cold-kv-for-headroom! s need-blks)
+            (let ((new-seq (emmu-seq-create s.arena s.max-seq-len)))
+              (if (not new-seq)
+                (begin
+                  (set! r.seq #f)
+                  #f)
+                (let ((replay-end (if (fx= r.ckpt-step 0)
+                                    0
+                                    (fxmax 0 (fx- total-len 1)))))
+                  (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
+                  (if (fx<= replay-end 0)
+                    (begin
+                      (set! r.seq new-seq)
+                      (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
+                      #t)
+                    (let ((full (make-vector total-len 0)))
+                      (let copy-p ((i 0 :- :fixnum))
+                        (when (fx< i r.plen)
+                          (vector-set! full i (vector-ref r.pvec i))
+                          (copy-p (fx+ i 1))))
+                      (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
+                        (when (pair? xs)
+                          (vector-set! full i (car xs))
+                          (copy-k (fx+ i 1) (cdr xs))))
+                      (let ((chunk (fxmax 1 s.prefill-chunk)))
+                        (let step-lp ((pos 0 :- :fixnum))
+                          => :boolean
+                          (if (fx>= pos replay-end)
                             (begin
-                              (emmu-seq-release-all! new-seq)
-                              (set! r.seq #f)
-                              #f)
-                            (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
-                              (if (fx= ran take)
-                                (step-lp (fx+ pos take))
-                                (begin
-                                  (emmu-seq-release-all! new-seq)
-                                  (set! r.seq #f)
-                                  #f)))))))))))))))))
+                              (set! r.seq new-seq)
+                              (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
+                              #t)
+                            (let ((take (fxmin chunk (fx- replay-end pos))))
+                              (c-kont-batch-reset s.bctx-pf)
+                              (let push-lp ((j 0 :- :fixnum))
+                                (when (fx< j take)
+                                  (c-kont-batch-push-unmasked
+                                    s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
+                                  (push-lp (fx+ j 1))))
+                              ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
+                              (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
+                                (if (not ticket)
+                                  (begin
+                                    (emmu-seq-release-all! new-seq)
+                                    (set! r.seq #f)
+                                    #f)
+                                  (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
+                                    (if (fx= ran take)
+                                      (step-lp (fx+ pos take))
+                                      (begin
+                                        (emmu-seq-release-all! new-seq)
+                                        (set! r.seq #f)
+                                        #f))))))))))))))))))))
 
 (def (online-solver-health-plan)
-  (mutex-lock! %cut-mode-mu)
-  (let ((p %last-exec-plan))
-    (mutex-unlock! %cut-mode-mu)
+  (let ((p (atomic-box-ref %last-exec-plan-box (memory-order acquire))))
     (if p (online-exec-plan->hash p) #f)))
 
 (def (online-solver-metrics)
-  (mutex-lock! %cut-mode-mu)
-  (let ((p %last-exec-plan))
-    (mutex-unlock! %cut-mode-mu)
+  (let ((p (atomic-box-ref %last-exec-plan-box (memory-order acquire))))
     (hash ("mode" (%active-cut-mode))
           ("solves" (atomic-fxbox-ref %solver-solves (memory-order acquire)))
           ("keep_decisions" (atomic-fxbox-ref %solver-keep-cnt (memory-order acquire)))

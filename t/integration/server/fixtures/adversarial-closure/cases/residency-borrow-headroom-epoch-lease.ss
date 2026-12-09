@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-3 Red-Team Closure Integration & Concurrency Verification Suite
+;;; Adversarial Closure Fixture: Residency Borrow, Headroom Conservation & Epoch Lease
 ;;; (`REQ-DELC-12`, `RT-15 .. RT-21`).
 
 (import :std/test
@@ -15,10 +15,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra)
 
-(export wave3-redteam-closure-e2e-test)
+(export residency-borrow-headroom-epoch-lease-test)
 
-(def wave3-redteam-closure-e2e-test
-  (test-suite "Wave-3 Red-Team Closures (RT-15..RT-21, REQ-DELC-12)"
+(def residency-borrow-headroom-epoch-lease-test
+  (test-suite "Adversarial Fixture: Residency Borrow, Headroom & Epoch Lease (REQ-DELC-12)"
 
     (test-case "RT-15: RAII wave-borrow pinning prevents Use-After-Hibernate & Use-After-Condense"
       (let* ((gov (make-memory-floor-governor 32768 SingleMachineFiveGigFloorPolicy.

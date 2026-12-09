@@ -14,7 +14,8 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/drain/admit`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/drain/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
@@ -42,20 +43,14 @@
     default))
 
 (def (current-emmu-graceful-drain-coordinator)
-  (mutex-lock! *gdc-serving-mu*)
-  (let ((c *gdc-serving-coord*))
-    (mutex-unlock! *gdc-serving-mu*)
-    c))
+  (with-owned-mutex-wait *gdc-serving-mu*
+    *gdc-serving-coord*))
 
 (def (reset-emmu-graceful-drain-serving! coord: (custom-coord #f))
-  (mutex-lock! *gdc-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *gdc-serving-mu*) (raise e))
-    (lambda ()
-      (when (GracefulDrainCoordinator? *gdc-serving-coord*)
-        (release-graceful-drain-coordinator! *gdc-serving-coord*))
-      (set! *gdc-serving-coord* custom-coord)
-      (mutex-unlock! *gdc-serving-mu*))))
+  (with-owned-mutex-wait *gdc-serving-mu*
+    (when (GracefulDrainCoordinator? *gdc-serving-coord*)
+      (release-graceful-drain-coordinator! *gdc-serving-coord*))
+    (set! *gdc-serving-coord* custom-coord)))
 
 (def (acquire-emmu-graceful-drain-serving! store-dir)
   (let-values (((ok? code coord-or-err) (acquire-graceful-drain-coordinator! store-dir)))
@@ -155,45 +150,78 @@
            ((not (GracefulHandoffTicket? ticket))
             (%gdc-json #f 400 (hash ("error" "missing-or-invalid-handoff-ticket"))))
            (else
-            (let* ((old-store (current-emmu-durable-checkpoint-store))
-                   (sdir      (DurableCheckpointStore-store-dir old-store)))
-              ;; Standby takeover: drop old in-memory store & acquire fresh OS flock + epoch+1
-              (when takeover?
-                (reset-emmu-resumable-silicon-serving!
-                  bank: (make-dual-silicon-bank max-slots: (max 1 max-slots)))
-                (reset-emmu-durable-checkpoint-serving! store-dir: sdir))
-              (let-values (((acq-ok? acq-code coord-or-err)
-                            (if takeover?
-                              (acquire-emmu-graceful-drain-serving! sdir)
-                              (%ensure-active-coord! (current-emmu-durable-checkpoint-store)))))
-                (if (not acq-ok?)
-                  (%gdc-json #f acq-code
-                             (hash ("error" (cdr (assq 'error coord-or-err)))
-                                   ("lock_status" (symbol->string (cdr (assq 'lock-status coord-or-err))))))
-                  (let-values (((hok? hcode hres)
-                                (accept-graceful-handoff!
-                                  coord-or-err
-                                  (current-emmu-durable-checkpoint-store)
-                                  ticket)))
-                    (if (not hok?)
-                      (begin
-                        ;; Fail-closed rollback: never squat on kernel flock after a rejected handoff!
-                        (when takeover? (reset-emmu-graceful-drain-serving!))
-                        (%gdc-json #f hcode
-                                   (hash ("error" (cdr (assq 'error hres)))
-                                         ("handoff_status" (symbol->string (cdr (assq 'handoff-status hres))))
-                                         ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
-                                         ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
-                                         ("rehydrated_count" (cdr (assq 'rehydrated-count hres))))))
-                      (%gdc-json #t 200
-                                 (hash ("handoff_status" "ok")
-                                       ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
-                                       ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
-                                       ("lock_held" (cdr (assq 'lock-held? hres)))
-                                       ("drain_state" (symbol->string (cdr (assq 'drain-state hres))))
-                                       ("sealed_sessions_count" (cdr (assq 'sealed-sessions-count hres)))
-                                       ("rehydrated_count" (cdr (assq 'rehydrated-count hres)))
-                                       ("quarantined_sessions_count" (cdr (assq 'quarantined-sessions-count hres))))))))))))))))
+            ;; RT-40a: Verify ticket structural & SHA-256 seal BEFORE touching
+            ;; live serving singletons or acquiring OS flock; stage takeover into
+            ;; isolated candidate store/coord and commit ONLY after acceptance!
+            (let-values (((seal-ok? seal-st seal-code)
+                          (graceful-drain-verify-ticket-seal-pure ticket)))
+              (if (not seal-ok?)
+                (%gdc-json #f seal-code
+                           (hash ("error" (string-append "handoff-" (symbol->string seal-st)))
+                                 ("handoff_status" (symbol->string seal-st))
+                                 ("source_fence_epoch" (GracefulHandoffTicket-source-fence-epoch ticket))
+                                 ("target_fence_epoch" 0)
+                                 ("rehydrated_count" 0)))
+                (let* ((old-store (current-emmu-durable-checkpoint-store))
+                       (sdir      (DurableCheckpointStore-store-dir old-store)))
+                  (if takeover?
+                    (let-values (((acq-ok? acq-code staged-coord-or-err)
+                                  (acquire-graceful-drain-coordinator! sdir)))
+                      (if (not acq-ok?)
+                        (%gdc-json #f acq-code
+                                   (hash ("error" (cdr (assq 'error staged-coord-or-err)))
+                                         ("lock_status" (symbol->string (cdr (assq 'lock-status staged-coord-or-err))))))
+                        (let ((staged-store (make-durable-checkpoint-store sdir)))
+                          (let-values (((hok? hcode hres)
+                                        (accept-graceful-handoff! staged-coord-or-err staged-store ticket)))
+                            (if (not hok?)
+                              (begin
+                                ;; Fail-closed: release staged flock while leaving live bank/store/coord intact!
+                                (release-graceful-drain-coordinator! staged-coord-or-err)
+                                (%gdc-json #f hcode
+                                           (hash ("error" (cdr (assq 'error hres)))
+                                                 ("handoff_status" (symbol->string (cdr (assq 'handoff-status hres))))
+                                                 ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
+                                                 ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
+                                                 ("rehydrated_count" (cdr (assq 'rehydrated-count hres))))))
+                              (begin
+                                ;; Atomic takeover commit ONLY after cryptographic & Merkle handoff succeeds!
+                                (reset-emmu-resumable-silicon-serving!
+                                  bank: (make-dual-silicon-bank max-slots: (max 1 max-slots)))
+                                (reset-emmu-durable-checkpoint-serving! store-dir: sdir store: staged-store)
+                                (reset-emmu-graceful-drain-serving! coord: staged-coord-or-err)
+                                (%gdc-json #t 200
+                                           (hash ("handoff_status" "ok")
+                                                 ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
+                                                 ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
+                                                 ("lock_held" (cdr (assq 'lock-held? hres)))
+                                                 ("drain_state" (symbol->string (cdr (assq 'drain-state hres))))
+                                                 ("sealed_sessions_count" (cdr (assq 'sealed-sessions-count hres)))
+                                                 ("rehydrated_count" (cdr (assq 'rehydrated-count hres)))
+                                                 ("quarantined_sessions_count" (cdr (assq 'quarantined-sessions-count hres)))))))))))
+                    (let-values (((acq-ok? acq-code coord-or-err) (%ensure-active-coord! old-store)))
+                      (if (not acq-ok?)
+                        (%gdc-json #f acq-code
+                                   (hash ("error" (cdr (assq 'error coord-or-err)))
+                                         ("lock_status" (symbol->string (cdr (assq 'lock-status coord-or-err))))))
+                        (let-values (((hok? hcode hres)
+                                      (accept-graceful-handoff! coord-or-err old-store ticket)))
+                          (if (not hok?)
+                            (%gdc-json #f hcode
+                                       (hash ("error" (cdr (assq 'error hres)))
+                                             ("handoff_status" (symbol->string (cdr (assq 'handoff-status hres))))
+                                             ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
+                                             ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
+                                             ("rehydrated_count" (cdr (assq 'rehydrated-count hres)))))
+                            (%gdc-json #t 200
+                                       (hash ("handoff_status" "ok")
+                                             ("source_fence_epoch" (cdr (assq 'source-fence-epoch hres)))
+                                             ("target_fence_epoch" (cdr (assq 'target-fence-epoch hres)))
+                                             ("lock_held" (cdr (assq 'lock-held? hres)))
+                                             ("drain_state" (symbol->string (cdr (assq 'drain-state hres))))
+                                             ("sealed_sessions_count" (cdr (assq 'sealed-sessions-count hres)))
+                                             ("rehydrated_count" (cdr (assq 'rehydrated-count hres)))
+                                             ("quarantined_sessions_count" (cdr (assq 'quarantined-sessions-count hres)))))))))))))))))))
 
    ((and (string=? method "POST")
          (string=? path "/v1/emmu/sessions/durable-stream/drain/admit"))

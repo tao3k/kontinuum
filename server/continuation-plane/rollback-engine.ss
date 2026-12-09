@@ -259,19 +259,24 @@
                    sampler-step: r.decode-step
                    sampling-mode: s-mode
                    custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
-                   fact-revision: 0
+                   fact-revision: (fact-store-epoch s.facts)
                    producer-digest: r.producer-key
                    kv-scope-key: (kv-scope-composite-scope-key r.gov)
                    committed-output-pos: 0
                    external-receipt-count: (fact-store-write-count s.facts))))))
-        (set! r.ckpt captured))
-      (set! r.ckpt-saved? #t)
-      (set! r.ckpt-cut-policy pol)
-      (set! r.ckpt-step r.decode-step)
-      (set! r.ckpt-pos pos)
-      (set! r.ckpt-last-tok tok-id)
-      (set! r.ckpt-gen-ids r.gen-ids)
-      (set! r.ckpt-dfa-state r.dfa-state))))
+        ;; RT-42a: Fail closed if unified checkpoint capture failed; never set
+        ;; `ckpt-saved? = #t` without a verifiable `unified-checkpoint` object!
+        (set! r.ckpt captured)
+        (if captured
+          (begin
+            (set! r.ckpt-saved? #t)
+            (set! r.ckpt-cut-policy pol)
+            (set! r.ckpt-step r.decode-step)
+            (set! r.ckpt-pos pos)
+            (set! r.ckpt-last-tok tok-id)
+            (set! r.ckpt-gen-ids r.gen-ids)
+            (set! r.ckpt-dfa-state r.dfa-state))
+          (set! r.ckpt-saved? #f))))))
 
 (def (effective-step-bitset! (st : server-state) (req : gen-req))
   => :t
@@ -366,7 +371,10 @@
              (resumed
               (with-certified-effects
                 ((serve-rollback (ckpt k)
-                   (if ckpt
+                   ;; RT-42a/b: Strictly require a saved unified checkpoint verified
+                   ;; through `restore-unified-checkpoint!` with live `fact-store-epoch`;
+                   ;; NEVER fall back to unverified `replay-checkpoint-prefix!` when `ckpt` is `#f`.
+                   (if (and r.ckpt-saved? ckpt)
                      (let ((rv (with-catch
                                  (lambda (_e) #f)
                                  (lambda ()
@@ -376,7 +384,7 @@
                                      current-producer-digest: r.producer-key
                                      current-committed-pos: 0
                                      current-external-receipts: (fact-store-write-count s.facts)
-                                     current-fact-revision: 0
+                                     current-fact-revision: (fact-store-epoch s.facts)
                                      next-generation: (fx+ r.repairs-used 1))))))
                        (if (not rv)
                          (k #f)
@@ -385,8 +393,7 @@
                              (k rseq)
                              (let ((ok? (replay-checkpoint-prefix! s r)))
                                (k (if ok? r.seq #f)))))))
-                     (let ((ok? (replay-checkpoint-prefix! s r)))
-                       (k (if ok? r.seq #f))))))
+                     (k #f))))
                 (perform! 'serve-rollback u-ckpt))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
         (if (not resumed)

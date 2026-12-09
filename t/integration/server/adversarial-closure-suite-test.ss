@@ -1,0 +1,83 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Declarative Fixture Runner for Kontinuum Adversarial Closure Suites.
+;;; Loads `t/integration/server/fixtures/adversarial-closure/suite.ss` as native
+;;; Scheme data, verifies every fixture's formal-proof and case-file bindings on
+;;; disk, and executes either all registered fixtures or a single fixture selected
+;;; via the `KONTINUUM_FIXTURE` environment variable.
+
+(import :std/test
+        (only-in :std/test/base test-suite! test-result-ok?)
+        ./fixtures/adversarial-closure/cases/residency-borrow-headroom-epoch-lease
+        ./fixtures/adversarial-closure/cases/tenant-revocation-packstore-lineage-pool
+        ./fixtures/adversarial-closure/cases/mcone-coalescing-continuation-strata-admission
+        ./fixtures/adversarial-closure/cases/lazy-overclock-governance-short-circuit
+        ./fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard)
+
+(export adversarial-closure-suite-test)
+
+(def +fixture-manifest-path+
+  "t/integration/server/fixtures/adversarial-closure/suite.ss")
+
+(def +fixture-suite-registry+
+  (list
+    (cons 'residency-borrow-headroom-epoch-lease-test
+          residency-borrow-headroom-epoch-lease-test)
+    (cons 'tenant-revocation-packstore-lineage-pool-test
+          tenant-revocation-packstore-lineage-pool-test)
+    (cons 'mcone-coalescing-continuation-strata-admission-test
+          mcone-coalescing-continuation-strata-admission-test)
+    (cons 'lazy-overclock-governance-short-circuit-test
+          lazy-overclock-governance-short-circuit-test)
+    (cons 'graceful-drain-quorum-rollback-epistemic-guard-test
+          graceful-drain-quorum-rollback-epistemic-guard-test)))
+
+(def (%field-ref fields key)
+  (let ((entry (assq key fields)))
+    (and (pair? entry) (pair? (cdr entry)) (cadr entry))))
+
+(def (%read-fixture-manifest path)
+  (let ((form (call-with-input-file path read)))
+    (unless (and (pair? form) (eq? (car form) 'adversarial-fixture-suite))
+      (error "invalid adversarial-fixture-suite manifest" path form))
+    (let ((fixtures-clause (assq 'fixtures (cddr form))))
+      (unless (pair? fixtures-clause)
+        (error "manifest missing (fixtures ...) clause" path))
+      (cdr fixtures-clause))))
+
+(def (%selected-fixture? id)
+  (let ((wanted (getenv "KONTINUUM_FIXTURE" #f)))
+    (or (not wanted)
+        (string=? wanted "")
+        (string=? wanted id))))
+
+(def adversarial-closure-suite-test
+  (test-suite "Kontinuum Declarative Adversarial Closure Fixture Suite"
+    (test-case "Manifest schema, formal proof links, and registered fixture execution"
+      (let ((entries (%read-fixture-manifest +fixture-manifest-path+))
+            (executed 0))
+        (check (> (length entries) 0) => #t)
+        (for-each
+          (lambda (entry)
+            (check (and (pair? entry) (eq? (car entry) 'fixture)) => #t)
+            (let* ((id     (cadr entry))
+                   (fields (cddr entry))
+                   (req    (%field-ref fields 'requirement))
+                   (lean   (%field-ref fields 'lean-proof))
+                   (quint  (%field-ref fields 'quint-spec))
+                   (cfile  (%field-ref fields 'case-file))
+                   (esym   (%field-ref fields 'suite-export))
+                   (reg    (assq esym +fixture-suite-registry+)))
+              (check (string? id) => #t)
+              (check (string? req) => #t)
+              (check (file-exists? lean) => #t)
+              (check (file-exists? quint) => #t)
+              (check (file-exists? cfile) => #t)
+              (check (pair? reg) => #t)
+              (when (%selected-fixture? id)
+                (check (test-result-ok? (test-suite! (cdr reg))) => #t)
+                (set! executed (fx+ executed 1)))))
+          entries)
+        (check (> executed 0) => #t)))))

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint + Apalache BMC Formal Spec for Wave-5 Red-Team Closure (RT-28 .. RT-33, REQ-DELC-16)
+// Quint + Apalache BMC Formal Spec for M-Cone Coalescing, Continuation & Strata Admission (RT-28 .. RT-33, REQ-DELC-17)
 // Verifies hardened Blue-Team state machine with zero violations across:
 //   RT-28a/b: M-Cone coalescer abort-fence before GPU dispatch + exception-safe waiter wake
 //   RT-29a/b: Double-park swap-detach (zero pin leak) + WATCH-ONLY clone QSBR safety
@@ -10,7 +10,7 @@
 //   RT-32a/b: DecisionHead MemoryGovernor/FloorGovernor gate + finite bounded max_tokens
 //   RT-33:    MoE strata post-close freeze (zero post-close reclaim/mutation)
 
-module wave5_redteam_closure_spec {
+module mcone_coalescing_continuation_and_strata_admission_spec {
   // RT-28: Hardened mcone-wave-coalescer
   var coalAborted: bool
   var coalInDispatch: bool
@@ -495,7 +495,7 @@ module wave5_redteam_closure_spec {
     strataHotCount >= 0,
   }
 
-  run testWave5Closure = {
+  run testMconeContinuationStrataClosure = {
     init
     .then(coalPopDispatch)
     .then(coalAbortAll)

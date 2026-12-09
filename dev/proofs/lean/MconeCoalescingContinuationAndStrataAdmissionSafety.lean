@@ -2,9 +2,9 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Formal Safety Proofs for Wave-5 Red-Team Closure across Continuation, Wire-Ring,
+  Formal Safety Proofs for M-Cone Coalescing, Continuation Parking, Wire-Ring Borrow,
   Epistemic Backbone, Serving-Plane Admission, and MoE Strata Residency
-  (`RT-28 .. RT-33`, `REQ-DELC-16`):
+  (`RT-28 .. RT-33`, `REQ-DELC-17`):
 
   - RT-28a/b: M-Cone coalescing batch barrier re-verifies `aborted?` before GPU wave
               dispatch (zero ghost waves after abort) and fails closed every slot on
@@ -29,7 +29,7 @@
   Zero `sorry`, zero `axiom`. Checked with `lean -DwarningAsError=true`.
 -/
 
-namespace Wave5RedTeamClosureSafety
+namespace Kontinuum.MconeCoalescingContinuationAndStrataAdmissionSafety
 
 -- ============================================================================
 -- 1. RT-28: M-Cone Coalescer Abort Fence & Exception-Safe Waiter Completion
@@ -230,4 +230,4 @@ theorem rt33_closed_strata_table_zero_reclaims (hotCount : Nat) :
     strataReclaimStep true hotCount = (0, hotCount) := by
   rfl
 
-end Wave5RedTeamClosureSafety
+end Kontinuum.MconeCoalescingContinuationAndStrataAdmissionSafety

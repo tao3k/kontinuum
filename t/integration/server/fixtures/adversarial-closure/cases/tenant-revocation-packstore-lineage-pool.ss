@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-4 Red-Team Closure E2E & True-SMP Concurrency Suite (`RT-22 .. RT-27`, `REQ-DELC-15`):
+;;; Adversarial Closure Fixture: Tenant Revocation, Packstore Borrow & Lineage Pool (`RT-22 .. RT-27`, `REQ-DELC-15`):
 ;;;   - RT-22a: Epistemic Fabric Governor monotonic revocation & no same-epoch burn-spent reset
 ;;;   - RT-22b: 256-slot replay-ring wraparound advances global rewind epoch & blocks F0 replay
 ;;;   - RT-23a: Packstore/Coordinator atomic inflight close fence prevents native UAF under SMP race
@@ -38,10 +38,10 @@
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/continuation-plane/serving-effects)
 
-(export wave4-redteam-closure-e2e-test)
+(export tenant-revocation-packstore-lineage-pool-test)
 
 (def +w4-master-secret+
-  (string->bytes "kontinuum-wave4-redteam-master-secret-32b!!"))
+  (string->bytes "kontinuum-tenant-revocation-master-secret-32b!"))
 
 (def (%u8-filled (n : :fixnum) (b : :fixnum)) => :u8vector
   (let ((v (make-u8vector n 0)))
@@ -77,8 +77,8 @@
 (defmethod {read w4-dummy-stream} (lambda (_s _out _st _en _min) 0))
 (defmethod {write w4-dummy-stream} (lambda (_s _in _st _en) (fx- _en _st)))
 
-(def wave4-redteam-closure-e2e-test
-  (test-suite "Wave-4 Red-Team Closure (RT-22 .. RT-27, REQ-DELC-15)"
+(def tenant-revocation-packstore-lineage-pool-test
+  (test-suite "Adversarial Fixture: Tenant Revocation, Packstore Borrow & Lineage Pool (REQ-DELC-15)"
 
     (test-case "RT-22a: Monotonic revocation and no same-epoch burn-spent reset"
       (let* ((st  (efg-store-create 32))

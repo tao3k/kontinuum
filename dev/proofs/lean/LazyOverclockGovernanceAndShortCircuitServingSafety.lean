@@ -1,5 +1,6 @@
 /-
-  Wave-6 Red-Team Closure Safety Proofs (`RT-34..RT-39`, `REQ-DELC-18`)
+  Lazy Overclock, Frontier Governance, Short-Circuit Serving, Credit & Frame Scheduler
+  Formal Safety Proofs (`RT-34..RT-39`, `REQ-DELC-18`)
   Zero `sorry`, zero `axiom`, `-DwarningAsError=true`.
 
   Proves the six Blue-Team invariants across:
@@ -19,7 +20,7 @@
              exact-once close freeze)
 -/
 
-namespace Kontinuum.Wave6RedTeamClosureSafety
+namespace Kontinuum.LazyOverclockGovernanceAndShortCircuitServingSafety
 
 -- ============================================================================
 -- RT-34: Lazy Overclock Pinned-Slab Floor, Warm-Export Cleanup & Destroy Freeze
@@ -164,4 +165,4 @@ theorem rt39_clamped_entropy_bounded
   simp [Nat.min_def]
   split <;> omega
 
-end Kontinuum.Wave6RedTeamClosureSafety
+end Kontinuum.LazyOverclockGovernanceAndShortCircuitServingSafety

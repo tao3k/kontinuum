@@ -1,7 +1,7 @@
-// Wave-6 Blue-Team Closure Safety Specification (`RT-34..RT-39`, `REQ-DELC-18`)
+// Lazy Overclock, Frontier Governance, Short-Circuit Serving, Credit & Scheduler Formal Spec (`RT-34..RT-39`, `REQ-DELC-18`)
 // Verified with `quint test`, 1,000,000 simulation steps, and Apalache BMC (`--max-steps=8`).
 
-module wave6_redteam_closure_spec {
+module lazy_overclock_governance_and_short_circuit_serving_spec {
 
   // ---- RT-34: Lazy Overclock (pinned floor, warm-export slab cleanup, destroy freeze) ----
   // slot state: 0=COLD, 2=HOT, 3=PINNED, 4=DRAINING, 5=WARM
@@ -409,7 +409,7 @@ module wave6_redteam_closure_spec {
 
   val invAll = invRT34 and invRT35 and invRT36 and invRT37 and invRT38 and invRT39
 
-  run wave6EndToEndTest = {
+  run overclockGovernanceServingEndToEndTest = {
     init
       .then(rt34_pin_or_unpin(true))
       .then(rt34_shed_lane0(2))

@@ -1,0 +1,46 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Declarative Fixture Manifest for Kontinuum Adversarial Closure Suites.
+;;; Each fixture binds a domain subsystem invariant to its machine-checked
+;;; Lean 4 proof, Quint/Apalache specification, and executable E2E case module.
+
+(adversarial-fixture-suite "kontinuum-adversarial-closure"
+  (title "Kontinuum DELC-GraphKV & Epistemic Serving Adversarial Closure Fixtures")
+  (fixtures
+    (fixture "residency-borrow-headroom-epoch-lease"
+      (requirement "REQ-DELC-12")
+      (domain "residency-guard, memory-governor, delc-jtms-superposition, delc-zero-trust-ensemble, delc-right-affine-algebra")
+      (lean-proof "dev/proofs/lean/ResidencyBorrowHeadroomAndEpochLeaseSafety.lean")
+      (quint-spec "dev/proofs/quint/residency_borrow_headroom_and_epoch_lease_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/residency-borrow-headroom-epoch-lease.ss")
+      (suite-export residency-borrow-headroom-epoch-lease-test))
+    (fixture "tenant-revocation-packstore-lineage-pool"
+      (requirement "REQ-DELC-15")
+      (domain "epistemic-fabric-governor, epistemic-mmu-coordinator, ensemble-peer-tx, lineage-pool, delc-graph-session")
+      (lean-proof "dev/proofs/lean/TenantRevocationPackstoreBorrowAndLineagePoolSafety.lean")
+      (quint-spec "dev/proofs/quint/tenant_revocation_packstore_borrow_and_lineage_pool_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/tenant-revocation-packstore-lineage-pool.ss")
+      (suite-export tenant-revocation-packstore-lineage-pool-test))
+    (fixture "mcone-coalescing-continuation-strata-admission"
+      (requirement "REQ-DELC-17")
+      (domain "hole-dag-effects, continuation-registry, staged-json, epistemic-execution-backbone, decision-head-runtime, moe-strata-engine")
+      (lean-proof "dev/proofs/lean/MconeCoalescingContinuationAndStrataAdmissionSafety.lean")
+      (quint-spec "dev/proofs/quint/mcone_coalescing_continuation_and_strata_admission_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/mcone-coalescing-continuation-strata-admission.ss")
+      (suite-export mcone-coalescing-continuation-strata-admission-test))
+    (fixture "lazy-overclock-governance-short-circuit"
+      (requirement "REQ-DELC-18")
+      (domain "lazy-overclock, frontier-governance, short-circuit-serving, scheduler-credit, dual-slot-pipeline, epistemic-frame-scheduler")
+      (lean-proof "dev/proofs/lean/LazyOverclockGovernanceAndShortCircuitServingSafety.lean")
+      (quint-spec "dev/proofs/quint/lazy_overclock_governance_and_short_circuit_serving_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/lazy-overclock-governance-short-circuit.ss")
+      (suite-export lazy-overclock-governance-short-circuit-test))
+    (fixture "graceful-drain-quorum-rollback-epistemic-guard"
+      (requirement "REQ-DELC-20")
+      (domain "graceful-drain-checkpoint, cluster-quorum-failover, rollback-engine, probationary-distiller, mcone-hole-mop, vsync-wave-guard, online-cut-policy")
+      (lean-proof "dev/proofs/lean/GracefulDrainQuorumRollbackAndEpistemicGuardSafety.lean")
+      (quint-spec "dev/proofs/quint/graceful_drain_quorum_rollback_and_epistemic_guard_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard.ss")
+      (suite-export graceful-drain-quorum-rollback-epistemic-guard-test))))

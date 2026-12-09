@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-5 Red-Team Closure E2E & True-SMP Concurrency Suite (`RT-28 .. RT-33`, `REQ-DELC-16`):
+;;; Adversarial Closure Fixture: M-Cone Coalescing, Continuation & Strata Admission (`RT-28 .. RT-33`, `REQ-DELC-17`):
 ;;;   - RT-28a/b: M-Cone coalescer abort-fence before GPU wave + exception-safe waiter wake.
 ;;;   - RT-29a/b: Continuation double-park swap-detach (zero pin leak), dirty/backward reattach
 ;;;               rejection, and WATCH-ONLY clone QSBR epoch preservation (zero time-travel UAF).
@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/decision-head-eval)
 
-(export wave5-redteam-closure-e2e-test)
+(export mcone-coalescing-continuation-strata-admission-test)
 
 (def (%capture-pending-ek reg epoch)
   (let ((captured #f))
@@ -47,8 +47,8 @@
                 (perform! 'park-op 'req)))))))
     captured))
 
-(def wave5-redteam-closure-e2e-test
-  (test-suite "Wave-5 Red-Team Closure (RT-28 .. RT-33, REQ-DELC-16)"
+(def mcone-coalescing-continuation-strata-admission-test
+  (test-suite "Adversarial Fixture: M-Cone Coalescing, Continuation & Strata Admission (REQ-DELC-17)"
 
     (test-case "RT-28a/b: M-Cone coalescer blocks GPU wave after concurrent abort and never deadlocks on pre-fire exception"
       (let* ((reg (make-parked-continuation-registry))

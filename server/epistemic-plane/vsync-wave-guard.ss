@@ -14,6 +14,7 @@
 
 (import :std/sync/atomic
         :std/sync/threads
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
@@ -41,11 +42,7 @@
 
 (defrules with-vsync-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu body ...)))
 
 ;; Shared 128B-isolated `Std.Telemetry` sink wired into VSync & Stratum hooks.
 ;; Slot indices: 0=vsync-admitted, 1=vsync-yielded, 2=vsync-deferred,
@@ -59,7 +56,7 @@
       forced-span-tokens closed-set-l2-ranks)))
 
 (defstruct vsync-pre-wave-guard
-  ((mu              : :t)
+  ((mu              : :mutex)
    (bank            : frame-quantum-bank)
    (closed-b        : :t)       ;; atomic-fxbox: 0=open, 1=closed
    (frame-epoch-b   : :t)       ;; wait-free mirror of bank frame-epoch
@@ -91,11 +88,14 @@
 (def (vsync-pre-wave-closed? (g : vsync-pre-wave-guard)) => :boolean
   (fx= (atomic-fxbox-ref (vsync-pre-wave-guard-closed-b g) (memory-order acquire)) 1))
 
-;; Exact-once atomic shutdown fence: freezes frame resets and wave admissions.
+;; Exact-once quiescent atomic shutdown fence (RT-45): synchronizes under `mu`
+;; so any in-flight `begin-frame!` or `admit!` finishes before `close!` returns.
 (def (vsync-pre-wave-close! (g : vsync-pre-wave-guard)) => :boolean
-  (fx= (atomic-fxbox-swap!
-         (vsync-pre-wave-guard-closed-b g) 1 (memory-order acquire-release))
-       0))
+  (:- (with-vsync-lock (vsync-pre-wave-guard-mu g)
+        (fx= (atomic-fxbox-swap!
+               (vsync-pre-wave-guard-closed-b g) 1 (memory-order acquire-release))
+             0))
+      :boolean))
 
 (def (vsync-pre-wave-frame-epoch (g : vsync-pre-wave-guard)) => :fixnum
   (atomic-fxbox-ref (vsync-pre-wave-guard-frame-epoch-b g) (memory-order acquire)))
@@ -111,16 +111,17 @@
     (let ((bk (vsync-pre-wave-guard-bank g))
           (safe-fg (fxmax 0 fg-waiting))
           (safe-hp (fxmax 0 host-pressure)))
-      (with-vsync-lock (vsync-pre-wave-guard-mu g)
-        (if (vsync-pre-wave-closed? g)
-          (vsync-pre-wave-frame-epoch g)
-          (begin
-            (frame-bank-reset-tick! bk safe-fg safe-hp)
-            (let ((ep (frame-quantum-bank-frame-epoch bk))
-                  (hr (frame-bank-ui-headroom-us bk)))
-              (atomic-fxbox-set! (vsync-pre-wave-guard-frame-epoch-b g) ep (memory-order release))
-              (atomic-fxbox-set! (vsync-pre-wave-guard-ui-headroom-b g) hr (memory-order release))
-              ep)))))))
+      (:- (with-vsync-lock (vsync-pre-wave-guard-mu g)
+            (if (vsync-pre-wave-closed? g)
+              (vsync-pre-wave-frame-epoch g)
+              (begin
+                (frame-bank-reset-tick! bk safe-fg safe-hp)
+                (let ((ep (frame-quantum-bank-frame-epoch bk))
+                      (hr (frame-bank-ui-headroom-us bk)))
+                  (atomic-fxbox-set! (vsync-pre-wave-guard-frame-epoch-b g) ep (memory-order release))
+                  (atomic-fxbox-set! (vsync-pre-wave-guard-ui-headroom-b g) hr (memory-order release))
+                  ep))))
+          :fixnum))))
 
 ;; Materialize immutable POO policy flag once at module load time so concurrent
 ;; True-SMP actors calling `vsync-pre-wave-admit!` never race lazy POO slot init.
@@ -151,17 +152,18 @@
         (when jitter?
           (thread-yield!))
         (let ((granted
-                (with-vsync-lock (vsync-pre-wave-guard-mu g)
-                  (if (vsync-pre-wave-closed? g)
-                    0
-                    (let ((gr (if foreground?
-                                (frame-bank-admit-fg! bk clamped)
-                                (frame-bank-admit-bg! bk clamped))))
-                      (atomic-fxbox-set!
-                        (vsync-pre-wave-guard-ui-headroom-b g)
-                        (frame-bank-ui-headroom-us bk)
-                        (memory-order release))
-                      gr)))))
+                (:- (with-vsync-lock (vsync-pre-wave-guard-mu g)
+                      (if (vsync-pre-wave-closed? g)
+                        0
+                        (let ((gr (if foreground?
+                                    (frame-bank-admit-fg! bk clamped)
+                                    (frame-bank-admit-bg! bk clamped))))
+                          (atomic-fxbox-set!
+                            (vsync-pre-wave-guard-ui-headroom-b g)
+                            (frame-bank-ui-headroom-us bk)
+                            (memory-order release))
+                          gr)))
+                    :fixnum)))
           (let* ((ok?  (fx> granted 0))
                  (yld? (or jitter? (not ok?))))
             ;; Cooperative yield on budget deferral also happens strictly OUTSIDE `mu`.
@@ -195,7 +197,7 @@
         (cons 'closed?        (vsync-pre-wave-closed? g))
         (cons 'yield-outside-lock? #t)
         (cons 'spin-wait-cores 0)
-        (cons 'no-allocate-slc? (.@ VsyncParetoMicroQuantumScheduler. no-allocate-slc?))))
+        (cons 'no-allocate-slc? %vsync-no-allocate-slc?)))
 
 (.def (VsyncPreWaveAdmissionGuard. self [AlgorithmEngineBase.])
   feature-name:        'vsync-pre-wave-micro-quantum-guard
