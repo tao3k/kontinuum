@@ -1,0 +1,32 @@
+#+TITLE: Cluster Traffic Governance Native std/sync, Lossless Fairness & Epoch-Fenced Canary Architecture
+#+STARTUP: overview
+
+- Namespace: :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+- Feature: Modular cluster traffic governance converged onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with lossless bounded FIFO milli-token bucket fairness and shared overflow fallback, zero token burn on priority load-shedding, epoch-fenced Bresenham canary scheduling, and fail-closed admin firewalls.
+
+* 1. Problem Statement & Red-Team Findings
+
+Audit of =server/idwr-mesh/cluster-traffic-governance.ss= (590 lines, 8 raw =mutex-lock!= sites) exposed six concrete concurrency, fairness, security, and modularity defects:
+
+1. *Arbitrary Eviction Rate-Limit Bypass & O(N) Lock-Hold DoS*: Under table saturation (=hash-length >= 4096=), =%prune-tenant-buckets-locked!= scanned the entire hash table under the global router mutex and dropped 1,024 arbitrary hash-order entries. An attacker flooding synthetic bearer tokens could force eviction of its own actively throttled bucket, immediately resetting it to full burst tokens.
+2. *Token Burn on 503 Priority Load-Shed*: =cluster-traffic-governance-admit-request!= deducted a tenant token before checking sheddable overload, causing 503-rejected sheddable requests to drain a tenant's bucket and starve subsequent =critical= requests into 429 rejections.
+3. *Split-Lock Torn Canary Snapshot & Stale-Weight Accumulator Corruption*: =cluster-traffic-governance-apply-canary!= locked the router mutex to read =(target, weight)=, released it across the Ascent oracle call, and re-locked to mutate =canary-acc-box= with the stale weight even after a concurrent =set-canary!= or =reload!= changed the target/weight and reset the accumulator.
+4. *Unsynchronized Hot-Reload Race*: =ClusterTrafficGovernance. reload!= mutated =canary-weight-box= outside any lock without resetting =canary-acc-box=, advancing an epoch, or verifying whether =canary-target-box= was non-empty.
+5. *Global Router Mutex Contention & Unsynchronized Telemetry Reads*: Hot-path =enter-inflight!=, =leave-inflight!=, and =%tg-bump!= serialized on =(.@ r mtx)=, while =cluster-traffic-governance-stats-alist= performed unlocked reads across ten mutable boxes.
+6. *Missing Admin Reload Path/Header/Body Firewalls*: Admin traffic endpoints lacked request-body size limits, CR/LF header injection checks on reloaded header names, and parent-traversal/URI-scheme path rejection.
+
+* 2. Modular Architecture
+
+The 590-line monolith is decomposed into four focused single-responsibility modules (each under 460 lines, Zero-=Any=, Zero-FFI, zero raw =mutex-lock!=, zero custom SMP abstractions):
+
+- =server/idwr-mesh/cluster-traffic-governance-codec.ss=: Eagerly materialized POO contracts, fail-closed bounds/header/endpoint/admin-path/body validators, Ascent bounds cross-validation, and five-way unified discovery serialization.
+- =server/idwr-mesh/cluster-traffic-governance-state.ss=: Per-state native =:std/sync/atomic= (=atomic-fxbox=, =atomic-box=) and =:std/sync/mutex-guard= (=with-owned-mutex-wait=) controller implementing wait-free saturating inflight and telemetry counters, exact-integer milli-token (=1000= milli-tokens per token) bounded FIFO fairness with lossless full-bucket reclamation and shared overflow bucket fallback, zero token burn on 503 priority shed, and epoch-fenced Bresenham canary transitions.
+- =server/idwr-mesh/cluster-traffic-governance-routes.ss=: Request admission gate, Ascent canary lane dispatcher, admin canary/fairness/reload HTTP routes with fail-closed firewalls, and Prometheus metrics formatting.
+- =server/idwr-mesh/cluster-traffic-governance.ss=: Backwards-compatible facade re-exporting all legacy and modular symbols plus tracked CLOS-MOP =ClusterTrafficGovernanceEngine.=, =ClusterTrafficGovernanceTelemetryCollector.=, and =ClusterTrafficGovernancePipeline.= (=ClusterTrafficFirewallStage.= -> =ClusterTrafficDispatchStage.=).
+
+* 3. Formal Verification Traceability
+
+- *Gate 1 (Lean 4)*: =dev/proofs/lean/ClusterTrafficGovernanceSyncSafety.lean= proves Red-Team counterexamples (=legacyArbitraryEviction_resetsThrottledTenant=, =legacySheddableBurn_starvesCritical=, =legacyStaleCanaryStep_corruptsNewEpoch=) and Blue-Team invariants (=reachableGovState_satisfiesInv=, =throttledTenant_neverEvictedByNewTenant=, =sheddableReject_preservesTenantTokens=, =staleCanaryStep_neverMutatesAccumulator=, =unsafeReload_neverAdvancesProtoEpoch=, =epochs_monotonic=).
+- *Gate 2 (Quint)*: =dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt= verifies 6 deterministic scenarios plus 100,000 randomized state-machine simulation steps with zero invariant violations.
+- *Gate 3 (SysML v2)*: =dev/sysml/compiler/structural-context/cluster-traffic-governance-sync.sysml= registers =REQ-CTG-1= through =REQ-CTG-6=.
+- *Gate 4 (Live Pure Scheme)*: =t/yanxu/Server/cluster-traffic-governance-sync-pbt-test.ss= validates randomized properties, O(1) complexity law, microbenchmark, deterministic unit checks, and =GAMBOPT=p4= True-SMP nursery concurrency stress.
