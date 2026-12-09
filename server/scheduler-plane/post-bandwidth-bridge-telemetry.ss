@@ -22,6 +22,7 @@
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
+        "post-bandwidth-slot-slab.ss"
         "post-bandwidth-bridge-state.ss")
 
 (export
@@ -142,4 +143,6 @@
         ("config_policy_epoch" cl-pe) ("blocked_dirty_installs" cl-di) ("blocked_config_stale" cl-cs)
         ("blocked_constraint_mismatches" cl-cb) ("cold_miss_branch_releases" cl-cm)
         ("stale_epoch_branch_noops" cl-sn) ("unnecessary_config_wipes" cl-uw)
+        ("slot_slab_zombie_blocks" (pb-slot-slab-zombie-blocks (post-bandwidth-live-bridge-slot-slab br)))
+        ("slot_slab_seqlock_retries" (pb-slot-slab-seqlock-retries (post-bandwidth-live-bridge-slot-slab br)))
         ("coherent_lease_safe" (coherent-lease-safe? lease))))))

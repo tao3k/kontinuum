@@ -59,26 +59,29 @@
   epistemic-serving-plane-seal-checkpoint!
   epistemic-serving-plane-metrics)
 
-;; Pillar-1 Single 128B (16 x u64) Immortal `still` Telemetry Slab (`REQ-TQCE-4`):
-;; Replaces 10 individual heap `atomic-fxbox` counters with 1 non-pointer cache line.
-;;   word 0: total-reqs
-;;   word 1: silent-steps
-;;   word 2: gpu-submits
-;;   word 3: elevator-batches
-;;   word 4: srfi-suspensions
-;;   word 5: dfa-accepted
-;;   word 6: dfa-rejected
-;;   word 7: vsync-denied
-;;   word 8: verified-commits
-;;   word 9: entropy-centibits
+;; Lock-Free SRFI-230 Atomic Telemetry Counters (`Server.epistemic-plane`):
+;; Eliminates non-atomic True-SMP RMW lost updates across concurrent threads
+;; while keeping zero hot-path heap allocations (`0 B/op`).
+;;   idx 0: total-reqs        idx 1: silent-steps      idx 2: gpu-submits
+;;   idx 3: elevator-batches  idx 4: srfi-suspensions  idx 5: dfa-accepted
+;;   idx 6: dfa-rejected      idx 7: vsync-denied      idx 8: verified-commits
+;;   idx 9: entropy-centibits
 (defrules %sp-tel-ref ()
-  ((_ v idx) (:- (##u64vector-ref v idx) :fixnum)))
+  ((_ v idx) (atomic-fxbox-ref (##vector-ref v idx) (memory-order acquire))))
 
 (defrules %sp-tel-add! ()
-  ((_ v idx delta) (##u64vector-set! v idx (##fx+ (##u64vector-ref v idx) delta))))
+  ((_ v idx delta) (atomic-fxbox-fetch-add! (##vector-ref v idx) delta (memory-order relaxed))))
 
 (defrules %sp-tel-inc! ()
-  ((_ v idx) (##u64vector-set! v idx (##fx+ (##u64vector-ref v idx) 1))))
+  ((_ v idx) (atomic-fxbox-fetch-add! (##vector-ref v idx) 1 (memory-order relaxed))))
+
+(def (%make-sp-telemetry-boxes)
+  (let ((v (make-vector 10 #f)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i 10)
+        (vector-set! v i (make-atomic-fxbox 0))
+        (lp (fx+ i 1))))
+    v))
 
 (defstruct epistemic-serving-plane
   ((module-id         : :string)
@@ -96,11 +99,13 @@
    (handoff-firewall  : :t)       ;; immortal 128B `still` CausalHandoffFirewall
    (config-fence      : :t)       ;; immortal 128B `still` TurnQuiescentConfigFence
    (perm-dfa          : :t)       ;; optional mounted `perm-byte-dfa`
-   (telemetry-u64     : :u64vector) ;; Pillar-1 immortal 128B (16 x u64) telemetry slab
-   (fast-hit-stripes  : :vector)    ;; 16-way 128B-separated Per-CPU fast L0 hit counters
-   (fast-hit-pads     : :vector)    ;; retained 128B `still` spacers
-   (fast-ent-stripes  : :vector)    ;; 16-way 128B-separated Per-CPU fast entropy deltas
-   (fast-ent-pads     : :vector))   ;; retained 128B `still` spacers
+   (perm-dfa-ver-box  : :t)       ;; SRFI-230 release-acquire fence for `perm-dfa` mount
+   (elevator-mu       : :t)       ;; protects `flush-elevator!` drain/admit/re-enqueue
+   (telemetry-u64     : :vector)  ;; 10 SRFI-230 `atomic-fxbox` counters (0 lost SMP RMW)
+   (fast-hit-stripes  : :vector)  ;; 16-way 128B-separated Per-CPU fast L0 hit counters
+   (fast-hit-pads     : :vector)  ;; retained 128B `still` spacers
+   (fast-ent-stripes  : :vector)  ;; 16-way 128B-separated Per-CPU fast entropy deltas
+   (fast-ent-pads     : :vector)) ;; retained 128B `still` spacers
   final: #t)
 
 (def (epistemic-serving-plane-create (module-id : :string)
@@ -124,7 +129,9 @@
       (causal-handoff-create +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+ #b1111)
       (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)
       #f
-      (##still-copy (make-u64vector 16 0))
+      (make-atomic-fxbox 0)
+      (make-mutex 'epistemic-serving-elevator)
+      (%make-sp-telemetry-boxes)
       (car fh-pair)
       (cdr fh-pair)
       (car fe-pair)
@@ -133,7 +140,13 @@
 (def (epistemic-serving-plane-mount-perm-dfa! (sp : epistemic-serving-plane)
                                               (dfa : perm-byte-dfa)) => :void
   (set! sp.perm-dfa dfa)
+  (atomic-fence (memory-order release))
+  (atomic-fxbox-fetch-add! sp.perm-dfa-ver-box 1 (memory-order release))
   (void))
+
+(def (%sp-load-perm-dfa (sp : epistemic-serving-plane))
+  (atomic-fxbox-ref (epistemic-serving-plane-perm-dfa-ver-box sp) (memory-order acquire))
+  (epistemic-serving-plane-perm-dfa sp))
 
 (def (epistemic-serving-plane-online? (sp : epistemic-serving-plane)) => :boolean
   (and (fx= (atomic-fxbox-ref sp.online-flag (memory-order acquire)) 1)
@@ -172,46 +185,56 @@
 (def (epistemic-serving-plane-flush-port! (sp : epistemic-serving-plane) port)
   (.call sp.emmu send-ring-to-port! port))
 
-;; Drain the 3-Trigger Fault Elevator through the 120Hz Global FrameQuantumBank.
+;; Drain the 3-Trigger Fault Elevator through the 120Hz Global FrameQuantumBank
+;; under `elevator-mu` + `unwind-protect` (race-free SMP drain/re-enqueue).
 (def (epistemic-serving-plane-flush-elevator! (sp : epistemic-serving-plane)
                                               (runnable-symbolic : :fixnum)
                                               (now-us : :fixnum)
                                               (slice-us : :fixnum)
                                               (l2-batch-resolve-fn #f))
-  (let ((trigger (.call sp.emmu elevator-should-dispatch? runnable-symbolic now-us)))
-    (if (not trigger)
-      (.o (dispatched? := #f) (trigger := #f) (batch-size := 0) (results := '()))
-      (let* ((items (let ((raw (.call sp.emmu elevator-drain!))) raw))
-             (has-fg? (let lp ((xs items))
-                        (cond ((null? xs) #f)
-                              ((.@ (car xs) foreground?) #t)
-                              (else (lp (cdr xs))))))
-             (admitted? (fx> (if has-fg?
-                               (frame-bank-admit-fg! sp.frame-bank slice-us)
-                               (frame-bank-admit-bg! sp.frame-bank slice-us))
-                             0)))
-        (if (not admitted?)
-          (begin
-            (%sp-tel-inc! sp.telemetry-u64 7)
-            ;; Re-enqueue deferred items fail-closed for the next 120Hz VSync frame.
-            (for-each
-              (lambda (it)
-                (.call sp.emmu elevator-enqueue!
-                       (.@ it actor-id) (.@ it eva) (.@ it foreground?)
-                       (.@ it enqueue-us) (.@ it payload)))
-              items)
-            (.o (dispatched? := #f) (trigger := 'vsync-frame-bank-denied)
-                (batch-size := (length items)) (results := '())))
-          (begin
-            (%sp-tel-inc! sp.telemetry-u64 3)
-            (%sp-tel-inc! sp.telemetry-u64 2)
-            (let ((out (if (procedure? l2-batch-resolve-fn)
-                         (l2-batch-resolve-fn items)
-                         (map (lambda (it) (.@ it payload)) items))))
-              (.o (dispatched? := #t)
-                  (trigger     := trigger)
-                  (batch-size  := (length items))
-                  (results     := out)))))))))
+  (let ((mu sp.elevator-mu))
+    (mutex-lock! mu)
+    (let-values (((dispatched? trigger items)
+                  (unwind-protect
+                    (let ((trig (.call sp.emmu elevator-should-dispatch? runnable-symbolic now-us)))
+                      (if (not trig)
+                        (values #f #f '())
+                        (let* ((drained (.call sp.emmu elevator-drain!))
+                               (has-fg? (let lp ((xs drained))
+                                          (cond ((null? xs) #f)
+                                                ((.@ (car xs) foreground?) #t)
+                                                (else (lp (cdr xs))))))
+                               (admitted? (fx> (if has-fg?
+                                                 (frame-bank-admit-fg! sp.frame-bank slice-us)
+                                                 (frame-bank-admit-bg! sp.frame-bank slice-us))
+                                               0)))
+                          (if (not admitted?)
+                            (begin
+                              (%sp-tel-inc! sp.telemetry-u64 7)
+                              (for-each
+                                (lambda (it)
+                                  (.call sp.emmu elevator-enqueue!
+                                         (.@ it actor-id) (.@ it eva) (.@ it foreground?)
+                                         (.@ it enqueue-us) (.@ it payload)))
+                                drained)
+                              (values #f 'vsync-frame-bank-denied drained))
+                            (begin
+                              (%sp-tel-inc! sp.telemetry-u64 3)
+                              (%sp-tel-inc! sp.telemetry-u64 2)
+                              (values #t trig drained))))))
+                    (mutex-unlock! mu))))
+      (cond
+        ((not dispatched?)
+         (.o (dispatched? := #f) (trigger := trigger)
+             (batch-size := (length items)) (results := '())))
+        (else
+         (let ((out (if (procedure? l2-batch-resolve-fn)
+                      (l2-batch-resolve-fn items)
+                      (map (lambda (it) (.@ it payload)) items))))
+           (.o (dispatched? := #t)
+               (trigger     := trigger)
+               (batch-size  := (length items))
+               (results     := out))))))))
 
 ;; Unified live request handler:
 ;;   Boot Barrier -> Optional `___PERM` Grammar DFA Pre-Gate -> Symbolic-First Route
@@ -235,18 +258,19 @@
     (begin
       (%sp-tel-inc! sp.telemetry-u64 0)
       ;; Stage 1: Zero-copy `___PERM` CSR Grammar DFA gate (0 B/op, 0 GC).
-      (let ((dfa-ok?
-             (if (and (perm-byte-dfa? sp.perm-dfa) (u8vector? dfa-bytes))
-               (let ((st (byte-dfa-perm-match-bytes
-                           sp.perm-dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
-                 (if (and (fx>= st 0) (byte-dfa-perm-accept? sp.perm-dfa st))
-                   (begin
-                     (%sp-tel-inc! sp.telemetry-u64 5)
-                     #t)
-                   (begin
-                     (%sp-tel-inc! sp.telemetry-u64 6)
-                     #f)))
-               #t)))
+      (let* ((dfa (%sp-load-perm-dfa sp))
+             (dfa-ok?
+               (if (and (perm-byte-dfa? dfa) (u8vector? dfa-bytes))
+                 (let ((st (byte-dfa-perm-match-bytes
+                             dfa 0 dfa-bytes 0 (##u8vector-length dfa-bytes))))
+                   (if (and (fx>= st 0) (byte-dfa-perm-accept? dfa st))
+                     (begin
+                       (%sp-tel-inc! sp.telemetry-u64 5)
+                       #t)
+                     (begin
+                       (%sp-tel-inc! sp.telemetry-u64 6)
+                       #f)))
+                 #t)))
         (if (not dfa-ok?)
           (.o (status := 'perm-dfa-rejected) (admitted? := #f) (value := #f))
           (let ((route (.call sp.emmu route-symbolic-first
@@ -333,7 +357,7 @@
   (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
     #f
     (let* ((tel (epistemic-serving-plane-telemetry-u64 sp))
-           (dfa (epistemic-serving-plane-perm-dfa sp))
+           (dfa (%sp-load-perm-dfa sp))
            (dfa-ok?
              (if (and dfa (u8vector? dfa-bytes))
                (let ((st (byte-dfa-perm-match-bytes
@@ -389,7 +413,7 @@
   (if (not (##fx= (atomic-fxbox-ref (epistemic-serving-plane-online-flag sp) (memory-order acquire)) 1))
     (values 'boot-barrier-not-ready -1 #f)
     (let* ((tel (epistemic-serving-plane-telemetry-u64 sp))
-           (dfa (epistemic-serving-plane-perm-dfa sp))
+           (dfa (%sp-load-perm-dfa sp))
            (dfa-ok?
              (if (and dfa (u8vector? dfa-bytes))
                (let ((st (byte-dfa-perm-match-bytes

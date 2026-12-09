@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0218: Unified Serving Bridge & Epistemic Plane Coherency, Seqlock Still-Slab Slot Metadata & Epoch-Stamped L2 Distillation
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* Status
+Accepted (Formally Verified via Lean 4 / Quint Rust 100k / Strict SysML v2 + True-SMP `-:p4` PBT).
+
+* Context
+A concurrency and coherency audit of the live epistemic HTTP serving spine
+(`server/scheduler-plane/post-bandwidth-live-bridge.ss`,
+`server/epistemic-plane/short-circuit-serving.ss`,
+`server/http-plane/epistemic-short-circuit-adapter.ss`,
+`server/epistemic-plane/probationary-distiller.ss`) uncovered five concrete
+concurrency and state-coherency defects:
+1. Split-brain dual state machines between the serving bridge and `EpistemicServingPlane`
+   (`config-fence`, `effect-ledger`, `handoff-firewall`, `long-horizon`), allowing mid-turn
+   config reloads and reporting untouched clone metrics.
+2. Three movable `s64vector` slot-metadata arrays without seqlocks, unchecked `slot-world-epochs`,
+   missing post-lookup TOCTOU fences, and 15 `mutex-lock!` blocks without `unwind-protect`.
+3. In-flight L2 distillation callbacks omitting `(start-world-epoch, start-policy-epoch)`,
+   allowing pre-mutation L2 completions to poison and graduate L0 slots outside `br.mu`.
+4. Non-atomic True-SMP telemetry RMW increments and unsynchronized `flush-elevator!`/`perm-dfa`
+   in `short-circuit-serving.ss`, plus cross-bridge global observer leakage and unsynchronized
+   `post-bandwidth-sync-dynamic-config!`.
+
+* Decision
+1. *Single Source of Truth*: Share `EpistemicServingPlane`'s authoritative `coord`, `effect-ledger`,
+   `handoff-firewall`, and `config-fence` inside `post-bandwidth-live-bridge` and expose
+   `post-bandwidth-open-turn!`, `post-bandwidth-close-think!`, `post-bandwidth-close-turn!`.
+2. *Seqlock Still-Slab Slot Metadata*: Introduce `server/scheduler-plane/post-bandwidth-slot-slab.ss`
+   (`StillSlabIface`, 128B Gambit `still` `u64vector` + 52-word `bit-epochs` + SRFI-230 slot
+   seqlocks), enforce pre-read + post-lookup `(seq, dirty, policy-epoch, bit-epochs)` fences
+   on live HTTP short-circuit, stamp `bit-epochs` on `reverify-cone! ... mutated?: #t`, and
+   wrap every mutex critical section in `unwind-protect`.
+3. *Epoch-Stamped L2 Distillation*: Capture `(start-world-epoch, start-policy-epoch)`
+   in `make-epistemic-l2-distill-callback`, validate policy/world/bit-epoch freshness inside
+   locked `post-bandwidth-install-short-circuit!`, and atomically graduate inside `br.mu`.
+4. *Atomic SMP Telemetry, Elevator Mutex, Scoped Observers & Monotonic Config Sync*:
+   Replace non-atomic `telemetry-u64` RMW with SRFI-230 `atomic-fxbox` counters, synchronize
+   `flush-elevator!` & `perm-dfa`, add bridge-scoped observer registration/notification, and
+   serialize monotonic `post-bandwidth-sync-dynamic-config!`.
+5. *Unified Modular Telemetry Integration*: Expose slot-slab zombie-block and seqlock-retry
+   counters inside `server/scheduler-plane/post-bandwidth-bridge-telemetry.ss` while keeping
+   every control-plane module `<= 800` LOC.
+
+* Formal Verification Trinity
+- *Lean 4*: =dev/proofs/lean/PostBandwidthLiveBridgeCoherencySafety.lean=
+  (=lean -DwarningAsError=true=, 15 standalone zero-import theorems: 4 Red-Team + 11 Blue-Team).
+- *Quint*: =dev/proofs/quint/post_bandwidth_live_bridge_coherency_spec.qnt=
+  (=quint test= + Rust =100,000 x 60= =--invariant=invAll=, 0 violations).
+- *SysML v2*: =dev/sysml/compiler/structural-context/post-bandwidth-live-bridge-coherency.sysml=
+  (=sysml -validate -strict=, 0 errors, =REQ-PBLBC-1..5=).
+
+* Consequences
+- Zero mid-turn config reload violations, zero split-brain metrics drift, zero torn slot reads,
+  zero pre-mutation HTTP zombies, zero stale L2 L0-poisoning promotions, zero cross-bridge
+  observer contamination, and exact True-SMP telemetry conservation.
+- All files remain strictly `<= 800` LOC with `STD_ANY = 0`, `EXPLICIT_FFI <= 13`, and
+  `METAL_FILES <= 1` monotonically preserved.

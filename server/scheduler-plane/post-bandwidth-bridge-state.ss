@@ -5,9 +5,11 @@
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-bridge-state
 ;;; Feature:   Core `post-bandwidth-live-bridge` state record, zero-closure
 ;;;            `unwind-protect` locking, unified Still-Slab ownership shared
-;;;            with `epistemic-serving-plane` (zero split-brain), exact-once
+;;;            with `epistemic-serving-plane` (zero split-brain), seqlock
+;;;            128B still slot-metadata slab (`pb-slot-slab`), exact-once
 ;;;            atomic shutdown coupled to `frontier-governance-close!`,
-;;;            wait-free triple-epoch snapshot, and fact observer registry.
+;;;            wait-free triple-epoch snapshot, and global/bridge-scoped
+;;;            fact observer registries.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports.
 
@@ -15,6 +17,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-slot-slab
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
@@ -43,6 +46,8 @@
   post-bandwidth-bridge-unified-slabs?
   post-bandwidth-register-fact-observer!
   post-bandwidth-unregister-fact-observer!
+  post-bandwidth-register-bridge-observer!
+  post-bandwidth-unregister-bridge-observer!
   %pb-notify-fact-observers!)
 
 (def +pb-cone-bits+ 52) ;; stay strictly inside 56-bit world-drift mask
@@ -64,20 +69,18 @@
    (frontier                  : frontier-governance-coord)
    (serving-plane             : epistemic-serving-plane)
    (distiller                 : probationary-distiller)
-   (long-horizon              : :t)
+   (long-horizon              : :t)            ;; aliased directly to `sp.coord` (0 split-brain)
    (resume-ring               : :t)
    (branch-gov                : :t)
    (world-drift               : :t)
-   (effect-ledger             : :t)        ;; aliased directly to `sp.effect-ledger` (0 split-brain)
-   (handoff-firewall          : :t)        ;; aliased directly to `sp.handoff-firewall` (0 split-brain)
-   (config-fence              : :t)        ;; aliased directly to `sp.config-fence` (0 split-brain)
+   (effect-ledger             : :t)            ;; aliased directly to `sp.effect-ledger` (0 split-brain)
+   (handoff-firewall          : :t)            ;; aliased directly to `sp.handoff-firewall` (0 split-brain)
+   (config-fence              : :t)            ;; aliased directly to `sp.config-fence` (0 split-brain)
    (lease-slab                : :t)
    (slot-cap                  : :fixnum)
-   (slot-cone-masks           : :s64vector)
-   (slot-policy-epochs        : :s64vector)
-   (slot-world-epochs         : :s64vector)
-   (slot-rewind-epochs        : :s64vector)
-   (slot-motif-ids            : :s64vector)
+   (slot-slab                 : pb-slot-slab)  ;; 128B still seqlock slot metadata + 52-word bit-epochs
+   (slot-rewind-epochs        : :s64vector)    ;; still-pinned per-slot rewind epoch
+   (slot-motif-ids            : :s64vector)    ;; still-pinned per-slot frontier motif ID
    (slot-next                 : :t)
    (scheduler-ticks           : :t)
    (fact-mutations-seen       : :t)
@@ -88,17 +91,18 @@
    (http-hit-pads             : :vector)
    (last-island-code          : :t)
    (thermal-cap-mw            : :fixnum)
-   (dirty-mask-box            : :t)        ;; atomic mirror of world-drift dirty mask
-   (world-epoch-box           : :t)        ;; atomic mirror of world-drift epoch
-   (rewind-epoch-box          : :t)        ;; atomic mirror of frontier rewind epoch
-   (cached-slab-gen-box       : :t)        ;; atomic mirror of hydrated/sealed PackStore gen
-   (short-circuit-enabled-box : :t)        ;; 1 = enabled, 0 = dynamically disabled via Runtime.config
-   (active-slice-us-box       : :t)        ;; synced from Runtime.config ServingConfigDomain
-   (closed-b                  : :t)        ;; exact-once atomic shutdown fence (0 = open, 1 = closed)
-   (dynamic-config-rt         : :t)        ;; optional attached dynamic-config runtime handle
-   (dynamic-config-gen-box    : :t)        ;; last synced dynamic-config generation
-   (dynamic-config-syncs      : :t)        ;; total hot-reload applications
-   (l2-auto-promotions        : :t))       ;; total L2 -> L0 k>=3 upward promotions
+   (dirty-mask-box            : :t)            ;; atomic mirror of world-drift dirty mask
+   (world-epoch-box           : :t)            ;; atomic mirror of world-drift epoch
+   (rewind-epoch-box          : :t)            ;; atomic mirror of frontier rewind epoch
+   (cached-slab-gen-box       : :t)            ;; atomic mirror of hydrated/sealed PackStore gen
+   (short-circuit-enabled-box : :t)            ;; 1 = enabled, 0 = dynamically disabled via Runtime.config
+   (active-slice-us-box       : :t)            ;; synced from Runtime.config ServingConfigDomain
+   (closed-b                  : :t)            ;; exact-once atomic shutdown fence (0 = open, 1 = closed)
+   (dynamic-config-rt         : :t)            ;; optional attached dynamic-config runtime handle
+   (dynamic-config-gen-box    : :t)            ;; last synced dynamic-config generation
+   (dynamic-config-syncs      : :t)            ;; total hot-reload applications
+   (l2-auto-promotions        : :t)            ;; total L2 -> L0 k>=3 upward promotions
+   (bridge-observers          : :t))           ;; bridge-scoped observer list (guarded by `mu`)
   final: #t)
 
 ;; Deterministic 1-bit surgical cone mask in [0, 51] derived from fact ID string.
@@ -131,28 +135,28 @@
          (fg  (frontier-governance-create 64 512 #b0111 #b1111 lp))
          (sp  (epistemic-serving-plane-create
                 "kontinuum-live-bridge" store-dir model-id grammar-id abi-id cap))
-         (lh  (make-long-horizon-coordinator))
+         ;; Single source of truth shared directly with `epistemic-serving-plane`.
+         (lh  (epistemic-serving-plane-coord sp))
          (rr  (resume-ring-create +HLHR-DEFAULT-MAX-SLOTS+ +HLHR-DEFAULT-SLOT-BYTES+))
          (bg  (branch-gov-create +SLBI-DEFAULT-MAX-BRANCHES+))
          (wd  (world-drift-create (fx- (fxarithmetic-shift-left 1 +pb-cone-bits+) 1)))
-         ;; Share single Still-Slab instances with `epistemic-serving-plane` (zero split-brain).
          (el  (epistemic-serving-plane-effect-ledger sp))
          (hf  (epistemic-serving-plane-handoff-firewall sp))
          (cf  (epistemic-serving-plane-config-fence sp))
          (cl  (coherent-lease-create #t +TQCE-PROJ-DFA+ 8))
+         (ss  (pb-slot-slab-create cap))
          (hs  (make-padded-cpu-stripes)))
     (make-post-bandwidth-live-bridge
       (make-mutex 'post-bandwidth-live-bridge)
       fs fg sp (probationary-distiller-create 256 3) lh rr bg wd el hf cf cl cap
-      (make-s64vector cap 0) (make-s64vector cap 0) (make-s64vector cap 0)
-      (make-s64vector cap 0) (make-s64vector cap 0)
+      ss (##still-copy (make-s64vector cap 0)) (##still-copy (make-s64vector cap 0))
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (car hs) (cdr hs) (make-atomic-fxbox 1) thermal-cap-mw
       (make-atomic-fxbox 0) (make-atomic-fxbox (world-drift-epoch wd))
       (make-atomic-fxbox (frontier-rewind-epoch fg)) (make-atomic-fxbox 0)
       (make-atomic-fxbox 1) (make-atomic-fxbox 1200) (make-atomic-fxbox 0) #f
-      (make-atomic-fxbox -1) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (make-atomic-fxbox -1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) '())))
 
 (def %default-pb-bridge-mu (make-mutex 'default-pb-bridge))
 (def %default-pb-bridge #f)
@@ -190,14 +194,15 @@
           (coherent-lease-policy-epoch (post-bandwidth-live-bridge-lease-slab br))
           (frontier-rewind-epoch (post-bandwidth-live-bridge-frontier br))))
 
-;; Verify single shared Still-Slab identity between bridge and serving plane (zero split-brain).
+;; Verify single shared state identity between bridge and serving plane (zero split-brain).
 (def (post-bandwidth-bridge-unified-slabs? (br : post-bandwidth-live-bridge)) => :boolean
   (let ((sp (post-bandwidth-live-bridge-serving-plane br)))
-    (and (eq? (post-bandwidth-live-bridge-effect-ledger br) (epistemic-serving-plane-effect-ledger sp))
+    (and (eq? (post-bandwidth-live-bridge-long-horizon br) (epistemic-serving-plane-coord sp))
+         (eq? (post-bandwidth-live-bridge-effect-ledger br) (epistemic-serving-plane-effect-ledger sp))
          (eq? (post-bandwidth-live-bridge-handoff-firewall br) (epistemic-serving-plane-handoff-firewall sp))
          (eq? (post-bandwidth-live-bridge-config-fence br) (epistemic-serving-plane-config-fence sp)))))
 
-;; Thread-safe fact mutation & semantic policy-bump observer registry.
+;; Thread-safe global & bridge-scoped fact mutation / semantic policy-bump observer registries.
 (def %pb-fact-observers-mu (make-mutex 'pb-fact-observers))
 (def %pb-fact-observers '())
 
@@ -212,6 +217,27 @@
     (set! %pb-fact-observers (filter (lambda (p) (not (eq? (car p) id))) %pb-fact-observers)))
   (void))
 
-(def (%pb-notify-fact-observers! op mask fact-id world-epoch)
-  (let ((obs (with-bridge-lock %pb-fact-observers-mu %pb-fact-observers)))
-    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) obs)))
+(def (post-bandwidth-register-bridge-observer! (br : post-bandwidth-live-bridge)
+                                               (id : :symbol) (fn : :procedure)) => :void
+  (with-bridge-lock (post-bandwidth-live-bridge-mu br)
+    (let ((cur (post-bandwidth-live-bridge-bridge-observers br)))
+      (set! (post-bandwidth-live-bridge-bridge-observers br)
+            (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) cur)))))
+  (void))
+
+(def (post-bandwidth-unregister-bridge-observer! (br : post-bandwidth-live-bridge)
+                                                 (id : :symbol)) => :void
+  (with-bridge-lock (post-bandwidth-live-bridge-mu br)
+    (let ((cur (post-bandwidth-live-bridge-bridge-observers br)))
+      (set! (post-bandwidth-live-bridge-bridge-observers br)
+            (filter (lambda (p) (not (eq? (car p) id))) cur))))
+  (void))
+
+(def (%pb-notify-fact-observers! op mask fact-id world-epoch (br #f))
+  (let ((gobs (with-bridge-lock %pb-fact-observers-mu %pb-fact-observers))
+        (bobs (if (post-bandwidth-live-bridge? br)
+                (with-bridge-lock (post-bandwidth-live-bridge-mu br)
+                  (post-bandwidth-live-bridge-bridge-observers br))
+                '())))
+    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) gobs)
+    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) bobs)))

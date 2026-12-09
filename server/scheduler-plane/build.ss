@@ -9,6 +9,7 @@
       '("serve-types-records"
         "serve-types"
         "epistemic-frame-scheduler"
+        "post-bandwidth-slot-slab"
         "post-bandwidth-bridge-state"
         "post-bandwidth-bridge-telemetry"
         "post-bandwidth-live-bridge"
