@@ -58,7 +58,8 @@
       +proof-carrying-skill-cartridge
       +epistemic-decision-packstore
       +reversible-epistemic-continuation
-      +byzantine-epistemic-mesh)
+      +byzantine-epistemic-mesh
+      +graph-diff-morphism)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

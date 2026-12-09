@@ -52,7 +52,8 @@
                proof-carrying-skill-cartridge: [AlgorithmContract]
                epistemic-decision-packstore: [AlgorithmContract]
                reversible-epistemic-continuation: [AlgorithmContract]
-               byzantine-epistemic-mesh: [AlgorithmContract])
+               byzantine-epistemic-mesh: [AlgorithmContract]
+               graph-diff-morphism: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

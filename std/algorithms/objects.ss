@@ -38,7 +38,8 @@
         (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.)
         (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.)
         (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.)
-        (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.))
+        (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.)
+        (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -77,4 +78,5 @@
   ProofCarryingSkillCartridgeEngine.
   EpistemicDecisionPackStore.
   ReversibleContinuationEngine.
-  ByzantineEpistemicMeshEngine.)
+  ByzantineEpistemicMeshEngine.
+  GraphDiffMorphismEngine.)

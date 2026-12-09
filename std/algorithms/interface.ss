@@ -48,7 +48,8 @@
           kontinuum.cap.proof-carrying-skill-cartridge
           kontinuum.cap.epistemic-decision-packstore
           kontinuum.cap.reversible-epistemic-continuation
-          kontinuum.cap.byzantine-epistemic-mesh)
+          kontinuum.cap.byzantine-epistemic-mesh
+          kontinuum.cap.graph-diff-morphism)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -87,7 +88,8 @@
                           proof-carrying-skill-cartridge: impl.ProofCarryingSkillCartridgeEngine.
                           epistemic-decision-packstore: impl.EpistemicDecisionPackStore.
                           reversible-epistemic-continuation: impl.ReversibleContinuationEngine.
-                          byzantine-epistemic-mesh: impl.ByzantineEpistemicMeshEngine.)))
+                          byzantine-epistemic-mesh: impl.ByzantineEpistemicMeshEngine.
+                          graph-diff-morphism: impl.GraphDiffMorphismEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -122,4 +124,5 @@
               proof-carrying-skill-cartridge
               epistemic-decision-packstore
               reversible-epistemic-continuation
-              byzantine-epistemic-mesh))
+              byzantine-epistemic-mesh
+              graph-diff-morphism))
