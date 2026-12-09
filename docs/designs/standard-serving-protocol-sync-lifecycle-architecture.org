@@ -1,0 +1,35 @@
+#+TITLE: Standard Serving Protocol Native Sync, Tear-Free Sleep, Exact-Once Permits & Bounded Store Architecture
+#+AUTHOR: tao3k team
+
+- Namespace: Server.idwr-mesh.standard-serving-protocol
+- Feature: Modular Standard Serving Protocol Convergence onto Gerbil Native :std/sync/atomic & :std/sync/mutex-guard, Tear-Free Packed Sleep State, Exact-Once Concurrency Permits, Bounded FIFO Response Store, Defense-in-Depth Admin Guard & Fail-Closed Request Firewall
+
+* 1. Problem Statement & Red-Team Audit
+
+The monolithic =server/idwr-mesh/standard-serving-protocol.ss= (585 lines) held the highest remaining count of raw =mutex-lock!= calls in =server/= (14 sites across =lc.mtx= and =gw.gpu-mutex=) and exposed five concrete concurrency, memory-DoS, and security defects:
+
+1. *14 Raw =dynamic-wind= + =mutex-lock!= Sites Without Native Sync Convergence*: All hot-path counters, sequence generators, concurrency gates, and store mutations used manual =mutex-lock!= / =mutex-unlock!= boilerplate rather than native Gerbil =:std/sync/mutex-guard= (=with-owned-mutex-wait=) and wait-free =:std/sync/atomic= (=atomic-fxbox=).
+2. *Unsynchronized Split-Box Sleep State (Torn Reads & Sleep/Wake Races)*: =/sleep= and =/wake_up= wrote =lc.sleeping-box= and =lc.sleep-level-box= in two separate unsynchronized =set-box!= calls outside both =gpu-mutex= and =lc.mtx=, while =GET /is_sleeping= and =standard-sleep-check-503!= read them unsynchronized. Concurrent actors could observe torn =(is_sleeping=#t, level=0)= or =(is_sleeping=#f, level=2)= states and race =/sleep= checkpointing against =/wake_up= rehydration.
+3. *Unguarded Permit Double-Release Underflow*: =standard-concurrency-try-enter!= returned a plain alist with no exact-once release token. Calling =standard-concurrency-leave!= twice for one request decremented another live actor's in-flight slot, bypassing =max_inflight=.
+4. *Unbounded =responses-store-box= Memory-Exhaustion DoS*: Every =POST /v1/responses= with =store: true= inserted into =responses-store-box= forever with zero capacity bound or eviction.
+5. *Missing Defense-in-Depth Admin Guard & Unchecked Request/ID Firewall*: Direct dispatch to =standard-protocol-try-http-route!= executed =/sleep=, =/wake_up=, =/flush_cache=, =/reset_prefix_cache=, and =/admin/tenants= without verifying =is-admin= when an auth policy was active, and reflected raw URL response IDs into =X-Request-ID= headers without rejecting CR/LF control characters or unbounded =max_output_tokens= / prompt sizes.
+
+* 2. Modular Blue-Team Architecture
+
+We split =server/idwr-mesh/standard-serving-protocol.ss= into four focused single-responsibility modules registered in =server/idwr-mesh/build.ss= (each under 420 lines, zero raw =mutex-lock!=, zero custom SMP abstractions, zero FFI):
+
+- =server/idwr-mesh/standard-serving-codec.ss=: Pure request-path parsing, RFC 8594 deprecation header resolution (=standard-deprecation-headers=), model-family canonicalization, OpenAI response & error serialization, and fail-closed request/response-ID validation (=standard-protocol-validate-response-request=, =standard-protocol-valid-response-id?=).
+- =server/idwr-mesh/standard-serving-state.ss=: Native =:std/sync/atomic= & =:std/sync/mutex-guard= state controller per gateway lifecycle:
+  - Packed single-word atomic sleep state (=0= awake, =1= level one, =2= level two) plus monotonic =sleep-epoch= atom and synchronized legacy box mirroring under =with-owned-mutex-wait=.
+  - Exact-once per-tenant permit release via =atomic-fxbox-compare-and-swap!= (=0 -> 1=) and =with-standard-concurrency-permit= unwind-safe scoping.
+  - Bounded FIFO response store (default capacity 1024, configurable via =standard-protocol-configure-max-responses!=) with amortized-=O(1)= oldest-live eviction.
+  - Wait-free atomic telemetry snapshot (=standard-protocol-telemetry-snapshot=).
+- =server/idwr-mesh/standard-serving-routes.ss=: OpenAI Responses CRUD, vLLM/SGLang control plane, and =/admin/tenants= using native =with-owned-mutex-wait= on =gw.gpu-mutex=, defense-in-depth admin guard whenever =auth-policy-box= is active, and fail-closed request/ID firewall before state mutation.
+- =server/idwr-mesh/standard-serving-protocol.ss=: Thin backwards-compatible facade re-exporting all original and submodule symbols, eagerly materializing =MeshStandardServingProtocol.= slots, and registering tracked CLOS-MOP =StandardServingProtocolEngine.= (=[AlgorithmEngineBase.]=), =StandardServingTelemetryCollector.= (=[TelemetryCollectorBase.]=), and declarative =Std.Pipelines= (=StandardServingValidateStage.=, =StandardServingAdmissionStage.=, =StandardServingPipeline.=).
+
+* 3. Formal Verification Matrix
+
+- *Lean 4*: [[file:../../dev/proofs/lean/StandardServingProtocolSyncAndLifecycleSafety.lean][StandardServingProtocolSyncAndLifecycleSafety.lean]] — 5 Red-Team counterexamples + Blue-Team inductive, trace, tear-free packed sleep, exact-once duplicate-leave no-op, admin-guard, fail-closed firewall, and bounded-FIFO theorems (=0= sorry, =0= custom axioms, =0= warnings).
+- *Quint*: [[file:../../dev/proofs/quint/standard_serving_protocol_sync_lifecycle_spec.qnt][standard_serving_protocol_sync_lifecycle_spec.qnt]] — 6 deterministic scenario tests + 2,000 x 50 random simulation traces preserving =invAll= (=0= violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/standard-serving-protocol-sync-lifecycle.sysml][standard-serving-protocol-sync-lifecycle.sysml]] — =REQ-SSPP-1..6= strict validation (=0= errors).
+- *Live Gerbil Verification*: =t/yanxu/Server/standard-serving-protocol-sync-lifecycle-pbt-test.ss= (declarative =Std.Testing= PBT, =O(1)= complexity law, microbenchmark) + =GAMBOPT=p4= True-SMP =:std/sync/nursery= stress validation.
