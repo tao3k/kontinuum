@@ -37,4 +37,5 @@
         "expert-mesh-directory"
         "expert-raw-slab-lane"
         "residency-mesh-bridge"
-        "span-serving-actor")))
+        "span-serving-actor"
+        "mcone-hole-actor")))

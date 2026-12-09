@@ -22,8 +22,11 @@
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/continuation-plane/serving-effects
+        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         "http-json.ss"
         "epistemic-wire-codec.ss"
@@ -46,7 +49,13 @@
   default-http-span-kernel-supervisor
   reset-default-http-span-kernel-supervisor!
   serve-openai-span-turn-actor!
-  try-serve-openai-span-fast-path!)
+  try-serve-openai-span-fast-path!
+
+  ;; 4. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
+  default-http-mcone-hole-supervisor
+  reset-default-http-mcone-hole-supervisor!
+  compile-mcone-hole-dag-from-openai
+  serve-openai-mcone-turn-actor!)
 
 ;; ============================================================================
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
@@ -468,3 +477,64 @@
                 (begin
                   (write-json-response! resp OK payload)
                   (values #t plan summary))))))))))
+
+;; ============================================================================
+;; 5. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
+;; ============================================================================
+
+(def %http-mcone-sup-mu (make-mutex 'http-mcone-hole-supervisor))
+(def %http-mcone-sup    (box #f))
+
+(def (default-http-mcone-hole-supervisor) => mcone-hole-supervisor
+  (let ((cur (unbox %http-mcone-sup)))
+    (if (and (mcone-hole-supervisor? cur) (not (mcone-hole-supervisor-closed? cur)))
+      (:- cur mcone-hole-supervisor)
+      (begin
+        (mutex-lock! %http-mcone-sup-mu)
+        (:- (unwind-protect
+              (let ((again (unbox %http-mcone-sup)))
+                (if (and (mcone-hole-supervisor? again) (not (mcone-hole-supervisor-closed? again)))
+                  again
+                  (let ((fresh (start-mcone-hole-supervisor!)))
+                    (set-box! %http-mcone-sup fresh)
+                    fresh)))
+              (mutex-unlock! %http-mcone-sup-mu))
+            mcone-hole-supervisor)))))
+
+(def (reset-default-http-mcone-hole-supervisor!) => :void
+  (mutex-lock! %http-mcone-sup-mu)
+  (let ((old (unwind-protect
+               (let ((cur (unbox %http-mcone-sup)))
+                 (set-box! %http-mcone-sup #f)
+                 cur)
+               (mutex-unlock! %http-mcone-sup-mu))))
+    (when (mcone-hole-supervisor? old)
+      (stop-mcone-hole-supervisor! old)))
+  (void))
+
+;; Compiles an OpenAI request carrying a structured template (or explicit
+;; `hole_template`) into a space-like `mcone-hole-dag` via CLOS-MOP!
+(def (compile-mcone-hole-dag-from-openai obj (template-override : :string := "")
+                                         (dred-epoch : :fixnum := 1)
+                                         (engine MConeHoleEngine.))
+  (let* ((tpl (cond
+               ((fx> (string-length template-override) 0) template-override)
+               ((and (hash-table? obj) (string? (json-get obj "hole_template")))
+                (:- (json-get obj "hole_template") :string))
+               (else ""))))
+    (let-values (((summary _cm _sh _fh _hh _ih _cc)
+                  (decompose-openai-messages-cones obj tpl #f 0.0 1)))
+      (let* ((base-reg (classify-serving-regime-fast engine summary))
+             (mcone-reg (if (eq? (.@ base-reg regime-symbol) 'tool-call)
+                          MConeToolCallRegime.
+                          MConeCodingEditRegime.))
+             (dag (decompose-turn-holes
+                    engine mcone-reg
+                    `((hole-template . ,tpl)
+                      (dred-epoch . ,dred-epoch)))))
+        (values dag mcone-reg summary)))))
+
+(def (serve-openai-mcone-turn-actor! (sup : mcone-hole-supervisor)
+                                     (treq : mcone-turn-request))
+  => mcone-turn-receipt
+  (serve-mcone-turn-via-actor! sup treq))

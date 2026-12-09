@@ -9,6 +9,7 @@
       '("effect-syntax"
         "effect-handlers"
         "serving-effects"
+        "hole-dag-effects"
         "oopp-effect-handlers"
         "oopp-hybrid-wave-effects"
         "continuation-demand-ascent"

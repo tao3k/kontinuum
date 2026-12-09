@@ -14,6 +14,7 @@
         "frontier-governance"
         "epistemic-execution-backbone"
         "serving-regime-mop"
+        "mcone-hole-mop"
         "multi-choice"
         "plan-repair"
         "vsync-wave-guard"
