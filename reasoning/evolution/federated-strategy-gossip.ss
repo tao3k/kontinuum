@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -210,8 +211,14 @@
                    (if (string? v) v "")))
            (nr   (let ((v (hash-get h "predicted_next_regime")))
                    (if (string? v) v ""))))
-      (if (not (and (string? orig) (integer? ep) (string? nms) (hash-table? lwh)
-                    (fixnum? cd) (integer? res) (integer? tok) (boolean? ulp) (integer? dig)))
+      (if (not (and (string? orig) (> (string-length orig) 0)
+                    (integer? ep)
+                    (string? nms) (> (string-length nms) 0)
+                    (hash-table? lwh)
+                    (fixnum? cd) (fx> cd 0)
+                    (integer? res) (>= res 0)
+                    (integer? tok) (> tok 0)
+                    (boolean? ulp) (integer? dig)))
         #f
         (let ((lw '()) (ok? #t))
           (for-each
@@ -254,14 +261,21 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
 
+(def +max-inbox-pending+ 1024)
+(def +max-neg-evidence-queue+ 512)
+
+(def (%lower-median-int (xs : :list)) => :integer
+  (let* ((sorted (list-sort < xs))
+         (n      (length sorted)))
+    (:- (list-ref sorted (quotient (- n 1) 2)) :integer)))
+
 (def (inbox-quarantine-strategy! (box-in : federated-strategy-inbox) (strat-name : :symbol)) => :void
-  (mutex-lock! (federated-strategy-inbox-mu box-in))
-  (hash-put! (federated-strategy-inbox-quarantine-tbl box-in) strat-name #t)
-  (mutex-unlock! (federated-strategy-inbox-mu box-in))
+  (with-owned-mutex-wait (federated-strategy-inbox-mu box-in)
+    (hash-put! (federated-strategy-inbox-quarantine-tbl box-in) strat-name #t))
   (void))
 
 ;; Ingest a remote peer strategy proposal (from mTLS actor or test wire).
-;; Immediately rejects tampered FNV-64 digests, self-echoes, and quarantined names (Lean Thms 1 & 3).
+;; Immediately rejects tampered FNV-64 digests, self-echoes, quarantined names, and inbox overflow.
 (def (inbox-ingest-proposal! (inb : federated-strategy-inbox)
                              (prop : federated-strategy-proposal))
   => :boolean
@@ -275,19 +289,23 @@
       (inbox-quarantine-strategy! inb nm)
       #f)
      (else
-      (mutex-lock! (federated-strategy-inbox-mu inb))
-      (let ((q? (hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm)))
-        (if q?
+      (let ((status
+             (:- (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+                   (let ((pend (unbox (federated-strategy-inbox-pending-b inb))))
+                     (cond
+                      ((hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm) 'quarantined)
+                      ((>= (length pend) +max-inbox-pending+) 'overflow)
+                      (else
+                       (set-box! (federated-strategy-inbox-pending-b inb) (cons prop pend))
+                       'ok))))
+                 :symbol)))
+        (if (eq? status 'ok)
           (begin
-            (mutex-unlock! (federated-strategy-inbox-mu inb))
-            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed))
-            #f)
-          (begin
-            (set-box! (federated-strategy-inbox-pending-b inb)
-                      (cons prop (unbox (federated-strategy-inbox-pending-b inb))))
-            (mutex-unlock! (federated-strategy-inbox-mu inb))
             (atomic-fxbox-fetch-add! (federated-strategy-inbox-ingested-b inb) 1 (memory-order relaxed))
-            #t)))))))
+            #t)
+          (begin
+            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed))
+            #f)))))))
 
 ;; Drain all pending proposals admissible on THIS host (`now-epoch`, `min-reserve`, `min-cooldown`).
 (def (inbox-drain-admissible! (inb : federated-strategy-inbox)
@@ -295,37 +313,37 @@
                               (min-reserve : :integer)
                               (min-cooldown : :fixnum))
   => :list
-  (mutex-lock! (federated-strategy-inbox-mu inb))
-  (let* ((raw   (reverse (unbox (federated-strategy-inbox-pending-b inb))))
-         (q-tbl (federated-strategy-inbox-quarantine-tbl inb))
-         (max-s (federated-strategy-inbox-max-stale inb))
-         (ok    '()))
-    (set-box! (federated-strategy-inbox-pending-b inb) '())
-    (for-each
-      (lambda (p)
-        (let* ((ep  (federated-strategy-proposal-epoch p))
-               (nm  (federated-strategy-proposal-strategy-name p))
-               (cd  (federated-strategy-proposal-cooldown-epochs p))
-               (res (federated-strategy-proposal-host-reserve-bytes p))
-               (ulp (federated-strategy-proposal-ulp0-clean? p))
-               (lw  (federated-strategy-proposal-lane-weights p)))
-          (cond
-           ((or (< now-epoch ep) (> (- now-epoch ep) max-s))
-            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-stale-b inb) 1 (memory-order relaxed)))
-           ((or (not ulp)
-                (hash-key? q-tbl nm)
-                (< cd min-cooldown)
-                (< res min-reserve)
-                (not (lane-weights-valid? lw))
-                (not (verify-federated-strategy-proposal? p)))
-            (hash-put! q-tbl nm #t)
-            (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed)))
-           (else
-            (atomic-fxbox-fetch-add! (federated-strategy-inbox-admitted-b inb) 1 (memory-order relaxed))
-            (set! ok (cons p ok))))))
-      raw)
-    (mutex-unlock! (federated-strategy-inbox-mu inb))
-    (reverse ok)))
+  (:- (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+        (let* ((raw   (reverse (unbox (federated-strategy-inbox-pending-b inb))))
+               (q-tbl (federated-strategy-inbox-quarantine-tbl inb))
+               (max-s (federated-strategy-inbox-max-stale inb))
+               (ok    '()))
+          (set-box! (federated-strategy-inbox-pending-b inb) '())
+          (for-each
+            (lambda (p)
+              (let* ((ep  (federated-strategy-proposal-epoch p))
+                     (nm  (federated-strategy-proposal-strategy-name p))
+                     (cd  (federated-strategy-proposal-cooldown-epochs p))
+                     (res (federated-strategy-proposal-host-reserve-bytes p))
+                     (ulp (federated-strategy-proposal-ulp0-clean? p))
+                     (lw  (federated-strategy-proposal-lane-weights p)))
+                (cond
+                 ((or (< now-epoch ep) (> (- now-epoch ep) max-s))
+                  (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-stale-b inb) 1 (memory-order relaxed)))
+                 ((or (not ulp)
+                      (hash-key? q-tbl nm)
+                      (< cd min-cooldown)
+                      (< res min-reserve)
+                      (not (lane-weights-valid? lw))
+                      (not (verify-federated-strategy-proposal? p)))
+                  (hash-put! q-tbl nm #t)
+                  (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-bad-b inb) 1 (memory-order relaxed)))
+                 (else
+                  (atomic-fxbox-fetch-add! (federated-strategy-inbox-admitted-b inb) 1 (memory-order relaxed))
+                  (set! ok (cons p ok))))))
+            raw)
+          (reverse ok)))
+      :list))
 
 ;; Deduplicate admissible proposals by `(strategy-name, canonical-lane-weights-key, origin-node-id)`
 ;; (1 vote per peer per distinct content vector, keeping latest epoch) and pool multi-peer evidence
@@ -369,24 +387,23 @@
                      (cn (if (<= en 0) 0 (min en (if (> max-peer-evidence 0) max-peer-evidence 1)))))
                 (if (= cn en)
                   (set! out (cons p out))
-                  (set! out
-                    (cons (make-federated-strategy-proposal
-                            (federated-strategy-proposal-origin-node-id p)
-                            (federated-strategy-proposal-epoch p)
-                            nm
-                            (federated-strategy-proposal-lane-weights p)
-                            (federated-strategy-proposal-cooldown-epochs p)
-                            (federated-strategy-proposal-host-reserve-bytes p)
-                            (federated-strategy-proposal-observed-tok-s p)
-                            (federated-strategy-proposal-ulp0-clean? p)
-                            (federated-strategy-proposal-payload-fnv64 p)
-                            (federated-strategy-proposal-empirical-utility-x100 p)
-                            cn
-                            (federated-strategy-proposal-regime-signature p)
-                            1
-                            (federated-strategy-proposal-predicted-next-regime p))
-                          out))))
-              ;; Multi-peer content-addressed consensus pool: Sybil cap + LCB dispersion penalty
+                  (let* ((orig (federated-strategy-proposal-origin-node-id p))
+                         (ep   (federated-strategy-proposal-epoch p))
+                         (lw   (federated-strategy-proposal-lane-weights p))
+                         (cd   (federated-strategy-proposal-cooldown-epochs p))
+                         (res  (federated-strategy-proposal-host-reserve-bytes p))
+                         (tok  (federated-strategy-proposal-observed-tok-s p))
+                         (ulp  (federated-strategy-proposal-ulp0-clean? p))
+                         (eu   (federated-strategy-proposal-empirical-utility-x100 p))
+                         (rs   (federated-strategy-proposal-regime-signature p))
+                         (nr   (federated-strategy-proposal-predicted-next-regime p))
+                         (dig  (compute-proposal-fnv64 orig ep nm lw cd res tok ulp eu cn rs nr)))
+                    (set! out
+                      (cons (make-federated-strategy-proposal
+                              orig ep nm lw cd res tok ulp dig eu cn rs 1 nr)
+                            out)))))
+              ;; Multi-peer content-addressed consensus pool: Sybil cap + LCB dispersion penalty +
+              ;; Byzantine-robust lower-median `observed_tok_s` + canonical FNV-64 re-seal!
               (let* ((pairs  (map (lambda (p)
                                     (cons (federated-strategy-proposal-empirical-utility-x100 p)
                                           (federated-strategy-proposal-evidence-count p)))
@@ -401,7 +418,7 @@
                                      (lp (cdr xs) best))))))
                      (max-cd (apply max (map federated-strategy-proposal-cooldown-epochs plist)))
                      (max-r  (apply max (map federated-strategy-proposal-host-reserve-bytes plist)))
-                     (max-t  (apply max (map federated-strategy-proposal-observed-tok-s plist)))
+                     (med-t  (%lower-median-int (map federated-strategy-proposal-observed-tok-s plist)))
                      (cons-nr (let ((votes (make-hash-table)) (best-nr "") (best-vc 0))
                                 (for-each
                                   (lambda (p)
@@ -419,31 +436,28 @@
                                 best-nr)))
                 (let-values (((lcb-u pool-n _mad)
                               (pool-peer-evidence-lcb-x100 pairs max-peer-evidence beta-x100)))
-                  (set! out
-                    (cons (make-federated-strategy-proposal
-                            (federated-strategy-proposal-origin-node-id rep)
-                            (federated-strategy-proposal-epoch rep)
-                            nm
-                            (federated-strategy-proposal-lane-weights rep)
-                            (:- max-cd :fixnum)
-                            (:- max-r :integer)
-                            (:- max-t :integer)
-                            #t
-                            (federated-strategy-proposal-payload-fnv64 rep)
-                            (:- lcb-u :integer)
-                            (:- pool-n :integer)
-                            (federated-strategy-proposal-regime-signature rep)
-                            (length plist)
-                            cons-nr)
-                          out)))))))
+                  (let* ((orig (federated-strategy-proposal-origin-node-id rep))
+                         (ep   (federated-strategy-proposal-epoch rep))
+                         (lw   (federated-strategy-proposal-lane-weights rep))
+                         (rs   (federated-strategy-proposal-regime-signature rep))
+                         (dig  (compute-proposal-fnv64
+                                 orig ep nm lw (:- max-cd :fixnum) (:- max-r :integer)
+                                 (:- med-t :integer) #t (:- lcb-u :integer) (:- pool-n :integer)
+                                 rs cons-nr)))
+                    (set! out
+                      (cons (make-federated-strategy-proposal
+                              orig ep nm lw (:- max-cd :fixnum) (:- max-r :integer)
+                              (:- med-t :integer) #t dig (:- lcb-u :integer) (:- pool-n :integer)
+                              rs (length plist) cons-nr)
+                            out))))))))
         (reverse order))
       (reverse out))))
 
 (def (inbox-stats (inb : federated-strategy-inbox))
-  (mutex-lock! (federated-strategy-inbox-mu inb))
-  (let* ((pend (length (unbox (federated-strategy-inbox-pending-b inb))))
-         (qcnt (hash-length (federated-strategy-inbox-quarantine-tbl inb))))
-    (mutex-unlock! (federated-strategy-inbox-mu inb))
+  (let-values (((pend qcnt)
+                (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+                  (values (length (unbox (federated-strategy-inbox-pending-b inb)))
+                          (hash-length (federated-strategy-inbox-quarantine-tbl inb))))))
     (hash ("local_node_id"    (federated-strategy-inbox-local-node-id inb))
           ("pending_count"    pend)
           ("quarantine_count" qcnt)
@@ -559,8 +573,8 @@
   (let ((pub-cnt-b      (make-atomic-fxbox 0))
         (ae-pub-b       (make-atomic-fxbox 0))
         (neg-pub-b      (make-atomic-fxbox 0))
-        (last-pub-gen-b (box 0))
-        (ae-cursor-b    (box 0))
+        (last-pub-gen-b (make-atomic-fxbox 0))
+        (ae-cursor-b    (make-atomic-fxbox 0))
         (neg-q-b        (box '()))
         (neg-mu         (make-mutex 'kont-fed-neg-q))
         (ae-cap         (if (fx> anti-entropy-budget 0) anti-entropy-budget 0))
@@ -574,10 +588,11 @@
                                     (if (string? regime-sig) regime-sig "")
                                     (max 50 (min 99 neg-u-x100))
                                     (max 1 ev-n))))
-                    (mutex-lock! neg-mu)
-                    (set-box! neg-q-b (cons item (unbox neg-q-b)))
-                    (mutex-unlock! neg-mu)
-                    #t))
+                    (with-owned-mutex-wait neg-mu
+                      (let ((q (unbox neg-q-b)))
+                        (if (>= (length q) +max-neg-evidence-queue+)
+                          #f
+                          (begin (set-box! neg-q-b (cons item q)) #t))))))
               .on-fire!:
                 (lambda (_ctx)
                   (let* ((ctrl (if (self-evolution-controller? gov)
@@ -590,16 +605,14 @@
                          (ep   (:- (epoch-fn) :integer))
                          (last-prop #f))
                     ;; 1. Drain queued negative-evidence rollback alerts (bounded by max(1, ae-cap))
-                    (let ((neg-batch '())
-                          (neg-lim   (if (fx> ae-cap 0) ae-cap 1)))
-                      (mutex-lock! neg-mu)
-                      (let lp ((xs (reverse (unbox neg-q-b))) (k 0) (take '()))
-                        (if (or (null? xs) (fx>= k neg-lim))
-                          (begin
-                            (set-box! neg-q-b (reverse xs))
-                            (set! neg-batch (reverse take)))
-                          (lp (cdr xs) (fx+ k 1) (cons (car xs) take))))
-                      (mutex-unlock! neg-mu)
+                    (let* ((neg-lim   (if (fx> ae-cap 0) ae-cap 1))
+                           (neg-batch (with-owned-mutex-wait neg-mu
+                                        (let lp ((xs (reverse (unbox neg-q-b))) (k 0) (take '()))
+                                          (if (or (null? xs) (fx>= k neg-lim))
+                                            (begin
+                                              (set-box! neg-q-b (reverse xs))
+                                              (reverse take))
+                                            (lp (cdr xs) (fx+ k 1) (cons (car xs) take)))))))
                       (for-each
                         (lambda (item)
                           (let* ((st   (car item))
@@ -612,9 +625,10 @@
                             (when (procedure? broadcast-fn!) (broadcast-fn! prop))
                             (set! last-prop prop)))
                         neg-batch))
-                    ;; 2. Newly confirmed generation -> publish active strategy immediately
+                    ;; 2. Newly confirmed generation -> publish active strategy immediately (ulp0-clean only!)
                     (cond
-                     ((and (fx> gen 0) (not pend) (fx> gen (:- (unbox last-pub-gen-b) :fixnum)))
+                     ((and (fx> gen 0) (not pend)
+                           (fx> gen (atomic-fxbox-ref last-pub-gen-b (memory-order acquire))))
                       (let* ((st   (hash-get snap "active_strategy"))
                              (nms  (:- (hash-get st "name") :string))
                              (nm   (string->symbol nms))
@@ -625,38 +639,39 @@
                              (cak  (string-append nms "@" (canonical-lane-weights-key lw)))
                              (cd   (:- (hash-get st "cooldown_epochs") :fixnum))
                              (res  (:- (hash-get st "host_reserve_bytes") :integer))
-                             (ulp? (eq? (hash-get st "ulp0_clean") #t))
-                             (umap (hash-get snap "empirical_utility"))
-                             (emap (hash-get snap "evidence_counts"))
-                             (eu   (let ((v (and (hash-table? umap)
-                                                 (or (hash-get umap cak) (hash-get umap nms)))))
-                                     (if (integer? v) (max 50 (min 200 v)) 100)))
-                             (en   (let ((v (and (hash-table? emap)
-                                                 (or (hash-get emap cak) (hash-get emap nms)))))
-                                     (if (and (integer? v) (>= v 0)) v 0)))
-                             (rs   (let ((r (and (procedure? regime-fn) (regime-fn))))
-                                     (if (string? r) r "")))
-                             (nr   (if (and regime-mem (> (string-length rs) 0))
-                                     (with-catch (lambda (_) "")
-                                       (lambda ()
-                                         (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
-                                           (if (and (string? h) (not (string=? h rs))) h ""))))
-                                     ""))
-                             (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs nr))
-                             (prop (make-federated-strategy-proposal
-                                     local-node-id ep nm lw cd res btok ulp? dig eu en rs 1 nr)))
-                        (set-box! last-pub-gen-b gen)
-                        (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
-                        (when (procedure? broadcast-fn!) (broadcast-fn! prop))
-                        prop))
-                     ;; 3. Steady-state Anti-Entropy round-robin sync of confirmed regime catalog +
-                     ;;    high-confidence outgoing Markov transition hint (<= `ae-cap` proposals/tick)!
+                             (ulp? (eq? (hash-get st "ulp0_clean") #t)))
+                        (if (not (and ulp? (lane-weights-valid? lw) (fx> cd 0) (>= res 0)))
+                          last-prop
+                          (let* ((umap (hash-get snap "empirical_utility"))
+                                 (emap (hash-get snap "evidence_counts"))
+                                 (eu   (let ((v (and (hash-table? umap)
+                                                     (or (hash-get umap cak) (hash-get umap nms)))))
+                                         (if (integer? v) (max 50 (min 200 v)) 100)))
+                                 (en   (let ((v (and (hash-table? emap)
+                                                     (or (hash-get emap cak) (hash-get emap nms)))))
+                                         (if (and (integer? v) (>= v 0)) v 0)))
+                                 (rs   (let ((r (and (procedure? regime-fn) (regime-fn))))
+                                         (if (string? r) r "")))
+                                 (nr   (if (and regime-mem (> (string-length rs) 0))
+                                         (with-catch (lambda (_) "")
+                                           (lambda ()
+                                             (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
+                                               (if (and (string? h) (not (string=? h rs))) h ""))))
+                                         ""))
+                                 (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs nr))
+                                 (prop (make-federated-strategy-proposal
+                                         local-node-id ep nm lw cd res btok ulp? dig eu en rs 1 nr)))
+                            (atomic-fxbox-set! last-pub-gen-b gen (memory-order release))
+                            (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
+                            (when (procedure? broadcast-fn!) (broadcast-fn! prop))
+                            prop))))
+                     ;; 3. Steady-state Anti-Entropy round-robin sync of confirmed regime catalog
                      ((and regime-mem (fx> ae-cap 0))
                       (let* ((all-ch (:- (.call regime-mem .list-champions) :list))
                              (n      (length all-ch)))
                         (if (fx> n 0)
                           (let* ((k    (if (fx< n ae-cap) n ae-cap))
-                                 (cur  (modulo (:- (unbox ae-cursor-b) :integer) n))
+                                 (cur  (modulo (atomic-fxbox-ref ae-cursor-b (memory-order acquire)) n))
                                  (vec  (list->vector all-ch)))
                             (let lp ((i 0))
                               (when (fx< i k)
@@ -677,7 +692,7 @@
                                   (when (procedure? broadcast-fn!) (broadcast-fn! prop))
                                   (set! last-prop prop))
                                 (lp (fx+ i 1))))
-                            (set-box! ae-cursor-b (modulo (+ cur k) n))
+                            (atomic-fxbox-set! ae-cursor-b (:- (modulo (+ cur k) n) :fixnum) (memory-order release))
                             last-prop)
                           last-prop)))
                      (else last-prop))))
@@ -687,5 +702,5 @@
                         ("published_count"             (atomic-fxbox-ref pub-cnt-b (memory-order acquire)))
                         ("anti_entropy_published"      (atomic-fxbox-ref ae-pub-b (memory-order acquire)))
                         ("negative_evidence_published" (atomic-fxbox-ref neg-pub-b (memory-order acquire)))
-                        ("last_published_gen"          (unbox last-pub-gen-b)))))
+                        ("last_published_gen"          (atomic-fxbox-ref last-pub-gen-b (memory-order acquire))))))
           CadenceStageProto.)))

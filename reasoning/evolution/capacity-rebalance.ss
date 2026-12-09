@@ -61,6 +61,7 @@
         capacity-evolve-from-telemetry!)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -359,14 +360,33 @@
 (def (capacity-coordinator? x)
   (%capacity-coordinator? x))
 
+(def (%assert-sealed-capacity-policy! pol)
+  (let ((vpol (validate CapacityRebalancePolicySpec pol)))
+    (unless (and (eq? (.@ vpol require_mtls_rebalance) #t)
+                 (eq? (.@ vpol require_slab_digest) #t)
+                 (eq? (.@ vpol require_ucan_tenant_quota) #t)
+                 (eq? (.@ vpol forbid_quarantined_rebalance) #t)
+                 (eq? (.@ vpol forbid_defederated_rebalance) #t)
+                 (eq? (.@ vpol forbid_cross_tenant_leak) #t)
+                 (= (.@ vpol max_rebalance_loss_slabs) 0)
+                 (= (.@ vpol require_parity_pct) 100)
+                 (= (.@ vpol max_drift_ppm) 0)
+                 (<= (.@ vpol max_phys_mb) 512)
+                 (> (.@ vpol rebalance_batch_limit) 0)
+                 (>= (.@ vpol tenant_burst_pct) 100)
+                 (< (.@ vpol cool_watermark_pct) (.@ vpol hot_watermark_pct)))
+      (error "capacity-rebalance: sealed policy invariant violated" (.@ vpol policy_name)))
+    vpol))
+
 (def (make-capacity-coordinator host worker wire-node overlay ledger
                                 rebalance-policy: (rpol EvolvableCapacityRebalancePolicy.)
                                 disagg-policy:    (dpol EvolvableDisaggClusterPolicy.)
                                 local-subcluster: (lsubc #f))
-  (let ((subc (or lsubc (.@ (ensemble-overlay-status overlay) subcluster_id))))
+  (let ((subc (or lsubc (.@ (ensemble-overlay-status overlay) subcluster_id)))
+        (vrpol (%assert-sealed-capacity-policy! rpol)))
     (make-%capacity-coordinator
       (make-mutex 'capacity-rebalance-coord)
-      host worker wire-node overlay ledger rpol dpol subc
+      host worker wire-node overlay ledger vrpol dpol subc
       (make-hash-table)
       (make-hash-table)
       (make-hash-table)
@@ -374,34 +394,34 @@
       0 0 0 0)))
 
 (def (capacity-coordinator-policy coord)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((p (%capacity-coordinator-rebalance-pol coord)))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    p))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (%capacity-coordinator-rebalance-pol coord)))
 
 (def (capacity-coordinator-set-policy! coord pol)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (set! (%capacity-coordinator-rebalance-pol coord) pol)
-  (mutex-unlock! (%capacity-coordinator-mtx coord))
-  pol)
+  (let ((vpol (%assert-sealed-capacity-policy! pol)))
+    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+      (set! (%capacity-coordinator-rebalance-pol coord) vpol)
+      vpol)))
 
 (def (capacity-rebalance-reports coord)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((r (reverse (%capacity-coordinator-reports coord))))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    r))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (reverse (%capacity-coordinator-reports coord))))
 
 (def (capacity-backpressure-drops coord)
-  (%capacity-coordinator-backpressure-drops coord))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (%capacity-coordinator-backpressure-drops coord)))
 
 (def (capacity-revoked-drops coord)
-  (%capacity-coordinator-revoked-drops coord))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (%capacity-coordinator-revoked-drops coord)))
 
 (def (capacity-cross-tenant-drops coord)
-  (%capacity-coordinator-cross-tenant-drops coord))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (%capacity-coordinator-cross-tenant-drops coord)))
 
 (def (capacity-defederated-drops coord)
-  (%capacity-coordinator-defederated-drops coord))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (%capacity-coordinator-defederated-drops coord)))
 
 ;; ============================================================================
 ;; 6. Multi-Tenant UCAN Quota Ledger & Fail-Closed SRFI-226 Admission Gate
@@ -410,34 +430,31 @@
 (def (capacity-register-tenant! coord tenant-id issuer-did subject-did subcluster-id
                                 max-active-streams max-slab-bytes
                                 priority-weight: (prio 100))
+  (when (or (not (string? tenant-id)) (= (string-length tenant-id) 0)
+            (< max-active-streams 0) (< max-slab-bytes 0))
+    (error "capacity-rebalance: invalid tenant quota contract" tenant-id))
   (let ((tc (%make-tenant-contract tenant-id issuer-did subject-did subcluster-id
                                    max-active-streams max-slab-bytes prio 0 0 #f)))
-    (mutex-lock! (%capacity-coordinator-mtx coord))
-    (hash-put! (%capacity-coordinator-tenants coord) tenant-id tc)
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    tc))
+    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+      (hash-put! (%capacity-coordinator-tenants coord) tenant-id tc)
+      tc)))
 
 (def (capacity-tenant-contract coord tenant-id)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((tc (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    tc))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
 
 (def (capacity-revoke-tenant! coord tenant-id)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
-    (if (not cur)
-      (begin
-        (mutex-unlock! (%capacity-coordinator-mtx coord))
-        #f)
-      (let ((upd (%make-tenant-contract
-                   (.@ cur tenant_id) (.@ cur issuer_did) (.@ cur subject_did)
-                   (.@ cur subcluster_id) (.@ cur max_active_streams)
-                   (.@ cur max_slab_bytes) (.@ cur priority_weight)
-                   (.@ cur active_streams) (.@ cur active_slab_bytes) #t)))
-        (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)
-        (mutex-unlock! (%capacity-coordinator-mtx coord))
-        upd))))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (let ((cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
+      (if (not cur)
+        #f
+        (let ((upd (%make-tenant-contract
+                     (.@ cur tenant_id) (.@ cur issuer_did) (.@ cur subject_did)
+                     (.@ cur subcluster_id) (.@ cur max_active_streams)
+                     (.@ cur max_slab_bytes) (.@ cur priority_weight)
+                     (.@ cur active_streams) (.@ cur active_slab_bytes) #t)))
+          (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)
+          upd)))))
 
 (def (capacity-admit-tenant-stream! coord tenant-id stream-id req-slab-bytes
                                     lease-subject-did: (lsubj #f)
@@ -446,73 +463,94 @@
         (mu       (%capacity-coordinator-mtx coord)))
     (call-with-control-prompt gate-tag
       (lambda ()
-        (mutex-lock! mu)
         (let ((dec
-               (try
+               (with-owned-mutex-wait mu
                  (let* ((tc   (hash-get (%capacity-coordinator-tenants coord) tenant-id))
+                        (ex   (hash-get (%capacity-coordinator-active-streams coord) stream-id))
                         (pol  (%capacity-coordinator-rebalance-pol coord))
                         (ov   (%capacity-coordinator-overlay coord))
-                        (reg? (and tc #t))
-                        (rev? (and tc (.@ tc revoked)))
-                        (smis? (and tc lsubj (not (string=? lsubj (.@ tc subject_did)))))
-                        (sblk? (and tc lsubc (not (string=? lsubc (.@ tc subcluster_id)))
-                                    (let ((st (ensemble-overlay-status ov)))
-                                      (or (string=? (.@ st lifecycle_state) "defederated-sovereign")
-                                          (not (%list-has-str? (.@ st bridged_clusters) lsubc))))))
                         (base-lim (if tc (.@ tc max_active_streams) 0))
                         (eff-lim  (if (and tc (>= (.@ tc priority_weight) 100))
                                     (max base-lim (quotient (* base-lim (.@ pol tenant_burst_pct)) 100))
                                     base-lim))
                         (used-s   (if tc (.@ tc active_streams) 0))
                         (used-b   (if tc (.@ tc active_slab_bytes) 0))
-                        (max-b    (if tc (.@ tc max_slab_bytes) 0))
-                        (next-s   (+ used-s 1))
-                        (next-b   (+ used-b (max 0 req-slab-bytes)))
-                        (qexc?    (and tc (or (> next-s eff-lim) (> next-b max-b)))))
-                   (let-values (((adm? reason bp?)
-                                 (ascent-verify-tenant-quota-admission reg? rev? smis? sblk? qexc?)))
-                     (cond
-                      (adm?
-                       (let ((upd (%make-tenant-contract
-                                    (.@ tc tenant_id) (.@ tc issuer_did) (.@ tc subject_did)
-                                    (.@ tc subcluster_id) base-lim max-b
-                                    (.@ tc priority_weight) next-s next-b #f)))
-                         (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)
-                         (hash-put! (%capacity-coordinator-active-streams coord) stream-id tenant-id)
-                         (%make-admission-decision #t tenant-id next-s eff-lim next-b max-b #f 0 reason)))
-                      ((string=? reason "tenant-ucan-revoked")
-                       (set! (%capacity-coordinator-revoked-drops coord) (+ (%capacity-coordinator-revoked-drops coord) 1))
-                       (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
-                      ((string=? reason "tenant-ucan-subject-mismatch")
-                       (set! (%capacity-coordinator-cross-tenant-drops coord) (+ (%capacity-coordinator-cross-tenant-drops coord) 1))
-                       (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
-                      ((string=? reason "tenant-subcluster-scope-blocked")
-                       (set! (%capacity-coordinator-defederated-drops coord) (+ (%capacity-coordinator-defederated-drops coord) 1))
-                       (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
-                      ((string=? reason "tenant-quota-backpressure")
-                       (set! (%capacity-coordinator-backpressure-drops coord) (+ (%capacity-coordinator-backpressure-drops coord) 1))
-                       (%make-admission-decision #f tenant-id used-s eff-lim used-b max-b bp? 0 reason))
-                      (else
-                       (%make-admission-decision #f tenant-id 0 0 0 0 #f 0 reason)))))
-                 (finally (mutex-unlock! mu)))))
+                        (max-b    (if tc (.@ tc max_slab_bytes) 0)))
+                   (cond
+                    ((or (not (integer? req-slab-bytes)) (< req-slab-bytes 0))
+                     (%make-admission-decision #f tenant-id used-s eff-lim used-b max-b #f 0
+                                               "invalid-negative-slab-bytes"))
+                    ((pair? ex)
+                     (unless (string=? (car ex) tenant-id)
+                       (set! (%capacity-coordinator-cross-tenant-drops coord)
+                             (+ (%capacity-coordinator-cross-tenant-drops coord) 1)))
+                     (%make-admission-decision #f tenant-id used-s eff-lim used-b max-b #f 0
+                                               "stream-id-already-active"))
+                    (else
+                     (let* ((reg?  (and tc #t))
+                            (rev?  (and tc (.@ tc revoked)))
+                            (smis? (and tc lsubj (not (string=? lsubj (.@ tc subject_did)))))
+                            (sblk? (and tc lsubc (not (string=? lsubc (.@ tc subcluster_id)))
+                                        (let ((st (ensemble-overlay-status ov)))
+                                          (or (string=? (.@ st lifecycle_state) "defederated-sovereign")
+                                              (not (%list-has-str? (.@ st bridged_clusters) lsubc))))))
+                            (next-s (+ used-s 1))
+                            (next-b (+ used-b req-slab-bytes))
+                            (qexc?  (and tc (or (> next-s eff-lim) (> next-b max-b)))))
+                       (let-values (((adm? reason bp?)
+                                     (ascent-verify-tenant-quota-admission reg? rev? smis? sblk? qexc?)))
+                         (cond
+                          (adm?
+                           (let ((upd (%make-tenant-contract
+                                        (.@ tc tenant_id) (.@ tc issuer_did) (.@ tc subject_did)
+                                        (.@ tc subcluster_id) base-lim max-b
+                                        (.@ tc priority_weight) next-s next-b #f)))
+                             (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)
+                             (hash-put! (%capacity-coordinator-active-streams coord)
+                                        stream-id (cons tenant-id req-slab-bytes))
+                             (%make-admission-decision #t tenant-id next-s eff-lim next-b max-b #f 0 reason)))
+                          ((string=? reason "tenant-ucan-revoked")
+                           (set! (%capacity-coordinator-revoked-drops coord)
+                                 (+ (%capacity-coordinator-revoked-drops coord) 1))
+                           (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
+                          ((string=? reason "tenant-ucan-subject-mismatch")
+                           (set! (%capacity-coordinator-cross-tenant-drops coord)
+                                 (+ (%capacity-coordinator-cross-tenant-drops coord) 1))
+                           (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
+                          ((string=? reason "tenant-subcluster-scope-blocked")
+                           (set! (%capacity-coordinator-defederated-drops coord)
+                                 (+ (%capacity-coordinator-defederated-drops coord) 1))
+                           (%make-admission-decision #f tenant-id used-s base-lim used-b max-b #f 0 reason))
+                          ((string=? reason "tenant-quota-backpressure")
+                           (set! (%capacity-coordinator-backpressure-drops coord)
+                                 (+ (%capacity-coordinator-backpressure-drops coord) 1))
+                           (%make-admission-decision #f tenant-id used-s eff-lim used-b max-b bp? 0 reason))
+                          (else
+                           (%make-admission-decision #f tenant-id 0 0 0 0 #f 0 reason)))))))))))
           (if (.@ dec admitted) dec (abort-to-control-prompt gate-tag dec))))
       (lambda (aborted-decision) aborted-decision))))
 
-(def (capacity-release-tenant-stream! coord tenant-id stream-id slab-bytes)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
-    (when cur
-      (let ((upd (%make-tenant-contract
-                   (.@ cur tenant_id) (.@ cur issuer_did) (.@ cur subject_did)
-                   (.@ cur subcluster_id) (.@ cur max_active_streams)
-                   (.@ cur max_slab_bytes) (.@ cur priority_weight)
-                   (max 0 (- (.@ cur active_streams) 1))
-                   (max 0 (- (.@ cur active_slab_bytes) (max 0 slab-bytes)))
-                   (.@ cur revoked))))
-        (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)))
-    (hash-remove! (%capacity-coordinator-active-streams coord) stream-id)
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    #t))
+(def (capacity-release-tenant-stream! coord tenant-id stream-id _slab-bytes)
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (let* ((ast (capacity-active-streams-tbl coord))
+           (rec (hash-get ast stream-id))
+           (cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
+      (if (not (and (pair? rec) (string=? (car rec) tenant-id) cur))
+        #f
+        (let* ((alloc-b (max 0 (cdr rec)))
+               (upd (%make-tenant-contract
+                      (.@ cur tenant_id) (.@ cur issuer_did) (.@ cur subject_did)
+                      (.@ cur subcluster_id) (.@ cur max_active_streams)
+                      (.@ cur max_slab_bytes) (.@ cur priority_weight)
+                      (max 0 (- (.@ cur active_streams) 1))
+                      (max 0 (- (.@ cur active_slab_bytes) alloc-b))
+                      (.@ cur revoked))))
+          (hash-put! (%capacity-coordinator-tenants coord) tenant-id upd)
+          (hash-remove! ast stream-id)
+          #t)))))
+
+(def (capacity-active-streams-tbl coord)
+  (%capacity-coordinator-active-streams coord))
 
 ;; ============================================================================
 ;; 7. Peer Load Registry & Hot-to-Cool Candidate Selection
@@ -524,41 +562,39 @@
                               max-batch-cap: (p-cap 100)
                               warm-keys:     (p-warm '())
                               rtt-ms:        (p-rtt 1))
-  (let ((pl (make-%peer-load peer-did subcluster-id p-role p-load (max 1 p-cap) p-warm p-rtt)))
-    (mutex-lock! (%capacity-coordinator-mtx coord))
-    (hash-put! (%capacity-coordinator-peers coord) peer-did pl)
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    pl))
+  (let ((pl (make-%peer-load peer-did subcluster-id p-role (max 0 p-load) (max 1 p-cap) p-warm (max 0 p-rtt))))
+    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+      (hash-put! (%capacity-coordinator-peers coord) peer-did pl)
+      pl)))
 
 (def (capacity-update-peer-load! coord peer-did new-load warm-keys: (new-warm #f))
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((pl (hash-get (%capacity-coordinator-peers coord) peer-did)))
-    (when pl
-      (set! (%peer-load-load pl) (max 0 new-load))
-      (when new-warm
-        (set! (%peer-load-warm-keys pl) new-warm)))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
-    pl))
+  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (let ((pl (hash-get (%capacity-coordinator-peers coord) peer-did)))
+      (when pl
+        (set! (%peer-load-load pl) (max 0 new-load))
+        (when new-warm
+          (set! (%peer-load-warm-keys pl) new-warm)))
+      pl)))
 
 (def (capacity-peer-utilization-pct coord peer-did)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let ((pl (hash-get (%capacity-coordinator-peers coord) peer-did)))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
+  (let ((pl (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+              (hash-get (%capacity-coordinator-peers coord) peer-did))))
     (if pl (%util-pct (%peer-load-load pl) (%peer-load-max-batch-cap pl)) 0)))
 
 (def (capacity-select-rebalance-target coord source-did required-prefix-keys)
-  (mutex-lock! (%capacity-coordinator-mtx coord))
-  (let* ((pol    (%capacity-coordinator-rebalance-pol coord))
-         (ov     (%capacity-coordinator-overlay coord))
-         (ledger (%capacity-coordinator-ledger coord))
-         (wn     (%capacity-coordinator-wire-node coord))
-         (lsubc  (%capacity-coordinator-local-subcluster coord))
-         (ov-st  (ensemble-overlay-status ov))
-         (brs    (.@ ov-st bridged_clusters))
-         (defed? (string=? (.@ ov-st lifecycle_state) "defederated-sovereign"))
-         (cool-w (.@ pol cool_watermark_pct))
-         (peers  (hash-values (%capacity-coordinator-peers coord))))
-    (mutex-unlock! (%capacity-coordinator-mtx coord))
+  (let-values (((pol ov ledger wn lsubc ov-st brs defed? cool-w peers)
+                (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+                  (let* ((pol    (%capacity-coordinator-rebalance-pol coord))
+                         (ov     (%capacity-coordinator-overlay coord))
+                         (ledger (%capacity-coordinator-ledger coord))
+                         (wn     (%capacity-coordinator-wire-node coord))
+                         (lsubc  (%capacity-coordinator-local-subcluster coord))
+                         (ov-st  (ensemble-overlay-status ov))
+                         (brs    (.@ ov-st bridged_clusters))
+                         (defed? (string=? (.@ ov-st lifecycle_state) "defederated-sovereign"))
+                         (cool-w (.@ pol cool_watermark_pct))
+                         (peers  (hash-values (%capacity-coordinator-peers coord))))
+                    (values pol ov ledger wn lsubc ov-st brs defed? cool-w peers)))))
     (let* ((facts (map (lambda (p)
                          (let* ((pdid  (%peer-load-did p))
                                 (psubc (%peer-load-subcluster p))
@@ -597,31 +633,32 @@
 
 (def (capacity-rebalance-stream! coord tenant-id stream-id source-did prefix-slabs
                                  delta-load: (dload 15))
-  (let ((reb-tag (make-prompt-token 'capacity-live-rebalance)))
+  (let ((reb-tag   (make-prompt-token 'capacity-live-rebalance))
+        (eff-dload (if (integer? dload) (max 0 dload) 0))
+        (mu        (%capacity-coordinator-mtx coord)))
     (call-with-control-prompt reb-tag
       (lambda ()
-        (mutex-lock! (%capacity-coordinator-mtx coord))
-        (let* ((tc      (hash-get (%capacity-coordinator-tenants coord) tenant-id))
-               (owner   (hash-get (%capacity-coordinator-active-streams coord) stream-id))
-               (src-pl  (hash-get (%capacity-coordinator-peers coord) source-did))
-               (pol     (%capacity-coordinator-rebalance-pol coord))
-               (hot-w   (.@ pol hot_watermark_pct)))
-          (mutex-unlock! (%capacity-coordinator-mtx coord))
+        (let-values (((tc owner src-pl hot-w)
+                      (with-owned-mutex-wait mu
+                        (let* ((tc     (hash-get (%capacity-coordinator-tenants coord) tenant-id))
+                               (rec    (hash-get (%capacity-coordinator-active-streams coord) stream-id))
+                               (owner  (and (pair? rec) (car rec)))
+                               (src-pl (hash-get (%capacity-coordinator-peers coord) source-did))
+                               (pol    (%capacity-coordinator-rebalance-pol coord)))
+                          (values tc owner src-pl (.@ pol hot_watermark_pct))))))
           (cond
            ((or (not tc) (.@ tc revoked))
             (when (and tc (.@ tc revoked))
-              (mutex-lock! (%capacity-coordinator-mtx coord))
-              (set! (%capacity-coordinator-revoked-drops coord)
-                    (+ (%capacity-coordinator-revoked-drops coord) 1))
-              (mutex-unlock! (%capacity-coordinator-mtx coord)))
+              (with-owned-mutex-wait mu
+                (set! (%capacity-coordinator-revoked-drops coord)
+                      (+ (%capacity-coordinator-revoked-drops coord) 1))))
             (abort-to-control-prompt reb-tag
               (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
                                       0 0 0 0 0 0 #t 0 "tenant-revoked-or-unknown")))
            ((and owner (not (string=? owner tenant-id)))
-            (mutex-lock! (%capacity-coordinator-mtx coord))
-            (set! (%capacity-coordinator-cross-tenant-drops coord)
-                  (+ (%capacity-coordinator-cross-tenant-drops coord) 1))
-            (mutex-unlock! (%capacity-coordinator-mtx coord))
+            (with-owned-mutex-wait mu
+              (set! (%capacity-coordinator-cross-tenant-drops coord)
+                    (+ (%capacity-coordinator-cross-tenant-drops coord) 1)))
             (abort-to-control-prompt reb-tag
               (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
                                       0 0 0 0 0 0 #t 0 "cross-tenant-rebalance-forbidden")))
@@ -641,10 +678,9 @@
                               (capacity-select-rebalance-target coord source-did req-keys)))
                   (when (not dst-pl)
                     (when (string=? sel-reason "defederated-sovereign-rebalance-blocked")
-                      (mutex-lock! (%capacity-coordinator-mtx coord))
-                      (set! (%capacity-coordinator-defederated-drops coord)
-                            (+ (%capacity-coordinator-defederated-drops coord) 1))
-                      (mutex-unlock! (%capacity-coordinator-mtx coord)))
+                      (with-owned-mutex-wait mu
+                        (set! (%capacity-coordinator-defederated-drops coord)
+                              (+ (%capacity-coordinator-defederated-drops coord) 1))))
                     (abort-to-control-prompt reb-tag
                       (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
                                               src-util 0 0 0 0 0 #t 0 sel-reason)))
@@ -666,24 +702,23 @@
                          (sent-b    (.@ handoff bytes_sent))
                          (saved-b   (.@ handoff bytes_saved))
                          (zloss?    (and ok? (= (+ mig-n skip-n) (length prefix-slabs)))))
-                    (when ok?
-                      (mutex-lock! (%capacity-coordinator-mtx coord))
-                      (set! (%peer-load-load src-pl)
-                            (max 0 (- (%peer-load-load src-pl) dload)))
-                      (set! (%peer-load-load dst-pl)
-                            (min (%peer-load-max-batch-cap dst-pl)
-                                 (+ (%peer-load-load dst-pl) dload)))
-                      (set! (%peer-load-warm-keys dst-pl)
-                            (%union-strs (%peer-load-warm-keys dst-pl) req-keys))
-                      (mutex-unlock! (%capacity-coordinator-mtx coord)))
+                    (with-owned-mutex-wait mu
+                      (let ((tc2 (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
+                        (when (and ok? tc2 (not (.@ tc2 revoked)))
+                          (set! (%peer-load-load src-pl)
+                                (max 0 (- (%peer-load-load src-pl) eff-dload)))
+                          (set! (%peer-load-load dst-pl)
+                                (min (%peer-load-max-batch-cap dst-pl)
+                                     (+ (%peer-load-load dst-pl) eff-dload)))
+                          (set! (%peer-load-warm-keys dst-pl)
+                                (%union-strs (%peer-load-warm-keys dst-pl) req-keys)))))
                     (let ((rep (%make-rebalance-report
                                  ok? tenant-id stream-id source-did dst-did dst-subc cross-br?
                                  src-util dst-util mig-n skip-n sent-b saved-b
                                  zloss? 0 (if ok? "rebalanced" (.@ handoff reason)))))
-                      (mutex-lock! (%capacity-coordinator-mtx coord))
-                      (set! (%capacity-coordinator-reports coord)
-                            (cons rep (%capacity-coordinator-reports coord)))
-                      (mutex-unlock! (%capacity-coordinator-mtx coord))
+                      (with-owned-mutex-wait mu
+                        (set! (%capacity-coordinator-reports coord)
+                              (cons rep (%capacity-coordinator-reports coord))))
                       rep)))))))))
       (lambda (aborted-rep) aborted-rep))))
 

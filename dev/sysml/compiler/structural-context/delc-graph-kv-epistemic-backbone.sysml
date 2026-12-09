@@ -966,6 +966,54 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             turnSpanZeroKeyPostDoneTempSafe;
     }
 
+    requirement def FederatedEvolutionCapacityChampionWireGossipRequirement {
+        doc /* Federated Evolution Capacity Rebalancing, Regime Champion Memory, Ensemble Overlay/Wire,
+             * GossipSub Peer Scoring & Federated Strategy Gossip Hardening (RT-58..RT-63):
+             * (1) RT-58: `reasoning/evolution/capacity-rebalance.ss` rejects duplicate active stream-IDs
+             *     and negative slab allocations, verifies exact `(stream-id, tenant-id)` ownership and
+             *     subtracts only recorded allocation bytes on release, enforces sealed capacity policy
+             *     invariants, clamps `delta-load >= 0`, and eliminates all 18 raw mutexes.
+             * (2) RT-59: `reasoning/evolution/regime-champion-memory.ss` blocks resurrecting actively
+             *     suppressed champions on restore, bounds `|supp-until| <= max-champions` and clamps
+             *     restored cooldown expiry & `last_gen <= now-gen`, guards regime/prediction boxes under
+             *     `:std/sync/mutex-guard`, converts `feedback-pa!` to lock-free CAS, replaces `%rcm-tmp-mu`
+             *     with SRFI-230 atomic-fxbox, and eliminates all 17 raw mutexes.
+             * (3) RT-60: `reasoning/evolution/ensemble-federation.ss` blocks `ensemble-join-subcluster!`
+             *     from escaping `defederated-sovereign`, rejects empty/self-bridge targets, enforces sealed
+             *     overlay policy invariants, re-verifies sovereign state before commit, and eliminates
+             *     all 11 raw mutexes.
+             * (4) RT-61: `reasoning/evolution/ensemble-wire.ss` enforces cryptographic pull-path
+             *     `bundle.source_peer_id == remote-did` binding (preventing honest-peer framing), blocks
+             *     quarantined/defederated inbound `IHave`/`IWant` sync, catches malformed `iwant-json`
+             *     without killing the actor loop, enforces sealed wire policy, and eliminates all 9 raw mutexes.
+             * (5) RT-62: `reasoning/evolution/gossip-scoring.ss` enforces monotone quarantine latch
+             *     (preventing concurrent positive un-quarantine), caps positive peer score at `100`, applies
+             *     additive penalties on mixed violations, enforces sealed scoring policy, bounds peer table
+             *     (`<= 4096`) without evicting quarantined/graylisted peers, and eliminates all 9 raw mutexes.
+             * (6) RT-63: `reasoning/evolution/federated-strategy-gossip.ss` bounds inbox pending (`<= 1024`)
+             *     and negative-evidence (`<= 512`) queues, uses Byzantine-robust lower-median `observed_tok_s`
+             *     with canonical FNV-64 re-sealing on pooled proposals, validates strict wire fields, blocks
+             *     non-`ulp0-clean` publication, and eliminates all 6 raw mutexes. */
+    }
+
+    requirement <'REQ-DELC-24'> reqDelc24 : FederatedEvolutionCapacityChampionWireGossipRequirement;
+
+    calc def FederatedEvolutionCapacityChampionWireGossipSafe {
+        in capacityStreamOwnerRecordedReleaseSafe : Boolean;
+        in regimeMemoryCooldownRestoreBoundedSafe : Boolean;
+        in overlaySovereignJoinNonSelfBridgeSafe : Boolean;
+        in wirePullAntiSpoofNoIwantCrashSafe : Boolean;
+        in gossipMonotoneQuarantineCapTableSafe : Boolean;
+        in strategyQueueCapMedianResealSafe : Boolean;
+        return ok : Boolean =
+            capacityStreamOwnerRecordedReleaseSafe and
+            regimeMemoryCooldownRestoreBoundedSafe and
+            overlaySovereignJoinNonSelfBridgeSafe and
+            wirePullAntiSpoofNoIwantCrashSafe and
+            gossipMonotoneQuarantineCapTableSafe and
+            strategyQueueCapMedianResealSafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1022,6 +1070,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             BitemporalEvidenceLineageAuditMeshQuotaSafe(true, true, true, true, true, true);
         attribute p23CausalIrThinkMconeProofServingSpan : Boolean =
             CausalIrThinkMconeProofServingSpanSafe(true, true, true, true, true, true);
+        attribute p24FederatedEvolutionCapacityChampionWireGossip : Boolean =
+            FederatedEvolutionCapacityChampionWireGossipSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1120,6 +1170,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not CausalIrThinkMconeProofServingSpanSafe(false, false, false, true, true, true);
         attribute n48RejectForgedProofBypassFirewallOrZeroKeyLeak : Boolean =
             not CausalIrThinkMconeProofServingSpanSafe(true, true, true, false, false, false);
+        attribute n49RejectStreamHijackSuppressedResurrectOrSovereignEscape : Boolean =
+            not FederatedEvolutionCapacityChampionWireGossipSafe(false, false, false, true, true, true);
+        attribute n50RejectPullSpoofUnquarantineOrOutlierQueueDos : Boolean =
+            not FederatedEvolutionCapacityChampionWireGossipSafe(true, true, true, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1133,6 +1187,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p20GracefulDrainQuorumRollbackGuard and
             p21SingleAuthorityThreadScheduler and p22BitemporalEvidenceLineageAuditMeshQuota and
             p23CausalIrThinkMconeProofServingSpan and
+            p24FederatedEvolutionCapacityChampionWireGossip and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1157,6 +1212,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n42RejectParallelServerPoolOrRawMutex and n43RejectPoolUafResizeOrOrphanSpawnLeak and
             n44RejectPrematureIoReturnOrPostCloseFiberResume and
             n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp and n46RejectAuditTailForgeMeshHijackOrNegQuota and
-            n47RejectTombstoneOverrideWedgeOrPartialMconeClose and n48RejectForgedProofBypassFirewallOrZeroKeyLeak;
+            n47RejectTombstoneOverrideWedgeOrPartialMconeClose and n48RejectForgedProofBypassFirewallOrZeroKeyLeak and
+            n49RejectStreamHijackSuppressedResurrectOrSovereignEscape and n50RejectPullSpoofUnquarantineOrOutlierQueueDos;
     }
 }

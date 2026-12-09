@@ -57,6 +57,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -299,221 +300,246 @@
 
 (def (ensemble-overlay? x) (ensemble-overlay-state? x))
 
+(def (%assert-sealed-overlay-policy! pol)
+  (let ((vpol (validate EnsembleOverlayPolicySpec pol)))
+    (unless (and (eq? (.@ vpol require_zero_trust_digest) #t)
+                 (eq? (.@ vpol require_frozen_seal) #t)
+                 (eq? (.@ vpol allow_defederated_import) #f)
+                 (= (.@ vpol require_parity_pct) 100)
+                 (= (.@ vpol max_drift_ppm) 0)
+                 (<= (.@ vpol max_phys_mb) 512)
+                 (>= (.@ vpol mesh_degree_low) 1)
+                 (<= (.@ vpol mesh_degree_low) (.@ vpol mesh_degree_d))
+                 (<= (.@ vpol mesh_degree_d) (.@ vpol mesh_degree_high)))
+      (error "ensemble-federation: sealed overlay policy invariant violated" (.@ vpol policy_name)))
+    vpol))
+
+(def (%valid-lifecycle-state? st)
+  (and (string? st)
+       (or (string=? st "federated")
+           (string=? st "subcluster-partitioned")
+           (string=? st "defederated-sovereign"))))
+
 (def (make-ensemble-overlay registry
                             node-id: (node-id "ensemble-node-alpha")
                             subcluster-id: (cluster-id "cluster-alpha")
                             peers: (peers '())
                             overlay-policy: (ov-pol EvolvableEnsembleOverlayPolicy.)
                             initial-state: (init-state "federated"))
-  (let* ((vpol   (validate EnsembleOverlayPolicySpec ov-pol))
+  (unless (%valid-lifecycle-state? init-state)
+    (error "ensemble-federation: invalid initial lifecycle state" init-state))
+  (unless (and (string? cluster-id) (> (string-length cluster-id) 0))
+    (error "ensemble-federation: invalid subcluster-id" cluster-id))
+  (let* ((vpol   (%assert-sealed-overlay-policy! ov-pol))
          (dhi    (.@ vpol mesh_degree_high))
          (plinks (%normalize-peer-links peers cluster-id dhi)))
     (make-ensemble-overlay-state
       node-id registry (make-mutex 'ensemble-overlay)
-      init-state cluster-id 1 '() plinks ov-pol 0 0 0 0)))
+      init-state cluster-id 1 '() plinks vpol 0 0 0 0)))
 
 (def (ensemble-overlay-policy ov)
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let ((p (ensemble-overlay-state-overlay-policy ov)))
-      (mutex-unlock! mtx)
-      p)))
+  (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+    (ensemble-overlay-state-overlay-policy ov)))
 
 (def (ensemble-overlay-set-policy! ov new-pol)
-  (let ((vpol (validate EnsembleOverlayPolicySpec new-pol))
-        (mtx  (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (set! (ensemble-overlay-state-overlay-policy ov) new-pol)
-    (mutex-unlock! mtx)
-    vpol))
+  (let ((vpol (%assert-sealed-overlay-policy! new-pol)))
+    (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+      (set! (ensemble-overlay-state-overlay-policy ov) vpol)
+      vpol)))
 
 (def (ensemble-overlay-status ov)
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((nid   (ensemble-overlay-state-node-id ov))
-           (st    (ensemble-overlay-state-lifecycle-state ov))
-           (cid   (ensemble-overlay-state-subcluster-id ov))
-           (ep    (ensemble-overlay-state-federation-epoch ov))
-           (br    (ensemble-overlay-state-bridged-clusters ov))
-           (peers (ensemble-overlay-state-mesh-peers ov))
-           (pol   (validate EnsembleOverlayPolicySpec
-                            (ensemble-overlay-state-overlay-policy ov)))
-           (ibp   (ensemble-overlay-state-inbound-blocked-partition ov))
-           (ibd   (ensemble-overlay-state-inbound-blocked-defederated ov))
-           (osc   (ensemble-overlay-state-outbound-silenced-count ov))
-           (tt    (ensemble-overlay-state-transitions-total ov))
-           (reg   (ensemble-overlay-state-registry ov)))
-      (mutex-unlock! mtx)
-      (validate EnsembleOverlayStatus
-                (.o node_id:                     nid
-                    lifecycle_state:             st
-                    subcluster_id:               cid
-                    federation_epoch:            ep
-                    bridged_clusters:            br
-                    mesh_peers:                  peers
-                    overlay_policy:              pol
-                    ihave_digests:               (if (string=? st "defederated-sovereign")
-                                                   '()
-                                                   (%registry-ihave-digests reg nid))
-                    inbound_blocked_partition:   ibp
-                    inbound_blocked_defederated: ibd
-                    outbound_silenced_count:     osc
-                    transitions_total:           tt)))))
+  (let-values (((nid st cid ep br peers pol ibp ibd osc tt reg)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (values (ensemble-overlay-state-node-id ov)
+                          (ensemble-overlay-state-lifecycle-state ov)
+                          (ensemble-overlay-state-subcluster-id ov)
+                          (ensemble-overlay-state-federation-epoch ov)
+                          (ensemble-overlay-state-bridged-clusters ov)
+                          (ensemble-overlay-state-mesh-peers ov)
+                          (validate EnsembleOverlayPolicySpec
+                                    (ensemble-overlay-state-overlay-policy ov))
+                          (ensemble-overlay-state-inbound-blocked-partition ov)
+                          (ensemble-overlay-state-inbound-blocked-defederated ov)
+                          (ensemble-overlay-state-outbound-silenced-count ov)
+                          (ensemble-overlay-state-transitions-total ov)
+                          (ensemble-overlay-state-registry ov)))))
+    (validate EnsembleOverlayStatus
+              (.o node_id:                     nid
+                  lifecycle_state:             st
+                  subcluster_id:               cid
+                  federation_epoch:            ep
+                  bridged_clusters:            br
+                  mesh_peers:                  peers
+                  overlay_policy:              pol
+                  ihave_digests:               (if (string=? st "defederated-sovereign")
+                                                 '()
+                                                 (%registry-ihave-digests reg nid))
+                  inbound_blocked_partition:   ibp
+                  inbound_blocked_defederated: ibd
+                  outbound_silenced_count:     osc
+                  transitions_total:           tt))))
 
 ;; ============================================================================
 ;; Dynamic Lifecycle Transitions:
 ;;   join-subcluster / bridge / defederate / refederate
 ;; ============================================================================
 (def (ensemble-join-subcluster! ov cluster-id (peers '()))
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((prev   (ensemble-overlay-state-lifecycle-state ov))
-           (dhi    (.@ (ensemble-overlay-state-overlay-policy ov) mesh_degree_high))
-           (plinks (%normalize-peer-links peers cluster-id dhi))
-           (br     (ensemble-overlay-state-bridged-clusters ov))
-           (next   (if (null? br) "subcluster-partitioned" "federated"))
-           (ep     (+ (ensemble-overlay-state-federation-epoch ov) 1)))
-      (set! (ensemble-overlay-state-subcluster-id ov) cluster-id)
-      (set! (ensemble-overlay-state-mesh-peers ov) plinks)
-      (set! (ensemble-overlay-state-lifecycle-state ov) next)
-      (set! (ensemble-overlay-state-federation-epoch ov) ep)
-      (set! (ensemble-overlay-state-transitions-total ov)
-            (+ (ensemble-overlay-state-transitions-total ov) 1))
-      (let ((nid (ensemble-overlay-state-node-id ov)))
-        (mutex-unlock! mtx)
-        (validate EnsembleLifecycleTransition
-                  (.o node_id: nid
-                      action: "join-subcluster"
-                      prev_state: prev
-                      next_state: next
-                      subcluster_id: cluster-id
-                      federation_epoch: ep
-                      reason: "subcluster-mesh-joined"
-                      srfi_rollback_bytes: 0
-                      ok: #t))))))
+  (let-values (((ok? nid prev next cid ep tr-reason)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (let* ((nid  (ensemble-overlay-state-node-id ov))
+                         (prev (ensemble-overlay-state-lifecycle-state ov))
+                         (cid0 (ensemble-overlay-state-subcluster-id ov))
+                         (ep0  (ensemble-overlay-state-federation-epoch ov)))
+                    (cond
+                     ((string=? prev "defederated-sovereign")
+                      (values #f nid prev prev cid0 ep0 "join-denied-while-defederated"))
+                     ((or (not (string? cluster-id)) (= (string-length cluster-id) 0))
+                      (values #f nid prev prev cid0 ep0 "invalid-subcluster-id"))
+                     (else
+                      (let* ((dhi    (.@ (ensemble-overlay-state-overlay-policy ov) mesh_degree_high))
+                             (plinks (%normalize-peer-links peers cluster-id dhi))
+                             (br     (%list-remove-string (ensemble-overlay-state-bridged-clusters ov) cluster-id))
+                             (next   (if (null? br) "subcluster-partitioned" "federated"))
+                             (ep1    (+ ep0 1)))
+                        (set! (ensemble-overlay-state-subcluster-id ov) cluster-id)
+                        (set! (ensemble-overlay-state-bridged-clusters ov) br)
+                        (set! (ensemble-overlay-state-mesh-peers ov) plinks)
+                        (set! (ensemble-overlay-state-lifecycle-state ov) next)
+                        (set! (ensemble-overlay-state-federation-epoch ov) ep1)
+                        (set! (ensemble-overlay-state-transitions-total ov)
+                              (+ (ensemble-overlay-state-transitions-total ov) 1))
+                        (values #t nid prev next cluster-id ep1 "subcluster-mesh-joined"))))))))
+    (validate EnsembleLifecycleTransition
+              (.o node_id: nid
+                  action: "join-subcluster"
+                  prev_state: prev
+                  next_state: next
+                  subcluster_id: cid
+                  federation_epoch: ep
+                  reason: tr-reason
+                  srfi_rollback_bytes: 0
+                  ok: ok?))))
 
 (def (ensemble-bridge-subclusters! ov remote-cluster-id (enable? #t))
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((nid  (ensemble-overlay-state-node-id ov))
-           (prev (ensemble-overlay-state-lifecycle-state ov))
-           (cid  (ensemble-overlay-state-subcluster-id ov))
-           (ep   (ensemble-overlay-state-federation-epoch ov)))
-      (if (string=? prev "defederated-sovereign")
-        (begin
-          (mutex-unlock! mtx)
-          ;; SRFI-226 0-byte fail-closed guard: sovereign node cannot open bridges
-          (let ((tag (make-prompt-token 'ensemble-overlay-bridge-gate)))
-            (call-with-control-prompt
-              tag
-              (lambda ()
-                (abort-to-control-prompt tag "bridge-denied-while-defederated"))
-              (lambda (abort-reason)
-                (validate EnsembleLifecycleTransition
-                          (.o node_id: nid
-                              action: "bridge"
-                              prev_state: prev
-                              next_state: prev
-                              subcluster_id: cid
-                              federation_epoch: ep
-                              reason: abort-reason
-                              srfi_rollback_bytes: 0
-                              ok: #f))))))
-        (let* ((br0 (ensemble-overlay-state-bridged-clusters ov))
-               (br1 (if enable?
-                      (if (%list-has-string? br0 remote-cluster-id)
-                        br0
-                        (cons remote-cluster-id br0))
-                      (%list-remove-string br0 remote-cluster-id)))
-               (next (if (null? br1) "subcluster-partitioned" "federated"))
-               (ep1  (+ ep 1)))
-          (set! (ensemble-overlay-state-bridged-clusters ov) br1)
-          (set! (ensemble-overlay-state-lifecycle-state ov) next)
-          (set! (ensemble-overlay-state-federation-epoch ov) ep1)
-          (set! (ensemble-overlay-state-transitions-total ov)
-                (+ (ensemble-overlay-state-transitions-total ov) 1))
-          (mutex-unlock! mtx)
-          (validate EnsembleLifecycleTransition
-                    (.o node_id: nid
-                        action: "bridge"
-                        prev_state: prev
-                        next_state: next
-                        subcluster_id: cid
-                        federation_epoch: ep1
-                        reason: (if enable?
+  (let-values (((status nid prev next cid ep tr-reason)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (let* ((nid  (ensemble-overlay-state-node-id ov))
+                         (prev (ensemble-overlay-state-lifecycle-state ov))
+                         (cid  (ensemble-overlay-state-subcluster-id ov))
+                         (ep   (ensemble-overlay-state-federation-epoch ov)))
+                    (cond
+                     ((string=? prev "defederated-sovereign")
+                      (values 'defed nid prev prev cid ep "bridge-denied-while-defederated"))
+                     ((or (not (string? remote-cluster-id))
+                          (= (string-length remote-cluster-id) 0)
+                          (string=? remote-cluster-id cid))
+                      (values 'invalid nid prev prev cid ep "invalid-bridge-target"))
+                     (else
+                      (let* ((br0 (ensemble-overlay-state-bridged-clusters ov))
+                             (br1 (if enable?
+                                    (if (%list-has-string? br0 remote-cluster-id)
+                                      br0
+                                      (cons remote-cluster-id br0))
+                                    (%list-remove-string br0 remote-cluster-id)))
+                             (next (if (null? br1) "subcluster-partitioned" "federated"))
+                             (ep1  (+ ep 1)))
+                        (set! (ensemble-overlay-state-bridged-clusters ov) br1)
+                        (set! (ensemble-overlay-state-lifecycle-state ov) next)
+                        (set! (ensemble-overlay-state-federation-epoch ov) ep1)
+                        (set! (ensemble-overlay-state-transitions-total ov)
+                              (+ (ensemble-overlay-state-transitions-total ov) 1))
+                        (values 'ok nid prev next cid ep1
+                                (if enable?
                                   (string-append "bridge-opened:" remote-cluster-id)
-                                  (string-append "bridge-closed:" remote-cluster-id))
-                        srfi_rollback_bytes: 0
-                        ok: #t)))))))
+                                  (string-append "bridge-closed:" remote-cluster-id))))))))))
+    (if (eq? status 'ok)
+      (validate EnsembleLifecycleTransition
+                (.o node_id: nid action: "bridge" prev_state: prev next_state: next
+                    subcluster_id: cid federation_epoch: ep reason: tr-reason
+                    srfi_rollback_bytes: 0 ok: #t))
+      (let ((tag (make-prompt-token 'ensemble-overlay-bridge-gate)))
+        (call-with-control-prompt
+          tag
+          (lambda () (abort-to-control-prompt tag tr-reason))
+          (lambda (abort-reason)
+            (validate EnsembleLifecycleTransition
+                      (.o node_id: nid action: "bridge" prev_state: prev next_state: prev
+                          subcluster_id: cid federation_epoch: ep reason: abort-reason
+                          srfi_rollback_bytes: 0 ok: #f))))))))
 
 (def (ensemble-defederate! ov (defed-reason "sovereign-detachment"))
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((nid  (ensemble-overlay-state-node-id ov))
-           (prev (ensemble-overlay-state-lifecycle-state ov))
-           (cid  (ensemble-overlay-state-subcluster-id ov))
-           (ep1  (+ (ensemble-overlay-state-federation-epoch ov) 1)))
-      (set! (ensemble-overlay-state-lifecycle-state ov) "defederated-sovereign")
-      (set! (ensemble-overlay-state-bridged-clusters ov) '())
-      (set! (ensemble-overlay-state-federation-epoch ov) ep1)
-      (set! (ensemble-overlay-state-transitions-total ov)
-            (+ (ensemble-overlay-state-transitions-total ov) 1))
-      (mutex-unlock! mtx)
-      (validate EnsembleLifecycleTransition
-                (.o node_id: nid
-                    action: "defederate"
-                    prev_state: prev
-                    next_state: "defederated-sovereign"
-                    subcluster_id: cid
-                    federation_epoch: ep1
-                    reason: defed-reason
-                    srfi_rollback_bytes: 0
-                    ok: #t)))))
+  (let-values (((nid prev cid ep1)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (let* ((nid  (ensemble-overlay-state-node-id ov))
+                         (prev (ensemble-overlay-state-lifecycle-state ov))
+                         (cid  (ensemble-overlay-state-subcluster-id ov))
+                         (ep1  (+ (ensemble-overlay-state-federation-epoch ov) 1)))
+                    (set! (ensemble-overlay-state-lifecycle-state ov) "defederated-sovereign")
+                    (set! (ensemble-overlay-state-bridged-clusters ov) '())
+                    (set! (ensemble-overlay-state-federation-epoch ov) ep1)
+                    (set! (ensemble-overlay-state-transitions-total ov)
+                          (+ (ensemble-overlay-state-transitions-total ov) 1))
+                    (values nid prev cid ep1)))))
+    (validate EnsembleLifecycleTransition
+              (.o node_id: nid
+                  action: "defederate"
+                  prev_state: prev
+                  next_state: "defederated-sovereign"
+                  subcluster_id: cid
+                  federation_epoch: ep1
+                  reason: defed-reason
+                  srfi_rollback_bytes: 0
+                  ok: #t))))
 
 (def (ensemble-refederate! ov cluster-id (peers '()))
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((nid    (ensemble-overlay-state-node-id ov))
-           (prev   (ensemble-overlay-state-lifecycle-state ov))
-           (dhi    (.@ (ensemble-overlay-state-overlay-policy ov) mesh_degree_high))
-           (plinks (%normalize-peer-links peers cluster-id dhi))
-           (ep1    (+ (ensemble-overlay-state-federation-epoch ov) 1)))
-      (set! (ensemble-overlay-state-subcluster-id ov) cluster-id)
-      (set! (ensemble-overlay-state-mesh-peers ov) plinks)
-      (set! (ensemble-overlay-state-lifecycle-state ov) "federated")
-      (set! (ensemble-overlay-state-federation-epoch ov) ep1)
-      (set! (ensemble-overlay-state-transitions-total ov)
-            (+ (ensemble-overlay-state-transitions-total ov) 1))
-      (mutex-unlock! mtx)
-      (validate EnsembleLifecycleTransition
-                (.o node_id: nid
-                    action: "refederate"
-                    prev_state: prev
-                    next_state: "federated"
-                    subcluster_id: cluster-id
-                    federation_epoch: ep1
-                    reason: (string-append "refederated-into:" cluster-id)
-                    srfi_rollback_bytes: 0
-                    ok: #t)))))
+  (let-values (((ok? nid prev next cid ep1 tr-reason)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (let* ((nid  (ensemble-overlay-state-node-id ov))
+                         (prev (ensemble-overlay-state-lifecycle-state ov))
+                         (cid0 (ensemble-overlay-state-subcluster-id ov))
+                         (ep0  (ensemble-overlay-state-federation-epoch ov)))
+                    (if (or (not (string? cluster-id)) (= (string-length cluster-id) 0))
+                      (values #f nid prev prev cid0 ep0 "invalid-subcluster-id")
+                      (let* ((dhi    (.@ (ensemble-overlay-state-overlay-policy ov) mesh_degree_high))
+                             (plinks (%normalize-peer-links peers cluster-id dhi))
+                             (ep1    (+ ep0 1)))
+                        (set! (ensemble-overlay-state-subcluster-id ov) cluster-id)
+                        (set! (ensemble-overlay-state-mesh-peers ov) plinks)
+                        (set! (ensemble-overlay-state-lifecycle-state ov) "federated")
+                        (set! (ensemble-overlay-state-federation-epoch ov) ep1)
+                        (set! (ensemble-overlay-state-transitions-total ov)
+                              (+ (ensemble-overlay-state-transitions-total ov) 1))
+                        (values #t nid prev "federated" cluster-id ep1
+                                (string-append "refederated-into:" cluster-id))))))))
+    (validate EnsembleLifecycleTransition
+              (.o node_id: nid
+                  action: "refederate"
+                  prev_state: prev
+                  next_state: next
+                  subcluster_id: cid
+                  federation_epoch: ep1
+                  reason: tr-reason
+                  srfi_rollback_bytes: 0
+                  ok: ok?))))
 
 ;; ============================================================================
 ;; Stage 0 Ensemble Overlay Gated Gossip Export & Receive (4-Stage Zero-Trust!)
 ;; ============================================================================
 (def (ensemble-export-gossip ov)
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let ((nid (ensemble-overlay-state-node-id ov))
-          (st  (ensemble-overlay-state-lifecycle-state ov))
-          (reg (ensemble-overlay-state-registry ov)))
-      (if (string=? st "defederated-sovereign")
-        (begin
-          (set! (ensemble-overlay-state-outbound-silenced-count ov)
-                (+ (ensemble-overlay-state-outbound-silenced-count ov) 1))
-          (mutex-unlock! mtx)
-          (%empty-federated-bundle nid reg))
-        (begin
-          (mutex-unlock! mtx)
-          (federated-export-bundle reg nid))))))
+  (let-values (((silenced? nid reg)
+                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                  (let ((nid (ensemble-overlay-state-node-id ov))
+                        (st  (ensemble-overlay-state-lifecycle-state ov))
+                        (reg (ensemble-overlay-state-registry ov)))
+                    (if (string=? st "defederated-sovereign")
+                      (begin
+                        (set! (ensemble-overlay-state-outbound-silenced-count ov)
+                              (+ (ensemble-overlay-state-outbound-silenced-count ov) 1))
+                        (values #t nid reg))
+                      (values #f nid reg))))))
+    (if silenced?
+      (%empty-federated-bundle nid reg)
+      (federated-export-bundle reg nid))))
 
 (def (%extract-source-peer bundle-or-json)
   (cond
@@ -529,17 +555,17 @@
        federation-policy: (fed-pol EvolvableFederationPolicy.)
        manifest-path: (mpath #f)
        require-dominance?: (req-dom? #t))
-  (let ((mtx (ensemble-overlay-state-state-mtx ov)))
-    (mutex-lock! mtx)
-    (let* ((nid  (ensemble-overlay-state-node-id ov))
-           (st   (ensemble-overlay-state-lifecycle-state ov))
-           (lcid (ensemble-overlay-state-subcluster-id ov))
-           (br   (ensemble-overlay-state-bridged-clusters ov))
-           (pol  (ensemble-overlay-state-overlay-policy ov))
-           (reg  (ensemble-overlay-state-registry ov))
-           (spid (%extract-source-peer bundle-or-json))
-           (tag  (make-prompt-token 'ensemble-overlay-stage-zero)))
-      (mutex-unlock! mtx)
+  (let ((mtx (ensemble-overlay-state-state-mtx ov))
+        (spid (%extract-source-peer bundle-or-json))
+        (tag  (make-prompt-token 'ensemble-overlay-stage-zero)))
+    (let-values (((nid st lcid br pol reg)
+                  (with-owned-mutex-wait mtx
+                    (values (ensemble-overlay-state-node-id ov)
+                            (ensemble-overlay-state-lifecycle-state ov)
+                            (ensemble-overlay-state-subcluster-id ov)
+                            (ensemble-overlay-state-bridged-clusters ov)
+                            (ensemble-overlay-state-overlay-policy ov)
+                            (ensemble-overlay-state-registry ov)))))
       (call-with-control-prompt
         tag
         (lambda ()
@@ -556,19 +582,28 @@
                              (cdr (assq 'partition-blocked? gov)))))
             ;; Stage 0a: Sovereign De-Federation Fail-Closed Gate (SRFI-226 0 B)
             (when sov-b?
-              (mutex-lock! mtx)
-              (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
-                    (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1))
-              (mutex-unlock! mtx)
+              (with-owned-mutex-wait mtx
+                (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
+                      (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1)))
               (abort-to-control-prompt tag "defederated-sovereign"))
             ;; Stage 0b: Sub-Cluster Partition / 1-Hop Bridge Isolation Gate (SRFI-226 0 B)
             (when (or prt-b? (not (cdr (assq 'admitted? gov))))
-              (mutex-lock! mtx)
-              (set! (ensemble-overlay-state-inbound-blocked-partition ov)
-                    (+ (ensemble-overlay-state-inbound-blocked-partition ov) 1))
-              (mutex-unlock! mtx)
+              (with-owned-mutex-wait mtx
+                (set! (ensemble-overlay-state-inbound-blocked-partition ov)
+                      (+ (ensemble-overlay-state-inbound-blocked-partition ov) 1)))
               (abort-to-control-prompt tag
                 (if prt-b? "subcluster-partition-blocked" (cdr (assq 'reason gov)))))
+            ;; Re-verify sovereign state under lock right before commit (closes TOCTOU race)
+            (let ((defed-now?
+                   (with-owned-mutex-wait mtx
+                     (if (string=? (ensemble-overlay-state-lifecycle-state ov) "defederated-sovereign")
+                       (begin
+                         (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
+                               (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1))
+                         #t)
+                       #f))))
+              (when defed-now?
+                (abort-to-control-prompt tag "defederated-sovereign")))
             ;; Stages 1-3: Delegate directly to top-level `federated-import-bundle!`
             (let ((srep (federated-import-bundle!
                           reg bundle-or-json nid local-eval-fn!

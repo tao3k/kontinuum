@@ -57,4 +57,11 @@
       (lean-proof "dev/proofs/lean/CausalIrThinkMconeProofServingSpanSafety.lean")
       (quint-spec "dev/proofs/quint/causal_ir_think_mcone_proof_serving_span_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span.ss")
-      (suite-export causal-ir-think-mcone-proof-serving-span-test))))
+      (suite-export causal-ir-think-mcone-proof-serving-span-test))
+    (fixture "federated-evolution-capacity-champion-wire-gossip"
+      (requirement "REQ-DELC-24")
+      (domain "evolution/capacity-rebalance, evolution/regime-champion-memory, evolution/ensemble-federation, evolution/ensemble-wire, evolution/gossip-scoring, evolution/federated-strategy-gossip")
+      (lean-proof "dev/proofs/lean/FederatedEvolutionCapacityChampionWireGossipSafety.lean")
+      (quint-spec "dev/proofs/quint/federated_evolution_capacity_champion_wire_gossip_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip.ss")
+      (suite-export federated-evolution-capacity-champion-wire-gossip-test))))

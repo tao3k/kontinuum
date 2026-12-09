@@ -19,6 +19,7 @@
 (import (only-in :clan/poo/object .o .@ .call .mix)
         :std/encoding/json
         :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/regime-markov-predictor
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
@@ -32,8 +33,7 @@
         parse-transition-hint
         make-regime-champion-memory)
 
-(def %rcm-tmp-mu (make-mutex 'kont-rcm-atomic-tmp))
-(def %rcm-tmp-seq 0)
+(def %rcm-tmp-seq-b (make-atomic-fxbox 0))
 
 (def %regime-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -159,29 +159,53 @@
          (cur-gen      (lambda () (atomic-fxbox-ref gen-b (memory-order acquire))))
          (cur-pa       (lambda () (atomic-fxbox-ref eff-pa-b (memory-order acquire))))
          (feedback-pa! (lambda (hit?)
-                         (let* ((old (cur-pa))
-                                (nxt (update-adaptive-prestage-alpha old max-pa hit?)))
-                           (atomic-fxbox-set! eff-pa-b (:- nxt :fixnum) (memory-order release))
-                           (if hit?
-                             (atomic-fxbox-fetch-add! phits-b 1 (memory-order relaxed))
-                             (atomic-fxbox-fetch-add! pmiss-b 1 (memory-order relaxed)))
-                           nxt)))
+                         (let lp ()
+                           (let* ((old (cur-pa))
+                                  (nxt (update-adaptive-prestage-alpha old max-pa hit?)))
+                             (if (fx= (atomic-fxbox-compare-and-swap!
+                                        eff-pa-b old (:- nxt :fixnum) (memory-order acquire-release))
+                                      old)
+                               (begin
+                                 (if hit?
+                                   (atomic-fxbox-fetch-add! phits-b 1 (memory-order relaxed))
+                                   (atomic-fxbox-fetch-add! pmiss-b 1 (memory-order relaxed)))
+                                 nxt)
+                               (lp))))))
          (aged-u       (lambda (ent now-g)
                          (age-utility-toward-neutral-x100
                            (:- (vector-ref ent 1) :integer)
                            (max 0 (- now-g (:- (vector-ref ent 3) :integer)))
                            eff-hl)))
+         ;; Hard O(1) memory closure on `supp-until`: prune expired entries first, then
+         ;; evict earliest-expiring entry so `|supp-until| <= eff-mch` always holds.
+         (bound-supp!  (lambda (skey now-g)
+                         (for-each
+                           (lambda (sk)
+                             (let ((exp (hash-get supp-until sk)))
+                               (when (or (not (integer? exp)) (<= exp now-g))
+                                 (hash-remove! supp-until sk))))
+                           (hash-keys supp-until))
+                         (when (and (not (hash-key? supp-until skey))
+                                    (>= (hash-length supp-until) eff-mch))
+                           (let ((victim #f) (vexp 0))
+                             (for-each
+                               (lambda (sk)
+                                 (let ((exp (hash-get supp-until sk)))
+                                   (when (and (integer? exp)
+                                              (or (not victim)
+                                                  (< exp vexp)
+                                                  (and (= exp vexp) (string<? sk victim))))
+                                     (set! victim sk)
+                                     (set! vexp exp))))
+                               (hash-keys supp-until))
+                             (when victim
+                               (hash-remove! supp-until victim))))))
          ;; Full-subsystem O(1) memory closure (`ContextualMarkovFederatedBounds.lean` Thm 5):
          ;; evicts lowest `(aged-utility, last-gen, regime)` champion before exceeding `eff-mch`
          ;; and prunes expired suppression cooldown entries opportunistically.
          (ensure-ch!   (lambda (reg now-g)
                          (when (> (hash-length supp-until) eff-mch)
-                           (for-each
-                             (lambda (sk)
-                               (let ((exp (hash-get supp-until sk)))
-                                 (when (or (not (integer? exp)) (<= exp now-g))
-                                   (hash-remove! supp-until sk))))
-                             (hash-keys supp-until)))
+                           (bound-supp! "" now-g))
                          (when (and (not (hash-key? champs reg)) (>= (hash-length champs) eff-mch))
                            (let ((victim #f) (vu 0) (vg 0))
                              (for-each
@@ -205,25 +229,25 @@
                          (let ((cmap (make-hash-table))
                                (smap (make-hash-table))
                                (nowg (cur-gen)))
-                           (mutex-lock! mu)
-                           (for-each
-                             (lambda (reg)
-                               (let ((ent (hash-get champs reg)))
-                                 (when (vector? ent)
-                                   (hash-put! cmap reg
-                                              (hash ("utility_x100"   (vector-ref ent 1))
-                                                    ("evidence_count" (vector-ref ent 2))
-                                                    ("last_gen"       (vector-ref ent 3))
-                                                    ("strategy"       (strategy->json-hash (vector-ref ent 0))))))))
-                             (hash-keys champs))
-                           (for-each
-                             (lambda (sk)
-                               (let ((exp (hash-get supp-until sk)))
-                                 (when (and (integer? exp) (> exp nowg))
-                                   (hash-put! smap sk exp))))
-                             (hash-keys supp-until))
-                           (let-values (((tmap1 tmap2) (markov-export-json markov-tbl)))
-                             (mutex-unlock! mu)
+                           (let-values (((tmap1 tmap2)
+                                         (with-owned-mutex-wait mu
+                                           (for-each
+                                             (lambda (reg)
+                                               (let ((ent (hash-get champs reg)))
+                                                 (when (vector? ent)
+                                                   (hash-put! cmap reg
+                                                              (hash ("utility_x100"   (vector-ref ent 1))
+                                                                    ("evidence_count" (vector-ref ent 2))
+                                                                    ("last_gen"       (vector-ref ent 3))
+                                                                    ("strategy"       (strategy->json-hash (vector-ref ent 0))))))))
+                                             (hash-keys champs))
+                                           (for-each
+                                             (lambda (sk)
+                                               (let ((exp (hash-get supp-until sk)))
+                                                 (when (and (integer? exp) (> exp nowg))
+                                                   (hash-put! smap sk exp))))
+                                             (hash-keys supp-until))
+                                           (markov-export-json markov-tbl))))
                              (hash ("version"                   4)
                                    ("logical_gen"               nowg)
                                    ("effective_prestage_alpha"  (cur-pa))
@@ -244,21 +268,22 @@
                            (when (and (integer? epa) (>= epa 0))
                              (atomic-fxbox-set! eff-pa-b (:- (min max-pa epa) :fixnum) (memory-order release)))
                            (let ((nowg (cur-gen)))
-                             (when (hash-table? smap)
-                               (mutex-lock! mu)
-                               (for-each
-                                 (lambda (sk)
-                                   (let ((exp (hash-get smap sk)))
-                                     (when (and (string? sk) (integer? exp) (> exp nowg))
-                                       (let ((prev (hash-get supp-until sk)))
-                                         (when (or (not (integer? prev)) (> exp prev))
-                                           (hash-put! supp-until sk exp))))))
-                                 (hash-keys smap))
-                               (mutex-unlock! mu))
+                             (when (and (hash-table? smap) (> eff-cd 0))
+                               (with-owned-mutex-wait mu
+                                 (for-each
+                                   (lambda (sk)
+                                     (let ((exp (hash-get smap sk)))
+                                       (when (and (string? sk) (> (string-length sk) 0)
+                                                  (integer? exp) (> exp nowg))
+                                         (let ((clamped (min exp (+ nowg eff-cd)))
+                                               (prev    (hash-get supp-until sk)))
+                                           (when (or (not (integer? prev)) (> clamped prev))
+                                             (bound-supp! sk nowg)
+                                             (hash-put! supp-until sk clamped))))))
+                                   (hash-keys smap))))
                              (when (or (hash-table? tmap1) (hash-table? tmap2))
-                               (mutex-lock! mu)
-                               (markov-restore-json! markov-tbl tmap1 tmap2)
-                               (mutex-unlock! mu))
+                               (with-owned-mutex-wait mu
+                                 (markov-restore-json! markov-tbl tmap1 tmap2)))
                              (when (hash-table? cmap)
                                (for-each
                                  (lambda (reg)
@@ -275,16 +300,23 @@
                                                (ulp? (:- (.@ st ulp0-clean?) :boolean))
                                                (u    (max 50 (min 200 uv)))
                                                (en   (if (and (integer? ev) (> ev 0)) (min 64 ev) 1))
-                                               (eg   (if (and (integer? lg) (>= lg 0)) lg nowg)))
+                                               (eg   (if (and (integer? lg) (>= lg 0)) (min lg nowg) nowg))
+                                               (skey (%suppression-key reg st)))
                                            (when (and ulp? (>= res min-res) (fx>= cd min-cd))
-                                             (mutex-lock! mu)
-                                             (let* ((old   (hash-get champs reg))
-                                                    (old-u (if (vector? old) (aged-u old nowg) 0)))
-                                               (when (or (not old) (>= u old-u))
-                                                 (ensure-ch! reg nowg)
-                                                 (hash-put! champs reg (vector st u en eg))
-                                                 (set! cnt (fx+ cnt 1))))
-                                             (mutex-unlock! mu)))))))
+                                             (let ((blocked?
+                                                    (with-owned-mutex-wait mu
+                                                      (let ((sexp (hash-get supp-until skey)))
+                                                        (if (and (integer? sexp) (< nowg sexp))
+                                                          #t
+                                                          (let* ((old   (hash-get champs reg))
+                                                                 (old-u (if (vector? old) (aged-u old nowg) 0)))
+                                                            (when (or (not old) (>= u old-u))
+                                                              (ensure-ch! reg nowg)
+                                                              (hash-put! champs reg (vector st u en eg))
+                                                              (set! cnt (fx+ cnt 1)))
+                                                            #f))))))
+                                               (when blocked?
+                                                 (atomic-fxbox-fetch-add! antiflap-b 1 (memory-order relaxed))))))))))
                                  (hash-keys cmap))))
                            (when (fx> cnt 0)
                              (atomic-fxbox-fetch-add! restored-b cnt (memory-order relaxed)))
@@ -296,9 +328,8 @@
                   (classify-workload-regime rule-list extra-metrics))
               .record-transition!:
                 (lambda ((from-reg : :string) (to-reg : :string) (prev-reg : :string := ""))
-                  (mutex-lock! mu)
-                  (markov-record-local! markov-tbl prev-reg from-reg to-reg)
-                  (mutex-unlock! mu)
+                  (with-owned-mutex-wait mu
+                    (markov-record-local! markov-tbl prev-reg from-reg to-reg))
                   (void))
               ;; Anti-Sybil bounded federated Markov transition hint seeding (1st-order `"to"` OR
               ;; 2nd-order `"prev=>to"`, `ContextualMarkovFederatedBounds.lean` Thms 3, 8 & 11):
@@ -307,9 +338,8 @@
               .seed-federated-transition!:
                 (lambda ((from-reg : :string) (hint : :string)
                          (weight : :integer := 1) (origin-id : :string := ""))
-                  (mutex-lock! mu)
-                  (let ((granted (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id #f)))
-                    (mutex-unlock! mu)
+                  (let ((granted (with-owned-mutex-wait mu
+                                   (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id #f))))
                     (if granted
                       (begin
                         (atomic-fxbox-fetch-add! fedtx-b 1 (memory-order relaxed))
@@ -320,19 +350,16 @@
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
                          (min-conf-x100 : :integer := eff-pconf))
-                  (mutex-lock! mu)
-                  (let ((hint (markov-next-gossip-hint! markov-tbl from-reg min-obs min-conf-x100)))
-                    (mutex-unlock! mu)
-                    hint))
+                  (with-owned-mutex-wait mu
+                    (markov-next-gossip-hint! markov-tbl from-reg min-obs min-conf-x100)))
               .predict-next-regime:
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
                          (min-conf-x100 : :integer := eff-pconf)
                          (prev-reg : :string := ""))
-                  (mutex-lock! mu)
                   (let-values (((pred conf tot _ord)
-                                (markov-predict-backoff markov-tbl prev-reg from-reg min-obs min-conf-x100)))
-                    (mutex-unlock! mu)
+                                (with-owned-mutex-wait mu
+                                  (markov-predict-backoff markov-tbl prev-reg from-reg min-obs min-conf-x100))))
                     (values pred conf tot)))
               .advance-gen!:
                 (lambda ((delta : :fixnum := 1))
@@ -350,62 +377,66 @@
                          (u    (max 50 (min 200 utility-x100)))
                          (incn (max 1 (min 64 ev-count)))
                          (nowg (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
-                    (let ((prev (unbox last-reg-b)))
-                      (when (not (string=? prev reg))
-                        (set-box! prev2-reg-b prev)
-                        (set-box! last-reg-b reg)))
-                    (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
-                      #f
-                      (begin
-                        (mutex-lock! mu)
-                        (hash-remove! supp-until (%suppression-key reg strat))
-                        (let* ((old   (hash-get champs reg))
-                               (same? (and (vector? old) (%strategy-same-identity? (vector-ref old 0) strat)))
-                               (old-u (if (vector? old) (aged-u old nowg) 0))
-                               (keep? (or (not old) same? (>= u old-u))))
-                          (when keep?
-                            (ensure-ch! reg nowg)
-                            (let ((new-en (if same?
-                                            (min 64 (+ (:- (vector-ref old 2) :integer) incn))
-                                            incn))
-                                  (new-u  (if same? (max u old-u) u)))
-                              (hash-put! champs reg (vector strat new-u new-en nowg))))
-                          (mutex-unlock! mu)
-                          keep?)))))
+                    (with-owned-mutex-wait mu
+                      (let ((prev (unbox last-reg-b)))
+                        (when (not (string=? prev reg))
+                          (set-box! prev2-reg-b prev)
+                          (set-box! last-reg-b reg)))
+                      (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
+                        #f
+                        (begin
+                          (hash-remove! supp-until (%suppression-key reg strat))
+                          (let* ((old   (hash-get champs reg))
+                                 (same? (and (vector? old) (%strategy-same-identity? (vector-ref old 0) strat)))
+                                 (old-u (if (vector? old) (aged-u old nowg) 0))
+                                 (keep? (or (not old) same? (>= u old-u))))
+                            (when keep?
+                              (ensure-ch! reg nowg)
+                              (let ((new-en (if same?
+                                              (min 64 (+ (:- (vector-ref old 2) :integer) incn))
+                                              incn))
+                                    (new-u  (if same? (max u old-u) u)))
+                                (hash-put! champs reg (vector strat new-u new-en nowg))))
+                            keep?))))))
               ;; Self-invalidation on regression rollback (Lean 4 Consensus Thm 15) +
               ;; installs anti-flapping cooldown to block lagging peer re-seeds (Aging/AntiFlap Thm 2)!
               .invalidate-on-rollback!:
                 (lambda (failed-strat (extra-metrics #f))
-                  (let ((evicted 0)
-                        (nowg    (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
-                    (when (eq? (:- (.@ failed-strat name) :symbol) 'predictive-regime-prestage)
-                      (let ((pr (unbox pend-row-b)))
-                        (set-box! pend-pred-b #f)
-                        (set-box! pend-row-b #f)
-                        (when (string? pr)
-                          (mutex-lock! mu)
-                          (markov-mark-row-drift! markov-tbl pr)
-                          (mutex-unlock! mu)))
+                  (let* ((nowg      (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release))))
+                         (prestage? (eq? (:- (.@ failed-strat name) :symbol) 'predictive-regime-prestage))
+                         (evicted
+                          (with-owned-mutex-wait mu
+                            (when prestage?
+                              (let ((pr (unbox pend-row-b)))
+                                (set-box! pend-pred-b #f)
+                                (set-box! pend-row-b #f)
+                                (when (string? pr)
+                                  (markov-mark-row-drift! markov-tbl pr))))
+                            (let ((ev 0))
+                              (if (hash-table? extra-metrics)
+                                (let* ((reg (classify-workload-regime rule-list extra-metrics))
+                                       (hit (hash-get champs reg))
+                                       (sk  (%suppression-key reg failed-strat)))
+                                  (when (> eff-cd 0)
+                                    (bound-supp! sk nowg)
+                                    (hash-put! supp-until sk (+ nowg eff-cd)))
+                                  (when (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) failed-strat))
+                                    (hash-remove! champs reg)
+                                    (set! ev (fx+ ev 1))))
+                                (for-each
+                                  (lambda (reg)
+                                    (let ((hit (hash-get champs reg)))
+                                      (when (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) failed-strat))
+                                        (when (> eff-cd 0)
+                                          (let ((sk (%suppression-key reg failed-strat)))
+                                            (bound-supp! sk nowg)
+                                            (hash-put! supp-until sk (+ nowg eff-cd))))
+                                        (hash-remove! champs reg)
+                                        (set! ev (fx+ ev 1)))))
+                                  (hash-keys champs)))
+                              ev))))
+                    (when prestage?
                       (feedback-pa! #f))
-                    (mutex-lock! mu)
-                    (if (hash-table? extra-metrics)
-                      (let* ((reg (classify-workload-regime rule-list extra-metrics))
-                             (hit (hash-get champs reg)))
-                        (when (> eff-cd 0)
-                          (hash-put! supp-until (%suppression-key reg failed-strat) (+ nowg eff-cd)))
-                        (when (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) failed-strat))
-                          (hash-remove! champs reg)
-                          (set! evicted (fx+ evicted 1))))
-                      (for-each
-                        (lambda (reg)
-                          (let ((hit (hash-get champs reg)))
-                            (when (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) failed-strat))
-                              (when (> eff-cd 0)
-                                (hash-put! supp-until (%suppression-key reg failed-strat) (+ nowg eff-cd)))
-                              (hash-remove! champs reg)
-                              (set! evicted (fx+ evicted 1)))))
-                        (hash-keys champs)))
-                    (mutex-unlock! mu)
                     (when (fx> evicted 0)
                       (atomic-fxbox-fetch-add! inval-b evicted (memory-order relaxed)))
                     evicted))
@@ -428,28 +459,28 @@
                                   (fx>= cd min-cd)
                                   (lane-weights-valid? lw)))
                       #f
-                      (let ((skey (%suppression-key regime-sig strat))
-                            (blocked? #f)
-                            (keep? #f))
-                        (mutex-lock! mu)
-                        (let ((exp (hash-get supp-until skey)))
-                          (cond
-                           ((and (integer? exp) (< nowg exp))
-                            (set! blocked? #t))
-                           (else
-                            (when (integer? exp) (hash-remove! supp-until skey))
-                            (let* ((old   (hash-get champs regime-sig))
-                                   (old-u (if (vector? old) (aged-u old nowg) 0)))
-                              (when (or (not old) (> u old-u))
-                                (ensure-ch! regime-sig nowg)
-                                (hash-put! champs regime-sig (vector strat u en nowg))
-                                (set! keep? #t))))))
-                        (mutex-unlock! mu)
-                        (when blocked?
-                          (atomic-fxbox-fetch-add! antiflap-b 1 (memory-order relaxed)))
-                        (when keep?
-                          (atomic-fxbox-fetch-add! fedseed-b 1 (memory-order relaxed)))
-                        keep?))))
+                      (let ((skey (%suppression-key regime-sig strat)))
+                        (let-values (((blocked? keep?)
+                                      (with-owned-mutex-wait mu
+                                        (let ((exp (hash-get supp-until skey)))
+                                          (cond
+                                           ((and (integer? exp) (< nowg exp))
+                                            (values #t #f))
+                                           (else
+                                            (when (integer? exp) (hash-remove! supp-until skey))
+                                            (let* ((old   (hash-get champs regime-sig))
+                                                   (old-u (if (vector? old) (aged-u old nowg) 0)))
+                                              (if (or (not old) (> u old-u))
+                                                (begin
+                                                  (ensure-ch! regime-sig nowg)
+                                                  (hash-put! champs regime-sig (vector strat u en nowg))
+                                                  (values #f #t))
+                                                (values #f #f)))))))))
+                          (when blocked?
+                            (atomic-fxbox-fetch-add! antiflap-b 1 (memory-order relaxed)))
+                          (when keep?
+                            (atomic-fxbox-fetch-add! fedseed-b 1 (memory-order relaxed)))
+                          keep?)))))
               .export-hash:
                 (lambda () (export-impl))
               .restore-hash!:
@@ -458,11 +489,7 @@
               .save-json!:
                 (lambda ((path : :string))
                   (let* ((data (export-impl))
-                         (seq  (begin (mutex-lock! %rcm-tmp-mu)
-                                      (let ((n (+ %rcm-tmp-seq 1)))
-                                        (set! %rcm-tmp-seq n)
-                                        (mutex-unlock! %rcm-tmp-mu)
-                                        n)))
+                         (seq  (fx+ 1 (atomic-fxbox-fetch-add! %rcm-tmp-seq-b 1 (memory-order relaxed))))
                          (tmp  (string-append path ".rcm." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
                          (ok?  #f))
                     (try
@@ -487,113 +514,125 @@
               .propose:
                 (lambda (inc win min-res min-cd extra add!)
                   (let* ((reg  (classify-workload-regime rule-list extra))
-                         (prev (unbox last-reg-b))
                          (nowg (cur-gen))
                          (tok  (max 1 (overclock-telemetry-window-tok-s win)))
                          (ha   (overclock-telemetry-window-host-avail-bytes win))
                          (ilw  (strategy-lane-weights inc)))
-                    (let* ((prev2 (unbox prev2-reg-b))
-                           (cur-prev prev2))
-                      (mutex-lock! mu)
-                      (when (not (string=? prev reg))
-                        (markov-record-local! markov-tbl prev2 prev reg)
-                        (set-box! prev2-reg-b prev)
-                        (set-box! last-reg-b reg)
-                        (set! cur-prev prev)
-                        (let ((pp (unbox pend-pred-b))
-                              (pr (unbox pend-row-b)))
-                          (when (string? pp)
-                            (let ((hit? (string=? pp reg)))
-                              (set-box! pend-pred-b #f)
-                              (set-box! pend-row-b #f)
-                              (when (string? pr)
-                                (if hit?
-                                  (markov-clear-row-drift! markov-tbl pr)
-                                  (markov-mark-row-drift! markov-tbl pr)))
-                              (feedback-pa! hit?)))))
-                      (let ((hit   (hash-get champs reg))
-                            (cur-a (cur-pa)))
-                        (let-values (((pred-reg pred-conf _tot active-ord)
-                                      (if (> max-pa 0)
-                                        (markov-predict-backoff markov-tbl cur-prev reg eff-pobs eff-pconf)
-                                        (values #f 0 0 0))))
-                          (when (and pred-reg (= active-ord 2))
-                            (atomic-fxbox-fetch-add! o2hits-b 1 (memory-order relaxed)))
-                          (let ((next-hit (and pred-reg (hash-get champs pred-reg)))
-                                (act-row  (and pred-reg
-                                               (if (= active-ord 2)
-                                                 (markov-tx2-key cur-prev reg)
-                                                 reg))))
-                            (mutex-unlock! mu)
-                            (when (vector? hit)
-                              (let* ((ch   (vector-ref hit 0))
-                                     (cu   (aged-u hit nowg))
-                                     (clw  (strategy-lane-weights ch))
-                                     (ccd  (:- (.@ ch cooldown-epochs) :fixnum))
-                                     (cres (:- (.@ ch host-reserve-bytes) :integer))
-                                     (culp (:- (.@ ch ulp0-clean?) :boolean))
-                                     (same? (string=? (canonical-lane-weights-key clw)
-                                                      (canonical-lane-weights-key ilw))))
-                                (cond
-                                 ;; 1. Reactive O(1) exact recall when incumbent differs from current regime champion
-                                 ((and culp (>= cres min-res) (>= ccd min-cd)
-                                       (lane-weights-valid? clw) (not same?))
-                                  (atomic-fxbox-fetch-add! recalls-b 1 (memory-order relaxed))
-                                  (add! (:- (.@ ch name) :symbol)
-                                        clw ccd cres
-                                        (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
-                                        ha))
-                                 ;; 2. Proactive Markov convex-blend pre-staging with confidence-modulated adaptive alpha!
-                                 ((and same? (> cur-a 0) (vector? next-hit))
-                                  (let* ((nch   (vector-ref next-hit 0))
-                                         (nu    (aged-u next-hit nowg))
-                                         (nlw   (strategy-lane-weights nch))
-                                         (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
-                                         (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
-                                         (nulp  (:- (.@ nch ulp0-clean?) :boolean))
-                                         (eff-a (scale-alpha-by-confidence-x100 cur-a pred-conf))
-                                         (blw   (blend-lane-weights-convex clw nlw eff-a)))
-                                    (cond
-                                     ((and culp nulp (>= nres min-res) (>= ncd min-cd)
-                                           (lane-weights-valid? blw)
-                                           (not (string=? (canonical-lane-weights-key blw)
-                                                          (canonical-lane-weights-key ilw))))
-                                      (set-box! pend-pred-b pred-reg)
-                                      (set-box! pend-row-b act-row)
-                                      (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
-                                      (add! 'predictive-regime-prestage
-                                            blw ncd nres
-                                            (calibrate-predicted-tok-s tok (if (> nu 108) nu 112))
-                                            ha))
-                                     ;; Sub-quantum zero-delta blend (e.g. cur-a=1 rounding to ilw):
-                                     ;; still arm shadow probe so alpha cleanly damps 1->0 on miss or recovers on hit!
-                                     ((and culp nulp (>= nres min-res) (>= ncd min-cd)
-                                           (string? pred-reg)
-                                           (not (equal? (unbox pend-pred-b) pred-reg)))
-                                      (set-box! pend-pred-b pred-reg)
-                                      (set-box! pend-row-b act-row)
-                                      (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))
-                                 ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0` (`Thms 10 & 12`):
-                                 ;; emits ZERO candidates (zero hardware risk) while arming `pend-pred-b` so a
-                                 ;; single future periodic hit re-awakens `cur-a: 0 -> max(1, max-pa/4) > 0`!
-                                 ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
-                                  (when (not (equal? (unbox pend-pred-b) pred-reg))
-                                    (set-box! pend-pred-b pred-reg)
-                                    (set-box! pend-row-b act-row)
-                                    (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed)))))))))))))
+                    (let-values (((hit cur-a pred-reg pred-conf next-hit act-row fb-hit)
+                                  (with-owned-mutex-wait mu
+                                    (let* ((prev     (unbox last-reg-b))
+                                           (prev2    (unbox prev2-reg-b))
+                                           (cur-prev prev2)
+                                           (fb       'none))
+                                      (when (not (string=? prev reg))
+                                        (markov-record-local! markov-tbl prev2 prev reg)
+                                        (set-box! prev2-reg-b prev)
+                                        (set-box! last-reg-b reg)
+                                        (set! cur-prev prev)
+                                        (let ((pp (unbox pend-pred-b))
+                                              (pr (unbox pend-row-b)))
+                                          (when (string? pp)
+                                            (let ((hit? (string=? pp reg)))
+                                              (set-box! pend-pred-b #f)
+                                              (set-box! pend-row-b #f)
+                                              (when (string? pr)
+                                                (if hit?
+                                                  (markov-clear-row-drift! markov-tbl pr)
+                                                  (markov-mark-row-drift! markov-tbl pr)))
+                                              (set! fb hit?)))))
+                                      (let ((hit   (hash-get champs reg))
+                                            (cur-a (cur-pa)))
+                                        (let-values (((pred-reg pred-conf _tot active-ord)
+                                                      (if (> max-pa 0)
+                                                        (markov-predict-backoff markov-tbl cur-prev reg eff-pobs eff-pconf)
+                                                        (values #f 0 0 0))))
+                                          (when (and pred-reg (= active-ord 2))
+                                            (atomic-fxbox-fetch-add! o2hits-b 1 (memory-order relaxed)))
+                                          (let ((next-hit (and pred-reg (hash-get champs pred-reg)))
+                                                (act-row  (and pred-reg
+                                                               (if (= active-ord 2)
+                                                                 (markov-tx2-key cur-prev reg)
+                                                                 reg))))
+                                            (values hit cur-a pred-reg pred-conf next-hit act-row fb))))))))
+                      (unless (eq? fb-hit 'none)
+                        (set! cur-a (feedback-pa! fb-hit)))
+                      (when (vector? hit)
+                        (let* ((ch   (vector-ref hit 0))
+                               (cu   (aged-u hit nowg))
+                               (clw  (strategy-lane-weights ch))
+                               (ccd  (:- (.@ ch cooldown-epochs) :fixnum))
+                               (cres (:- (.@ ch host-reserve-bytes) :integer))
+                               (culp (:- (.@ ch ulp0-clean?) :boolean))
+                               (same? (string=? (canonical-lane-weights-key clw)
+                                                (canonical-lane-weights-key ilw))))
+                          (cond
+                           ;; 1. Reactive O(1) exact recall when incumbent differs from current regime champion
+                           ((and culp (>= cres min-res) (>= ccd min-cd)
+                                 (lane-weights-valid? clw) (not same?))
+                            (atomic-fxbox-fetch-add! recalls-b 1 (memory-order relaxed))
+                            (add! (:- (.@ ch name) :symbol)
+                                  clw ccd cres
+                                  (calibrate-predicted-tok-s tok (if (> cu 105) cu 115))
+                                  ha))
+                           ;; 2. Proactive Markov convex-blend pre-staging with confidence-modulated adaptive alpha!
+                           ((and same? (> cur-a 0) (vector? next-hit))
+                            (let* ((nch   (vector-ref next-hit 0))
+                                   (nu    (aged-u next-hit nowg))
+                                   (nlw   (strategy-lane-weights nch))
+                                   (ncd   (max ccd (:- (.@ nch cooldown-epochs) :fixnum)))
+                                   (nres  (max cres (:- (.@ nch host-reserve-bytes) :integer)))
+                                   (nulp  (:- (.@ nch ulp0-clean?) :boolean))
+                                   (eff-a (scale-alpha-by-confidence-x100 cur-a pred-conf))
+                                   (blw   (blend-lane-weights-convex clw nlw eff-a)))
+                              (cond
+                               ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                     (lane-weights-valid? blw)
+                                     (not (string=? (canonical-lane-weights-key blw)
+                                                    (canonical-lane-weights-key ilw))))
+                                (with-owned-mutex-wait mu
+                                  (set-box! pend-pred-b pred-reg)
+                                  (set-box! pend-row-b act-row))
+                                (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
+                                (add! 'predictive-regime-prestage
+                                      blw ncd nres
+                                      (calibrate-predicted-tok-s tok (if (> nu 108) nu 112))
+                                      ha))
+                               ;; Sub-quantum zero-delta blend: still arm shadow probe under mu
+                               ((and culp nulp (>= nres min-res) (>= ncd min-cd)
+                                     (string? pred-reg))
+                                (let ((armed?
+                                       (with-owned-mutex-wait mu
+                                         (if (not (equal? (unbox pend-pred-b) pred-reg))
+                                           (begin
+                                             (set-box! pend-pred-b pred-reg)
+                                             (set-box! pend-row-b act-row)
+                                             #t)
+                                           #f))))
+                                  (when armed?
+                                    (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed))))))))
+                           ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0`
+                           ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
+                            (let ((armed?
+                                   (with-owned-mutex-wait mu
+                                     (if (not (equal? (unbox pend-pred-b) pred-reg))
+                                       (begin
+                                         (set-box! pend-pred-b pred-reg)
+                                         (set-box! pend-row-b act-row)
+                                         #t)
+                                       #f))))
+                              (when armed?
+                                (atomic-fxbox-fetch-add! shprobe-b 1 (memory-order relaxed)))))))))))
               ;; Deterministic sorted export of `(regime-sig strat aged-utility-x100 evidence-count)`
               ;; for evidence-weighted Anti-Entropy sync (`Aging/AntiFlap Thms 1 & 3`).
               .list-champions:
                 (lambda ()
                   (let ((nowg (cur-gen)))
-                    (mutex-lock! mu)
-                    (let* ((sorted (%sort-strings (hash-keys champs)))
-                           (out (map (lambda (r)
-                                       (let ((ent (hash-get champs r)))
-                                         (list r (vector-ref ent 0) (aged-u ent nowg) (vector-ref ent 2))))
-                                     sorted)))
-                      (mutex-unlock! mu)
-                      out)))
+                    (with-owned-mutex-wait mu
+                      (let ((sorted (%sort-strings (hash-keys champs))))
+                        (map (lambda (r)
+                               (let ((ent (hash-get champs r)))
+                                 (list r (vector-ref ent 0) (aged-u ent nowg) (vector-ref ent 2))))
+                             sorted)))))
               ;; Byzantine-resilient quorum negative-evidence suppression (Consensus Thms 19-20) +
               ;; installs anti-flapping suppression cooldown blocking lagging Anti-Entropy re-seeds!
               .suppress-federated-champion!:
@@ -604,42 +643,45 @@
                                   (< shrunk-u-x100 100)
                                   (>= corroborating-peers eff-q)))
                       #f
-                      (let ((evicted? #f)
-                            (nowg     (cur-gen)))
-                        (mutex-lock! mu)
-                        (when (> eff-cd 0)
-                          (hash-put! supp-until (%suppression-key regime-sig strat) (+ nowg eff-cd)))
-                        (let ((hit (hash-get champs regime-sig)))
-                          (when (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) strat))
-                            (hash-remove! champs regime-sig)
-                            (set! evicted? #t)))
-                        (mutex-unlock! mu)
+                      (let* ((nowg (cur-gen))
+                             (evicted?
+                              (with-owned-mutex-wait mu
+                                (when (> eff-cd 0)
+                                  (let ((sk (%suppression-key regime-sig strat)))
+                                    (bound-supp! sk nowg)
+                                    (hash-put! supp-until sk (+ nowg eff-cd))))
+                                (let ((hit (hash-get champs regime-sig)))
+                                  (if (and (vector? hit) (%strategy-same-identity? (vector-ref hit 0) strat))
+                                    (begin (hash-remove! champs regime-sig) #t)
+                                    #f)))))
                         (when evicted?
                           (atomic-fxbox-fetch-add! fedsupp-b 1 (memory-order relaxed)))
                         evicted?))))
               .snapshot:
                 (lambda ()
-                  (let ((nowg (cur-gen))
-                        (act-cd 0))
-                    (mutex-lock! mu)
-                    (let ((cnt  (hash-length champs))
-                          (regs (hash-keys champs))
-                          (syb   (markov-sybil-blocks markov-tbl))
-                          (confb (markov-conflict-blocks markov-tbl))
-                          (thaws (markov-shield-thaws markov-tbl))
-                          (drows (markov-drifting-row-count markov-tbl))
-                          (dtexp (markov-drift-ttl-expirations markov-tbl))
-                          (t1r   (markov-tx1-row-count markov-tbl))
-                          (t1ev (markov-tx1-evictions markov-tbl))
-                          (t2r  (markov-tx2-row-count markov-tbl))
-                          (t2ev (markov-tx2-evictions markov-tbl)))
-                      (for-each
-                        (lambda (sk)
-                          (let ((exp (hash-get supp-until sk)))
-                            (when (and (integer? exp) (< nowg exp))
-                              (set! act-cd (fx+ act-cd 1)))))
-                        (hash-keys supp-until))
-                      (mutex-unlock! mu)
+                  (let ((nowg (cur-gen)))
+                    (let-values (((cnt regs syb confb thaws drows dtexp t1r t1ev t2r t2ev act-cd last-reg)
+                                  (with-owned-mutex-wait mu
+                                    (let ((act 0))
+                                      (for-each
+                                        (lambda (sk)
+                                          (let ((exp (hash-get supp-until sk)))
+                                            (when (and (integer? exp) (< nowg exp))
+                                              (set! act (fx+ act 1)))))
+                                        (hash-keys supp-until))
+                                      (values (hash-length champs)
+                                              (hash-keys champs)
+                                              (markov-sybil-blocks markov-tbl)
+                                              (markov-conflict-blocks markov-tbl)
+                                              (markov-shield-thaws markov-tbl)
+                                              (markov-drifting-row-count markov-tbl)
+                                              (markov-drift-ttl-expirations markov-tbl)
+                                              (markov-tx1-row-count markov-tbl)
+                                              (markov-tx1-evictions markov-tbl)
+                                              (markov-tx2-row-count markov-tbl)
+                                              (markov-tx2-evictions markov-tbl)
+                                              act
+                                              (unbox last-reg-b))))))
                       (hash ("champions_count"              cnt)
                             ("logical_gen"                  nowg)
                             ("active_suppression_cooldowns" act-cd)
@@ -666,6 +708,6 @@
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))
                             ("antiflap_blocks_total"        (atomic-fxbox-ref antiflap-b (memory-order acquire)))
                             ("restored_total"               (atomic-fxbox-ref restored-b (memory-order acquire)))
-                            ("last_regime"                  (unbox last-reg-b))
+                            ("last_regime"                  last-reg)
                             ("regimes"                      regs))))))
           EvolutionMutatorProto.)))

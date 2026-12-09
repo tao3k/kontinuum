@@ -80,6 +80,7 @@
         :std/encoding/json
         :std/net/address
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -332,6 +333,20 @@
 
 (def (ensemble-wire-node? x) (%wire-node? x))
 
+(def (%assert-sealed-wire-policy! pol)
+  (let ((v (validate WireTransportPolicySpec pol)))
+    (unless (and (eq? (.@ v require_mtls_did) #t)
+                 (eq? (.@ v require_ucan_lease) #t)
+                 (eq? (.@ v revoke_ucan_on_quarantine) #t)
+                 (> (.@ v max_payload_bytes) 0)
+                 (<= (.@ v max_payload_bytes) 262144)
+                 (> (.@ v rpc_timeout_ms) 0)
+                 (= (.@ v require_parity_pct) 100)
+                 (= (.@ v max_drift_ppm) 0)
+                 (<= (.@ v max_phys_mb) 512))
+      (error "ensemble-wire: sealed wire transport policy invariant violated" (.@ v policy_name)))
+    v))
+
 (def (make-ensemble-wire-node
        host overlay ledger local-eval-fn!
        wire-policy: (wpol EvolvableWireTransportPolicy.)
@@ -343,65 +358,62 @@
     (make-%wire-node
       tx
       (EnsembleWireTransport-did tx)
-    overlay
-    ledger
-    local-eval-fn!
-    (validate WireTransportPolicySpec wpol)
-    (validate PeerScoringPolicySpec spol)
-    (validate FederationPolicySpec fpol)
-    mpath
-    #f
-    (make-hash-table)
-    issuers
-    #f
-    #f
-    #f
-    (make-mutex 'evolution-wire-node)
-    0
-    0
-    0)))
+      overlay
+      ledger
+      local-eval-fn!
+      (%assert-sealed-wire-policy! wpol)
+      (validate PeerScoringPolicySpec spol)
+      (validate FederationPolicySpec fpol)
+      mpath
+      #f
+      (make-hash-table)
+      issuers
+      #f
+      #f
+      #f
+      (make-mutex 'evolution-wire-node)
+      0 0 0)))
 
 (def (ensemble-wire-did node) (%wire-node-did node))
-(def (ensemble-wire-listen-addr node) (%wire-node-listen-addr node))
+(def (ensemble-wire-listen-addr node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-listen-addr node)))
 (def (ensemble-wire-overlay node) (%wire-node-overlay node))
 (def (ensemble-wire-ledger node) (%wire-node-ledger node))
-(def (ensemble-wire-policy node) (%wire-node-wire-pol node))
-(def (ensemble-wire-local-lease node) (%wire-node-local-lease node))
-(def (ensemble-wire-ucan-rejects node) (%wire-node-ucan-rejects node))
-(def (ensemble-wire-spoof-rejects node) (%wire-node-spoof-rejects node))
-(def (ensemble-wire-disconnects-triggered node) (%wire-node-disconnects-triggered node))
+(def (ensemble-wire-policy node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-wire-pol node)))
+(def (ensemble-wire-local-lease node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-local-lease node)))
+(def (ensemble-wire-ucan-rejects node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-ucan-rejects node)))
+(def (ensemble-wire-spoof-rejects node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-spoof-rejects node)))
+(def (ensemble-wire-disconnects-triggered node)
+  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-disconnects-triggered node)))
 
 (def (ensemble-wire-set-policy! node new-pol)
-  (let ((v (validate WireTransportPolicySpec new-pol)))
-    (mutex-lock! (%wire-node-mtx node))
-    (set! (%wire-node-wire-pol node) v)
-    (mutex-unlock! (%wire-node-mtx node))
-    v))
+  (let ((v (%assert-sealed-wire-policy! new-pol)))
+    (with-owned-mutex-wait (%wire-node-mtx node)
+      (set! (%wire-node-wire-pol node) v)
+      v)))
 
 (def (ensemble-wire-install-local-lease! node lease)
   (let ((v (validate UcanGossipLease lease)))
-    (mutex-lock! (%wire-node-mtx node))
-    (set! (%wire-node-local-lease node) v)
-    (mutex-unlock! (%wire-node-mtx node))
-    v))
+    (with-owned-mutex-wait (%wire-node-mtx node)
+      (set! (%wire-node-local-lease node) v)
+      v)))
 
 (def (ensemble-wire-revoke-did! node peer-did reason: (reason "quarantined"))
-  (mutex-lock! (%wire-node-mtx node))
-  (hash-put! (%wire-node-revoked-dids node) peer-did reason)
-  (mutex-unlock! (%wire-node-mtx node))
-  #t)
+  (with-owned-mutex-wait (%wire-node-mtx node)
+    (hash-put! (%wire-node-revoked-dids node) peer-did reason)
+    #t))
 
 (def (ensemble-wire-did-revoked? node peer-did)
-  (mutex-lock! (%wire-node-mtx node))
-  (let ((r (hash-get (%wire-node-revoked-dids node) peer-did)))
-    (mutex-unlock! (%wire-node-mtx node))
-    (if r #t #f)))
+  (with-owned-mutex-wait (%wire-node-mtx node)
+    (if (hash-get (%wire-node-revoked-dids node) peer-did) #t #f)))
 
 (def (ensemble-wire-revoked-dids node)
-  (mutex-lock! (%wire-node-mtx node))
-  (let ((ks (hash-keys (%wire-node-revoked-dids node))))
-    (mutex-unlock! (%wire-node-mtx node))
-    ks))
+  (with-owned-mutex-wait (%wire-node-mtx node)
+    (hash-keys (%wire-node-revoked-dids node))))
 
 ;; ============================================================================
 ;; Stage -2: Zero-Trust mTLS DID + UCAN Lease + Payload Size Gate (SRFI-226 0 B)
@@ -413,7 +425,7 @@
           (else (lp (cdr cur))))))
 
 (def (%verify-stage-minus-two! node src-did lease-json payload-str)
-  (let* ((wpol    (%wire-node-wire-pol node))
+  (let* ((wpol    (ensemble-wire-policy node))
          (issuers (%wire-node-trusted-issuers node))
          (tag     (make-prompt-token 'wire-ucan-stage-m2)))
     (call-with-control-prompt
@@ -422,8 +434,9 @@
         (when (and (.@ wpol require_mtls_did)
                    (or (not (string? src-did)) (= (string-length src-did) 0)))
           (abort-to-control-prompt tag (cons #f "missing-mtls-sender-did")))
-        (when (> (+ (string-length lease-json) (string-length payload-str))
-                 (.@ wpol max_payload_bytes))
+        (when (or (not (string? lease-json)) (not (string? payload-str))
+                  (> (+ (string-length lease-json) (string-length payload-str))
+                     (.@ wpol max_payload_bytes)))
           (abort-to-control-prompt tag (cons #f "payload-exceeds-max-bytes")))
         (when (ensemble-wire-did-revoked? node src-did)
           (abort-to-control-prompt tag (cons #f "ucan-capability-revoked")))
@@ -449,10 +462,8 @@
                 (abort-to-control-prompt tag (cons #f "ucan-lease-expired"))))
             (cons #t lease))))
       (lambda (fail)
-        (mutex-lock! (%wire-node-mtx node))
-        (set! (%wire-node-ucan-rejects node)
-              (+ (%wire-node-ucan-rejects node) 1))
-        (mutex-unlock! (%wire-node-mtx node))
+        (with-owned-mutex-wait (%wire-node-mtx node)
+          (set! (%wire-node-ucan-rejects node) (+ (%wire-node-ucan-rejects node) 1)))
         fail))))
 
 (def (%make-wire-report
@@ -509,10 +520,8 @@
          ;; Cryptographic sender-DID binding: prevent Peer M from spoofing Alice's
          ;; `source_peer_id` inside a payload to frame Alice's GossipSub score!
          ((not (string=? (.@ bundle source_peer_id) src-did))
-          (mutex-lock! (%wire-node-mtx node))
-          (set! (%wire-node-spoof-rejects node)
-                (+ (%wire-node-spoof-rejects node) 1))
-          (mutex-unlock! (%wire-node-mtx node))
+          (with-owned-mutex-wait (%wire-node-mtx node)
+            (set! (%wire-node-spoof-rejects node) (+ (%wire-node-spoof-rejects node) 1)))
           (let* ((spol  (%wire-node-scoring-pol node))
                  (pen   (.@ spol invalid_digest_penalty))
                  (ent   (gossip-ledger-apply-penalty! ledger src-did subc pen))
@@ -522,10 +531,9 @@
             (when rev?
               (ensemble-wire-revoke-did! node src-did reason: "sender-did-spoof")
               (set! disc? #t)
-              (mutex-lock! (%wire-node-mtx node))
-              (set! (%wire-node-disconnects-triggered node)
-                    (+ (%wire-node-disconnects-triggered node) 1))
-              (mutex-unlock! (%wire-node-mtx node)))
+              (with-owned-mutex-wait (%wire-node-mtx node)
+                (set! (%wire-node-disconnects-triggered node)
+                      (+ (%wire-node-disconnects-triggered node) 1))))
             (values
               (%json-encode WireGossipSyncReport
                             (%make-wire-report
@@ -553,103 +561,115 @@
             (when rev?
               (ensemble-wire-revoke-did! node src-did reason: "peer-quarantined")
               (set! disc? #t)
-              (mutex-lock! (%wire-node-mtx node))
-              (set! (%wire-node-disconnects-triggered node)
-                    (+ (%wire-node-disconnects-triggered node) 1))
-              (mutex-unlock! (%wire-node-mtx node)))
+              (with-owned-mutex-wait (%wire-node-mtx node)
+                (set! (%wire-node-disconnects-triggered node)
+                      (+ (%wire-node-disconnects-triggered node) 1))))
             (values
               (%json-encode WireGossipSyncReport
                             (%make-wire-report
-                              ok?
-                              src-did subc #t rev? disc?
-                              (if ok? "" stg)
-                              (.@ rep reason)
-                              n-env
-                              n-prom
-                              (if ok? n-rej (max n-rej n-env))
-                              (.@ rep peer_score_after)
-                              (.@ rep peer_state_after)))
+                              ok? src-did subc #t rev? disc? (if ok? "" stg) (.@ rep reason)
+                              n-env n-prom (if ok? n-rej (max n-rej n-env))
+                              (.@ rep peer_score_after) (.@ rep peer_state_after)))
               disc?))))))))
 
 (def (%handle-inbound-ihave! node src-did lease-json)
   (let ((gate (%verify-stage-minus-two! node src-did lease-json "")))
-    (if (not (car gate))
-      (cons 'err (cdr gate))
-      (let* ((ov  (%wire-node-overlay node))
-             (sum (gossip-build-ihave-summary ov)))
-        (cons 'ok (%json-encode GossipIHaveSummary sum))))))
+    (cond
+     ((not (car gate)) (cons 'err (cdr gate)))
+     ((not (gossip-peer-admitted? (%wire-node-ledger node) src-did)) (cons 'err "peer-quarantined"))
+     ((string=? (.@ (ensemble-overlay-status (%wire-node-overlay node)) lifecycle_state)
+                "defederated-sovereign")
+      (cons 'err "defederated-sovereign"))
+     (else
+      (cons 'ok (%json-encode GossipIHaveSummary
+                              (gossip-build-ihave-summary (%wire-node-overlay node))))))))
 
 (def (%handle-inbound-iwant! node src-did lease-json iwant-json)
   (let ((gate (%verify-stage-minus-two! node src-did lease-json iwant-json)))
-    (if (not (car gate))
-      (cons 'err (cdr gate))
-      (let* ((ov   (%wire-node-overlay node))
-             (iw   (%json-decode GossipIWantRequest iwant-json))
-             (bndl (gossip-export-iwant-delta ov iw)))
-        (cons 'ok (federated-bundle->json bndl))))))
+    (cond
+     ((not (car gate)) (cons 'err (cdr gate)))
+     ((not (gossip-peer-admitted? (%wire-node-ledger node) src-did)) (cons 'err "peer-quarantined"))
+     ((string=? (.@ (ensemble-overlay-status (%wire-node-overlay node)) lifecycle_state)
+                "defederated-sovereign")
+      (cons 'err "defederated-sovereign"))
+     (else
+      (let ((iw (with-catch (lambda (_e) #f)
+                  (lambda () (%json-decode GossipIWantRequest iwant-json)))))
+        (if (not iw)
+          (cons 'err "malformed-iwant-request")
+          (cons 'ok (federated-bundle->json
+                      (gossip-export-iwant-delta (%wire-node-overlay node) iw)))))))))
 
 ;; ============================================================================
 ;; Live mTLS `:std/actor` Server Loop & Peer Dialing
 ;; ============================================================================
 (def (ensemble-wire-start! node listen-addr: (addr (InetAddress localhost4 0)))
-  (let* ((host  (%wire-node-host node))
-         (ahost (EnsembleWireTransport-actor-host host))
-         (bound (EnsembleWireTransport-listen! host addr))
-         (ready (make-completion 'evo-wire-ready)))
-    (set! (%wire-node-listen-addr node) bound)
-    (set! (%wire-node-running? node) #t)
-    (let ((th
-           (spawn/name (string->symbol (string-append "evo-wire-" (%wire-node-did node)))
-             (lambda ()
-               (parameterize ((current-actor-host ahost))
-                 (ActorHost-register! ahost +evolution-gossip-actor-name+)
-                 (completion-try-post! ready #t)
-                 (let loop ()
-                   (<- protocol: proto:/kontinuum-evolution-gossip
-                       (['gossip-ihave-req lease-json]
-                        (let* ((src     (Envelope-source @envelope))
-                               (src-did (if (Handle? src) (Handle-host src) ""))
-                               (res     (%handle-inbound-ihave! node src-did lease-json)))
-                          (--> res))
-                        (loop))
-                       (['gossip-iwant-req lease-json iwant-json]
-                        (let* ((src     (Envelope-source @envelope))
-                               (src-did (if (Handle? src) (Handle-host src) ""))
-                               (res     (%handle-inbound-iwant! node src-did lease-json iwant-json)))
-                          (--> res))
-                        (loop))
-                       (['gossip-push-req lease-json bundle-json]
-                        (let* ((src     (Envelope-source @envelope))
-                               (src-did (if (Handle? src) (Handle-host src) "")))
-                          (let-values (((rep-json disc?)
-                                        (let ((r (%handle-inbound-push! node src-did lease-json bundle-json)))
-                                          (if (string? r) (values r #f) r))))
-                            (--> rep-json)
-                            ;; Physically sever live mTLS TCP link AFTER the TX coalescer flushes the reply!
-                            (when disc?
-                              (spawn/name (list 'evo-wire-disc src-did)
-                                (lambda ()
-                                  (thread-sleep! 0.025)
-                                  (with-catch void
-                                    (lambda () (EnsembleWireTransport-disconnect-peer! host src-did))))))))
-                        (loop))
-                       ('wire-stop
-                        (--> 'stopped)))))))))
-      (completion-wait! ready)
-      (set! (%wire-node-actor-thread node) th)
-      bound)))
+  (let ((existing (with-owned-mutex-wait (%wire-node-mtx node)
+                    (if (%wire-node-running? node) (%wire-node-listen-addr node) #f))))
+    (if existing
+      existing
+      (let* ((host  (%wire-node-host node))
+             (ahost (EnsembleWireTransport-actor-host host))
+             (bound (EnsembleWireTransport-listen! host addr))
+             (ready (make-completion 'evo-wire-ready)))
+        (with-owned-mutex-wait (%wire-node-mtx node)
+          (set! (%wire-node-listen-addr node) bound)
+          (set! (%wire-node-running? node) #t))
+        (let ((th
+               (spawn/name (string->symbol (string-append "evo-wire-" (%wire-node-did node)))
+                 (lambda ()
+                   (parameterize ((current-actor-host ahost))
+                     (ActorHost-register! ahost +evolution-gossip-actor-name+)
+                     (completion-try-post! ready #t)
+                     (let loop ()
+                       (<- protocol: proto:/kontinuum-evolution-gossip
+                           (['gossip-ihave-req lease-json]
+                            (let* ((src     (Envelope-source @envelope))
+                                   (src-did (if (Handle? src) (Handle-host src) "")))
+                              (--> (%handle-inbound-ihave! node src-did lease-json)))
+                            (loop))
+                           (['gossip-iwant-req lease-json iwant-json]
+                            (let* ((src     (Envelope-source @envelope))
+                                   (src-did (if (Handle? src) (Handle-host src) "")))
+                              (--> (%handle-inbound-iwant! node src-did lease-json iwant-json)))
+                            (loop))
+                           (['gossip-push-req lease-json bundle-json]
+                            (let* ((src     (Envelope-source @envelope))
+                                   (src-did (if (Handle? src) (Handle-host src) "")))
+                              (let-values (((rep-json disc?)
+                                            (let ((r (%handle-inbound-push! node src-did lease-json bundle-json)))
+                                              (if (string? r) (values r #f) r))))
+                                (--> rep-json)
+                                (when disc?
+                                  (spawn/name (list 'evo-wire-disc src-did)
+                                    (lambda ()
+                                      (thread-sleep! 0.025)
+                                      (with-catch void
+                                        (lambda () (EnsembleWireTransport-disconnect-peer! host src-did))))))))
+                            (loop))
+                           ('wire-stop
+                            (--> 'stopped)))))))))
+          (completion-wait! ready)
+          (with-owned-mutex-wait (%wire-node-mtx node)
+            (set! (%wire-node-actor-thread node) th))
+          bound)))))
 
 (def (ensemble-wire-stop! node)
-  (when (%wire-node-running? node)
-    (set! (%wire-node-running? node) #f)
-    (let ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node)))
-          (th    (%wire-node-actor-thread node)))
-      (with-catch void
-        (lambda ()
-          (parameterize ((current-actor-host ahost))
-            (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)
-                        'wire-stop proto:/kontinuum-evolution-gossip timeout: 2.0))))
-      (when th (with-catch void (lambda () (thread-join! th)))))))
+  (let-values (((was-run? th)
+                (with-owned-mutex-wait (%wire-node-mtx node)
+                  (let ((r (%wire-node-running? node))
+                        (t (%wire-node-actor-thread node)))
+                    (set! (%wire-node-running? node) #f)
+                    (set! (%wire-node-actor-thread node) #f)
+                    (values r t)))))
+    (when was-run?
+      (let ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node))))
+        (with-catch void
+          (lambda ()
+            (parameterize ((current-actor-host ahost))
+              (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)
+                          'wire-stop proto:/kontinuum-evolution-gossip timeout: 2.0))))
+        (when th (with-catch void (lambda () (thread-join! th))))))))
 
 (def (ensemble-wire-connect-peer! node remote-did remote-addrs)
   ;; Retry briefly if a recently-severed mTLS connection is still draining out
@@ -685,86 +705,82 @@
          (rep-s  (%wire-rpc-call node remote-did ['gossip-push-req ljson bjson])))
     (%json-decode WireGossipSyncReport rep-s)))
 
+(def (%wire-ae-result ok? rdid rsubc miss skip? denv prom rej sc st stage rsn rb)
+  (validate WireAntiEntropyResult
+            (.o ok: ok? remote_did: rdid remote_subcluster: rsubc
+                missing_keys_count: miss delta_rpc_skipped: skip?
+                delta_envelopes: denv envelopes_promoted: prom envelopes_rejected: rej
+                remote_score_after: sc remote_state_after: st
+                stage_rejected: stage reason: rsn rollback_bytes: rb)))
+
 (def (ensemble-wire-sync-peer! node remote-did remote-subcluster lease: (lease-arg #f))
-  (let* ((lease  (or lease-arg (%wire-node-local-lease node)))
+  (let* ((lease  (or lease-arg (ensemble-wire-local-lease node)))
          (ljson  (if (string? lease) lease (ucan-gossip-lease->json lease)))
          (ov     (%wire-node-overlay node))
          (ledger (%wire-node-ledger node))
+         (wpol   (ensemble-wire-policy node))
          (ih-res (%wire-rpc-call node remote-did ['gossip-ihave-req ljson])))
-    (if (not (and (pair? ih-res) (eq? (car ih-res) 'ok)))
-      (validate WireAntiEntropyResult
-                (.o ok:                 #f
-                    remote_did:         remote-did
-                    remote_subcluster:  remote-subcluster
-                    missing_keys_count: 0
-                    delta_rpc_skipped:  #t
-                    delta_envelopes:    0
-                    envelopes_promoted: 0
-                    envelopes_rejected: 0
-                    remote_score_after: (%peer-score-val ledger remote-did)
-                    remote_state_after: (%peer-score-st ledger remote-did)
-                    stage_rejected:     "wire-ucan-gate"
-                    reason:             (if (pair? ih-res) (cdr ih-res) "ihave-failed")
-                    rollback_bytes:     0))
-      (let* ((ih-sum (%json-decode GossipIHaveSummary (cdr ih-res)))
-             (iw-req (gossip-compute-iwant ov ih-sum))
-             (miss-n (length (.@ iw-req missing_keys))))
-        (if (= miss-n 0)
-          ;; Zero-bandwidth convergence: skip IWANT & DELTA RPCs completely!
-          (validate WireAntiEntropyResult
-                    (.o ok:                 #t
-                        remote_did:         remote-did
-                        remote_subcluster:  remote-subcluster
-                        missing_keys_count: 0
-                        delta_rpc_skipped:  #t
-                        delta_envelopes:    0
-                        envelopes_promoted: 0
-                        envelopes_rejected: 0
-                        remote_score_after: (%peer-score-val ledger remote-did)
-                        remote_state_after: (%peer-score-st ledger remote-did)
-                        stage_rejected:     ""
-                        reason:             "converged-zero-delta"
-                        rollback_bytes:     0))
-          (let* ((iw-json (%json-encode GossipIWantRequest iw-req))
-                 (dl-res  (%wire-rpc-call node remote-did ['gossip-iwant-req ljson iw-json])))
-            (if (not (and (pair? dl-res) (eq? (car dl-res) 'ok)))
-              (validate WireAntiEntropyResult
-                        (.o ok:                 #f
-                            remote_did:         remote-did
-                            remote_subcluster:  remote-subcluster
-                            missing_keys_count: miss-n
-                            delta_rpc_skipped:  #f
-                            delta_envelopes:    0
-                            envelopes_promoted: 0
-                            envelopes_rejected: 0
-                            remote_score_after: (%peer-score-val ledger remote-did)
-                            remote_state_after: (%peer-score-st ledger remote-did)
-                            stage_rejected:     "wire-ucan-gate"
-                            reason:             (if (pair? dl-res) (cdr dl-res) "iwant-failed")
-                            rollback_bytes:     0))
-              (let* ((bndl   (federated-json->bundle (cdr dl-res)))
-                     (n-env  (length (.@ bndl envelopes)))
-                     (rep    (gossip-receive-scored!
-                               ov ledger bndl remote-subcluster (%wire-node-local-eval-fn node)
-                               federation-policy: (%wire-node-fed-pol node)
-                               manifest-path:     (%wire-node-manifest-path node)
-                               require-dominance?: #f))
-                     (n-prom (.@ rep promoted_count))
-                     (n-rej  (+ (.@ rep digest_rejected_count)
-                                (.@ rep frozen_rejected_count)
-                                (.@ rep hardware_rejected_count)))
-                     (ok?    (and (.@ rep admitted) (> n-prom 0))))
-                (validate WireAntiEntropyResult
-                          (.o ok:                 ok?
-                              remote_did:         remote-did
-                              remote_subcluster:  remote-subcluster
-                              missing_keys_count: miss-n
-                              delta_rpc_skipped:  #f
-                              delta_envelopes:    n-env
-                              envelopes_promoted: n-prom
-                              envelopes_rejected: n-rej
-                              remote_score_after: (.@ rep peer_score_after)
-                              remote_state_after: (.@ rep peer_state_after)
-                              stage_rejected:     (if ok? "" (.@ rep stage_reached))
-                              reason:             (.@ rep reason)
-                              rollback_bytes:     (.@ rep srfi_rollback_bytes)))))))))))
+    (if (not (and (pair? ih-res) (eq? (car ih-res) 'ok) (string? (cdr ih-res))))
+      (%wire-ae-result #f remote-did remote-subcluster 0 #t 0 0 0
+                       (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                       "wire-ucan-gate" (if (pair? ih-res) (cdr ih-res) "ihave-failed") 0)
+      (let ((ih-sum (with-catch (lambda (_e) #f)
+                      (lambda () (%json-decode GossipIHaveSummary (cdr ih-res))))))
+        (if (not ih-sum)
+          (%wire-ae-result #f remote-did remote-subcluster 0 #t 0 0 1
+                           (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                           "wire-ucan-gate" "malformed-ihave-summary" 0)
+          (let* ((iw-req (gossip-compute-iwant ov ih-sum))
+                 (miss-n (length (.@ iw-req missing_keys))))
+            (if (= miss-n 0)
+              (%wire-ae-result #t remote-did remote-subcluster 0 #t 0 0 0
+                               (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                               "" "converged-zero-delta" 0)
+              (let* ((iw-json (%json-encode GossipIWantRequest iw-req))
+                     (dl-res  (%wire-rpc-call node remote-did ['gossip-iwant-req ljson iw-json])))
+                (cond
+                 ((not (and (pair? dl-res) (eq? (car dl-res) 'ok) (string? (cdr dl-res))))
+                  (%wire-ae-result #f remote-did remote-subcluster miss-n #f 0 0 0
+                                   (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                                   "wire-ucan-gate" (if (pair? dl-res) (cdr dl-res) "iwant-failed") 0))
+                 ((> (string-length (cdr dl-res)) (.@ wpol max_payload_bytes))
+                  (%wire-ae-result #f remote-did remote-subcluster miss-n #f 0 0 1
+                                   (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                                   "wire-ucan-gate" "payload-exceeds-max-bytes" 0))
+                 (else
+                  (let ((bndl (with-catch (lambda (_e) #f)
+                                (lambda () (federated-json->bundle (cdr dl-res))))))
+                    (cond
+                     ((not bndl)
+                      (%wire-ae-result #f remote-did remote-subcluster miss-n #f 0 0 1
+                                       (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
+                                       "wire-ucan-gate" "malformed-gossip-bundle" 0))
+                     ;; Pull-path cryptographic sender-DID binding: block remote-did from framing another peer!
+                     ((not (string=? (.@ bndl source_peer_id) remote-did))
+                      (with-owned-mutex-wait (%wire-node-mtx node)
+                        (set! (%wire-node-spoof-rejects node) (+ (%wire-node-spoof-rejects node) 1)))
+                      (let* ((pen (let ((sp (%wire-node-scoring-pol node))) (.@ sp invalid_digest_penalty)))
+                             (ent (gossip-ledger-apply-penalty! ledger remote-did remote-subcluster pen)))
+                        (when (and (string=? (.@ ent state) "quarantined") (.@ wpol revoke_ucan_on_quarantine))
+                          (ensemble-wire-revoke-did! node remote-did reason: "pull-sender-did-spoof"))
+                        (%wire-ae-result #f remote-did remote-subcluster miss-n #f
+                                         (length (.@ bndl envelopes)) 0 (length (.@ bndl envelopes))
+                                         (.@ ent score) (.@ ent state)
+                                         "wire-ucan-gate" "sender-did-spoof-mismatch" 0)))
+                     (else
+                      (let* ((n-env  (length (.@ bndl envelopes)))
+                             (rep    (gossip-receive-scored!
+                                       ov ledger bndl remote-subcluster (%wire-node-local-eval-fn node)
+                                       source-peer-id: remote-did
+                                       federation-policy: (%wire-node-fed-pol node)
+                                       manifest-path:     (%wire-node-manifest-path node)
+                                       require-dominance?: #f))
+                             (n-prom (.@ rep promoted_count))
+                             (n-rej  (+ (.@ rep digest_rejected_count)
+                                        (.@ rep frozen_rejected_count)
+                                        (.@ rep hardware_rejected_count)))
+                             (ok?    (and (.@ rep admitted) (> n-prom 0))))
+                        (%wire-ae-result ok? remote-did remote-subcluster miss-n #f n-env n-prom n-rej
+                                         (.@ rep peer_score_after) (.@ rep peer_state_after)
+                                         (if ok? "" (.@ rep stage_reached))
+                                         (.@ rep reason) (.@ rep srfi_rollback_bytes))))))))))))))))
