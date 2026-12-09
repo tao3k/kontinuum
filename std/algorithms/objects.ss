@@ -39,7 +39,8 @@
         (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.)
         (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.)
         (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.)
-        (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.))
+        (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.)
+        (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -79,4 +80,5 @@
   EpistemicDecisionPackStore.
   ReversibleContinuationEngine.
   ByzantineEpistemicMeshEngine.
-  GraphDiffMorphismEngine.)
+  GraphDiffMorphismEngine.
+  CounterfactualCausalRefutationEngine.)

@@ -59,7 +59,8 @@
       +epistemic-decision-packstore
       +reversible-epistemic-continuation
       +byzantine-epistemic-mesh
-      +graph-diff-morphism)
+      +graph-diff-morphism
+      +counterfactual-causal-refutation)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

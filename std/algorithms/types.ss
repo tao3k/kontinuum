@@ -53,7 +53,8 @@
                epistemic-decision-packstore: [AlgorithmContract]
                reversible-epistemic-continuation: [AlgorithmContract]
                byzantine-epistemic-mesh: [AlgorithmContract]
-               graph-diff-morphism: [AlgorithmContract])
+               graph-diff-morphism: [AlgorithmContract]
+               counterfactual-causal-refutation: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

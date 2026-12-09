@@ -89,7 +89,8 @@
                           epistemic-decision-packstore: impl.EpistemicDecisionPackStore.
                           reversible-epistemic-continuation: impl.ReversibleContinuationEngine.
                           byzantine-epistemic-mesh: impl.ByzantineEpistemicMeshEngine.
-                          graph-diff-morphism: impl.GraphDiffMorphismEngine.)))
+                          graph-diff-morphism: impl.GraphDiffMorphismEngine.
+                          counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -125,4 +126,5 @@
               epistemic-decision-packstore
               reversible-epistemic-continuation
               byzantine-epistemic-mesh
-              graph-diff-morphism))
+              graph-diff-morphism
+              counterfactual-causal-refutation))
