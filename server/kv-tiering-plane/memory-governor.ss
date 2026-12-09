@@ -13,10 +13,12 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :std/sync/atomic
+        (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
         :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -46,6 +48,13 @@
         memory-governor-admit-allowed?
         memory-governor-attach-floor-governor!
         memory-governor-floor-governor
+        memory-governor-attach-arbitrator!
+        memory-governor-arbitrator
+        memory-governor-attach-kv-compactor!
+        memory-governor-kv-compactor
+        memory-governor-compact-cold-kv!
+        memory-governor-rehydrate-cold-kv
+        memory-governor-run-low-memory-arbitrage!
         memory-governor-set-test-probe!
         memory-governor-tick!
         memory-governor-record-reject!
@@ -66,12 +75,17 @@
         MemoryGovernorTelemetryCollector.
         MemoryGovernorEngine.)
 
-;; RT-18: Lock-free atomic slot binding serving-plane governor to `MemoryFloorGovernor`.
-(def %gov-floor-gov (make-atomic-box #f))
+;; RT-18 & RT-97: Lock-free atomic slots binding serving-plane governor to
+;; `MemoryFloorGovernor`, `CrossPlaneMemoryArbitrator`, and `ColdKvSubbitCompactor`.
+(def %gov-floor-gov    (make-atomic-box #f))
+(def %gov-arbitrator   (make-atomic-box #f))
+(def %gov-kv-compactor (make-atomic-box #f))
 
 (def (reset-memory-governor!) => :void
   (memory-governor-reset-policy-state!)
   (atomic-box-set! %gov-floor-gov #f (memory-order release))
+  (atomic-box-set! %gov-arbitrator #f (memory-order release))
+  (atomic-box-set! %gov-kv-compactor #f (memory-order release))
   (void))
 
 ;; Direct module-local bindings preserving binary AOT ABI for all downstream callers.
@@ -118,6 +132,85 @@
 
 (def (memory-governor-floor-governor)
   (atomic-box-ref %gov-floor-gov (memory-order acquire)))
+
+;; RT-97 / RT-100 / RT-102: Single-authority live bindings for `CrossPlaneMemoryArbitrator`
+;; and `ColdKvSubbitCompactor` (active for BOTH dense and MoE models!).
+(def (memory-governor-attach-arbitrator! arb) => :boolean
+  (atomic-box-set! %gov-arbitrator arb (memory-order release))
+  (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire))))
+    (when cmp
+      (with-catch void (lambda () (.call cmp .set-arbitrator! arb)))))
+  #t)
+
+(def (memory-governor-arbitrator)
+  (atomic-box-ref %gov-arbitrator (memory-order acquire)))
+
+(def (memory-governor-attach-kv-compactor! cmp) => :boolean
+  (atomic-box-set! %gov-kv-compactor cmp (memory-order release))
+  (when cmp
+    (let ((arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
+      (when arb
+        (with-catch void (lambda () (.call cmp .set-arbitrator! arb))))))
+  #t)
+
+(def (memory-governor-kv-compactor)
+  (atomic-box-ref %gov-kv-compactor (memory-order acquire)))
+
+;; Live cold-KV sub-bit compaction (`RT-97`, `RT-100`): enforces attention-sink
+;; protection (`token-pos < sink-count`) and selects 3.0-bit TurboQuant QJL (soft)
+;; or 1.58-bit Hadamard ternary (hard/critical), never compressing sinks.
+(def (memory-governor-compact-cold-kv! slab-id (vec-f32 : :f32vector)
+                                       (token-pos : :fixnum)
+                                       (epoch : :integer)
+                                       (seed : :fixnum)
+                                       pressure-level: (pl #f)
+                                       sink-count: (sc #f)
+                                       explicit-anchor?: (anchor? #f))
+  (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire))))
+    (if (not cmp)
+      #f
+      (let* ((eff-p (if (fixnum? pl) pl (memory-governor-pressure-code)))
+             (res   (.call cmp .compress-cold-slab!
+                           slab-id vec-f32 token-pos epoch seed eff-p
+                           sink-count: sc explicit-anchor?: anchor?)))
+        (when (.@ res compressed?)
+          (let ((freed (.@ res freed-bytes)))
+            (when (and (fixnum? freed) (fx> freed 0))
+              (memory-governor-record-reclaimable-cold-bytes! freed))))
+        res))))
+
+;; Fail-closed verified rehydration (`RT-100`): rejects epoch/seed/header mismatch.
+(def (memory-governor-rehydrate-cold-kv slab-id (q-f32 : :f32vector)
+                                        (expected-epoch : :integer)
+                                        (expected-seed : :fixnum))
+  (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire))))
+    (if (not cmp)
+      #f
+      (.call cmp .rehydrate-inner-product slab-id q-f32 expected-epoch expected-seed))))
+
+;; Live pressure-triggered cross-plane arbitrage (`RT-101`, `RT-102`): executes
+;; two-phase KV -> Expert arbitrage via `CrossPlaneMemoryArbitrator` strictly
+;; outside any governor lock (zero transient floor overshoot).
+(def (memory-governor-run-low-memory-arbitrage! (req-bytes : :integer)
+                                                (expert-voi-us-per-mib : :integer := 4000)
+                                                fold-result: (fold-res #f)
+                                                hysteresis-us-per-mib: (hyst-us 500))
+  (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire)))
+        (arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
+    (cond
+      ((<= req-bytes 0) (values 'noop 0))
+      (cmp
+       (.call cmp .run-pressure-arbitrage!
+              req-bytes expert-voi-us-per-mib
+              fold-result: fold-res hysteresis-us-per-mib: hyst-us))
+      (arb
+       (with-catch
+         (lambda (_e) (values 'error 0))
+         (lambda ()
+           (.call arb .arbitrage-kv-to-experts!
+                  req-bytes expert-voi-us-per-mib
+                  hysteresis-us-per-mib: hyst-us fold-result: fold-res))))
+      (else (values 'unattached 0)))))
 
 (def (memory-governor-admit-allowed?) => :boolean
   (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
@@ -448,6 +541,12 @@
                      (%commit-pressure-level! 0))
                     ((fx= lvl 1)
                      (atomic-fxbox-fetch-add! %gov-soft-triggers 1 (memory-order relaxed))
+                     (when (or (atomic-box-ref %gov-kv-compactor (memory-order acquire))
+                               (atomic-box-ref %gov-arbitrator (memory-order acquire)))
+                       (let-values (((_ast afreed)
+                                     (memory-governor-run-low-memory-arbitrage! (* 16 1048576) 4000)))
+                         (when (> afreed 0)
+                           (memory-governor-record-reclaimable-cold-bytes! (:- (min afreed 1073741824) :fixnum)))))
                      (sweep-sessions-fn s #f)
                      (if (null? active)
                        (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
@@ -467,6 +566,12 @@
                      (if (fx>= lvl 3)
                        (atomic-fxbox-fetch-add! %gov-crit-triggers 1 (memory-order relaxed))
                        (atomic-fxbox-fetch-add! %gov-hard-triggers 1 (memory-order relaxed)))
+                     (when (or (atomic-box-ref %gov-kv-compactor (memory-order acquire))
+                               (atomic-box-ref %gov-arbitrator (memory-order acquire)))
+                       (let-values (((_ast afreed)
+                                     (memory-governor-run-low-memory-arbitrage! (* 64 1048576) 8000)))
+                         (when (> afreed 0)
+                           (memory-governor-record-reclaimable-cold-bytes! (:- (min afreed 1073741824) :fixnum)))))
                      (sweep-sessions-fn s #t)
                      (when (null? active)
                        (sweep-global-spines! s now #t))
@@ -525,6 +630,12 @@
               ("floor_governor_attached" (if (atomic-box-ref %gov-floor-gov (memory-order acquire)) #t #f))
               ("floor_governor" (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
                                   (and fg (floor-governor-snapshot fg))))
+              ("arbitrator_attached" (if (atomic-box-ref %gov-arbitrator (memory-order acquire)) #t #f))
+              ("arbitrator" (let ((arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
+                              (and arb (with-catch (lambda (_e) #f) (lambda () (.call arb .snapshot))))))
+              ("kv_compactor_attached" (if (atomic-box-ref %gov-kv-compactor (memory-order acquire)) #t #f))
+              ("kv_compactor" (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire))))
+                                (and cmp (with-catch (lambda (_e) #f) (lambda () (.call cmp .snapshot))))))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))

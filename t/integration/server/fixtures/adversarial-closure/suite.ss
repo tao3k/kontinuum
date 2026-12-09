@@ -99,4 +99,11 @@
       (lean-proof "dev/proofs/lean/HybridOffloadBitplaneSubbitSafety.lean")
       (quint-spec "dev/proofs/quint/hybrid_offload_bitplane_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit.ss")
-      (suite-export hybrid-offload-bitplane-and-hadamard-subbit-test))))
+      (suite-export hybrid-offload-bitplane-and-hadamard-subbit-test))
+    (fixture "live-hotpath-low-memory-closure"
+      (requirement "REQ-DELC-36")
+      (domain "residency/cold-kv-subbit-compactor, residency/hybrid-compute-offload-router, kv-tiering-plane/memory-governor, kv-tiering-plane/moe-strata-cache, scheduler-plane/live-kbp-bilinear-decoder, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/LiveHotpathLowMemoryClosureSafety.lean")
+      (quint-spec "dev/proofs/quint/live_hotpath_lowmem_closure_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure.ss")
+      (suite-export live-hotpath-low-memory-closure-test))))

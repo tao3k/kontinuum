@@ -22,7 +22,8 @@
         ./fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch
         ./fixtures/adversarial-closure/cases/residency-low-memory-substrate
         ./fixtures/adversarial-closure/cases/mixed-precision-moe-and-cross-plane-arbitrage
-        ./fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit)
+        ./fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit
+        ./fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure)
 
 (export adversarial-closure-suite-test)
 
@@ -56,7 +57,9 @@
     (cons 'mixed-precision-moe-and-cross-plane-arbitrage-test
           mixed-precision-moe-and-cross-plane-arbitrage-test)
     (cons 'hybrid-offload-bitplane-and-hadamard-subbit-test
-          hybrid-offload-bitplane-and-hadamard-subbit-test)))
+          hybrid-offload-bitplane-and-hadamard-subbit-test)
+    (cons 'live-hotpath-low-memory-closure-test
+          live-hotpath-low-memory-closure-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
@@ -44,6 +45,7 @@
    lazy-handle
    mp-pool
    arbitrator
+   kv-compactor
    hybrid-router
    (host-total-mib  : :fixnum)
    (host-avail-mib  : :fixnum)
@@ -74,14 +76,22 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
                          'primary-gen mmap-mib arena-and-ssm-mib n-layers rolling-cold-layers eff-fl))
              (verdict  (floor-governor-admit-model! fg pri-spec))
              (ok?      (floor-admission-verdict-admitted? verdict))
-             (sw       (make-single-active-track-switcher fg)))
+             (sw       (make-single-active-track-switcher fg))
+             ;; RT-97 / RT-102: Bootstrap floor-conserved `CrossPlaneMemoryArbitrator` +
+             ;; `ColdKvSubbitCompactor` for BOTH dense AND MoE models immediately!
+             (usable-b (* (max 64 eff-fl) 1048576))
+             (base-b   (quotient usable-b 3))
+             (kv-b     (quotient usable-b 3))
+             (exp-b    (max 0 (- usable-b base-b kv-b)))
+             (arb0     (make-cross-plane-memory-arbitrator usable-b base-b kv-b exp-b))
+             (cmp0     (make-cold-kv-subbit-compactor arbitrator: arb0 sink-count: 4)))
         (when (and ok? (procedure? evict-slices-fn))
           (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
         (when ok?
@@ -96,9 +106,11 @@
         (floor-governor-install-process-default! fg)
         (memory-governor-attach-floor-governor! fg)
         (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
+        (memory-governor-attach-arbitrator! arb0)
+        (memory-governor-attach-kv-compactor! cmp0)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
-          fg sw #f #f #f #f host-tot host-avail host-pres ok?
+          fg sw #f #f arb0 cmp0 #f host-tot host-avail host-pres ok?
           (floor-admission-verdict-reason verdict) #f 'unmounted)))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
@@ -138,9 +150,17 @@
                      (mp     (make-mixed-precision-expert-pool nl ne q4b exp-b))
                      (arb    (make-cross-plane-memory-arbitrator usable base-b kv-b exp-b expert-pool: mp))
                      (hr     (make-hybrid-compute-offload-router nl ne p0b p1b exp-b)))
+                ;; RT-103: Close any prior arbitrator / mp-pool cleanly on re-attach (zero leaks!).
+                (let ((old-arb (single-machine-residency-binding-arbitrator binding))
+                      (old-mp  (single-machine-residency-binding-mp-pool binding)))
+                  (when old-arb (with-catch void (lambda () (.call old-arb .close!))))
+                  (when old-mp  (with-catch void (lambda () (.call old-mp .close!)))))
                 (set! (single-machine-residency-binding-mp-pool binding) mp)
                 (set! (single-machine-residency-binding-arbitrator binding) arb)
                 (set! (single-machine-residency-binding-hybrid-router binding) hr)
+                ;; RT-101: Bind the SAME single-authority `arb` into BOTH `memory-governor`
+                ;; (and its `ColdKvSubbitCompactor`) AND `moe-strata-cache`!
+                (memory-governor-attach-arbitrator! arb)
                 (moe-strata-attach-low-memory-stack! mp arb hr)))
             lh))))))
 
@@ -208,8 +228,14 @@
           (sw  (single-machine-residency-binding-track-switcher binding))
           (lh  (single-machine-residency-binding-lazy-handle binding))
           (mp  (single-machine-residency-binding-mp-pool binding))
-          (arb (single-machine-residency-binding-arbitrator binding)))
+          (arb (single-machine-residency-binding-arbitrator binding))
+          (cmp (single-machine-residency-binding-kv-compactor binding)))
       (moe-strata-attach-low-memory-stack! #f #f #f)
+      (memory-governor-attach-kv-compactor! #f)
+      (memory-governor-attach-arbitrator! #f)
+      (when cmp
+        (with-catch void (lambda () (.call cmp .close!)))
+        (set! (single-machine-residency-binding-kv-compactor binding) #f))
       (when arb
         (with-catch void (lambda () (.call arb .close!)))
         (set! (single-machine-residency-binding-arbitrator binding) #f))

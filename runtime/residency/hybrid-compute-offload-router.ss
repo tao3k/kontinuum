@@ -38,6 +38,7 @@
         hybrid-router-register-bitplane-p0!
         hybrid-router-upgrade-bitplane-p1!
         hybrid-router-demote-bitplane-p1!
+        hybrid-router-shed-plane1-bytes!
         hybrid-router-evict-bitplane!
         hybrid-router-bitplane-state
         hybrid-router-telemetry)
@@ -317,6 +318,30 @@
             (atomic-fxbox-fetch-add! (.@ router p0-count-box) 1 (memory-order relaxed))
             p1b)
           0)))))
+
+;; Stage-A2 live pressure shedding (`RT-99`, `RT-102`): demotes `plane0+1` slots
+;; in-place back to `plane0` (`10B/32`, keeping Plane-0 resident!) until at least
+;; `target-bytes` are reclaimed. Strictly conserves `resident_bytes <= floor_budget`.
+(def (hybrid-router-shed-plane1-bytes! router (target-bytes : :integer))
+  (if (<= target-bytes 0)
+    0
+    (let ((p1b (.@ router p1-bytes)))
+      (with-owned-mutex-wait (.@ router mu)
+        (let ((ht  (.@ router bp-states))
+              (rbx (.@ router resident-bytes-box))
+              (freed 0))
+          (let lp ((ks (hash-keys ht)))
+            (when (and (pair? ks) (< freed target-bytes))
+              (let* ((k   (car ks))
+                     (cur (hash-get ht k)))
+                (when (eq? cur 'plane0+1)
+                  (hash-put! ht k 'plane0)
+                  (set-box! rbx (max 0 (- (unbox rbx) p1b)))
+                  (atomic-fxbox-fetch-add! (.@ router p01-count-box) -1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! (.@ router p0-count-box) 1 (memory-order relaxed))
+                  (set! freed (+ freed p1b))))
+              (lp (cdr ks))))
+          freed)))))
 
 (def (hybrid-router-evict-bitplane! router (layer : :fixnum) (eid : :fixnum))
   (if (not (%valid-slot? router layer eid))

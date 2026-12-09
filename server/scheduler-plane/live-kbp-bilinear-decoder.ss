@@ -15,6 +15,7 @@
         :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop)
 
@@ -28,6 +29,8 @@
   kbp-bilinear-upgrade-plane1
   (struct-out live-kbp-progressive-bitplane-decoder)
   live-kbp-decoder-record-plane1-skip!
+  live-kbp-decoder-attach-hybrid-router!
+  live-kbp-decoder-demote-plane1!
   live-kbp-decoder-cached-count
   live-kbp-decoder-stats
   make-live-kbp-progressive-decoder-iface
@@ -193,7 +196,13 @@
    (plane0-evals-b     : :t)
    (plane1-skips-b     : :t)
    (plane1-upgrades-b  : :t)
-   (plane0-recomp-b    : :t))
+   (plane0-recomp-b    : :t)
+   ;; RT-99: Live floor-budget coupling to `HybridComputeOffloadRouter` + strict cache-miss tracking
+   (hybrid-router-b    : :t)
+   (slot-layer-b       : :t)
+   (slot-expert-b      : :t)
+   (p1-denied-b        : :t)
+   (cache-miss-b       : :t))
   final: #t)
 
 (def (%y0-cache-remove-key (order : :list) key) => :list
@@ -249,15 +258,35 @@
   (with-owned-mutex-wait (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
     (hash-length (live-kbp-progressive-bitplane-decoder-y0-cache-map d))))
 
+(def (live-kbp-decoder-attach-hybrid-router! (d : live-kbp-progressive-bitplane-decoder)
+                                             router
+                                             (layer : :fixnum := 0)
+                                             (expert : :fixnum := 0)) => :void
+  (atomic-box-set! (live-kbp-progressive-bitplane-decoder-hybrid-router-b d) router (memory-order release))
+  (atomic-fxbox-set! (live-kbp-progressive-bitplane-decoder-slot-layer-b d) (fxmax 0 layer) (memory-order release))
+  (atomic-fxbox-set! (live-kbp-progressive-bitplane-decoder-slot-expert-b d) (fxmax 0 expert) (memory-order release))
+  (void))
+
+(def (live-kbp-decoder-demote-plane1! (d : live-kbp-progressive-bitplane-decoder)) => :integer
+  (let ((hr (atomic-box-ref (live-kbp-progressive-bitplane-decoder-hybrid-router-b d) (memory-order acquire))))
+    (if (not hr)
+      0
+      (hybrid-router-demote-bitplane-p1!
+        hr
+        (atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-slot-layer-b d) (memory-order acquire))
+        (atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-slot-expert-b d) (memory-order acquire))))))
+
 (def (live-kbp-decoder-stats (d : live-kbp-progressive-bitplane-decoder)) => :list
-  `((plane0-evals         . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-evals-b d) (memory-order acquire)))
-    (plane1-skips         . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane1-skips-b d) (memory-order acquire)))
-    (plane1-upgrades      . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane1-upgrades-b d) (memory-order acquire)))
-    (plane0-recompute-ops . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-recomp-b d) (memory-order acquire)))
-    (cached-residuals     . ,(live-kbp-decoder-cached-count d))
-    (cache-cap            . ,(live-kbp-progressive-bitplane-decoder-y0-cache-cap d))
-    (cache-evictions      . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-y0-cache-evict-b d) (memory-order acquire)))
-    (smp-threads          . ,(default-bitplane-smp-threads))))
+  `((plane0-evals          . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-evals-b d) (memory-order acquire)))
+    (plane1-skips          . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane1-skips-b d) (memory-order acquire)))
+    (plane1-upgrades       . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane1-upgrades-b d) (memory-order acquire)))
+    (plane0-recompute-ops  . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-recomp-b d) (memory-order acquire)))
+    (plane1-budget-denials . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-p1-denied-b d) (memory-order acquire)))
+    (cache-misses          . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-cache-miss-b d) (memory-order acquire)))
+    (cached-residuals      . ,(live-kbp-decoder-cached-count d))
+    (cache-cap             . ,(live-kbp-progressive-bitplane-decoder-y0-cache-cap d))
+    (cache-evictions       . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-y0-cache-evict-b d) (memory-order acquire)))
+    (smp-threads           . ,(default-bitplane-smp-threads))))
 
 (def (%vocab-text-at (vocab : :vector) (idx : :fixnum)) => :string
   (let ((n (vector-length vocab)))
@@ -304,62 +333,102 @@
   (eval-msb-plane!
     (lambda (self req-id-in step-idx-in _prompt-hash)
       (using (d self :- live-kbp-progressive-bitplane-decoder)
-        (let ((req-id   (:- req-id-in :string))
-              (step-idx (:- step-idx-in :fixnum)))
-          (atomic-fxbox-fetch-add! d.plane0-evals-b 1 (memory-order relaxed))
-          (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 2 1)
-          (if (object? d.kbp-pager)
-            (let* ((res (bitplane-matmul-plane0! d.kbp-pager d.x-f32 1 d.row-start d.n-rows))
-                   (y0  (:- (.@ res y0-f32) :f32vector)))
-              (%y0-cache-put! d req-id step-idx y0)
-              (let-values (((ti tm ri rm) (%f32-top2 y0 d.n-rows)))
-                (make-msb-plane-probe
-                  req-id step-idx ti ri tm rm (fxmax 1 (fxquotient (fxabs tm) 16))
-                  d.plane0-bytes d.plane1-bytes (%vocab-text-at d.token-vocab ti))))
-            (let-values (((y0 ti tm ri rm err-m)
-                          (kbp-bilinear-eval-plane0
-                            d.w-msb-f32 d.w-lsb-f32 d.x-f32 d.n-rows d.n-cols)))
-              (%y0-cache-put! d req-id step-idx y0)
+        (let* ((req-id   (:- req-id-in :string))
+               (step-idx (:- step-idx-in :fixnum))
+               (hr       (atomic-box-ref d.hybrid-router-b (memory-order acquire)))
+               (p0-ok?   (if hr
+                           (let ((st (hybrid-router-register-bitplane-p0!
+                                       hr
+                                       (atomic-fxbox-ref d.slot-layer-b (memory-order acquire))
+                                       (atomic-fxbox-ref d.slot-expert-b (memory-order acquire)))))
+                             (or (eq? st 'admitted-plane0) (eq? st 'already-resident)))
+                           #t)))
+          (if (not p0-ok?)
+            (begin
+              (atomic-fxbox-fetch-add! d.p1-denied-b 1 (memory-order relaxed))
               (make-msb-plane-probe
-                req-id step-idx ti ri tm rm err-m
-                d.plane0-bytes d.plane1-bytes (%vocab-text-at d.token-vocab ti))))))))
+                req-id step-idx 0 0 0 0 0 0 0 (%vocab-text-at d.token-vocab 0)))
+            (begin
+              (atomic-fxbox-fetch-add! d.plane0-evals-b 1 (memory-order relaxed))
+              (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 2 1)
+              (if (object? d.kbp-pager)
+                (let* ((res (bitplane-matmul-plane0! d.kbp-pager d.x-f32 1 d.row-start d.n-rows))
+                       (y0  (:- (.@ res y0-f32) :f32vector)))
+                  (%y0-cache-put! d req-id step-idx y0)
+                  (let-values (((ti tm ri rm) (%f32-top2 y0 d.n-rows)))
+                    (make-msb-plane-probe
+                      req-id step-idx ti ri tm rm (fxmax 1 (fxquotient (fxabs tm) 16))
+                      d.plane0-bytes d.plane1-bytes (%vocab-text-at d.token-vocab ti))))
+                (let-values (((y0 ti tm ri rm err-m)
+                              (kbp-bilinear-eval-plane0
+                                d.w-msb-f32 d.w-lsb-f32 d.x-f32 d.n-rows d.n-cols)))
+                  (%y0-cache-put! d req-id step-idx y0)
+                  (make-msb-plane-probe
+                    req-id step-idx ti ri tm rm err-m
+                    d.plane0-bytes d.plane1-bytes (%vocab-text-at d.token-vocab ti))))))))))
   (upgrade-lsb-batch!
     (lambda (self requests-in)
       (using (d self :- live-kbp-progressive-bitplane-decoder)
         (let ((reqs (:- requests-in :list)))
           (if (null? reqs)
             '()
-            (begin
-              (atomic-fxbox-fetch-add! d.plane1-upgrades-b 1 (memory-order relaxed))
-              (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 4 1)
-              (map
-                (lambda (r)
-                  (let* ((lr      (:- r lsb-upgrade-request))
-                         (rid     (lsb-upgrade-request-req-id lr))
-                         (sidx    (lsb-upgrade-request-step-idx lr))
-                         (y0-hit  (or (%y0-cache-take! d rid sidx)
-                                      (unbox d.cached-y0-box)))
-                         (y-work  (if (f32vector? y0-hit)
-                                    (%clone-f32vector (:- y0-hit :f32vector))
-                                    (make-f32vector d.n-rows 0.0))))
-                    (if (object? d.kbp-pager)
-                      (let* ((up (bitplane-upgrade-plane1!
-                                   d.kbp-pager d.x-f32 1 1 d.row-start d.n-rows y-work))
-                             (recomp (:- (.@ up plane0-recompute-ops) :fixnum))
-                             (yf     (:- (.@ up y-f32) :f32vector)))
-                        (when (fx> recomp 0)
-                          (atomic-fxbox-fetch-add! d.plane0-recomp-b recomp (memory-order relaxed))
-                          (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 5 recomp))
-                        (let-values (((bi bm _ri rm) (%f32-top2 yf d.n-rows)))
-                          (%build-one-lsb-result lr bi bm rm d.token-vocab d.plane1-bytes)))
-                      (let-values (((bi bm _ri rm recomp)
-                                    (kbp-bilinear-upgrade-plane1
-                                      y-work d.w-lsb-f32 d.x-f32 d.n-rows d.n-cols)))
-                        (when (fx> recomp 0)
-                          (atomic-fxbox-fetch-add! d.plane0-recomp-b recomp (memory-order relaxed))
-                          (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 5 recomp))
-                        (%build-one-lsb-result lr bi bm rm d.token-vocab d.plane1-bytes)))))
-                reqs))))))))
+            (let* ((hr   (atomic-box-ref d.hybrid-router-b (memory-order acquire)))
+                   (sl   (atomic-fxbox-ref d.slot-layer-b (memory-order acquire)))
+                   (se   (atomic-fxbox-ref d.slot-expert-b (memory-order acquire)))
+                   (p1-ok? (if hr
+                             (let ((st (hybrid-router-upgrade-bitplane-p1! hr sl se)))
+                               (or (eq? st 'upgraded-plane1) (eq? st 'already-plane0+1)))
+                             #t)))
+              (if (not p1-ok?)
+                ;; RT-99a: Fail-closed when floor budget or Plane-0 residency denies Plane-1!
+                (begin
+                  (atomic-fxbox-fetch-add! d.p1-denied-b (length reqs) (memory-order relaxed))
+                  (map
+                    (lambda (r)
+                      (let* ((lr (:- r lsb-upgrade-request))
+                             (pr (lsb-upgrade-request-probe lr))
+                             (ti (msb-plane-probe-top-tok pr)))
+                        (make-lsb-upgrade-result
+                          (lsb-upgrade-request-req-id lr)
+                          (lsb-upgrade-request-step-idx lr)
+                          ti 0 0 (%vocab-text-at d.token-vocab ti) 0 'budget-denied)))
+                    reqs))
+                (begin
+                  (atomic-fxbox-fetch-add! d.plane1-upgrades-b 1 (memory-order relaxed))
+                  (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 4 1)
+                  (map
+                    (lambda (r)
+                      (let* ((lr      (:- r lsb-upgrade-request))
+                             (rid     (lsb-upgrade-request-req-id lr))
+                             (sidx    (lsb-upgrade-request-step-idx lr))
+                             ;; RT-99b: Strict per-request lookup — NEVER fall back to
+                             ;; cross-request `cached-y0-box` contamination on cache miss!
+                             (y0-hit  (%y0-cache-take! d rid sidx)))
+                        (if (not (f32vector? y0-hit))
+                          (let* ((pr (lsb-upgrade-request-probe lr))
+                                 (ti (msb-plane-probe-top-tok pr)))
+                            (atomic-fxbox-fetch-add! d.cache-miss-b 1 (memory-order relaxed))
+                            (make-lsb-upgrade-result
+                              rid sidx ti 0 0 (%vocab-text-at d.token-vocab ti) 0 'cache-miss))
+                          (let ((y-work (%clone-f32vector (:- y0-hit :f32vector))))
+                            (if (object? d.kbp-pager)
+                              (let* ((up (bitplane-upgrade-plane1!
+                                           d.kbp-pager d.x-f32 1 1 d.row-start d.n-rows y-work))
+                                     (recomp (:- (.@ up plane0-recompute-ops) :fixnum))
+                                     (yf     (:- (.@ up y-f32) :f32vector)))
+                                (when (fx> recomp 0)
+                                  (atomic-fxbox-fetch-add! d.plane0-recomp-b recomp (memory-order relaxed))
+                                  (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 5 recomp))
+                                (let-values (((bi bm _ri rm) (%f32-top2 yf d.n-rows)))
+                                  (%build-one-lsb-result lr bi bm rm d.token-vocab d.plane1-bytes)))
+                              (let-values (((bi bm _ri rm recomp)
+                                            (kbp-bilinear-upgrade-plane1
+                                              y-work d.w-lsb-f32 d.x-f32 d.n-rows d.n-cols)))
+                                (when (fx> recomp 0)
+                                  (atomic-fxbox-fetch-add! d.plane0-recomp-b recomp (memory-order relaxed))
+                                  (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 5 recomp))
+                                (%build-one-lsb-result lr bi bm rm d.token-vocab d.plane1-bytes)))))))
+                    reqs))))))))))
 
 (def (make-live-kbp-progressive-decoder-iface kbp-pager (x-f32 : :f32vector)
                                               (n-rows : :fixnum) (n-cols : :fixnum)
@@ -374,6 +443,8 @@
                (box #f) (make-mutex 'kbp-y0-cache) (make-hash-table) (box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-box #f) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (ProgressiveBitPlaneIface raw) raw)))
 
@@ -392,5 +463,7 @@
                (box #f) (make-mutex 'kbp-y0-cache) (make-hash-table) (box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-box #f) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (ProgressiveBitPlaneIface raw) raw)))
