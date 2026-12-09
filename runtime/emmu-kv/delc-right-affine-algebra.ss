@@ -32,6 +32,7 @@
   (struct-out delc-bridge-plan)
   (struct-out delc-rope-span)
   delc-gdn-step-stable?
+  delc-affine-operator-valid?
   delc-gdn-step->operator
   delc-affine-identity
   delc-affine-compose
@@ -123,14 +124,31 @@
          (fl>= b 0.0)
          (fl<= (fl* b (%vec-norm-sq k)) 2.000000001))))
 
+;; RT-21: Fail-closed operator structural, finiteness, and Householder contraction validator.
+(def (delc-affine-operator-valid? op) => :boolean
+  (and (delc-affine-operator? op)
+       (let ((dk  (delc-affine-operator-dk op))
+             (dv  (delc-affine-operator-dv op))
+             (tl  (delc-affine-operator-token-len op))
+             (m   (delc-affine-operator-m-f64 op))
+             (ds  (delc-affine-operator-ds-f64 op))
+             (rho (delc-affine-operator-max-spectral-rho op)))
+         (and (fx> dk 0) (fx> dv 0) (fx>= tl 0)
+              (fx= (f64vector-length m) (fx* dk dk))
+              (fx= (f64vector-length ds) (fx* dv dk))
+              (%f64vec-finite? m) (%f64vec-finite? ds)
+              (%finite-fl? rho) (fl>= rho 0.0) (fl<= rho 1.000001)))))
+
 (def (delc-affine-identity (block-id : :string) (dk : :fixnum) (dv : :fixnum))
-  (let ((m  (make-f64vector (fx* dk dk) 0.0))
-        (ds (make-f64vector (fx* dv dk) 0.0)))
-    (let lp ((i 0))
-      (when (fx< i dk)
-        (f64vector-set! m (fx+ (fx* i dk) i) 1.0)
-        (lp (fx+ i 1))))
-    (make-delc-affine-operator block-id dk dv 0 m ds 1.0)))
+  (if (or (fx<= dk 0) (fx<= dv 0))
+    #f
+    (let ((m  (make-f64vector (fx* dk dk) 0.0))
+          (ds (make-f64vector (fx* dv dk) 0.0)))
+      (let lp ((i 0))
+        (when (fx< i dk)
+          (f64vector-set! m (fx+ (fx* i dk) i) 1.0)
+          (lp (fx+ i 1))))
+      (make-delc-affine-operator block-id dk dv 0 m ds 1.0))))
 
 ;; Convert one verified GDN step into its exact right-affine operator `(A_t, B_t)`.
 ;; Returns `#f` fail-closed if Householder contraction stability is violated!
@@ -192,62 +210,77 @@
     out))
 
 ;; Associative semigroup composition: `(M1, dS1) o (M2, dS2) = (M1 * M2, dS1 * M2 + dS2)`.
+;; RT-21: Fail-closed on invalid/non-finite/non-contractive operators or dimension mismatch!
 (def (delc-affine-compose (op1 : delc-affine-operator) (op2 : delc-affine-operator))
-  (let ((dk1 (delc-affine-operator-dk op1))
-        (dv1 (delc-affine-operator-dv op1))
-        (dk2 (delc-affine-operator-dk op2))
-        (dv2 (delc-affine-operator-dv op2)))
-    (if (or (not (fx= dk1 dk2)) (not (fx= dv1 dv2)))
-      #f
-      (let* ((m12  (%matmul-f64 (delc-affine-operator-m-f64 op1)
-                                (delc-affine-operator-m-f64 op2)
-                                dk1 dk1 dk1))
-             (ds1m (%matmul-f64 (delc-affine-operator-ds-f64 op1)
-                                (delc-affine-operator-m-f64 op2)
-                                dv1 dk1 dk1))
-             (ds2  (delc-affine-operator-ds-f64 op2))
-             (n    (fx* dv1 dk1)))
-        (let lp ((i 0))
-          (when (fx< i n)
-            (f64vector-set! ds1m i (fl+ (f64vector-ref ds1m i) (f64vector-ref ds2 i)))
-            (lp (fx+ i 1))))
-        (make-delc-affine-operator
-          (string-append (delc-affine-operator-block-id op1) "+" (delc-affine-operator-block-id op2))
-          dk1 dv1
-          (fx+ (delc-affine-operator-token-len op1) (delc-affine-operator-token-len op2))
-          m12 ds1m
-          (fl* (delc-affine-operator-max-spectral-rho op1)
-               (delc-affine-operator-max-spectral-rho op2)))))))
+  (if (or (not (delc-affine-operator-valid? op1))
+          (not (delc-affine-operator-valid? op2)))
+    #f
+    (let ((dk1 (delc-affine-operator-dk op1))
+          (dv1 (delc-affine-operator-dv op1))
+          (dk2 (delc-affine-operator-dk op2))
+          (dv2 (delc-affine-operator-dv op2)))
+      (if (or (not (fx= dk1 dk2)) (not (fx= dv1 dv2)))
+        #f
+        (let* ((m12  (%matmul-f64 (delc-affine-operator-m-f64 op1)
+                                  (delc-affine-operator-m-f64 op2)
+                                  dk1 dk1 dk1))
+               (ds1m (%matmul-f64 (delc-affine-operator-ds-f64 op1)
+                                  (delc-affine-operator-m-f64 op2)
+                                  dv1 dk1 dk1))
+               (ds2  (delc-affine-operator-ds-f64 op2))
+               (n    (fx* dv1 dk1)))
+          (let lp ((i 0))
+            (when (fx< i n)
+              (f64vector-set! ds1m i (fl+ (f64vector-ref ds1m i) (f64vector-ref ds2 i)))
+              (lp (fx+ i 1))))
+          (if (or (not (%f64vec-finite? m12)) (not (%f64vec-finite? ds1m)))
+            #f
+            (make-delc-affine-operator
+              (string-append (delc-affine-operator-block-id op1) "+" (delc-affine-operator-block-id op2))
+              dk1 dv1
+              (fx+ (delc-affine-operator-token-len op1) (delc-affine-operator-token-len op2))
+              m12 ds1m
+              (fl* (delc-affine-operator-max-spectral-rho op1)
+                   (delc-affine-operator-max-spectral-rho op2)))))))))
 
 ;; Offline-collapse a sequence of GDN steps into a single O(1)-size `(M_C, \Delta S_C)`.
 ;; Returns `#f` fail-closed if ANY step fails Householder stability!
 (def (delc-affine-fold-block (block-id : :string) (dk : :fixnum) (dv : :fixnum) (steps : :list))
-  (let lp ((xs steps) (acc (delc-affine-identity block-id dk dv)))
-    (if (null? xs)
-      (make-delc-affine-operator
-        block-id dk dv
-        (delc-affine-operator-token-len acc)
-        (delc-affine-operator-m-f64 acc)
-        (delc-affine-operator-ds-f64 acc)
-        (delc-affine-operator-max-spectral-rho acc))
-      (let ((op (delc-gdn-step->operator block-id (car xs))))
-        (if (not op)
-          #f
-          (let ((nxt (delc-affine-compose acc op)))
-            (if (not nxt) #f (lp (cdr xs) nxt))))))))
+  (let ((init (delc-affine-identity block-id dk dv)))
+    (if (not init)
+      #f
+      (let lp ((xs steps) (acc init))
+        (if (null? xs)
+          (make-delc-affine-operator
+            block-id dk dv
+            (delc-affine-operator-token-len acc)
+            (delc-affine-operator-m-f64 acc)
+            (delc-affine-operator-ds-f64 acc)
+            (delc-affine-operator-max-spectral-rho acc))
+          (let ((op (delc-gdn-step->operator block-id (car xs))))
+            (if (not op)
+              #f
+              (let ((nxt (delc-affine-compose acc op)))
+                (if (not nxt) #f (lp (cdr xs) nxt))))))))))
 
 ;; Apply right-affine operator: `S_out = S_in * M_C + \Delta S_C`.
+;; RT-21: Fail-closed on invalid operator, mismatched state length, or non-finite state!
 (def (delc-affine-apply (state-f64 : :f64vector) (op : delc-affine-operator))
-  (let* ((dk  (delc-affine-operator-dk op))
-         (dv  (delc-affine-operator-dv op))
-         (sm  (%matmul-f64 state-f64 (delc-affine-operator-m-f64 op) dv dk dk))
-         (ds  (delc-affine-operator-ds-f64 op))
-         (n   (fx* dv dk)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (f64vector-set! sm i (fl+ (f64vector-ref sm i) (f64vector-ref ds i)))
-        (lp (fx+ i 1))))
-    sm))
+  (if (not (delc-affine-operator-valid? op))
+    #f
+    (let* ((dk  (delc-affine-operator-dk op))
+           (dv  (delc-affine-operator-dv op))
+           (n   (fx* dv dk)))
+      (if (or (not (fx= (f64vector-length state-f64) n))
+              (not (%f64vec-finite? state-f64)))
+        #f
+        (let ((sm (%matmul-f64 state-f64 (delc-affine-operator-m-f64 op) dv dk dk))
+              (ds (delc-affine-operator-ds-f64 op)))
+          (let lp ((i 0))
+            (when (fx< i n)
+              (f64vector-set! sm i (fl+ (f64vector-ref sm i) (f64vector-ref ds i)))
+              (lp (fx+ i 1))))
+          (if (%f64vec-finite? sm) sm #f))))))
 
 ;; Reference sequential recurrence for exactness oracle testing:
 ;; `S_t = alpha_t * (S_{t-1} - beta_t * (S_{t-1} k_t) k_t^T) + beta_t * v_t k_t^T`.
@@ -292,32 +325,52 @@
           (lp (fx+ i 1) (if (fl> d mx) d mx)))))))
 
 ;; ============================================================================
-;; AST Def-Use Micro-Bridge Planner (`< 8%` Budget Gate, `REQ-DELC-2`)
+;; AST Def-Use Micro-Bridge Planner (`< 8%` Budget Gate, `REQ-DELC-2`, `RT-21`)
 ;; ============================================================================
 ;; `blocks`: list of `(block-id . token-len)` pairs.
 ;; `def-use-edges`: list of `(src-block dst-block sym-name anchor-tokens)`.
+;; RT-21: Deduplicates strictly on the full `(src dst sym)` edge triple (NEVER
+;; under-counting shared symbols across distinct consumer blocks!) and fails
+;; closed if any edge references an unknown block or negative block length.
 (def (delc-plan-ast-defuse-bridge (blocks : :list) (def-use-edges : :list))
-  (let ((tot-toks (let lp ((bs blocks) (acc 0))
-                    (if (null? bs) acc (lp (cdr bs) (fx+ acc (fxmax 0 (cdr (car bs))))))))
-        (seen     (make-hash-table))
-        (br-toks  0)
-        (anchors  '()))
+  (let ((valid-blks (make-hash-table))
+        (tot-toks   0)
+        (invalid?   #f)
+        (seen       (make-hash-table))
+        (br-toks    0)
+        (anchors    '()))
+    (for-each
+      (lambda (b)
+        (if (and (pair? b) (fixnum? (cdr b)) (fx>= (cdr b) 0))
+          (begin
+            (hash-put! valid-blks (car b) #t)
+            (set! tot-toks (fx+ tot-toks (cdr b))))
+          (set! invalid? #t)))
+      blocks)
     (for-each
       (lambda (e)
-        (when (and (list? e) (fx>= (length e) 4))
+        (if (not (and (list? e) (fx>= (length e) 4)))
+          (set! invalid? #t)
           (let ((src (list-ref e 0))
                 (dst (list-ref e 1))
                 (sym (list-ref e 2))
-                (at  (fxmax 1 (list-ref e 3))))
-            (when (and (not (equal? src dst)) (not (hash-get seen sym)))
-              (hash-put! seen sym #t)
-              (set! br-toks (fx+ br-toks at))
-              (set! anchors (cons sym anchors))))))
+                (at  (list-ref e 3)))
+            (if (or (not (hash-get valid-blks src))
+                    (not (hash-get valid-blks dst))
+                    (not (fixnum? at))
+                    (fx< at 0))
+              (set! invalid? #t)
+              (let ((ekey (list src dst sym))
+                    (eff-at (fxmax 1 at)))
+                (when (and (not (equal? src dst)) (not (hash-get seen ekey)))
+                  (hash-put! seen ekey #t)
+                  (set! br-toks (fx+ br-toks eff-at))
+                  (set! anchors (cons sym anchors))))))))
       def-use-edges)
     (let* ((bps (if (fx> tot-toks 0)
                   (quotient (* br-toks 10000) tot-toks)
                   10000))
-           (ok? (and (fx> tot-toks 0) (fx< bps +delc-ast-bridge-max-bps+))))
+           (ok? (and (not invalid?) (fx> tot-toks 0) (fx< bps +delc-ast-bridge-max-bps+))))
       (make-delc-bridge-plan
         ok?
         (if ok? 'ast-micro-bridge 'full-recompute-fallback)

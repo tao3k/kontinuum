@@ -15,6 +15,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
+        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -42,6 +43,8 @@
         memory-governor-set-reclaimable-cold-bytes!
         memory-governor-record-reclaimable-cold-bytes!
         memory-governor-admit-allowed?
+        memory-governor-attach-floor-governor!
+        memory-governor-floor-governor
         memory-governor-set-test-probe!
         memory-governor-tick!
         memory-governor-record-reject!
@@ -62,8 +65,12 @@
         MemoryGovernorTelemetryCollector.
         MemoryGovernorEngine.)
 
+;; RT-18: Lock-free atomic slot binding serving-plane governor to `MemoryFloorGovernor`.
+(def %gov-floor-gov (make-atomic-box #f))
+
 (def (reset-memory-governor!) => :void
   (memory-governor-reset-policy-state!)
+  (atomic-box-set! %gov-floor-gov #f (memory-order release))
   (void))
 
 ;; Direct module-local bindings preserving binary AOT ABI for all downstream callers.
@@ -101,8 +108,20 @@
 (def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum)) => :void
   (gov-policy-record-reclaimable-cold-bytes! bytes))
 
+;; RT-18: Single-authority serving-plane bridge to `MemoryFloorGovernor`.
+(def (memory-governor-attach-floor-governor! fg) => :boolean
+  (cond
+    ((not fg) (atomic-box-set! %gov-floor-gov #f (memory-order release)) #t)
+    ((memory-floor-governor? fg) (atomic-box-set! %gov-floor-gov fg (memory-order release)) #t)
+    (else #f)))
+
+(def (memory-governor-floor-governor)
+  (atomic-box-ref %gov-floor-gov (memory-order acquire)))
+
 (def (memory-governor-admit-allowed?) => :boolean
-  (gov-policy-admit-allowed?))
+  (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
+    (and (gov-policy-admit-allowed?)
+         (or (not fg) (floor-governor-admit-allowed? fg)))))
 
 (def (memory-governor-record-reject!) => :void
   (gov-policy-record-reject!))
@@ -373,7 +392,18 @@
                                     (fx> cold-now 0)
                                     (or (pair? active) (fx= cur-lvl 1)))))
               (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine #f hard-only?)))
-                (let ((lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p)))
+                (let ((lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))
+                      (fg  (atomic-box-ref %gov-floor-gov (memory-order acquire))))
+                  ;; RT-18: Push live unified telemetry into attached `MemoryFloorGovernor`
+                  ;; and trigger its 4-stage reclaim ladder under hard/critical pressure.
+                  (when (and fg (memory-floor-governor? fg))
+                    (let* ((tot-r  (memory-floor-gov-total-ram-mib fg))
+                           (est-av (fxmax 0 (fx- tot-r unified-mb)))
+                           (p-sym  (cond ((fx>= lvl 3) 'critical) ((fx= lvl 2) 'warn) (else 'nominal))))
+                      (floor-governor-update-live-telemetry! fg est-av p-sym)
+                      (when (and (fx>= lvl 2) (fx> budget 0))
+                        (let ((def-mb (fxmax 1 (fx- unified-mb (memory-governor-watermark-threshold-mb budget hard-p)))))
+                          (floor-governor-run-reclaim-ladder! fg def-mb (fx>= lvl 3))))))
                   ;; Proactive cold-tail sizing and idle eviction before waves begin.
                   (let ((mmap-b0 (c-kont-model-mmap-bytes s.model)))
                     (when (and (fx> budget 0) (> mmap-b0 0))
@@ -472,7 +502,11 @@
               ("thermal_throttles" (atomic-fxbox-ref %gov-thermal-throttles (memory-order acquire)))
               ("preempt_on_hard" (memory-envelope-snapshot-preempt-hard? snap))
               ("rolling_cold_layers" (memory-envelope-snapshot-rolling-cold-layers snap))
-              ("admit_allowed" (and (not (memory-governor-closed?)) (or (fx<= budget 0) (fx< lvl 3))))
+              ("admit_allowed" (and (not (memory-governor-closed?))
+                                    (or (fx<= budget 0) (fx< lvl 3))
+                                    (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
+                                      (or (not fg) (floor-governor-admit-allowed? fg)))))
+              ("floor_governor_attached" (if (atomic-box-ref %gov-floor-gov (memory-order acquire)) #t #f))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))

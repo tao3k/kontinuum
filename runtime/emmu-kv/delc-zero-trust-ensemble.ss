@@ -26,6 +26,7 @@
 
 (import :std/crypto/digest
         :std/crypto/hmac
+        :std/sync/threads
         :std/vector/u8vector
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/std/contracts/objects
@@ -85,16 +86,25 @@
                    (fxxor (u8vector-ref a (fx+ a-off i))
                           (u8vector-ref b (fx+ b-off i)))))))))
 
-;; ── 1. Sliding Burn-Lease Capability Ledger ─────────────────────────────────
+;; ── 1. Sliding Burn-Lease Capability Ledger (RT-20 Atomic Mutex + Replay Filter) ──
+
+(def +delc-replay-cache-max+ 4096)
 
 (defstruct delc-burn-lease
-  ((domain-tag   : :fixnum)
+  (mu
+   seen-macs
+   (domain-tag   : :fixnum)
    (lease-epoch  : :fixnum)
    (expiry-epoch : :fixnum)
    (burn-limit   : :fixnum)
    (burn-spent   : :fixnum)
    (revoked?     : :boolean))
   final: #t)
+
+(def (%with-lease-lock (lease : delc-burn-lease) thunk)
+  (let ((m (delc-burn-lease-mu lease)))
+    (mutex-lock! m)
+    (unwind-protect (thunk) (mutex-unlock! m))))
 
 (def (delc-lease-create (domain-tag : :fixnum)
                         (lease-epoch : :fixnum)
@@ -105,13 +115,13 @@
           (fx< expiry-epoch lease-epoch)
           (fx< burn-limit 0))
     #f
-    (make-delc-burn-lease domain-tag lease-epoch expiry-epoch burn-limit 0 #f)))
+    (make-delc-burn-lease (make-mutex 'delc-burn-lease) (make-hash-table)
+                          domain-tag lease-epoch expiry-epoch burn-limit 0 #f)))
 
-(def (delc-lease-admissible? lease (req-domain : :fixnum)
-                             (now-epoch : :fixnum)
-                             (step-cost : :fixnum := 0)) => :symbol
+(def (%lease-admissible-locked? lease (req-domain : :fixnum)
+                                (now-epoch : :fixnum)
+                                (step-cost : :fixnum)) => :symbol
   (cond
-    ((not (delc-burn-lease? lease)) 'invalid-lease)
     ((delc-burn-lease-revoked? lease) 'lease-revoked)
     ((not (fx= (delc-burn-lease-domain-tag lease) req-domain)) 'domain-mismatch)
     ((fx< now-epoch (delc-burn-lease-lease-epoch lease)) 'lease-not-yet-active)
@@ -122,18 +132,53 @@
      'burn-exhausted)
     (else 'ok)))
 
+(def (delc-lease-admissible? lease (req-domain : :fixnum)
+                             (now-epoch : :fixnum)
+                             (step-cost : :fixnum := 0)) => :symbol
+  (if (not (delc-burn-lease? lease))
+    'invalid-lease
+    (%with-lease-lock lease
+      (lambda () (%lease-admissible-locked? lease req-domain now-epoch step-cost)))))
+
 (def (delc-lease-consume! lease (req-domain : :fixnum)
                           (now-epoch : :fixnum)
                           (step-cost : :fixnum)) => :symbol
-  (let ((st (delc-lease-admissible? lease req-domain now-epoch step-cost)))
-    (when (eq? st 'ok)
-      (delc-burn-lease-burn-spent-set!
-        lease (fx+ (delc-burn-lease-burn-spent lease) step-cost)))
-    st))
+  (if (not (delc-burn-lease? lease))
+    'invalid-lease
+    (%with-lease-lock lease
+      (lambda ()
+        (let ((st (%lease-admissible-locked? lease req-domain now-epoch step-cost)))
+          (when (eq? st 'ok)
+            (delc-burn-lease-burn-spent-set!
+              lease (fx+ (delc-burn-lease-burn-spent lease) step-cost)))
+          st)))))
+
+(def (%lease-consume-unique-mac! lease mac32 (req-domain : :fixnum)
+                                 (frame-epoch : :integer) (frame-burn : :integer)
+                                 (now-epoch : :fixnum) (step-cost : :fixnum)) => :symbol
+  (if (not (delc-burn-lease? lease))
+    'invalid-lease
+    (%with-lease-lock lease
+      (lambda ()
+        (let ((st (%lease-admissible-locked? lease req-domain now-epoch step-cost))
+              (sm (delc-burn-lease-seen-macs lease)))
+          (cond
+            ((not (eq? st 'ok)) st)
+            ((not (= frame-epoch (delc-burn-lease-lease-epoch lease))) 'lease-epoch-mismatch)
+            ((> frame-epoch now-epoch) 'future-frame-epoch)
+            ((> frame-burn (delc-burn-lease-burn-limit lease)) 'invalid-burn-claim)
+            ((hash-get sm mac32) 'replay-detected)
+            ((fx>= (hash-length sm) +delc-replay-cache-max+) 'replay-cache-saturated)
+            (else
+             (hash-put! sm mac32 #t)
+             (delc-burn-lease-burn-spent-set!
+               lease (fx+ (delc-burn-lease-burn-spent lease) step-cost))
+             'ok)))))))
 
 (def (delc-lease-revoke! lease) => :void
   (when (delc-burn-lease? lease)
-    (delc-burn-lease-revoked?-set! lease #t))
+    (%with-lease-lock lease
+      (lambda () (delc-burn-lease-revoked?-set! lease #t))))
   (void))
 
 ;; ── 2. Weaver RFC-5869 HKDF-SHA256 Tenant Key & Domain Single-Flight Key ────
@@ -312,32 +357,32 @@
                ((or (fx< tlen 1) (fx> tlen +delc-graft-max-tree-len+))
                 (reject 'invalid-tree-len))
                (else
-                (let ((lease-st (delc-lease-admissible? lease req-domain now-epoch step-cost)))
-                  (if (not (eq? lease-st 'ok))
-                    (reject lease-st)
-                    (let ((parents (%unpack-and-verify-parents-16b frame 204 tlen)))
-                      (if (not parents)
-                        (reject 'cyclic-tree-topology)
-                        (begin
-                          (delc-lease-consume! lease req-domain now-epoch step-cost)
-                          (let ((toks (make-u32vector tlen 0)))
-                            (let lp ((i 0))
-                              (when (fx< i tlen)
-                                (u32vector-set! toks i (u8vector-u32-ref frame (fx+ 76 (fx* i 4)) big))
-                                (lp (fx+ i 1))))
-                            (.o (ok?            := #t)
-                                (reason         := 'ok)
-                                (wire-bytes     := +delc-graft-wire-bytes+)
-                                (flags          := flags)
-                                (domain-tag     := f-dom)
-                                (lease-epoch    := f-ep)
-                                (burn-remaining := f-burn)
-                                (draft-root-pos := root-pos)
-                                (tree-len       := tlen)
-                                (tokens         := toks)
-                                (parents        := parents)
-                                (h-spine        := (subu8vector frame 32 64))
-                                (h-dirty        := (subu8vector frame 220 252))))))))))))))))))
+                (let ((parents (%unpack-and-verify-parents-16b frame 204 tlen)))
+                  (if (not parents)
+                    (reject 'cyclic-tree-topology)
+                    ;; RT-20: Atomic lease-epoch + burn-claim + replay-MAC fence + burn debit!
+                    (let ((lease-st (%lease-consume-unique-mac!
+                                      lease expected req-domain f-ep f-burn now-epoch step-cost)))
+                      (if (not (eq? lease-st 'ok))
+                        (reject lease-st)
+                        (let ((toks (make-u32vector tlen 0)))
+                          (let lp ((i 0))
+                            (when (fx< i tlen)
+                              (u32vector-set! toks i (u8vector-u32-ref frame (fx+ 76 (fx* i 4)) big))
+                              (lp (fx+ i 1))))
+                          (.o (ok?            := #t)
+                              (reason         := 'ok)
+                              (wire-bytes     := +delc-graft-wire-bytes+)
+                              (flags          := flags)
+                              (domain-tag     := f-dom)
+                              (lease-epoch    := f-ep)
+                              (burn-remaining := f-burn)
+                              (draft-root-pos := root-pos)
+                              (tree-len       := tlen)
+                              (tokens         := toks)
+                              (parents        := parents)
+                              (h-spine        := (subu8vector frame 32 64))
+                              (h-dirty        := (subu8vector frame 220 252)))))))))))))))))
 
 ;; ── 4. L2 H20a Sink-Tail Compression Planner ────────────────────────────────
 

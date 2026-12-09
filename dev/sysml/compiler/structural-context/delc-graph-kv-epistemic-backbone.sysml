@@ -355,6 +355,42 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             (activeAux >= 0 and activeAux <= 1);
     }
 
+    requirement def <'REQ-DELC-12'> Wave3RedTeamServingAndDelcClosureRequirement {
+        doc /* Wave-3 Red-Team Hardening & Unified Serving-Plane Residency Closure (RT-15..RT-21):
+             * (1) RT-15: RAII execution wave-borrow pinning prevents Use-After-Hibernate,
+             *     Use-After-Condense, and premature release while `in_flight_borrows > 0`.
+             * (2) RT-16: Conserved `live_avail_mib` headroom debit/credit prevents OS-reserve
+             *     double-spending across consecutive admissions between telemetry polls.
+             * (3) RT-17: `floor-governor-rehydrate-aux!` strictly requires `'nominal` OS pressure,
+             *     floor headroom, anti-pinning reserve, and live-RAM headroom.
+             * (4) RT-18: `server/kv-tiering-plane/memory-governor` binds `MemoryFloorGovernor`
+             *     via fail-closed admission conjunction and hard/critical reclaim forwarding.
+             * (5) RT-19: Two-layer permanent/ephemeral 2-bit superposition join guarantees
+             *     permanent `noneOf` immunity across ephemeral clears & acyclic witness registration.
+             * (6) RT-20: Atomic burn-lease + seen-MAC replay firewall + frame-epoch/burn-claim
+             *     verification prevents 284B graft replay, epoch spoofing, and burn overrun.
+             * (7) RT-21: Per-`(src, dst, sym)` AST Def-Use bridge accounting over validated blocks
+             *     plus operator finiteness/contraction validation enforces `< 8%` (`< 800 bps`). */
+    }
+
+    calc def Wave3RedTeamClosureSafe {
+        in borrowPinnedAgainstReclaim : Boolean;
+        in liveAvailConservedDebit : Boolean;
+        in auxRehydrateNominalOnly : Boolean;
+        in servingSplitBrainClosed : Boolean;
+        in jtmsPermOverlayMonotonic : Boolean;
+        in graftReplayAndEpochFenced : Boolean;
+        in bridgePerEdgeAndValid : Boolean;
+        return ok : Boolean =
+            borrowPinnedAgainstReclaim and
+            liveAvailConservedDebit and
+            auxRehydrateNominalOnly and
+            servingSplitBrainClosed and
+            jtmsPermOverlayMonotonic and
+            graftReplayAndEpochFenced and
+            bridgePerEdgeAndValid;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -387,6 +423,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ServerRedTeamAndPillar6Safe(true, true, true, true, true, 284, true, 4, 20, 128, 32);
         attribute p11MemoryFloorResidency : Boolean =
             SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
+        attribute p12Wave3RedTeamClosure : Boolean =
+            Wave3RedTeamClosureSafe(true, true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -427,12 +465,17 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleMachineMemoryFloorResidencySafe(false, true, true, false, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
         attribute n19RejectPinningDeadlockOrFloorOverflow : Boolean =
             not SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 5400, 5120, 4950, 256, 9000, 10159, 1, 1);
+        attribute n20RejectBorrowHibernateOrSplitBrain : Boolean =
+            not Wave3RedTeamClosureSafe(false, true, true, false, true, true, true);
+        attribute n21RejectJtmsWipeOrGraftReplay : Boolean =
+            not Wave3RedTeamClosureSafe(true, true, true, true, false, false, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
+            p12Wave3RedTeamClosure and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -441,6 +484,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n12RejectSketchLeakOrQuarantineRecall and n13RejectGdnAbaOrIntentOpenBypass and
             n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape and
             n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft and
-            n18RejectHeadroomSpoofOrHotPoolDoubleCommit and n19RejectPinningDeadlockOrFloorOverflow;
+            n18RejectHeadroomSpoofOrHotPoolDoubleCommit and n19RejectPinningDeadlockOrFloorOverflow and
+            n20RejectBorrowHibernateOrSplitBrain and n21RejectJtmsWipeOrGraftReplay;
     }
 }

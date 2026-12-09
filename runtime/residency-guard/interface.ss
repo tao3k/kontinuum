@@ -38,6 +38,9 @@
           make-memory-floor-governor: floor.make-memory-floor-governor
           floor-governor-admit-model!: floor.floor-governor-admit-model!
           floor-governor-release-model!: floor.floor-governor-release-model!
+          floor-governor-acquire-wave-borrow!: floor.floor-governor-acquire-wave-borrow!
+          floor-governor-release-wave-borrow!: floor.floor-governor-release-wave-borrow!
+          floor-governor-admit-allowed?: floor.floor-governor-admit-allowed?
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.

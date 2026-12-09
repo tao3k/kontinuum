@@ -3,30 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Single-Machine Low-Memory Floor Residency Governor
-;;; (`runtime/residency-guard/memory-floor-governor.ss`, `REQ-DELC-11`):
-;;;
-;;; Unifies `Runtime.ResidencyGuard`, `Std.Lease` conserved 7D UMA quotas,
-;;; streaming layer-slice / lazy-expert extents, and `DELC-GraphKV` four-state
-;;; thermodynamic phase condensation (`liquid -> crystalline -> symbolic`) under
-;;; ONE hard single-machine physical memory floor.
-;;;
-;;; Guarantees (machine-checked in Lean 4 + Quint/Apalache + SysML v2):
-;;;   1. Conserved 7D UMA Accounting (`[primaries, aux, total-mib, weight-spine,
-;;;      layer-slice, delc-kv, scratch]`): `total-mib == sum(categories)` and
-;;;      `resident_total_mib <= effective_floor_mib <= total_ram_mib - os_reserve_mib`.
-;;;   2. Anti-Pinning-Deadlock Reserve Headroom:
-;;;      `pinned_mib + min_working_scratch_mib <= effective_floor_mib` ALWAYS,
-;;;      so pinned `H_spine` + hot weight spines can never starve wave completion.
-;;;   3. Deterministic 4-Stage Low-Memory Reclamation Ladder (before refusal):
-;;;        Stage 1: Condense cold non-pinned `DELC-GraphKV` (`liquid -> crystalline -> symbolic`)
-;;;        Stage 2: Shed speculative overclock / hot-pool slabs in lockstep
-;;;        Stage 3: Evict cold model layer-slice windows (preserving mandatory hot core)
-;;;        Stage 4: Hibernate idle `aux-decision` weight MiB (only for higher-priority primary)
-;;;   4. Safe Single-Machine Co-Residency Gate:
-;;;      Admits `primary` and/or `aux-decision` roles ONLY when streaming footprints
-;;;      fit BOTH the conserved `effective_floor_mib` AND live OS available RAM
-;;;      (`live_avail_mib - incoming_mib >= os_reserve_mib`); otherwise fails closed.
-;;;
+;;; (`runtime/residency-guard/memory-floor-governor.ss`, `REQ-DELC-11`, `REQ-DELC-12`):
+;;; Conserved 7D `Std.Lease` UMA quotas (`[primaries, aux, total-mib, weight-spine,
+;;; layer-slice, delc-kv, scratch]`), anti-pinning-deadlock reserve, deterministic
+;;; 4-stage reclamation ladder, RAII wave-borrow pinning (`RT-15`), conserved
+;;; live-RAM headroom debit/credit (`RT-16`), and nominal-only aux rehydration (`RT-17`).
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO unsafe `Any`.
 
 (import :clan/poo/object
@@ -34,21 +15,12 @@
         (only-in :clan/poo/type element?)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/types
-                 lease-decision-admitted?
-                 lease-decision-reason
-                 lease-decision-handle
-                 lease-decision-diagnostics
-                 lease-handle-held-vec)
+                 lease-decision-admitted? lease-decision-reason
+                 lease-decision-handle lease-handle-held-vec)
         (only-in :tao3k/kontinuum/std/lease/objects
-                 make-lease-ledger
-                 lease-ledger-acquire!
-                 lease-ledger-release!
-                 lease-ledger-hibernate!
-                 lease-ledger-rehydrate!
-                 lease-ledger-conserved?
-                 lease-ledger-leased-vector
-                 lease-ledger-free-vector
-                 lease-ledger-close!)
+                 make-lease-ledger lease-ledger-acquire! lease-ledger-release!
+                 lease-ledger-hibernate! lease-ledger-rehydrate!
+                 lease-ledger-conserved? lease-ledger-leased-vector lease-ledger-close!)
         "objects.ss")
 
 (export MemoryFloorPolicy.
@@ -64,6 +36,9 @@
         floor-governor-update-live-telemetry!
         floor-governor-register-delc-slab!
         floor-governor-register-overclock-pool!
+        floor-governor-acquire-wave-borrow!
+        floor-governor-release-wave-borrow!
+        floor-governor-admit-allowed?
         floor-governor-run-reclaim-ladder!
         floor-governor-admit-model!
         floor-governor-release-model!
@@ -144,6 +119,7 @@
    (scratch-mib      : :fixnum)
    (full-disk-mib    : :fixnum)
    (hibernated?      : :boolean)
+   (in-flight-borrows : :fixnum)
    base-handle
    slice-handle)
   final: #t)
@@ -155,6 +131,7 @@
    (crystalline-mib  : :fixnum)
    (pinned-spine?    : :boolean)
    (active-epoch?    : :boolean)
+   (in-flight-borrows : :fixnum)
    lease-handle)
   final: #t)
 
@@ -162,6 +139,7 @@
   ((pool-id          : :symbol)
    (resident-mib     : :fixnum)
    (c4-rank          : :fixnum)
+   (in-flight-borrows : :fixnum)
    lease-handle)
   final: #t)
 
@@ -208,6 +186,28 @@
 (def (%free-floor-mib (gov : memory-floor-gov)) => :fixnum
   (fxmax 0 (fx- (memory-floor-gov-effective-floor-mib gov)
                 (%resident-total-mib gov))))
+
+;; RT-16: Conserved live-available RAM headroom debit/credit under lock so
+;; consecutive admissions between OS telemetry polls NEVER double-spend OS headroom.
+(def (%debit-live-avail-locked! (gov : memory-floor-gov) (delta-mib : :fixnum))
+  (when (fx> delta-mib 0)
+    (let ((b (memory-floor-gov-live-avail-box gov)))
+      (set-box! b (fxmax 0 (fx- (unbox b) delta-mib))))))
+
+(def (%credit-live-avail-locked! (gov : memory-floor-gov) (delta-mib : :fixnum))
+  (when (fx> delta-mib 0)
+    (let ((b (memory-floor-gov-live-avail-box gov)))
+      (set-box! b (fxmin (memory-floor-gov-total-ram-mib gov) (fx+ (unbox b) delta-mib))))))
+
+(def (floor-governor-admit-allowed? (gov : memory-floor-gov)) => :boolean
+  (%with-floor-lock gov
+    (lambda ()
+      (let ((pres (unbox (memory-floor-gov-pressure-box gov)))
+            (lav  (unbox (memory-floor-gov-live-avail-box gov)))
+            (rsv  (memory-floor-gov-os-reserve-mib gov)))
+        (and (not (eq? pres 'critical))
+             (fx>= lav rsv)
+             (fx>= (%free-floor-mib gov) 0))))))
 
 ;;; =========================================================================
 ;;; 3. Construction & Live OS Pressure / Available-RAM Updates
@@ -308,19 +308,25 @@
           ((and pinned-spine? (fx> (fx+ cur-p resident-mib) max-p))
            #f)
           (else
-           (let* ((req (list 0 0 resident-mib 0 0 resident-mib 0))
-                  (dec (lease-ledger-acquire! (memory-floor-gov-ledger gov)
-                                              slab-id req #f (%floor-ctx gov 'delc-kv))))
-             (if (not (lease-decision-admitted? dec))
+           (let* ((live-av (unbox (memory-floor-gov-live-avail-box gov)))
+                  (os-rsv  (memory-floor-gov-os-reserve-mib gov))
+                  (pres    (unbox (memory-floor-gov-pressure-box gov)))
+                  (req     (list 0 0 resident-mib 0 0 resident-mib 0)))
+             (if (not (live-available-ram-admit? resident-mib live-av os-rsv pres))
                #f
-               (let ((crys-mib (if (eq? tier 'liquid) (fxmax 1 (fxquotient resident-mib 4)) resident-mib)))
-                 (hash-put! slabs slab-id
-                   (make-%delc-slab-entry slab-id tier resident-mib crys-mib
-                                          pinned-spine? active-epoch?
-                                          (lease-decision-handle dec)))
-                 (when pinned-spine?
-                   (set-box! (memory-floor-gov-pinned-mib-box gov) (fx+ cur-p resident-mib)))
-                 #t)))))))))
+               (let ((dec (lease-ledger-acquire! (memory-floor-gov-ledger gov)
+                                                 slab-id req #f (%floor-ctx gov 'delc-kv))))
+                 (if (not (lease-decision-admitted? dec))
+                   #f
+                   (let ((crys-mib (if (eq? tier 'liquid) (fxmax 1 (fxquotient resident-mib 4)) resident-mib)))
+                     (hash-put! slabs slab-id
+                       (make-%delc-slab-entry slab-id tier resident-mib crys-mib
+                                              pinned-spine? active-epoch? 0
+                                              (lease-decision-handle dec)))
+                     (%debit-live-avail-locked! gov resident-mib)
+                     (when pinned-spine?
+                       (set-box! (memory-floor-gov-pinned-mib-box gov) (fx+ cur-p resident-mib)))
+                     #t)))))))))))
 
 (def (floor-governor-register-overclock-pool! (gov : memory-floor-gov)
                                               (pool-id : :symbol)
@@ -329,8 +335,12 @@
   => :boolean
   (%with-floor-lock gov
     (lambda ()
-      (let ((ocs (memory-floor-gov-oc-tbl gov)))
-        (if (or (hash-key? ocs pool-id) (fx<= resident-mib 0))
+      (let ((ocs     (memory-floor-gov-oc-tbl gov))
+            (live-av (unbox (memory-floor-gov-live-avail-box gov)))
+            (os-rsv  (memory-floor-gov-os-reserve-mib gov))
+            (pres    (unbox (memory-floor-gov-pressure-box gov))))
+        (if (or (hash-key? ocs pool-id) (fx<= resident-mib 0)
+                (not (live-available-ram-admit? resident-mib live-av os-rsv pres)))
           #f
           (let* ((req (list 0 0 resident-mib 0 resident-mib 0 0))
                  (dec (lease-ledger-acquire! (memory-floor-gov-ledger gov)
@@ -339,9 +349,42 @@
               #f
               (begin
                 (hash-put! ocs pool-id
-                  (make-%overclock-entry pool-id resident-mib c4-rank
+                  (make-%overclock-entry pool-id resident-mib c4-rank 0
                                          (lease-decision-handle dec)))
+                (%debit-live-avail-locked! gov resident-mib)
                 #t))))))))
+
+;; RT-15: RAII / Lease-Pinned Execution Wave Borrows (closes Use-After-Hibernate & Use-After-Condense!).
+(def (%floor-update-borrow-locked! (gov : memory-floor-gov) (kind : :symbol)
+                                   (tid : :symbol) (delta : :fixnum)) => :boolean
+  (let* ((ac? (fx> delta 0)))
+    (case kind
+      ((model)
+       (let ((ent (hash-get (memory-floor-gov-models-tbl gov) tid)))
+         (and ent (if ac? (not (%model-entry-hibernated? ent)) (fx> (%model-entry-in-flight-borrows ent) 0))
+              (begin (set! (%model-entry-in-flight-borrows ent)
+                           (fx+ (%model-entry-in-flight-borrows ent) delta)) #t))))
+      ((delc-slab)
+       (let ((ent (hash-get (memory-floor-gov-slabs-tbl gov) tid)))
+         (and ent (if ac? (not (eq? (%delc-slab-entry-tier ent) 'symbolic))
+                        (fx> (%delc-slab-entry-in-flight-borrows ent) 0))
+              (begin (set! (%delc-slab-entry-in-flight-borrows ent)
+                           (fx+ (%delc-slab-entry-in-flight-borrows ent) delta)) #t))))
+      ((overclock)
+       (let ((ent (hash-get (memory-floor-gov-oc-tbl gov) tid)))
+         (and ent (if ac? (fx> (%overclock-entry-resident-mib ent) 0)
+                        (fx> (%overclock-entry-in-flight-borrows ent) 0))
+              (begin (set! (%overclock-entry-in-flight-borrows ent)
+                           (fx+ (%overclock-entry-in-flight-borrows ent) delta)) #t))))
+      (else #f))))
+
+(def (floor-governor-acquire-wave-borrow! (gov : memory-floor-gov)
+                                          (target-kind : :symbol) (target-id : :symbol)) => :boolean
+  (%with-floor-lock gov (lambda () (%floor-update-borrow-locked! gov target-kind target-id 1))))
+
+(def (floor-governor-release-wave-borrow! (gov : memory-floor-gov)
+                                          (target-kind : :symbol) (target-id : :symbol)) => :boolean
+  (%with-floor-lock gov (lambda () (%floor-update-borrow-locked! gov target-kind target-id -1))))
 
 ;;; =========================================================================
 ;;; 5. Deterministic 4-Stage Low-Memory Reclamation Ladder
@@ -352,12 +395,13 @@
         (slabs (memory-floor-gov-slabs-tbl gov))
         (freed 0)
         (evs   '()))
-    ;; Pass 1a: Liquid -> Crystalline (4x condensation), non-pinned & non-active-epoch only
+    ;; Pass 1a: Liquid -> Crystalline (4x condensation), non-pinned, non-active-epoch & unborrowed only (RT-15)
     (for-each
       (lambda (ent)
         (when (fx< freed need)
           (using (e ent :- %delc-slab-entry)
-            (when (and (eq? e.tier 'liquid) (not e.pinned-spine?) (not e.active-epoch?))
+            (when (and (eq? e.tier 'liquid) (not e.pinned-spine?) (not e.active-epoch?)
+                       (fx= e.in-flight-borrows 0))
               (let ((delta (fx- e.resident-mib e.crystalline-mib)))
                 (when (and (fx> delta 0)
                            (lease-ledger-hibernate! lg e.lease-handle (list 0 0 delta 0 0 delta 0)))
@@ -366,13 +410,13 @@
                   (set! freed (fx+ freed delta))
                   (set! evs (cons (list 'delc-kv-liquid->crystalline e.slab-id delta) evs))))))))
       (hash-values slabs))
-    ;; Pass 1b: Crystalline -> Symbolic (0 MiB), releasing remaining slab bytes
+    ;; Pass 1b: Crystalline -> Symbolic (0 MiB), releasing remaining unborrowed slab bytes
     (for-each
       (lambda (ent)
         (when (fx< freed need)
           (using (e ent :- %delc-slab-entry)
             (when (and (eq? e.tier 'crystalline) (not e.pinned-spine?) (not e.active-epoch?)
-                       (fx> e.resident-mib 0))
+                       (fx= e.in-flight-borrows 0) (fx> e.resident-mib 0))
               (let ((delta e.resident-mib))
                 (when (lease-ledger-release! lg e.lease-handle)
                   (set! (%delc-slab-entry-tier ent) 'symbolic)
@@ -405,7 +449,8 @@
       (lambda (ent)
         (when (fx< freed need)
           (using (e ent :- %overclock-entry)
-            (when (and (fx> e.resident-mib 0) (lease-ledger-release! lg e.lease-handle))
+            (when (and (fx= e.in-flight-borrows 0) (fx> e.resident-mib 0)
+                       (lease-ledger-release! lg e.lease-handle))
               (hash-remove! ocs e.pool-id)
               (set! freed (fx+ freed e.resident-mib))
               (set! evs (cons (list 'overclock-hot-pool-shed e.pool-id e.resident-mib) evs))))))
@@ -424,7 +469,8 @@
       (lambda (ent)
         (when (fx< freed need)
           (using (e ent :- %model-entry)
-            (when (and (not e.hibernated?) e.slice-handle (fx> e.layer-slice-mib 0))
+            (when (and (not e.hibernated?) (fx= e.in-flight-borrows 0)
+                       e.slice-handle (fx> e.layer-slice-mib 0))
               (let* ((rem  (fx- need freed))
                      (take (fxmin e.layer-slice-mib rem)))
                 (if (fx>= take e.layer-slice-mib)
@@ -452,7 +498,7 @@
       (lambda (ent)
         (when (fx< freed need)
           (using (e ent :- %model-entry)
-            (when (and (eq? e.role 'aux-decision) (not e.hibernated?))
+            (when (and (eq? e.role 'aux-decision) (not e.hibernated?) (fx= e.in-flight-borrows 0))
               (let ((slice-f 0))
                 (when (and e.slice-handle (lease-ledger-release! lg e.slice-handle))
                   (set! slice-f e.layer-slice-mib)
@@ -495,6 +541,7 @@
         (let ((need4 (fxmax (fxmax 0 (fx- deficit-mib total)) pin-deficit-mib)))
           (let-values (((f4 e4) (%reclaim-stage4-aux-hibernate-locked! gov need4)))
             (set! total (fx+ total f4)) (set! trace (append trace e4)))))
+      (%credit-live-avail-locked! gov total)
       (values total trace))))
 
 (def (floor-governor-run-reclaim-ladder! (gov : memory-floor-gov)
@@ -566,8 +613,9 @@
                              (if (or (fx> need-f 0) (fx> need-p 0))
                                (%run-reclaim-ladder-locked! gov need-f (eq? role 'primary) need-p)
                                (values 0 '()))))
-                 (let ((pin-after (unbox (memory-floor-gov-pinned-mib-box gov)))
-                       (free-after (%free-floor-mib gov)))
+                 (let ((pin-after  (unbox (memory-floor-gov-pinned-mib-box gov)))
+                       (free-after (%free-floor-mib gov))
+                       (lav-after  (unbox (memory-floor-gov-live-avail-box gov))))
                    (cond
                      ((fx> (fx+ pin-after sp-mib) max-pin)
                       (%deny-verdict! gov mid smib rec-mib rtrace
@@ -575,7 +623,7 @@
                      ((fx> smib free-after)
                       (%deny-verdict! gov mid smib rec-mib rtrace
                                       'memory-floor-exceeded-after-reclaim (fx> existing-count 0)))
-                     ((not (live-available-ram-admit? smib (fx+ live-av rec-mib) os-rsv pres))
+                     ((not (live-available-ram-admit? smib lav-after os-rsv pres))
                       (%deny-verdict! gov mid smib rec-mib rtrace
                                       'live-ram-headroom-breached (fx> existing-count 0)))
                      (else
@@ -585,7 +633,7 @@
                              (base-mib (fx+ sp-mib sc-mib))
                              (req-base (list p-slot a-slot base-mib sp-mib 0 0 sc-mib))
                              (ctx-base (list (cons 'pressure-level pres)
-                                             (cons 'live-avail-mib (fx+ live-av rec-mib))))
+                                             (cons 'live-avail-mib lav-after)))
                              (dec-base (lease-ledger-acquire! lg mid req-base #f ctx-base)))
                         (if (not (lease-decision-admitted? dec-base))
                           (%deny-verdict! gov mid smib rec-mib rtrace
@@ -597,7 +645,7 @@
                                                (list 0 0 sl-mib 0 sl-mib 0 0) #f
                                                (list (cons 'residency-kind 'layer-slice)
                                                      (cons 'pressure-level pres)
-                                                     (cons 'live-avail-mib (fxmax 0 (fx- (fx+ live-av rec-mib) base-mib)))))
+                                                     (cons 'live-avail-mib (fxmax 0 (fx- lav-after base-mib)))))
                                              #f)))
                             (if (and dec-sl (not (lease-decision-admitted? dec-sl)))
                               (begin
@@ -607,8 +655,9 @@
                                                 (lease-decision-reason dec-sl) (fx> existing-count 0)))
                               (begin
                                 (hash-put! mdls mid
-                                  (make-%model-entry mid role sp-mib sl-mib sc-mib s.full-disk-mib #f
+                                  (make-%model-entry mid role sp-mib sl-mib sc-mib s.full-disk-mib #f 0
                                                      bh (and dec-sl (lease-decision-handle dec-sl))))
+                                (%debit-live-avail-locked! gov smib)
                                 (set-box! (memory-floor-gov-pinned-mib-box gov)
                                           (fx+ pin-after sp-mib))
                                 (let ((ab (memory-floor-gov-admit-ok-box gov)))
@@ -627,38 +676,52 @@
       (let* ((lg   (memory-floor-gov-ledger gov))
              (mdls (memory-floor-gov-models-tbl gov))
              (ent  (hash-get mdls model-id)))
-        (if (not ent)
+        (if (or (not ent) (fx> (%model-entry-in-flight-borrows ent) 0))
           #f
           (using (e ent :- %model-entry)
-            (when e.slice-handle
-              (lease-ledger-release! lg e.slice-handle)
-              (set! (%model-entry-slice-handle ent) #f))
-            (let ((rel? (lease-ledger-release! lg e.base-handle)))
-              (when rel?
-                (hash-remove! mdls model-id)
-                (unless e.hibernated?
-                  (let ((pb (memory-floor-gov-pinned-mib-box gov)))
-                    (set-box! pb (fxmax 0 (fx- (unbox pb) e.weight-spine-mib))))))
-              rel?)))))))
+            (let ((rel-mib (fx+ (s64vector-ref (lease-handle-held-vec e.base-handle) 2)
+                                (if e.slice-handle e.layer-slice-mib 0))))
+              (when e.slice-handle
+                (lease-ledger-release! lg e.slice-handle)
+                (set! (%model-entry-slice-handle ent) #f))
+              (let ((rel? (lease-ledger-release! lg e.base-handle)))
+                (when rel?
+                  (hash-remove! mdls model-id)
+                  (%credit-live-avail-locked! gov rel-mib)
+                  (unless e.hibernated?
+                    (let ((pb (memory-floor-gov-pinned-mib-box gov)))
+                      (set-box! pb (fxmax 0 (fx- (unbox pb) e.weight-spine-mib))))))
+                rel?))))))))
 
 (def (floor-governor-rehydrate-aux! (gov : memory-floor-gov) (model-id : :symbol))
   => :boolean
   (%with-floor-lock gov
     (lambda ()
       (let* ((mdls (memory-floor-gov-models-tbl gov))
-             (ent  (hash-get mdls model-id)))
-        (if (not (and ent (eq? (%model-entry-role ent) 'aux-decision) (%model-entry-hibernated? ent)))
+             (ent  (hash-get mdls model-id))
+             (pres (unbox (memory-floor-gov-pressure-box gov))))
+        ;; RT-17: Strictly require 'nominal OS pressure (blocks BOTH 'warn and 'critical!)
+        ;; plus live-RAM headroom, floor headroom, and anti-pinning-deadlock reserve!
+        (if (not (and ent (eq? pres 'nominal)
+                      (eq? (%model-entry-role ent) 'aux-decision)
+                      (%model-entry-hibernated? ent)))
           #f
           (using (e ent :- %model-entry)
-            (let* ((cur-pin (unbox (memory-floor-gov-pinned-mib-box gov)))
-                   (max-pin (memory-floor-gov-max-pinned-mib gov)))
-              (if (fx> (fx+ cur-pin e.weight-spine-mib) max-pin)
+            (let* ((cur-pin  (unbox (memory-floor-gov-pinned-mib-box gov)))
+                   (max-pin  (memory-floor-gov-max-pinned-mib gov))
+                   (lav      (unbox (memory-floor-gov-live-avail-box gov)))
+                   (os-rsv   (memory-floor-gov-os-reserve-mib gov))
+                   (rehy-mib (fx+ e.weight-spine-mib e.scratch-mib)))
+              (if (or (fx> (fx+ cur-pin e.weight-spine-mib) max-pin)
+                      (fx> rehy-mib (%free-floor-mib gov))
+                      (not (live-available-ram-admit? rehy-mib lav os-rsv pres)))
                 #f
                 (let ((ok? (lease-ledger-rehydrate! (memory-floor-gov-ledger gov)
                                                     e.base-handle
                                                     (%floor-ctx gov))))
                   (when ok?
                     (set! (%model-entry-hibernated? ent) #f)
+                    (%debit-live-avail-locked! gov rehy-mib)
                     (set-box! (memory-floor-gov-pinned-mib-box gov)
                               (fx+ cur-pin e.weight-spine-mib)))
                   ok?)))))))))

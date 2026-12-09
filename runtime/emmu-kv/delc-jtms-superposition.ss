@@ -68,7 +68,8 @@
   (fxior (fxand a 3) (fxand b 3)))
 
 (defstruct delc-jtms-store
-  (branch-states       ;; hash: branch-key -> fixnum in {0,1,2,3}
+  (branch-states       ;; hash: branch-key -> PERMANENT fixnum in {0,1,2,3}
+   ephemeral-states    ;; RT-19: hash: branch-key -> EPHEMERAL turn-lease fixnum in {0,1,2,3}
    ephemeral-keys      ;; list of branch-keys bound to current turn lease
    witness-clauses     ;; hash: node-id -> list of (list of premise-id)
    dead-premises       ;; hash: premise-id -> #t
@@ -104,60 +105,88 @@
 
 (def (delc-jtms-store-create)
   (make-delc-jtms-store
-    (make-hash-table) '() (make-hash-table) (make-hash-table) (make-hash-table)
+    (make-hash-table) (make-hash-table) '()
+    (make-hash-table) (make-hash-table) (make-hash-table)
     0 0 0 0))
 
+;; RT-19: Effective state is exact join of permanent layer and ephemeral turn overlay!
 (def (delc-jtms-branch-state (st : delc-jtms-store) key) => :fixnum
-  (or (hash-get (delc-jtms-store-branch-states st) key) +delc-sup-unknown+))
+  (let ((perm (or (hash-get (delc-jtms-store-branch-states st) key) +delc-sup-unknown+))
+        (eph  (or (hash-get (delc-jtms-store-ephemeral-states st) key) +delc-sup-unknown+)))
+    (delc-sup-join perm eph)))
 
 (def (%delc-jtms-join-branch! (st : delc-jtms-store) key (bits : :fixnum) (ephemeral? : :boolean)) => :fixnum
   (using (s st :- delc-jtms-store)
-    (let* ((old (or (hash-get s.branch-states key) +delc-sup-unknown+))
-           (nxt (delc-sup-join old bits)))
-      (hash-put! s.branch-states key nxt)
+    (let* ((old-eff (delc-jtms-branch-state st key))
+           (tbl     (if ephemeral? s.ephemeral-states s.branch-states))
+           (old-lay (or (hash-get tbl key) +delc-sup-unknown+))
+           (nxt-lay (delc-sup-join old-lay bits)))
+      (hash-put! tbl key nxt-lay)
       (when (and ephemeral? (not (member key s.ephemeral-keys)))
         (set! s.ephemeral-keys (cons key s.ephemeral-keys)))
-      (when (and (fx= nxt +delc-sup-conflict+) (not (fx= old +delc-sup-conflict+)))
-        (set! s.conflict-total (fx+ s.conflict-total 1)))
-      nxt)))
+      (let ((nxt-eff (delc-jtms-branch-state st key)))
+        (when (and (fx= nxt-eff +delc-sup-conflict+) (not (fx= old-eff +delc-sup-conflict+)))
+          (set! s.conflict-total (fx+ s.conflict-total 1)))
+        nxt-eff))))
 
 (def (delc-jtms-assert-just! (st : delc-jtms-store) key (ephemeral? : :boolean := #f)) => :fixnum
   (%delc-jtms-join-branch! st key +delc-sup-just+ ephemeral?))
 
 (def (delc-jtms-refute-none-of! (st : delc-jtms-store) key (ephemeral? : :boolean := #f)) => :fixnum
-  (%delc-jtms-join-branch! st key +delc-sup-none-of+ ephemeral?))
+  (let ((st-bits (%delc-jtms-join-branch! st key +delc-sup-none-of+ ephemeral?)))
+    (unless ephemeral?
+      (delc-jtms-invalidate-premise! st key))
+    st-bits))
 
 (def (delc-jtms-conflict-count (st : delc-jtms-store)) => :fixnum
-  (let ((cnt 0))
-    (hash-for-each
-      (lambda (_k v)
-        (when (fx= v +delc-sup-conflict+)
-          (set! cnt (fx+ cnt 1))))
-      (delc-jtms-store-branch-states st))
-    cnt))
+  (using (s st :- delc-jtms-store)
+    (let ((seen (make-hash-table))
+          (cnt  0))
+      (hash-for-each
+        (lambda (k _v)
+          (hash-put! seen k #t)
+          (when (fx= (delc-jtms-branch-state st k) +delc-sup-conflict+)
+            (set! cnt (fx+ cnt 1))))
+        s.branch-states)
+      (hash-for-each
+        (lambda (k _v)
+          (unless (hash-get seen k)
+            (when (fx= (delc-jtms-branch-state st k) +delc-sup-conflict+)
+              (set! cnt (fx+ cnt 1)))))
+        s.ephemeral-states)
+      cnt)))
 
 (def (delc-jtms-has-conflict? (st : delc-jtms-store)) => :boolean
   (fx> (delc-jtms-conflict-count st) 0))
 
+;; RT-19: Clears ONLY the ephemeral overlay; permanent `noneOf`/`just` bits are 100% immutable!
 (def (delc-jtms-clear-ephemeral-branches! (st : delc-jtms-store))
   (using (s st :- delc-jtms-store)
-    (for-each (lambda (k) (hash-remove! s.branch-states k)) s.ephemeral-keys)
+    (for-each (lambda (k) (hash-remove! s.ephemeral-states k)) s.ephemeral-keys)
+    (hash-clear! s.ephemeral-states)
     (set! s.ephemeral-keys '())
     (void)))
 
+;; RT-19b: Reject cyclic self-witnesses & NEVER resurrect a dead/refuted node unless
+;; the registered support clause is genuinely alive AND node-id itself is not refuted!
 (def (delc-jtms-register-witness! (st : delc-jtms-store) node-id (clause-premises : :list))
   (using (s st :- delc-jtms-store)
-    (when (pair? clause-premises)
+    (when (and (pair? clause-premises)
+               (not (member node-id clause-premises)))
       (let ((cur (or (hash-get s.witness-clauses node-id) '())))
         (unless (member clause-premises cur)
           (hash-put! s.witness-clauses node-id (cons clause-premises cur)))
-        (hash-remove! s.dead-premises node-id)))
+        (let ((bs (delc-jtms-branch-state st node-id)))
+          (when (and (not (fx= bs +delc-sup-none-of+))
+                     (not (fx= bs +delc-sup-conflict+))
+                     (%clause-alive? st clause-premises))
+            (hash-remove! s.dead-premises node-id)))))
     (void)))
 
 (def (delc-jtms-premise-alive? (st : delc-jtms-store) premise-id) => :boolean
   (using (s st :- delc-jtms-store)
     (and (not (hash-get s.dead-premises premise-id))
-         (let ((bs (or (hash-get s.branch-states premise-id) +delc-sup-unknown+)))
+         (let ((bs (delc-jtms-branch-state st premise-id)))
            (and (not (fx= bs +delc-sup-none-of+))
                 (not (fx= bs +delc-sup-conflict+)))))))
 
@@ -168,15 +197,19 @@
           (else (lp (cdr xs))))))
 
 ;; PosBool Witness Polynomial evaluation: `(c1_1 ∧ c1_2 ...) ∨ (c2_1 ∧ c2_2 ...)`.
+;; RT-19b: A node directly refuted (`noneOf` or `conflict`) is NEVER supported, even with alive clauses!
 (def (delc-jtms-node-supported? (st : delc-jtms-store) node-id) => :boolean
   (using (s st :- delc-jtms-store)
-    (let ((clauses (hash-get s.witness-clauses node-id)))
-      (if (not (pair? clauses))
-        (delc-jtms-premise-alive? st node-id)
-        (let lp ((cs clauses))
-          (cond ((null? cs) #f)
-                ((%clause-alive? st (car cs)) #t)
-                (else (lp (cdr cs)))))))))
+    (let ((bs (delc-jtms-branch-state st node-id)))
+      (if (or (fx= bs +delc-sup-none-of+) (fx= bs +delc-sup-conflict+))
+        #f
+        (let ((clauses (hash-get s.witness-clauses node-id)))
+          (if (not (pair? clauses))
+            (delc-jtms-premise-alive? st node-id)
+            (let lp ((cs clauses))
+              (cond ((null? cs) #f)
+                    ((%clause-alive? st (car cs)) #t)
+                    (else (lp (cdr cs)))))))))))
 
 ;; Propagate premise invalidation across PosBool witness polynomials.
 ;; Returns `(values preserved-ids invalidated-ids)`:

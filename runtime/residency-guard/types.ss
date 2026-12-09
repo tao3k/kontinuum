@@ -67,6 +67,9 @@
                make-memory-floor-governor: [(.cc Function. inputs: [Integer] optional: [PlatformHeadroomPolicyRecord] outputs: [StructRecordType])]
                floor-governor-admit-model!: [(.cc Function. inputs: [StructRecordType StructRecordType] outputs: [StructRecordType])]
                floor-governor-release-model!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Bool])]
+               floor-governor-acquire-wave-borrow!: [(.cc Function. inputs: [StructRecordType Symbol Symbol] outputs: [Bool])]
+               floor-governor-release-wave-borrow!: [(.cc Function. inputs: [StructRecordType Symbol Symbol] outputs: [Bool])]
+               floor-governor-admit-allowed?: [(.cc Function. inputs: [StructRecordType] outputs: [Bool])]
                prototypes: [ResidencyGuardPrototypesType]
                contracts: [ResidencyGuardContractsType])
        identity: 'kontinuum.residency-guard.exports
