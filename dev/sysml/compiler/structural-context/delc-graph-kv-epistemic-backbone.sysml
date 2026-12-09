@@ -550,6 +550,72 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             leasedForkAndFreshMconeMerge;
     }
 
+    requirement def <'REQ-DELC-16'> SingleAuthorityLineagePoolTrajectoryRequirement {
+        doc /* Single-Authority Lineage Pool & Speculative Trajectory Session Convergence:
+             * (1) `std/algorithms/lineage-pool*.ss` mounted via Yuanxu Feature `(algorithms +lineage-pool)`
+             *     (`LineagePoolDrafter.`, `StdLineagePoolFeatureContract`) is the sole authoritative
+             *     lineage-shared trajectory drafter, Ascent lineage-graph acyclicity/quarantine store,
+             *     and per-request trajectory session ledger (`lineage-pool-core.ss`, `lineage-pool-session.ss`,
+             *     `lineage-pool.ss`), with ZERO raw unguarded mutexes across `server/kv-tiering-plane/`
+             *     and `std/algorithms/lineage-pool*.ss`;
+             * (2) Lock-free Seqlock trajectory reads MUST dual-fence policy epoch, quarantine count,
+             *     parent count, close flag, and even slot parity across read entry and commit so
+             *     concurrent quarantine or parent-link mutations never leak poisoned drafts;
+             * (3) Parent-link cycle detection and transitive quarantine closure MUST walk the full
+             *     finite lineage graph without fixed depth truncation;
+             * (4) Every Seqlock write section MUST restore even quiescent sequence parity on both
+             *     normal completion and unwind, and exact-once atomic close MUST reject all subsequent
+             *     mutations and drafts fail-closed;
+             * (5) Per-request streaming publication cursors MUST advance monotonically with exact
+             *     single-token bigram seam overlap under serialized session-ledger ownership, and
+             *     request completion MUST clean all per-request session records and evict uncommitted
+             *     mid-stream chunks on aborted completion without leak. */
+    }
+
+    requirement <'REQ-DELC-16'> reqDelc16 : SingleAuthorityLineagePoolTrajectoryRequirement;
+
+    calc def SingleAuthorityLineagePoolSafe {
+        in parallelServerLineageEngines : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in lineageFeatureMounted : Boolean;
+        in seqlockDualPolicyFenced : Boolean;
+        in fullGraphAcyclicAndQuarantined : Boolean;
+        in seqlockUnwindEvenParity : Boolean;
+        in exactOnceCloseFence : Boolean;
+        in quarantinedDraftLeakCount : Integer;
+        in policyEpochBefore : Integer;
+        in policyEpochAfter : Integer;
+        in slotSeqAfterWrite : Integer;
+        in prevStreamCursor : Integer;
+        in nextStreamCursor : Integer;
+        in streamStride : Integer;
+        in seamOverlapTokens : Integer;
+        in activeLineages : Integer;
+        in maxLineages : Integer;
+        in closedPoolRejectsOps : Boolean;
+        return ok : Boolean =
+            (parallelServerLineageEngines == 0) and
+            (rawUnguardedMutexCount == 0) and
+            lineageFeatureMounted and
+            seqlockDualPolicyFenced and
+            fullGraphAcyclicAndQuarantined and
+            seqlockUnwindEvenParity and
+            exactOnceCloseFence and
+            (quarantinedDraftLeakCount == 0) and
+            (policyEpochBefore >= 0) and
+            (policyEpochAfter >= policyEpochBefore) and
+            (slotSeqAfterWrite >= 0) and
+            ((slotSeqAfterWrite % 2) == 0) and
+            (prevStreamCursor >= 0) and
+            (streamStride >= 1) and
+            (nextStreamCursor >= prevStreamCursor + streamStride) and
+            ((prevStreamCursor == 0 and seamOverlapTokens == 0) or
+             (prevStreamCursor > 0 and seamOverlapTokens == 1)) and
+            (activeLineages >= 0) and
+            (activeLineages <= maxLineages) and
+            closedPoolRejectsOps;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -590,6 +656,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
         attribute p15Wave4RedTeamClosure : Boolean =
             Wave4RedTeamClosureSafe(true, true, true, true, true, true);
+        attribute p16SingleAuthorityLineagePool : Boolean =
+            SingleAuthorityLineagePoolSafe(0, 0, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -650,6 +718,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not Wave4RedTeamClosureSafe(false, false, true, true, true, true);
         attribute n29RejectUnleasedForkOrStaleMconeMerge : Boolean =
             not Wave4RedTeamClosureSafe(true, true, true, true, true, false);
+        attribute n30RejectParallelServerLineageOrRawMutex : Boolean =
+            not SingleAuthorityLineagePoolSafe(1, 8, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
+        attribute n31RejectSeqlockQuarantineLeakOrOddParity : Boolean =
+            not SingleAuthorityLineagePoolSafe(0, 0, true, false, true, false, true, 1, 4, 5, 11, 4, 8, 4, 1, 16, 32, true);
+        attribute n32RejectCursorRegressionOrTruncatedCycleCheck : Boolean =
+            not SingleAuthorityLineagePoolSafe(0, 0, true, true, false, true, true, 0, 4, 5, 12, 8, 6, 4, 0, 16, 32, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -658,6 +732,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
             p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
+            p16SingleAuthorityLineagePool and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -671,6 +746,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n22RejectParallelServerKvWheel and n23RejectUnwiredServerPlannerBypass and
             n24RejectConcurrentSliceClobberOrRawMutex and n25RejectParallelServerStrataEngine and
             n26RejectStolenPinOrGpuFenceBypass and n27RejectNegativeTrafficWindowOrPinnedDrift and
-            n28RejectFabricRevokeResurrectOrPackUaf and n29RejectUnleasedForkOrStaleMconeMerge;
+            n28RejectFabricRevokeResurrectOrPackUaf and n29RejectUnleasedForkOrStaleMconeMerge and
+            n30RejectParallelServerLineageOrRawMutex and n31RejectSeqlockQuarantineLeakOrOddParity and
+            n32RejectCursorRegressionOrTruncatedCycleCheck;
     }
 }

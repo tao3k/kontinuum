@@ -3,25 +3,31 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Zero-FFI Lock-Free SRFI-230 Seqlock Lineage-Shared Speculative Trajectory
-;;; Drafter (`std/algorithms/lineage-pool.ss`, ADR-0190 / ADR-0192 / ADR-0193).
+;;; Drafter & Single-Authority Session Engine (`std/algorithms/lineage-pool.ss`).
 ;;;
-;;; Imports slot storage & Ascent lineage hooks from `lineage-pool-core.ss` and
-;;; provides:
-;;;   - Zero-allocation lock-free SRFI-230 Seqlock single-branch proposer
+;;; Combines:
+;;;   - Dual-fenced lock-free SRFI-230 Seqlock single-branch proposer
 ;;;     (`lineage-pool-propose-ngram!`, `lineage-pool-propose-vsync!`, `lineage-pool-propose-ex!`)
 ;;;   - Caller-reusable zero-alloc multi-branch tree drafting (`lineage-pool-make-scratch`,
 ;;;     `lineage-pool-propose-tree-scratch!`)
-;;;   - Canonical POO prototype `LineagePoolDrafter.` (`0` C FFI).
+;;;   - Authoritative per-request trajectory session ledger (`lineage-pool-session.ss`)
+;;;   - Tracked CLOS-MOP serving-regime specialization on `LineagePoolDrafter.`.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def)
-        (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects
         (only-in :tao3k/kontinuum/std/algorithms/smooth-roofline vsync-tree-width-clamp)
-        "./lineage-pool-core.ss")
+        "./lineage-pool-core.ss"
+        "./lineage-pool-session.ss")
 
 (export LineagePoolDrafter.
         lineage-pool?
         lineage-pool-create
+        lineage-pool-closed?
+        lineage-pool-close!
+        lineage-pool-policy-epoch
         lineage-pool-make-scratch
         lineage-pool-clear-all!
         lineage-pool-evict!
@@ -40,7 +46,34 @@
         lineage-pool-ancestors
         lineage-pool-ascent-facts
         spec-propose-ngram!
-        spec-propose-tree!)
+        spec-propose-tree!
+        +lp-default-stream-stride+
+        (struct-out spec-phase-ctrl)
+        (struct-out req-hist-buf)
+        (struct-out lineage-session-ledger)
+        lineage-session-create
+        lineage-session-pool
+        lineage-session-closed?
+        lineage-session-close!
+        lineage-session-clear-all!
+        lineage-session-metrics
+        lineage-session-active-requests
+        lineage-session-get-or-init-spec-ctrl!
+        lineage-session-take-spec-ctrl!
+        lineage-session-mark-disable-draft!
+        lineage-session-draft-disabled?
+        lineage-session-cleanup-draft-flag!
+        lineage-session-cleanup-hist!
+        lineage-session-sync-history-s32!
+        lineage-session-publish-stream-chunk!
+        lineage-session-publish-trajectory!
+        lineage-session-publish-recent-slice!
+        lineage-session-publish-prompt-gen-seam!
+        lineage-session-cleanup-request!
+        salt-lineage-key-with-producer
+        fnv64-chain
+        structural-trigger-piece?
+        hard-json-anchor-piece?)
 
 (def (%lp-cand-copy-src! (dst : :s32vector) (src : :s32vector) (src-off : :fixnum) (cnt : :fixnum))
   (let lp ((k 0))
@@ -152,142 +185,157 @@
                               (lp (fx- p 1) nf))))))))
                 (lp (fx- p 1) found)))))))))
 
-;; Lock-free SRFI-230 Seqlock single-branch (`max-b == 1`) zero-alloc hot path.
-;; Returns `#f` ONLY if concurrent write/quarantine/parent-link requires the
-;; 2-level locked fallback; otherwise returns exact draft length (`>= 0`).
+;; Dual-fenced lock-free SRFI-230 Seqlock single-branch zero-alloc hot path.
+;; Returns `0` immediately when closed; returns `#f` ONLY when concurrent write,
+;; policy-epoch shift, quarantine, or parent-link requires the 2-level locked path.
 (def (%lp-try-propose-ngram-seqlock! pool key (history : :s32vector) (hist-len : :fixnum)
                                      (max-w : :fixnum) (min-n : :fixnum) (max-n : :fixnum)
                                      (out-drafts : :s32vector) (out-off : :fixnum)
                                      out-meta2 out-from-pool)
-  (let ((pool-ok?
-          (or (not (lineage-pool? pool))
-              (not (integer? key))
-              (= key 0)
-              (fx< max-n min-n)
-              (and (fx= (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)) 0)
-                   (fx= (atomic-fxbox-ref (lineage-pool-parent-cnt-box pool) (memory-order acquire)) 0)))))
-    (if (not pool-ok?)
-      #f
-      (let* ((use-pool? (and (lineage-pool? pool) (integer? key) (not (= key 0)) (fx>= max-n min-n)))
-             (sl (if use-pool? (%lp-dir-lookup-lockfree pool key) #f))
-             (best-mlen 0) (best-take 0) (best-from 0) (torn? #f))
-        (when sl
-          (let* ((sbox (lp-slot-seq-box sl))
-                 (s1   (atomic-fxbox-ref sbox (memory-order acquire))))
-            (if (not (fx= (fxand s1 1) 0))
-              (set! torn? #t)
-              (let ((rc     (lineage-pool-ring-cap pool))
-                    (sl-len (lp-slot-len sl)))
-                (when (and (= (lp-slot-key sl) key) (fx>= sl-len 3) (fx<= sl-len rc))
-                  (let* ((stoks (lp-slot-tokens sl))
-                         (sprev (lp-slot-prev sl))
-                         (shead (lp-slot-head sl))
-                         (last0 (s32vector-ref history (fx- hist-len 2)))
-                         (last1 (s32vector-ref history (fx- hist-len 1)))
-                         (h     (%lp-bigram-hash last0 last1))
-                         (bpos  -1))
-                    (let lp-p ((cur (s32vector-ref shead h)) (probes 0))
-                      (when (and (fx>= cur 0) (fx< cur rc) (fx< probes +lp-hash-probes+))
-                        (let ((nxt (s32vector-ref sprev cur)) (p cur))
-                          (if (or (fx>= (fx+ p 2) sl-len)
-                                  (not (fx= (s32vector-ref stoks p) last0))
-                                  (not (fx= (s32vector-ref stoks (fx+ p 1)) last1))
-                                  (fx= (s32vector-ref stoks (fx+ p 2)) +lp-sep+))
-                            (lp-p nxt (fx+ probes 1))
-                            (let ((mlen
-                                    (let lm ((m 2))
-                                      (if (and (fx< m max-n) (fx>= p (fx- m 1)))
-                                        (let ((tk (s32vector-ref stoks (fx- p (fx- m 1)))))
-                                          (if (or (fx= tk +lp-sep+)
-                                                  (not (fx= tk (s32vector-ref history (fx- hist-len 1 m)))))
-                                            m
-                                            (lm (fx+ m 1))))
-                                        m))))
-                              (if (fx< mlen min-n)
-                                (lp-p nxt (fx+ probes 1))
-                                (let* ((start (fx+ p 2))
-                                       (take
-                                         (let lt ((k 0))
-                                           (if (and (fx< k max-w) (fx< (fx+ start k) sl-len))
-                                             (if (fx= (s32vector-ref stoks (fx+ start k)) +lp-sep+)
-                                               k (lt (fx+ k 1)))
-                                             k))))
-                                  (when (and (fx> take 0)
-                                             (or (fx> mlen best-mlen)
-                                                 (and (fx= mlen best-mlen) (fx= best-take 0))
-                                                 (and (fx= mlen best-mlen)
-                                                      (fx= (s32vector-ref stoks start)
-                                                           (s32vector-ref stoks (fx+ bpos 2)))
-                                                      (fx> take best-take))))
-                                    (set! best-mlen mlen) (set! best-take take)
-                                    (set! best-from 1)    (set! bpos p))
-                                  (unless (and (fx= best-mlen max-n) (fx= best-take max-w))
-                                    (lp-p nxt (fx+ probes 1))))))))))
-                    (when (fx> best-take 0)
-                      (let ((start (fx+ bpos 2)))
-                        (let lpc ((k 0))
-                          (when (fx< k best-take)
-                            (s32vector-set! out-drafts (fx+ out-off k) (s32vector-ref stoks (fx+ start k)))
-                            (lpc (fx+ k 1))))))))
-                (let ((s2 (atomic-fxbox-ref sbox (memory-order acquire))))
-                  (when (or (not (fx= s1 s2))
-                            (and (fx> best-take 0) (not (= (lp-slot-key sl) key))))
-                    (set! torn? #t)))))))
-        (if torn?
+  (let* ((has-pool? (lineage-pool? pool))
+         (closed1   (if has-pool? (lineage-pool-closed? pool) #f)))
+    (if closed1
+      0
+      (let* ((pe1   (if has-pool? (lineage-pool-policy-epoch pool) 0))
+             (qcnt1 (if has-pool? (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)) 0))
+             (pcnt1 (if has-pool? (atomic-fxbox-ref (lineage-pool-parent-cnt-box pool) (memory-order acquire)) 0))
+             (pool-ok?
+               (or (not has-pool?)
+                   (not (integer? key))
+                   (= key 0)
+                   (fx< max-n min-n)
+                   (and (fx= qcnt1 0) (fx= pcnt1 0)))))
+        (if (not pool-ok?)
           #f
-          (begin
-            (when (fx>= hist-len 4)
-              (let ((own-max-n (if (fx> hist-len (fx+ +lp-max-ngram+ 1)) +lp-max-ngram+ (fx- hist-len 2)))
-                    (scan-lim  (if (lineage-pool? pool) +lp-own-scans+ 0)))
-                (when (and (fx>= own-max-n min-n) (fx> own-max-n best-mlen))
-                  (let ((last0 (s32vector-ref history (fx- hist-len 2)))
-                        (last1 (s32vector-ref history (fx- hist-len 1)))
-                        (own-pos -1))
-                    (let lp ((p (fx- hist-len 4)) (found 0))
-                      (when (and (fx>= p 0) (or (fx<= scan-lim 0) (fx< found scan-lim)))
-                        (if (and (fx= (s32vector-ref history p) last0)
-                                 (fx= (s32vector-ref history (fx+ p 1)) last1))
-                          (let* ((start (fx+ p 2)) (avail (fx- hist-len start)))
-                            (if (fx<= avail 0)
-                              (lp (fx- p 1) found)
-                              (let ((mlen
-                                      (let lm ((m 2))
-                                        (if (and (fx< m own-max-n)
-                                                 (fx>= (fx- p (fx- m 1)) 0)
-                                                 (fx= (s32vector-ref history (fx- p (fx- m 1)))
-                                                      (s32vector-ref history (fx- hist-len 1 m))))
-                                          (lm (fx+ m 1)) m))))
-                                (if (fx< mlen min-n)
+          (let* ((use-pool? (and has-pool? (integer? key) (not (= key 0)) (fx>= max-n min-n)))
+                 (sl (if use-pool? (%lp-dir-lookup-lockfree pool key) #f))
+                 (best-mlen 0) (best-take 0) (best-from 0) (torn? #f))
+            (when sl
+              (let* ((sbox (lp-slot-seq-box sl))
+                     (s1   (atomic-fxbox-ref sbox (memory-order acquire))))
+                (if (not (fx= (fxand s1 1) 0))
+                  (set! torn? #t)
+                  (let ((rc     (lineage-pool-ring-cap pool))
+                        (sl-len (lp-slot-len sl)))
+                    (when (and (= (lp-slot-key sl) key) (fx>= sl-len 3) (fx<= sl-len rc))
+                      (let* ((stoks (lp-slot-tokens sl))
+                             (sprev (lp-slot-prev sl))
+                             (shead (lp-slot-head sl))
+                             (last0 (s32vector-ref history (fx- hist-len 2)))
+                             (last1 (s32vector-ref history (fx- hist-len 1)))
+                             (h     (%lp-bigram-hash last0 last1))
+                             (bpos  -1))
+                        (let lp-p ((cur (s32vector-ref shead h)) (probes 0))
+                          (when (and (fx>= cur 0) (fx< cur rc) (fx< probes +lp-hash-probes+))
+                            (let ((nxt (s32vector-ref sprev cur)) (p cur))
+                              (if (or (fx>= (fx+ p 2) sl-len)
+                                      (not (fx= (s32vector-ref stoks p) last0))
+                                      (not (fx= (s32vector-ref stoks (fx+ p 1)) last1))
+                                      (fx= (s32vector-ref stoks (fx+ p 2)) +lp-sep+))
+                                (lp-p nxt (fx+ probes 1))
+                                (let ((mlen
+                                        (let lm ((m 2))
+                                          (if (and (fx< m max-n) (fx>= p (fx- m 1)))
+                                            (let ((tk (s32vector-ref stoks (fx- p (fx- m 1)))))
+                                              (if (or (fx= tk +lp-sep+)
+                                                      (not (fx= tk (s32vector-ref history (fx- hist-len 1 m)))))
+                                                m
+                                                (lm (fx+ m 1))))
+                                            m))))
+                                  (if (fx< mlen min-n)
+                                    (lp-p nxt (fx+ probes 1))
+                                    (let* ((start (fx+ p 2))
+                                           (take
+                                             (let lt ((k 0))
+                                               (if (and (fx< k max-w) (fx< (fx+ start k) sl-len))
+                                                 (if (fx= (s32vector-ref stoks (fx+ start k)) +lp-sep+)
+                                                   k (lt (fx+ k 1)))
+                                                 k))))
+                                      (when (and (fx> take 0)
+                                                 (or (fx> mlen best-mlen)
+                                                     (and (fx= mlen best-mlen) (fx= best-take 0))
+                                                     (and (fx= mlen best-mlen)
+                                                          (fx= (s32vector-ref stoks start)
+                                                               (s32vector-ref stoks (fx+ bpos 2)))
+                                                          (fx> take best-take))))
+                                        (set! best-mlen mlen) (set! best-take take)
+                                        (set! best-from 1)    (set! bpos p))
+                                      (unless (and (fx= best-mlen max-n) (fx= best-take max-w))
+                                        (lp-p nxt (fx+ probes 1))))))))))
+                        (when (fx> best-take 0)
+                          (let ((start (fx+ bpos 2)))
+                            (let lpc ((k 0))
+                              (when (fx< k best-take)
+                                (s32vector-set! out-drafts (fx+ out-off k) (s32vector-ref stoks (fx+ start k)))
+                                (lpc (fx+ k 1))))))))
+                    ;; Dual-fence validation across slot seq, policy epoch, quarantine, parent, and close.
+                    (let ((s2      (atomic-fxbox-ref sbox (memory-order acquire)))
+                          (pe2     (lineage-pool-policy-epoch pool))
+                          (qcnt2   (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)))
+                          (pcnt2   (atomic-fxbox-ref (lineage-pool-parent-cnt-box pool) (memory-order acquire)))
+                          (closed2 (lineage-pool-closed? pool)))
+                      (when (or closed2
+                                (not (fx= s1 s2))
+                                (not (fx= pe1 pe2))
+                                (not (fx= qcnt2 0))
+                                (not (fx= pcnt2 0))
+                                (and (fx> best-take 0) (not (= (lp-slot-key sl) key))))
+                        (set! torn? #t)))))))
+            (if torn?
+              #f
+              (begin
+                (when (fx>= hist-len 4)
+                  (let ((own-max-n (if (fx> hist-len (fx+ +lp-max-ngram+ 1)) +lp-max-ngram+ (fx- hist-len 2)))
+                        (scan-lim  (if has-pool? +lp-own-scans+ 0)))
+                    (when (and (fx>= own-max-n min-n) (fx> own-max-n best-mlen))
+                      (let ((last0 (s32vector-ref history (fx- hist-len 2)))
+                            (last1 (s32vector-ref history (fx- hist-len 1)))
+                            (own-pos -1))
+                        (let lp ((p (fx- hist-len 4)) (found 0))
+                          (when (and (fx>= p 0) (or (fx<= scan-lim 0) (fx< found scan-lim)))
+                            (if (and (fx= (s32vector-ref history p) last0)
+                                     (fx= (s32vector-ref history (fx+ p 1)) last1))
+                              (let* ((start (fx+ p 2)) (avail (fx- hist-len start)))
+                                (if (fx<= avail 0)
                                   (lp (fx- p 1) found)
-                                  (let ((take (if (fx< avail max-w) avail max-w)))
-                                    (when (or (fx> mlen best-mlen)
-                                              (and (fx= best-from 0) (fx= mlen best-mlen)
-                                                   (fx>= own-pos 0)
-                                                   (fx= (s32vector-ref history start)
-                                                        (s32vector-ref history (fx+ own-pos 2)))
-                                                   (fx> take best-take)))
-                                      (set! best-mlen mlen) (set! best-take take)
-                                      (set! best-from 0)    (set! own-pos p))
-                                    (let ((nf (fx+ found 1)))
-                                      (unless (and (fx= best-mlen own-max-n) (fx= best-take max-w))
-                                        (lp (fx- p 1) nf))))))))
-                          (lp (fx- p 1) found))))
-                    (when (fx>= own-pos 0)
-                      (let ((start (fx+ own-pos 2)))
-                        (let lpo ((k 0))
-                          (when (fx< k best-take)
-                            (s32vector-set! out-drafts (fx+ out-off k) (s32vector-ref history (fx+ start k)))
-                            (lpo (fx+ k 1))))))))))
-            (when (fx> best-take 0)
-              (when (and (s32vector? out-meta2) (fx>= (s32vector-length out-meta2) 2))
-                (s32vector-set! out-meta2 0 best-mlen) (s32vector-set! out-meta2 1 best-from))
-              (when (and (u32vector? out-meta2) (fx>= (u32vector-length out-meta2) 2))
-                (u32vector-set! out-meta2 0 best-mlen) (u32vector-set! out-meta2 1 best-from))
-              (when (and (s32vector? out-from-pool) (fx>= (s32vector-length out-from-pool) 1))
-                (s32vector-set! out-from-pool 0 best-from))
-              (when (and (fx> best-from 0) (lineage-pool? pool))
-                (%lp-record-hit! pool key)))
-            best-take))))))
+                                  (let ((mlen
+                                          (let lm ((m 2))
+                                            (if (and (fx< m own-max-n)
+                                                     (fx>= (fx- p (fx- m 1)) 0)
+                                                     (fx= (s32vector-ref history (fx- p (fx- m 1)))
+                                                          (s32vector-ref history (fx- hist-len 1 m))))
+                                              (lm (fx+ m 1)) m))))
+                                    (if (fx< mlen min-n)
+                                      (lp (fx- p 1) found)
+                                      (let ((take (if (fx< avail max-w) avail max-w)))
+                                        (when (or (fx> mlen best-mlen)
+                                                  (and (fx= best-from 0) (fx= mlen best-mlen)
+                                                       (fx>= own-pos 0)
+                                                       (fx= (s32vector-ref history start)
+                                                            (s32vector-ref history (fx+ own-pos 2)))
+                                                       (fx> take best-take)))
+                                          (set! best-mlen mlen) (set! best-take take)
+                                          (set! best-from 0)    (set! own-pos p))
+                                        (let ((nf (fx+ found 1)))
+                                          (unless (and (fx= best-mlen own-max-n) (fx= best-take max-w))
+                                            (lp (fx- p 1) nf))))))))
+                              (lp (fx- p 1) found))))
+                        (when (fx>= own-pos 0)
+                          (let ((start (fx+ own-pos 2)))
+                            (let lpo ((k 0))
+                              (when (fx< k best-take)
+                                (s32vector-set! out-drafts (fx+ out-off k) (s32vector-ref history (fx+ start k)))
+                                (lpo (fx+ k 1))))))))))
+                (when (fx> best-take 0)
+                  (when (and (s32vector? out-meta2) (fx>= (s32vector-length out-meta2) 2))
+                    (s32vector-set! out-meta2 0 best-mlen) (s32vector-set! out-meta2 1 best-from))
+                  (when (and (u32vector? out-meta2) (fx>= (u32vector-length out-meta2) 2))
+                    (u32vector-set! out-meta2 0 best-mlen) (u32vector-set! out-meta2 1 best-from))
+                  (when (and (s32vector? out-from-pool) (fx>= (s32vector-length out-from-pool) 1))
+                    (s32vector-set! out-from-pool 0 best-from))
+                  (when (and (fx> best-from 0) has-pool?)
+                    (%lp-record-hit! pool key)))
+                best-take))))))))
 
 (def (%lp-propose-tree-core! pool key (history : :s32vector) (hist-len : :fixnum)
                              (max-w0 : :fixnum) (min-ngram0 : :fixnum) (max-b0 : :fixnum)
@@ -299,7 +347,8 @@
     (u32vector-set! out-meta2 0 0) (u32vector-set! out-meta2 1 0))
   (when (and (s32vector? out-from-pool) (fx>= (s32vector-length out-from-pool) 1))
     (s32vector-set! out-from-pool 0 0))
-  (if (or (fx<= max-w0 0) (fx<= max-b0 0) (fx< hist-len 2) (fx< out-off 0)
+  (if (or (and (lineage-pool? pool) (lineage-pool-closed? pool))
+          (fx<= max-w0 0) (fx<= max-b0 0) (fx< hist-len 2) (fx< out-off 0)
           (fx> hist-len (s32vector-length history)))
     0
     (let* ((max-b (if (fx> max-b0 4) 4 max-b0))
@@ -310,68 +359,72 @@
            (tmp   (if (lp-scratch? scratch) (lp-scratch-tmp scratch) (make-s32vector +lp-max-w+ 0)))
            (count-box (if (lp-scratch? scratch)
                         (let ((cb (lp-scratch-count-box scratch))) (set-box! cb 0) cb)
-                        (box 0))))
+                        (box 0)))
+           (quarantined? #f))
       (when (and (lineage-pool? pool) (integer? key) (not (= key 0)) (fx>= max-n min-n))
-        (let* ((mu (lineage-pool-mu pool))
-               (rc (lineage-pool-ring-cap pool))
+        (let* ((rc    (lineage-pool-ring-cap pool))
                (last0 (s32vector-ref history (fx- hist-len 2)))
                (last1 (s32vector-ref history (fx- hist-len 1)))
-               (h (%lp-bigram-hash last0 last1))
+               (h     (%lp-bigram-hash last0 last1))
                (probe-pairs
-                 (begin
-                   (mutex-lock! mu)
-                   (let ((res
-                           (if (%lp-chain-quarantined-locked? pool key)
-                             '()
-                             (let ((ktbl (lineage-pool-key-tbl pool)))
-                               (let lp-k ((ks (cons key (%lp-ancestors-locked pool key 8))) (acc '()))
-                                 (if (null? ks)
-                                   (reverse acc)
-                                   (let* ((pk (car ks)) (sl (hash-get ktbl pk)))
-                                     (lp-k (cdr ks) (if sl (cons (cons pk sl) acc) acc)))))))))
-                     (mutex-unlock! mu)
-                     res))))
+                 (with-owned-mutex-wait (lineage-pool-mu pool)
+                   (cond
+                    ((lineage-pool-closed? pool)
+                     (set! quarantined? #t)
+                     '())
+                    ((%lp-chain-quarantined-locked? pool key)
+                     (set! quarantined? #t)
+                     '())
+                    (else
+                     (let ((ktbl (lineage-pool-key-tbl pool)))
+                       (let lp-k ((ks (cons key (%lp-ancestors-full-locked pool key))) (acc '()))
+                         (if (null? ks)
+                           (reverse acc)
+                           (let* ((pk (car ks)) (sl (hash-get ktbl pk)))
+                             (lp-k (cdr ks) (if sl (cons (cons pk sl) acc) acc)))))))))))
           (for-each
             (lambda (pair)
-              (let* ((pk (car pair)) (sl (cdr pair)) (smu (lp-slot-mu sl)))
-                (mutex-lock! smu)
-                (when (and (= (lp-slot-key sl) pk) (fx>= (lp-slot-len sl) 3))
-                  (let ((sl-len (lp-slot-len sl)) (stoks (lp-slot-tokens sl))
-                        (sprev  (lp-slot-prev sl)) (shead (lp-slot-head sl)))
-                    (let lp-p ((cur (s32vector-ref shead h)) (probes 0))
-                      (when (and (fx>= cur 0) (fx< cur rc) (fx< probes +lp-hash-probes+))
-                        (let ((nxt (s32vector-ref sprev cur)) (p cur))
-                          (if (or (fx>= (fx+ p 2) sl-len)
-                                  (not (fx= (s32vector-ref stoks p) last0))
-                                  (not (fx= (s32vector-ref stoks (fx+ p 1)) last1))
-                                  (fx= (s32vector-ref stoks (fx+ p 2)) +lp-sep+))
-                            (lp-p nxt (fx+ probes 1))
-                            (let ((mlen
-                                    (let lm ((m 2))
-                                      (if (and (fx< m max-n) (fx>= p (fx- m 1)))
-                                        (let ((tk (s32vector-ref stoks (fx- p (fx- m 1)))))
-                                          (if (or (fx= tk +lp-sep+)
-                                                  (not (fx= tk (s32vector-ref history (fx- hist-len 1 m)))))
-                                            m (lm (fx+ m 1))))
-                                        m))))
-                              (if (fx< mlen min-n)
-                                (lp-p nxt (fx+ probes 1))
-                                (let* ((start (fx+ p 2))
-                                       (take
-                                         (let lt ((k 0))
-                                           (if (and (fx< k max-w) (fx< (fx+ start k) sl-len))
-                                             (let ((tk (s32vector-ref stoks (fx+ start k))))
-                                               (if (fx= tk +lp-sep+)
-                                                 k (begin (s32vector-set! tmp k tk) (lt (fx+ k 1)))))
-                                             k))))
-                                  (when (fx> take 0)
-                                    (%lp-insert-cand! cands count-box max-b mlen take 1 tmp 0))
-                                  (unless (and (fx= max-b 1) (fx= mlen max-n) (fx= take max-w))
-                                    (lp-p nxt (fx+ probes 1))))))))))))
-                (mutex-unlock! smu)))
+              (let ((pk (car pair)) (sl (cdr pair)))
+                (with-owned-mutex-wait (lp-slot-mu sl)
+                  (when (and (not (lineage-pool-closed? pool))
+                             (= (lp-slot-key sl) pk)
+                             (fx>= (lp-slot-len sl) 3))
+                    (let ((sl-len (lp-slot-len sl)) (stoks (lp-slot-tokens sl))
+                          (sprev  (lp-slot-prev sl)) (shead (lp-slot-head sl)))
+                      (let lp-p ((cur (s32vector-ref shead h)) (probes 0))
+                        (when (and (fx>= cur 0) (fx< cur rc) (fx< probes +lp-hash-probes+))
+                          (let ((nxt (s32vector-ref sprev cur)) (p cur))
+                            (if (or (fx>= (fx+ p 2) sl-len)
+                                    (not (fx= (s32vector-ref stoks p) last0))
+                                    (not (fx= (s32vector-ref stoks (fx+ p 1)) last1))
+                                    (fx= (s32vector-ref stoks (fx+ p 2)) +lp-sep+))
+                              (lp-p nxt (fx+ probes 1))
+                              (let ((mlen
+                                      (let lm ((m 2))
+                                        (if (and (fx< m max-n) (fx>= p (fx- m 1)))
+                                          (let ((tk (s32vector-ref stoks (fx- p (fx- m 1)))))
+                                            (if (or (fx= tk +lp-sep+)
+                                                    (not (fx= tk (s32vector-ref history (fx- hist-len 1 m)))))
+                                              m (lm (fx+ m 1))))
+                                          m))))
+                                (if (fx< mlen min-n)
+                                  (lp-p nxt (fx+ probes 1))
+                                  (let* ((start (fx+ p 2))
+                                         (take
+                                           (let lt ((k 0))
+                                             (if (and (fx< k max-w) (fx< (fx+ start k) sl-len))
+                                               (let ((tk (s32vector-ref stoks (fx+ start k))))
+                                                 (if (fx= tk +lp-sep+)
+                                                   k (begin (s32vector-set! tmp k tk) (lt (fx+ k 1)))))
+                                               k))))
+                                    (when (fx> take 0)
+                                      (%lp-insert-cand! cands count-box max-b mlen take 1 tmp 0))
+                                    (unless (and (fx= max-b 1) (fx= mlen max-n) (fx= take max-w))
+                                      (lp-p nxt (fx+ probes 1)))))))))))))))
             probe-pairs)))
-      (%lp-collect-own-history! history hist-len max-w min-n max-b cands count-box
-                                (if (lineage-pool? pool) +lp-own-scans+ 0))
+      (unless quarantined?
+        (%lp-collect-own-history! history hist-len max-w min-n max-b cands count-box
+                                  (if (lineage-pool? pool) +lp-own-scans+ 0)))
       (let ((cnt (unbox count-box)))
         (if (fx= cnt 0)
           0
@@ -410,7 +463,8 @@
     (u32vector-set! out-meta2 0 0) (u32vector-set! out-meta2 1 0))
   (when (and (s32vector? out-from-pool) (fx>= (s32vector-length out-from-pool) 1))
     (s32vector-set! out-from-pool 0 0))
-  (if (or (fx<= max-w0 0) (fx< hist-len 2) (fx< out-off 0)
+  (if (or (and (lineage-pool? pool) (lineage-pool-closed? pool))
+          (fx<= max-w0 0) (fx< hist-len 2) (fx< out-off 0)
           (fx> hist-len (s32vector-length history)))
     0
     (let* ((max-w (if (fx> max-w0 +lp-max-w+) +lp-max-w+ max-w0))
@@ -455,6 +509,7 @@
                                   (out-drafts : :s32vector))
   (cond
    (forced-singleton? (values 'tier0-forced-zero-dram 0))
+   ((and (lineage-pool? pool) (lineage-pool-closed? pool)) (values 'closed-pool 0))
    ((and (lineage-pool? pool) (lineage-pool-quarantined? pool key)) (values 'quarantined-dead-cone 0))
    (else
     (let* ((eff-w (fxmin (fxmin req-w +lp-max-w+)
@@ -474,6 +529,9 @@
                           out-branch-tokens 0 out-branch-lens #f #f #f))
 
 (def %lp-create         lineage-pool-create)
+(def %lp-closed?        lineage-pool-closed?)
+(def %lp-close!         lineage-pool-close!)
+(def %lp-policy-epoch   lineage-pool-policy-epoch)
 (def %lp-make-scratch   lineage-pool-make-scratch)
 (def %lp-clear-all!     lineage-pool-clear-all!)
 (def %lp-evict!         lineage-pool-evict!)
@@ -493,6 +551,11 @@
 (def %lp-quarantined?   lineage-pool-quarantined?)
 (def %lp-ancestors      lineage-pool-ancestors)
 (def %lp-ascent-facts   lineage-pool-ascent-facts)
+(def %lp-make-session   lineage-session-create)
+(def %lp-sess-close!    lineage-session-close!)
+(def %lp-sess-clear!    lineage-session-clear-all!)
+(def %lp-sess-metrics   lineage-session-metrics)
+(def %lp-salt-key       salt-lineage-key-with-producer)
 
 (.def (LineagePoolDrafter. self [AlgorithmEngineBase.])
   feature-name: 'lineage-pool
@@ -500,6 +563,9 @@
   zero-ulp-exact?: #t
   zero-ffi?: #t
   create:                (lambda (max-lineages ring-cap) (%lp-create max-lineages ring-cap))
+  closed?:               (lambda (pool) (%lp-closed? pool))
+  close!:                (lambda (pool) (%lp-close! pool))
+  policy-epoch:          (lambda (pool) (%lp-policy-epoch pool))
   make-scratch:          (lambda () (%lp-make-scratch))
   clear-all!:            (lambda (pool) (%lp-clear-all! pool))
   evict!:                (lambda (pool key) (%lp-evict! pool key))
@@ -523,4 +589,52 @@
   quarantine!:           (lambda (pool key) (%lp-quarantine! pool key))
   quarantined?:          (lambda (pool key) (%lp-quarantined? pool key))
   ancestors:             (lambda (pool key) (%lp-ancestors pool key))
-  ascent-facts:          (lambda (pool) (%lp-ascent-facts pool)))
+  ascent-facts:          (lambda (pool) (%lp-ascent-facts pool))
+  make-session-ledger:   (lambda (ml rc stride) (%lp-make-session ml rc stride))
+  session-close!:        (lambda (ledger) (%lp-sess-close! ledger))
+  session-clear-all!:    (lambda (ledger) (%lp-sess-clear! ledger))
+  session-metrics:       (lambda (ledger) (%lp-sess-metrics ledger))
+  salt-key:              (lambda (base prod) (%lp-salt-key base prod)))
+
+(def (%lp-ctx-get ctx key default)
+  (let ((p (and (list? ctx) (assq key ctx))))
+    (if p (cdr p) default)))
+
+(defmethod/tracked (engine-contract-admissible? (eng (prototype LineagePoolDrafter.)) ctx)
+  (qualifier contract-and)
+  (let ((ml    (%lp-ctx-get ctx 'max-lineages 32))
+        (rc    (%lp-ctx-get ctx 'ring-cap 4096))
+        (open? (%lp-ctx-get ctx 'pool-open? #t))
+        (dual? (%lp-ctx-get ctx 'seqlock-dual-fenced? #t)))
+    (and (fixnum? ml) (fx> ml 0)
+         (fixnum? rc) (fx>= rc 32)
+         (boolean? open?) open?
+         (boolean? dual?) dual?)))
+
+(defmethod/tracked (engine-capabilities (eng (prototype LineagePoolDrafter.)))
+  (qualifier policy-append)
+  '(dual-fenced-seqlock-trajectory-drafting
+    full-graph-acyclic-lineage-quarantine
+    unwind-safe-seqlock-even-parity
+    exact-once-atomic-close-fence
+    serialized-trajectory-session-ledger
+    monotonic-bigram-seam-streaming
+    zero-ffi-producer-salted-isolation))
+
+(defmethod/tracked (engine-specialize (eng (prototype LineagePoolDrafter.))
+                                      (regime (prototype ColdNoveltyServingRegime.)))
+  '((strategy . conservative-high-precision-ngram-drafting)
+    (min-ngram . 3)
+    (max-draft-width . 4)
+    (max-branches . 1)
+    (stream-stride . 4)
+    (dual-policy-fence? . #t)))
+
+(defmethod/tracked (engine-specialize (eng (prototype LineagePoolDrafter.))
+                                      (regime (prototype RecurrentBarrierServingRegime.)))
+  '((strategy . aggressive-multi-branch-trajectory-reuse)
+    (min-ngram . 2)
+    (max-draft-width . 16)
+    (max-branches . 4)
+    (stream-stride . 2)
+    (dual-policy-fence? . #t)))
