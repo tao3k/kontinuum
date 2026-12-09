@@ -15,12 +15,14 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/qwen/module
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head-backend
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/metrics-routes
@@ -175,6 +177,7 @@
                 (when (epistemic-decision-collapse? dc)
                   (epistemic-decision-collapse-reset! dc)))
               (causal-ir-shutdown-runtime! rt sess)
+              (emmu-radix-session-reset! rt)
               (set! (live-decision-head-runtime-sess rt) #f))))
         (mutex-unlock! mu)))))
 
@@ -653,10 +656,6 @@
     (unwind-protect
       (let* ((sess (live-decision-head-runtime-sess rt))
              (msgs (json-get obj "messages"))
-             (rawp (json-get obj "prompt"))
-             (wire (cond ((list? msgs) (%messages->wire msgs))
-                         ((string? rawp) (string-append "\x01;user\x02;" rawp))
-                         (else "\x01;user\x02;Hello")))
              (et-raw (json-get obj "enable_thinking"))
              (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
              (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
@@ -664,63 +663,66 @@
              (sid-raw (json-get obj "session_id"))
              (pcache  (and (string? sid-raw) (hash-get (live-decision-head-runtime-session-caches rt) sid-raw)))
              (dc      (live-decision-head-runtime-collapse-slab rt))
-             (ptoks   (if pcache
-                        (let-values (((tot _saved)
-                                      (decision-head-prefix-cache-continue-chat!
-                                        pcache wire enable-thinking?
-                                        (epistemic-decision-collapse-world-epoch dc)
-                                        (epistemic-decision-collapse-policy-epoch dc))))
-                          tot)
-                        (model-session-begin-chat-ex! sess wire enable-thinking?)))
-             (out-u8  (make-u8vector 256 0))
-             (meta4   (make-u32vector 4 0))
-             (writer  (and stream? (begin-sse-stream! resp)))
-             (parts   '())
-             (n-gen   0))
-        (let-values (((m19-step! m19-flush! _m19-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
-          (let lp ((step 0))
-            (when (fx< step max-toks)
-              (let ((plen (model-session-next-piece! sess 0.0 (fx+ 100 step) out-u8 meta4)))
-                (when (fx>= plen 0)
-                  (let* ((is-eos? (not (fx= (u32vector-ref meta4 1) 0)))
-                         (raw-s   (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) "")))
-                    (unless is-eos?
-                      (let ((clean (m19-step! raw-s)))
-                        (set! n-gen (fx+ n-gen 1))
-                        (when (fx> (string-length clean) 0)
-                          (set! parts (cons clean parts))
-                          (when writer (write-sse-chunk! writer req-id clean model-name 0 is-chat?))))
-                      (lp (fx+ step 1))))))))
-          (let ((tail (m19-flush!)))
-            (when (fx> (string-length tail) 0)
-              (set! parts (cons tail parts))
-              (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
-          (let* ((full-text (apply string-append (reverse parts)))
-                 (kont (hash ("decision_head_session" (or sid-raw ""))
-                             ("enable_thinking" enable-thinking?)
-                             ("m19_deecho_active" #t)))
-                 (usage (hash ("prompt_tokens" ptoks)
-                              ("completion_tokens" n-gen)
-                              ("total_tokens" (fx+ ptoks n-gen)))))
+             (ep-chat? (and (not pcache) (eq? (json-get obj "epistemic_chat") #t) (list? msgs))))
+        (def (emit-reply! writer text ptoks n-gen pfx-saved pfx-hit? frame zero-gpu?)
+          (let* ((led  (and (certified-temporal-frame? frame) (certified-temporal-frame-ledger frame)))
+                 (rc   (emmu-radix-session-for-runtime rt sess 4))
+                 (kont (hash ("decision_head_session" (or sid-raw "")) ("enable_thinking" enable-thinking?)
+                             ("m19_deecho_active" #t) ("mt_prefix_saved_tokens" pfx-saved) ("mt_prefix_hit" pfx-hit?)
+                             ("zero_gpu_short_circuit" zero-gpu?) ("emmu_rebases" (emmu-radix-session-cache-rebases rc))
+                             ("temporal_frame" (and (certified-temporal-frame? frame) (certified-temporal-frame-telemetry-hash frame)))
+                             ("epistemic_ledger" (and (context-ledger-state? led) (context-ledger-telemetry-hash led)))))
+                 (usage (hash ("prompt_tokens" ptoks) ("completion_tokens" n-gen) ("total_tokens" (fx+ ptoks n-gen)))))
             (if writer
-              (begin
-                (write-sse-meta-chunk! writer req-id 'stop kont model-name usage 0 is-chat?)
-                (write-sse-done! writer))
+              (begin (write-sse-meta-chunk! writer req-id 'stop kont model-name usage 0 is-chat?) (write-sse-done! writer))
               (let ((choice (if is-chat?
-                              (hash ("index" 0)
-                                    ("message" (hash ("role" "assistant") ("content" full-text)))
-                                    ("finish_reason" "stop"))
-                              (hash ("index" 0)
-                                    ("text" full-text)
-                                    ("finish_reason" "stop")))))
+                              (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" text))) ("finish_reason" "stop"))
+                              (hash ("index" 0) ("text" text) ("finish_reason" "stop")))))
                 (write-json-response! resp OK
-                  (hash ("id" req-id)
-                        ("object" (if is-chat? "chat.completion" "text_completion"))
-                        ("created" (now-epoch-s))
-                        ("model" model-name)
-                        ("choices" (list choice))
-                        ("usage" usage)
-                        ("kontinuum" kont))))))))
+                  (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
+                        ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
+                        ("usage" usage) ("kontinuum" kont)))))))
+        (let-values (((frame aug-msgs base-msgs) (if ep-chat? (context-ledger-prepare-frame msgs) (values #f msgs msgs))))
+          (if (and (eq? (json-get obj "fast_audit_cnl") #t) (certified-temporal-frame? frame)
+                   (eq? (certified-temporal-frame-speech-act frame) 'read-audit)
+                   (string? (certified-temporal-frame-zero-gpu-audit-cnl frame)))
+            (let* ((cnl (certified-temporal-frame-zero-gpu-audit-cnl frame))
+                   (writer (and stream? (begin-sse-stream! resp))))
+              (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
+              (emit-reply! writer cnl 0 0 0 #f frame #t))
+            (let-values (((ptoks pfx-saved pfx-hit?)
+                          (cond
+                            (pcache
+                             (let ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello")))))
+                               (let-values (((tot sv) (decision-head-prefix-cache-continue-chat! pcache wire enable-thinking? (epistemic-decision-collapse-world-epoch dc) (epistemic-decision-collapse-policy-epoch dc))))
+                                 (values tot sv (fx> sv 0)))))
+                            (ep-chat?
+                             (let* ((base-pids (model-session-encode-chat-tokens sess (%messages->wire base-msgs) #t))
+                                    (aug-pids  (model-session-encode-chat-tokens sess (%messages->wire aug-msgs) enable-thinking?))
+                                    (safe-anc  (fxmin (emmu-radix-lcp-len base-pids aug-pids) (fxmax 0 (fx- (length aug-pids) (if enable-thinking? 1 5))))))
+                               (emmu-radix-session-continue! rt sess aug-pids safe-anc (certified-temporal-frame-rebase-recommended? frame))))
+                            (else
+                             (let* ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello"))))
+                                    (pids (model-session-encode-chat-tokens sess wire enable-thinking?)))
+                               (emmu-radix-session-continue! rt sess pids (fxmax 0 (fx- (length pids) (if enable-thinking? 1 5)))))))))
+            (let ((out-u8 (make-u8vector 256 0)) (meta4 (make-u32vector 4 0))
+                  (writer (and stream? (begin-sse-stream! resp))) (parts '()) (n-gen 0))
+              (let-values (((m19-step! m19-flush! _m19-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
+                (let lp ((step 0))
+                  (when (fx< step max-toks)
+                    (let ((plen (model-session-next-piece! sess 0.0 (fx+ 100 step) out-u8 meta4)))
+                      (when (and (fx>= plen 0) (fx= (u32vector-ref meta4 1) 0))
+                        (let ((clean (m19-step! (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) ""))))
+                          (set! n-gen (fx+ n-gen 1))
+                          (when (fx> (string-length clean) 0)
+                            (set! parts (cons clean parts))
+                            (when writer (write-sse-chunk! writer req-id clean model-name 0 is-chat?))))
+                        (lp (fx+ step 1))))))
+                (let ((tail (m19-flush!)))
+                  (when (fx> (string-length tail) 0)
+                    (set! parts (cons tail parts))
+                    (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
+                (emit-reply! writer (apply string-append (reverse parts)) ptoks n-gen pfx-saved pfx-hit? frame #f)))))))
       (mutex-unlock! mu))))
 
 (def (make-live-decision-head-http-mux (rt : live-decision-head-runtime)) => ServerMux

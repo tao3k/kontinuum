@@ -44,8 +44,12 @@
   PureRiskAdjustedParetoPolicy.
   pareto-score-action
   pareto-score-action$clos-generic
+  pareto-score-inner-lcb
+  pareto-score-inner-lcb$clos-generic
+  pareto-score-action-sealed
   pareto-score-beats?
   causal-select-pareto-best
+  causal-select-voi-sandbox-probe
   ;; Sealed Zero-`Any` POO Contract & Prototype
   ProofCertType
   PCCVerdictType
@@ -518,16 +522,24 @@
       (make-abduction-budget-verdict (and budget-ok? minimal?) budget-ok? minimal? reasons))))
 
 ;; ============================================================================
-;; CLOS-MOP Two-Layer Hybrid Lexicographic-LCB Pareto Policy (`Lean 4 Thm 16`)
+;; CLOS-MOP Sealed Two-Layer Hybrid Lexicographic-LCB + Orthogonal VoI Probe
+;; (`Lean 4 Thm 16, 17, 18, 19`):
+;;   - Sealed outer combinator (`pareto-score-action-sealed`) locks `tier ∈ {0, 1}`
+;;     so NO dynamic subclass can bypass `tier = 1 > tier = 0` (Seam 1, `Thm 19`).
+;;   - Inner CLOS-MOP generic (`pareto-score-inner-lcb`) uses Asymmetric Confidence
+;;     Discounting so negative CLI regressions pass through 100% undiscounted
+;;     (`∂J_LCB/∂credence_bp >= 0` over ALL of `Z`, Audit 1, `Thm 17`).
+;;   - Orthogonal Sandbox Probe selector (`causal-select-voi-sandbox-probe`) breaks
+;;     Safe-Mediocrity Lock-In via `VoI(a0) = max(0, J_UCB(a0) - J_LCB(a1*)) - C_probe`
+;;     on isolated zero-side-effect Lineage branches (Audit 2, `Thm 18`).
 ;; ============================================================================
-;; Outer layer: strict lexicographic tier (`1` = recallable & 0 defeaters, `0` = quarantined/rank-0).
-;; Inner layer: risk-adjusted Lower-Confidence-Bound expected utility:
-;;   `J_LCB(a) = (credence_bp / 10000) * (U_base + grad_weight * gradient_bp) - risk_penalty * uncertainty_bp`
 
 (.def ParetoPolicyBase.
-  policy-name:  'pareto-policy-base
-  grad-weight:  0.01
-  risk-penalty: 0.005)
+  policy-name:      'pareto-policy-base
+  grad-weight:      0.01
+  risk-penalty:     0.005
+  ucb-bonus:        0.006
+  phys-ucb-cap:     250.0)
 
 (.def (LexicographicLCBParetoPolicy. self [ParetoPolicyBase.])
   policy-name: 'lexicographic-lcb-pareto)
@@ -535,6 +547,7 @@
 (.def (PureRiskAdjustedParetoPolicy. self [ParetoPolicyBase.])
   policy-name: 'pure-risk-adjusted-pareto)
 
+(.defgeneric pareto-score-inner-lcb (policy action ev-info))
 (.defgeneric pareto-score-action (policy action ev-info))
 
 (def (%ev-field ev-info key default)
@@ -543,52 +556,108 @@
     ((hash-table? ev-info) (hash-ref ev-info key default))
     (else default)))
 
+;; Audit 1 (`Lean 4 Thm 17`): Asymmetric Confidence Discounting!
+;;   `J_LCB(a) = (cred/10000) * max(0, U_raw) + min(0, U_raw) - gamma * unc`
 (def (%compute-lcb-scalar policy (act : causal-action) ev-info)
   (let* ((u-base (- 100.0 (causal-action-cost act)))
-         (cred   (%ev-field ev-info 'credence-bp 5000))
+         (cred   (fxmax 0 (fxmin 10000 (%ev-field ev-info 'credence-bp 5000))))
          (grad   (%ev-field ev-info 'gradient-bp 0))
-         (unc    (%ev-field ev-info 'uncertainty-bp 0))
+         (unc    (fxmax 0 (%ev-field ev-info 'uncertainty-bp 0)))
          (lam    (.@ policy grad-weight))
-         (gam    (.@ policy risk-penalty)))
-    (- (* (/ (exact->inexact cred) 10000.0)
-          (+ u-base (* lam (exact->inexact grad))))
+         (gam    (.@ policy risk-penalty))
+         (u-raw  (+ u-base (* lam (exact->inexact grad))))
+         (pos-u  (if (> u-raw 0.0) u-raw 0.0))
+         (neg-u  (if (< u-raw 0.0) u-raw 0.0)))
+    (- (+ (* (/ (exact->inexact cred) 10000.0) pos-u)
+          neg-u)
        (* gam (exact->inexact unc)))))
 
-(.defmethod (pareto-score-action (policy (prototype LexicographicLCBParetoPolicy.)) action ev-info)
+(.defmethod (pareto-score-inner-lcb (policy (prototype ParetoPolicyBase.)) action ev-info)
+  (%compute-lcb-scalar policy action ev-info))
+
+;; Seam 1 (`Lean 4 Thm 19`): Non-overridable Sealed Outer Lexicographic Combinator!
+;; Regardless of any subclass override on `pareto-score-inner-lcb`, `tier` is computed
+;; strictly here from `recallable?` & `defeaters == 0`.
+(def (pareto-score-action-sealed policy (action : causal-action) ev-info)
   (let* ((recall? (eq? (%ev-field ev-info 'recallable? #f) #t))
          (defs    (%ev-field ev-info 'defeaters 0))
          (tier    (if (and recall? (fx= defs 0)) 1 0))
-         (lcb     (%compute-lcb-scalar policy action ev-info)))
+         (lcb     (pareto-score-inner-lcb policy action ev-info)))
     (cons tier lcb)))
 
+(.defmethod (pareto-score-action (policy (prototype LexicographicLCBParetoPolicy.)) action ev-info)
+  (pareto-score-action-sealed policy action ev-info))
+
 (.defmethod (pareto-score-action (policy (prototype PureRiskAdjustedParetoPolicy.)) action ev-info)
-  (cons 0 (%compute-lcb-scalar policy action ev-info)))
+  (cons 0 (pareto-score-inner-lcb policy action ev-info)))
 
 ;; Strict lexicographic comparison on `(tier . lcb-scalar)` pairs (`Lean 4 Thm 16`).
 (def (pareto-score-beats? (a : :pair) (b : :pair)) => :boolean
   (or (fx> (car a) (car b))
       (and (fx= (car a) (car b)) (> (cdr a) (cdr b)))))
 
-;; Select the Pareto-optimal action over `actions` using CLOS-MOP `policy` and
-;; per-action Evidence map `ev-alist` (`((action-id . ev-info) ...)`).
-;; Returns `(values best-action best-score)`.
+;; Authoritative Commit Channel: Select the Pareto-optimal action over `actions`.
+;; Uses `pareto-score-action-sealed` unless explicitly running legacy `PureRiskAdjustedParetoPolicy.`.
 (def (causal-select-pareto-best policy (actions : :list) (ev-alist : :list := '()))
-  (if (null? actions)
-    (values #f (cons 0 0.0))
-    (let lp ((xs (cdr actions))
-             (best-a (car actions))
-             (best-s (pareto-score-action
-                       policy (car actions)
-                       (let ((p (assq (causal-action-id (car actions)) ev-alist)))
-                         (if p (cdr p) '())))))
-      (if (null? xs)
-        (values best-a best-s)
-        (let* ((a (car xs))
-               (p (assq (causal-action-id a) ev-alist))
-               (s (pareto-score-action policy a (if p (cdr p) '()))))
-          (if (pareto-score-beats? s best-s)
-            (lp (cdr xs) a s)
-            (lp (cdr xs) best-a best-s)))))))
+  (let ((score-fn (if (eq? (.@ policy policy-name) 'pure-risk-adjusted-pareto)
+                    (lambda (a info) (pareto-score-action policy a info))
+                    (lambda (a info) (pareto-score-action-sealed policy a info)))))
+    (if (null? actions)
+      (values #f (cons 0 0.0))
+      (let lp ((xs (cdr actions))
+               (best-a (car actions))
+               (best-s (score-fn
+                         (car actions)
+                         (let ((p (assq (causal-action-id (car actions)) ev-alist)))
+                           (if p (cdr p) '())))))
+        (if (null? xs)
+          (values best-a best-s)
+          (let* ((a (car xs))
+                 (p (assq (causal-action-id a) ev-alist))
+                 (s (score-fn a (if p (cdr p) '()))))
+            (if (pareto-score-beats? s best-s)
+              (lp (cdr xs) a s)
+              (lp (cdr xs) best-a best-s))))))))
+
+;; Audit 2 (`Lean 4 Thm 18`): Orthogonal Isolated Sandbox Probe Channel!
+;; Computes `VoI(a0) = max(0, J_UCB(a0) - J_LCB(a1*)) - C_probe(a0)` over `tier = 0`
+;; quarantined candidates so a `+2%` `tier = 1` safe action NEVER starves a `+80%`
+;; novel `tier = 0` candidate from earning a zero-side-effect sandbox CLI probe.
+;; Returns `(values probe-action-or-#f best-voi best-j-ucb)`.
+(def (causal-select-voi-sandbox-probe policy
+                                      (actions : :list)
+                                      (ev-alist : :list := '())
+                                      (default-probe-cost : :real := 5.0))
+  (let-values (((best-commit best-score) (causal-select-pareto-best policy actions ev-alist)))
+    (let* ((best-tier1-lcb (if (and best-commit (fx= (car best-score) 1))
+                             (cdr best-score)
+                             -1000.0))
+           (lam  (.@ policy grad-weight))
+           (beta (.@ policy ucb-bonus))
+           (cap  (.@ policy phys-ucb-cap)))
+      (let lp ((xs actions) (pick #f) (best-voi 0.0) (pick-ucb 0.0))
+        (if (null? xs)
+          (values pick best-voi pick-ucb)
+          (let* ((a (car xs))
+                 (p (assq (causal-action-id a) ev-alist))
+                 (info (if p (cdr p) '()))
+                 (recall? (eq? (%ev-field info 'recallable? #f) #t))
+                 (defs (%ev-field info 'defeaters 0))
+                 (tier (if (and recall? (fx= defs 0)) 1 0)))
+            (if (or (fx= tier 1) (fx> defs 0))
+              ;; Already verified tier-1 OR empirically refuted (defs > 0) -> no sandbox probe
+              (lp (cdr xs) pick best-voi pick-ucb)
+              (let* ((u-base (- 100.0 (causal-action-cost a)))
+                     (grad (%ev-field info 'gradient-bp 0))
+                     (unc  (fxmax 0 (%ev-field info 'uncertainty-bp 0)))
+                     (pcost (%ev-field info 'probe-cost default-probe-cost))
+                     (raw-ucb (+ u-base (* lam (exact->inexact grad)) (* beta (exact->inexact unc))))
+                     (j-ucb (min cap raw-ucb))
+                     (upside (max 0.0 (- j-ucb best-tier1-lcb)))
+                     (voi (- upside pcost)))
+                (if (> voi best-voi)
+                  (lp (cdr xs) a voi j-ucb)
+                  (lp (cdr xs) pick best-voi pick-ucb))))))))))
 
 ;; ============================================================================
 ;; Sealed Zero-`Any` `:clan/poo/type` Contract & Composable Prototype

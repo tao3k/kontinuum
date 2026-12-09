@@ -1,0 +1,75 @@
+#+TITLE: Ceiling XL: Proto-Ascent-TC Dynamic Prototype DSL, 60-bit Interned Slot-Shape Slab & Split-Merkle Causal Footprint Engine
+#+SUBTITLE: REQ-PATC-1..7 — Zero-Schema-Migration Dynamic Evidence Chains, Dual-Surface Homoiconic DSL & 4-Gate Meta-Compiler
+#+AUTHOR: Kontinuum Core Architecture
+#+DATE: 2026-12-09
+#+STARTUP: overview
+
+* 1. Problem Statement & Architectural Bridge
+In high-velocity agent environments (e.g., Coding Agents continuously editing source files,
+switching branches, and executing CLI benchmarks), two classical paradigms fail:
+1. Static-schema Datalog requires compile-time fixed table arities and breaks whenever an
+   agent discovers a new empirical metric (e.g., ~reg_spills~ or ~branch_misses_bp~).
+2. Wall-clock TTL caches either serve stale observations after a 1-line edit or wipe
+   unaffected evidence across orthogonal modules.
+
+**Architectural Answer (Two-Layer Bridge — NOT Either/Or):**
+Kontinuum bridges *both* layers cleanly:
+- **Semantic / Surface Layer (=:clan/poo= + CLOS-MOP):** Open-row prototypes
+  (=StateEvidenceProto.=, =ProtocolPrototype.=, =SensorWorkspaceFileProto.=) with
+  =.mix= delegation, sealed Zero-=Any= contracts, and CLOS-MOP generics for dual-decay
+  epistemic physics and 1:1 bijective JSON/S-expr serialization.
+- **Relational Join Layer (60-bit Interned Slot-Shape Slab):** At ingress, every dynamic
+  prototype is materialized into a flat unboxed =u64vector= slab with 16-bit interned
+  slot-symbol IDs and a 60-bit Slot-Presence Bloom Mask. Semi-naive =proto-match= joins
+  execute a 1-cycle =fxand= pre-filter (zero false negatives) with row polymorphism (=...=),
+  zero GC overhead on the hot path, and zero recompilation when new slots appear.
+
+* 2. Formal Requirements (=REQ-PATC-1..7=)
+
+| Requirement | Title | Formal Anchor |
+|-------------+-------+---------------|
+| =REQ-PATC-1= | 60-bit Slot-Presence Bloom Mask & Open-Row Polymorphism | Lean 4 Thm 1–3; Quint =invBloomZeroFalseNeg= |
+| =REQ-PATC-2= | Split-Merkle 4-State Footprint Decay (=SEALED_LIVE=, =SUSPECT_DRIFT=, =STALE_REPLAYABLE=, =DELTA_WITNESS=) | Lean 4 Thm 4–7; Quint =invFootprintFourState= |
+| =REQ-PATC-3= | Dual-Decay Physics (=StateEvidenceProto.= instant decay vs =ProtocolPrototype.= monotonic credence) | Lean 4 Thm 8–9; Quint =invProtocolMonotone= |
+| =REQ-PATC-4= | Dual-Surface Homoiconic DSL (S-expr <-> JSON =dsl/proto-causal-rule-v1=) & Combinator Mounting | Lean 4 Thm 10; Quint =invHomoiconicBijection= |
+| =REQ-PATC-5= | 4-Gate Static Meta-Compiler (=sensor/*= isolation, stratified negation, Lyapunov witness, Lineage replay) | Lean 4 Thm 11–13; Quint =invFourGateMetaCompiler= |
+| =REQ-PATC-6= | Probationary Rule Quarantine, =rank-3= CLI Graduation & 0-Byte GC | Lean 4 Thm 14–15; Quint =invProbationaryGC= |
+| =REQ-PATC-7= | Implicit User Terminal Protocol Distillation & Zero-LLM Lineage Re-Seal / Culprit Pinning | Lean 4 Thm 16; Quint =invDeltaWitnessCulprit= |
+
+* 3. Split-Merkle 4-State Causal Footprint State Machine
+Every dynamic evidence instance carries a lightweight dependency footprint vector
+=(path, h_spine, h_dirty, index_epoch)=:
+1. **=SEALED_LIVE=** (Orthogonal edit): =h_spine= and =h_dirty= unchanged (or path untouched).
+   =credence_bp= intact, =open_defeaters = 0=. Short-circuits long thinking with 0 tokens and 0 CLI runs.
+2. **=SUSPECT_DRIFT=** (Implementation micro-edit): =h_spine= unchanged, =h_dirty= changed.
+   Attaches soft defeater =soft-body-drift=, blocks blind point collapse (=REQ-LECQC-3=),
+   retains call topology, =gradient_bp= prior, and executable =replay_probe=.
+3. **=STALE_REPLAYABLE=** (Contract spine break or directory index invalidation): =h_spine= changed
+   or =index_epoch= invalidated. Demotes =rank -> 0=, attaches =hard-contract-break=, preserves
+   executable =ProtocolPrototype= =replay_probe= for zero-LLM VoI CLI auto re-probe.
+4. **=DELTA_WITNESS=** (Re-verification reversal: past true/fast -> now false/regressed):
+   Retires stale observation (=0-byte= active weight) and synthesizes a =rank-3= negative-gradient
+   causal diff anchor pinning the exact =Epoch_t -> Epoch_{t+1}= file edit as the regression culprit.
+
+* 4. 4-Gate Static Meta-Compiler & Probationary Rule GC
+Dynamic LLM-authored JSON rules (=dsl/proto-causal-rule-v1=) pass four microsecond static gates:
+1. **Head Authority Isolation:** Target head MUST NOT be =sensor/*= (only host runtime writes =rank-3=).
+2. **Stratified Negation Acyclicity:** Negative edges (=not-exists=) MUST form a DAG (zero cycles).
+3. **Lyapunov Termination Witness:** Must declare an admissible monotone witness with bounded delta.
+4. **Historical Lineage Replay:** Replay against golden =ProofCert= snapshots MUST incur 0 false prunings.
+
+Admitted rules start =quarantined=. Graduation requires independent =rank-3= CLI positive feedback
+and zero regressions. Unused rules after =N= epochs or refuted rules are unloaded at =0-byte= residual.
+
+* 5. Module Layout (Pure Gerbil Scheme, ZERO C/FFI, ZERO =Any=, <800L/file)
+- =reasoning/evidence/proto-slot-slab.ss=: 16-bit slot-symbol interner, 60-bit Slot-Presence Bloom
+  Mask, flat =u64vector= Interned Slot-Shape Slab, =:clan/poo= + CLOS-MOP =StateEvidenceProto.= /
+  =ProtocolPrototype.= hierarchy, Split-Merkle 4-state Footprint evaluator, =DELTA_WITNESS=
+  culprit synthesizer, and user terminal =ProtocolPrototype= distiller.
+- =reasoning/temporal-causality/proto-ascent-dsl.ss=: Dual-surface S-expr / JSON
+  =dsl/proto-causal-rule-v1= parser/emitter, =proto-match= row-polymorphic evaluator using 1-cycle
+  =fxand= Bloom pre-filter, 4-gate static meta-compiler, combinator-closure hot mounting, and
+  Probationary Rule Quarantine & 0-byte GC.
+- =reasoning/lineage/causal-lineage-bridge.ss=: Connects =STALE_REPLAYABLE= zero-LLM CLI re-seal
+  and =DELTA_WITNESS= culprit attribution into governed Lineage sessions.
+- =t/yanxu/Reasoning/proto-ascent-tc-dynamic-dsl-test.ss=: Full adversarial & dynamic evolution suite.

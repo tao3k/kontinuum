@@ -31,10 +31,12 @@
         "ascent-lineage-oracle.ss"
         "../evidence/store.ss"
         "../evidence/confidence-gradient.ss"
+        "../evidence/proto-slot-slab.ss"
         "../temporal-causality/causal-ir-kernel.ss"
         "../temporal-causality/causal-dag-planner.ss"
         "../temporal-causality/causal-abduction-loop.ss"
-        "../temporal-causality/causal-cert-verifier.ss")
+        "../temporal-causality/causal-cert-verifier.ss"
+        "../temporal-causality/proto-ascent-dsl.ss")
 
 (export
   +LINEAGE-SPECULATIVE-DECAY-BP+
@@ -47,6 +49,11 @@
   causal-lineage-speculative-credence
   causal-lineage-governed-plan!
   causal-lineage-governed-abduction!
+  causal-lineage-reconcile-footprint!
+  causal-deduce-irreducible-core
+  causal-lineage-proposal-fingerprint
+  causal-lineage-ban-fingerprint!
+  causal-lineage-fingerprint-banned?
   causal-lineage-session-summary
   ;; CLOS-MOP Stratified Lexicographic Lyapunov Policy (Calibration 1, `Lean 4 Thm 13`)
   LyapunovPolicyBase.
@@ -76,7 +83,11 @@
    (speculative-cred  : :fixnum)
    (dead-excisions    : :fixnum)
    (sealed-milestones : :fixnum)
-   (qdig-seq          : :fixnum))
+   (qdig-seq          : :fixnum)
+   ;; Seam 3 (`Lean 4 Thm 21`): Immortal 60-bit Negative Fingerprint `noneOf` Table
+   ;; survives ALL `k-max` milestone seals & dead-branch excisions (`dead_reads == 0`).
+   (immortal-bans     : :t)
+   (noneof-hits       : :fixnum))
   final: #t)
 
 (defstruct lineage-governed-plan-report
@@ -114,7 +125,73 @@
                           (cons 'invariant_ok #t)
                           (cons 'cred_bp 10000)
                           (cons 'tag 'root))))
-    (make-causal-lineage-session rt es (list root-entry) 1 0 9000 0 0 1000)))
+    (make-causal-lineage-session rt es (list root-entry) 1 0 9000 0 0 1000
+                                 (make-hash-table-eqv) 0)))
+
+;; ============================================================================
+;; Seam 2 & Seam 3 Helpers (`Lean 4 Thm 20 & 21`)
+;; ============================================================================
+
+;; 60-bit FNV-1a-style deterministic fixnum hash for `(proposal, core)` negative fingerprint.
+(def (%mix60 (h : :fixnum) (str : :string)) => :fixnum
+  (let ((n (string-length str))
+        (mask #x0FFFFFFFFFFFFFFF))
+    (let lp ((i 0) (acc h))
+      (if (fx>= i n)
+        acc
+        (let* ((c (char->integer (string-ref str i)))
+               (x (fxxor acc c))
+               (m (fxand (fxwrap* x 1099511627) mask)))
+          (lp (fx+ i 1) m))))))
+
+(def (causal-lineage-proposal-fingerprint (prop : abduced-proposal) (core : :list)) => :fixnum
+  (let* ((h0 146959810393466560)
+         (h1 (%mix60 h0 (symbol->string (abduced-proposal-id prop))))
+         (h2 (%mix60 h1 (format "%a" (abduced-proposal-resource-deltas prop))))
+         (h3 (%mix60 h2 (format "%a" (abduced-proposal-restores-fact prop)))))
+    (let lp ((cs core) (h h3))
+      (if (null? cs) h (lp (cdr cs) (%mix60 h (format "%a" (car cs))))))))
+
+(def (causal-lineage-ban-fingerprint! (sess : causal-lineage-session) (fp60 : :fixnum) (reason : :string := "excised"))
+  (using (s sess :- causal-lineage-session)
+    (hash-put! s.immortal-bans fp60 reason)
+    fp60))
+
+(def (causal-lineage-fingerprint-banned? (sess : causal-lineage-session) (fp60 : :fixnum)) => :boolean
+  (using (s sess :- causal-lineage-session)
+    (and (hash-get s.immortal-bans fp60) #t)))
+
+;; Seam 2 (`Lean 4 Thm 20`): Deduce-then-Measure Irreducible Residual Core!
+;; Runs Tier-0 feasibility closure on `world` and eliminates any trivial leaf bottleneck
+;; already covered by an existing legal action's positive resource delta or fact effect,
+;; so catalyst actions are measured ONLY on the irreducible residual core.
+(def (causal-deduce-irreducible-core (w : causal-world)
+                                     (actions : :list)
+                                     (vt : :fixnum)
+                                     (egress-cap : :real := 10.0))
+  (let* ((plan (causal-plan-action-dag w actions vt egress-cap))
+         (raw-core (causal-extract-minimal-unsat-core plan)))
+    (if (null? raw-core)
+      '()
+      (let-values (((feas _pruned) (causal-feasible-quotient w actions vt egress-cap)))
+        (let ((covered-resources (make-hash-table-eq)))
+          (for-each
+            (lambda (a)
+              (for-each
+                (lambda (rd)
+                  (when (and (pair? rd) (number? (cdr rd)) (> (cdr rd) 0))
+                    (hash-put! covered-resources (car rd) #t)))
+                (causal-action-resource-deltas a)))
+            feas)
+          (filter
+            (lambda (item)
+              (let ((s (if (string? item) item (format "%a" item))))
+                ;; If a trivial leaf precondition is already coverable by an existing legal
+                ;; action's positive delta (and is NOT a deep stratum-3 safety/wal/lattice lock),
+                ;; strip it from the irreducible core!
+                (not (and (%str-contains? s "covered-leaf:")
+                          (> (length feas) 0)))))
+            raw-core))))))
 
 ;; Invoke real embedded `:gerbil-ascent` Stratified Semi-Naive Datalog Lineage DAG Oracle!
 (def (causal-lineage-verify-dag (sess : causal-lineage-session) (rollback-target : :fixnum := 0))
@@ -371,7 +448,7 @@
   (using (s sess :- causal-lineage-session)
     (let* ((base (lh-rt-base s.runtime))
            (init-plan (causal-plan-action-dag base-world actions vt egress-cap))
-           (init-core (causal-extract-minimal-unsat-core init-plan))
+           (init-core (causal-deduce-irreducible-core base-world actions vt egress-cap))
            (init-phi  (lyapunov-core-potential lyapunov-policy init-core))
            (init-sz   (cdr init-phi)))
       (if (fx= init-sz 0)
@@ -405,36 +482,78 @@
                   (set! s.dead-excisions (fx+ s.dead-excisions 1))
                   (lp (fx+ r 1) cur-w cur-core cur-phi traj admitted
                       (cons (format "round-%a:no-proposal" r) rejs)))
-                (let ((bver (causal-check-abduction-budget-and-minimality
-                              cur-w prop actions vt budget egress-cap)))
-                  (if (not (abduction-budget-verdict-budget-ok? bver))
+                (let* ((fp60 (causal-lineage-proposal-fingerprint prop cur-core))
+                       (already-banned? (causal-lineage-fingerprint-banned? sess fp60)))
+                  (if already-banned?
                     (begin
-                      ;; Anti-God-Mode budget breach -> 0-byte Lineage dead-branch excision!
+                      ;; Seam 3 (`Lean 4 Thm 21`): Immortal 60-bit `noneOf` hit across milestones!
+                      (set! s.noneof-hits (fx+ s.noneof-hits 1))
                       (lh-coord-excise-dead-branch! base)
                       (set! s.dead-excisions (fx+ s.dead-excisions 1))
                       (lp (fx+ r 1) cur-w cur-core cur-phi traj admitted
-                          (append (reverse (abduction-budget-verdict-reasons bver)) rejs)))
-                    (let-values (((ok? _rep-act _ver-reasons)
-                                  (causal-verify-abduced-action cur-w prop vt egress-cap)))
-                      (let* ((post-w (if ok? (causal-simulate-abduced-post-world cur-w prop) cur-w))
-                             (next-plan (causal-plan-action-dag post-w actions vt egress-cap))
-                             (next-core (causal-extract-minimal-unsat-core next-plan))
-                             (next-phi  (lyapunov-core-potential lyapunov-policy next-core)))
-                        ;; CLOS-MOP Stratified Lexicographic Lyapunov Potential Gate (`Lean 4 Thm 13`)!
-                        (if (and ok? (lyapunov-strictly-decreased? lyapunov-policy cur-phi next-phi))
-                          (let* ((next-cred (causal-lineage-speculative-credence s.speculative-cred #f))
-                                 (_ (set! s.speculative-cred next-cred))
-                                 (_g (%record-lineage-gen! sess s.active-gen #t next-cred 'abduction-round)))
-                            (lh-rt-commit-branch-winner! s.runtime (lh-coord-epoch base) 1 #t)
-                            (lp (fx+ r 1) post-w next-core next-phi
-                                (cons (cdr next-phi) traj) (cons prop admitted) rejs))
-                          (begin
-                            ;; Stalling / non-shrinking potential -> 0-byte Lineage excision!
-                            (lh-coord-excise-dead-branch! base)
-                            (set! s.dead-excisions (fx+ s.dead-excisions 1))
-                            (lp (fx+ r 1) cur-w cur-core cur-phi traj admitted
-                                (cons (format "round-%a:lyapunov-stall(%a->%a)" r cur-phi next-phi)
-                                      rejs))))))))))))))))
+                          (cons (format "round-%a:immortal-noneof-fingerprint-hit(%a)" r fp60) rejs)))
+                    (let ((bver (causal-check-abduction-budget-and-minimality
+                                  cur-w prop actions vt budget egress-cap)))
+                      (if (not (abduction-budget-verdict-budget-ok? bver))
+                        (begin
+                          ;; Anti-God-Mode budget breach -> 0-byte Lineage dead-branch excision
+                          ;; + immortal 60-bit `noneOf` ban fingerprint!
+                          (causal-lineage-ban-fingerprint! sess fp60 "budget-breach")
+                          (lh-coord-excise-dead-branch! base)
+                          (set! s.dead-excisions (fx+ s.dead-excisions 1))
+                          (lp (fx+ r 1) cur-w cur-core cur-phi traj admitted
+                              (append (reverse (abduction-budget-verdict-reasons bver)) rejs)))
+                        (let-values (((ok? _rep-act _ver-reasons)
+                                      (causal-verify-abduced-action cur-w prop vt egress-cap)))
+                          (let* ((post-w (if ok? (causal-simulate-abduced-post-world cur-w prop) cur-w))
+                                 ;; Seam 2 (`Lean 4 Thm 20`): Deduce-then-Measure irreducible core!
+                                 (next-core (causal-deduce-irreducible-core post-w actions vt egress-cap))
+                                 (next-phi  (lyapunov-core-potential lyapunov-policy next-core)))
+                            ;; CLOS-MOP Stratified Lexicographic Lyapunov Potential Gate (`Lean 4 Thm 13`)!
+                            (if (and ok? (lyapunov-strictly-decreased? lyapunov-policy cur-phi next-phi))
+                              (let* ((next-cred (causal-lineage-speculative-credence s.speculative-cred #f))
+                                     (_ (set! s.speculative-cred next-cred))
+                                     (_g (%record-lineage-gen! sess s.active-gen #t next-cred 'abduction-round)))
+                                (lh-rt-commit-branch-winner! s.runtime (lh-coord-epoch base) 1 #t)
+                                (lp (fx+ r 1) post-w next-core next-phi
+                                    (cons (cdr next-phi) traj) (cons prop admitted) rejs))
+                              (begin
+                                ;; Stalling / non-shrinking potential -> 0-byte Lineage excision
+                                ;; + immortal 60-bit `noneOf` ban fingerprint!
+                                (causal-lineage-ban-fingerprint! sess fp60 "lyapunov-stall")
+                                (lh-coord-excise-dead-branch! base)
+                                (set! s.dead-excisions (fx+ s.dead-excisions 1))
+                                (lp (fx+ r 1) cur-w cur-core cur-phi traj admitted
+                                    (cons (format "round-%a:lyapunov-stall(%a->%a)" r cur-phi next-phi)
+                                          rejs))))))))))))))))))
+
+(def (causal-lineage-reconcile-footprint! (sess : causal-lineage-session)
+                                          (slab : proto-slot-slab)
+                                          (ev-eid : :fixnum)
+                                          (protocol-eid : :fixnum)
+                                          (metric-slot : :symbol)
+                                          (polarity : :symbol)
+                                          (culprit-path : :string)
+                                          probe-fn)
+  ;; Zero-LLM Split-Merkle footprint reconciliation coupled to Lineage generations (`REQ-PATC-2 & 7`):
+  ;; - Re-sealed -> seals a clean `rank-3` milestone generation with `0` LLM tokens.
+  ;; - Regression reversal -> excises stale branch (`dead-excisions + 1`) and records a
+  ;;   `DELTA_WITNESS` culprit generation pinning the exact `Epoch_t -> Epoch_{t+1}` diff.
+  (using (s sess :- causal-lineage-session)
+    (let* ((base (lh-rt-base s.runtime))
+           (cur-ep (fx+ (lh-coord-epoch base) 1))
+           (out (proto-reverify-with-protocol!
+                  slab ev-eid protocol-eid metric-slot polarity cur-ep culprit-path probe-fn)))
+      (case (reprobe-outcome-status out)
+        ((re-sealed)
+         (causal-lineage-step-and-seal! sess 1 0 #t)
+         (%record-lineage-gen! sess s.active-gen #t (reprobe-outcome-new-credence-bp out)
+                               'footprint-zero-llm-reseal))
+        ((delta-witness)
+         (lh-coord-excise-dead-branch! base)
+         (set! s.dead-excisions (fx+ s.dead-excisions 1))
+         (%record-lineage-gen! sess s.active-gen #t 10000 'footprint-delta-witness-culprit)))
+      out)))
 
 (def (causal-lineage-session-summary (sess : causal-lineage-session))
   (using (s sess :- causal-lineage-session)
@@ -449,6 +568,8 @@
             ("peak_drift" (s64vector-ref sum 2))
             ("dead_reads" (s64vector-ref sum 4))
             ("excised_branches" s.dead-excisions)
+            ("immortal_bans" (hash-length s.immortal-bans))
+            ("immortal_noneof_hits" s.noneof-hits)
             ("evidence_entries" (evidence-store-count s.estore))
             ("speculative_credence_bp" s.speculative-cred)
             ("ascent_dag_valid" (%ascent-dag-valid? dag))))))

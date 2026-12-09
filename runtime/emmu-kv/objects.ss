@@ -35,6 +35,12 @@
   EmmuKvLinearChain.
   EmmuKvBranchingTree.
   EmmuKvCausalGovernedTree.
+  ;; Dual-Track Temporal Causality EMMU-KV Policy Prototypes (Star-Root vs GDN/SWA Trajectory)
+  EmmuTrackPolicyContract
+  EmmuTrackPolicyBase.
+  EmmuStarRootDecisionPolicy.
+  EmmuGdnTrajectoryPolicy.
+  EmmuSwaTrajectoryPolicy.
   emmu-kv-policy-override
   make-emmu-kv-tree
   emmu-kv-tree-reset!
@@ -117,3 +123,66 @@
 
 (def (emmu-kv-policy-override (base-proto : :t) (json-str : :string))
   (.+ base-proto (json-proto-text EmmuKvPolicyContract json-str)))
+
+;; ============================================================================
+;; Dual-Track Temporal Causality EMMU-KV Policy Prototypes
+;; ============================================================================
+;; Separates Decision-Head Markov Cross-Section (`EmmuStarRootDecisionPolicy.`,
+;; pinned `Slot_0` star-root, zero chitchat accumulation, bounded micro-window)
+;; from Generative Trajectory Continuity (`EmmuGdnTrajectoryPolicy.` for Qwen/OpenJEV
+;; with `Supersede-Mass` GDN flush vs `EmmuSwaTrajectoryPolicy.` for Gemma-4 with
+;; SWA frontier axiom relay + `Supersede-Mass` rebase).
+
+(define-type EmmuTrackPolicyContract
+  (Record
+   track-name:              [String]
+   topology:                [String]   ;; "star-root" | "gdn-trajectory" | "swa-trajectory"
+   accumulate-history?:     [Bool]
+   pin-star-root?:          [Bool]
+   max-micro-window-tokens: [Integer]
+   milestone-k-max:         [Integer]
+   supersede-mass-rebase:   [Integer]
+   swa-frontier-relay-pct:  [Integer]))
+
+(.def EmmuTrackPolicyBase.
+  track-name:              "emmu-track-base"
+  topology:                "gdn-trajectory"
+  accumulate-history?:     #t
+  pin-star-root?:          #f
+  max-micro-window-tokens: 256
+  milestone-k-max:         8
+  supersede-mass-rebase:   2
+  swa-frontier-relay-pct:  0)
+
+;; Track 1 (Decision Model — e.g. OpenJEV-4B Decision Head):
+;; Pinned Star-Root in `PinProtectedLruPolicy.`, bounded micro-window (<= 256 tok),
+;; zero multi-turn chitchat accumulation!
+(.def (EmmuStarRootDecisionPolicy. @ [EmmuTrackPolicyBase.])
+  track-name:              "emmu-star-root-decision"
+  topology:                "star-root"
+  accumulate-history?:     #f
+  pin-star-root?:          #t
+  max-micro-window-tokens: 256
+  milestone-k-max:         1
+  supersede-mass-rebase:   1)
+
+;; Track 2A (Hybrid GDN+GQA Generative Models — e.g. Qwen / OpenJEV):
+;; Monotonic prefix reuse within epoch + `Supersede-Mass >= 2` immediate GDN flush!
+(.def (EmmuGdnTrajectoryPolicy. @ [EmmuTrackPolicyBase.])
+  track-name:              "emmu-gdn-trajectory"
+  topology:                "gdn-trajectory"
+  accumulate-history?:     #t
+  pin-star-root?:          #f
+  milestone-k-max:         8
+  supersede-mass-rebase:   2)
+
+;; Track 2B (Sliding-Window SWA+Global GQA Generative Models — e.g. Gemma-4):
+;; SWA frontier ACTIVE-ledger relay at 70% window + `Supersede-Mass >= 2` rebase!
+(.def (EmmuSwaTrajectoryPolicy. @ [EmmuTrackPolicyBase.])
+  track-name:              "emmu-swa-trajectory"
+  topology:                "swa-trajectory"
+  accumulate-history?:     #t
+  pin-star-root?:          #f
+  milestone-k-max:         8
+  supersede-mass-rebase:   2
+  swa-frontier-relay-pct:  70)

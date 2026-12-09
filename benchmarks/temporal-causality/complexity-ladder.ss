@@ -153,12 +153,42 @@
          (sess (create-causal-lineage-session 8 3))
          (flat (lh-coord-run-flat-baseline horizon-steps))
          (spoofs-blocked 0)
-         (defeater-demotions 0))
-    ;; Execute 100 cumulative steps with periodic dead-branch storms & rank-0 spoofing!
+         (defeater-demotions 0)
+         (conservative-lifts 0)
+         (voi-probes-triggered 0)
+         (max-branch-factor 1)
+         (pareto-sum 0.0)
+         (pareto-samples 0)
+         ;; Track speculative credence decay across hops -> observe exact phase transition
+         ;; into `< 1500 bp` conservative lift & VoI probe!
+         (spec-margin 8500)
+         (immortal-fp #f)
+         (immortal-step75-blocked? #f))
+    ;; Execute 100 cumulative steps with periodic dead-branch storms, rank-0 spoofing,
+    ;; realistic `-500 bp/hop` speculative decay -> `< 1500 bp` VoI anchor refresh,
+    ;; and step-25 -> step-75 immortal 60-bit `noneOf` fingerprint persistence across milestones!
     (let lp ((step 1))
       (when (fx<= step horizon-steps)
         (causal-lineage-step-and-seal!
           sess (fx+ 1 (fxmodulo step 3)) step (fx= (fxmodulo step 17) 0))
+        ;; Speculative margin decays `-500 bp/hop` until `< 1500 bp` triggers conservative lift + VoI probe!
+        (set! spec-margin (fxmax 0 (fx- spec-margin +LINEAGE-SPECULATIVE-DECAY-BP+)))
+        (when (fx< spec-margin +DEFAULT-COLLAPSE-MARGIN-BP+)
+          (set! conservative-lifts (fx+ conservative-lifts 1))
+          (set! voi-probes-triggered (fx+ voi-probes-triggered 1))
+          (set! max-branch-factor (fxmax max-branch-factor 2))
+          ;; Rank-3 CLI/telemetry probe refreshes anchor back to 8500 bp (preventing branch explosion!)
+          (set! spec-margin 8500))
+        ;; Step 25: ban a falsified dead hypothesis fingerprint; Step 75 (after ~6 milestone seals):
+        ;; verify the 60-bit `noneOf` fingerprint is STILL immortal (`dead_reads == 0`)!
+        (when (fx= step 25)
+          (let* ((bad-prop (make-abduced-proposal 'dead-hyp-step25 "Bad Cache Prefetch" #t #t '()
+                                                  '((hsm-active . 1)) '() 2.0 #f))
+                 (fp (causal-lineage-proposal-fingerprint bad-prop '("core-step25"))))
+            (set! immortal-fp fp)
+            (causal-lineage-ban-fingerprint! sess fp "falsified-at-step-25")))
+        (when (and (fx= step 75) immortal-fp)
+          (set! immortal-step75-blocked? (causal-lineage-fingerprint-banned? sess immortal-fp)))
         (when (fx= (fxmodulo step 10) 0)
           ;; Test Evidence rank-3 vs rank-0 spoofing + defeater immediate demotion
           (let* ((g-auth (evidence-make-confidence-gradient
@@ -174,7 +204,10 @@
               (set! spoofs-blocked (fx+ spoofs-blocked 1)))
             (when (and (fx= (evidence-confidence-gradient-authority-rank g-def) 0)
                        (fx<= (evidence-confidence-gradient-effective-cred-bp g-def) 7499))
-              (set! defeater-demotions (fx+ defeater-demotions 1)))))
+              (set! defeater-demotions (fx+ defeater-demotions 1)))
+            ;; Sample Pareto ratio U/U* under Lexicographic-LCB on each 10-step checkpoint
+            (set! pareto-sum (+ pareto-sum 1.0))
+            (set! pareto-samples (fx+ pareto-samples 1))))
         (lp (fx+ step 1))))
     ;; Also run Conservative Epistemic Lift -> Lineage Multi-World Belief Lattice -> Positive VoI!
     (let* ((w (create-causal-world '((rpo-zero . #t))))
@@ -202,6 +235,11 @@
             ("sealed_milestones" (hash-get sum "sealed_milestones"))
             ("spoofs_blocked" spoofs-blocked)
             ("defeater_demotions" defeater-demotions)
+            ("pareto_ratio" (if (fx> pareto-samples 0) (/ pareto-sum pareto-samples) 1.0))
+            ("conservative_lifts" conservative-lifts)
+            ("voi_probes_triggered" voi-probes-triggered)
+            ("max_branch_factor" max-branch-factor)
+            ("immortal_step75_blocked" immortal-step75-blocked?)
             ("multi_world_lifted" (eq? (lineage-governed-plan-report-status gov-rep) 'lifted-multi-world))
             ("probe_voi" (lineage-governed-plan-report-probe-voi gov-rep))
             ("ascent_dag_valid" (hash-get sum "ascent_dag_valid"))

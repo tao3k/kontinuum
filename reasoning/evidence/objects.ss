@@ -4,6 +4,8 @@
 
 ;;; Yuanxu `objects` role for `Reasoning.evidence`.
 (import "store.ss"
-        "confidence-gradient.ss")
+        "confidence-gradient.ss"
+        "proto-slot-slab.ss")
 (export (import: "store.ss")
-        (import: "confidence-gradient.ss"))
+        (import: "confidence-gradient.ss")
+        (import: "proto-slot-slab.ss"))
