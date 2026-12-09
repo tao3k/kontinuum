@@ -21,6 +21,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -353,77 +354,106 @@
     dred-epoch-fn exec-batch-fn pre-fire-hook trace-rec
     0 0 0 0))
 
+;; Helper: wake every slot in `svec` with `reason` (idempotent via `completion-try-post!`).
+(def (%fail-closed-slots! (svec : :vector) (reason : :symbol)) => :void
+  (let ((n (vector-length svec)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i n)
+        (let ((sl (:- (vector-ref svec i) mcone-parked-slot)))
+          (completion-try-post!
+            (mcone-parked-slot-done-c sl)
+            (make-mcone-wave-hole-result (mcone-parked-slot-hole-id sl) reason 0 -1 0 #f #f)))
+        (lp (fx+ i 1)))))
+  (void))
+
 ;; Internal: fire ONE coalesced batch wave for `batch-slots` (called OUTSIDE `c.mu`!).
+;; RT-28a/b: fail-closed on pre-fire/epoch exceptions (zero waiter deadlock) AND
+;; re-check `co.aborted?` right before `exec-batch-fn` (zero ghost GPU waves after abort).
 (def (%dispatch-coalesced-batch! (c : mcone-wave-coalescer) (batch-slots : :list)) => :void
   (using (co c :- mcone-wave-coalescer)
     (when (pair? batch-slots)
       (let* ((svec (list->vector (reverse batch-slots)))
              (bn   (vector-length svec)))
-        ;; Optional adversarial pre-fire hook (e.g., injects live DRED invalidation
-        ;; AFTER all holes are parked at the barrier and BEFORE wave dispatch!).
-        (when (procedure? co.pre-fire-hook)
-          (co.pre-fire-hook svec))
-        (let* ((cur-ep (:- (co.dred-epoch-fn) :fixnum))
-               (clean-rev '())
-               (dirty-rev '()))
-          (let scan ((i 0 :- :fixnum))
-            (when (fx< i bn)
-              (let* ((sl (:- (vector-ref svec i) mcone-parked-slot))
-                     (ek (mcone-parked-slot-ek sl))
-                     (rq (mcone-parked-slot-req sl))
-                     (stale? (or (effect-continuation-dirty? ek)
-                                 (not (fx= (mcone-wave-park-effect-dred-epoch rq) cur-ep)))))
-                (if stale?
-                  (set! dirty-rev (cons sl dirty-rev))
-                  (set! clean-rev (cons sl clean-rev))))
-              (scan (fx+ i 1))))
-          ;; Fail-closed every dirty/stale parked continuation (0 GPU waves wasted on them!).
-          (for-each
-            (lambda ((sl :- mcone-parked-slot))
-              (telemetry-sink-record-slot! default-hole-dag-effects-telemetry-sink 6 1)
-              (mutex-lock! co.mu)
-              (set! co.stale-rejected (fx+ co.stale-rejected 1))
-              (mutex-unlock! co.mu)
-              (completion-try-post!
-                sl.done-c
-                (make-mcone-wave-hole-result sl.hole-id 'dred-invalidated 0 -1 0 #f #f)))
-            dirty-rev)
-          ;; Record trace event matching `fireCoalescedMConeWave`
-          (when (mcone-trace-recorder? co.trace-rec)
-            (record-mcone-trace-event! co.trace-rec 'fire-coalesced-wave (length clean-rev) cur-ep #t))
-          ;; Dispatch ONE single coalesced wave for ALL clean parked holes!
-          (when (pair? clean-rev)
-            (let* ((cvec (list->vector (reverse clean-rev)))
-                   (cn   (vector-length cvec)))
-              (telemetry-sink-record-slot! default-hole-dag-effects-telemetry-sink 5 1)
-              (let ((res-vec
-                     (with-catch
-                       (lambda (_e)
-                         (let ((err-v (make-vector cn #f)))
-                           (let elp ((i 0))
-                             (when (fx< i cn)
-                               (let ((sl (:- (vector-ref cvec i) mcone-parked-slot)))
-                                 (vector-set! err-v i
-                                   (make-mcone-wave-hole-result
-                                     (mcone-parked-slot-hole-id sl) 'aborted 0 -1 0 #f #f)))
-                               (elp (fx+ i 1))))
-                           err-v))
-                       (lambda () (:- (co.exec-batch-fn cvec) :vector)))))
-                (mutex-lock! co.mu)
-                (set! co.batches-fired (fx+ co.batches-fired 1))
-                (set! co.gpu-waves-fired (fx+ co.gpu-waves-fired 1))
-                (when (fx> cn co.max-batch-size)
-                  (set! co.max-batch-size cn))
-                (mutex-unlock! co.mu)
-                (let wake ((i 0 :- :fixnum))
-                  (when (fx< i cn)
-                    (let* ((sl  (:- (vector-ref cvec i) mcone-parked-slot))
-                           (res (if (fx< i (vector-length res-vec))
-                                  (vector-ref res-vec i)
-                                  (make-mcone-wave-hole-result
-                                    (mcone-parked-slot-hole-id sl) 'aborted 0 -1 0 #f #f))))
-                      (completion-try-post! (mcone-parked-slot-done-c sl) res))
-                    (wake (fx+ i 1)))))))))))
+        (with-catch
+          (lambda (_e)
+            (%fail-closed-slots! svec 'aborted))
+          (lambda ()
+            ;; Optional adversarial pre-fire hook (e.g., injects live DRED invalidation
+            ;; or concurrent `mcone-coalescer-abort-all!` BEFORE wave dispatch!).
+            (when (procedure? co.pre-fire-hook)
+              (co.pre-fire-hook svec))
+            ;; RT-28a: Re-verify abort fence AFTER pre-fire hook and BEFORE GPU batch execution.
+            (let-values (((ab? ab-rsn)
+                          (with-owned-mutex-wait co.mu
+                            (values co.aborted? co.abort-reason))))
+              (if ab?
+                (%fail-closed-slots! svec ab-rsn)
+                (let* ((cur-ep (:- (co.dred-epoch-fn) :fixnum))
+                       (clean-rev '())
+                       (dirty-rev '()))
+                  (let scan ((i 0 :- :fixnum))
+                    (when (fx< i bn)
+                      (let* ((sl (:- (vector-ref svec i) mcone-parked-slot))
+                             (ek (mcone-parked-slot-ek sl))
+                             (rq (mcone-parked-slot-req sl))
+                             (stale? (or (effect-continuation-dirty? ek)
+                                         (not (fx= (mcone-wave-park-effect-dred-epoch rq) cur-ep)))))
+                        (if stale?
+                          (set! dirty-rev (cons sl dirty-rev))
+                          (set! clean-rev (cons sl clean-rev))))
+                      (scan (fx+ i 1))))
+                  ;; Fail-closed every dirty/stale parked continuation (0 GPU waves wasted on them!).
+                  (when (pair? dirty-rev)
+                    (with-owned-mutex-wait co.mu
+                      (set! co.stale-rejected (fx+ co.stale-rejected (length dirty-rev))))
+                    (for-each
+                      (lambda ((sl :- mcone-parked-slot))
+                        (telemetry-sink-record-slot! default-hole-dag-effects-telemetry-sink 6 1)
+                        (completion-try-post!
+                          sl.done-c
+                          (make-mcone-wave-hole-result sl.hole-id 'dred-invalidated 0 -1 0 #f #f)))
+                      dirty-rev))
+                  ;; Record trace event matching `fireCoalescedMConeWave`
+                  (when (mcone-trace-recorder? co.trace-rec)
+                    (record-mcone-trace-event! co.trace-rec 'fire-coalesced-wave (length clean-rev) cur-ep #t))
+                  ;; Dispatch ONE single coalesced wave for ALL clean parked holes!
+                  (when (pair? clean-rev)
+                    (let* ((cvec (list->vector (reverse clean-rev)))
+                           (cn   (vector-length cvec)))
+                      (let-values (((ab2? ab2-rsn)
+                                    (with-owned-mutex-wait co.mu
+                                      (values co.aborted? co.abort-reason))))
+                        (if ab2?
+                          (%fail-closed-slots! cvec ab2-rsn)
+                          (begin
+                            (telemetry-sink-record-slot! default-hole-dag-effects-telemetry-sink 5 1)
+                            (let ((res-vec
+                                   (with-catch
+                                     (lambda (_e)
+                                       (let ((err-v (make-vector cn #f)))
+                                         (let elp ((i 0))
+                                           (when (fx< i cn)
+                                             (let ((sl (:- (vector-ref cvec i) mcone-parked-slot)))
+                                               (vector-set! err-v i
+                                                 (make-mcone-wave-hole-result
+                                                   (mcone-parked-slot-hole-id sl) 'aborted 0 -1 0 #f #f)))
+                                             (elp (fx+ i 1))))
+                                         err-v))
+                                     (lambda () (:- (co.exec-batch-fn cvec) :vector)))))
+                              (with-owned-mutex-wait co.mu
+                                (set! co.batches-fired (fx+ co.batches-fired 1))
+                                (set! co.gpu-waves-fired (fx+ co.gpu-waves-fired 1))
+                                (when (fx> cn co.max-batch-size)
+                                  (set! co.max-batch-size cn)))
+                              (let wake ((i 0 :- :fixnum))
+                                (when (fx< i cn)
+                                  (let* ((sl  (:- (vector-ref cvec i) mcone-parked-slot))
+                                         (res (if (fx< i (vector-length res-vec))
+                                                (vector-ref res-vec i)
+                                                (make-mcone-wave-hole-result
+                                                  (mcone-parked-slot-hole-id sl) 'aborted 0 -1 0 #f #f))))
+                                    (completion-try-post! (mcone-parked-slot-done-c sl) res))
+                                  (wake (fx+ i 1))))))))))))))))))
   (void))
 
 ;; Park a hole actor's linear `effect-continuation` at the M-Cone batch barrier
@@ -439,8 +469,7 @@
            (slot   (make-mcone-parked-slot hid req ek done-c))
            (to-fire #f)
            (aborted-res #f))
-      (mutex-lock! co.mu)
-      (unwind-protect
+      (with-owned-mutex-wait co.mu
         (if co.aborted?
           (set! aborted-res
                 (make-mcone-wave-hole-result hid co.abort-reason 0 -1 0 #f #f))
@@ -450,8 +479,7 @@
             (set! co.parked-rev (cons slot co.parked-rev))
             (when (fx>= (length co.parked-rev) co.remaining-active)
               (set! to-fire co.parked-rev)
-              (set! co.parked-rev '()))))
-        (mutex-unlock! co.mu))
+              (set! co.parked-rev '())))))
       (cond
        (aborted-res (:- aborted-res mcone-wave-hole-result))
        (else
@@ -464,16 +492,13 @@
 (def (mcone-coalescer-retire-hole! (c : mcone-wave-coalescer)) => :void
   (using (co c :- mcone-wave-coalescer)
     (let ((to-fire #f))
-      (mutex-lock! co.mu)
-      (unwind-protect
-        (begin
-          (set! co.remaining-active (fxmax 0 (fx- co.remaining-active 1)))
-          (when (and (not co.aborted?)
-                     (pair? co.parked-rev)
-                     (fx>= (length co.parked-rev) co.remaining-active))
-            (set! to-fire co.parked-rev)
-            (set! co.parked-rev '())))
-        (mutex-unlock! co.mu))
+      (with-owned-mutex-wait co.mu
+        (set! co.remaining-active (fxmax 0 (fx- co.remaining-active 1)))
+        (when (and (not co.aborted?)
+                   (pair? co.parked-rev)
+                   (fx>= (length co.parked-rev) co.remaining-active))
+          (set! to-fire co.parked-rev)
+          (set! co.parked-rev '())))
       (when to-fire
         (%dispatch-coalesced-batch! c to-fire))))
   (void))
@@ -483,14 +508,11 @@
 (def (mcone-coalescer-abort-all! (c : mcone-wave-coalescer) (reason : :symbol := 'aborted)) => :void
   (using (co c :- mcone-wave-coalescer)
     (let ((waiters '()))
-      (mutex-lock! co.mu)
-      (unwind-protect
-        (begin
-          (set! co.aborted? #t)
-          (set! co.abort-reason reason)
-          (set! waiters co.parked-rev)
-          (set! co.parked-rev '()))
-        (mutex-unlock! co.mu))
+      (with-owned-mutex-wait co.mu
+        (set! co.aborted? #t)
+        (set! co.abort-reason reason)
+        (set! waiters co.parked-rev)
+        (set! co.parked-rev '()))
       (for-each
         (lambda ((sl :- mcone-parked-slot))
           (completion-try-post!
@@ -501,10 +523,8 @@
 
 (def (mcone-coalescer-stats (c : mcone-wave-coalescer))
   (using (co c :- mcone-wave-coalescer)
-    (mutex-lock! co.mu)
-    (unwind-protect
+    (with-owned-mutex-wait co.mu
       (list (cons 'batches-fired  co.batches-fired)
             (cons 'gpu-waves      co.gpu-waves-fired)
             (cons 'max-batch-size co.max-batch-size)
-            (cons 'stale-rejected co.stale-rejected))
-      (mutex-unlock! co.mu))))
+            (cons 'stale-rejected co.stale-rejected)))))

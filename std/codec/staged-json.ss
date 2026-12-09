@@ -32,6 +32,10 @@
   (struct-out still-wire-ring)
   still-wire-ring-create
   still-wire-ring-acquire-slot!
+  still-wire-ring-try-borrow-slot!
+  still-wire-ring-release-slot!
+  still-wire-ring-active-borrows
+  still-wire-ring-saturation-fallbacks
   still-wire-ring-encode-plan!
   still-wire-ring-dispatches
   still-wire-ring-overflows
@@ -452,13 +456,16 @@
     (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
 (defstruct still-wire-ring
-  ((slot-count     : :fixnum)
-   (slot-mask      : :fixnum)
-   (slot-bytes     : :fixnum)
-   (slots          : :vector)
-   (cursor-box     : :t)
-   (dispatches-box : :t)
-   (overflows-box  : :t))
+  ((slot-count               : :fixnum)
+   (slot-mask                : :fixnum)
+   (slot-bytes               : :fixnum)
+   (slots                    : :vector)
+   (slot-busy                : :vector)  ;; RT-30: per-slot atomic-fxbox 0=free, 1=borrowed
+   (cursor-box               : :t)
+   (dispatches-box           : :t)
+   (overflows-box            : :t)
+   (active-borrows-box       : :t)
+   (saturation-fallbacks-box : :t))
   final: #t)
 
 (def (still-wire-ring-create (slot-count : :fixnum := 16)
@@ -466,22 +473,84 @@
   (let* ((cap   (%ring-next-pow-two (fxmax 2 slot-count)))
          (msk   (fx- cap 1))
          (bytes (fxmax 256 slot-bytes))
-         (vec   (make-vector cap #f)))
+         (vec   (make-vector cap #f))
+         (busy  (make-vector cap #f)))
     (let lp ((i 0 :- :fixnum))
       (when (fx< i cap)
         (vector-set! vec i (##still-copy (make-u8vector bytes 0)))
+        (vector-set! busy i (make-atomic-fxbox 0))
         (lp (fx+ i 1))))
     (make-still-wire-ring
-      cap msk bytes vec
+      cap msk bytes vec busy
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0))))
 
+;; RT-30: Lock-free per-slot exclusive borrow (`0 -> 1` CAS, `0 B/op`, `0 GC`).
+;; Scans up to `slot-count` slots starting at the atomic ticket; returns
+;; `(values idx buf)` on win or `(values -1 #f)` on full ring saturation so callers
+;; fall back to a private buffer instead of EVER clobbering an in-flight peer slot!
+(def (still-wire-ring-try-borrow-slot! (ring : still-wire-ring))
+  (let* ((cap    (still-wire-ring-slot-count ring))
+         (msk    (still-wire-ring-slot-mask ring))
+         (busy-v (still-wire-ring-slot-busy ring))
+         (start  (atomic-fxbox-fetch-add!
+                   (still-wire-ring-cursor-box ring) 1 (memory-order relaxed))))
+    (let lp ((probe 0 :- :fixnum))
+      (if (fx>= probe cap)
+        (begin
+          (atomic-fxbox-fetch-add!
+            (still-wire-ring-saturation-fallbacks-box ring) 1 (memory-order relaxed))
+          (values -1 #f))
+        (let* ((idx (fxand (fx+ start probe) msk))
+               (bx  (vector-ref busy-v idx)))
+          (if (fx= (atomic-fxbox-compare-and-swap! bx 0 1 (memory-order acquire-release)) 0)
+            (begin
+              (atomic-fxbox-fetch-add!
+                (still-wire-ring-active-borrows-box ring) 1 (memory-order acquire-release))
+              (values idx (vector-ref (still-wire-ring-slots ring) idx)))
+            (lp (fx+ probe 1))))))))
+
+;; RT-30: Release an exclusively borrowed slot (`1 -> 0` CAS). Idempotent on bad/double release.
+(def (still-wire-ring-release-slot! (ring : still-wire-ring) (idx : :fixnum)) => :boolean
+  (let ((cap (still-wire-ring-slot-count ring)))
+    (if (or (fx< idx 0) (fx>= idx cap))
+      #f
+      (let ((bx (vector-ref (still-wire-ring-slot-busy ring) idx)))
+        (if (fx= (atomic-fxbox-compare-and-swap! bx 1 0 (memory-order acquire-release)) 1)
+          (begin
+            (atomic-fxbox-fetch-add!
+              (still-wire-ring-active-borrows-box ring) -1 (memory-order acquire-release))
+            #t)
+          #f)))))
+
+(def (still-wire-ring-active-borrows (ring : still-wire-ring)) => :fixnum
+  (atomic-fxbox-ref (still-wire-ring-active-borrows-box ring) (memory-order acquire)))
+
+(def (still-wire-ring-saturation-fallbacks (ring : still-wire-ring)) => :fixnum
+  (atomic-fxbox-ref (still-wire-ring-saturation-fallbacks-box ring) (memory-order acquire)))
+
+;; Legacy non-borrowed slot accessor: prefers an unborrowed slot so legacy callers
+;; do not overwrite an actively borrowed slot; falls back to private buffer if all busy.
 (def (still-wire-ring-acquire-slot! (ring : still-wire-ring)) => :u8vector
-  (let* ((ticket (atomic-fxbox-fetch-add!
-                   (still-wire-ring-cursor-box ring) 1 (memory-order relaxed)))
-         (idx    (fxand ticket (still-wire-ring-slot-mask ring))))
-    (vector-ref (still-wire-ring-slots ring) idx)))
+  (let* ((cap    (still-wire-ring-slot-count ring))
+         (msk    (still-wire-ring-slot-mask ring))
+         (busy-v (still-wire-ring-slot-busy ring))
+         (start  (atomic-fxbox-fetch-add!
+                   (still-wire-ring-cursor-box ring) 1 (memory-order relaxed))))
+    (let lp ((probe 0 :- :fixnum))
+      (if (fx>= probe cap)
+        (begin
+          (atomic-fxbox-fetch-add!
+            (still-wire-ring-saturation-fallbacks-box ring) 1 (memory-order relaxed))
+          (make-u8vector (still-wire-ring-slot-bytes ring) 0))
+        (let* ((idx (fxand (fx+ start probe) msk))
+               (bx  (vector-ref busy-v idx)))
+          (if (fx= (atomic-fxbox-ref bx (memory-order acquire)) 0)
+            (vector-ref (still-wire-ring-slots ring) idx)
+            (lp (fx+ probe 1))))))))
 
 (def (still-wire-ring-encode-plan! (ring : still-wire-ring)
                                    (plan : staged-json-plan)

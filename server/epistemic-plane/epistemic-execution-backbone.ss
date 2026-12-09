@@ -174,10 +174,12 @@
   (let ((first? (fx= (atomic-fxbox-swap!
                        (epistemic-execution-backbone-closed-b bb) 1 (memory-order acquire-release))
                      0)))
-    (frontier-governance-close! (epistemic-execution-backbone-frontier bb))
-    (lowmem-close! (epistemic-execution-backbone-lowmem bb))
-    (esa-close! (epistemic-execution-backbone-esa bb))
-    (efg-close! (epistemic-execution-backbone-efg bb))
+    ;; RT-31b: Serialize sub-engine teardown under `bb.mu` so no in-flight locked op observes half-closed engines.
+    (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+      (frontier-governance-close! (epistemic-execution-backbone-frontier bb))
+      (lowmem-close! (epistemic-execution-backbone-lowmem bb))
+      (esa-close! (epistemic-execution-backbone-esa bb))
+      (efg-close! (epistemic-execution-backbone-efg bb)))
     first?))
 
 ;; Wait-free quadruple-epoch, algebra repair-epoch & fabric rewind-epoch snapshots.
@@ -272,32 +274,40 @@
           'cold-novelty-escalated)))))
 
 ;; Two-bit conditional superposition & PosBool JTMS bounded epsilon-drift transition.
-;; Automatic demand repairs advance the frontier rewind fence so stale silicon tiles cannot run.
+;; RT-31: Serialized under `bb.mu` so automatic drift repair atomically advances
+;; frontier rewind, fabric rewind, AND `dred-epoch-b` without racing supersession/close.
 (def (epistemic-backbone-superpose-and-collapse!
        (bb : epistemic-execution-backbone)
        (lane : :fixnum) (target-state : :fixnum)
        (support? : :boolean := #t) (defeater? : :boolean := #f)
        (delta-bp : :fixnum := 0))
-  (if (or (epistemic-backbone-closed? bb)
-          (not (epistemic-backbone-all-engines-safe? bb)))
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed))
-      (values #f 'reject-closed -1 #f (epistemic-backbone-repair-epoch bb)))
-    (let-values (((ok? verdict st-code repaired? rep-ep)
-                  (esa-superpose-lane!
-                    (epistemic-execution-backbone-esa bb)
-                    lane target-state support? defeater? delta-bp)))
-      (when repaired?
-        (frontier-fence-rewind-epoch! (epistemic-execution-backbone-frontier bb))
-        (efg-advance-rewind-epoch! (epistemic-execution-backbone-efg bb) 1))
-      (unless ok?
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (if (or (epistemic-backbone-closed? bb)
+            (not (epistemic-backbone-all-engines-safe? bb)))
+      (begin
         (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                 1 (memory-order relaxed)))
-      (values ok? verdict st-code repaired? rep-ep))))
+                                 1 (memory-order relaxed))
+        (values #f 'reject-closed -1 #f (epistemic-backbone-repair-epoch bb)))
+      (let-values (((ok? verdict st-code repaired? rep-ep)
+                    (esa-superpose-lane!
+                      (epistemic-execution-backbone-esa bb)
+                      lane target-state support? defeater? delta-bp)))
+        (when repaired?
+          (frontier-fence-rewind-epoch! (epistemic-execution-backbone-frontier bb))
+          (efg-advance-rewind-epoch! (epistemic-execution-backbone-efg bb) 1)
+          (let ((nd (fx+ (atomic-fxbox-ref (epistemic-execution-backbone-dred-epoch-b bb)
+                                           (memory-order acquire))
+                         1)))
+            (atomic-fxbox-set! (epistemic-execution-backbone-dred-epoch-b bb)
+                               nd (memory-order release))))
+        (unless ok?
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                   1 (memory-order relaxed)))
+        (values ok? verdict st-code repaired? rep-ep)))))
 
 ;; Quadruple-epoch + repair-epoch fenced right-affine GDN composition and
 ;; optional sub-eight-percent AST Def-Use selective bridge certification.
+;; RT-31a: Holds `bb.mu` across epoch check + compose + bridge (zero supersession TOCTOU).
 (def (epistemic-backbone-compose-affine-and-bridge!
        (bb : epistemic-execution-backbone)
        (slot-a : :fixnum) (slot-b : :fixnum) (dst-slot : :fixnum)
@@ -305,41 +315,42 @@
        (req-graph : :fixnum) (req-rewind : :fixnum)
        (req-godelian : :fixnum) (req-dred : :fixnum)
        (req-repair : :fixnum))
-  (if (or (epistemic-backbone-closed? bb)
-          (not (epistemic-backbone-all-engines-safe? bb)))
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed))
-      (values #f 'reject-closed 0 0 0))
-    (let-values (((gep rep ggep dep) (epistemic-backbone-epochs bb)))
-      (let ((es  (epistemic-execution-backbone-esa bb))
-            (rep-ep (epistemic-backbone-repair-epoch bb)))
-        (if (and (fx= req-graph gep) (fx= req-rewind rep)
-                 (fx= req-godelian ggep) (fx= req-dred dep)
-                 (fx= req-repair rep-ep))
-          (let-values (((cok? cver mc dc) (esa-compose-affine-slots! es slot-a slot-b dst-slot)))
-            (if (not cok?)
-              (begin
-                (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                         1 (memory-order relaxed))
-                (values #f cver 0 0 0))
-              (if (fx> total-tokens 0)
-                (let-values (((bok? bver avoided-t avoided-b)
-                              (esa-certify-def-use-bridge! es total-tokens bridge-tokens)))
-                  (if bok?
-                    (begin
-                      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
-                                               (fxmax 0 avoided-b) (memory-order relaxed))
-                      (values #t 'affine-composed-and-bridge-certified mc dc avoided-t))
-                    (begin
-                      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                               1 (memory-order relaxed))
-                      (values #f bver mc dc 0))))
-                (values #t cver mc dc 0))))
-          (begin
-            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                     1 (memory-order relaxed))
-            (values #f 'reject-stale-algebra-epoch 0 0 0)))))))
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (if (or (epistemic-backbone-closed? bb)
+            (not (epistemic-backbone-all-engines-safe? bb)))
+      (begin
+        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                 1 (memory-order relaxed))
+        (values #f 'reject-closed 0 0 0))
+      (let-values (((gep rep ggep dep) (epistemic-backbone-epochs bb)))
+        (let ((es  (epistemic-execution-backbone-esa bb))
+              (rep-ep (epistemic-backbone-repair-epoch bb)))
+          (if (and (fx= req-graph gep) (fx= req-rewind rep)
+                   (fx= req-godelian ggep) (fx= req-dred dep)
+                   (fx= req-repair rep-ep))
+            (let-values (((cok? cver mc dc) (esa-compose-affine-slots! es slot-a slot-b dst-slot)))
+              (if (not cok?)
+                (begin
+                  (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                           1 (memory-order relaxed))
+                  (values #f cver 0 0 0))
+                (if (fx> total-tokens 0)
+                  (let-values (((bok? bver avoided-t avoided-b)
+                                (esa-certify-def-use-bridge! es total-tokens bridge-tokens)))
+                    (if bok?
+                      (begin
+                        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
+                                                 (fxmax 0 avoided-b) (memory-order relaxed))
+                        (values #t 'affine-composed-and-bridge-certified mc dc avoided-t))
+                      (begin
+                        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                                 1 (memory-order relaxed))
+                        (values #f bver mc dc 0))))
+                  (values #t cver mc dc 0))))
+            (begin
+              (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                       1 (memory-order relaxed))
+              (values #f 'reject-stale-algebra-epoch 0 0 0))))))))
 
 (def (epistemic-backbone-observe-and-telemetry! rt proj)
   (let ((bb (epistemic-backbone-for-runtime rt)))
@@ -348,38 +359,53 @@
     (epistemic-backbone-telemetry-hash bb)))
 
 ;; Distributed fabric governor bindings (twelfth verified still-slab engine).
+;; RT-31b: Serialized under `bb.mu` + fail-closed on `epistemic-backbone-closed?`.
 (def (epistemic-backbone-register-fabric-lease!
        (bb : epistemic-execution-backbone) (domain-tag : :fixnum)
        (lease-epoch : :fixnum) (expiry-epoch : :fixnum) (burn-limit : :fixnum)) => :boolean
-  (and (not (epistemic-backbone-closed? bb))
-       (efg-register-tenant-lease!
-         (epistemic-execution-backbone-efg bb) domain-tag lease-epoch expiry-epoch burn-limit)))
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (and (not (epistemic-backbone-closed? bb))
+         (efg-register-tenant-lease!
+           (epistemic-execution-backbone-efg bb) domain-tag lease-epoch expiry-epoch burn-limit))))
 
 (def (epistemic-backbone-admit-peer-graft!
        (bb : epistemic-execution-backbone) frame tenant-key
        (req-domain : :fixnum) (now-epoch : :fixnum)
        (step-cost : :fixnum := 1) (raw-kv-bytes : :fixnum := 65536)) => efg-graft-receipt
-  (let ((rcpt (efg-admit-graft-capsule!
-                (epistemic-execution-backbone-efg bb)
-                frame tenant-key req-domain now-epoch step-cost raw-kv-bytes)))
-    (if (efg-graft-receipt-admitted? rcpt)
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
-                               (efg-graft-receipt-avoided-wire-bytes rcpt) (memory-order relaxed))
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed)))
-    rcpt))
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (if (epistemic-backbone-closed? bb)
+      (begin
+        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                 1 (memory-order relaxed))
+        (make-efg-graft-receipt #f 'reject-closed req-domain 0 0
+                                (if (u8vector? frame) (u8vector-length frame) 0) 0 0 0))
+      (let ((rcpt (efg-admit-graft-capsule!
+                    (epistemic-execution-backbone-efg bb)
+                    frame tenant-key req-domain now-epoch step-cost raw-kv-bytes)))
+        (if (efg-graft-receipt-admitted? rcpt)
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
+                                   (efg-graft-receipt-avoided-wire-bytes rcpt) (memory-order relaxed))
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                   1 (memory-order relaxed)))
+        rcpt))))
 
 (def (epistemic-backbone-certify-sink-tail!
        (bb : epistemic-execution-backbone) (total-pages : :fixnum)
        (sink-pages : :fixnum := 4) (tail-pages : :fixnum := 24)
        (bridge-pages : :fixnum := 4) (page-bytes : :fixnum := 4096)) => efg-sink-tail-receipt
-  (let ((rcpt (efg-certify-sink-tail-paging!
-                (epistemic-execution-backbone-efg bb)
-                total-pages sink-pages tail-pages bridge-pages page-bytes)))
-    (when (efg-sink-tail-receipt-admitted? rcpt)
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
-                               (efg-sink-tail-receipt-avoided-wire-bytes rcpt) (memory-order relaxed)))
-    rcpt))
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (if (epistemic-backbone-closed? bb)
+      (begin
+        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                 1 (memory-order relaxed))
+        (make-efg-sink-tail-receipt #f 'reject-closed 0 0 0 0 0 0 0 #f 0))
+      (let ((rcpt (efg-certify-sink-tail-paging!
+                    (epistemic-execution-backbone-efg bb)
+                    total-pages sink-pages tail-pages bridge-pages page-bytes)))
+        (when (efg-sink-tail-receipt-admitted? rcpt)
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
+                                   (efg-sink-tail-receipt-avoided-wire-bytes rcpt) (memory-order relaxed)))
+        rcpt))))
 
 ;; Certify a fused silicon tile under quadruple-epoch `(graph, rewind, godelian, dred)` fence.
 (def (epistemic-backbone-certify-silicon-tile! (bb : epistemic-execution-backbone)
@@ -511,36 +537,38 @@
              (values #f verdict 0 0))))))))
 
 ;; Causal-epoch fenced keyless folding + bijective semantic residual transport.
+;; RT-31a: Holds `bb.mu` across epoch verification + residual fold (zero supersession TOCTOU).
 (def (epistemic-backbone-fold-and-transport-residual!
        (bb : epistemic-execution-backbone)
        (tokens-added : :fixnum) (promote? : :boolean) (pin? : :boolean)
        (anchor-hash : :fixnum) (top1-margin : :fixnum) (quant-err : :fixnum)
        (lut-bits : :fixnum) (raw-in : :t) (res-in : :t)
        (req-graph : :fixnum) (req-rewind : :fixnum) (req-dred : :fixnum))
-  (if (or (epistemic-backbone-closed? bb)
-          (not (epistemic-backbone-all-ten-engines-safe? bb)))
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed))
-      (values #f 'reject-closed 0))
-    (let-values (((gep rep _ggep dep) (epistemic-backbone-epochs bb)))
-      (if (and (fx= req-graph gep) (fx= req-rewind rep) (fx= req-dred dep))
-        (let-values (((ok? verdict anchors)
-                      (lowmem-fold-and-pack-residual!
-                        (epistemic-execution-backbone-lowmem bb)
-                        (frontier-governance-coord-srt-engine (epistemic-execution-backbone-frontier bb))
-                        tokens-added promote? pin? anchor-hash
-                        top1-margin quant-err lut-bits raw-in res-in)))
-          (if ok?
-            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-residuals-folded bb)
-                                     1 (memory-order relaxed))
+  (%with-backbone-lock (epistemic-execution-backbone-mu bb)
+    (if (or (epistemic-backbone-closed? bb)
+            (not (epistemic-backbone-all-ten-engines-safe? bb)))
+      (begin
+        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                 1 (memory-order relaxed))
+        (values #f 'reject-closed 0))
+      (let-values (((gep rep _ggep dep) (epistemic-backbone-epochs bb)))
+        (if (and (fx= req-graph gep) (fx= req-rewind rep) (fx= req-dred dep))
+          (let-values (((ok? verdict anchors)
+                        (lowmem-fold-and-pack-residual!
+                          (epistemic-execution-backbone-lowmem bb)
+                          (frontier-governance-coord-srt-engine (epistemic-execution-backbone-frontier bb))
+                          tokens-added promote? pin? anchor-hash
+                          top1-margin quant-err lut-bits raw-in res-in)))
+            (if ok?
+              (atomic-fxbox-fetch-add! (epistemic-execution-backbone-residuals-folded bb)
+                                       1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                       1 (memory-order relaxed)))
+            (values ok? verdict anchors))
+          (begin
             (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                     1 (memory-order relaxed)))
-          (values ok? verdict anchors))
-        (begin
-          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                                   1 (memory-order relaxed))
-          (values #f 'reject-stale-causal-epoch 0))))))
+                                     1 (memory-order relaxed))
+            (values #f 'reject-stale-causal-epoch 0)))))))
 
 ;; Wait-free telemetry snapshots (alist & JSON-ready hash).
 (def (epistemic-backbone-telemetry (bb : epistemic-execution-backbone)) => :list

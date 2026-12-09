@@ -201,9 +201,6 @@
                                           (when (fx> n 0)
                                             (post-bandwidth-sync-dynamic-config! (default-post-bandwidth-live-bridge)))
                                           n))
-                         (_pb-cfg-sync  (when (fx> _cfg-reloaded 0)
-                                          (post-bandwidth-sync-dynamic-config!
-                                            (default-post-bandwidth-live-bridge))))
                          (live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))
                          (fact-updates-raw (json-get obj "fact_updates"))
@@ -214,8 +211,8 @@
                          (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
                          (et-raw (json-get obj "enable_thinking"))
                          (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
-                         (max-toks (if (and (real? mt-raw) (> mt-raw 0))
-                                     (inexact->exact (floor mt-raw))
+                         (max-toks (if (and (real? mt-raw) (finite? mt-raw) (> mt-raw 0))
+                                     (fxmin 65536 (inexact->exact (floor mt-raw)))
                                      (if enable-thinking?
                                        (fx+ (active-serve-thinking-max-tokens 256)
                                             (active-serve-answer-max-tokens 128))

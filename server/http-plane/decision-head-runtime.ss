@@ -58,6 +58,8 @@
   live-decision-head-runtime-telemetry
   default-live-decision-head-runtime
   set-default-live-decision-head-runtime!
+  decision-head-runtime-attach-floor-governor!
+  decision-head-runtime-floor-governor-binding
   install-live-decision-head-runtime!
   shutdown-live-decision-head-runtime!
   live-decision-head-retract-facts!
@@ -228,14 +230,25 @@
     (atomic-fxbox-fetch-add! (live-decision-head-runtime-vsync-slice-yields-box rt) 1 'acquire-release))
   (void))
 
-(def %default-dh-runtime (box #f))
+;; RT-32c: Lock-free atomic singleton runtime & optional `MemoryFloorGovernor` binding (zero unlocked boxes).
+(def %default-dh-runtime-box (make-atomic-box #f))
+(def %dh-floor-gov-box       (make-atomic-box #f))
 
 (def (default-live-decision-head-runtime)
-  (unbox %default-dh-runtime))
+  (atomic-box-ref %default-dh-runtime-box 'acquire))
 
 (def (set-default-live-decision-head-runtime! rt)
-  (set-box! %default-dh-runtime rt)
+  (atomic-box-set! %default-dh-runtime-box rt 'release)
   (void))
+
+;; RT-32a: Attach `(cons fg model-id)` (or `#f` to clear) so DecisionHead GPU eval/chat paths
+;; acquire/release RAII `MemoryFloorGovernor` wave-borrows on `'model model-id`.
+(def (decision-head-runtime-attach-floor-governor! fg (model-id : :symbol := 'aux-decision)) => :void
+  (atomic-box-set! %dh-floor-gov-box (if fg (cons fg model-id) #f) 'release)
+  (void))
+
+(def (decision-head-runtime-floor-governor-binding)
+  (atomic-box-ref %dh-floor-gov-box 'acquire))
 
 ;; Mount any model directory's `DecisionHeadProfile.` onto Apple Silicon Metal UMA.
 (def (open-live-decision-head-runtime (model-dir : :string)

@@ -616,6 +616,44 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             closedPoolRejectsOps;
     }
 
+    requirement def <'REQ-DELC-17'> Wave5RedTeamContinuationWireRingBackboneAndServingClosureRequirement {
+        doc /* Wave-5 Red-Team Hardening across Continuation, Wire-Ring, Backbone, Serving, and MoE Strata (RT-28..RT-33):
+             * (1) RT-28: `mcone-wave-coalescer` re-checks `aborted?` under `:std/sync/mutex-guard`
+             *     before launching `exec-batch-fn` (zero ghost GPU waves after abort) and fails closed
+             *     all waiters on pre-fire/epoch exception (zero waiter deadlock).
+             * (2) RT-29: `park-effect-k!` atomically swaps/detaches any prior `reg-link` (zero double-park
+             *     QSBR pin leak); `reattach-effect-k-epoch-pin!` rejects dirty/settled/backward epochs and
+             *     advances `ek.header` atomically; `clone-effect-k!` preserves live `WATCH-ONLY` vs `PINNED`
+             *     state and monotonic epoch (zero QSBR time-travel UAF).
+             * (3) RT-30: `still-wire-ring` enforces lock-free per-slot exclusive atomic borrow (`0->1->0` CAS)
+             *     around SSE/span encode+flush with private-buffer fallback on saturation (zero wrap clobber).
+             * (4) RT-31: `epistemic-execution-backbone` serializes quadruple-epoch checks + affine compose,
+             *     residual fold, drift repair, graft admission, and sub-engine close under `bb.mu`.
+             * (5) RT-32: DecisionHead GPU evaluation & chat enforce `MemoryGovernor` + RAII
+             *     `MemoryFloorGovernor` wave-borrow gating, finite bounded `max_tokens` (`[1, 4096]`),
+             *     policy-epoch sync, and lock-free atomic singleton runtime.
+             * (6) RT-33: `moe-strata-reclaim-unpinned!` and `moe-strata-set-quiescent-epochs!` fail closed
+             *     after `moe-strata-close!` with open-rechecked slot CAS and accurate skip telemetry. */
+    }
+
+    requirement <'REQ-DELC-17'> reqDelc17 : Wave5RedTeamContinuationWireRingBackboneAndServingClosureRequirement;
+
+    calc def Wave5RedTeamClosureSafe {
+        in coalescerAbortAndCatchSafe : Boolean;
+        in contSwapDetachAndWatchCloneSafe : Boolean;
+        in wireRingExclusiveBorrowSafe : Boolean;
+        in backboneSerializedEpochAndClose : Boolean;
+        in decisionHeadAdmittedAndFinite : Boolean;
+        in moeStrataPostCloseFrozen : Boolean;
+        return ok : Boolean =
+            coalescerAbortAndCatchSafe and
+            contSwapDetachAndWatchCloneSafe and
+            wireRingExclusiveBorrowSafe and
+            backboneSerializedEpochAndClose and
+            decisionHeadAdmittedAndFinite and
+            moeStrataPostCloseFrozen;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -658,6 +696,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             Wave4RedTeamClosureSafe(true, true, true, true, true, true);
         attribute p16SingleAuthorityLineagePool : Boolean =
             SingleAuthorityLineagePoolSafe(0, 0, true, true, true, true, true, 0, 4, 5, 12, 4, 8, 4, 1, 16, 32, true);
+        attribute p17Wave5RedTeamClosure : Boolean =
+            Wave5RedTeamClosureSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -724,6 +764,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityLineagePoolSafe(0, 0, true, false, true, false, true, 1, 4, 5, 11, 4, 8, 4, 1, 16, 32, true);
         attribute n32RejectCursorRegressionOrTruncatedCycleCheck : Boolean =
             not SingleAuthorityLineagePoolSafe(0, 0, true, true, false, true, true, 0, 4, 5, 12, 8, 6, 4, 0, 16, 32, true);
+        attribute n33RejectCoalescerAbortEscapeOrWatchCloneUaf : Boolean =
+            not Wave5RedTeamClosureSafe(false, false, true, true, true, true);
+        attribute n34RejectRingWrapClobberOrBackboneToctou : Boolean =
+            not Wave5RedTeamClosureSafe(true, true, false, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -732,7 +776,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
             p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
-            p16SingleAuthorityLineagePool and
+            p16SingleAuthorityLineagePool and p17Wave5RedTeamClosure and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -748,6 +792,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n26RejectStolenPinOrGpuFenceBypass and n27RejectNegativeTrafficWindowOrPinnedDrift and
             n28RejectFabricRevokeResurrectOrPackUaf and n29RejectUnleasedForkOrStaleMconeMerge and
             n30RejectParallelServerLineageOrRawMutex and n31RejectSeqlockQuarantineLeakOrOddParity and
-            n32RejectCursorRegressionOrTruncatedCycleCheck;
+            n32RejectCursorRegressionOrTruncatedCycleCheck and
+            n33RejectCoalescerAbortEscapeOrWatchCloneUaf and n34RejectRingWrapClobberOrBackboneToctou;
     }
 }

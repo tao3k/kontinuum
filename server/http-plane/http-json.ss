@@ -13,7 +13,9 @@
         :std/encoding/json
         :std/net/http/server
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
-        (only-in :tao3k/kontinuum/std/codec/objects still-wire-ring-acquire-slot!)
+        (only-in :tao3k/kontinuum/std/codec/objects
+                 still-wire-ring-try-borrow-slot!
+                 still-wire-ring-release-slot!)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
@@ -374,23 +376,34 @@
                           '(("Content-Type" . "text/event-stream")
                             ("Cache-Control" . "no-cache"))))
 
-(def (%write-sse-ring-bytes! (writer : BufferedWriter) (buf : :u8vector) (len : :fixnum) fallback-fn)
+;; RT-30: RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
+;; Falls back to private `fallback-fn` when the ring is saturated or overflows,
+;; guaranteeing zero mid-flight wraparound clobber across concurrent sockets.
+(def (%write-sse-borrowed! (writer : BufferedWriter) (encode-into-fn : :procedure) (fallback-fn : :procedure))
   => :void
-  (if (fx>= len 0)
-    (BufferedWriter-write writer buf 0 len)
-    (let ((fb (:- (fallback-fn) :u8vector)))
-      (BufferedWriter-write writer fb 0 (u8vector-length fb))))
-  (BufferedWriter-flush writer))
+  (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+    (if (fx>= idx 0)
+      (unwind-protect
+        (let ((len (:- (encode-into-fn (:- buf :u8vector)) :fixnum)))
+          (if (fx>= len 0)
+            (BufferedWriter-write writer (:- buf :u8vector) 0 len)
+            (let ((fb (:- (fallback-fn) :u8vector)))
+              (BufferedWriter-write writer fb 0 (u8vector-length fb))))
+          (BufferedWriter-flush writer))
+        (still-wire-ring-release-slot! default-live-sse-wire-ring idx))
+      (let ((fb (:- (fallback-fn) :u8vector)))
+        (BufferedWriter-write writer fb 0 (u8vector-length fb))
+        (BufferedWriter-flush writer)))))
 
 (def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
                        (model-name #f) (choice-idx : :fixnum := 0) (is-chat? : :boolean := #t))
   => :void
-  (let* ((ts  (now-epoch-s))
-         (buf (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
-         (len (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
-                (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece))))
-    (%write-sse-ring-bytes!
-      writer buf len
+  (let ((ts (now-epoch-s)))
+    (%write-sse-borrowed!
+      writer
+      (lambda (buf)
+        (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+          (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece)))
       (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
 
 (def (write-sse-tool-call-deltas! (writer : BufferedWriter)
@@ -409,25 +422,25 @@
              (fn (json-get tc "function"))
              (fname (or (and (hash-table? fn) (json-get fn "name")) ""))
              (fargs (or (and (hash-table? fn) (json-get fn "arguments")) "{}"))
-             (ts-h  (now-epoch-s))
-             (buf-h (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
-             (len-h (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
-                      (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname))))
-        (%write-sse-ring-bytes!
-          writer buf-h len-h
+             (ts-h  (now-epoch-s)))
+        (%write-sse-borrowed!
+          writer
+          (lambda (buf-h)
+            (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+              (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname)))
           (lambda () (encode-live-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
         (let ((alen (string-length fargs))
               (step 24))
           (let clp ((pos 0))
             (when (fx< pos alen)
-              (let* ((end   (fxmin alen (fx+ pos step)))
-                     (seg   (substring fargs pos end))
-                     (ts-a  (now-epoch-s))
-                     (buf-a (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
-                     (len-a (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
-                              (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg))))
-                (%write-sse-ring-bytes!
-                  writer buf-a len-a
+              (let* ((end  (fxmin alen (fx+ pos step)))
+                     (seg  (substring fargs pos end))
+                     (ts-a (now-epoch-s)))
+                (%write-sse-borrowed!
+                  writer
+                  (lambda (buf-a)
+                    (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                      (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg)))
                   (lambda () (encode-live-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
                 (clp end))))))
       (lp (cdr xs) (fx+ idx 1))))
@@ -451,12 +464,12 @@
   (if (and (not kont-meta) (not usage-obj) (string? model-name))
     (let* ((ts   (now-epoch-s))
            (rstr (symbol->string reason))
-           (mstr (:- model-name :string))
-           (buf  (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
-           (len  (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
-                   (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr))))
-      (%write-sse-ring-bytes!
-        writer buf len
+           (mstr (:- model-name :string)))
+      (%write-sse-borrowed!
+        writer
+        (lambda (buf)
+          (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+            (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr)))
         (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
     (let* ((choice-obj
             (if is-chat?

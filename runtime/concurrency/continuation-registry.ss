@@ -32,6 +32,7 @@
         registry-unregister!
         registry-detach-epoch-pin!
         registry-reattach-epoch-pin!
+        registry-entry-pin-info
         registry-watches-fact?
         registry-prune-settled!
         registry-min-parked-epoch
@@ -381,6 +382,22 @@
 (def (registry-reattach-epoch-pin! (reg : continuation-registry) (id : :fixnum) (new-epoch : :fixnum))
   => :boolean
   (%set-pin-state-locked! reg id #t new-epoch))
+
+;; RT-29b: Query current `(values pinned? pinned-epoch)` for an entry under its shard mutex.
+(def (registry-entry-pin-info (reg : continuation-registry) (id : :fixnum))
+  (using (rg reg :- continuation-registry)
+    (let* ((si  (%shard-idx id))
+           (mu  (:- (vector-ref rg.shard-mus si) :mutex))
+           (tbl (vector-ref rg.shard-tbls si)))
+      (mutex-lock! mu)
+      (let ((raw (hash-get tbl id)))
+        (if (parked-cont-entry? raw)
+          (let* ((pe (:- raw parked-cont-entry))
+                 (p? (fx= (fx-counter-ref (parked-cont-entry-pin-state-box pe)) 1))
+                 (ep (fx-counter-ref (parked-cont-entry-pinned-epoch-box pe))))
+            (mutex-unlock! mu)
+            (values p? ep))
+          (begin (mutex-unlock! mu) (values #f -1)))))))
 
 ;;; Wait-free subscription probe (`ConcurrentTable` single-acquire load).
 (def (registry-watches-fact? (reg : continuation-registry) key) => :boolean

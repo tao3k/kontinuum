@@ -282,9 +282,12 @@
                  capture-kt
                  wake-fn
                  pin-epoch?)))
-    (struct-atomic-set! effect-continuation ek reg-link
-                        (cons reg (parked-cont-entry-id entry))
-                        release)
+    ;; RT-29a: Atomically swap `reg-link` and detach any prior registration so double-park never leaks pins!
+    (let ((prev-lnk (struct-atomic-swap! effect-continuation ek reg-link
+                                         (cons reg (parked-cont-entry-id entry))
+                                         acquire-release)))
+      (when (pair? prev-lnk)
+        (registry-unregister! (:- (car prev-lnk) continuation-registry) (:- (cdr prev-lnk) :fixnum))))
     ;; If settled concurrently during registration, detach immediately so pin never lingers.
     (let ((st (effect-continuation-state ek)))
       (unless (or (fx= st +EFFECT-K-PENDING+) (fx= st +EFFECT-K-CLONING+))
@@ -303,16 +306,40 @@
 
 ;;; Re-attach a fresh 44-bit QSBR epoch pin (`WATCH-ONLY -> WARM-PINNED`) when
 ;;; a long-wait actor wakes up before dereferencing MoE slabs (`REQ-ANIP-7`).
+;;; RT-29b: Rejects dirty/settled continuations and non-monotonic backward epochs,
+;;; and updates `ek.header` 44-bit epoch atomically in lockstep with the registry pin.
 (def (reattach-effect-k-epoch-pin! (ek : effect-continuation)
                                    (new-epoch : :fixnum := -1))
   => :boolean
-  (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire))
-        (ep  (if (fx>= new-epoch 0) new-epoch (current-continuation-epoch))))
-    (and (pair? lnk)
-         (registry-reattach-epoch-pin!
-           (:- (car lnk) continuation-registry)
-           (:- (cdr lnk) :fixnum)
-           ep))))
+  (let* ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire))
+         (ep  (fxand (fxmax 0 (if (fx>= new-epoch 0) new-epoch (current-continuation-epoch)))
+                     +CONT-EPOCH-MASK+)))
+    (if (not (pair? lnk))
+      #f
+      (let lp ()
+        => :boolean
+        (let* ((cur (effect-continuation-header-word ek))
+               (st  (cont-word-state cur))
+               (cep (cont-word-epoch cur)))
+          (cond
+           ((fx= st +EFFECT-K-CLONING+)
+            (thread-yield!)
+            (lp))
+           ((or (not (fx= st +EFFECT-K-PENDING+))
+                (cont-word-dirty? cur)
+                (fx< ep cep))
+            #f)
+           (else
+            (let* ((des  (cont-word-pack +EFFECT-K-PENDING+ (cont-word-mode cur) #f
+                                         (cont-word-next-gen cur) ep))
+                   (prev (:- (struct-atomic-cas! effect-continuation ek header cur des acquire-release)
+                             :fixnum)))
+              (if (fx= prev cur)
+                (registry-reattach-epoch-pin!
+                  (:- (car lnk) continuation-registry)
+                  (:- (cdr lnk) :fixnum)
+                  ep)
+                (lp))))))))))
 
 ;;; Lock-free async invalidation (`dirty = 1, gen + 1` in ONE 60-bit CAS!).
 ;;; Spins briefly if `ek` is mid-`CLONING`. Returns `#t` iff marked dirty while `PENDING`.
@@ -426,6 +453,7 @@
              (rs        (effect-continuation-resources ek))
              (dem       (effect-continuation-demand ek))
              (cloned-rs? #f)
+             (promoted?  #f)
              (prev-eh    (current-exception-handler)))
         (with-exception-handler
           (lambda (e)
@@ -433,9 +461,10 @@
               (lambda ()
                 (when cloned-rs?
                   (with-catch void (lambda () (drop-continuation-resources! rs))))
-                ;; Restore `PENDING` keeping `orig-mode` (clone-before-promote!) and bumping `gen`.
+                ;; Restore `PENDING` preserving actual post-promotion mode and bumping `gen`.
                 (struct-atomic-fx-set! effect-continuation ek header
-                                       (cont-word-promote-pending lw orig-mode)
+                                       (cont-word-promote-pending
+                                         lw (if promoted? +CONT-MODE-MULTI-SHOT+ orig-mode))
                                        release)
                 (when (continuation-clone-error? e)
                   (%eh-add! +eh-slot-uncloneable+ 1))))
@@ -452,19 +481,30 @@
                                   :procedure)))
               (when (procedure? promote-fn)
                 (promote-fn)
+                (set! promoted? #t)
                 (struct-atomic-set! effect-continuation ek promote #f release))
-              ;; 3. Materialize independent clone with identical pinned 44-bit QSBR epoch.
-              (let* ((dup-hdr (cont-word-pack +EFFECT-K-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
-                     (dup     (make-effect-continuation dup-hdr proc #f rs dem #f))
-                     (lnk     (struct-atomic-ref effect-continuation ek reg-link acquire)))
-                (when (pair? lnk)
-                  (park-effect-k! (:- (car lnk) continuation-registry) dup (%current-branch-id)))
-                (%eh-add! +eh-slot-clones+ 1)
-                ;; 4. Release `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` (`release` fence!).
-                (struct-atomic-fx-set! effect-continuation ek header
-                                       (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
-                                       release)
-                dup)))))))))
+              ;; 3. Materialize independent clone preserving live QSBR pin state (RT-29b):
+              ;;    never resurrect a reclaimed epoch pin when cloning a WATCH-ONLY continuation!
+              (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire)))
+                (let-values (((pin-dup? eff-ep)
+                              (if (pair? lnk)
+                                (let-values (((p? cep)
+                                              (registry-entry-pin-info
+                                                (:- (car lnk) continuation-registry)
+                                                (:- (cdr lnk) :fixnum))))
+                                  (values p? (if (fx>= cep 0) (fxmax orig-ep cep) orig-ep)))
+                                (values #f orig-ep))))
+                  (let* ((dup-hdr (cont-word-pack +EFFECT-K-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 eff-ep))
+                         (dup     (make-effect-continuation dup-hdr proc #f rs dem #f)))
+                    (when (pair? lnk)
+                      (park-effect-k! (:- (car lnk) continuation-registry) dup (%current-branch-id)
+                                      0 3 -1 #f pin-dup?))
+                    (%eh-add! +eh-slot-clones+ 1)
+                    ;; 4. Release `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` (`release` fence!).
+                    (struct-atomic-fx-set! effect-continuation ek header
+                                           (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
+                                           release)
+                    dup)))))))))))
 
 ;;; Non-throwing variant of `clone-effect-k!`: returns fresh `effect-continuation`,
 ;;; `'already-settled`, `'invalidated`, or `'uncloneable-resource`.
