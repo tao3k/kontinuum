@@ -65,7 +65,8 @@
       +self-evolving-verifier
       +semantic-residual-transport
       +epistemic-silicon-synthesis
-      +margin-certified-depth-exit)
+      +margin-certified-depth-exit
+      +epistemic-state-algebra)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

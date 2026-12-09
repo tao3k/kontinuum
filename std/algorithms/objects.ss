@@ -44,7 +44,8 @@
         (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.)
         (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.)
         (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.)
-        (only-in "margin-certified-depth-exit.ss" MarginCertifiedDepthExitEngine.))
+        (only-in "margin-certified-depth-exit.ss" MarginCertifiedDepthExitEngine.)
+        (only-in "epistemic-state-algebra.ss" EpistemicStateAlgebraEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -89,4 +90,5 @@
   SelfEvolvingVerifierEngine.
   SemanticResidualTransportEngine.
   EpistemicSiliconSynthesisEngine.
-  MarginCertifiedDepthExitEngine.)
+  MarginCertifiedDepthExitEngine.
+  EpistemicStateAlgebraEngine.)

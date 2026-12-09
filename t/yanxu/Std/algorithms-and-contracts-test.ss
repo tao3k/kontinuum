@@ -48,6 +48,7 @@
         :tao3k/kontinuum/std/algorithms/semantic-residual-transport
         :tao3k/kontinuum/std/algorithms/epistemic-silicon-synthesis
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
+        :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/runtime/decode/platform-profile
@@ -121,6 +122,7 @@
       (check (element? AlgorithmContract SemanticResidualTransportEngine.) => #t)
       (check (element? AlgorithmContract EpistemicSiliconSynthesisEngine.) => #t)
       (check (element? AlgorithmContract MarginCertifiedDepthExitEngine.) => #t)
+      (check (element? AlgorithmContract EpistemicStateAlgebraEngine.) => #t)
       (check (element? AlgorithmContract TurnQuiescentConfigEngine.) => #t)
       (check (.call TurnQuiescentConfigEngine. run-self-check) => #t)
       (check (element? AlgorithmContract CoherentServingLeaseEngine.) => #t)

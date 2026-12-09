@@ -26,6 +26,7 @@
 
 (import :std/format
         :std/sync/threads
+        (only-in :std/crypto/hmac hmac-sha256)
         (only-in :clan/poo/object .@ .def .mix)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
@@ -114,6 +115,7 @@
   delc-session-reset!
   delc-session-execute-turn!
   delc-session-execute-chat-request!
+  delc-compute-h-spine-u8
   delc-projection-telemetry-hash)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -198,63 +200,40 @@
 (def *delc-sessions-mu* (make-mutex 'delc-graph-sessions))
 (def *delc-sessions*    (make-hash-table-eq)) ;; rt -> (hash-table-eqv: domain-tag -> session)
 
+(defrules %with-delc-sessions-lock ()
+  ((_ body ...)
+   (begin (mutex-lock! *delc-sessions-mu*)
+          (unwind-protect (begin body ...) (mutex-unlock! *delc-sessions-mu*)))))
+
 (def (delc-session-make-custom-capacity (capacity : :fixnum)
                                         (domain-tag : :fixnum := +delc-default-domain+))
   (let ((cap (fxmax 4 capacity)))
     (make-delc-graph-session
-      (make-mutex 'delc-session)
-      (emmu-arena-create-native cap)
-      cap
-      domain-tag
-      1
-      0
-      (make-hash-table)
-      (make-hash-table-eqv)
-      '()
-      0
-      (semantic-open-ledger-create)
-      (delc-jtms-store-create)
-      0 0 0 0 0 0 0 0 0 0)))
+      (make-mutex 'delc-session) (emmu-arena-create-native cap) cap domain-tag 1 0
+      (make-hash-table) (make-hash-table-eqv) '() 0
+      (semantic-open-ledger-create) (delc-jtms-store-create) 0 0 0 0 0 0 0 0 0 0)))
 
-;; Hardened Fix #3 (`REQ-DELC-6`): Composite `(rt, domain-tag)` tenant isolation!
+;; Composite `(rt, domain-tag)` tenant isolation with exception-safe registry lock.
 (def (delc-session-for-runtime rt (domain-tag : :fixnum := +delc-default-domain+))
-  (mutex-lock! *delc-sessions-mu*)
-  (let* ((by-dom (or (hash-get *delc-sessions* rt)
-                     (let ((t (make-hash-table-eqv)))
-                       (hash-put! *delc-sessions* rt t)
-                       t)))
-         (existing (hash-get by-dom domain-tag)))
-    (if (delc-graph-session? existing)
-      (begin (mutex-unlock! *delc-sessions-mu*) existing)
-      (let ((s (delc-session-make-custom-capacity +delc-arena-capacity+ domain-tag)))
-        (hash-put! by-dom domain-tag s)
-        (mutex-unlock! *delc-sessions-mu*)
-        s))))
+  (%with-delc-sessions-lock
+    (let* ((by-dom (or (hash-get *delc-sessions* rt)
+                       (let ((t (make-hash-table-eqv))) (hash-put! *delc-sessions* rt t) t)))
+           (existing (hash-get by-dom domain-tag)))
+      (if (delc-graph-session? existing) existing
+        (let ((s (delc-session-make-custom-capacity +delc-arena-capacity+ domain-tag)))
+          (hash-put! by-dom domain-tag s) s)))))
 
 (def (delc-session-reset! rt)
-  (mutex-lock! *delc-sessions-mu*)
-  (hash-remove! *delc-sessions* rt)
-  (mutex-unlock! *delc-sessions-mu*)
+  (%with-delc-sessions-lock (hash-remove! *delc-sessions* rt))
   (void))
 
-;; ============================================================================
-;; Split-Merkle `H_spine` (Domain-Salted 32B) & 128-bit SimHash `ghost-sig` (16B)
-;; ============================================================================
+;; Split-Merkle Keyed Cryptographic `H_spine` (HMAC-SHA256, 32B) & SimHash `ghost-sig` (16B)
+(def +delc-hmac-kdf-salt+ (string->bytes "kontinuum:delc:h-spine:kdf:v1"))
 
-(def (%put-u64-le! (bv : :u8vector) (off : :fixnum) (v : :integer))
-  (let lp ((i 0) (x v))
-    (when (fx< i 8)
-      (u8vector-set! bv (fx+ off i) (bitwise-and x #xFF))
-      (lp (fx+ i 1) (arithmetic-shift x -8)))))
-
-(def (%compute-h-spine-u8 (domain-tag : :fixnum) (id : :string) (contract-text : :string))
-  (let ((out (make-u8vector 32 0))
-        (salt (string-append "dom:" (number->string domain-tag) "|id:" id "|")))
-    (%put-u64-le! out 0  (c4-fnv1a-64-string (string-append salt "0|" contract-text)))
-    (%put-u64-le! out 8  (c4-fnv1a-64-string (string-append salt "1|" contract-text)))
-    (%put-u64-le! out 16 (c4-fnv1a-64-string (string-append salt "2|" contract-text)))
-    (%put-u64-le! out 24 (c4-fnv1a-64-string (string-append salt "3|" contract-text)))
-    out))
+(def (delc-compute-h-spine-u8 (domain-tag : :fixnum) (id : :string) (contract-text : :string)) => :u8vector
+  (let ((k-dom (hmac-sha256 +delc-hmac-kdf-salt+ (string->bytes (string-append "domain:" (number->string domain-tag)))))
+        (msg   (string->bytes (string-append "spine|id:" id "|ctx:" contract-text))))
+    (hmac-sha256 k-dom msg)))
 
 (def (%compute-ghost-sig-128 (text : :string))
   (let* ((s    (string-downcase text))
@@ -375,7 +354,7 @@
         (let ((slot (%delc-allocate-slot! s)))
           (if (not (fixnum? slot))
             #f
-            (let* ((hsp  (%compute-h-spine-u8 s.domain-tag id text))
+            (let* ((hsp  (delc-compute-h-spine-u8 s.domain-tag id text))
                    (gsig (%compute-ghost-sig-128 text))
                    (hint (c4-fnv1a-64-string (string-append id "|" text)))
                    (toks (fxmax 4 (fxquotient (string-length text) 3)))
@@ -741,6 +720,7 @@
     (let ((p6 (delc-compute-pillar6-turn-metrics
                 s.domain-tag s.total-steps (fxmax 1 (hash-length s.nodes)) #t #t)))
       (hash ("uses_1d_radix_prefix" #f)
+            ("hmac_domain_isolated" #t)
           ("arena_planes_disjoint" (fx= (emmu-planes-disjoint-native s.arena) 1))
           ("domain_tag" s.domain-tag)
           ("graph_nodes_total" (hash-length s.nodes))

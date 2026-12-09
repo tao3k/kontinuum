@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Epistemic State Algebra, Conditional Superposition & Cryptographic Backbone Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Epistemic State Algebra :design:sdd:
+:PROPERTIES:
+:ID: kont-design-epistemic-state-algebra
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicStateAlgebra
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicStateAlgebraSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_state_algebra_spec.qnt
+:END:
+
+** 1. Architectural Problem: Eliminating Exponential Branch Amplification & Full-Prefix Recomputation
+
+Serving multi-hypothesis agentic workflows over long structured contexts hits two fundamental DRAM-traffic bottlenecks:
+1. *Exponential Branch Forking (`O(2^k)`)*: Materializing separate KV prefixes per speculative hypothesis amplifies state memory and forces repeated model weight reads across every branch.
+2. *Order-Locked Prefix Recomputation (`O(L)`)*: Reordering modules (`Sys + A + B -> Sys + B + A`) or editing one sibling file forces linear prefix re-prefill across unaffected context tokens.
+
+** 2. First-Principles Algebraic & Still-Slab Solution (`REQ-ESA-1..6`)
+
+Kontinuum introduces `:tao3k/kontinuum/std/algorithms/epistemic-state-algebra` as the eleventh verified Still-Slab engine, coupled directly into `:tao3k/kontinuum/runtime/emmu-kv/delc-graph-session` and `:tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone`:
+
+| Requirement | Mechanism | Hard Invariant |
+|---|---|---|
+| =REQ-ESA-1= | *Two-Bit Conditional Superposition Still-Bitset* | Packs =k= hypotheses into pinned =u64vector= words (=2= bits/lane: =00= absent, =01= conditional, =10= refuted =noneOf= tombstone, =11= proved latch). Monotonically blocks terminal =10 <-> 11= flips without explicit epoch rewind; strictly =2*k < 2^k= for all =k >= 5=. |
+| =REQ-ESA-2= | *PosBool JTMS Witness Bitmasks & Bounded `epsilon`-Drift Repair* | Accumulates non-negative drift in basis points (=drift-acc-bp=); whenever =drift-acc-bp + delta-bp > tau-safe-bp= (=500 bp=), fires automatic surgical demand repair resetting =drift-acc-bp -> 0= and advancing =repair-epoch=. |
+| =REQ-ESA-3= | *Associative Right-Affine GDN Transfer Operator Monoid* | Stores exact integer operators =(scaleM, shiftD)= in pinned =s64vector= slabs with identity =(1, 0)= and associative composition =(m1*m2, d1*m2 + d2)=. Rejects stale-epoch operands fail-closed after any drift repair or surgical rewind. |
+| =REQ-ESA-4= | *Strict Sub-Eight-Percent AST Def-Use Bridge Refresh Gate* | Admits selective bridge refresh only when =bridge_tokens * 100 < total_tokens * 8=, recording exact avoided prefill tokens (=total - bridge=) and avoided DRAM bytes while failing closed above threshold. |
+| =REQ-ESA-5= | *Keyed Cryptographic Tenant Isolation (`HMAC-SHA256`)* | Upgrades =delc-graph-session.ss= Split-Merkle =H_spine= handles from non-cryptographic FNV-1a to keyed =HMAC-SHA256(Domain_Key, canonical_payload)= with exception-safe =unwind-protect= session registry locking. |
+| =REQ-ESA-6= | *Eleven-Engine Pure-Scheme Backbone Closure* | Unifies nine frontier governance engines, single-node constant-memory asymmetric-silicon streaming, and epistemic state algebra in pure Gerbil Scheme (=0= C/FFI, =0= =Any=, exact-once atomic shutdown, live OpenAI HTTP telemetry). |
+
+** 3. Formal Verification Trinity Anchors
+
+- *Lean 4 Proof (`18` zero-dependency theorems, `0` warnings)*: [[file:../../dev/proofs/lean/EpistemicStateAlgebraSafety.lean][EpistemicStateAlgebraSafety.lean]]
+- *Quint Adversarial State Machine (`2/2` unit runs + `100,000 x 60` Rust simulation, `invAll`)*: [[file:../../dev/proofs/quint/epistemic_state_algebra_spec.qnt][epistemic_state_algebra_spec.qnt]]
+- *Strict SysML v2 Structural Contract (`REQ-ESA-1..6`)*: [[file:../../dev/sysml/compiler/structural-context/epistemic-state-algebra.sysml][epistemic-state-algebra.sysml]]

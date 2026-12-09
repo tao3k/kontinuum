@@ -94,7 +94,8 @@
                           self-evolving-verifier: impl.SelfEvolvingVerifierEngine.
                           semantic-residual-transport: impl.SemanticResidualTransportEngine.
                           epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.
-                          margin-certified-depth-exit: impl.MarginCertifiedDepthExitEngine.)))
+                          margin-certified-depth-exit: impl.MarginCertifiedDepthExitEngine.
+                          epistemic-state-algebra: impl.EpistemicStateAlgebraEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -135,4 +136,5 @@
               self-evolving-verifier
               semantic-residual-transport
               epistemic-silicon-synthesis
-              margin-certified-depth-exit))
+              margin-certified-depth-exit
+              epistemic-state-algebra))

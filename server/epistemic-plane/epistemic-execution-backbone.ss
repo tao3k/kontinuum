@@ -3,11 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
-;;; Feature:   Unified Epistemic Execution Backbone uniting all ten verified
+;;; Feature:   Unified Epistemic Execution Backbone uniting eleven verified
 ;;;            still-slab engines (nine frontier governance engines including
-;;;            margin-certified depth-adaptive early exit, plus single-node
-;;;            constant-memory asymmetric-silicon streaming) with live
-;;;            DELC-GraphKV lattice supersession coupling, quadruple-epoch
+;;;            margin-certified depth-adaptive early exit, single-node
+;;;            constant-memory asymmetric-silicon streaming, and epistemic
+;;;            state algebra with two-bit conditional superposition, PosBool
+;;;            JTMS bounded epsilon-drift repair, associative right-affine
+;;;            GDN composition, and sub-eight-percent AST Def-Use bridging)
+;;;            with live DELC-GraphKV supersession coupling, quadruple-epoch
 ;;;            silicon/residual fencing, exact-once atomic shutdown, tracked
 ;;;            CLOS-MOP dispatch, and composable SRFI-226 pipeline stages.
 ;;;
@@ -25,6 +28,7 @@
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/epistemic-silicon-synthesis
         :tao3k/kontinuum/std/algorithms/semantic-residual-transport
+        :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         "frontier-governance-core.ss"
         "frontier-governance.ss")
@@ -40,10 +44,14 @@
   epistemic-backbone-reset!
   epistemic-backbone-epochs
   epistemic-backbone-dred-epoch
+  epistemic-backbone-repair-epoch
+  epistemic-backbone-all-engines-safe?
   epistemic-backbone-all-ten-engines-safe?
   epistemic-backbone-on-supersession!
   epistemic-backbone-observe-lattice-turn!
   epistemic-backbone-observe-and-telemetry!
+  epistemic-backbone-superpose-and-collapse!
+  epistemic-backbone-compose-affine-and-bridge!
   epistemic-backbone-certify-silicon-tile!
   epistemic-backbone-route-and-execute-silicon-tile!
   epistemic-backbone-certify-depth-and-stream!
@@ -59,7 +67,7 @@
   EpistemicBackbonePipeline.
   run-epistemic-backbone-pipeline!)
 
-(def +EEB-BACKED-ENGINES+ 10)
+(def +EEB-BACKED-ENGINES+ 11)
 (def +EEB-DEFAULT-AVOIDED-DRAM-BYTES+ 20000000)
 
 (defrules %with-backbone-lock ()
@@ -76,6 +84,7 @@
    (frontier                : frontier-governance-coord)
    (mcde                    : mcde-store)
    (lowmem                  : lowmem-energy-store)
+   (esa                     : esa-store)
    ;; Monotonic lattice supersession epoch + certified silicon dred epoch
    (dred-epoch-b            : :t)
    (cert-dred-epoch         : :fixnum)
@@ -104,11 +113,12 @@
                       (fx= min-rec-layer +MCDE-DEFAULT-MIN-REC-LAYER+))
                (frontier-governance-coord-mcde-engine fg)
                (mcde-store-create total-layers min-rec-layer)))
-         (lm (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ thermal-cap-mw)))
+         (lm (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ thermal-cap-mw))
+         (es (esa-store-create)))
     (make-epistemic-execution-backbone
       (make-mutex 'epistemic-execution-backbone)
       (make-atomic-fxbox 0)
-      fg mc lm
+      fg mc lm es
       (make-atomic-fxbox 1)
       0
       (make-atomic-fxbox 0)
@@ -143,21 +153,26 @@
       (epistemic-backbone-close! old)))
   (void))
 
-;; Exact-once atomic shutdown freezing all ten engines and silicon fences.
+;; Exact-once atomic shutdown freezing all eleven engines and silicon fences.
 (def (epistemic-backbone-closed? (bb : epistemic-execution-backbone)) => :boolean
   (or (fx= (atomic-fxbox-ref (epistemic-execution-backbone-closed-b bb) (memory-order acquire)) 1)
-      (frontier-governance-closed? (epistemic-execution-backbone-frontier bb))))
+      (frontier-governance-closed? (epistemic-execution-backbone-frontier bb))
+      (esa-closed? (epistemic-execution-backbone-esa bb))))
 
 (def (epistemic-backbone-close! (bb : epistemic-execution-backbone)) => :boolean
   (let ((first? (fx= (atomic-fxbox-swap!
                        (epistemic-execution-backbone-closed-b bb) 1 (memory-order acquire-release))
                      0)))
     (frontier-governance-close! (epistemic-execution-backbone-frontier bb))
+    (esa-close! (epistemic-execution-backbone-esa bb))
     first?))
 
-;; Wait-free quadruple-epoch snapshot: (values graph rewind godelian dred)
+;; Wait-free quadruple-epoch & algebra repair-epoch snapshots.
 (def (epistemic-backbone-dred-epoch (bb : epistemic-execution-backbone)) => :fixnum
   (atomic-fxbox-ref (epistemic-execution-backbone-dred-epoch-b bb) (memory-order acquire)))
+
+(def (epistemic-backbone-repair-epoch (bb : epistemic-execution-backbone)) => :fixnum
+  (esa-repair-epoch (epistemic-execution-backbone-esa bb)))
 
 (def (epistemic-backbone-epochs (bb : epistemic-execution-backbone))
   (let ((fg (epistemic-execution-backbone-frontier bb)))
@@ -166,15 +181,19 @@
             (frontier-godelian-epoch fg)
             (epistemic-backbone-dred-epoch bb))))
 
-;; Wait-free 10-engine still-slab safety conjunction across all verified engines.
-(def (epistemic-backbone-all-ten-engines-safe? (bb : epistemic-execution-backbone)) => :boolean
+;; Wait-free eleven-engine still-slab safety conjunction across all verified engines.
+(def (epistemic-backbone-all-engines-safe? (bb : epistemic-execution-backbone)) => :boolean
   (and (not (epistemic-backbone-closed? bb))
        (frontier-governance-all-engines-safe? (epistemic-execution-backbone-frontier bb))
        (mcde-safe? (epistemic-execution-backbone-mcde bb))
-       (lowmem-safe? (epistemic-execution-backbone-lowmem bb))))
+       (lowmem-safe? (epistemic-execution-backbone-lowmem bb))
+       (esa-safe? (epistemic-execution-backbone-esa bb))))
 
-;; Lattice supersession coupling: advances dredEpoch + frontier rewindEpoch
-;; and closes any open fused silicon tile fence atomically.
+(def (epistemic-backbone-all-ten-engines-safe? (bb : epistemic-execution-backbone)) => :boolean
+  (epistemic-backbone-all-engines-safe? bb))
+
+;; Lattice supersession coupling: advances dredEpoch + frontier rewindEpoch +
+;; algebra repairEpoch and closes any open fused silicon tile fence atomically.
 (def (epistemic-backbone-on-supersession! (bb : epistemic-execution-backbone))
   (if (epistemic-backbone-closed? bb)
     (epistemic-backbone-dred-epoch bb)
@@ -185,6 +204,7 @@
                                              (memory-order acquire))
                            1)))
           (frontier-fence-rewind-epoch! (epistemic-execution-backbone-frontier bb))
+          (esa-rewind-epoch! (epistemic-execution-backbone-esa bb))
           (atomic-fxbox-set! (epistemic-execution-backbone-dred-epoch-b bb)
                              next-d (memory-order release))
           (atomic-fxbox-fetch-add! (epistemic-execution-backbone-supersession-shifts bb)
@@ -197,26 +217,110 @@
     (frontier-godelian-epoch (epistemic-execution-backbone-frontier bb))
     (frontier-advance-godelian-epoch! (epistemic-execution-backbone-frontier bb) human-signed?)))
 
-;; Couple a live DELC-GraphKV turn projection into the 10-engine execution backbone.
+;; Couple a live DELC-GraphKV turn projection into the eleven-engine execution backbone,
+;; updating two-bit conditional superposition and certifying sub-eight-percent AST Def-Use bridges.
 (def (epistemic-backbone-observe-lattice-turn! (bb : epistemic-execution-backbone)
                                                (proj : delc-turn-projection)
                                                (avoided-bytes : :fixnum := +EEB-DEFAULT-AVOIDED-DRAM-BYTES+))
   (if (epistemic-backbone-closed? bb)
     'reject-closed
-    (begin
-      (when (fx> (delc-turn-projection-dred-invalidated-now proj) 0)
-        (epistemic-backbone-on-supersession! bb))
+    (let* ((es       (epistemic-execution-backbone-esa bb))
+           (dred-now (delc-turn-projection-dred-invalidated-now proj))
+           (raw-ch   (delc-turn-projection-raw-1d-chars proj))
+           (fr-ch    (delc-turn-projection-frontier-chars proj))
+           (lane     (fxand (fxmax 0 (delc-turn-projection-ascent-edb-facts proj)) 1023)))
+      (when (fx> dred-now 0)
+        (epistemic-backbone-on-supersession! bb)
+        (esa-superpose-lane! es lane +ESA-STATE-REFUTED+ #f #t 0))
+      (when (esa-def-use-bridge-admissible? raw-ch fr-ch)
+        (let-values (((ok? _v _at ab) (esa-certify-def-use-bridge! es raw-ch fr-ch)))
+          (when ok?
+            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
+                                     (fxmax 0 ab) (memory-order relaxed)))))
       (if (string? (delc-turn-projection-zero-gpu-cnl proj))
         (begin
+          (when (fx= dred-now 0)
+            (esa-superpose-lane! es lane +ESA-STATE-PROVED+ #t #f 0))
           (atomic-fxbox-fetch-add! (epistemic-execution-backbone-zero-gpu-closures bb)
                                    1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
                                    (fxmax 0 avoided-bytes) (memory-order relaxed))
           'zero-gpu-symbolic-closure)
         (begin
+          (when (fx= dred-now 0)
+            (esa-superpose-lane! es lane +ESA-STATE-CONDITIONAL+ #t #f 0))
           (atomic-fxbox-fetch-add! (epistemic-execution-backbone-cold-escalations bb)
                                    1 (memory-order relaxed))
           'cold-novelty-escalated)))))
+
+;; Two-bit conditional superposition & PosBool JTMS bounded epsilon-drift transition.
+;; Automatic demand repairs advance the frontier rewind fence so stale silicon tiles cannot run.
+(def (epistemic-backbone-superpose-and-collapse!
+       (bb : epistemic-execution-backbone)
+       (lane : :fixnum) (target-state : :fixnum)
+       (support? : :boolean := #t) (defeater? : :boolean := #f)
+       (delta-bp : :fixnum := 0))
+  (if (or (epistemic-backbone-closed? bb)
+          (not (epistemic-backbone-all-engines-safe? bb)))
+    (begin
+      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                               1 (memory-order relaxed))
+      (values #f 'reject-closed -1 #f (epistemic-backbone-repair-epoch bb)))
+    (let-values (((ok? verdict st-code repaired? rep-ep)
+                  (esa-superpose-lane!
+                    (epistemic-execution-backbone-esa bb)
+                    lane target-state support? defeater? delta-bp)))
+      (when repaired?
+        (frontier-fence-rewind-epoch! (epistemic-execution-backbone-frontier bb)))
+      (unless ok?
+        (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                 1 (memory-order relaxed)))
+      (values ok? verdict st-code repaired? rep-ep))))
+
+;; Quadruple-epoch + repair-epoch fenced right-affine GDN composition and
+;; optional sub-eight-percent AST Def-Use selective bridge certification.
+(def (epistemic-backbone-compose-affine-and-bridge!
+       (bb : epistemic-execution-backbone)
+       (slot-a : :fixnum) (slot-b : :fixnum) (dst-slot : :fixnum)
+       (total-tokens : :fixnum) (bridge-tokens : :fixnum)
+       (req-graph : :fixnum) (req-rewind : :fixnum)
+       (req-godelian : :fixnum) (req-dred : :fixnum)
+       (req-repair : :fixnum))
+  (if (or (epistemic-backbone-closed? bb)
+          (not (epistemic-backbone-all-engines-safe? bb)))
+    (begin
+      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                               1 (memory-order relaxed))
+      (values #f 'reject-closed 0 0 0))
+    (let-values (((gep rep ggep dep) (epistemic-backbone-epochs bb)))
+      (let ((es  (epistemic-execution-backbone-esa bb))
+            (rep-ep (epistemic-backbone-repair-epoch bb)))
+        (if (and (fx= req-graph gep) (fx= req-rewind rep)
+                 (fx= req-godelian ggep) (fx= req-dred dep)
+                 (fx= req-repair rep-ep))
+          (let-values (((cok? cver mc dc) (esa-compose-affine-slots! es slot-a slot-b dst-slot)))
+            (if (not cok?)
+              (begin
+                (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                         1 (memory-order relaxed))
+                (values #f cver 0 0 0))
+              (if (fx> total-tokens 0)
+                (let-values (((bok? bver avoided-t avoided-b)
+                              (esa-certify-def-use-bridge! es total-tokens bridge-tokens)))
+                  (if bok?
+                    (begin
+                      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
+                                               (fxmax 0 avoided-b) (memory-order relaxed))
+                      (values #t 'affine-composed-and-bridge-certified mc dc avoided-t))
+                    (begin
+                      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                               1 (memory-order relaxed))
+                      (values #f bver mc dc 0))))
+                (values #t cver mc dc 0))))
+          (begin
+            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
+                                     1 (memory-order relaxed))
+            (values #f 'reject-stale-algebra-epoch 0 0 0)))))))
 
 (def (epistemic-backbone-observe-and-telemetry! rt proj)
   (let ((bb (epistemic-backbone-for-runtime rt)))
@@ -389,15 +493,18 @@
 (def (epistemic-backbone-telemetry (bb : epistemic-execution-backbone)) => :list
   (let-values (((gep rep ggep dep) (epistemic-backbone-epochs bb)))
     (let ((mc (epistemic-execution-backbone-mcde bb))
-          (lm (epistemic-execution-backbone-lowmem bb)))
+          (lm (epistemic-execution-backbone-lowmem bb))
+          (es (epistemic-execution-backbone-esa bb)))
       (list
         (cons 'backed-engines           +EEB-BACKED-ENGINES+)
         (cons 'closed?                  (epistemic-backbone-closed? bb))
-        (cons 'all-ten-engines-safe?    (epistemic-backbone-all-ten-engines-safe? bb))
+        (cons 'all-engines-safe?        (epistemic-backbone-all-engines-safe? bb))
+        (cons 'all-ten-engines-safe?    (epistemic-backbone-all-engines-safe? bb))
         (cons 'graph-epoch              gep)
         (cons 'rewind-epoch             rep)
         (cons 'godelian-epoch           ggep)
         (cons 'dred-epoch               dep)
+        (cons 'repair-epoch             (esa-repair-epoch es))
         (cons 'zero-gpu-closures        (atomic-fxbox-ref (epistemic-execution-backbone-zero-gpu-closures bb)))
         (cons 'cold-escalations         (atomic-fxbox-ref (epistemic-execution-backbone-cold-escalations bb)))
         (cons 'depth-exits-admitted     (atomic-fxbox-ref (epistemic-execution-backbone-depth-exits-admitted bb)))
@@ -409,20 +516,32 @@
         (cons 'dram-bytes-saved         (atomic-fxbox-ref (epistemic-execution-backbone-dram-bytes-saved bb)))
         (cons 'mcde-saved-bytes-total   (mcde-saved-bytes-total-fast mc))
         (cons 'lowmem-active-anchors    (lowmem-active-anchors-fast lm))
-        (cons 'lowmem-total-energy-uj   (lowmem-total-energy-uj-fast lm))))))
+        (cons 'lowmem-total-energy-uj   (lowmem-total-energy-uj-fast lm))
+        (cons 'esa-drift-acc-bp         (esa-drift-acc-bp es))
+        (cons 'esa-repairs-triggered    (esa-repairs-triggered-fast es))
+        (cons 'esa-affine-compositions  (esa-affine-compositions-fast es))
+        (cons 'esa-bridge-hits          (esa-bridge-hits-fast es))
+        (cons 'esa-avoided-tokens       (esa-avoided-tokens-fast es))
+        (cons 'esa-active-lanes         (esa-active-lanes-fast es))
+        (cons 'esa-refuted-lanes        (esa-refuted-lanes-fast es))
+        (cons 'esa-proved-lanes         (esa-proved-lanes-fast es))
+        (cons 'hmac-domain-isolated?    #t)))))
 
 (def (epistemic-backbone-telemetry-hash (bb : epistemic-execution-backbone))
   (let-values (((gep rep ggep dep) (epistemic-backbone-epochs bb)))
     (let ((mc (epistemic-execution-backbone-mcde bb))
-          (lm (epistemic-execution-backbone-lowmem bb)))
+          (lm (epistemic-execution-backbone-lowmem bb))
+          (es (epistemic-execution-backbone-esa bb)))
       (hash
         ("backed_engines"          +EEB-BACKED-ENGINES+)
         ("closed"                  (epistemic-backbone-closed? bb))
-        ("all_ten_engines_safe"    (epistemic-backbone-all-ten-engines-safe? bb))
+        ("all_engines_safe"        (epistemic-backbone-all-engines-safe? bb))
+        ("all_ten_engines_safe"    (epistemic-backbone-all-engines-safe? bb))
         ("graph_epoch"             gep)
         ("rewind_epoch"            rep)
         ("godelian_epoch"          ggep)
         ("dred_epoch"              dep)
+        ("repair_epoch"            (esa-repair-epoch es))
         ("zero_gpu_closures"       (atomic-fxbox-ref (epistemic-execution-backbone-zero-gpu-closures bb)))
         ("cold_escalations"        (atomic-fxbox-ref (epistemic-execution-backbone-cold-escalations bb)))
         ("depth_exits_admitted"    (atomic-fxbox-ref (epistemic-execution-backbone-depth-exits-admitted bb)))
@@ -434,7 +553,16 @@
         ("dram_bytes_saved"        (atomic-fxbox-ref (epistemic-execution-backbone-dram-bytes-saved bb)))
         ("mcde_saved_bytes_total"  (mcde-saved-bytes-total-fast mc))
         ("lowmem_active_anchors"   (lowmem-active-anchors-fast lm))
-        ("lowmem_total_energy_uj"  (lowmem-total-energy-uj-fast lm))))))
+        ("lowmem_total_energy_uj"  (lowmem-total-energy-uj-fast lm))
+        ("esa_drift_acc_bp"        (esa-drift-acc-bp es))
+        ("esa_repairs_triggered"   (esa-repairs-triggered-fast es))
+        ("esa_affine_compositions" (esa-affine-compositions-fast es))
+        ("esa_bridge_hits"         (esa-bridge-hits-fast es))
+        ("esa_avoided_tokens"      (esa-avoided-tokens-fast es))
+        ("esa_active_lanes"        (esa-active-lanes-fast es))
+        ("esa_refuted_lanes"       (esa-refuted-lanes-fast es))
+        ("esa_proved_lanes"        (esa-proved-lanes-fast es))
+        ("hmac_domain_isolated"    #t)))))
 
 ;; 128B Isolated `Std.Telemetry` Sink & Collector
 (def default-epistemic-backbone-telemetry-sink
@@ -448,14 +576,14 @@
 
 (.def (EpistemicBackboneTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'epistemic-execution-backbone-telemetry
-  implementation-name: 'still-slab-ten-engine-backbone-collector
+  implementation-name: 'still-slab-eleven-engine-backbone-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-epistemic-backbone-telemetry-sink)
 
-;; Tracked CLOS-MOP Ten-Engine Backbone Prototype (`AlgorithmEngineBase.`)
+;; Tracked CLOS-MOP Eleven-Engine Backbone Prototype (`AlgorithmEngineBase.`)
 (.def (EpistemicExecutionBackboneEngine. self [AlgorithmEngineBase.])
   feature-name:        'epistemic-execution-backbone
-  implementation-name: 'ten-engine-still-slab-lattice-and-silicon-backbone
+  implementation-name: 'eleven-engine-still-slab-lattice-algebra-and-silicon-backbone
   zero-ffi?:           #t
   zero-ulp-exact?:     #t
   backed-engines:      +EEB-BACKED-ENGINES+)
@@ -477,13 +605,16 @@
     asymmetric-silicon-energy-lowering
     zero-swap-ping-pong-streaming
     quadruple-epoch-silicon-and-residual-fence
-    ten-engine-still-slab-closure))
+    epistemic-state-algebra-superposition-and-right-affine
+    keyed-hmac-tenant-spine-isolation
+    eleven-engine-still-slab-closure))
 
 (defmethod/tracked (engine-specialize (eng (prototype EpistemicExecutionBackboneEngine.))
                                       (regime (prototype ServingRegimeBase.)))
-  (list (cons 'mode 'ten-engine-epistemic-lattice-and-silicon)
+  (list (cons 'mode 'eleven-engine-epistemic-lattice-algebra-and-silicon)
         (cons 'backed-engines +EEB-BACKED-ENGINES+)
-        (cons 'quadruple-epoch-fence? #t)))
+        (cons 'quadruple-epoch-fence? #t)
+        (cons 'hmac-domain-isolated? #t)))
 
 (defmethod/tracked (engine-specialize (eng (prototype EpistemicExecutionBackboneEngine.))
                                       (regime (prototype ColdNoveltyServingRegime.)))
